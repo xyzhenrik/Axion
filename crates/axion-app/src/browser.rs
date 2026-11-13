@@ -5142,6 +5142,7 @@ impl Browser {
                 self.apply_shields_config();
                 self.apply_network_config();
                 self.apply_theme();
+                self.apply_frame_config();
                 self.update_layout();
                 self.tabs_changed = true;
                 if self.playlist_open() {

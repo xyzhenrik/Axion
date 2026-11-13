@@ -1040,6 +1040,7 @@ fn build_lights(
     parent: NodeId,
     layout: &axion_config::Layout,
     colors: &LightColors,
+    right: bool,
 ) -> LightSet {
     let size = layout.traffic_light_size;
     let inner_size = (size - 2.0 * layout.traffic_light_ring).max(0.0);
@@ -1049,7 +1050,7 @@ fn build_lights(
     let mut discs = [group; 3];
     let mut inners = [group; 3];
     let mut glyphs = [group; 3];
-    for light in Light::ALL {
+    for light in Light::order(right) {
         let (action, label, key) = match light {
             Light::Close => (ChromeAction::WindowClose, tr("Close"), Action::CloseWindow),
             Light::Minimize => (ChromeAction::WindowMinimize, tr("Minimize"), Action::MinimizeWindow),
@@ -1278,7 +1279,7 @@ impl Chrome {
                 ..row(GROUP_GAP)
             },
         );
-        let sidebar_lights = build_lights(ui, header, layout, &light_colors);
+        let sidebar_lights = build_lights(ui, header, layout, &light_colors, false);
         let header_toggle = ui.add(
             header,
             Widget::container()
@@ -1557,7 +1558,7 @@ impl Chrome {
                 ..row(GROUP_GAP)
             },
         );
-        let bar_lights = build_lights(ui, bar, layout, &light_colors);
+        let bar_lights = build_lights(ui, bar, layout, &light_colors, false);
         let nav = glass_group(ui, bar);
         let (bar_sidebar_button, _) =
             icon_button(ui, nav, ChromeAction::ToggleSidebar, Widget::icon(Icon::Sidebar, 21.0), BUTTON);
@@ -1738,7 +1739,7 @@ impl Chrome {
         );
 
         let actions = glass_group(ui, bar);
-        let bar_lights_right = build_lights(ui, bar, layout, &light_colors);
+        let bar_lights_right = build_lights(ui, bar, layout, &light_colors, true);
         // Compact tab bar: the page menu moves out of the (narrow) open segment to here.
         let (page_menu_bar, _) =
             icon_button(ui, actions, ChromeAction::PageMenu, Widget::icon(Icon::Menu, 20.0), BUTTON);
