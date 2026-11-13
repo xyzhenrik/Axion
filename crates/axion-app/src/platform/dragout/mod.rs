@@ -35,17 +35,52 @@ pub enum Outcome {
 }
 
 /// Where a drag's source thread leaves its [`Outcome`] for the window to pick up.
-#[derive(Clone, Debug, Default)]
-pub struct Ended(Arc<AtomicU8>);
+#[derive(Clone, Default)]
+pub struct Ended {
+    state: Arc<AtomicU8>,
+    /// Wakes the window's event loop: it sleeps while the system owns the pointer, and nothing
+    /// else would make it look at the outcome.
+    waker: Option<axion_engine::cef::Waker>,
+}
+
+impl std::fmt::Debug for Ended {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Ended").field("state", &self.state).finish_non_exhaustive()
+    }
+}
+
+/// How the system ended a drag, as the source side saw it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    /// Wayland `cancelled`, XDND release without an accepting target.
+    Cancelled,
+    /// Wayland `dnd_finished`, XDND `finished`: a target took the drop.
+    Finished,
+}
+
+/// What an end means. Only a target that read a *link* format of the payload (offered when
+/// `links` is on) took the tab: a drop that finished without one (the desktop or a window
+/// "accepting" the private tab type, a compositor that finishes a drop nobody wanted) is not a
+/// delivery, so the tab opens in a new window.
+pub fn resolve(end: End, links: bool, link_data_sent: bool) -> Outcome {
+    match end {
+        End::Finished if links && link_data_sent => Outcome::Delivered,
+        End::Finished | End::Cancelled => Outcome::NotAccepted,
+    }
+}
 
 impl Ended {
     pub(crate) fn set(&self, outcome: Outcome) {
-        self.0.store(if outcome == Outcome::Delivered { 2 } else { 1 }, Ordering::SeqCst);
+        tracing::info!(?outcome, "tab drag out: the drag ended");
+        self.state.store(if outcome == Outcome::Delivered { 2 } else { 1 }, Ordering::SeqCst);
+        if let Some(waker) = &self.waker {
+            waker.wake();
+        }
     }
 
     /// The outcome of the drag that ended since the last call, if one did.
     pub fn take(&self) -> Option<Outcome> {
-        match self.0.swap(0, Ordering::SeqCst) {
+        match self.state.swap(0, Ordering::SeqCst) {
             1 => Some(Outcome::NotAccepted),
             2 => Some(Outcome::Delivered),
             _ => None,
@@ -54,7 +89,7 @@ impl Ended {
 
     /// Forgets an outcome left from an earlier drag.
     pub(crate) fn clear(&self) {
-        self.0.store(0, Ordering::SeqCst);
+        self.state.store(0, Ordering::SeqCst);
     }
 }
 
@@ -139,8 +174,8 @@ pub struct DragOut {
 
 impl DragOut {
     /// Connects to the window's display server; `None` if the drag cannot be started there.
-    pub fn connect(window: &Window) -> Option<Self> {
-        let ended = Ended::default();
+    pub fn connect(window: &Window, waker: Option<axion_engine::cef::Waker>) -> Option<Self> {
+        let ended = Ended { waker, ..Ended::default() };
         let display = window.display_handle().ok()?.as_raw();
         let backend = match display {
             RawDisplayHandle::Wayland(handle) => {
@@ -190,6 +225,18 @@ impl DragOut {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drag_ends_resolve_to_a_new_window_unless_a_link_was_delivered() {
+        // Private tab type only (links off): whatever the system reports, nobody took the tab.
+        assert_eq!(resolve(End::Cancelled, false, false), Outcome::NotAccepted);
+        assert_eq!(resolve(End::Finished, false, false), Outcome::NotAccepted);
+        assert_eq!(resolve(End::Finished, false, true), Outcome::NotAccepted);
+        // Links on: only a finished drop that read a link format is a delivery.
+        assert_eq!(resolve(End::Finished, true, true), Outcome::Delivered);
+        assert_eq!(resolve(End::Finished, true, false), Outcome::NotAccepted);
+        assert_eq!(resolve(End::Cancelled, true, true), Outcome::NotAccepted);
+    }
 
     #[test]
     fn payload_formats() {

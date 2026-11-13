@@ -51,9 +51,18 @@ struct State {
     icon: Option<DragIcon>,
     /// Where the drag's outcome goes.
     ended: super::Ended,
+    /// A target read a link format of the payload during the drag.
+    link_sent: bool,
 }
 
 impl State {
+    /// Reports how the drag ended (see [`super::resolve`]).
+    fn finish(&self, end: super::End) {
+        let links = self.drag.as_ref().is_some_and(|(_, payload)| payload.links);
+        tracing::info!(?end, links, link_sent = self.link_sent, "tab drag out (Wayland): source end event");
+        self.ended.set(super::resolve(end, links, self.link_sent));
+    }
+
     /// The drag is over: its drag image goes. Returns the source, for the caller to destroy
     /// unless an event already hands it that duty.
     fn end_drag(&mut self) -> Option<WlDataSource> {
@@ -175,6 +184,7 @@ impl Source {
         if state.drag.is_some() {
             return false;
         }
+        state.link_sent = false;
         let Some(serial) = state.press_serial else {
             tracing::debug!("tab drag out (Wayland): no button press seen on the drag pointer");
             return false;
@@ -437,6 +447,9 @@ impl Dispatch<WlDataSource, ()> for State {
             wl_data_source::Event::Send { mime_type, fd } => {
                 let bytes = state.drag.as_ref().and_then(|(_, payload)| data_for(payload, &mime_type));
                 tracing::debug!(%mime_type, len = bytes.as_ref().map(Vec::len), "drag-out source: send");
+                if bytes.is_some() && mime_type != super::MIME_TAB {
+                    state.link_sent = true;
+                }
                 if let Some(bytes) = bytes {
                     write_all(fd, &bytes);
                 }
@@ -445,14 +458,14 @@ impl Dispatch<WlDataSource, ()> for State {
             // Dropped on nothing, or the compositor refused/ended it: the drag is over.
             wl_data_source::Event::Cancelled => {
                 tracing::debug!("drag-out source: cancelled");
-                state.ended.set(super::Outcome::NotAccepted);
+                state.finish(super::End::Cancelled);
                 let _ = state.end_drag();
                 source.destroy();
             }
             // The target took the data and is done with it.
             wl_data_source::Event::DndFinished => {
                 tracing::debug!("drag-out source: dnd_finished (the drop was received)");
-                state.ended.set(super::Outcome::Delivered);
+                state.finish(super::End::Finished);
                 let _ = state.end_drag();
                 source.destroy();
             }

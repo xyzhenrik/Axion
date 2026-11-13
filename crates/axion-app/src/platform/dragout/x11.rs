@@ -330,7 +330,9 @@ fn run(
         }
 
         if finished {
-            ended.set(super::Outcome::Delivered);
+            // Only a target that read a link format took the tab (see `resolve`); XDND offers
+            // nothing else but the private type when links are off.
+            ended.set(super::resolve(super::End::Finished, payload.links, true));
             break Ok(());
         }
 
