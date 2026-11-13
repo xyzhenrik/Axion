@@ -40,11 +40,12 @@ pub struct Source {
     /// Axion's own window, which never counts as a target (in-app moves are the tab drag's).
     own: u32,
     busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ended: super::Ended,
 }
 
 impl Source {
-    pub fn connect(own: u32) -> Option<Self> {
-        Some(Self { own, busy: Default::default() })
+    pub fn connect(own: u32, ended: super::Ended) -> Option<Self> {
+        Some(Self { own, busy: Default::default(), ended })
     }
 
     pub fn start(&mut self, payload: Payload, image: Option<Image>) -> bool {
@@ -52,9 +53,9 @@ impl Source {
         if self.busy.swap(true, Ordering::SeqCst) {
             return false;
         }
-        let (own, busy) = (self.own, self.busy.clone());
+        let (own, busy, ended) = (self.own, self.busy.clone(), self.ended.clone());
         let spawned = std::thread::Builder::new().name("axion-dragout".into()).spawn(move || {
-            if let Err(e) = run(own, &payload, image) {
+            if let Err(e) = run(own, &payload, image, &ended) {
                 tracing::warn!("tab drag out (XDND) failed: {e}");
             }
             busy.store(false, Ordering::SeqCst);
@@ -82,6 +83,7 @@ struct Atoms {
     copy: Atom,
     targets: Atom,
     uri_list: Atom,
+    tab: Atom,
     plain_utf8: Atom,
     plain: Atom,
     utf8_string: Atom,
@@ -106,6 +108,7 @@ impl Atoms {
             copy: intern(conn, "XdndActionCopy")?,
             targets: intern(conn, "TARGETS")?,
             uri_list: intern(conn, MIME_URI_LIST)?,
+            tab: intern(conn, super::MIME_TAB)?,
             plain_utf8: intern(conn, MIME_PLAIN_UTF8)?,
             plain: intern(conn, MIME_PLAIN)?,
             utf8_string: intern(conn, "UTF8_STRING")?,
@@ -262,7 +265,12 @@ impl Icon {
     }
 }
 
-fn run(own: u32, payload: &Payload, image: Option<Image>) -> Result<(), Box<dyn std::error::Error>> {
+fn run(
+    own: u32,
+    payload: &Payload,
+    image: Option<Image>,
+    ended: &super::Ended,
+) -> Result<(), Box<dyn std::error::Error>> {
     let (conn, screen_num) = x11rb::connect(None)?;
     let root = conn.setup().roots.get(screen_num).ok_or("no X screen")?.root;
     let atoms = Atoms::new(&conn)?;
@@ -322,6 +330,7 @@ fn run(own: u32, payload: &Payload, image: Option<Image>) -> Result<(), Box<dyn 
         }
 
         if finished {
+            ended.set(super::Outcome::Delivered);
             break Ok(());
         }
 
@@ -368,7 +377,11 @@ fn run(own: u32, payload: &Payload, image: Option<Image>) -> Result<(), Box<dyn 
                     new,
                     source,
                     atoms.enter,
-                    [source, flags, atoms.uri_list, atoms.plain_utf8, atoms.plain],
+                    if payload.links {
+                        [source, flags, atoms.uri_list, atoms.plain_utf8, atoms.plain]
+                    } else {
+                        [source, flags, atoms.tab, 0, 0]
+                    },
                 )?;
             }
             over = now;
@@ -388,9 +401,13 @@ fn run(own: u32, payload: &Payload, image: Option<Image>) -> Result<(), Box<dyn 
                         "drag-out XDND: released over a target that did not accept"
                     );
                     send(&conn, target, source, atoms.leave, [source, 0, 0, 0, 0])?;
+                    ended.set(super::Outcome::NotAccepted);
                     break Ok(());
                 }
-                None => break Ok(()),
+                None => {
+                    ended.set(super::Outcome::NotAccepted);
+                    break Ok(());
+                }
             }
         }
 
@@ -421,9 +438,10 @@ fn answer(
     let property = if request.property == 0 { request.target } else { request.property };
     let mut done = false;
     if request.target == atoms.targets {
-        let list =
+        let all =
             [atoms.targets, atoms.uri_list, atoms.plain_utf8, atoms.plain, atoms.utf8_string, atoms.string];
-        conn.change_property32(PropMode::REPLACE, request.requestor, property, AtomEnum::ATOM, &list)?;
+        let list: &[Atom] = if payload.links { &all } else { &[atoms.targets, atoms.tab] };
+        conn.change_property32(PropMode::REPLACE, request.requestor, property, AtomEnum::ATOM, list)?;
         done = true;
     } else if let Some(bytes) = atoms.mime(request.target).and_then(|mime| data_for(payload, mime)) {
         conn.change_property8(PropMode::REPLACE, request.requestor, property, request.target, &bytes)?;

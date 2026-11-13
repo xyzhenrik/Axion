@@ -165,6 +165,7 @@ fn main() -> Result<()> {
             Some((x.parse().ok()?, y.parse().ok()?))
         }),
         maximized: args.iter().any(|a| a == "--maximized"),
+        new_window: args.iter().any(|a| a == "--new-window"),
         account: args.iter().find_map(|a| a.strip_prefix("--account=")).map(str::to_owned),
         onboarding: args.iter().any(|a| a == "--onboarding"),
         bench_resize: args.iter().any(|a| a == "--bench-resize"),
@@ -199,11 +200,18 @@ fn main() -> Result<()> {
     // process if that takes longer than `window.shutdown_timeout_ms`.
     let pending_swap = app.browser.as_ref().and_then(Browser::pending_swap);
     let quit_started = std::time::Instant::now();
+    let window_profile = app.browser.as_ref().and_then(Browser::window_profile);
     if let Some(mut browser) = app.browser.take() {
         let guard = shutdown::arm(browser.shutdown_limit(), relaunch.clone());
         browser.set_shutdown_guard(guard.clone());
         drop(browser);
         guard.finished();
+    }
+    // An extra window's Chromium data goes with it (Chromium has shut down).
+    if let Some(dir) = window_profile
+        && let Err(e) = std::fs::remove_dir_all(&dir)
+    {
+        tracing::debug!(path = %dir.display(), "removing the window's data failed: {e}");
     }
     tracing::info!(ms = quit_started.elapsed().as_millis() as u64, "shut down");
     // Switching accounts or finishing an update: Axion starts again.
