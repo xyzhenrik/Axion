@@ -307,6 +307,164 @@
     return false;
   }
 
+  // The page's own player API, for a media element, where the page has one. A site player keeps
+  // its own volume / speed / quality state and re-applies it to the <video> (on the next event, the
+  // next play), so setting the element alone is undone and the site's own slider disagrees: the
+  // change has to go through the player. Every adapter method is optional and may throw (the
+  // page's API changes); callers go through `tryCall`. Plain <video> elements have no adapter and
+  // fall back on the element's own properties (volume, playbackRate, textTracks, audioTracks).
+  var YT_QUALITY = { highres: '4320p', hd2880: '2880p', hd2160: '2160p', hd1440: '1440p', hd1080: '1080p',
+    hd720: '720p', large: '480p', medium: '360p', small: '240p', tiny: '144p' };
+  function tryCall(fn, fallback) { try { return fn(); } catch (e) { return fallback; } }
+  function audioTrackList(list, name) {
+    if (!list || !list.length || list.length < 2) return null;
+    var labels = [], index = 0;
+    for (var i = 0; i < list.length; i++) {
+      var t = list[i];
+      labels.push(name ? name(t, i) : (t.label || t.language || ('Track ' + (i + 1))));
+      if (t.enabled) index = i;
+    }
+    return { labels: labels, index: index };
+  }
+  function ytApi(yt) {
+    var levels = function () {
+      var l = yt.getAvailableQualityLevels ? yt.getAvailableQualityLevels() : null;
+      if (!l || !l.length) return null;
+      return ['auto'].concat(l.filter(function (q) { return q !== 'auto' && q !== 'unknown'; }));
+    };
+    var tracks = function () { return yt.getAvailableAudioTracks ? yt.getAvailableAudioTracks() : null; };
+    return {
+      volume: function () { return [yt.getVolume() / 100, !!yt.isMuted()]; },
+      setVolume: function (v) { yt.setVolume(Math.round(v * 100)); },
+      setMuted: function (m) { if (m) yt.mute(); else yt.unMute(); },
+      rates: function () { return yt.getAvailablePlaybackRates ? yt.getAvailablePlaybackRates() : []; },
+      setRate: function (r) { yt.setPlaybackRate(r); },
+      qualities: function () {
+        var ids = levels();
+        if (!ids || ids.length < 2) return null;
+        var chosen = yt.__axQuality || 'auto';
+        return { labels: ids.map(function (q) { return q === 'auto' ? 'Auto' : (YT_QUALITY[q] || q); }),
+          index: Math.max(0, ids.indexOf(chosen)) };
+      },
+      setQuality: function (i) {
+        var ids = levels();
+        var q = ids && ids[i];
+        if (!q) return;
+        yt.__axQuality = q;
+        // `auto` hands the choice back to the player; a level is pinned as a one-level range.
+        if (q === 'auto') { tryCall(function () { yt.setPlaybackQualityRange('auto', 'auto'); }); }
+        else tryCall(function () { yt.setPlaybackQualityRange(q, q); });
+        tryCall(function () { yt.setPlaybackQuality(q); });
+      },
+      captions: function () {
+        tryCall(function () {
+          if (yt.loadModule && !yt.__axCc) { yt.__axCc = 1; yt.loadModule('captions'); }
+        });
+        var list = yt.getOption && yt.getOption('captions', 'tracklist');
+        if (!list || !list.length) return null;
+        var cur = yt.getOption('captions', 'track');
+        var index = -1;
+        for (var i = 0; i < list.length; i++) {
+          if (cur && cur.languageCode && list[i].languageCode === cur.languageCode &&
+            (!cur.vss_id || cur.vss_id === list[i].vss_id)) index = i;
+        }
+        return { labels: list.map(function (t) { return t.displayName || t.languageName || t.languageCode; }),
+          index: index };
+      },
+      setCaption: function (i) {
+        var list = yt.getOption('captions', 'tracklist') || [];
+        if (i < 0 || !list[i]) { yt.setOption('captions', 'track', {}); }
+        else yt.setOption('captions', 'track', list[i]);
+      },
+      audio: function () {
+        var l = tracks();
+        if (!l || l.length < 2) return null;
+        var cur = yt.getAudioTrack && yt.getAudioTrack();
+        var index = 0;
+        var labels = l.map(function (t, i) {
+          if (cur && (cur === t || (cur.id && cur.id === t.id))) index = i;
+          var info = t.getLanguageInfo && t.getLanguageInfo();
+          return (info && (info.getName ? info.getName() : info.name)) || t.name || t.id || ('Track ' + (i + 1));
+        });
+        return { labels: labels, index: index };
+      },
+      setAudio: function (i) { var l = tracks(); if (l && l[i]) yt.setAudioTrack(l[i]); }
+    };
+  }
+  function jwApi(jw) {
+    return {
+      volume: function () { return [jw.getVolume() / 100, !!jw.getMute()]; },
+      setVolume: function (v) { jw.setVolume(Math.round(v * 100)); },
+      setMuted: function (m) { jw.setMute(m); },
+      setRate: function (r) { if (jw.setPlaybackRate) jw.setPlaybackRate(r); },
+      qualities: function () {
+        var l = jw.getQualityLevels && jw.getQualityLevels();
+        if (!l || l.length < 2) return null;
+        return { labels: l.map(function (q) { return q.label; }), index: Math.max(0, jw.getCurrentQuality()) };
+      },
+      setQuality: function (i) { jw.setCurrentQuality(i); },
+      captions: function () {
+        // JW Player lists "Off" first; Axion's list leaves it out.
+        var l = jw.getCaptionsList && jw.getCaptionsList();
+        if (!l || l.length < 2) return null;
+        return { labels: l.slice(1).map(function (c) { return c.label; }), index: jw.getCurrentCaptions() - 1 };
+      },
+      setCaption: function (i) { jw.setCurrentCaptions(i + 1); },
+      audio: function () {
+        var l = jw.getAudioTracks && jw.getAudioTracks();
+        if (!l || l.length < 2) return null;
+        return { labels: l.map(function (t) { return t.name || t.language || t.label; }),
+          index: Math.max(0, jw.getCurrentAudioTrack()) };
+      },
+      setAudio: function (i) { jw.setCurrentAudioTrack(i); }
+    };
+  }
+  function vjsApi(p) {
+    return {
+      volume: function () { return [p.volume(), !!p.muted()]; },
+      setVolume: function (v) { p.volume(v); },
+      setMuted: function (m) { p.muted(m); },
+      rates: function () { return p.playbackRates ? p.playbackRates() : []; },
+      setRate: function (r) { p.playbackRate(r); },
+      audio: function () { return audioTrackList(p.audioTracks && p.audioTracks()); },
+      setAudio: function (i) { var l = p.audioTracks(); if (l && l[i]) l[i].enabled = true; }
+    };
+  }
+  function hlsApi(h) {
+    return {
+      qualities: function () {
+        var l = h.levels;
+        if (!l || l.length < 2) return null;
+        var labels = ['Auto'].concat(l.map(function (v) {
+          return v.height ? v.height + 'p' : Math.round((v.bitrate || 0) / 1000) + ' kbps';
+        }));
+        return { labels: labels, index: h.autoLevelEnabled ? 0 : h.currentLevel + 1 };
+      },
+      setQuality: function (i) { h.currentLevel = i - 1; },
+      audio: function () {
+        var l = h.audioTracks;
+        if (!l || l.length < 2) return null;
+        return { labels: l.map(function (t, i) { return t.name || t.lang || ('Track ' + (i + 1)); }), index: h.audioTrack };
+      },
+      setAudio: function (i) { h.audioTrack = i; }
+    };
+  }
+  function siteApi(el) {
+    return tryCall(function () {
+      var yt = closestDeep(el, '.html5-video-player');
+      if (yt && typeof yt.getVolume === 'function' && typeof yt.setVolume === 'function') return ytApi(yt);
+      var h = window.__axionHls;
+      var api = h && h.media === el ? hlsApi(h) : null;
+      var jw = typeof window.jwplayer === 'function' ? window.jwplayer() : null;
+      if (jw && typeof jw.setVolume === 'function' && jw.getContainer && jw.getContainer().contains(el)) {
+        return jwApi(jw);
+      }
+      var vjs = closestDeep(el, '.video-js');
+      if (vjs && vjs.player && typeof vjs.player.volume === 'function') return vjsApi(vjs.player);
+      return api;
+    }, null);
+  }
+
   function describe(el) {
     var r = el.getBoundingClientRect();
     var buffered = 0;
@@ -315,8 +473,13 @@
         if (el.buffered.start(i) <= el.currentTime + 0.5) buffered = Math.max(buffered, el.buffered.end(i));
       }
     } catch (e) {}
+    var api = siteApi(el);
     var captions = [], caption = -1;
-    if (el.textTracks) {
+    var siteCaptions = api && api.captions ? tryCall(api.captions, null) : null;
+    if (siteCaptions) {
+      siteCaptions.labels.forEach(function (label, i) { captions.push({ index: i, label: label }); });
+      caption = siteCaptions.index;
+    } else if (el.textTracks) {
       for (var j = 0; j < el.textTracks.length; j++) {
         var t = el.textTracks[j];
         if (t.kind !== 'subtitles' && t.kind !== 'captions') continue;
@@ -324,6 +487,11 @@
         if (t.mode === 'showing') caption = j;
       }
     }
+    var choices = function (list) { return list ? list.labels.map(function (label) { return { label: String(label) }; }) : []; };
+    var siteQuality = api && api.qualities ? tryCall(api.qualities, null) : null;
+    var siteAudio = (api && api.audio ? tryCall(api.audio, null) : null) || audioTrackList(el.audioTracks);
+    var siteVolume = api && api.volume ? tryCall(api.volume, null) : null;
+    var siteRates = api && api.rates ? tryCall(api.rates, []) : [];
     return {
       id: el.__axId, kind: el.tagName === 'VIDEO' ? 'video' : 'audio',
       x: r.left, y: r.top, w: r.width, h: r.height, vw: el.videoWidth || 0, vh: el.videoHeight || 0,
@@ -332,8 +500,12 @@
       duration: isFinite(el.duration) ? el.duration : 0, live: isLive(el),
       preview: isPreview(el),
       loading: !el.ended && !el.error && el.readyState < 3 && (!el.paused || el.networkState === 2),
-      volume: el.volume, muted: el.muted, rate: el.playbackRate, buffered: buffered,
+      volume: siteVolume ? siteVolume[0] : el.volume, muted: siteVolume ? siteVolume[1] : el.muted,
+      rate: el.playbackRate, buffered: buffered,
       captions: captions, caption: caption, native: !!el.__axNative,
+      qualities: choices(siteQuality), quality: siteQuality ? siteQuality.index : 0,
+      audio_tracks: choices(siteAudio), audio_track: siteAudio ? siteAudio.index : 0,
+      rates: siteRates || [],
       trusted: TRUSTED,
       src: el.currentSrc || el.src || '', poster: el.poster || '', frame: location.href,
       fullscreen: !!document.fullscreenElement &&
@@ -481,7 +653,8 @@
   function apply(el, c) {
     var v = c.value;
     // The user's volume controls: this is their video now, not a hover preview.
-    if (c.action === 'volume' || c.action === 'mute') el.__axTouched = true;
+    if (!c.quiet && (c.action === 'volume' || c.action === 'mute')) el.__axTouched = true;
+    var api = siteApi(el);
     switch (c.action) {
       case 'play': holdUntil = 0; ownPlay = true; try { el.play(); } finally { ownPlay = false; } break;
       case 'pause': el.pause(); break;
@@ -496,11 +669,31 @@
         break;
       case 'seek': el.currentTime = Math.max(0, v); break;
       case 'skip': el.currentTime = Math.max(0, el.currentTime + v); break;
-      case 'volume': el.volume = Math.min(1, Math.max(0, v)); if (v > 0) el.muted = false; break;
-      case 'mute': el.muted = !!v; break;
-      case 'rate': el.playbackRate = v; break;
+      case 'volume':
+        v = Math.min(1, Math.max(0, v));
+        el.volume = v;
+        if (v > 0) el.muted = false;
+        // The site's own player keeps its volume (and would put its own back on the element).
+        if (api && api.setVolume) tryCall(function () { api.setVolume(v); if (v > 0 && api.setMuted) api.setMuted(false); });
+        break;
+      case 'mute':
+        el.muted = !!v;
+        if (api && api.setMuted) tryCall(function () { api.setMuted(!!v); });
+        break;
+      case 'rate':
+        el.playbackRate = v;
+        if (api && api.setRate) tryCall(function () { api.setRate(v); });
+        break;
       case 'caption':
+        if (api && api.captions && tryCall(api.captions, null)) { tryCall(function () { api.setCaption(v); }); break; }
         for (var i = 0; i < el.textTracks.length; i++) el.textTracks[i].mode = (i === v) ? 'showing' : 'disabled';
+        break;
+      case 'quality': if (api && api.setQuality) tryCall(function () { api.setQuality(v); }); break;
+      case 'audiotrack':
+        if (api && api.setAudio && tryCall(api.audio, null)) { tryCall(function () { api.setAudio(v); }); break; }
+        if (el.audioTracks) {
+          for (var k = 0; k < el.audioTracks.length; k++) el.audioTracks[k].enabled = (k === v);
+        }
         break;
       case 'takeover': setTakeover(el, !!v); break;
       case 'probe':
@@ -543,8 +736,19 @@
     return n;
   }
 
+  // The page's volume: every media element of this frame and, by message, of the child frames
+  // (the tab's volume slider). Previews are not marked as touched by it.
+  function setAllVolume(c) {
+    var one = { id: '', action: 'volume', value: c.value, quiet: true };
+    media.forEach(function (el) { if (!isCall(el)) apply(el, one); });
+    children.forEach(function (players, win) {
+      try { win.postMessage({ s: SECRET, k: 'cmd', cmd: c }, '*'); } catch (e) {}
+    });
+  }
+
   function cmd(c) {
     if (c.action === 'pauseall') { pauseAll(1); schedule(); return; }
+    if (c.id === '*' && c.action === 'volume') { setAllVolume(c); return; }
     if (c.action === 'prev' || c.action === 'next') {
       var name = c.action === 'prev' ? 'previoustrack' : 'nexttrack';
       var h = handlers[name];

@@ -2644,6 +2644,15 @@ pub struct Media {
     pub volume_step: f32,
     /// The speed button cycles through these.
     pub playback_speeds: Vec<f32>,
+    /// The volume (0-1) a silent video (volume 0) gets back when it is unmuted: unmuting at
+    /// volume 0 would otherwise stay silent.
+    pub unmute_volume: f32,
+    /// The most entries the player's menus (captions, quality, audio) list at once; the active
+    /// entry is always kept.
+    pub menu_max_entries: usize,
+    /// A speaker in the address field of a tab that plays sound opens a volume slider for that
+    /// tab. Off: the speaker mutes and unmutes the tab right away.
+    pub tab_volume_slider: bool,
     /// Decode video on the GPU (VA-API). Needs `hardware.enabled`; shown in Settings › Media and
     /// Settings › Hardware (applies after a restart).
     pub hardware_decoding: bool,
@@ -2766,6 +2775,9 @@ impl Default for Media {
             skip_seconds: 10.0,
             volume_step: 0.1,
             playback_speeds: vec![1.0, 1.25, 1.5, 2.0, 0.5, 0.75],
+            unmute_volume: 0.5,
+            menu_max_entries: 12,
+            tab_volume_slider: true,
             hardware_decoding: true,
             desktop_integration: true,
             pip_lock_aspect: true,

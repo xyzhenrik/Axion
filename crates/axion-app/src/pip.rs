@@ -1076,7 +1076,7 @@ impl PipWindow {
             PipControl::SkipBack => Action::Skip(-skip),
             PipControl::SkipForward => Action::Skip(skip),
             PipControl::PlayPause => Action::Toggle,
-            PipControl::Mute => Action::Mute(!player.muted),
+            PipControl::Mute => crate::player::mute_action(&player, config),
         };
         Some(PipOutcome::Command(view, Command::new(&player.id, action)))
     }

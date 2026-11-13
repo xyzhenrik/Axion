@@ -134,6 +134,9 @@ ask_where_to_save = false
 | `tabs.max_frame_rate_cap` | Following the display, pages draw at most this many frames per second (0: no cap). | `120` |
 | `media.skip_seconds` | How far the skip buttons jump. | `10` |
 | `media.playback_speeds` | The speeds the speed button cycles through. | `[1.0, 1.25, 1.5, 2.0, 0.5, 0.75]` |
+| `media.unmute_volume` | Volume a silent (volume 0) video gets back when unmuted. | `0.5` |
+| `media.menu_max_entries` | Most entries the player menus (captions, quality, audio) list at once. | `12` |
+| `media.tab_volume_slider` | The speaker in the address field of a tab with sound opens a volume slider (off: it just mutes). | `true` |
 | `media.pip_lock_aspect` | The Picture in Picture window keeps the video's shape when resized. | `true` |
 | `media.pip_min_width` | Narrowest the Picture in Picture window can be made, in pixels. | `272` |
 | `media.pip_max_width` | Widest it can be made, in pixels. | `1280` |
