@@ -295,6 +295,9 @@ pub struct Browser {
     circuit_refreshed: Instant,
     /// The tab volume slider, from the speaker in the address field.
     volume_popover: VolumePopover,
+    /// The same popover as a glass overlay over the window, for the `media_menu` key while the
+    /// address bar is hidden (page fullscreen).
+    media_menu: VolumePopover,
     /// What the address field's network chip shows now.
     chip_shown: Option<crate::network::ChipState>,
     /// The file chooser for WireGuard configs.
@@ -948,7 +951,15 @@ impl Browser {
         let shields_popover = ShieldsPopover::build(&mut ui, chrome.bar_node());
         let network_popover = NetworkPopover::build(&mut ui, chrome.bar_node());
         let circuit_popover = CircuitPopover::build(&mut ui, chrome.bar_node());
-        let volume_popover = VolumePopover::build(&mut ui, chrome.bar_node());
+        let volume_popover =
+            VolumePopover::build(&mut ui, chrome.bar_node(), crate::action_ids::VOLUME_POPOVER, false);
+        let ui_root = ui.root();
+        let media_menu = VolumePopover::build(
+            &mut ui,
+            ui_root,
+            crate::action_ids::VOLUME_POPOVER + crate::volume_popover::SPAN,
+            true,
+        );
         let reading = reading::ReadingUi::build(&mut ui, chrome.bar_node(), &profile, &config);
         let downloads_popover = DownloadsPopover::build(&mut ui, chrome.bar_node());
         // The popup's card first: the extensions list is drawn above it.
@@ -1065,6 +1076,7 @@ impl Browser {
             network_popover,
             circuit_popover,
             volume_popover,
+            media_menu,
             circuit_refreshed: Instant::now(),
             chip_shown: None,
             conf_chooser: crate::network::ConfChooser::default(),
@@ -1650,6 +1662,7 @@ impl Browser {
             Action::ToggleReader => self.toggle_reader(),
             Action::TranslatePage => self.translate_page_action(),
             Action::ToggleNetwork => self.toggle_network_for_site(),
+            Action::MediaMenu => self.open_media_menu(),
             Action::FocusAddressBar => self.edit_address(),
             Action::NewTab => {
                 let home = self.config.general.effective_homepage().to_owned();
@@ -2362,9 +2375,15 @@ impl Browser {
             axion_media::Message::State(media) => {
                 self.playlist_tab_media(view, &media);
                 let playing = media.primary().is_some_and(axion_media::Player::is_playing);
+                let menu_wanted = self.config.media.tab_media_menu;
                 if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) {
                     let audible = media.is_audible();
                     if audible != tab.playing_media {
+                        self.tabs_changed = true;
+                    }
+                    if volume::page_offers(menu_wanted, tab.media.as_ref())
+                        != volume::page_offers(menu_wanted, Some(&media))
+                    {
                         self.tabs_changed = true;
                     }
                     tab.playing_media = audible;
@@ -4359,7 +4378,9 @@ impl Browser {
                     let Some(control) = PlayerControl::from_id(action) else { continue };
                     self.player_control(control);
                 }
-                UiEvent::ValueChanged { node, value } if node == self.volume_popover.slider() => {
+                UiEvent::ValueChanged { node, value }
+                    if node == self.volume_popover.slider() || node == self.media_menu.slider() =>
+                {
                     self.set_tab_volume(value);
                 }
                 UiEvent::ValueChanged { node, value } if node == self.player.volume() => {
@@ -4532,9 +4553,13 @@ impl Browser {
                         None => {}
                     }
                 }
-                UiEvent::Clicked { action, .. } if self.volume_popover.action(action).is_some() => {
-                    if let Some(action) = self.volume_popover.action(action) {
-                        self.volume_popover_action(action);
+                UiEvent::Clicked { action, .. }
+                    if self.volume_popover.action(action).is_some()
+                        || self.media_menu.action(action).is_some() =>
+                {
+                    let overlay = self.media_menu.action(action);
+                    if let Some(action) = self.volume_popover.action(action).or(overlay) {
+                        self.volume_popover_action(action, overlay.is_some());
                     }
                 }
                 UiEvent::Clicked { action, .. } if self.circuit_popover.action(action).is_some() => {
@@ -5528,6 +5553,7 @@ impl Browser {
             || self.shields_popover.is_open()
             || self.circuit_popover.is_open()
             || self.volume_popover.is_open()
+            || self.media_menu.is_open()
             || self.reading.popovers_open()
             || self.downloads_popover.is_open()
             || self.extensions_popover.is_open()
@@ -7010,6 +7036,10 @@ impl Browser {
             self.volume_popover.close(&mut self.ui, &self.config);
             return;
         }
+        if pressed && self.media_menu.is_open() && !self.media_menu.contains(&self.ui, p) {
+            self.media_menu.close(&mut self.ui, &self.config);
+            return;
+        }
         if pressed
             && self.circuit_popover.is_open()
             && !self.circuit_popover.contains(&self.ui, p)
@@ -7327,9 +7357,11 @@ impl Browser {
             self.shields_popover.close(&mut self.ui, &self.config);
             return false;
         }
-        if pressed && self.volume_popover.is_open() && input::key(event) == Some(Key::Named("Escape".into()))
+        if pressed
+            && (self.volume_popover.is_open() || self.media_menu.is_open())
+            && input::key(event) == Some(Key::Named("Escape".into()))
         {
-            self.volume_popover.close(&mut self.ui, &self.config);
+            self.close_media_popovers();
             return false;
         }
         if pressed && self.circuit_popover.is_open() && input::key(event) == Some(Key::Named("Escape".into()))
@@ -7576,9 +7608,11 @@ impl Browser {
             self.chrome.set_normal_count(normal_count);
             self.start_close_animations();
             self.chrome.sync_tabs(&mut self.ui, &self.tabs, &self.parked, &self.favicons);
+            // The speaker shows for sound, a muted tab, or a player with something to choose.
             let audio = self.tabs.active().map_or((false, false), |t| (t.playing_media, t.muted));
-            self.chrome.set_audio(&mut self.ui, audio.0, audio.1);
-            if !(audio.0 || audio.1) {
+            let offers = self.tab_media_offers();
+            self.chrome.set_audio(&mut self.ui, audio.0 || offers, audio.1);
+            if !(audio.0 || audio.1 || offers) {
                 self.volume_popover.close(&mut self.ui, &self.config);
             }
             let capture = self.tabs.active().map(|t| t.capture).unwrap_or_default();
@@ -7814,6 +7848,8 @@ impl Browser {
                 "network-popover" => self.toggle_network_popover(),
                 "circuit-popover" => self.toggle_circuit_popover(),
                 "volume-popover" => self.audio_button_clicked(),
+                "media-menu" => self.open_media_menu(),
+                "media-menu-overlay" => self.open_media_menu_in(true),
                 "data-settings" => {
                     self.settings.set_category(Category::Data);
                     self.run(Action::OpenSettings);
@@ -8674,6 +8710,7 @@ impl Browser {
         self.network_popover.animate(&mut self.ui, dt);
         self.circuit_popover.animate(&mut self.ui, dt);
         self.volume_popover.animate(&mut self.ui, dt);
+        self.media_menu.animate(&mut self.ui, dt);
         self.refresh_volume_popover();
         self.downloads_popover.animate(&mut self.ui, dt);
         self.extensions_popover.animate(&mut self.ui, dt);

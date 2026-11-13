@@ -97,6 +97,9 @@ pub enum Action {
     MinimizeWindow,
     /// Maximizes the window, or restores it.
     ToggleMaximize,
+    /// Opens the tab's media popover (volume, quality, captions, audio, speed) as a glass overlay:
+    /// the way to the page player's functions while the address bar is hidden (page fullscreen).
+    MediaMenu,
     // Media keys: only while a video plays fullscreen with Axion's controls, so plain keys
     // like Space keep reaching the page otherwise.
     MediaPlayPause,
@@ -184,6 +187,7 @@ const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::CloseWindow, "close_window"),
     (Action::MinimizeWindow, "minimize_window"),
     (Action::ToggleMaximize, "toggle_maximize"),
+    (Action::MediaMenu, "media_menu"),
     (Action::MediaPlayPause, "media_play_pause"),
     (Action::MediaSeekBack, "media_seek_back"),
     (Action::MediaSeekForward, "media_seek_forward"),
@@ -465,6 +469,7 @@ fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
     bind(Action::ToggleFullscreen, &["F11"]);
     bind(Action::DevTools, &["F12", "Ctrl+Shift+I"]);
     bind(Action::DevToolsConsole, &["Ctrl+Shift+J"]);
+    bind(Action::MediaMenu, &["Ctrl+Shift+M"]);
     bind(Action::ViewSource, &["Ctrl+U"]);
     bind(Action::Print, &["Ctrl+P"]);
     bind(Action::Screenshot, &["Ctrl+Shift+S"]);
