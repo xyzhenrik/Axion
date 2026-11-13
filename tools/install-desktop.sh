@@ -63,7 +63,7 @@ esc=${esc//\"/\\\\\"}
 esc=${esc//\`/\\\\\`}
 esc=${esc//\$/\\\\\$}
 esc=${esc//%/%%}
-EXEC_LINE="Exec=\"$esc\" %U" awk '/^Exec=/ {print ENVIRON["EXEC_LINE"]; next} {print}' \
+EXEC_LINE="Exec=\"$esc\" %U" WIN_LINE="Exec=\"$esc\" --new-window" awk '/^Exec=axion --new-window/ {print ENVIRON["WIN_LINE"]; next} /^Exec=/ {print ENVIRON["EXEC_LINE"]; next} {print}' \
   "$root/assets/axion.desktop" >"$apps/axion.desktop"
 refresh
 

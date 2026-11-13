@@ -4762,6 +4762,7 @@ fn shortcut_actions() -> Vec<KeyAction> {
     use KeyAction::*;
     vec![
         NewTab,
+        NewWindow,
         CloseTab,
         ReopenClosedTab,
         SearchTabs,
@@ -4817,8 +4818,8 @@ fn shortcut_actions() -> Vec<KeyAction> {
 pub(crate) fn shortcut_group(action: KeyAction) -> &'static str {
     use KeyAction::*;
     match action {
-        NewTab | CloseTab | ReopenClosedTab | SearchTabs | NextTab | PreviousTab | PinTab | TabOverview
-        | SelectTab(_) | SelectLastTab => tr("Tabs"),
+        NewTab | NewWindow | CloseTab | ReopenClosedTab | SearchTabs | NextTab | PreviousTab | PinTab
+        | TabOverview | SelectTab(_) | SelectLastTab => tr("Tabs"),
         FocusAddressBar | Back | Forward | Reload | HardReload => tr("Navigation"),
         Find | FindNext | FindPrevious | ZoomIn | ZoomOut | ZoomReset | Paste | PastePlainText | Print
         | Screenshot => tr("Page"),
@@ -4842,6 +4843,7 @@ fn shortcut_source_name(action: KeyAction) -> &'static str {
     use KeyAction::*;
     match action {
         NewTab => tr_mark("New tab"),
+        NewWindow => tr_mark("New window"),
         CloseTab => tr_mark("Close tab"),
         ReopenClosedTab => tr_mark("Reopen closed tab"),
         SearchTabs => tr_mark("Search tabs"),

@@ -135,6 +135,16 @@ pub struct General {
     /// the running window of the same account and exits, instead of starting a second browser
     /// on the same profile. Off: every launch tries to start its own browser.
     pub single_instance: bool,
+    /// A link handed over by another launch while this window is fullscreen opens in a new
+    /// window instead of ending the fullscreen with a new tab.
+    pub fullscreen_link_new_window: bool,
+    /// A second `axion` launch (`axion URL`, a link from another app) always opens a new window
+    /// instead of a tab in the running one. Off: a new tab (a new window only in fullscreen,
+    /// see `fullscreen_link_new_window`).
+    pub launch_new_window: bool,
+    /// A launch without any URL (the task bar's or launcher's plain Axion entry) while Axion is
+    /// already running opens a new window: a minimised window cannot be raised on Wayland.
+    pub launch_empty_new_window: bool,
     /// History and Downloads open as glass sheets over the window (like Settings and
     /// Passwords). Off: they are lists in the sidebar.
     pub list_sheets: bool,
@@ -242,6 +252,9 @@ impl Default for General {
             default_browser_hint: true,
             restart_hint_pill: true,
             single_instance: true,
+            fullscreen_link_new_window: true,
+            launch_new_window: false,
+            launch_empty_new_window: true,
             list_sheets: true,
             context_menus: true,
         }
@@ -2522,8 +2535,12 @@ pub struct Tabs {
     #[serde(alias = "keep_widths_while_closing")]
     pub keep_width_while_closing: bool,
     /// Dragging a tab out of the window into another app drops its link there (a text field gets
-    /// the address).
+    /// the address). Off (default): other apps get nothing to paste, so letting go outside Axion
+    /// is free for `drag_out_new_window`.
     pub drag_out_links: bool,
+    /// A tab dragged out of the window and dropped where nothing takes it (the desktop, an app
+    /// without a matching drop target) opens in a new Axion window.
+    pub drag_out_new_window: bool,
     /// A dragged tab counts as leaving the window once the pointer is this far outside it
     /// (logical px).
     pub drag_out_distance: f32,
@@ -2574,7 +2591,8 @@ impl Default for Tabs {
             drag_threshold: 6.0,
             close_animation: true,
             keep_width_while_closing: false,
-            drag_out_links: true,
+            drag_out_links: false,
+            drag_out_new_window: true,
             drag_out_distance: 12.0,
             drag_out_image: true,
             drag_out_image_width: 200.0,

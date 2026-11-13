@@ -49,6 +49,8 @@ struct State {
     drag: Option<(WlDataSource, Payload)>,
     /// The picture beside the pointer during that drag.
     icon: Option<DragIcon>,
+    /// Where the drag's outcome goes.
+    ended: super::Ended,
 }
 
 impl State {
@@ -100,7 +102,7 @@ fn lock(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
 
 impl Source {
     /// Joins winit's connection; `None` without a seat, pointer or data device manager.
-    pub fn connect(display: NonNull<c_void>, surface: NonNull<c_void>) -> Option<Self> {
+    pub fn connect(display: NonNull<c_void>, surface: NonNull<c_void>, ended: super::Ended) -> Option<Self> {
         // SAFETY: `display` is the `wl_display` of the window's connection (from its raw display
         // handle). winit keeps it open for as long as the window exists, and this `Source` is
         // owned by the browser that owns the window.
@@ -121,7 +123,7 @@ impl Source {
         let device = manager.get_data_device(&seat, &qh, ());
         let compositor: Option<WlCompositor> = globals.bind(&qh, 1..=6, ()).ok();
         let shm: Option<WlShm> = globals.bind(&qh, 1..=1, ()).ok();
-        let mut state = State::default();
+        let mut state = State { ended, ..State::default() };
         // The seat tells its capabilities, which makes it hand out the pointer.
         queue
             .roundtrip(&mut state)
@@ -185,7 +187,12 @@ impl Source {
             "tab drag out (Wayland): starting wl_data_device.start_drag"
         );
         let source = self.manager.create_data_source(&self.qh, ());
-        for mime in super::offered_mimes(&[MIME_PLAIN_UTF8, MIME_PLAIN, MIME_URI_LIST, MIME_MOZ_URL]) {
+        let defaults: &[&str] = if payload.links {
+            &[MIME_PLAIN_UTF8, MIME_PLAIN, MIME_URI_LIST, MIME_MOZ_URL, super::MIME_TAB]
+        } else {
+            &[super::MIME_TAB]
+        };
+        for mime in super::offered_mimes(defaults) {
             tracing::debug!(%mime, "drag-out source: offer");
             source.offer(mime);
         }
@@ -438,12 +445,14 @@ impl Dispatch<WlDataSource, ()> for State {
             // Dropped on nothing, or the compositor refused/ended it: the drag is over.
             wl_data_source::Event::Cancelled => {
                 tracing::debug!("drag-out source: cancelled");
+                state.ended.set(super::Outcome::NotAccepted);
                 let _ = state.end_drag();
                 source.destroy();
             }
             // The target took the data and is done with it.
             wl_data_source::Event::DndFinished => {
                 tracing::debug!("drag-out source: dnd_finished (the drop was received)");
+                state.ended.set(super::Outcome::Delivered);
                 let _ = state.end_drag();
                 source.destroy();
             }

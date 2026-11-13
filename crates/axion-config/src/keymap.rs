@@ -27,6 +27,8 @@ use crate::ConfigError;
 pub enum Action {
     FocusAddressBar,
     NewTab,
+    /// Open another Axion window.
+    NewWindow,
     CloseTab,
     ReopenClosedTab,
     NextTab,
@@ -137,6 +139,7 @@ impl Action {
 const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::FocusAddressBar, "focus_address_bar"),
     (Action::NewTab, "new_tab"),
+    (Action::NewWindow, "new_window"),
     (Action::CloseTab, "close_tab"),
     (Action::ReopenClosedTab, "reopen_closed_tab"),
     (Action::NextTab, "next_tab"),
@@ -423,6 +426,7 @@ fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
     bind(Action::FocusAddressBar, &["Alt+D", "F6"]);
     bind(Action::CommandPalette, &["Ctrl+K"]);
     bind(Action::NewTab, &["Alt+T"]);
+    bind(Action::NewWindow, &["Ctrl+N"]);
     bind(Action::CloseTab, &["Alt+Q"]);
     bind(Action::ReopenClosedTab, &["Alt+Shift+T"]);
     bind(Action::NextTab, &["Alt+Down", "Alt+PageDown", "Ctrl+Tab"]);
