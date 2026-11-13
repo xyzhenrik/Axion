@@ -125,11 +125,10 @@ icons! {
     Pin => "M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
     Minus => "M5 12h14",
     // The window zoom button: two triangles in opposite corners, right angles outward (zoom in)
-    // or at the centre (restore). The gap between the two triangles is the same in both: the
-    // right-angle corners of restore sit 1.2 off the centre on each axis, and the hypotenuses of
-    // zoom (x+y = 21.6 and 26.4) are the same perpendicular distance apart.
-    ZoomArrows => "M1.8 1.8h18L1.8 19.8zM22.2 22.2h-18l18-18z",
-    RestoreArrows => "M11.4 11.4H1.8l9.6-9.6zM12.6 12.6h9.6l-9.6 9.6z",
+    // or at the centre (restore). One triangle shape and gap: restore is zoom with each triangle
+    // rotated by 180 degrees in place.
+    ZoomArrows => "M1.2 1.2h9.6L1.2 10.8zM22.8 22.8h-9.6l9.6-9.6z",
+    RestoreArrows => "M10.8 10.8H1.2l9.6-9.6zM13.2 13.2h9.6l-9.6 9.6z",
     // The window buttons' glyphs: bold, drawn at a fixed weight (see `Drawing`).
     WindowClose => "M5.4 5.4 18.6 18.6M18.6 5.4 5.4 18.6",
     WindowMinimize => "M3.8 12h16.4",
