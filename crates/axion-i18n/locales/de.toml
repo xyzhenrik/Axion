@@ -310,6 +310,7 @@
 
 # crates/axion-app/src/player.rs
 "Playback Speed" = "Wiedergabegeschwindigkeit"
+"Speed" = "Tempo"
 
 # crates/axion-app/src/playlist.rs
 "Can’t be downloaded — it can only be streamed" = "Kann nicht heruntergeladen werden – nur Streaming möglich"
@@ -477,6 +478,7 @@
 "Media faster" = "Medien schneller"
 "Media fullscreen" = "Medien-Vollbild"
 "Media mute" = "Medien stummschalten"
+"Media options" = "Medien-Optionen"
 "Media play pause" = "Medien abspielen/pausieren"
 "Media seek back" = "Medien zurückspringen"
 "Media seek forward" = "Medien vorspringen"

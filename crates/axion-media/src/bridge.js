@@ -189,6 +189,10 @@
     if (el.textTracks && el.textTracks.addEventListener) {
       ['addtrack', 'removetrack', 'change'].forEach(function (t) { el.textTracks.addEventListener(t, schedule); });
     }
+    ['audioTracks', 'videoTracks'].forEach(function (name) {
+      var list = el[name];
+      if (list && list.addEventListener) ['addtrack', 'removetrack', 'change'].forEach(function (t) { list.addEventListener(t, schedule); });
+    });
     schedule();
   }
 
@@ -481,19 +485,292 @@
       setAudio: function (i) { h.audioTrack = i; }
     };
   }
+  // ---- Generic, site-independent sources of quality levels and audio tracks ----
+  // None of these depends on the page's address: a player library's instance (hls.js, dash.js,
+  // Shaka, video.js, Plyr) found by hooking the library when it loads, by its element, or by
+  // looking for its shape among the page's globals; the media element's own `videoTracks` /
+  // `audioTracks`; or several `<source>` children that differ in resolution. An entry is
+  // reported only when the source lists more than one choice (see `choose`).
+  function looks(o, k) { return !!o && (typeof o === 'object' || typeof o === 'function') && typeof o[k] === 'function'; }
+  function langName(code) {
+    return tryCall(function () { return new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }).of(code) || code; }, code);
+  }
+  function bitrateLabel(v) {
+    if (v.height) return v.height + 'p';
+    var b = v.bitrate || v.bandwidth || 0;
+    return Math.round((b > 10000 ? b / 1000 : b)) + ' kbps';
+  }
+  function dashApi(p) {
+    var auto = function (on) { p.updateSettings({ streaming: { abr: { autoSwitchBitrate: { video: on } } } }); };
+    return {
+      name: 'dash.js',
+      qualities: function () {
+        var l = p.getBitrateInfoListFor('video');
+        if (!l || l.length < 2) return null;
+        var on = tryCall(function () { return p.getSettings().streaming.abr.autoSwitchBitrate.video; }, true);
+        return { labels: ['Auto'].concat(l.map(bitrateLabel)), index: on ? 0 : p.getQualityFor('video') + 1 };
+      },
+      setQuality: function (i) { if (i === 0) auto(true); else { auto(false); p.setQualityFor('video', i - 1); } },
+      audio: function () {
+        var l = p.getTracksFor('audio');
+        if (!l || l.length < 2) return null;
+        var cur = p.getCurrentTrackFor('audio'), index = 0;
+        var labels = l.map(function (t, i) {
+          if (cur && (t === cur || (t.id === cur.id && t.index === cur.index))) index = i;
+          var lab = t.labels && t.labels[0];
+          return (lab && (lab.text || lab)) || (t.lang && langName(t.lang)) || ('Track ' + (i + 1));
+        });
+        return { labels: labels, index: index };
+      },
+      setAudio: function (i) { p.setCurrentTrack(p.getTracksFor('audio')[i]); }
+    };
+  }
+  function shakaApi(p) {
+    var active = function () { var t = p.getVariantTracks(); for (var i = 0; i < t.length; i++) if (t[i].active) return t[i]; return null; };
+    // One entry per resolution of the playing language, tallest first.
+    var levels = function () {
+      var cur = active(), seen = {}, out = [];
+      p.getVariantTracks().forEach(function (t) {
+        if (cur && t.language !== cur.language) return;
+        var key = t.height || t.bandwidth;
+        if (!seen[key] || seen[key].bandwidth < t.bandwidth) seen[key] = t;
+      });
+      Object.keys(seen).forEach(function (k) { out.push(seen[k]); });
+      return out.sort(function (a, b) { return (b.height || 0) - (a.height || 0) || b.bandwidth - a.bandwidth; });
+    };
+    return {
+      name: 'shaka',
+      qualities: function () {
+        var l = levels();
+        if (l.length < 2) return null;
+        var on = tryCall(function () { return p.getConfiguration().abr.enabled; }, true), cur = active(), index = 0;
+        if (!on && cur) l.forEach(function (t, i) { if ((t.height || t.bandwidth) === (cur.height || cur.bandwidth)) index = i + 1; });
+        return { labels: ['Auto'].concat(l.map(bitrateLabel)), index: index };
+      },
+      setQuality: function (i) {
+        if (i === 0) { p.configure({ abr: { enabled: true } }); return; }
+        p.configure({ abr: { enabled: false } });
+        p.selectVariantTrack(levels()[i - 1], true);
+      },
+      audio: function () {
+        var l = p.getAudioLanguagesAndRoles ? p.getAudioLanguagesAndRoles() : null;
+        if (!l || l.length < 2) return null;
+        var cur = active(), index = 0;
+        var labels = l.map(function (t, i) {
+          if (cur && t.language === cur.language) index = i;
+          return langName(t.language) + (t.role ? ' (' + t.role + ')' : '');
+        });
+        return { labels: labels, index: index };
+      },
+      setAudio: function (i) { var t = p.getAudioLanguagesAndRoles()[i]; p.selectAudioLanguage(t.language, t.role); }
+    };
+  }
+  function plyrApi(pl) {
+    var options = function () {
+      var q = (pl.options && pl.options.quality) || (pl.config && pl.config.quality && pl.config.quality.options);
+      return Array.isArray(q) ? q : [];
+    };
+    return {
+      name: 'plyr',
+      qualities: function () {
+        var o = options();
+        if (o.length < 2) return null;
+        return { labels: o.map(function (q) { return /^\d+$/.test(String(q)) ? q + 'p' : q; }), index: Math.max(0, o.indexOf(pl.quality)) };
+      },
+      setQuality: function (i) { pl.quality = options()[i]; }
+    };
+  }
+  function vjsQualityApi(p) {
+    var levels = function () { var q = p.qualityLevels && p.qualityLevels(); return q && q.length > 1 ? q : null; };
+    return {
+      name: 'videojs-quality',
+      qualities: function () {
+        var q = levels();
+        if (!q) return null;
+        var labels = ['Auto'], enabled = 0, first = 0;
+        for (var i = 0; i < q.length; i++) {
+          labels.push(bitrateLabel(q[i]));
+          if (q[i].enabled) { if (!enabled) first = i + 1; enabled++; }
+        }
+        return { labels: labels, index: enabled === q.length ? 0 : first };
+      },
+      setQuality: function (i) { var q = levels(); for (var k = 0; k < q.length; k++) q[k].enabled = i === 0 || k === i - 1; }
+    };
+  }
+  // The element's own video tracks (a browser that supports them, or a page that fills them).
+  function trackListApi(el) {
+    var list = function (name) { var l = el[name]; return l && l.length > 1 ? l : null; };
+    var labelOf = function (t, i) { return t.label || (t.language && langName(t.language)) || ('Track ' + (i + 1)); };
+    return {
+      name: 'tracks',
+      qualities: function () {
+        var l = list('videoTracks');
+        if (!l) return null;
+        var labels = [], index = 0;
+        for (var i = 0; i < l.length; i++) { labels.push(labelOf(l[i], i)); if (l[i].selected) index = i; }
+        return { labels: labels, index: index };
+      },
+      setQuality: function (i) { var l = el.videoTracks; for (var k = 0; k < l.length; k++) l[k].selected = k === i; }
+    };
+  }
+  // Several <source> children that differ in resolution (`size`, `res`, `label`, `data-res`...):
+  // the picker swaps the source and carries the position and play state over.
+  function sourceLabel(s) {
+    var v = null;
+    ['data-res', 'res', 'size', 'data-quality', 'data-height', 'data-label', 'label', 'title'].some(function (a) {
+      v = s.getAttribute(a);
+      return !!v;
+    });
+    if (!v) return null;
+    v = String(v).trim();
+    return /^\d{3,4}$/.test(v) ? v + 'p' : v;
+  }
+  function sourcesApi(el) {
+    var list = function () {
+      var out = [], seen = {};
+      Array.prototype.forEach.call(el.children || [], function (s) {
+        if (s.tagName === 'SOURCE' && s.src && sourceLabel(s)) { out.push(s); seen[sourceLabel(s)] = 1; }
+      });
+      return Object.keys(seen).length > 1 ? out : null;
+    };
+    return {
+      name: 'sources',
+      qualities: function () {
+        var l = list();
+        if (!l) return null;
+        var index = 0;
+        l.forEach(function (s, i) { if (s.src === el.currentSrc || s.src === el.src) index = i; });
+        return { labels: l.map(sourceLabel), index: index };
+      },
+      setQuality: function (i) {
+        var s = list()[i], t = el.currentTime, playing = !el.paused, rate = el.playbackRate;
+        el.addEventListener('loadedmetadata', function restore() {
+          el.removeEventListener('loadedmetadata', restore);
+          try { el.currentTime = t; el.playbackRate = rate; } catch (e) {}
+          if (playing) { ownPlay = true; try { el.play(); } catch (e) {} ownPlay = false; }
+        });
+        el.src = s.src;
+        el.load();
+      }
+    };
+  }
+  // Library instances: registered by the hooks below, else found among the page's globals.
+  var globalLibs = [];
+  function findGlobals() {
+    var found = [];
+    tryCall(function () {
+      Object.keys(window).forEach(function (k) {
+        var v = tryCall(function () { return window[k]; }, null);
+        if (!v || typeof v !== 'object') return;
+        if ((looks(v, 'attachMedia') && 'levels' in v) || looks(v, 'getBitrateInfoListFor') ||
+            looks(v, 'getVariantTracks')) found.push(v);
+      });
+    });
+    globalLibs = found;
+  }
+  function libInstances(el) {
+    var out = [];
+    ['__axHls', '__axDash', '__axShaka'].forEach(function (k) { if (el[k]) out.push(el[k]); });
+    if (window.__axionHls && window.__axionHls.media === el) out.push(window.__axionHls);
+    globalLibs.forEach(function (v) { if (out.indexOf(v) < 0) out.push(v); });
+    return out;
+  }
+  function libApis(el) {
+    var apis = [];
+    libInstances(el).forEach(function (v) {
+      tryCall(function () {
+        if (looks(v, 'attachMedia') && 'levels' in v) { if (v.media === el) apis.push(hlsApi(v)); }
+        else if (looks(v, 'getBitrateInfoListFor')) { if (!v.getVideoElement || v.getVideoElement() === el) apis.push(dashApi(v)); }
+        else if (looks(v, 'getVariantTracks')) { if (!v.getMediaElement || v.getMediaElement() === el) apis.push(shakaApi(v)); }
+      });
+    });
+    if (el.plyr && typeof el.plyr === 'object') apis.push(plyrApi(el.plyr));
+    var vjs = closestDeep(el, '.video-js');
+    if (vjs && vjs.player && vjs.player.qualityLevels) apis.push(vjsQualityApi(vjs.player));
+    return apis;
+  }
+  function extraApis(el) { return libApis(el).concat([trackListApi(el), sourcesApi(el)]); }
+  // The first source that lists `kind` ('qualities' or 'audio') with more than one choice.
+  function choose(el, api, kind) {
+    var chain = (api ? [api] : []).concat(extraApis(el));
+    for (var i = 0; i < chain.length; i++) {
+      var a = chain[i], list = a[kind] ? tryCall(a[kind], null) : null;
+      if (list && list.labels && list.labels.length > 1) return { list: list, api: a };
+    }
+    return null;
+  }
+  // Hooks: a player library's global is patched when it appears, so the instance that attaches to
+  // an element is remembered on it. Modules bundled out of sight are found by `findGlobals` or
+  // not at all (their element's own tracks and sources still count).
+  function hookGlobal(name, patch) {
+    tryCall(function () {
+      var done = false, stored = window[name];
+      var run = function () { if (!done && stored) { tryCall(function () { done = patch(stored) !== false; }); } };
+      var d = Object.getOwnPropertyDescriptor(window, name);
+      if ((d && d.configurable === false) || stored !== undefined) { run(); return; }
+      Object.defineProperty(window, name, { configurable: true, enumerable: true,
+        get: function () { return stored; },
+        set: function (v) { stored = v; done = false; run(); } });
+    });
+  }
+  function patchLibs() {
+    hookGlobal('Hls', function (H) {
+      var proto = H && H.prototype;
+      if (!proto || !proto.attachMedia || proto.attachMedia.__ax) return false;
+      var o = proto.attachMedia;
+      proto.attachMedia = function (m) { if (m) m.__axHls = this; return o.apply(this, arguments); };
+      proto.attachMedia.__ax = true;
+    });
+    hookGlobal('shaka', function (ns) {
+      var proto = ns && ns.Player && ns.Player.prototype;
+      if (!proto || !proto.load || proto.load.__ax) return false;
+      ['load', 'attach'].forEach(function (name) {
+        var o = proto[name];
+        if (!o) return;
+        proto[name] = function () {
+          var e = tryCall(function () { return this.getMediaElement(); }.bind(this), null);
+          if (e) e.__axShaka = this;
+          return o.apply(this, arguments);
+        };
+        proto[name].__ax = true;
+      });
+    });
+    hookGlobal('dashjs', function (ns) {
+      var f = ns && ns.MediaPlayer;
+      if (typeof f !== 'function' || f.__ax) return false;
+      var wrapped = function () {
+        var factory = f.apply(this, arguments);
+        var create = factory && factory.create;
+        if (create) factory.create = function () {
+          var p = create.apply(this, arguments);
+          ['initialize', 'attachView'].forEach(function (name) {
+            var o = p && p[name];
+            if (o) p[name] = function (view) {
+              if (view && view.tagName) view.__axDash = p;
+              return o.apply(this, arguments);
+            };
+          });
+          return p;
+        };
+        return factory;
+      };
+      Object.keys(f).forEach(function (k) { wrapped[k] = f[k]; });
+      wrapped.__ax = true;
+      ns.MediaPlayer = wrapped;
+    });
+  }
+
   function siteApi(el) {
     return tryCall(function () {
       var yt = closestDeep(el, '.html5-video-player');
       if (yt && typeof yt.getVolume === 'function' && typeof yt.setVolume === 'function') return ytApi(yt);
-      var h = window.__axionHls;
-      var api = h && h.media === el ? hlsApi(h) : null;
       var jw = typeof window.jwplayer === 'function' ? window.jwplayer() : null;
       if (jw && typeof jw.setVolume === 'function' && jw.getContainer && jw.getContainer().contains(el)) {
         return jwApi(jw);
       }
       var vjs = closestDeep(el, '.video-js');
       if (vjs && vjs.player && typeof vjs.player.volume === 'function') return vjsApi(vjs.player);
-      return api;
+      return null;
     }, null);
   }
 
@@ -520,17 +797,22 @@
       }
     }
     // What was found for captions, logged when it changes (see `Probe` in the browser log).
+    var qChoice0 = choose(el, api, 'qualities'), aChoice0 = choose(el, api, 'audio');
     var capKey = JSON.stringify([api ? (api.name || 'site') : 'none', captions.length, caption,
-      el.textTracks ? el.textTracks.length : -1]);
+      el.textTracks ? el.textTracks.length : -1, qChoice0 ? qChoice0.api.name + qChoice0.list.labels.length : 0,
+      aChoice0 ? aChoice0.api.name + aChoice0.list.labels.length : 0]);
     if (isTop && el.__axCapKey !== capKey) {
       el.__axCapKey = capKey;
       log(MARK + JSON.stringify({ t: 'probe', event: 'captions', frame: location.href, api: api ? (api.name || 'site') : 'none',
+        quality: qChoice0 ? qChoice0.api.name + ':' + qChoice0.list.labels.join('|') : null,
+        audio: aChoice0 ? aChoice0.api.name + ':' + aChoice0.list.labels.join('|') : null,
         site: !!siteCaptions, found: captions.map(function (c) { return c.label; }), shown: caption,
         textTracks: el.textTracks ? Array.prototype.map.call(el.textTracks, function (t) { return t.kind + ':' + t.mode + ':' + (t.label || t.language); }) : [] }));
     }
     var choices = function (list) { return list ? list.labels.map(function (label) { return { label: String(label) }; }) : []; };
-    var siteQuality = api && api.qualities ? tryCall(api.qualities, null) : null;
-    var siteAudio = (api && api.audio ? tryCall(api.audio, null) : null) || audioTrackList(el.audioTracks);
+    var qChoice = qChoice0, aChoice = aChoice0;
+    var siteQuality = qChoice && qChoice.list;
+    var siteAudio = (aChoice && aChoice.list) || audioTrackList(el.audioTracks);
     var siteVolume = api && api.volume ? tryCall(api.volume, null) : null;
     var siteRates = api && api.rates ? tryCall(api.rates, []) : [];
     return {
@@ -729,9 +1011,14 @@
         if (api && api.captions && tryCall(api.captions, null)) { tryCall(function () { api.setCaption(v); }); break; }
         for (var i = 0; i < el.textTracks.length; i++) el.textTracks[i].mode = (i === v) ? 'showing' : 'disabled';
         break;
-      case 'quality': if (api && api.setQuality) tryCall(function () { api.setQuality(v); }); break;
+      case 'quality': {
+        var qc = choose(el, api, 'qualities');
+        if (qc && qc.api.setQuality) tryCall(function () { qc.api.setQuality(v); });
+        break;
+      }
       case 'audiotrack':
-        if (api && api.setAudio && tryCall(api.audio, null)) { tryCall(function () { api.setAudio(v); }); break; }
+        var ac = choose(el, api, 'audio');
+        if (ac && ac.api.setAudio) { tryCall(function () { ac.api.setAudio(v); }); break; }
         if (el.audioTracks) {
           for (var k = 0; k < el.audioTracks.length; k++) el.audioTracks[k].enabled = (k === v);
         }
@@ -880,7 +1167,26 @@
     report();
   });
   document.addEventListener('DOMContentLoaded', scan);
-  setInterval(function () { scan(); schedule(); }, 2000);
+  // New or changed media, <track> and <source> elements are looked at soon after the DOM changes
+  // (at most every 400 ms); the timer below catches what no mutation shows (a library's own state).
+  var domTimer = 0;
+  var relevant = function (n) {
+    return n.nodeType === 1 && (/^(VIDEO|AUDIO|TRACK|SOURCE)$/.test(n.tagName) || !!(n.querySelector && n.querySelector('video,audio')));
+  };
+  tryCall(function () {
+    new MutationObserver(function (records) {
+      if (domTimer) return;
+      var hit = records.some(function (r) {
+        return Array.prototype.some.call(r.addedNodes, relevant) || Array.prototype.some.call(r.removedNodes, relevant) ||
+          (r.type === 'attributes' && /^(SOURCE|TRACK)$/.test(r.target.tagName));
+      });
+      if (!hit) return;
+      domTimer = setTimeout(function () { domTimer = 0; scan(); schedule(); }, 400);
+    }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'label', 'srclang', 'kind', 'size', 'res', 'data-res'] });
+  });
+  patchLibs();
+  setInterval(function () { patchLibs(); findGlobals(); scan(); schedule(); }, 2000);
+  findGlobals();
   scan();
 
   Object.defineProperty(window, '__axionMedia', { value: Object.freeze({ cmd: cmd }) });

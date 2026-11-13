@@ -137,6 +137,8 @@ ask_where_to_save = false
 | `media.unmute_volume` | Volume a silent (volume 0) video gets back when unmuted. | `0.5` |
 | `media.menu_max_entries` | Most entries the player menus (captions, quality, audio) list at once. | `12` |
 | `media.tab_volume_slider` | The speaker in the address field of a tab with sound opens a volume slider (off: it just mutes). | `true` |
+| `media.tab_media_menu` | The speaker also shows on tabs with silent media when the page's player offers quality, captions, audio tracks or speed, and its popover lists them (also via the `media_menu` key). | `true` |
+| `media.menu_overlay_top` | Distance from the window top of the spot the media options overlay (`media_menu` key) opens from while the address bar is hidden, in logical px. | `12` |
 | `media.pip_lock_aspect` | The Picture in Picture window keeps the video's shape when resized. | `true` |
 | `media.pip_min_width` | Narrowest the Picture in Picture window can be made, in pixels. | `272` |
 | `media.pip_max_width` | Widest it can be made, in pixels. | `1280` |

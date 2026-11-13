@@ -212,9 +212,9 @@ pub struct PlayerOverlay {
     takeover: Option<String>,
 }
 
-/// Which of the side buttons' menus is open.
+/// Which of the side buttons' menus is open (also the rows of the tab media popover).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MenuKind {
+pub(crate) enum MenuKind {
     Speed,
     Captions,
     Quality,
@@ -222,7 +222,19 @@ enum MenuKind {
 }
 
 impl MenuKind {
-    fn title(self) -> &'static str {
+    /// The order the tab media popover lists them in.
+    pub(crate) const ALL: [MenuKind; 4] =
+        [MenuKind::Quality, MenuKind::Captions, MenuKind::Audio, MenuKind::Speed];
+
+    /// The short name the popover rows use.
+    pub(crate) fn short_title(self) -> &'static str {
+        match self {
+            MenuKind::Speed => tr("Speed"),
+            other => other.title(),
+        }
+    }
+
+    pub(crate) fn title(self) -> &'static str {
         match self {
             MenuKind::Speed => tr("Playback Speed"),
             MenuKind::Captions => tr("Captions"),
@@ -234,10 +246,10 @@ impl MenuKind {
 
 /// One row of a menu: what it says, whether it is the current choice, and what choosing does.
 #[derive(Clone, Debug, PartialEq)]
-struct MenuRow {
-    label: String,
-    checked: bool,
-    action: Action,
+pub(crate) struct MenuRow {
+    pub label: String,
+    pub checked: bool,
+    pub action: Action,
 }
 
 fn row(gap: f32) -> Style {
@@ -817,11 +829,10 @@ impl PlayerOverlay {
             format!("−{}", format_time(player.duration - player.time))
         };
         ui.set_text(self.remaining, &remaining);
-        ui.set_visible(self.captions, !player.captions.is_empty());
-        ui.set_visible(self.quality_button, !player.qualities.is_empty());
-        ui.set_visible(self.audio_button, !player.audio_tracks.is_empty());
-        // A live stream has no speed to change.
-        ui.set_visible(self.speed_button, !player.live);
+        ui.set_visible(self.captions, offers(MenuKind::Captions, player));
+        ui.set_visible(self.quality_button, offers(MenuKind::Quality, player));
+        ui.set_visible(self.audio_button, offers(MenuKind::Audio, player));
+        ui.set_visible(self.speed_button, offers(MenuKind::Speed, player));
         let scrubbing = ui.dragging() == Some(self.scrubber)
             || self.scrubbed_at.is_some_and(|t| t.elapsed() < SCRUB_SETTLE);
         if player.live {
@@ -1072,7 +1083,7 @@ fn speed_choices(player: &Player, config: &Config) -> Vec<f64> {
 
 /// The rows of a menu for `player`, at most `media.menu_max_entries` (a long caption list is
 /// cut, but the current choice stays in it).
-fn menu_rows(kind: MenuKind, player: &Player, config: &Config) -> Vec<MenuRow> {
+pub(crate) fn menu_rows(kind: MenuKind, player: &Player, config: &Config) -> Vec<MenuRow> {
     let rows: Vec<MenuRow> = match kind {
         MenuKind::Speed => {
             let mut speeds = speed_choices(player, config);
@@ -1122,6 +1133,32 @@ fn menu_rows(kind: MenuKind, player: &Player, config: &Config) -> Vec<MenuRow> {
             .collect(),
     };
     limit_rows(rows, config.media.menu_max_entries.clamp(2, MENU_SLOTS as usize))
+}
+
+/// Whether the page's player offers the function of `kind`: the same rule that shows or hides
+/// the fullscreen player's buttons (see `PlayerOverlay::show_state`).
+pub(crate) fn offers(kind: MenuKind, player: &Player) -> bool {
+    match kind {
+        MenuKind::Quality => !player.qualities.is_empty(),
+        MenuKind::Captions => !player.captions.is_empty(),
+        MenuKind::Audio => !player.audio_tracks.is_empty(),
+        // A live stream has no speed to change.
+        MenuKind::Speed => !player.live,
+    }
+}
+
+/// The menus `player` offers, in popover order.
+pub(crate) fn offered_menus(player: &Player) -> Vec<MenuKind> {
+    MenuKind::ALL.into_iter().filter(|&k| offers(k, player)).collect()
+}
+
+/// What the current choice of `kind` is called ("1080p", "English", "1.5×", "Off").
+pub(crate) fn current_label(kind: MenuKind, player: &Player, config: &Config) -> String {
+    let rows = menu_rows(kind, player, config);
+    rows.into_iter().find(|r| r.checked).map(|r| r.label).unwrap_or_else(|| match kind {
+        MenuKind::Speed => format_rate(player.rate),
+        _ => String::new(),
+    })
 }
 
 /// The first `max` rows, with the checked one swapped in for the last when it lies beyond.

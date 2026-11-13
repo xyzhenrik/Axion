@@ -4783,6 +4783,7 @@ fn shortcut_actions() -> Vec<KeyAction> {
         ZoomReset,
         Print,
         Screenshot,
+        MediaMenu,
         BookmarkPage,
         ShowBookmarks,
         ShowHistory,
@@ -4822,7 +4823,7 @@ pub(crate) fn shortcut_group(action: KeyAction) -> &'static str {
         | TabOverview | SelectTab(_) | SelectLastTab => tr("Tabs"),
         FocusAddressBar | Back | Forward | Reload | HardReload => tr("Navigation"),
         Find | FindNext | FindPrevious | ZoomIn | ZoomOut | ZoomReset | Paste | PastePlainText | Print
-        | Screenshot => tr("Page"),
+        | Screenshot | MediaMenu => tr("Page"),
         BookmarkPage | ShowBookmarks | ShowHistory | OpenPlaylist | PlaylistAdd | OpenPasswords
         | ToggleSidebar => tr("Panels"),
         Lock | ToggleNetwork => tr("Privacy"),
@@ -4885,6 +4886,7 @@ fn shortcut_source_name(action: KeyAction) -> &'static str {
         ToggleMaximize => tr_mark("Maximize or restore window"),
         Lock => tr_mark("Lock"),
         ToggleNetwork => tr_mark("Toggle network connection"),
+        MediaMenu => tr_mark("Media options"),
         DevTools => tr_mark("Developer tools"),
         DevToolsConsole => tr_mark("Developer console"),
         ViewSource => tr_mark("View source"),

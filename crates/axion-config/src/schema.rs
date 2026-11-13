@@ -2653,6 +2653,14 @@ pub struct Media {
     /// A speaker in the address field of a tab that plays sound opens a volume slider for that
     /// tab. Off: the speaker mutes and unmutes the tab right away.
     pub tab_volume_slider: bool,
+    /// The speaker in the address field also shows on tabs whose media is silent (paused, muted
+    /// or just not started) when the page's player offers quality, captions, audio tracks or a
+    /// speed, and the popover lists those; the `media_menu` key opens it without the address bar
+    /// (page fullscreen). Off: the speaker only shows while the tab plays sound or is muted.
+    pub tab_media_menu: bool,
+    /// Distance (logical px) from the window's top edge of the spot the `media_menu` overlay
+    /// drips out of while the address bar is hidden.
+    pub menu_overlay_top: f32,
     /// Decode video on the GPU (VA-API). Needs `hardware.enabled`; shown in Settings › Media and
     /// Settings › Hardware (applies after a restart).
     pub hardware_decoding: bool,
@@ -2778,6 +2786,8 @@ impl Default for Media {
             unmute_volume: 0.5,
             menu_max_entries: 12,
             tab_volume_slider: true,
+            tab_media_menu: true,
+            menu_overlay_top: 12.0,
             hardware_decoding: true,
             desktop_integration: true,
             pip_lock_aspect: true,

@@ -16,6 +16,8 @@ pub const HISTORY_SHEET: u32 = 90_000;
 pub const DOWNLOADS_SHEET: u32 = 94_000;
 /// The password eyes.
 pub const EYES: u32 = 52_000;
+/// The tab media popover and its overlay twin: [`crate::volume_popover::SPAN`] ids each.
+pub const VOLUME_POPOVER: u32 = 9_900;
 
 #[cfg(test)]
 /// One owner's block of ids: `[start, end)`.
@@ -67,7 +69,7 @@ pub const RANGES: &[Block] = &[
     block("accounts", 9650, 9700),
     block("pip", 9700, 9800),
     block("settings network", 9800, 9900),
-    block("volume popover", 9900, 9950),
+    block("volume popover", VOLUME_POPOVER, VOLUME_POPOVER + 2 * crate::volume_popover::SPAN),
     block("chrome panel delete", 10_000, 11_000),
     block("chrome tab groups", 11_000, 12_000),
     block("chrome other tabs", 12_000, 13_000),
