@@ -516,6 +516,8 @@ pub struct Browser {
     /// The tab being dragged out of the window as a system drag: its address, kept until the
     /// drag ends (nothing took the drop: it opens in a new window).
     dragged_out: Option<(ViewId, String)>,
+    /// Wakes the event loop when a drag out of the window ends (`Options::waker`).
+    drag_waker: Option<axion_engine::cef::Waker>,
     /// Who the system's default browser is, and the hint to change it.
     default_browser: default_browser::DefaultBrowser,
     /// What the toast's buttons do.
@@ -1209,6 +1211,7 @@ impl Browser {
             launches: single,
             window_profile,
             dragged_out: None,
+            drag_waker: options.waker.clone(),
             default_browser: default_browser::DefaultBrowser::new(hint_wanted),
             toast_kind: default_browser::ToastKind::default(),
             window_state: saved_window.clone(),
@@ -6765,7 +6768,7 @@ impl Browser {
         }
         self.drag_out_tries += 1;
         self.drag_out_tried_at = Some(Instant::now());
-        self.drag_out = DragOut::connect(&self.window);
+        self.drag_out = DragOut::connect(&self.window, self.drag_waker.clone());
         if self.drag_out.is_none() {
             tracing::debug!(
                 tries = self.drag_out_tries,
@@ -6785,13 +6788,19 @@ impl Browser {
             return false;
         }
         let Some(item) = self.tab_drag.dragged() else { return false };
-        let Some((url, title)) = find_tab(&self.tabs, &self.parked, item.view)
-            .map(|t| (t.url.clone(), t.title.clone()))
-            .filter(|(url, _)| shareable_url(url))
+        let Some((url, title)) =
+            find_tab(&self.tabs, &self.parked, item.view).map(|t| (t.url.clone(), t.title.clone()))
         else {
-            tracing::debug!(view = ?item.view, "tab drag out: the tab's address cannot be shared");
+            tracing::info!(view = ?item.view, "tab drag out: the dragged tab is gone");
             return false;
         };
+        // Axion's own pages (home, about:blank) can still move to a new window; they just carry
+        // no link for other apps.
+        let links = tabs.drag_out_links && shareable_url(&url);
+        if !links && !new_window {
+            tracing::info!(%url, "tab drag out: the address cannot be shared and no new window is wanted");
+            return false;
+        }
         if self.drag_out.is_none() {
             tracing::debug!("tab drag out: no drag source on this display server");
             return false;
@@ -6799,7 +6808,7 @@ impl Browser {
         let image =
             if self.config.tabs.drag_out_image { self.drag_out_image(item.view, &url, &title) } else { None };
         let Some(drag_out) = &mut self.drag_out else { return false };
-        let links = self.config.tabs.drag_out_links;
+        tracing::info!(%url, links, new_window, "tab drag out: the pointer left the window, starting the system drag");
         if !drag_out.start(Payload { url: url.clone(), title, links }, image) {
             tracing::debug!("tab drag out: the system refused the drag; the tab drag goes on");
             return false;

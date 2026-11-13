@@ -93,7 +93,14 @@ pub fn new_window_args(account: &str, size: Option<(f64, f64)>, urls: &[String])
 /// Starts another Axion process for a new window. Its environment (`AXION_PROFILE_DIR`,
 /// `AXION_NO_FOCUS` …) carries over; the child is reaped in the background.
 pub fn spawn_window(args: &[String]) -> io::Result<()> {
-    let mut child = std::process::Command::new(std::env::current_exe()?).args(args).spawn()?;
+    let mut exe = std::env::current_exe()?;
+    // Linux appends " (deleted)" to the path of a binary that was replaced while it runs (an
+    // update, a rebuild): start the file that is there now.
+    if let Some(name) = exe.to_str().and_then(|p| p.strip_suffix(" (deleted)")) {
+        exe = PathBuf::from(name);
+    }
+    tracing::info!(exe = %exe.display(), ?args, "starting another window");
+    let mut child = std::process::Command::new(exe).args(args).spawn()?;
     std::thread::Builder::new().name("axion-window-wait".into()).spawn(move || {
         let _ = child.wait();
     })?;
