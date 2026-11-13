@@ -81,12 +81,11 @@ pub fn prune_window_profiles(profile: &Path) {
 
 /// The command line of an extra window: this account, about this size, showing `urls`
 /// (switches among them are left out: they would be read as options).
-pub fn new_window_args(account: &str, size: (f64, f64), urls: &[String]) -> Vec<String> {
-    let mut args = vec![
-        "--new-window".to_owned(),
-        format!("--account={account}"),
-        format!("--size={:.0}x{:.0}", size.0, size.1),
-    ];
+pub fn new_window_args(account: &str, size: Option<(f64, f64)>, urls: &[String]) -> Vec<String> {
+    let mut args = vec!["--new-window".to_owned(), format!("--account={account}")];
+    if let Some(size) = size {
+        args.push(format!("--size={:.0}x{:.0}", size.0, size.1));
+    }
     args.extend(urls.iter().filter(|u| !u.starts_with('-') && !u.trim().is_empty()).cloned());
     args
 }
@@ -429,9 +428,14 @@ mod tests {
     fn new_window_command_line() {
         let urls = ["https://a.example/".to_owned(), "--evil".to_owned(), " ".to_owned()];
         assert_eq!(
-            new_window_args("main", (1200.4, 800.0), &urls),
+            new_window_args("main", Some((1200.4, 800.0)), &urls),
             ["--new-window", "--account=main", "--size=1200x800", "https://a.example/"]
         );
+    }
+
+    #[test]
+    fn new_window_without_a_size_takes_the_default() {
+        assert_eq!(new_window_args("main", None, &[]), ["--new-window", "--account=main"]);
     }
 
     #[test]

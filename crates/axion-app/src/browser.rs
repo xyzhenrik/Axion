@@ -2099,8 +2099,19 @@ impl Browser {
     /// Opens a new Axion window (a process of its own, see `crate::instance`) showing `urls`
     /// (the homepage without any).
     fn open_new_window(&mut self, urls: &[String]) {
-        let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
-        let args = crate::instance::new_window_args(&self.account_id, (size.width, size.height), urls);
+        // A window that fills the screen (fullscreen, maximized, tiled to the monitor) must not
+        // hand that size on: the new one is an ordinary window of the default size.
+        let inner = self.window.inner_size();
+        let fills_monitor = self.window.current_monitor().is_some_and(|m| {
+            inner.width >= m.size().width.saturating_sub(2)
+                && inner.height >= m.size().height.saturating_sub(2)
+        });
+        let filling = self.window.fullscreen().is_some() || self.window.is_maximized() || fills_monitor;
+        let size = (!filling).then(|| {
+            let s = inner.to_logical::<f64>(self.window.scale_factor());
+            (s.width, s.height)
+        });
+        let args = crate::instance::new_window_args(&self.account_id, size, urls);
         if let Err(e) = crate::instance::spawn_window(&args) {
             tracing::error!("opening a new window failed: {e}");
         }
