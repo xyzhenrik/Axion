@@ -142,6 +142,9 @@ pub struct General {
     /// instead of a tab in the running one. Off: a new tab (a new window only in fullscreen,
     /// see `fullscreen_link_new_window`).
     pub launch_new_window: bool,
+    /// A launch without any URL (the task bar's or launcher's plain Axion entry) while Axion is
+    /// already running opens a new window: a minimised window cannot be raised on Wayland.
+    pub launch_empty_new_window: bool,
     /// History and Downloads open as glass sheets over the window (like Settings and
     /// Passwords). Off: they are lists in the sidebar.
     pub list_sheets: bool,
@@ -251,6 +254,7 @@ impl Default for General {
             single_instance: true,
             fullscreen_link_new_window: true,
             launch_new_window: false,
+            launch_empty_new_window: true,
             list_sheets: true,
             context_menus: true,
         }

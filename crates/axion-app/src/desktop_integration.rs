@@ -49,7 +49,7 @@ const STAMP_KEY: &str = "# X-Axion-Integration:";
 /// (and so sends the icon change signal once): revision 2 added that signal, for entries an
 /// older Axion wrote while KDE kept an empty icon for them; revision 4 is the globe logo (3 was the tile), so
 /// every installed copy of the old icon is replaced and the caches refreshed once.
-const REVISION: u32 = 4;
+const REVISION: u32 = 5;
 
 /// Where KDE's icon loaders listen for [`notify_icons_changed`].
 const ICON_LOADER_PATH: &str = "/KIconLoader";
@@ -155,7 +155,10 @@ pub fn render_desktop_entry(target: &Target) -> String {
     let mut out = String::new();
     let mut stamped = false;
     for line in TEMPLATE.lines() {
-        if line.starts_with("Exec=") {
+        if line.starts_with("Exec=axion --new-window") {
+            // The task bar's "New Window" action: the same launcher without the URL placeholder.
+            out.push_str(&format!("{} --new-window", exec.trim_end_matches(" %U")));
+        } else if line.starts_with("Exec=") {
             out.push_str(&exec);
         } else {
             out.push_str(line);
@@ -295,9 +298,11 @@ mod tests {
         assert!(text.contains("\nIcon=axion\n") && text.contains("\nStartupWMClass=axion\n"));
         assert!(text.contains("\nCategories=Network;WebBrowser;\n"));
         assert!(text.contains("x-scheme-handler/https"));
-        assert!(text.contains("# X-Axion-Integration: r4 1.2.3 /opt/axion browser/axion\n"));
+        assert!(text.contains("# X-Axion-Integration: r5 1.2.3 /opt/axion browser/axion\n"));
         // The template's own `Exec=axion %U` is gone, and there is exactly one.
-        assert_eq!(text.matches("\nExec=").count(), 1);
+        assert_eq!(text.matches("\nExec=").count(), 2);
+        assert!(text.contains("\nActions=new-window;\n"));
+        assert!(text.contains("\nExec=\"/opt/axion browser/axion\" --new-window\n"), "{text}");
         // The group header stays the first line, as the specification wants.
         assert!(text.starts_with("[Desktop Entry]\n"));
     }
@@ -311,7 +316,7 @@ mod tests {
         let entry = dir.join("applications/axion.desktop");
         let old = std::fs::read_to_string(&entry)
             .expect("entry")
-            .replace("# X-Axion-Integration: r4 1.2.3 ", "# X-Axion-Integration: 1.2.3 ");
+            .replace("# X-Axion-Integration: r5 1.2.3 ", "# X-Axion-Integration: 1.2.3 ");
         std::fs::write(&entry, old).expect("write");
         assert!(!is_up_to_date(&t));
         assert!(install(&t).expect("rewrite"));

@@ -681,7 +681,8 @@ impl Browser {
             let request = crate::instance::Request {
                 urls: options.urls.clone(),
                 focus: focus_allowed(),
-                new_window: config.general.launch_new_window,
+                new_window: config.general.launch_new_window
+                    || (options.urls.is_empty() && config.general.launch_empty_new_window),
             };
             match crate::instance::claim(&account_paths.profile, &request, options.waker.clone()) {
                 Ok(crate::instance::Claim::Primary(inbox)) => Some(inbox),
