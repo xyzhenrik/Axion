@@ -40,6 +40,11 @@ enum Drawing {
 
 /// Stroke width (24-unit box) of the window buttons' x and minus: about a tenth of the button.
 const WINDOW_GLYPH_STROKE: f32 = 4.0;
+/// Perpendicular gap (24-unit box) between the two triangles of the zoom and restore glyphs.
+/// The path literals below are derived from it (legs 9.6, centred on 12,12); the
+/// `window_glyph_*` test checks they still match.
+#[cfg(test)]
+const WINDOW_GLYPH_GAP: f32 = 2.7;
 /// Corner rounding of the window buttons' filled zoom glyph.
 const WINDOW_GLYPH_ROUNDING: f32 = 1.2;
 
@@ -124,12 +129,12 @@ icons! {
     Pencil => "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4",
     Pin => "M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
     Minus => "M5 12h14",
-    // The window zoom button: two triangles with 9.6-unit legs and one diagonal gap (1.7 units
+    // The window zoom button: two triangles with 9.6-unit legs and one diagonal gap (`WINDOW_GLYPH_GAP`, 2.7 units
     // between the two hypotenuses, or between the two right-angle tips for restore). Zoom has the
     // right angles at the outer corners (macOS orientation), restore at the centre. Both are
     // centred on (12, 12); see the `window_glyph_*` tests.
-    ZoomArrows => "M6.6 6.6h9.6L6.6 16.2zM17.4 17.4H7.8l9.6-9.6z",
-    RestoreArrows => "M11.4 11.4H1.8l9.6-9.6zM12.6 12.6h9.6l-9.6 9.6z",
+    ZoomArrows => "M6.245 6.245h9.6L6.245 15.845zM17.755 17.755H8.155l9.6-9.6z",
+    RestoreArrows => "M11.0455 11.0455H1.4455l9.6-9.6zM12.9545 12.9545h9.6l-9.6 9.6z",
     // The window buttons' glyphs: bold, drawn at a fixed weight (see `Drawing`).
     WindowClose => "M5.4 5.4 18.6 18.6M18.6 5.4 5.4 18.6",
     WindowMinimize => "M3.8 12h16.4",
@@ -393,6 +398,7 @@ mod tests {
         let (zoom_gap, zoom_c) = gap_and_centre(Icon::ZoomArrows, false);
         let (restore_gap, restore_c) = gap_and_centre(Icon::RestoreArrows, true);
         assert!((zoom_gap - restore_gap).abs() < 0.01, "{zoom_gap} vs {restore_gap}");
+        assert!((zoom_gap - WINDOW_GLYPH_GAP).abs() < 0.01, "{zoom_gap}");
         for c in [zoom_c, restore_c] {
             assert!((c.0 - 12.0).abs() < 0.01 && (c.1 - 12.0).abs() < 0.01, "{c:?}");
         }
