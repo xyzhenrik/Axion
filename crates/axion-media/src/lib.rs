@@ -74,6 +74,13 @@ pub struct Caption {
     pub label: String,
 }
 
+/// One entry of a choice the player offers: a quality level, an audio track.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    /// Display name ("1080p", "Auto", "English").
+    pub label: String,
+}
+
 /// One media element, as the page last reported it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -113,6 +120,17 @@ pub struct Player {
     /// The text of the caption cue(s) showing now (lines joined by `\n`, markup stripped): from
     /// the enabled text track, else from the site's own caption overlay. Empty for none.
     pub cue: String,
+    /// Quality levels the page's player offers (YouTube, hls.js...); empty when it offers none.
+    /// The index is what [`Action::Quality`] takes.
+    pub qualities: Vec<Choice>,
+    /// The chosen entry of `qualities`.
+    pub quality: i32,
+    /// Audio tracks (languages, commentary) the player offers; empty for a single one.
+    pub audio_tracks: Vec<Choice>,
+    /// The playing entry of `audio_tracks`.
+    pub audio_track: i32,
+    /// Playback speeds the page's own player offers (empty: any speed works).
+    pub rates: Vec<f64>,
     /// It has the browser's built-in controls (`<video controls>`).
     pub native: bool,
     /// It plays on a trusted site, whose player stays as it is (also in fullscreen).
@@ -351,6 +369,10 @@ pub enum Action {
     Rate(f64),
     /// Show this caption track (-1: none).
     Caption(i32),
+    /// Play this entry of [`Player::qualities`].
+    Quality(i32),
+    /// Play this entry of [`Player::audio_tracks`].
+    AudioTrack(i32),
     /// Real fullscreen; needs to run with a user gesture.
     Fullscreen(bool),
     /// Let the video cover the page (used inside a page-made fullscreen).
@@ -383,6 +405,12 @@ impl Command {
         Self::new("*", Action::PauseAll)
     }
 
+    /// Set the volume of every media element of the page, in all its frames (the tab's volume
+    /// slider in the address field).
+    pub fn page_volume(volume: f64) -> Self {
+        Self::new("*", Action::Volume(volume))
+    }
+
     /// Whether the script must run as if the user had clicked: fullscreen and playback with
     /// sound are refused otherwise. Commands come from the user's clicks and keys, so this
     /// only passes their gesture on.
@@ -405,6 +433,8 @@ impl Command {
             Action::Mute(m) => ("mute", m.into()),
             Action::Rate(r) => ("rate", r.into()),
             Action::Caption(i) => ("caption", i.into()),
+            Action::Quality(i) => ("quality", i.into()),
+            Action::AudioTrack(i) => ("audiotrack", i.into()),
             Action::Fullscreen(on) => ("fullscreen", on.into()),
             Action::Takeover(on) => ("takeover", on.into()),
             Action::PreviousTrack => ("prev", serde_json::Value::Null),
@@ -520,7 +550,9 @@ mod tests {
         // Guards in `isPreview`: Axion's own view, a heard video and a video the user's
         // volume/mute commands touched are never previews.
         assert!(SOURCE.contains("location.protocol === 'axion:' || el.__axTouched"));
-        assert!(SOURCE.contains("if (c.action === 'volume' || c.action === 'mute') el.__axTouched = true;"));
+        assert!(SOURCE.contains(
+            "if (!c.quiet && (c.action === 'volume' || c.action === 'mute')) el.__axTouched = true;"
+        ));
         // The loose rules (muted without controls, small tiles) yield to a heard video.
         let loose = SOURCE.find("if (el.__axOwn) return false;").expect("heard guard");
         let muted_rule =
@@ -673,6 +705,60 @@ mod tests {
         assert_eq!(m.primary().unwrap().id, "big");
         m.players.push(p("music", Kind::Audio, 0.0, false));
         assert_eq!(m.primary().unwrap().id, "music");
+    }
+
+    #[test]
+    fn new_player_fields_parse_and_default() {
+        let msg = format!(
+            "{MARKER}{}",
+            r#"{"t":"state","players":[{"id":"a:1","qualities":[{"label":"Auto"},{"label":"1080p"}],
+            "quality":1,"audio_tracks":[{"label":"English"},{"label":"Deutsch"}],"audio_track":0,
+            "rates":[0.5,1,2]}]}"#
+        );
+        let Ok(Some(Message::State(state))) = parse(&msg) else { panic!("{msg}") };
+        let p = &state.players[0];
+        assert_eq!((p.qualities.len(), p.quality, p.audio_tracks.len(), p.rates.len()), (2, 1, 2, 3));
+        assert_eq!(p.qualities[1].label, "1080p");
+        // A page that offers nothing leaves them empty.
+        let bare = format!("{MARKER}{}", r#"{"t":"state","players":[{"id":"a:2"}]}"#);
+        let Ok(Some(Message::State(state))) = parse(&bare) else { panic!("{bare}") };
+        assert!(state.players[0].qualities.is_empty() && state.players[0].audio_tracks.is_empty());
+    }
+
+    #[test]
+    fn quality_and_page_volume_commands() {
+        let quality = Command::new("a", Action::Quality(2)).script();
+        assert!(quality.contains(r#""action":"quality""#) && quality.contains(r#""value":2"#));
+        assert!(Command::new("a", Action::AudioTrack(1)).script().contains(r#""action":"audiotrack""#));
+        let all = Command::page_volume(0.25);
+        assert_eq!(all.player, "*");
+        let script = all.script();
+        assert!(script.contains(r#""id":"*""#) && script.contains(r#""value":0.25"#));
+    }
+
+    #[test]
+    fn bridge_drives_the_sites_own_player() {
+        // Volume, speed, quality, captions and audio go through the page's player API where
+        // there is one (YouTube, JW Player, video.js, hls.js), not only the <video> element.
+        for needle in [
+            "function siteApi(",
+            "getAvailableQualityLevels",
+            "setPlaybackQualityRange",
+            "getAvailablePlaybackRates",
+            "setOption('captions', 'track'",
+            "getAvailableAudioTracks",
+            "jwplayer",
+            "audioTracks",
+            "case 'quality'",
+            "case 'audiotrack'",
+            "function ytTracklist(",
+            "loadModule('captions')",
+            "captionTracks",
+            "['addtrack', 'removetrack', 'change']",
+            "event: 'captions'",
+        ] {
+            assert!(SOURCE.contains(needle), "{needle}");
+        }
     }
 
     #[test]

@@ -504,6 +504,14 @@ pub struct PipWindow {
     /// The size the window had when its aspect was last corrected: not asked again if the
     /// window manager keeps it there (tiling, size limits).
     asked_at: Option<PhysicalSize<u32>>,
+    /// The monitor's size (logical px) the size limits are bounded by. Cached: asking the
+    /// window system for the monitor on every frame and every resize event is a round trip.
+    /// Refreshed when the window moves, changes scale or opens.
+    monitor_size: Option<Vec2>,
+    /// Size requests made to the window since the window opened (diagnostics: `PiP stats`).
+    requests: u32,
+    /// Swapchain reconfigurations since the window opened (diagnostics).
+    reconfigures: u32,
     last_frame: Instant,
     /// The PiP'd video, while PiP is on.
     pub view: Option<ViewId>,
@@ -687,6 +695,9 @@ impl PipWindow {
             settled: None,
             hinted: None,
             asked_at: None,
+            monitor_size: None,
+            requests: 0,
+            reconfigures: 0,
             last_frame: Instant::now(),
             view: None,
             player: None,
@@ -744,7 +755,7 @@ impl PipWindow {
         }
         self.lock_aspect = config.media.pip_lock_aspect;
         let monitor = event_loop.primary_monitor().or_else(|| event_loop.available_monitors().next());
-        let (min, max) = self.limits(config, monitor.as_ref());
+        let (min, max) = self.limits(config, monitor.as_ref().map(monitor_logical));
         let size = match self.remembered {
             Some(r) => size_for_area(r.x * r.y, self.aspect),
             None => {
@@ -776,6 +787,9 @@ impl PipWindow {
         self.hinted = None;
         self.last_frame = Instant::now();
         self.output = Some(output);
+        self.requests = 0;
+        self.reconfigures = 0;
+        self.refresh_monitor();
         Ok(())
     }
 
@@ -860,9 +874,14 @@ impl PipWindow {
         if size.width == 0 || size.height == 0 {
             return;
         }
+        // Reconfiguring the swapchain is the expensive part of a resize: not for a size it has.
+        if output.config.width == size.width && output.config.height == size.height {
+            return;
+        }
         output.config.width = size.width;
         output.config.height = size.height;
         output.surface.configure(&self.device, &output.config);
+        self.reconfigures += 1;
         let scale = output.scale();
         self.ui.set_viewport(Vec2::new(size.width as f32, size.height as f32) / scale, scale);
     }
@@ -955,6 +974,7 @@ impl PipWindow {
                 self.resized(size);
                 self.size_arrived(size, config);
             }
+            WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } => self.refresh_monitor(),
             WindowEvent::CursorEntered { .. } => self.hovered = true,
             // The button-up may go to another window (or the window manager's move/resize
             // grab): nothing stays held.
@@ -1083,7 +1103,7 @@ impl PipWindow {
             PipControl::SkipBack => Action::Skip(-skip),
             PipControl::SkipForward => Action::Skip(skip),
             PipControl::PlayPause => Action::Toggle,
-            PipControl::Mute => Action::Mute(!player.muted),
+            PipControl::Mute => crate::player::mute_action(&player, config),
         };
         Some(PipOutcome::Command(view, Command::new(&player.id, action)))
     }
@@ -1240,21 +1260,22 @@ impl PipWindow {
     /// The smallest and largest window (logical px) for the video's aspect: the largest is
     /// bounded by `media.pip_max_width` and `pip_max_screen_fraction` of `monitor`, and is never
     /// smaller than the smallest.
-    fn limits(&self, config: &Config, monitor: Option<&winit::monitor::MonitorHandle>) -> (Vec2, Vec2) {
+    fn limits(&self, config: &Config, screen: Option<Vec2>) -> (Vec2, Vec2) {
         let min = self.min_size();
         let m = &config.media;
-        let screen = monitor.map(|h| {
-            let size = h.size();
-            Vec2::new(size.width as f32, size.height as f32) / (h.scale_factor() as f32).max(0.1)
-        });
         let bound = box_limit(m.pip_max_width, m.pip_max_screen_fraction, screen, min);
         let max = if self.lock_aspect { max_window(self.aspect, bound, min) } else { bound.max(min) };
         (min, max)
     }
 
     fn current_limits(&self, config: &Config) -> (Vec2, Vec2) {
-        let monitor = self.output.as_ref().and_then(|o| o.window.current_monitor());
-        self.limits(config, monitor.as_ref())
+        self.limits(config, self.monitor_size)
+    }
+
+    /// Reads the monitor the window is on (a window-system query: only when it may have changed).
+    fn refresh_monitor(&mut self) {
+        self.monitor_size =
+            self.output.as_ref().and_then(|o| o.window.current_monitor()).map(|h| monitor_logical(&h));
     }
 
     /// Tells the window manager the aspect (X11 size hint) and the size limits when they
@@ -1300,6 +1321,11 @@ impl PipWindow {
     /// The resize is over: the size it ended at is what the user chose.
     fn end_drag(&mut self) {
         let Some(drag) = self.drag.take() else { return };
+        tracing::debug!(
+            requests = self.requests,
+            reconfigures = self.reconfigures,
+            "PiP stats after a resize"
+        );
         if !drag.moved || !drag.user {
             return;
         }
@@ -1351,7 +1377,7 @@ impl PipWindow {
             resize_fit(current, drag.start, drag.direction, self.aspect, min * scale, max * scale).round();
         let wanted = PhysicalSize::new(wanted.x.max(1.0) as u32, wanted.y.max(1.0) as u32);
         self.settled = Some(wanted);
-        if wanted.width.abs_diff(size.width).max(wanted.height.abs_diff(size.height)) <= 1 {
+        if !needs_request(size, wanted) {
             return;
         }
         // Not asked again if the window manager keeps this very size (tiling, size limits).
@@ -1359,7 +1385,8 @@ impl PipWindow {
             return;
         }
         self.asked_at = Some(size);
-        tracing::debug!(from = ?size, to = ?wanted, "PiP window follows the pointer at the video's aspect");
+        self.requests += 1;
+        tracing::debug!(from = ?size, to = ?wanted, requests = self.requests, reconfigures = self.reconfigures, "PiP window follows the pointer at the video's aspect");
         if let Some(granted) = output.window.request_inner_size(wanted) {
             // Applied right away (Wayland: the window is as big as what it draws): no
             // `Resized` follows for it.
@@ -1425,6 +1452,7 @@ impl PipWindow {
                 .window
                 .set_outer_position(PhysicalPosition::new(origin.x.round() as i32, origin.y.round() as i32));
         }
+        self.requests += 1;
         if let Some(granted) = output.window.request_inner_size(physical) {
             self.resized(granted);
         }
@@ -1432,11 +1460,28 @@ impl PipWindow {
         if done {
             self.refit = None;
             self.refit_ended = Some(Instant::now());
+            tracing::debug!(
+                requests = self.requests,
+                reconfigures = self.reconfigures,
+                "PiP stats after a re-fit"
+            );
             // The aspect hint and the minimum size come back.
             self.hinted = None;
             self.asked_at = None;
         }
     }
+}
+
+/// The monitor's size in logical px.
+fn monitor_logical(h: &winit::monitor::MonitorHandle) -> Vec2 {
+    let size = h.size();
+    Vec2::new(size.width as f32, size.height as f32) / (h.scale_factor() as f32).max(0.1)
+}
+
+/// Whether the window must be asked for `wanted` when it reports `size`: not when it is
+/// within a pixel of it already (no request, so no echo and no resize fight).
+fn needs_request(size: PhysicalSize<u32>, wanted: PhysicalSize<u32>) -> bool {
+    wanted.width.abs_diff(size.width).max(wanted.height.abs_diff(size.height)) > 1
 }
 
 /// Side (logical px) of the loading ring's disc.
@@ -1633,6 +1678,28 @@ mod tests {
         let part = Frame { origin: Vec2::new(0.25, 0.25), size: Vec2::splat(0.5) };
         let c = cover(part, Vec2::new(1000.0, 1000.0), 0.5);
         assert_eq!(c, Frame { origin: Vec2::new(0.375, 0.25), size: Vec2::new(0.25, 0.5) });
+    }
+
+    #[test]
+    fn no_request_within_a_pixel_of_the_aspect() {
+        let p = |w, h| PhysicalSize::new(w, h);
+        assert!(!needs_request(p(640, 360), p(640, 360)));
+        assert!(!needs_request(p(640, 361), p(640, 360)));
+        assert!(needs_request(p(640, 300), p(640, 360)));
+        // A snapped size is stable: snapping it again asks for nothing.
+        let a = 16.0 / 9.0;
+        let snapped = resize_fit(
+            Vec2::new(701.0, 300.0),
+            Vec2::new(480.0, 270.0),
+            None,
+            a,
+            Vec2::ZERO,
+            Vec2::splat(100_000.0),
+        )
+        .round();
+        let again = resize_fit(snapped, snapped, None, a, Vec2::ZERO, Vec2::splat(100_000.0)).round();
+        assert!(!needs_request(p(snapped.x as u32, snapped.y as u32), p(again.x as u32, again.y as u32)));
+        assert!((snapped.x / snapped.y - a).abs() < 0.01);
     }
 
     const FAR: Vec2 = Vec2::splat(100_000.0);

@@ -83,8 +83,9 @@
 "Forward" = "Vorwärts"
 "Hide Sidebar" = "Seitenleiste ausblenden"
 "Home" = "Startseite"
-"Mute or Unmute Tab" = "Tab stummschalten oder Stummschaltung aufheben"
 "New Tab" = "Neuer Tab"
+"New Window" = "Neues Fenster"
+"New window" = "Neues Fenster"
 "Page Menu" = "Seitenmenü"
 "Passwords" = "Passwörter"
 "Playlist" = "Playlist"
@@ -309,6 +310,7 @@
 
 # crates/axion-app/src/player.rs
 "Playback Speed" = "Wiedergabegeschwindigkeit"
+"Speed" = "Tempo"
 
 # crates/axion-app/src/playlist.rs
 "Can’t be downloaded — it can only be streamed" = "Kann nicht heruntergeladen werden – nur Streaming möglich"
@@ -476,6 +478,7 @@
 "Media faster" = "Medien schneller"
 "Media fullscreen" = "Medien-Vollbild"
 "Media mute" = "Medien stummschalten"
+"Media options" = "Medien-Optionen"
 "Media play pause" = "Medien abspielen/pausieren"
 "Media seek back" = "Medien zurückspringen"
 "Media seek forward" = "Medien vorspringen"
@@ -1547,3 +1550,8 @@
 # crates/axion-app/src/chrome.rs
 "Maximize" = "Maximieren"
 "Reduce Size" = "Verkleinern"
+
+# Player menus, tab volume
+"Tab Volume" = "Tab-Lautstärke"
+"Quality" = "Qualität"
+"Audio" = "Ton"
