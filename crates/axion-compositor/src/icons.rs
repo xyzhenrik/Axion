@@ -124,11 +124,12 @@ icons! {
     Pencil => "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4",
     Pin => "M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
     Minus => "M5 12h14",
-    // The window zoom button: two triangles in opposite corners, right angles outward (zoom in)
-    // or at the centre (restore). One triangle shape and gap: restore is zoom with each triangle
-    // rotated by 180 degrees in place.
-    ZoomArrows => "M1.2 1.2h9.6L1.2 10.8zM22.8 22.8h-9.6l9.6-9.6z",
-    RestoreArrows => "M10.8 10.8H1.2l9.6-9.6zM13.2 13.2h9.6l-9.6 9.6z",
+    // The window zoom button: two triangles with 9.6-unit legs and one diagonal gap (1.7 units
+    // between the two hypotenuses, or between the two right-angle tips for restore). Zoom has the
+    // right angles at the outer corners (macOS orientation), restore at the centre. Both are
+    // centred on (12, 12); see the `window_glyph_*` tests.
+    ZoomArrows => "M6.6 6.6h9.6L6.6 16.2zM17.4 17.4H7.8l9.6-9.6z",
+    RestoreArrows => "M11.4 11.4H1.8l9.6-9.6zM12.6 12.6h9.6l-9.6 9.6z",
     // The window buttons' glyphs: bold, drawn at a fixed weight (see `Drawing`).
     WindowClose => "M5.4 5.4 18.6 18.6M18.6 5.4 5.4 18.6",
     WindowMinimize => "M3.8 12h16.4",
@@ -315,6 +316,87 @@ pub(crate) fn rasterize(request: RasterizeCustomGlyphRequest) -> Option<Rasteriz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Vertices of the triangles of a window glyph path (commands M, L, H, h, l, z only).
+    fn triangles(icon: Icon) -> Vec<Vec<(f32, f32)>> {
+        let mut out = Vec::new();
+        let (mut x, mut y) = (0.0f32, 0.0f32);
+        let mut cur: Vec<(f32, f32)> = Vec::new();
+        let mut cmd = 'M';
+        let spaced: String = icon
+            .path()
+            .chars()
+            .map(|c| match c {
+                'a'..='z' | 'A'..='Z' => format!(" {c} "),
+                '-' => " -".to_string(),
+                _ => c.to_string(),
+            })
+            .collect();
+        let mut nums: Vec<f32> = Vec::new();
+        let mut apply = |cmd: char, nums: &mut Vec<f32>, cur: &mut Vec<(f32, f32)>| {
+            match (cmd, nums.as_slice()) {
+                ('M' | 'L', [a, b]) => (x, y) = (*a, *b),
+                ('l', [a, b]) => (x, y) = (x + a, y + b),
+                ('H', [a]) => x = *a,
+                ('h', [a]) => x += a,
+                _ => {}
+            }
+            if !nums.is_empty() {
+                cur.push((x, y));
+            }
+            nums.clear();
+        };
+        for tok in spaced.split_whitespace() {
+            if let Ok(n) = tok.parse::<f32>() {
+                nums.push(n);
+            } else {
+                apply(cmd, &mut nums, &mut cur);
+                cmd = tok.chars().next().unwrap();
+                if cmd == 'z' {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+        }
+        out
+    }
+
+    /// Perpendicular gap between the two glyph triangles' facing edges: the hypotenuses (zoom)
+    /// or, for restore, the right-angle tips measured along the diagonal. Plus the bbox centre.
+    fn gap_and_centre(icon: Icon, tips_face: bool) -> (f32, (f32, f32)) {
+        let tris = triangles(icon);
+        assert_eq!(tris.len(), 2);
+        let pts: Vec<_> = tris.iter().flatten().collect();
+        let fold = |f: fn(&(f32, f32)) -> f32| {
+            let (lo, hi) = pts.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(f(p)), a.1.max(f(p))));
+            (lo + hi) / 2.0
+        };
+        // The right angle is the vertex where both legs meet: the one with an axis-aligned edge
+        // to each other vertex; the hypotenuse is the edge between the other two (x + y const).
+        let diag = |t: &[(f32, f32)]| {
+            let corner = t
+                .iter()
+                .find(|a| {
+                    t.iter().filter(|b| (a.0 - b.0).abs() < 1e-3 || (a.1 - b.1).abs() < 1e-3).count() == 3
+                })
+                .unwrap();
+            let hyp: Vec<_> = t.iter().filter(|p| !std::ptr::eq(*p, corner)).collect();
+            (corner.0 + corner.1, hyp[0].0 + hyp[0].1)
+        };
+        let (c0, h0) = diag(&tris[0]);
+        let (c1, h1) = diag(&tris[1]);
+        let gap = if tips_face { (c0 - c1).abs() } else { (h0 - h1).abs() } / 2f32.sqrt();
+        (gap, (fold(|p| p.0), fold(|p| p.1)))
+    }
+
+    #[test]
+    fn window_glyph_gaps_match_and_are_centred() {
+        let (zoom_gap, zoom_c) = gap_and_centre(Icon::ZoomArrows, false);
+        let (restore_gap, restore_c) = gap_and_centre(Icon::RestoreArrows, true);
+        assert!((zoom_gap - restore_gap).abs() < 0.01, "{zoom_gap} vs {restore_gap}");
+        for c in [zoom_c, restore_c] {
+            assert!((c.0 - 12.0).abs() < 0.01 && (c.1 - 12.0).abs() < 0.01, "{c:?}");
+        }
+    }
 
     fn mask(icon: Icon, w: u16, h: u16) -> Vec<u8> {
         let request = RasterizeCustomGlyphRequest {
