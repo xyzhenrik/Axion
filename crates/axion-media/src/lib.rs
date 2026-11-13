@@ -748,6 +748,11 @@ mod tests {
             "audioTracks",
             "case 'quality'",
             "case 'audiotrack'",
+            "function ytTracklist(",
+            "loadModule('captions')",
+            "captionTracks",
+            "['addtrack', 'removetrack', 'change']",
+            "event: 'captions'",
         ] {
             assert!(SOURCE.contains(needle), "{needle}");
         }

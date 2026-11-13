@@ -185,6 +185,10 @@
     el.__axDetached = !el.isConnected;
     if (el.tagName === 'VIDEO' && el.hasAttribute('controls')) el.__axNative = true;
     EVENTS.forEach(function (t) { el.addEventListener(t, schedule, true); });
+    // Caption tracks the page adds later (or a <track> that loads) change the list.
+    if (el.textTracks && el.textTracks.addEventListener) {
+      ['addtrack', 'removetrack', 'change'].forEach(function (t) { el.textTracks.addEventListener(t, schedule); });
+    }
     schedule();
   }
 
@@ -326,6 +330,27 @@
     }
     return { labels: labels, index: index };
   }
+  // YouTube's caption tracks. The captions module must be loaded before `getOption` lists
+  // anything, and the player may not be ready yet (the list is empty): `loadModule` is asked
+  // again (at most every 1.5 s) until tracks show up. The player response's own track list is
+  // the fallback while the module has not answered.
+  function ytTracklist(yt) {
+    var list = tryCall(function () { return yt.getOption('captions', 'tracklist', { includeAsr: true }); }, null);
+    if (!list || !list.length) list = tryCall(function () { return yt.getOption('captions', 'tracklist'); }, null);
+    if (list && list.length) return list;
+    var now = Date.now();
+    if (yt.loadModule && (!yt.__axCc || now - yt.__axCc > 1500)) {
+      yt.__axCc = now;
+      tryCall(function () { yt.loadModule('captions'); });
+    }
+    var response = tryCall(function () { return yt.getPlayerResponse(); }, null) || window.ytInitialPlayerResponse;
+    var tracks = tryCall(function () { return response.captions.playerCaptionsTracklistRenderer.captionTracks; }, null);
+    return (tracks || []).map(function (t) {
+      var n = t.name || {};
+      return { languageCode: t.languageCode, vss_id: t.vssId, kind: t.kind,
+        displayName: n.simpleText || (n.runs && n.runs.map(function (r) { return r.text; }).join('')) || t.languageCode };
+    });
+  }
   function ytApi(yt) {
     var levels = function () {
       var l = yt.getAvailableQualityLevels ? yt.getAvailableQualityLevels() : null;
@@ -334,6 +359,7 @@
     };
     var tracks = function () { return yt.getAvailableAudioTracks ? yt.getAvailableAudioTracks() : null; };
     return {
+      name: 'youtube',
       volume: function () { return [yt.getVolume() / 100, !!yt.isMuted()]; },
       setVolume: function (v) { yt.setVolume(Math.round(v * 100)); },
       setMuted: function (m) { if (m) yt.mute(); else yt.unMute(); },
@@ -357,24 +383,27 @@
         tryCall(function () { yt.setPlaybackQuality(q); });
       },
       captions: function () {
-        tryCall(function () {
-          if (yt.loadModule && !yt.__axCc) { yt.__axCc = 1; yt.loadModule('captions'); }
-        });
-        var list = yt.getOption && yt.getOption('captions', 'tracklist');
-        if (!list || !list.length) return null;
-        var cur = yt.getOption('captions', 'track');
+        var list = ytTracklist(yt);
+        if (!list.length) return null;
+        var cur = tryCall(function () { return yt.getOption('captions', 'track'); }, null);
         var index = -1;
         for (var i = 0; i < list.length; i++) {
           if (cur && cur.languageCode && list[i].languageCode === cur.languageCode &&
-            (!cur.vss_id || cur.vss_id === list[i].vss_id)) index = i;
+            (!cur.vss_id || !list[i].vss_id || cur.vss_id === list[i].vss_id)) index = i;
         }
         return { labels: list.map(function (t) { return t.displayName || t.languageName || t.languageCode; }),
           index: index };
       },
       setCaption: function (i) {
-        var list = yt.getOption('captions', 'tracklist') || [];
-        if (i < 0 || !list[i]) { yt.setOption('captions', 'track', {}); }
-        else yt.setOption('captions', 'track', list[i]);
+        var list = ytTracklist(yt);
+        if (i < 0 || !list[i]) {
+          yt.setOption('captions', 'track', {});
+          var still = tryCall(function () { return yt.getOption('captions', 'track'); }, null);
+          if (still && still.languageCode && yt.toggleSubtitles) tryCall(function () { yt.toggleSubtitles(); });
+        } else {
+          tryCall(function () { yt.loadModule('captions'); });
+          yt.setOption('captions', 'track', list[i]);
+        }
       },
       audio: function () {
         var l = tracks();
@@ -393,6 +422,7 @@
   }
   function jwApi(jw) {
     return {
+      name: 'jwplayer',
       volume: function () { return [jw.getVolume() / 100, !!jw.getMute()]; },
       setVolume: function (v) { jw.setVolume(Math.round(v * 100)); },
       setMuted: function (m) { jw.setMute(m); },
@@ -421,6 +451,7 @@
   }
   function vjsApi(p) {
     return {
+      name: 'videojs',
       volume: function () { return [p.volume(), !!p.muted()]; },
       setVolume: function (v) { p.volume(v); },
       setMuted: function (m) { p.muted(m); },
@@ -432,6 +463,7 @@
   }
   function hlsApi(h) {
     return {
+      name: 'hls.js',
       qualities: function () {
         var l = h.levels;
         if (!l || l.length < 2) return null;
@@ -486,6 +518,15 @@
         captions.push({ index: j, label: t.label || t.language || ('Track ' + (captions.length + 1)) });
         if (t.mode === 'showing') caption = j;
       }
+    }
+    // What was found for captions, logged when it changes (see `Probe` in the browser log).
+    var capKey = JSON.stringify([api ? (api.name || 'site') : 'none', captions.length, caption,
+      el.textTracks ? el.textTracks.length : -1]);
+    if (isTop && el.__axCapKey !== capKey) {
+      el.__axCapKey = capKey;
+      log(MARK + JSON.stringify({ t: 'probe', event: 'captions', frame: location.href, api: api ? (api.name || 'site') : 'none',
+        site: !!siteCaptions, found: captions.map(function (c) { return c.label; }), shown: caption,
+        textTracks: el.textTracks ? Array.prototype.map.call(el.textTracks, function (t) { return t.kind + ':' + t.mode + ':' + (t.label || t.language); }) : [] }));
     }
     var choices = function (list) { return list ? list.labels.map(function (label) { return { label: String(label) }; }) : []; };
     var siteQuality = api && api.qualities ? tryCall(api.qualities, null) : null;
