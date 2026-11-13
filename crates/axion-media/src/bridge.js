@@ -307,6 +307,74 @@
     return false;
   }
 
+  // Captions. Chromium draws a video's text track cues inside its built-in controls, which
+  // Axion's fullscreen player hides, and a takeover hides the page's own caption overlays. So
+  // while Axion's player is up (`ownCaptions`) the cues are read here and drawn by the browser.
+  function ownCaptions(el) {
+    if (TRUSTED || !OWN_FULLSCREEN) return false;
+    if (takeover && takeover.el === el) return true;
+    var fs = document.fullscreenElement;
+    return !!fs && (fs === el || fs.contains(el));
+  }
+  function watchTrack(t) {
+    if (t.__axWatched) return;
+    t.__axWatched = true;
+    try { t.addEventListener('cuechange', schedule); } catch (e) {}
+  }
+  var ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', lrm: '', rlm: '' };
+  function plainText(text) {
+    return String(text || '')
+      .replace(/<[^>]*>/g, '')
+      .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, function (m, e) {
+        if (e[0] === '#') {
+          var n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+          return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : '';
+        }
+        var v = ENTITIES[e.toLowerCase()];
+        return v === undefined ? m : v;
+      });
+  }
+  function cueText(track) {
+    var out = [];
+    try {
+      var active = track.activeCues;
+      if (!active) return '';
+      for (var i = 0; i < active.length; i++) {
+        var txt = plainText(active[i].text).replace(/\r/g, '').trim();
+        if (txt) out.push(txt);
+      }
+    } catch (e) {}
+    return out.join('\n');
+  }
+  // Captions a site draws itself in the page (video.js, JW Player, Plyr, Shaka, ...): the text
+  // of its overlay, which the takeover would hide.
+  var CAPTION_DOM = '.vjs-text-track-display,.jw-captions,.plyr__captions,.shaka-text-container,' +
+    '.mejs__captions-layer,.ytp-caption-window-container,.player-captions-container,[data-captions-container]';
+  function domCaption() {
+    try {
+      var out = [];
+      document.querySelectorAll(CAPTION_DOM).forEach(function (box) {
+        var found = false;
+        box.querySelectorAll('*').forEach(function (n) {
+          if (n.children.length) return;
+          var t = (n.textContent || '').trim();
+          if (t) { out.push(t); found = true; }
+        });
+        var own = (box.textContent || '').trim();
+        if (!found && own) out.push(own);
+      });
+      return out.join('\n');
+    } catch (e) { return ''; }
+  }
+  // Leaving Axion's player: what Axion hid is shown natively again.
+  function restoreTracks(el) {
+    if (!el.textTracks) return;
+    for (var j = 0; j < el.textTracks.length; j++) {
+      var t = el.textTracks[j];
+      if (t.__axCap) { t.__axCap = false; if (t.mode === 'hidden') t.mode = 'showing'; }
+    }
+  }
+
   function describe(el) {
     var r = el.getBoundingClientRect();
     var buffered = 0;
@@ -315,15 +383,24 @@
         if (el.buffered.start(i) <= el.currentTime + 0.5) buffered = Math.max(buffered, el.buffered.end(i));
       }
     } catch (e) {}
-    var captions = [], caption = -1;
+    var captions = [], caption = -1, cue = '';
+    var own = ownCaptions(el);
     if (el.textTracks) {
       for (var j = 0; j < el.textTracks.length; j++) {
         var t = el.textTracks[j];
         if (t.kind !== 'subtitles' && t.kind !== 'captions') continue;
         captions.push({ index: j, label: t.label || t.language || ('Track ' + (captions.length + 1)) });
-        if (t.mode === 'showing') caption = j;
+        watchTrack(t);
+        // Axion's player draws the cues itself: the track Axion shows (or the page showed
+        // natively) is kept `hidden`, which still loads and fires its cues but does not draw
+        // them a second time.
+        if (own && t.mode === 'showing') { t.__axCap = true; t.mode = 'hidden'; }
+        if (t.__axCap || t.mode === 'showing') caption = j;
+        if (own && t.__axCap && !cue) cue = cueText(t);
       }
     }
+    if (own && !cue) cue = domCaption();
+    if (!own) restoreTracks(el);
     return {
       id: el.__axId, kind: el.tagName === 'VIDEO' ? 'video' : 'audio',
       x: r.left, y: r.top, w: r.width, h: r.height, vw: el.videoWidth || 0, vh: el.videoHeight || 0,
@@ -333,7 +410,7 @@
       preview: isPreview(el),
       loading: !el.ended && !el.error && el.readyState < 3 && (!el.paused || el.networkState === 2),
       volume: el.volume, muted: el.muted, rate: el.playbackRate, buffered: buffered,
-      captions: captions, caption: caption, native: !!el.__axNative,
+      captions: captions, caption: caption, cue: cue, native: !!el.__axNative,
       trusted: TRUSTED,
       src: el.currentSrc || el.src || '', poster: el.poster || '', frame: location.href,
       fullscreen: !!document.fullscreenElement &&
@@ -500,7 +577,13 @@
       case 'mute': el.muted = !!v; break;
       case 'rate': el.playbackRate = v; break;
       case 'caption':
-        for (var i = 0; i < el.textTracks.length; i++) el.textTracks[i].mode = (i === v) ? 'showing' : 'disabled';
+        // `hidden`: the cues load and fire, Axion's player draws them (see `describe`).
+        for (var i = 0; i < el.textTracks.length; i++) {
+          var tr = el.textTracks[i];
+          watchTrack(tr);
+          tr.__axCap = (i === v);
+          tr.mode = (i === v) ? 'hidden' : 'disabled';
+        }
         break;
       case 'takeover': setTakeover(el, !!v); break;
       case 'probe':

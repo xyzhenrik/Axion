@@ -17,6 +17,7 @@ mod action_ids;
 mod app_icon;
 mod avatars;
 mod browser;
+mod captions;
 mod chrome;
 mod circuit_popover;
 mod click_probe;

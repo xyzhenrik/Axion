@@ -684,6 +684,25 @@ impl Ui {
         }
     }
 
+    /// Sets a label's font size and line height (logical px, before the text scale), instead of
+    /// its [`TextStyle`]'s: for text whose size is a setting (captions).
+    pub fn set_label_size(&mut self, node: NodeId, size: f32, line: f32) {
+        let family = self.theme.font_family().to_owned();
+        let scale = self.text_scale();
+        let metrics = glyphon::Metrics::new(size * scale, line * scale);
+        let Some(Widget { kind: WidgetKind::Label(label), .. }) = self.tree.get_node_context_mut(node) else {
+            return;
+        };
+        if label.buffer.metrics() == metrics {
+            return;
+        }
+        label.buffer.set_metrics(metrics);
+        let text = label.text.clone();
+        set_buffer_text(&mut label.buffer, self.fonts.get_mut(), &family, &text, label.style, label.align);
+        let _ = self.tree.mark_dirty(node);
+        self.needs_layout = true;
+    }
+
     pub fn set_label_align(&mut self, node: NodeId, align: Align) {
         let family = self.theme.font_family().to_owned();
         if let Some(Widget { kind: WidgetKind::Label(label), .. }) = self.tree.get_node_context_mut(node)

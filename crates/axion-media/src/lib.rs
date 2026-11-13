@@ -110,6 +110,9 @@ pub struct Player {
     pub captions: Vec<Caption>,
     /// The showing caption track, -1 for none.
     pub caption: i32,
+    /// The text of the caption cue(s) showing now (lines joined by `\n`, markup stripped): from
+    /// the enabled text track, else from the site's own caption overlay. Empty for none.
+    pub cue: String,
     /// It has the browser's built-in controls (`<video controls>`).
     pub native: bool,
     /// It plays on a trusted site, whose player stays as it is (also in fullscreen).

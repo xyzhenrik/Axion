@@ -2694,6 +2694,24 @@ pub struct Media {
     pub now_playing_keep_seconds: f32,
     /// Seconds for one turn of that ring.
     pub loading_spin_seconds: f32,
+    /// Axion's fullscreen player and Picture in Picture draw the video's captions themselves
+    /// (a bottom-centred box over the picture). Off: no captions are drawn.
+    pub captions: bool,
+    /// Font size (logical px) of the captions in the fullscreen player.
+    pub caption_font_size: f32,
+    /// Font size of the captions in Picture in Picture, as a share of the window's width.
+    pub caption_pip_size_ratio: f32,
+    /// The smallest caption font size (logical px) in Picture in Picture.
+    pub caption_pip_min_size: f32,
+    /// Opacity (0-1) of the dark box behind the caption text.
+    pub caption_background_opacity: f32,
+    /// The widest a caption gets, as a share (0.2-1) of the picture's width.
+    pub caption_max_width: f32,
+    /// Distance (logical px) of the captions from the bottom edge of the picture; with the
+    /// controls showing, they sit this far above the progress bar instead.
+    pub caption_bottom_margin: f32,
+    /// How many lines one caption line may wrap onto.
+    pub caption_max_lines: u32,
 }
 
 impl Media {
@@ -2773,6 +2791,14 @@ impl Default for Media {
             loading_indicator: true,
             now_playing_keep_seconds: 30.0,
             loading_spin_seconds: 0.9,
+            captions: true,
+            caption_font_size: 26.0,
+            caption_pip_size_ratio: 0.05,
+            caption_pip_min_size: 11.0,
+            caption_background_opacity: 0.75,
+            caption_max_width: 0.8,
+            caption_bottom_margin: 36.0,
+            caption_max_lines: 3,
         }
     }
 }

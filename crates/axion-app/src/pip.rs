@@ -445,6 +445,8 @@ pub struct PipWindow {
     /// Black ground and the cover picture over `picture` while the video is only sound.
     cover_ground: NodeId,
     cover_image: NodeId,
+    /// The video's captions, drawn by us over the picture.
+    caption_box: crate::captions::CaptionBox,
     /// The cover to show then (set by the browser each frame).
     pub cover: Option<crate::favicons::SiteIcon>,
     controls: NodeId,
@@ -540,6 +542,10 @@ impl PipWindow {
         let cover_image =
             ui.add(cover_ground, Widget::image().with_radius(crate::player::COVER_RADIUS), Style::default());
         ui.set_visible(cover_ground, false);
+        let caption_box = crate::captions::CaptionBox::build(&mut ui, root);
+        let mut layer_style = ui.style(caption_box.layer());
+        layer_style.size = Size { width: percent(1.0), height: percent(1.0) };
+        ui.set_style(caption_box.layer(), layer_style);
         let controls = ui.add(
             root,
             Widget::container().with_background(if config.media.controls_scrim > 0.0 {
@@ -648,6 +654,7 @@ impl PipWindow {
             picture,
             cover_ground,
             cover_image,
+            caption_box,
             cover: None,
             controls,
             buttons,
@@ -1174,6 +1181,7 @@ impl PipWindow {
         self.controls_opacity.step(dt);
         self.ui.set_opacity(self.controls, self.controls_opacity.value.clamp(0.0, 1.0));
         self.ui.set_visible(self.controls, self.controls_opacity.value > 0.01);
+        self.show_captions(config);
         let loading = self.player.as_ref().is_some_and(|p| p.loading && !p.paused);
         self.spinner.update(&mut self.ui, config, loading, dt);
         self.apply_layout();
@@ -1202,6 +1210,21 @@ impl PipWindow {
         compositor.render(&scene, &mut self.ui.fonts(), &target, size);
         drop(scene);
         self.queue.present(frame);
+    }
+
+    /// The video's caption cue over the bottom of the picture, above the progress bar while the
+    /// controls show. The text size follows the window's width.
+    fn show_captions(&mut self, config: &Config) {
+        let Some(output) = &self.output else { return };
+        let window = output.logical_size();
+        let media = &config.media;
+        let size = (window.x * media.caption_pip_size_ratio).max(media.caption_pip_min_size);
+        let base = media.caption_bottom_margin * size / media.caption_font_size.max(1.0) * 0.6;
+        let lift = self.layout.map_or(0.0, |l| (window.y - l.bar.origin.y).max(0.0));
+        let bottom = base + lift * self.controls_opacity.value.clamp(0.0, 1.0);
+        let cue = self.player.as_ref().map(|p| p.cue.clone()).unwrap_or_default();
+        let width = window.x * media.caption_max_width.clamp(0.2, 1.0);
+        self.caption_box.show(&mut self.ui, config, &cue, size, width, bottom);
     }
 
     /// The smallest window (logical px) of the video's aspect: at least `media.pip_min_width`

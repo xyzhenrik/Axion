@@ -12,6 +12,7 @@
 
 use std::time::{Duration, Instant};
 
+use crate::captions::CaptionBox;
 use crate::favicons::SiteIcon;
 use crate::spinner::Spinner;
 use axion_compositor::{Icon, Rect as Frame};
@@ -146,6 +147,8 @@ pub struct PlayerOverlay {
     /// Black ground and the cover picture under the controls, for sound without a picture.
     cover: NodeId,
     cover_image: NodeId,
+    /// The video's captions, drawn by us over the picture (under the controls).
+    caption_box: CaptionBox,
     root: NodeId,
     top_left: NodeId,
     first_icon: NodeId,
@@ -292,6 +295,7 @@ impl PlayerOverlay {
         );
         let cover_image = ui.add(cover, Widget::image().with_radius(COVER_RADIUS), Style::default());
         ui.set_visible(cover, false);
+        let caption_box = CaptionBox::build(ui, ui.root());
         let root = ui.add(
             ui.root(),
             Widget::container(),
@@ -463,6 +467,7 @@ impl PlayerOverlay {
         Self {
             cover,
             cover_image,
+            caption_box,
             root,
             top_left,
             first_icon,
@@ -561,6 +566,7 @@ impl PlayerOverlay {
         self.mode = mode;
         let (Some(player), Some(view), Some(rect)) = (player, cx.view, rect) else {
             ui.set_visible(self.cover, false);
+            self.caption_box.hide(ui);
             self.target = None;
             self.close_speed_menu(ui);
             self.fade(ui, false, dt);
@@ -587,7 +593,25 @@ impl PlayerOverlay {
             self.close_speed_menu(ui);
         }
         self.fade(ui, visible, dt);
+        self.show_captions(ui, config, rect);
     }
+
+    /// The video's caption cue, over the bottom of the picture, above the controls while they show.
+    fn show_captions(&mut self, ui: &mut Ui, config: &Config, rect: Frame) {
+        let Some((_, player)) = &self.target else { return };
+        let mut style = ui.style(self.caption_box.layer());
+        style.inset =
+            Rect { left: length(rect.origin.x), top: length(rect.origin.y), right: auto(), bottom: auto() };
+        style.size = Size { width: length(rect.size.x), height: length(rect.size.y) };
+        ui.set_style(self.caption_box.layer(), style);
+        let m = FULLSCREEN;
+        let lift = m.margin + m.bar_height + m.small + 2.0 * CIRCLE_GAP;
+        let bottom = config.media.caption_bottom_margin + lift * self.opacity.value.clamp(0.0, 1.0);
+        let width = rect.size.x * config.media.caption_max_width.clamp(0.2, 1.0);
+        let cue = player.cue.clone();
+        self.caption_box.show(ui, config, &cue, config.media.caption_font_size, width, bottom);
+    }
+
     /// The fullscreen video Axion's player is for, if the page made one fullscreen.
     fn choose(&self, config: &Config, cx: &Context<'_>) -> (Mode, Option<Player>, Option<Frame>) {
         let Some(media) = cx.media else { return (Mode::Hidden, None, None) };
