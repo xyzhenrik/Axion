@@ -92,6 +92,7 @@ use crate::update::{InstallMode, Notice, Phase, Updater};
 use crate::update_alert::{AlertAction, AlertView, Tone, UpdateAlert};
 use crate::url::display_host;
 use crate::url::resolve_input;
+use crate::volume_popover::VolumePopover;
 use crate::window_resize::{Debounce, ResizePacer};
 use crate::zoom::{self, SiteZoom};
 
@@ -115,6 +116,7 @@ mod restart;
 mod sheets;
 mod start;
 mod tabgroups;
+mod volume;
 
 const DEFAULT_WINDOW_SIZE: (f64, f64) = (1440.0, 900.0);
 /// `AXION_RESIZE_LOG`: a resize's timings are logged once no resize came for this long.
@@ -288,6 +290,8 @@ pub struct Browser {
     /// The Tor circuit of the page, from the circuit button.
     circuit_popover: CircuitPopover,
     circuit_refreshed: Instant,
+    /// The tab volume slider, from the speaker in the address field.
+    volume_popover: VolumePopover,
     /// What the address field's network chip shows now.
     chip_shown: Option<crate::network::ChipState>,
     /// The file chooser for WireGuard configs.
@@ -922,6 +926,7 @@ impl Browser {
         let shields_popover = ShieldsPopover::build(&mut ui, chrome.bar_node());
         let network_popover = NetworkPopover::build(&mut ui, chrome.bar_node());
         let circuit_popover = CircuitPopover::build(&mut ui, chrome.bar_node());
+        let volume_popover = VolumePopover::build(&mut ui, chrome.bar_node());
         let reading = reading::ReadingUi::build(&mut ui, chrome.bar_node(), &profile, &config);
         let downloads_popover = DownloadsPopover::build(&mut ui, chrome.bar_node());
         // The popup's card first: the extensions list is drawn above it.
@@ -1037,6 +1042,7 @@ impl Browser {
             net,
             network_popover,
             circuit_popover,
+            volume_popover,
             circuit_refreshed: Instant::now(),
             chip_shown: None,
             conf_chooser: crate::network::ConfChooser::default(),
@@ -4286,6 +4292,9 @@ impl Browser {
                     let Some(control) = PlayerControl::from_id(action) else { continue };
                     self.player_control(control);
                 }
+                UiEvent::ValueChanged { node, value } if node == self.volume_popover.slider() => {
+                    self.set_tab_volume(value);
+                }
                 UiEvent::ValueChanged { node, value } if node == self.player.volume() => {
                     if let Some((view, commands)) = self.player.volume_command(value) {
                         for command in commands {
@@ -4456,6 +4465,11 @@ impl Browser {
                         None => {}
                     }
                 }
+                UiEvent::Clicked { action, .. } if self.volume_popover.action(action).is_some() => {
+                    if let Some(action) = self.volume_popover.action(action) {
+                        self.volume_popover_action(action);
+                    }
+                }
                 UiEvent::Clicked { action, .. } if self.circuit_popover.action(action).is_some() => {
                     if let Some(action) = self.circuit_popover.action(action) {
                         self.circuit_popover_action(action);
@@ -4579,12 +4593,7 @@ impl Browser {
                     Some(ChromeAction::Private) if self.is_locked() => self.show_unlock_alert(),
                     Some(ChromeAction::Private) => self.chrome.toggle_section(&mut self.ui, Section::Private),
                     Some(ChromeAction::Capture) => self.toggle_capture_popover(),
-                    Some(ChromeAction::MuteTab) => {
-                        if let Some(tab) = self.tabs.active() {
-                            let (view, muted) = (tab.view, !tab.muted);
-                            self.set_tab_muted(view, muted);
-                        }
-                    }
+                    Some(ChromeAction::MuteTab) => self.audio_button_clicked(),
                     Some(ChromeAction::MuteTabAt(i)) => self.toggle_tab_mute_at(false, i),
                     Some(ChromeAction::MuteOtherTabAt(i)) => self.toggle_tab_mute_at(true, i),
                     Some(ChromeAction::ToggleTabGroup(id)) => {
@@ -5420,6 +5429,7 @@ impl Browser {
             || self.context_menus.is_open()
             || self.shields_popover.is_open()
             || self.circuit_popover.is_open()
+            || self.volume_popover.is_open()
             || self.reading.popovers_open()
             || self.downloads_popover.is_open()
             || self.extensions_popover.is_open()
@@ -6879,6 +6889,14 @@ impl Browser {
             return;
         }
         if pressed
+            && self.volume_popover.is_open()
+            && !self.volume_popover.contains(&self.ui, p)
+            && !self.chrome.audio_button_frame(&self.ui).contains(p)
+        {
+            self.volume_popover.close(&mut self.ui, &self.config);
+            return;
+        }
+        if pressed
             && self.circuit_popover.is_open()
             && !self.circuit_popover.contains(&self.ui, p)
             && !self.chrome.circuit_button_frame(&self.ui).contains(p)
@@ -7195,6 +7213,11 @@ impl Browser {
             self.shields_popover.close(&mut self.ui, &self.config);
             return false;
         }
+        if pressed && self.volume_popover.is_open() && input::key(event) == Some(Key::Named("Escape".into()))
+        {
+            self.volume_popover.close(&mut self.ui, &self.config);
+            return false;
+        }
         if pressed && self.circuit_popover.is_open() && input::key(event) == Some(Key::Named("Escape".into()))
         {
             self.circuit_popover.close(&mut self.ui, &self.config);
@@ -7441,6 +7464,9 @@ impl Browser {
             self.chrome.sync_tabs(&mut self.ui, &self.tabs, &self.parked, &self.favicons);
             let audio = self.tabs.active().map_or((false, false), |t| (t.playing_media, t.muted));
             self.chrome.set_audio(&mut self.ui, audio.0, audio.1);
+            if !(audio.0 || audio.1) {
+                self.volume_popover.close(&mut self.ui, &self.config);
+            }
             let capture = self.tabs.active().map(|t| t.capture).unwrap_or_default();
             self.chrome.set_capture(&mut self.ui, capture);
             let level = self.tabs.active().map(|t| self.shields.level(&t.url));
@@ -7673,6 +7699,7 @@ impl Browser {
                 }
                 "network-popover" => self.toggle_network_popover(),
                 "circuit-popover" => self.toggle_circuit_popover(),
+                "volume-popover" => self.audio_button_clicked(),
                 "data-settings" => {
                     self.settings.set_category(Category::Data);
                     self.run(Action::OpenSettings);
@@ -8532,6 +8559,8 @@ impl Browser {
         self.shields_popover.animate(&mut self.ui, dt);
         self.network_popover.animate(&mut self.ui, dt);
         self.circuit_popover.animate(&mut self.ui, dt);
+        self.volume_popover.animate(&mut self.ui, dt);
+        self.refresh_volume_popover();
         self.downloads_popover.animate(&mut self.ui, dt);
         self.extensions_popover.animate(&mut self.ui, dt);
         self.ext_popup_tick(dt);

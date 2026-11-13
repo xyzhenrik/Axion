@@ -26,6 +26,9 @@ use glam::Vec2;
 
 const ACTION_BASE: u32 = 9500;
 const SPEED_CHOICE_BASE: u32 = ACTION_BASE + 50;
+/// The entries of the open menu (captions, quality, audio, speed): `MENU_SLOTS` ids.
+const MENU_CHOICE_BASE: u32 = ACTION_BASE + 100;
+const MENU_SLOTS: u32 = 48;
 /// Icon size relative to its button.
 const ICON_RATIO: f32 = 0.5;
 /// After scrubbing, page reports still carry the old time for a moment; ignore them.
@@ -33,12 +36,12 @@ const SCRUB_SETTLE: Duration = Duration::from_millis(600);
 /// The progress bar's grab area is never shorter than this (logical px).
 pub const MIN_HIT_HEIGHT: f32 = 24.0;
 const SETTLED: f32 = 0.01;
-const SPEED_MENU_WIDTH: f32 = 200.0;
+const MENU_WIDTH: f32 = 224.0;
 /// Space inside the heading pill, left and right of its text (logical px).
 const HEADING_PAD: f32 = 16.0;
 /// A heading pill narrower than this is not worth showing.
 const HEADING_MIN_WIDTH: f32 = 120.0;
-const SPEED_ROW: f32 = 34.0;
+const MENU_ROW: f32 = 34.0;
 /// Space between neighbouring glass circles: wide enough that they don't flow into each other.
 const CIRCLE_GAP: f32 = 16.0;
 
@@ -81,9 +84,15 @@ pub enum Control {
     Playlist,
     /// An entry of the speed menu (index into `media.playback_speeds`).
     SpeedChoice(usize),
+    /// Opens the quality menu (only shown when the page's player offers levels).
+    Quality,
+    /// Opens the audio track menu (only shown when there are several tracks).
+    AudioTrack,
+    /// An entry of the open menu (index into its rows).
+    MenuChoice(usize),
 }
 
-const CONTROLS: [Control; 9] = [
+const CONTROLS: [Control; 11] = [
     Control::PlayPause,
     Control::SkipBack,
     Control::SkipForward,
@@ -93,17 +102,23 @@ const CONTROLS: [Control; 9] = [
     Control::Fullscreen,
     Control::PictureInPicture,
     Control::Playlist,
+    Control::Quality,
+    Control::AudioTrack,
 ];
 
 impl Control {
     fn id(self) -> ActionId {
         match self {
             Control::SpeedChoice(i) => ActionId(SPEED_CHOICE_BASE + i as u32),
+            Control::MenuChoice(i) => ActionId(MENU_CHOICE_BASE + i as u32),
             simple => ActionId(ACTION_BASE + CONTROLS.iter().position(|&c| c == simple).unwrap_or(0) as u32),
         }
     }
 
     pub fn from_id(id: ActionId) -> Option<Self> {
+        if let Some(i) = id.0.checked_sub(MENU_CHOICE_BASE).filter(|&i| i < MENU_SLOTS) {
+            return Some(Control::MenuChoice(i as usize));
+        }
         if let Some(i) = id.0.checked_sub(SPEED_CHOICE_BASE).filter(|&i| i < 32) {
             return Some(Control::SpeedChoice(i as usize));
         }
@@ -172,8 +187,13 @@ pub struct PlayerOverlay {
     skip_forward: NodeId,
     side_buttons: NodeId,
     captions: NodeId,
-    speed_menu: NodeId,
-    speed_menu_open: bool,
+    quality_button: NodeId,
+    audio_button: NodeId,
+    speed_button: NodeId,
+    /// The menu above the side buttons, and what it lists now (`None`: closed).
+    menu: NodeId,
+    menu_kind: Option<MenuKind>,
+    menu_rows: Vec<MenuRow>,
     bar: NodeId,
     time: NodeId,
     scrubber: NodeId,
@@ -190,6 +210,34 @@ pub struct PlayerOverlay {
     volume_set_at: Option<Instant>,
     /// The site player whose video was asked to cover the site's own fullscreen UI.
     takeover: Option<String>,
+}
+
+/// Which of the side buttons' menus is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuKind {
+    Speed,
+    Captions,
+    Quality,
+    Audio,
+}
+
+impl MenuKind {
+    fn title(self) -> &'static str {
+        match self {
+            MenuKind::Speed => tr("Playback Speed"),
+            MenuKind::Captions => tr("Captions"),
+            MenuKind::Quality => tr("Quality"),
+            MenuKind::Audio => tr("Audio"),
+        }
+    }
+}
+
+/// One row of a menu: what it says, whether it is the current choice, and what choosing does.
+#[derive(Clone, Debug, PartialEq)]
+struct MenuRow {
+    label: String,
+    checked: bool,
+    action: Action,
 }
 
 fn row(gap: f32) -> Style {
@@ -409,14 +457,21 @@ impl PlayerOverlay {
 
         // Above the bar at the right: captions and speed.
         let side_buttons = ui.add(root, Widget::container(), Style { ..row(CIRCLE_GAP) });
+        // Each shows only when the page's player offers it (see `show_state`).
+        let (audio_button, _) =
+            circle(ui, side_buttons, Control::AudioTrack, Icon::Media, FULLSCREEN.small, None);
+        let (quality_button, _) =
+            circle(ui, side_buttons, Control::Quality, Icon::Settings, FULLSCREEN.small, None);
         let (captions, _) =
             circle(ui, side_buttons, Control::Captions, Icon::Captions, FULLSCREEN.small, None);
-        circle(ui, side_buttons, Control::Speed, Icon::Gauge, FULLSCREEN.small, None);
-        let speed_menu = ui.add(
+        let (speed_button, _) = circle(ui, side_buttons, Control::Speed, Icon::Gauge, FULLSCREEN.small, None);
+        ui.set_visible(audio_button, false);
+        ui.set_visible(quality_button, false);
+        let menu = ui.add(
             root,
             Widget::container().with_background(Background::Glass(GlassLevel::Thick)).with_radius(18.0),
             Style {
-                size: Size { width: length(SPEED_MENU_WIDTH), height: auto() },
+                size: Size { width: length(MENU_WIDTH), height: auto() },
                 flex_direction: FlexDirection::Column,
                 padding: Rect {
                     left: length(6.0),
@@ -427,7 +482,7 @@ impl PlayerOverlay {
                 ..Default::default()
             },
         );
-        ui.set_visible(speed_menu, false);
+        ui.set_visible(menu, false);
 
         // Bottom: elapsed, progress, remaining in one capsule.
         let bar = ui.add(
@@ -485,8 +540,12 @@ impl PlayerOverlay {
             skip_forward,
             side_buttons,
             captions,
-            speed_menu,
-            speed_menu_open: false,
+            quality_button,
+            audio_button,
+            speed_button,
+            menu,
+            menu_kind: None,
+            menu_rows: Vec::new(),
             bar,
             time,
             scrubber,
@@ -562,7 +621,7 @@ impl PlayerOverlay {
         let (Some(player), Some(view), Some(rect)) = (player, cx.view, rect) else {
             ui.set_visible(self.cover, false);
             self.target = None;
-            self.close_speed_menu(ui);
+            self.close_menu(ui);
             self.fade(ui, false, dt);
             return;
         };
@@ -581,10 +640,10 @@ impl PlayerOverlay {
         let recently_active =
             now.duration_since(self.last_activity).as_secs_f32() < config.media.hide_controls_after_seconds;
         let held = ui.dragging().is_some_and(|n| n == self.scrubber || n == self.volume);
-        let visible = held || self.speed_menu_open || !player.is_playing() || recently_active;
+        let visible = held || self.menu_kind.is_some() || !player.is_playing() || recently_active;
         self.target = Some((view, player));
         if !visible {
-            self.close_speed_menu(ui);
+            self.close_menu(ui);
         }
         self.fade(ui, visible, dt);
     }
@@ -670,7 +729,7 @@ impl PlayerOverlay {
         for node in ui.children(self.side_buttons) {
             set(ui, node, &|st| st.size = square(m.small));
         }
-        set(ui, self.speed_menu, &|st| {
+        set(ui, self.menu, &|st| {
             st.position = Position::Absolute;
             st.inset = Rect {
                 left: auto(),
@@ -759,6 +818,10 @@ impl PlayerOverlay {
         };
         ui.set_text(self.remaining, &remaining);
         ui.set_visible(self.captions, !player.captions.is_empty());
+        ui.set_visible(self.quality_button, !player.qualities.is_empty());
+        ui.set_visible(self.audio_button, !player.audio_tracks.is_empty());
+        // A live stream has no speed to change.
+        ui.set_visible(self.speed_button, !player.live);
         let scrubbing = ui.dragging() == Some(self.scrubber)
             || self.scrubbed_at.is_some_and(|t| t.elapsed() < SCRUB_SETTLE);
         if player.live {
@@ -782,25 +845,29 @@ impl PlayerOverlay {
         ui.set_opacity(self.root, self.opacity.value.clamp(0.0, 1.0));
     }
 
-    fn close_speed_menu(&mut self, ui: &mut Ui) {
-        if self.speed_menu_open {
-            self.speed_menu_open = false;
-            ui.set_visible(self.speed_menu, false);
+    fn close_menu(&mut self, ui: &mut Ui) {
+        if self.menu_kind.take().is_some() {
+            self.menu_rows.clear();
+            ui.set_visible(self.menu, false);
         }
     }
 
-    /// Opens the speed menu ("Playback Speed", fastest first, the current one checked).
-    fn toggle_speed_menu(&mut self, ui: &mut Ui, config: &Config) {
-        if self.speed_menu_open {
-            self.close_speed_menu(ui);
+    /// Opens the menu of `kind` (its title, then the rows, the current one checked), or closes
+    /// it when it is the one already open.
+    fn toggle_menu(&mut self, ui: &mut Ui, kind: MenuKind, config: &Config) {
+        if self.menu_kind == Some(kind) {
+            self.close_menu(ui);
             return;
         }
         let Some((_, player)) = &self.target else { return };
-        let rate = player.rate;
-        ui.clear_children(self.speed_menu);
+        let rows = menu_rows(kind, player, config);
+        if rows.is_empty() {
+            return;
+        }
+        ui.clear_children(self.menu);
         let header = ui.add_label(
-            self.speed_menu,
-            tr("Playback Speed"),
+            self.menu,
+            kind.title(),
             TextStyle::Footnote,
             Style {
                 margin: Rect {
@@ -815,15 +882,12 @@ impl PlayerOverlay {
         if let Some(w) = ui.widget_mut(header) {
             w.set_paint(Paint::Secondary);
         }
-        let mut speeds: Vec<(usize, f32)> =
-            config.media.playback_speeds.iter().copied().enumerate().collect();
-        speeds.sort_by(|a, b| b.1.total_cmp(&a.1));
-        for (i, speed) in speeds {
+        for (i, entry) in rows.iter().enumerate() {
             let row_node = ui.add(
-                self.speed_menu,
-                Widget::container().with_action(Control::SpeedChoice(i).id()).with_radius(10.0),
+                self.menu,
+                Widget::container().with_action(Control::MenuChoice(i).id()).with_radius(10.0),
                 Style {
-                    size: Size { width: auto(), height: length(SPEED_ROW) },
+                    size: Size { width: auto(), height: length(MENU_ROW) },
                     padding: Rect {
                         left: length(8.0),
                         right: length(12.0),
@@ -838,13 +902,23 @@ impl PlayerOverlay {
                 Widget::container(),
                 Style { size: square(16.0), flex_shrink: 0.0, ..Default::default() },
             );
-            if (f64::from(speed) - rate).abs() < 0.01 {
+            if entry.checked {
                 ui.add(slot, Widget::icon(Icon::Check, 16.0).with_paint(Paint::Label), Style::default());
             }
-            ui.add_label(row_node, &format_rate(f64::from(speed)), TextStyle::Body, Style::default());
+            ui.add_label(
+                row_node,
+                &entry.label,
+                TextStyle::Body,
+                Style {
+                    flex_shrink: 1.0,
+                    min_size: Size { width: length(0.0), height: auto() },
+                    ..Default::default()
+                },
+            );
         }
-        ui.set_visible(self.speed_menu, true);
-        self.speed_menu_open = true;
+        self.menu_rows = rows;
+        ui.set_visible(self.menu, true);
+        self.menu_kind = Some(kind);
     }
 
     /// What a click on one of the controls does.
@@ -852,11 +926,35 @@ impl PlayerOverlay {
         self.wake();
         match control {
             Control::Speed => {
-                self.toggle_speed_menu(ui, config);
+                self.toggle_menu(ui, MenuKind::Speed, config);
                 return Outcome::Nothing;
             }
+            // The fullscreen player lists the tracks; elsewhere (the page's context menu) the
+            // button keeps cycling through them.
+            Control::Captions if self.mode == Mode::Fullscreen => {
+                self.toggle_menu(ui, MenuKind::Captions, config);
+                return Outcome::Nothing;
+            }
+            Control::Quality => {
+                self.toggle_menu(ui, MenuKind::Quality, config);
+                return Outcome::Nothing;
+            }
+            Control::AudioTrack => {
+                self.toggle_menu(ui, MenuKind::Audio, config);
+                return Outcome::Nothing;
+            }
+            Control::MenuChoice(i) => {
+                let action = self.menu_rows.get(i).map(|r| r.action);
+                self.close_menu(ui);
+                return match (action, &self.target) {
+                    (Some(action), Some((view, player))) => {
+                        Outcome::Command(*view, Command::new(&player.id, action))
+                    }
+                    _ => Outcome::Nothing,
+                };
+            }
             Control::PictureInPicture => {
-                self.close_speed_menu(ui);
+                self.close_menu(ui);
                 return match &self.target {
                     Some((view, player)) => Outcome::PictureInPicture(*view, player.clone()),
                     None => Outcome::Nothing,
@@ -868,7 +966,7 @@ impl PlayerOverlay {
                     None => Outcome::Nothing,
                 };
             }
-            Control::SpeedChoice(_) => self.close_speed_menu(ui),
+            Control::SpeedChoice(_) => self.close_menu(ui),
             _ => {}
         }
         match self.command(control, config) {
@@ -892,11 +990,12 @@ impl PlayerOverlay {
             Control::PlayPause => Action::Toggle,
             Control::SkipBack => Action::Skip(-f64::from(config.media.skip_seconds)),
             Control::SkipForward => Action::Skip(f64::from(config.media.skip_seconds)),
-            Control::Mute => Action::Mute(!player.muted),
+            Control::Mute => mute_action(player, config),
             Control::Speed => Action::Rate(next_rate(&config.media.playback_speeds, player.rate)),
             Control::Captions => Action::Caption(next_caption(player)),
             Control::Fullscreen => Action::Fullscreen(self.mode != Mode::Fullscreen),
             Control::SpeedChoice(i) => Action::Rate(f64::from(*config.media.playback_speeds.get(i)?)),
+            Control::MenuChoice(_) | Control::Quality | Control::AudioTrack => return None,
             Control::PictureInPicture | Control::Playlist => return None,
         };
         Some((*view, Command::new(&player.id, action)))
@@ -914,7 +1013,7 @@ impl PlayerOverlay {
             K::MediaSeekForward => Action::Skip(f64::from(config.media.skip_seconds)),
             K::MediaVolumeUp => Action::Volume((player.volume + step).min(1.0)),
             K::MediaVolumeDown => Action::Volume((player.volume - step).max(0.0)),
-            K::MediaMute => Action::Mute(!player.muted),
+            K::MediaMute => mute_action(player, config),
             K::MediaFullscreen => Action::Fullscreen(self.mode != Mode::Fullscreen),
             K::MediaCaptions => Action::Caption(next_caption(player)),
             K::MediaSlower => Action::Rate(step_rate(speeds, player.rate, false)),
@@ -948,6 +1047,96 @@ impl PlayerOverlay {
         self.scrubbed_at = Some(Instant::now());
         Some((*view, Command::new(&player.id, Action::Seek(f64::from(value) * player.duration))))
     }
+}
+
+/// What the speaker button / mute key does: mute or unmute. A video whose volume is 0 would
+/// stay silent after unmuting, so it gets `media.unmute_volume` back (the bridge unmutes
+/// whenever the volume is set above 0).
+pub fn mute_action(player: &Player, config: &Config) -> Action {
+    if player.muted && player.volume <= 0.001 {
+        Action::Volume(f64::from(config.media.unmute_volume.clamp(0.05, 1.0)))
+    } else {
+        Action::Mute(!player.muted)
+    }
+}
+
+/// The speeds the speed menu lists: the ones the page's own player offers, else the
+/// configured ones.
+fn speed_choices(player: &Player, config: &Config) -> Vec<f64> {
+    if player.rates.is_empty() {
+        config.media.playback_speeds.iter().map(|&s| f64::from(s)).collect()
+    } else {
+        player.rates.clone()
+    }
+}
+
+/// The rows of a menu for `player`, at most `media.menu_max_entries` (a long caption list is
+/// cut, but the current choice stays in it).
+fn menu_rows(kind: MenuKind, player: &Player, config: &Config) -> Vec<MenuRow> {
+    let rows: Vec<MenuRow> = match kind {
+        MenuKind::Speed => {
+            let mut speeds = speed_choices(player, config);
+            speeds.sort_by(|a, b| b.total_cmp(a));
+            speeds
+                .into_iter()
+                .map(|s| MenuRow {
+                    label: format_rate(s),
+                    checked: (s - player.rate).abs() < 0.01,
+                    action: Action::Rate(s),
+                })
+                .collect()
+        }
+        MenuKind::Captions => {
+            let off = MenuRow {
+                label: tr("Off").to_owned(),
+                checked: player.caption < 0,
+                action: Action::Caption(-1),
+            };
+            std::iter::once(off)
+                .chain(player.captions.iter().map(|c| MenuRow {
+                    label: c.label.clone(),
+                    checked: c.index == player.caption,
+                    action: Action::Caption(c.index),
+                }))
+                .collect()
+        }
+        MenuKind::Quality => player
+            .qualities
+            .iter()
+            .enumerate()
+            .map(|(i, q)| MenuRow {
+                label: q.label.clone(),
+                checked: i as i32 == player.quality,
+                action: Action::Quality(i as i32),
+            })
+            .collect(),
+        MenuKind::Audio => player
+            .audio_tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| MenuRow {
+                label: t.label.clone(),
+                checked: i as i32 == player.audio_track,
+                action: Action::AudioTrack(i as i32),
+            })
+            .collect(),
+    };
+    limit_rows(rows, config.media.menu_max_entries.clamp(2, MENU_SLOTS as usize))
+}
+
+/// The first `max` rows, with the checked one swapped in for the last when it lies beyond.
+fn limit_rows(mut rows: Vec<MenuRow>, max: usize) -> Vec<MenuRow> {
+    if rows.len() <= max {
+        return rows;
+    }
+    // A checked row beyond the limit replaces the last one kept.
+    let beyond = rows.iter().position(|r| r.checked).filter(|&i| i >= max).map(|i| rows.swap_remove(i));
+    rows.truncate(max);
+    if let Some(row) = beyond {
+        rows.pop();
+        rows.push(row);
+    }
+    rows
 }
 
 /// What a volume slider at `value` (0–1) sends for `player`: the volume, and — as the slider
@@ -1044,8 +1233,83 @@ mod tests {
 
     #[test]
     fn control_ids_round_trip() {
-        for c in CONTROLS.into_iter().chain([Control::SpeedChoice(0), Control::SpeedChoice(5)]) {
+        let more = [
+            Control::SpeedChoice(0),
+            Control::SpeedChoice(5),
+            Control::MenuChoice(0),
+            Control::MenuChoice(47),
+        ];
+        for c in CONTROLS.into_iter().chain(more) {
             assert_eq!(Control::from_id(c.id()), Some(c));
         }
+        assert_eq!(Control::from_id(ActionId(MENU_CHOICE_BASE + MENU_SLOTS)), None);
+    }
+
+    #[test]
+    fn unmuting_a_silent_video_restores_a_volume() {
+        let config = Config::default();
+        let mut p = Player { volume: 0.4, muted: false, ..Default::default() };
+        assert_eq!(mute_action(&p, &config), Action::Mute(true));
+        p.muted = true;
+        assert_eq!(mute_action(&p, &config), Action::Mute(false));
+        // Muted at volume 0 (the slider was dragged down): unmuting alone would stay silent.
+        p.volume = 0.0;
+        assert_eq!(mute_action(&p, &config), Action::Volume(f64::from(config.media.unmute_volume)));
+    }
+
+    fn captions(n: i32) -> Vec<Caption> {
+        (0..n).map(|i| Caption { index: i, label: format!("lang{i}") }).collect()
+    }
+
+    #[test]
+    fn menus_list_only_what_the_player_offers() {
+        use axion_media::Choice;
+        let config = Config::default();
+        let p = Player {
+            captions: captions(2),
+            caption: 1,
+            qualities: vec![Choice { label: "Auto".into() }, Choice { label: "1080p".into() }],
+            quality: 1,
+            audio_tracks: vec![Choice { label: "English".into() }, Choice { label: "Deutsch".into() }],
+            audio_track: 0,
+            rate: 1.0,
+            ..Default::default()
+        };
+        // Captions: Off first, then the tracks; the showing one is checked.
+        let rows = menu_rows(MenuKind::Captions, &p, &config);
+        assert_eq!(rows.len(), 3);
+        assert!(!rows[0].checked && rows[0].action == Action::Caption(-1));
+        assert!(rows[2].checked && rows[2].action == Action::Caption(1));
+        let quality = menu_rows(MenuKind::Quality, &p, &config);
+        assert!(quality[1].checked && quality[1].action == Action::Quality(1));
+        let audio = menu_rows(MenuKind::Audio, &p, &config);
+        assert!(audio[0].checked && audio[1].action == Action::AudioTrack(1));
+        // Nothing offered, nothing listed.
+        assert!(menu_rows(MenuKind::Quality, &Player::default(), &config).is_empty());
+        assert!(menu_rows(MenuKind::Audio, &Player::default(), &config).is_empty());
+    }
+
+    #[test]
+    fn the_speed_menu_prefers_the_pages_own_rates() {
+        let config = Config::default();
+        let plain = Player { rate: 1.0, ..Default::default() };
+        assert_eq!(menu_rows(MenuKind::Speed, &plain, &config).len(), config.media.playback_speeds.len());
+        let site = Player { rate: 1.5, rates: vec![0.5, 1.0, 1.5, 2.0], ..Default::default() };
+        let rows = menu_rows(MenuKind::Speed, &site, &config);
+        assert_eq!(rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["2×", "1.5×", "1×", "0.5×"]);
+        assert_eq!(rows.iter().filter(|r| r.checked).count(), 1);
+    }
+
+    #[test]
+    fn long_menus_are_cut_but_keep_the_current_choice() {
+        let mut config = Config::default();
+        config.media.menu_max_entries = 5;
+        let p = Player { captions: captions(40), caption: 30, ..Default::default() };
+        let rows = menu_rows(MenuKind::Captions, &p, &config);
+        assert_eq!(rows.len(), 5);
+        assert!(rows.last().is_some_and(|r| r.checked && r.action == Action::Caption(30)));
+        let p = Player { captions: captions(40), caption: -1, ..Default::default() };
+        let rows = menu_rows(MenuKind::Captions, &p, &config);
+        assert_eq!((rows.len(), rows[0].checked), (5, true));
     }
 }

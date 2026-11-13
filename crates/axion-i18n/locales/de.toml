@@ -83,7 +83,6 @@
 "Forward" = "Vorwärts"
 "Hide Sidebar" = "Seitenleiste ausblenden"
 "Home" = "Startseite"
-"Mute or Unmute Tab" = "Tab stummschalten oder Stummschaltung aufheben"
 "New Tab" = "Neuer Tab"
 "Page Menu" = "Seitenmenü"
 "Passwords" = "Passwörter"
@@ -1547,3 +1546,8 @@
 # crates/axion-app/src/chrome.rs
 "Maximize" = "Maximieren"
 "Reduce Size" = "Verkleinern"
+
+# Player menus, tab volume
+"Tab Volume" = "Tab-Lautstärke"
+"Quality" = "Qualität"
+"Audio" = "Ton"

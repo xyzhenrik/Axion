@@ -1638,7 +1638,7 @@ impl Chrome {
             Widget::icon(Icon::Volume, 18.0).with_paint(Paint::Accent),
             30.0,
         );
-        tip(ui, audio_button, tr("Mute or Unmute Tab"), None);
+        tip(ui, audio_button, tr("Tab Volume"), None);
         ui.set_visible(audio_button, false);
         // While the tab records the microphone, camera or screen (coloured like the desktop's
         // own indicators); a click lists what it records, with Stop.
@@ -3393,6 +3393,11 @@ impl Chrome {
 
     pub fn circuit_button_frame(&self, ui: &Ui) -> Frame {
         ui.frame(self.circuit_button)
+    }
+
+    /// The speaker in the address field (the tab volume popover's anchor).
+    pub fn audio_button_frame(&self, ui: &Ui) -> Frame {
+        ui.frame(self.audio_button)
     }
 
     pub fn translate_button_frame(&self, ui: &Ui) -> Frame {
