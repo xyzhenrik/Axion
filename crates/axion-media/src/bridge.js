@@ -185,6 +185,14 @@
     el.__axDetached = !el.isConnected;
     if (el.tagName === 'VIDEO' && el.hasAttribute('controls')) el.__axNative = true;
     EVENTS.forEach(function (t) { el.addEventListener(t, schedule, true); });
+    // Caption tracks the page adds later (or a <track> that loads) change the list.
+    if (el.textTracks && el.textTracks.addEventListener) {
+      ['addtrack', 'removetrack', 'change'].forEach(function (t) { el.textTracks.addEventListener(t, schedule); });
+    }
+    ['audioTracks', 'videoTracks'].forEach(function (name) {
+      var list = el[name];
+      if (list && list.addEventListener) ['addtrack', 'removetrack', 'change'].forEach(function (t) { list.addEventListener(t, schedule); });
+    });
     schedule();
   }
 
@@ -307,6 +315,533 @@
     return false;
   }
 
+  // Captions. Chromium draws a video's text track cues inside its built-in controls, which
+  // Axion's fullscreen player hides, and a takeover hides the page's own caption overlays. So
+  // while Axion's player is up (`ownCaptions`) the cues are read here and drawn by the browser.
+  function ownCaptions(el) {
+    if (TRUSTED || !OWN_FULLSCREEN) return false;
+    if (takeover && takeover.el === el) return true;
+    var fs = document.fullscreenElement;
+    return !!fs && (fs === el || fs.contains(el));
+  }
+  function watchTrack(t) {
+    if (t.__axWatched) return;
+    t.__axWatched = true;
+    try { t.addEventListener('cuechange', schedule); } catch (e) {}
+  }
+  var ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', lrm: '', rlm: '' };
+  function plainText(text) {
+    return String(text || '')
+      .replace(/<[^>]*>/g, '')
+      .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, function (m, e) {
+        if (e[0] === '#') {
+          var n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+          return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : '';
+        }
+        var v = ENTITIES[e.toLowerCase()];
+        return v === undefined ? m : v;
+      });
+  }
+  function cueText(track) {
+    var out = [];
+    try {
+      var active = track.activeCues;
+      if (!active) return '';
+      for (var i = 0; i < active.length; i++) {
+        var txt = plainText(active[i].text).replace(/\r/g, '').trim();
+        if (txt) out.push(txt);
+      }
+    } catch (e) {}
+    return out.join('\n');
+  }
+  // Captions a site draws itself in the page (video.js, JW Player, Plyr, Shaka, ...): the text
+  // of its overlay, which the takeover would hide.
+  var CAPTION_DOM = '.vjs-text-track-display,.jw-captions,.plyr__captions,.shaka-text-container,' +
+    '.mejs__captions-layer,.ytp-caption-window-container,.player-captions-container,[data-captions-container]';
+  function domCaption() {
+    try {
+      var out = [];
+      document.querySelectorAll(CAPTION_DOM).forEach(function (box) {
+        var found = false;
+        box.querySelectorAll('*').forEach(function (n) {
+          if (n.children.length) return;
+          var t = (n.textContent || '').trim();
+          if (t) { out.push(t); found = true; }
+        });
+        var own = (box.textContent || '').trim();
+        if (!found && own) out.push(own);
+      });
+      return out.join('\n');
+    } catch (e) { return ''; }
+  }
+  // Leaving Axion's player: what Axion hid is shown natively again.
+  function restoreTracks(el) {
+    if (!el.textTracks) return;
+    for (var j = 0; j < el.textTracks.length; j++) {
+      var t = el.textTracks[j];
+      if (t.__axCap) { t.__axCap = false; if (t.mode === 'hidden') t.mode = 'showing'; }
+    }
+  }
+
+  // The page's own player API, for a media element, where the page has one. A site player keeps
+  // its own volume / speed / quality state and re-applies it to the <video> (on the next event, the
+  // next play), so setting the element alone is undone and the site's own slider disagrees: the
+  // change has to go through the player. Every adapter method is optional and may throw (the
+  // page's API changes); callers go through `tryCall`. Plain <video> elements have no adapter and
+  // fall back on the element's own properties (volume, playbackRate, textTracks, audioTracks).
+  var YT_QUALITY = { highres: '4320p', hd2880: '2880p', hd2160: '2160p', hd1440: '1440p', hd1080: '1080p',
+    hd720: '720p', large: '480p', medium: '360p', small: '240p', tiny: '144p' };
+  function tryCall(fn, fallback) { try { return fn(); } catch (e) { return fallback; } }
+  function audioTrackList(list, name) {
+    if (!list || !list.length || list.length < 2) return null;
+    var labels = [], index = 0;
+    for (var i = 0; i < list.length; i++) {
+      var t = list[i];
+      labels.push(name ? name(t, i) : (t.label || t.language || ('Track ' + (i + 1))));
+      if (t.enabled) index = i;
+    }
+    return { labels: labels, index: index };
+  }
+  // YouTube's caption tracks. The captions module must be loaded before `getOption` lists
+  // anything, and the player may not be ready yet (the list is empty): `loadModule` is asked
+  // again (at most every 1.5 s) until tracks show up. The player response's own track list is
+  // the fallback while the module has not answered.
+  function ytTracklist(yt) {
+    var list = tryCall(function () { return yt.getOption('captions', 'tracklist', { includeAsr: true }); }, null);
+    if (!list || !list.length) list = tryCall(function () { return yt.getOption('captions', 'tracklist'); }, null);
+    if (list && list.length) return list;
+    var now = Date.now();
+    if (yt.loadModule && (!yt.__axCc || now - yt.__axCc > 1500)) {
+      yt.__axCc = now;
+      tryCall(function () { yt.loadModule('captions'); });
+    }
+    var response = tryCall(function () { return yt.getPlayerResponse(); }, null) || window.ytInitialPlayerResponse;
+    var tracks = tryCall(function () { return response.captions.playerCaptionsTracklistRenderer.captionTracks; }, null);
+    return (tracks || []).map(function (t) {
+      var n = t.name || {};
+      return { languageCode: t.languageCode, vss_id: t.vssId, kind: t.kind,
+        displayName: n.simpleText || (n.runs && n.runs.map(function (r) { return r.text; }).join('')) || t.languageCode };
+    });
+  }
+  function ytApi(yt) {
+    var levels = function () {
+      var l = yt.getAvailableQualityLevels ? yt.getAvailableQualityLevels() : null;
+      if (!l || !l.length) return null;
+      return ['auto'].concat(l.filter(function (q) { return q !== 'auto' && q !== 'unknown'; }));
+    };
+    var tracks = function () { return yt.getAvailableAudioTracks ? yt.getAvailableAudioTracks() : null; };
+    return {
+      name: 'youtube',
+      volume: function () { return [yt.getVolume() / 100, !!yt.isMuted()]; },
+      setVolume: function (v) { yt.setVolume(Math.round(v * 100)); },
+      setMuted: function (m) { if (m) yt.mute(); else yt.unMute(); },
+      rates: function () { return yt.getAvailablePlaybackRates ? yt.getAvailablePlaybackRates() : []; },
+      setRate: function (r) { yt.setPlaybackRate(r); },
+      qualities: function () {
+        var ids = levels();
+        if (!ids || ids.length < 2) return null;
+        var chosen = yt.__axQuality || 'auto';
+        return { labels: ids.map(function (q) { return q === 'auto' ? 'Auto' : (YT_QUALITY[q] || q); }),
+          index: Math.max(0, ids.indexOf(chosen)) };
+      },
+      setQuality: function (i) {
+        var ids = levels();
+        var q = ids && ids[i];
+        if (!q) return;
+        yt.__axQuality = q;
+        // `auto` hands the choice back to the player; a level is pinned as a one-level range.
+        if (q === 'auto') { tryCall(function () { yt.setPlaybackQualityRange('auto', 'auto'); }); }
+        else tryCall(function () { yt.setPlaybackQualityRange(q, q); });
+        tryCall(function () { yt.setPlaybackQuality(q); });
+      },
+      captions: function () {
+        var list = ytTracklist(yt);
+        if (!list.length) return null;
+        var cur = tryCall(function () { return yt.getOption('captions', 'track'); }, null);
+        var index = -1;
+        for (var i = 0; i < list.length; i++) {
+          if (cur && cur.languageCode && list[i].languageCode === cur.languageCode &&
+            (!cur.vss_id || !list[i].vss_id || cur.vss_id === list[i].vss_id)) index = i;
+        }
+        return { labels: list.map(function (t) { return t.displayName || t.languageName || t.languageCode; }),
+          index: index };
+      },
+      setCaption: function (i) {
+        var list = ytTracklist(yt);
+        if (i < 0 || !list[i]) {
+          yt.setOption('captions', 'track', {});
+          var still = tryCall(function () { return yt.getOption('captions', 'track'); }, null);
+          if (still && still.languageCode && yt.toggleSubtitles) tryCall(function () { yt.toggleSubtitles(); });
+        } else {
+          tryCall(function () { yt.loadModule('captions'); });
+          yt.setOption('captions', 'track', list[i]);
+        }
+      },
+      audio: function () {
+        var l = tracks();
+        if (!l || l.length < 2) return null;
+        var cur = yt.getAudioTrack && yt.getAudioTrack();
+        var index = 0;
+        var labels = l.map(function (t, i) {
+          if (cur && (cur === t || (cur.id && cur.id === t.id))) index = i;
+          var info = t.getLanguageInfo && t.getLanguageInfo();
+          return (info && (info.getName ? info.getName() : info.name)) || t.name || t.id || ('Track ' + (i + 1));
+        });
+        return { labels: labels, index: index };
+      },
+      setAudio: function (i) { var l = tracks(); if (l && l[i]) yt.setAudioTrack(l[i]); }
+    };
+  }
+  function jwApi(jw) {
+    return {
+      name: 'jwplayer',
+      volume: function () { return [jw.getVolume() / 100, !!jw.getMute()]; },
+      setVolume: function (v) { jw.setVolume(Math.round(v * 100)); },
+      setMuted: function (m) { jw.setMute(m); },
+      setRate: function (r) { if (jw.setPlaybackRate) jw.setPlaybackRate(r); },
+      qualities: function () {
+        var l = jw.getQualityLevels && jw.getQualityLevels();
+        if (!l || l.length < 2) return null;
+        return { labels: l.map(function (q) { return q.label; }), index: Math.max(0, jw.getCurrentQuality()) };
+      },
+      setQuality: function (i) { jw.setCurrentQuality(i); },
+      captions: function () {
+        // JW Player lists "Off" first; Axion's list leaves it out.
+        var l = jw.getCaptionsList && jw.getCaptionsList();
+        if (!l || l.length < 2) return null;
+        return { labels: l.slice(1).map(function (c) { return c.label; }), index: jw.getCurrentCaptions() - 1 };
+      },
+      setCaption: function (i) { jw.setCurrentCaptions(i + 1); },
+      audio: function () {
+        var l = jw.getAudioTracks && jw.getAudioTracks();
+        if (!l || l.length < 2) return null;
+        return { labels: l.map(function (t) { return t.name || t.language || t.label; }),
+          index: Math.max(0, jw.getCurrentAudioTrack()) };
+      },
+      setAudio: function (i) { jw.setCurrentAudioTrack(i); }
+    };
+  }
+  function vjsApi(p) {
+    return {
+      name: 'videojs',
+      volume: function () { return [p.volume(), !!p.muted()]; },
+      setVolume: function (v) { p.volume(v); },
+      setMuted: function (m) { p.muted(m); },
+      rates: function () { return p.playbackRates ? p.playbackRates() : []; },
+      setRate: function (r) { p.playbackRate(r); },
+      audio: function () { return audioTrackList(p.audioTracks && p.audioTracks()); },
+      setAudio: function (i) { var l = p.audioTracks(); if (l && l[i]) l[i].enabled = true; }
+    };
+  }
+  function hlsApi(h) {
+    return {
+      name: 'hls.js',
+      qualities: function () {
+        var l = h.levels;
+        if (!l || l.length < 2) return null;
+        var labels = ['Auto'].concat(l.map(function (v) {
+          return v.height ? v.height + 'p' : Math.round((v.bitrate || 0) / 1000) + ' kbps';
+        }));
+        return { labels: labels, index: h.autoLevelEnabled ? 0 : h.currentLevel + 1 };
+      },
+      setQuality: function (i) { h.currentLevel = i - 1; },
+      audio: function () {
+        var l = h.audioTracks;
+        if (!l || l.length < 2) return null;
+        return { labels: l.map(function (t, i) { return t.name || t.lang || ('Track ' + (i + 1)); }), index: h.audioTrack };
+      },
+      setAudio: function (i) { h.audioTrack = i; }
+    };
+  }
+  // ---- Generic, site-independent sources of quality levels and audio tracks ----
+  // None of these depends on the page's address: a player library's instance (hls.js, dash.js,
+  // Shaka, video.js, Plyr) found by hooking the library when it loads, by its element, or by
+  // looking for its shape among the page's globals; the media element's own `videoTracks` /
+  // `audioTracks`; or several `<source>` children that differ in resolution. An entry is
+  // reported only when the source lists more than one choice (see `choose`).
+  function looks(o, k) { return !!o && (typeof o === 'object' || typeof o === 'function') && typeof o[k] === 'function'; }
+  function langName(code) {
+    return tryCall(function () { return new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }).of(code) || code; }, code);
+  }
+  function bitrateLabel(v) {
+    if (v.height) return v.height + 'p';
+    var b = v.bitrate || v.bandwidth || 0;
+    return Math.round((b > 10000 ? b / 1000 : b)) + ' kbps';
+  }
+  function dashApi(p) {
+    var auto = function (on) { p.updateSettings({ streaming: { abr: { autoSwitchBitrate: { video: on } } } }); };
+    return {
+      name: 'dash.js',
+      qualities: function () {
+        var l = p.getBitrateInfoListFor('video');
+        if (!l || l.length < 2) return null;
+        var on = tryCall(function () { return p.getSettings().streaming.abr.autoSwitchBitrate.video; }, true);
+        return { labels: ['Auto'].concat(l.map(bitrateLabel)), index: on ? 0 : p.getQualityFor('video') + 1 };
+      },
+      setQuality: function (i) { if (i === 0) auto(true); else { auto(false); p.setQualityFor('video', i - 1); } },
+      audio: function () {
+        var l = p.getTracksFor('audio');
+        if (!l || l.length < 2) return null;
+        var cur = p.getCurrentTrackFor('audio'), index = 0;
+        var labels = l.map(function (t, i) {
+          if (cur && (t === cur || (t.id === cur.id && t.index === cur.index))) index = i;
+          var lab = t.labels && t.labels[0];
+          return (lab && (lab.text || lab)) || (t.lang && langName(t.lang)) || ('Track ' + (i + 1));
+        });
+        return { labels: labels, index: index };
+      },
+      setAudio: function (i) { p.setCurrentTrack(p.getTracksFor('audio')[i]); }
+    };
+  }
+  function shakaApi(p) {
+    var active = function () { var t = p.getVariantTracks(); for (var i = 0; i < t.length; i++) if (t[i].active) return t[i]; return null; };
+    // One entry per resolution of the playing language, tallest first.
+    var levels = function () {
+      var cur = active(), seen = {}, out = [];
+      p.getVariantTracks().forEach(function (t) {
+        if (cur && t.language !== cur.language) return;
+        var key = t.height || t.bandwidth;
+        if (!seen[key] || seen[key].bandwidth < t.bandwidth) seen[key] = t;
+      });
+      Object.keys(seen).forEach(function (k) { out.push(seen[k]); });
+      return out.sort(function (a, b) { return (b.height || 0) - (a.height || 0) || b.bandwidth - a.bandwidth; });
+    };
+    return {
+      name: 'shaka',
+      qualities: function () {
+        var l = levels();
+        if (l.length < 2) return null;
+        var on = tryCall(function () { return p.getConfiguration().abr.enabled; }, true), cur = active(), index = 0;
+        if (!on && cur) l.forEach(function (t, i) { if ((t.height || t.bandwidth) === (cur.height || cur.bandwidth)) index = i + 1; });
+        return { labels: ['Auto'].concat(l.map(bitrateLabel)), index: index };
+      },
+      setQuality: function (i) {
+        if (i === 0) { p.configure({ abr: { enabled: true } }); return; }
+        p.configure({ abr: { enabled: false } });
+        p.selectVariantTrack(levels()[i - 1], true);
+      },
+      audio: function () {
+        var l = p.getAudioLanguagesAndRoles ? p.getAudioLanguagesAndRoles() : null;
+        if (!l || l.length < 2) return null;
+        var cur = active(), index = 0;
+        var labels = l.map(function (t, i) {
+          if (cur && t.language === cur.language) index = i;
+          return langName(t.language) + (t.role ? ' (' + t.role + ')' : '');
+        });
+        return { labels: labels, index: index };
+      },
+      setAudio: function (i) { var t = p.getAudioLanguagesAndRoles()[i]; p.selectAudioLanguage(t.language, t.role); }
+    };
+  }
+  function plyrApi(pl) {
+    var options = function () {
+      var q = (pl.options && pl.options.quality) || (pl.config && pl.config.quality && pl.config.quality.options);
+      return Array.isArray(q) ? q : [];
+    };
+    return {
+      name: 'plyr',
+      qualities: function () {
+        var o = options();
+        if (o.length < 2) return null;
+        return { labels: o.map(function (q) { return /^\d+$/.test(String(q)) ? q + 'p' : q; }), index: Math.max(0, o.indexOf(pl.quality)) };
+      },
+      setQuality: function (i) { pl.quality = options()[i]; }
+    };
+  }
+  function vjsQualityApi(p) {
+    var levels = function () { var q = p.qualityLevels && p.qualityLevels(); return q && q.length > 1 ? q : null; };
+    return {
+      name: 'videojs-quality',
+      qualities: function () {
+        var q = levels();
+        if (!q) return null;
+        var labels = ['Auto'], enabled = 0, first = 0;
+        for (var i = 0; i < q.length; i++) {
+          labels.push(bitrateLabel(q[i]));
+          if (q[i].enabled) { if (!enabled) first = i + 1; enabled++; }
+        }
+        return { labels: labels, index: enabled === q.length ? 0 : first };
+      },
+      setQuality: function (i) { var q = levels(); for (var k = 0; k < q.length; k++) q[k].enabled = i === 0 || k === i - 1; }
+    };
+  }
+  // The element's own video tracks (a browser that supports them, or a page that fills them).
+  function trackListApi(el) {
+    var list = function (name) { var l = el[name]; return l && l.length > 1 ? l : null; };
+    var labelOf = function (t, i) { return t.label || (t.language && langName(t.language)) || ('Track ' + (i + 1)); };
+    return {
+      name: 'tracks',
+      qualities: function () {
+        var l = list('videoTracks');
+        if (!l) return null;
+        var labels = [], index = 0;
+        for (var i = 0; i < l.length; i++) { labels.push(labelOf(l[i], i)); if (l[i].selected) index = i; }
+        return { labels: labels, index: index };
+      },
+      setQuality: function (i) { var l = el.videoTracks; for (var k = 0; k < l.length; k++) l[k].selected = k === i; }
+    };
+  }
+  // Several <source> children that differ in resolution (`size`, `res`, `label`, `data-res`...):
+  // the picker swaps the source and carries the position and play state over.
+  function sourceLabel(s) {
+    var v = null;
+    ['data-res', 'res', 'size', 'data-quality', 'data-height', 'data-label', 'label', 'title'].some(function (a) {
+      v = s.getAttribute(a);
+      return !!v;
+    });
+    if (!v) return null;
+    v = String(v).trim();
+    return /^\d{3,4}$/.test(v) ? v + 'p' : v;
+  }
+  function sourcesApi(el) {
+    var list = function () {
+      var out = [], seen = {};
+      Array.prototype.forEach.call(el.children || [], function (s) {
+        if (s.tagName === 'SOURCE' && s.src && sourceLabel(s)) { out.push(s); seen[sourceLabel(s)] = 1; }
+      });
+      return Object.keys(seen).length > 1 ? out : null;
+    };
+    return {
+      name: 'sources',
+      qualities: function () {
+        var l = list();
+        if (!l) return null;
+        var index = 0;
+        l.forEach(function (s, i) { if (s.src === el.currentSrc || s.src === el.src) index = i; });
+        return { labels: l.map(sourceLabel), index: index };
+      },
+      setQuality: function (i) {
+        var s = list()[i], t = el.currentTime, playing = !el.paused, rate = el.playbackRate;
+        el.addEventListener('loadedmetadata', function restore() {
+          el.removeEventListener('loadedmetadata', restore);
+          try { el.currentTime = t; el.playbackRate = rate; } catch (e) {}
+          if (playing) { ownPlay = true; try { el.play(); } catch (e) {} ownPlay = false; }
+        });
+        el.src = s.src;
+        el.load();
+      }
+    };
+  }
+  // Library instances: registered by the hooks below, else found among the page's globals.
+  var globalLibs = [];
+  function findGlobals() {
+    var found = [];
+    tryCall(function () {
+      Object.keys(window).forEach(function (k) {
+        var v = tryCall(function () { return window[k]; }, null);
+        if (!v || typeof v !== 'object') return;
+        if ((looks(v, 'attachMedia') && 'levels' in v) || looks(v, 'getBitrateInfoListFor') ||
+            looks(v, 'getVariantTracks')) found.push(v);
+      });
+    });
+    globalLibs = found;
+  }
+  function libInstances(el) {
+    var out = [];
+    ['__axHls', '__axDash', '__axShaka'].forEach(function (k) { if (el[k]) out.push(el[k]); });
+    if (window.__axionHls && window.__axionHls.media === el) out.push(window.__axionHls);
+    globalLibs.forEach(function (v) { if (out.indexOf(v) < 0) out.push(v); });
+    return out;
+  }
+  function libApis(el) {
+    var apis = [];
+    libInstances(el).forEach(function (v) {
+      tryCall(function () {
+        if (looks(v, 'attachMedia') && 'levels' in v) { if (v.media === el) apis.push(hlsApi(v)); }
+        else if (looks(v, 'getBitrateInfoListFor')) { if (!v.getVideoElement || v.getVideoElement() === el) apis.push(dashApi(v)); }
+        else if (looks(v, 'getVariantTracks')) { if (!v.getMediaElement || v.getMediaElement() === el) apis.push(shakaApi(v)); }
+      });
+    });
+    if (el.plyr && typeof el.plyr === 'object') apis.push(plyrApi(el.plyr));
+    var vjs = closestDeep(el, '.video-js');
+    if (vjs && vjs.player && vjs.player.qualityLevels) apis.push(vjsQualityApi(vjs.player));
+    return apis;
+  }
+  function extraApis(el) { return libApis(el).concat([trackListApi(el), sourcesApi(el)]); }
+  // The first source that lists `kind` ('qualities' or 'audio') with more than one choice.
+  function choose(el, api, kind) {
+    var chain = (api ? [api] : []).concat(extraApis(el));
+    for (var i = 0; i < chain.length; i++) {
+      var a = chain[i], list = a[kind] ? tryCall(a[kind], null) : null;
+      if (list && list.labels && list.labels.length > 1) return { list: list, api: a };
+    }
+    return null;
+  }
+  // Hooks: a player library's global is patched when it appears, so the instance that attaches to
+  // an element is remembered on it. Modules bundled out of sight are found by `findGlobals` or
+  // not at all (their element's own tracks and sources still count).
+  function hookGlobal(name, patch) {
+    tryCall(function () {
+      var done = false, stored = window[name];
+      var run = function () { if (!done && stored) { tryCall(function () { done = patch(stored) !== false; }); } };
+      var d = Object.getOwnPropertyDescriptor(window, name);
+      if ((d && d.configurable === false) || stored !== undefined) { run(); return; }
+      Object.defineProperty(window, name, { configurable: true, enumerable: true,
+        get: function () { return stored; },
+        set: function (v) { stored = v; done = false; run(); } });
+    });
+  }
+  function patchLibs() {
+    hookGlobal('Hls', function (H) {
+      var proto = H && H.prototype;
+      if (!proto || !proto.attachMedia || proto.attachMedia.__ax) return false;
+      var o = proto.attachMedia;
+      proto.attachMedia = function (m) { if (m) m.__axHls = this; return o.apply(this, arguments); };
+      proto.attachMedia.__ax = true;
+    });
+    hookGlobal('shaka', function (ns) {
+      var proto = ns && ns.Player && ns.Player.prototype;
+      if (!proto || !proto.load || proto.load.__ax) return false;
+      ['load', 'attach'].forEach(function (name) {
+        var o = proto[name];
+        if (!o) return;
+        proto[name] = function () {
+          var e = tryCall(function () { return this.getMediaElement(); }.bind(this), null);
+          if (e) e.__axShaka = this;
+          return o.apply(this, arguments);
+        };
+        proto[name].__ax = true;
+      });
+    });
+    hookGlobal('dashjs', function (ns) {
+      var f = ns && ns.MediaPlayer;
+      if (typeof f !== 'function' || f.__ax) return false;
+      var wrapped = function () {
+        var factory = f.apply(this, arguments);
+        var create = factory && factory.create;
+        if (create) factory.create = function () {
+          var p = create.apply(this, arguments);
+          ['initialize', 'attachView'].forEach(function (name) {
+            var o = p && p[name];
+            if (o) p[name] = function (view) {
+              if (view && view.tagName) view.__axDash = p;
+              return o.apply(this, arguments);
+            };
+          });
+          return p;
+        };
+        return factory;
+      };
+      Object.keys(f).forEach(function (k) { wrapped[k] = f[k]; });
+      wrapped.__ax = true;
+      ns.MediaPlayer = wrapped;
+    });
+  }
+
+  function siteApi(el) {
+    return tryCall(function () {
+      var yt = closestDeep(el, '.html5-video-player');
+      if (yt && typeof yt.getVolume === 'function' && typeof yt.setVolume === 'function') return ytApi(yt);
+      var jw = typeof window.jwplayer === 'function' ? window.jwplayer() : null;
+      if (jw && typeof jw.setVolume === 'function' && jw.getContainer && jw.getContainer().contains(el)) {
+        return jwApi(jw);
+      }
+      var vjs = closestDeep(el, '.video-js');
+      if (vjs && vjs.player && typeof vjs.player.volume === 'function') return vjsApi(vjs.player);
+      return null;
+    }, null);
+  }
+
   function describe(el) {
     var r = el.getBoundingClientRect();
     var buffered = 0;
@@ -315,15 +850,48 @@
         if (el.buffered.start(i) <= el.currentTime + 0.5) buffered = Math.max(buffered, el.buffered.end(i));
       }
     } catch (e) {}
-    var captions = [], caption = -1;
-    if (el.textTracks) {
+    var api = siteApi(el);
+    var captions = [], caption = -1, cue = '';
+    var own = ownCaptions(el);
+    var siteCaptions = api && api.captions ? tryCall(api.captions, null) : null;
+    if (siteCaptions) {
+      siteCaptions.labels.forEach(function (label, i) { captions.push({ index: i, label: label }); });
+      caption = siteCaptions.index;
+    } else if (el.textTracks) {
       for (var j = 0; j < el.textTracks.length; j++) {
         var t = el.textTracks[j];
         if (t.kind !== 'subtitles' && t.kind !== 'captions') continue;
         captions.push({ index: j, label: t.label || t.language || ('Track ' + (captions.length + 1)) });
-        if (t.mode === 'showing') caption = j;
+        watchTrack(t);
+        // Axion's player draws the cues itself: the track Axion shows (or the page showed
+        // natively) is kept `hidden`, which still loads and fires its cues but does not draw
+        // them a second time.
+        if (own && t.mode === 'showing') { t.__axCap = true; t.mode = 'hidden'; }
+        if (t.__axCap || t.mode === 'showing') caption = j;
+        if (own && t.__axCap && !cue) cue = cueText(t);
       }
     }
+    if (own && !cue) cue = domCaption();
+    if (!own) restoreTracks(el);
+    // What was found for captions, logged when it changes (see `Probe` in the browser log).
+    var qChoice0 = choose(el, api, 'qualities'), aChoice0 = choose(el, api, 'audio');
+    var capKey = JSON.stringify([api ? (api.name || 'site') : 'none', captions.length, caption,
+      el.textTracks ? el.textTracks.length : -1, qChoice0 ? qChoice0.api.name + qChoice0.list.labels.length : 0,
+      aChoice0 ? aChoice0.api.name + aChoice0.list.labels.length : 0]);
+    if (isTop && el.__axCapKey !== capKey) {
+      el.__axCapKey = capKey;
+      log(MARK + JSON.stringify({ t: 'probe', event: 'captions', frame: location.href, api: api ? (api.name || 'site') : 'none',
+        quality: qChoice0 ? qChoice0.api.name + ':' + qChoice0.list.labels.join('|') : null,
+        audio: aChoice0 ? aChoice0.api.name + ':' + aChoice0.list.labels.join('|') : null,
+        site: !!siteCaptions, found: captions.map(function (c) { return c.label; }), shown: caption,
+        textTracks: el.textTracks ? Array.prototype.map.call(el.textTracks, function (t) { return t.kind + ':' + t.mode + ':' + (t.label || t.language); }) : [] }));
+    }
+    var choices = function (list) { return list ? list.labels.map(function (label) { return { label: String(label) }; }) : []; };
+    var qChoice = qChoice0, aChoice = aChoice0;
+    var siteQuality = qChoice && qChoice.list;
+    var siteAudio = (aChoice && aChoice.list) || audioTrackList(el.audioTracks);
+    var siteVolume = api && api.volume ? tryCall(api.volume, null) : null;
+    var siteRates = api && api.rates ? tryCall(api.rates, []) : [];
     return {
       id: el.__axId, kind: el.tagName === 'VIDEO' ? 'video' : 'audio',
       x: r.left, y: r.top, w: r.width, h: r.height, vw: el.videoWidth || 0, vh: el.videoHeight || 0,
@@ -332,8 +900,12 @@
       duration: isFinite(el.duration) ? el.duration : 0, live: isLive(el),
       preview: isPreview(el),
       loading: !el.ended && !el.error && el.readyState < 3 && (!el.paused || el.networkState === 2),
-      volume: el.volume, muted: el.muted, rate: el.playbackRate, buffered: buffered,
-      captions: captions, caption: caption, native: !!el.__axNative,
+      volume: siteVolume ? siteVolume[0] : el.volume, muted: siteVolume ? siteVolume[1] : el.muted,
+      rate: el.playbackRate, buffered: buffered,
+      captions: captions, caption: caption, cue: cue, native: !!el.__axNative,
+      qualities: choices(siteQuality), quality: siteQuality ? siteQuality.index : 0,
+      audio_tracks: choices(siteAudio), audio_track: siteAudio ? siteAudio.index : 0,
+      rates: siteRates || [],
       trusted: TRUSTED,
       src: el.currentSrc || el.src || '', poster: el.poster || '', frame: location.href,
       fullscreen: !!document.fullscreenElement &&
@@ -481,7 +1053,8 @@
   function apply(el, c) {
     var v = c.value;
     // The user's volume controls: this is their video now, not a hover preview.
-    if (c.action === 'volume' || c.action === 'mute') el.__axTouched = true;
+    if (!c.quiet && (c.action === 'volume' || c.action === 'mute')) el.__axTouched = true;
+    var api = siteApi(el);
     switch (c.action) {
       case 'play': holdUntil = 0; ownPlay = true; try { el.play(); } finally { ownPlay = false; } break;
       case 'pause': el.pause(); break;
@@ -496,11 +1069,42 @@
         break;
       case 'seek': el.currentTime = Math.max(0, v); break;
       case 'skip': el.currentTime = Math.max(0, el.currentTime + v); break;
-      case 'volume': el.volume = Math.min(1, Math.max(0, v)); if (v > 0) el.muted = false; break;
-      case 'mute': el.muted = !!v; break;
-      case 'rate': el.playbackRate = v; break;
+      case 'volume':
+        v = Math.min(1, Math.max(0, v));
+        el.volume = v;
+        if (v > 0) el.muted = false;
+        // The site's own player keeps its volume (and would put its own back on the element).
+        if (api && api.setVolume) tryCall(function () { api.setVolume(v); if (v > 0 && api.setMuted) api.setMuted(false); });
+        break;
+      case 'mute':
+        el.muted = !!v;
+        if (api && api.setMuted) tryCall(function () { api.setMuted(!!v); });
+        break;
+      case 'rate':
+        el.playbackRate = v;
+        if (api && api.setRate) tryCall(function () { api.setRate(v); });
+        break;
       case 'caption':
-        for (var i = 0; i < el.textTracks.length; i++) el.textTracks[i].mode = (i === v) ? 'showing' : 'disabled';
+        if (api && api.captions && tryCall(api.captions, null)) { tryCall(function () { api.setCaption(v); }); break; }
+        // `hidden`: the cues load and fire, Axion's player draws them (see `describe`).
+        for (var i = 0; i < el.textTracks.length; i++) {
+          var tr = el.textTracks[i];
+          watchTrack(tr);
+          tr.__axCap = (i === v);
+          tr.mode = (i === v) ? 'hidden' : 'disabled';
+        }
+        break;
+      case 'quality': {
+        var qc = choose(el, api, 'qualities');
+        if (qc && qc.api.setQuality) tryCall(function () { qc.api.setQuality(v); });
+        break;
+      }
+      case 'audiotrack':
+        var ac = choose(el, api, 'audio');
+        if (ac && ac.api.setAudio) { tryCall(function () { ac.api.setAudio(v); }); break; }
+        if (el.audioTracks) {
+          for (var k = 0; k < el.audioTracks.length; k++) el.audioTracks[k].enabled = (k === v);
+        }
         break;
       case 'takeover': setTakeover(el, !!v); break;
       case 'probe':
@@ -543,8 +1147,19 @@
     return n;
   }
 
+  // The page's volume: every media element of this frame and, by message, of the child frames
+  // (the tab's volume slider). Previews are not marked as touched by it.
+  function setAllVolume(c) {
+    var one = { id: '', action: 'volume', value: c.value, quiet: true };
+    media.forEach(function (el) { if (!isCall(el)) apply(el, one); });
+    children.forEach(function (players, win) {
+      try { win.postMessage({ s: SECRET, k: 'cmd', cmd: c }, '*'); } catch (e) {}
+    });
+  }
+
   function cmd(c) {
     if (c.action === 'pauseall') { pauseAll(1); schedule(); return; }
+    if (c.id === '*' && c.action === 'volume') { setAllVolume(c); return; }
     if (c.action === 'prev' || c.action === 'next') {
       var name = c.action === 'prev' ? 'previoustrack' : 'nexttrack';
       var h = handlers[name];
@@ -635,7 +1250,26 @@
     report();
   });
   document.addEventListener('DOMContentLoaded', scan);
-  setInterval(function () { scan(); schedule(); }, 2000);
+  // New or changed media, <track> and <source> elements are looked at soon after the DOM changes
+  // (at most every 400 ms); the timer below catches what no mutation shows (a library's own state).
+  var domTimer = 0;
+  var relevant = function (n) {
+    return n.nodeType === 1 && (/^(VIDEO|AUDIO|TRACK|SOURCE)$/.test(n.tagName) || !!(n.querySelector && n.querySelector('video,audio')));
+  };
+  tryCall(function () {
+    new MutationObserver(function (records) {
+      if (domTimer) return;
+      var hit = records.some(function (r) {
+        return Array.prototype.some.call(r.addedNodes, relevant) || Array.prototype.some.call(r.removedNodes, relevant) ||
+          (r.type === 'attributes' && /^(SOURCE|TRACK)$/.test(r.target.tagName));
+      });
+      if (!hit) return;
+      domTimer = setTimeout(function () { domTimer = 0; scan(); schedule(); }, 400);
+    }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'label', 'srclang', 'kind', 'size', 'res', 'data-res'] });
+  });
+  patchLibs();
+  setInterval(function () { patchLibs(); findGlobals(); scan(); schedule(); }, 2000);
+  findGlobals();
   scan();
 
   Object.defineProperty(window, '__axionMedia', { value: Object.freeze({ cmd: cmd }) });

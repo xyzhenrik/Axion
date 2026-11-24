@@ -73,6 +73,8 @@ pub enum MenuAction {
     Print,
     /// The screenshot tool.
     Screenshot,
+    /// Another Axion window.
+    NewWindow,
     Settings,
     /// Opens Settings > About & Updates and looks for a new version.
     CheckForUpdates,

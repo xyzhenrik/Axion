@@ -8,6 +8,9 @@
 mod wayland;
 mod x11;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use winit::window::Window;
 
@@ -17,6 +20,77 @@ pub struct Payload {
     pub url: String,
     /// The tab's title (for `text/x-moz-url`; may be empty).
     pub title: String,
+    /// Offer the link formats (a text field takes the address). Off: only [`MIME_TAB`], which
+    /// no other app accepts, so a drop anywhere but on Axion ends as [`Outcome::NotAccepted`].
+    pub links: bool,
+}
+
+/// How a drag out of the window ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Nothing took the drop (dropped on the desktop, on an app that wants none of our formats).
+    NotAccepted,
+    /// A target received the data.
+    Delivered,
+}
+
+/// Where a drag's source thread leaves its [`Outcome`] for the window to pick up.
+#[derive(Clone, Default)]
+pub struct Ended {
+    state: Arc<AtomicU8>,
+    /// Wakes the window's event loop: it sleeps while the system owns the pointer, and nothing
+    /// else would make it look at the outcome.
+    waker: Option<axion_engine::cef::Waker>,
+}
+
+impl std::fmt::Debug for Ended {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Ended").field("state", &self.state).finish_non_exhaustive()
+    }
+}
+
+/// How the system ended a drag, as the source side saw it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    /// Wayland `cancelled`, XDND release without an accepting target.
+    Cancelled,
+    /// Wayland `dnd_finished`, XDND `finished`: a target took the drop.
+    Finished,
+}
+
+/// What an end means. Only a target that read a *link* format of the payload (offered when
+/// `links` is on) took the tab: a drop that finished without one (the desktop or a window
+/// "accepting" the private tab type, a compositor that finishes a drop nobody wanted) is not a
+/// delivery, so the tab opens in a new window.
+pub fn resolve(end: End, links: bool, link_data_sent: bool) -> Outcome {
+    match end {
+        End::Finished if links && link_data_sent => Outcome::Delivered,
+        End::Finished | End::Cancelled => Outcome::NotAccepted,
+    }
+}
+
+impl Ended {
+    pub(crate) fn set(&self, outcome: Outcome) {
+        tracing::info!(?outcome, "tab drag out: the drag ended");
+        self.state.store(if outcome == Outcome::Delivered { 2 } else { 1 }, Ordering::SeqCst);
+        if let Some(waker) = &self.waker {
+            waker.wake();
+        }
+    }
+
+    /// The outcome of the drag that ended since the last call, if one did.
+    pub fn take(&self) -> Option<Outcome> {
+        match self.state.swap(0, Ordering::SeqCst) {
+            1 => Some(Outcome::NotAccepted),
+            2 => Some(Outcome::Delivered),
+            _ => None,
+        }
+    }
+
+    /// Forgets an outcome left from an earlier drag.
+    pub(crate) fn clear(&self) {
+        self.state.store(0, Ordering::SeqCst);
+    }
 }
 
 impl Payload {
@@ -50,6 +124,9 @@ pub struct Image {
     pub hotspot: (i32, i32),
 }
 
+/// Private type of a dragged tab: only offered so the drag has something to carry.
+pub const MIME_TAB: &str = "application/x-axion-tab";
+
 /// The MIME types a drop offers, in order of preference.
 pub const MIME_URI_LIST: &str = "text/uri-list";
 pub const MIME_PLAIN_UTF8: &str = "text/plain;charset=utf-8";
@@ -58,6 +135,12 @@ pub const MIME_MOZ_URL: &str = "text/x-moz-url";
 
 /// The bytes of `mime` for `payload`, if it is one of ours.
 pub fn data_for(payload: &Payload, mime: &str) -> Option<Vec<u8>> {
+    if mime == MIME_TAB {
+        return Some(payload.plain());
+    }
+    if !payload.links {
+        return None;
+    }
     match mime {
         MIME_URI_LIST => Some(payload.uri_list()),
         MIME_MOZ_URL => Some(payload.moz_url()),
@@ -86,11 +169,13 @@ enum Backend {
 /// to listen to the pointer from the start to know the serial of the press that begins a drag).
 pub struct DragOut {
     backend: Backend,
+    ended: Ended,
 }
 
 impl DragOut {
     /// Connects to the window's display server; `None` if the drag cannot be started there.
-    pub fn connect(window: &Window) -> Option<Self> {
+    pub fn connect(window: &Window, waker: Option<axion_engine::cef::Waker>) -> Option<Self> {
+        let ended = Ended { waker, ..Ended::default() };
         let display = window.display_handle().ok()?.as_raw();
         let backend = match display {
             RawDisplayHandle::Wayland(handle) => {
@@ -98,7 +183,7 @@ impl DragOut {
                     RawWindowHandle::Wayland(h) => h.surface,
                     _ => return None,
                 };
-                Backend::Wayland(Box::new(wayland::Source::connect(handle.display, surface)?))
+                Backend::Wayland(Box::new(wayland::Source::connect(handle.display, surface, ended.clone())?))
             }
             RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_) => {
                 let id = match window.window_handle().ok()?.as_raw() {
@@ -106,11 +191,11 @@ impl DragOut {
                     RawWindowHandle::Xcb(h) => h.window.get(),
                     _ => return None,
                 };
-                Backend::X11(x11::Source::connect(id)?)
+                Backend::X11(x11::Source::connect(id, ended.clone())?)
             }
             _ => return None,
         };
-        Some(Self { backend })
+        Some(Self { backend, ended })
     }
 
     /// Reads the events queued for the drag connection (Wayland: the latest press serial).
@@ -120,10 +205,16 @@ impl DragOut {
         }
     }
 
+    /// How the last drag ended, once it has (the system tells a little after the button goes up).
+    pub fn take_outcome(&self) -> Option<Outcome> {
+        self.ended.take()
+    }
+
     /// Starts the drag of `payload` from the button press that is held now, with `image` beside
     /// the pointer if there is one. Returns whether the
     /// system took it (then the pointer belongs to the drag until it ends).
     pub fn start(&mut self, payload: Payload, image: Option<Image>) -> bool {
+        self.ended.clear();
         match &mut self.backend {
             Backend::Wayland(source) => source.start(payload, image),
             Backend::X11(source) => source.start(payload, image),
@@ -136,8 +227,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn drag_ends_resolve_to_a_new_window_unless_a_link_was_delivered() {
+        // Private tab type only (links off): whatever the system reports, nobody took the tab.
+        assert_eq!(resolve(End::Cancelled, false, false), Outcome::NotAccepted);
+        assert_eq!(resolve(End::Finished, false, false), Outcome::NotAccepted);
+        assert_eq!(resolve(End::Finished, false, true), Outcome::NotAccepted);
+        // Links on: only a finished drop that read a link format is a delivery.
+        assert_eq!(resolve(End::Finished, true, true), Outcome::Delivered);
+        assert_eq!(resolve(End::Finished, true, false), Outcome::NotAccepted);
+        assert_eq!(resolve(End::Cancelled, true, true), Outcome::NotAccepted);
+    }
+
+    #[test]
     fn payload_formats() {
-        let p = Payload { url: "https://example.com/a?b=1".into(), title: "Ex".into() };
+        let p = Payload { url: "https://example.com/a?b=1".into(), title: "Ex".into(), links: true };
         let moz: Vec<u16> = data_for(&p, MIME_MOZ_URL)
             .unwrap_or_default()
             .chunks(2)
@@ -148,5 +251,18 @@ mod tests {
         assert_eq!(data_for(&p, MIME_PLAIN).as_deref(), Some(&b"https://example.com/a?b=1"[..]));
         assert_eq!(data_for(&p, "UTF8_STRING"), data_for(&p, MIME_PLAIN_UTF8));
         assert_eq!(data_for(&p, "image/png"), None);
+        // Without links only the private type carries anything.
+        let bare = Payload { links: false, ..p };
+        assert_eq!(data_for(&bare, MIME_URI_LIST), None);
+        assert!(data_for(&bare, MIME_TAB).is_some());
+    }
+
+    #[test]
+    fn the_outcome_is_taken_once() {
+        let ended = Ended::default();
+        assert_eq!(ended.take(), None);
+        ended.set(Outcome::NotAccepted);
+        assert_eq!(ended.take(), Some(Outcome::NotAccepted));
+        assert_eq!(ended.take(), None);
     }
 }

@@ -4762,6 +4762,7 @@ fn shortcut_actions() -> Vec<KeyAction> {
     use KeyAction::*;
     vec![
         NewTab,
+        NewWindow,
         CloseTab,
         ReopenClosedTab,
         SearchTabs,
@@ -4782,6 +4783,7 @@ fn shortcut_actions() -> Vec<KeyAction> {
         ZoomReset,
         Print,
         Screenshot,
+        MediaMenu,
         BookmarkPage,
         ShowBookmarks,
         ShowHistory,
@@ -4817,11 +4819,11 @@ fn shortcut_actions() -> Vec<KeyAction> {
 pub(crate) fn shortcut_group(action: KeyAction) -> &'static str {
     use KeyAction::*;
     match action {
-        NewTab | CloseTab | ReopenClosedTab | SearchTabs | NextTab | PreviousTab | PinTab | TabOverview
-        | SelectTab(_) | SelectLastTab => tr("Tabs"),
+        NewTab | NewWindow | CloseTab | ReopenClosedTab | SearchTabs | NextTab | PreviousTab | PinTab
+        | TabOverview | SelectTab(_) | SelectLastTab => tr("Tabs"),
         FocusAddressBar | Back | Forward | Reload | HardReload => tr("Navigation"),
         Find | FindNext | FindPrevious | ZoomIn | ZoomOut | ZoomReset | Paste | PastePlainText | Print
-        | Screenshot => tr("Page"),
+        | Screenshot | MediaMenu => tr("Page"),
         BookmarkPage | ShowBookmarks | ShowHistory | OpenPlaylist | PlaylistAdd | OpenPasswords
         | ToggleSidebar => tr("Panels"),
         Lock | ToggleNetwork => tr("Privacy"),
@@ -4842,6 +4844,7 @@ fn shortcut_source_name(action: KeyAction) -> &'static str {
     use KeyAction::*;
     match action {
         NewTab => tr_mark("New tab"),
+        NewWindow => tr_mark("New window"),
         CloseTab => tr_mark("Close tab"),
         ReopenClosedTab => tr_mark("Reopen closed tab"),
         SearchTabs => tr_mark("Search tabs"),
@@ -4883,6 +4886,7 @@ fn shortcut_source_name(action: KeyAction) -> &'static str {
         ToggleMaximize => tr_mark("Maximize or restore window"),
         Lock => tr_mark("Lock"),
         ToggleNetwork => tr_mark("Toggle network connection"),
+        MediaMenu => tr_mark("Media options"),
         DevTools => tr_mark("Developer tools"),
         DevToolsConsole => tr_mark("Developer console"),
         ViewSource => tr_mark("View source"),

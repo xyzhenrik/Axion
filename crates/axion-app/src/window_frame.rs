@@ -55,6 +55,12 @@ impl Light {
     /// In the order they sit in (left to right).
     pub const ALL: [Light; 3] = [Light::Close, Light::Minimize, Light::Zoom];
 
+    /// The order they are built in, left to right: on the left close, minimize, zoom; on the
+    /// right it is mirrored (zoom, minimize, close), so close always sits at the window's edge.
+    pub fn order(right: bool) -> [Light; 3] {
+        if right { [Light::Zoom, Light::Minimize, Light::Close] } else { Self::ALL }
+    }
+
     pub fn index(self) -> usize {
         match self {
             Light::Close => 0,
@@ -348,6 +354,12 @@ mod tests {
             ),
             78.0
         );
+    }
+
+    #[test]
+    fn right_side_lights_are_mirrored() {
+        assert_eq!(Light::order(false), [Light::Close, Light::Minimize, Light::Zoom]);
+        assert_eq!(Light::order(true), [Light::Zoom, Light::Minimize, Light::Close]);
     }
 
     #[test]

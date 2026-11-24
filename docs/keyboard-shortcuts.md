@@ -41,6 +41,7 @@ changes. The names in the last column are what you use in `keymap.toml` (see
 | Find previous | Ctrl+Shift+G, Shift+F3 | `find_previous` |
 | Print or save as PDF | Ctrl+P | `print` |
 | Screenshot | Ctrl+Shift+S | `screenshot` |
+| Media options (quality, captions, audio, speed; works in page fullscreen) | Ctrl+Shift+M | `media_menu` |
 | Zoom in | Ctrl++, Ctrl+= | `zoom_in` |
 | Zoom out | Ctrl+- | `zoom_out` |
 | Reset zoom | Ctrl+0 | `zoom_reset` |

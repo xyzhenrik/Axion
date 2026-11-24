@@ -92,6 +92,7 @@ use crate::update::{InstallMode, Notice, Phase, Updater};
 use crate::update_alert::{AlertAction, AlertView, Tone, UpdateAlert};
 use crate::url::display_host;
 use crate::url::resolve_input;
+use crate::volume_popover::VolumePopover;
 use crate::window_resize::{Debounce, ResizePacer};
 use crate::zoom::{self, SiteZoom};
 
@@ -115,6 +116,7 @@ mod restart;
 mod sheets;
 mod start;
 mod tabgroups;
+mod volume;
 
 const DEFAULT_WINDOW_SIZE: (f64, f64) = (1440.0, 900.0);
 /// `AXION_RESIZE_LOG`: a resize's timings are logged once no resize came for this long.
@@ -257,6 +259,9 @@ pub struct Options {
     pub maximized: bool,
     /// The account to open (`--account=ID`); the last one used otherwise.
     pub account: Option<String>,
+    /// Another window of a running Axion (`--new-window`): its own Chromium data directory,
+    /// no single-instance claim, no session restore or saved window place.
+    pub new_window: bool,
     /// Show the first-run introduction (`--onboarding`), whatever the profile says.
     pub onboarding: bool,
     /// Run the scripted resize benchmark (`--bench-resize`, see `resize_bench`), then quit.
@@ -288,6 +293,11 @@ pub struct Browser {
     /// The Tor circuit of the page, from the circuit button.
     circuit_popover: CircuitPopover,
     circuit_refreshed: Instant,
+    /// The tab volume slider, from the speaker in the address field.
+    volume_popover: VolumePopover,
+    /// The same popover as a glass overlay over the window, for the `media_menu` key while the
+    /// address bar is hidden (page fullscreen).
+    media_menu: VolumePopover,
     /// What the address field's network chip shows now.
     chip_shown: Option<crate::network::ChipState>,
     /// The file chooser for WireGuard configs.
@@ -504,6 +514,13 @@ pub struct Browser {
     profile_dir: PathBuf,
     /// Launches of Axion on this profile that were handed to this window (`crate::instance`).
     launches: Option<crate::instance::Inbox>,
+    /// Set in an extra window (`--new-window`): its Chromium data directory, removed at quit.
+    window_profile: Option<PathBuf>,
+    /// The tab being dragged out of the window as a system drag: its address, kept until the
+    /// drag ends (nothing took the drop: it opens in a new window).
+    dragged_out: Option<(ViewId, String)>,
+    /// Wakes the event loop when a drag out of the window ends (`Options::waker`).
+    drag_waker: Option<axion_engine::cef::Waker>,
     /// Who the system's default browser is, and the hint to change it.
     default_browser: default_browser::DefaultBrowser,
     /// What the toast's buttons do.
@@ -668,10 +685,13 @@ impl Browser {
         });
         // One Axion per account: a launch on an open profile hands its URLs over and ends here,
         // before it makes a window (and before Chromium could answer with a window of its own).
-        let single = if config.general.single_instance {
+        // An extra window (`--new-window`) is the other Axion's child: it never claims the profile.
+        let single = if config.general.single_instance && !options.new_window {
             let request = crate::instance::Request {
                 urls: options.urls.clone(),
                 focus: focus_allowed(),
+                new_window: config.general.launch_new_window
+                    || (options.urls.is_empty() && config.general.launch_empty_new_window),
                 token: crate::instance::Request::token_from_env(),
             };
             match crate::instance::claim(&account_paths.profile, &request, options.waker.clone()) {
@@ -688,7 +708,8 @@ impl Browser {
         } else {
             None
         };
-        let hint_wanted = config.general.default_browser_hint && options.capture.is_none();
+        let hint_wanted =
+            config.general.default_browser_hint && options.capture.is_none() && !options.new_window;
         crate::locale::apply(config.general.language);
         let start_language = axion_i18n::language();
         let keymap = load_keymap(&paths);
@@ -702,6 +723,7 @@ impl Browser {
         // Where the window was last time (not for runs that name a size or place, nor captures).
         let saved_window = axion_config::WindowState::load(&account_paths.profile);
         let restore = config.window.restore_geometry
+            && !options.new_window
             && options.capture.is_none()
             && options.size.is_none()
             && options.position.is_none()
@@ -816,6 +838,10 @@ impl Browser {
             tracing::info!(driver = %info.driver, "using software paint for pages (set AXION_OSR=gpu to force GPU sharing)");
         }
         let profile = account_paths.profile;
+        crate::instance::prune_window_profiles(&profile);
+        // Chromium runs one process per data directory: an extra window gets its own.
+        let window_profile =
+            options.new_window.then(|| crate::instance::window_profile_dir(&profile, std::process::id()));
         let store = axion_store::Store::open(&profile.join("axion.sqlite"))
             .inspect_err(|e| tracing::error!("history unavailable: {e}"))
             .ok();
@@ -850,7 +876,7 @@ impl Browser {
             device.clone(),
             queue.clone(),
             CefOptions {
-                profile_dir: profile.clone(),
+                profile_dir: window_profile.clone().unwrap_or_else(|| profile.clone()),
                 accelerated,
                 render_node: if std::env::var_os("AXION_NO_RENDER_NODE").is_some()
                     || !crate::hardware::pin_render_node(&config.hardware)
@@ -891,7 +917,7 @@ impl Browser {
                 on_relaunch: single.as_ref().map(|inbox| {
                     let push = inbox.pusher(options.waker.clone());
                     axion_engine::cef::RelaunchHandler::new(move |urls| {
-                        push(crate::instance::Request { urls, focus: true, token: None });
+                        push(crate::instance::Request { urls, focus: true, new_window: false, token: None });
                     })
                 }),
             },
@@ -926,6 +952,15 @@ impl Browser {
         let shields_popover = ShieldsPopover::build(&mut ui, chrome.bar_node());
         let network_popover = NetworkPopover::build(&mut ui, chrome.bar_node());
         let circuit_popover = CircuitPopover::build(&mut ui, chrome.bar_node());
+        let volume_popover =
+            VolumePopover::build(&mut ui, chrome.bar_node(), crate::action_ids::VOLUME_POPOVER, false);
+        let ui_root = ui.root();
+        let media_menu = VolumePopover::build(
+            &mut ui,
+            ui_root,
+            crate::action_ids::VOLUME_POPOVER + crate::volume_popover::SPAN,
+            true,
+        );
         let reading = reading::ReadingUi::build(&mut ui, chrome.bar_node(), &profile, &config);
         let downloads_popover = DownloadsPopover::build(&mut ui, chrome.bar_node());
         // The popup's card first: the extensions list is drawn above it.
@@ -1041,6 +1076,8 @@ impl Browser {
             net,
             network_popover,
             circuit_popover,
+            volume_popover,
+            media_menu,
             circuit_refreshed: Instant::now(),
             chip_shown: None,
             conf_chooser: crate::network::ConfChooser::default(),
@@ -1185,6 +1222,9 @@ impl Browser {
             paths,
             profile_dir: profile.clone(),
             launches: single,
+            window_profile,
+            dragged_out: None,
+            drag_waker: options.waker.clone(),
             default_browser: default_browser::DefaultBrowser::new(hint_wanted),
             toast_kind: default_browser::ToastKind::default(),
             window_state: saved_window.clone(),
@@ -1280,7 +1320,11 @@ impl Browser {
             browser.set_presentation(true);
         }
         let mut urls = options.urls;
-        if urls.is_empty() && browser.config.tabs.restore_session && browser.restore_session() {
+        if urls.is_empty()
+            && browser.window_profile.is_none()
+            && browser.config.tabs.restore_session
+            && browser.restore_session()
+        {
             return Ok(browser);
         }
         if urls.is_empty() {
@@ -1619,6 +1663,7 @@ impl Browser {
             Action::ToggleReader => self.toggle_reader(),
             Action::TranslatePage => self.translate_page_action(),
             Action::ToggleNetwork => self.toggle_network_for_site(),
+            Action::MediaMenu => self.open_media_menu(),
             Action::FocusAddressBar => self.edit_address(),
             Action::NewTab => {
                 let home = self.config.general.effective_homepage().to_owned();
@@ -1627,6 +1672,7 @@ impl Browser {
                 }
                 self.edit_address();
             }
+            Action::NewWindow => self.open_new_window(&[], None),
             Action::CloseTab => self.close_tab(self.tabs.active_index()),
             Action::ReopenClosedTab => {
                 if let Some(url) = self.tabs.pop_closed()
@@ -2069,6 +2115,32 @@ impl Browser {
         self.updater.pending_swap()
     }
 
+    /// The Chromium data directory of an extra window, to remove once Chromium has shut down.
+    pub fn window_profile(&self) -> Option<PathBuf> {
+        self.window_profile.clone()
+    }
+
+    /// Opens a new Axion window (a process of its own, see `crate::instance`) showing `urls`
+    /// (the homepage without any).
+    fn open_new_window(&mut self, urls: &[String], token: Option<&str>) {
+        // A window that fills the screen (fullscreen, maximized, tiled to the monitor) must not
+        // hand that size on: the new one is an ordinary window of the default size.
+        let inner = self.window.inner_size();
+        let fills_monitor = self.window.current_monitor().is_some_and(|m| {
+            inner.width >= m.size().width.saturating_sub(2)
+                && inner.height >= m.size().height.saturating_sub(2)
+        });
+        let filling = self.window.fullscreen().is_some() || self.window.is_maximized() || fills_monitor;
+        let size = (!filling).then(|| {
+            let s = inner.to_logical::<f64>(self.window.scale_factor());
+            (s.width, s.height)
+        });
+        let args = crate::instance::new_window_args(&self.account_id, size, urls);
+        if let Err(e) = crate::instance::spawn_window(&args, token) {
+            tracing::error!("opening a new window failed: {e}");
+        }
+    }
+
     /// The relaunch to start once this browser is dropped (Chromium shut down).
     pub fn take_relaunch(&mut self) -> Option<Relaunch> {
         self.relaunch.take()
@@ -2305,9 +2377,15 @@ impl Browser {
             axion_media::Message::State(media) => {
                 self.playlist_tab_media(view, &media);
                 let playing = media.primary().is_some_and(axion_media::Player::is_playing);
+                let menu_wanted = self.config.media.tab_media_menu;
                 if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) {
                     let audible = media.is_audible();
                     if audible != tab.playing_media {
+                        self.tabs_changed = true;
+                    }
+                    if volume::page_offers(menu_wanted, tab.media.as_ref())
+                        != volume::page_offers(menu_wanted, Some(&media))
+                    {
                         self.tabs_changed = true;
                     }
                     tab.playing_media = audible;
@@ -2958,6 +3036,10 @@ impl Browser {
 
     /// Writes the open (non-private) tabs a moment after they last changed.
     fn save_session_if_due(&mut self, force: bool) {
+        // An extra window's tabs are not the account's session.
+        if self.window_profile.is_some() {
+            return;
+        }
         if !self.session_dirty || (!force && self.session_changed.elapsed() < SESSION_SAVE_DELAY) {
             return;
         }
@@ -3516,6 +3598,9 @@ impl Browser {
             MenuItem::new(Icon::Settings, tr("Settings"), MenuAction::Settings),
         ];
         let mut items = items;
+        let new_window = MenuItem::new(Icon::Plus, tr("New Window"), MenuAction::NewWindow)
+            .with_detail(self.shortcut_label(Action::NewWindow));
+        items.insert(0, new_window);
         // Reader view: right after Find on Page; its options follow while it is up.
         let reader = self.reader_state();
         let mut reader_rows = vec![
@@ -3775,6 +3860,10 @@ impl Browser {
                 self.menu.close(&mut self.ui, &self.config);
                 self.close_popups();
                 self.open_reader_popover();
+            }
+            MenuAction::NewWindow => {
+                self.menu.close(&mut self.ui, &self.config);
+                self.run(Action::NewWindow);
             }
             MenuAction::Print => {
                 self.menu.close(&mut self.ui, &self.config);
@@ -4291,6 +4380,11 @@ impl Browser {
                     let Some(control) = PlayerControl::from_id(action) else { continue };
                     self.player_control(control);
                 }
+                UiEvent::ValueChanged { node, value }
+                    if node == self.volume_popover.slider() || node == self.media_menu.slider() =>
+                {
+                    self.set_tab_volume(value);
+                }
                 UiEvent::ValueChanged { node, value } if node == self.player.volume() => {
                     if let Some((view, commands)) = self.player.volume_command(value) {
                         for command in commands {
@@ -4461,6 +4555,15 @@ impl Browser {
                         None => {}
                     }
                 }
+                UiEvent::Clicked { action, .. }
+                    if self.volume_popover.action(action).is_some()
+                        || self.media_menu.action(action).is_some() =>
+                {
+                    let overlay = self.media_menu.action(action);
+                    if let Some(action) = self.volume_popover.action(action).or(overlay) {
+                        self.volume_popover_action(action, overlay.is_some());
+                    }
+                }
                 UiEvent::Clicked { action, .. } if self.circuit_popover.action(action).is_some() => {
                     if let Some(action) = self.circuit_popover.action(action) {
                         self.circuit_popover_action(action);
@@ -4584,12 +4687,7 @@ impl Browser {
                     Some(ChromeAction::Private) if self.is_locked() => self.show_unlock_alert(),
                     Some(ChromeAction::Private) => self.chrome.toggle_section(&mut self.ui, Section::Private),
                     Some(ChromeAction::Capture) => self.toggle_capture_popover(),
-                    Some(ChromeAction::MuteTab) => {
-                        if let Some(tab) = self.tabs.active() {
-                            let (view, muted) = (tab.view, !tab.muted);
-                            self.set_tab_muted(view, muted);
-                        }
-                    }
+                    Some(ChromeAction::MuteTab) => self.audio_button_clicked(),
                     Some(ChromeAction::MuteTabAt(i)) => self.toggle_tab_mute_at(false, i),
                     Some(ChromeAction::MuteOtherTabAt(i)) => self.toggle_tab_mute_at(true, i),
                     Some(ChromeAction::ToggleTabGroup(id)) => {
@@ -4669,6 +4767,7 @@ impl Browser {
         let _op = crate::stall::op("pump");
         let started = Instant::now();
         self.open_forwarded_launches();
+        self.poll_drag_out();
         self.poll_default_browser();
         self.pump_engine();
         self.poll_capture();
@@ -4697,6 +4796,22 @@ impl Browser {
         }
     }
 
+    /// A tab dragged out of the window that nobody took opens in a new window (and leaves this one).
+    fn poll_drag_out(&mut self) {
+        let Some(outcome) = self.drag_out.as_ref().and_then(DragOut::take_outcome) else { return };
+        let Some((view, url)) = self.dragged_out.take() else { return };
+        if outcome != crate::platform::dragout::Outcome::NotAccepted || !self.config.tabs.drag_out_new_window
+        {
+            return;
+        }
+        tracing::info!(%url, "a tab dragged out of the window opens in a new window");
+        self.open_new_window(std::slice::from_ref(&url), None);
+        if let Some(index) = self.tabs.index_of(view) {
+            self.close_tab(index);
+        }
+        self.request_redraw();
+    }
+
     /// Opens what other launches of Axion on this profile handed over: their URLs in new tabs
     /// (the first one shown, always in the normal tab group), and the window brought to the
     /// front, un-minimized (not in test runs). While the window is quitting the requests stay
@@ -4708,25 +4823,35 @@ impl Browser {
         let Some(inbox) = &self.launches else { return };
         let requests = inbox.drain();
         for request in requests {
-            let urls: Vec<&String> =
-                request.urls.iter().filter(|u| crate::external_links::is_openable(u)).collect();
+            let urls: Vec<String> =
+                request.urls.iter().filter(|u| crate::external_links::is_openable(u)).cloned().collect();
+            let fullscreen = self.window.fullscreen().is_some()
+                || self.chrome.page_fullscreen()
+                || self.playlist.fullscreen;
+            let policy = crate::external_links::effective_policy(
+                self.config.links.external_in_new_window,
+                self.config.general.fullscreen_link_new_window,
+            );
+            let window = if urls.is_empty() {
+                request.new_window
+            } else {
+                request.new_window
+                    || crate::external_links::placement(policy, fullscreen)
+                        == crate::external_links::Placement::NewWindow
+            };
+            if window {
+                tracing::info!(urls = urls.len(), "opening a new window for another launch");
+                self.open_new_window(&urls, request.token.as_deref());
+                self.request_redraw();
+                continue;
+            }
             if !urls.is_empty() {
                 // A link is never opened as a (locked) private tab.
                 if self.private_mode {
                     self.toggle_private_mode();
                 }
-                let fullscreen = self.window.fullscreen().is_some()
-                    || self.chrome.page_fullscreen()
-                    || self.playlist.fullscreen;
-                let placement =
-                    crate::external_links::placement(self.config.links.external_in_new_window, fullscreen);
-                if placement == crate::external_links::Placement::NewWindow {
-                    // One window per account: the link opens as a tab of this one, which is raised
-                    // (and in front of the fullscreen content: the tab is shown).
-                    tracing::info!("a link from another app wants a window of its own; opening it as a tab");
-                }
                 let mut first = true;
-                for url in urls {
+                for url in &urls {
                     tracing::info!(%url, "opening a URL handed over by another launch");
                     if let Err(e) = self.open_tab(url, first) {
                         tracing::warn!(%url, "could not open the URL of another launch: {e:#}");
@@ -5175,6 +5300,7 @@ impl Browser {
                 self.apply_shields_config();
                 self.apply_network_config();
                 self.apply_theme();
+                self.apply_frame_config();
                 self.update_layout();
                 self.tabs_changed = true;
                 if self.playlist_open() {
@@ -5453,6 +5579,8 @@ impl Browser {
             || self.context_menus.is_open()
             || self.shields_popover.is_open()
             || self.circuit_popover.is_open()
+            || self.volume_popover.is_open()
+            || self.media_menu.is_open()
             || self.reading.popovers_open()
             || self.downloads_popover.is_open()
             || self.extensions_popover.is_open()
@@ -6076,6 +6204,10 @@ impl Browser {
     /// Notices changes of the window (place, size, maximized, F11) and the sidebar panels and
     /// writes `window.toml` a moment after the last one (`force`: now, when quitting).
     fn track_window_state(&mut self, force: bool) {
+        // An extra window is nobody's saved window.
+        if self.window_profile.is_some() {
+            return;
+        }
         let behavior = &self.config.window;
         if !(behavior.restore_geometry || behavior.restore_panels || behavior.restore_pip_size) {
             return;
@@ -6681,7 +6813,8 @@ impl Browser {
         /// A failed connection (the compositor was not ready, no seat yet) is tried again a few times.
         const MAX_TRIES: u8 = 5;
         const RETRY_AFTER: Duration = Duration::from_secs(2);
-        if self.drag_out.is_some() || self.drag_out_tries >= MAX_TRIES || !self.config.tabs.drag_out_links {
+        let wanted = self.config.tabs.drag_out_links || self.config.tabs.drag_out_new_window;
+        if self.drag_out.is_some() || self.drag_out_tries >= MAX_TRIES || !wanted {
             return;
         }
         if self.drag_out_tried_at.is_some_and(|at| at.elapsed() < RETRY_AFTER) {
@@ -6689,7 +6822,7 @@ impl Browser {
         }
         self.drag_out_tries += 1;
         self.drag_out_tried_at = Some(Instant::now());
-        self.drag_out = DragOut::connect(&self.window);
+        self.drag_out = DragOut::connect(&self.window, self.drag_waker.clone());
         if self.drag_out.is_none() {
             tracing::debug!(
                 tries = self.drag_out_tries,
@@ -6702,17 +6835,26 @@ impl Browser {
     /// (dropped in a text field it pastes the address) and the in-app drag ends where it was,
     /// nothing moved. Returns whether the system drag started; if not, the tab drag goes on.
     fn drag_tab_out(&mut self) -> bool {
-        if !self.config.tabs.drag_out_links {
+        let tabs = &self.config.tabs;
+        // Moving a private tab to another window would end its privacy: only links may leave.
+        let new_window = tabs.drag_out_new_window && !self.private_mode;
+        if !tabs.drag_out_links && !new_window {
             return false;
         }
         let Some(item) = self.tab_drag.dragged() else { return false };
-        let Some((url, title)) = find_tab(&self.tabs, &self.parked, item.view)
-            .map(|t| (t.url.clone(), t.title.clone()))
-            .filter(|(url, _)| shareable_url(url))
+        let Some((url, title)) =
+            find_tab(&self.tabs, &self.parked, item.view).map(|t| (t.url.clone(), t.title.clone()))
         else {
-            tracing::debug!(view = ?item.view, "tab drag out: the tab's address cannot be shared");
+            tracing::info!(view = ?item.view, "tab drag out: the dragged tab is gone");
             return false;
         };
+        // Axion's own pages (home, about:blank) can still move to a new window; they just carry
+        // no link for other apps.
+        let links = tabs.drag_out_links && shareable_url(&url);
+        if !links && !new_window {
+            tracing::info!(%url, "tab drag out: the address cannot be shared and no new window is wanted");
+            return false;
+        }
         if self.drag_out.is_none() {
             tracing::debug!("tab drag out: no drag source on this display server");
             return false;
@@ -6720,10 +6862,12 @@ impl Browser {
         let image =
             if self.config.tabs.drag_out_image { self.drag_out_image(item.view, &url, &title) } else { None };
         let Some(drag_out) = &mut self.drag_out else { return false };
-        if !drag_out.start(Payload { url, title }, image) {
+        tracing::info!(%url, links, new_window, "tab drag out: the pointer left the window, starting the system drag");
+        if !drag_out.start(Payload { url: url.clone(), title, links }, image) {
             tracing::debug!("tab drag out: the system refused the drag; the tab drag goes on");
             return false;
         }
+        self.dragged_out = Some((item.view, url));
         self.tab_drag.cancel(&mut self.ui);
         self.tabs_changed = true;
         // The system has the pointer now: the button-up never reaches the window.
@@ -6910,6 +7054,18 @@ impl Browser {
         }
         if pressed && self.shields_popover.is_open() && !self.shields_popover.contains(&self.ui, p) {
             self.shields_popover.close(&mut self.ui, &self.config);
+            return;
+        }
+        if pressed
+            && self.volume_popover.is_open()
+            && !self.volume_popover.contains(&self.ui, p)
+            && !self.chrome.audio_button_frame(&self.ui).contains(p)
+        {
+            self.volume_popover.close(&mut self.ui, &self.config);
+            return;
+        }
+        if pressed && self.media_menu.is_open() && !self.media_menu.contains(&self.ui, p) {
+            self.media_menu.close(&mut self.ui, &self.config);
             return;
         }
         if pressed
@@ -7229,6 +7385,13 @@ impl Browser {
             self.shields_popover.close(&mut self.ui, &self.config);
             return false;
         }
+        if pressed
+            && (self.volume_popover.is_open() || self.media_menu.is_open())
+            && input::key(event) == Some(Key::Named("Escape".into()))
+        {
+            self.close_media_popovers();
+            return false;
+        }
         if pressed && self.circuit_popover.is_open() && input::key(event) == Some(Key::Named("Escape".into()))
         {
             self.circuit_popover.close(&mut self.ui, &self.config);
@@ -7473,8 +7636,13 @@ impl Browser {
             self.chrome.set_normal_count(normal_count);
             self.start_close_animations();
             self.chrome.sync_tabs(&mut self.ui, &self.tabs, &self.parked, &self.favicons);
+            // The speaker shows for sound, a muted tab, or a player with something to choose.
             let audio = self.tabs.active().map_or((false, false), |t| (t.playing_media, t.muted));
-            self.chrome.set_audio(&mut self.ui, audio.0, audio.1);
+            let offers = self.tab_media_offers();
+            self.chrome.set_audio(&mut self.ui, audio.0 || offers, audio.1);
+            if !(audio.0 || audio.1 || offers) {
+                self.volume_popover.close(&mut self.ui, &self.config);
+            }
             let capture = self.tabs.active().map(|t| t.capture).unwrap_or_default();
             self.chrome.set_capture(&mut self.ui, capture);
             let level = self.tabs.active().map(|t| self.shields.level(&t.url));
@@ -7707,6 +7875,9 @@ impl Browser {
                 }
                 "network-popover" => self.toggle_network_popover(),
                 "circuit-popover" => self.toggle_circuit_popover(),
+                "volume-popover" => self.audio_button_clicked(),
+                "media-menu" => self.open_media_menu(),
+                "media-menu-overlay" => self.open_media_menu_in(true),
                 "data-settings" => {
                     self.settings.set_category(Category::Data);
                     self.run(Action::OpenSettings);
@@ -8566,6 +8737,9 @@ impl Browser {
         self.shields_popover.animate(&mut self.ui, dt);
         self.network_popover.animate(&mut self.ui, dt);
         self.circuit_popover.animate(&mut self.ui, dt);
+        self.volume_popover.animate(&mut self.ui, dt);
+        self.media_menu.animate(&mut self.ui, dt);
+        self.refresh_volume_popover();
         self.downloads_popover.animate(&mut self.ui, dt);
         self.extensions_popover.animate(&mut self.ui, dt);
         self.ext_popup_tick(dt);
@@ -9585,6 +9759,7 @@ fn keeps_playlist(action: Action) -> bool {
                 | Action::ShowBookmarks
                 | Action::ShowHistory
                 | Action::OpenPasswords
+                | Action::NewWindow
                 | Action::Lock
                 | Action::ToggleFullscreen
                 | Action::Quit

@@ -10,4 +10,11 @@ Terminal=false
 StartupWMClass=axion
 StartupNotify=true
 Categories=Network;WebBrowser;
+Actions=new-window;
 MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+
+[Desktop Action new-window]
+Name=New Window
+Name[de]=Neues Fenster
+Exec=axion --new-window
+Icon=axion

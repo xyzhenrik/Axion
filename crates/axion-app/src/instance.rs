@@ -15,13 +15,20 @@
 //! (private to the user) or else in a private directory under the temp dir. A socket left by a
 //! crashed process refuses connections and is replaced.
 //!
-//! Wire format (one connection per launch, UTF-8 lines): `AXION-OPEN 1`, `focus 0|1`, any
-//! number of `url <text>` (`%`, CR and LF percent-encoded), optionally `activation <token>`
-//! (the launcher's `XDG_ACTIVATION_TOKEN` / `DESKTOP_STARTUP_ID`, which lets the running window
-//! take the focus on Wayland), `end`; the answer is `ok`, sent once the request is queued.
+//! Wire format (one connection per launch, UTF-8 lines): `AXION-OPEN 1`, `focus 0|1`,
+//! optionally `window 0|1`, any number of `url <text>` (`%`, CR and LF percent-encoded), `end`;
+//! the answer is `ok`, sent once the request is queued. A launcher may add `activation <token>`
+//! (its `XDG_ACTIVATION_TOKEN` / `DESKTOP_STARTUP_ID`, which lets the window take the focus on
+//! Wayland).
 //!
-//! Launches racing each other (two links at once, a stale socket) are serialised by a lock
-//! file next to the socket, so one never removes the socket another has just bound.
+//! Launches racing each other are serialised by a lock file next to the socket, so one never
+//! removes the socket another has just bound.
+//!
+//! More than one window: Chromium allows one process per profile directory, so every further
+//! window is a process of its own (`--new-window`, see [`new_window_args`]) that gives Chromium
+//! a private cache directory under the profile's `window-profiles/` (removed when it quits) and
+//! shares everything of Axion's own (history, bookmarks, settings, passwords). Logins of the
+//! first window's Chromium profile (cookies) are not shared with it.
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
@@ -52,6 +59,8 @@ pub struct Request {
     pub focus: bool,
     /// The launcher's xdg-activation token (or X11 startup id), if its environment had one.
     pub token: Option<String>,
+    /// Open the URLs (or just a window, without any) in a new window instead of a new tab.
+    pub new_window: bool,
 }
 
 impl Request {
@@ -64,6 +73,63 @@ impl Request {
             .map(|v| v.trim().to_owned())
             .find(|v| !v.is_empty() && !v.contains(['\n', '\r']))
     }
+}
+
+/// The directory of the profile under which the extra windows keep their Chromium data.
+pub const WINDOW_PROFILES_DIR: &str = "window-profiles";
+
+/// The Chromium data directory of the extra window run by process `pid` on `profile`.
+pub fn window_profile_dir(profile: &Path, pid: u32) -> PathBuf {
+    profile.join(WINDOW_PROFILES_DIR).join(pid.to_string())
+}
+
+/// Removes the data directories of extra windows whose process is gone (a crash left them).
+pub fn prune_window_profiles(profile: &Path) {
+    let Ok(entries) = std::fs::read_dir(profile.join(WINDOW_PROFILES_DIR)) else { return };
+    for entry in entries.flatten() {
+        let alive = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse::<u32>().ok())
+            .is_some_and(|pid| Path::new("/proc").join(pid.to_string()).exists());
+        if !alive && let Err(e) = std::fs::remove_dir_all(entry.path()) {
+            tracing::debug!(path = %entry.path().display(), "removing a stale window profile failed: {e}");
+        }
+    }
+}
+
+/// The command line of an extra window: this account, about this size, showing `urls`
+/// (switches among them are left out: they would be read as options).
+pub fn new_window_args(account: &str, size: Option<(f64, f64)>, urls: &[String]) -> Vec<String> {
+    let mut args = vec!["--new-window".to_owned(), format!("--account={account}")];
+    if let Some(size) = size {
+        args.push(format!("--size={:.0}x{:.0}", size.0, size.1));
+    }
+    args.extend(urls.iter().filter(|u| !u.starts_with('-') && !u.trim().is_empty()).cloned());
+    args
+}
+
+/// Starts another Axion process for a new window. Its environment (`AXION_PROFILE_DIR`,
+/// `AXION_NO_FOCUS` …) carries over; the child is reaped in the background.
+pub fn spawn_window(args: &[String], activation_token: Option<&str>) -> io::Result<()> {
+    let mut exe = std::env::current_exe()?;
+    // Linux appends " (deleted)" to the path of a binary that was replaced while it runs (an
+    // update, a rebuild): start the file that is there now.
+    if let Some(name) = exe.to_str().and_then(|p| p.strip_suffix(" (deleted)")) {
+        exe = PathBuf::from(name);
+    }
+    tracing::info!(exe = %exe.display(), ?args, "starting another window");
+    let mut command = std::process::Command::new(exe);
+    command.args(args);
+    // The launcher's token lets the new window take the focus (winit reads it at startup).
+    if let Some(token) = activation_token {
+        command.env("XDG_ACTIVATION_TOKEN", token).env("DESKTOP_STARTUP_ID", token);
+    }
+    let mut child = command.spawn()?;
+    std::thread::Builder::new().name("axion-window-wait".into()).spawn(move || {
+        let _ = child.wait();
+    })?;
+    Ok(())
 }
 
 /// The URLs among a launch's arguments, as the running window should open them: existing paths
@@ -131,6 +197,9 @@ fn unescape(text: &str) -> String {
 /// The request as it goes over the socket.
 pub fn encode(request: &Request) -> String {
     let mut out = format!("{HELLO}\nfocus {}\n", u8::from(request.focus));
+    if request.new_window {
+        out.push_str("window 1\n");
+    }
     for url in request.urls.iter().take(MAX_URLS) {
         out.push_str(&format!("url {}\n", escape(url)));
     }
@@ -163,6 +232,8 @@ pub fn decode(reader: &mut impl BufRead) -> io::Result<Option<Request>> {
             request.focus = flag == "1";
         } else if let Some(token) = line.strip_prefix("activation ") {
             request.token = Some(unescape(token)).filter(|t| !t.is_empty());
+        } else if let Some(flag) = line.strip_prefix("window ") {
+            request.new_window = flag == "1";
         } else if let Some(url) = line.strip_prefix("url ")
             && request.urls.len() < MAX_URLS
         {
@@ -380,9 +451,10 @@ mod tests {
             ],
             focus: true,
             token: Some("tok%en 1".into()),
+            new_window: true,
         };
         let text = encode(&request);
-        assert_eq!(text.lines().count(), 7, "one line per URL: {text}");
+        assert_eq!(text.lines().count(), 8, "one line per URL: {text}");
         let back = decode(&mut text.as_bytes()).expect("reads").expect("speaks the protocol");
         assert_eq!(back, request);
     }
@@ -423,7 +495,12 @@ mod tests {
             Claim::Primary(inbox) => inbox,
             Claim::Forwarded => panic!("the first launch is the instance"),
         };
-        let request = Request { urls: vec!["https://example.com/".into()], focus: true, token: None };
+        let request = Request {
+            urls: vec!["https://example.com/".into()],
+            focus: true,
+            token: None,
+            new_window: false,
+        };
         assert!(matches!(claim_at(&path, &request, || {}).expect("second claim"), Claim::Forwarded));
         // The answer comes before the queue is filled: wait for it.
         for _ in 0..100 {
@@ -446,6 +523,41 @@ mod tests {
         drop(UnixListener::bind(&path).expect("bind"));
         assert!(path.exists());
         assert!(matches!(claim_at(&path, &Request::default(), || {}).expect("claim"), Claim::Primary(_)));
+    }
+
+    #[test]
+    fn new_window_command_line() {
+        let urls = ["https://a.example/".to_owned(), "--evil".to_owned(), " ".to_owned()];
+        assert_eq!(
+            new_window_args("main", Some((1200.4, 800.0)), &urls),
+            ["--new-window", "--account=main", "--size=1200x800", "https://a.example/"]
+        );
+    }
+
+    #[test]
+    fn new_window_args_drop_switches_and_blanks() {
+        let urls = ["--evil".to_owned(), " ".to_owned(), "https://b.example/".to_owned()];
+        assert_eq!(
+            new_window_args("main", None, &urls),
+            ["--new-window", "--account=main", "https://b.example/"]
+        );
+    }
+
+    #[test]
+    fn new_window_without_a_size_takes_the_default() {
+        assert_eq!(new_window_args("main", None, &[]), ["--new-window", "--account=main"]);
+    }
+
+    #[test]
+    fn stale_window_profiles_are_pruned() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mine = window_profile_dir(dir.path(), std::process::id());
+        let dead = window_profile_dir(dir.path(), u32::MAX - 1);
+        std::fs::create_dir_all(&mine).expect("mine");
+        std::fs::create_dir_all(&dead).expect("dead");
+        prune_window_profiles(dir.path());
+        assert!(mine.exists());
+        assert!(!dead.exists());
     }
 
     #[test]

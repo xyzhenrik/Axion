@@ -136,6 +136,16 @@ pub struct General {
     /// the running window of the same account and exits, instead of starting a second browser
     /// on the same profile. Off: every launch tries to start its own browser.
     pub single_instance: bool,
+    /// A link handed over by another launch while this window is fullscreen opens in a new
+    /// window instead of ending the fullscreen with a new tab.
+    pub fullscreen_link_new_window: bool,
+    /// A second `axion` launch (`axion URL`, a link from another app) always opens a new window
+    /// instead of a tab in the running one. Off: a new tab (a new window only in fullscreen,
+    /// see `fullscreen_link_new_window`).
+    pub launch_new_window: bool,
+    /// A launch without any URL (the task bar's or launcher's plain Axion entry) while Axion is
+    /// already running opens a new window: a minimised window cannot be raised on Wayland.
+    pub launch_empty_new_window: bool,
     /// History and Downloads open as glass sheets over the window (like Settings and
     /// Passwords). Off: they are lists in the sidebar.
     pub list_sheets: bool,
@@ -243,6 +253,9 @@ impl Default for General {
             default_browser_hint: true,
             restart_hint_pill: true,
             single_instance: true,
+            fullscreen_link_new_window: true,
+            launch_new_window: false,
+            launch_empty_new_window: true,
             list_sheets: true,
             context_menus: true,
         }
@@ -2546,8 +2559,12 @@ pub struct Tabs {
     #[serde(alias = "keep_widths_while_closing")]
     pub keep_width_while_closing: bool,
     /// Dragging a tab out of the window into another app drops its link there (a text field gets
-    /// the address).
+    /// the address). Off (default): other apps get nothing to paste, so letting go outside Axion
+    /// is free for `drag_out_new_window`.
     pub drag_out_links: bool,
+    /// A tab dragged out of the window and dropped where nothing takes it (the desktop, an app
+    /// without a matching drop target) opens in a new Axion window.
+    pub drag_out_new_window: bool,
     /// A dragged tab counts as leaving the window once the pointer is this far outside it
     /// (logical px).
     pub drag_out_distance: f32,
@@ -2598,7 +2615,8 @@ impl Default for Tabs {
             drag_threshold: 6.0,
             close_animation: true,
             keep_width_while_closing: false,
-            drag_out_links: true,
+            drag_out_links: false,
+            drag_out_new_window: true,
             drag_out_distance: 12.0,
             drag_out_image: true,
             drag_out_image_width: 200.0,
@@ -2650,6 +2668,23 @@ pub struct Media {
     pub volume_step: f32,
     /// The speed button cycles through these.
     pub playback_speeds: Vec<f32>,
+    /// The volume (0-1) a silent video (volume 0) gets back when it is unmuted: unmuting at
+    /// volume 0 would otherwise stay silent.
+    pub unmute_volume: f32,
+    /// The most entries the player's menus (captions, quality, audio) list at once; the active
+    /// entry is always kept.
+    pub menu_max_entries: usize,
+    /// A speaker in the address field of a tab that plays sound opens a volume slider for that
+    /// tab. Off: the speaker mutes and unmutes the tab right away.
+    pub tab_volume_slider: bool,
+    /// The speaker in the address field also shows on tabs whose media is silent (paused, muted
+    /// or just not started) when the page's player offers quality, captions, audio tracks or a
+    /// speed, and the popover lists those; the `media_menu` key opens it without the address bar
+    /// (page fullscreen). Off: the speaker only shows while the tab plays sound or is muted.
+    pub tab_media_menu: bool,
+    /// Distance (logical px) from the window's top edge of the spot the `media_menu` overlay
+    /// drips out of while the address bar is hidden.
+    pub menu_overlay_top: f32,
     /// Decode video on the GPU (VA-API). Needs `hardware.enabled`; shown in Settings › Media and
     /// Settings › Hardware (applies after a restart).
     pub hardware_decoding: bool,
@@ -2718,6 +2753,24 @@ pub struct Media {
     pub now_playing_keep_seconds: f32,
     /// Seconds for one turn of that ring.
     pub loading_spin_seconds: f32,
+    /// Axion's fullscreen player and Picture in Picture draw the video's captions themselves
+    /// (a bottom-centred box over the picture). Off: no captions are drawn.
+    pub captions: bool,
+    /// Font size (logical px) of the captions in the fullscreen player.
+    pub caption_font_size: f32,
+    /// Font size of the captions in Picture in Picture, as a share of the window's width.
+    pub caption_pip_size_ratio: f32,
+    /// The smallest caption font size (logical px) in Picture in Picture.
+    pub caption_pip_min_size: f32,
+    /// Opacity (0-1) of the dark box behind the caption text.
+    pub caption_background_opacity: f32,
+    /// The widest a caption gets, as a share (0.2-1) of the picture's width.
+    pub caption_max_width: f32,
+    /// Distance (logical px) of the captions from the bottom edge of the picture; with the
+    /// controls showing, they sit this far above the progress bar instead.
+    pub caption_bottom_margin: f32,
+    /// How many lines one caption line may wrap onto.
+    pub caption_max_lines: u32,
 }
 
 impl Media {
@@ -2772,6 +2825,11 @@ impl Default for Media {
             skip_seconds: 10.0,
             volume_step: 0.1,
             playback_speeds: vec![1.0, 1.25, 1.5, 2.0, 0.5, 0.75],
+            unmute_volume: 0.5,
+            menu_max_entries: 12,
+            tab_volume_slider: true,
+            tab_media_menu: true,
+            menu_overlay_top: 12.0,
             hardware_decoding: true,
             desktop_integration: true,
             pip_lock_aspect: true,
@@ -2797,6 +2855,14 @@ impl Default for Media {
             loading_indicator: true,
             now_playing_keep_seconds: 30.0,
             loading_spin_seconds: 0.9,
+            captions: true,
+            caption_font_size: 26.0,
+            caption_pip_size_ratio: 0.05,
+            caption_pip_min_size: 11.0,
+            caption_background_opacity: 0.75,
+            caption_max_width: 0.8,
+            caption_bottom_margin: 36.0,
+            caption_max_lines: 3,
         }
     }
 }

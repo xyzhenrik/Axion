@@ -24,6 +24,15 @@ pub fn placement(policy: ExternalInNewWindow, window_fullscreen: bool) -> Placem
     }
 }
 
+/// The policy in force: `general.fullscreen_link_new_window = false` (the older switch) turns
+/// `fullscreen_only` into `never`.
+pub fn effective_policy(policy: ExternalInNewWindow, fullscreen_switch: bool) -> ExternalInNewWindow {
+    match policy {
+        ExternalInNewWindow::FullscreenOnly if !fullscreen_switch => ExternalInNewWindow::Never,
+        other => other,
+    }
+}
+
 /// Whether a handed-over argument is something to open (not blank, not a switch).
 pub fn is_openable(url: &str) -> bool {
     let url = url.trim();
@@ -46,6 +55,14 @@ mod tests {
             assert_eq!(placement(ExternalInNewWindow::Always, fullscreen), Placement::NewWindow);
             assert_eq!(placement(ExternalInNewWindow::Never, fullscreen), Placement::NewTab);
         }
+    }
+
+    #[test]
+    fn the_older_switch_turns_fullscreen_only_off() {
+        use ExternalInNewWindow::*;
+        assert_eq!(effective_policy(FullscreenOnly, false), Never);
+        assert_eq!(effective_policy(FullscreenOnly, true), FullscreenOnly);
+        assert_eq!(effective_policy(Always, false), Always);
     }
 
     #[test]

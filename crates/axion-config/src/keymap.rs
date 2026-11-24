@@ -27,6 +27,8 @@ use crate::ConfigError;
 pub enum Action {
     FocusAddressBar,
     NewTab,
+    /// Open another Axion window.
+    NewWindow,
     CloseTab,
     ReopenClosedTab,
     NextTab,
@@ -95,6 +97,9 @@ pub enum Action {
     MinimizeWindow,
     /// Maximizes the window, or restores it.
     ToggleMaximize,
+    /// Opens the tab's media popover (volume, quality, captions, audio, speed) as a glass overlay:
+    /// the way to the page player's functions while the address bar is hidden (page fullscreen).
+    MediaMenu,
     // Media keys: only while a video plays fullscreen with Axion's controls, so plain keys
     // like Space keep reaching the page otherwise.
     MediaPlayPause,
@@ -137,6 +142,7 @@ impl Action {
 const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::FocusAddressBar, "focus_address_bar"),
     (Action::NewTab, "new_tab"),
+    (Action::NewWindow, "new_window"),
     (Action::CloseTab, "close_tab"),
     (Action::ReopenClosedTab, "reopen_closed_tab"),
     (Action::NextTab, "next_tab"),
@@ -181,6 +187,7 @@ const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::CloseWindow, "close_window"),
     (Action::MinimizeWindow, "minimize_window"),
     (Action::ToggleMaximize, "toggle_maximize"),
+    (Action::MediaMenu, "media_menu"),
     (Action::MediaPlayPause, "media_play_pause"),
     (Action::MediaSeekBack, "media_seek_back"),
     (Action::MediaSeekForward, "media_seek_forward"),
@@ -423,6 +430,7 @@ fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
     bind(Action::FocusAddressBar, &["Alt+D", "F6"]);
     bind(Action::CommandPalette, &["Ctrl+K"]);
     bind(Action::NewTab, &["Alt+T"]);
+    bind(Action::NewWindow, &["Ctrl+N"]);
     bind(Action::CloseTab, &["Alt+Q"]);
     bind(Action::ReopenClosedTab, &["Alt+Shift+T"]);
     bind(Action::NextTab, &["Alt+Down", "Alt+PageDown", "Ctrl+Tab"]);
@@ -461,6 +469,7 @@ fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
     bind(Action::ToggleFullscreen, &["F11"]);
     bind(Action::DevTools, &["F12", "Ctrl+Shift+I"]);
     bind(Action::DevToolsConsole, &["Ctrl+Shift+J"]);
+    bind(Action::MediaMenu, &["Ctrl+Shift+M"]);
     bind(Action::ViewSource, &["Ctrl+U"]);
     bind(Action::Print, &["Ctrl+P"]);
     bind(Action::Screenshot, &["Ctrl+Shift+S"]);
