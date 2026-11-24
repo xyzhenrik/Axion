@@ -1,6 +1,7 @@
 //! Resolves the configuration into concrete paint for one colour scheme.
 
-use axion_config::{Color, Config, GlassMaterial};
+use axion_compositor::IconWeight;
+use axion_config::{ChromeIconWeight, Color, Config, GlassMaterial};
 use axion_glass::GlassParams;
 use glam::Vec2;
 
@@ -151,10 +152,6 @@ fn pick_level(l: axion_config::Levels, level: GlassLevel) -> f32 {
     }
 }
 
-/// Limits of the icon stroke multiplier.
-const MIN_ICON_STROKE: f32 = 0.5;
-const MAX_ICON_STROKE: f32 = 2.0;
-
 #[derive(Clone, Debug)]
 pub struct Theme {
     pub dark: bool,
@@ -240,11 +237,17 @@ impl Theme {
         self.config.appearance.text_scale
     }
 
-    /// Multiplier on icon strokes for this scheme (`appearance.icon_stroke_light` / `_dark`).
-    pub fn icon_stroke(&self) -> f32 {
+    /// The weight an icon is drawn in: icons that ask for `Regular` follow this scheme's
+    /// `appearance.icon_weight_light` / `_dark`; an explicit bold or fill icon keeps its weight.
+    pub fn icon_weight(&self, requested: IconWeight) -> IconWeight {
+        if requested != IconWeight::Regular {
+            return requested;
+        }
         let a = &self.config.appearance;
-        let v = if self.dark { a.icon_stroke_dark } else { a.icon_stroke_light };
-        if v.is_finite() { v.clamp(MIN_ICON_STROKE, MAX_ICON_STROKE) } else { 1.0 }
+        match if self.dark { a.icon_weight_dark } else { a.icon_weight_light } {
+            ChromeIconWeight::Regular => IconWeight::Regular,
+            ChromeIconWeight::Bold => IconWeight::Bold,
+        }
     }
 
     fn material(&self) -> &GlassMaterial {
@@ -490,22 +493,25 @@ mod flat_tests {
 }
 
 #[cfg(test)]
-mod icon_stroke_tests {
+mod icon_weight_tests {
     use super::*;
 
     #[test]
-    fn each_scheme_uses_its_own_icon_stroke() {
+    fn each_scheme_uses_its_own_icon_weight() {
         let mut config = Config::default();
-        assert_eq!(Theme::new(&config, true).icon_stroke(), 1.0, "dark stays as designed");
-        assert_eq!(Theme::new(&config, false).icon_stroke(), 1.2);
-        config.appearance.icon_stroke_light = 1.4;
-        config.appearance.icon_stroke_dark = 1.15;
-        assert_eq!(Theme::new(&config, false).icon_stroke(), 1.4);
-        assert_eq!(Theme::new(&config, true).icon_stroke(), 1.15);
-        config.appearance.icon_stroke_light = f32::NAN;
-        assert_eq!(Theme::new(&config, false).icon_stroke(), 1.0);
-        config.appearance.icon_stroke_light = 9.0;
-        assert_eq!(Theme::new(&config, false).icon_stroke(), 2.0);
+        assert_eq!(Theme::new(&config, false).icon_weight(IconWeight::Regular), IconWeight::Regular);
+        assert_eq!(Theme::new(&config, true).icon_weight(IconWeight::Regular), IconWeight::Bold);
+        config.appearance.icon_weight_light = ChromeIconWeight::Bold;
+        config.appearance.icon_weight_dark = ChromeIconWeight::Regular;
+        assert_eq!(Theme::new(&config, false).icon_weight(IconWeight::Regular), IconWeight::Bold);
+        assert_eq!(Theme::new(&config, true).icon_weight(IconWeight::Regular), IconWeight::Regular);
+    }
+
+    #[test]
+    fn explicit_weights_are_kept() {
+        let theme = Theme::new(&Config::default(), true);
+        assert_eq!(theme.icon_weight(IconWeight::Fill), IconWeight::Fill);
+        assert_eq!(theme.icon_weight(IconWeight::Bold), IconWeight::Bold);
     }
 }
 

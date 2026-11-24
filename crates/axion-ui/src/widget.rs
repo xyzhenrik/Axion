@@ -504,6 +504,13 @@ impl Widget {
         }
     }
 
+    /// The icon in the weight a player's transport buttons use: play, pause, previous and next
+    /// are solid shapes, every other icon keeps the theme's weight.
+    pub fn with_transport_weight(self) -> Self {
+        let solid = matches!(&self.kind, WidgetKind::Icon { icon, .. } if matches!(*icon, Icon::Play | Icon::Pause | Icon::Previous | Icon::Next));
+        if solid { self.with_icon_weight(IconWeight::Fill) } else { self }
+    }
+
     pub fn with_icon_weight(mut self, weight: IconWeight) -> Self {
         if let WidgetKind::Icon { weight: w, .. } = &mut self.kind {
             *w = weight;

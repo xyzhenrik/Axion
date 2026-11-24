@@ -671,6 +671,7 @@ name = "axion-compositor"
 version = "0.4.1"
 dependencies = [
  "axion-glass",
+ "axion-icons",
  "bytemuck",
  "glam",
  "glyphon",
@@ -744,6 +745,10 @@ dependencies = [
  "toml 1.1.8+spec-1.1.0",
  "tracing",
 ]
+
+[[package]]
+name = "axion-icons"
+version = "0.4.1"
 
 [[package]]
 name = "axion-import"

@@ -307,7 +307,11 @@ fn circle(
         Style { size: square(side), flex_shrink: 0.0, justify_content: JustifyContent::CENTER, ..row(0.0) },
     );
     let glyph_side = side * ICON_RATIO;
-    let glyph = ui.add(node, Widget::icon(icon, glyph_side).with_paint(Paint::Label), Style::default());
+    let glyph = ui.add(
+        node,
+        Widget::icon(icon, glyph_side).with_paint(Paint::Label).with_transport_weight(),
+        Style::default(),
+    );
     if let Some(text) = text {
         // Drawn over the icon: same width, pulled back over it with a negative margin.
         let label = ui.add_label(

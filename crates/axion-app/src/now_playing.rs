@@ -142,7 +142,7 @@ fn control(ui: &mut Ui, parent: NodeId, action: ChromeAction, icon: Icon, size: 
         Widget::container().with_action(action.id()).with_radius(CAPSULE),
         Style { size: square(BUTTON), justify_content: JustifyContent::CENTER, ..centered_row(0.0) },
     );
-    let glyph = ui.add(button, Widget::icon(icon, size), Style::default());
+    let glyph = ui.add(button, Widget::icon(icon, size).with_transport_weight(), Style::default());
     (button, glyph)
 }
 

@@ -215,7 +215,7 @@ fn glass_circle(
             .with_tooltip(tip, None),
         Style { size: square(side), flex_shrink: 0.0, justify_content: JustifyContent::CENTER, ..row(0.0) },
     );
-    let glyph = ui.add(node, Widget::icon(icon, icon_size), Style::default());
+    let glyph = ui.add(node, Widget::icon(icon, icon_size).with_transport_weight(), Style::default());
     (node, glyph)
 }
 
@@ -437,7 +437,7 @@ impl PlaylistPage {
             play_all,
             Widget::icon(Icon::Play, 22.0)
                 .with_paint(Paint::Fixed(Color::rgb(0xFFFFFF)))
-                .with_icon_weight(IconWeight::Heavy),
+                .with_icon_weight(IconWeight::Fill),
             Style::default(),
         );
         let titles = ui.add(
@@ -1254,7 +1254,7 @@ impl PlaylistPage {
                 more,
                 Widget::icon(Icon::More, 20.0)
                     .with_paint(Paint::Secondary)
-                    .with_icon_weight(IconWeight::Heavy),
+                    .with_icon_weight(IconWeight::Bold),
                 Style::default(),
             );
         }

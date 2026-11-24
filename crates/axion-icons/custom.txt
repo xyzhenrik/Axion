@@ -1,0 +1,11 @@
+# Glyphs that are not Phosphor icons: the window buttons' shapes (24-unit box, drawn by the
+# compositor). Format: Name kind param path-data
+#   stroke W   the path is stroked W units wide with round caps
+#   solid R    the path is filled and rounded by a stroke R units wide around it
+# The zoom button: two triangles in opposite corners, right angles outward (zoom in) or at the
+# centre (restore). Both fill the 4..20 box, so they sit centred.
+ZoomArrows solid 2.0 M6.245 6.245h9.6L6.245 15.845zM17.755 17.755H8.155l9.6-9.6z
+RestoreArrows solid 2.0 M11.0455 11.0455H1.4455l9.6-9.6zM12.9545 12.9545h9.6l-9.6 9.6z
+# The close x and the minimise bar: bold, about a tenth of the button.
+WindowClose stroke 4.0 M6.65 6.65 17.35 17.35M17.35 6.65 6.65 17.35
+WindowMinimize stroke 4.0 M7.2 12h9.6
