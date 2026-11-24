@@ -2448,11 +2448,9 @@ impl Browser {
         if Some(view) != self.active_view() || self.is_locked() {
             return;
         }
-        let (Some(event), Some(url)) =
-            (axion_vault::autofill::parse(message), self.tabs.active().map(|t| t.url.clone()))
-        else {
-            return;
-        };
+        let Some(url) = self.tabs.active().map(|t| t.url.clone()) else { return };
+        let stored = self.passwords.stored_usernames(&url);
+        let Some(event) = axion_vault::autofill::parse(message, &stored) else { return };
         self.passwords.page_event(&mut self.ui, &self.config, view, &url, event);
     }
 
@@ -5155,6 +5153,7 @@ impl Browser {
                 EngineEvent::AddressChanged { view, url } => {
                     // The fill offer was for the page that was there (a save offer stays).
                     self.passwords.hide_prompt(Some(view), true);
+                    self.passwords.navigated(view, &url);
                     self.permissions_navigated(view, &url);
                     self.start_ui.engine_urls.insert(view, url.clone());
                     if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) {
@@ -8670,7 +8669,10 @@ impl Browser {
                         if what == "save-prompt" {
                             self.passwords.show_save_prompt_for_test(&mut self.ui, &self.config, view, &url);
                         } else {
-                            let event = axion_vault::autofill::PageEvent::Form;
+                            let event = axion_vault::autofill::PageEvent::Form {
+                                targets: Default::default(),
+                                fillable: true,
+                            };
                             self.passwords.page_event(&mut self.ui, &self.config, view, &url, event);
                         }
                     }
@@ -10016,7 +10018,7 @@ fn page_script(config: &Config, installed_extensions: &[String]) -> String {
     };
     format!(
         "{bridge}\n{}\n{}\n{}\n{store}",
-        axion_vault::autofill::page_script(),
+        axion_vault::autofill::page_script(config.passwords.submit_settle_ms),
         axion_reader::page_script(&config.reader),
         axion_translate::page::page_script(&config.translation)
     )

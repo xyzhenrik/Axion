@@ -17,7 +17,9 @@ use axion_i18n::{tr, tr_fmt, tr_mark, tr_n};
 use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
 use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, UiEvent, Widget};
-use axion_vault::autofill::PageEvent;
+use axion_vault::autofill::{PageEvent, Submission, Targets};
+use axion_vault::formparse::FormKind;
+use axion_vault::submission::{self, Candidate, Plan, Signals, Stored, Verdict};
 use axion_vault::{DeviceKey, ItemData, Kind, Login, Vault, VaultError, site};
 use glam::Vec2;
 use zeroize::Zeroizing;
@@ -227,6 +229,8 @@ struct PendingSave {
     url: String,
     username: String,
     password: Zeroizing<String>,
+    /// The stored login this changes ("Change Password?"); `None`: a new login.
+    update: Option<String>,
 }
 
 enum PromptState {
@@ -319,11 +323,13 @@ pub struct Passwords {
     /// Credentials the user declined to save, remembered briefly and only for that exact
     /// (site, user name, password). Never a whole site.
     declines: Declines,
-    /// The login last filled from the vault (host, user name), to tell a typo from a change.
+    /// The login last filled from the vault (host, user name): the user name of a sign-in whose
+    /// page shows none.
     last_fill: Option<(String, String, Instant)>,
-    /// A different password for a just-filled login, waiting to see whether the sign-in form
-    /// comes back (a failed login) before "Change Password?" is offered.
-    held: Option<Held>,
+    /// The last submit, waiting for the page to show whether the login worked.
+    provisional: Option<Provisional>,
+    /// The sign-in form of each tab and what was offered for it.
+    forms: HashMap<ViewId, ViewForm>,
     /// The related-domain groups the vault was given (to apply config changes).
     related_applied: Vec<Vec<String>>,
     /// Site icons of the logins in the list, by host.
@@ -338,32 +344,48 @@ struct StepUser {
     at: Instant,
 }
 
-/// A submit waiting for the page to show whether the login worked.
-struct Held {
+/// A submit waiting for the page to show whether the login worked. Nothing is offered (and
+/// nothing saved) before [`submission::judge`] says it did: a wrong password is never offered.
+struct Provisional {
     view: ViewId,
-    pending: PendingSave,
+    url: String,
+    seq: u32,
+    kind: FormKind,
+    username: String,
+    password: Zeroizing<String>,
+    old_password: Option<Zeroizing<String>>,
     at: Instant,
+    signals: Signals,
 }
 
-/// What a submitted login leads to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Offer {
-    /// "Save password?" (no login for this site and user yet).
-    Save,
-    /// "Change Password?" (the site and user have a login with another password).
-    Change,
+/// A page's identity for "did the tab navigate": its address without the fragment.
+fn page_key(url: &str) -> String {
+    url.split('#').next().unwrap_or(url).to_owned()
 }
 
-/// Whether, and how, to offer saving a submitted login. `stored` is the saved password for the
-/// same site and user name (`None`: no such login, or the vault is locked), `declined` whether
-/// the user already said "Not Now" to exactly these credentials.
-fn offer_for(stored: Option<&str>, submitted: &str, declined: bool) -> Option<Offer> {
-    match stored {
-        Some(stored) if stored == submitted => None,
-        _ if declined => None,
-        Some(_) => Some(Offer::Change),
-        None => Some(Offer::Save),
-    }
+/// The two kinds of sign-in step the fill offer is made for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Step {
+    /// A user-name-only first step.
+    Identifier,
+    /// A form with a password.
+    Password,
+}
+
+/// What the page script last told us about a tab's sign-in form, and what was done about it.
+/// All reset when the tab navigates.
+#[derive(Default)]
+struct ViewForm {
+    /// The page this is about (its address without the fragment).
+    page: String,
+    /// The fields of the form shown now, and its step.
+    targets: Targets,
+    step: Option<Step>,
+    /// Steps the fill prompt was shown for: a re-detected form (a page re-rendering while the
+    /// user types, a "show password" toggle) never shows it again by itself.
+    offered: HashSet<Step>,
+    /// Steps the user filled, typed into, or dismissed: not offered again at all.
+    dismissed: HashSet<Step>,
 }
 
 /// Fingerprints of declined credentials. The password is only kept as a keyed hash (random key
@@ -798,7 +820,8 @@ impl Passwords {
             step_user: None,
             declines: Declines::default(),
             last_fill: None,
-            held: None,
+            provisional: None,
+            forms: HashMap::new(),
             related_applied: Vec::new(),
             icons: HashMap::new(),
             icons_requested: HashSet::new(),
@@ -1953,11 +1976,14 @@ impl Passwords {
         }
     }
 
-    /// Saves submitted credentials: updates the login for that site and user, or adds one.
+    /// Saves submitted credentials: updates the login the offer was about (or, failing that,
+    /// the one for that site and user), or adds one.
     fn save_login(&mut self, pending: PendingSave) {
         let Some(vault) = &mut self.vault else { return };
-        let existing =
-            vault.login_for(&pending.url, &pending.username).map(|i| (i.id.clone(), i.data.clone()));
+        let existing = match &pending.update {
+            Some(id) => vault.get(id).map(|i| (i.id.clone(), i.data.clone())),
+            None => vault.login_for(&pending.url, &pending.username).map(|i| (i.id.clone(), i.data.clone())),
+        };
         let result = match existing {
             Some((id, ItemData::Login(mut login))) => {
                 if *login.password == *pending.password {
@@ -1995,10 +2021,50 @@ impl Passwords {
             vault.touch();
         }
         self.last_fill = Some((site::display_host(&url), login.username.clone(), Instant::now()));
-        match axion_vault::autofill::fill_script(&url, &login.username, &login.password) {
+        // The user took the offer: this step of the form never offers again by itself (what
+        // they type next must not bring the prompt back).
+        let form = self.forms.entry(view).or_default();
+        form.dismissed.insert(form.step.unwrap_or(Step::Password));
+        match axion_vault::autofill::fill_script(&url, &login.username, &login.password, form.targets) {
             Some(script) => Outcome::Fill { view, script },
             None => Outcome::Nothing,
         }
+    }
+
+    /// The user names saved for `url`'s site (they help to find the user name field).
+    pub fn stored_usernames(&self, url: &str) -> Vec<String> {
+        let Some(vault) = self.vault.as_ref().filter(|v| v.is_unlocked()) else { return Vec::new() };
+        vault
+            .logins_for(url)
+            .iter()
+            .filter_map(|i| match &i.data {
+                ItemData::Login(l) if !l.username.is_empty() => Some(l.username.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A tab's address changed. A new page starts over: its sign-in form is offered again, and
+    /// a submit that was waiting counts as followed by a navigation. Fragment-only changes
+    /// (and the same address) are not a new page.
+    pub fn navigated(&mut self, view: ViewId, url: &str) {
+        let key = page_key(url);
+        if self.forms.get(&view).is_some_and(|f| f.page != key) {
+            self.forms.remove(&view);
+        }
+        if let Some(p) = self.provisional.as_mut().filter(|p| p.view == view && page_key(&p.url) != key) {
+            p.signals.navigated = true;
+        }
+    }
+
+    /// Remembers what the page's form is; `Some(page)` resets the state when the page changed.
+    fn form_state(&mut self, view: ViewId, url: &str) -> &mut ViewForm {
+        let key = page_key(url);
+        let form = self.forms.entry(view).or_default();
+        if form.page != key {
+            *form = ViewForm { page: key, ..ViewForm::default() };
+        }
+        form
     }
 
     /// The autofill script in the active tab's top frame reported something. `url` is the
@@ -2009,107 +2075,263 @@ impl Passwords {
         }
         self.sync_related(config);
         match event {
-            PageEvent::Form | PageEvent::IdentifierForm => {
-                // The sign-in form is back after a submit: the login most likely failed.
-                if self.held.as_ref().is_some_and(|h| h.view == view) {
-                    self.held = None;
-                }
-                if !config.passwords.autofill || matches!(self.prompt.state, Some(PromptState::Save(_))) {
-                    return;
-                }
-                let Some(vault) = &self.vault else { return };
-                if !vault.is_unlocked() {
-                    // Locked: only ask when the vault's keyed site index says this site has
-                    // logins (or has no index yet, a vault from before it: the first unlock
-                    // builds it). Sites without saved logins never prompt, unless the user
-                    // said "Not Now" for this site.
-                    if vault.is_set_up() && !vault.device_ready() {
-                        // Not loaded yet (or the TPM failed): no prompt now rather than the UI
-                        // waiting for the TPM; the next form asks again.
-                        vault.load_device_key_in_background();
-                    } else if vault.is_set_up()
-                        && vault.site_known(url) != Some(false)
-                        && !self.unlock_dismissed.contains(&site::display_host(url))
-                    {
-                        self.prompt.state = Some(PromptState::Unlock { view, url: url.to_owned() });
-                        self.build_prompt(ui, config);
-                    } else if matches!(self.prompt.state, Some(PromptState::Unlock { .. })) {
-                        self.prompt.hide();
-                    }
-                    return;
-                }
-                if !self.show_fill(ui, config, view, url) {
-                    self.prompt.hide();
+            PageEvent::Form { targets, fillable } => {
+                let form = self.form_state(view, url);
+                form.targets = targets;
+                form.step = Some(Step::Password);
+                self.form_visible(view, config);
+                if fillable {
+                    self.offer_fill(ui, config, view, url, Step::Password, false);
                 }
             }
+            PageEvent::IdentifierForm { targets } => {
+                let form = self.form_state(view, url);
+                form.targets = targets;
+                form.step = Some(Step::Identifier);
+                self.form_visible(view, config);
+                self.offer_fill(ui, config, view, url, Step::Identifier, false);
+            }
             PageEvent::NoForm => {
+                self.form_state(view, url).step = None;
+                if let Some(p) = self.provisional.as_mut().filter(|p| p.view == view)
+                    && p.signals.navigated
+                    && p.signals.form_visible.is_none()
+                    && p.at.elapsed() >= Duration::from_millis(u64::from(config.passwords.submit_settle_ms))
+                {
+                    // The page we ended up on has no sign-in form.
+                    p.signals.form_visible = Some(false);
+                }
                 if matches!(&self.prompt.state,
                     Some(PromptState::Fill { view: v, .. } | PromptState::Unlock { view: v, .. }) if *v == view)
                 {
                     self.prompt.hide();
                 }
             }
+            PageEvent::Focus { index } => {
+                // An explicit click or focus in a sign-in field: offered unless the user
+                // already filled, typed or dismissed this step.
+                let form = self.form_state(view, url);
+                if let Some(step) = form.step
+                    && (form.targets.password == Some(index) || form.targets.username == Some(index))
+                {
+                    self.offer_fill(ui, config, view, url, step, true);
+                }
+            }
+            PageEvent::Typing { index } => {
+                let form = self.form_state(view, url);
+                if let Some(step) = form.step
+                    && (form.targets.password == Some(index) || form.targets.username == Some(index))
+                {
+                    form.dismissed.insert(step);
+                    self.hide_fill_for(view);
+                }
+            }
             PageEvent::Identifier { username } => {
                 // First step of a two-step sign-in: the password comes on the next page.
                 self.step_user = Some(StepUser { username, at: Instant::now() });
+                self.form_state(view, url).dismissed.insert(Step::Identifier);
             }
-            PageEvent::Submit { mut username, password } => {
-                // A password-only page after a user-name-only one: the user name is the one
-                // typed before (if recent), unless this page asked for one itself.
-                let remembered = self.step_user.take();
-                if username.is_empty()
-                    && let Some(step) = remembered
-                    && step.at.elapsed()
-                        <= Duration::from_secs_f32(config.passwords.two_step_memory_seconds.max(0.0))
-                {
-                    username = step.username;
+            PageEvent::Submit(submission) => self.submitted(config, view, url, submission),
+            PageEvent::After { seq, form, cleared, invalid } => {
+                if let Some(p) = self.provisional.as_mut().filter(|p| p.view == view && p.seq == seq) {
+                    p.signals.form_visible = Some(form);
+                    p.signals.cleared = cleared;
+                    p.signals.invalid_hint |= invalid;
                 }
-                if !config.passwords.offer_to_save || self.vault.is_none() {
-                    return;
+            }
+            PageEvent::Net { seq, status } => {
+                if let Some(p) = self.provisional.as_mut().filter(|p| p.view == view && p.seq == seq) {
+                    // A rejected request stays the verdict whatever came after.
+                    if !p.signals.net_status.is_some_and(|c| c >= 400 || c == 0) {
+                        p.signals.net_status = Some(status);
+                    }
+                    if status == 0 {
+                        p.signals.net_status = Some(599);
+                    }
                 }
-                self.held = None;
-                let host = site::display_host(url);
-                let stored = self
-                    .vault
-                    .as_ref()
-                    .filter(|v| v.is_unlocked())
-                    .and_then(|v| v.login_for(url, &username))
-                    .and_then(|i| match &i.data {
-                        ItemData::Login(l) => Some(l.password.to_string()),
-                        _ => None,
-                    });
-                let memory = Duration::from_secs_f32(config.passwords.decline_memory_seconds.max(0.0));
-                let declined = self.declines.contains(&host, &username, &password, Instant::now(), memory);
-                let Some(offer) = offer_for(stored.as_deref(), &password, declined) else { return };
-                let pending = PendingSave { url: url.to_owned(), username, password };
-                let fill_window = Duration::from_secs_f32(config.passwords.fill_recent_seconds.max(0.0));
-                let just_filled = self.last_fill.as_ref().is_some_and(|(h, u, at)| {
-                    *h == host && *u == pending.username && at.elapsed() <= fill_window
-                });
-                if offer == Offer::Change && just_filled {
-                    // The filled password was replaced by another one: a typo until the page
-                    // shows otherwise (see `release_held`).
-                    self.held = Some(Held { view, pending, at: Instant::now() });
-                    return;
-                }
-                self.prompt.state = Some(PromptState::Save(pending));
+            }
+        }
+        let _ = ui;
+    }
+
+    /// A sign-in form is on screen: after a submit and a navigation, the page we landed on
+    /// still has one (the login failed).
+    fn form_visible(&mut self, view: ViewId, _config: &Config) {
+        if let Some(p) = self.provisional.as_mut().filter(|p| p.view == view && p.signals.navigated) {
+            p.signals.form_visible = Some(true);
+            p.signals.cleared = false;
+        }
+    }
+
+    fn hide_fill_for(&mut self, view: ViewId) {
+        if matches!(&self.prompt.state,
+            Some(PromptState::Fill { view: v, .. } | PromptState::Unlock { view: v, .. }) if *v == view)
+        {
+            self.prompt.hide();
+        }
+    }
+
+    /// The fill (or unlock) offer for a sign-in form. `explicit`: the user focused a field of
+    /// it (otherwise the form was just detected, and is offered once per page and step).
+    fn offer_fill(
+        &mut self,
+        ui: &mut Ui,
+        config: &Config,
+        view: ViewId,
+        url: &str,
+        step: Step,
+        explicit: bool,
+    ) {
+        let form = self.form_state(view, url);
+        if form.dismissed.contains(&step) || (!explicit && form.offered.contains(&step)) {
+            return;
+        }
+        // Already showing for this tab.
+        if matches!(&self.prompt.state,
+            Some(PromptState::Fill { view: v, .. } | PromptState::Unlock { view: v, .. }) if *v == view)
+        {
+            return;
+        }
+        if !config.passwords.autofill || matches!(self.prompt.state, Some(PromptState::Save(_))) {
+            return;
+        }
+        let Some(vault) = &self.vault else { return };
+        let shown = if !vault.is_unlocked() {
+            // Locked: only ask when the vault's keyed site index says this site has logins (or
+            // has no index yet, a vault from before it: the first unlock builds it). Sites
+            // without saved logins never prompt, unless the user said "Not Now" for this site.
+            if vault.is_set_up() && !vault.device_ready() {
+                // Not loaded yet (or the TPM failed): no prompt now rather than the UI waiting
+                // for the TPM; the next form asks again.
+                vault.load_device_key_in_background();
+                false
+            } else if vault.is_set_up()
+                && vault.site_known(url) != Some(false)
+                && !self.unlock_dismissed.contains(&site::display_host(url))
+            {
+                self.prompt.state = Some(PromptState::Unlock { view, url: url.to_owned() });
                 self.build_prompt(ui, config);
+                true
+            } else {
+                false
+            }
+        } else {
+            self.show_fill(ui, config, view, url)
+        };
+        if shown {
+            self.form_state(view, url).offered.insert(step);
+        }
+    }
+
+    /// The user submitted a form: remember the credentials until the page shows whether the
+    /// login worked ([`Self::settle`]).
+    fn submitted(&mut self, config: &Config, view: ViewId, url: &str, sub: Submission) {
+        // A password-only page after a user-name-only one: the user name is the one typed
+        // before (if recent), unless this page asked for one itself.
+        let remembered = self.step_user.take();
+        let mut username = sub.username;
+        if username.is_empty()
+            && let Some(step) = remembered
+            && step.at.elapsed() <= Duration::from_secs_f32(config.passwords.two_step_memory_seconds.max(0.0))
+        {
+            username = step.username;
+        }
+        // Still none (a page whose field we did not recognise): the login just filled here.
+        if username.is_empty() {
+            let host = site::display_host(url);
+            let window = Duration::from_secs_f32(config.passwords.fill_recent_seconds.max(0.0));
+            if let Some((_, user, _)) =
+                self.last_fill.as_ref().filter(|(h, _, at)| *h == host && at.elapsed() <= window)
+            {
+                username.clone_from(user);
+            }
+        }
+        // Submitting also ends the fill offer for this form.
+        let form = self.form_state(view, url);
+        form.dismissed.insert(Step::Password);
+        if !config.passwords.offer_to_save || self.vault.is_none() {
+            self.provisional = None;
+            return;
+        }
+        self.hide_fill_for(view);
+        self.provisional = Some(Provisional {
+            view,
+            url: url.to_owned(),
+            seq: sub.seq,
+            kind: sub.kind,
+            username,
+            password: sub.password,
+            old_password: sub.old_password,
+            at: Instant::now(),
+            signals: Signals::default(),
+        });
+    }
+
+    /// Per frame: a submit whose page showed the login worked is offered; one that failed (or
+    /// showed nothing) is forgotten, so a wrong password is never saved or offered as a change.
+    fn settle(&mut self, ui: &mut Ui, config: &Config) {
+        let Some(p) = &self.provisional else { return };
+        let window = Duration::from_secs_f32(config.passwords.login_check_seconds.max(0.0));
+        match submission::judge(p.kind, &p.signals, p.at.elapsed(), window) {
+            Verdict::Pending => {}
+            Verdict::Failed => {
+                tracing::debug!("login did not work: nothing offered");
+                self.provisional = None;
+            }
+            Verdict::Success => {
+                let Some(p) = self.provisional.take() else { return };
+                self.offer_save(ui, config, p);
             }
         }
     }
 
-    /// A held submit whose page did not bring the sign-in form back in time worked: offer it.
-    fn release_held(&mut self, ui: &mut Ui, config: &Config) {
-        let wait = Duration::from_secs_f32(config.passwords.login_check_seconds.max(0.0));
-        if self.held.as_ref().is_some_and(|h| h.at.elapsed() >= wait)
-            && let Some(held) = self.held.take()
-        {
-            if self.open || matches!(self.prompt.state, Some(PromptState::Save(_))) {
-                return;
-            }
-            self.prompt.state = Some(PromptState::Save(held.pending));
-            self.build_prompt(ui, config);
+    /// The login worked: "Save password?" or "Change Password?" (or nothing, if it is saved).
+    fn offer_save(&mut self, ui: &mut Ui, config: &Config, p: Provisional) {
+        if self.open || matches!(self.prompt.state, Some(PromptState::Save(_))) {
+            return;
         }
+        let stored: Vec<Stored> = self
+            .vault
+            .as_ref()
+            .filter(|v| v.is_unlocked())
+            .map(|v| {
+                v.logins_for(&p.url)
+                    .iter()
+                    .filter_map(|i| match &i.data {
+                        ItemData::Login(l) => Some(Stored {
+                            id: i.id.clone(),
+                            username: l.username.clone(),
+                            password: l.password.to_string(),
+                        }),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let memory = Duration::from_secs_f32(config.passwords.decline_memory_seconds.max(0.0));
+        let host = site::display_host(&p.url);
+        let declined = self.declines.contains(&host, &p.username, &p.password, Instant::now(), memory);
+        let candidate = Candidate {
+            username: &p.username,
+            password: &p.password,
+            old_password: p.old_password.as_ref().map(|o| o.as_str()),
+            kind: p.kind,
+        };
+        let update = match submission::plan_offer(&candidate, &stored, declined) {
+            Plan::Nothing => return,
+            Plan::Save => None,
+            Plan::Update(id) => Some(id),
+        };
+        // An update shows the stored user name when the page did not give one.
+        let username = match (&update, p.username.is_empty()) {
+            (Some(id), true) => {
+                stored.iter().find(|s| s.id == *id).map(|s| s.username.clone()).unwrap_or_default()
+            }
+            _ => p.username.clone(),
+        };
+        let pending = PendingSave { url: p.url.clone(), username, password: p.password.clone(), update };
+        self.prompt.state = Some(PromptState::Save(pending));
+        self.build_prompt(ui, config);
     }
 
     /// Offers the logins saved for `url`. Returns false when there are none.
@@ -2240,11 +2462,7 @@ impl Passwords {
                 self.prompt.error = Some(error);
             }
             Some(PromptState::Save(pending)) => {
-                let update = self.is_unlocked()
-                    && self
-                        .vault
-                        .as_ref()
-                        .is_some_and(|v| v.login_for(&pending.url, &pending.username).is_some());
+                let update = pending.update.is_some();
                 let title = if update { tr("Change Password?") } else { tr("Save password?") };
                 ui.add_label(titles, title, TextStyle::BodyEmphasis, Style::default());
                 let host = site::display_host(&pending.url);
@@ -2273,7 +2491,7 @@ impl Passwords {
     /// Hides the prompt (another tab was selected, or the page navigated away).
     pub fn hide_prompt(&mut self, view: Option<ViewId>, keep_save: bool) {
         if !keep_save {
-            self.held = None;
+            self.provisional = None;
         }
         let hide = match &self.prompt.state {
             Some(PromptState::Fill { view: v, .. } | PromptState::Unlock { view: v, .. }) => {
@@ -2307,7 +2525,7 @@ impl Passwords {
             ui.set_opacity(self.alert_layer, k.min(1.0));
             scale_in(ui, self.alert, k);
         }
-        self.release_held(ui, config);
+        self.settle(ui, config);
         self.prompt.animate(ui, config, dt, address);
     }
 
@@ -2517,11 +2735,15 @@ impl Passwords {
 
     /// Capture aid: the save prompt as after signing in with new credentials.
     pub fn show_save_prompt_for_test(&mut self, ui: &mut Ui, config: &Config, view: ViewId, url: &str) {
-        let event = PageEvent::Submit {
+        let _ = view;
+        let pending = PendingSave {
+            url: url.to_owned(),
             username: "new.tester".into(),
             password: Zeroizing::new("test-only-pass-2".into()),
+            update: None,
         };
-        self.page_event(ui, config, view, url, event);
+        self.prompt.state = Some(PromptState::Save(pending));
+        self.build_prompt(ui, config);
     }
 }
 
@@ -2626,14 +2848,9 @@ mod tests {
     }
 
     #[test]
-    fn offer_decisions() {
-        // Same credentials as saved: nothing. New login: save. Other password: change.
-        assert_eq!(offer_for(Some("pw"), "pw", false), None);
-        assert_eq!(offer_for(None, "pw", false), Some(Offer::Save));
-        assert_eq!(offer_for(Some("old"), "new", false), Some(Offer::Change));
-        // A declined exact credential stays quiet, for a save and for a change alike.
-        assert_eq!(offer_for(None, "pw", true), None);
-        assert_eq!(offer_for(Some("old"), "new", true), None);
+    fn a_fragment_is_not_a_new_page() {
+        assert_eq!(page_key("https://a.com/login#step2"), page_key("https://a.com/login"));
+        assert_ne!(page_key("https://a.com/login?step=2"), page_key("https://a.com/login"));
     }
 
     #[test]
@@ -2646,10 +2863,6 @@ mod tests {
         assert!(!d.contains("a.com", "me", "right", t0, memory));
         assert!(!d.contains("a.com", "you", "wrong", t0, memory));
         assert!(!d.contains("b.com", "me", "wrong", t0, memory));
-        assert_eq!(
-            offer_for(None, "right", d.contains("a.com", "me", "right", t0, memory)),
-            Some(Offer::Save)
-        );
         // Short-lived.
         assert!(!d.contains("a.com", "me", "wrong", t0 + Duration::from_secs(61), memory));
     }

@@ -36,12 +36,14 @@ pub mod autofill;
 mod crypto;
 pub mod device;
 pub mod export;
+pub mod formparse;
 pub mod generator;
 pub mod import;
 mod item;
 mod platform;
 pub mod sealed;
 pub mod site;
+pub mod submission;
 
 use std::cell::RefCell;
 use std::path::Path;
