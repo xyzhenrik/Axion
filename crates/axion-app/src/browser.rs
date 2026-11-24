@@ -1421,6 +1421,18 @@ impl Browser {
         Ok(())
     }
 
+    /// A page navigated to an address another application owns (the `claude://` callback that
+    /// ends a desktop app's sign-in). Handed to the desktop when `tabs.external_protocols` allows
+    /// the scheme.
+    fn external_protocol(&mut self, url: &str) {
+        if !self.config.tabs.allows_external(url) {
+            tracing::info!(%url, "external protocol not handed to the desktop (tabs.external_protocols)");
+            return;
+        }
+        tracing::info!(%url, "handing an external protocol to the desktop");
+        downloads::open_uri(url);
+    }
+
     /// A page opened a window that keeps its opener (a sign-in popup): it becomes the next tab
     /// and is shown, as the click that opened it asked for.
     fn popup_opened(&mut self, view: ViewId, opener: ViewId, url: &str, document_pip: Option<Vec2>) {
@@ -5265,6 +5277,15 @@ impl Browser {
                         tracing::warn!(%url, "refused a page's new tab with an axion:// page");
                         continue;
                     }
+                    // `window.open("claude://…")` / `target=_blank` to an app's address: no tab, the
+                    // desktop application gets it (when the scheme is allowed).
+                    if !url.starts_with("http:") && !url.starts_with("https:") && !url.starts_with("about:") {
+                        let scheme_only = url.split_once(':').is_some_and(|(s, _)| !s.is_empty());
+                        if scheme_only && self.config.tabs.allows_external(&url) && user_gesture {
+                            self.external_protocol(&url);
+                            continue;
+                        }
+                    }
                     if !self.shields.allow_popup(
                         opener_url.as_deref().unwrap_or_default(),
                         opener_frame.as_deref(),
@@ -5366,6 +5387,7 @@ impl Browser {
                 EngineEvent::PopupOpened { view, opener, url, document_pip } => {
                     self.popup_opened(view, opener, &url, document_pip)
                 }
+                EngineEvent::ExternalProtocol { url, .. } => self.external_protocol(&url),
                 EngineEvent::ClipboardWrite { view, text, html } => {
                     self.page_clipboard_write(view, text, html)
                 }

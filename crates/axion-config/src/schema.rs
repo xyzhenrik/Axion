@@ -2502,10 +2502,29 @@ pub enum ExternalInNewWindow {
     Never,
 }
 
+/// What happens when a page navigates to an address another application owns
+/// (`claude://login/callback`, `vscode://…`, `slack://…`: the end of a desktop app's sign-in).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExternalProtocols {
+    /// Hand it to the desktop for the schemes in `tabs.external_protocol_allow`, drop others.
+    #[default]
+    Allowlist,
+    /// Hand every scheme to the desktop (except the ones Chromium handles itself).
+    Allow,
+    /// Never leave the browser.
+    Block,
+}
+
 /// Tab lifecycle and memory.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Tabs {
+    /// Which `scheme://` addresses a page may open in another application (the desktop apps
+    /// whose sign-in ends in a `claude://` or `vscode://` redirect).
+    pub external_protocols: ExternalProtocols,
+    /// The schemes handed to the desktop under `external_protocols = "allowlist"`.
+    pub external_protocol_allow: Vec<String>,
     /// A page that opens a window (`window.open()`, as sign-in with Google, Apple, GitHub does)
     /// gets a real popup: a new tab that keeps `window.opener`, so the sign-in can report back
     /// and close itself. Off: every new window is an unrelated tab (such sign-ins never
@@ -2591,9 +2610,103 @@ pub struct Tabs {
     pub gpu_frame_settle_ms: f32,
 }
 
+/// Schemes no page may hand to the desktop, whatever the setting: they run code or reach local
+/// files, or Chromium handles them itself.
+const NEVER_EXTERNAL: &[&str] = &[
+    "http",
+    "https",
+    "ftp",
+    "file",
+    "data",
+    "blob",
+    "javascript",
+    "vbscript",
+    "about",
+    "chrome",
+    "axion",
+    "view-source",
+    "filesystem",
+    "ws",
+    "wss",
+    "ms-msdt",
+    "search-ms",
+    "search",
+    "ms-appinstaller",
+    "ms-officecmd",
+    "shell",
+    "ssh",
+    "telnet",
+    "smb",
+];
+
+impl Tabs {
+    /// Whether a page may hand `url` to the desktop application that owns its scheme.
+    pub fn allows_external(&self, url: &str) -> bool {
+        let Some((scheme, rest)) = url.trim().split_once(':') else { return false };
+        let scheme = scheme.to_ascii_lowercase();
+        let valid = !scheme.is_empty()
+            && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+        if !valid || rest.is_empty() || NEVER_EXTERNAL.contains(&scheme.as_str()) {
+            return false;
+        }
+        match self.external_protocols {
+            ExternalProtocols::Block => false,
+            ExternalProtocols::Allow => true,
+            ExternalProtocols::Allowlist => {
+                self.external_protocol_allow.iter().any(|s| s.eq_ignore_ascii_case(&scheme))
+            }
+        }
+    }
+}
+
 impl Default for Tabs {
     fn default() -> Self {
         Self {
+            external_protocols: ExternalProtocols::default(),
+            external_protocol_allow: [
+                "claude",
+                "claude-desktop",
+                "vscode",
+                "vscode-insiders",
+                "cursor",
+                "windsurf",
+                "zed",
+                "slack",
+                "discord",
+                "zoommtg",
+                "zoomus",
+                "msteams",
+                "spotify",
+                "steam",
+                "notion",
+                "linear",
+                "figma",
+                "obsidian",
+                "raycast",
+                "mailto",
+                "tel",
+                "sms",
+                "callto",
+                "webcal",
+                "magnet",
+                "tg",
+                "element",
+                "github-windows",
+                "x-github-client",
+                "jetbrains",
+                "idea",
+                "postman",
+                "bitwarden",
+                "onepassword",
+                "otpauth",
+                "ms-excel",
+                "ms-word",
+                "ms-powerpoint",
+                "ms-teams",
+            ]
+            .map(String::from)
+            .to_vec(),
             popups_keep_opener: true,
             freeze_after_minutes: 10.0,
             discard_after_minutes: 120.0,
@@ -3384,6 +3497,38 @@ mod tests {
         let text = Config::default_toml();
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back, Config::default());
+    }
+}
+
+#[cfg(test)]
+mod external_protocol_tests {
+    use super::*;
+
+    #[test]
+    fn app_sign_in_callbacks_are_handed_to_the_desktop_by_default() {
+        let tabs = Tabs::default();
+        assert!(tabs.allows_external("claude://login/callback?code=x"));
+        assert!(tabs.allows_external("VSCode://vscode.github-authentication/did-authenticate"));
+        assert!(!tabs.allows_external("unknownapp://x"));
+    }
+
+    #[test]
+    fn dangerous_and_browser_schemes_never_leave() {
+        let tabs = Tabs { external_protocols: ExternalProtocols::Allow, ..Tabs::default() };
+        assert!(tabs.allows_external("unknownapp://x"));
+        for url in [
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "https://a.b",
+            "ms-msdt:/id x",
+            "no scheme",
+            "1x://a",
+            "claude:",
+        ] {
+            assert!(!tabs.allows_external(url), "{url}");
+        }
+        let tabs = Tabs { external_protocols: ExternalProtocols::Block, ..Tabs::default() };
+        assert!(!tabs.allows_external("claude://x"));
     }
 }
 

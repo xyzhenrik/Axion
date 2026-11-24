@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>External protocol</title>
+<!-- The end of a desktop app's sign-in: the page redirects (no click) to a custom-scheme
+     callback (?to=claude) or to a loopback callback (?to=loopback, http://127.0.0.1:8102/report). -->
+<p>Redirecting ...</p>
+<script>
+  const to = new URLSearchParams(location.search).get('to');
+  setTimeout(() => {
+    if (to === 'loopback') location.href = 'http://127.0.0.1:8102/report?step=loopback+callback';
+    else location.href = 'claude://login/callback?code=abc';
+  }, 500);
+</script>

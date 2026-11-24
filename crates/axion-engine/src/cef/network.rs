@@ -162,6 +162,24 @@ wrap_resource_request_handler! {
     }
 
     impl ResourceRequestHandler {
+        fn on_protocol_execution(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            allow_os_execution: Option<&mut ::std::os::raw::c_int>,
+        ) {
+            // Chromium would hand the address to the OS itself (xdg-open), unasked. The browser
+            // decides instead (allow-list, see `tabs.external_protocols`).
+            if let Some(allow) = allow_os_execution {
+                *allow = 0;
+            }
+            let Some(request) = request else { return };
+            let url = CefString::from(&request.url()).to_string();
+            tracing::info!(%url, "page navigates to an external protocol");
+            self.net.emit(browser.map(|b| &*b), EngineEvent::ExternalProtocol { view: self.view, url });
+        }
+
         fn resource_handler(
             &self,
             browser: Option<&mut Browser>,

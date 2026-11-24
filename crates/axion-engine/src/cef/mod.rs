@@ -1417,6 +1417,7 @@ impl Engine for CefEngine {
                 | EngineEvent::PageMessage { view, .. }
                 | EngineEvent::RequestBlocked { view, .. }
                 | EngineEvent::ProxyFailed { view, .. }
+                | EngineEvent::ExternalProtocol { view, .. }
                 | EngineEvent::MediaSniffed { view, .. }
                 | EngineEvent::NavigationBlocked { view, .. }
                 | EngineEvent::RendererGone { view, .. }
