@@ -332,7 +332,7 @@ fn run(
         if finished {
             // Only a target that read a link format took the tab (see `resolve`); XDND offers
             // nothing else but the private type when links are off.
-            ended.set(super::resolve(super::End::Finished, payload.links, true));
+            ended.set(super::resolve(super::End::Finished, payload.offers_uri_list(), true));
             break Ok(());
         }
 
@@ -381,6 +381,8 @@ fn run(
                     atoms.enter,
                     if payload.links {
                         [source, flags, atoms.uri_list, atoms.plain_utf8, atoms.plain]
+                    } else if payload.handoff.is_some() {
+                        [source, flags, atoms.uri_list, atoms.tab, 0]
                     } else {
                         [source, flags, atoms.tab, 0, 0]
                     },
@@ -442,7 +444,13 @@ fn answer(
     if request.target == atoms.targets {
         let all =
             [atoms.targets, atoms.uri_list, atoms.plain_utf8, atoms.plain, atoms.utf8_string, atoms.string];
-        let list: &[Atom] = if payload.links { &all } else { &[atoms.targets, atoms.tab] };
+        let list: &[Atom] = if payload.links {
+            &all
+        } else if payload.handoff.is_some() {
+            &[atoms.targets, atoms.uri_list, atoms.tab]
+        } else {
+            &[atoms.targets, atoms.tab]
+        };
         conn.change_property32(PropMode::REPLACE, request.requestor, property, AtomEnum::ATOM, list)?;
         done = true;
     } else if let Some(bytes) = atoms.mime(request.target).and_then(|mime| data_for(payload, mime)) {
