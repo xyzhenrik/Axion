@@ -229,6 +229,13 @@ pub enum EngineEvent {
         view: ViewId,
         message: String,
     },
+    /// The page navigated to an address no web handler owns (`claude://login/callback`,
+    /// `vscode://…`, `slack://…`): an application on the desktop does. The engine never starts
+    /// it; the browser decides (an allow-list, then `xdg-open`).
+    ExternalProtocol {
+        view: ViewId,
+        url: String,
+    },
     /// The page could not load because the proxy it was routed through failed (`code` is
     /// Chromium's network error, see [`is_proxy_error`]). The browser decides whether this is
     /// the kill switch and shows an explanation.
