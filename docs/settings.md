@@ -376,6 +376,26 @@ the password vault, not in `config.toml`.
 | **Lock private tabs with the account password** | Private tabs ask for the account password before they open. Needs an account password; the page offers to create one. | On | `privacy.lock_private_tabs` |
 | **Browsing history** (**Clear History…**) | Deletes your whole browsing history. Click again to confirm. For a time range, use **Clear Browsing Data…** | - | - |
 
+### Connection security
+
+How pages are loaded, and what they may ask you. See
+[Page dialogs and connection security](features/page-dialogs-and-security.md).
+
+| Setting | What it does | Default | Config key |
+|---|---|---|---|
+| **Use a secure connection (HTTPS) when the site has one** | Tries `https://` first for `http://` addresses and falls back to HTTP (with a notice) when the site has no HTTPS. | On | `security.https_mode` (`off`, `first`, `only`) |
+| **Ask before loading a site without HTTPS** | HTTPS-only: a site without HTTPS shows a warning you must click through. | Off | `security.https_mode = "only"` |
+| **Send Global Privacy Control (opt out of data sales)** | Sends `Sec-GPC: 1` and sets `navigator.globalPrivacyControl`. | On | `security.send_gpc` |
+| **Send "Do Not Track" with requests** | Sends `DNT: 1`. | Off | `security.send_dnt` |
+
+Config file only: `security.js_dialogs` (on), `security.beforeunload_prompt` (on),
+`security.dialog_flood_after` (3), `security.dialog_flood_window_s` (10), `security.dialog_max_chars`
+(1200), `security.http_auth_prompt` (on), `security.http_auth_retries` (5),
+`security.certificate_interstitial` (on), `security.certificate_allow_proceed` (on),
+`security.certificate_block_revoked` (on), `security.client_certificates` (on),
+`security.https_fallback_s` (6), `security.https_fallback_minutes` (30) and
+`security.mixed_content_note` (on).
+
 ### Extensions
 
 Chrome extensions (Manifest V3). They are installed from the Chrome Web Store, or from the

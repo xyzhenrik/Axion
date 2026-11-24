@@ -5,6 +5,7 @@
 //! [`required_features`] and build a [`CefEngine`] on the main thread.
 
 mod client;
+mod dialogs;
 mod dmabuf;
 mod download;
 mod drag;
@@ -16,6 +17,7 @@ mod netprefs;
 mod network;
 mod paste;
 mod permission;
+mod request;
 mod schedule;
 mod scheme;
 mod settle;
@@ -1257,6 +1259,20 @@ impl Engine for CefEngine {
         self.net.set_media_view(view, options);
     }
 
+    fn answer_dialog(&mut self, view: ViewId, id: crate::DialogId, answer: crate::DialogAnswer) {
+        if let Some(url) = dialogs::answer(view, id, answer) {
+            self.navigate(view, &url);
+        }
+    }
+
+    fn security_info(&self, view: ViewId) -> Option<crate::SecurityInfo> {
+        request::security_info(self.browser(view)?)
+    }
+
+    fn set_privacy_headers(&mut self, dnt: bool, gpc: bool) {
+        request::set_privacy_headers(dnt, gpc);
+    }
+
     fn answer_permission(&mut self, view: ViewId, id: PermissionId, answer: PermissionAnswer) {
         self.shared.permissions.answer(view, id, answer);
     }
@@ -1426,11 +1442,14 @@ impl Engine for CefEngine {
                 | EngineEvent::RequestBlocked { view, .. }
                 | EngineEvent::ProxyFailed { view, .. }
                 | EngineEvent::ExternalProtocol { view, .. }
+                | EngineEvent::LoadFailed { view, .. }
                 | EngineEvent::MediaSniffed { view, .. }
                 | EngineEvent::NavigationBlocked { view, .. }
                 | EngineEvent::RendererGone { view, .. }
                 | EngineEvent::FindResult { view, .. }
                 | EngineEvent::PermissionRequest { view, .. }
+                | EngineEvent::Dialog { view, .. }
+                | EngineEvent::DialogCancelled { view, .. }
                 | EngineEvent::ScreenPickRequested { view, .. }
                 | EngineEvent::PermissionCancelled { view, .. }
                 | EngineEvent::CaptureChanged { view, .. }
@@ -1454,6 +1473,7 @@ impl Engine for CefEngine {
                 EngineEvent::Closed { .. } => {
                     self.net.set_media_view(view, None);
                     self.shared.permissions.drop_view(view);
+                    dialogs::drop_view(view);
                     self.shared.screen_approvals.borrow_mut().remove(&view);
                     self.views.remove(&view);
                     if let Some(inspected) = tools_of.and_then(|v| self.views.get_mut(&v)) {

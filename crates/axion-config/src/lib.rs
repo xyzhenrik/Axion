@@ -9,6 +9,7 @@
 mod color;
 mod keymap;
 mod schema;
+mod security;
 mod store;
 mod watch;
 mod window_state;
@@ -16,6 +17,7 @@ mod window_state;
 pub use color::{ACCENT_SWATCHES, Color};
 pub use keymap::{Action, Chord, Key, Keymap, KeymapConflict, Modifiers};
 pub use schema::*;
+pub use security::{HttpsMode, Security};
 pub use store::{ConfigPaths, load_config, load_keymap, save_config};
 pub use watch::{Changed, ConfigWatcher};
 pub use window_state::{MonitorRect, WINDOW_STATE_FILE, WindowState, is_visible};

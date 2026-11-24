@@ -872,9 +872,14 @@ wrap_load_handler! {
             // A main-frame load that failed because the proxy did: the browser says whether
             // that is the kill switch and shows its own page.
             let code = *error_code.as_ref() as i32;
-            if frame.is_some_and(|f| f.is_main() == 1) && crate::is_proxy_error(code) {
+            let main_frame = frame.is_some_and(|f| f.is_main() == 1);
+            if main_frame && crate::is_proxy_error(code) {
                 let url = failed_url.map(ToString::to_string).unwrap_or_default();
                 self.ctx.emit(browser, EngineEvent::ProxyFailed { view: self.ctx.view, url, code });
+            } else if main_frame && code != -3 {
+                // -3 is a load the page or the user aborted (a new navigation).
+                let url = failed_url.map(ToString::to_string).unwrap_or_default();
+                self.ctx.emit(browser, EngineEvent::LoadFailed { view: self.ctx.view, url, code });
             }
         }
 
@@ -1375,10 +1380,19 @@ wrap_client! {
         request: (RequestHandler, PermissionHandler),
         download: DownloadHandler,
         // Find in page, and the page's context menu (reported, not shown).
-        find: (FindHandler, ContextMenuHandler),
+        // Plus JavaScript dialogs and file choosers: questions for the user (see `dialogs.rs`).
+        find: (FindHandler, ContextMenuHandler, JsdialogHandler, DialogHandler),
     }
 
     impl Client {
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            Some(self.find.2.clone())
+        }
+
+        fn dialog_handler(&self) -> Option<DialogHandler> {
+            Some(self.find.3.clone())
+        }
+
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             Some(self.find.1.clone())
         }
@@ -1425,7 +1439,12 @@ pub(super) fn build_client(ctx: &ViewContext) -> Client {
         LifeSpanHandlerBuilder::new(ctx.clone()),
         (build_request_handler(&ctx.net, ctx.view), PermissionHandlerBuilder::new(ctx.clone())),
         super::download::build_download_handler(&ctx.shared.downloads),
-        (FindHandlerBuilder::new(ctx.clone()), ContextMenuHandlerBuilder::new(ctx.clone())),
+        (
+            FindHandlerBuilder::new(ctx.clone()),
+            ContextMenuHandlerBuilder::new(ctx.clone()),
+            super::dialogs::JsDialogHandlerBuilder::new(ctx.clone()),
+            super::dialogs::FileDialogHandlerBuilder::new(ctx.clone()),
+        ),
     )
 }
 

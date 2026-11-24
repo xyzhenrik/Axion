@@ -572,6 +572,10 @@ pub const INDEX: &[Entry] = &[
     control(C::Shields, S::BlockRedirects, &["redirect", "weiterleitung", "hijack"]),
     control(C::Shields, S::StripTracking, &["utm", "fbclid", "tracking", "privacy", "links"]),
     control(C::Shields, S::ThirdPartyCookies, &["cookies", "tracking", "privacy", "datenschutz"]),
+    control(C::Privacy, S::HttpsFirst, &["https", "tls", "ssl", "secure", "sicher", "verschlüsselt"]),
+    control(C::Privacy, S::HttpsOnly, &["https", "http", "unencrypted", "unverschlüsselt", "only"]),
+    control(C::Privacy, S::SendGpc, &["gpc", "global privacy control", "opt out", "datenschutz"]),
+    control(C::Privacy, S::SendDnt, &["dnt", "do not track", "tracking", "nicht verfolgen"]),
     page(C::Shields, tr_mark("Filter lists"), &["easylist", "update", "lists", "listen", "adblock"]),
     control(
         C::Privacy,
