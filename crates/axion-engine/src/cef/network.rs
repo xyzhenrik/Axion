@@ -209,6 +209,13 @@ wrap_resource_request_handler! {
             if self.net.media_view(self.view).is_none()
                 && let (Some(request), Some(response)) = (request, response)
             {
+                // A page that wants a login (see `request::challenge`).
+                if response.status() == 401
+                    && request.resource_type().as_ref() == &cef_resource_type_t::RT_MAIN_FRAME
+                    && let Some(browser) = browser.as_deref()
+                {
+                    super::request::challenge(&self.net, browser.identifier(), self.view, request, response);
+                }
                 let url = CefString::from(&request.url()).to_string();
                 let mime = CefString::from(&response.mime_type()).to_string();
                 if response.status() / 100 == 2 && axion_media::classify_response(&url, &mime).is_some() {
@@ -273,6 +280,10 @@ wrap_resource_request_handler! {
             _callback: Option<&mut Callback>,
         ) -> ReturnValue {
             let proceed = cef_return_value_t::RV_CONTINUE.into();
+            let mut request = request;
+            if let Some(request) = request.as_deref_mut() {
+                super::request::apply_privacy_headers(request);
+            }
             let (Some(policy), Some(request)) = (self.net.policy(), request) else { return proceed };
             let browser = browser.map(|b| &*b);
             let url = CefString::from(&request.url()).to_string();
@@ -356,20 +367,30 @@ wrap_request_handler! {
 
         fn auth_credentials(
             &self,
-            _browser: Option<&mut Browser>,
-            _origin_url: Option<&CefString>,
+            browser: Option<&mut Browser>,
+            origin_url: Option<&CefString>,
             is_proxy: ::std::os::raw::c_int,
             host: Option<&CefString>,
             port: ::std::os::raw::c_int,
-            _realm: Option<&CefString>,
-            _scheme: Option<&CefString>,
+            realm: Option<&CefString>,
+            scheme: Option<&CefString>,
             callback: Option<&mut AuthCallback>,
         ) -> ::std::os::raw::c_int {
-            // Only proxies are answered here (from the vault via the connection manager); a
-            // web site's login prompt is not handled by the engine.
-            tracing::debug!(is_proxy, port, "authentication asked");
+            // Proxies are answered here (from the vault via the connection manager); a web
+            // site's login is put to the user (see `request.rs`).
+            tracing::info!(is_proxy, port, "authentication asked");
             if is_proxy == 0 {
-                return 0;
+                let (Some(browser), Some(callback)) = (browser, callback) else { return 0 };
+                let text = |s: Option<&CefString>| s.map(ToString::to_string).unwrap_or_default();
+                let login = super::request::Login {
+                    origin: text(origin_url),
+                    host: text(host),
+                    port,
+                    realm: text(realm),
+                    scheme: text(scheme),
+                };
+                super::request::web_login(&self.net, browser.identifier(), self.view, login, callback);
+                return 1;
             }
             let (Some(host), Some(callback)) = (host, callback) else { return 0 };
             let host = host.to_string();
@@ -397,6 +418,52 @@ wrap_request_handler! {
                 }
             }
             callback.cont(Some(&login.username.as_str().into()), Some(&login.password.as_str().into()));
+            1
+        }
+
+        fn on_certificate_error(
+            &self,
+            browser: Option<&mut Browser>,
+            cert_error: Errorcode,
+            request_url: Option<&CefString>,
+            ssl_info: Option<&mut Sslinfo>,
+            callback: Option<&mut Callback>,
+        ) -> ::std::os::raw::c_int {
+            // Without a callback Chromium cannot continue past the error (a subresource).
+            let (Some(browser), Some(callback)) = (browser, callback) else { return 0 };
+            let url = request_url.map(ToString::to_string).unwrap_or_default();
+            let code = *cert_error.as_ref() as i32;
+            tracing::info!(%url, code, "certificate error");
+            super::request::certificate_error(&self.net, browser.identifier(), self.view, code, &url, ssl_info, callback);
+            1
+        }
+
+        fn on_select_client_certificate(
+            &self,
+            browser: Option<&mut Browser>,
+            is_proxy: ::std::os::raw::c_int,
+            host: Option<&CefString>,
+            port: ::std::os::raw::c_int,
+            certificates: Option<&[Option<X509Certificate>]>,
+            callback: Option<&mut SelectClientCertificateCallback>,
+        ) -> ::std::os::raw::c_int {
+            let (Some(browser), Some(certificates), Some(callback)) = (browser, certificates, callback) else {
+                return 0;
+            };
+            if is_proxy != 0 || certificates.is_empty() {
+                return 0;
+            }
+            let host = host.map(ToString::to_string).unwrap_or_default();
+            tracing::info!(%host, port, count = certificates.len(), "client certificate asked");
+            super::request::client_certificate(
+                &self.net,
+                browser.identifier(),
+                self.view,
+                host,
+                port,
+                certificates,
+                callback,
+            );
             1
         }
 

@@ -99,6 +99,7 @@ mod capture;
 mod circuit;
 mod context;
 mod default_browser;
+mod dialogs;
 mod ext_popup;
 mod frame;
 mod import;
@@ -446,6 +447,8 @@ pub struct Browser {
     add_account: AddAccountSheet,
     /// The sheet that names a tab group, and tab search (Ctrl+Shift+A).
     group_sheet: GroupSheet,
+    /// Page dialogs, certificate errors, HTTPS-first and the page info popover.
+    dialogs: dialogs::DialogsUi,
     tab_search: TabSearch,
     /// What tab search last searched for (`None`: not yet).
     tab_search_query: Option<String>,
@@ -892,7 +895,14 @@ impl Browser {
                 }),
             },
         )?;
-        engine.set_request_policy(Some(shields.policy()));
+        let https_state = crate::interstitial::HttpsState::new(
+            config.security.https_mode,
+            Duration::from_secs(u64::from(config.security.https_fallback_minutes) * 60),
+        );
+        engine.set_request_policy(Some(Arc::new(crate::interstitial::UpgradePolicy {
+            inner: shields.policy(),
+            state: https_state.clone(),
+        })));
         // The privacy network: every request waits for the route, never goes around it.
         let mut net = crate::network::NetworkState::new(&config, &profile);
         net.start_default_route(&config);
@@ -983,6 +993,8 @@ impl Browser {
         let start_ui = start::StartUi::build(&mut ui, &config, device.clone(), queue.clone());
         let add_account = AddAccountSheet::build(&mut ui);
         let group_sheet = GroupSheet::build(&mut ui);
+        let dialogs =
+            dialogs::DialogsUi::build(&mut ui, chrome.bar_node(), https_state.clone(), options.waker.clone());
         let tab_search = TabSearch::build(&mut ui);
         let onboarding = Onboarding::build(&mut ui);
         // Above Settings (and the other sheets), below the alert.
@@ -1148,6 +1160,7 @@ impl Browser {
             account_menu,
             add_account,
             group_sheet,
+            dialogs,
             tab_search,
             tab_search_query: None,
             muted_sites,
@@ -4331,6 +4344,21 @@ impl Browser {
                     let outcome = self.settings.action(&mut self.ui, action, &mut self.config, &self.keymap);
                     self.settings_outcome(outcome);
                 }
+                UiEvent::Submitted { node, .. }
+                    if self.dialogs.is_open() && self.dialogs.owns_field(node) =>
+                {
+                    self.dialog_primary();
+                }
+                UiEvent::Clicked { action, .. } if self.dialogs.sheet.action(action).is_some() => {
+                    if let Some(action) = self.dialogs.sheet.action(action) {
+                        self.dialog_clicked(action);
+                    }
+                }
+                UiEvent::Clicked { action, .. } if self.dialogs.info.action(action).is_some() => {
+                    if let Some(action) = self.dialogs.info.action(action) {
+                        self.page_info_action(action);
+                    }
+                }
                 UiEvent::Submitted { node, .. } if node == self.group_sheet.field() => {
                     self.group_sheet_action(GroupSheetAction::Save);
                 }
@@ -4498,6 +4526,7 @@ impl Browser {
                     Some(ChromeAction::NewTab) => self.run(Action::NewTab),
                     Some(ChromeAction::Overview) => self.run(Action::TabOverview),
                     Some(ChromeAction::Shield) => self.toggle_shields_popover(),
+                    Some(ChromeAction::PageInfo) => self.toggle_page_info(),
                     Some(ChromeAction::Network) => self.toggle_network_popover(),
                     Some(ChromeAction::Circuit) => self.toggle_circuit_popover(),
                     Some(ChromeAction::Share) => {
@@ -4851,6 +4880,7 @@ impl Browser {
                     // The fill offer was for the page that was there (a save offer stays).
                     self.passwords.hide_prompt(Some(view), true);
                     self.permissions_navigated(view, &url);
+                    self.dialogs_navigated(view, &url);
                     self.start_ui.engine_urls.insert(view, url.clone());
                     if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) {
                         tab.url = url;
@@ -4873,6 +4903,7 @@ impl Browser {
                     }
                 }
                 EngineEvent::LoadingStateChanged { view, loading, can_go_back, can_go_forward } => {
+                    self.dialogs_load_state(view, loading);
                     if loading {
                         self.playlist_forget_sniffed(view);
                         self.reading_navigated(view);
@@ -5071,12 +5102,16 @@ impl Browser {
                     self.capture_changed(view, audio, video)
                 }
                 EngineEvent::PopupOpened { view, opener, url } => self.popup_opened(view, opener, &url),
+                EngineEvent::Dialog { view, id, request } => self.dialog_requested(view, id, request),
+                EngineEvent::DialogCancelled { view, id } => self.dialog_cancelled(view, id),
+                EngineEvent::LoadFailed { view, url, code } => self.load_failed(view, &url, code),
                 EngineEvent::ClipboardWrite { view, text, html } => {
                     self.page_clipboard_write(view, text, html)
                 }
                 EngineEvent::Closed { view } => {
                     self.popup_closed(view);
                     self.permissions_closed(view);
+                    self.dialogs_closed(view);
                     self.playlist.sniffed.remove(&view);
                     self.page_colors.closed(view);
                     self.reading_view_closed(view);
@@ -5435,6 +5470,8 @@ impl Browser {
             || self.any_list_sheet_open()
             || self.add_account.is_open()
             || self.group_sheet.is_open()
+            || self.dialogs.is_open()
+            || self.dialogs.info.is_open()
             || self.tab_search.is_open()
             || self.onboarding.is_open()
             || self.update_alert.is_open()
@@ -6874,6 +6911,13 @@ impl Browser {
             self.close_palette();
             return;
         }
+        if pressed
+            && self.dialogs.info.is_open()
+            && !self.dialogs.info.contains(&self.ui, p)
+            && !self.chrome.page_info_frame(&self.ui).contains(p)
+        {
+            self.dialogs.info.close(&mut self.ui, &self.config);
+        }
         if pressed && self.shields_popover.is_open() && !self.shields_popover.contains(&self.ui, p) {
             self.shields_popover.close(&mut self.ui, &self.config);
             return;
@@ -7010,6 +7054,24 @@ impl Browser {
         }
         if self.onboarding.is_open() {
             return self.onboarding_key(event);
+        }
+        // A page's dialog lies above everything: Escape and Enter are its.
+        if pressed && self.dialogs.is_open() {
+            match input::key(event) {
+                Some(Key::Named(name)) if name == "Escape" => {
+                    self.dialog_escape();
+                    return false;
+                }
+                Some(Key::Named(name)) if name == "Enter" && self.ui.focused().is_none() => {
+                    self.dialog_primary();
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        if pressed && self.dialogs.info.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
+            self.dialogs.info.close(&mut self.ui, &self.config);
+            return false;
         }
         // The alert (restart notice, delete confirmation) lies above everything: Escape is its.
         if pressed
@@ -7598,6 +7660,8 @@ impl Browser {
                 // Capture aid: closes the context menus only (a sheet under them stays open).
                 "context-close" => self.context_menus.close(&mut self.ui, &self.config),
                 "shields" => self.toggle_shields_popover(),
+                "page-info" => self.toggle_page_info(),
+                what if what.starts_with("dialog-") => self.open_dialog_for_test(what),
                 // Test aids: answer the permission prompt, open the recording indicator's
                 // popover and stop everything the tab records.
                 answer if answer.starts_with("permission-") => self.answer_permission_for_test(answer),
@@ -8527,6 +8591,7 @@ impl Browser {
         self.context_menus.animate(&mut self.ui, &self.config, dt);
         self.add_account.animate(&mut self.ui, dt);
         self.group_sheet.animate(&mut self.ui, dt);
+        self.dialogs_tick(dt);
         self.tab_search.animate(&mut self.ui, dt);
         self.poll_tab_search();
         self.shields_popover.animate(&mut self.ui, dt);
@@ -9634,10 +9699,11 @@ fn page_script(config: &Config, installed_extensions: &[String]) -> String {
         String::new()
     };
     format!(
-        "{bridge}\n{}\n{}\n{}\n{store}",
+        "{bridge}\n{}\n{}\n{}\n{store}\n{}",
         axion_vault::autofill::page_script(),
         axion_reader::page_script(&config.reader),
-        axion_translate::page::page_script(&config.translation)
+        axion_translate::page::page_script(&config.translation),
+        crate::interstitial::gpc_script(config.security.send_gpc)
     )
 }
 

@@ -224,6 +224,10 @@ enum Setting {
     BlockRedirects,
     StripTracking,
     ThirdPartyCookies,
+    HttpsFirst,
+    HttpsOnly,
+    SendDnt,
+    SendGpc,
     FreezeAfter,
     DiscardAfter,
     LimitMemory,
@@ -327,6 +331,10 @@ impl Setting {
             Setting::BlockRedirects => tr_mark("Block redirects to ad and tracker sites"),
             Setting::StripTracking => tr_mark("Remove tracking parameters from links"),
             Setting::ThirdPartyCookies => tr_mark("Block third-party cookies"),
+            Setting::HttpsFirst => tr_mark("Use a secure connection (HTTPS) when the site has one"),
+            Setting::HttpsOnly => tr_mark("Ask before loading a site without HTTPS"),
+            Setting::SendDnt => tr_mark("Send “Do Not Track” with requests"),
+            Setting::SendGpc => tr_mark("Send Global Privacy Control (opt out of data sales)"),
             Setting::FreezeAfter => tr_mark("Freeze background tabs after"),
             Setting::DiscardAfter => tr_mark("Unload background tabs after"),
             Setting::LimitMemory => tr_mark("Unload tabs when memory runs over the budget"),
@@ -418,6 +426,10 @@ impl Setting {
                 | Setting::BlockRedirects
                 | Setting::StripTracking
                 | Setting::ThirdPartyCookies
+                | Setting::HttpsFirst
+                | Setting::HttpsOnly
+                | Setting::SendDnt
+                | Setting::SendGpc
                 | Setting::LimitMemory
                 | Setting::KeepMediaAwake
                 | Setting::RestoreSession
@@ -576,6 +588,14 @@ impl Setting {
             Setting::BlockRedirects => return c.shields.block_redirects as u8 as f32,
             Setting::StripTracking => return c.shields.strip_tracking_parameters as u8 as f32,
             Setting::ThirdPartyCookies => return c.shields.block_third_party_cookies as u8 as f32,
+            Setting::HttpsFirst => {
+                return (c.security.https_mode != axion_config::HttpsMode::Off) as u8 as f32;
+            }
+            Setting::HttpsOnly => {
+                return (c.security.https_mode == axion_config::HttpsMode::Only) as u8 as f32;
+            }
+            Setting::SendDnt => return c.security.send_dnt as u8 as f32,
+            Setting::SendGpc => return c.security.send_gpc as u8 as f32,
             Setting::LimitMemory => return c.tabs.limit_memory as u8 as f32,
             Setting::KeepMediaAwake => return c.tabs.keep_media_awake as u8 as f32,
             Setting::RestoreSession => return c.tabs.restore_session as u8 as f32,
@@ -686,6 +706,16 @@ impl Setting {
             Setting::BlockRedirects => c.shields.block_redirects = on,
             Setting::StripTracking => c.shields.strip_tracking_parameters = on,
             Setting::ThirdPartyCookies => c.shields.block_third_party_cookies = on,
+            Setting::HttpsFirst => {
+                c.security.https_mode =
+                    if on { axion_config::HttpsMode::First } else { axion_config::HttpsMode::Off };
+            }
+            Setting::HttpsOnly => {
+                c.security.https_mode =
+                    if on { axion_config::HttpsMode::Only } else { axion_config::HttpsMode::First };
+            }
+            Setting::SendDnt => c.security.send_dnt = on,
+            Setting::SendGpc => c.security.send_gpc = on,
             Setting::LimitMemory => c.tabs.limit_memory = on,
             Setting::KeepMediaAwake => c.tabs.keep_media_awake = on,
             Setting::RestoreSession => c.tabs.restore_session = on,
@@ -2548,6 +2578,15 @@ impl SettingsSheet {
                         Paint::Fixed(Color::rgb(0xD0362B))
                     });
                 }
+                self.section(ui, tr("Connection security"));
+                self.control(ui, config, Setting::HttpsFirst);
+                self.control(ui, config, Setting::HttpsOnly);
+                self.control(ui, config, Setting::SendGpc);
+                self.control(ui, config, Setting::SendDnt);
+                self.note(
+                    ui,
+                    tr("Page dialogs, logins and certificate errors show as sheets over the page. More options (dialog limits, certificate rules) are under [security] in config.toml."),
+                );
                 self.site_permissions_section(ui, config);
                 self.section(ui, tr("Extensions"));
                 self.control(ui, config, Setting::ExtensionsEnabled);

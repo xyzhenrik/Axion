@@ -21,6 +21,7 @@ These pages explain what it can do and, above all, what each setting does.
 | [Tabs and memory](features/tabs-and-memory.md) | Freezing and unloading background tabs, the memory budget. |
 | [Accounts and privacy](features/accounts-and-privacy.md) | Local accounts, private tabs, locking, how your data is protected. |
 | [Site permissions](features/site-permissions.md) | Microphone, camera, screen sharing (Discord, Meet), notifications, location; the recording indicator. |
+| [Page dialogs and connection security](features/page-dialogs-and-security.md) | Alerts, logins, certificate errors, file choosers, HTTPS-first, the lock and page info, Do Not Track and GPC. |
 | [Passwords](features/passwords.md) | Saving, filling, cards, addresses, notes, import and export. |
 | [Media and Playlist](features/media-and-playlist.md) | The video player, Picture in Picture, media keys, the Playlist. |
 | [Reading and translation](features/reading-and-translation.md) | Reader View, translating pages on this computer. |

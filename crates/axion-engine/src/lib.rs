@@ -8,6 +8,7 @@
 
 pub mod cef;
 mod context_menu;
+pub mod dialogs;
 pub mod download;
 mod input;
 pub mod internal;
@@ -18,6 +19,10 @@ mod snapshot;
 mod transfer;
 
 pub use context_menu::{ContextCommand, ContextMedia, ContextMenuParams, EditFlags};
+pub use dialogs::{
+    CertErrorKind, CertSummary, DialogAnswer, DialogId, DialogRequest, FileChooserMode, FileChooserRequest,
+    JsDialogKind, MixedContent, SecurityInfo,
+};
 pub use download::{ClearData, DownloadAction, DownloadInfo, DownloadOptions, DownloadState};
 pub use input::{CursorKind, InputEvent, Modifiers, MouseButton};
 pub use internal::{INTERNAL_SCHEME, InternalPages, InternalRequest, InternalResponse};
@@ -237,6 +242,14 @@ pub enum EngineEvent {
         url: String,
         code: i32,
     },
+    /// The view's page could not be loaded (`code` is Chromium's network error, e.g. -102
+    /// connection refused; not reported for loads that were aborted or that failed on the
+    /// proxy, see [`EngineEvent::ProxyFailed`]).
+    LoadFailed {
+        view: ViewId,
+        url: String,
+        code: i32,
+    },
     /// The [`RequestPolicy`] blocked a request of the view's page.
     RequestBlocked {
         view: ViewId,
@@ -343,6 +356,18 @@ pub enum EngineEvent {
     ScreenshotFailed {
         view: ViewId,
         id: u32,
+    },
+    /// Chromium asks the user something (a JavaScript dialog, a login, a certificate error, a
+    /// file chooser ...): answer with [`Engine::answer_dialog`]. The page waits until then.
+    Dialog {
+        view: ViewId,
+        id: DialogId,
+        request: DialogRequest,
+    },
+    /// Chromium withdrew a [`EngineEvent::Dialog`] (the page navigated or closed).
+    DialogCancelled {
+        view: ViewId,
+        id: DialogId,
     },
     /// The view is gone (after [`Engine::close_view`], or the engine had to drop it).
     Closed {
@@ -511,6 +536,13 @@ pub trait Engine {
     /// see (copies) keep going; [`EngineEvent::CaptureChanged`] tells, and reloading the page
     /// is the sure way to end them.
     fn stop_capture(&mut self, view: ViewId, kinds: &[PermissionKind]);
+    /// Answers an [`EngineEvent::Dialog`] of `view` (an answer of the wrong kind, or to a
+    /// question that is gone, is ignored).
+    fn answer_dialog(&mut self, view: ViewId, id: DialogId, answer: DialogAnswer);
+    /// What the connection of the view's current page looks like (`None`: nothing is loaded).
+    fn security_info(&self, view: ViewId) -> Option<SecurityInfo>;
+    /// Sends `DNT: 1` and / or `Sec-GPC: 1` with every request from now on.
+    fn set_privacy_headers(&mut self, dnt: bool, gpc: bool);
     /// Whether sharing a screen lets the user pick what to share in a dialog of the desktop
     /// (Wayland: the screen cast portal). Without one (X11) the whole screen is shared.
     fn screen_share_has_picker(&self) -> bool;

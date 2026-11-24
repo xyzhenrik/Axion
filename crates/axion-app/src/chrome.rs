@@ -111,6 +111,8 @@ pub enum ChromeAction {
     Capture,
     /// The zoom in the address field: resets the page to its default zoom.
     ZoomIndicator,
+    /// The lock in the address field: the page info popover.
+    PageInfo,
     /// The network chip in the address field: the route of this site, with a switch.
     Network,
     /// The Tor circuit of the page.
@@ -281,7 +283,7 @@ const TAB_GROUP_BASE: u32 = 100_000;
 pub const PANEL_BUTTONS: usize = 4;
 
 impl ChromeAction {
-    const SIMPLE: [ChromeAction; 42] = [
+    const SIMPLE: [ChromeAction; 43] = [
         ChromeAction::ToggleSidebar,
         ChromeAction::Back,
         ChromeAction::Forward,
@@ -321,6 +323,7 @@ impl ChromeAction {
         ChromeAction::ZoomIndicator,
         ChromeAction::Network,
         ChromeAction::Circuit,
+        ChromeAction::PageInfo,
         ChromeAction::WindowClose,
         ChromeAction::WindowMinimize,
         ChromeAction::WindowZoom,
@@ -673,6 +676,10 @@ pub struct Chrome {
     network_button: NodeId,
     circuit_button: NodeId,
     circuit_wanted: bool,
+    /// The lock in front of the address (page info), its glyph and whether the page has one.
+    page_info_button: NodeId,
+    page_info_icon: NodeId,
+    page_info_wanted: bool,
     network_icon: NodeId,
     /// "Session" next to the glyph while a session route is on (hidden otherwise).
     network_label: NodeId,
@@ -1624,6 +1631,16 @@ impl Chrome {
         let shield_glyph = Widget::icon(Icon::Shield, 18.0).with_paint(Paint::Shield);
         let (shield, shield_glyph) = icon_button(ui, address, ChromeAction::Shield, shield_glyph, 30.0);
         tip(ui, shield, tr("Shields"), None);
+        // How the page was loaded (lock, warning): opens the page info popover.
+        let (page_info_button, page_info_icon) = icon_button(
+            ui,
+            address,
+            ChromeAction::PageInfo,
+            Widget::icon(Icon::Lock, 16.0).with_paint(Paint::Secondary),
+            28.0,
+        );
+        tip(ui, page_info_button, tr("Site Information"), None);
+        ui.set_visible(page_info_button, false);
         // The site's icon, like on the other tabs' segments.
         let address_favicon = ui.add(
             address,
@@ -1964,6 +1981,9 @@ impl Chrome {
             network_button,
             circuit_button,
             circuit_wanted: false,
+            page_info_button,
+            page_info_icon,
+            page_info_wanted: false,
             network_icon,
             network_label,
             zoom_button,
@@ -3391,6 +3411,26 @@ impl Chrome {
         ui.set_visible(self.circuit_button, shown && self.extras_fit());
     }
 
+    /// The lock of the page info popover: hidden (`None`), or shown with this glyph and colour
+    /// (`None` colour: the default secondary).
+    pub fn set_page_info(&mut self, ui: &mut Ui, look: Option<(Icon, Option<Color>)>) {
+        self.page_info_wanted = look.is_some() && !self.locked;
+        match self.tab_widths.address_fit {
+            Some((fit, _, _)) => ui.set_visible(self.page_info_button, self.page_info_wanted && fit.shield),
+            None => ui.set_visible(self.page_info_button, self.page_info_wanted),
+        }
+        if let Some((icon, color)) = look {
+            ui.set_icon(self.page_info_icon, icon);
+            if let Some(w) = ui.widget_mut(self.page_info_icon) {
+                w.set_paint(color.map_or(Paint::Secondary, Paint::Fixed));
+            }
+        }
+    }
+
+    pub fn page_info_frame(&self, ui: &Ui) -> Frame {
+        ui.frame(self.page_info_button)
+    }
+
     pub fn circuit_button_frame(&self, ui: &Ui) -> Frame {
         ui.frame(self.circuit_button)
     }
@@ -4597,6 +4637,7 @@ impl Chrome {
         let capture = self.capture_wanted && fit.shield;
         ui.set_visible(self.shield, fit.shield && !(capture && !fit.extras));
         ui.set_visible(self.capture_button, capture);
+        ui.set_visible(self.page_info_button, self.page_info_wanted && fit.shield);
         if let Some(reload) = ui.parent(self.reload_icon) {
             ui.set_visible(reload, fit.reload);
         }

@@ -101,6 +101,7 @@ ask_where_to_save = false
 | `layout` | Tab bar, sidebar, bookmarks bar, page card, tab widths. |
 | `privacy` | Locking of private tabs. |
 | `permissions` | What sites may ask for (microphone, camera, screen, notifications, …): ask or block. |
+| `security` | Page dialogs (alert, confirm, prompt, Leave site?), HTTP logins, certificate errors, client certificates, HTTPS-first / HTTPS-only, Do Not Track and Global Privacy Control. See [Page dialogs and connection security](features/page-dialogs-and-security.md). |
 | `shields` | Level, switches, filter lists. |
 | `tabs` | Freezing, unloading, memory budget, session restore, closing old tabs. |
 | `media` | The video player, trusted sites, Picture in Picture, desktop integration. |
