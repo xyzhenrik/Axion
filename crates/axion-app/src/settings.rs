@@ -25,12 +25,31 @@ use crate::passwords::MIN_MASTER_LENGTH;
 use crate::permissions::Group;
 use crate::update::{AboutInfo, AboutState, InstallMode, Phase, RunInfo};
 
+mod accessibility;
+mod fonts;
 mod import;
+mod languages;
 mod network;
+mod performance;
+mod prefs;
 mod search;
+mod search_engines;
+mod site_settings;
+mod startup;
 
+pub use accessibility::startup_switches;
+pub use fonts::font_prefs;
 pub use import::{ImportAction, ImportRequest, ImportSource, ImportStatus, ImportView};
+pub use languages::spell_dictionaries;
 pub use network::{ConnectionDraft, ConnectionRow, NetAction, NetRequest};
+pub use performance::{capped_rate, dns_prefs, energy_saver_active, on_battery, read_supplies};
+pub use prefs::{PrefAction, PrefsRequest};
+pub use search_engines::keyword_url;
+pub use site_settings::{
+    CONTENT_PREFIX, SHIELDS_KEY, SiteKind, SiteRow, SiteSources, ZOOM_KEY, build_rows, choice_value, origins,
+    popup_decision,
+};
+pub use startup::{StartupPlan, startup_plan};
 
 const ACTION_BASE: u32 = 8000;
 const SHEET_MAX: Vec2 = Vec2::new(920.0, 660.0);
@@ -108,13 +127,16 @@ pub enum Category {
     Network,
     Privacy,
     Data,
+    SiteSettings,
+    Languages,
+    Startup,
     Passwords,
     Hardware,
     About,
 }
 
 impl Category {
-    pub const ALL: [Category; 15] = [
+    pub const ALL: [Category; 18] = [
         Category::Account,
         Category::General,
         Category::Appearance,
@@ -127,6 +149,9 @@ impl Category {
         Category::Network,
         Category::Privacy,
         Category::Data,
+        Category::SiteSettings,
+        Category::Languages,
+        Category::Startup,
         Category::Passwords,
         Category::Hardware,
         Category::About,
@@ -152,6 +177,9 @@ impl Category {
             Category::Network => tr_mark("Network & VPN"),
             Category::Privacy => tr_mark("Privacy"),
             Category::Data => tr_mark("Data & Downloads"),
+            Category::SiteSettings => tr_mark("Site Settings"),
+            Category::Languages => tr_mark("Languages & Fonts"),
+            Category::Startup => tr_mark("Startup & Search"),
             Category::Passwords => tr_mark("Passwords"),
             Category::Hardware => tr_mark("Hardware"),
             Category::About => tr_mark("About & Updates"),
@@ -172,6 +200,9 @@ impl Category {
             Category::Network => Icon::Network,
             Category::Privacy => Icon::Lock,
             Category::Data => Icon::Download,
+            Category::SiteSettings => Icon::Globe,
+            Category::Languages => Icon::Translate,
+            Category::Startup => Icon::Home,
             Category::Passwords => Icon::Key,
             Category::Hardware => Icon::Gauge,
             Category::About => Icon::Info,
@@ -913,6 +944,8 @@ pub enum SettingsAction {
     /// Data & Downloads: importing from other browsers.
     Import(ImportAction),
     Network(NetAction),
+    /// A click on a preference page (Site Settings, Languages & Fonts, Startup & Search...).
+    Prefs(PrefAction),
 }
 
 /// Privacy › Site Permissions: the defaults' segments, "Reset All", then one forget button per
@@ -1213,6 +1246,7 @@ impl SettingsAction {
                     SettingsAction::RetryUpdate => UPDATE_BASE + 9,
                     SettingsAction::Import(action) => action.id(),
                     SettingsAction::Network(action) => action.id(),
+                    SettingsAction::Prefs(action) => action.id(),
                     SettingsAction::PageFrames(f) => HARDWARE_BASE + page_frames_index(f),
                     SettingsAction::GpuCard(g) => HARDWARE_BASE + 3 + gpu_card_index(g),
                     SettingsAction::CopyDiagnostics => HARDWARE_BASE + 6,
@@ -1338,6 +1372,7 @@ impl SettingsAction {
             n if n == WINDOW_BASE + 3 => SettingsAction::ControlsSide(ControlsSide::Right),
             n if ImportAction::from_id(n).is_some() => SettingsAction::Import(ImportAction::from_id(n)?),
             n if NetAction::from_id(n).is_some() => SettingsAction::Network(NetAction::from_id(n)?),
+            n if PrefAction::from_id(n).is_some() => SettingsAction::Prefs(PrefAction::from_id(n)?),
             _ => return None,
         })
     }
@@ -1419,6 +1454,8 @@ pub enum Outcome {
     Import(ImportRequest),
     /// A request from the Network & VPN page.
     Network(NetRequest),
+    /// A request from a preference page (a site's own settings, a dictionary word, reset).
+    Prefs(PrefsRequest),
     /// Hardware: ask before "Shared GPU memory" is used on AMD graphics.
     ConfirmGpuFrames,
     /// The repository changed (`config.updates.repository`); save it and look for updates.
@@ -1523,6 +1560,7 @@ pub struct SettingsSheet {
     /// Data page: the browsers to import from and what the import group shows.
     import: ImportView,
     net: network::NetView,
+    prefs: prefs::PrefsView,
     open: bool,
     /// The search field above the categories, and what it held when the page was built.
     search: NodeId,
@@ -1775,6 +1813,7 @@ impl SettingsSheet {
             confirm_reset_permissions: false,
             import: ImportView::default(),
             net: network::NetView::default(),
+            prefs: prefs::PrefsView::default(),
             open: false,
             search,
             query: String::new(),
@@ -2085,6 +2124,8 @@ impl SettingsSheet {
         }
         self.capture_network_form(ui);
         ui.clear_children(self.content);
+        self.prefs.toggles.clear();
+        self.prefs.fields = Default::default();
         self.controls.clear();
         self.values.clear();
         self.pickers.clear();
@@ -2238,6 +2279,7 @@ impl SettingsSheet {
                     tr("Chromium's own developer tools (F12, Ctrl+Shift+I) open in a window of their own; \
                      Ctrl+U shows the page source. Off, none of these shortcuts do anything."),
                 );
+                self.reset_section(ui);
             }
             Category::Appearance => {
                 let row_node = self.row(ui, tr("Appearance"));
@@ -2304,6 +2346,7 @@ impl SettingsSheet {
                 ] {
                     self.control(ui, config, setting);
                 }
+                self.accessibility_section(ui, config);
             }
             Category::LiquidGlass => {
                 for setting in [
@@ -2420,6 +2463,7 @@ impl SettingsSheet {
                 {
                     w.set_paint(Paint::Secondary);
                 }
+                self.performance_section(ui, config);
             }
             Category::Media => {
                 for setting in [
@@ -2537,6 +2581,15 @@ impl SettingsSheet {
                 pill_button(ui, row_node, tr("Update Now"), SettingsAction::UpdateFilterLists, false);
             }
             Category::Network => self.network_page(ui, config),
+            Category::SiteSettings => self.site_settings_page(ui, config),
+            Category::Languages => {
+                self.languages_sections(ui, config);
+                self.fonts_section(ui, config);
+            }
+            Category::Startup => {
+                self.startup_section(ui, config);
+                self.search_engines_section(ui, config);
+            }
             Category::Privacy => {
                 self.control(ui, config, Setting::LockPrivateTabs);
                 if config.privacy.lock_private_tabs && !self.account.has_password {
@@ -2588,6 +2641,7 @@ impl SettingsSheet {
                     tr("Page dialogs, logins and certificate errors show as sheets over the page. More options (dialog limits, certificate rules) are under [security] in config.toml."),
                 );
                 self.site_permissions_section(ui, config);
+                self.secure_dns_section(ui, config);
                 self.section(ui, tr("Extensions"));
                 self.control(ui, config, Setting::ExtensionsEnabled);
                 self.control(ui, config, Setting::ExtensionsWebStore);
@@ -4112,6 +4166,9 @@ impl SettingsSheet {
 
     /// A toggle or slider moved.
     pub fn value_changed(&mut self, ui: &mut Ui, node: NodeId, value: f32, config: &mut Config) -> Outcome {
+        if let Some(outcome) = self.pref_toggle_changed(node, value, config) {
+            return outcome;
+        }
         match self.controls.iter().find(|(n, _)| *n == node) {
             Some(&(_, setting)) => {
                 setting.set(config, value);
@@ -4160,9 +4217,15 @@ impl SettingsSheet {
                 self.confirm_clear_data = false;
                 self.confirm_remove_all = false;
                 self.confirm_reset_permissions = false;
+                self.prefs.clear_confirmations();
+                if category != Category::SiteSettings {
+                    self.prefs.detail = None;
+                }
                 if category == Category::Data {
                     self.site_data = None;
                     Outcome::DataPage
+                } else if category == Category::SiteSettings {
+                    Outcome::Prefs(PrefsRequest::Refresh)
                 } else {
                     Outcome::Nothing
                 }
@@ -4454,6 +4517,7 @@ impl SettingsSheet {
             SettingsAction::RestartAxion => return Outcome::RestartAxion,
             SettingsAction::Import(action) => self.import_action(action),
             SettingsAction::Network(action) => self.network_action(ui, action, config),
+            SettingsAction::Prefs(action) => self.prefs_action(ui, action, config),
             SettingsAction::SaveRepository => {
                 let text = self
                     .repository_field

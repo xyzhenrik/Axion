@@ -14,6 +14,7 @@ mod input;
 pub mod internal;
 mod permission;
 mod policy;
+mod prefs;
 pub mod proxy;
 mod snapshot;
 mod transfer;
@@ -30,6 +31,7 @@ pub use permission::{PermissionAnswer, PermissionId, PermissionKind};
 pub use policy::{
     MediaViewOptions, NavigationRequest, RequestPolicy, RequestVerdict, ResourceKind, ResourceRequest,
 };
+pub use prefs::{ContentKind, ContentValue};
 pub use proxy::{ProxyLogin, ProxySetting, is_proxy_error};
 pub use snapshot::PdfOptions;
 pub use transfer::{DropData, FindRequest, PasteData, PastedFile};
@@ -558,6 +560,25 @@ pub trait Engine {
     /// Blocks `kind` on every site without asking (`false`: ask). Applies to the normal profile;
     /// the browser answers requests of private views itself.
     fn set_permission_default(&mut self, kind: PermissionKind, blocked: bool);
+    /// Sets a content setting (what pages may do) for a site's origin (`https://example.com`),
+    /// or for every site (`origin: None`). `private` applies it to the private profile.
+    /// Pages already loaded keep what they have until they navigate.
+    fn set_content_setting(
+        &mut self,
+        _origin: Option<&str>,
+        _kind: ContentKind,
+        _value: ContentValue,
+        _private: bool,
+    ) {
+    }
+    /// Sets a Chromium preference of the normal (and the private) profile from JSON
+    /// (`intl.accept_languages` = `"de,en"`). Returns whether Chromium accepted it; names this
+    /// Chromium does not know are skipped quietly.
+    fn set_preference(&mut self, _name: &str, _json: &str) -> bool {
+        false
+    }
+    /// Adds a word to the spell checker's custom dictionary.
+    fn add_dictionary_word(&mut self, _word: &str) {}
     /// Stops the view's microphone, camera or screen capture (`kinds`), as the page's own
     /// "stop" button would: its tracks end. Tracks the page made in a way the engine didn't
     /// see (copies) keep going; [`EngineEvent::CaptureChanged`] tells, and reloading the page

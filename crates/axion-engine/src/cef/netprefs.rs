@@ -14,7 +14,7 @@ use crate::proxy::{LEAK_PROTECTION_DEFAULTS, LEAK_PROTECTION_PREFS, ProxySetting
 
 /// Sets one preference from JSON. Preferences this Chromium does not know are skipped
 /// quietly (they differ between versions).
-fn set_pref(context: &RequestContext, name: &str, json: &str) -> bool {
+pub(super) fn set_pref(context: &RequestContext, name: &str, json: &str) -> bool {
     let Some(mut value) =
         parse_json(Some(&json.into()), cef::sys::cef_json_parser_options_t::JSON_PARSER_RFC.into())
     else {
@@ -27,7 +27,10 @@ fn set_pref(context: &RequestContext, name: &str, json: &str) -> bool {
     }
     // CEF refuses a null error string, which an empty `CefString` is: give it a placeholder.
     let mut error = CefString::from("-");
-    let ok = context.set_preference(Some(&name.into()), Some(&mut value), Some(&mut error)) == 1;
+    // `null` resets the preference to Chromium's default (CEF: no value).
+    let reset = json.trim() == "null";
+    let ok =
+        context.set_preference(Some(&name.into()), (!reset).then_some(&mut value), Some(&mut error)) == 1;
     if !ok {
         tracing::debug!(pref = name, error = %error.to_string(), "could not set the preference (yet)");
     }

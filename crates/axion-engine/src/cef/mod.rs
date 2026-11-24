@@ -18,6 +18,7 @@ mod network;
 mod paste;
 mod permission;
 mod request;
+mod prefs;
 mod schedule;
 mod scheme;
 mod settle;
@@ -37,9 +38,9 @@ pub use schedule::{RelaunchHandler, Waker};
 pub use stats::Counters;
 
 use crate::{
-    DevToolsOptions, DevToolsPanel, DropData, Engine, EngineError, EngineEvent, FindRequest, Frame,
-    InputEvent, MediaViewOptions, Modifiers, PasteData, PermissionAnswer, PermissionId, PermissionKind,
-    ProxyLogin, ProxySetting, RequestPolicy, ViewId, ViewSize,
+    ContentKind, ContentValue, DevToolsOptions, DevToolsPanel, DropData, Engine, EngineError, EngineEvent,
+    FindRequest, Frame, InputEvent, MediaViewOptions, Modifiers, PasteData, PermissionAnswer, PermissionId,
+    PermissionKind, ProxyLogin, ProxySetting, RequestPolicy, ViewId, ViewSize,
 };
 use client::{
     ClipboardForward, CreatedPopup, FaviconRequest, Shared, ViewContext, ViewFrames, ViewGeometry,
@@ -340,6 +341,8 @@ pub struct CefEngine {
     /// A context has been given a non-default setting at some point (so going back to the
     /// default must be applied too).
     proxy_touched: [bool; 2],
+    /// Preferences and content settings set so far (replayed into the private context).
+    prefs: prefs::Applied,
     net: Arc<Network>,
     /// Pages' colour scheme (`None` until the browser sets one: Chromium's default).
     dark: Option<bool>,
@@ -409,6 +412,7 @@ impl CefEngine {
             proxy_settings: [(ProxySetting::Direct, false), (ProxySetting::Direct, false)],
             proxy_applied: [true, true],
             proxy_touched: [false, false],
+            prefs: prefs::Applied::default(),
             net,
             dark: None,
             schedule,
@@ -448,6 +452,7 @@ impl CefEngine {
             self.private_context = request_context_create_context(Some(&settings), None);
             if let Some(context) = &self.private_context {
                 scheme::install(&self.net, Some(context), true);
+                self.prefs.replay(context);
             }
             match (&self.private_context, self.dark) {
                 (Some(context), Some(dark)) => apply_color_scheme(context, dark),
@@ -1293,6 +1298,44 @@ impl Engine for CefEngine {
     fn set_permission_default(&mut self, kind: PermissionKind, blocked: bool) {
         if let Some(context) = request_context_get_global_context() {
             permission::set_default_setting(&context, kind, blocked);
+        }
+    }
+
+    fn set_content_setting(
+        &mut self,
+        origin: Option<&str>,
+        kind: ContentKind,
+        value: ContentValue,
+        private: bool,
+    ) {
+        if private {
+            if let Some(context) = self.private_context() {
+                prefs::set_content(&context, origin, kind, value);
+            }
+            return;
+        }
+        self.prefs.remember_content(origin, kind, value);
+        if let Some(context) = request_context_get_global_context() {
+            prefs::set_content(&context, origin, kind, value);
+        }
+        // The private profile follows the normal one, unless it has been created yet.
+        if let Some(context) = self.private_context.clone() {
+            prefs::set_content(&context, origin, kind, value);
+        }
+    }
+
+    fn set_preference(&mut self, name: &str, json: &str) -> bool {
+        self.prefs.remember_pref(name, json);
+        if let Some(context) = self.private_context.clone() {
+            netprefs::set_pref(&context, name, json);
+        }
+        request_context_get_global_context().is_some_and(|context| netprefs::set_pref(&context, name, json))
+    }
+
+    fn add_dictionary_word(&mut self, word: &str) {
+        let host = self.views.values().filter(|v| !v.closing).find_map(|v| v.browser.as_ref()?.host());
+        if let Some(host) = host {
+            host.add_word_to_dictionary(Some(&word.into()));
         }
     }
 
