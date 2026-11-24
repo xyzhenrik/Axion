@@ -38,10 +38,10 @@ enum Drawing {
     Solid(f32),
 }
 
-/// Stroke width (24-unit box) of the window buttons' x and minus: about a tenth of the button.
-const WINDOW_GLYPH_STROKE: f32 = 4.0;
+/// Stroke width (24-unit box) of the window buttons' x and minus (round caps).
+const WINDOW_GLYPH_STROKE: f32 = 3.0;
 /// Corner rounding of the window buttons' filled zoom glyph.
-const WINDOW_GLYPH_ROUNDING: f32 = 1.2;
+const WINDOW_GLYPH_ROUNDING: f32 = 2.0;
 
 impl Icon {
     fn drawing(self) -> Drawing {
@@ -124,13 +124,14 @@ icons! {
     Pencil => "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4",
     Pin => "M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
     Minus => "M5 12h14",
-    // The window zoom button: two triangles in opposite corners, right angles outward (zoom in)
-    // or at the centre (restore). Both fill the 4..20 box, so they sit centred.
-    ZoomArrows => "M1.8 1.8h9.6L1.8 11.4zM22.2 22.2h-9.6l9.6-9.6z",
-    RestoreArrows => "M11.4 11.4H1.8l9.6-9.6zM12.6 12.6h9.6l-9.6 9.6z",
+    // The window zoom button (iPadOS): a rounded square cut by a diagonal into two triangles,
+    // right angles outward (enter), or two triangles pointing at the centre (restore). The
+    // outlines are inset by half the rounding stroke, so they fill the 5..19 box.
+    ZoomArrows => "M6 6h7.8L6 13.8zM18 18h-7.8l7.8-7.8z",
+    RestoreArrows => "M11 11H5.6l5.4-5.4zM13 13h5.4l-5.4 5.4z",
     // The window buttons' glyphs: bold, drawn at a fixed weight (see `Drawing`).
-    WindowClose => "M5.4 5.4 18.6 18.6M18.6 5.4 5.4 18.6",
-    WindowMinimize => "M3.8 12h16.4",
+    WindowClose => "M6.65 6.65 17.35 17.35M17.35 6.65 6.65 17.35",
+    WindowMinimize => "M7.2 12h9.6",
     Globe => "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0zM12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20",
     Person => "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M8 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0z",
     PersonAdd => "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0zM19 8L19 14M22 11L16 11",
