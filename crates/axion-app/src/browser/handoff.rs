@@ -156,7 +156,7 @@ impl Browser {
     /// Forgets the hand-off without touching the tab (it stays in this window).
     pub(super) fn drop_handoff(&mut self, why: &str) {
         if let Some(h) = self.handoff_out.take() {
-            tracing::info!(view = ?h.view, why, "tab hand-off: the tab stays");
+            tracing::info!(view = ?h.view, why, "tab hand-off: finished, record removed");
             handoff::remove(&h.out.path);
         }
     }
@@ -164,6 +164,12 @@ impl Browser {
     /// Looks for the receiver's answer; once it is there the source tab closes (and the window,
     /// when it held nothing else). No answer in time keeps the tab.
     pub(super) fn poll_handoff(&mut self) {
+        if let Some((at, outcome)) = self.handoff_aid_at
+            && Instant::now() >= at
+        {
+            self.handoff_aid_at = None;
+            self.handoff_drag_ended(outcome);
+        }
         self.start_pending_adoption();
         self.poll_replays();
         let Some(h) = &self.handoff_out else { return };
@@ -184,8 +190,9 @@ impl Browser {
     /// The next time the answer should be looked at.
     pub(super) fn handoff_wakeup(&self) -> Option<Instant> {
         let from_replay = self.replays.values().map(|r| r.since + STEP_STALL).min();
+        let from_aid = self.handoff_aid_at.map(|(at, _)| at);
         let from_out = self.handoff_out.as_ref().and_then(|h| h.out.next_check(Instant::now(), ANSWER_POLL));
-        [from_replay, from_out].into_iter().flatten().min()
+        [from_replay, from_out, from_aid].into_iter().flatten().min()
     }
 
     fn close_handed_off_tab(&mut self, view: ViewId) {
@@ -356,6 +363,12 @@ impl Browser {
             return None;
         }
         let (index, tab_group) = bar_target(&items, nobody, None, p.x);
+        tracing::debug!(
+            ?p,
+            centres = ?items.iter().map(|r| (r.index, r.frame.center().x)).collect::<Vec<_>>(),
+            index,
+            "tab hand-off: drop place in the bar"
+        );
         Some(Target { private: false, index, tab_group, on_header: false })
     }
 

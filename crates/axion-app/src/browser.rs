@@ -527,6 +527,8 @@ pub struct Browser {
     handoff_dir: PathBuf,
     /// The tab that is being handed to another window, until its receiver answered.
     handoff_out: Option<handoff::HandoffOut>,
+    /// Test aid (`handoff-out`): when the drag of the shown tab "ends", and how.
+    handoff_aid_at: Option<(Instant, crate::platform::dragout::Outcome)>,
     /// A record to adopt as soon as the window runs (`--adopt-tab`).
     adopt_pending: Option<PathBuf>,
     /// Adopted tabs whose back/forward list is still being rebuilt.
@@ -1239,6 +1241,7 @@ impl Browser {
             dragged_out: None,
             handoff_dir: crate::handoff::dir(&profile),
             handoff_out: None,
+            handoff_aid_at: None,
             adopt_pending: options.adopt.clone(),
             replays: std::collections::HashMap::new(),
             last_adopted: None,
@@ -8067,6 +8070,25 @@ impl Browser {
                     self.apply_theme();
                 }
                 "next-tab" => self.run(Action::NextTab),
+                // Test aid: the shown tab is dragged out of the window and dropped on nothing
+                // ("handoff-out": a new window adopts it) or on another Axion window that
+                // read it ("handoff-out-delivered": the answer is awaited).
+                out if out.starts_with("handoff-out") => {
+                    if let Some(view) = self.active_view() {
+                        let delivered = out == "handoff-out-delivered";
+                        if self.start_handoff(view, true).is_some() {
+                            // The scroll position and history arrive a moment later.
+                            self.handoff_aid_at = Some((
+                                Instant::now() + Duration::from_millis(800),
+                                if delivered {
+                                    crate::platform::dragout::Outcome::Delivered
+                                } else {
+                                    crate::platform::dragout::Outcome::NotAccepted
+                                },
+                            ));
+                        }
+                    }
+                }
                 // Debug aid: the main player logs its loading state from its frame (PageMessage log).
                 "probe-media" => {
                     let target = self
