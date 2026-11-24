@@ -46,7 +46,7 @@ const WINDOW_GLYPH_STROKE: f32 = 4.0;
 #[cfg(test)]
 const WINDOW_GLYPH_GAP: f32 = 2.7;
 /// Corner rounding of the window buttons' filled zoom glyph.
-const WINDOW_GLYPH_ROUNDING: f32 = 1.2;
+const WINDOW_GLYPH_ROUNDING: f32 = 2.0;
 
 impl Icon {
     fn drawing(self) -> Drawing {
@@ -136,8 +136,8 @@ icons! {
     ZoomArrows => "M6.245 6.245h9.6L6.245 15.845zM17.755 17.755H8.155l9.6-9.6z",
     RestoreArrows => "M11.0455 11.0455H1.4455l9.6-9.6zM12.9545 12.9545h9.6l-9.6 9.6z",
     // The window buttons' glyphs: bold, drawn at a fixed weight (see `Drawing`).
-    WindowClose => "M5.4 5.4 18.6 18.6M18.6 5.4 5.4 18.6",
-    WindowMinimize => "M3.8 12h16.4",
+    WindowClose => "M6.65 6.65 17.35 17.35M17.35 6.65 6.65 17.35",
+    WindowMinimize => "M7.2 12h9.6",
     Globe => "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0zM12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20",
     Person => "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M8 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0z",
     PersonAdd => "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0zM19 8L19 14M22 11L16 11",

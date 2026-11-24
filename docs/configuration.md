@@ -148,13 +148,18 @@ ask_where_to_save = false
 | `window.controls_side` | With `custom`: `left` or `right` end of the toolbar for the window buttons. | `left` |
 | `window.resize_border_px` | With `custom`: width of the strip along the window's edges that resizes it (corners count double). | `6` |
 | `layout.window_corner_radius` | With `custom`: corner radius of the window in pixels (0: square). Square while maximized or fullscreen. | `14` |
-| `layout.traffic_light_size` | Diameter of the window buttons in pixels. | `16` |
-| `layout.traffic_light_glyph` | Size of the x, minus and zoom glyph as a share of the button diameter (their weight scales with it). | `0.72` |
-| `layout.traffic_light_ring` | Width of the darker ring around each window button in pixels (0: none). | `1` |
-| `window.light_close`, `window.light_minimize`, `window.light_zoom` | The flat colours of the close, minimize and zoom buttons (never glass, also in the flat style). | `#FF5F57`, `#FEBC2E`, `#28C840` |
+| `layout.traffic_light_size` | Diameter of the window buttons in pixels. | `18` |
+| `layout.traffic_light_glyph` | Size of the x, minus and zoom glyph as a share of the button diameter (their weight scales with it). | `0.75` |
+| `layout.traffic_light_ring` | Width of the darker ring around each window button in pixels (0: none). | `0` |
+| `window.light_close`, `window.light_minimize`, `window.light_zoom` | The flat colours of the close, minimize and zoom buttons (never glass, also in the flat style). | `#EB362F`, `#F6CB45`, `#5BC75A` |
 | `window.light_unfocused` | The buttons of a window that is not in front. | `#9A9A9F` |
-| `window.light_glyph` | Shade of the x, minus and zoom glyph shown while the pointer is over the buttons: multiplied with each button's colour, so each glyph is a dark version of its button. | `#707070` |
-| `layout.traffic_light_gap` | Gap between two window buttons. | `8` |
+| `window.light_close_glyph`, `window.light_minimize_glyph`, `window.light_zoom_glyph` | Colour of the x, minus and zoom glyph shown while the pointer is over the buttons. | `#4D0206`, `#5E4A0A`, `#2C7A30` |
+| `window.light_glyph` | An extra shade multiplied into the three glyph colours (white: none). | `#FFFFFF` |
+| `window.light_pill` | Tint of the glass capsule the three buttons sit in. | `#FFFFFF` |
+| `layout.traffic_light_gap` | Gap between two window buttons. | `6.5` |
+| `layout.traffic_light_pill_padding` | Padding between the glass capsule and the window buttons in pixels. | `6` |
+| `layout.traffic_light_hover_grow` | How much the window button under the pointer grows (1: not at all). | `1.08` |
+| `layout.traffic_light_gloss` | Opacity of the soft highlight on the top half of each window button (0: flat disc). | `0.25` |
 | `layout.traffic_light_margin` | Gap between the window buttons and the toolbar group next to them. | `14` |
 | `window.restore_pip_size` | Open Picture in Picture as big as you last made it. | `true` |
 | `passwords.generator_length` | Length of generated passwords. | `20` |

@@ -1161,6 +1161,12 @@ pub struct Layout {
     pub traffic_light_ring: f32,
     /// Gap between two of the window buttons.
     pub traffic_light_gap: f32,
+    /// Padding between the glass capsule around the window buttons and the buttons, logical px.
+    pub traffic_light_pill_padding: f32,
+    /// How much the button under the pointer grows (1: not at all).
+    pub traffic_light_hover_grow: f32,
+    /// Opacity (0–1) of the soft highlight on the top half of each window button (0: flat disc).
+    pub traffic_light_gloss: f32,
     /// Gap between the window buttons and the toolbar group next to them.
     pub traffic_light_margin: f32,
     /// Tabs in their own row under the address bar, or in one compact row with it.
@@ -1236,10 +1242,13 @@ impl Default for Layout {
             page_corner_radius: 10.0,
             page_margin: 8.0,
             window_corner_radius: 14.0,
-            traffic_light_size: 16.0,
-            traffic_light_glyph: 0.72,
-            traffic_light_ring: 1.0,
-            traffic_light_gap: 8.0,
+            traffic_light_size: 18.0,
+            traffic_light_glyph: 0.75,
+            traffic_light_ring: 0.0,
+            traffic_light_gap: 6.5,
+            traffic_light_pill_padding: 6.0,
+            traffic_light_hover_grow: 1.08,
+            traffic_light_gloss: 0.25,
             traffic_light_margin: 14.0,
             tab_bar: TabBarStyle::Separate,
             hide_single_tab_bar: true,
@@ -1816,9 +1825,15 @@ pub struct WindowBehavior {
     pub light_zoom: Color,
     /// The buttons of a window that is not in front (until the pointer is over them).
     pub light_unfocused: Color,
-    /// The glyph (x, -, arrows) on the buttons while the pointer is over them: this shade
-    /// multiplied with each button's colour (a dark version of it); its alpha is kept.
+    /// The glyphs (x, -, zoom) on the buttons while the pointer is over them.
+    pub light_close_glyph: Color,
+    pub light_minimize_glyph: Color,
+    pub light_zoom_glyph: Color,
+    /// An extra shade multiplied into the three glyph colours (white: none); its alpha is kept.
     pub light_glyph: Color,
+    /// The glass capsule around the three buttons is tinted with this colour (light frosted
+    /// glass by default, on a dark and a light backdrop alike).
+    pub light_pill: Color,
 }
 
 /// Who draws the window's frame.
@@ -1854,11 +1869,15 @@ impl Default for WindowBehavior {
             decorations: WindowDecorations::Custom,
             controls_side: ControlsSide::Left,
             resize_border_px: 6.0,
-            light_close: Color::rgb(0xFF5F57),
-            light_minimize: Color::rgb(0xFEBC2E),
-            light_zoom: Color::rgb(0x28C840),
+            light_close: Color::rgb(0xEB362F),
+            light_minimize: Color::rgb(0xF6CB45),
+            light_zoom: Color::rgb(0x5BC75A),
             light_unfocused: Color::rgb(0x9A9A9F),
-            light_glyph: Color::rgb(0x707070),
+            light_close_glyph: Color::rgb(0x4D0206),
+            light_minimize_glyph: Color::rgb(0x5E4A0A),
+            light_zoom_glyph: Color::rgb(0x2C7A30),
+            light_glyph: Color::rgb(0xFFFFFF),
+            light_pill: Color::rgb(0xFFFFFF),
         }
     }
 }

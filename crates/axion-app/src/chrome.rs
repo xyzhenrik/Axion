@@ -508,6 +508,10 @@ pub struct Chrome {
     lights_state: LightsState,
     /// Their colours and ring width as last drawn (`window.light_*`, `layout.traffic_light_ring`).
     lights_look: (LightColors, f32),
+    /// Their size, glyph share, capsule padding and hover growth as last laid out.
+    lights_geometry: (f32, f32, f32, f32),
+    /// The layout config the lights are sized from (hover growth is applied per frame).
+    lights_layout: axion_config::Layout,
     /// The look of the lights is drawn again (a set was shown, or the layout changed).
     lights_dirty: bool,
     /// How much of the toolbar's left end the lights take (0 while elsewhere).
@@ -1031,8 +1035,72 @@ fn shrinking_label() -> Style {
     }
 }
 
-/// Builds one row of the window buttons in `parent`: three flat round discs (red, yellow, green;
-/// an explicit exception to the all-glass rule, so no glass, also in the liquid style), each a
+/// The sizes of one window button while it is `grown` times its resting size (the one under the
+/// pointer grows a little): the disc, the flat colour inside its ring, the glyph's box and the
+/// negative margin that keeps the growth out of the layout (the neighbours stay put).
+struct LightMetrics {
+    disc: f32,
+    inner: f32,
+    glyph: f32,
+    margin: f32,
+}
+
+fn light_metrics(layout: &axion_config::Layout, grown: bool) -> LightMetrics {
+    // Grown in steps of two whole pixels, so the disc stays centred on its slot.
+    let size = layout.traffic_light_size;
+    let disc = if grown {
+        size + (size * (layout.traffic_light_hover_grow.max(1.0) - 1.0) / 2.0).round() * 2.0
+    } else {
+        size
+    };
+    LightMetrics {
+        disc,
+        inner: (disc - 2.0 * layout.traffic_light_ring).max(0.0),
+        // The same parity as the disc, so the glyph's box sits on whole pixels in the middle.
+        glyph: ((disc * layout.traffic_light_glyph - disc.round()) / 2.0).round() * 2.0 + disc.round(),
+        margin: (layout.traffic_light_size - disc) / 2.0,
+    }
+}
+
+/// Sets a window button's nodes to `m` (only what differs).
+fn apply_light_metrics(ui: &mut Ui, disc: NodeId, inner: NodeId, glyph: NodeId, m: &LightMetrics) {
+    let mut style = ui.style(disc);
+    style.size = square(m.disc);
+    style.margin = Rect {
+        left: length(m.margin),
+        right: length(m.margin),
+        top: length(m.margin),
+        bottom: length(m.margin),
+    };
+    if style != ui.style(disc) {
+        ui.set_style(disc, style);
+    }
+    let mut style = ui.style(inner);
+    style.size = square(m.inner);
+    if style != ui.style(inner) {
+        ui.set_style(inner, style);
+    }
+    ui.set_icon_size(glyph, m.glyph);
+    // The gloss (the one other child): the top 40% of the disc, a fifth in from each side.
+    for gloss in ui.children(inner).into_iter().filter(|&n| n != glyph) {
+        let mut style = ui.style(gloss);
+        style.inset = Rect { left: length(m.inner * 0.2), right: auto(), top: length(1.0), bottom: auto() };
+        style.size = Size { width: length(m.inner * 0.6), height: length(m.inner * 0.4) };
+        if style != ui.style(gloss) {
+            ui.set_style(gloss, style);
+        }
+    }
+}
+
+/// The padding of the glass capsule around the window buttons.
+fn lights_padding(layout: &axion_config::Layout) -> Rect<LengthPercentage> {
+    let p = layout.traffic_light_pill_padding;
+    Rect { left: length(p), right: length(p), top: length(p), bottom: length(p) }
+}
+
+/// Builds the window buttons in `parent` the way iPadOS draws them: three slightly glossy
+/// round discs (red, yellow, green; flat colour with a soft highlight on top, an explicit
+/// exception to the all-glass rule) in one glass capsule with even padding. Each disc is a
 /// ring-coloured disc with a slightly smaller disc inside it and a glyph that shows while the
 /// pointer is over the row. Sizes and spacing follow the config (`Chrome::apply_layout`).
 fn build_lights(
@@ -1042,10 +1110,14 @@ fn build_lights(
     colors: &LightColors,
     right: bool,
 ) -> LightSet {
-    let size = layout.traffic_light_size;
-    let inner_size = (size - 2.0 * layout.traffic_light_ring).max(0.0);
-    let group =
-        ui.add(parent, Widget::container(), Style { flex_shrink: 0.0, ..row(layout.traffic_light_gap) });
+    let m = light_metrics(layout, false);
+    let group = ui.add(
+        parent,
+        Widget::container()
+            .with_background(Background::TintedGlass(GlassLevel::Thick, Paint::Fixed(colors.pill)))
+            .with_radius(CAPSULE),
+        Style { flex_shrink: 0.0, padding: lights_padding(layout), ..row(layout.traffic_light_gap) },
+    );
     let look = LightsState::default();
     let mut discs = [group; 3];
     let mut inners = [group; 3];
@@ -1065,7 +1137,7 @@ fn build_lights(
                 .with_action(action.id())
                 .with_tooltip(label, Some(key)),
             Style {
-                size: square(size),
+                size: square(m.disc),
                 flex_shrink: 0.0,
                 justify_content: JustifyContent::CENTER,
                 align_items: AlignItems::CENTER,
@@ -1078,17 +1150,40 @@ fn build_lights(
                 .with_background(Background::Fill(Paint::Fixed(appearance.color), 1.0))
                 .with_radius(CAPSULE),
             Style {
-                size: square(inner_size),
+                size: square(m.inner),
                 flex_shrink: 0.0,
                 justify_content: JustifyContent::CENTER,
                 align_items: AlignItems::CENTER,
                 ..row(0.0)
             },
         );
+        // The soft highlight on the disc's top half.
+        if layout.traffic_light_gloss > 0.0 {
+            ui.add(
+                inner,
+                Widget::container()
+                    .with_background(Background::Soft(
+                        Paint::Fixed(Color::rgb(0xFFFFFF)),
+                        layout.traffic_light_gloss.clamp(0.0, 1.0),
+                        2.0,
+                    ))
+                    .with_radius(CAPSULE),
+                Style {
+                    position: Position::Absolute,
+                    inset: Rect {
+                        left: length(m.inner * 0.2),
+                        right: auto(),
+                        top: length(1.0),
+                        bottom: auto(),
+                    },
+                    size: Size { width: length(m.inner * 0.6), height: length(m.inner * 0.4) },
+                    ..Default::default()
+                },
+            );
+        }
         let glyph = ui.add(
             inner,
-            Widget::icon(appearance.glyph, size * layout.traffic_light_glyph)
-                .with_paint(Paint::Fixed(appearance.glyph_color)),
+            Widget::icon(appearance.glyph, m.glyph).with_paint(Paint::Fixed(appearance.glyph_color)),
             Style::default(),
         );
         ui.set_visible(glyph, false);
@@ -1845,6 +1940,13 @@ impl Chrome {
             lights: [bar_lights, bar_lights_right, sidebar_lights],
             lights_state: LightsState::default(),
             lights_look: (light_colors, layout.traffic_light_ring),
+            lights_geometry: (
+                layout.traffic_light_size,
+                layout.traffic_light_glyph,
+                layout.traffic_light_pill_padding,
+                layout.traffic_light_hover_grow,
+            ),
+            lights_layout: layout.clone(),
             lights_dirty: true,
             bar_lights_inset: 0.0,
             toolbar_band,
@@ -2963,16 +3065,29 @@ impl Chrome {
     /// right always at the toolbar's end.
     fn layout_lights(&mut self, ui: &mut Ui, config: &Config, show_sidebar: bool) {
         let layout = &config.layout;
+        if self.lights_layout != *layout {
+            self.lights_layout = layout.clone();
+        }
         let wanted = crate::window_frame::lights_wanted(config, self.is_fullscreen());
         let left = config.window.controls_side == ControlsSide::Left;
         let shown = [wanted && left && !show_sidebar, wanted && !left, wanted && left && show_sidebar];
         let beside = (layout.traffic_light_margin - GROUP_GAP).max(0.0);
         let look = (LightColors::from_config(config), layout.traffic_light_ring);
+        let geometry = (
+            layout.traffic_light_size,
+            layout.traffic_light_glyph,
+            layout.traffic_light_pill_padding,
+            layout.traffic_light_hover_grow,
+        );
+        if geometry != self.lights_geometry {
+            self.lights_geometry = geometry;
+            self.lights_dirty = true;
+        }
         if look != self.lights_look {
             self.lights_look = look;
             self.lights_dirty = true;
         }
-        let inner_size = (layout.traffic_light_size - 2.0 * layout.traffic_light_ring).max(0.0);
+        let hovered = self.lights_state.hovered();
         for (i, (set, shown)) in self.lights.iter().zip(shown).enumerate() {
             if ui.is_visible(set.group) != shown {
                 self.lights_dirty = true;
@@ -2980,6 +3095,7 @@ impl Chrome {
             ui.set_visible(set.group, shown);
             let mut style = ui.style(set.group);
             style.gap = Size { width: length(layout.traffic_light_gap), height: length(0.0) };
+            style.padding = lights_padding(layout);
             style.margin = match i {
                 0 => Rect { left: length(0.0), right: length(beside), top: length(0.0), bottom: length(0.0) },
                 1 => Rect { left: length(beside), right: length(0.0), top: length(0.0), bottom: length(0.0) },
@@ -2989,21 +3105,17 @@ impl Chrome {
             if style != ui.style(set.group) {
                 ui.set_style(set.group, style);
             }
-            for ((&disc, &inner), &glyph) in set.discs.iter().zip(&set.inners).zip(&set.glyphs) {
-                for (node, side) in [(disc, layout.traffic_light_size), (inner, inner_size)] {
-                    let mut style = ui.style(node);
-                    style.size = square(side);
-                    if style != ui.style(node) {
-                        ui.set_style(node, style);
-                    }
-                }
-                ui.set_icon_size(glyph, layout.traffic_light_size * layout.traffic_light_glyph);
+            for light in Light::ALL {
+                let k = light.index();
+                let m = light_metrics(layout, hovered == Some(light));
+                apply_light_metrics(ui, set.discs[k], set.inners[k], set.glyphs[k], &m);
             }
         }
         self.bar_lights_inset = if shown[0] {
             crate::window_frame::lights_inset(
                 layout.traffic_light_size,
                 layout.traffic_light_gap,
+                layout.traffic_light_pill_padding,
                 layout.traffic_light_margin,
             )
         } else {
@@ -3036,6 +3148,10 @@ impl Chrome {
         }
         if node == self.sidebar {
             return ui.frame(self.sidebar_header).contains(p);
+        }
+        // The padding of the capsule around the window buttons is free space like the header.
+        if self.lights.iter().any(|set| set.group == node) {
+            return true;
         }
         let bars = [self.bar, self.tab_strip, self.bookmarks.bar];
         let mut at = Some(node);
@@ -3088,10 +3204,16 @@ impl Chrome {
         self.lights_state = state;
         self.lights_dirty = false;
         for set in &self.lights {
+            if let Some(w) = ui.widget_mut(set.group) {
+                w.background =
+                    Background::TintedGlass(GlassLevel::Thick, Paint::Fixed(self.lights_look.0.pill));
+            }
             for light in Light::ALL {
                 let look = state.look(light, &self.lights_look.0);
                 let i = light.index();
                 let (disc, inner, glyph) = (set.discs[i], set.inners[i], set.glyphs[i]);
+                let m = light_metrics(&self.lights_layout, state.hovered() == Some(light));
+                apply_light_metrics(ui, disc, inner, glyph, &m);
                 if let Some(w) = ui.widget_mut(inner) {
                     w.background = Background::Fill(Paint::Fixed(look.color), 1.0);
                 }
@@ -5434,8 +5556,13 @@ mod tests {
                     first.origin.x + first.size.x <= nav_left,
                     "the buttons stay left of the toolbar group"
                 );
-                let (size, gap) = (config.layout.traffic_light_size, config.layout.traffic_light_gap);
-                assert_eq!(first.size.x, crate::window_frame::lights_width(size, gap));
+                let l = &config.layout;
+                let width = crate::window_frame::lights_width(
+                    l.traffic_light_size,
+                    l.traffic_light_gap,
+                    l.traffic_light_pill_padding,
+                );
+                assert_eq!(first.size.x, width);
             }
             [0, 1, 2].map(|i| ui.is_visible(chrome.lights[i].group))
         };
@@ -5481,9 +5608,21 @@ mod tests {
         );
         chrome.update_lights(&mut ui, None, None, true, false);
         assert!(!ui.is_visible(chrome.lights[2].glyphs[0]));
+        // The three sit in one glass capsule (a flat card in flat mode).
+        assert!(matches!(
+            ui.widget(chrome.lights[2].group).map(|w| w.background),
+            Some(Background::TintedGlass(..))
+        ));
+        let resting = ui.frame(chrome.lights[2].discs[2]);
+        let neighbour = ui.frame(chrome.lights[2].discs[1]);
         chrome.update_lights(&mut ui, Some(zoom), None, true, false);
         assert!((0..3).all(|i| ui.is_visible(chrome.lights[2].glyphs[i])), "glyphs show on all three");
         ui.layout();
+        // The hovered one grows about its centre; its neighbours do not move.
+        let grown = ui.frame(chrome.lights[2].discs[2]);
+        assert!(grown.size.x > resting.size.x, "the hovered button grows");
+        assert!((grown.center() - resting.center()).abs().max_element() < 0.01, "about its centre");
+        assert_eq!(ui.frame(chrome.lights[2].discs[1]), neighbour);
         // The glyph box sits exactly in the middle of its disc, on both axes.
         for i in 0..3 {
             let disc = ui.frame(chrome.lights[2].discs[i]).center();

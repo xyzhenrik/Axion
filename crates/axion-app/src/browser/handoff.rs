@@ -143,7 +143,7 @@ impl Browser {
         h.out.ended(Instant::now(), wait);
         let path = h.out.path.clone();
         let args = self.new_window_args_for(&[format!("--adopt-tab={}", path.display())]);
-        match crate::instance::spawn_window(&args) {
+        match crate::instance::spawn_window(&args, None) {
             Ok(()) => tracing::info!("tab hand-off: a new window was started for the tab"),
             // No window, so nothing can have adopted it: the tab stays.
             Err(e) => {
