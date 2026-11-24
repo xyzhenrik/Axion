@@ -24,6 +24,9 @@ pub(crate) struct Knob {
     pub pos: Animated<f32>,
     /// 0: opaque knob, 1: clear glass lens.
     pub lens: Animated<f32>,
+    /// The springs the lens forms and frosts back on (`motion.feel.lens_in_ms` / `lens_out_ms`).
+    pub lens_in: Spring,
+    pub lens_out: Spring,
     drag: Option<Drag>,
     /// Smoothed speed along the travel (units per second), for the squash.
     pub speed: f32,
@@ -50,6 +53,8 @@ impl Knob {
         Self {
             pos: Animated::new(pos, spring),
             lens: Animated::new(0.0, spring),
+            lens_in: spring,
+            lens_out: spring,
             drag: None,
             speed: 0.0,
             over: 0.0,
@@ -61,6 +66,7 @@ impl Knob {
     /// Pointer down at `x` (logical px): the knob swells into the lens.
     pub fn press(&mut self, x: f32) {
         self.lens.target = 1.0;
+        self.lens.spring = self.lens_in;
         self.drag =
             Some(Drag { start_x: x, start_pos: self.pos.value, last: (x, Instant::now()), moved: false });
     }
@@ -123,6 +129,7 @@ impl Knob {
             self.over *= 1.0 - VELOCITY_SMOOTHING;
             if (self.pos.value - self.pos.target).abs() < REFROST_DISTANCE {
                 self.lens.target = 0.0;
+                self.lens.spring = self.lens_out;
             }
         }
         self.lens.step(dt);

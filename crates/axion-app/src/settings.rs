@@ -69,7 +69,7 @@ const SLIDER_WIDTH: f32 = 180.0;
 const GROUP_RADIUS: f32 = 14.0;
 const GROUP_INSET: f32 = 16.0;
 const GROUP_GAP: f32 = 22.0;
-const BACKDROP_DIM: f32 = 0.28;
+const BACKDROP_DIM: f32 = 0.231;
 /// The dot on the About entry (and the account button) while an update is waiting.
 const UPDATE_DOT: Color = Color::rgb(0xFF3B30);
 /// The release notes box: its height, and the app icon's size and corner radius.
@@ -249,7 +249,7 @@ enum Setting {
     Dispersion,
     Squash,
     DragStretch,
-    MergeDistance,
+    BridgeFillet,
     LockPrivateTabs,
     HideAdElements,
     BlockPopups,
@@ -356,7 +356,7 @@ impl Setting {
             Setting::Dispersion => tr_mark("Colour dispersion"),
             Setting::Squash => tr_mark("Squash when moving"),
             Setting::DragStretch => tr_mark("Drag stretch (maximum)"),
-            Setting::MergeDistance => tr_mark("Merge distance"),
+            Setting::BridgeFillet => tr_mark("Popover merge fillet"),
             Setting::LockPrivateTabs => tr_mark("Lock private tabs with the account password"),
             Setting::HideAdElements => tr_mark("Hide empty ad spaces"),
             Setting::BlockPopups => tr_mark("Block popups opened without a click"),
@@ -533,7 +533,7 @@ impl Setting {
             Setting::Dispersion => (0.0, 0.4),
             Setting::Squash => (0.0, 0.2),
             Setting::DragStretch => (0.0, 0.2),
-            Setting::MergeDistance => (0.0, 40.0),
+            Setting::BridgeFillet => (0.0, 60.0),
             Setting::FreezeAfter => (0.0, 60.0),
             Setting::HideControlsAfter => (1.0, 10.0),
             Setting::DiscardAfter => (0.0, 480.0),
@@ -567,7 +567,7 @@ impl Setting {
             Setting::Dispersion => percent(c.glass.light.dispersion),
             Setting::Squash => percent(c.glass.squash),
             Setting::DragStretch => percent(c.glass.drag_stretch_max),
-            Setting::MergeDistance => format!("{:.0} px", c.glass.merge_distance),
+            Setting::BridgeFillet => format!("{:.0} px", c.glass.bridge_fillet),
             Setting::FreezeAfter => minutes(c.tabs.freeze_after_minutes),
             Setting::DiscardAfter => minutes(c.tabs.discard_after_minutes),
             Setting::MemoryBudget => match c.tabs.memory_budget_mb {
@@ -698,7 +698,7 @@ impl Setting {
             Setting::Dispersion => c.glass.light.dispersion,
             Setting::Squash => c.glass.squash,
             Setting::DragStretch => c.glass.drag_stretch_max,
-            Setting::MergeDistance => c.glass.merge_distance,
+            Setting::BridgeFillet => c.glass.bridge_fillet,
         };
         let (min, max) = self.range();
         ((raw - min) / (max - min)).clamp(0.0, 1.0)
@@ -837,7 +837,7 @@ impl Setting {
             }
             Setting::Squash => c.glass.squash = v,
             Setting::DragStretch => c.glass.drag_stretch_max = v,
-            Setting::MergeDistance => c.glass.merge_distance = v.round(),
+            Setting::BridgeFillet => c.glass.bridge_fillet = v.round(),
         }
     }
 }
@@ -2362,7 +2362,7 @@ impl SettingsSheet {
                     Setting::Dispersion,
                     Setting::Squash,
                     Setting::DragStretch,
-                    Setting::MergeDistance,
+                    Setting::BridgeFillet,
                 ] {
                     self.control(ui, config, setting);
                 }
@@ -5107,7 +5107,7 @@ mod tests {
             Setting::Refraction,
             Setting::Blur,
             Setting::Squash,
-            Setting::MergeDistance,
+            Setting::BridgeFillet,
             Setting::DragStretch,
         ] {
             setting.set(&mut config, 0.5);

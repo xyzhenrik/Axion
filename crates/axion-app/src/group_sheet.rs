@@ -19,7 +19,7 @@ const WIDTH: f32 = 340.0;
 const RADIUS: f32 = 22.0;
 const SWATCH: f32 = 30.0;
 const START_SCALE: f32 = 0.88;
-const BACKDROP_DIM: f32 = 0.28;
+const BACKDROP_DIM: f32 = 0.231;
 
 /// A click in the sheet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

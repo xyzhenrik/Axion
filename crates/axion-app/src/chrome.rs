@@ -1712,7 +1712,8 @@ impl Chrome {
                 .with_background(Background::Glass(GlassLevel::Thin))
                 .with_radius(CAPSULE)
                 .with_action(ChromeAction::EditAddress.id())
-                .pressed_whole(),
+                .pressed_whole()
+                .pressing_in_place(),
             Style {
                 flex_grow: ACTIVE_SEGMENT_GROW,
                 flex_shrink: 1.0,
@@ -3998,7 +3999,8 @@ impl Chrome {
                     .with_action(ChromeAction::SelectTab(i).id())
                     .with_radius(CAPSULE)
                     .with_background(background)
-                    .pressed_whole(),
+                    .pressed_whole()
+                    .pressing_in_place(),
                 Style {
                     flex_grow: 0.0,
                     flex_shrink: if tab.pinned { 0.0 } else { 1.0 },

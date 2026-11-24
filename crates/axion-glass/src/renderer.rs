@@ -1,8 +1,8 @@
 use bytemuck::{Pod, Zeroable};
 
 use crate::bounds::{self, IRect, Region};
-use crate::params::{GlassParams, ParamsUniform};
-use crate::shape::{GlassShape, ShapeGpu};
+use crate::params::{GlassParams, MAX_GROUPS, ParamsUniform};
+use crate::shape::{GlassRole, GlassShape, MergeGroup, ShapeGpu};
 
 /// Maximum number of glass shapes drawn in one pass.
 pub const MAX_SHAPES: usize = 32;
@@ -34,9 +34,8 @@ pub struct GlassInPlace<'a> {
 
 /// Per-layer GPU buffers and the shapes they were built from.
 struct Prepared {
+    /// The layer's shapes sorted by group, each group with its dense id and widest fillet.
     shapes: Vec<GlassShape>,
-    /// Widest smooth-union radius of the layer.
-    merge_k: f32,
     params_buffer: wgpu::Buffer,
     shapes_buffer: wgpu::Buffer,
     blur_buffers: [wgpu::Buffer; 2],
@@ -271,18 +270,17 @@ impl GlassRenderer {
         } else {
             frame_shapes
         };
-        // Shapes with a wider smooth union of their own (bridges) go last and share the widest
-        // radius: they flow into everything before them, and the shader needs no per-shape
-        // radius (one less load per shape per pixel).
-        let wide = |s: &&GlassShape| s.merge.is_some_and(|m| m > params.merge_smoothness);
-        let ordered = shapes.iter().filter(|s| !wide(s)).chain(shapes.iter().filter(wide));
-        let mut gpu_shapes: Vec<ShapeGpu> = ordered.map(|s| s.to_gpu()).collect();
+        // Merge groups get dense ids 1..=MAX_GROUPS in order of appearance (the shader keeps
+        // their fillets in a small table) and the shapes are sorted by them, so every group is
+        // one run the shader folds with a smooth union. A group's members share its widest
+        // fillet; groups beyond the table, and a group of one, are solo drops.
+        let (ordered, group_k) = order_by_group(shapes);
+        let mut gpu_shapes: Vec<ShapeGpu> =
+            ordered.iter().map(|s| s.to_gpu(s.group.map_or(0, |g| g.id))).collect();
         let count = gpu_shapes.len() as u32;
-        let wide_count = shapes.iter().filter(wide).count() as u32;
-        let wide_k = shapes.iter().filter_map(|s| s.merge).fold(params.merge_smoothness, f32::max);
         if gpu_shapes.is_empty() {
             // Storage bindings can't be empty; the shader ignores it (count is 0).
-            gpu_shapes.push(GlassShape::circle(glam::Vec2::ZERO, 0.0).to_gpu());
+            gpu_shapes.push(GlassShape::circle(glam::Vec2::ZERO, 0.0).to_gpu(0));
         }
         let buffer = |label: &str, contents: &[u8], usage| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -293,14 +291,13 @@ impl GlassRenderer {
         };
         let shapes_buffer =
             buffer("glass shapes", bytemuck::cast_slice(&gpu_shapes), wgpu::BufferUsages::STORAGE);
-        let mut uniform = ParamsUniform::new(
+        let uniform = ParamsUniform::new(
             params,
             resolution,
             count,
-            shapes.iter().any(|s| s.tint_opacity.is_some() || s.glow > 0.0 || s.join_only),
+            ordered.iter().any(|s| s.tint_opacity.is_some() || s.glow > 0.0 || s.role == GlassRole::Bridge),
+            group_k,
         );
-        uniform.wide_from = count - wide_count;
-        uniform.wide_k = wide_k;
         let params_buffer = buffer("glass params", bytemuck::bytes_of(&uniform), wgpu::BufferUsages::UNIFORM);
         let step = params.blur_radius.max(0.0) / BLUR_TAPS;
         let blur_buffers = [
@@ -308,13 +305,7 @@ impl GlassRenderer {
             BlurUniform { step_uv: [0.0, step / resolution[1]], _pad: [0.0; 2] },
         ]
         .map(|u| buffer("glass blur", bytemuck::bytes_of(&u), wgpu::BufferUsages::UNIFORM));
-        Prepared {
-            shapes: shapes.to_vec(),
-            merge_k: wide_k.max(params.merge_smoothness).max(0.0),
-            params_buffer,
-            shapes_buffer,
-            blur_buffers,
-        }
+        Prepared { shapes: ordered, params_buffer, shapes_buffer, blur_buffers }
     }
 
     /// The screen regions this layer's passes cover (the whole frame in full-screen mode).
@@ -323,7 +314,7 @@ impl GlassRenderer {
             let full = IRect::full(size);
             return vec![Region { composite: full, blur: full }];
         }
-        bounds::regions(&prepared.shapes, params, prepared.merge_k, size)
+        bounds::regions(&prepared.shapes, params, size)
     }
 
     /// Blurs the backdrop (horizontal, then vertical) inside each region.
@@ -459,6 +450,43 @@ impl GlassRenderer {
             ],
         })
     }
+}
+
+/// Sorts `shapes` by merge group and renumbers the groups 1..=MAX_GROUPS (solo shapes first);
+/// returns the shapes (their `group` now holding the dense id and the group's widest fillet)
+/// and the fillet table.
+pub(crate) fn order_by_group(shapes: &[GlassShape]) -> (Vec<GlassShape>, [f32; MAX_GROUPS + 1]) {
+    let mut ids: Vec<(u32, f32, usize)> = Vec::new();
+    for s in shapes {
+        if let Some(g) = s.group {
+            match ids.iter_mut().find(|e| e.0 == g.id) {
+                Some(e) => {
+                    e.1 = e.1.max(g.fillet);
+                    e.2 += 1;
+                }
+                None => ids.push((g.id, g.fillet, 1)),
+            }
+        }
+    }
+    // Groups of one member are drops of their own; the table has room for MAX_GROUPS more.
+    ids.retain(|e| e.2 > 1);
+    ids.truncate(MAX_GROUPS);
+    let mut table = [0.0; MAX_GROUPS + 1];
+    for (i, e) in ids.iter().enumerate() {
+        table[i + 1] = e.1.max(0.0);
+    }
+    let dense = |s: &GlassShape| {
+        s.group.and_then(|g| ids.iter().position(|e| e.0 == g.id)).map_or(0, |i| i as u32 + 1)
+    };
+    let mut ordered: Vec<GlassShape> = shapes
+        .iter()
+        .map(|s| {
+            let id = dense(s);
+            GlassShape { group: (id != 0).then(|| MergeGroup { id, fillet: table[id as usize] }), ..*s }
+        })
+        .collect();
+    ordered.sort_by_key(|s| s.group.map_or(0, |g| g.id));
+    (ordered, table)
 }
 
 fn fullscreen_pipeline(

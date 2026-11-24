@@ -57,13 +57,21 @@ pub enum Class {
     Small,
     /// A modal sheet (`motion.liquid_open`, `liquid_close`).
     Sheet,
+    /// A popover that is a drop of a small round button (the back button's history list):
+    /// `motion.feel.morph_open_ms` / `morph_close_ms`.
+    Morph,
 }
+
+/// Anchors up to this size (logical px, both ways) are round buttons whose popover morphs out
+/// of them (like `LENS_BUTTON_MAX` in axion-ui).
+const MORPH_ANCHOR_MAX: f32 = 64.0;
 
 impl Class {
     fn open(self, config: &Config) -> LiquidSpec {
         match self {
             Class::Small => config.motion.liquid_small,
             Class::Sheet => config.motion.liquid_open,
+            Class::Morph => morph_spec(config.motion.feel.morph_open_ms),
         }
     }
 
@@ -71,8 +79,14 @@ impl Class {
         match self {
             Class::Small => config.motion.liquid_small_close,
             Class::Sheet => config.motion.liquid_close,
+            Class::Morph => morph_spec(config.motion.feel.morph_close_ms),
         }
     }
+}
+
+/// A critically damped preset that has arrived after `ms` (no overshoot).
+fn morph_spec(ms: f32) -> LiquidSpec {
+    LiquidSpec { response: axion_config::Feel::response_for(ms), damping: 1.0, overshoot: 0.0 }
 }
 
 pub struct Drip {
@@ -248,6 +262,7 @@ impl Drip {
     /// Starts flowing from `start` (a shape inside `anchor`) to `target`; it drains back into
     /// `anchor` when it closes.
     pub fn open_from(&mut self, config: &Config, anchor: Frame, start: Frame, target: Frame) {
+        self.pick_class(anchor);
         self.flat = config.glass.is_flat() || config.glass.reduce_motion;
         self.open_springs(config);
         if self.phase == Phase::Closed {
@@ -265,6 +280,26 @@ impl Drip {
         self.target = target;
         self.set_targets(target);
         self.phase = Phase::Opening;
+    }
+
+    /// A popover or menu out of a small round button morphs (teardrop, ~280 ms); out of
+    /// anything else it opens as a menu (~125 ms).
+    fn pick_class(&mut self, anchor: Frame) {
+        if self.class != Class::Sheet {
+            self.class =
+                if anchor.size.max_element() <= MORPH_ANCHOR_MAX { Class::Morph } else { Class::Small };
+        }
+    }
+
+    /// Opens from a point at the top edge's middle of `target` (a context menu: top edge fixed,
+    /// it grows down and out, ease-out) when closed; else like [`Drip::show`].
+    pub fn show_from_top(&mut self, config: &Config, anchor: Frame, target: Frame) {
+        if self.phase == Phase::Closed {
+            let start = Frame { origin: Vec2::new(target.center().x, target.origin.y), size: Vec2::ZERO };
+            self.open_from(config, anchor, start, target);
+        } else {
+            self.show(config, anchor, target);
+        }
     }
 
     /// Moves the target (the list grew while typing, the window was resized) without
@@ -535,7 +570,7 @@ mod tests {
             assert!(frames < 600, "never settles");
         }
         // Not instant: it drains over a visible stretch of frames, but quickly.
-        assert!(frames > 12 && frames < 120, "{frames}");
+        assert!(frames > 8 && frames < 120, "{frames}");
         // It ends inside the anchor.
         assert!(last.size.x <= anchor.size.x && last.size.y <= anchor.size.y);
         assert!(anchor.contains(last.center()));

@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use axion_compositor::glyphon::{self, FontSystem};
 use axion_compositor::{Content, IconDraw, ImageDraw, Layer, Quad, Rect};
 use axion_config::{Key, Modifiers};
-use axion_glass::GlassShape;
+use axion_glass::{GlassRole, GlassShape};
 use axion_physics::{Animated, Spring};
 use glam::{Mat2, Vec2};
 pub use taffy;
@@ -30,7 +30,8 @@ pub use editor::Editor;
 use knob::Knob;
 pub use theme::{FLAT_BORDER, FlatPaint, GlassLevel, Paint, TextStyle, Theme};
 pub use widget::{
-    ActionId, Align, Background, CAPSULE, FlatRole, Popup, Shadow, Tooltip, Widget, WidgetKind,
+    ActionId, Align, Background, Backing, CAPSULE, Fillet, FlatRole, MergeGroup, Popup, Shadow, Tooltip,
+    Widget, WidgetKind,
 };
 use widget::{break_lines, caret_x, index_at, layout_wrapped, measure, new_buffer, set_buffer_text};
 
@@ -48,7 +49,7 @@ const TOGGLE_INSET: f32 = 2.5;
 const SWITCH_ON: [f32; 4] = [0.204, 0.780, 0.349, 1.0];
 const TOGGLE_KNOB_ASPECT: f32 = 1.55;
 /// A held knob's lens, relative to the knob (width, height).
-const LENS_GROWTH: Vec2 = Vec2::new(1.45, 1.5);
+const LENS_GROWTH: Vec2 = Vec2::new(1.5, 1.5);
 /// How much a fast-moving lens stretches along its motion.
 const LENS_SQUASH: f32 = 0.012;
 /// A moving lens stretches up to this many times `glass.squash`.
@@ -66,28 +67,24 @@ const LINE_LENS: f32 = 2.4;
 /// Glass this far turned into a solid card is drawn as the card alone.
 const SOLID_AT: f32 = 0.995;
 const MIN_VISIBLE: f32 = 0.01;
-/// How much glass swells while a button on it is held.
-const PRESS_SCALE: f32 = 1.06;
 /// Limits of `appearance.text_scale`.
 const MIN_TEXT_SCALE: f32 = 0.5;
 const MAX_TEXT_SCALE: f32 = 3.0;
-/// A held glass grows at most this many logical px at each edge (wide bars barely swell) …
-const PRESS_GROW_PX: f32 = 5.0;
-/// … and surfaces bigger than this (sheets, the sidebar) don't react at all.
+/// Surfaces bigger than this (sheets, the sidebar) don't react at all.
 const PRESS_MAX_SIZE: f32 = 200.0;
-/// How far held glass follows the pointer when it is dragged away (rubber band limit, px) …
-const PULL_LIMIT: f32 = 5.0;
-/// … and how much it stretches toward it (relative to the pull over the glass's size).
+/// How much held glass stretches toward the pointer (relative to the pull over the glass's
+/// size; how far it follows is `glass.drag_follow_px`).
 const PULL_STRETCH: f32 = 1.4;
 const PRESS_SETTLED: f32 = 0.001;
+/// The fill of a pressed button is white within a frame: its glow spring's response (s).
+const PRESS_FILL_RESPONSE: f32 = 0.03;
 /// Clicks closer together than this (time, then distance in logical px) count as a double
 /// (or triple) click in a text field.
 const MULTI_CLICK_TIME: std::time::Duration = std::time::Duration::from_millis(450);
 const MULTI_CLICK_DISTANCE: f32 = 4.0;
-/// A pressed button on glass becomes a glass lens of its own: it swells by at most this
-/// factor (the round back button, like iPadOS 26) …
-const LENS_PRESS_SCALE: f32 = 1.4;
-/// … growing at most this many logical px at each edge (wide menu rows barely swell).
+/// A pressed button on glass becomes a glass lens of its own: it swells by at most
+/// `motion.feel.press_round_scale` (the round back button, like iPadOS 26), growing at most
+/// this many logical px at each edge (wide menu rows barely swell).
 const LENS_PRESS_GROW_PX: f32 = 8.0;
 /// Glass buttons up to this size (logical px) turn into a lens themselves when pressed;
 /// bigger glass (bars, the address field) swells as a group with its content held in place.
@@ -175,6 +172,8 @@ pub struct Ui {
     claim_targets: HashMap<NodeId, Rect>,
     /// Set while painting a dark plane.
     painting_dark: Cell<bool>,
+    /// The last merge group id handed out (`Ui::new_merge_group`).
+    last_group: u32,
     /// Popup layers (`Widget::popup`) and glass sheets (`Widget::popup_cover`) that were added;
     /// the ones that are gone are dropped when looked at (see `update_covers`).
     popups: Vec<NodeId>,
@@ -235,6 +234,7 @@ impl Ui {
             space_claims: Vec::new(),
             claim_targets: HashMap::new(),
             painting_dark: Cell::new(false),
+            last_group: 0,
             popups: Vec::new(),
             sheets: Vec::new(),
             covers: Covers::default(),
@@ -775,6 +775,39 @@ impl Ui {
             .collect()
     }
 
+    /// Declares a new merge group: glass widgets that carry it (`Widget::merge_group`) flow into
+    /// each other within `fillet`, and into nothing else. Members must lie in the same glass
+    /// pass (same plane, nesting depth, level and fade) to connect; see `merge_violations`.
+    pub fn new_merge_group(&mut self, fillet: Fillet) -> MergeGroup {
+        self.last_group += 1;
+        MergeGroup { id: self.last_group, fillet }
+    }
+
+    /// Puts `node`'s glass into `group` (or takes it out of its group).
+    pub fn set_merge_group(&mut self, node: NodeId, group: Option<MergeGroup>) {
+        if let Some(w) = self.tree.get_node_context_mut(node) {
+            w.merge_group = group;
+        }
+    }
+
+    /// The merge group of `node`'s glass.
+    pub fn merge_group(&self, node: NodeId) -> Option<MergeGroup> {
+        self.widget(node).and_then(|w| w.merge_group)
+    }
+
+    /// The group's shape-level form for painting (physical px; flat mode: no fillet at all).
+    fn shape_group(&self, widget: &Widget) -> Option<axion_glass::MergeGroup> {
+        let group = widget.merge_group?;
+        let glass = &self.theme.config().glass;
+        let fillet = match group.fillet {
+            Fillet::Group => glass.group_fillet(),
+            Fillet::Bridge => glass.bridge_fillet(),
+            Fillet::Lens => glass.lens_fillet(),
+            Fillet::Px(px) => px,
+        };
+        Some(axion_glass::MergeGroup { id: group.id, fillet: fillet * self.scale })
+    }
+
     pub fn set_visual_frame(&mut self, node: NodeId, frame: Option<Rect>) {
         if let Some(w) = self.tree.get_node_context_mut(node) {
             w.visual_frame = frame;
@@ -1171,7 +1204,7 @@ impl Ui {
                 }
             }
         }
-        let solid = !widget.join_only && widget.background != Background::None
+        let solid = !widget.bridge && widget.background != Background::None
             || widget.action.is_some()
             || matches!(
                 widget.kind,
@@ -1308,12 +1341,23 @@ impl Ui {
                 }
                 self.pull_glass(p);
                 let hit = self.hit(p);
+                let before = self.hover;
                 self.hover = hit.and_then(|n| self.actionable(n));
+                if self.hover != before && self.pressed.is_none() {
+                    if let Some(old) = before {
+                        self.unhover_glass(old);
+                    }
+                    if let Some(new) = self.hover {
+                        self.hover_glass(new);
+                    }
+                }
                 hit.is_some() || self.pressed.is_some()
             }
             UiInput::PointerLeave => {
                 self.pointer = None;
-                self.hover = None;
+                if let Some(old) = self.hover.take() {
+                    self.unhover_glass(old);
+                }
                 false
             }
             UiInput::PointerDown => self.pointer_down(&mut events),
@@ -1518,7 +1562,18 @@ impl Ui {
     /// The knob state of a switch or slider, created at `pos` if it isn't animating yet.
     fn knob(&mut self, node: NodeId, pos: f32) -> &mut Knob {
         let spring = self.knob_spring();
-        self.knobs.entry(node).or_insert_with(|| Knob::new(pos, spring))
+        let feel = self.theme.config().motion.feel;
+        let speed = self.theme.config().motion.speed;
+        let (lens_in, lens_out) = if self.theme.config().glass.reduce_motion {
+            (spring, spring)
+        } else {
+            let critical = |ms: f32| Spring::new(axion_config::Feel::response_for(ms) * speed, 1.0);
+            (critical(feel.lens_in_ms), critical(feel.lens_out_ms))
+        };
+        let knob = self.knobs.entry(node).or_insert_with(|| Knob::new(pos, spring));
+        knob.lens_in = lens_in;
+        knob.lens_out = lens_out;
+        knob
     }
 
     fn knob_spring(&self) -> Spring {
@@ -1810,9 +1865,45 @@ impl Ui {
 
     /// Starts the swell of held glass, or of a pressed button's lens.
     fn press_glass(&mut self, node: NodeId, lens: bool) {
+        self.swell_glass(node, lens, 1.0, 1.0);
+    }
+
+    /// Hover: the glass under the pointer grows a little and brightens (a share of a press).
+    fn hover_glass(&mut self, node: NodeId) {
+        let Some((glass, true)) = self.press_target(node) else { return };
+        if self.theme.flat() {
+            return;
+        }
+        let feel = self.theme.config().motion.feel;
+        let share = (feel.hover_scale - 1.0) / (feel.press_round_scale - 1.0).max(0.01);
+        self.swell_glass(glass, true, share.clamp(0.0, 1.0), feel.hover_glow.clamp(0.0, 1.0));
+    }
+
+    /// The pointer left a hovered button: its glass settles back (unless it is being pressed).
+    fn unhover_glass(&mut self, node: NodeId) {
+        if self.pressed.is_some() {
+            return;
+        }
+        let Some((glass, _)) = self.press_target(node) else { return };
+        let out = self.press_out_spring();
+        if let Some(press) = self.press_scale.get_mut(&glass)
+            && !press.releasing
+        {
+            press.release();
+            press.set_spring(out);
+        }
+    }
+
+    /// `strength` scales the swell (1 = a press, less = a hover), `glow` is how clear and
+    /// light the lens gets (0-1).
+    fn swell_glass(&mut self, node: NodeId, lens: bool, strength: f32, glow: f32) {
         let frame = self.frame(node);
         let size = frame.size;
-        let mut pull = Vec2::splat(PULL_LIMIT);
+        let feel = self.theme.config().motion.feel;
+        let still = self.widget(node).is_some_and(|w| w.press_in_place);
+        // The glass follows the pointer a little (a button the finger carries), unless it is a
+        // long element that only grows (the address field, a tab).
+        let mut pull = if still { Vec2::ZERO } else { Vec2::splat(self.pull_limit()) };
         let swell = if lens {
             let mut grow = LENS_PRESS_GROW_PX;
             // A row nearly as long as the glass it lies on (a menu row) stays inside it along
@@ -1829,15 +1920,17 @@ impl Ui {
                 grow = grow.min(lo.min(hi).max(0.0));
                 pull[long] = 0.0;
             }
-            (grow / (size.max_element() / 2.0).max(1.0)).min(LENS_PRESS_SCALE - 1.0)
+            (grow / (size.max_element() / 2.0).max(1.0)).min(feel.press_round_scale - 1.0)
         } else {
             // Only surfaces big in both directions (sheets, the sidebar) stay still; bars swell.
             if size.min_element() > PRESS_MAX_SIZE {
                 return;
             }
-            (PRESS_GROW_PX / (size.max_element() / 2.0).max(1.0)).min(PRESS_SCALE - 1.0)
-        };
-        let spring = self.press_spring();
+            (feel.press_pill_grow_px / (size.max_element() / 2.0).max(1.0)).min(feel.press_pill_scale - 1.0)
+        } * strength;
+        // Round buttons arrive in ~`press_in_ms` (the fill is white at once, see the glow);
+        // a held pill creeps to its size over `hold_pill_ms`. Nothing overshoots.
+        let spring = self.press_in_spring(lens);
         let press = self.press_scale.entry(node).or_insert_with(|| Press {
             scale: Animated::new(1.0, spring),
             offset: Animated::new(Vec2::ZERO, spring),
@@ -1855,8 +1948,8 @@ impl Ui {
         press.offset.spring = spring;
         press.distance.spring = spring;
         press.lens = lens;
-        press.held.spring = spring;
-        press.held.target = 1.0;
+        press.held.spring = Spring::new(PRESS_FILL_RESPONSE, 1.0);
+        press.held.target = glow;
         press.pull = pull;
         press.scale.target = 1.0 + swell;
     }
@@ -1864,12 +1957,14 @@ impl Ui {
     /// Lets held glass (or a lens) spring back.
     fn release_press(&mut self, node: NodeId) {
         let hold = self.theme.config().motion.tap_hold.max(0.0);
+        let out = self.press_out_spring();
         if let Some(press) = self.press_scale.get_mut(&node) {
             if press.held_for < hold && !self.theme.config().glass.reduce_motion {
                 // A tap, over within a frame or two: the swell is shown first (see `animate`).
                 press.releasing = true;
             } else {
                 press.release();
+                press.set_spring(out);
             }
         }
     }
@@ -1911,6 +2006,16 @@ impl Ui {
         p: Vec2,
         skip: &[NodeId],
     ) -> Option<(Rect, f32, Option<GlassLevel>)> {
+        self.glass_node_at(within, p, skip).map(|(_, frame, radius, level)| (frame, radius, level))
+    }
+
+    /// [`Ui::glass_at`] with the glass's node: popovers put it into their merge group.
+    pub fn glass_node_at(
+        &self,
+        within: NodeId,
+        p: Vec2,
+        skip: &[NodeId],
+    ) -> Option<(NodeId, Rect, f32, Option<GlassLevel>)> {
         if skip.contains(&within) || !self.is_visible(within) {
             return None;
         }
@@ -1919,41 +2024,57 @@ impl Ui {
             return None;
         }
         for child in self.tree.children(within).unwrap_or_default().into_iter().rev() {
-            if let Some(found) = self.glass_at(child, p, skip) {
+            if let Some(found) = self.glass_node_at(child, p, skip) {
                 return Some(found);
             }
         }
         // Glass that only joins other glass (a popover's bridge) is not a surface of its own.
-        if widget.join_only
-            || !matches!(widget.background, Background::Glass(_) | Background::TintedGlass(..))
-        {
+        if widget.bridge || !matches!(widget.background, Background::Glass(_) | Background::TintedGlass(..)) {
             return None;
         }
         let frame = widget.visual_frame.unwrap_or(widget.frame);
         let radius = widget.radius.min(frame.size.min_element() / 2.0);
-        rounded_contains(frame, radius, p).then_some((frame, radius, widget.glass_density))
+        rounded_contains(frame, radius, p).then_some((within, frame, radius, widget.glass_density))
     }
 
-    fn press_spring(&self) -> Spring {
-        let motion = &self.theme.config().motion;
+    /// The spring of the swell of a pressed round button (`pill`: false) or a held pill: critically
+    /// damped, arriving in `motion.feel.press_in_ms` / `hold_pill_ms` (measured on iPadOS 26).
+    fn press_in_spring(&self, round: bool) -> Spring {
         if self.theme.config().glass.reduce_motion {
-            Spring::new(0.15, 1.0)
-        } else {
-            Spring::new(
-                motion.snappy.response * motion.speed,
-                self.theme.config().glass.damping(motion.liquid.damping),
-            )
+            return Spring::new(0.15, 1.0);
         }
+        let feel = &self.theme.config().motion.feel;
+        let ms = if round { feel.press_in_ms } else { feel.hold_pill_ms };
+        Spring::new(axion_config::Feel::response_for(ms) * self.theme.config().motion.speed, 1.0)
+    }
+
+    /// The spring back to rest after a press, `motion.feel.press_out_ms`, no overshoot.
+    fn press_out_spring(&self) -> Spring {
+        if self.theme.config().glass.reduce_motion {
+            return Spring::new(0.15, 1.0);
+        }
+        let feel = &self.theme.config().motion.feel;
+        Spring::new(
+            axion_config::Feel::response_for(feel.press_out_ms) * self.theme.config().motion.speed,
+            1.0,
+        )
+    }
+
+    /// How far held glass follows the pointer at most (logical px).
+    fn pull_limit(&self) -> f32 {
+        self.theme.config().glass.drag_follow_px.max(0.0)
     }
 
     /// Advances UI animations (glass press feedback). Call once per frame.
     pub fn animate(&mut self, dt: f32) {
         self.update_covers(dt);
         let hold = self.theme.config().motion.tap_hold.max(0.0);
+        let out = self.press_out_spring();
         self.press_scale.retain(|_, press| {
             press.held_for += dt;
             if press.releasing && press.held_for >= hold {
                 press.release();
+                press.set_spring(out);
             }
             press.scale.step(dt);
             press.offset.step(dt);
@@ -2010,28 +2131,22 @@ impl Ui {
         // Glass is drawn in one pass per (thickness, opacity) group; only shapes in the same
         // pass flow into each other.
         for stack in stacks {
-            let mut groups: Vec<GlassGroup> = Vec::new();
+            let mut groups: Vec<GlassPass> = Vec::new();
             for item in &stack.glass {
-                let key = (item.level, item.fade, item.tint, item.dark, item.isolated);
+                let key = (item.level, item.fade, item.tint, item.dark);
                 if !groups.contains(&key) {
                     groups.push(key);
                 }
             }
-            groups.sort_by_key(|(level, fade, tint, dark, isolated)| {
-                (*level as u8, (fade * GLASS_FADE_STEPS) as u32, tint.is_some(), *dark, *isolated)
+            groups.sort_by_key(|(level, fade, tint, dark)| {
+                (*level as u8, (fade * GLASS_FADE_STEPS) as u32, tint.is_some(), *dark)
             });
-            for (level, fade, tint, dark, isolated) in groups {
+            for (level, fade, tint, dark) in groups {
                 let theme = if dark { &self.dark_theme } else { &self.theme };
                 let shapes: Vec<GlassShape> = stack
                     .glass
                     .iter()
-                    .filter(|g| {
-                        g.level == level
-                            && g.fade == fade
-                            && g.tint == tint
-                            && g.dark == dark
-                            && g.isolated == isolated
-                    })
+                    .filter(|g| g.level == level && g.fade == fade && g.tint == tint && g.dark == dark)
                     .map(|g| {
                         let mut shape = g.shape;
                         if let Some(opacity) = &mut shape.tint_opacity {
@@ -2041,15 +2156,9 @@ impl Ui {
                     })
                     .collect();
                 let mut params = theme.glass(level, s);
-                if isolated {
-                    // Pills stacked closely stay separate drops (no blob between them).
-                    params.merge_smoothness = 0.0;
-                }
                 if let Some(tint) = tint {
                     let glass = theme.tinted_glass(tint).0;
                     params.tint = [glass[0], glass[1], glass[2], theme.tinted_opacity()];
-                    // Tinted glass is a button: neighbours stay separate drops (no blob between two).
-                    params.merge_smoothness = 0.0;
                     params.rim *= theme.tinted_rim();
                 }
                 if fade < 1.0 {
@@ -2158,7 +2267,7 @@ impl Ui {
             let glass = &self.theme.config().glass;
             let limit = glass
                 .drag_stretch_max()
-                .min(PULL_STRETCH * PULL_LIMIT * s / bg_px.size.max_element().max(1.0));
+                .min(PULL_STRETCH * self.pull_limit() * s / bg_px.size.max_element().max(1.0));
             // UIScrollView's rubber band over the glass's own size, but at least
             // `glass.drag_range_min` (its "range"): small buttons need a long pull.
             let range = (bg_px.size.max_element() / s).max(glass.drag_range_min());
@@ -2264,17 +2373,12 @@ impl Ui {
                 let mut shape = GlassShape::rounded_rect(bg_px.center(), bg_px.size * 0.5, bg_radius);
                 shape.tint_opacity = glass_tint_opacity(widget, theme);
                 shape.shadow = glass_shadow(widget, theme);
-                // A glass button on a card (a popover's or sheet's row of pills) is a drop of its
-                // own: stacked closer than `glass.merge_distance` it would bridge to its
-                // neighbours as one blob. Buttons that are meant to join say so (`glass_merge`).
-                let isolated = widget.isolated
-                    || (depth >= 1
-                        && widget.action.is_some()
-                        && widget.glass_merge.is_none()
-                        && !widget.join_only
-                        && level == GlassLevel::Thin);
-                shape.merge = widget.glass_merge.filter(|_| !isolated).map(|m| m * s);
-                shape.join_only = widget.join_only;
+                // Glass only connects with the members of its own merge group; every other
+                // shape is a drop of its own, however close its neighbours are.
+                shape.group = self.shape_group(widget);
+                if widget.bridge {
+                    shape.role = GlassRole::Bridge;
+                }
                 if let Some(xf) = &press_xf {
                     shape.center += xf.offset;
                     shape.half_size *= xf.scale;
@@ -2293,11 +2397,41 @@ impl Ui {
                         tint,
                         shape,
                         dark: self.painting_dark.get(),
-                        isolated,
                     });
                 }
+                // Everything this glass owns that sits behind its content (its backing plate, the
+                // solid card it turns into under a popup, the veil) is painted here in its
+                // layout space, inside the node's subtree: the carry below applies the glass's
+                // own transform (swell, pull, stretch, drip growth) to all of it together with
+                // the glass shape and the content, so no plate stays behind when glass moves.
+                let (surface, surface_radius) = (bg_px, bg_radius);
+                if let Some(backing) = widget.backing.filter(|_| glass_fade > MIN_VISIBLE) {
+                    let (paint, opacity, softness) = match backing {
+                        Backing::Soft { paint, opacity, blur } => (paint, opacity, blur),
+                        Backing::Card { paint, opacity } => (paint, opacity, 0.0),
+                    };
+                    let mut color = theme.color(paint);
+                    color[3] *= opacity * glass_fade;
+                    stacks[depth + 1].content.quads.push(
+                        Quad { softness: softness * s, ..Quad::fill(surface, surface_radius, color) }
+                            .as_backing(),
+                    );
+                }
                 if covering > MIN_VISIBLE && widget.flat_role != FlatRole::Bare {
-                    self.paint_flat_card(widget, theme, bg_px, bg_radius, fade * covering, depth, stacks);
+                    let from = stacks[depth + 1].content.quads.len();
+                    self.paint_flat_card(
+                        widget,
+                        theme,
+                        surface,
+                        surface_radius,
+                        fade * covering,
+                        depth,
+                        stacks,
+                    );
+                    // The card's fill replaces the glass in place: it is the glass's backing.
+                    for q in &mut stacks[depth + 1].content.quads[from..] {
+                        q.backing = q.softness == 0.0 && q.ring == 0.0;
+                    }
                 }
                 if widget.popup_cover
                     && self.theme.config().glass.sheet_under_popup == axion_config::SheetUnderPopup::Dim
@@ -2307,11 +2441,10 @@ impl Ui {
                         * self.covers.amount(node)
                         * fade;
                     if veil > MIN_VISIBLE {
-                        stacks[depth + 1].content.quads.push(Quad::fill(
-                            bg_px,
-                            bg_radius,
-                            [0.0, 0.0, 0.0, veil],
-                        ));
+                        stacks[depth + 1]
+                            .content
+                            .quads
+                            .push(Quad::fill(surface, surface_radius, [0.0, 0.0, 0.0, veil]).as_backing());
                     }
                 }
                 child_depth = depth + 1;
@@ -2321,7 +2454,9 @@ impl Ui {
             Background::Soft(paint, opacity, blur) => {
                 let mut color = theme.color(paint);
                 color[3] *= opacity * fade;
-                content.quads.push(Quad { softness: blur * s, ..Quad::fill(bg_px, bg_radius, color) });
+                content
+                    .quads
+                    .push(Quad { softness: blur * s, ..Quad::fill(bg_px, bg_radius, color) }.as_backing());
             }
             Background::Fill(paint, opacity) => {
                 if let Some(shadow) = widget.shadow {
@@ -2364,7 +2499,6 @@ impl Ui {
                         tint,
                         shape,
                         dark: self.painting_dark.get(),
-                        isolated: false,
                     });
                 }
             }
@@ -2620,7 +2754,7 @@ impl Ui {
         depth: usize,
         stacks: &mut [Stack<'_>],
     ) {
-        if widget.join_only {
+        if widget.bridge {
             return;
         }
         let nested = depth > 0;
@@ -2720,7 +2854,6 @@ impl Ui {
                 tint: None,
                 shape,
                 dark: self.painting_dark.get(),
-                isolated: false,
             });
         }
     }
@@ -2761,7 +2894,6 @@ impl Ui {
                 tint: None,
                 shape,
                 dark: self.painting_dark.get(),
-                isolated: false,
             });
         }
     }
@@ -2840,6 +2972,14 @@ struct Press {
 }
 
 impl Press {
+    /// The spring everything moves on from now on.
+    fn set_spring(&mut self, spring: Spring) {
+        self.scale.spring = spring;
+        self.offset.spring = spring;
+        self.held.spring = spring;
+        self.distance.spring = spring;
+    }
+
     /// Everything springs back to rest.
     fn release(&mut self) {
         self.releasing = false;
@@ -2865,12 +3005,10 @@ struct GlassItem {
     shape: GlassShape,
     /// Painted in the dark scheme (a dark plane, see `Ui::set_plane_dark`).
     dark: bool,
-    /// No smooth union with neighbouring glass (see `Widget::isolated`).
-    isolated: bool,
 }
 
-/// What glass is drawn together in one pass: level, fade, tint, dark scheme, isolated.
-type GlassGroup = (GlassLevel, f32, Option<[f32; 4]>, bool, bool);
+/// What glass is drawn together in one pass: level, fade, tint, dark scheme.
+type GlassPass = (GlassLevel, f32, Option<[f32; 4]>, bool);
 
 /// The press transform of held glass (physical px).
 struct PressXf {
@@ -3055,6 +3193,71 @@ fn glass_tint_opacity(widget: &Widget, theme: &Theme) -> Option<f32> {
 /// primary button), so nothing dark hangs around a button.
 fn glass_shadow(widget: &Widget, theme: &Theme) -> f32 {
     if widget.action.is_some() || widget.button_tint { theme.glass_button_shadow() } else { 1.0 }
+}
+
+/// Merge audit: the members of one merge group only connect when they are drawn in the same
+/// glass pass. A group whose members ended up in different layers (another plane, nesting
+/// depth, level or fade) silently stays unmerged: this finds it. One line per violation.
+pub fn merge_violations(layers: &[Layer<'_>]) -> Vec<String> {
+    let mut seen: HashMap<u32, Vec<usize>> = HashMap::new();
+    for (i, layer) in layers.iter().enumerate() {
+        if let Layer::Glass { shapes, .. } = layer {
+            for g in shapes.iter().filter_map(|s| s.group) {
+                let at = seen.entry(g.id).or_default();
+                if !at.contains(&i) {
+                    at.push(i);
+                }
+            }
+        }
+    }
+    let mut out: Vec<String> = seen
+        .into_iter()
+        .filter(|(_, at)| at.len() > 1)
+        .map(|(id, at)| {
+            format!("merge group {id} is split over glass layers {at:?}: its members cannot connect")
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Backing audit: every plate that backs glass (`Quad::backing`: a menu's soft plate, the card
+/// a sheet turns into under a popup, a veil) must lie within the bounds of some glass shape (grown
+/// by `tol` physical px). A plate that stayed behind when its glass was dragged, pressed or
+/// swollen pokes out of the glass it belongs to, which is what this finds. One line per
+/// violation (empty: clean).
+pub fn backing_violations(layers: &[Layer<'_>], tol: f32) -> Vec<String> {
+    let shapes: Vec<&GlassShape> = layers
+        .iter()
+        .filter_map(|l| match l {
+            Layer::Glass { shapes, .. } => Some(shapes.iter()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let inside = |q: &Quad| {
+        shapes.iter().any(|g| {
+            // A stretched shape reaches `stretch` times further along its pull axis.
+            let reach = g.half_size * g.stretch.max_element().max(1.0);
+            let (lo, hi) = (g.center - reach - Vec2::splat(tol), g.center + reach + Vec2::splat(tol));
+            let (qlo, qhi) = (q.rect.origin, q.rect.origin + q.rect.size);
+            // Soft plates blur past their rect by their softness; only the rect has to fit.
+            qlo.x >= lo.x && qlo.y >= lo.y && qhi.x <= hi.x && qhi.y <= hi.y
+        })
+    };
+    let mut out = Vec::new();
+    for (i, layer) in layers.iter().enumerate() {
+        let Layer::Content(content) = layer else { continue };
+        for q in content.quads.iter().filter(|q| q.backing) {
+            if !inside(q) {
+                out.push(format!(
+                    "layer {i}: a backing plate at ({:.0}, {:.0}) {:.0}x{:.0} sticks out of its glass",
+                    q.rect.origin.x, q.rect.origin.y, q.rect.size.x, q.rect.size.y
+                ));
+            }
+        }
+    }
+    out
 }
 
 /// Flat mode audit: what in a painted frame is glass or imitates it. Flat mode draws solid
@@ -3265,8 +3468,15 @@ mod tests {
         // A panel keeps its level's strength, a glass button is far clearer, a primary button
         // keeps its colour; none of them has a fill of its own.
         assert_eq!(glass_tint_opacity(&panel, &theme), None);
-        let clear = glass_tint_opacity(&button, &theme).expect("button strength");
-        assert!(clear <= 0.1 && clear < theme.glass_opacity(GlassLevel::Thin) / 3.0);
+        // A button is clear glass at the Transparent end and a light frost (never a plate: far
+        // less than a panel) at the default Tinted-leaning amount.
+        let mut config = axion_config::Config::default();
+        config.glass.tint_amount = 0.0;
+        let clear_theme = Theme::new(&config, false);
+        let clear = glass_tint_opacity(&button, &clear_theme).expect("button strength");
+        assert!(clear <= 0.1 && clear < clear_theme.glass_opacity(GlassLevel::Thin) / 3.0);
+        let frosted = glass_tint_opacity(&button, &theme).expect("button strength");
+        assert!(frosted < theme.glass_opacity(GlassLevel::Thin) * 0.65, "{frosted}");
         assert_eq!(glass_tint_opacity(&primary, &theme), None);
         for w in [&button, &primary] {
             assert!(matches!(w.background, Background::Glass(_) | Background::TintedGlass(..)));
@@ -3924,7 +4134,7 @@ mod tests {
         ui.layout();
         assert!(ui.press_target(button).is_none(), "no lens, no swell");
         assert_eq!(ui.squash(), 0.0);
-        assert_eq!(ui.theme().config().glass.merge_distance(), 0.0);
+        assert_eq!(ui.theme().config().glass.group_fillet(), 0.0);
     }
 
     #[test]
@@ -4138,9 +4348,10 @@ mod tests {
         let (_, at_80) = pulled(80.0);
         let (_, at_300) = pulled(300.0);
         let (_, at_5000) = pulled(1.0e6);
-        // 44 px buttons use the 120 px minimum range: 80 px is still far from saturated.
-        assert!((at_80 - 1.0) < max * 0.4, "{at_80}");
-        assert!((at_300 - 1.0) < max * 0.8 && at_300 > at_80, "{at_300}");
+        // 44 px buttons use the 24 px minimum range (a thumb's pull): 80 px is well on the way
+        // (the real glass stretches up to x1.6 within a finger's travel), 300 px nearly there.
+        assert!((at_80 - 1.0) > max * 0.5, "{at_80}");
+        assert!((at_300 - 1.0) < max * 0.95 && at_300 > at_80, "{at_300}");
         assert!((at_5000 - 1.0) > max * 0.95, "{at_5000}");
     }
 
@@ -4566,7 +4777,7 @@ mod tests {
         let (bar, _, _) = row(&mut ui);
         let join = ui.add(
             ui.root(),
-            Widget::container().with_background(Background::Glass(GlassLevel::Thin)).as_join(),
+            Widget::container().with_background(Background::Glass(GlassLevel::Thin)).as_bridge(),
             Style {
                 position: Position::Absolute,
                 size: Size { width: length(100.0), height: length(100.0) },
@@ -4908,5 +5119,191 @@ mod tests {
         scene.ui.set_visible(scene.sheet, false);
         scene.ui.animate(1.0 / 60.0);
         assert_eq!(scene.ui.sheet_cover(scene.sheet), 0.0, "closed sheets reopen as glass");
+    }
+
+    /// A glass button with a backing card at (100, 100), 120 x 48.
+    fn backed_button(ui: &mut Ui) -> NodeId {
+        let node = ui.add(
+            ui.root(),
+            Widget::container()
+                .with_background(Background::Glass(GlassLevel::Regular))
+                .with_backing(Backing::Card { paint: Paint::Surface, opacity: 0.8 })
+                .with_action(ActionId(3))
+                .with_radius(CAPSULE),
+            Style {
+                position: Position::Absolute,
+                inset: taffy::Rect { left: length(100.0), top: length(100.0), right: auto(), bottom: auto() },
+                size: Size { width: length(120.0), height: length(48.0) },
+                ..Default::default()
+            },
+        );
+        ui.layout();
+        node
+    }
+
+    fn backing_quads(layers: &[Layer<'_>]) -> Vec<Rect> {
+        layers
+            .iter()
+            .filter_map(|l| match l {
+                Layer::Content(c) => Some(c.quads.iter().filter(|q| q.backing).map(|q| q.rect)),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    #[test]
+    fn a_backing_plate_moves_with_its_glass_when_pressed_and_dragged() {
+        let mut ui = ui();
+        backed_button(&mut ui);
+        let at_rest = {
+            let mut layers = Vec::new();
+            ui.paint(&mut layers);
+            assert!(backing_violations(&layers, 1.0).is_empty());
+            backing_quads(&layers)
+        };
+        assert_eq!(at_rest.len(), 1, "the plate is painted with the glass");
+        ui.handle(UiInput::PointerMove(Vec2::new(160.0, 124.0)));
+        ui.handle(UiInput::PointerDown);
+        ui.handle(UiInput::PointerMove(Vec2::new(160.0 + 90.0, 124.0 + 30.0)));
+        for _ in 0..90 {
+            ui.animate(1.0 / 60.0);
+        }
+        let mut layers = Vec::new();
+        ui.paint(&mut layers);
+        let (shapes, _, _) = glass_and_icons(&ui);
+        let plates = backing_quads(&layers);
+        assert_eq!(plates.len(), 1);
+        // The glass has swollen and been pulled toward the pointer; the plate did the same.
+        let glass = &shapes[0];
+        assert!((plates[0].center() - glass.center).length() < 1.0, "{:?} vs {:?}", plates[0], glass.center);
+        assert!(plates[0].size.x > at_rest[0].size.x, "the plate swells with the glass");
+        assert!((glass.center - Vec2::new(160.0, 124.0)).length() > 1.0, "the glass followed the pointer");
+        let bad = backing_violations(&layers, 1.0);
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+
+    #[test]
+    fn backing_violations_finds_a_plate_left_behind() {
+        use axion_compositor::Content;
+        let glass = GlassShape::rounded_rect(Vec2::new(300.0, 200.0), Vec2::new(60.0, 24.0), 24.0);
+        let mut content = Content::default();
+        // The plate stayed where the glass was before it moved 120 px.
+        content.quads.push(
+            Quad::fill(
+                Rect { origin: Vec2::new(120.0, 176.0), size: Vec2::new(120.0, 48.0) },
+                24.0,
+                [1.0; 4],
+            )
+            .as_backing(),
+        );
+        let layers =
+            vec![Layer::Glass { shapes: vec![glass], params: Default::default() }, Layer::Content(content)];
+        assert_eq!(backing_violations(&layers, 1.0).len(), 1);
+    }
+
+    #[test]
+    fn merge_violations_finds_a_group_split_over_passes() {
+        let group = Some(axion_glass::MergeGroup { id: 4, fillet: 10.0 });
+        let shape = |x: f32| GlassShape { group, ..GlassShape::circle(Vec2::new(x, 50.0), 20.0) };
+        let glass = |shapes: Vec<GlassShape>| Layer::Glass { shapes, params: Default::default() };
+        let together = vec![glass(vec![shape(10.0), shape(60.0)])];
+        assert!(merge_violations(&together).is_empty());
+        let split = vec![glass(vec![shape(10.0)]), glass(vec![shape(60.0)])];
+        assert_eq!(merge_violations(&split).len(), 1);
+    }
+
+    #[test]
+    fn plain_neighbours_carry_no_group_and_declared_ones_the_configs_fillet() {
+        let mut ui = ui();
+        let a = backed_button(&mut ui);
+        let (shapes, _, _) = glass_and_icons(&ui);
+        assert!(shapes.iter().all(|s| s.group.is_none()));
+        let group = ui.new_merge_group(Fillet::Group);
+        ui.set_merge_group(a, Some(group));
+        let (shapes, _, _) = glass_and_icons(&ui);
+        let fillet = ui.theme().config().glass.group_fillet();
+        assert_eq!(shapes[0].group.map(|g| (g.id, g.fillet)), Some((group.id, fillet)));
+    }
+
+    /// A glass button at (100, 100), `w` x 40, with an action.
+    fn glass_button(ui: &mut Ui, w: f32, in_place: bool) -> NodeId {
+        let mut widget = Widget::container()
+            .with_background(Background::Glass(GlassLevel::Regular))
+            .with_action(ActionId(5))
+            .with_radius(CAPSULE);
+        if in_place {
+            widget = widget.pressing_in_place();
+        }
+        let node = ui.add(
+            ui.root(),
+            widget,
+            Style {
+                position: Position::Absolute,
+                inset: taffy::Rect { left: length(100.0), top: length(100.0), right: auto(), bottom: auto() },
+                size: Size { width: length(w), height: length(40.0) },
+                ..Default::default()
+            },
+        );
+        ui.layout();
+        node
+    }
+
+    #[test]
+    fn a_round_button_grows_on_hover_swells_on_press_and_never_overshoots() {
+        let feel = axion_config::Config::default().motion.feel;
+        let mut ui = ui();
+        glass_button(&mut ui, 40.0, false);
+        ui.handle(UiInput::PointerMove(Vec2::new(120.0, 120.0)));
+        for _ in 0..60 {
+            ui.animate(1.0 / 120.0);
+        }
+        let hover = glass_and_icons(&ui).0[0].half_size.x / 20.0;
+        assert!((hover - feel.hover_scale).abs() < 0.02, "hover {hover}");
+        let glow = glass_and_icons(&ui).0[0].glow;
+        assert!(glow > 0.0, "the glass brightens on hover");
+        ui.handle(UiInput::PointerDown);
+        let mut peak: f32 = 0.0;
+        let mut at_95ms = 0.0;
+        for i in 1..=120 {
+            ui.animate(1.0 / 120.0);
+            let scale = glass_and_icons(&ui).0[0].half_size.x / 20.0;
+            peak = peak.max(scale);
+            if i == 12 {
+                at_95ms = scale;
+            }
+        }
+        // x1.38 within ~95 ms, never past it (critically damped: no overshoot).
+        assert!(peak <= feel.press_round_scale + 0.005, "overshoot: {peak}");
+        assert!(at_95ms > 1.0 + (feel.press_round_scale - 1.0) * 0.9, "{at_95ms}");
+        ui.handle(UiInput::PointerUp);
+        for _ in 0..120 {
+            ui.animate(1.0 / 120.0);
+        }
+        let _ = ui.handle(UiInput::PointerMove(Vec2::new(600.0, 500.0)));
+        for _ in 0..120 {
+            ui.animate(1.0 / 120.0);
+        }
+        let rest = glass_and_icons(&ui).0[0].half_size.x / 20.0;
+        assert!((rest - 1.0).abs() < 0.01, "back to rest: {rest}");
+    }
+
+    #[test]
+    fn a_long_pill_pressed_in_place_grows_but_neither_follows_nor_stretches() {
+        let mut ui = ui();
+        glass_button(&mut ui, 300.0, true);
+        ui.handle(UiInput::PointerMove(Vec2::new(250.0, 120.0)));
+        ui.handle(UiInput::PointerDown);
+        ui.handle(UiInput::PointerMove(Vec2::new(250.0 + 90.0, 120.0 + 40.0)));
+        for _ in 0..240 {
+            ui.animate(1.0 / 120.0);
+        }
+        let shape = glass_and_icons(&ui).0[0];
+        assert!((shape.center - Vec2::new(250.0, 120.0)).length() < 0.01, "stays put: {:?}", shape.center);
+        assert_eq!(shape.stretch, Vec2::ONE, "no stretch");
+        let grown = shape.half_size.x / 150.0;
+        assert!(
+            grown > 1.04 && grown <= axion_config::Config::default().motion.feel.press_pill_scale + 0.005
+        );
     }
 }

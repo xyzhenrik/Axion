@@ -11,16 +11,17 @@ struct Params {
     refraction: f32,
     bezel: f32,
     dispersion: f32,
-    merge_k: f32,
     rim: f32,
     shadow: f32,
     frost: f32,
     shape_count: u32,
-    // 1 when some shape has its own tint strength or glow (see `scene_tinted`).
+    // 1 when some shape has its own tint strength, a glow or is a bridge (see `scene_tinted`).
     own_tints: u32,
-    // Shapes from this index on merge with wide_k (bridges, sorted last by the renderer).
-    wide_from: u32,
-    wide_k: f32,
+    shadow_dy: f32,
+    // A 1 px dark line just inside the edge: colour, strength in `a`.
+    hairline: vec4f,
+    // Fillet (px) of each merge group, four to a vector; index 0 = no group = 0.
+    group_k: array<vec4f, 4>,
 }
 
 struct Shape {
@@ -35,7 +36,8 @@ struct Shape {
     glow: f32,
     // How much of the pass's drop shadow the shape casts (0-1).
     shadow: f32,
-    pad: f32,
+    // Merge group (dense index within the pass; 0 = a drop of its own). Shapes are sorted by it.
+    group: u32,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -96,22 +98,37 @@ fn shape_bound(s: Shape, p: vec2f) -> f32 {
     return (length(p - s.center) - reach) * min_s / max_s;
 }
 
-fn scene(p: vec2f) -> f32 {
-    var d = 1e5;
-    for (var i = 0u; i < params.shape_count; i++) {
-        let s = shapes[i];
-        let k = select(params.merge_k, params.wide_k, i >= params.wide_from);
-        // smin(d, x) == d whenever x >= d + k, so far-away shapes can be skipped.
-        if (shape_bound(s, p) >= d + k) {
-            continue;
-        }
-        d = smin(d, shape_sdf(s, p), k);
-    }
-    return d;
+fn group_fillet(g: u32) -> f32 {
+    return params.group_k[g >> 2u][g & 3u];
 }
 
-// `Shape::tint_opacity` of a shape without a tint of its own.
-const JOIN_ONLY: f32 = -2.0;
+// The combined field. Shapes of one merge group flow into each other (smooth union with the
+// group's fillet); groups and solo shapes are folded with a plain minimum, so only what was
+// declared to connect ever does. Shapes arrive sorted by group.
+fn scene(p: vec2f) -> f32 {
+    var d = 1e5;
+    var gd = 1e5;
+    var g = 0u;
+    var k = 0.0;
+    for (var i = 0u; i < params.shape_count; i++) {
+        let s = shapes[i];
+        if (s.group != g) {
+            d = min(d, gd);
+            gd = 1e5;
+            g = s.group;
+            k = group_fillet(g);
+        }
+        // smin(gd, x) == gd whenever x >= gd + k, so far-away shapes can be skipped.
+        if (shape_bound(s, p) >= gd + k) {
+            continue;
+        }
+        gd = smin(gd, shape_sdf(s, p), k);
+    }
+    return min(d, gd);
+}
+
+// `Shape::tint_opacity` of a shape without a tint of its own (a bridge).
+const BRIDGE: f32 = -2.0;
 
 // How far into its soft edge a glowing shape brightens (px, inside the edge) …
 const GLOW_EDGE: f32 = 6.0;
@@ -119,31 +136,49 @@ const GLOW_EDGE: f32 = 6.0;
 const GLOW_CLEARING: f32 = 3.0;
 
 // `scene` plus the tint strength and glow at `p`: each shape's own strength, blended across
-// the smooth union the same way the shapes flow together; the glow of the brightest shape
-// `p` lies in. Only evaluated once per pixel.
+// the smooth union the same way the shapes flow together (within a group; across groups the
+// nearer shape's strength wins); the glow of the brightest shape `p` lies in. Only evaluated
+// once per pixel.
 fn scene_tinted(p: vec2f) -> vec3f {
     var d = 1e5;
     var a = params.tint.a;
-    var g = 0.0;
+    var gd = 1e5;
+    var ga = params.tint.a;
+    var g = 0u;
+    var k = 0.0;
+    var glow = 0.0;
     for (var i = 0u; i < params.shape_count; i++) {
         let s = shapes[i];
-        let k = select(params.merge_k, params.wide_k, i >= params.wide_from);
+        if (s.group != g) {
+            if (gd < d) {
+                d = gd;
+                a = ga;
+            }
+            gd = 1e5;
+            ga = params.tint.a;
+            g = s.group;
+            k = group_fillet(g);
+        }
         // A glowing shape lies inside others, so it is never skipped (its glow counts).
-        if (shape_bound(s, p) >= d + k && s.glow <= 0.0) {
+        if (shape_bound(s, p) >= gd + k && s.glow <= 0.0) {
             continue;
         }
         let x = shape_sdf(s, p);
-        // A shape that only joins others leaves the tint to them.
-        if (s.tint_opacity > JOIN_ONLY + 0.5) {
+        // A bridge only joins others and leaves the tint to them.
+        if (s.tint_opacity > BRIDGE + 0.5) {
             let own = select(params.tint.a, s.tint_opacity, s.tint_opacity >= 0.0);
             // Weight of what was there before: 1 where it is much nearer, 0 where this shape is.
-            let keep = clamp(0.5 + 0.5 * (x - d) / max(k, 0.001), 0.0, 1.0);
-            a = mix(own, a, keep);
+            let keep = clamp(0.5 + 0.5 * (x - gd) / max(k, 0.001), 0.0, 1.0);
+            ga = mix(own, ga, keep);
         }
-        g = max(g, s.glow * clamp(0.5 - x / GLOW_EDGE, 0.0, 1.0));
-        d = smin(d, x, k);
+        glow = max(glow, s.glow * clamp(0.5 - x / GLOW_EDGE, 0.0, 1.0));
+        gd = smin(gd, x, k);
     }
-    return vec3f(d, a, g);
+    if (gd < d) {
+        d = gd;
+        a = ga;
+    }
+    return vec3f(d, a, glow);
 }
 
 fn sample3(tex: texture_2d<f32>, uv_r: vec2f, uv_g: vec2f, uv_b: vec2f) -> vec3f {
@@ -154,7 +189,8 @@ fn sample3(tex: texture_2d<f32>, uv_r: vec2f, uv_g: vec2f, uv_b: vec2f) -> vec3f
     );
 }
 
-const SHADOW_OFFSET: vec2f = vec2f(0.0, 8.0);
+// Matches `bounds::SHADOW_DY_MAX` (the shadow's shift is clamped to it).
+const SHADOW_DY_MAX: f32 = 12.0;
 const SHADOW_REACH: f32 = 28.0;
 
 // The drop shadow's strength (0-1) at `q`: the strongest of what the shapes that cast one
@@ -185,7 +221,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     let d = field.x;
 
     // Far from any glass: plain backdrop.
-    if (d > SHADOW_REACH + SHADOW_OFFSET.y) {
+    if (d > SHADOW_REACH + SHADOW_DY_MAX) {
         return vec4f(base, 1.0);
     }
 
@@ -193,7 +229,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     // the anti-aliased edge), so it isn't evaluated deeper inside.
     var outside = base;
     if (d > -1.0) {
-        let shadow = params.shadow * shadow_at(p - SHADOW_OFFSET);
+        let shadow = params.shadow * shadow_at(p - vec2f(0.0, params.shadow_dy));
         outside = base * (1.0 - 0.5 * shadow);
     }
     if (d >= 1.0) {
@@ -243,6 +279,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     let rim_line = 1.0 - smoothstep(0.0, 2.0, depth);
     let highlight = params.rim * (rim_line * (0.3 + 0.7 * spec) + bend * spec * 0.35);
     glass = glass + vec3f(highlight);
+
+    // Hairline: a 1 px line just inside the edge (the edge of a frosted sheet).
+    if (params.hairline.a > 0.0) {
+        let line = 1.0 - smoothstep(0.0, 1.5, depth);
+        glass = mix(glass, params.hairline.rgb, params.hairline.a * line);
+    }
 
     // Anti-aliased edge.
     let alpha = clamp(0.5 - d, 0.0, 1.0);

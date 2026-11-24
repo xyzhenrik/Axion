@@ -162,6 +162,40 @@ pub enum FlatRole {
     Raised,
 }
 
+/// A plate that backs a glass widget (a [`Surface`](Widget::backing)): painted by the glass's own
+/// node under the same transform as its glass, so it stays glued to the glass's edge through
+/// swell, stretch, drag and drip growth. There is no way to add a plate as a *sibling* of
+/// glass that moves with it; use this (or a plate child inside the glass).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Backing {
+    /// A soft-edged plate under text (a menu's), `blur` logical px of softness.
+    Soft { paint: Paint, opacity: f32, blur: f32 },
+    /// A solid card with the glass's shape (a sheet under a popup, a calm card behind glass).
+    Card { paint: Paint, opacity: f32 },
+}
+
+/// How far apart the members of a merge group still connect (logical px, from the config).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fillet {
+    /// `glass.group_fillet`: buttons and tabs declared a group.
+    Group,
+    /// `glass.bridge_fillet`: a popover and the glass it flows out of.
+    Bridge,
+    /// `glass.lens_fillet`: a held knob's lens and its track.
+    Lens,
+    /// An explicit radius (tests and examples; app code uses the config keys).
+    Px(f32),
+}
+
+/// A set of glass shapes that are allowed to flow into each other: popover and anchor, a
+/// sheet and the glass it opens from, a knob lens and its track, a dragged tab and its bar.
+/// Everything not in one group stays separate. Made by `Ui::new_merge_group`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MergeGroup {
+    pub id: u32,
+    pub fillet: Fillet,
+}
+
 pub struct Widget {
     pub kind: WidgetKind,
     pub background: Background,
@@ -190,17 +224,21 @@ pub struct Widget {
     /// A glass control without an action of its own (the pill around a slider) that is tinted
     /// like the glass buttons beside it, so a row of controls over a video reads as one.
     pub button_tint: bool,
-    /// This glass's own smooth-union radius (logical px) where it flows into the glass drawn
-    /// before it, when wider than `glass.merge_distance` (a popover's bridge to its bar).
-    pub glass_merge: Option<f32>,
-    /// Glass that only joins other glass (a popover's bridge to its bar): it lies over their
-    /// buttons, so the pointer passes through it (its children are still hit); it is no
-    /// surface of its own (see `Ui::glass_at`); and it has no tint of its own, so across it
-    /// the tint blends from the glass it joins.
-    pub join_only: bool,
-    /// Glass that never flows into its neighbours (rows of pills stacked closer than
-    /// `glass.merge_distance`): drawn in a pass of its own that has no smooth union.
-    pub isolated: bool,
+    /// Pressing this glass (a long element: the address field, a tab) only grows it a little
+    /// where it stands: it does not follow the pointer or stretch (iPadOS long press).
+    pub press_in_place: bool,
+    /// A backing plate glued to this glass (see [`Backing`]); drawn in glass mode only (flat
+    /// mode paints the card itself).
+    pub backing: Option<Backing>,
+    /// The merge group of this glass (see [`MergeGroup`]). Glass only ever connects with the
+    /// other members of its own group; with `None` it is a drop of its own, however close its
+    /// neighbours are. Groups are declared with `Ui::new_merge_group`.
+    pub merge_group: Option<MergeGroup>,
+    /// Glass that only joins the other members of its group (a popover's bridge to its bar):
+    /// it lies over their buttons, so the pointer passes through it (its children are still
+    /// hit); it is no surface of its own (see `Ui::glass_at`); and it has no tint of its own,
+    /// so across it the tint blends from the glass it joins.
+    pub bridge: bool,
     /// How a glass background is drawn in flat mode (see [`FlatRole`]); ignored with glass.
     pub flat_role: FlatRole,
     /// Glass that is one element (the toolbar's nav capsule, the address field): pressing any
@@ -267,9 +305,10 @@ impl Widget {
             visual_frame: None,
             glass_density: None,
             button_tint: false,
-            glass_merge: None,
-            join_only: false,
-            isolated: false,
+            press_in_place: false,
+            backing: None,
+            merge_group: None,
+            bridge: false,
             flat_role: FlatRole::Auto,
             press_whole: false,
             hover_fill: true,
@@ -392,21 +431,27 @@ impl Widget {
         self
     }
 
-    /// See [`Widget::glass_merge`].
-    pub fn with_glass_merge(mut self, merge: f32) -> Self {
-        self.glass_merge = Some(merge);
+    /// See [`Widget::press_in_place`].
+    pub fn pressing_in_place(mut self) -> Self {
+        self.press_in_place = true;
+        self
+    }
+
+    /// See [`Widget::backing`].
+    pub fn with_backing(mut self, backing: Backing) -> Self {
+        self.backing = Some(backing);
+        self
+    }
+
+    /// See [`Widget::merge_group`].
+    pub fn with_merge_group(mut self, group: MergeGroup) -> Self {
+        self.merge_group = Some(group);
         self
     }
 
     /// See [`Widget::flat_role`].
     pub fn with_flat_role(mut self, role: FlatRole) -> Self {
         self.flat_role = role;
-        self
-    }
-
-    /// See [`Widget::isolated`].
-    pub fn with_isolated(mut self) -> Self {
-        self.isolated = true;
         self
     }
 
@@ -422,9 +467,9 @@ impl Widget {
         self
     }
 
-    /// See [`Widget::join_only`].
-    pub fn as_join(mut self) -> Self {
-        self.join_only = true;
+    /// See [`Widget::bridge`].
+    pub fn as_bridge(mut self) -> Self {
+        self.bridge = true;
         self
     }
 

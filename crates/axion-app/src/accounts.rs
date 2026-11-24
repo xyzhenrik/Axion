@@ -26,7 +26,7 @@ const WIDTH: f32 = 340.0;
 const RADIUS: f32 = 22.0;
 /// The sheet grows from this size as it appears.
 const START_SCALE: f32 = 0.88;
-const BACKDROP_DIM: f32 = 0.28;
+const BACKDROP_DIM: f32 = 0.231;
 const ERROR: Color = Color::rgb(0xD0362B);
 
 /// A click in the sheet.

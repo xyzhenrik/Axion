@@ -12,9 +12,11 @@ use crate::params::GlassParams;
 use crate::renderer::BLUR_DOWNSAMPLE;
 use crate::shape::GlassShape;
 
+/// Largest downward shift of the drop shadow (`GlassParams::shadow_dy` is clamped to it).
+pub(crate) const SHADOW_DY_MAX: f32 = 12.0;
 /// Distance from the SDF beyond which `glass.wgsl` returns the backdrop untouched
-/// (`SHADOW_REACH + SHADOW_OFFSET.y`).
-const FAR: f32 = 28.0 + 8.0;
+/// (`SHADOW_REACH + shadow_dy`).
+const FAR: f32 = 28.0 + SHADOW_DY_MAX;
 /// Anti-aliasing and rounding slack around every box, in pixels.
 const PAD: f32 = 2.0;
 /// Most regions one layer is split into; more are merged (each costs three small passes).
@@ -117,22 +119,19 @@ fn shape_box(shape: &GlassShape, reach: f32) -> FRect {
     FRect { min: shape.center - ext, max: shape.center + ext }
 }
 
-/// Splits `shapes` into regions. `merge_k` is the widest smooth-union radius in use.
+/// Splits `shapes` into regions. Each shape is padded by its own group's fillet (none when
+/// solo).
 ///
 /// The smooth minimum of any number of fields is never lower than their minimum minus `k`
 /// (each step lowers it by `(k - gap)^2 / 4k` and the gap shrinks the further it is lowered),
 /// so the combined field is within `FAR` only where some shape's own field is within
-/// `FAR + k`.
-pub(crate) fn regions(
-    shapes: &[GlassShape],
-    params: &GlassParams,
-    merge_k: f32,
-    size: (u32, u32),
-) -> Vec<Region> {
+/// `FAR + k` (`k` = the fillet of the group it is in; plain minima add nothing).
+pub(crate) fn regions(shapes: &[GlassShape], params: &GlassParams, size: (u32, u32)) -> Vec<Region> {
     let mut regions: Vec<Region> = Vec::new();
     // Refraction moves the lookup by at most `|refraction| * (1 + dispersion)`.
     let shift = params.refraction.abs() * (1.0 + params.dispersion.abs());
     for shape in shapes {
+        let merge_k = shape.group.map_or(0.0, |g| g.fillet.max(0.0));
         let comp = shape_box(shape, FAR + merge_k).grown(PAD);
         // The frosted backdrop is only used where the shape's own edge is (d < 1).
         let blur = shape_box(shape, 1.0 + merge_k).grown(PAD + shift + 1.0);
@@ -275,7 +274,7 @@ mod tests {
         let size = (2560, 1440);
         let a = GlassShape::circle(Vec2::new(100.0, 100.0), 20.0);
         let b = GlassShape::circle(Vec2::new(2000.0, 1200.0), 20.0);
-        let r = regions(&[a, b], &params, params.merge_smoothness, size);
+        let r = regions(&[a, b], &params, size);
         assert_eq!(r.len(), 2);
         assert!(r.iter().all(|r| r.composite.width() < 300 && r.composite.height() < 300));
     }
@@ -286,7 +285,7 @@ mod tests {
         let shapes: Vec<_> = (0..40)
             .map(|i| GlassShape::circle(Vec2::new(60.0 * i as f32, 50.0 + 3.0 * i as f32), 25.0))
             .collect();
-        let r = regions(&shapes, &params, params.merge_smoothness, (2560, 1440));
+        let r = regions(&shapes, &params, (2560, 1440));
         assert!(r.len() <= MAX_REGIONS);
         for (i, a) in r.iter().enumerate() {
             for b in &r[i + 1..] {
@@ -300,9 +299,9 @@ mod tests {
         let params = GlassParams::default();
         let size = (800, 600);
         let off = GlassShape::circle(Vec2::new(-500.0, -500.0), 20.0);
-        assert!(regions(&[off], &params, 20.0, size).is_empty());
+        assert!(regions(&[off], &params, size).is_empty());
         let edge = GlassShape::circle(Vec2::new(0.0, 0.0), 20.0);
-        let r = regions(&[edge], &params, 20.0, size);
+        let r = regions(&[edge], &params, size);
         assert_eq!(r.len(), 1);
         assert_eq!((r[0].composite.x0, r[0].composite.y0), (0, 0));
     }

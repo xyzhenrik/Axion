@@ -76,17 +76,20 @@ pub struct Quad {
     /// A shadow that is trimmed where its shape lies, so a translucent card above it doesn't
     /// darken.
     pub knockout: bool,
+    /// A plate that backs a glass shape (a menu's soft plate, a card under glass): it must stay
+    /// glued to its glass, see `axion_ui::backing_violations`.
+    pub backing: bool,
 }
 
 impl Quad {
     pub fn fill(rect: Rect, radius: f32, color: [f32; 4]) -> Self {
-        Self { rect, radius, color, softness: 0.0, ring: 0.0, knockout: false }
+        Self { rect, radius, color, softness: 0.0, ring: 0.0, knockout: false, backing: false }
     }
 
     /// CSS-like `box-shadow: 0 offset_y blur color`.
     pub fn shadow(rect: Rect, radius: f32, offset_y: f32, blur: f32, color: [f32; 4]) -> Self {
         let rect = Rect { origin: rect.origin + Vec2::new(0.0, offset_y), size: rect.size };
-        Self { rect, radius, color, softness: blur, ring: 0.0, knockout: false }
+        Self { rect, radius, color, softness: blur, ring: 0.0, knockout: false, backing: false }
     }
 
     /// A shadow for a card that is not drawn under the card's own shape.
@@ -94,9 +97,15 @@ impl Quad {
         Self { knockout: true, ..Self::shadow(rect, radius, offset_y, blur, color) }
     }
 
+    /// The quad is a backing plate of a glass shape (see [`Quad::backing`]).
+    pub fn as_backing(mut self) -> Self {
+        self.backing = true;
+        self
+    }
+
     /// An outline `width` px wide, drawn inside the edge of `rect`.
     pub fn ring(rect: Rect, radius: f32, width: f32, color: [f32; 4]) -> Self {
-        Self { rect, radius, color, softness: 0.0, ring: width.max(0.0), knockout: false }
+        Self { rect, radius, color, softness: 0.0, ring: width.max(0.0), knockout: false, backing: false }
     }
 }
 
@@ -227,18 +236,20 @@ impl Scene<'_> {
                         v2(&mut h, s.stretch);
                         f(&mut h, s.stretch_angle);
                         s.tint_opacity.map(f32::to_bits).hash(&mut h);
-                        s.merge.map(f32::to_bits).hash(&mut h);
+                        s.group.map(|g| (g.id, g.fillet.to_bits())).hash(&mut h);
                         f(&mut h, s.glow);
-                        s.join_only.hash(&mut h);
+                        (s.role == axion_glass::GlassRole::Bridge).hash(&mut h);
+                        f(&mut h, s.shadow);
                     }
                     let p = params;
-                    for v in [p.refraction, p.bezel_width, p.dispersion, p.merge_smoothness, p.frost] {
+                    for v in [p.refraction, p.bezel_width, p.dispersion, p.frost] {
                         f(&mut h, v);
                     }
-                    for v in [p.blur_radius, p.rim, p.shadow] {
+                    for v in [p.blur_radius, p.rim, p.shadow, p.shadow_dy] {
                         f(&mut h, v);
                     }
                     color(&mut h, &p.tint);
+                    color(&mut h, &p.hairline);
                     v2(&mut h, p.light_dir);
                 }
                 Layer::Content(c) => {

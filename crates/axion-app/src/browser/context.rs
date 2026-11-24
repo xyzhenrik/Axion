@@ -164,7 +164,7 @@ impl Browser {
             plane,
             anchor,
             window,
-            Placement::BelowStart,
+            Placement::BelowCentered,
             items,
             None,
         );
@@ -190,7 +190,7 @@ impl Browser {
             plane,
             anchor,
             window,
-            if in_sidebar { Placement::Over } else { Placement::BelowStart },
+            if in_sidebar { Placement::Over } else { Placement::BelowCentered },
             items,
             in_sidebar.then_some(item.node),
         );

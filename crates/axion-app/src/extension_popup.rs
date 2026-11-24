@@ -20,7 +20,9 @@ const RADIUS: f32 = 22.0;
 const PAGE_RADIUS: f32 = 16.0;
 /// Below the anchor at least this far, and beyond the glass merge distance: the card is
 /// never pulled into the toolbar's glass.
-const MIN_GAP: f32 = 14.0;
+/// Clear space between the anchor and the card (the former merge distance + 6, kept so the
+/// layout is unchanged).
+const GAP: f32 = 26.0;
 /// The card stays this far from the window's edges.
 const EDGE: f32 = 8.0;
 /// Space kept between the card and the extensions list.
@@ -87,8 +89,8 @@ impl ExtensionPopupCard {
     }
 
     /// How far below its anchor the card sits.
-    pub fn gap(config: &Config) -> f32 {
-        MIN_GAP.max(config.glass.merge_distance() + 6.0)
+    pub fn gap(_config: &Config) -> f32 {
+        GAP
     }
 
     /// The largest page that fits under `anchor` in a window of `window` (logical px).

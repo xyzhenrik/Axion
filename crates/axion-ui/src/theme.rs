@@ -276,12 +276,13 @@ impl Theme {
             },
             bezel_width: bezel,
             dispersion: m.dispersion * LENS_DISPERSION,
-            merge_smoothness: 0.0,
             frost: 0.0,
             blur_radius: 0.0,
             tint,
             rim: m.rim * LENS_RIM,
             shadow: m.shadow * LENS_SHADOW,
+            shadow_dy: 8.0,
+            hairline: [0.0; 4],
             light_dir: Vec2::new(-0.55, -0.85),
         }
     }
@@ -381,21 +382,36 @@ impl Theme {
         }
     }
 
-    /// The tint strength of `level` (see [`Theme::glass`]).
+    /// Where the glass sits between Transparent (0) and Tinted (1): `glass.tint_amount`.
+    pub fn tint_amount(&self) -> f32 {
+        self.config.glass.tint_amount.clamp(0.0, 1.0)
+    }
+
+    /// A value that is `transparent` at `tint_amount` 0 and 1 at 1, linearly between.
+    fn toward_tinted(&self, transparent: f32) -> f32 {
+        transparent + (1.0 - transparent) * self.tint_amount()
+    }
+
+    /// The tint strength of `level` (see [`Theme::glass`]): the level's opacity, less of it
+    /// towards Transparent.
     pub fn glass_opacity(&self, level: GlassLevel) -> f32 {
         if self.config.glass.reduce_transparency {
             REDUCED_TRANSPARENCY_OPACITY
         } else {
-            pick_level(self.material().opacity, level)
+            let k = self.toward_tinted(self.config.glass.transparent_opacity.clamp(0.0, 1.0));
+            (pick_level(self.material().opacity, level) * k).clamp(0.0, 1.0)
         }
     }
 
-    /// The tint strength of a glass button (see `Glass::button_opacity`).
+    /// The tint strength of a glass button: `glass.button_opacity` at Transparent, up to
+    /// `glass.button_tinted_opacity` at Tinted.
     pub fn glass_button_opacity(&self) -> f32 {
         if self.config.glass.reduce_transparency {
             REDUCED_TRANSPARENCY_OPACITY
         } else {
-            self.config.glass.button_opacity.clamp(0.0, 1.0)
+            let g = &self.config.glass;
+            let (a, b) = (g.button_opacity.clamp(0.0, 1.0), g.button_tinted_opacity.clamp(0.0, 1.0));
+            a + (b - a) * self.tint_amount()
         }
     }
 
@@ -419,15 +435,22 @@ impl Theme {
         let tint = [0, 1, 2].map(|i| base[i] * (1.0 - k) + accent[i] * k);
         let opacity = self.glass_opacity(level);
         let bezel = glass.bezel_width * scale;
+        // Transparent <-> Tinted: the clearer the glass, the less blur and tint and the more
+        // visible lens and rim (one control, see `glass.tint_amount`).
+        let blur_k = self.toward_tinted(glass.transparent_blur.clamp(0.0, 1.0));
+        let refraction_k = self.toward_tinted(glass.transparent_refraction.max(0.0));
+        let rim_k = self.toward_tinted(glass.transparent_rim.max(0.0));
+        let hairline = if self.dark { glass.hairline_dark } else { glass.hairline_light };
         GlassParams {
-            refraction: if glass.reduce_transparency { 0.0 } else { m.refraction * bezel },
+            refraction: if glass.reduce_transparency { 0.0 } else { m.refraction * bezel * refraction_k },
             bezel_width: bezel,
             dispersion: m.dispersion,
-            merge_smoothness: glass.merge_distance * scale,
+            shadow_dy: glass.shadow_dy.max(0.0) * scale,
+            hairline: [0.0, 0.0, 0.0, hairline.clamp(0.0, 1.0)],
             frost: 1.0,
-            blur_radius: pick(m.blur) * scale,
+            blur_radius: pick(m.blur) * scale * if glass.reduce_transparency { 1.0 } else { blur_k },
             tint: [tint[0], tint[1], tint[2], opacity],
-            rim: m.rim,
+            rim: m.rim * rim_k,
             shadow: m.shadow,
             light_dir: Vec2::new(-0.55, -0.85),
         }
