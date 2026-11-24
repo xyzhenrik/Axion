@@ -102,6 +102,7 @@ mod default_browser;
 mod ext_popup;
 mod frame;
 mod import;
+mod internal_pages;
 mod network;
 mod network_popup;
 mod network_requests;
@@ -391,6 +392,8 @@ pub struct Browser {
     now_art: ArtStore,
     mpris: Option<Mpris>,
     memory: MemoryMonitor,
+    /// Axion's own pages (task manager, bookmark manager, flags ...), see `internal_pages.rs`.
+    internal: crate::internal::State,
     lifecycle_checked: Instant,
     session_dirty: bool,
     session_changed: Instant,
@@ -870,6 +873,7 @@ impl Browser {
                 extra_switches: {
                     let mut switches = crate::hardware::chromium_switches(&config.hardware);
                     switches.extend(crate::network::startup_switches(&config.network));
+                    switches.extend(axion_config::flag_switches(&config.internal));
                     switches
                 },
                 extensions_enabled: config.extensions.enabled,
@@ -969,7 +973,9 @@ impl Browser {
                 preview_max_width: config.media.preview_max_width,
             },
         ));
+        let internal = crate::internal::State::new(&config);
         engine.set_internal_pages(Some(Arc::new(crate::media_view::Chain(vec![
+            internal.hub.clone(),
             home.service(),
             media_service.clone(),
             Arc::new(crate::network::NetworkPages),
@@ -1104,6 +1110,7 @@ impl Browser {
             now_playing: None,
             now_art: ArtStore::default(),
             mpris: if config.media.desktop_integration { Mpris::start() } else { None },
+            internal,
             memory: MemoryMonitor::start(Duration::from_secs_f32(
                 config.tabs.check_interval_seconds.max(0.5),
             )),
@@ -1427,6 +1434,8 @@ impl Browser {
     }
 
     fn open_tab(&mut self, url: &str, activate: bool) -> Result<()> {
+        let mapped = self.mapped_chrome_url(url);
+        let url = mapped.as_deref().unwrap_or(url);
         let view = self.engine.create_view(url, self.view_size(), self.private_mode)?;
         let previous = self.tabs.active().map(|t| t.view);
         let mut tab = Tab::new(view, url);
@@ -1604,6 +1613,7 @@ impl Browser {
             self.close_playlist();
         }
         match action {
+            Action::TaskManager => self.open_internal_page(crate::internal::Page::Tasks),
             Action::OpenPlaylist => {
                 if self.playlist_open() {
                     self.close_playlist();
@@ -4111,6 +4121,9 @@ impl Browser {
     }
 
     fn navigate_from_address(&mut self, text: &str) {
+        if self.open_chrome_url(text) {
+            return;
+        }
         let Some(url) = resolve_input(text, &self.config.general.search_url) else { return };
         self.navigate_to(url);
     }
@@ -6296,6 +6309,9 @@ impl Browser {
 
     /// A message from one of Axion's own pages (the engine made sure it came from one).
     fn internal_message(&mut self, view: ViewId, host: &str, message: &str) {
+        if self.internal_pages_message(view, host, message) {
+            return;
+        }
         let Some(tab) = find_tab(&self.tabs, &self.parked, view) else { return };
         if host != "home" || !is_home_url(&tab.url) {
             tracing::debug!(host, "message from an axion:// page that isn't shown");
@@ -7687,6 +7703,8 @@ impl Browser {
                     self.autocomplete_address();
                 }
                 "bookmarks" => self.show_panel(Panel::Bookmarks),
+                // Capture aid: "go:TEXT" commits TEXT as if typed into the address field + Enter.
+                go if go.starts_with("go:") => self.navigate_from_address(&go["go:".len()..]),
                 "settings" => self.run(Action::OpenSettings),
                 // Capture aids for the updater: Settings › About (and checking), the install
                 // asking for confirmation, and answering it.

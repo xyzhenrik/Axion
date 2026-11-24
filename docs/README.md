@@ -28,6 +28,7 @@ These pages explain what it can do and, above all, what each setting does.
 | [Appearance and Liquid Glass](features/appearance-and-glass.md) | Themes, accent colours, glass or flat, layout options. |
 | [Chrome extensions](features/extensions.md) | Installing Manifest V3 extensions (Chrome Web Store, `.crx`, folder), permissions, updates, limits. |
 | [Developer tools](features/developer-tools.md) | F12, view source, Inspect. |
+| [Internal pages](features/internal-pages.md) | Task manager, bookmark manager, flags, extensions manager, `chrome://` addresses. |
 | [Hardware acceleration](features/hardware-acceleration.md) | Graphics card and video decoding options. |
 | [Updates](features/updates.md) | How Axion finds and installs new versions. |
 

@@ -7,6 +7,7 @@
 //! the default — and both are reloaded live when edited.
 
 mod color;
+mod flags;
 mod keymap;
 mod schema;
 mod store;
@@ -14,6 +15,8 @@ mod watch;
 mod window_state;
 
 pub use color::{ACCENT_SWATCHES, Color};
+pub use flags::{CATALOG as FLAG_CATALOG, Change as FlagChange, Flag, FlagState, Internal};
+pub use flags::{parse_raw_switches, raw_switch_allowed, switches as flag_switches};
 pub use keymap::{Action, Chord, Key, Keymap, KeymapConflict, Modifiers};
 pub use schema::*;
 pub use store::{ConfigPaths, load_config, load_keymap, save_config};

@@ -7,6 +7,7 @@
 //! engine (e.g. Servo) can be added behind the same trait.
 
 pub mod cef;
+pub mod components;
 mod context_menu;
 pub mod download;
 mod input;
@@ -417,6 +418,12 @@ pub trait Engine {
     fn set_audio_muted(&mut self, view: ViewId, muted: bool);
     /// Pauses a hidden view completely (no JavaScript, timers or loading) or resumes it.
     fn set_frozen(&mut self, view: ViewId, frozen: bool);
+    /// The name the view's renderer process gives its main thread (`/proc/<pid>/comm`), so the
+    /// task manager can tell which process shows the page. `None` where the backend has no such
+    /// processes.
+    fn process_marker(&self, _view: ViewId) -> Option<String> {
+        None
+    }
     /// Closes the view's page to free its memory, keeping its URL and last frame (still
     /// returned by [`Engine::frame`]). [`Engine::restore`] loads it again.
     fn discard(&mut self, view: ViewId);

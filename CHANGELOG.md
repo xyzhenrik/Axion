@@ -2,7 +2,16 @@
 
 ## Unreleased
 
-(nothing yet)
+### New
+- **Internal pages and managers**: a task manager (Shift+Esc, `axion://tasks/`) with memory and CPU per
+  tab and process and End process; a bookmark manager (`axion://bookmarks/`: folders, search, add,
+  edit, delete, export); a flags page (`axion://flags/`: curated Chromium experiments, raw switches,
+  relaunch); an extensions manager (`axion://extensions/`: permissions, site access, shortcuts,
+  on/off, options, remove, install); a keyboard shortcuts page; About and Components pages with the
+  Widevine status. Chrome's `chrome://settings`, `history`, `downloads`, `bookmarks`, `extensions`,
+  `flags`, `version`, `components` and `newtab` open Axion's own pages, and the Chromium diagnostic
+  pages that work (`chrome://gpu`, `net-export`, `webrtc-internals` ...) are let through
+  (`[internal]`). See docs/features/internal-pages.md.
 
 ## 0.4.1
 

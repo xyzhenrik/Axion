@@ -75,8 +75,10 @@ changes. The names in the last column are what you use in `keymap.toml` (see
 | Developer tools | F12, Ctrl+Shift+I | `devtools` |
 | Developer console | Ctrl+Shift+J | `devtools_console` |
 | View source | Ctrl+U | `view_source` |
+| Task manager (memory and CPU per tab, end process) | Shift+Esc | `task_manager` |
 
-These only work while **Developer tools** is on in **Settings > General**.
+The first three only work while **Developer tools** is on in **Settings > General**. The task manager
+is described in [Internal pages](features/internal-pages.md).
 
 ## Window
 

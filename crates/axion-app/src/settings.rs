@@ -4758,7 +4758,7 @@ pub fn segmented(ui: &mut Ui, parent: NodeId, options: &[(&str, ActionId)], curr
 const SEGMENTED_HEIGHT: f32 = 36.0;
 const SEGMENTED_INSET: f32 = 3.0;
 
-fn shortcut_actions() -> Vec<KeyAction> {
+pub(crate) fn shortcut_actions() -> Vec<KeyAction> {
     use KeyAction::*;
     vec![
         NewTab,
@@ -4799,6 +4799,7 @@ fn shortcut_actions() -> Vec<KeyAction> {
         DevTools,
         DevToolsConsole,
         ViewSource,
+        TaskManager,
         MediaPlayPause,
         MediaSeekBack,
         MediaSeekForward,
@@ -4825,7 +4826,7 @@ pub(crate) fn shortcut_group(action: KeyAction) -> &'static str {
         BookmarkPage | ShowBookmarks | ShowHistory | OpenPlaylist | PlaylistAdd | OpenPasswords
         | ToggleSidebar => tr("Panels"),
         Lock | ToggleNetwork => tr("Privacy"),
-        DevTools | DevToolsConsole | ViewSource => tr("Developer"),
+        DevTools | DevToolsConsole | ViewSource | TaskManager => tr("Developer"),
         OpenSettings | ContextMenu | CommandPalette | ToggleFullscreen | Quit | CloseWindow
         | MinimizeWindow | ToggleMaximize => tr("Window"),
         _ => tr("Media (fullscreen video)"),
@@ -4886,6 +4887,7 @@ fn shortcut_source_name(action: KeyAction) -> &'static str {
         DevTools => tr_mark("Developer tools"),
         DevToolsConsole => tr_mark("Developer console"),
         ViewSource => tr_mark("View source"),
+        TaskManager => tr_mark("Task manager"),
         Print => tr_mark("Print or save as PDF"),
         Screenshot => tr_mark("Screenshot"),
         MediaPlayPause => tr_mark("Media play pause"),
