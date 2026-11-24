@@ -544,6 +544,19 @@ pub enum FaviconContrast {
     Invert,
 }
 
+/// Which tile of the Axion app icon the window shows (`appearance.app_icon`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AppIconStyle {
+    /// Follows Axion's own appearance: light tile in the light chrome, dark tile in the dark chrome.
+    #[default]
+    Auto,
+    /// Always the light tile.
+    Light,
+    /// Always the dark tile.
+    Dark,
+}
+
 /// How the window tint is picked from the page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -601,6 +614,11 @@ pub struct Appearance {
     pub tint_min_coverage: f32,
     /// `extreme` mode: use the page's `theme-color` when it has one, instead of the measured colour.
     pub tint_prefer_theme_color: bool,
+    /// Which tile of the app icon the window (and the About page / welcome tour) shows: `auto`
+    /// follows Axion's appearance, `light` or `dark` pins it. The window icon only changes
+    /// where the platform allows it (X11, Windows, macOS); on Wayland the compositor reads the
+    /// icon from the installed `.desktop` file (the light tile) and it cannot differ per window.
+    pub app_icon: AppIconStyle,
 }
 
 impl Default for Appearance {
@@ -622,6 +640,7 @@ impl Default for Appearance {
             tint_top_region: 0.25,
             tint_min_coverage: 0.03,
             tint_prefer_theme_color: false,
+            app_icon: AppIconStyle::Auto,
         }
     }
 }
@@ -3401,6 +3420,7 @@ mod tests {
         let a = &c.appearance;
         assert_eq!(a.tint_mode, TintMode::Neutral);
         assert!(!a.tint_from_page && !a.adapt_to_page);
+        assert_eq!(a.app_icon, AppIconStyle::Auto);
         assert_eq!(a.theme, ThemeMode::Auto);
         // Apple's system greys, never pure white or black.
         assert_eq!(c.colors.light.ground, Color::rgb(0xF2F2F7));

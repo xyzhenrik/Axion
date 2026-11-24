@@ -1,44 +1,63 @@
 #!/usr/bin/env bash
-# Regenerates the app icon set from assets/icons/source/axion-logo-globe.png (ImageMagick).
-#   assets/icons/axion.png                      1024 px master (square, transparent)
-#   assets/icons/hicolor/<n>x<n>/apps/axion.png 16 .. 512
-#   assets/icons/hicolor/scalable/apps/axion.svg  the master embedded in an SVG wrapper
-# Run from the repository root. The logo is a transparent globe (not square): it is trimmed, centred on a square
-# canvas and scaled, never masked.
+# Regenerates the app icon set (librsvg's rsvg-convert + ImageMagick). The "A" is one polygon; colours are the
+# Apple greys: dark mode = white A on #2C2C2E, light mode = #2C2C2E A on #F2F2F7.
+# The LIGHT tile is the default app icon (installed set, master); the dark tile is what Axion switches to when
+# its own appearance is dark (crates/axion-app/src/app_icon.rs, `appearance.app_icon`).
+#   assets/icons/axion.png                        1024 px master: light tile (the installed app icon)
+#   assets/icons/axion-dark.png                   1024 px dark tile
+#   assets/icons/axion-dark-256.png               256 px dark tile (embedded in the binary)
+#   assets/icons/axion-transparent.png           white A, no tile (for dark surfaces)
+#   assets/icons/axion-transparent-dark.png       dark-grey A, no tile (for light surfaces)
+#   assets/icons/hicolor/<n>x<n>/apps/axion.png   16 .. 512 (light tile), scalable/apps/axion.svg
+#   assets/icons/source/*.svg                     the four vector sources
+#   assets/icons/hires/                           4096 px masters
+# Run from the repository root.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-src=assets/icons/source/axion-logo-globe.png
+src=assets/icons/source
 out=assets/icons
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+GLYPH='<polygon points="81,34 86,34 135,123 107,123 73,100 59,123 31,123 57,77 90,99 71,56"/>'
+GREY=#2C2C2E; WHITE=#FFFFFF; LIGHT=#F2F2F7
 
-# Trim the transparent margin (alpha above ~2 %, so faint haze does not widen the box).
-box=$(magick "$src" -alpha extract -threshold 2% -format '%@' info:)
-magick "$src" -crop "$box" +repage "$tmp/trim.png"
-
-# fit <percent of the canvas the tile's long side fills> <size> <file>
-fit() {
-  local pct=$1 size=$2 file=$3 inner
-  inner=$((size * pct / 100))
-  magick "$tmp/trim.png" -filter Lanczos -resize "${inner}x${inner}" -background none \
-    -gravity center -extent "${size}x${size}" "$file"
+tile() { # tile <bg> <fg> <file>
+  cat > "$3" <<SVG
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <rect x="64" y="64" width="896" height="896" rx="212" fill="$1"/>
+  <g fill="$2" transform="translate(512 520) scale(5.0) translate(-83 -78.5)">$GLYPH</g>
+</svg>
+SVG
 }
+bare() { # bare <fg> <file>
+  cat > "$2" <<SVG
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <g fill="$1" transform="translate(512 520) scale(5.4) translate(-83 -78.5)">$GLYPH</g>
+</svg>
+SVG
+}
+rm -f "$src"/axion-a-*.svg "$out"/axion-light.png
+tile "$GREY" "$WHITE" "$src/axion-tile-dark.svg"
+tile "$LIGHT" "$GREY" "$src/axion-tile-light.svg"
+bare "$WHITE" "$src/axion-transparent-white.svg"
+bare "$GREY" "$src/axion-transparent-dark.svg"
 
-fit 92 1024 "$out/axion.png"
-for n in 512 256 128 64 48; do
-  magick "$out/axion.png" -filter Lanczos -resize "${n}x${n}" -unsharp 0x0.6+0.5+0.02 \
-    "$out/hicolor/${n}x${n}/apps/axion.png"
+png() { rsvg-convert -w "$2" -h "$2" "$1" -o "$3"; }
+png "$src/axion-tile-light.svg" 1024 "$out/axion.png"
+png "$src/axion-tile-dark.svg" 1024 "$out/axion-dark.png"
+png "$src/axion-tile-dark.svg" 256 "$out/axion-dark-256.png"  # embedded for the dark window icon
+png "$src/axion-transparent-white.svg" 1024 "$out/axion-transparent.png"
+png "$src/axion-transparent-dark.svg" 1024 "$out/axion-transparent-dark.png"
+for n in 512 256 128 64 48 32 24 16; do
+  mkdir -p "$out/hicolor/${n}x${n}/apps"
+  png "$src/axion-tile-light.svg" "$n" "$out/hicolor/${n}x${n}/apps/axion.png"
 done
-# Tiny sizes: the tile fills the canvas and gets more sharpening, so the globe stays readable.
-for n in 32 24 16; do
-  magick "$tmp/trim.png" -filter Lanczos -resize "${n}x${n}" -background none -gravity center \
-    -extent "${n}x${n}" -unsharp 0x0.8+0.8+0.02 "$out/hicolor/${n}x${n}/apps/axion.png"
-done
-for f in "$out"/hicolor/*/apps/axion.png "$out/axion.png"; do
+mkdir -p "$out/hicolor/scalable/apps"
+cp "$src/axion-tile-light.svg" "$out/hicolor/scalable/apps/axion.svg"
+for f in "$out"/hicolor/*/apps/axion.png "$out"/axion*.png; do
   magick "$f" -strip -define png:compression-level=9 "PNG32:$f"
 done
 
-b64=$(magick "$out/axion.png" -resize 512x512 -strip -define png:compression-level=9 png:- | base64 -w0)
-cat > "$out/hicolor/scalable/apps/axion.svg" <<EOF
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512" viewBox="0 0 512 512"><image width="512" height="512" xlink:href="data:image/png;base64,$b64"/></svg>
-EOF
+# 4096 px masters for print/marketing (the SVG sources are resolution independent).
+mkdir -p "$out/hires"
+for v in tile-dark tile-light transparent-white transparent-dark; do
+  rsvg-convert -w 4096 -h 4096 "$src/axion-$v.svg" -o "$out/hires/axion-$v-4096.png"
+done

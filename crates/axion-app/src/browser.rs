@@ -349,8 +349,11 @@ pub struct Browser {
     update_progress_tick: u32,
     /// Where the install stood when the About page was last drawn.
     update_phase: Phase,
-    /// The app icon as a texture for the About page (made when first needed).
+    /// The app icon as a texture for the About page (made when first needed, per tile).
     about_icon: Option<crate::home::Image>,
+    /// The tile the window icon, About page and welcome tour show now (`appearance.app_icon`
+    /// and the effective light/dark of the chrome).
+    app_icon: crate::app_icon::Variant,
     tooltip: Tooltip,
     /// The bubble that shows where the hovered link leads.
     link_preview: LinkPreview,
@@ -762,7 +765,9 @@ impl Browser {
         tracing::info!(?size, restored = ?placement.as_ref().map(|p| p.position), maximized = saved_window.maximized, "opening the window");
         let mut attributes = Window::default_attributes()
             .with_title("Axion")
-            .with_window_icon(crate::app_icon::window_icon())
+            .with_window_icon(crate::app_icon::window_icon(crate::app_icon::Variant::startup(
+                config.appearance.app_icon,
+            )))
             .with_inner_size(winit::dpi::LogicalSize::<f64>::from(size))
             .with_min_inner_size(winit::dpi::LogicalSize::new(480.0, 360.0))
             // Custom decorations: no title bar from the desktop (Axion draws the window buttons)
@@ -1150,6 +1155,7 @@ impl Browser {
             update_progress_tick: 0,
             update_phase: Phase::Idle,
             about_icon: None,
+            app_icon: crate::app_icon::Variant::startup(config.appearance.app_icon),
             tooltip,
             link_preview,
             panel_query: String::new(),
@@ -1369,6 +1375,7 @@ impl Browser {
         browser.start_default_browser_check();
         browser.playlist_start();
         browser.engine.set_color_scheme(browser.dark);
+        browser.sync_app_icon();
         if restore && saved_window.fullscreen {
             browser.set_presentation(true);
         }
@@ -6210,7 +6217,7 @@ impl Browser {
     /// Gives Settings the current update state (and the badge on the account button).
     fn sync_about(&mut self) {
         if self.about_icon.is_none() {
-            self.about_icon = crate::app_icon::image().map(|icon| self.avatars.upload(&icon));
+            self.about_icon = crate::app_icon::image(self.app_icon).map(|icon| self.avatars.upload(&icon));
         }
         let info = self.updater.about(&self.config, self.about_icon.clone());
         self.settings.set_about(&mut self.ui, info);
@@ -6632,6 +6639,7 @@ impl Browser {
         if dark != self.dark {
             self.dark = dark;
             self.ui.set_theme(Theme::new(&self.config, dark || self.private_mode));
+            self.sync_app_icon();
         }
     }
 
@@ -6873,6 +6881,24 @@ impl Browser {
         self.update_lock();
         // Private browsing is always dark, like Safari's.
         self.ui.set_theme(Theme::new(&self.config, self.dark || self.private_mode));
+        self.sync_app_icon();
+    }
+
+    /// Shows the app icon tile that matches the chrome (`appearance.app_icon`): the window icon
+    /// where the platform lets a window change it (X11, Windows, macOS; on Wayland winit has no
+    /// window icon and the compositor keeps the installed light tile) and the in-app pictures.
+    fn sync_app_icon(&mut self) {
+        let variant = crate::app_icon::Variant::pick(self.config.appearance.app_icon, self.dark);
+        if variant == self.app_icon {
+            return;
+        }
+        self.app_icon = variant;
+        self.window.set_window_icon(crate::app_icon::window_icon(variant));
+        // The About page makes its texture again from the new tile.
+        self.about_icon = None;
+        if let Some(icon) = crate::app_icon::image(variant) {
+            self.onboarding.set_icon(Some(self.avatars.upload(&icon)));
+        }
     }
 
     // ---- window events ----

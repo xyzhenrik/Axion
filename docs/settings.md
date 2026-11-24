@@ -131,6 +131,7 @@ How Axion looks. See [Appearance and Liquid Glass](features/appearance-and-glass
 | **Accent colour** | The colour of selections, focus rings and primary buttons. Six swatches. | Blue | `appearance.accent` (a colour such as `"#2E6BFF"`) |
 | **Icon weight** | The line thickness of icons: **Regular**, **Medium** or **Bold**. | Medium | `appearance.icon_stroke_light`, `appearance.icon_stroke_dark` |
 | **Favicon contrast** (config only) | What happens to website icons that would be hard to see on the current bar (for example a black icon on the dark bar): `invert` flips single-colour icons, `backing` puts them on a light or dark tile, `off` leaves them as they are. | `invert` | `appearance.favicon_contrast` |
+| **App icon** (config only) | Which tile of the Axion icon the window, About page and welcome tour show: `auto` follows Axion's light or dark appearance, `light` and `dark` pin it. Changes the window icon live on X11, Windows and macOS only; see [app-icon.md](app-icon.md). | `auto` | `appearance.app_icon` (`auto`, `light`, `dark`) |
 | **Light or dark chrome to match the page** | Switches the toolbar between light and dark to match the page's top edge. Off: it follows **Appearance** only. | Off | `appearance.adapt_to_page` |
 | **Text size** | Scales all of Axion's own text. 85 to 130 %. Web pages have their own zoom (Ctrl++, Ctrl+-). | 100 % | `appearance.text_scale` |
 | **Page corner radius** | How round the corners of the page card are. 0 to 24 px. | 10 px | `layout.page_corner_radius` |
