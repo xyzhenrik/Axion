@@ -4,6 +4,15 @@
 
 ### New
 - **Tab hand-off between windows**: a tab dragged out of its window keeps its address, title, back/forward history, scroll position, zoom, pinned and muted state. Dropped on another Axion window of the account it is adopted there at the drop position (dropped back on its own window it just reorders); dropped on nothing it opens in a new window with that state. The source tab closes only after the receiver acknowledged, so a failed hand-off never loses or duplicates a tab. The page reloads (restored, not moved live); needs X11/XWayland drops. Config: `tabs.drag_handoff*`.
+- **Internal pages and managers**: a task manager (Shift+Esc, `axion://tasks/`) with memory and CPU per
+  tab and process and End process; a bookmark manager (`axion://bookmarks/`: folders, search, add,
+  edit, delete, export); a flags page (`axion://flags/`: curated Chromium experiments, raw switches,
+  relaunch); an extensions manager (`axion://extensions/`: permissions, site access, shortcuts,
+  on/off, options, remove, install); a keyboard shortcuts page; About and Components pages with the
+  Widevine status. Chrome's `chrome://settings`, `history`, `downloads`, `bookmarks`, `extensions`,
+  `flags`, `version`, `components` and `newtab` open Axion's own pages, and the Chromium diagnostic
+  pages that work (`chrome://gpu`, `net-export`, `webrtc-internals` ...) are let through
+  (`[internal]`). See docs/features/internal-pages.md.
 
 ## 0.4.1
 

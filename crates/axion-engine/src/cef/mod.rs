@@ -9,6 +9,7 @@ mod dialogs;
 mod dmabuf;
 mod download;
 mod drag;
+mod flags;
 mod gpu;
 mod history;
 mod input;
@@ -19,6 +20,7 @@ mod paste;
 mod permission;
 mod request;
 mod prefs;
+mod processes;
 mod schedule;
 mod scheme;
 mod settle;
@@ -34,6 +36,7 @@ use std::time::{Duration, Instant};
 use cef::*;
 
 pub use gpu::render_node_for;
+pub use processes::{browser_of_marker, marker, terminate_process};
 pub use schedule::{RelaunchHandler, Waker};
 pub use stats::Counters;
 
@@ -84,6 +87,10 @@ wrap_app! {
             Some(BrowserProcessHandlerBuilder::new(schedule))
         }
 
+        fn render_process_handler(&self) -> Option<RenderProcessHandler> {
+            Some(processes::RendererHandlerBuilder::new())
+        }
+
         fn on_register_custom_schemes(&self, registrar: Option<&mut SchemeRegistrar>) {
             if let Some(registrar) = registrar {
                 scheme::register_scheme(registrar);
@@ -131,6 +138,11 @@ wrap_app! {
                 command_line.append_switch(Some(&"use-fake-device-for-media-stream".into()));
             }
             for (name, value) in &self.flags.extra_switches {
+                if flags::is_feature_list(name) {
+                    // The flags page's features join the ones Axion turns on itself.
+                    flags::append_feature_switch(command_line, name, value.as_deref().unwrap_or_default());
+                    continue;
+                }
                 match value {
                     Some(value) => command_line
                         .append_switch_with_value(Some(&name.as_str().into()), Some(&value.as_str().into())),
@@ -892,6 +904,10 @@ impl Engine for CefEngine {
         params.set_string(Some(&"state".into()), Some(&state.into()));
         // Id 0: CEF assigns one; the result isn't needed.
         host.execute_dev_tools_method(0, Some(&"Page.setWebLifecycleState".into()), Some(&mut params));
+    }
+
+    fn process_marker(&self, view: ViewId) -> Option<String> {
+        self.browser(view).map(|b| processes::marker(b.identifier()))
     }
 
     fn set_page_script(&mut self, script: Option<String>) {

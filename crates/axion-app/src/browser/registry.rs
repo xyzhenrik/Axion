@@ -266,7 +266,7 @@ impl Browser {
         }
     }
 
-    fn open_settings_page(&mut self, category: Category) {
+    pub(super) fn open_settings_page(&mut self, category: Category) {
         self.settings.set_category(category);
         if self.settings.is_open() {
             self.refresh_settings();

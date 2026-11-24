@@ -51,7 +51,7 @@ pub fn system_memory() -> Option<u64> {
     kilobytes(&text, "MemTotal:").map(|kb| kb * 1024)
 }
 
-fn kilobytes(text: &str, key: &str) -> Option<u64> {
+pub(crate) fn kilobytes(text: &str, key: &str) -> Option<u64> {
     let line = text.lines().find(|l| l.starts_with(key))?;
     line[key.len()..].split_whitespace().next()?.parse().ok()
 }
@@ -91,7 +91,7 @@ fn process_tree_pss(root: u32) -> Option<u64> {
 
 /// The parent pid from `/proc/<pid>/stat` ("pid (comm) state ppid …"; comm may contain spaces
 /// and parentheses, so parse after the last ')').
-fn parent_of(stat: &str) -> Option<u32> {
+pub(crate) fn parent_of(stat: &str) -> Option<u32> {
     let rest = &stat[stat.rfind(')')? + 1..];
     rest.split_whitespace().nth(1)?.parse().ok()
 }

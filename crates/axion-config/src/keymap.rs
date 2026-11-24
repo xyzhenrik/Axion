@@ -90,6 +90,8 @@ pub enum Action {
     Print,
     /// The screenshot tool.
     Screenshot,
+    /// The task manager page: memory and CPU per tab and process, End process.
+    TaskManager,
     Quit,
     /// Closes the window (what its close button does).
     CloseWindow,
@@ -183,6 +185,7 @@ const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::ViewSource, "view_source"),
     (Action::Print, "print"),
     (Action::Screenshot, "screenshot"),
+    (Action::TaskManager, "task_manager"),
     (Action::Quit, "quit"),
     (Action::CloseWindow, "close_window"),
     (Action::MinimizeWindow, "minimize_window"),
@@ -473,6 +476,7 @@ fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
     bind(Action::ViewSource, &["Ctrl+U"]);
     bind(Action::Print, &["Ctrl+P"]);
     bind(Action::Screenshot, &["Ctrl+Shift+S"]);
+    bind(Action::TaskManager, &["Shift+Escape"]);
     bind(Action::Quit, &["Ctrl+Q"]);
     bind(Action::CloseWindow, &["Ctrl+Shift+W"]);
     bind(Action::MediaPlayPause, &["Space", "K"]);
@@ -517,6 +521,15 @@ mod tests {
         assert_eq!(keymap.action_for(&chord("Shift+F10")), Some(Action::ContextMenu));
         assert_eq!(chord("Menu").to_string(), "ContextMenu");
         assert_eq!("context_menu".parse::<Action>().ok(), Some(Action::ContextMenu));
+    }
+
+    #[test]
+    fn shift_escape_opens_the_task_manager() {
+        let keymap = Keymap::default();
+        assert_eq!(keymap.action_for(&chord("Shift+Esc")), Some(Action::TaskManager));
+        assert_eq!("task_manager".parse::<Action>().ok(), Some(Action::TaskManager));
+        // The plain Escape of the media keys is not taken.
+        assert_eq!(keymap.action_for(&chord("Escape")), Some(Action::MediaFullscreen));
     }
 
     #[test]

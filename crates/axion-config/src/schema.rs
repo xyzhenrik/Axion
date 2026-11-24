@@ -50,6 +50,7 @@ pub struct Config {
     pub extensions: Extensions,
     pub security: crate::Security,
     pub preferences: crate::Preferences,
+    pub internal: crate::Internal,
 }
 
 /// Importing bookmarks and history from other browsers (Settings › Data & Downloads).
