@@ -579,7 +579,12 @@ impl CefEngine {
                     ctx: ctx.clone(),
                 },
             );
-            events.push(EngineEvent::PopupOpened { view: ctx.view, opener: popup.opener, url: popup.url });
+            events.push(EngineEvent::PopupOpened {
+                view: ctx.view,
+                opener: popup.opener,
+                url: popup.url,
+                document_pip: popup.document_pip,
+            });
         }
     }
 

@@ -2706,6 +2706,15 @@ pub struct Media {
     /// Width (logical px) of a fresh PiP window (the video fits a square of this side) when no
     /// size is remembered.
     pub pip_default_width: f32,
+    /// A site's own `video.requestPictureInPicture()` (its PiP button) opens Axion's Picture in
+    /// Picture window. Off: the page's request fails as in a browser without PiP.
+    pub page_pip: bool,
+    /// A site's own Document Picture-in-Picture window (TikTok's mini player, web-app players)
+    /// is shown as a floating Axion window above all others. Off: it opens as a tab.
+    pub document_pip: bool,
+    /// Size (logical px) of that window when the page asks for none.
+    pub document_pip_width: f32,
+    pub document_pip_height: f32,
     /// Widest the PiP window can be made (logical px).
     pub pip_max_width: f32,
     /// The PiP window never grows beyond this share of its monitor (0.1-1), either way.
@@ -2837,6 +2846,10 @@ impl Default for Media {
             pip_aspect_live_seconds: None,
             pip_resize_idle_seconds: 0.5,
             pip_default_width: 480.0,
+            page_pip: true,
+            document_pip: true,
+            document_pip_width: 420.0,
+            document_pip_height: 300.0,
             pip_max_width: 1280.0,
             pip_max_screen_fraction: 0.9,
             pip_control_scale: 1.3,

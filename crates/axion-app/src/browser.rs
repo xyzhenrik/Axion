@@ -34,6 +34,7 @@ use crate::circuit_popover::CircuitPopover;
 use crate::click_probe;
 use crate::context_menu::ContextMenus;
 use crate::desktop::DesktopTheme;
+use crate::doc_pip::{DocPipOutcome, DocPipWindow};
 use crate::downloads::{self, Downloads, List};
 use crate::downloads_popover::{DownloadsAction, DownloadsPopover};
 use crate::dropdown::Dropdown;
@@ -224,7 +225,7 @@ const PANEL_SEARCH_LIMIT: usize = 1000;
 const CLEAR_HISTORY: &str = tr_mark("Clear History…");
 const CLEAR_HISTORY_CONFIRM: &str = tr_mark("Click Again to Clear");
 /// Pixels per wheel notch.
-const LINE_SCROLL: f32 = 100.0;
+pub(crate) const LINE_SCROLL: f32 = 100.0;
 /// Slide anchors (see `Browser::slide_anchor`): the frame's right edge or its middle stays on
 /// the page rectangle's.
 const SLIDE_ANCHOR_STILL: f32 = 1.0;
@@ -389,6 +390,8 @@ pub struct Browser {
     captured_frames: Vec<image::RgbaImage>,
     /// Picture in Picture (made with the first one; its window only exists while PiP is on).
     pip: Option<PipWindow>,
+    /// A site's own Document Picture-in-Picture window (its popup view), while one is open.
+    doc_pip: Option<DocPipWindow>,
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     site_click: Option<SiteClick>,
@@ -1006,6 +1009,7 @@ impl Browser {
                 keep_seconds: config.media.now_playing_keep_seconds,
                 detect_previews: config.media.detect_previews,
                 preview_max_width: config.media.preview_max_width,
+                page_pip: config.media.page_pip,
             },
         ));
         engine.set_internal_pages(Some(Arc::new(crate::media_view::Chain(vec![
@@ -1137,6 +1141,7 @@ impl Browser {
             ),
             captured_frames: Vec::new(),
             pip: None,
+            doc_pip: None,
             instance,
             adapter: adapter.clone(),
             site_click: None,
@@ -1418,7 +1423,13 @@ impl Browser {
 
     /// A page opened a window that keeps its opener (a sign-in popup): it becomes the next tab
     /// and is shown, as the click that opened it asked for.
-    fn popup_opened(&mut self, view: ViewId, opener: ViewId, url: &str) {
+    fn popup_opened(&mut self, view: ViewId, opener: ViewId, url: &str, document_pip: Option<Vec2>) {
+        if let Some(asked) = document_pip.filter(|_| self.config.media.document_pip)
+            && find_tab(&self.tabs, &self.parked, opener).is_some()
+        {
+            self.start_doc_pip(view, opener, asked);
+            return;
+        }
         let Some(private) = find_tab(&self.tabs, &self.parked, opener).map(|t| t.private) else {
             self.engine.close_view(view);
             return;
@@ -1441,6 +1452,11 @@ impl Browser {
     /// A popup closed itself (`window.close()`, as sign-in windows do when they are done):
     /// its tab goes, and the page that opened it is shown again.
     fn popup_closed(&mut self, view: ViewId) {
+        if self.doc_pip.as_ref().is_some_and(|d| d.view == view) {
+            // The page closed its own window (`pipWindow.close()`).
+            self.end_doc_pip(false);
+            return;
+        }
         let Some(index) = self.tabs.index_of(view) else { return };
         let Some(opener) = self.tabs.all()[index].opener else { return };
         let was_active = index == self.tabs.active_index();
@@ -2401,6 +2417,7 @@ impl Browser {
                 }
                 self.update_now_playing();
             }
+            axion_media::Message::PictureInPicture { id, on } => self.page_pip_request(view, &id, on),
             axion_media::Message::Probe(state) => tracing::info!(%state, "media probe"),
             axion_media::Message::Failure { code, message } => {
                 self.playlist_view_failed(view, &code, &message)
@@ -2689,9 +2706,42 @@ impl Browser {
         }
     }
 
+    /// A page's own Picture-in-Picture button (`video.requestPictureInPicture()`, or
+    /// `document.exitPictureInPicture()` with `on` false) asks for Axion's PiP window.
+    fn page_pip_request(&mut self, view: ViewId, id: &str, on: bool) {
+        let mine = self
+            .pip
+            .as_ref()
+            .is_some_and(|p| p.view == Some(view) && p.player.as_ref().is_some_and(|pl| pl.id == id));
+        if !on {
+            if mine {
+                self.end_pip(view, None, false);
+            }
+            return;
+        }
+        if !self.config.media.page_pip || mine || find_tab(&self.tabs, &self.parked, view).is_none() {
+            return;
+        }
+        let player = self.media_of(view).and_then(|(media, _)| media.get(id).cloned());
+        match player {
+            Some(player) if player.kind == axion_media::Kind::Video => self.start_pip(view, player),
+            _ => tracing::debug!(
+                id,
+                "ignored a page's Picture in Picture request for something that is no video"
+            ),
+        }
+    }
+
     fn start_pip(&mut self, view: ViewId, player: axion_media::Player) {
         if let Some(old) = self.pip_view().filter(|&v| v != view) {
             self.end_pip(old, None, false);
+        }
+        // The page's own state follows (`pictureInPictureElement`, `enterpictureinpicture`).
+        if !self.is_playback_view(view) {
+            self.media_command(
+                view,
+                &axion_media::Command::new(&player.id, axion_media::Action::PipState(true)),
+            );
         }
         if self.chrome.page_fullscreen() {
             let leave = axion_media::Command::new(&player.id, axion_media::Action::Fullscreen(false));
@@ -2731,8 +2781,87 @@ impl Browser {
         self.pip.as_ref().and_then(|p| p.view)
     }
 
-    /// Opens windows that need the event loop (the PiP window).
+    /// A page opened its Document Picture-in-Picture window (`view`): it floats in a window
+    /// of Axion's, opened from the event loop (`sync_windows`).
+    fn start_doc_pip(&mut self, view: ViewId, opener: ViewId, asked: Vec2) {
+        // One at a time, like the browser's own.
+        self.end_doc_pip(true);
+        tracing::info!(?view, ?opener, ?asked, "Document Picture-in-Picture window");
+        self.doc_pip = Some(DocPipWindow::new(&self.device, &self.queue, &self.config, view, opener, asked));
+    }
+
+    /// Ends the Document PiP window; `close_view` also closes the page's window.
+    fn end_doc_pip(&mut self, close_view: bool) {
+        let Some(mut pip) = self.doc_pip.take() else { return };
+        pip.hide();
+        if close_view {
+            self.engine.close_view(pip.view);
+        }
+    }
+
+    fn doc_pip_outcomes(&mut self, outcomes: Vec<DocPipOutcome>) {
+        for outcome in outcomes {
+            match outcome {
+                DocPipOutcome::Close => self.end_doc_pip(true),
+                DocPipOutcome::BackToTab => {
+                    let opener = self.doc_pip.as_ref().map(|d| d.opener);
+                    self.end_doc_pip(true);
+                    if let Some(opener) = opener {
+                        self.show_view(opener);
+                    }
+                }
+                DocPipOutcome::Resized(view, size) => self.engine.resize(view, size),
+                DocPipOutcome::Input(view, event) => self.engine.send_input(view, &event),
+            }
+        }
+    }
+
+    pub fn is_doc_pip_window(&self, id: winit::window::WindowId) -> bool {
+        self.doc_pip.as_ref().and_then(DocPipWindow::id) == Some(id)
+    }
+
+    pub fn doc_pip_window_event(&mut self, event: WindowEvent) {
+        let Some(pip) = &mut self.doc_pip else { return };
+        let outcomes = pip.window_event(event, &self.config);
+        self.doc_pip_outcomes(outcomes);
+    }
+
+    /// Keeps the Document PiP window's picture current; it ends with its opener tab.
+    fn update_doc_pip(&mut self) {
+        let Some(pip) = &self.doc_pip else { return };
+        if find_tab(&self.tabs, &self.parked, pip.opener).is_none() {
+            self.end_doc_pip(true);
+            return;
+        }
+        let view = pip.view;
+        self.engine.set_hidden(view, false);
+        self.engine.request_frame(view);
+        let picture = self.engine.frame(view).map(|frame| {
+            let size = (frame.texture.width(), frame.texture.height());
+            (frame.texture.create_view(&Default::default()), size)
+        });
+        if let Some(pip) = &mut self.doc_pip {
+            pip.render(picture, &self.config);
+        }
+    }
+
+    /// Opens windows that need the event loop (the PiP windows).
     pub fn sync_windows(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(pip) = self.doc_pip.as_mut().filter(|p| p.needs_window()) {
+            match pip.open(event_loop, &self.instance, &self.adapter, &self.config) {
+                Ok(()) => {
+                    // The page's window starts at the size the window has.
+                    let (view, size) = (pip.view, pip.view_size());
+                    if let Some(size) = size {
+                        self.engine.resize(view, size);
+                    }
+                }
+                Err(e) => {
+                    tracing::error!("Document Picture-in-Picture failed: {e:#}");
+                    self.end_doc_pip(true);
+                }
+            }
+        }
         let Some(pip) = self.pip.as_mut().filter(|p| p.needs_window()) else { return };
         if let Err(e) = pip.open(event_loop, &self.instance, &self.adapter, &self.config) {
             tracing::error!("Picture in Picture failed: {e:#}");
@@ -2786,6 +2915,9 @@ impl Browser {
             }
             self.playlist_pip_ended(show_tab);
             return;
+        }
+        if let Some(id) = self.pip.as_ref().and_then(|p| p.player.as_ref()).map(|p| p.id.clone()) {
+            self.media_command(view, &axion_media::Command::new(&id, axion_media::Action::PipState(false)));
         }
         let takeover =
             self.pip.as_ref().filter(|p| p.takeover).and_then(|p| p.player.as_ref()).map(|p| p.id.clone());
@@ -2916,6 +3048,7 @@ impl Browser {
         self.retry_site_click();
         self.verify_pause();
         self.update_pip();
+        self.update_doc_pip();
         let locked = self.is_locked();
         let tab = self.tabs.active().filter(|_| !self.overview.is_open() && !locked);
         // Fullscreen from the Playlist: the player is about its playback view.
@@ -3126,6 +3259,7 @@ impl Browser {
         }
         self.lifecycle_checked = now;
         let pip_view = self.pip_view();
+        let doc_pip_opener = self.doc_pip.as_ref().map(|d| d.opener);
         let infos: Vec<TabInfo<ViewId>> = self
             .tabs
             .all()
@@ -3135,7 +3269,8 @@ impl Browser {
                 key: t.view,
                 lifecycle: t.lifecycle,
                 hidden_since: t.hidden_since,
-                playing_media: t.playing_media || Some(t.view) == pip_view,
+                // A tab whose player floats in a page-made window keeps playing there.
+                playing_media: t.playing_media || Some(t.view) == pip_view || Some(t.view) == doc_pip_opener,
                 // A background tab still waiting for its overview snapshot counts as loading.
                 loading: t.loading || t.needs_snapshot,
                 devtools_open: self.engine.devtools_open(t.view),
@@ -5228,7 +5363,9 @@ impl Browser {
                 EngineEvent::CaptureChanged { view, audio, video } => {
                     self.capture_changed(view, audio, video)
                 }
-                EngineEvent::PopupOpened { view, opener, url } => self.popup_opened(view, opener, &url),
+                EngineEvent::PopupOpened { view, opener, url, document_pip } => {
+                    self.popup_opened(view, opener, &url, document_pip)
+                }
                 EngineEvent::ClipboardWrite { view, text, html } => {
                     self.page_clipboard_write(view, text, html)
                 }
@@ -6530,6 +6667,9 @@ impl Browser {
 
     fn apply_theme(&mut self) {
         if let Some(pip) = &mut self.pip {
+            pip.set_theme(&self.config);
+        }
+        if let Some(pip) = &mut self.doc_pip {
             pip.set_theme(&self.config);
         }
         self.dark = is_dark(&self.config, &self.window, self.desktop_theme.dark());
@@ -9126,6 +9266,15 @@ impl Browser {
                 }
                 return Ok(());
             }
+            // A page's Document PiP window ("shot.png" → "shot-docpip.png").
+            if let Some((w, h, pixels)) = self.doc_pip.as_ref().and_then(DocPipWindow::read_back)
+                && let Some(img) = image::RgbaImage::from_raw(w, h, pixels)
+            {
+                let _ = img.save(path.with_file_name(format!(
+                    "{}-docpip.png",
+                    path.file_stem().and_then(|s| s.to_str()).unwrap_or("capture")
+                )));
+            }
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("capture").to_owned();
             for (i, img) in std::mem::take(&mut self.captured_frames).into_iter().enumerate() {
                 let _ = img.save(path.with_file_name(format!("{stem}-{}.png", i + 1)));
@@ -9818,6 +9967,7 @@ fn media_replace(config: &Config) -> axion_media::BridgeOptions {
         keep_seconds: media.now_playing_keep_seconds,
         detect_previews: media.detect_previews,
         preview_max_width: media.preview_max_width,
+        page_pip: media.page_pip,
     }
 }
 

@@ -40,6 +40,8 @@ pub struct BridgeOptions {
     /// Part (0–1) of the viewport width below which a controls-less looping/autoplaying video
     /// counts as a preview; 0 turns the size rule off.
     pub preview_max_width: f32,
+    /// The page's own `requestPictureInPicture()` opens Axion's PiP window (`media.page_pip`).
+    pub page_pip: bool,
 }
 
 /// The bridge script. `secret` keeps the frames' postMessage traffic apart from the page's.
@@ -53,6 +55,7 @@ pub fn bridge_script(secret: &str, options: &BridgeOptions) -> String {
         .replace("__AXION_IGNORED__", &ignored)
         .replace("__AXION_DETECT_PREVIEWS__", if options.detect_previews { "true" } else { "false" })
         .replace("__AXION_PREVIEW_MAX_WIDTH__", &format!("{}", options.preview_max_width.clamp(0.0, 1.0)))
+        .replace("__AXION_PAGE_PIP__", if options.page_pip { "true" } else { "false" })
         .replace("__AXION_KEEP__", &format!("{}", (options.keep_seconds.max(0.0) * 1000.0).round()))
         .replace("__AXION_SECRET__", &secret)
         .replace("__AXION_TRUSTED__", &trusted)
@@ -289,6 +292,12 @@ pub enum Message {
         code: String,
         message: String,
     },
+    /// The page asked for Picture in Picture for a video (`on`), or left it (`!on`) with its
+    /// own `requestPictureInPicture()` / `exitPictureInPicture()`.
+    PictureInPicture {
+        id: String,
+        on: bool,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -320,6 +329,8 @@ struct WireEvent {
     e: String,
     #[serde(default)]
     id: String,
+    #[serde(default)]
+    on: bool,
 }
 
 /// Parses a console message; [`ParseError::NotBridge`] for the page's own messages.
@@ -328,6 +339,9 @@ pub fn parse(console_message: &str) -> Result<Option<Message>, ParseError> {
     Ok(match serde_json::from_str::<Wire>(json)? {
         Wire::State(state) => Some(Message::State(state)),
         Wire::Event { event } if event.e == "dblclick" => Some(Message::DoubleClick { id: event.id }),
+        Wire::Event { event } if event.e == "pip" => {
+            Some(Message::PictureInPicture { id: event.id, on: event.on })
+        }
         Wire::Event { .. } => None,
         Wire::Probe(fields) => Some(Message::Probe(serde_json::Value::Object(fields).to_string())),
         Wire::Failure { code, message } => Some(Message::Failure { code, message }),
@@ -387,6 +401,9 @@ pub enum Action {
     /// Pause every playing media element of the page, in all its frames, and check after a
     /// moment that it stuck (sites re-create their elements, or start them again).
     PauseAll,
+    /// The video is (or no longer is) in Axion's Picture in Picture window: the page's
+    /// `pictureInPictureElement` and `enter`/`leavepictureinpicture` follow.
+    PipState(bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -417,7 +434,12 @@ impl Command {
     pub fn needs_gesture(&self) -> bool {
         !matches!(
             self.action,
-            Action::Takeover(_) | Action::Pause | Action::PauseAll | Action::Stop | Action::Probe
+            Action::Takeover(_)
+                | Action::Pause
+                | Action::PauseAll
+                | Action::Stop
+                | Action::Probe
+                | Action::PipState(_)
         )
     }
 
@@ -442,6 +464,7 @@ impl Command {
             Action::Probe => ("probe", serde_json::Value::Null),
             Action::Stop => ("stop", serde_json::Value::Null),
             Action::PauseAll => ("pauseall", serde_json::Value::Null),
+            Action::PipState(on) => ("pipstate", on.into()),
         };
         let command = serde_json::json!({ "id": self.player, "action": name, "value": value });
         format!("window.__axionMedia && window.__axionMedia.cmd({command});")
@@ -483,6 +506,7 @@ mod tests {
             keep_seconds: 30.0,
             detect_previews: true,
             preview_max_width: 0.4,
+            page_pip: true,
         };
         let s = bridge_script("abc'; alert(1)//", &options);
         assert!(s.contains(r#"})(location.hostname, ["youtube.com"]);"#));
@@ -490,7 +514,18 @@ mod tests {
         assert!(s.contains("var OWN_FULLSCREEN = true;"));
         assert!(s.contains(r#"["discord.com"]"#));
         assert!(s.contains("var DETECT_PREVIEWS = true;") && s.contains("var PREVIEW_MAX_WIDTH = 0.4;"));
+        assert!(s.contains("var PAGE_PIP = true;"));
         assert!(!s.contains("__AXION_"));
+    }
+
+    #[test]
+    fn parses_page_picture_in_picture_requests() {
+        let on = format!("{MARKER}{}", r#"{"t":"event","event":{"e":"pip","id":"a:1","on":true}}"#);
+        assert_eq!(parse(&on).unwrap(), Some(Message::PictureInPicture { id: "a:1".into(), on: true }));
+        let off = format!("{MARKER}{}", r#"{"t":"event","event":{"e":"pip","id":"a:1","on":false}}"#);
+        assert_eq!(parse(&off).unwrap(), Some(Message::PictureInPicture { id: "a:1".into(), on: false }));
+        let c = Command::new("a:1", Action::PipState(true));
+        assert!(c.script().contains(r#""action":"pipstate""#) && !c.needs_gesture());
     }
 
     #[test]

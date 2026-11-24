@@ -61,13 +61,13 @@ const SCRUB_SETTLE: Duration = Duration::from_millis(600);
 
 /// Base sizes of the controls (logical px) at `media.pip_control_scale` 1; none gets smaller
 /// than `media.pip_min_target`.
-const TOP_BUTTON: f32 = 36.0;
+pub(crate) const TOP_BUTTON: f32 = 36.0;
 const SKIP: f32 = 40.0;
 const PLAY: f32 = 52.0;
 const BAR: f32 = 36.0;
 const CENTRE_GAP: f32 = 24.0;
 /// The glyph's share of its button.
-const ICON_RATIO: f32 = 0.5;
+pub(crate) const ICON_RATIO: f32 = 0.5;
 /// The least space between two controls, and the space the controls keep to the resize band.
 const GAP_MIN: f32 = 12.0;
 /// The opened volume capsule (speaker + slider) is this many times as wide as it is tall.
@@ -96,11 +96,11 @@ const CONTROLS: [PipControl; 6] = [
 ];
 
 impl PipControl {
-    fn id(self) -> ActionId {
+    pub(crate) fn id(self) -> ActionId {
         ActionId(ACTION_BASE + CONTROLS.iter().position(|&c| c == self).unwrap_or(0) as u32)
     }
 
-    fn from_id(id: ActionId) -> Option<Self> {
+    pub(crate) fn from_id(id: ActionId) -> Option<Self> {
         CONTROLS.get(id.0.checked_sub(ACTION_BASE)? as usize).copied()
     }
 }
@@ -121,13 +121,19 @@ pub enum PipOutcome {
 
 /// A control: a glass circle with its glyph (and the seconds inside the skip buttons). Placed
 /// and sized by [`layout`] afterwards.
-struct Button {
-    node: NodeId,
-    glyph: NodeId,
+pub(crate) struct Button {
+    pub(crate) node: NodeId,
+    pub(crate) glyph: NodeId,
     label: Option<NodeId>,
 }
 
-fn circle(ui: &mut Ui, parent: NodeId, control: PipControl, icon: Icon, text: Option<&str>) -> Button {
+pub(crate) fn circle(
+    ui: &mut Ui,
+    parent: NodeId,
+    control: PipControl,
+    icon: Icon,
+    text: Option<&str>,
+) -> Button {
     let side = TOP_BUTTON;
     let node = ui.add(
         parent,
@@ -304,7 +310,7 @@ fn press_at(layout: &Layout, size: Vec2, border: f32, p: Vec2) -> Press {
 }
 
 /// Which edge or corner of a window of `size` the point `p` (logical px) grabs, if any.
-fn edge_at(size: Vec2, border: f32, p: Vec2) -> Option<ResizeDirection> {
+pub(crate) fn edge_at(size: Vec2, border: f32, p: Vec2) -> Option<ResizeDirection> {
     let (left, right) = (p.x < border, p.x > size.x - border);
     let (top, bottom) = (p.y < border, p.y > size.y - border);
     Some(match (left, right, top, bottom) {
@@ -352,14 +358,14 @@ struct Refit {
 
 /// The OS window and its surface: only while PiP is on. Fields drop in order, so the surface
 /// goes before its window.
-struct Output {
-    surface: wgpu::Surface<'static>,
-    config: wgpu::SurfaceConfiguration,
-    window: Arc<Window>,
+pub(crate) struct Output {
+    pub(crate) surface: wgpu::Surface<'static>,
+    pub(crate) config: wgpu::SurfaceConfiguration,
+    pub(crate) window: Arc<Window>,
 }
 
 impl Output {
-    fn open(
+    pub(crate) fn open(
         event_loop: &ActiveEventLoop,
         instance: &wgpu::Instance,
         adapter: &wgpu::Adapter,
@@ -422,12 +428,12 @@ impl Output {
         Ok(Self { surface, config, window })
     }
 
-    fn scale(&self) -> f32 {
+    pub(crate) fn scale(&self) -> f32 {
         self.window.scale_factor() as f32
     }
 
     /// The window's size in logical px.
-    fn logical_size(&self) -> Vec2 {
+    pub(crate) fn logical_size(&self) -> Vec2 {
         let size = self.window.inner_size();
         Vec2::new(size.width as f32, size.height as f32) / self.scale()
     }
