@@ -1,0 +1,41 @@
+---
+/**
+ * Imprint / Impressum TEMPLATE. The operator fields live in src/config.ts (OPERATOR) and are empty on
+ * purpose: the owner fills them in, nobody invents them. Empty fields render as a visible marker.
+ */
+import DocLayout from '../layouts/DocLayout.astro';
+import { useTr, type Lang } from '../i18n';
+import { OPERATOR, ISSUES_URL } from '../config';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const tr = useTr(lang);
+const missing = tr("to be filled in (src/config.ts)");
+const val = (v: string) => v.trim();
+---
+<DocLayout lang={lang} route="imprint"
+  heading={tr("Imprint")}
+  intro={tr("Legal notice and contact details of the operator of this website.")}>
+  <div class="prose">
+    <h2 id="provider">{tr("Operator")}</h2>
+    <p>
+      {val(OPERATOR.name) || <span class="placeholder">{missing}</span>}<br />
+      {val(OPERATOR.street) || <span class="placeholder">{missing}</span>}<br />
+      {val(OPERATOR.postalCodeAndCity) || <span class="placeholder">{missing}</span>}<br />
+      {val(OPERATOR.country) || <span class="placeholder">{missing}</span>}
+    </p>
+
+    <h2 id="contact">{tr("Contact")}</h2>
+    <ul>
+      <li>{tr("Questions about the project: open an issue on GitHub.")} <a href={ISSUES_URL} rel="noopener">{ISSUES_URL}</a></li>
+      <li>{tr("Email")}: {val(OPERATOR.email) ? <a href={`mailto:${val(OPERATOR.email)}`}>{val(OPERATOR.email)}</a> : <span class="placeholder">{missing}</span>}</li>
+      {val(OPERATOR.phone) && <li>{tr("Phone")}: {val(OPERATOR.phone)}</li>}
+    </ul>
+
+    <h2 id="content">{tr("Responsible for the content")}</h2>
+    <p>{val(OPERATOR.name) || <span class="placeholder">{missing}</span>}</p>
+
+    <h2 id="software">{tr("About the software")}</h2>
+    <p>{tr("Axion is free and open source under the MIT license. The website offers no paid services and shows no advertising.")}</p>
+  </div>
+</DocLayout>

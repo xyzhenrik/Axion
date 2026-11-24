@@ -1,0 +1,39 @@
+---
+/** Plain content page: breadcrumbs, H1, optional intro, then a prose column. Used by legal and install pages. */
+import BaseLayout from './BaseLayout.astro';
+import Section from '../components/Section.astro';
+import Breadcrumbs from '../components/Breadcrumbs.astro';
+import type { Props as SeoProps } from '../components/Seo.astro';
+import { metaFor } from '../meta';
+import { useTr } from '../i18n';
+
+interface Props extends SeoProps {
+  /** H1; defaults to the page title from meta.ts. */
+  heading?: string;
+  intro?: string;
+  wide?: boolean;
+}
+const { heading, intro, wide = false, ...seo } = Astro.props;
+const { lang, route } = seo;
+const tr = useTr(lang);
+const h1 = heading ?? (route ? metaFor(route, lang).title : tr("Page not found"));
+---
+<BaseLayout {...seo}>
+  <Section theme="light" class="doc" labelledby="doc-title">
+    <div class:list={['container', { 'container--narrow': !wide }]}>
+      {route && <Breadcrumbs route={route} lang={lang} />}
+      <header class="doc__head">
+        <h1 id="doc-title" class="t-hero doc__h1">{h1}</h1>
+        {intro && <p class="t-lede">{intro}</p>}
+      </header>
+      <div class="doc__body"><slot /></div>
+    </div>
+  </Section>
+</BaseLayout>
+
+<style>
+  :global(.doc) { padding-top: clamp(2rem, 1.5rem + 2vw, 4rem); }
+  .doc__head { display: grid; gap: var(--s-4); margin-block: var(--s-6) var(--s-7); }
+  .doc__h1 { font-size: var(--t-chapter); line-height: var(--lh-tight); letter-spacing: var(--ls-chapter); }
+  .doc__body { min-height: 30vh; }
+</style>

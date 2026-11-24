@@ -1,0 +1,78 @@
+---
+/**
+ * The one place product imagery enters the site.
+ *
+ * Today: no `src` -> renders the CSS placeholder (slot content, default <GlassWindowMock>) with a
+ * visible "Illustration" tag.
+ * Later: import a `--capture` PNG and pass it as `src` (and `srcDark` for the dark theme pair):
+ *
+ *   import hero from '../assets/screenshots/start-light.png';
+ *   import heroDark from '../assets/screenshots/start-dark.png';
+ *   <Screenshot lang={lang} src={hero} srcDark={heroDark} alt="..." priority />
+ *
+ * Astro then emits width/height (no layout shift), AVIF + WebP + original in srcset, lazy loading
+ * (or eager + fetchpriority=high for `priority`). Dark/light pair switches with prefers-color-scheme.
+ * `alt` is required: describe what the image shows, "" only for purely decorative images.
+ */
+import { Picture } from 'astro:assets';
+import type { ImageMetadata } from 'astro';
+import GlassWindowMock from './GlassWindowMock.astro';
+import { useTr, type Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+  alt: string;
+  src?: ImageMetadata;
+  srcDark?: ImageMetadata;
+  /** Layout box of the placeholder (and of a real image: taken from its metadata). */
+  width?: number;
+  height?: number;
+  /** LCP image: eager + high fetch priority. */
+  priority?: boolean;
+  sizes?: string;
+  caption?: string;
+  class?: string;
+  /** Pass 'compact' etc. to the default placeholder. */
+  tabbar?: 'separate' | 'compact';
+}
+const { lang, alt, src, srcDark, width = 1600, height = 1000, priority = false, sizes = '(min-width: 1260px) 1260px, 100vw', caption, class: cls, tabbar } = Astro.props;
+const tr = useTr(lang);
+const loading = priority ? 'eager' : 'lazy';
+const common = { loading, decoding: priority ? ('sync' as const) : ('async' as const), fetchpriority: priority ? ('high' as const) : ('auto' as const), sizes, alt, formats: ['avif', 'webp'] as ('avif' | 'webp')[], widths: [640, 960, 1280, 1920] };
+---
+<figure class:list={['shot', cls]}>
+  {src ? (
+    <>
+      <Picture src={src} {...common} class:list={['shot__img', { 'shot__img--light': !!srcDark }]} />
+      {srcDark && <Picture src={srcDark} {...common} class="shot__img shot__img--dark" />}
+    </>
+  ) : (
+    <div class="shot__ph" role="img" aria-label={alt} style={`aspect-ratio:${width}/${height}`} data-placeholder>
+      <slot><GlassWindowMock tabbar={tabbar} /></slot>
+      <span class="shot__tag">{tr("Illustration")}</span>
+    </div>
+  )}
+  {caption && <figcaption class="t-caption">{caption}</figcaption>}
+</figure>
+
+<style>
+  .shot { position: relative; }
+  .shot__img { width: 100%; height: auto; border-radius: var(--r-tile); }
+  .shot__img--dark { display: none; }
+  @media (prefers-color-scheme: dark) {
+    .shot__img--light { display: none; }
+    .shot__img--dark { display: block; }
+  }
+  .shot__ph { position: relative; }
+  .shot__tag {
+    position: absolute;
+    right: 0.75rem; bottom: 0.625rem;
+    padding: 0.125rem 0.5rem;
+    border-radius: var(--r-pill);
+    font-size: 0.6875rem;
+    color: rgb(255 255 255 / 0.85);
+    background: rgb(0 0 0 / 0.35);
+    pointer-events: none;
+  }
+  figcaption { margin-top: var(--s-3); }
+</style>

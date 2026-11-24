@@ -1,0 +1,89 @@
+---
+/**
+ * Scroll-scrubbed demo of the glass behaviour: two drops approach, merge through a neck, then stretch.
+ * Driven only by --p (0..1) from <ScrollScrub>. Each drop contains a magnified copy of the artwork, so it
+ * reads as a lens (refraction), with cyan/red edge shadows standing in for chromatic dispersion.
+ * This is an illustration of the effect, not a recording of the app.
+ */
+import LensArt from './LensArt.astro';
+interface Props { label: string }
+const { label } = Astro.props;
+---
+<div class="demo" role="img" aria-label={label}>
+  <div class="demo__scene"><LensArt /></div>
+
+  <div class="blob blob--a"><div class="lens" aria-hidden="true"><LensArt /></div></div>
+  <div class="blob blob--n"><div class="lens" aria-hidden="true"><LensArt /></div></div>
+  <div class="blob blob--b"><div class="lens" aria-hidden="true"><LensArt /></div></div>
+</div>
+
+<style>
+  .demo {
+    --t: clamp(0, calc(var(--p, 0.65) / 0.7), 1);          /* approach */
+    --s: clamp(0, calc((var(--p, 0.65) - 0.7) / 0.3), 1);  /* stretch after the merge */
+    --neck: clamp(0, calc((var(--t) - 0.5) / 0.4), 1);
+
+    --ay: 25cqw;
+    --ax: calc(33cqw - 8cqw * var(--s));
+    --bx: calc(84cqw - 46cqw * var(--t) + 26cqw * var(--s));
+    --by: calc(25cqw + 7cqw * (1 - var(--t)));
+
+    position: relative;
+    container-type: inline-size;
+    aspect-ratio: 100 / 50;
+    width: 100%;
+    overflow: hidden;
+    border-radius: var(--r-tile);
+    isolation: isolate;
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.12);
+  }
+  .demo__scene { position: absolute; inset: 0; }
+
+  .blob {
+    --glass-tint: 255 255 255;
+    --glass-edge: rgb(255 255 255 / 0.7);
+    position: absolute;
+    left: calc(var(--cx) - var(--w) / 2);
+    top: calc(var(--cy) - var(--h) / 2);
+    width: var(--w);
+    height: var(--h);
+    border-radius: 999px;
+    overflow: hidden;
+    isolation: isolate;
+    box-shadow:
+      inset 0 1.2cqw 1.6cqw -0.8cqw rgb(255 255 255 / 0.55),
+      inset 0 -1.2cqw 1.6cqw -0.8cqw rgb(255 255 255 / 0.2),
+      inset 0.5cqw 0 0.7cqw rgb(255 70 120 / 0.28),
+      inset -0.5cqw 0 0.7cqw rgb(60 210 255 / 0.34),
+      0 2cqw 5cqw rgb(0 0 0 / 0.35);
+  }
+  .blob::after { /* specular */
+    content: "";
+    position: absolute; inset: 0;
+    border-radius: inherit;
+    background:
+      radial-gradient(120% 90% at 22% 8%, rgb(255 255 255 / 0.4), transparent 42%),
+      radial-gradient(80% 60% at 85% 100%, rgb(255 255 255 / 0.18), transparent 50%);
+    pointer-events: none;
+  }
+  .lens {
+    position: absolute;
+    left: calc(var(--w) / 2 - var(--cx));
+    top: calc(var(--h) / 2 - var(--cy));
+    width: 100cqw;
+    height: 50cqw;
+    transform-origin: var(--cx) var(--cy);
+    transform: scale(1.26);
+    filter: saturate(1.25) blur(0.25px);
+  }
+  .blob--a { --w: 22cqw; --h: 22cqw; --cx: var(--ax); --cy: var(--ay); }
+  .blob--b { --w: 16cqw; --h: 16cqw; --cx: var(--bx); --cy: var(--by); }
+  /* the neck between the two drops grows as they close in, then stretches with them */
+  .blob--n {
+    --w: calc(var(--bx) - var(--ax) + 10cqw);
+    --h: calc(13cqw * var(--neck));
+    --cx: calc((var(--ax) + var(--bx)) / 2);
+    --cy: calc((var(--ay) + var(--by)) / 2);
+    opacity: var(--neck);
+  }
+</style>

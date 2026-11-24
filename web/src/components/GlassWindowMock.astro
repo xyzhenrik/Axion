@@ -1,0 +1,186 @@
+---
+/**
+ * PLACEHOLDER product visual: a window built from CSS (wallpaper, a web page card, glass toolbar,
+ * tab row and a floating glass sidebar). It stands in for a real `--capture` screenshot and is
+ * swapped out through <Screenshot>. Decorative: hidden from assistive tech, the figure carries the alt.
+ *
+ * `tabbar` toggles the layout so the "Safari-style layout" switch can drive it:
+ *   separate = tab row below the address bar, compact = one row.
+ * Everything scales with the container width (cqw units).
+ */
+interface Props {
+  tabbar?: 'separate' | 'compact';
+  /** Hide the floating sidebar. */
+  noSidebar?: boolean;
+  class?: string;
+}
+const { tabbar = 'separate', noSidebar = false, class: cls } = Astro.props;
+---
+<div class:list={['mock', cls]} data-tabbar={tabbar} aria-hidden="true">
+  <div class="mock__wall"></div>
+
+  <div class="mock__page">
+    <div class="pg-nav"><i></i><b></b><b></b><b></b></div>
+    <div class="pg-hero">
+      <div class="pg-h"><span></span><span></span></div>
+      <div class="pg-art"><i class="a"></i><i class="b"></i><i class="c"></i></div>
+    </div>
+    <div class="pg-cards"><i></i><i></i><i></i></div>
+    <div class="pg-lines"><i></i><i></i><i></i><i></i></div>
+  </div>
+
+  {!noSidebar && (
+    <aside class="glass mock__side">
+      <div class="sd-head"><i class="dot"></i><b></b></div>
+      <div class="sd-row on"><i class="fav f1"></i><b></b></div>
+      <div class="sd-row"><i class="fav f2"></i><b></b></div>
+      <div class="sd-row"><i class="fav f3"></i><b></b></div>
+      <div class="sd-group"><i></i><b></b></div>
+      <div class="sd-row"><i class="fav f4"></i><b></b></div>
+      <div class="sd-row"><i class="fav f5"></i><b></b></div>
+    </aside>
+  )}
+
+  <div class="glass mock__bar">
+    <span class="lights"><i></i><i></i><i></i></span>
+    <span class="nb"></span><span class="nb"></span>
+    <span class="addr glass glass--thin"><i class="lock"></i><b></b><i class="shield"></i></span>
+    <span class="nb"></span>
+  </div>
+
+  <div class="glass glass--thin mock__tabs">
+    <span class="tab on"><i class="fav f1"></i><b></b></span>
+    <span class="tab"><i class="fav f2"></i><b></b></span>
+    <span class="tab"><i class="fav f3"></i><b></b></span>
+    <span class="plus"></span>
+  </div>
+</div>
+
+<style is:global>
+  .mock {
+    --u: 1cqw;
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    container-type: inline-size;
+    border-radius: calc(var(--u) * 2.4);
+    overflow: hidden;
+    isolation: isolate;
+    background: #101820;
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 40px 90px -20px rgb(0 0 0 / 0.55);
+    --glass-tint: 255 255 255;
+    --glass-edge: rgb(255 255 255 / 0.55);
+  }
+  .mock * { box-sizing: border-box; }
+  .mock b, .mock i { display: block; font-style: normal; }
+
+  .mock__wall {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(60% 70% at 12% 20%, #1fc2dc 0%, transparent 60%),
+      radial-gradient(55% 60% at 88% 12%, #7c5cff 0%, transparent 62%),
+      radial-gradient(70% 60% at 70% 95%, #ff8a4c 0%, transparent 60%),
+      linear-gradient(160deg, #0b2a35, #1b1340);
+  }
+
+  /* ---- the web page card ---- */
+  .mock__page {
+    position: absolute;
+    left: calc(var(--u) * 1.6); right: calc(var(--u) * 1.6); bottom: calc(var(--u) * 1.6);
+    top: calc(var(--u) * 12.8);
+    border-radius: calc(var(--u) * 1.5);
+    background: #f7f7fa;
+    overflow: hidden;
+    padding: calc(var(--u) * 2.2) calc(var(--u) * 3) 0 calc(var(--u) * 3);
+    transition: top var(--dur-spring) var(--ease-spring);
+    display: grid;
+    gap: calc(var(--u) * 2);
+    align-content: start;
+  }
+  .mock[data-tabbar="compact"] .mock__page { top: calc(var(--u) * 8.4); }
+  .pg-nav { display: flex; align-items: center; gap: calc(var(--u) * 1.6); }
+  .pg-nav i { width: calc(var(--u) * 3); height: calc(var(--u) * 3); border-radius: 30%; background: #2c2c2e; }
+  .pg-nav b { width: calc(var(--u) * 6); height: calc(var(--u) * 0.8); border-radius: 99px; background: #c7c7cc; }
+  .pg-hero { display: grid; grid-template-columns: 1.1fr 1fr; gap: calc(var(--u) * 3); align-items: center; }
+  .pg-h span { display: block; height: calc(var(--u) * 2.6); border-radius: calc(var(--u) * 0.6); background: #1d1d1f; margin-bottom: calc(var(--u) * 1); }
+  .pg-h span:first-child { width: 92%; }
+  .pg-h span:last-child { width: 62%; background: #006f83; }
+  .pg-art { position: relative; height: calc(var(--u) * 16); border-radius: calc(var(--u) * 1.4); background: linear-gradient(135deg, #e7f9fc, #efe9ff); overflow: hidden; }
+  .pg-art i { position: absolute; border-radius: 50%; }
+  .pg-art .a { width: 62%; aspect-ratio: 1; left: -8%; top: 10%; background: #1fc2dc; }
+  .pg-art .b { width: 44%; aspect-ratio: 1; right: 6%; top: -12%; background: #7c5cff; }
+  .pg-art .c { width: 30%; aspect-ratio: 1; right: 20%; bottom: -8%; background: #ff8a4c; }
+  .pg-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: calc(var(--u) * 1.4); }
+  .pg-cards i { height: calc(var(--u) * 9); border-radius: calc(var(--u) * 1); background: #e5e5ea; }
+  .pg-lines i { height: calc(var(--u) * 0.8); border-radius: 99px; background: #d1d1d6; margin-bottom: calc(var(--u) * 1); }
+  .pg-lines i:nth-child(2) { width: 80%; } .pg-lines i:nth-child(3) { width: 90%; } .pg-lines i:nth-child(4) { width: 55%; }
+
+  /* ---- glass toolbar ---- */
+  .mock__bar {
+    position: absolute;
+    top: calc(var(--u) * 1.6); left: calc(var(--u) * 1.6); right: calc(var(--u) * 1.6);
+    height: calc(var(--u) * 5.4);
+    border-radius: calc(var(--u) * 2.7);
+    display: flex; align-items: center; gap: calc(var(--u) * 1.2);
+    padding: 0 calc(var(--u) * 2.2);
+    --glass-blur: 14px;
+  }
+  .mock .lights { display: flex; gap: calc(var(--u) * 0.8); margin-right: calc(var(--u) * 1); }
+  .mock .lights i { width: calc(var(--u) * 1.2); height: calc(var(--u) * 1.2); border-radius: 50%; background: #ff5f57; }
+  .mock .lights i:nth-child(2) { background: #febc2e; } .mock .lights i:nth-child(3) { background: #28c840; }
+  .mock .nb { width: calc(var(--u) * 3.2); height: calc(var(--u) * 3.2); border-radius: 50%; background: rgb(255 255 255 / 0.3); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6); }
+  .mock .addr {
+    flex: 1; max-width: calc(var(--u) * 44); margin-inline: auto;
+    height: calc(var(--u) * 3.6); border-radius: 99px;
+    display: flex; align-items: center; gap: calc(var(--u) * 1); padding: 0 calc(var(--u) * 1.4);
+  }
+  .mock .addr b { flex: 1; height: calc(var(--u) * 0.8); border-radius: 99px; background: rgb(255 255 255 / 0.85); max-width: 60%; }
+  .mock .addr .lock { width: calc(var(--u) * 1.1); height: calc(var(--u) * 1.1); border-radius: 30%; background: rgb(255 255 255 / 0.8); }
+  .mock .addr .shield { width: calc(var(--u) * 1.4); height: calc(var(--u) * 1.6); border-radius: 40% 40% 60% 60%; background: #5cd9ee; margin-left: auto; }
+
+  /* ---- tab row (separate layout only) ---- */
+  .mock__tabs {
+    position: absolute;
+    top: calc(var(--u) * 7.8); left: calc(var(--u) * 1.6); right: calc(var(--u) * 1.6);
+    height: calc(var(--u) * 4); border-radius: calc(var(--u) * 2);
+    display: flex; align-items: center; gap: calc(var(--u) * 0.8);
+    padding: 0 calc(var(--u) * 0.6);
+    transition: opacity var(--dur-hover) var(--ease-nav), transform var(--dur-spring) var(--ease-spring);
+  }
+  .mock[data-tabbar="compact"] .mock__tabs { opacity: 0; transform: translateY(calc(var(--u) * -3)) scale(0.96); pointer-events: none; }
+  .mock .tab { flex: 1; max-width: calc(var(--u) * 20); height: calc(var(--u) * 3); border-radius: 99px; display: flex; align-items: center; gap: calc(var(--u) * 0.8); padding: 0 calc(var(--u) * 1.2); }
+  .mock .tab.on { background: rgb(255 255 255 / 0.28); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55); }
+  .mock .tab b { flex: 1; height: calc(var(--u) * 0.7); border-radius: 99px; background: rgb(255 255 255 / 0.7); }
+  .mock .plus { margin-left: auto; width: calc(var(--u) * 2.4); height: calc(var(--u) * 2.4); border-radius: 50%; background: rgb(255 255 255 / 0.22); }
+
+  /* ---- floating glass sidebar ---- */
+  .mock__side {
+    position: absolute;
+    left: calc(var(--u) * 3.2); top: calc(var(--u) * 14.6); bottom: calc(var(--u) * 3.4);
+    width: calc(var(--u) * 20);
+    border-radius: calc(var(--u) * 2.2);
+    padding: calc(var(--u) * 1.4);
+    display: grid; align-content: start; gap: calc(var(--u) * 0.7);
+    --glass-blur: 22px;
+    transition: top var(--dur-spring) var(--ease-spring);
+  }
+  .mock[data-tabbar="compact"] .mock__side { top: calc(var(--u) * 10.2); }
+  .mock .sd-head { display: flex; align-items: center; gap: calc(var(--u) * 0.9); padding: calc(var(--u) * 0.6); }
+  .mock .sd-head .dot { width: calc(var(--u) * 2.2); height: calc(var(--u) * 2.2); border-radius: 50%; background: linear-gradient(135deg, #5cd9ee, #7c5cff); }
+  .mock .sd-head b { width: 45%; height: calc(var(--u) * 0.8); border-radius: 99px; background: rgb(255 255 255 / 0.9); }
+  .mock .sd-row { display: flex; align-items: center; gap: calc(var(--u) * 1); padding: calc(var(--u) * 0.9) calc(var(--u) * 1); border-radius: calc(var(--u) * 1.2); }
+  .mock .sd-row.on { background: rgb(255 255 255 / 0.26); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5); }
+  .mock .sd-row b { flex: 1; height: calc(var(--u) * 0.75); border-radius: 99px; background: rgb(255 255 255 / 0.75); }
+  .mock .sd-row:nth-of-type(3) b { max-width: 70%; } .mock .sd-row:nth-of-type(4) b { max-width: 82%; }
+  .mock .fav { width: calc(var(--u) * 1.8); height: calc(var(--u) * 1.8); border-radius: 30%; flex: none; }
+  .mock .tab .fav { width: calc(var(--u) * 1.5); height: calc(var(--u) * 1.5); }
+  .mock .f1 { background: #5cd9ee; } .mock .f2 { background: #ff8a4c; } .mock .f3 { background: #a78bfa; }
+  .mock .f4 { background: #34d399; } .mock .f5 { background: #fbbf24; }
+  .mock .sd-group { display: flex; align-items: center; gap: calc(var(--u) * 0.8); margin-top: calc(var(--u) * 0.8); padding: 0 calc(var(--u) * 1); }
+  .mock .sd-group i { width: calc(var(--u) * 1.2); height: calc(var(--u) * 1.2); border-radius: 50%; background: #34d399; }
+  .mock .sd-group b { width: 40%; height: calc(var(--u) * 0.65); border-radius: 99px; background: rgb(255 255 255 / 0.55); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mock__page, .mock__tabs, .mock__side { transition: none; }
+  }
+</style>

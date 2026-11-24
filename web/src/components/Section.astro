@@ -1,0 +1,34 @@
+---
+/**
+ * A full-width page section with its own theme. Themes flip hard at section edges (the page's rhythm).
+ *  light | grey | dark | accent
+ */
+interface Props {
+  theme?: 'light' | 'grey' | 'dark' | 'accent';
+  id?: string;
+  /** aria-labelledby target: id of the heading inside */
+  labelledby?: string;
+  tight?: boolean;
+  /** Remove bottom padding (for sections whose visual bleeds out of the bottom). */
+  flush?: boolean;
+  class?: string;
+}
+const { theme = 'light', id, labelledby, tight = false, flush = false, class: cls } = Astro.props;
+---
+<section
+  id={id}
+  aria-labelledby={labelledby}
+  class:list={['section', `theme-${theme}`, { 'section--tight': tight, 'section--flush': flush }, cls]}
+  data-theme-section={theme}
+>
+  <slot />
+</section>
+
+<style>
+  .section {
+    position: relative;
+    padding-block: var(--section-pad);
+  }
+  .section--tight { padding-block: var(--section-pad-tight); }
+  .section--flush { padding-bottom: 0; }
+</style>

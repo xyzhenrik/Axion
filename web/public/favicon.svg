@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <style>
+    .t{fill:#2C2C2E}.m{fill:#fff}
+    @media (prefers-color-scheme: light){.t{fill:#2C2C2E}.m{fill:#fff}}
+  </style>
+  <rect x="32" y="32" width="960" height="960" rx="228" class="t"/>
+  <g class="m" transform="translate(512 520) scale(5.4) translate(-83 -78.5)"><polygon points="81,34 86,34 135,123 107,123 73,100 59,123 31,123 57,77 90,99 71,56"/></g>
+</svg>

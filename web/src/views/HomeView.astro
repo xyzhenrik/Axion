@@ -1,0 +1,389 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Section from '../components/Section.astro';
+import Button from '../components/Button.astro';
+import Reveal from '../components/Reveal.astro';
+import Tile from '../components/Tile.astro';
+import Screenshot from '../components/Screenshot.astro';
+import GlassWindowMock from '../components/GlassWindowMock.astro';
+import GlassLensDemo from '../components/GlassLensDemo.astro';
+import ScrollScrub from '../components/ScrollScrub.astro';
+import SegmentedSwitch from '../components/SegmentedSwitch.astro';
+import LocalNav from '../components/LocalNav.astro';
+import Table from '../components/Table.astro';
+import Faq from '../components/Faq.astro';
+import { useTr, type Lang } from '../i18n';
+import { href } from '../lib/links';
+import { REPO_URL } from '../config';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const tr = useTr(lang);
+
+const chapters = [
+  { id: 'glass', label: tr("Liquid Glass") },
+  { id: 'layout', label: tr("Layout") },
+  { id: 'shields', label: tr("Shields") },
+  { id: 'performance', label: tr("Tabs and media") },
+  { id: 'linux', label: tr("Linux") },
+  { id: 'faq', label: tr("FAQ") },
+];
+
+const faq = [
+  { q: tr("What is Axion?"), a: tr("Axion is a web browser for Linux. Its interface follows Safari on iPadOS (a sidebar, a compact tab bar and a tab overview) and is drawn as Liquid Glass. Web pages are rendered by Chromium through the Chromium Embedded Framework.") },
+  { q: tr("Is Axion free?"), a: tr("Yes. Axion is free and open source under the MIT license. There are no ads, no paid tiers and no donation prompts.") },
+  { q: tr("Is Axion stable?"), a: tr("Not yet. Axion is in early alpha (version 0.x). It is usable day to day on the author's machine, but expect rough edges, missing features and breaking changes.") },
+  { q: tr("Does Axion collect data about me?"), a: tr("No telemetry. The updater checks the project's GitHub releases once a day (you can change that or turn it off) and sends nothing but a plain HTTP request. Features you switch on yourself, such as filter lists, page translation or a network route, contact the servers they need.") },
+  { q: tr("Is there a version for macOS or Windows?"), a: tr("Not at the moment. Axion supports Linux only, and there is no release date for other systems. Follow the GitHub releases feed to learn when that changes.") },
+  { q: tr("Is Axion made by Apple?"), a: tr("No. Axion is an independent project. Its design is inspired by Safari on iPadOS, but it contains no Apple assets, code or branding.") },
+];
+
+const specs = [
+  [tr("Engine"), tr("Chromium, through the Chromium Embedded Framework (CEF)")],
+  [tr("Rendering"), tr("wgpu on Vulkan. Axion draws the interface, the glass and the page in one frame.")],
+  [tr("Written in"), tr("Rust")],
+  [tr("Platforms"), tr("Linux x86_64, on Wayland or X11")],
+  [tr("Languages"), tr("English and German")],
+  [tr("Extensions"), tr("Chrome extensions (Manifest V3 only)")],
+  [tr("Import from"), tr("Chrome, Chromium, Brave, Edge, Vivaldi, Opera, Firefox, LibreWolf, Zen and Waterfox")],
+  [tr("License"), tr("MIT")],
+  [tr("Status"), tr("Early alpha (0.x)")],
+];
+---
+<BaseLayout lang={lang} route="home" navCtx="dark" app faq={faq}>
+  <LocalNav slot="nav-after" title="Axion" label={tr("Chapters")} items={chapters} />
+
+  <!-- Hero -->
+  <Section theme="dark" class="hero" labelledby="hero-title">
+    <div class="container hero__in">
+      <div class="lockup">
+        <h1 id="hero-title" class="t-hero">{tr("A Liquid Glass browser for Linux.")}</h1>
+        <p class="t-lede">{tr("Axion brings the calm layout of Safari on iPadOS to the Linux desktop, drawn as real, refractive glass.")}</p>
+        <div class="actions">
+          <Button href={href('download', lang)} size="lg">{tr("Download for Linux")}</Button>
+          <Button href={REPO_URL} variant="link" external>{tr("View the source")}</Button>
+        </div>
+        <p class="t-small">{tr("Free and open source (MIT). Early alpha.")}</p>
+      </div>
+      <div class="hero__visual">
+        <Screenshot lang={lang} alt={tr("Illustration of the Axion window: a toolbar and a floating sidebar made of glass over a web page")} priority />
+      </div>
+    </div>
+  </Section>
+
+  <!-- Statement -->
+  <Section theme="light" labelledby="statement-title">
+    <div class="container container--narrow">
+      <Reveal class="lockup">
+        <h2 id="statement-title" class="t-chapter">{tr("Glass that does more than blur.")}</h2>
+        <p class="t-lede">{tr("Axion draws its own interface on the GPU, and the web page is part of the same frame. So glass can bend whatever lies beneath it: the page, the sidebar, other glass.")}</p>
+      </Reveal>
+    </div>
+  </Section>
+
+  <!-- Chapter: Liquid Glass (scroll-scrubbed) -->
+  <Section theme="dark" id="glass" labelledby="glass-title" flush>
+    <div class="container">
+      <Reveal class="lockup">
+        <h2 id="glass-title" class="t-chapter">{tr("Drops that merge, stretch and spring back.")}</h2>
+        <p class="t-lede">{tr("Glass shapes in Axion are signed distance fields. Bring two close and they join like drops of water. Drag one and it stretches, then settles with real spring physics.")}</p>
+      </Reveal>
+    </div>
+    <ScrollScrub length={2.2} static={0.7}>
+      <div class="container glass-stage">
+        <GlassLensDemo label={tr("Illustration: two glass drops move together over a colourful backdrop, merge and stretch. The backdrop shows magnified inside the glass.")} />
+        <p class="t-caption center glass-stage__note">{tr("Illustration of the effect, built in CSS. Scroll to move the drops.")}</p>
+      </div>
+    </ScrollScrub>
+    <div class="container glass-points">
+      <Reveal group as="ul" class="points" role="list">
+        <li>
+          <h3>{tr("It bends the page")}</h3>
+          <p>{tr("Near its edges, glass displaces and disperses what is behind it, blurs it and adds a specular rim. It is more than a blurred rectangle.")}</p>
+        </li>
+        <li>
+          <h3>{tr("It stays legible")}</h3>
+          <p>{tr("The tint adapts to the backdrop, so labels read well on light, dark or busy pages.")}</p>
+        </li>
+        <li>
+          <h3>{tr("It can step aside")}</h3>
+          <p>{tr("Flat mode swaps glass for solid cards and skips the glass passes, which is much lighter on weak GPUs. Reduce Transparency and Reduce Motion are settings too.")}</p>
+        </li>
+      </Reveal>
+    </div>
+  </Section>
+
+  <!-- Chapter: Safari-style layout -->
+  <Section theme="grey" id="layout" labelledby="layout-title">
+    <div class="container">
+      <Reveal class="lockup">
+        <h2 id="layout-title" class="t-chapter">{tr("Safari's calm layout, on your desktop.")}</h2>
+        <p class="t-lede">{tr("Axion follows the layout of Safari on iPadOS 26: a sidebar, a compact tab bar and a grid of live tab thumbnails. It is independent of Apple and uses none of its assets.")}</p>
+      </Reveal>
+      <div class="layout-demo">
+        <SegmentedSwitch name="tabbar" label={tr("Tab bar style")} options={[{ value: 'separate', label: tr("Separate tab row") }, { value: 'compact', label: tr("Compact") }]} />
+        <p class="layout-demo__cap t-small" data-for="separate">{tr("A tab row sits below the address bar.")}</p>
+        <p class="layout-demo__cap t-small" data-for="compact">{tr("One row: the current tab holds the address.")}</p>
+        <div class="layout-demo__stage">
+          <Screenshot lang={lang} alt={tr("Illustration of Axion's layout: glass toolbar, tab row and a floating sidebar. The switch above changes the tab bar style.")} />
+        </div>
+      </div>
+      <Reveal group as="ul" class="points" role="list">
+        <li>
+          <h3>{tr("A sidebar that docks or floats")}</h3>
+          <p>{tr("Dock it next to the page, or let it float over the page, where it refracts the content. It holds tab groups, a locked Private section, Bookmarks, Reading List, History, Playlist, Downloads and Passwords.")}</p>
+        </li>
+        <li>
+          <h3>{tr("Tab overview")}</h3>
+          <p>{tr("A grid of live tab thumbnails with a switch between Private and normal tabs, and search.")}</p>
+        </li>
+        <li>
+          <h3>{tr("Tab groups")}</h3>
+          <p>{tr("Name and colour groups of tabs. They show in the sidebar, the tab bar and the overview, and they come back after a restart.")}</p>
+        </li>
+      </Reveal>
+    </div>
+  </Section>
+
+  <!-- Chapter: Shields and privacy -->
+  <Section theme="light" id="shields" labelledby="shields-title">
+    <div class="container">
+      <Reveal class="lockup">
+        <h2 id="shields-title" class="t-chapter">{tr("Shields keep the web out of your way.")}</h2>
+        <p class="t-lede">{tr("Content blocking is built in and built on Brave's adblock-rust, with Axion's own protections added.")}</p>
+      </Reveal>
+      <Reveal group as="ul" class="tile-grid tiles" role="list">
+        <Tile as="li" theme="dark" span={8} class="tile--shield">
+          <div class="tile__copy">
+            <h3 class="t-section">{tr("Block what you did not ask for.")}</h3>
+            <p class="t-intro">{tr("Shields filters network requests and page elements with EasyList, EasyPrivacy and uBlock lists. The lists update themselves, and you can add your own.")}</p>
+          </div>
+          <div class="shield-pop glass" aria-hidden="true">
+            <span class="shield-pop__icon"></span>
+            <span class="shield-pop__lines"><i></i><i></i></span>
+            <span class="shield-pop__levels"><b>{tr("Off")}</b><b class="on">{tr("Standard")}</b><b>{tr("Aggressive")}</b></span>
+          </div>
+        </Tile>
+        <Tile as="li" theme="grey" span={4}>
+          <h3>{tr("Per-site levels")}</h3>
+          <p>{tr("Choose Off, Standard or Aggressive for each site from the shield in the address bar. If a site breaks, add an exception for it. The defaults stay strict.")}</p>
+        </Tile>
+        <Tile as="li" theme="grey" span={4}>
+          <h3>{tr("Popups, redirects, tab-unders")}</h3>
+          <p>{tr("Axion's own logic blocks popups, redirect tricks and tab-unders, and strips tracking parameters from links.")}</p>
+        </Tile>
+        <Tile as="li" theme="grey" span={4}>
+          <h3>{tr("Private tabs")}</h3>
+          <p>{tr("Private tabs live in a separate in-memory profile. You can lock them behind your account password.")}</p>
+        </Tile>
+        <Tile as="li" theme="grey" span={4}>
+          <h3>{tr("A vault bound to your device")}</h3>
+          <p>{tr("Passwords sit in an encrypted vault. Its key needs your master password and a device secret, sealed in the TPM when one is available. Copying your profile to another machine does not expose it.")}</p>
+        </Tile>
+        <Tile as="li" theme="surface" span={12} class="tile--quiet">
+          <p class="t-intro"><strong>{tr("No telemetry.")}</strong> {tr("Axion sends nothing home. The only thing it asks for on its own is the project's list of releases, once a day, and you can turn that off.")}</p>
+        </Tile>
+      </Reveal>
+    </div>
+  </Section>
+
+  <!-- Chapter: tabs and media -->
+  <Section theme="dark" id="performance" labelledby="performance-title">
+    <div class="container">
+      <Reveal class="lockup">
+        <h2 id="performance-title" class="t-chapter">{tr("Many tabs. Calm memory. Playback first.")}</h2>
+        <p class="t-lede">{tr("Chromium is heavy, so Axion lets you decide how heavy. And a video is never sacrificed for an effect.")}</p>
+      </Reveal>
+      <Reveal group as="ul" class="tile-grid tiles" role="list">
+        <Tile as="li" theme="dark" span={6}>
+          <h3 class="t-section">{tr("Tabs that rest when you do.")}</h3>
+          <p class="t-intro">{tr("Background tabs are frozen after a time you choose, and discarded after a longer one or when you go over your memory budget. Pinned tabs, tabs playing audio, tabs with downloads and sites you exempt are never touched.")}</p>
+          <div class="mem" aria-hidden="true">
+            <span class="mem__bar on"><i></i></span>
+            <span class="mem__bar frozen"><i></i></span>
+            <span class="mem__bar frozen"><i></i></span>
+            <span class="mem__bar gone"><i></i></span>
+            <span class="mem__bar on"><i></i></span>
+          </div>
+          <p class="t-caption">{tr("Every threshold is a setting.")}</p>
+        </Tile>
+        <Tile as="li" theme="dark" span={6}>
+          <h3 class="t-section">{tr("A player of its own.")}</h3>
+          <p class="t-intro">{tr("When a video goes fullscreen, Axion's glass controls take over: seek, volume, speed, captions, Picture-in-Picture and keyboard control. Media keys and desktop media widgets work through MPRIS.")}</p>
+          <div class="player" aria-hidden="true">
+            <span class="player__art"></span>
+            <span class="glass player__bar">
+              <i class="play"></i>
+              <span class="track"><b></b></span>
+              <i class="vol"></i>
+            </span>
+          </div>
+          <p class="t-caption">{tr("Media tabs are never frozen, and video frames are never dropped for interface effects.")}</p>
+        </Tile>
+      </Reveal>
+    </div>
+  </Section>
+
+  <!-- Chapter: Linux -->
+  <Section theme="grey" id="linux" labelledby="linux-title">
+    <div class="container">
+      <Reveal class="lockup">
+        <h2 id="linux-title" class="t-chapter">{tr("Made for the Linux desktop.")}</h2>
+        <p class="t-lede">{tr("Not a port. Axion starts on Wayland, uses your touchpad and your media keys, and installs without root.")}</p>
+      </Reveal>
+      <Reveal group as="ul" class="points points--four" role="list">
+        <li>
+          <h3>{tr("Wayland first, X11 too")}</h3>
+          <p>{tr("Wayland is the primary target. X11 is supported.")}</p>
+        </li>
+        <li>
+          <h3>{tr("Touchpad gestures")}</h3>
+          <p>{tr("Swipe with two fingers to go back and forward. Pinch to open the tab overview.")}</p>
+        </li>
+        <li>
+          <h3>{tr("Install without root")}</h3>
+          <p>{tr("Use the AppImage, or the tarball and its installer. Both live in your home folder. Settings and data are never touched by an update.")}</p>
+        </li>
+        <li>
+          <h3>{tr("Keyboard first")}</h3>
+          <p>{tr("Every shortcut can be remapped. Open the command palette to find any action by name.")}</p>
+        </li>
+      </Reveal>
+      <Reveal class="keys">
+        <p><kbd>Ctrl</kbd> <kbd>K</kbd> <span>{tr("command palette")}</span></p>
+        <p><kbd>Alt</kbd> <kbd>O</kbd> <span>{tr("tab overview")}</span></p>
+        <p><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>L</kbd> <span>{tr("sidebar")}</span></p>
+      </Reveal>
+    </div>
+  </Section>
+
+  <!-- Specs and highlights -->
+  <Section theme="light" id="specs" labelledby="specs-title">
+    <div class="container container--narrow">
+      <Reveal class="lockup lockup--left">
+        <h2 id="specs-title" class="t-chapter">{tr("Axion at a glance.")}</h2>
+      </Reveal>
+      <div class="specs">
+        <Table caption={tr("Axion specifications")} head={[tr("Topic"), tr("Detail")]} rows={specs} />
+      </div>
+      <p class="specs__more"><Button href={href('features', lang)} variant="link">{tr("See all features")}</Button></p>
+    </div>
+  </Section>
+
+  <!-- FAQ -->
+  <Section theme="grey" id="faq" labelledby="faq-title">
+    <div class="container container--narrow">
+      <Reveal class="lockup lockup--left">
+        <h2 id="faq-title" class="t-chapter">{tr("Questions, answered.")}</h2>
+      </Reveal>
+      <div class="faq-wrap"><Faq items={faq} /></div>
+    </div>
+  </Section>
+
+  <!-- Final call to action -->
+  <Section theme="accent" labelledby="cta-title">
+    <div class="container">
+      <Reveal class="lockup">
+        <h2 id="cta-title" class="t-chapter">{tr("Try Axion on Linux.")}</h2>
+        <p class="t-lede">{tr("A single AppImage or tarball, a few clicks, no root.")}</p>
+        <div class="actions">
+          <Button href={href('download', lang)} size="lg">{tr("Download for Linux")}</Button>
+          <Button href={REPO_URL} variant="glass" size="lg" external>{tr("Source on GitHub")}</Button>
+        </div>
+        <p class="t-small">{tr("macOS and Windows: not available yet.")}</p>
+      </Reveal>
+    </div>
+  </Section>
+</BaseLayout>
+
+<style is:global>
+  /* hero */
+  .hero { padding-top: calc(var(--section-pad) + var(--localnav-h)); padding-bottom: var(--section-pad-tight); overflow: clip; }
+  .hero__in { display: grid; gap: clamp(2.5rem, 2rem + 3vw, 4.5rem); }
+  .hero__in .lockup { max-width: 52rem; margin-inline: auto; }
+  .hero__visual { position: relative; max-width: 68rem; width: 100%; margin-inline: auto; }
+  .hero__visual::before {
+    content: ""; position: absolute; inset: -12% -8% -18%; z-index: -1;
+    background: radial-gradient(50% 50% at 50% 50%, rgb(31 194 220 / 0.28), transparent 70%);
+    pointer-events: none;
+  }
+  .hero__in .lockup > * { animation: hero-in 0.9s var(--ease-quad) both; }
+  .hero__in .lockup > :nth-child(2) { animation-delay: 0.12s; }
+  .hero__in .lockup > :nth-child(3) { animation-delay: 0.24s; }
+  .hero__in .lockup > :nth-child(4) { animation-delay: 0.36s; }
+  .hero__visual { animation: hero-in 1.1s var(--ease-quad) 0.3s both; }
+  @keyframes hero-in { from { opacity: 0; transform: translateY(18px); } }
+  @media (prefers-reduced-motion: reduce) {
+    .hero__in .lockup > *, .hero__visual { animation: none; }
+  }
+
+  /* glass chapter */
+  .glass-stage { margin-top: var(--s-7); }
+  .glass-stage .demo { max-width: 66rem; margin-inline: auto; }
+  .glass-stage__note { margin-top: var(--s-3); }
+  .glass-points { padding-bottom: var(--section-pad); }
+
+  /* layout chapter */
+  .layout-demo { display: grid; justify-items: center; gap: var(--s-4); margin-top: var(--s-7); }
+  .layout-demo__stage { width: 100%; max-width: 62rem; margin-top: var(--s-4); }
+  .layout-demo__cap { display: none; margin: 0; min-height: 1.4em; }
+  .layout-demo:has(input[value="separate"]:checked) .layout-demo__cap[data-for="separate"],
+  .layout-demo:has(input[value="compact"]:checked) .layout-demo__cap[data-for="compact"] { display: block; }
+  .layout-demo:has(input[value="compact"]:checked) .mock { --tabbar: compact; }
+  /* the switch drives the mock without JS */
+  .layout-demo:has(input[value="compact"]:checked) .mock__page { top: calc(1cqw * 8.4); }
+  .layout-demo:has(input[value="compact"]:checked) .mock__side { top: calc(1cqw * 10.2); }
+  .layout-demo:has(input[value="compact"]:checked) .mock__tabs { opacity: 0; transform: translateY(-3cqw) scale(0.96); pointer-events: none; }
+
+  /* shields tiles */
+  .tiles { margin-top: clamp(2.5rem, 2rem + 2vw, 4rem); }
+  .tiles h3 { font-size: 1.25rem; line-height: 1.2; margin-bottom: var(--s-2); }
+  .tiles .tile p { color: var(--fg-2); }
+  .tiles .tile h3.t-section { font-size: var(--t-section); margin-bottom: var(--s-4); }
+  .tile--shield { display: grid; gap: var(--s-6); align-content: space-between; min-height: 22rem; }
+  .tile__copy { max-width: 32rem; }
+  .shield-pop {
+    --glass-tint: 255 255 255;
+    --glass-edge: rgb(255 255 255 / 0.5);
+    display: grid; grid-template-columns: auto 1fr; gap: var(--s-3) var(--s-4); align-items: center;
+    max-width: 24rem; padding: var(--s-4); border-radius: 1.5rem;
+    background-color: rgb(31 194 220 / 0.14);
+  }
+  .shield-pop__icon { width: 2.5rem; height: 2.9rem; border-radius: 45% 45% 60% 60%; background: linear-gradient(160deg, #5cd9ee, #1fc2dc); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.7); }
+  .shield-pop__lines { display: grid; gap: 0.5rem; }
+  .shield-pop__lines i { display: block; height: 0.5rem; border-radius: 99px; background: rgb(255 255 255 / 0.75); }
+  .shield-pop__lines i + i { width: 60%; opacity: 0.6; }
+  .shield-pop__levels { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); padding: 0.25rem; border-radius: 99px; background: rgb(0 0 0 / 0.25); font-size: 0.8125rem; }
+  .shield-pop__levels b { padding: 0.375rem 0.25rem; text-align: center; font-weight: var(--w-regular); border-radius: 99px; color: rgb(255 255 255 / 0.75); }
+  .shield-pop__levels b.on { background: rgb(255 255 255 / 0.25); color: #fff; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5); }
+  .tile--quiet { background: transparent; padding-inline: 0; padding-block: var(--s-4) 0; }
+  .tile--quiet p { max-width: 46rem; }
+  .tile--quiet strong { color: var(--fg); }
+
+  /* memory visual */
+  .mem { display: flex; gap: var(--s-2); align-items: flex-end; height: 7rem; margin-top: var(--s-6); }
+  .mem__bar { flex: 1; height: 100%; border-radius: 0.75rem; background: rgb(255 255 255 / 0.06); position: relative; overflow: hidden; }
+  .mem__bar i { position: absolute; inset: auto 0 0 0; border-radius: inherit; }
+  .mem__bar.on i { height: 82%; background: linear-gradient(180deg, #5cd9ee, #1fc2dc); }
+  .mem__bar.frozen i { height: 24%; background: rgb(255 255 255 / 0.32); }
+  .mem__bar.gone i { height: 5%; background: rgb(255 255 255 / 0.2); }
+  .tile .t-caption { margin-top: var(--s-3); }
+
+  /* player visual */
+  .player { position: relative; margin-top: var(--s-6); height: 7rem; border-radius: 1.25rem; overflow: hidden; background: radial-gradient(70% 120% at 20% 0%, #1fc2dc, transparent 65%), radial-gradient(60% 100% at 100% 100%, #7c5cff, transparent 70%), #111; }
+  .player__bar { position: absolute; inset: auto 0.75rem 0.75rem 0.75rem; display: flex; align-items: center; gap: var(--s-3); height: 2.75rem; padding: 0 1rem; border-radius: 99px; --glass-tint: 255 255 255; }
+  .player .play { width: 0; height: 0; border-left: 0.75rem solid #fff; border-block: 0.45rem solid transparent; }
+  .player .track { flex: 1; height: 0.3125rem; border-radius: 99px; background: rgb(255 255 255 / 0.3); }
+  .player .track b { display: block; width: 38%; height: 100%; border-radius: inherit; background: #fff; }
+  .player .vol { width: 1.1rem; height: 0.7rem; border-radius: 2px 6px 6px 2px; background: rgb(255 255 255 / 0.85); }
+
+  /* linux */
+  .keys { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s-4) var(--s-7); margin-top: var(--s-7); color: var(--fg-2); }
+  .keys p { display: flex; align-items: center; gap: var(--s-2); }
+  .keys span { margin-left: var(--s-1); }
+
+  /* specs + faq */
+  .specs { margin-top: var(--s-6); }
+  .specs__more { margin-top: var(--s-5); }
+  .faq-wrap { margin-top: var(--s-6); }
+</style>

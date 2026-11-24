@@ -1,0 +1,93 @@
+---
+import Logo from './Logo.astro';
+import { href } from '../lib/links';
+import { LOCALE, LANGS, useTr, type Lang } from '../i18n';
+import { REPO_URL, RELEASES_URL, RELEASES_FEED_URL, ISSUES_URL, DOCS_URL } from '../config';
+import type { RouteKey } from '../routes';
+
+interface Props { lang: Lang; route?: RouteKey }
+const { lang, route } = Astro.props;
+const tr = useTr(lang);
+---
+<footer class="foot theme-grey">
+  <div class="container">
+    <p class="foot__note t-caption">
+      {tr("Safari and iPadOS are trademarks of Apple Inc. Chrome is a trademark of Google LLC; Brave is a trademark of Brave Software, Inc. Axion is an independent project, not affiliated with or endorsed by any of them, and contains no Apple assets, code or branding.")}
+    </p>
+
+    <div class="foot__cols">
+      <div class="foot__brand">
+        <Logo size={26} />
+        <p class="t-small">{tr("A Liquid Glass web browser for Linux. Free and open source.")}</p>
+      </div>
+      <nav aria-label={tr("Product")}>
+        <h2 class="foot__h">{tr("Product")}</h2>
+        <ul role="list">
+          <li><a href={href('features', lang)}>{tr("Features")}</a></li>
+          <li><a href={href('download', lang)}>{tr("Download")}</a></li>
+          <li><a href={href('downloadLinux', lang)}>{tr("Axion for Linux")}</a></li>
+          <li><a href={RELEASES_FEED_URL} rel="noopener">{tr("Releases feed (Atom)")}</a></li>
+        </ul>
+      </nav>
+      <nav aria-label={tr("Project")}>
+        <h2 class="foot__h">{tr("Project")}</h2>
+        <ul role="list">
+          <li><a href={REPO_URL} rel="noopener">{tr("Source code on GitHub")}</a></li>
+          <li><a href={RELEASES_URL} rel="noopener">{tr("Release notes")}</a></li>
+          <li><a href={DOCS_URL} rel="noopener">{tr("Documentation")}</a></li>
+          <li><a href={ISSUES_URL} rel="noopener">{tr("Report an issue")}</a></li>
+        </ul>
+      </nav>
+      <nav aria-label={tr("Legal")}>
+        <h2 class="foot__h">{tr("Legal")}</h2>
+        <ul role="list">
+          <li><a href={href('privacyPolicy', lang)}>{tr("Privacy policy")}</a></li>
+          <li><a href={href('licenses', lang)}>{tr("Licenses")}</a></li>
+          <li><a href={href('security', lang)}>{tr("Security")}</a></li>
+          <li><a href={href('imprint', lang)}>{tr("Imprint")}</a></li>
+        </ul>
+      </nav>
+    </div>
+
+    <div class="foot__base">
+      <p class="t-caption">{tr("Axion is open source under the MIT license. This website sets no cookies and loads nothing from other servers.")}</p>
+      <ul class="foot__langs" role="list" aria-label={tr("Language")}>
+        {LANGS.map((l) => (
+          <li>
+            <a href={href(route ?? 'home', l)} hreflang={LOCALE[l].html} lang={LOCALE[l].html} aria-current={l === lang ? 'true' : undefined}>{LOCALE[l].name}</a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  </div>
+</footer>
+
+<style>
+  .foot { padding-block: var(--s-7) var(--s-6); font-size: var(--t-small); }
+  .foot__note { max-width: 62rem; padding-bottom: var(--s-5); border-bottom: 1px solid var(--line); }
+  .foot__cols {
+    display: grid;
+    grid-template-columns: 1.4fr repeat(3, 1fr);
+    gap: var(--s-6) var(--s-5);
+    padding-block: var(--s-6);
+  }
+  .foot__brand { display: grid; gap: var(--s-3); align-content: start; max-width: 16rem; }
+  .foot__h { font-size: var(--t-small); font-weight: var(--w-strong); margin-bottom: var(--s-3); }
+  ul { margin: 0; padding: 0; list-style: none; }
+  li + li { margin-top: var(--s-2); }
+  .foot a { color: var(--fg-2); }
+  .foot a:hover { color: var(--fg); }
+  .foot__base {
+    display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-5);
+    justify-content: space-between; align-items: center;
+    padding-top: var(--s-5);
+    border-top: 1px solid var(--line);
+  }
+  .foot__langs { display: flex; gap: var(--s-4); }
+  .foot__langs li + li { margin-top: 0; }
+  .foot__langs a[aria-current] { color: var(--fg); font-weight: var(--w-strong); }
+  @media (max-width: 860px) {
+    .foot__cols { grid-template-columns: 1fr 1fr; }
+    .foot__brand { grid-column: 1 / -1; }
+  }
+</style>

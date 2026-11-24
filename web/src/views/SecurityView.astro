@@ -1,0 +1,33 @@
+---
+import DocLayout from '../layouts/DocLayout.astro';
+import { useTr, type Lang } from '../i18n';
+import { ISSUES_URL, REPO_URL } from '../config';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const tr = useTr(lang);
+---
+<DocLayout lang={lang} route="security"
+  heading={tr("Security")}
+  intro={tr("How to report a vulnerability, and what protects your data in Axion.")}>
+  <div class="prose">
+    <h2 id="report">{tr("Report a vulnerability")}</h2>
+    <p>{tr("Open an issue on GitHub with the title “Security report”. Describe the area affected, but leave out exploit details and anything that would help an attack. The maintainer will arrange a private way to receive the details.")}</p>
+    <p><a href={ISSUES_URL} rel="noopener">{tr("Open an issue on GitHub")}</a></p>
+    <p>{tr("Axion is a small project in early alpha. Please be patient. There is no bug bounty.")}</p>
+
+    <h2 id="vault">{tr("The password vault")}</h2>
+    <ul>
+      <li>{tr("Each vault item is encrypted with XChaCha20-Poly1305.")}</li>
+      <li>{tr("The vault key needs two factors: your master password (Argon2id) and a device secret.")}</li>
+      <li>{tr("The device secret is sealed in the TPM when one is available. Otherwise it is a key file outside the profile.")}</li>
+      <li>{tr("Copying your profile to another machine does not expose the vault.")}</li>
+    </ul>
+
+    <h2 id="updates">{tr("Staying up to date")}</h2>
+    <p>{tr("Axion carries its own copy of Chromium, so security fixes in the engine reach you with new Axion releases. Settings > About & Updates checks for them once a day and can update an AppImage in place after verifying its SHA-256 checksum.")}</p>
+
+    <h2 id="source">{tr("Source code")}</h2>
+    <p>{tr("Everything is open for review.")} <a href={REPO_URL} rel="noopener">{tr("Source code on GitHub")}</a></p>
+  </div>
+</DocLayout>

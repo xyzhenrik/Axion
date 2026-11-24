@@ -1,0 +1,59 @@
+---
+/**
+ * Rounded tile (Apple-style mosaic card). No border, no shadow: depth comes from colour steps.
+ * `span` = columns out of 12 on wide screens (parent must be .tile-grid).
+ */
+interface Props {
+  theme?: 'surface' | 'grey' | 'dark' | 'accent';
+  span?: 4 | 6 | 8 | 12;
+  as?: 'div' | 'article' | 'li';
+  class?: string;
+}
+const { theme = 'surface', span = 6, as: Tag = 'div', class: cls } = Astro.props;
+---
+<Tag class:list={['tile', `tile--${theme}`, `tile--span-${span}`, cls]}>
+  <slot />
+</Tag>
+
+<style is:global>
+  .tile-grid {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: var(--s-3);
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+</style>
+<style>
+  .tile {
+    grid-column: span 12;
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--r-tile);
+    padding: clamp(1.5rem, 1rem + 2vw, 2.5rem);
+    background: var(--surface);
+    color: var(--fg);
+    min-width: 0;
+  }
+  .tile--grey { background: var(--bg-alt); }
+  .tile--dark {
+    --fg: #f5f5f7; --fg-2: #a1a1a6; --link: var(--accent-bright);
+    background: #1c1c1e;
+    color: var(--fg);
+  }
+  .tile--accent {
+    --fg: #fff; --fg-2: rgb(255 255 255 / 0.85); --link: #fff;
+    background: linear-gradient(150deg, #005a6b, #0a8aa0);
+    color: var(--fg);
+  }
+  @media (min-width: 735px) {
+    .tile--span-4 { grid-column: span 4; }
+    .tile--span-6 { grid-column: span 6; }
+    .tile--span-8 { grid-column: span 8; }
+    .tile--span-12 { grid-column: span 12; }
+  }
+  @media (min-width: 735px) and (max-width: 1068px) {
+    .tile--span-4 { grid-column: span 6; }
+  }
+</style>

@@ -1,0 +1,23 @@
+{
+  "name": "axion-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Marketing website of the Axion browser (static Astro site)",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "typecheck": "astro check",
+    "check": "astro check && astro build && node scripts/check-seo.mjs",
+    "check:seo": "node scripts/check-seo.mjs"
+  },
+  "dependencies": {
+    "astro": "^7.4.13",
+    "sharp": "^0.35.5"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.4",
+    "typescript": "^5.6.0"
+  }
+}

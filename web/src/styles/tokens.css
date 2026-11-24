@@ -1,0 +1,197 @@
+/*
+ * Axion web: design tokens. The only file that defines raw values.
+ *
+ * Palette
+ *   Apple greys: #2C2C2E (ink / dark surface), #F2F2F7 (grey surface), white.
+ *   One accent: "refraction cyan". Glass bends light, and cyan is the colour a thick glass edge
+ *   shows first. Deep (#006F83) for text and buttons on light surfaces (AA on white and #F2F2F7),
+ *   bright (#5CD9EE) on dark surfaces, a saturated #1FC2DC only for glows and gradients.
+ *   Apple's blue is deliberately not used: Axion should not look like a clone.
+ *
+ * Type scale: fluid clamp() between the measured endpoints of the Apple research
+ *   (375px -> 1440px viewport): slope = (max-min)/(1440-375) in vw, intercept in rem.
+ * Section themes (.theme-*) swap the semantic variables; dark sections are always dark.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* --- raw palette --- */
+  --grey-ink: #1d1d1f;
+  --grey-900: #2c2c2e;
+  --grey-800: #3a3a3c;
+  --grey-700: #48484a;
+  --grey-500: #6e6e73;
+  --grey-400: #8e8e93;
+  --grey-300: #c7c7cc;
+  --grey-200: #e5e5ea;
+  --grey-100: #f2f2f7;
+  --white: #ffffff;
+  --black: #000000;
+  --accent-deep: #006f83;
+  --accent-deeper: #005a6b;
+  --accent-bright: #5cd9ee;
+  --accent-glow: #1fc2dc;
+
+  /* --- semantic, light scheme (default) --- */
+  --bg: var(--white);
+  --bg-alt: var(--grey-100);
+  --bg-dark: var(--grey-900);
+  --fg: var(--grey-ink);
+  --fg-2: var(--grey-500);
+  --line: rgb(0 0 0 / 0.12);
+  --surface: var(--white);
+  --surface-2: var(--grey-100);
+  --accent: var(--accent-deep);
+  --accent-hover: var(--accent-deeper);
+  --on-accent: #ffffff;
+  --link: var(--accent-deep);
+  --focus: var(--accent-deep);
+  --nav-bg: rgb(250 250 252 / 0.72);
+  --nav-fg: rgb(0 0 0 / 0.82);
+  --glass-tint: 255 255 255;
+  --glass-edge: rgb(255 255 255 / 0.7);
+
+  /* --- typography --- */
+  --font: Inter, "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --w-regular: 400;
+  --w-strong: 600;
+
+  /* fluid sizes: min at 375px, max at 1440px */
+  --t-hero: clamp(2.5rem, 1.796rem + 3.005vw, 4.5rem);      /* 40 -> 72 */
+  --t-chapter: clamp(2.25rem, 1.972rem + 2.254vw, 4rem);     /* 36 -> 64, tuned: min 36 */
+  --t-section: clamp(2rem, 1.648rem + 1.502vw, 3rem);        /* 32 -> 48 */
+  --t-lede: clamp(1.1875rem, 0.989rem + 0.845vw, 1.75rem);   /* 19 -> 28 */
+  --t-intro: clamp(1.1875rem, 1.144rem + 0.188vw, 1.3125rem);/* 19 -> 21 */
+  --t-body: 1.0625rem;                                       /* 17 */
+  --t-small: 0.875rem;                                       /* 14 */
+  --t-caption: 0.75rem;                                      /* 12 */
+
+  --lh-tight: 1.07;
+  --lh-snug: 1.12;
+  --lh-body: 1.47;
+  --ls-hero: -0.012em;
+  --ls-chapter: -0.009em;
+  --ls-section: -0.003em;
+  --ls-body: -0.01em;
+
+  /* --- spacing (4px base) --- */
+  --s-1: 0.25rem;
+  --s-2: 0.5rem;
+  --s-3: 0.75rem;
+  --s-4: 1rem;
+  --s-5: 1.5rem;
+  --s-6: 2rem;
+  --s-7: 3rem;
+  --s-8: 4rem;
+  --s-9: 6rem;
+  --section-pad: clamp(4.5rem, 3.6rem + 3.005vw, 8rem);     /* 72 -> 128 (Apple 112 -> 144, eased) */
+  --section-pad-tight: clamp(3rem, 2.4rem + 2vw, 5rem);
+  --gutter: clamp(1rem, 0.6rem + 1.6vw, 1.5rem);
+  --content: 78.75rem;   /* 1260px */
+  --content-narrow: 46rem;
+  --measure: 38rem;      /* ~65 characters */
+
+  /* --- radii --- */
+  --r-tile: clamp(1.125rem, 0.95rem + 0.8vw, 1.75rem);       /* 18 -> 28 */
+  --r-card: 1.125rem;
+  --r-control: 0.75rem;
+  --r-pill: 980px;
+
+  /* --- layout --- */
+  --nav-h: 3rem;
+  --localnav-h: 3.25rem;
+
+  /* --- motion --- */
+  --dur-fast: 120ms;
+  --dur-hover: 240ms;
+  --dur-medium: 400ms;
+  --dur-reveal-y: 700ms;
+  --dur-reveal-o: 900ms;
+  --reveal-stagger: 150ms;
+  --reveal-distance: 30px;
+  --ease-inout: cubic-bezier(0.42, 0, 0.58, 1);
+  --ease-nav: cubic-bezier(0.4, 0, 0.6, 1);
+  --ease-quad: cubic-bezier(0.455, 0.03, 0.515, 0.955);
+  --ease-out: cubic-bezier(0.215, 0.61, 0.355, 1);
+  /* damped spring (frequency 1.6 Hz, damping ratio 0.62) sampled into a CSS easing */
+  --ease-spring: linear(0, 0.102, 0.322, 0.564, 0.775, 0.929, 1.025, 1.072, 1.084, 1.075, 1.056, 1.036, 1.018, 1.006, 0.998, 0.994, 0.993, 0.994, 0.995, 0.997, 0.999, 1, 1, 1.001, 1);
+  --dur-spring: 900ms;
+
+  /* --- z layers --- */
+  --z-nav: 100;
+  --z-localnav: 90;
+  --z-menu: 110;
+}
+
+/* dark scheme: surfaces step down one grey, text lifts */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b0b0c;
+    --bg-alt: #1c1c1e;
+    --bg-dark: #000000;
+    --fg: #f5f5f7;
+    --fg-2: #a1a1a6;
+    --line: rgb(255 255 255 / 0.14);
+    --surface: #1c1c1e;
+    --surface-2: #2c2c2e;
+    --accent: var(--accent-bright);
+    --accent-hover: #8ae8f7;
+    --on-accent: #04222a;
+    --link: var(--accent-bright);
+    --focus: var(--accent-bright);
+    --nav-bg: rgb(22 22 23 / 0.72);
+    --nav-fg: rgb(255 255 255 / 0.85);
+    --glass-tint: 255 255 255;
+    --glass-edge: rgb(255 255 255 / 0.28);
+  }
+}
+
+/* Section themes. A theme re-points the semantic variables for everything inside it. */
+.theme-light {
+  background: var(--bg);
+  color: var(--fg);
+}
+.theme-grey {
+  --bg: var(--bg-alt);
+  background: var(--bg-alt);
+  color: var(--fg);
+}
+.theme-dark {
+  color-scheme: dark;
+  --bg: var(--bg-dark);
+  --fg: #f5f5f7;
+  --fg-2: #a1a1a6;
+  --line: rgb(255 255 255 / 0.16);
+  --surface: #1c1c1e;
+  --surface-2: #2c2c2e;
+  --accent: var(--accent-bright);
+  --accent-hover: #8ae8f7;
+  --on-accent: #04222a;
+  --link: var(--accent-bright);
+  --focus: var(--accent-bright);
+  --glass-edge: rgb(255 255 255 / 0.3);
+  background: var(--bg-dark);
+  color: var(--fg);
+}
+.theme-accent {
+  color-scheme: dark;
+  --fg: #ffffff;
+  --fg-2: rgb(255 255 255 / 0.82);
+  --line: rgb(255 255 255 / 0.3);
+  --accent: #ffffff;
+  --accent-hover: #e6fbff;
+  --on-accent: #004a58;
+  --link: #ffffff;
+  --focus: #ffffff;
+  background: linear-gradient(160deg, #005a6b 0%, #006f83 45%, #0a8aa0 100%);
+  color: var(--fg);
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --line: currentColor;
+    --fg-2: var(--fg);
+  }
+}

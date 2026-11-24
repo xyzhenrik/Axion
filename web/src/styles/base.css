@@ -1,0 +1,172 @@
+/* Reset, typography, layout primitives, reveal. Component styles live next to their components. */
+
+*, *::before, *::after { box-sizing: border-box; }
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scroll-padding-top: calc(var(--nav-h) + var(--localnav-h) + 1rem);
+  background: var(--bg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: var(--font);
+  font-size: var(--t-body);
+  font-weight: var(--w-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+  color: var(--fg);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: clip;
+}
+img, svg, video, picture { display: block; max-width: 100%; height: auto; }
+h1, h2, h3, h4 { margin: 0; font-weight: var(--w-strong); text-wrap: balance; }
+p, ul, ol, dl, figure, blockquote { margin: 0; }
+ul[role="list"], ol[role="list"] { list-style: none; padding: 0; }
+button { font: inherit; color: inherit; }
+table { border-collapse: collapse; }
+code, kbd, pre { font-family: var(--font-mono); font-size: 0.92em; letter-spacing: 0; }
+
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.skip-link {
+  position: fixed;
+  left: var(--s-4);
+  top: var(--s-3);
+  z-index: 1000;
+  padding: var(--s-2) var(--s-4);
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  transform: translateY(-200%);
+}
+.skip-link:focus { transform: none; text-decoration: none; }
+
+.sr-only {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- layout primitives ---- */
+.container {
+  width: 100%;
+  max-width: calc(var(--content) + 2 * var(--gutter));
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+.container--narrow { max-width: calc(var(--content-narrow) + 2 * var(--gutter)); }
+.measure { max-width: var(--measure); }
+.center { text-align: center; }
+.center .measure { margin-inline: auto; }
+.stack > * + * { margin-top: var(--s-4); }
+.stack-lg > * + * { margin-top: var(--s-6); }
+
+/* ---- type roles ---- */
+.t-hero    { font-size: var(--t-hero);    line-height: var(--lh-tight); letter-spacing: var(--ls-hero); }
+.t-chapter { font-size: var(--t-chapter); line-height: var(--lh-tight); letter-spacing: var(--ls-chapter); }
+.t-section { font-size: var(--t-section); line-height: var(--lh-snug);  letter-spacing: var(--ls-section); }
+.t-lede    { font-size: var(--t-lede);    line-height: 1.25; letter-spacing: 0.004em; font-weight: var(--w-regular); color: var(--fg-2); text-wrap: pretty; }
+.t-intro   { font-size: var(--t-intro);   line-height: 1.38; letter-spacing: 0.011em; color: var(--fg-2); text-wrap: pretty; }
+.t-small   { font-size: var(--t-small);   line-height: 1.43; color: var(--fg-2); }
+.t-caption { font-size: var(--t-caption); line-height: 1.33; color: var(--fg-2); }
+.muted { color: var(--fg-2); }
+p { text-wrap: pretty; }
+
+/* prose (legal pages, long text) */
+.prose { max-width: var(--measure); }
+.prose > * + * { margin-top: var(--s-4); }
+.prose h2 { font-size: 1.5rem; line-height: 1.2; margin-top: var(--s-7); }
+.prose h3 { font-size: 1.1875rem; margin-top: var(--s-5); }
+.prose ul, .prose ol { padding-left: 1.25rem; }
+.prose li + li { margin-top: var(--s-2); }
+.prose pre {
+  overflow-x: auto;
+  padding: var(--s-4);
+  border-radius: var(--r-control);
+  background: var(--surface-2);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.prose code { background: var(--surface-2); padding: 0.1em 0.35em; border-radius: 6px; }
+.prose pre code { background: none; padding: 0; }
+.prose .placeholder, .placeholder {
+  display: inline-block;
+  padding: 0.05em 0.5em;
+  border-radius: 6px;
+  background: rgb(255 159 10 / 0.18);
+  color: var(--fg);
+  outline: 1px dashed rgb(255 159 10 / 0.8);
+}
+
+/* ---- lockup: eyebrow-free headline + lede block used by every chapter ---- */
+.lockup { display: grid; gap: var(--s-4); justify-items: center; text-align: center; }
+.lockup > .t-lede, .lockup > .t-intro { max-width: 40rem; }
+.lockup--left { justify-items: start; text-align: left; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-5); align-items: center; }
+.lockup .actions { justify-content: center; }
+kbd {
+  display: inline-block;
+  min-width: 1.75em;
+  padding: 0.1em 0.5em;
+  border-radius: 0.5em;
+  background: var(--surface-2);
+  box-shadow: inset 0 -2px 0 var(--line), 0 0 0 1px var(--line);
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  text-align: center;
+}
+
+/* ---- shared bullet columns (h3 + paragraph) ---- */
+.points {
+  display: grid; gap: var(--s-6);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: clamp(2.5rem, 2rem + 2vw, 4rem) 0 0; padding: 0; list-style: none;
+}
+.points--four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.points h3 { font-size: 1.25rem; line-height: 1.2; margin-bottom: var(--s-2); }
+.points p { color: var(--fg-2); }
+@media (max-width: 1068px) { .points--four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 734px) { .points, .points--four { grid-template-columns: 1fr; gap: var(--s-5); } }
+
+/* ---- reveal-on-scroll: content is visible without JS and with reduced motion ---- */
+.js [data-reveal], .js [data-reveal-group] > * {
+  opacity: 0;
+  transform: translateY(var(--reveal-distance));
+}
+.js [data-reveal].is-in, .js [data-reveal-group] > .is-in {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--dur-reveal-o) var(--ease-quad),
+    transform var(--dur-reveal-y) var(--ease-quad);
+  transition-delay: calc(var(--i, 0) * var(--reveal-stagger));
+}
+/* if the script never arrives, show everything after 3 s */
+.js:not(.enhanced) [data-reveal], .js:not(.enhanced) [data-reveal-group] > * {
+  animation: reveal-failsafe 0s 3s forwards;
+}
+@keyframes reveal-failsafe { to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .js [data-reveal], .js [data-reveal-group] > *,
+  .js [data-reveal].is-in, .js [data-reveal-group] > .is-in {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
