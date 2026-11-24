@@ -9,7 +9,6 @@ import { RELEASES_FEED_URL, REPO_URL } from '../config';
 interface Props { lang: Lang; os: 'macos' | 'windows' }
 const { lang, os } = Astro.props;
 const tr = useTr(lang);
-const name = os === 'macos' ? 'macOS' : 'Windows';
 const route = os === 'macos' ? 'downloadMacos' : 'downloadWindows';
 ---
 <DocLayout lang={lang} route={route}

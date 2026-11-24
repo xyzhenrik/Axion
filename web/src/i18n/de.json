@@ -33,8 +33,6 @@
   "Axion for macOS: not available yet": "Axion für macOS: noch nicht verfügbar",
   "Axion for Windows: not available yet": "Axion für Windows: noch nicht verfügbar",
   "Open source licenses": "Open-Source-Lizenzen",
-  "Legal notice and contact details of the operator of this website.": "Anbieterkennzeichnung und Kontaktdaten der Betreiberin oder des Betreibers dieser Website.",
-  "This page does not exist. Go to the home page or the download page.": "Diese Seite gibt es nicht. Geh zur Startseite oder zur Download-Seite.",
   "This page does not exist.": "Diese Seite gibt es nicht.",
   "The address may have changed or contain a typo.": "Die Adresse hat sich vielleicht geändert oder enthält einen Tippfehler.",
   "Go to the home page": "Zur Startseite",
@@ -289,7 +287,7 @@
   "Home": "Startseite",
   "macOS": "macOS",
   "Windows": "Windows",
-  "Axion is a Liquid Glass web browser for Linux with a Safari-style sidebar and tab overview, built-in Shields, tab freezing and its own media player. Free and open source.": "Axion ist ein Liquid-Glass-Webbrowser für Linux mit Seitenleiste und Tab-Übersicht im Safari-Stil, eingebauten Shields, Tab-Einfrieren und eigenem Mediaplayer. Kostenlos und quelloffen.",
+  "Axion is a Liquid Glass web browser for Linux with a Safari-style sidebar and tab overview, built-in Shields, tab freezing and its own media player. Free and open source.": "Axion ist ein Liquid-Glass-Webbrowser für Linux mit Safari-Seitenleiste und Tab-Übersicht, Shields, Tab-Einfrieren und eigenem Mediaplayer. Kostenlos und quelloffen.",
   "What Axion does: Liquid Glass interface, Safari-style layout, Shields content blocking, tab freezing with a memory budget, a media player and a password vault.": "Das kann Axion: Liquid-Glass-Oberfläche, Layout im Safari-Stil, Inhaltsblocker Shields, Tab-Einfrieren mit Speicherbudget, Mediaplayer und Passwort-Tresor.",
   "Download Axion for Linux as an AppImage or tar.gz from GitHub Releases. Free and open source. macOS and Windows builds do not exist yet.": "Lade Axion für Linux als AppImage oder tar.gz von GitHub Releases herunter. Kostenlos und quelloffen. Versionen für macOS und Windows gibt es noch nicht.",
   "Install Axion on Linux without root: AppImage or tarball, x86_64, glibc 2.39 or newer, Vulkan GPU, Wayland or X11. Checksums and release notes included.": "Axion unter Linux ohne root installieren: AppImage oder Tarball, x86_64, glibc 2.39 oder neuer, Vulkan-GPU, Wayland oder X11. Mit Prüfsummen und Versionshinweisen.",
@@ -297,5 +295,7 @@
   "Axion is Linux-only today. There is no Windows version and no release date. Follow the GitHub releases feed to learn when that changes.": "Axion gibt es heute nur für Linux. Eine Windows-Version und einen Termin gibt es nicht. Folge dem GitHub-Releases-Feed, um zu erfahren, wann sich das ändert.",
   "What this website and the Axion browser do with your data: no cookies, no analytics, no telemetry. The only thing Axion sends by itself is a release check.": "Was diese Website und der Browser Axion mit deinen Daten tun: keine Cookies, keine Analyse, keine Telemetrie. Von sich aus sendet Axion nur eine Update-Prüfung.",
   "Axion is released under the MIT license. This page lists the license text and the third-party licenses of components Axion includes.": "Axion steht unter der MIT-Lizenz. Diese Seite zeigt den Lizenztext und die Lizenzen der Drittkomponenten, die Axion enthält.",
-  "How to report a vulnerability in Axion, and a short summary of how the password vault protects your data.": "So meldest du eine Sicherheitslücke in Axion, und eine kurze Zusammenfassung, wie der Passwort-Tresor deine Daten schützt."
+  "How to report a vulnerability in Axion, and a short summary of how the password vault protects your data.": "So meldest du eine Sicherheitslücke in Axion, und eine kurze Zusammenfassung, wie der Passwort-Tresor deine Daten schützt.",
+  "This page does not exist. The address may have changed. Go to the home page or the download page of Axion.": "Diese Seite gibt es nicht. Vielleicht hat sich die Adresse geändert. Geh zur Startseite oder zur Download-Seite von Axion.",
+  "Legal notice and contact details of the operator of this website, and how to reach the project through GitHub.": "Anbieterkennzeichnung und Kontaktdaten der Betreiberin oder des Betreibers dieser Website, und wie du das Projekt über GitHub erreichst."
 }

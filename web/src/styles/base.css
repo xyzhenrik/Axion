@@ -25,7 +25,7 @@ body {
   overflow-x: clip;
 }
 img, svg, video, picture { display: block; max-width: 100%; height: auto; }
-h1, h2, h3, h4 { margin: 0; font-weight: var(--w-strong); text-wrap: balance; }
+h1, h2, h3, h4 { margin: 0; font-weight: var(--w-strong); text-wrap: balance; overflow-wrap: break-word; hyphens: auto; }
 p, ul, ol, dl, figure, blockquote { margin: 0; }
 ul[role="list"], ol[role="list"] { list-style: none; padding: 0; }
 button { font: inherit; color: inherit; }
@@ -39,6 +39,9 @@ a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
   outline-offset: 3px;
   border-radius: 4px;
 }
+
+/* pages that open on a dark section let it run under the bars (and under the local nav, if there is one) */
+.nav-overlay main { margin-top: calc((var(--nav-h) + var(--lnav-h, 0px)) * -1); }
 
 .skip-link {
   position: fixed;

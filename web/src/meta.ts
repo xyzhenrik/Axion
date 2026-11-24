@@ -84,7 +84,7 @@ export function metaFor(key: RouteKey, lang: Lang): Meta {
     case 'imprint':
       return {
         title: tr('Imprint'),
-        description: tr('Legal notice and contact details of the operator of this website.'),
+        description: tr('Legal notice and contact details of the operator of this website, and how to reach the project through GitHub.'),
       };
   }
 }

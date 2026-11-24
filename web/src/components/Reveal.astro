@@ -10,6 +10,7 @@ interface Props {
   class?: string;
   [attr: string]: unknown;
 }
-const { as: Tag = 'div', group = false, class: cls, ...rest } = Astro.props;
+const { as = 'div', group = false, class: cls, ...rest } = Astro.props;
+const Tag = as as any; // dynamic tag name
 ---
 <Tag class={cls} {...(group ? { 'data-reveal-group': '' } : { 'data-reveal': '' })} {...rest}><slot /></Tag>

@@ -5,7 +5,6 @@ import Button from '../components/Button.astro';
 import Reveal from '../components/Reveal.astro';
 import Tile from '../components/Tile.astro';
 import Screenshot from '../components/Screenshot.astro';
-import GlassWindowMock from '../components/GlassWindowMock.astro';
 import GlassLensDemo from '../components/GlassLensDemo.astro';
 import ScrollScrub from '../components/ScrollScrub.astro';
 import SegmentedSwitch from '../components/SegmentedSwitch.astro';
@@ -298,7 +297,8 @@ const specs = [
 
 <style is:global>
   /* hero */
-  .hero { padding-top: calc(var(--section-pad) + var(--localnav-h)); padding-bottom: var(--section-pad-tight); overflow: clip; }
+  body { --lnav-h: var(--localnav-h); }
+  .section.hero { padding-top: calc(var(--nav-h) + var(--localnav-h) + var(--s-8)); padding-bottom: var(--section-pad-tight); overflow: clip; }
   .hero__in { display: grid; gap: clamp(2.5rem, 2rem + 3vw, 4.5rem); }
   .hero__in .lockup { max-width: 52rem; margin-inline: auto; }
   .hero__visual { position: relative; max-width: 68rem; width: 100%; margin-inline: auto; }

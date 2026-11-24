@@ -37,13 +37,13 @@ interface Props {
 }
 const { lang, alt, src, srcDark, width = 1600, height = 1000, priority = false, sizes = '(min-width: 1260px) 1260px, 100vw', caption, class: cls, tabbar } = Astro.props;
 const tr = useTr(lang);
-const loading = priority ? 'eager' : 'lazy';
+const loading = priority ? ('eager' as const) : ('lazy' as const);
 const common = { loading, decoding: priority ? ('sync' as const) : ('async' as const), fetchpriority: priority ? ('high' as const) : ('auto' as const), sizes, alt, formats: ['avif', 'webp'] as ('avif' | 'webp')[], widths: [640, 960, 1280, 1920] };
 ---
 <figure class:list={['shot', cls]}>
   {src ? (
     <>
-      <Picture src={src} {...common} class:list={['shot__img', { 'shot__img--light': !!srcDark }]} />
+      <Picture src={src} {...common} class={srcDark ? 'shot__img shot__img--light' : 'shot__img'} />
       {srcDark && <Picture src={srcDark} {...common} class="shot__img shot__img--dark" />}
     </>
   ) : (

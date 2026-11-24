@@ -173,7 +173,8 @@ console.log(`  JS total    ${kb(js.reduce((a, f) => a + gz(f), 0))}  (${js.lengt
 for (const [url, p] of pages) {
   if (!['/', '/de/', '/download/', '/privacy-policy/'].some((s) => url === SITE_URL + BASE + s)) continue;
   const inlineCss = [...p.html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].reduce((a, m) => a + gzipSync(m[1]).length, 0);
-  console.log(`  ${p.name.padEnd(28)} HTML ${kb(gz(join(dist, p.name.slice(1))))}  (inline CSS ${kb(inlineCss).trim()})`);
+  const inlineJs = [...p.html.matchAll(/<script(?![^>]*ld\+json)[^>]*>([\s\S]*?)<\/script>/g)].reduce((a, m) => a + gzipSync(m[1]).length, 0);
+  console.log(`  ${p.name.padEnd(28)} inline JS ${kb(inlineJs).trim()}, HTML ${kb(gz(join(dist, p.name.slice(1))))}  (inline CSS ${kb(inlineCss).trim()})`);
 }
 
 const imprint = readFileSync(join(root, 'src', 'config.ts'), 'utf8');
