@@ -749,6 +749,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "axion-icons"
+version = "0.4.1"
+
+[[package]]
 name = "axion-import"
 version = "0.4.1"
 dependencies = [

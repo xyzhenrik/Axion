@@ -2,7 +2,7 @@
 
 Crates the Tor backend (`axion-net`, Arti) brought into the build, with the licence each
 declares (generated from `cargo metadata`; compared with `main`'s `Cargo.lock`). All are
-permissive. Licence texts ship with each crate. Lucide icons are covered in
+permissive. Licence texts ship with each crate. Phosphor icons are covered in
 `THIRD_PARTY_LICENSES`.
 
 | Crate | Version | Licence |
