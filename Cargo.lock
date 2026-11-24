@@ -657,6 +657,7 @@ dependencies = [
  "ureq",
  "wayland-backend",
  "wayland-client",
+ "wayland-protocols",
  "wgpu",
  "winit",
  "wl-clipboard-rs",

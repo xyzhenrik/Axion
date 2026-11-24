@@ -1,0 +1,62 @@
+//! Where a link that another app handed to the running Axion opens.
+//!
+//! Kept free of the window and the engine so the decision can be tested.
+
+use axion_config::ExternalInNewWindow;
+
+/// What to do with a link from another app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    /// A new tab in the existing window (the common case).
+    NewTab,
+    /// A window of its own.
+    NewWindow,
+}
+
+/// The placement for a link, given the setting and whether the existing window is fullscreen
+/// (the page, the player or the whole window): a fullscreen window shows nothing beside its
+/// content, so `FullscreenOnly` gives the link a window of its own.
+pub fn placement(policy: ExternalInNewWindow, window_fullscreen: bool) -> Placement {
+    match policy {
+        ExternalInNewWindow::Always => Placement::NewWindow,
+        ExternalInNewWindow::FullscreenOnly if window_fullscreen => Placement::NewWindow,
+        ExternalInNewWindow::FullscreenOnly | ExternalInNewWindow::Never => Placement::NewTab,
+    }
+}
+
+/// Whether a handed-over argument is something to open (not blank, not a switch).
+pub fn is_openable(url: &str) -> bool {
+    let url = url.trim();
+    !url.is_empty() && !url.starts_with('-')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fullscreen_only_opens_a_window_just_for_fullscreen() {
+        assert_eq!(placement(ExternalInNewWindow::FullscreenOnly, false), Placement::NewTab);
+        assert_eq!(placement(ExternalInNewWindow::FullscreenOnly, true), Placement::NewWindow);
+    }
+
+    #[test]
+    fn always_and_never_ignore_fullscreen() {
+        for fullscreen in [false, true] {
+            assert_eq!(placement(ExternalInNewWindow::Always, fullscreen), Placement::NewWindow);
+            assert_eq!(placement(ExternalInNewWindow::Never, fullscreen), Placement::NewTab);
+        }
+    }
+
+    #[test]
+    fn the_default_is_fullscreen_only() {
+        assert_eq!(ExternalInNewWindow::default(), ExternalInNewWindow::FullscreenOnly);
+    }
+
+    #[test]
+    fn switches_and_blanks_are_not_urls() {
+        assert!(is_openable("https://example.com"));
+        assert!(!is_openable("  "));
+        assert!(!is_openable("--new-window"));
+    }
+}

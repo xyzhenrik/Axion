@@ -16,7 +16,12 @@
 //! crashed process refuses connections and is replaced.
 //!
 //! Wire format (one connection per launch, UTF-8 lines): `AXION-OPEN 1`, `focus 0|1`, any
-//! number of `url <text>` (`%`, CR and LF percent-encoded), `end`; the answer is `ok`.
+//! number of `url <text>` (`%`, CR and LF percent-encoded), optionally `activation <token>`
+//! (the launcher's `XDG_ACTIVATION_TOKEN` / `DESKTOP_STARTUP_ID`, which lets the running window
+//! take the focus on Wayland), `end`; the answer is `ok`, sent once the request is queued.
+//!
+//! Launches racing each other (two links at once, a stale socket) are serialised by a lock
+//! file next to the socket, so one never removes the socket another has just bound.
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
@@ -45,6 +50,20 @@ pub struct Request {
     pub urls: Vec<String>,
     /// Bring the window to the front (the launching process was not a test run).
     pub focus: bool,
+    /// The launcher's xdg-activation token (or X11 startup id), if its environment had one.
+    pub token: Option<String>,
+}
+
+impl Request {
+    /// The activation token this process was started with (`XDG_ACTIVATION_TOKEN`, else
+    /// `DESKTOP_STARTUP_ID`), without removing it from the environment.
+    pub fn token_from_env() -> Option<String> {
+        ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]
+            .iter()
+            .filter_map(|k| std::env::var(k).ok())
+            .map(|v| v.trim().to_owned())
+            .find(|v| !v.is_empty() && !v.contains(['\n', '\r']))
+    }
 }
 
 /// The URLs among a launch's arguments, as the running window should open them: existing paths
@@ -115,6 +134,9 @@ pub fn encode(request: &Request) -> String {
     for url in request.urls.iter().take(MAX_URLS) {
         out.push_str(&format!("url {}\n", escape(url)));
     }
+    if let Some(token) = &request.token {
+        out.push_str(&format!("activation {}\n", escape(token)));
+    }
     out.push_str("end\n");
     out
 }
@@ -139,6 +161,8 @@ pub fn decode(reader: &mut impl BufRead) -> io::Result<Option<Request>> {
             return Ok(Some(request));
         } else if let Some(flag) = line.strip_prefix("focus ") {
             request.focus = flag == "1";
+        } else if let Some(token) = line.strip_prefix("activation ") {
+            request.token = Some(unescape(token)).filter(|t| !t.is_empty());
         } else if let Some(url) = line.strip_prefix("url ")
             && request.urls.len() < MAX_URLS
         {
@@ -180,6 +204,20 @@ impl Inbox {
     /// Takes what has arrived.
     pub fn drain(&self) -> Vec<Request> {
         std::mem::take(&mut *self.queue.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Stops being the instance (the socket goes) and returns the URLs nobody acted on, from
+    /// launches that arrived while the window was closing. Call after the browser has shut down,
+    /// so a launch in that time still found the socket and was answered.
+    pub fn close_and_drain(self) -> Vec<String> {
+        let _ = std::fs::remove_file(&self.path);
+        // A connection accepted just before the socket went is still being read.
+        std::thread::sleep(Duration::from_millis(60));
+        self.drain()
+            .into_iter()
+            .flat_map(|r| r.urls)
+            .filter(|u| crate::external_links::is_openable(u))
+            .collect()
     }
 
     /// A handle other threads add requests through (Chromium's relaunch hook).
@@ -224,8 +262,11 @@ pub fn claim_at(
     request: &Request,
     wake: impl Fn() + Send + Sync + 'static,
 ) -> io::Result<Claim> {
-    // Twice: a stale socket is removed after the first refusal.
-    for _ in 0..2 {
+    // One launch at a time decides who the instance is.
+    let _lock = ClaimLock::take(path);
+    // A few rounds: a stale socket is removed after a refusal, and an instance that is just
+    // quitting (socket gone between our bind and connect) leaves the socket to us.
+    for round in 0..4 {
         match UnixListener::bind(path) {
             Ok(listener) => return Ok(Claim::Primary(listen(listener, path, wake))),
             Err(e) if e.kind() == io::ErrorKind::AddrInUse => match send(path, request) {
@@ -234,12 +275,52 @@ pub fn claim_at(
                     // Nobody listens: left behind by a process that died.
                     let _ = std::fs::remove_file(path);
                 }
+                Err(e) if round < 3 && is_transient(&e) => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
                 Err(e) => return Err(e),
             },
             Err(e) => return Err(e),
         }
     }
     Err(io::Error::new(io::ErrorKind::AddrInUse, "could not take over the instance socket"))
+}
+
+/// Errors of a busy or just-closing peer, worth another try.
+fn is_transient(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::WouldBlock
+            | io::ErrorKind::TimedOut
+            | io::ErrorKind::Interrupted
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::UnexpectedEof
+    )
+}
+
+/// An exclusive `flock` on `<socket>.lock` while a launch claims the socket. Best effort: when
+/// the lock cannot be had in time the claim goes ahead without it.
+struct ClaimLock(#[allow(dead_code)] Option<std::fs::File>);
+
+impl ClaimLock {
+    fn take(socket: &Path) -> Self {
+        let mut name = socket.as_os_str().to_owned();
+        name.push(".lock");
+        let Ok(file) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&name)
+        else {
+            return Self(None);
+        };
+        for _ in 0..100 {
+            match file.try_lock() {
+                Ok(()) => return Self(Some(file)),
+                Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(50)),
+                Err(std::fs::TryLockError::Error(_)) => break,
+            }
+        }
+        Self(None)
+    }
 }
 
 fn send(path: &Path, request: &Request) -> io::Result<()> {
@@ -261,10 +342,11 @@ fn listen(listener: UnixListener, path: &Path, wake: impl Fn() + Send + Sync + '
     let inbox = Inbox { queue: queue.clone(), path: path.to_owned() };
     let spawned = std::thread::Builder::new().name("instance-socket".into()).spawn(move || {
         for stream in listener.incoming().flatten() {
-            if let Some(request) = serve(stream) {
+            // Queued before the launcher is answered: once it has `ok`, the URLs are ours.
+            serve(stream, |request| {
                 queue.lock().unwrap_or_else(PoisonError::into_inner).push(request);
                 wake();
-            }
+            });
         }
     });
     if let Err(e) = spawned {
@@ -273,13 +355,13 @@ fn listen(listener: UnixListener, path: &Path, wake: impl Fn() + Send + Sync + '
     inbox
 }
 
-fn serve(stream: UnixStream) -> Option<Request> {
+fn serve(stream: UnixStream, accept: impl FnOnce(Request)) -> Option<()> {
     stream.set_read_timeout(Some(IO_TIMEOUT)).ok()?;
     stream.set_write_timeout(Some(IO_TIMEOUT)).ok()?;
     let request = decode(&mut BufReader::new(&stream)).ok()??;
-    // Answered before it is acted on: the launching process can exit.
-    (&stream).write_all(format!("{ANSWER}\n").as_bytes()).ok()?;
-    Some(request)
+    accept(request);
+    // The launching process can exit now.
+    (&stream).write_all(format!("{ANSWER}\n").as_bytes()).ok()
 }
 
 #[cfg(test)]
@@ -297,9 +379,10 @@ mod tests {
                 "file:///tmp/a b.html".into(),
             ],
             focus: true,
+            token: Some("tok%en 1".into()),
         };
         let text = encode(&request);
-        assert_eq!(text.lines().count(), 6, "one line per URL: {text}");
+        assert_eq!(text.lines().count(), 7, "one line per URL: {text}");
         let back = decode(&mut text.as_bytes()).expect("reads").expect("speaks the protocol");
         assert_eq!(back, request);
     }
@@ -340,7 +423,7 @@ mod tests {
             Claim::Primary(inbox) => inbox,
             Claim::Forwarded => panic!("the first launch is the instance"),
         };
-        let request = Request { urls: vec!["https://example.com/".into()], focus: true };
+        let request = Request { urls: vec!["https://example.com/".into()], focus: true, token: None };
         assert!(matches!(claim_at(&path, &request, || {}).expect("second claim"), Claim::Forwarded));
         // The answer comes before the queue is filled: wait for it.
         for _ in 0..100 {
