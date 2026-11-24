@@ -214,6 +214,9 @@ pub enum EngineEvent {
         view: ViewId,
         opener: ViewId,
         url: String,
+        /// It is the page's Document Picture-in-Picture window (`documentPictureInPicture
+        /// .requestWindow()`), not a tab: the size (logical px, zero where unset) it asked for.
+        document_pip: Option<Vec2>,
     },
     /// A page copied to the clipboard (`navigator.clipboard.writeText()`, `write()`,
     /// `document.execCommand("copy")`) and Chromium cannot hand it to the desktop itself

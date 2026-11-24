@@ -98,6 +98,9 @@ pub(super) struct CreatedPopup {
 pub(super) struct PopupOf {
     pub opener: ViewId,
     pub url: String,
+    /// A Document Picture-in-Picture window (`documentPictureInPicture.requestWindow()`), with
+    /// the size the page asked for (logical px; zero where it asked for none).
+    pub document_pip: Option<glam::Vec2>,
 }
 
 #[derive(Default)]
@@ -938,7 +941,7 @@ wrap_life_span_handler! {
             _target_frame_name: Option<&CefString>,
             target_disposition: WindowOpenDisposition,
             user_gesture: ::std::os::raw::c_int,
-            _popup_features: Option<&PopupFeatures>,
+            popup_features: Option<&PopupFeatures>,
             window_info: Option<&mut WindowInfo>,
             client: Option<&mut Option<Client>>,
             settings: Option<&mut BrowserSettings>,
@@ -965,7 +968,19 @@ wrap_life_span_handler! {
             // to its opener: it reports back through `window.opener` and closes itself. Chromium
             // makes it with the opener when we let it; every other new window is the browser's
             // to open as an ordinary tab.
-            let real_popup = self.ctx.shared.real_popups.get()
+            // A site's own Document Picture-in-Picture window (TikTok's mini player) is such a
+            // window too, whatever else the settings say: its page renders into it and it
+            // closes with `window.close()`. The browser shows it as a floating window.
+            let document_pip = (disposition == cef_window_open_disposition_t::CEF_WOD_NEW_PICTURE_IN_PICTURE)
+                .then(|| {
+                    let size = |set: i32, value: i32| if set != 0 { value.max(0) as f32 } else { 0.0 };
+                    popup_features.map_or(glam::Vec2::ZERO, |f| {
+                        glam::Vec2::new(size(f.width_set, f.width), size(f.height_set, f.height))
+                    })
+                });
+            let real_popup = document_pip.is_some()
+                && !self.ctx.devtools
+                || self.ctx.shared.real_popups.get()
                 && keeps_opener
                 && !self.ctx.devtools
                 && kind != NewViewKind::BackgroundTab
@@ -991,7 +1006,7 @@ wrap_life_span_handler! {
                     drag: Rc::default(),
                     devtools: false,
                     devtools_panel: Rc::default(),
-                    popup: Some(PopupOf { opener: self.ctx.view, url: url.clone() }),
+                    popup: Some(PopupOf { opener: self.ctx.view, url: url.clone(), document_pip }),
                     ..self.ctx.clone()
                 };
                 *window_info = WindowInfo {

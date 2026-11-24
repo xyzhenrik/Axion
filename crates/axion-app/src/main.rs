@@ -25,6 +25,7 @@ mod context_registry;
 mod default_browser;
 mod desktop;
 mod desktop_integration;
+mod doc_pip;
 mod downloads;
 mod downloads_popover;
 mod dragimage;
@@ -253,6 +254,10 @@ impl ApplicationHandler for App {
         let Some(browser) = &mut self.browser else { return };
         if browser.is_pip_window(id) {
             browser.pip_window_event(event);
+            return;
+        }
+        if browser.is_doc_pip_window(id) {
+            browser.doc_pip_window_event(event);
             return;
         }
         // Late events of a closed PiP window: never the browser window's (its CloseRequested

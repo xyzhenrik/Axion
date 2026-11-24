@@ -503,6 +503,7 @@
         for (var i = 0; i < el.textTracks.length; i++) el.textTracks[i].mode = (i === v) ? 'showing' : 'disabled';
         break;
       case 'takeover': setTakeover(el, !!v); break;
+      case 'pipstate': if (PAGE_PIP) pipState(el, !!v); break;
       case 'probe':
         log(MARK + JSON.stringify({ t: 'probe', frame: location.href, src: el.currentSrc, ready: el.readyState,
           network: el.networkState, error: el.error && el.error.code, paused: el.paused,
@@ -604,6 +605,75 @@
       event(d.event);
     }
   });
+
+  // The page's own Picture-in-Picture (`video.requestPictureInPicture()`, the PiP button of
+  // YouTube, Twitch, TikTok...). Chromium has no window for it here and refuses ("not
+  // available"), so the request goes to Axion's PiP window instead, and the page is told what
+  // the API tells it (`pictureInPictureElement`, the enter/leave events, a window object).
+  var PAGE_PIP = __AXION_PAGE_PIP__;
+  var pipVideo = null, pipWindow = null, pipPending = [];
+  function pipFire(el, type, w) {
+    var ev;
+    try { ev = new PictureInPictureEvent(type, { bubbles: true, pictureInPictureWindow: w }); }
+    catch (e) { ev = new Event(type, { bubbles: true }); }
+    try { el.dispatchEvent(ev); } catch (e) {}
+  }
+  function pipState(el, on) {
+    if (on === (pipVideo === el)) return;
+    if (on) {
+      if (pipVideo) pipState(pipVideo, false);
+      var w = new EventTarget();
+      var size = function () { return { w: el.videoWidth || el.clientWidth || 0, h: el.videoHeight || el.clientHeight || 0 }; };
+      Object.defineProperty(w, 'width', { get: function () { return size().w; } });
+      Object.defineProperty(w, 'height', { get: function () { return size().h; } });
+      pipVideo = el; pipWindow = w;
+      pipFire(el, 'enterpictureinpicture', w);
+      var waiting = pipPending; pipPending = [];
+      waiting.forEach(function (p) { if (p.el === el) { clearTimeout(p.timer); p.resolve(w); } else pipPending.push(p); });
+    } else {
+      pipVideo = null; pipWindow = null;
+      pipFire(el, 'leavepictureinpicture');
+    }
+  }
+  if (PAGE_PIP && window.HTMLVideoElement && location.protocol !== 'axion:') {
+    HTMLVideoElement.prototype.requestPictureInPicture = function () {
+      var el = this;
+      var fail = function (name, msg) { return Promise.reject(new DOMException(msg, name)); };
+      if (el.disablePictureInPicture) return fail('InvalidStateError', 'Picture-in-Picture is disabled for this video.');
+      if (el.readyState === 0) return fail('InvalidStateError', 'The video has no metadata yet.');
+      if (pipVideo === el && pipWindow) return Promise.resolve(pipWindow);
+      if (navigator.userActivation && !navigator.userActivation.isActive) {
+        return fail('NotAllowedError', 'Picture-in-Picture needs a user gesture.');
+      }
+      register(el);
+      // The browser must know the player before it hears of the request.
+      if (timer) clearTimeout(timer);
+      report();
+      return new Promise(function (resolve, reject) {
+        var p = { el: el, resolve: resolve };
+        // Axion answers at once; a request it does not carry out (not a real player) times out.
+        p.timer = setTimeout(function () {
+          pipPending = pipPending.filter(function (q) { return q !== p; });
+          reject(new DOMException('Picture-in-Picture could not be started.', 'NotAllowedError'));
+        }, 2500);
+        pipPending.push(p);
+        event({ e: 'pip', id: el.__axId, on: true });
+      });
+    };
+    try {
+      Object.defineProperty(Document.prototype, 'pictureInPictureElement', {
+        configurable: true, enumerable: true,
+        get: function () { return pipVideo && pipVideo.isConnected && pipVideo.ownerDocument === this ? pipVideo : null; }
+      });
+      Document.prototype.exitPictureInPicture = function () {
+        var el = pipVideo;
+        if (!el) return Promise.reject(new DOMException('No Picture-in-Picture element.', 'InvalidStateError'));
+        event({ e: 'pip', id: el.__axId, on: false });
+        pipState(el, false);
+        return Promise.resolve();
+      };
+    } catch (e) {}
+  }
 
   // Single-page sites change the page without loading one: what the old page had removed
   // (and left paused) is gone for good then, with no grace period.
