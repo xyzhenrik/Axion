@@ -9,11 +9,9 @@ plan.md
 *.md
 !README.md
 !CHANGELOG.md
-!docs/
-!docs/**/*.md
-/docs/design/
-/docs/glass-playground.png
-/docs/reference/
 .claude/
 /dist
 todo.txt
+
+# The whole docs directory is local only.
+/docs/

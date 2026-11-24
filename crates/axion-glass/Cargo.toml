@@ -13,12 +13,7 @@ tracing.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
-anyhow.workspace = true
-axion-physics.workspace = true
-image.workspace = true
 pollster.workspace = true
-tracing-subscriber.workspace = true
-winit.workspace = true
 
 [lints]
 workspace = true

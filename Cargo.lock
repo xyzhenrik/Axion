@@ -730,16 +730,11 @@ dependencies = [
 name = "axion-glass"
 version = "0.4.1"
 dependencies = [
- "anyhow",
- "axion-physics",
  "bytemuck",
  "glam",
- "image",
  "pollster",
  "tracing",
- "tracing-subscriber",
  "wgpu",
- "winit",
 ]
 
 [[package]]

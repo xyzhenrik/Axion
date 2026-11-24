@@ -1,10 +1,5 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.png">
-  <img src="assets/hero.png" alt="Axion: a Liquid Glass web browser for Linux" width="900">
-</picture>
-
 # Axion
 
 **A Liquid Glass web browser for Linux, modelled on iPadOS Safari - built in Rust on Chromium (CEF).**
@@ -149,54 +144,7 @@ genuinely refracts whatever is underneath it.
 
 ## Screenshots
 
-<table>
-  <tr>
-    <td width="50%"><img src="assets/screenshots/start-dark.webp" alt="Start page with a wallpaper, search, top sites and Shields statistics"><br><sub><b>Start page</b> - wallpaper, search, top sites and Shields statistics.</sub></td>
-    <td width="50%"><img src="assets/screenshots/page-dark.webp" alt="A web page with the floating Liquid Glass sidebar refracting it"><br><sub><b>Liquid Glass sidebar</b> floating over a page and refracting it.</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="assets/screenshots/overview-dark.webp" alt="Tab overview grid"><br><sub><b>Tab overview</b> - a grid of live tabs.</sub></td>
-    <td width="50%"><img src="assets/screenshots/playlist-dark.webp" alt="The Playlist page with a list of videos and the player"><br><sub><b>Playlist</b> - videos for later, optionally offline.</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="assets/screenshots/appearance-dark.webp" alt="Settings, Appearance page, in dark mode"><br><sub><b>Settings</b> - Appearance (dark).</sub></td>
-    <td width="50%"><img src="assets/screenshots/appearance-light.webp" alt="Settings, Appearance page, in light mode"><br><sub><b>Settings</b> - Appearance (light).</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="assets/screenshots/start-light.webp" alt="Start page in light mode"><br><sub><b>Light mode</b> start page.</sub></td>
-    <td width="50%"><img src="assets/screenshots/page-light.webp" alt="Light mode with the floating sidebar"><br><sub><b>Light mode</b> with the floating sidebar.</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="assets/screenshots/flat-dark.webp" alt="Flat mode, dark, with a docked sidebar"><br><sub><b>Flat mode</b> (dark) - solid cards for weak GPUs.</sub></td>
-    <td width="50%"><img src="assets/screenshots/flat-light.webp" alt="Flat mode, light, with a docked sidebar"><br><sub><b>Flat mode</b> (light).</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="assets/screenshots/overview-light.webp" alt="Tab overview in light mode"><br><sub><b>Tab overview</b> (light).</sub></td>
-    <td width="50%"><img src="assets/screenshots/onboarding-light.webp" alt="First-run tour: welcome"><br><sub><b>First-run tour</b> - language, theme, accent and more.</sub></td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td width="50%"><img src="assets/screenshots/groups-dark.webp" alt="Tab groups in the sidebar and the tab bar"><br><sub><b>Tab groups</b> - coloured groups in the sidebar and the tab bar.</sub></td>
-    <td width="50%"><img src="assets/screenshots/palette-dark.webp" alt="The command palette"><br><sub><b>Command palette</b> (<code>Ctrl+K</code>).</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="assets/screenshots/network-dark.webp" alt="Settings, Network and VPN page with a connected proxy"><br><sub><b>Network &amp; VPN</b> - proxy, WireGuard and Tor, per account, private tab or site.</sub></td>
-    <td width="50%"><img src="assets/screenshots/extensions-dark.webp" alt="The extensions popover"><br><sub><b>Extensions</b> - the popover under the extensions button.</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="assets/screenshots/reader-light.webp" alt="Reader View with its options popover"><br><sub><b>Reader View</b> with its text options.</sub></td>
-    <td width="50%"><img src="assets/screenshots/print-light.webp" alt="The Print or Save as PDF dialog"><br><sub><b>Print or Save as PDF</b>.</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="assets/screenshots/screenshot-tool-light.webp" alt="The screenshot tool: selection, visible area, full page"><br><sub><b>Screenshot tool</b> - selection, visible area or full page.</sub></td>
-    <td width="50%"><img src="assets/screenshots/link-preview-light.webp" alt="The link preview bubble at the bottom of the page"><br><sub><b>Link preview</b> - where the link leads.</sub></td>
-  </tr>
-</table>
-
-<sub>The screenshots show a local demo page, generated wallpapers and a throwaway profile. A few
-more are in [`docs/screenshots`](docs/screenshots).</sub>
+_New screenshots follow with the Liquid Glass revamp._
 
 ## Documentation
 
@@ -263,14 +211,6 @@ Building without the TPM backend (no `libtss2` installed):
 
 ```bash
 cargo run -p axion-app --release --no-default-features -- [url]
-```
-
-To try the glass on its own, without Chromium:
-
-```bash
-cargo run -p axion-glass --example playground --release            # interactive
-cargo run -p axion-glass --example playground --release -- --demo  # scripted drag (merge / stretch)
-cargo run -p axion-glass --example playground --release -- --bench # GPU time per 1440p frame
 ```
 
 ### Desktop entry and icon
@@ -503,8 +443,7 @@ all pass, and keep to the project conventions:
 - `unsafe` only in `axion-engine` (CEF FFI) and GPU interop, each block with a `// SAFETY:` comment.
 - Every user-facing behaviour gets a setting in `axion-config` with a sensible default - no magic
   numbers for timings, sizes or limits. Shortcuts go through the keymap, never matched in UI code.
-- Visual changes are verified with `--capture`; performance changes with the glass playground's
-  `--bench` on both a discrete and an integrated GPU (`AXION_GPU=low`).
+- Visual changes are verified with `--capture`; performance changes with `--bench` on both a discrete and an integrated GPU (`AXION_GPU=low`).
 - Never weaken a Shields default to make a site work; add a per-site exception instead.
 
 ## License
