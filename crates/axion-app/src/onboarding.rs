@@ -379,6 +379,8 @@ pub enum Reaction {
 // ---- constants of the design ----
 
 const ROOT_MARGIN: f32 = 24.0;
+/// Space between neighbouring glass controls (logical px).
+const CONTROL_GAP: f32 = 23.0;
 const MIN_CARD: Vec2 = Vec2::new(360.0, 300.0);
 const CARD_PAD_X: f32 = 40.0;
 const CARD_PAD_TOP: f32 = 34.0;
@@ -1035,8 +1037,8 @@ pub struct Onboarding {
     has_password: bool,
     max_size: Vec2,
     dim: f32,
-    /// Space between neighbouring glass controls: wider than `glass.merge_distance`, so they
-    /// never bridge at rest (only a press merges them).
+    /// Space between neighbouring glass controls (they never connect: only declared merge
+    /// groups do).
     apart: f32,
     /// The other browsers found (the import step exists when there are any) and whether the
     /// import of the current picks was started already.
@@ -1495,7 +1497,7 @@ impl Onboarding {
         self.generation = axion_i18n::generation();
         self.max_size = Vec2::new(config.ui.onboarding_max_width, config.ui.onboarding_max_height);
         self.dim = config.ui.onboarding_dim;
-        self.apart = config.glass.merge_distance + 3.0;
+        self.apart = CONTROL_GAP;
         let card_size =
             (self.window - Vec2::splat(ROOT_MARGIN * 2.0)).clamp(MIN_CARD, self.max_size.max(MIN_CARD));
         if let Some(w) = ui.widget_mut(self.root) {

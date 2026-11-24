@@ -200,7 +200,6 @@ impl NetworkPopover {
                     self.plate,
                     Widget::container()
                         .with_action(ActionId(CHOICE_BASE + i as u32))
-                        .with_isolated()
                         .with_radius(CAPSULE)
                         .with_background(Background::Glass(GlassLevel::Thin)),
                     Style {
@@ -251,7 +250,6 @@ impl NetworkPopover {
             footer,
             Widget::container()
                 .with_action(SETTINGS)
-                .with_isolated()
                 .with_radius(CAPSULE)
                 .with_background(Background::Glass(GlassLevel::Thin)),
             Style {
@@ -319,11 +317,7 @@ fn session_button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, pri
     };
     let button = ui.add(
         parent,
-        Widget::container()
-            .with_action(action)
-            .with_isolated()
-            .with_radius(CAPSULE)
-            .with_background(background),
+        Widget::container().with_action(action).with_radius(CAPSULE).with_background(background),
         Style {
             size: Size { width: auto(), height: length(SESSION_BUTTON) },
             flex_shrink: 0.0,

@@ -1,11 +1,12 @@
 //! A glass popover that flows out of the bar or button it belongs to. Its glass drips out of
 //! the anchor on the liquid spring (see [`Drip`]) and stays joined to the glass the anchor
-//! lies in by a broad liquid bridge: popover, bridge and that glass are glass of the same level
-//! in the same plane at the same nesting depth, so they are drawn in one glass pass and the
-//! smooth-min merges them into one liquid shape. The bridge spans the whole front the two
-//! shapes share (less their rounded corners) and has a wider smooth union of its own
-//! (`glass.popover_bridge_fillet`), so the junction is one smooth band with concave fillets
-//! only at its outer ends: no stalk, no pinch. The content sits directly on the glass (no
+//! lies in by a broad liquid bridge. Popover, bridge and that glass are one explicit merge
+//! group (`glass.bridge_fillet`, see [`Joiner`]): glass of the same level in the same plane at
+//! the same nesting depth, drawn in one glass pass, where the smooth-min merges the group's
+//! members into one liquid shape (and nothing else: the buttons beside the anchor stay
+//! separate drops). The bridge spans the whole front the two shapes share (less their rounded
+//! corners), so the junction is one smooth band with concave fillets only at its outer ends:
+//! no stalk, no pinch. The content sits directly on the glass (no
 //! plates); axion-ui maps it onto the animated glass and fades it with the glass's growth, so
 //! both come and go together.
 //!
@@ -15,7 +16,7 @@
 use axion_compositor::Rect as Frame;
 use axion_config::Config;
 use axion_ui::taffy::prelude::*;
-use axion_ui::{Background, CAPSULE, GlassLevel, Popup, Ui, Widget};
+use axion_ui::{Background, CAPSULE, Fillet, GlassLevel, MergeGroup, Popup, Ui, Widget};
 use glam::Vec2;
 
 use crate::drip::{Drip, Phase};
@@ -33,7 +34,62 @@ const MIN_BRIDGE_WIDTH: f32 = 1.0;
 /// A bridge reaches at most to the middle of a shape.
 const MIDDLE: f32 = 0.5;
 
+/// The explicit merge group of a drop and the glass it flows out of (a popover and its
+/// anchor, a sheet and its origin). The anchor's glass joins the group while the drop is on
+/// screen and leaves it again when it is gone, so the anchor never merges with anything else.
+/// A drop flowing out of glass that is in a group already (a submenu out of its menu) joins
+/// that group instead.
+pub struct Joiner {
+    own: MergeGroup,
+    /// The glass joined to a group, and whether the group was ours to set (else inherited).
+    node: Option<(NodeId, bool)>,
+}
+
+impl Joiner {
+    pub fn new(ui: &mut Ui) -> Self {
+        Self { own: ui.new_merge_group(Fillet::Bridge), node: None }
+    }
+
+    /// The group the drop's own glass and its bridge belong to: ours, unless the glass it flows
+    /// out of is in another one.
+    pub fn group(&self, ui: &Ui) -> MergeGroup {
+        match self.node {
+            Some((node, false)) => ui.merge_group(node).unwrap_or(self.own),
+            _ => self.own,
+        }
+    }
+
+    /// Joins `anchor_glass` (the glass the drop flows out of; `None` = no glass there) to the
+    /// group; releases the glass joined before. Returns the group the drop's glass belongs in.
+    pub fn join(&mut self, ui: &mut Ui, anchor_glass: Option<NodeId>) -> MergeGroup {
+        if self.node.map(|(n, _)| n) != anchor_glass {
+            self.release(ui);
+            if let Some(node) = anchor_glass {
+                match ui.merge_group(node) {
+                    Some(g) if g != self.own => self.node = Some((node, false)),
+                    _ => {
+                        ui.set_merge_group(node, Some(self.own));
+                        self.node = Some((node, true));
+                    }
+                }
+            }
+        }
+        self.group(ui)
+    }
+
+    /// Takes the anchor's glass out of the group (the drop is gone).
+    pub fn release(&mut self, ui: &mut Ui) {
+        if let Some((node, true)) = self.node.take()
+            && ui.merge_group(node) == Some(self.own)
+        {
+            ui.set_merge_group(node, None);
+        }
+        self.node = None;
+    }
+}
+
 pub struct Popover {
+    joiner: Joiner,
     parent: NodeId,
     root: NodeId,
     bridge: NodeId,
@@ -74,6 +130,7 @@ impl Popover {
         if let Some(w) = ui.widget_mut(self.root) {
             w.background = Background::Glass(if standalone { STANDALONE_LEVEL } else { LEVEL });
         }
+        self.apply_group(ui);
     }
 
     /// Where it opens to (logical px).
@@ -105,13 +162,15 @@ impl Popover {
         // joins them: the pointer passes through it and the tint blends across it from theirs.
         let bridge = ui.add(
             parent,
-            Widget::container().with_background(Background::Glass(LEVEL)).as_join(),
+            Widget::container().with_background(Background::Glass(LEVEL)).as_bridge(),
             Style { position: Position::Absolute, ..Default::default() },
         );
         ui.claim_space(root);
         ui.set_visible(bridge, false);
         ui.set_visible(root, false);
+        let joiner = Joiner::new(ui);
         Self {
+            joiner,
             parent,
             root,
             bridge,
@@ -191,9 +250,6 @@ impl Popover {
         ui.set_popup(self.root, Popup::Open);
         self.find_join(ui, anchor);
         self.bridge_depth = config.glass.bezel_width.max(0.0);
-        if let Some(w) = ui.widget_mut(self.bridge) {
-            w.glass_merge = Some(config.glass.popover_bridge_fillet());
-        }
         self.drip.show(config, anchor, target);
         self.animate(ui, 0.0);
     }
@@ -239,6 +295,7 @@ impl Popover {
             if ui.is_visible(self.root) {
                 ui.set_visible(self.root, false);
                 ui.set_visible(self.bridge, false);
+                self.joiner.release(ui);
                 for &node in &self.covered {
                     ui.set_opacity(node, 1.0);
                 }
@@ -282,9 +339,22 @@ impl Popover {
     }
 
     /// Finds the glass under `anchor`'s centre, else takes the anchor itself (as a capsule).
-    fn find_join(&mut self, ui: &Ui, anchor: Frame) {
-        let found = ui.glass_at(self.parent, anchor.center(), &[self.root, self.bridge]);
-        self.join = Some(found.map_or((anchor, CAPSULE), |(frame, radius, _)| (frame, radius)));
+    fn find_join(&mut self, ui: &mut Ui, anchor: Frame) {
+        let found = ui.glass_node_at(self.parent, anchor.center(), &[self.root, self.bridge]);
+        self.join = Some(found.map_or((anchor, CAPSULE), |(_, frame, radius, _)| (frame, radius)));
+        self.joiner.join(ui, found.map(|f| f.0).filter(|_| !self.unjoined));
+        self.apply_group(ui);
+    }
+
+    /// The popover's glass and its bridge go into the merge group (or none when it is a card
+    /// of its own).
+    fn apply_group(&mut self, ui: &mut Ui) {
+        let group = (!self.unjoined).then(|| self.joiner.group(ui));
+        ui.set_merge_group(self.root, group);
+        ui.set_merge_group(self.bridge, group);
+        if self.unjoined {
+            self.joiner.release(ui);
+        }
     }
 }
 

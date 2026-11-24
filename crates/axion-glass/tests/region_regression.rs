@@ -5,7 +5,7 @@
 //! `cargo test -p axion-glass --release --test region_regression -- --nocapture`
 //! (`AXION_GPU=low` picks the integrated GPU; the test passes silently without any GPU).
 
-use axion_glass::{GlassFrame, GlassInPlace, GlassParams, GlassRenderer, GlassShape};
+use axion_glass::{GlassFrame, GlassInPlace, GlassParams, GlassRenderer, GlassRole, GlassShape, MergeGroup};
 use glam::Vec2;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -216,7 +216,7 @@ fn scenes() -> Vec<(&'static str, Vec<Layer>)> {
     let light = GlassParams::default();
     let dark = GlassParams::dark();
     let strong = GlassParams { refraction: 60.0, dispersion: 0.5, blur_radius: 40.0, frost: 1.0, ..dark };
-    let flipped = GlassParams { refraction: -45.0, merge_smoothness: 40.0, ..light };
+    let flipped = GlassParams { refraction: -45.0, ..light };
     let clear = GlassParams { frost: 0.0, ..light };
 
     let buttons: Vec<_> =
@@ -230,9 +230,19 @@ fn scenes() -> Vec<(&'static str, Vec<Layer>)> {
     merged[1].tint_opacity = Some(0.4);
     merged[2].glow = 0.7;
     let mut bridge = GlassShape::rounded_rect(v(420.0, 360.0), v(150.0, 50.0), 25.0);
-    bridge.merge = Some(60.0);
-    bridge.join_only = true;
+    bridge.group = Some(MergeGroup { id: 1, fillet: 60.0 });
+    bridge.role = GlassRole::Bridge;
     merged.push(bridge);
+    // The first three and the bridge are one group (a popover flowing out of its bar); two
+    // more circles right beside them are a second group of their own.
+    for s in &mut merged[..3] {
+        s.group = Some(MergeGroup { id: 1, fillet: 20.0 });
+    }
+    merged.push(GlassShape::circle(v(700.0, 300.0), 26.0));
+    merged.push(GlassShape::circle(v(740.0, 300.0), 26.0));
+    for s in &mut merged[5..] {
+        s.group = Some(MergeGroup { id: 2, fillet: 16.0 });
+    }
 
     let sheet = vec![GlassShape::rounded_rect(v(260.0, 300.0), v(240.0, 270.0), 30.0)];
     let mut sheet_and_buttons = sheet.clone();

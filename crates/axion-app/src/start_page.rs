@@ -1298,7 +1298,6 @@ impl StartPage {
                     .with_action(action.id())
                     .with_radius(CAPSULE)
                     .with_background(Background::Glass(GlassLevel::Thin))
-                    .with_isolated()
                     .with_tooltip(tip, None),
                 Style { size: square(MINI), justify_content: JustifyContent::CENTER, ..row(0.0) },
             );
@@ -1858,7 +1857,6 @@ impl StartPage {
                     .with_action(StartAction::BackgroundRemove(i).id())
                     .with_radius(CAPSULE)
                     .with_background(Background::Glass(GlassLevel::Thin))
-                    .with_isolated()
                     .with_tooltip(tr("Remove background"), None),
                 Style {
                     position: Position::Absolute,

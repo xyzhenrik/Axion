@@ -16,9 +16,9 @@ mod params;
 mod renderer;
 mod shape;
 
-pub use params::GlassParams;
+pub use params::{GlassParams, MAX_GROUPS};
 pub use renderer::{GlassFrame, GlassInPlace, GlassRenderer, MAX_SHAPES};
-pub use shape::GlassShape;
+pub use shape::{GlassRole, GlassShape, MergeGroup};
 
 #[cfg(test)]
 mod tests {

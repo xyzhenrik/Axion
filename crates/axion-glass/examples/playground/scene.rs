@@ -6,7 +6,7 @@
 
 use std::time::Instant;
 
-use axion_glass::GlassShape;
+use axion_glass::{GlassRole, GlassShape, MergeGroup};
 use axion_physics::{Animated, Spring, VelocityTracker, decay, rubber_band_vec};
 use glam::Vec2;
 
@@ -71,9 +71,9 @@ impl Element {
             stretch: Vec2::new(s, 1.0 / s),
             stretch_angle: self.stretch_angle,
             tint_opacity: None,
-            merge: None,
+            group: None,
             glow: 0.0,
-            join_only: false,
+            role: GlassRole::Surface,
             shadow: 1.0,
         }
     }
@@ -93,6 +93,8 @@ pub struct Scene {
     /// Physical pixels per logical pixel.
     scale: f32,
     laid_out: bool,
+    /// Fillet (logical px) of the one merge group every element is in.
+    pub fillet: f32,
 }
 
 // Indices into `elements`, in draw order.
@@ -115,7 +117,15 @@ impl Scene {
             Element::new(Kind::Free, Vec2::splat(46.0), 46.0),
             Element::new(Kind::Free, Vec2::splat(30.0), 30.0),
         ];
-        Self { elements, drag: None, pointer: Vec2::ZERO, size: Vec2::ZERO, scale: 1.0, laid_out: false }
+        Self {
+            elements,
+            drag: None,
+            pointer: Vec2::ZERO,
+            size: Vec2::ZERO,
+            scale: 1.0,
+            laid_out: false,
+            fillet: 20.0,
+        }
     }
 
     /// Responsive layout: homes move with the window and elements spring to them.
@@ -264,6 +274,8 @@ impl Scene {
     }
 
     pub fn shapes(&self) -> Vec<GlassShape> {
-        self.elements.iter().map(|e| e.shape(self.scale)).collect()
+        // The demo is about liquid merging: every element is in one group.
+        let group = Some(MergeGroup { id: 1, fillet: self.fillet * self.scale });
+        self.elements.iter().map(|e| GlassShape { group, ..e.shape(self.scale) }).collect()
     }
 }

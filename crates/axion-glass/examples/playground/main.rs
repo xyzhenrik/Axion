@@ -274,8 +274,8 @@ impl Gpu {
                 "d" => p.dispersion = (p.dispersion - 0.05).max(0.0),
                 "r" => p.frost = (p.frost + 0.1).min(1.0),
                 "f" => p.frost = (p.frost - 0.1).max(0.0),
-                "t" => p.merge_smoothness += 4.0,
-                "g" => p.merge_smoothness = (p.merge_smoothness - 4.0).max(0.0),
+                "t" => self.scene.fillet += 4.0,
+                "g" => self.scene.fillet = (self.scene.fillet - 4.0).max(0.0),
                 "u" => p.blur_radius += 2.0,
                 "j" => p.blur_radius = (p.blur_radius - 2.0).max(0.0),
                 "i" => p.rim += 0.05,
@@ -512,7 +512,7 @@ impl Gpu {
             p.bezel_width,
             p.dispersion,
             p.frost,
-            p.merge_smoothness,
+            self.scene.fillet,
             p.blur_radius,
             p.rim
         ));

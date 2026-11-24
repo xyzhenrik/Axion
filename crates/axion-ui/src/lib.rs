@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use axion_compositor::glyphon::{self, FontSystem};
 use axion_compositor::{Content, IconDraw, ImageDraw, Layer, Quad, Rect};
 use axion_config::{Key, Modifiers};
-use axion_glass::GlassShape;
+use axion_glass::{GlassRole, GlassShape};
 use axion_physics::{Animated, Spring};
 use glam::{Mat2, Vec2};
 pub use taffy;
@@ -30,7 +30,8 @@ pub use editor::Editor;
 use knob::Knob;
 pub use theme::{FLAT_BORDER, FlatPaint, GlassLevel, Paint, TextStyle, Theme};
 pub use widget::{
-    ActionId, Align, Background, CAPSULE, FlatRole, Popup, Shadow, Tooltip, Widget, WidgetKind,
+    ActionId, Align, Background, CAPSULE, Fillet, FlatRole, MergeGroup, Popup, Shadow, Tooltip, Widget,
+    WidgetKind,
 };
 use widget::{break_lines, caret_x, index_at, layout_wrapped, measure, new_buffer, set_buffer_text};
 
@@ -175,6 +176,8 @@ pub struct Ui {
     claim_targets: HashMap<NodeId, Rect>,
     /// Set while painting a dark plane.
     painting_dark: Cell<bool>,
+    /// The last merge group id handed out (`Ui::new_merge_group`).
+    last_group: u32,
     /// Popup layers (`Widget::popup`) and glass sheets (`Widget::popup_cover`) that were added;
     /// the ones that are gone are dropped when looked at (see `update_covers`).
     popups: Vec<NodeId>,
@@ -235,6 +238,7 @@ impl Ui {
             space_claims: Vec::new(),
             claim_targets: HashMap::new(),
             painting_dark: Cell::new(false),
+            last_group: 0,
             popups: Vec::new(),
             sheets: Vec::new(),
             covers: Covers::default(),
@@ -756,6 +760,39 @@ impl Ui {
             .collect()
     }
 
+    /// Declares a new merge group: glass widgets that carry it (`Widget::merge_group`) flow into
+    /// each other within `fillet`, and into nothing else. Members must lie in the same glass
+    /// pass (same plane, nesting depth, level and fade) to connect; see `merge_violations`.
+    pub fn new_merge_group(&mut self, fillet: Fillet) -> MergeGroup {
+        self.last_group += 1;
+        MergeGroup { id: self.last_group, fillet }
+    }
+
+    /// Puts `node`'s glass into `group` (or takes it out of its group).
+    pub fn set_merge_group(&mut self, node: NodeId, group: Option<MergeGroup>) {
+        if let Some(w) = self.tree.get_node_context_mut(node) {
+            w.merge_group = group;
+        }
+    }
+
+    /// The merge group of `node`'s glass.
+    pub fn merge_group(&self, node: NodeId) -> Option<MergeGroup> {
+        self.widget(node).and_then(|w| w.merge_group)
+    }
+
+    /// The group's shape-level form for painting (physical px; flat mode: no fillet at all).
+    fn shape_group(&self, widget: &Widget) -> Option<axion_glass::MergeGroup> {
+        let group = widget.merge_group?;
+        let glass = &self.theme.config().glass;
+        let fillet = match group.fillet {
+            Fillet::Group => glass.group_fillet(),
+            Fillet::Bridge => glass.bridge_fillet(),
+            Fillet::Lens => glass.lens_fillet(),
+            Fillet::Px(px) => px,
+        };
+        Some(axion_glass::MergeGroup { id: group.id, fillet: fillet * self.scale })
+    }
+
     pub fn set_visual_frame(&mut self, node: NodeId, frame: Option<Rect>) {
         if let Some(w) = self.tree.get_node_context_mut(node) {
             w.visual_frame = frame;
@@ -1152,7 +1189,7 @@ impl Ui {
                 }
             }
         }
-        let solid = !widget.join_only && widget.background != Background::None
+        let solid = !widget.bridge && widget.background != Background::None
             || widget.action.is_some()
             || matches!(
                 widget.kind,
@@ -1892,6 +1929,16 @@ impl Ui {
         p: Vec2,
         skip: &[NodeId],
     ) -> Option<(Rect, f32, Option<GlassLevel>)> {
+        self.glass_node_at(within, p, skip).map(|(_, frame, radius, level)| (frame, radius, level))
+    }
+
+    /// [`Ui::glass_at`] with the glass's node: popovers put it into their merge group.
+    pub fn glass_node_at(
+        &self,
+        within: NodeId,
+        p: Vec2,
+        skip: &[NodeId],
+    ) -> Option<(NodeId, Rect, f32, Option<GlassLevel>)> {
         if skip.contains(&within) || !self.is_visible(within) {
             return None;
         }
@@ -1900,19 +1947,17 @@ impl Ui {
             return None;
         }
         for child in self.tree.children(within).unwrap_or_default().into_iter().rev() {
-            if let Some(found) = self.glass_at(child, p, skip) {
+            if let Some(found) = self.glass_node_at(child, p, skip) {
                 return Some(found);
             }
         }
         // Glass that only joins other glass (a popover's bridge) is not a surface of its own.
-        if widget.join_only
-            || !matches!(widget.background, Background::Glass(_) | Background::TintedGlass(..))
-        {
+        if widget.bridge || !matches!(widget.background, Background::Glass(_) | Background::TintedGlass(..)) {
             return None;
         }
         let frame = widget.visual_frame.unwrap_or(widget.frame);
         let radius = widget.radius.min(frame.size.min_element() / 2.0);
-        rounded_contains(frame, radius, p).then_some((frame, radius, widget.glass_density))
+        rounded_contains(frame, radius, p).then_some((within, frame, radius, widget.glass_density))
     }
 
     fn press_spring(&self) -> Spring {
@@ -1991,28 +2036,22 @@ impl Ui {
         // Glass is drawn in one pass per (thickness, opacity) group; only shapes in the same
         // pass flow into each other.
         for stack in stacks {
-            let mut groups: Vec<GlassGroup> = Vec::new();
+            let mut groups: Vec<GlassPass> = Vec::new();
             for item in &stack.glass {
-                let key = (item.level, item.fade, item.tint, item.dark, item.isolated);
+                let key = (item.level, item.fade, item.tint, item.dark);
                 if !groups.contains(&key) {
                     groups.push(key);
                 }
             }
-            groups.sort_by_key(|(level, fade, tint, dark, isolated)| {
-                (*level as u8, (fade * GLASS_FADE_STEPS) as u32, tint.is_some(), *dark, *isolated)
+            groups.sort_by_key(|(level, fade, tint, dark)| {
+                (*level as u8, (fade * GLASS_FADE_STEPS) as u32, tint.is_some(), *dark)
             });
-            for (level, fade, tint, dark, isolated) in groups {
+            for (level, fade, tint, dark) in groups {
                 let theme = if dark { &self.dark_theme } else { &self.theme };
                 let shapes: Vec<GlassShape> = stack
                     .glass
                     .iter()
-                    .filter(|g| {
-                        g.level == level
-                            && g.fade == fade
-                            && g.tint == tint
-                            && g.dark == dark
-                            && g.isolated == isolated
-                    })
+                    .filter(|g| g.level == level && g.fade == fade && g.tint == tint && g.dark == dark)
                     .map(|g| {
                         let mut shape = g.shape;
                         if let Some(opacity) = &mut shape.tint_opacity {
@@ -2022,15 +2061,9 @@ impl Ui {
                     })
                     .collect();
                 let mut params = theme.glass(level, s);
-                if isolated {
-                    // Pills stacked closely stay separate drops (no blob between them).
-                    params.merge_smoothness = 0.0;
-                }
                 if let Some(tint) = tint {
                     let glass = theme.tinted_glass(tint).0;
                     params.tint = [glass[0], glass[1], glass[2], theme.tinted_opacity()];
-                    // Tinted glass is a button: neighbours stay separate drops (no blob between two).
-                    params.merge_smoothness = 0.0;
                     params.rim *= theme.tinted_rim();
                 }
                 if fade < 1.0 {
@@ -2245,17 +2278,12 @@ impl Ui {
                 let mut shape = GlassShape::rounded_rect(bg_px.center(), bg_px.size * 0.5, bg_radius);
                 shape.tint_opacity = glass_tint_opacity(widget, theme);
                 shape.shadow = glass_shadow(widget, theme);
-                // A glass button on a card (a popover's or sheet's row of pills) is a drop of its
-                // own: stacked closer than `glass.merge_distance` it would bridge to its
-                // neighbours as one blob. Buttons that are meant to join say so (`glass_merge`).
-                let isolated = widget.isolated
-                    || (depth >= 1
-                        && widget.action.is_some()
-                        && widget.glass_merge.is_none()
-                        && !widget.join_only
-                        && level == GlassLevel::Thin);
-                shape.merge = widget.glass_merge.filter(|_| !isolated).map(|m| m * s);
-                shape.join_only = widget.join_only;
+                // Glass only connects with the members of its own merge group; every other
+                // shape is a drop of its own, however close its neighbours are.
+                shape.group = self.shape_group(widget);
+                if widget.bridge {
+                    shape.role = GlassRole::Bridge;
+                }
                 if let Some(xf) = &press_xf {
                     shape.center += xf.offset;
                     shape.half_size *= xf.scale;
@@ -2274,7 +2302,6 @@ impl Ui {
                         tint,
                         shape,
                         dark: self.painting_dark.get(),
-                        isolated,
                     });
                 }
                 if covering > MIN_VISIBLE && widget.flat_role != FlatRole::Bare {
@@ -2345,7 +2372,6 @@ impl Ui {
                         tint,
                         shape,
                         dark: self.painting_dark.get(),
-                        isolated: false,
                     });
                 }
             }
@@ -2602,7 +2628,7 @@ impl Ui {
         depth: usize,
         stacks: &mut [Stack<'_>],
     ) {
-        if widget.join_only {
+        if widget.bridge {
             return;
         }
         let nested = depth > 0;
@@ -2702,7 +2728,6 @@ impl Ui {
                 tint: None,
                 shape,
                 dark: self.painting_dark.get(),
-                isolated: false,
             });
         }
     }
@@ -2743,7 +2768,6 @@ impl Ui {
                 tint: None,
                 shape,
                 dark: self.painting_dark.get(),
-                isolated: false,
             });
         }
     }
@@ -2847,12 +2871,10 @@ struct GlassItem {
     shape: GlassShape,
     /// Painted in the dark scheme (a dark plane, see `Ui::set_plane_dark`).
     dark: bool,
-    /// No smooth union with neighbouring glass (see `Widget::isolated`).
-    isolated: bool,
 }
 
-/// What glass is drawn together in one pass: level, fade, tint, dark scheme, isolated.
-type GlassGroup = (GlassLevel, f32, Option<[f32; 4]>, bool, bool);
+/// What glass is drawn together in one pass: level, fade, tint, dark scheme.
+type GlassPass = (GlassLevel, f32, Option<[f32; 4]>, bool);
 
 /// The press transform of held glass (physical px).
 struct PressXf {
@@ -3906,7 +3928,7 @@ mod tests {
         ui.layout();
         assert!(ui.press_target(button).is_none(), "no lens, no swell");
         assert_eq!(ui.squash(), 0.0);
-        assert_eq!(ui.theme().config().glass.merge_distance(), 0.0);
+        assert_eq!(ui.theme().config().glass.group_fillet(), 0.0);
     }
 
     #[test]
@@ -4548,7 +4570,7 @@ mod tests {
         let (bar, _, _) = row(&mut ui);
         let join = ui.add(
             ui.root(),
-            Widget::container().with_background(Background::Glass(GlassLevel::Thin)).as_join(),
+            Widget::container().with_background(Background::Glass(GlassLevel::Thin)).as_bridge(),
             Style {
                 position: Position::Absolute,
                 size: Size { width: length(100.0), height: length(100.0) },

@@ -229,18 +229,20 @@ impl Scene<'_> {
                         v2(&mut h, s.stretch);
                         f(&mut h, s.stretch_angle);
                         s.tint_opacity.map(f32::to_bits).hash(&mut h);
-                        s.merge.map(f32::to_bits).hash(&mut h);
+                        s.group.map(|g| (g.id, g.fillet.to_bits())).hash(&mut h);
                         f(&mut h, s.glow);
-                        s.join_only.hash(&mut h);
+                        (s.role == axion_glass::GlassRole::Bridge).hash(&mut h);
+                        f(&mut h, s.shadow);
                     }
                     let p = params;
-                    for v in [p.refraction, p.bezel_width, p.dispersion, p.merge_smoothness, p.frost] {
+                    for v in [p.refraction, p.bezel_width, p.dispersion, p.frost] {
                         f(&mut h, v);
                     }
-                    for v in [p.blur_radius, p.rim, p.shadow] {
+                    for v in [p.blur_radius, p.rim, p.shadow, p.shadow_dy] {
                         f(&mut h, v);
                     }
                     color(&mut h, &p.tint);
+                    color(&mut h, &p.hairline);
                     v2(&mut h, p.light_dir);
                 }
                 Layer::Content(c) => {

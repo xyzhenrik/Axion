@@ -157,8 +157,8 @@ const CONTROL_BIG: f32 = 68.0;
 const BOTTOM_BUTTON: f32 = 42.0;
 /// The volume capsule beside the speed button (at most; it shrinks in a narrow player).
 const VOLUME_WIDTH: f32 = 184.0;
-/// Space between the speed button and the volume capsule: just over `glass.merge_distance` (20), so
-/// their glass stays two shapes.
+/// Space between the speed button and the volume capsule (glass only connects when a merge group says so;
+/// kept from before so the layout is unchanged).
 const VOLUME_GAP: f32 = 24.0;
 const SCRUB_SETTLE: Duration = Duration::from_millis(600);
 const SEARCH_SPRING: (f32, f32) = (0.3, 0.8);

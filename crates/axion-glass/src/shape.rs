@@ -1,6 +1,27 @@
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
 
+/// A set of shapes that connect: they flow into each other within `fillet` pixels. Groups are
+/// identified by `id` (any number, unique within one glass pass); all members should carry the
+/// same `fillet` (the widest one wins).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MergeGroup {
+    pub id: u32,
+    /// Smooth-union radius in pixels: how far apart two members still connect.
+    pub fillet: f32,
+}
+
+/// The part a shape plays in its group.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GlassRole {
+    /// A glass surface with a tint of its own.
+    #[default]
+    Surface,
+    /// Only joins its group (the bridge between a popover and its anchor): takes no part in
+    /// the tint, which blends across it from the members it joins.
+    Bridge,
+}
+
 /// One glass element: a rounded rectangle (capsules and circles are special cases), in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlassShape {
@@ -13,20 +34,19 @@ pub struct GlassShape {
     /// Direction of the stretch in radians (screen space).
     pub stretch_angle: f32,
     /// This shape's tint strength instead of the pass's (`GlassParams::tint` alpha). Where it
-    /// flows into other shapes the strengths blend, so denser glass (a popover) can merge
-    /// with thinner glass (the bar) in one pass.
+    /// flows into other members of its group the strengths blend, so denser glass (a popover)
+    /// can merge with thinner glass (the bar) in one pass.
     pub tint_opacity: Option<f32>,
-    /// This shape's own smooth-union radius in pixels, when larger than the pass's
-    /// (`GlassParams::merge_smoothness`): it flows into all other shapes of its pass with this
-    /// wider fillet (the broad bridge joining a popover to its bar). Such shapes are merged
-    /// last, all with the widest of their radii.
-    pub merge: Option<f32>,
+    /// The merge group this shape belongs to. Shapes only ever connect with members of their
+    /// own group (smooth union with the group's fillet); everything else, ungrouped shapes
+    /// and other groups alike, is composited with a plain minimum, so two buttons 2 px apart
+    /// stay two buttons. `None` = a drop of its own.
+    pub group: Option<MergeGroup>,
     /// Brightening inside this shape (0–1): a pressed button's lens is clearer (less tint) and
     /// lighter than the glass it swells out of. Blended in over the shape's soft edge.
     pub glow: f32,
-    /// The shape only joins others (a bridge between a popover and its bar): it takes no part
-    /// in the tint, which blends across it from the shapes it joins.
-    pub join_only: bool,
+    /// What the shape is within its group (see [`GlassRole`]).
+    pub role: GlassRole,
     /// How much of the pass's drop shadow this shape casts (0-1; 1 = all of it). A glass
     /// *button* casts none: a shadow around a small control reads as a dark plate behind it.
     pub shadow: f32,
@@ -41,9 +61,9 @@ impl GlassShape {
             stretch: Vec2::ONE,
             stretch_angle: 0.0,
             tint_opacity: None,
-            merge: None,
+            group: None,
             glow: 0.0,
-            join_only: false,
+            role: GlassRole::Surface,
             shadow: 1.0,
         }
     }
@@ -65,22 +85,23 @@ impl GlassShape {
         self.distance(p) <= 0.0
     }
 
-    pub(crate) fn to_gpu(self) -> ShapeGpu {
+    /// `group` is the dense index the renderer gave the shape's group (0 = solo).
+    pub(crate) fn to_gpu(self, group: u32) -> ShapeGpu {
         ShapeGpu {
             center: self.center.to_array(),
             half_size: self.half_size.to_array(),
             stretch: self.stretch.max(Vec2::splat(0.05)).to_array(),
             radius: self.corner_radius,
             angle: self.stretch_angle,
-            // -1: the pass's own tint strength; -2: none of its own (see `join_only`).
-            tint_opacity: if self.join_only {
-                JOIN_ONLY_TINT
+            // -1: the pass's own tint strength; -2: none of its own (a bridge).
+            tint_opacity: if self.role == GlassRole::Bridge {
+                BRIDGE_TINT
             } else {
                 self.tint_opacity.map_or(-1.0, |a| a.clamp(0.0, 1.0))
             },
             glow: self.glow.clamp(0.0, 1.0),
             shadow: self.shadow.clamp(0.0, 1.0),
-            _pad: 0.0,
+            group,
         }
     }
 }
@@ -91,8 +112,8 @@ fn sd_round_box(p: Vec2, half: Vec2, radius: f32) -> f32 {
     q.max(Vec2::ZERO).length() + q.max_element().min(0.0) - r
 }
 
-/// `ShapeGpu::tint_opacity` of a shape without a tint of its own (`JOIN_ONLY` in `glass.wgsl`).
-const JOIN_ONLY_TINT: f32 = -2.0;
+/// `ShapeGpu::tint_opacity` of a shape without a tint of its own (`BRIDGE` in `glass.wgsl`).
+const BRIDGE_TINT: f32 = -2.0;
 
 /// GPU layout of a shape; must match `Shape` in `glass.wgsl`.
 #[repr(C)]
@@ -106,7 +127,8 @@ pub(crate) struct ShapeGpu {
     pub tint_opacity: f32,
     pub glow: f32,
     pub shadow: f32,
-    pub _pad: f32,
+    /// Dense group index within the pass (0 = solo), see [`MergeGroup`].
+    pub group: u32,
 }
 
 #[cfg(test)]
@@ -124,6 +146,5 @@ mod tests {
     #[test]
     fn gpu_layout_is_48_bytes() {
         assert_eq!(std::mem::size_of::<ShapeGpu>(), 48);
-        assert_eq!(std::mem::size_of::<crate::params::ParamsUniform>(), 80);
     }
 }

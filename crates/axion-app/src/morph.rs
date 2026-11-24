@@ -22,6 +22,7 @@ use axion_ui::{Background, CAPSULE, Paint, Ui, Widget};
 use glam::Vec2;
 
 use crate::drip::{Drip, Phase};
+use crate::popover::Joiner;
 
 /// Glass bigger than this in both directions (logical px: the sidebar) is no origin of its
 /// own: the control that was clicked on it is, as a capsule.
@@ -71,6 +72,9 @@ pub struct SheetMorph {
     bridge_depth: f32,
     /// Built per origin plane on first use.
     proxies: HashMap<NodeId, Proxy>,
+    /// The merge group of the proxy and the origin's glass while the drop is drawn near it
+    /// (made on first use).
+    joiner: Option<Joiner>,
 }
 
 impl SheetMorph {
@@ -88,6 +92,7 @@ impl SheetMorph {
             join: None,
             bridge_depth: 0.0,
             proxies: HashMap::new(),
+            joiner: None,
         }
     }
 
@@ -111,7 +116,7 @@ impl SheetMorph {
         // After the drop, so its wide smooth union flows into it (see `crate::popover`).
         let bridge = ui.add(
             plane,
-            Widget::container().with_background(Background::Glass(crate::popover::LEVEL)).as_join(),
+            Widget::container().with_background(Background::Glass(crate::popover::LEVEL)).as_bridge(),
             Style { position: Position::Absolute, ..Default::default() },
         );
         ui.set_visible(glass, false);
@@ -134,6 +139,14 @@ impl SheetMorph {
         }
     }
 
+    /// The node of the origin's glass (only a small one: see [`ORIGIN_MAX`]).
+    fn origin_node(&self, ui: &Ui, origin: &Origin) -> Option<NodeId> {
+        let skip: Vec<NodeId> = self.proxies.values().flat_map(|p| [p.glass, p.bridge]).collect();
+        ui.glass_node_at(origin.plane, origin.point, &skip)
+            .filter(|(_, frame, ..)| frame.size.min_element() <= ORIGIN_MAX)
+            .map(|(node, ..)| node)
+    }
+
     /// `origin`, or `fallback` when no glass is there, with its glass.
     fn resolve(&self, ui: &Ui, origin: Origin, fallback: Origin) -> (Origin, Option<(Frame, f32)>) {
         match self.origin_glass(ui, &origin) {
@@ -152,10 +165,7 @@ impl SheetMorph {
         self.origin = Some(origin);
         self.join = glass;
         self.bridge_depth = config.glass.bezel_width.max(0.0);
-        let proxy = self.proxy(ui, origin.plane);
-        if let Some(w) = ui.widget_mut(proxy.bridge) {
-            w.glass_merge = Some(config.glass.popover_bridge_fillet());
-        }
+        self.proxy(ui, origin.plane);
         glass.map_or(Frame { origin: origin.point, size: Vec2::ZERO }, |(f, _)| f)
     }
 
@@ -222,6 +232,9 @@ impl SheetMorph {
                 ui.set_visible(proxy.glass, false);
                 ui.set_visible(proxy.bridge, false);
             }
+            if let Some(joiner) = &mut self.joiner {
+                joiner.release(ui);
+            }
             ui.set_opacity(self.sheet, 1.0);
             ui.set_visual_frame(self.sheet, None);
             // Ready for the next time the backdrop shows (its owner hides it now).
@@ -242,6 +255,18 @@ impl SheetMorph {
         ui.set_visual_frame(self.sheet, Some(frame));
         ui.set_opacity(self.sheet, if near { 0.0 } else { self.drip.fade() });
         if let Some(proxy) = current {
+            // The proxy, its bridge and the origin's glass are one merge group while the drop
+            // is drawn near the origin; the origin leaves it as soon as the sheet stands alone.
+            let node = self.origin.filter(|_| near).and_then(|o| self.origin_node(ui, &o));
+            let joiner = self.joiner.get_or_insert_with(|| Joiner::new(ui));
+            let group = if near {
+                Some(joiner.join(ui, node))
+            } else {
+                joiner.release(ui);
+                None
+            };
+            ui.set_merge_group(proxy.glass, group);
+            ui.set_merge_group(proxy.bridge, group);
             ui.set_visible(proxy.glass, near);
             ui.set_visual_frame(proxy.glass, near.then_some(frame));
             let bridge = self.join.filter(|_| near).and_then(|(join, r)| {

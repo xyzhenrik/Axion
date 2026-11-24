@@ -680,8 +680,15 @@ pub struct Glass {
     pub dark: GlassMaterial,
     /// Width of the curved rim in logical pixels.
     pub bezel_width: f32,
-    /// Distance in logical pixels at which neighbouring glass starts to flow together.
+    /// Deprecated and ignored (kept so old config files still load): glass never merges by
+    /// distance any more. Only shapes declared one merge group connect (see `group_fillet`,
+    /// `bridge_fillet`, `lens_fillet`).
     pub merge_distance: f32,
+    /// Fillet in logical pixels of an explicit merge group of buttons or tabs (a dragged tab
+    /// and its bar, a cluster that morphs): how far apart its members still connect.
+    pub group_fillet: f32,
+    /// Fillet in logical pixels of a held knob's lens and its track.
+    pub lens_fillet: f32,
     /// Maximum squash along the direction of motion (0.08 = 8%).
     pub squash: f32,
     /// Largest stretch of glass pulled by a held pointer (0.05 = 5%): the asymptote of the
@@ -697,10 +704,11 @@ pub struct Glass {
     /// Advanced: the rubber-band constant `c` of `f(x, d) = (1 - 1/(x·c/d + 1))·d`; Apple's
     /// UIScrollView uses 0.55 (smaller: stiffer, the pull saturates later).
     pub rubber_band_c: f32,
-    /// Smooth-union radius in logical pixels of the broad glass bridge that joins a popover
-    /// or menu to the bar or button it flows out of: how wide the concave fillets at the
-    /// junction's ends are (at most `merge_distance` has no extra effect).
-    pub popover_bridge_fillet: f32,
+    /// Smooth-union radius in logical pixels of the merge group of a popover or menu and the
+    /// bar or button it flows out of (with the broad bridge that joins them): how wide the
+    /// concave fillets at the junction's ends are.
+    #[serde(alias = "popover_bridge_fillet")]
+    pub bridge_fillet: f32,
     /// Clear space in logical pixels between a menu that stands apart from its button (above a
     /// row of controls, as the Playlist's speed and sleep menus) and that button. Such a menu
     /// is its own card: no bridge, and its glass never flows into the button's.
@@ -750,9 +758,14 @@ impl Glass {
         self.style == GlassStyle::Flat
     }
 
-    /// Distance at which neighbouring glass flows together (0 in flat mode: nothing merges).
-    pub fn merge_distance(&self) -> f32 {
-        if self.is_flat() { 0.0 } else { self.merge_distance }
+    /// Fillet of an explicit button/tab merge group (0 in flat mode: nothing merges).
+    pub fn group_fillet(&self) -> f32 {
+        if self.is_flat() { 0.0 } else { self.group_fillet.max(0.0) }
+    }
+
+    /// Fillet of a knob lens and its track (0 in flat mode).
+    pub fn lens_fillet(&self) -> f32 {
+        if self.is_flat() { 0.0 } else { self.lens_fillet.max(0.0) }
     }
 
     /// Maximum squash of moving glass (0 under Reduce Motion and in flat mode).
@@ -776,9 +789,9 @@ impl Glass {
         self.rubber_band_c.clamp(0.05, 2.0)
     }
 
-    /// Smooth-union radius of a popover's bridge (0 in flat mode: no bridges).
-    pub fn popover_bridge_fillet(&self) -> f32 {
-        if self.is_flat() { 0.0 } else { self.popover_bridge_fillet.max(0.0) }
+    /// Smooth-union radius of a popover's merge group (0 in flat mode: no bridges).
+    pub fn bridge_fillet(&self) -> f32 {
+        if self.is_flat() { 0.0 } else { self.bridge_fillet.max(0.0) }
     }
 
     /// A spring's damping ratio as used: flat mode never bounces, so it is at least critical.
@@ -812,12 +825,14 @@ impl Default for Glass {
             },
             bezel_width: 22.0,
             merge_distance: 20.0,
+            group_fillet: 14.0,
+            lens_fillet: 10.0,
             squash: 0.08,
             drag_stretch_max: 0.05,
             drag_range_min: 120.0,
             drag_resistance: 40.0,
             rubber_band_c: 0.55,
-            popover_bridge_fillet: 30.0,
+            bridge_fillet: 30.0,
             menu_anchor_gap: 10.0,
             sheet_under_popup: SheetUnderPopup::Keep,
             sheet_cover_ms: 150.0,
@@ -3323,14 +3338,14 @@ mod glass_style_tests {
     #[test]
     fn flat_mode_switches_off_merging_squash_bridges_and_bounce() {
         let mut glass = Glass::default();
-        assert_eq!(glass.merge_distance(), glass.merge_distance);
+        assert_eq!(glass.group_fillet(), glass.group_fillet);
         assert_eq!(glass.squash(), glass.squash);
-        assert_eq!(glass.popover_bridge_fillet(), glass.popover_bridge_fillet);
+        assert_eq!(glass.bridge_fillet(), glass.bridge_fillet);
         assert_eq!(glass.damping(0.6), 0.6, "liquid keeps its bounce");
         glass.style = GlassStyle::Flat;
-        assert_eq!(glass.merge_distance(), 0.0);
+        assert_eq!(glass.group_fillet(), 0.0);
         assert_eq!(glass.squash(), 0.0);
-        assert_eq!(glass.popover_bridge_fillet(), 0.0);
+        assert_eq!(glass.bridge_fillet(), 0.0);
         assert_eq!(glass.damping(0.6), FLAT_DAMPING);
         assert_eq!(glass.damping(1.4), 1.4, "already over-damped springs stay as they are");
     }
