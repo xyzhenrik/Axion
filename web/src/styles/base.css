@@ -4,7 +4,7 @@
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
-  scroll-padding-top: calc(var(--nav-h) + var(--localnav-h) + 1rem);
+  scroll-padding-top: calc(var(--nav-h) + 1rem);
   background: var(--bg);
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -32,6 +32,7 @@ button { font: inherit; color: inherit; }
 table { border-collapse: collapse; }
 code, kbd, pre { font-family: var(--font-mono); font-size: 0.92em; letter-spacing: 0; }
 
+main { background: var(--main); }
 a { color: var(--link); text-decoration: none; }
 a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
 :focus-visible {
@@ -39,9 +40,6 @@ a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
   outline-offset: 3px;
   border-radius: 4px;
 }
-
-/* pages that open on a dark section let it run under the bars (and under the local nav, if there is one) */
-.nav-overlay main { margin-top: calc((var(--nav-h) + var(--lnav-h, 0px)) * -1); }
 
 .skip-link {
   position: fixed;
@@ -147,29 +145,10 @@ kbd {
 @media (max-width: 1068px) { .points--four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 734px) { .points, .points--four { grid-template-columns: 1fr; gap: var(--s-5); } }
 
-/* ---- reveal-on-scroll: content is visible without JS and with reduced motion ---- */
-.js [data-reveal], .js [data-reveal-group] > * {
-  opacity: 0;
-  transform: translateY(var(--reveal-distance));
-}
-.js [data-reveal].is-in, .js [data-reveal-group] > .is-in {
-  opacity: 1;
-  transform: none;
-  transition:
-    opacity var(--dur-reveal-o) var(--ease-quad),
-    transform var(--dur-reveal-y) var(--ease-quad);
-  transition-delay: calc(var(--i, 0) * var(--reveal-stagger));
-}
-/* if the script never arrives, show everything after 3 s */
-.js:not(.enhanced) [data-reveal], .js:not(.enhanced) [data-reveal-group] > * {
-  animation: reveal-failsafe 0s 3s forwards;
-}
-@keyframes reveal-failsafe { to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) {
-  .js [data-reveal], .js [data-reveal-group] > *,
-  .js [data-reveal].is-in, .js [data-reveal-group] > .is-in {
-    opacity: 1;
-    transform: none;
-    transition: none;
-  }
-}
+
+/* stage: a tinted, rounded backdrop (a desktop wallpaper) that carries a window shot */
+.stage { border-radius: var(--r-tile); padding: clamp(1.25rem, 0.5rem + 4vw, 4.5rem) clamp(1rem, 0.4rem + 4vw, 4.5rem) 0; overflow: hidden; display: flex; justify-content: center; align-items: flex-end; }
+.stage--aurora { background: radial-gradient(70% 90% at 12% 10%, rgb(31 194 220 / 0.9), transparent 60%), radial-gradient(60% 80% at 92% 5%, rgb(124 92 255 / 0.9), transparent 60%), radial-gradient(70% 80% at 80% 105%, rgb(255 138 76 / 0.9), transparent 60%), #0b2233; }
+.stage--mist { background: radial-gradient(70% 90% at 12% 10%, #bfeaf3, transparent 60%), radial-gradient(60% 80% at 92% 5%, #d8cdff, transparent 60%), radial-gradient(70% 80% at 80% 105%, #ffd9bd, transparent 60%), #eef2f8; }
+.stage .shot { width: 100%; max-width: 62rem; }
+.stage .shot__frame { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }

@@ -3,7 +3,6 @@ import DocLayout from '../layouts/DocLayout.astro';
 import Button from '../components/Button.astro';
 import Tile from '../components/Tile.astro';
 import Table from '../components/Table.astro';
-import Reveal from '../components/Reveal.astro';
 import { useTr, type Lang } from '../i18n';
 import { href } from '../lib/links';
 import { RELEASES_LATEST_URL, RELEASES_URL, RELEASES_FEED_URL, LATEST_VERSION, REPO_URL } from '../config';
@@ -24,8 +23,8 @@ const requirements = [
   heading={tr("Download Axion")}
   intro={tr("Axion is free and open source. Releases are published on GitHub.")}>
 
-  <Reveal group as="ul" class="tile-grid os" role="list">
-    <Tile as="li" theme="grey" span={4} class="os__card os__card--ok">
+  <ul class="cards os" role="list">
+    <Tile as="li" theme="white" class="os__card os__card--ok">
       <h2>Linux</h2>
       <p class="os__status">{tr("Available")} <span class="muted">· {tr("version")} {LATEST_VERSION}</span></p>
       <p>{tr("AppImage or tarball for x86_64, with a SHA256SUMS file to check what you downloaded.")}</p>
@@ -34,19 +33,19 @@ const requirements = [
         <Button href={href('downloadLinux', lang)} variant="link">{tr("Install guide")}</Button>
       </div>
     </Tile>
-    <Tile as="li" theme="grey" span={4} class="os__card">
+    <Tile as="li" theme="white" class="os__card">
       <h2>macOS</h2>
       <p class="os__status muted">{tr("Not available yet")}</p>
       <p>{tr("There is no version of Axion for macOS and no release date.")}</p>
       <Button href={href('downloadMacos', lang)} variant="link">{tr("Details")}</Button>
     </Tile>
-    <Tile as="li" theme="grey" span={4} class="os__card">
+    <Tile as="li" theme="white" class="os__card">
       <h2>Windows</h2>
       <p class="os__status muted">{tr("Not available yet")}</p>
       <p>{tr("There is no version of Axion for Windows and no release date.")}</p>
       <Button href={href('downloadWindows', lang)} variant="link">{tr("Details")}</Button>
     </Tile>
-  </Reveal>
+  </ul>
 
   <div class="prose dl">
     <h2 id="requirements">{tr("System requirements")}</h2>
@@ -70,6 +69,9 @@ const requirements = [
 </DocLayout>
 
 <style is:global>
+  .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--tile-gap); margin: 0; padding: 0; list-style: none; }
+  @media (max-width: 1068px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 734px) { .cards { grid-template-columns: 1fr; } }
   .os { margin-bottom: var(--s-8); }
   .os__card { display: grid; gap: var(--s-3); align-content: start; }
   .os__card h2 { font-size: 1.75rem; line-height: 1.1; }

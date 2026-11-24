@@ -2,17 +2,17 @@
 /**
  * The one place product imagery enters the site.
  *
- * Today: no `src` -> renders the CSS placeholder (slot content, default <GlassWindowMock>) with a
- * visible "Illustration" tag.
- * Later: import a `--capture` PNG and pass it as `src` (and `srcDark` for the dark theme pair):
+ * Images are real `axion --capture` screenshots produced by scripts/capture-screens.sh as
+ * src/assets/screenshots/<name>-<light|dark>.webp (1440x900). Pass the <name>; the light/dark pair is
+ * picked up automatically and switches with prefers-color-scheme (or is fixed with `theme`).
+ * Astro emits width/height (no layout shift), AVIF + WebP + PNG sources, lazy loading
+ * (or eager + fetchpriority=high for `priority`).
  *
- *   import hero from '../assets/screenshots/start-light.png';
- *   import heroDark from '../assets/screenshots/start-dark.png';
- *   <Screenshot lang={lang} src={hero} srcDark={heroDark} alt="..." priority />
+ * Art direction: the visible crop is set per breakpoint with CSS (`ratio`/`pos`, `ratioSmall`/`posSmall`),
+ * so one capture serves a wide crop on desktop and a tall crop on phones.
  *
- * Astro then emits width/height (no layout shift), AVIF + WebP + original in srcset, lazy loading
- * (or eager + fetchpriority=high for `priority`). Dark/light pair switches with prefers-color-scheme.
- * `alt` is required: describe what the image shows, "" only for purely decorative images.
+ * The UI is being redesigned: re-run the capture script, rebuild, done. If a capture is missing the
+ * component renders the CSS window mock (a visible "Illustration"), so the build never breaks.
  */
 import { Picture } from 'astro:assets';
 import type { ImageMetadata } from 'astro';
@@ -21,58 +21,101 @@ import { useTr, type Lang } from '../i18n';
 
 interface Props {
   lang: Lang;
+  /** Capture name, e.g. "page" for page-light / page-dark. */
+  name: string;
+  /** Describe what the picture shows. "" only for purely decorative use. */
   alt: string;
-  src?: ImageMetadata;
-  srcDark?: ImageMetadata;
-  /** Layout box of the placeholder (and of a real image: taken from its metadata). */
-  width?: number;
-  height?: number;
-  /** LCP image: eager + high fetch priority. */
+  /** 'auto' follows the colour scheme; 'light' / 'dark' force one capture (e.g. inside a dark tile). */
+  theme?: 'auto' | 'light' | 'dark';
   priority?: boolean;
   sizes?: string;
-  caption?: string;
+  /** Visible crop on wide screens, CSS aspect-ratio ("16 / 10") and object-position ("50% 0%"). */
+  ratio?: string;
+  pos?: string;
+  ratioSmall?: string;
+  posSmall?: string;
+  /** Zoom into the crop (scale around `pos`), to feature a popover or a corner of the window. */
+  zoom?: number;
+  zoomSmall?: number;
+  /** Draw the window frame (rounded corners and shadow). */
+  framed?: boolean;
   class?: string;
-  /** Pass 'compact' etc. to the default placeholder. */
-  tabbar?: 'separate' | 'compact';
 }
-const { lang, alt, src, srcDark, width = 1600, height = 1000, priority = false, sizes = '(min-width: 1260px) 1260px, 100vw', caption, class: cls, tabbar } = Astro.props;
+const {
+  lang, name, alt, theme = 'auto', priority = false,
+  sizes = '(min-width: 1260px) 1000px, 92vw',
+  ratio = '16 / 10', pos = '50% 0%', ratioSmall, posSmall, zoom = 1, zoomSmall, framed = true, class: cls,
+} = Astro.props;
 const tr = useTr(lang);
+
+const files = import.meta.glob<{ default: ImageMetadata }>('../assets/screenshots/*.{png,webp}', { eager: true });
+function find(n: string): ImageMetadata | undefined {
+  const hit = Object.entries(files).find(([p]) => p.endsWith(`/${n}.webp`) || p.endsWith(`/${n}.png`));
+  return hit?.[1].default;
+}
+const light = find(`${name}-light`);
+const dark = find(`${name}-dark`) ?? light;
+const lightSrc = light ?? dark;
+const pair = theme === 'auto' && lightSrc && dark && lightSrc !== dark;
+const only = theme === 'dark' ? dark : lightSrc;
+
 const loading = priority ? ('eager' as const) : ('lazy' as const);
-const common = { loading, decoding: priority ? ('sync' as const) : ('async' as const), fetchpriority: priority ? ('high' as const) : ('auto' as const), sizes, alt, formats: ['avif', 'webp'] as ('avif' | 'webp')[], widths: [640, 960, 1280, 1920] };
+const common = {
+  loading,
+  decoding: priority ? ('sync' as const) : ('async' as const),
+  fetchpriority: priority ? ('high' as const) : ('auto' as const),
+  sizes, alt,
+  formats: ['avif', 'webp'] as ('avif' | 'webp')[],
+  fallbackFormat: 'png' as const,
+  widths: [720, 1440],
+};
+const style = `--ratio:${ratio};--pos:${pos};--ratio-s:${ratioSmall ?? ratio};--pos-s:${posSmall ?? pos};--zoom:${zoom};--zoom-s:${zoomSmall ?? zoom}`;
 ---
-<figure class:list={['shot', cls]}>
-  {src ? (
-    <>
-      <Picture src={src} {...common} class={srcDark ? 'shot__img shot__img--light' : 'shot__img'} />
-      {srcDark && <Picture src={srcDark} {...common} class="shot__img shot__img--dark" />}
-    </>
+<figure class:list={['shot', { 'shot--framed': framed }, cls]} style={style}>
+  {lightSrc ? (
+    <div class="shot__frame">
+      {pair ? (
+        <>
+          <Picture src={lightSrc} {...common} class="shot__img shot__img--light" />
+          <Picture src={dark!} {...common} alt={alt} class="shot__img shot__img--dark" />
+        </>
+      ) : (
+        <Picture src={only!} {...common} class="shot__img" />
+      )}
+    </div>
   ) : (
-    <div class="shot__ph" role="img" aria-label={alt} style={`aspect-ratio:${width}/${height}`} data-placeholder>
-      <slot><GlassWindowMock tabbar={tabbar} /></slot>
+    <div class="shot__frame shot__ph" role="img" aria-label={alt} data-placeholder>
+      <GlassWindowMock />
       <span class="shot__tag">{tr("Illustration")}</span>
     </div>
   )}
-  {caption && <figcaption class="t-caption">{caption}</figcaption>}
 </figure>
 
-<style>
-  .shot { position: relative; }
-  .shot__img { width: 100%; height: auto; border-radius: var(--r-tile); }
+<style is:global>
+  .shot { margin: 0; position: relative; }
+  .shot__frame { position: relative; aspect-ratio: var(--ratio); overflow: hidden; }
+  .shot--framed .shot__frame {
+    border-radius: clamp(10px, 1.1vw, 16px);
+    box-shadow:
+      0 0 0 1px rgb(0 0 0 / 0.1),
+      0 2px 6px rgb(0 0 0 / 0.08),
+      0 28px 60px -12px rgb(0 0 0 / 0.38),
+      0 60px 120px -30px rgb(0 0 0 / 0.3);
+  }
+  .shot__img { width: 100%; height: 100%; object-fit: cover; object-position: var(--pos); display: block; transform: scale(var(--zoom)); transform-origin: var(--pos); }
   .shot__img--dark { display: none; }
   @media (prefers-color-scheme: dark) {
-    .shot__img--light { display: none; }
-    .shot__img--dark { display: block; }
+    :root:not([data-theme="light"]) .shot__img--light { display: none; }
+    :root:not([data-theme="light"]) .shot__img--dark { display: block; }
   }
-  .shot__ph { position: relative; }
+  @media (max-width: 734px) {
+    .shot__frame { aspect-ratio: var(--ratio-s); }
+    .shot__img { object-position: var(--pos-s); transform: scale(var(--zoom-s)); transform-origin: var(--pos-s); }
+  }
+  .shot__ph { background: #101820; }
   .shot__tag {
-    position: absolute;
-    right: 0.75rem; bottom: 0.625rem;
-    padding: 0.125rem 0.5rem;
-    border-radius: var(--r-pill);
-    font-size: 0.6875rem;
-    color: rgb(255 255 255 / 0.85);
-    background: rgb(0 0 0 / 0.35);
-    pointer-events: none;
+    position: absolute; right: 0.75rem; bottom: 0.625rem;
+    padding: 0.125rem 0.5rem; border-radius: var(--r-pill);
+    font-size: 0.6875rem; color: rgb(255 255 255 / 0.85); background: rgb(0 0 0 / 0.35);
   }
-  figcaption { margin-top: var(--s-3); }
 </style>

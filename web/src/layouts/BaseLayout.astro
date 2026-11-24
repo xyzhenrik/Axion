@@ -22,7 +22,7 @@ const tr = useTr(lang);
     <!-- progressive enhancement flag: everything is readable without it -->
     <script is:inline>document.documentElement.classList.add('js')</script>
   </head>
-  <body class:list={{ 'nav-overlay': navCtx === 'dark' }}>
+  <body>
     <a class="skip-link" href="#main">{tr("Skip to content")}</a>
     <GlobalNav lang={lang} route={route} ctx={navCtx} />
     <slot name="nav-after" />

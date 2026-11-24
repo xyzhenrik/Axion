@@ -3,7 +3,7 @@
  * Keeps src/i18n/de.json in step with the source: every tr("...") literal needs a German entry,
  * and entries nothing uses any more are reported. `--missing` prints the missing keys as JSON.
  */
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,6 +40,12 @@ const de = JSON.parse(readFileSync(join(src, 'i18n', 'de.json'), 'utf8'));
 const missing = [...used.keys()].filter((k) => !(k in de));
 const unused = Object.keys(de).filter((k) => !used.has(k));
 
+if (process.argv.includes('--prune')) {
+  const kept = Object.fromEntries(Object.entries(de).filter(([k]) => used.has(k)));
+  writeFileSync(join(src, 'i18n', 'de.json'), JSON.stringify(kept, null, 2) + '\n');
+  console.log(`pruned ${unused.length} unused entr${unused.length === 1 ? 'y' : 'ies'}`);
+  process.exit(0);
+}
 if (process.argv.includes('--missing')) {
   console.log(JSON.stringify(Object.fromEntries(missing.map((k) => [k, ''])), null, 2));
   process.exit(0);

@@ -35,6 +35,8 @@
 
   /* --- semantic, light scheme (default) --- */
   --bg: var(--white);
+  --main: #fafafa;           /* page ground between the white tiles */
+  --fg-dim: #77777d;         /* dim paragraph: same colour, semibold, under black headlines */
   --bg-alt: var(--grey-100);
   --bg-dark: var(--grey-900);
   --fg: var(--grey-ink);
@@ -86,6 +88,8 @@
   --s-7: 3rem;
   --s-8: 4rem;
   --s-9: 6rem;
+  --tile-pad: 40px;
+  --tile-gap: 24px;
   --section-pad: clamp(4.5rem, 3.6rem + 3.005vw, 8rem);     /* 72 -> 128 (Apple 112 -> 144, eased) */
   --section-pad-tight: clamp(3rem, 2.4rem + 2vw, 5rem);
   --gutter: clamp(1rem, 0.6rem + 1.6vw, 1.5rem);
@@ -94,7 +98,7 @@
   --measure: 38rem;      /* ~65 characters */
 
   /* --- radii --- */
-  --r-tile: clamp(1.125rem, 0.95rem + 0.8vw, 1.75rem);       /* 18 -> 28 */
+  --r-tile: 18px;
   --r-card: 1.125rem;
   --r-control: 0.75rem;
   --r-pill: 980px;
@@ -129,6 +133,8 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0b0b0c;
+    --main: #0b0b0c;
+    --fg-dim: #a1a1a6;
     --bg-alt: #1c1c1e;
     --bg-dark: #000000;
     --fg: #f5f5f7;

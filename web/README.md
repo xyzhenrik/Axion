@@ -47,12 +47,13 @@ src/meta.ts          title + description per route and language
 src/i18n/            tr() helper (English source) and de.json
 src/lib/             link helpers, JSON-LD builders
 src/styles/          tokens.css (all raw values), base.css, glass.css
-src/components/      Seo, GlobalNav, LocalNav, Footer, Section, Tile, Button, GlassPanel, Reveal, ScrollScrub,
-                     SegmentedSwitch, Table, Faq, Breadcrumbs, Screenshot, GlassWindowMock, GlassLensDemo
+src/components/      Seo, GlobalNav, Footer, Article (header + big picture + tile grid), Tile, PlusModal (glass "+" tile modal),
+                     GlassTour (segmented crossfade), TileVisual (HTML/CSS mock UIs), Screenshot, GlassPanel, Intro, Button,
+                     Table, Faq, Breadcrumbs, SegmentedSwitch, GlassLensDemo
 src/layouts/         BaseLayout (head, nav, footer), DocLayout (plain content page)
 src/views/           page bodies, shared by the EN and DE route files
 src/pages/           route files (thin) + robots.txt, sitemap.xml, llms.txt, og/*.png endpoints
-src/scripts/enhance.ts   reveal, scroll scrub (spring), nav theme flip, chapter highlight, menu (the only JS)
+src/scripts/enhance.ts   the only JS: the translation-words animation and the mobile menu (no scroll-driven motion)
 scripts/             check-seo.mjs (post-build gate), check-i18n.mjs
 ```
 
@@ -63,12 +64,23 @@ scripts/             check-seo.mjs (post-build gate), check-i18n.mjs
 3. Text goes through `tr("English")`; add the German string to `src/i18n/de.json` (`node scripts/check-i18n.mjs --missing` lists what is missing).
 4. `npm run check`. The gate fails on missing title/description/canonical/hreflang/h1, duplicate titles, non-reciprocal hreflang, unparsable JSON-LD, broken internal links, a sitemap that disagrees with the pages.
 
+### Product imagery (real captures)
+
+The screenshots are real `axion --capture` runs of the release binary against the demo pages in `scripts/capture/demo/`:
+
+```bash
+web/scripts/capture-screens.sh [--bin PATH] [--monitor DP-3] [--only NAME]   # writes src/assets/screenshots/<name>-<light|dark>.webp
+```
+
+Throwaway config/profile/device-key dirs, generated wallpapers, windows unfocused and muted. When the UI redesign lands, rerun it and rebuild: nothing else changes, because pages only name a shot (`<Screenshot name="page" />`).
+
 ### Design notes
 
 - Tokens: `src/styles/tokens.css`. Accent is "refraction cyan" (`#006f83` on light, `#5cd9ee` on dark). Fluid type = `clamp()` between 375 and 1440 px. Section themes `.theme-light|grey|dark|accent` flip hard at section edges.
 - Dark scheme follows `prefers-color-scheme`; dark sections are always dark.
-- Motion: reveal (700/900 ms, 150 ms stagger, once), spring easing as a CSS `linear()` curve, scrub progress smoothed by a real spring. `prefers-reduced-motion` shows final states; without JS everything is visible; `prefers-contrast` / `prefers-reduced-transparency` make glass solid.
-- Product images: only through `<Screenshot>`. Without `src` it shows the CSS window mock tagged "Illustration". To use captures: put PNGs in `src/assets/screenshots/`, import them and pass `src` (+ `srcDark`); Astro emits AVIF/WebP/PNG with width/height.
+- Structure follows the reference page: hero, then one repeated `Article` (header, one big picture, 12-column tile grid: 24px gap, 1395px max, 2 columns <= 1068px, 1 column <= 734px), then developers and resources. White tiles on `#fafafa`, 18px radius, no shadow. No sticky chapter nav, no reveal-on-scroll, no scroll scrubbing.
+- Motion: the "+" tile modal (CSS only, 0.66s), the segmented glass tour (spring thumb, 0.3/0.4s crossfade), the translation words (WAAPI, once). `prefers-reduced-motion` shows final states; without JS everything is visible; `prefers-contrast` / `prefers-reduced-transparency` make glass solid.
+- Product images: only through `<Screenshot name=...>` (light/dark pair, AVIF/WebP/PNG, explicit width/height, per-breakpoint crop via `ratio`/`pos`/`zoom`); without a capture it falls back to a CSS mock tagged "Illustration".
 - OG images: generated at build per route and language (`src/pages/og/[name].png.ts`, sharp + SVG template; text uses the build machine's sans-serif).
 
 ## Budgets (measured on the current build, gzip)

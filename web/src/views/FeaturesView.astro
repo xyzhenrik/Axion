@@ -1,7 +1,6 @@
 ---
 import DocLayout from '../layouts/DocLayout.astro';
 import Tile from '../components/Tile.astro';
-import Reveal from '../components/Reveal.astro';
 import Button from '../components/Button.astro';
 import { useTr, type Lang } from '../i18n';
 import { href } from '../lib/links';
@@ -73,19 +72,22 @@ const features = [
 <DocLayout lang={lang} route="features" wide
   heading={tr("Everything Axion does")}
   intro={tr("Axion is in early alpha. This is what works today.")}>
-  <Reveal group as="ul" class="tile-grid feat" role="list">
+  <ul class="cards feat" role="list">
     {features.map((f) => (
-      <Tile as="li" theme="grey" span={4} class="feat__card">
+      <Tile as="li" theme="white" class="feat__card">
         <h2>{f.title}</h2>
         <p>{f.text}</p>
         <Button href={f.link} variant="link" external>{tr("Read the documentation")}</Button>
       </Tile>
     ))}
-  </Reveal>
+  </ul>
   <p class="feat__cta"><Button href={href('download', lang)} size="lg">{tr("Download for Linux")}</Button></p>
 </DocLayout>
 
 <style is:global>
+  .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--tile-gap); margin: 0; padding: 0; list-style: none; }
+  @media (max-width: 1068px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 734px) { .cards { grid-template-columns: 1fr; } }
   .feat__card { display: grid; gap: var(--s-3); align-content: start; }
   .feat__card h2 { font-size: 1.5rem; line-height: 1.15; }
   .feat__card p { color: var(--fg-2); }
