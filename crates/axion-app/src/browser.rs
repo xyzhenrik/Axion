@@ -103,6 +103,7 @@ mod context;
 mod default_browser;
 mod ext_popup;
 mod frame;
+mod handoff;
 mod import;
 mod network;
 mod network_popup;
@@ -263,6 +264,9 @@ pub struct Options {
     /// Another window of a running Axion (`--new-window`): its own Chromium data directory,
     /// no single-instance claim, no session restore or saved window place.
     pub new_window: bool,
+    /// A hand-off record to adopt as the first tab (`--adopt-tab=PATH`, set for a window that
+    /// was started for a dragged-out tab).
+    pub adopt: Option<PathBuf>,
     /// Show the first-run introduction (`--onboarding`), whatever the profile says.
     pub onboarding: bool,
     /// Run the scripted resize benchmark (`--bench-resize`, see `resize_bench`), then quit.
@@ -522,6 +526,18 @@ pub struct Browser {
     /// The tab being dragged out of the window as a system drag: its address, kept until the
     /// drag ends (nothing took the drop: it opens in a new window).
     dragged_out: Option<(ViewId, String)>,
+    /// Where tab hand-off records of this account live (see `crate::handoff`).
+    handoff_dir: PathBuf,
+    /// The tab that is being handed to another window, until its receiver answered.
+    handoff_out: Option<handoff::HandoffOut>,
+    /// Test aid (`handoff-out`): when the drag of the shown tab "ends", and how.
+    handoff_aid_at: Option<(Instant, crate::platform::dragout::Outcome)>,
+    /// A record to adopt as soon as the window runs (`--adopt-tab`).
+    adopt_pending: Option<PathBuf>,
+    /// Adopted tabs whose back/forward list is still being rebuilt.
+    replays: std::collections::HashMap<ViewId, handoff::ReplayRun>,
+    /// The tab adopted last (to take it back out if its answer could not be written).
+    last_adopted: Option<ViewId>,
     /// Wakes the event loop when a drag out of the window ends (`Options::waker`).
     drag_waker: Option<axion_engine::cef::Waker>,
     /// Who the system's default browser is, and the hint to change it.
@@ -1229,6 +1245,12 @@ impl Browser {
             launches: single,
             window_profile,
             dragged_out: None,
+            handoff_dir: crate::handoff::dir(&profile),
+            handoff_out: None,
+            handoff_aid_at: None,
+            adopt_pending: options.adopt.clone(),
+            replays: std::collections::HashMap::new(),
+            last_adopted: None,
             drag_waker: options.waker.clone(),
             default_browser: default_browser::DefaultBrowser::new(hint_wanted),
             toast_kind: default_browser::ToastKind::default(),
@@ -2378,6 +2400,9 @@ impl Browser {
     }
 
     fn page_message(&mut self, view: ViewId, message: &str) {
+        if self.handoff_scroll(view, message) {
+            return;
+        }
         if self.shot_metrics(view, message) {
             return;
         }
@@ -3898,6 +3923,38 @@ impl Browser {
 
     // ---- files dragged in ----
 
+    /// A file drag came over the window; a dragged tab's hand-off record is not a file to open.
+    fn hover_file(&mut self, path: PathBuf) {
+        if self.is_handoff_record(&path) {
+            tracing::debug!("tab hand-off: a dragged tab is over the window");
+            return;
+        }
+        self.file_drop.hovered(path);
+    }
+
+    /// A file was dropped; a hand-off record is the tab of another window (or of this one,
+    /// dragged back), adopted at the drop position.
+    fn drop_file(&mut self, path: PathBuf) {
+        if !self.is_handoff_record(&path) {
+            return self.file_drop.dropped(path);
+        }
+        if self.pointer_probe.is_none() {
+            self.pointer_probe = PointerProbe::connect(&self.window);
+        }
+        let at = self
+            .file_drag_at
+            .take()
+            .or_else(|| self.pointer_probe.as_ref().and_then(|p| p.position(&self.window)))
+            .or(self.pointer);
+        tracing::info!(path = %path.display(), ?at, "tab hand-off: a tab was dropped on the window");
+        self.adopt_handoff(&path, at, false);
+        self.request_redraw();
+    }
+
+    fn is_handoff_record(&self, path: &std::path::Path) -> bool {
+        self.config.tabs.drag_handoff && crate::handoff::is_record(path, &self.handoff_dir)
+    }
+
     /// Moves a file drag from the desktop along with the pointer (every frame while one is
     /// over the window) and finishes its drop.
     fn update_file_drop(&mut self) {
@@ -4913,6 +4970,7 @@ impl Browser {
         let started = Instant::now();
         self.open_forwarded_launches();
         self.poll_drag_out();
+        self.poll_handoff();
         self.poll_default_browser();
         self.pump_engine();
         self.poll_capture();
@@ -4945,6 +5003,12 @@ impl Browser {
     fn poll_drag_out(&mut self) {
         let Some(outcome) = self.drag_out.as_ref().and_then(DragOut::take_outcome) else { return };
         let Some((view, url)) = self.dragged_out.take() else { return };
+        if self.handoff_out.as_ref().is_some_and(|h| h.view_is(view)) {
+            // The tab travels with its state: the receiver (another window, or the new window
+            // started now) adopts it, and the tab closes once that one answered.
+            self.handoff_drag_ended(outcome);
+            return;
+        }
         if outcome != crate::platform::dragout::Outcome::NotAccepted || !self.config.tabs.drag_out_new_window
         {
             return;
@@ -5177,6 +5241,7 @@ impl Browser {
                     }
                 }
                 EngineEvent::LoadingStateChanged { view, loading, can_go_back, can_go_forward } => {
+                    self.replay_loading(view, loading);
                     if loading {
                         self.playlist_forget_sniffed(view);
                         self.reading_navigated(view);
@@ -5184,7 +5249,8 @@ impl Browser {
                     if !loading
                         && let (Some(store), Some(tab)) = (
                             &self.store,
-                            find_tab(&self.tabs, &self.parked, view).filter(|t| t.records_history()),
+                            find_tab(&self.tabs, &self.parked, view)
+                                .filter(|t| t.records_history() && !self.replays.contains_key(&view)),
                         )
                         && let Err(e) = store.record_visit(&tab.url, &tab.title, unix_now())
                     {
@@ -5361,6 +5427,9 @@ impl Browser {
                             self.rebuild_overview();
                         }
                     }
+                }
+                EngineEvent::NavHistory { view, entries, current } => {
+                    self.handoff_history(view, entries, current);
                 }
                 EngineEvent::PageMessage { view, message } => self.page_message(view, &message),
                 EngineEvent::RendererGone { view, reason } => self.renderer_gone(view, &reason),
@@ -6874,9 +6943,9 @@ impl Browser {
                 }
             }
             WindowEvent::RedrawRequested => self.redraw()?,
-            WindowEvent::HoveredFile(path) => self.file_drop.hovered(path),
+            WindowEvent::HoveredFile(path) => self.hover_file(path),
             WindowEvent::HoveredFileCancelled => self.file_drop.cancelled(),
-            WindowEvent::DroppedFile(path) => self.file_drop.dropped(path),
+            WindowEvent::DroppedFile(path) => self.drop_file(path),
             _ => {}
         }
         Ok(true)
@@ -6974,7 +7043,9 @@ impl Browser {
         /// A failed connection (the compositor was not ready, no seat yet) is tried again a few times.
         const MAX_TRIES: u8 = 5;
         const RETRY_AFTER: Duration = Duration::from_secs(2);
-        let wanted = self.config.tabs.drag_out_links || self.config.tabs.drag_out_new_window;
+        let wanted = self.config.tabs.drag_out_links
+            || self.config.tabs.drag_out_new_window
+            || self.config.tabs.drag_handoff;
         if self.drag_out.is_some() || self.drag_out_tries >= MAX_TRIES || !wanted {
             return;
         }
@@ -6999,7 +7070,8 @@ impl Browser {
         let tabs = &self.config.tabs;
         // Moving a private tab to another window would end its privacy: only links may leave.
         let new_window = tabs.drag_out_new_window && !self.private_mode;
-        if !tabs.drag_out_links && !new_window {
+        let handoff_wanted = tabs.drag_handoff && !self.private_mode;
+        if !tabs.drag_out_links && !new_window && !handoff_wanted {
             return false;
         }
         let Some(item) = self.tab_drag.dragged() else { return false };
@@ -7012,7 +7084,7 @@ impl Browser {
         // Axion's own pages (home, about:blank) can still move to a new window; they just carry
         // no link for other apps.
         let links = tabs.drag_out_links && shareable_url(&url);
-        if !links && !new_window {
+        if !links && !new_window && !handoff_wanted {
             tracing::info!(%url, "tab drag out: the address cannot be shared and no new window is wanted");
             return false;
         }
@@ -7022,10 +7094,12 @@ impl Browser {
         }
         let image =
             if self.config.tabs.drag_out_image { self.drag_out_image(item.view, &url, &title) } else { None };
+        let handoff = self.start_handoff(item.view, new_window);
         let Some(drag_out) = &mut self.drag_out else { return false };
-        tracing::info!(%url, links, new_window, "tab drag out: the pointer left the window, starting the system drag");
-        if !drag_out.start(Payload { url: url.clone(), title, links }, image) {
+        tracing::info!(%url, links, new_window, handoff = handoff.is_some(), "tab drag out: the pointer left the window, starting the system drag");
+        if !drag_out.start(Payload { url: url.clone(), title, links, handoff }, image) {
             tracing::debug!("tab drag out: the system refused the drag; the tab drag goes on");
+            self.drop_handoff("the system refused the drag");
             return false;
         }
         self.dragged_out = Some((item.view, url));
@@ -8185,6 +8259,25 @@ impl Browser {
                     self.apply_theme();
                 }
                 "next-tab" => self.run(Action::NextTab),
+                // Test aid: the shown tab is dragged out of the window and dropped on nothing
+                // ("handoff-out": a new window adopts it) or on another Axion window that
+                // read it ("handoff-out-delivered": the answer is awaited).
+                out if out.starts_with("handoff-out") => {
+                    if let Some(view) = self.active_view() {
+                        let delivered = out == "handoff-out-delivered";
+                        if self.start_handoff(view, true).is_some() {
+                            // The scroll position and history arrive a moment later.
+                            self.handoff_aid_at = Some((
+                                Instant::now() + Duration::from_millis(800),
+                                if delivered {
+                                    crate::platform::dragout::Outcome::Delivered
+                                } else {
+                                    crate::platform::dragout::Outcome::NotAccepted
+                                },
+                            ));
+                        }
+                    }
+                }
                 // Debug aid: the main player logs its loading state from its frame (PageMessage log).
                 "probe-media" => {
                     let target = self
@@ -8441,8 +8534,8 @@ impl Browser {
                         (y.map(str::parse::<f32>), x.map(str::parse::<f32>), path)
                     {
                         self.file_drag_at = Some(Vec2::new(x, y));
-                        self.file_drop.hovered(PathBuf::from(path));
-                        self.file_drop.dropped(PathBuf::from(path));
+                        self.hover_file(PathBuf::from(path));
+                        self.drop_file(PathBuf::from(path));
                     }
                 }
                 // Test aids: Ctrl+<letter> on the page as the keyboard sends it ("ctrl:v"), and
@@ -9606,7 +9699,10 @@ impl Browser {
 
     /// When the event loop should wake up next at the latest (the engine's next pump).
     pub fn next_wakeup(&self) -> Option<Instant> {
-        let pump = self.engine.next_pump();
+        let pump = match (self.engine.next_pump(), self.handoff_wakeup()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         // A full page screenshot waits for the page to scroll and draw.
         match self.snap.next_deadline() {
             Some(at) => Some(pump.map_or(at, |p| p.min(at))),

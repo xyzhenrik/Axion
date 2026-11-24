@@ -45,6 +45,7 @@ mod find;
 mod frame_rate;
 mod gpu;
 mod group_sheet;
+mod handoff;
 mod hardware;
 mod history;
 mod home;
@@ -170,6 +171,7 @@ fn main() -> Result<()> {
         }),
         maximized: args.iter().any(|a| a == "--maximized"),
         new_window: args.iter().any(|a| a == "--new-window"),
+        adopt: args.iter().find_map(|a| a.strip_prefix("--adopt-tab=")).map(Into::into),
         account: args.iter().find_map(|a| a.strip_prefix("--account=")).map(str::to_owned),
         onboarding: args.iter().any(|a| a == "--onboarding"),
         bench_resize: args.iter().any(|a| a == "--bench-resize"),

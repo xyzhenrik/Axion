@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-(nothing yet)
+### New
+- **Tab hand-off between windows**: a tab dragged out of its window keeps its address, title, back/forward history, scroll position, zoom, pinned and muted state. Dropped on another Axion window of the account it is adopted there at the drop position (dropped back on its own window it just reorders); dropped on nothing it opens in a new window with that state. The source tab closes only after the receiver acknowledged, so a failed hand-off never loses or duplicates a tab. The page reloads (restored, not moved live); needs X11/XWayland drops. Config: `tabs.drag_handoff*`.
 
 ## 0.4.1
 

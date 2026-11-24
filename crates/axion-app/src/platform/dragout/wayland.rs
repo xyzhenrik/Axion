@@ -58,7 +58,7 @@ struct State {
 impl State {
     /// Reports how the drag ended (see [`super::resolve`]).
     fn finish(&self, end: super::End) {
-        let links = self.drag.as_ref().is_some_and(|(_, payload)| payload.links);
+        let links = self.drag.as_ref().is_some_and(|(_, payload)| payload.offers_uri_list());
         tracing::info!(?end, links, link_sent = self.link_sent, "tab drag out (Wayland): source end event");
         self.ended.set(super::resolve(end, links, self.link_sent));
     }
@@ -199,6 +199,8 @@ impl Source {
         let source = self.manager.create_data_source(&self.qh, ());
         let defaults: &[&str] = if payload.links {
             &[MIME_PLAIN_UTF8, MIME_PLAIN, MIME_URI_LIST, MIME_MOZ_URL, super::MIME_TAB]
+        } else if payload.handoff.is_some() {
+            &[MIME_URI_LIST, super::MIME_TAB]
         } else {
             &[super::MIME_TAB]
         };

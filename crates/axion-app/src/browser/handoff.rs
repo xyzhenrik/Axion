@@ -1,0 +1,426 @@
+//! The browser's side of handing tabs between windows (see `crate::handoff`): writing the
+//! record of a tab that is dragged out, waiting for the receiver's answer, adopting a record
+//! that is dropped on this window, and rebuilding the adopted tab's back/forward list.
+
+use super::*;
+use crate::handoff::{self, Ack, Record, Replay, Step, Wait};
+use crate::tabdrag::{Target, bar_target, sidebar_target};
+
+/// How often the answer to a hand-off is looked for once the drag has ended.
+const ANSWER_POLL: Duration = Duration::from_millis(100);
+/// A restore step that has not finished in this long is taken as done (a page that never
+/// reports the end of its load, a history navigation that did not load).
+const STEP_STALL: Duration = Duration::from_secs(12);
+
+/// A tab that was dragged out with its state: kept until the receiver answers.
+pub(super) struct HandoffOut {
+    out: handoff::Outgoing,
+    record: Record,
+    view: ViewId,
+    /// An empty drop (nothing took it) starts a new window for the tab.
+    new_window: bool,
+    /// The back/forward list and scroll position were read (they arrive a moment after the
+    /// drag starts); the record is rewritten with each.
+    history_read: bool,
+}
+
+/// An adopted tab whose back/forward list is being rebuilt.
+pub(super) struct ReplayRun {
+    replay: Replay,
+    /// A load has started since the last step: the next end of loading is its end.
+    armed: bool,
+    since: Instant,
+}
+
+impl HandoffOut {
+    pub(super) fn view_is(&self, view: ViewId) -> bool {
+        self.view == view
+    }
+}
+
+impl Browser {
+    /// Writes the record of the tab that is about to be dragged out and asks the engine for
+    /// what it needs (history, scroll position). `None` when hand-off is off, the tab is
+    /// private, or the record cannot be written (the drag then carries just the link).
+    pub(super) fn start_handoff(&mut self, view: ViewId, new_window: bool) -> Option<PathBuf> {
+        let tabs = &self.config.tabs;
+        if !tabs.drag_handoff || self.private_mode {
+            return None;
+        }
+        let tab = find_tab(&self.tabs, &self.parked, view).filter(|t| !t.private)?;
+        let record = Record {
+            account: self.account_id.clone(),
+            pid: std::process::id(),
+            view: view.0,
+            url: tab.url.clone(),
+            title: tab.title.clone(),
+            history: vec![handoff::Entry { url: tab.url.clone(), title: tab.title.clone() }],
+            current: 0,
+            scroll: (0.0, 0.0),
+            zoom: tab.zoom,
+            pinned: tab.pinned,
+            muted: tab.muted,
+        };
+        let path =
+            handoff::new_path(&self.handoff_dir, record.pid, record.view, std::time::SystemTime::now());
+        if let Err(e) =
+            handoff::prepare(&self.handoff_dir).and_then(|()| handoff::write_record(&path, &record))
+        {
+            tracing::warn!("tab hand-off unavailable: {e}");
+            return None;
+        }
+        if self.config.tabs.drag_handoff_history {
+            self.engine.request_nav_history(view);
+        }
+        self.engine.run_script(view, &handoff::scroll_probe_script(), false);
+        tracing::info!(?view, path = %path.display(), "tab hand-off: record written");
+        self.handoff_out = Some(HandoffOut {
+            out: handoff::Outgoing::new(path.clone()),
+            record,
+            view,
+            new_window,
+            history_read: !self.config.tabs.drag_handoff_history,
+        });
+        Some(path)
+    }
+
+    fn rewrite_handoff_record(&mut self) {
+        if let Some(h) = &self.handoff_out
+            && let Err(e) = handoff::write_record(&h.out.path, &h.record)
+        {
+            tracing::warn!("tab hand-off: updating the record failed: {e}");
+        }
+    }
+
+    /// The engine read the dragged tab's back/forward list.
+    pub(super) fn handoff_history(
+        &mut self,
+        view: ViewId,
+        entries: Vec<axion_engine::NavEntry>,
+        current: usize,
+    ) {
+        let max = self.config.tabs.drag_handoff_history_max as usize;
+        let Some(h) = self.handoff_out.as_mut().filter(|h| h.view == view) else { return };
+        let list = entries.into_iter().map(|e| handoff::Entry { url: e.url, title: e.title }).collect();
+        h.record.set_history(list, current, max);
+        h.history_read = true;
+        tracing::info!(
+            ?view,
+            entries = h.record.history.len(),
+            current = h.record.current,
+            "tab hand-off: history read"
+        );
+        self.rewrite_handoff_record();
+    }
+
+    /// A page message may be the scroll position of the dragged tab; true when it was.
+    pub(super) fn handoff_scroll(&mut self, view: ViewId, message: &str) -> bool {
+        let Some(scroll) = handoff::parse_scroll_report(message) else { return false };
+        if let Some(h) = self.handoff_out.as_mut().filter(|h| h.view == view) {
+            h.record.scroll = scroll;
+            tracing::info!(?view, ?scroll, "tab hand-off: scroll position read");
+            self.rewrite_handoff_record();
+        }
+        true
+    }
+
+    /// The drag out of the window ended: an empty drop opens a new window that adopts the tab;
+    /// any drop waits for the answer of the window it landed on.
+    pub(super) fn handoff_drag_ended(&mut self, outcome: crate::platform::dragout::Outcome) {
+        let Some(h) = &mut self.handoff_out else { return };
+        let delivered = outcome == crate::platform::dragout::Outcome::Delivered;
+        let tabs = &self.config.tabs;
+        if delivered {
+            h.out.ended(Instant::now(), Duration::from_millis(u64::from(tabs.drag_handoff_ack_ms)));
+            return;
+        }
+        if !h.new_window {
+            // Nobody took it and no window is wanted: the tab stays.
+            self.drop_handoff("not taken");
+            return;
+        }
+        let wait = Duration::from_millis(u64::from(tabs.drag_handoff_new_window_ack_ms));
+        h.out.ended(Instant::now(), wait);
+        let path = h.out.path.clone();
+        let args = self.new_window_args_for(&[format!("--adopt-tab={}", path.display())]);
+        match crate::instance::spawn_window(&args) {
+            Ok(()) => tracing::info!("tab hand-off: a new window was started for the tab"),
+            // No window, so nothing can have adopted it: the tab stays.
+            Err(e) => {
+                tracing::error!("tab hand-off: starting a new window failed: {e}");
+                self.drop_handoff("new window failed");
+            }
+        }
+    }
+
+    /// Forgets the hand-off without touching the tab (it stays in this window).
+    pub(super) fn drop_handoff(&mut self, why: &str) {
+        if let Some(h) = self.handoff_out.take() {
+            tracing::info!(view = ?h.view, why, "tab hand-off: finished, record removed");
+            handoff::remove(&h.out.path);
+        }
+    }
+
+    /// Looks for the receiver's answer; once it is there the source tab closes (and the window,
+    /// when it held nothing else). No answer in time keeps the tab.
+    pub(super) fn poll_handoff(&mut self) {
+        if let Some((at, outcome)) = self.handoff_aid_at
+            && Instant::now() >= at
+        {
+            self.handoff_aid_at = None;
+            self.handoff_drag_ended(outcome);
+        }
+        self.start_pending_adoption();
+        self.poll_replays();
+        let Some(h) = &self.handoff_out else { return };
+        match h.out.poll(Instant::now()) {
+            Wait::Pending => {}
+            Wait::TimedOut => self.drop_handoff("no answer"),
+            Wait::Answered(ack) => {
+                let view = h.view;
+                tracing::info!(?view, ?ack, "tab hand-off: answered");
+                self.drop_handoff(if ack.closes_source_tab() { "adopted elsewhere" } else { "kept" });
+                if ack.closes_source_tab() {
+                    self.close_handed_off_tab(view);
+                }
+            }
+        }
+    }
+
+    /// The next time the answer should be looked at.
+    pub(super) fn handoff_wakeup(&self) -> Option<Instant> {
+        let from_replay = self.replays.values().map(|r| r.since + STEP_STALL).min();
+        let from_aid = self.handoff_aid_at.map(|(at, _)| at);
+        let from_out = self.handoff_out.as_ref().and_then(|h| h.out.next_check(Instant::now(), ANSWER_POLL));
+        [from_replay, from_out, from_aid].into_iter().flatten().min()
+    }
+
+    fn close_handed_off_tab(&mut self, view: ViewId) {
+        let Some(index) = self.tabs.index_of(view) else { return };
+        if self.tabs.len() == 1 && self.parked.is_empty() {
+            // Its window held nothing else: it goes with the tab.
+            tracing::info!("tab hand-off: the window is empty, closing it");
+            self.close_last_tab_quietly(index);
+            self.quit_at = Some(Instant::now());
+        } else {
+            self.close_tab(index);
+        }
+    }
+
+    // ---- receiving ----
+
+    /// A record was dropped on this window at `at` (window coordinates, when known).
+    pub(super) fn adopt_handoff(&mut self, path: &std::path::Path, at: Option<Vec2>, replace_blank: bool) {
+        if handoff::read_ack(path).is_some() {
+            return;
+        }
+        let Some(record) = handoff::read_record(path) else {
+            tracing::warn!(path = %path.display(), "tab hand-off: unreadable record");
+            let _ = handoff::write_ack(path, Ack::Failed);
+            return;
+        };
+        let mine = record.pid == std::process::id();
+        if record.account != self.account_id || self.is_locked() || (self.private_locked() && !mine) {
+            tracing::info!(account = %record.account, "tab hand-off: not for this window");
+            let _ = handoff::write_ack(path, Ack::Failed);
+            return;
+        }
+        let target = at.and_then(|p| self.drop_target(p));
+        let index = target.map_or(usize::MAX, |t| if t.private { usize::MAX } else { t.index });
+        if mine {
+            // Dropped back on the window it came from: a reorder, nothing moves between windows.
+            let view = ViewId(record.view);
+            let Some(from) = self.tabs.index_of(view) else {
+                let _ = handoff::write_ack(path, Ack::Failed);
+                return;
+            };
+            let moved = if self.tabs.all()[from].pinned {
+                self.tabs.move_tab(from, index)
+            } else {
+                self.tabs.place(from, index, target.and_then(|t| t.tab_group)).is_some()
+            };
+            tracing::info!(?view, from, to = index, moved, "tab hand-off: dropped back on its own window");
+            self.tabs_changed = true;
+            let _ = handoff::write_ack(path, Ack::Reordered);
+            return;
+        }
+        let ack = match self.open_adopted_tab(&record, index, replace_blank) {
+            Ok(()) => Ack::Adopted,
+            Err(e) => {
+                tracing::error!("tab hand-off: opening the tab failed: {e:#}");
+                Ack::Failed
+            }
+        };
+        if let Err(e) = handoff::write_ack(path, ack) {
+            // The source cannot learn that it was adopted: it keeps its tab, and so would we
+            // have a duplicate. Take ours back out.
+            tracing::error!("tab hand-off: the answer could not be written: {e}");
+            if ack == Ack::Adopted {
+                self.close_adopted_after_failed_ack();
+            }
+        }
+    }
+
+    fn open_adopted_tab(&mut self, record: &Record, index: usize, replace_blank: bool) -> Result<()> {
+        let mut record = record.clone();
+        if !self.config.tabs.drag_handoff_history {
+            record.history.clear();
+            record.current = 0;
+        }
+        record.limit_history(self.config.tabs.drag_handoff_history_max as usize);
+        let replay = Replay::new(&record);
+        let first = replay.as_ref().and_then(Replay::first_url).unwrap_or(&record.url).to_owned();
+        let view = self.engine.create_view(&first, self.view_size(), false)?;
+        let shown_private = self.private_mode;
+        let previous = self.tabs.active().map(|t| t.view);
+        let mut tab = Tab::new(view, &first);
+        tab.title.clone_from(&record.title);
+        tab.pinned = record.pinned;
+        tab.muted = record.muted;
+        if record.zoom.abs() > 1e-6 {
+            tab.zoom = record.zoom;
+        }
+        if record.muted {
+            self.engine.set_audio_muted(view, true);
+        }
+        if shown_private {
+            // The private tabs are in front: the tab waits among the normal ones.
+            tab.needs_snapshot = true;
+            self.parked.insert_at(index, tab, false);
+        } else {
+            self.tabs.insert_at(index, tab, true);
+            self.on_active_changed(previous);
+        }
+        if let Some(replay) = replay {
+            self.replays.insert(view, ReplayRun { replay, armed: false, since: Instant::now() });
+        }
+        if replace_blank {
+            self.close_blank_start_tab(view);
+        }
+        self.chrome.release_tab_widths(&self.ui, None, true);
+        self.tabs_changed = true;
+        self.last_adopted = Some(view);
+        tracing::info!(?view, url = %first, history = record.history.len(), "tab hand-off: tab adopted");
+        Ok(())
+    }
+
+    /// A new window made for a dropped tab starts with the start page: it goes once the tab is in.
+    fn close_blank_start_tab(&mut self, keep: ViewId) {
+        let blank =
+            self.tabs.all().iter().position(|t| {
+                t.view != keep && !t.private && (is_home_url(&t.url) || t.url == "about:blank")
+            });
+        if let Some(index) = blank
+            && self.tabs.len() > 1
+            && let Some(tab) = self.tabs.remove(index)
+        {
+            self.engine.close_view(tab.view);
+        }
+    }
+
+    fn close_adopted_after_failed_ack(&mut self) {
+        if let Some(view) = self.last_adopted.take()
+            && let Some(index) = self.tabs.index_of(view)
+            && self.tabs.len() > 1
+        {
+            self.close_tab(index);
+        }
+    }
+
+    /// A window started with `--adopt-tab=PATH` takes its tab as soon as it is running.
+    fn start_pending_adoption(&mut self) {
+        let Some(path) = self.adopt_pending.take() else { return };
+        if !self.config.tabs.drag_handoff {
+            let _ = handoff::write_ack(&path, Ack::Failed);
+            return;
+        }
+        self.adopt_handoff(&path, None, true);
+    }
+
+    /// Where a tab dropped at `p` goes: its place among the bar's or the sidebar's tabs.
+    fn drop_target(&self, p: Vec2) -> Option<Target> {
+        // No tab of this window is "the source": a view that is not in the lists.
+        let nobody = ViewId(u32::MAX);
+        let sidebar = self.ui.frame(self.chrome.sidebar_node());
+        if sidebar.contains(p) && sidebar.size.x > 1.0 {
+            return Some(sidebar_target(&self.chrome.sidebar_layout(&self.ui), nobody, p.y));
+        }
+        let items: Vec<_> = self
+            .chrome
+            .tab_items(Surface::Bar)
+            .iter()
+            .map(|i| crate::chrome::SidebarRow {
+                view: i.view,
+                frame: self.ui.frame(i.node),
+                index: i.index,
+                group: i.group,
+            })
+            .collect();
+        let (top, bottom) = items.iter().fold((f32::MAX, f32::MIN), |(t, b), r| {
+            (t.min(r.frame.origin.y), b.max(r.frame.origin.y + r.frame.size.y))
+        });
+        if items.is_empty() || p.y < top - 16.0 || p.y > bottom + 16.0 {
+            return None;
+        }
+        let (index, tab_group) = bar_target(&items, nobody, None, p.x);
+        tracing::debug!(
+            ?p,
+            centres = ?items.iter().map(|r| (r.index, r.frame.center().x)).collect::<Vec<_>>(),
+            index,
+            "tab hand-off: drop place in the bar"
+        );
+        Some(Target { private: false, index, tab_group, on_header: false })
+    }
+
+    // ---- rebuilding the list ----
+
+    /// A loading state of an adopted tab: its next restore step when a load that we started ended.
+    pub(super) fn replay_loading(&mut self, view: ViewId, loading: bool) {
+        let Some(run) = self.replays.get_mut(&view) else { return };
+        if loading {
+            run.armed = true;
+            run.since = Instant::now();
+        } else if run.armed {
+            self.replay_step(view);
+        }
+    }
+
+    fn poll_replays(&mut self) {
+        let stalled: Vec<ViewId> =
+            self.replays.iter().filter(|(_, r)| r.since.elapsed() >= STEP_STALL).map(|(v, _)| *v).collect();
+        for view in stalled {
+            tracing::debug!(?view, "tab hand-off: a restore step stalled, going on");
+            self.replay_step(view);
+        }
+    }
+
+    fn replay_step(&mut self, view: ViewId) {
+        if self.tabs.index_of(view).is_none() && self.parked.index_of(view).is_none() {
+            self.replays.remove(&view);
+            return;
+        }
+        let Some(run) = self.replays.get_mut(&view) else { return };
+        run.armed = false;
+        run.since = Instant::now();
+        let step = run.replay.next();
+        tracing::debug!(?view, ?step, "tab hand-off: restore step");
+        match step {
+            Step::Navigate(url) => self.engine.navigate(view, &url),
+            Step::Back => self.engine.go_back(view),
+            Step::Scroll(x, y) => {
+                self.engine.run_script(view, &handoff::scroll_script(x, y), false);
+                self.replays.remove(&view);
+            }
+            Step::Done => {
+                self.replays.remove(&view);
+            }
+        }
+    }
+
+    /// The command line of a new window of this account (`extra` switches go first).
+    fn new_window_args_for(&self, extra: &[String]) -> Vec<String> {
+        let mut args = crate::instance::new_window_args(&self.account_id, None, &[]);
+        args.extend(extra.iter().cloned());
+        args
+    }
+}

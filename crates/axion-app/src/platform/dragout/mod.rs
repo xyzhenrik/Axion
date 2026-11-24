@@ -23,6 +23,10 @@ pub struct Payload {
     /// Offer the link formats (a text field takes the address). Off: only [`MIME_TAB`], which
     /// no other app accepts, so a drop anywhere but on Axion ends as [`Outcome::NotAccepted`].
     pub links: bool,
+    /// The tab's hand-off record (see `crate::handoff`): offered as the only `text/uri-list`
+    /// (a `file://` URL), which another Axion window reads as the tab itself. Without `links`
+    /// it is still offered: it carries nothing a text field could paste.
+    pub handoff: Option<std::path::PathBuf>,
 }
 
 /// How a drag out of the window ended.
@@ -94,9 +98,18 @@ impl Ended {
 }
 
 impl Payload {
-    /// `text/uri-list` (RFC 2483: CRLF-terminated lines).
+    /// Whether `text/uri-list` is offered: for the link, or for the hand-off record.
+    pub fn offers_uri_list(&self) -> bool {
+        self.links || self.handoff.is_some()
+    }
+
+    /// `text/uri-list` (RFC 2483: CRLF-terminated lines): the hand-off record's file URL when
+    /// there is one (another Axion window adopts the tab from it), else the link.
     pub fn uri_list(&self) -> Vec<u8> {
-        format!("{}\r\n", self.url).into_bytes()
+        match &self.handoff {
+            Some(path) => format!("{}\r\n", crate::instance::file_url(path)).into_bytes(),
+            None => format!("{}\r\n", self.url).into_bytes(),
+        }
     }
 
     /// `text/x-moz-url`: UTF-16LE `url\ntitle` (what Firefox and Chromium targets understand).
@@ -138,11 +151,13 @@ pub fn data_for(payload: &Payload, mime: &str) -> Option<Vec<u8>> {
     if mime == MIME_TAB {
         return Some(payload.plain());
     }
+    if mime == MIME_URI_LIST && payload.offers_uri_list() {
+        return Some(payload.uri_list());
+    }
     if !payload.links {
         return None;
     }
     match mime {
-        MIME_URI_LIST => Some(payload.uri_list()),
         MIME_MOZ_URL => Some(payload.moz_url()),
         MIME_PLAIN_UTF8 | MIME_PLAIN | "UTF8_STRING" | "STRING" | "TEXT" => Some(payload.plain()),
         _ => None,
@@ -240,7 +255,12 @@ mod tests {
 
     #[test]
     fn payload_formats() {
-        let p = Payload { url: "https://example.com/a?b=1".into(), title: "Ex".into(), links: true };
+        let p = Payload {
+            url: "https://example.com/a?b=1".into(),
+            title: "Ex".into(),
+            links: true,
+            handoff: None,
+        };
         let moz: Vec<u16> = data_for(&p, MIME_MOZ_URL)
             .unwrap_or_default()
             .chunks(2)
@@ -255,6 +275,29 @@ mod tests {
         let bare = Payload { links: false, ..p };
         assert_eq!(data_for(&bare, MIME_URI_LIST), None);
         assert!(data_for(&bare, MIME_TAB).is_some());
+    }
+
+    #[test]
+    fn a_handoff_record_is_the_only_uri_list() {
+        let record = std::path::PathBuf::from("/run/user/1000/handoff/tab 1.axiontab");
+        let p = Payload {
+            url: "https://example.com/".into(),
+            title: String::new(),
+            links: true,
+            handoff: Some(record.clone()),
+        };
+        let uri = String::from_utf8(data_for(&p, MIME_URI_LIST).unwrap_or_default()).unwrap_or_default();
+        assert_eq!(uri, "file:///run/user/1000/handoff/tab%201.axiontab\r\n");
+        // The link still reaches text fields.
+        assert_eq!(data_for(&p, MIME_PLAIN).as_deref(), Some(&b"https://example.com/"[..]));
+        // Links off: the record is all that is offered (no text a field could take).
+        let bare = Payload { links: false, ..p };
+        assert!(bare.offers_uri_list());
+        assert_eq!(data_for(&bare, MIME_URI_LIST).as_deref(), Some(uri.as_bytes()));
+        assert_eq!(data_for(&bare, MIME_PLAIN), None);
+        assert_eq!(data_for(&bare, MIME_MOZ_URL), None);
+        // A delivery now means a target read the record.
+        assert_eq!(resolve(End::Finished, bare.offers_uri_list(), true), Outcome::Delivered);
     }
 
     #[test]

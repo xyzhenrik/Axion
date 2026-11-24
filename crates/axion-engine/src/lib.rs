@@ -51,6 +51,13 @@ pub enum PageCopyMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ViewId(pub u32);
 
+/// One entry of a view's back/forward list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NavEntry {
+    pub url: String,
+    pub title: String,
+}
+
 /// A view's size in logical pixels, and the scale factor to physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewSize {
@@ -226,6 +233,13 @@ pub enum EngineEvent {
         text: Option<String>,
         html: Option<String>,
     },
+    /// The view's back/forward list, answering [`Engine::request_nav_history`] (oldest first;
+    /// `current` indexes the entry shown).
+    NavHistory {
+        view: ViewId,
+        entries: Vec<NavEntry>,
+        current: usize,
+    },
     /// A message from the page script (a console message starting with
     /// [`PAGE_MESSAGE_PREFIX`]; the page's own console output isn't reported).
     PageMessage {
@@ -390,6 +404,9 @@ pub trait Engine {
     fn stop(&mut self, view: ViewId);
     /// Chromium zoom level: 0 is 100%, each step is ×1.2.
     fn set_zoom_level(&mut self, view: ViewId, level: f64);
+    /// Asks for the view's back/forward list; it arrives as [`EngineEvent::NavHistory`]
+    /// (nothing for a discarded view).
+    fn request_nav_history(&mut self, view: ViewId);
 
     fn resize(&mut self, view: ViewId, size: ViewSize);
     /// Hidden views stop rendering and get throttled (background tabs).

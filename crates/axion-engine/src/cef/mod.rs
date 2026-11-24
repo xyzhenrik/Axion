@@ -9,6 +9,7 @@ mod dmabuf;
 mod download;
 mod drag;
 mod gpu;
+mod history;
 mod input;
 mod mediaproxy;
 mod netprefs;
@@ -1061,6 +1062,12 @@ impl Engine for CefEngine {
         }
     }
 
+    fn request_nav_history(&mut self, view: ViewId) {
+        let Some(state) = self.views.get(&view).filter(|v| !v.closing) else { return };
+        let Some(host) = state.browser.as_ref().and_then(|b| b.host()) else { return };
+        history::request(&host, state.ctx.clone(), state.browser_id);
+    }
+
     fn set_zoom_level(&mut self, view: ViewId, level: f64) {
         if let Some(host) = self.host(view) {
             host.set_zoom_level(level);
@@ -1415,6 +1422,7 @@ impl Engine for CefEngine {
                 | EngineEvent::LinkHover { view, .. }
                 | EngineEvent::FullscreenRequested { view, .. }
                 | EngineEvent::PageMessage { view, .. }
+                | EngineEvent::NavHistory { view, .. }
                 | EngineEvent::RequestBlocked { view, .. }
                 | EngineEvent::ProxyFailed { view, .. }
                 | EngineEvent::ExternalProtocol { view, .. }

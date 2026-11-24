@@ -2589,6 +2589,22 @@ pub struct Tabs {
     /// A tab dragged out of the window and dropped where nothing takes it (the desktop, an app
     /// without a matching drop target) opens in a new Axion window.
     pub drag_out_new_window: bool,
+    /// A tab dragged out of the window travels with its state (address, title, back/forward
+    /// history, scroll position, zoom, pinned, muted): dropped on another Axion window of the
+    /// account it is adopted there, dropped elsewhere it opens in a new window with that state.
+    /// The source tab goes only after the receiver acknowledged. Off: only the address travels.
+    /// Not for private tabs. Works where the display server delivers drops (X11/XWayland).
+    pub drag_handoff: bool,
+    /// The hand-off carries the back/forward list (replayed in the receiving tab: the pages load
+    /// once more, in the background, until the tab stands on the current one).
+    pub drag_handoff_history: bool,
+    /// At most this many history entries travel (the ones around the current page).
+    pub drag_handoff_history_max: u32,
+    /// A drop on another app waits this long (ms) for an Axion window to acknowledge; no answer
+    /// means nobody adopted the tab and it stays where it is.
+    pub drag_handoff_ack_ms: u32,
+    /// A new window started for a dropped tab has this long (ms) to adopt it.
+    pub drag_handoff_new_window_ack_ms: u32,
     /// A dragged tab counts as leaving the window once the pointer is this far outside it
     /// (logical px).
     pub drag_out_distance: f32,
@@ -2735,6 +2751,11 @@ impl Default for Tabs {
             keep_width_while_closing: false,
             drag_out_links: false,
             drag_out_new_window: true,
+            drag_handoff: true,
+            drag_handoff_history: true,
+            drag_handoff_history_max: 25,
+            drag_handoff_ack_ms: 3000,
+            drag_handoff_new_window_ack_ms: 30_000,
             drag_out_distance: 12.0,
             drag_out_image: true,
             drag_out_image_width: 200.0,
