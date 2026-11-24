@@ -19,15 +19,22 @@ logins works without asking again until Axion quits or you press **Ctrl+L** (**L
 After you sign in to a site, Axion asks **Save password?** with the site and user name. Choose
 **Save**, or **Not Now**. Turn this off with **Settings > Passwords > Offer to save passwords**.
 
-If you sign in with a different password for a saved account, Axion asks **Change Password?**.
-It waits a few seconds first. If the page shows the sign-in form again, the login most likely failed
-and Axion does not offer to change anything. A prompt you declined does not come back for the same
-login for 30 minutes.
+Axion only asks after the sign-in **worked**. It waits for the page: if the sign-in form is still
+there (or comes back), the site rejected the request or shows an error, Axion offers nothing, so a
+wrong password is never saved. Sign-ins that do not reload the page work too.
+
+If you sign in successfully with a different password for a saved account, Axion asks **Change
+Password?** (button **Update**). It also asks when you change a password on a change-password form
+(old, new and confirmation fields), and it finds the saved login by user name or by the old password.
+A prompt you declined does not come back for the same login for 30 minutes.
 
 ## Filling a login
 
 On a sign-in form Axion offers your saved logins (**Fill with Axion**). If the vault is locked, the
 offer says **Unlock to fill**. Turn this off with **Offer to fill saved passwords**.
+
+The offer appears once per page. After you fill, type into the field or close the offer it does not
+come back by itself; click into the sign-in field to open it again (only if you have not typed yet).
 
 - Logins for related sites are shared when they belong together. For example, a login saved for
   google.com is also offered on youtube.com and gmail.com. Subdomains of a site always match.

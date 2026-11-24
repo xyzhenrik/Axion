@@ -1514,12 +1514,16 @@ pub struct Passwords {
     /// credential (same site, user name and password; in memory only). A different password
     /// always prompts again.
     pub decline_memory_seconds: f32,
-    /// A login filled from the vault counts as "just used" for this long: a different password
-    /// submitted for the same account then waits for `login_check_seconds` before it is offered.
+    /// A login filled from the vault counts as "just used" for this long: when the page shows
+    /// no user name, the filled login's one is assumed.
     pub fill_recent_seconds: f32,
-    /// After such a submit the page gets this long to show the sign-in form again; if it does,
-    /// the login most likely failed (a typo) and no "Change Password?" is offered.
+    /// After a submit the page gets this long to show whether the login worked: if the sign-in
+    /// form is still (or again) there, or a request was rejected, the login failed and nothing
+    /// is offered; "Save password?" / "Change Password?" only follows a login that worked.
     pub login_check_seconds: f32,
+    /// A page script waits this long after the submit's requests finished, then reports
+    /// whether the sign-in form is still visible (milliseconds).
+    pub submit_settle_ms: u32,
     /// Fetch the icons of saved logins' sites that aren't cached yet, for the Passwords list.
     pub fetch_missing_icons: bool,
     /// At most this many icons are fetched each time the list opens.
@@ -1559,6 +1563,7 @@ impl Default for Passwords {
             decline_memory_seconds: 1800.0,
             fill_recent_seconds: 120.0,
             login_check_seconds: 4.0,
+            submit_settle_ms: 800,
             fetch_missing_icons: true,
             icon_fetch_limit: 40,
         }
