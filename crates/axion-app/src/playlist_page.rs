@@ -215,7 +215,7 @@ fn glass_circle(
             .with_tooltip(tip, None),
         Style { size: square(side), flex_shrink: 0.0, justify_content: JustifyContent::CENTER, ..row(0.0) },
     );
-    let glyph = ui.add(node, Widget::icon(icon, icon_size), Style::default());
+    let glyph = ui.add(node, Widget::icon(icon, icon_size).with_transport_weight(), Style::default());
     (node, glyph)
 }
 

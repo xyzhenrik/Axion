@@ -148,7 +148,11 @@ fn circle(ui: &mut Ui, parent: NodeId, control: PipControl, icon: Icon, text: Op
         },
     );
     let glyph_side = side * ICON_RATIO;
-    let glyph = ui.add(node, Widget::icon(icon, glyph_side).with_paint(Paint::Label), Style::default());
+    let glyph = ui.add(
+        node,
+        Widget::icon(icon, glyph_side).with_paint(Paint::Label).with_transport_weight(),
+        Style::default(),
+    );
     let mut label_node = None;
     if let Some(text) = text {
         let label = ui.add_label(
