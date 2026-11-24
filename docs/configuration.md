@@ -100,6 +100,7 @@ ask_where_to_save = false
 | `colors`, `radii`, `motion` | Fine design values: neutral colours, corner radii, spring timings. |
 | `layout` | Tab bar, sidebar, bookmarks bar, page card, tab widths. |
 | `privacy` | Locking of private tabs. |
+| `preferences` | Site defaults (`preferences.site`: JavaScript, images, popups, autoplay, insecure content, cookies), `languages` (Accept-Language, spelling, custom words), `fonts`, `startup` (specific pages), `search_engines` (own engines, keywords), `performance` (Memory Saver exceptions, Energy Saver), `secure_dns`, `accessibility` (dark pages, caret browsing). |
 | `permissions` | What sites may ask for (microphone, camera, screen, notifications, …): ask or block. |
 | `shields` | Level, switches, filter lists. |
 | `tabs` | Freezing, unloading, memory budget, session restore, closing old tabs. |

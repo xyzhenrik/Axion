@@ -47,6 +47,7 @@ pub struct Config {
     pub ui: Ui,
     pub updates: Updates,
     pub extensions: Extensions,
+    pub preferences: crate::Preferences,
 }
 
 /// Importing bookmarks and history from other browsers (Settings › Data & Downloads).

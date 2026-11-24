@@ -113,6 +113,7 @@ mod reading;
 mod registry;
 mod restart;
 mod sheets;
+mod site_settings;
 mod start;
 mod tabgroups;
 
@@ -451,6 +452,8 @@ pub struct Browser {
     tab_search_query: Option<String>,
     /// Sites muted by "Mute Site" (hosts).
     muted_sites: std::collections::HashSet<String>,
+    /// What the preference pages hand to the engine (sites' own choices, languages, fonts...).
+    site_prefs: site_settings::SitePrefs,
     /// The tab group whose header menu is open.
     context_group: Option<u32>,
     /// The first-run introduction (see `crate::onboarding`), and the interface language this
@@ -870,6 +873,7 @@ impl Browser {
                 extra_switches: {
                     let mut switches = crate::hardware::chromium_switches(&config.hardware);
                     switches.extend(crate::network::startup_switches(&config.network));
+                    switches.extend(crate::settings::startup_switches(&config.preferences));
                     switches
                 },
                 extensions_enabled: config.extensions.enabled,
@@ -1151,6 +1155,7 @@ impl Browser {
             tab_search,
             tab_search_query: None,
             muted_sites,
+            site_prefs: Default::default(),
             context_group: None,
             onboarding,
             start_language,
@@ -1266,6 +1271,7 @@ impl Browser {
         };
         browser.show_account();
         browser.start_permissions();
+        browser.start_site_prefs();
         browser.sync_frame_rate();
         browser.update_layout();
         browser.start_onboarding(&options, accounts_file, config_file);
@@ -1276,8 +1282,14 @@ impl Browser {
             browser.set_presentation(true);
         }
         let mut urls = options.urls;
-        if urls.is_empty() && browser.config.tabs.restore_session && browser.restore_session() {
+        let plan = crate::settings::startup_plan(&browser.config);
+        if urls.is_empty() && plan == crate::settings::StartupPlan::Restore && browser.restore_session() {
             return Ok(browser);
+        }
+        if urls.is_empty()
+            && let crate::settings::StartupPlan::Pages(pages) = plan
+        {
+            urls = pages;
         }
         if urls.is_empty() {
             urls.push(browser.config.general.effective_homepage().to_owned());
@@ -3051,7 +3063,9 @@ impl Browser {
                 playing_media: t.playing_media || Some(t.view) == pip_view,
                 // A background tab still waiting for its overview snapshot counts as loading.
                 loading: t.loading || t.needs_snapshot,
-                devtools_open: self.engine.devtools_open(t.view),
+                // Memory Saver exceptions stay as they are, like tabs with developer tools open.
+                devtools_open: self.engine.devtools_open(t.view)
+                    || self.config.preferences.performance.memory_saver_exempt(&t.url),
                 capturing: t.capture.any(),
             })
             .collect();
@@ -4111,7 +4125,9 @@ impl Browser {
     }
 
     fn navigate_from_address(&mut self, text: &str) {
-        let Some(url) = resolve_input(text, &self.config.general.search_url) else { return };
+        let url = crate::settings::keyword_url(text, &self.config)
+            .or_else(|| resolve_input(text, &self.config.general.search_url));
+        let Some(url) = url else { return };
         self.navigate_to(url);
     }
 
@@ -4972,12 +4988,17 @@ impl Browser {
                         tracing::warn!(%url, "refused a page's new tab with an axion:// page");
                         continue;
                     }
-                    if !self.shields.allow_popup(
-                        opener_url.as_deref().unwrap_or_default(),
-                        opener_frame.as_deref(),
-                        &url,
-                        user_gesture,
-                    ) {
+                    // A site's own popup choice (or allowing them everywhere) decides before Shields.
+                    let allowed =
+                        self.popup_decision(opener_url.as_deref().unwrap_or_default()).unwrap_or_else(|| {
+                            self.shields.allow_popup(
+                                opener_url.as_deref().unwrap_or_default(),
+                                opener_frame.as_deref(),
+                                &url,
+                                user_gesture,
+                            )
+                        });
+                    if !allowed {
                         tracing::info!(%url, user_gesture, ?opener_frame, "blocked a popup");
                         self.count_blocked(opener, url);
                         continue;
@@ -5102,6 +5123,7 @@ impl Browser {
         self.extensions_pump();
         self.check_capture_stops();
         self.apply_permission_defaults();
+        self.apply_preferences();
         self.import_pump();
         self.playlist_housekeeping();
         self.update_home();
@@ -5291,6 +5313,7 @@ impl Browser {
             }
             Outcome::Import(request) => self.import_request(request),
             Outcome::Network(request) => self.network_request(request),
+            Outcome::Prefs(request) => self.prefs_request(request),
             Outcome::ChooseDownloadFolder => self.downloads.choose_folder(),
             Outcome::ChoosePlaylistFolder => self.downloads.choose_playlist_folder(),
             Outcome::ChooseBackground => self.home.choose_background(),
@@ -8169,6 +8192,10 @@ impl Browser {
                     }
                 }
                 "settings-scroll" => self.settings.scroll_by(&mut self.ui, -400.0),
+                // Capture aid: Settings › Site Settings on one site's details ("site-settings:example.com").
+                site if site.starts_with("site-settings:") => {
+                    self.open_site_settings(&format!("https://{}/", &site["site-settings:".len()..]))
+                }
                 // Capture aids for the import group: "import:source:N" (toggle a browser),
                 // "import:bookmarks" / "import:history" (toggle), "import:run", "import:file:PATH".
                 import if import.starts_with("import:") => self.import_capture(&import["import:".len()..]),
@@ -9088,7 +9115,7 @@ impl Browser {
     /// Pages render at the refresh rate of the window's monitor (or the configured rate).
     fn sync_frame_rate(&mut self) {
         let refresh = monitor_refresh(&self.window);
-        self.engine.set_frame_rate(page_frame_rate(&self.config, &self.window));
+        self.engine.set_frame_rate(self.energy_capped_rate(page_frame_rate(&self.config, &self.window)));
         self.frame_interval = frame_rate::display_interval(refresh);
         self.refresh_watch.applied(refresh, Instant::now());
     }

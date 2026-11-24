@@ -8,6 +8,7 @@
 
 mod color;
 mod keymap;
+mod preferences;
 mod schema;
 mod store;
 mod watch;
@@ -15,6 +16,7 @@ mod window_state;
 
 pub use color::{ACCENT_SWATCHES, Color};
 pub use keymap::{Action, Chord, Key, Keymap, KeymapConflict, Modifiers};
+pub use preferences::*;
 pub use schema::*;
 pub use store::{ConfigPaths, load_config, load_keymap, save_config};
 pub use watch::{Changed, ConfigWatcher};

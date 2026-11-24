@@ -1,0 +1,332 @@
+//! Browser preferences: the defaults for what sites may do, languages and spelling, web
+//! fonts, what opens at start, the search engine list, performance and energy saving, secure
+//! DNS and accessibility (`[preferences.*]`). Settings pages: Site Settings, Languages &
+//! Fonts, Startup & Search, Performance & Accessibility.
+//!
+//! Per-site choices (a site that may not run JavaScript, a muted site) are not here: they
+//! live in the profile (`axion-store`, per-site settings), like Shields levels and zoom.
+
+use serde::{Deserialize, Serialize};
+
+/// What a site may do: let it, or not.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContentChoice {
+    #[default]
+    Allow,
+    Block,
+}
+
+impl ContentChoice {
+    pub fn allows(self) -> bool {
+        self == ContentChoice::Allow
+    }
+}
+
+/// Defaults for what sites may do. A site can have its own choice (Settings › Site Settings ›
+/// the site). Shields keeps deciding ads, trackers, third-party cookies and popups that a
+/// page opens without a click: none of these defaults weakens it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SiteDefaults {
+    /// Run the JavaScript of pages. Blocked: pages show no scripted content.
+    pub javascript: ContentChoice,
+    /// Show images.
+    pub images: ContentChoice,
+    /// Popups and new tabs a page opens by itself. `block` (the default) leaves the decision to
+    /// Shields (a popup you open with a click still opens); `allow` lets every page open them.
+    pub popups: ContentChoice,
+    /// Start playing audio and video without a click. Applies as far as Chromium honours it.
+    pub autoplay: ContentChoice,
+    /// Load insecure (http) content in secure (https) pages. `block` is the safe default.
+    pub insecure_content: ContentChoice,
+    /// Let sites store cookies. Shields' third-party cookie rule applies on top.
+    pub cookies: ContentChoice,
+}
+
+impl Default for SiteDefaults {
+    fn default() -> Self {
+        Self {
+            javascript: ContentChoice::Allow,
+            images: ContentChoice::Allow,
+            popups: ContentChoice::Block,
+            autoplay: ContentChoice::Allow,
+            insecure_content: ContentChoice::Block,
+            cookies: ContentChoice::Allow,
+        }
+    }
+}
+
+/// Languages the web is asked for, and the spell checker.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Languages {
+    /// Preferred languages in order (`en-US`, `de`): sent as `Accept-Language` and used by
+    /// sites to pick a language. Empty: Chromium's choice (the interface language).
+    pub accept: Vec<String>,
+    /// Check spelling in text fields.
+    pub spellcheck: bool,
+    /// Dictionaries to check with (`en-US`). Empty: the preferred languages, else `en-US`.
+    pub spellcheck_languages: Vec<String>,
+    /// Words the user added ("Add to dictionary" in the context menu).
+    pub custom_words: Vec<String>,
+    /// At most this many languages are kept in each list.
+    pub max_languages: u32,
+    /// At most this many custom words are kept.
+    pub max_custom_words: u32,
+}
+
+impl Default for Languages {
+    fn default() -> Self {
+        Self {
+            accept: Vec::new(),
+            spellcheck: true,
+            spellcheck_languages: Vec::new(),
+            custom_words: Vec::new(),
+            max_languages: 12,
+            max_custom_words: 500,
+        }
+    }
+}
+
+/// Fonts of web pages. Empty family: the page's or Chromium's own default.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Fonts {
+    pub standard: String,
+    pub serif: String,
+    pub sans_serif: String,
+    pub fixed: String,
+    /// Default text size (px), 9-72.
+    pub size: u32,
+    /// Size of fixed-width text (px), 9-72.
+    pub fixed_size: u32,
+    /// No text smaller than this (px); 0: no minimum.
+    pub minimum_size: u32,
+    /// Fallback encoding for pages that don't name one (`ISO-8859-1`, `windows-1252`...).
+    /// Empty: Chromium's default.
+    pub encoding: String,
+}
+
+impl Default for Fonts {
+    fn default() -> Self {
+        Self {
+            standard: String::new(),
+            serif: String::new(),
+            sans_serif: String::new(),
+            fixed: String::new(),
+            size: 16,
+            fixed_size: 13,
+            minimum_size: 0,
+            encoding: String::new(),
+        }
+    }
+}
+
+/// What opens when Axion starts, beyond `[tabs] restore_session` (reopen last session's tabs,
+/// else the start page).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Startup {
+    /// Open `pages` at start instead of the last session or the start page.
+    pub open_pages: bool,
+    /// The pages `open_pages` opens, in order (one tab each).
+    pub pages: Vec<String>,
+    /// At most this many pages.
+    pub max_pages: u32,
+}
+
+impl Default for Startup {
+    fn default() -> Self {
+        Self { open_pages: false, pages: Vec::new(), max_pages: 12 }
+    }
+}
+
+/// A search engine of the user's own.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SearchEngine {
+    pub name: String,
+    /// Typed before a query in the address field: `@wiki rust` searches this engine. Starts
+    /// with `@` or is a plain word.
+    pub keyword: String,
+    /// The search address; `{}` (or `%s`) is replaced by the query.
+    pub url: String,
+}
+
+/// The search engine list (Axion's built-in engines are always there).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SearchEngines {
+    pub custom: Vec<SearchEngine>,
+    /// A keyword before a query searches that engine (`@google cats`).
+    pub keywords: bool,
+    /// At most this many custom engines.
+    pub max_custom: u32,
+}
+
+impl Default for SearchEngines {
+    fn default() -> Self {
+        Self { custom: Vec::new(), keywords: true, max_custom: 20 }
+    }
+}
+
+/// When Energy Saver is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnergySaver {
+    #[default]
+    Off,
+    /// While the computer runs on battery.
+    OnBattery,
+    Always,
+}
+
+/// Memory and energy saving beyond the tab rules of `[tabs]`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Performance {
+    /// Sites whose tabs are never frozen or discarded (a site and its subdomains).
+    pub memory_saver_exceptions: Vec<String>,
+    /// Energy Saver caps the page frame rate (and lets the window idle sooner).
+    pub energy_saver: EnergySaver,
+    /// Page frame rate while Energy Saver is on.
+    pub energy_saver_fps: u32,
+    /// How often the battery is looked at (seconds).
+    pub battery_check_seconds: u32,
+    /// At most this many exceptions.
+    pub max_exceptions: u32,
+}
+
+impl Default for Performance {
+    fn default() -> Self {
+        Self {
+            memory_saver_exceptions: Vec::new(),
+            energy_saver: EnergySaver::Off,
+            energy_saver_fps: 30,
+            battery_check_seconds: 30,
+            max_exceptions: 50,
+        }
+    }
+}
+
+impl Performance {
+    /// Whether the tab at `url` is exempt from freezing and discarding.
+    pub fn memory_saver_exempt(&self, url: &str) -> bool {
+        if self.memory_saver_exceptions.is_empty() {
+            return false;
+        }
+        let Some(host) = url.split_once("://").and_then(|(_, rest)| rest.split(['/', '?', '#']).next())
+        else {
+            return false;
+        };
+        let host = host.rsplit('@').next().unwrap_or(host);
+        let host = host
+            .rsplit_once(':')
+            .filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit()))
+            .map_or(host, |(h, _)| h);
+        let host = host.to_ascii_lowercase();
+        self.memory_saver_exceptions.iter().any(|site| {
+            let site = site.trim().to_ascii_lowercase();
+            !site.is_empty() && (host == site || host.ends_with(&format!(".{site}")))
+        })
+    }
+}
+
+/// How host names are looked up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DnsMode {
+    /// Chromium's default: encrypted DNS when the system's resolver offers it.
+    #[default]
+    Automatic,
+    Off,
+    /// Always the resolver at `template`; names are not looked up without it.
+    Custom,
+}
+
+/// Secure DNS (DNS over HTTPS). Off while a connection routes the traffic (it would resolve
+/// names outside the route).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SecureDns {
+    pub mode: DnsMode,
+    /// The resolver's address (an `https://` URI template) for `custom`.
+    pub template: String,
+}
+
+impl Default for SecureDns {
+    fn default() -> Self {
+        Self { mode: DnsMode::Automatic, template: String::new() }
+    }
+}
+
+/// Resolvers the Settings page offers (name, URI template).
+pub const DNS_PROVIDERS: [(&str, &str); 4] = [
+    ("Cloudflare", "https://chrome.cloudflare-dns.com/dns-query"),
+    ("Google", "https://dns.google/dns-query"),
+    ("Quad9", "https://dns.quad9.net/dns-query"),
+    ("Mullvad", "https://dns.mullvad.net/dns-query"),
+];
+
+/// Web content accessibility.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Accessibility {
+    /// Darken light pages (Chromium's force dark mode). Applies after a restart.
+    pub force_dark: bool,
+    /// Caret browsing (a text cursor on pages, F7). Applies after a restart.
+    pub caret_browsing: bool,
+}
+
+/// `[preferences]`: see the module docs.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Preferences {
+    pub site: SiteDefaults,
+    pub languages: Languages,
+    pub fonts: Fonts,
+    pub startup: Startup,
+    pub search_engines: SearchEngines,
+    pub performance: Performance,
+    pub secure_dns: SecureDns,
+    pub accessibility: Accessibility,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_keep_chromiums_behaviour() {
+        let p = Preferences::default();
+        assert!(p.site.javascript.allows() && p.site.images.allows() && p.site.cookies.allows());
+        assert!(!p.site.popups.allows() && !p.site.insecure_content.allows());
+        assert_eq!(p.secure_dns.mode, DnsMode::Automatic);
+        assert_eq!(p.performance.energy_saver, EnergySaver::Off);
+        assert!(!p.accessibility.force_dark && !p.startup.open_pages);
+    }
+
+    #[test]
+    fn partial_toml_falls_back_to_defaults() {
+        let p: Preferences = toml::from_str("[site]\njavascript = \"block\"\n[fonts]\nsize = 18\n").unwrap();
+        assert_eq!(p.site.javascript, ContentChoice::Block);
+        assert!(p.site.images.allows());
+        assert_eq!((p.fonts.size, p.fonts.fixed_size), (18, 13));
+        let text = toml::to_string(&Preferences::default()).unwrap();
+        assert_eq!(toml::from_str::<Preferences>(&text).unwrap(), Preferences::default());
+    }
+
+    #[test]
+    fn memory_saver_exceptions_cover_subdomains_only() {
+        let p = Performance {
+            memory_saver_exceptions: vec!["Example.com".into(), "".into()],
+            ..Default::default()
+        };
+        assert!(p.memory_saver_exempt("https://example.com/a"));
+        assert!(p.memory_saver_exempt("https://mail.example.com:8443/x?y"));
+        assert!(!p.memory_saver_exempt("https://notexample.com/"));
+        assert!(!p.memory_saver_exempt("axion://home/"));
+        assert!(!Performance::default().memory_saver_exempt("https://example.com/"));
+    }
+}

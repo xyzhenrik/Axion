@@ -67,6 +67,7 @@ pub const RANGES: &[Block] = &[
     block("accounts", 9650, 9700),
     block("pip", 9700, 9800),
     block("settings network", 9800, 9900),
+    block("settings preferences", 208_000, 245_000),
     block("chrome panel delete", 10_000, 11_000),
     block("chrome tab groups", 11_000, 12_000),
     block("chrome other tabs", 12_000, 13_000),

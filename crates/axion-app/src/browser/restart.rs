@@ -15,6 +15,9 @@ use crate::hardware::Startup;
 pub(super) struct Pending {
     language: Option<axion_i18n::Language>,
     hardware: Option<Startup>,
+    /// The Chromium switches of the preference pages (languages, dark pages, caret browsing),
+    /// when they differ from what this process started with.
+    switches: Option<Vec<crate::hardware::Switch>>,
 }
 
 #[derive(Default)]
@@ -42,7 +45,13 @@ impl Browser {
         let language = self.settings.pending_language(&self.config);
         let hardware =
             self.hardware_status.startup.needs_restart(&self.config).then(|| Startup::of(&self.config));
-        (language.is_some() || hardware.is_some()).then_some(Pending { language, hardware })
+        let wanted = crate::settings::startup_switches(&self.config.preferences);
+        let switches = (self.site_prefs.started_switches != wanted).then_some(wanted);
+        (language.is_some() || hardware.is_some() || switches.is_some()).then_some(Pending {
+            language,
+            hardware,
+            switches,
+        })
     }
 
     /// Fullscreen video (Axion's player, the Playlist's, or a page's element): nothing is

@@ -1132,6 +1132,26 @@ impl Store {
         Ok(())
     }
 
+    /// Every site's values for the keys that start with `prefix`, as (host, key, value), by
+    /// host (the per-site content settings list, Settings › Site Settings).
+    pub fn site_settings_prefixed(&self, prefix: &str) -> Result<Vec<(String, String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT host, key, value FROM site_settings WHERE substr(key, 1, ?2) = ?1 ORDER BY host, key",
+        )?;
+        let rows = stmt.query_map(params![prefix, prefix.chars().count() as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Removes every one of a site's values for the given keys.
+    pub fn clear_site_settings(&self, host: &str, keys: &[&str]) -> Result<()> {
+        for key in keys {
+            self.conn.execute("DELETE FROM site_settings WHERE host = ?1 AND key = ?2", [host, key])?;
+        }
+        Ok(())
+    }
+
     // ---- permissions ----
 
     /// Every remembered permission decision, by origin and kind.
@@ -1660,6 +1680,21 @@ mod tests {
         assert_eq!(all, [("a.com".into(), "standard".into()), ("b.com".into(), "aggressive".into())]);
         s.set_site_setting("b.com", "shields", None).unwrap();
         assert_eq!(s.site_settings("shields").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn site_settings_by_key_prefix_and_clearing() {
+        let s = store();
+        s.set_site_setting("a.com", "content.javascript", Some("block")).unwrap();
+        s.set_site_setting("a.com", "content.images", Some("block")).unwrap();
+        s.set_site_setting("b.com", "content.javascript", Some("allow")).unwrap();
+        s.set_site_setting("b.com", "zoom", Some("1")).unwrap();
+        let all = s.site_settings_prefixed("content.").unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0], ("a.com".into(), "content.images".into(), "block".into()));
+        s.clear_site_settings("a.com", &["content.javascript", "content.images"]).unwrap();
+        assert_eq!(s.site_settings_prefixed("content.").unwrap().len(), 1);
+        assert_eq!(s.site_settings("zoom").unwrap().len(), 1);
     }
 
     #[test]

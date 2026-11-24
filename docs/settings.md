@@ -415,6 +415,50 @@ refuses without asking. A decision you made for a site wins over these. See
 Decisions in private tabs are kept in memory only and are forgotten when Axion quits; they are not
 listed here.
 
+## Site Settings
+
+What sites may do, by default and per site. A site's own choices are kept in the profile (not in
+`config.toml`); the defaults are `preferences.site.*`.
+
+| Setting | What it does | Default | Config key |
+|---|---|---|---|
+| **JavaScript**, **Images**, **Cookies** | Allowed or Blocked on every site without a choice of its own. Pages reload to apply. | Allowed | `preferences.site.javascript`, `.images`, `.cookies` |
+| **Popups and redirects** | Blocked leaves it to Shields (a popup you open with a click still opens); Allowed lets every page open them. | Blocked | `preferences.site.popups` |
+| **Autoplay** | Applies as far as Chromium honours it for a page. | Allowed | `preferences.site.autoplay` |
+| **Insecure content** | http content inside https pages. | Blocked | `preferences.site.insecure_content` |
+| **Sites with their own settings** | Every site with choices of its own: its name, a summary, **Details** and a cross that forgets all of it. **Add a site** opens the details of a site by name. | - | - |
+
+A site's **Details** page shows each kind as Default / Allowed / Blocked (Sound: Default / Sound on /
+Muted, the existing per-site mute), the site's **Shields** level (Default / Standard / Aggressive / Off:
+only this site gets the exception, Shields' defaults never change), its remembered permissions with
+**Ask Again**, its zoom, and **Reset This Site**. A site's settings cover the site and its `www.`
+address. The page info popover can open the details with `Browser::open_site_settings(origin)`;
+`--open=site-settings:example.com` does the same in a capture run.
+
+## Languages & Fonts
+
+| Setting | What it does | Default | Config key |
+|---|---|---|---|
+| **Preferred languages** | Sent as `Accept-Language` and `navigator.languages`; the first is the favourite. Empty: Chromium's choice. Applies after a restart (a Chromium switch). | empty | `preferences.languages.accept` |
+| **Check spelling**, dictionaries | Spell checking in text fields. The dictionaries default to those of the preferred languages. | on | `preferences.languages.spellcheck`, `.spellcheck_languages` |
+| **Custom words** | Added to the dictionary. | none | `preferences.languages.custom_words` |
+| **Fonts** | Standard, serif, sans-serif and fixed-width family, sizes, smallest size, fallback encoding. Empty: the default. | Chromium's | `preferences.fonts.*` |
+
+## Startup & Search
+
+| Setting | What it does | Default | Config key |
+|---|---|---|---|
+| **When Axion starts** | Start page, last session, or **Specific pages** (one tab each). | last session | `tabs.restore_session`, `preferences.startup.open_pages`, `.pages` |
+| **Search engine** | Make a built-in or an own engine the default. | DuckDuckGo | `general.search_url` |
+| **Add a search engine** | Name, keyword (`@wiki`) and address with `%s`. | - | `preferences.search_engines.custom` |
+| **Search with keywords** | `@google cats` in the address field searches that engine once. | on | `preferences.search_engines.keywords` |
+
+Other new sections: **Memory Saver exceptions** and **Energy Saver** (Tabs & Memory,
+`preferences.performance.*`), **Secure DNS** (Privacy, `preferences.secure_dns.*`; off while a
+connection routes the traffic; this Chromium build has no profile preference for it, so the page
+says the choice has no effect yet), **Web content** dark mode and caret browsing (Appearance,
+`preferences.accessibility.*`, after a restart) and **Reset** (General).
+
 ## Data & Downloads
 
 ### Downloads
