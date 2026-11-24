@@ -5,10 +5,10 @@
 //! shortcuts are shown from the keymap.
 
 use axion_compositor::{Icon, Rect as Frame};
-use axion_config::{Action, Config, Keymap};
+use axion_config::{Action, Color, Config, Keymap};
 use axion_i18n::tr;
-use axion_ui::taffy::NodeId;
-use axion_ui::{ActionId, Ui};
+use axion_ui::taffy::prelude::*;
+use axion_ui::{ActionId, Background, Paint, Ui, Widget};
 use glam::Vec2;
 
 use crate::menu::{MAX_ITEMS, Menu, MenuAction, MenuClick, MenuItem, Placement};
@@ -294,6 +294,9 @@ pub fn bookmark_items(index: usize) -> Vec<MenuItem> {
 /// a deeper bridge would cut across its label.
 const BRIDGE_INTO_JOIN: f32 = 0.3;
 
+/// The dim reaches about 98 % in `dim_ms` (an exponential ease-out: time constant `dim_ms / 4`).
+const DIM_SETTLE: f32 = 4.0;
+
 /// One glass menu per plane things can be right-clicked in.
 pub struct ContextMenus {
     menus: Vec<(NodeId, Menu)>,
@@ -304,6 +307,11 @@ pub struct ContextMenus {
     overlay: usize,
     /// The row the open menu flows out of, whose content is faded out (see [`Self::cover_row`]).
     covered: Option<NodeId>,
+    /// The black dim behind an open context menu (`glass.popup_dim`, no blur): under every plane,
+    /// so the page dims and the chrome (with the element the menu belongs to) stays lifted above it.
+    dim: NodeId,
+    /// How far the dim has faded in (0-1).
+    dim_amount: f32,
 }
 
 impl ContextMenus {
@@ -322,7 +330,25 @@ impl ContextMenus {
                 (plane, menu)
             })
             .collect();
-        Self { page: menus.len() - 2, overlay: menus.len() - 1, menus, covered: None }
+        let dim = ui.add(
+            root,
+            Widget::container()
+                .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), 1.0))
+                .without_feedback(),
+            Style {
+                position: Position::Absolute,
+                inset: Rect { left: length(0.0), top: length(0.0), right: length(0.0), bottom: length(0.0) },
+                ..Default::default()
+            },
+        );
+        ui.set_passthrough(dim, true);
+        ui.set_visible(dim, false);
+        // First child of the root: painted over the page, under every plane.
+        let mut order = ui.children(root);
+        order.retain(|&n| n != dim);
+        order.insert(0, dim);
+        ui.set_children(root, &order);
+        Self { page: menus.len() - 2, overlay: menus.len() - 1, menus, covered: None, dim, dim_amount: 0.0 }
     }
 
     /// Opens the registry's menu, dripping out of `anchor` (a point or a control, logical px) above
@@ -457,6 +483,21 @@ impl ContextMenus {
             menu.track_hover(ui, config);
             menu.animate(ui, dt);
         }
+        // The dim eases to full while a menu is open and back out after it (ease-out, `dim_ms`).
+        let target = if self.is_open() { 1.0 } else { 0.0 };
+        let ms = config.motion.feel.dim_ms;
+        let k = if config.glass.reduce_motion || ms <= 0.0 {
+            1.0
+        } else {
+            1.0 - (-dt * 1000.0 * DIM_SETTLE / ms).exp()
+        };
+        self.dim_amount += (target - self.dim_amount) * k;
+        if (target - self.dim_amount).abs() < 0.002 {
+            self.dim_amount = target;
+        }
+        let dim = config.glass.popup_dim.clamp(0.0, 1.0) * self.dim_amount;
+        ui.set_opacity(self.dim, dim);
+        ui.set_visible(self.dim, dim > 0.001);
     }
 }
 

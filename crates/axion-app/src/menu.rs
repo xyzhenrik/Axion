@@ -107,6 +107,10 @@ pub enum Placement {
     Above,
     /// Below, left-aligned with the button (a tab's or a bookmark's context menu).
     BelowStart,
+    /// Below, centred on the anchor's centre line, a gap clear of it (never joined): the context
+    /// menu of a long element (the address field, a tab), like iPadOS's. Flips above the
+    /// anchor when there is no room below.
+    BelowCentered,
     /// Over the button, left-aligned: the menu grows out of it and covers it (a row in the
     /// sidebar, whose glass is another material than the menu's and so can't be bridged to
     /// it). It grows upward from the button's bottom edge when it doesn't fit below.
@@ -289,8 +293,13 @@ pub fn target_frame(
             let left = (right - width).clamp(WINDOW_MARGIN, max_left);
             Frame::new(left, anchor.origin.y + anchor.size.y + GAP_TO_ANCHOR, width, height)
         }
-        Placement::BelowStart => {
-            let left = anchor.origin.x.clamp(WINDOW_MARGIN, max_left);
+        Placement::BelowStart | Placement::BelowCentered => {
+            let left = if placement == Placement::BelowCentered {
+                anchor.origin.x + anchor.size.x / 2.0 - width / 2.0
+            } else {
+                anchor.origin.x
+            }
+            .clamp(WINDOW_MARGIN, max_left);
             let below = anchor.origin.y + anchor.size.y + standalone_gap;
             let above = anchor.origin.y - standalone_gap - height;
             // Below the anchor; flips above it when it would run off the window's bottom
@@ -515,7 +524,7 @@ impl Menu {
         self.parent_slots = self.slots.len();
         self.parent_labels = self.labels.len();
         let width = match self.placement {
-            Placement::Below | Placement::BelowStart => WIDTH,
+            Placement::Below | Placement::BelowStart | Placement::BelowCentered => WIDTH,
             // As wide as the row it covers, so none of the row pokes out at the sides.
             Placement::Over => anchor.size.x.max(WIDTH),
             Placement::Above | Placement::AboveStart | Placement::AboveCentered => {
@@ -523,8 +532,11 @@ impl Menu {
             }
         }
         .max(self.min_width);
-        let standalone =
-            self.unjoined || matches!(self.placement, Placement::AboveStart | Placement::AboveCentered);
+        let standalone = self.unjoined
+            || matches!(
+                self.placement,
+                Placement::AboveStart | Placement::AboveCentered | Placement::BelowCentered
+            );
         self.popover.set_standalone(ui, standalone);
         self.sub.set_standalone(ui, standalone);
         let gap = if standalone { config.glass.menu_anchor_gap.max(0.0) } else { GAP_TO_ANCHOR };
@@ -1022,6 +1034,20 @@ mod tests {
         }
         let start = target_frame(Placement::AboveStart, button, WINDOW, 210.0, 270.0, 10.0);
         assert_eq!(start.origin.x, button.origin.x);
+    }
+
+    #[test]
+    fn a_context_menu_is_centred_under_a_long_element_and_flips_above_at_the_bottom() {
+        // The address field: 480 px wide, near the top.
+        let field = Frame::new(300.0, 12.0, 480.0, 38.0);
+        let t = target_frame(Placement::BelowCentered, field, WINDOW, 210.0, 270.0, 19.0);
+        assert!((t.origin.x + t.size.x / 2.0 - (field.origin.x + field.size.x / 2.0)).abs() < 0.01);
+        assert_eq!(t.origin.y, field.origin.y + field.size.y + 19.0);
+        // A tab at the window's bottom edge: the menu flips above, still centred.
+        let low = Frame::new(300.0, WINDOW.y - 50.0, 200.0, 36.0);
+        let t = target_frame(Placement::BelowCentered, low, WINDOW, 210.0, 270.0, 19.0);
+        assert!(t.origin.y + t.size.y <= low.origin.y);
+        assert!((t.origin.x + t.size.x / 2.0 - (low.origin.x + low.size.x / 2.0)).abs() < 0.01);
     }
 
     #[test]

@@ -49,7 +49,7 @@ const SLIDER_WIDTH: f32 = 180.0;
 const GROUP_RADIUS: f32 = 14.0;
 const GROUP_INSET: f32 = 16.0;
 const GROUP_GAP: f32 = 22.0;
-const BACKDROP_DIM: f32 = 0.28;
+const BACKDROP_DIM: f32 = 0.231;
 /// The dot on the About entry (and the account button) while an update is waiting.
 const UPDATE_DOT: Color = Color::rgb(0xFF3B30);
 /// The release notes box: its height, and the app icon's size and corner radius.

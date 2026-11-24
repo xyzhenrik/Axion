@@ -689,6 +689,9 @@ pub struct Glass {
     pub group_fillet: f32,
     /// Fillet in logical pixels of a held knob's lens and its track.
     pub lens_fillet: f32,
+    /// How far (logical px) pulled glass follows a held pointer at most (the rubber band's
+    /// limit); a held button follows the finger, big bars barely move.
+    pub drag_follow_px: f32,
     /// Maximum squash along the direction of motion (0.08 = 8%).
     pub squash: f32,
     /// Largest stretch of glass pulled by a held pointer (0.05 = 5%): the asymptote of the
@@ -746,6 +749,31 @@ pub struct Glass {
     pub tinted_rim: f32,
     /// Extra tint opacity over busy or mid-grey backdrops, to keep labels legible.
     pub adaptive_opacity: f32,
+    /// How tinted the glass is, one continuous control (iPadOS 26 "Transparent <-> Tinted",
+    /// 0-1): opacity, blur, refraction and rim light move together between the two ends (see
+    /// the `transparent_*` keys). 1 = the level values as set; the default leans Tinted, as
+    /// the recording of the real thing does.
+    pub tint_amount: f32,
+    /// At `tint_amount` 0 the tint opacity is this share of the level's (measured: 0.24 / 0.65).
+    pub transparent_opacity: f32,
+    /// At `tint_amount` 0 the backdrop blur radius is this share of the level's (almost none).
+    pub transparent_blur: f32,
+    /// At `tint_amount` 0 the refraction is this many times the level's (more visible lens).
+    pub transparent_refraction: f32,
+    /// At `tint_amount` 0 the rim light is this many times the level's (more rim when clearer).
+    pub transparent_rim: f32,
+    /// Opacity (0-1) of a glass *button's* tint at `tint_amount` 1 (`button_opacity` is the
+    /// value at 0): rest buttons are frosted glass, never a plate.
+    pub button_tinted_opacity: f32,
+    /// Strength (0-1) of the 1 px dark hairline just inside a glass edge, in the light scheme …
+    pub hairline_light: f32,
+    /// … and in the dark scheme.
+    pub hairline_dark: f32,
+    /// How far (logical px) the drop shadow is shifted down.
+    pub shadow_dy: f32,
+    /// Opacity (0-1) of the black dim behind context menus and sheets (no blur; pull-down menus
+    /// do not dim). Measured on iPadOS 26: 0.231.
+    pub popup_dim: f32,
     /// Replace glass with opaque surfaces.
     pub reduce_transparency: bool,
     /// Replace springs and squash with short fades.
@@ -802,12 +830,14 @@ impl Glass {
 
 impl Default for Glass {
     fn default() -> Self {
-        let blur = Levels { thin: 16.0, regular: 26.0, thick: 40.0 };
+        // Strongly blurred (measured: a 60 px haze from a button behind a menu).
+        let blur = Levels { thin: 28.0, regular: 30.0, thick: 40.0 };
         Self {
             style: GlassStyle::Liquid,
             light: GlassMaterial {
                 tint: Color::rgb(LIGHT_GLASS_TINT),
-                opacity: Levels { thin: 0.30, regular: 0.48, thick: 0.66 },
+                // Frosted white: ~0.70 over a blurred backdrop at the default `tint_amount`.
+                opacity: Levels { thin: 0.70, regular: 0.80, thick: 0.90 },
                 blur,
                 refraction: 0.55,
                 dispersion: 0.12,
@@ -816,7 +846,8 @@ impl Default for Glass {
             },
             dark: GlassMaterial {
                 tint: Color::rgb(DARK_GLASS_TINT),
-                opacity: Levels { thin: 0.36, regular: 0.50, thick: 0.68 },
+                // Dark glass is the backdrop plus ~5% white, a little more for panels.
+                opacity: Levels { thin: 0.40, regular: 0.55, thick: 0.72 },
                 blur,
                 refraction: 0.55,
                 dispersion: 0.10,
@@ -827,9 +858,12 @@ impl Default for Glass {
             merge_distance: 20.0,
             group_fillet: 14.0,
             lens_fillet: 10.0,
+            drag_follow_px: 30.0,
             squash: 0.08,
-            drag_stretch_max: 0.05,
-            drag_range_min: 120.0,
+            // Along-motion stretch up to x1.6 of the rest size at constant area (the held
+            // swell is x1.38 already): 1.6 / 1.38 - 1 = 0.17 at the asymptote.
+            drag_stretch_max: 0.22,
+            drag_range_min: 24.0,
             drag_resistance: 40.0,
             rubber_band_c: 0.55,
             bridge_fillet: 30.0,
@@ -844,6 +878,16 @@ impl Default for Glass {
             tinted_opacity: 0.65,
             tinted_rim: 1.6,
             adaptive_opacity: 0.12,
+            tint_amount: 0.8,
+            transparent_opacity: 0.37,
+            transparent_blur: 0.15,
+            transparent_refraction: 1.5,
+            transparent_rim: 1.4,
+            button_tinted_opacity: 0.45,
+            hairline_light: 0.14,
+            hairline_dark: 0.30,
+            shadow_dy: 6.0,
+            popup_dim: 0.231,
             reduce_transparency: false,
             reduce_motion: false,
         }
@@ -1032,7 +1076,93 @@ pub struct Motion {
     pub open_step_max_ms: f32,
     /// How many frames after opening `open_step_max_ms` applies.
     pub open_guard_frames: u32,
+    /// Hover, press, hold and lens timings and sizes measured on iPadOS 26 (see [`Feel`]).
+    pub feel: Feel,
 }
+
+/// How glass reacts to the pointer: sizes and timings measured from recordings of the real
+/// thing (docs/glass-reference-1.md, -2.md). Every time is when the move is essentially done
+/// (a critically damped spring: no overshoot); Reduce Motion shortens them, flat mode ignores
+/// the swell.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Feel {
+    /// A pressed round button (up to 44 px) grows to this many times its size (x1.35-1.40).
+    pub press_round_scale: f32,
+    /// A pressed or held long pill (the address field, a tab) grows to this many times its
+    /// size (measured x1.07 wide, x1.10 tall).
+    pub press_pill_scale: f32,
+    /// A pill grows at most this many logical px at each edge.
+    pub press_pill_grow_px: f32,
+    /// Round button: time to full size (ms), then the size follows the fill that is white at once.
+    pub press_in_ms: f32,
+    /// Round button: time back to rest after release (ms).
+    pub press_out_ms: f32,
+    /// A held pill creeps to its full size over this long (ms): slow, no discrete step.
+    pub hold_pill_ms: f32,
+    /// Pointer hover on a round button: grows to this many times its size and brightens (a
+    /// clicking-only iPad has no hover, so this is a share of the press).
+    pub hover_scale: f32,
+    /// … and a long pill grows to this many times its size.
+    pub hover_pill_scale: f32,
+    /// Hover glow as a share (0-1) of the press glow.
+    pub hover_glow: f32,
+    /// Switch / slider knob lens: time from knob to clear lens (ms) …
+    pub lens_in_ms: f32,
+    /// … and back to the knob (ms).
+    pub lens_out_ms: f32,
+    /// The dim behind a context menu fades in and out in this long (ms), ease-out.
+    pub dim_ms: f32,
+    /// A menu or popover opens in this long (ms): ease-out, top edge fixed, no overshoot.
+    pub menu_open_ms: f32,
+    /// … and closes in this long (ms).
+    pub menu_close_ms: f32,
+    /// A popover that is a drop of a round button (the history list) grows out of it in this
+    /// long (ms) …
+    pub morph_open_ms: f32,
+    /// … and drains back in this long (ms).
+    pub morph_close_ms: f32,
+    /// A sheet slides up in this long (ms), critically damped, no overshoot …
+    pub sheet_up_ms: f32,
+    /// … and down in this long (ms), quicker and more linear.
+    pub sheet_down_ms: f32,
+}
+
+impl Default for Feel {
+    fn default() -> Self {
+        Self {
+            press_round_scale: 1.38,
+            press_pill_scale: 1.08,
+            press_pill_grow_px: 13.0,
+            press_in_ms: 95.0,
+            press_out_ms: 120.0,
+            hold_pill_ms: 800.0,
+            hover_scale: 1.12,
+            hover_pill_scale: 1.03,
+            hover_glow: 0.45,
+            lens_in_ms: 190.0,
+            lens_out_ms: 300.0,
+            dim_ms: 190.0,
+            menu_open_ms: 125.0,
+            menu_close_ms: 100.0,
+            morph_open_ms: 280.0,
+            morph_close_ms: 130.0,
+            sheet_up_ms: 400.0,
+            sheet_down_ms: 240.0,
+        }
+    }
+}
+
+impl Feel {
+    /// The response (period, s) of a critically damped spring that has essentially arrived
+    /// (98 %) after `ms` milliseconds.
+    pub fn response_for(ms: f32) -> f32 {
+        (ms.max(1.0) / 1000.0) / SETTLE_PER_RESPONSE
+    }
+}
+
+/// A critically damped spring is within 2 % of its target after ~0.92 of its response.
+const SETTLE_PER_RESPONSE: f32 = 0.923;
 
 impl Default for Motion {
     fn default() -> Self {
@@ -1042,10 +1172,13 @@ impl Default for Motion {
             bouncy: SpringSpec { response: 0.50, damping: 0.70 },
             interactive: SpringSpec { response: 0.15, damping: 0.86 },
             liquid: SpringSpec { response: 0.50, damping: 0.62 },
-            liquid_open: LiquidSpec { response: 0.30, damping: 0.78, overshoot: 0.03 },
-            liquid_close: LiquidSpec { response: 0.20, damping: 1.0, overshoot: 0.0 },
-            liquid_small: LiquidSpec { response: 0.23, damping: 0.80, overshoot: 0.03 },
-            liquid_small_close: LiquidSpec { response: 0.15, damping: 1.0, overshoot: 0.0 },
+            // Sheets: up in ~0.4 s, down in ~0.24 s, never past the target (iPadOS 26). The
+            // numbers are `Feel::response_for(sheet_up_ms / sheet_down_ms / ...)` of the defaults.
+            liquid_open: LiquidSpec { response: 0.37, damping: 1.0, overshoot: 0.0 },
+            liquid_close: LiquidSpec { response: 0.23, damping: 1.0, overshoot: 0.0 },
+            // Menus: open in ~125 ms, close in ~100 ms.
+            liquid_small: LiquidSpec { response: 0.135, damping: 1.0, overshoot: 0.0 },
+            liquid_small_close: LiquidSpec { response: 0.108, damping: 1.0, overshoot: 0.0 },
             liquid_neck_lead: 0.7,
             max_overshoot_px: 8.0,
             reduce_response: 0.16,
@@ -1063,6 +1196,7 @@ impl Default for Motion {
             tap_hold: 0.09,
             open_step_max_ms: 20.0,
             open_guard_frames: 4,
+            feel: Feel::default(),
         }
     }
 }
@@ -3365,8 +3499,8 @@ mod glass_style_tests {
     fn drag_stretch_is_off_in_flat_mode_but_kept_under_reduce_motion() {
         let mut glass = Glass::default();
         assert_eq!(glass.drag_stretch_max(), glass.drag_stretch_max);
-        assert_eq!(glass.drag_stretch_max, 0.05, "subtle, like iOS");
-        assert_eq!(glass.drag_range_min(), 120.0);
+        assert_eq!(glass.drag_stretch_max, 0.22, "up to x1.6 of the rest size with the held swell");
+        assert_eq!(glass.drag_range_min(), 24.0);
         glass.reduce_motion = true;
         assert_eq!(glass.drag_stretch_max(), glass.drag_stretch_max, "dragging still stretches");
         glass.reduce_motion = false;

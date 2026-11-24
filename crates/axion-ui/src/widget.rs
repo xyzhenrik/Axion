@@ -224,6 +224,9 @@ pub struct Widget {
     /// A glass control without an action of its own (the pill around a slider) that is tinted
     /// like the glass buttons beside it, so a row of controls over a video reads as one.
     pub button_tint: bool,
+    /// Pressing this glass (a long element: the address field, a tab) only grows it a little
+    /// where it stands: it does not follow the pointer or stretch (iPadOS long press).
+    pub press_in_place: bool,
     /// A backing plate glued to this glass (see [`Backing`]); drawn in glass mode only (flat
     /// mode paints the card itself).
     pub backing: Option<Backing>,
@@ -302,6 +305,7 @@ impl Widget {
             visual_frame: None,
             glass_density: None,
             button_tint: false,
+            press_in_place: false,
             backing: None,
             merge_group: None,
             bridge: false,
@@ -424,6 +428,12 @@ impl Widget {
     /// See [`Widget::glass_density`].
     pub fn with_glass_density(mut self, level: GlassLevel) -> Self {
         self.glass_density = Some(level);
+        self
+    }
+
+    /// See [`Widget::press_in_place`].
+    pub fn pressing_in_place(mut self) -> Self {
+        self.press_in_place = true;
         self
     }
 

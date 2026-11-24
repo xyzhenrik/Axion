@@ -37,7 +37,7 @@ const HANDOFF: f32 = 0.35;
 /// the window's edge and the dim of the backdrop.
 pub const SHEET_RADIUS: f32 = 30.0;
 pub const SHEET_MARGIN: f32 = 32.0;
-pub const SHEET_BACKDROP_DIM: f32 = 0.28;
+pub const SHEET_BACKDROP_DIM: f32 = 0.231;
 
 /// Where a sheet comes from (logical px): a point in a plane (a child of the root). The glass
 /// there is found again when the sheet closes, so it drains into it wherever it is by then.

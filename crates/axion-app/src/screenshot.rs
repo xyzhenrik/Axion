@@ -27,7 +27,7 @@ const CARD_WIDTH: f32 = 460.0;
 const PREVIEW_MAX: Vec2 = Vec2::new(416.0, 280.0);
 const RADIUS: f32 = 24.0;
 const START_SCALE: f32 = 0.88;
-const BACKDROP_DIM: f32 = 0.28;
+const BACKDROP_DIM: f32 = 0.231;
 const TOOLBAR_MARGIN: f32 = 24.0;
 const EDGE: f32 = 2.0;
 

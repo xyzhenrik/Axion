@@ -190,7 +190,7 @@ fn sample3(tex: texture_2d<f32>, uv_r: vec2f, uv_g: vec2f, uv_b: vec2f) -> vec3f
 }
 
 // Matches `bounds::SHADOW_DY_MAX` (the shadow's shift is clamped to it).
-const SHADOW_DY_MAX: f32 = 8.0;
+const SHADOW_DY_MAX: f32 = 12.0;
 const SHADOW_REACH: f32 = 28.0;
 
 // The drop shadow's strength (0-1) at `q`: the strongest of what the shapes that cast one

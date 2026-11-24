@@ -13,7 +13,7 @@ use crate::renderer::BLUR_DOWNSAMPLE;
 use crate::shape::GlassShape;
 
 /// Largest downward shift of the drop shadow (`GlassParams::shadow_dy` is clamped to it).
-pub(crate) const SHADOW_DY_MAX: f32 = 8.0;
+pub(crate) const SHADOW_DY_MAX: f32 = 12.0;
 /// Distance from the SDF beyond which `glass.wgsl` returns the backdrop untouched
 /// (`SHADOW_REACH + shadow_dy`).
 const FAR: f32 = 28.0 + SHADOW_DY_MAX;

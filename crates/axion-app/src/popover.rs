@@ -29,6 +29,9 @@ pub const DENSITY: GlassLevel = GlassLevel::Thick;
 /// The glass level of a popover that stands apart from its anchor (a menu above a row of
 /// buttons): another pass than the buttons' (thin), so its glass never flows into theirs.
 pub const STANDALONE_LEVEL: GlassLevel = GlassLevel::Regular;
+/// Anchors longer than this (logical px) in some direction are "long elements": a standalone
+/// menu of one grows from the middle of its own top edge instead of out of the anchor.
+const MENU_FROM_TOP_MIN: f32 = 120.0;
 /// A bridge narrower than this (logical px) isn't drawn.
 const MIN_BRIDGE_WIDTH: f32 = 1.0;
 /// A bridge reaches at most to the middle of a shape.
@@ -250,7 +253,13 @@ impl Popover {
         ui.set_popup(self.root, Popup::Open);
         self.find_join(ui, anchor);
         self.bridge_depth = config.glass.bezel_width.max(0.0);
-        self.drip.show(config, anchor, target);
+        if self.unjoined && anchor.size.max_element() > MENU_FROM_TOP_MIN {
+            // A menu of a long element (a context menu): a point at its top edge's middle that
+            // grows down and out, the top edge fixed.
+            self.drip.show_from_top(config, anchor, target);
+        } else {
+            self.drip.show(config, anchor, target);
+        }
         self.animate(ui, 0.0);
     }
 
