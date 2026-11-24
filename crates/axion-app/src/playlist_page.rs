@@ -437,7 +437,7 @@ impl PlaylistPage {
             play_all,
             Widget::icon(Icon::Play, 22.0)
                 .with_paint(Paint::Fixed(Color::rgb(0xFFFFFF)))
-                .with_icon_weight(IconWeight::Heavy),
+                .with_icon_weight(IconWeight::Fill),
             Style::default(),
         );
         let titles = ui.add(
@@ -1254,7 +1254,7 @@ impl PlaylistPage {
                 more,
                 Widget::icon(Icon::More, 20.0)
                     .with_paint(Paint::Secondary)
-                    .with_icon_weight(IconWeight::Heavy),
+                    .with_icon_weight(IconWeight::Bold),
                 Style::default(),
             );
         }

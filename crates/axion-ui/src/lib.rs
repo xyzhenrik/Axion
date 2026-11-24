@@ -2412,8 +2412,7 @@ impl Ui {
                 let origin = (px.center() - Vec2::splat(side / 2.0)).round();
                 content.icons.push(IconDraw {
                     icon: *icon,
-                    weight: *weight,
-                    stroke: theme.icon_stroke(),
+                    weight: theme.icon_weight(*weight),
                     rect: Rect { origin, size: Vec2::splat(side) },
                     color,
                     rotation: widget.rotation,

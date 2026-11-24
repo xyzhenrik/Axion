@@ -541,6 +541,15 @@ pub enum TintMode {
     Dominant,
 }
 
+/// Weight of the chrome's icons (Phosphor's regular and bold outlines).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChromeIconWeight {
+    #[default]
+    Regular,
+    Bold,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
@@ -561,13 +570,17 @@ pub struct Appearance {
     pub adapt_to_page: bool,
     /// What to do with site icons that are hard to see on the chrome (see `FaviconContrast`).
     pub favicon_contrast: FaviconContrast,
-    /// Icon stroke weight in the light chrome, as a multiple of the design's base stroke
-    /// (1.75 in a 24-unit box). Dark-on-light icons look thinner than light-on-dark ones, so
-    /// light defaults a little heavier. Clamped to 0.5-2.0 when used. Only the stroke changes;
-    /// icons are never grid-snapped.
-    pub icon_stroke_light: f32,
-    /// Icon stroke weight in the dark chrome (multiple of the base stroke, 1.0 = the design).
-    pub icon_stroke_dark: f32,
+    /// Icon weight in the light chrome (`regular` or `bold`). Dark-on-light icons look lighter
+    /// than light-on-dark ones, so the two schemes are set apart.
+    pub icon_weight_light: ChromeIconWeight,
+    /// Icon weight in the dark chrome.
+    pub icon_weight_dark: ChromeIconWeight,
+    /// Older settings (stroke multipliers of the line icons), replaced by `icon_weight_*`;
+    /// accepted so old files load, read once by [`Appearance::migrate_legacy`], never written.
+    #[serde(skip_serializing)]
+    icon_stroke_light: Option<f32>,
+    #[serde(skip_serializing)]
+    icon_stroke_dark: Option<f32>,
     /// Give the window around the page a colour of the page (like Safari's "colour in tab
     /// bar"), measured once per page (opt-in; `tint_mode` must not be `neutral` for it to
     /// show: turning this on in Settings switches `neutral` to `extreme`).
@@ -586,6 +599,25 @@ pub struct Appearance {
     pub tint_prefer_theme_color: bool,
 }
 
+impl Appearance {
+    /// Turns the old stroke multipliers (`icon_stroke_light` / `_dark`, 1.0 = regular) into
+    /// weights, once: 1.3 and up becomes bold, less regular. The old defaults (1.2 light, 1.0
+    /// dark) keep the new defaults. Nothing happens when the file has the new keys itself.
+    pub fn migrate_legacy(&mut self, has_weight_keys: bool) {
+        let (light, dark) = (self.icon_stroke_light.take(), self.icon_stroke_dark.take());
+        if has_weight_keys {
+            return;
+        }
+        let weight = |v: f32| if v >= 1.3 { ChromeIconWeight::Bold } else { ChromeIconWeight::Regular };
+        if let Some(v) = light.filter(|v| v.is_finite() && (v - 1.2).abs() > 0.005) {
+            self.icon_weight_light = weight(v);
+        }
+        if let Some(v) = dark.filter(|v| v.is_finite() && (v - 1.0).abs() > 0.005) {
+            self.icon_weight_dark = weight(v);
+        }
+    }
+}
+
 impl Default for Appearance {
     fn default() -> Self {
         Self {
@@ -597,8 +629,10 @@ impl Default for Appearance {
             text_scale: 1.0,
             adapt_to_page: false,
             favicon_contrast: FaviconContrast::Invert,
-            icon_stroke_light: 1.2,
-            icon_stroke_dark: 1.0,
+            icon_weight_light: ChromeIconWeight::Regular,
+            icon_weight_dark: ChromeIconWeight::Bold,
+            icon_stroke_light: None,
+            icon_stroke_dark: None,
             tint_from_page: false,
             page_color_delay_ms: 350.0,
             tint_mode: TintMode::Neutral,

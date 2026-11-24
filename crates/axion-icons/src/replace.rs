@@ -87,9 +87,32 @@ mod tests {
     #[test]
     fn every_old_name_has_a_replacement() {
         const SAME_NAME: [&str; 26] = [
-            "Plus", "Gear", "Pause", "Play", "Check", "File", "Key", "Copy", "Eye", "Trash", "Minus", "Globe",
-            "Moon", "Shuffle", "Repeat", "Code", "Camera", "Bell", "Clipboard", "Info", "Hand", "Gauge", "Note",
-            "Playlist", "Translate", "Microphone",
+            "Plus",
+            "Gear",
+            "Pause",
+            "Play",
+            "Check",
+            "File",
+            "Key",
+            "Copy",
+            "Eye",
+            "Trash",
+            "Minus",
+            "Globe",
+            "Moon",
+            "Shuffle",
+            "Repeat",
+            "Code",
+            "Camera",
+            "Bell",
+            "Clipboard",
+            "Info",
+            "Hand",
+            "Gauge",
+            "Note",
+            "Playlist",
+            "Translate",
+            "Microphone",
         ];
         let named = |n: &str| Icon::ALL.iter().any(|i| format!("{i:?}") == n);
         assert!(SAME_NAME.iter().all(|n| named(n)));

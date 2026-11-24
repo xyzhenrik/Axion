@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 axion-glass.workspace = true
+axion-icons.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
 glyphon = "0.12"

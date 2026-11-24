@@ -141,7 +141,7 @@ impl GroupSheet {
             let check = ui.add(
                 swatch,
                 Widget::icon(Icon::Check, 15.0)
-                    .with_icon_weight(IconWeight::Heavy)
+                    .with_icon_weight(IconWeight::Bold)
                     .with_paint(Paint::OnColor(color.color())),
                 Style::default(),
             );

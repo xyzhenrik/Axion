@@ -1142,7 +1142,7 @@ fn close_dot_sized(ui: &mut Ui, parent: NodeId, action: ChromeAction, hit: f32, 
         Style { size: square(dot), justify_content: JustifyContent::CENTER, ..row(0.0) },
     );
     let cross =
-        Widget::icon(Icon::Close, dot * 0.55).with_icon_weight(IconWeight::Heavy).with_paint(Paint::Surface);
+        Widget::icon(Icon::Close, dot * 0.55).with_icon_weight(IconWeight::Bold).with_paint(Paint::Surface);
     ui.add(dot_node, cross, Style::default());
     button
 }

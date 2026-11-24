@@ -33,11 +33,16 @@ pub fn load_config(paths: &ConfigPaths) -> Result<Config, ConfigError> {
     let text = read_optional(&paths.config)?;
     let parse_err = |source| ConfigError::Parse { path: paths.config.clone(), source };
     let user: toml::Table = toml::from_str(&text).map_err(parse_err)?;
+    let has_weight_keys = user
+        .get("appearance")
+        .and_then(toml::Value::as_table)
+        .is_some_and(|a| a.contains_key("icon_weight_light") || a.contains_key("icon_weight_dark"));
     let mut merged = toml::Table::try_from(Config::default())?;
     merge(&mut merged, user);
     // Round-trip through text so errors (wrong types, unknown keys) carry the file's name.
     let mut config: Config = toml::from_str(&toml::to_string(&merged)?).map_err(parse_err)?;
     config.general.upgrade_homepage();
+    config.appearance.migrate_legacy(has_weight_keys);
     config.network = config.network.without_session_state();
     Ok(config)
 }
@@ -96,6 +101,7 @@ fn changed_settings(config: &Config) -> Result<toml::Table, ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Appearance;
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("axion-config-test-{name}-{}", std::process::id()));
@@ -119,6 +125,33 @@ mod tests {
             assert_eq!(load_config(&paths).unwrap().general.homepage, crate::START_PAGE_URL);
             std::fs::remove_dir_all(&paths.dir).unwrap();
         }
+    }
+
+    fn load_appearance(name: &str, appearance: &str) -> Appearance {
+        let paths = ConfigPaths::in_dir(temp_dir(name));
+        std::fs::create_dir_all(&paths.dir).unwrap();
+        std::fs::write(&paths.config, format!("[appearance]\n{appearance}")).unwrap();
+        let loaded = load_config(&paths).unwrap().appearance;
+        std::fs::remove_dir_all(&paths.dir).unwrap();
+        loaded
+    }
+
+    #[test]
+    fn old_icon_stroke_keys_load_and_migrate() {
+        use crate::ChromeIconWeight::{Bold, Regular};
+        // The old defaults keep the new defaults (regular light, bold dark).
+        let a = load_appearance("stroke-default", "icon_stroke_light = 1.2\nicon_stroke_dark = 1.0\n");
+        assert_eq!((a.icon_weight_light, a.icon_weight_dark), (Regular, Bold));
+        // The old Bold preset (1.4 / 1.15) and Regular preset (1.0 / 1.0).
+        let a = load_appearance("stroke-bold", "icon_stroke_light = 1.4\nicon_stroke_dark = 1.4\n");
+        assert_eq!((a.icon_weight_light, a.icon_weight_dark), (Bold, Bold));
+        let a = load_appearance("stroke-regular", "icon_stroke_light = 1.0\nicon_stroke_dark = 0.8\n");
+        assert_eq!((a.icon_weight_light, a.icon_weight_dark), (Regular, Regular));
+        // New keys win over old ones, and the old ones are never written back.
+        let a = load_appearance("stroke-new", "icon_stroke_light = 1.4\nicon_weight_light = \"regular\"\n");
+        assert_eq!(a.icon_weight_light, Regular);
+        let text = toml::to_string(&a).unwrap();
+        assert!(!text.contains("icon_stroke") && text.contains("icon_weight_light"), "{text}");
     }
 
     #[test]

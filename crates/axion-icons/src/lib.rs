@@ -3,6 +3,7 @@
 //! `cargo run -p axion-icons --bin gen-icons` (checked in as `src/generated.rs`). The crate has
 //! no rendering code: the compositor rasterizes the paths.
 
+#[rustfmt::skip]
 mod generated;
 mod replace;
 

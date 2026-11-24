@@ -5,9 +5,10 @@ use std::path::PathBuf;
 
 use axion_compositor::{Icon, Rect as Frame};
 use axion_config::{
-    ACCENT_SWATCHES, Action as KeyAction, BookmarksBar, ClearRange, Color, Config, ControlsSide, GlassStyle,
-    GpuChoice, Keymap, PageFrames, PermissionDefault, PlaylistSort, ReaderFont, ReaderTheme, RemoveDownloads,
-    ShieldLevel, TabBarStyle, ThemeMode, TintMode, TranslationBackend, UiLanguage, WindowDecorations,
+    ACCENT_SWATCHES, Action as KeyAction, BookmarksBar, ChromeIconWeight, ClearRange, Color, Config,
+    ControlsSide, GlassStyle, GpuChoice, Keymap, PageFrames, PermissionDefault, PlaylistSort, ReaderFont,
+    ReaderTheme, RemoveDownloads, ShieldLevel, TabBarStyle, ThemeMode, TintMode, TranslationBackend,
+    UiLanguage, WindowDecorations,
 };
 use axion_i18n::{tr, tr_fmt, tr_mark, tr_n};
 use axion_ui::taffy::prelude::*;
@@ -1015,22 +1016,26 @@ const BOOKMARKS_BAR: [(&str, BookmarksBar); 3] = [
     (tr_mark("Never"), BookmarksBar::Never),
 ];
 
-/// Icon weight presets: (name, `appearance.icon_stroke_light`, `appearance.icon_stroke_dark`).
-const ICON_WEIGHTS: [(&str, f32, f32); 3] =
-    [(tr_mark("Regular"), 1.0, 1.0), (tr_mark("Medium"), 1.2, 1.0), (tr_mark("Bold"), 1.4, 1.15)];
+/// Icon weight presets: (name, `appearance.icon_weight_light`, `appearance.icon_weight_dark`).
+/// Medium is the default: regular on the light chrome, bold on the dark (dark icons on light
+/// look heavier than light icons on dark).
+const ICON_WEIGHTS: [(&str, ChromeIconWeight, ChromeIconWeight); 3] = [
+    (tr_mark("Regular"), ChromeIconWeight::Regular, ChromeIconWeight::Regular),
+    (tr_mark("Medium"), ChromeIconWeight::Regular, ChromeIconWeight::Bold),
+    (tr_mark("Bold"), ChromeIconWeight::Bold, ChromeIconWeight::Bold),
+];
 
-/// The preset the config's two multipliers match, if any (custom values match none).
+/// The preset the config's two weights match (always one of the three).
 fn icon_weight_preset(c: &Config) -> Option<usize> {
-    let close = |a: f32, b: f32| (a - b).abs() < 0.005;
     ICON_WEIGHTS.iter().position(|&(_, light, dark)| {
-        close(c.appearance.icon_stroke_light, light) && close(c.appearance.icon_stroke_dark, dark)
+        c.appearance.icon_weight_light == light && c.appearance.icon_weight_dark == dark
     })
 }
 
 fn set_icon_weight(config: &mut Config, preset: usize) {
     let (_, light, dark) = ICON_WEIGHTS[preset];
-    config.appearance.icon_stroke_light = light;
-    config.appearance.icon_stroke_dark = dark;
+    config.appearance.icon_weight_light = light;
+    config.appearance.icon_weight_dark = dark;
 }
 
 /// The index of an interface-language choice in [`UiLanguage::ALL`].
@@ -5005,20 +5010,22 @@ mod tests {
     }
 
     #[test]
-    fn icon_weight_presets_set_both_multipliers() {
+    fn icon_weight_presets_set_both_weights() {
         let mut config = Config::default();
-        // The default is the Medium preset; dark stays as designed.
+        // The default is the Medium preset: regular on light, bold on dark.
         assert_eq!(icon_weight_preset(&config), Some(1));
-        assert_eq!(config.appearance.icon_stroke_dark, 1.0);
+        assert_eq!(config.appearance.icon_weight_dark, ChromeIconWeight::Bold);
         for (i, &(_, light, dark)) in ICON_WEIGHTS.iter().enumerate() {
             set_icon_weight(&mut config, i);
             assert_eq!(
-                (config.appearance.icon_stroke_light, config.appearance.icon_stroke_dark),
+                (config.appearance.icon_weight_light, config.appearance.icon_weight_dark),
                 (light, dark)
             );
             assert_eq!(icon_weight_preset(&config), Some(i));
         }
-        config.appearance.icon_stroke_light = 1.33;
+        // Bold light with regular dark is a hand-edited mix that matches no preset.
+        config.appearance.icon_weight_light = ChromeIconWeight::Bold;
+        config.appearance.icon_weight_dark = ChromeIconWeight::Regular;
         assert_eq!(icon_weight_preset(&config), None);
     }
 
