@@ -1,0 +1,33 @@
+---
+/** The artwork behind the glass lens demo. Rendered once as the scene and once inside each lens (aria-hidden). */
+---
+<div class="art">
+  <span class="art__w1">Light</span>
+  <span class="art__w2">bends</span>
+  <span class="art__w3">at the edge.</span>
+  <i class="art__dot d1"></i><i class="art__dot d2"></i><i class="art__dot d3"></i>
+</div>
+
+<style is:global>
+  .art {
+    position: absolute; inset: 0;
+    overflow: hidden;
+    background:
+      radial-gradient(50% 70% at 10% 10%, #1fc2dc, transparent 65%),
+      radial-gradient(45% 60% at 95% 15%, #7c5cff, transparent 65%),
+      radial-gradient(60% 60% at 75% 100%, #ff8a4c, transparent 65%),
+      linear-gradient(160deg, #0b2a35, #1b1340);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 0.95;
+    color: #fff;
+  }
+  .art span { position: absolute; left: 6cqw; font-size: 12cqw; white-space: nowrap; }
+  .art__w1 { top: 5cqw; }
+  .art__w2 { top: 17.5cqw; color: #5cd9ee; }
+  .art__w3 { top: 30cqw; }
+  .art__dot { position: absolute; border-radius: 50%; }
+  .art__dot.d1 { width: 5cqw; height: 5cqw; right: 8cqw; top: 8cqw; background: #fff; opacity: 0.9; }
+  .art__dot.d2 { width: 3cqw; height: 3cqw; right: 22cqw; top: 40cqw; background: #ffd479; }
+  .art__dot.d3 { width: 7cqw; height: 7cqw; right: 6cqw; top: 36cqw; background: #34d399; opacity: 0.85; }
+</style>

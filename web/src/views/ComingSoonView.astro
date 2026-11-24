@@ -1,0 +1,34 @@
+---
+/** macOS / Windows placeholder: honest "not yet", no dates, no sign-up, no tracking. */
+import DocLayout from '../layouts/DocLayout.astro';
+import Button from '../components/Button.astro';
+import { useTr, type Lang } from '../i18n';
+import { href } from '../lib/links';
+import { RELEASES_FEED_URL, REPO_URL } from '../config';
+
+interface Props { lang: Lang; os: 'macos' | 'windows' }
+const { lang, os } = Astro.props;
+const tr = useTr(lang);
+const route = os === 'macos' ? 'downloadMacos' : 'downloadWindows';
+---
+<DocLayout lang={lang} route={route}
+  heading={os === 'macos' ? tr("Axion for macOS is not available yet") : tr("Axion for Windows is not available yet")}
+  intro={tr("Axion runs on Linux today. Other systems are an idea for later, without a date.")}>
+  <div class="prose">
+    <h2 id="status">{tr("Where things stand")}</h2>
+    <p>{os === 'macos' ? tr("There is no version of Axion for macOS. Nothing is announced, and a date would be a guess.") : tr("There is no version of Axion for Windows. Nothing is announced, and a date would be a guess.")}</p>
+
+    <h2 id="follow">{tr("How to find out when that changes")}</h2>
+    <p>{tr("The site has no sign-up and no tracking. Releases are published on GitHub, and you can follow them without an account:")}</p>
+    <ul>
+      <li><a href={RELEASES_FEED_URL} rel="noopener">{tr("Releases feed (Atom)")}</a> {tr("in any feed reader")}</li>
+      <li>{tr("On GitHub: Watch, then Custom, then Releases (needs a GitHub account)")}</li>
+    </ul>
+    <p>{tr("This page keeps its address. When a version for this system exists, it will move here.")}</p>
+
+    <p class="actions">
+      <Button href={href('downloadLinux', lang)}>{tr("Get Axion for Linux")}</Button>
+      <Button href={REPO_URL} variant="link" external>{tr("Source code on GitHub")}</Button>
+    </p>
+  </div>
+</DocLayout>

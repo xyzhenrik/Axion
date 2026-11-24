@@ -1,0 +1,35 @@
+---
+/** Accessible data table. Scrolls inside its own box on narrow screens (the page never scrolls sideways). */
+interface Props {
+  caption: string;
+  head: string[];
+  rows: string[][];
+  /** First column is a row header. */
+  rowHeaders?: boolean;
+}
+const { caption, head, rows, rowHeaders = true } = Astro.props;
+---
+<div class="table-wrap" tabindex="0" role="region" aria-label={caption}>
+  <table>
+    <caption class="sr-only">{caption}</caption>
+    <thead>
+      <tr>{head.map((h) => <th scope="col">{h}</th>)}</tr>
+    </thead>
+    <tbody>
+      {rows.map((r) => (
+        <tr>
+          {r.map((c, i) => (rowHeaders && i === 0 ? <th scope="row">{c}</th> : <td>{c}</td>))}
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+
+<style>
+  .table-wrap { overflow-x: auto; border-radius: var(--r-card); }
+  table { width: 100%; min-width: 30rem; font-size: 0.9375rem; line-height: 1.35; }
+  th, td { padding: var(--s-4) var(--s-4); text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+  thead th { font-weight: var(--w-strong); color: var(--fg); white-space: nowrap; }
+  tbody th { font-weight: var(--w-strong); width: 34%; }
+  td { color: var(--fg-2); }
+</style>

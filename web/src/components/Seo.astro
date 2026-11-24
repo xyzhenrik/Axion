@@ -1,0 +1,93 @@
+---
+/**
+ * The one <head> component. Every page passes typed props; nothing else writes meta tags.
+ * Emits: title, description, robots, canonical, hreflang cluster (+ x-default), Open Graph,
+ * Twitter card, theme-color, favicons, one JSON-LD @graph.
+ */
+import { routes, trail, type RouteKey } from '../routes';
+import { LOCALE, LANGS, useTr, type Lang } from '../i18n';
+import { abs, absAsset, asset } from '../lib/links';
+import {
+  graph, organization, website, breadcrumbList, faqPage, webPage, softwareApplication,
+  type JsonLd,
+} from '../lib/jsonld';
+import { metaFor } from '../meta';
+
+export interface Props {
+  lang: Lang;
+  /** Route key; omitted for the 404 page (no canonical, noindex). */
+  route?: RouteKey;
+  /** Override title/description (default: from meta.ts). */
+  title?: string;
+  description?: string;
+  /** Title already contains the brand. */
+  fullTitle?: boolean;
+  noindex?: boolean;
+  ogType?: 'website' | 'article';
+  /** Attach SoftwareApplication (home, download). */
+  app?: boolean;
+  faq?: { q: string; a: string }[];
+  /** Extra JSON-LD nodes (Article, HowTo, ...). */
+  nodes?: JsonLd[];
+}
+
+const { lang, route, noindex = false, ogType = 'website', app = false, faq, nodes = [] } = Astro.props;
+const tr = useTr(lang);
+
+const meta = route ? metaFor(route, lang) : undefined;
+const baseTitle = Astro.props.title ?? meta?.title ?? 'Axion';
+const full = Astro.props.fullTitle ?? meta?.full ?? false;
+const title = full ? baseTitle : `${baseTitle} | Axion`;
+const description = Astro.props.description ?? meta?.description ?? '';
+
+const canonical = route ? abs(route, lang) : undefined;
+const alternates = route ? LANGS.map((l) => ({ lang: l, href: abs(route, l) })) : [];
+const xDefault = route ? abs(route, 'en') : undefined;
+
+const ogImage = absAsset(`/og/${route ? `${route}-${lang}` : 'default'}.png`);
+const robots = noindex ? 'noindex, follow' : 'index, follow, max-image-preview:large';
+
+// JSON-LD
+const crumbs = route && route !== 'home'
+  ? breadcrumbList(trail(route).map((k) => ({ name: tr(routes[k].label), url: abs(k, lang) })))
+  : undefined;
+const graphNodes: JsonLd[] = [organization(), website()];
+if (route && canonical) graphNodes.push(webPage({ url: canonical, name: title, description, lang: LOCALE[lang].html }));
+if (app) graphNodes.push(softwareApplication({ downloadUrl: abs('download', lang), description, screenshot: ogImage }));
+if (crumbs) graphNodes.push(crumbs);
+if (faq?.length) graphNodes.push(faqPage(faq));
+graphNodes.push(...nodes);
+const jsonLd = JSON.stringify(graph(graphNodes));
+---
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{title}</title>
+<meta name="description" content={description} />
+<meta name="robots" content={robots} />
+{canonical && <link rel="canonical" href={canonical} />}
+{alternates.map((a) => <link rel="alternate" hreflang={LOCALE[a.lang].html} href={a.href} />)}
+{xDefault && <link rel="alternate" hreflang="x-default" href={xDefault} />}
+
+<meta property="og:site_name" content="Axion" />
+<meta property="og:type" content={ogType} />
+<meta property="og:title" content={title} />
+<meta property="og:description" content={description} />
+{canonical && <meta property="og:url" content={canonical} />}
+<meta property="og:locale" content={LOCALE[lang].og} />
+{LANGS.filter((l) => l !== lang && route).map((l) => <meta property="og:locale:alternate" content={LOCALE[l].og} />)}
+<meta property="og:image" content={ogImage} />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content={tr("Axion, a Liquid Glass browser for Linux")} />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content={title} />
+<meta name="twitter:description" content={description} />
+<meta name="twitter:image" content={ogImage} />
+
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)" />
+<meta name="color-scheme" content="light dark" />
+<link rel="icon" href={asset('/favicon.svg')} type="image/svg+xml" />
+<link rel="apple-touch-icon" href={asset('/apple-touch-icon.png')} />
+<link rel="alternate" type="application/atom+xml" title="Axion releases" href="https://github.com/xyzhenrik/Axion/releases.atom" />
+<script type="application/ld+json" set:html={jsonLd} />

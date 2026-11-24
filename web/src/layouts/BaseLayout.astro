@@ -1,0 +1,37 @@
+---
+import '../styles/tokens.css';
+import '../styles/base.css';
+import '../styles/glass.css';
+import Seo, { type Props as SeoProps } from '../components/Seo.astro';
+import GlobalNav from '../components/GlobalNav.astro';
+import Footer from '../components/Footer.astro';
+import { LOCALE, useTr } from '../i18n';
+
+interface Props extends SeoProps {
+  /** Theme of the first section (decides the initial nav colour). */
+  navCtx?: 'light' | 'dark';
+}
+const { navCtx = 'light', ...seo } = Astro.props;
+const { lang, route } = seo;
+const tr = useTr(lang);
+---
+<!doctype html>
+<html lang={LOCALE[lang].html}>
+  <head>
+    <Seo {...seo} />
+    <!-- progressive enhancement flag: everything is readable without it -->
+    <script is:inline>document.documentElement.classList.add('js')</script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">{tr("Skip to content")}</a>
+    <GlobalNav lang={lang} route={route} ctx={navCtx} />
+    <slot name="nav-after" />
+    <main id="main">
+      <slot />
+    </main>
+    <Footer lang={lang} route={route} />
+    <script>
+      import '../scripts/enhance';
+    </script>
+  </body>
+</html>

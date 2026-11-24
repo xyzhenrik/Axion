@@ -1,0 +1,38 @@
+---
+import { readFileSync, existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import DocLayout from '../layouts/DocLayout.astro';
+import { useTr, type Lang } from '../i18n';
+import { REPO_URL } from '../config';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const tr = useTr(lang);
+
+// The repository root is the parent of web/ (the build runs from web/). Missing files fail the build on purpose.
+const root = resolve(process.cwd(), '..');
+function read(name: string): string {
+  const p = resolve(root, name);
+  if (!existsSync(p)) throw new Error(`LicensesView: ${p} not found (the website must be built inside the Axion repository)`);
+  return readFileSync(p, 'utf8').trim();
+}
+const mit = read('LICENSE');
+const third = read('THIRD_PARTY_LICENSES');
+---
+<DocLayout lang={lang} route="licenses"
+  heading={tr("Open source licenses")}
+  intro={tr("Axion is free software under the MIT license. It is built on the work of many other projects.")}>
+  <div class="prose">
+    <p class="muted">{tr("The license texts below are in English, the language in which they were written.")}</p>
+
+    <h2 id="axion">Axion</h2>
+    <pre><code>{mit}</code></pre>
+
+    <h2 id="third-party">{tr("Third-party licenses")}</h2>
+    <pre><code>{third}</code></pre>
+
+    <h2 id="chromium">{tr("Chromium and other components")}</h2>
+    <p>{tr("Axion embeds Chromium through the Chromium Embedded Framework, and is built with Rust crates such as wgpu, winit, taffy, glyphon, rusqlite and Brave's adblock-rust, among others. Each of them has its own license. The repository lists them; this page will carry the full third-party notice when that list is generated for releases.")}</p>
+    <p><a href={`${REPO_URL}#acknowledgements`} rel="noopener">{tr("Acknowledgements in the README")}</a></p>
+  </div>
+</DocLayout>

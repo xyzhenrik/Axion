@@ -1,0 +1,31 @@
+---
+import { routes, trail, type RouteKey } from '../routes';
+import { href } from '../lib/links';
+import { useTr, type Lang } from '../i18n';
+
+interface Props { route: RouteKey; lang: Lang }
+const { route, lang } = Astro.props;
+const tr = useTr(lang);
+const items = trail(route);
+---
+{items.length > 1 && (
+  <nav class="crumbs" aria-label={tr("Breadcrumb")}>
+    <ol role="list">
+      {items.map((k, i) => (
+        <li>
+          {i === items.length - 1
+            ? <span aria-current="page">{tr(routes[k].label)}</span>
+            : <a href={href(k, lang)}>{tr(routes[k].label)}</a>}
+        </li>
+      ))}
+    </ol>
+  </nav>
+)}
+
+<style>
+  .crumbs { font-size: var(--t-small); color: var(--fg-2); }
+  ol { display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; padding: 0; margin: 0; list-style: none; }
+  li + li::before { content: "/"; margin-right: 0.5rem; opacity: 0.5; }
+  a { color: var(--fg-2); }
+  [aria-current] { color: var(--fg); }
+</style>

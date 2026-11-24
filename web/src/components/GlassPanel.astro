@@ -1,0 +1,14 @@
+---
+/**
+ * Glass surface (styles in styles/glass.css). Levels mirror the app's thin / regular / thick.
+ * Put it over imagery or a colourful backdrop: on a flat background glass is nearly invisible, as in the app.
+ */
+interface Props {
+  level?: 'thin' | 'regular' | 'thick';
+  as?: 'div' | 'nav' | 'aside' | 'li' | 'span' | 'article';
+  class?: string;
+  [attr: string]: unknown;
+}
+const { level = 'regular', as: Tag = 'div', class: cls, ...rest } = Astro.props;
+---
+<Tag class:list={['glass', `glass--${level}`, cls]} {...rest}><slot /></Tag>

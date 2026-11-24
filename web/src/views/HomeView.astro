@@ -1,0 +1,386 @@
+---
+/**
+ * Home page. One repeated component (Article: header + one big picture + tile grid), after the
+ * structure of the reference page: hero, six chapters, developers, resources. Axion content and imagery.
+ * No sticky chapter nav, no scroll-driven motion, no reveal-on-scroll.
+ */
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Article from '../components/Article.astro';
+import Tile from '../components/Tile.astro';
+import PlusModal from '../components/PlusModal.astro';
+import GlassTour from '../components/GlassTour.astro';
+import GlassLensDemo from '../components/GlassLensDemo.astro';
+import TileVisual from '../components/TileVisual.astro';
+import Screenshot from '../components/Screenshot.astro';
+import Button from '../components/Button.astro';
+import Faq from '../components/Faq.astro';
+import Logo from '../components/Logo.astro';
+import { useTr, type Lang } from '../i18n';
+import { href } from '../lib/links';
+import { REPO_URL, DOCS_URL } from '../config';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const tr = useTr(lang);
+const doc = (p: string) => `${REPO_URL}/blob/main/docs/${p}`;
+
+const protections = [
+  tr("Blocks trackers and ads with adblock-rust filter lists"),
+  tr("Stops popups, redirect tricks and tab-unders"),
+  tr("Strips tracking parameters from links"),
+  tr("Keeps private tabs in a separate, in-memory profile"),
+  tr("Locks private tabs behind your account password"),
+  tr("Stores passwords in a device-bound, encrypted vault"),
+  tr("Sends no telemetry"),
+];
+
+const tour = [
+  { label: tr("Sidebar"), shot: 'page', alt: tr("The floating glass sidebar over a web page, listing the open tabs, bookmarks, history and downloads"), caption: tr("Dock the sidebar next to the page, or let it float over the page, where it refracts the content. It holds your tab groups, a locked Private section, Bookmarks, Reading List, History, Playlist, Downloads and Passwords.") },
+  { label: tr("Compact"), shot: 'compact', alt: tr("The compact layout: a single toolbar row where the current tab holds the address"), caption: tr("Prefer a single row? Choose the compact tab bar, where the current tab holds the address, and give the page all the room.") },
+  { label: tr("Overview"), shot: 'overview', alt: tr("The tab overview as a grid of live thumbnails"), caption: tr("The tab overview shows every open tab as a live thumbnail, with a switch between private and normal tabs, and search.") },
+];
+
+const resources = [
+  { t: tr("Install Axion on Linux"), l: doc('install.md') },
+  { t: tr("Learn the keyboard shortcuts"), l: doc('keyboard-shortcuts.md') },
+  { t: tr("Tune Shields for one site"), l: doc('features/shields.md') },
+  { t: tr("Set a memory budget"), l: doc('features/tabs-and-memory.md') },
+  { t: tr("Route tabs through a VPN or Tor"), l: doc('network.md') },
+  { t: tr("Add Chrome extensions"), l: doc('features/extensions.md') },
+  { t: tr("Fix common problems"), l: doc('troubleshooting.md') },
+  { t: tr("Change every setting"), l: doc('settings.md') },
+];
+
+const faq = [
+  { q: tr("What is Axion?"), a: tr("Axion is a web browser for Linux. Its interface follows Safari on iPadOS (a sidebar, a compact tab bar and a tab overview) and is drawn as Liquid Glass. Web pages are rendered by Chromium through the Chromium Embedded Framework.") },
+  { q: tr("Is Axion free?"), a: tr("Yes. Axion is free and open source under the MIT license. There are no ads, no paid tiers and no donation prompts.") },
+  { q: tr("Is Axion stable?"), a: tr("Not yet. Axion is in early alpha (version 0.x). It is usable day to day on the author's machine, but expect rough edges, missing features and breaking changes.") },
+  { q: tr("Does Axion collect data about me?"), a: tr("No telemetry. The updater checks the project's GitHub releases once a day (you can change that or turn it off) and sends nothing but a plain HTTP request. Features you switch on yourself, such as filter lists, page translation or a network route, contact the servers they need.") },
+  { q: tr("Is there a version for macOS or Windows?"), a: tr("Not at the moment. Axion supports Linux only, and there is no release date for other systems. Follow the GitHub releases feed to learn when that changes.") },
+  { q: tr("Is Axion made by Apple?"), a: tr("No. Axion is an independent project. Its design is inspired by Safari on iPadOS, but it contains no Apple assets, code or branding.") },
+];
+---
+<BaseLayout lang={lang} route="home" navCtx="light" app faq={faq}>
+  <!-- Hero: eyebrow (h1), two-line claim, one big image, one paragraph, links -->
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="section-content hero__content">
+      <header class="hero__head">
+        <h1 id="hero-title" class="hero__eyebrow">Axion</h1>
+        <p class="hero__claim" role="heading" aria-level="2" set:html={tr("Made of glass.|Made for Linux.").replace(/\|/g, '<br />')} />
+      </header>
+      <div class="hero__lockup">
+        <Screenshot lang={lang} name="page" priority ratio="16 / 10" sizes="(min-width: 1100px) 980px, 94vw"
+          alt={tr("Axion with its Liquid Glass sidebar floating over a web page: the page bends and blurs at the glass edge")} />
+      </div>
+    </div>
+    <div class="section-content">
+      <div class="hero__copy">
+        <p>{tr("Axion is a web browser for Linux with the calm layout of Safari on iPadOS and an interface drawn as real Liquid Glass. It blocks trackers from the first launch, keeps memory in check and plays video with controls of its own.")}</p>
+        <div class="hero__links">
+          <Button href={href('download', lang)} size="lg">{tr("Download for Linux")}</Button>
+          <Button href={href('features', lang)} variant="link">{tr("Learn more")}</Button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 1. Privacy -->
+  <Article id="privacy" eyebrow={tr("Privacy")} title={tr("Privacy,|built in.")} row={567}>
+    <p>{tr("Shields block trackers and ads before a page can use them, and strip tracking parameters from the links you follow. Private tabs live in a separate profile that exists only in memory. Nothing about your browsing is sent anywhere. Privacy should be the default, not a setting you have to hunt for.")}</p>
+    <Button slot="links" href={doc('features/shields.md')} variant="link" external>{tr("Read about Shields")}</Button>
+    <div slot="picture" class="stage stage--aurora">
+      <Screenshot lang={lang} name="shields" ratio="16 / 8.8" pos="50% 0%" sizes="(min-width: 1100px) 980px, 90vw"
+        alt={tr("The Shields popover under the address bar: Shields are up, with the levels Off, Standard and Aggressive")} />
+    </div>
+    <Fragment slot="tiles">
+      <Tile theme="violet">
+        <h4 class="tile__h tile__head">{tr("Shields")}</h4>
+        <div class="tile__featured">
+          <svg viewBox="0 0 120 140" width="64" height="75" aria-hidden="true"><path d="M60 6 L108 24 V68 C108 100 88 122 60 134 C32 122 12 100 12 68 V24 Z" fill="none" stroke="#fff" stroke-width="9" stroke-linejoin="round"/><path d="M38 70 L54 86 L84 52" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <p class="tile__statement">{tr("Trackers stop here.")}</p>
+        </div>
+        <PlusModal id="m-shields" label={tr("More about Shields")} bg="#4a35c4">
+          <p>{tr("Shields filter network requests and page elements with Brave's adblock-rust, using EasyList, EasyPrivacy and uBlock lists. The lists update themselves, and you can add your own. Popups, redirect tricks and tab-unders are blocked by Axion's own logic.")}</p>
+        </PlusModal>
+      </Tile>
+      <Tile theme="white">
+        <h4 class="tile__h">{tr("Per-site levels")}</h4>
+        <p class="tile__p">{tr("Choose Off, Standard or Aggressive for every site, from the shield in the address bar. If a site breaks, give it an exception instead of weakening the defaults, which stay strict.")}</p>
+        <div class="tile__vis">
+          <Screenshot lang={lang} name="shields" framed ratio="4 / 2.7" pos="29% 8%" zoom={2.1} ratioSmall="4 / 3" zoomSmall={2.1}
+            alt={tr("Close-up of the Shields popover with its three levels")} />
+        </div>
+      </Tile>
+      <Tile theme="night" span={12} class="tile--checks">
+        <h4 class="tile__h tile__head">{tr("Browser privacy")}</h4>
+        <table class="checks">
+          <caption>{tr("Axion. Protection that comes with the browser.")}</caption>
+          <thead><tr><th scope="col" class="sr-only">{tr("Protection")}</th><th scope="col" class="checks__brand"><Logo size={26} /><span class="sr-only">Axion</span></th></tr></thead>
+          <tbody>
+            {protections.map((p) => (
+              <tr><th scope="row">{p}</th><td><span class="checks__ok" role="img" aria-label={tr("Yes")}></span></td></tr>
+            ))}
+          </tbody>
+        </table>
+      </Tile>
+    </Fragment>
+  </Article>
+
+  <!-- 2. Memory and playback -->
+  <Article id="memory" eyebrow={tr("Memory")} title={tr("Many tabs.|Little weight.")} row={600}>
+    <p>{tr("Chromium is hungry, so Axion lets you set the rules. Background tabs are frozen after a time you choose, and unloaded after a longer one or as soon as you go over your memory budget. Pinned tabs, tabs playing audio and sites you exempt are never touched.")}</p>
+    <Button slot="links" href={doc('features/tabs-and-memory.md')} variant="link" external>{tr("Read about tabs and memory")}</Button>
+    <div slot="picture" class="stage stage--mist">
+      <Screenshot lang={lang} name="overview" ratio="16 / 8.8" pos="50% 0%" sizes="(min-width: 1100px) 980px, 90vw"
+        alt={tr("The tab overview: a grid of live thumbnails of the open tabs, with a switch between private and normal tabs")} />
+    </div>
+    <Fragment slot="tiles">
+      <Tile theme="blue">
+        <h4 class="tile__h tile__head">{tr("Freeze")}</h4>
+        <p class="tile__p">{tr("Scripts and timers in a background tab pause after a time you choose.")}</p>
+        <div class="tile__featured">
+          <p class="tile__stat">{tr("10 min")}</p>
+          <p class="tile__caption">{tr("of idle time before a background tab is frozen, by default")}</p>
+        </div>
+      </Tile>
+      <Tile theme="white">
+        <h4 class="tile__h tile__head">{tr("Unload")}</h4>
+        <p class="tile__p">{tr("An unloaded tab keeps only its address and a picture, and reloads when you open it.")}</p>
+        <div class="tile__featured">
+          <p class="tile__stat tile__stat--ink">{tr("2 h")}</p>
+          <p class="tile__caption tile__caption--dim">{tr("until a background tab is unloaded, by default")}</p>
+        </div>
+      </Tile>
+      <Tile theme="white" span={12} class="tile--split">
+        <div class="tile__text">
+          <h4 class="tile__h tile__head">{tr("Memory budget")}</h4>
+          <p class="tile__headline">{tr("You set the limit.")}</p>
+          <p class="tile__p">{tr("Automatic keeps the whole browser within 40 % of your computer's memory. Go over it and background tabs are unloaded. Or pick your own limit, up to 6 GB.")}</p>
+        </div>
+        <div class="tile__vis tile__vis--center"><TileVisual kind="memory" labels={[tr("Active"), tr("Frozen"), tr("Unloaded")]} /></div>
+      </Tile>
+      <Tile theme="night" span={12} class="tile--split">
+        <div class="tile__text">
+          <h4 class="tile__h tile__head">{tr("Media")}</h4>
+          <p class="tile__headline">{tr("Playback comes first.")}</p>
+          <p class="tile__p">{tr("Media tabs are never frozen, and video frames are never dropped for interface effects. When a video goes fullscreen, Axion's own glass controls take over: seek, volume, speed, captions and Picture-in-Picture. Media keys work through MPRIS.")}</p>
+        </div>
+        <div class="tile__vis tile__vis--center"><TileVisual kind="player" labels={["12:04"]} /></div>
+      </Tile>
+    </Fragment>
+  </Article>
+
+  <!-- 3. Customization -->
+  <Article id="custom" eyebrow={tr("Customization")} title={tr("Your start page.|Your rules.")} row={640}>
+    <p>{tr("Pick a wallpaper, even a moving one, and give the start page your top sites, a clock and your Shields statistics. Group your tabs with names and colours. Keep work and private life in separate accounts. Almost everything has a setting, down to every shortcut.")}</p>
+    <Button slot="links" href={doc('settings.md')} variant="link" external>{tr("Browse all settings")}</Button>
+    <div slot="picture" class="stage stage--aurora">
+      <Screenshot lang={lang} name="start" ratio="16 / 8.8" pos="50% 0%" sizes="(min-width: 1100px) 980px, 90vw"
+        alt={tr("The start page with a wallpaper, a clock, a search field and the sidebar")} />
+    </div>
+    <Fragment slot="tiles">
+      <Tile theme="sunset">
+        <h4 class="tile__h tile__head">{tr("Accounts")}</h4>
+        <p class="tile__p">{tr("Every account is a separate profile with its own tabs, history, bookmarks, passwords and settings. Switch from the bottom of the sidebar, and keep work and private life apart.")}</p>
+        <div class="tile__vis"><TileVisual kind="accounts" labels={["Alex", "Work", "Studio"]} /></div>
+      </Tile>
+      <Tile theme="white">
+        <h4 class="tile__h tile__head">{tr("Extensions")}</h4>
+        <p class="tile__p">{tr("Install Manifest V3 extensions from the Chrome Web Store, a .crx file or an unpacked folder, with a permission review before anything is added.")}</p>
+        <div class="tile__links"><a href={doc('features/extensions.md')} rel="noopener" target="_blank">{tr("What works and what does not")}</a></div>
+        <div class="tile__vis"><TileVisual kind="extensions" labels={["Page notes", "Dark pages", "Link saver"]} /></div>
+      </Tile>
+      <Tile theme="white">
+        <h4 class="tile__h tile__head">{tr("Tab groups")}</h4>
+        <p class="tile__p">{tr("Name and colour groups of tabs. They show in the sidebar, the tab bar and the overview, fold away when you are done, and come back after a restart.")}</p>
+        <div class="tile__vis"><TileVisual kind="groups" labels={[tr("Summer trip"), tr("Work"), tr("Reading list")]} /></div>
+      </Tile>
+      <Tile theme="white">
+        <h4 class="tile__h tile__head">{tr("Appearance")}</h4>
+        <p class="tile__p">{tr("Light, dark or automatic. Choose an accent colour, text size, icon weight and corner radius, or switch to Flat mode for weak GPUs.")}</p>
+        <div class="tile__vis tile__vis--bleed">
+          <Screenshot lang={lang} name="settings" framed ratio="4 / 2.9" pos="50% 0%" alt={tr("The Appearance settings")} />
+        </div>
+      </Tile>
+    </Fragment>
+  </Article>
+
+  <!-- 4. Tools -->
+  <Article id="tools" eyebrow={tr("Tools")} title={tr("Built in.|Nothing to install.")} row={660}>
+    <p>{tr("Read without distractions, translate a page on your own computer, grab a screenshot of a region or of the whole page, print to PDF, and find any action by name. The tools you reach for are already in the browser.")}</p>
+    <Button slot="links" href={doc('features/reading-and-translation.md')} variant="link" external>{tr("Read about Reader View and translation")}</Button>
+    <div slot="picture" class="stage stage--mist">
+      <Screenshot lang={lang} name="palette" ratio="16 / 8.8" pos="50% 0%" sizes="(min-width: 1100px) 980px, 90vw"
+        alt={tr("The command palette listing actions with their shortcuts, over a web page")} />
+    </div>
+    <Fragment slot="tiles">
+      <Tile theme="white">
+        <h4 class="tile__h tile__head">{tr("Reader View")}</h4>
+        <p class="tile__p">{tr("A distraction-free reader with its own text and colour options.")}</p>
+        <div class="tile__vis tile__vis--bleed">
+          <Screenshot lang={lang} name="reader" framed ratio="4 / 2.9" pos="50% 0%" alt={tr("Reader View with its text options popover")} />
+        </div>
+      </Tile>
+      <Tile theme="white" class="tile--words">
+        <h4 class="tile__h tile__head">{tr("Translation")}</h4>
+        <div class="tile__vis tile__vis--center"><TileVisual kind="words" labels={["Hallo", "Hello", "Bonjour", "Hola", "Ciao", "Olá", "Hej", "Ahoj"]} /></div>
+        <p class="tile__p">{tr("Translate a whole page. It runs on your computer, so the page does not leave it. You can point Axion at a LibreTranslate server instead.")}</p>
+        <div class="tile__links"><a href={doc('features/reading-and-translation.md')} rel="noopener" target="_blank">{tr("How translation works")}</a></div>
+      </Tile>
+      <Tile theme="white">
+        <h4 class="tile__h tile__head">{tr("Screenshots and PDF")}</h4>
+        <p class="tile__p">{tr("Grab a selection, the visible area or the full page, then copy or save it. Print or save as PDF with your choice of paper, margins and scale.")}</p>
+        <div class="tile__vis"><TileVisual kind="snip" labels={["1280 × 720"]} /></div>
+      </Tile>
+      <Tile theme="night">
+        <h4 class="tile__h tile__head">{tr("Playlist")}</h4>
+        <p class="tile__p">{tr("Save videos for later and, if you like, download them for offline viewing. The Playlist page has search, sorting, shuffle and a sleep timer, and remembers where you stopped.")}</p>
+        <div class="tile__vis tile__vis--center"><TileVisual kind="keys" labels={["Shift D"]} /></div>
+      </Tile>
+    </Fragment>
+  </Article>
+
+  <!-- 5. Security -->
+  <Article id="security" eyebrow={tr("Security")} title={tr("Secure,|even when you|are not looking.")} row={680}>
+    <p>{tr("Your passwords sit in an encrypted vault whose key needs your master password and a secret tied to your computer. Private tabs can be locked behind your account password. And Axion checks for new versions every day, and verifies an AppImage's checksum before it replaces it.")}</p>
+    <Button slot="links" href={href('security', lang)} variant="link">{tr("Read about security")}</Button>
+    <div slot="picture" class="stage stage--aurora stage--vault">
+      <TileVisual kind="vault" labels={["Argon2id", "XChaCha20-Poly1305"]} />
+    </div>
+    <Fragment slot="tiles">
+      <Tile theme="teal">
+        <h4 class="tile__h tile__head">{tr("Password manager")}</h4>
+        <div class="tile__featured">
+          <p class="tile__statement">{tr("A vault that needs two keys.")}</p>
+        </div>
+        <PlusModal id="m-vault" label={tr("More about the vault")} bg="#067a8c">
+          <p>{tr("Logins, cards, addresses and secure notes are encrypted item by item. The vault key needs your master password and a device secret, sealed in the TPM when one is available. Copying your profile to another machine does not expose the vault.")}</p>
+        </PlusModal>
+      </Tile>
+      <Tile theme="white">
+        <h4 class="tile__h tile__head">{tr("Private tabs")}</h4>
+        <div class="tile__featured">
+          <p class="tile__statement tile__statement--ink">{tr("Locked when you walk away.")}</p>
+        </div>
+        <PlusModal id="m-private" label={tr("More about private tabs")} bg="#1d3557">
+          <p>{tr("Private tabs live in their own in-memory profile. Lock them, and password filling, with one shortcut, and unlock them with your account password.")}</p>
+        </PlusModal>
+      </Tile>
+    </Fragment>
+  </Article>
+
+  <!-- 6. Liquid Glass tour (segmented crossfade) -->
+  <Article id="glass" eyebrow={tr("Liquid Glass")} title={tr("A closer look|at the glass.")} row={600}>
+    <p>{tr("Axion draws its own interface on the GPU, and the web page is part of the same frame. So the toolbar, the sidebar and every menu can refract what lies behind them, not just blur it. Glass shapes are signed distance fields, which is why they merge like drops and spring back when you let go.")}</p>
+    <Button slot="links" href={href('features', lang)} variant="link">{tr("See all features")}</Button>
+    <div slot="picture"><GlassTour lang={lang} name="tour" label={tr("Layout")} items={tour} /></div>
+    <Fragment slot="tiles">
+      <Tile theme="night" span={12} class="tile--split tile--lens">
+        <div class="tile__text">
+          <h4 class="tile__h tile__head">{tr("Physics")}</h4>
+          <p class="tile__headline">{tr("Drops that merge, stretch and spring back.")}</p>
+          <p class="tile__p">{tr("Near its edges, glass displaces and disperses what is behind it, blurs it and adds a specular rim. Its tint adapts to the backdrop, so labels stay legible. And when a weak GPU needs a break, Flat mode swaps glass for solid cards.")}</p>
+        </div>
+        <div class="tile__vis tile__vis--center">
+          <GlassLensDemo label={tr("Illustration: two glass drops over a colourful backdrop have merged and stretch into one shape. The backdrop shows magnified inside the glass.")} />
+        </div>
+      </Tile>
+    </Fragment>
+  </Article>
+
+  <!-- 7. Developers -->
+  <section class="developers" aria-labelledby="dev-title">
+    <div class="developers__in">
+      <Logo size={64} class="developers__icon" />
+      <h2 id="dev-title" class="developers__h">{tr("Made for people who build.")}</h2>
+      <p class="developers__p">{tr("Chromium's own developer tools are one key away: F12. Axion itself is open source under the MIT license, written in Rust, and open to your issues and your pull requests.")}</p>
+      <p><Button href={REPO_URL} variant="link" external>{tr("Source code on GitHub")}</Button></p>
+    </div>
+  </section>
+
+  <!-- 8. Resources -->
+  <section class="resources" aria-labelledby="res-title">
+    <h2 id="res-title" class="developers__h">{tr("Resources")}</h2>
+    <ul class="resources__row" role="list">
+      {resources.map((r) => (
+        <li class="tile tile--res">
+          <h3 class="tile__h res__h">{r.t}</h3>
+          <a class="res__link" href={r.l} rel="noopener" target="_blank">{tr("Read the guide")}</a>
+        </li>
+      ))}
+    </ul>
+    <p class="resources__more"><Button href={DOCS_URL} variant="link" external>{tr("All documentation")}</Button></p>
+  </section>
+
+  <!-- FAQ -->
+  <section class="faq-section" id="faq" aria-labelledby="faq-title">
+    <div class="section-content">
+      <h2 id="faq-title" class="developers__h faq-h">{tr("Questions, answered.")}</h2>
+      <div class="faq-wrap"><Faq items={faq} /></div>
+    </div>
+  </section>
+</BaseLayout>
+
+<style is:global>
+  /* ---- hero ---- */
+  .hero { padding: 72px 0 0; margin-bottom: 74px; text-align: center; }
+  .hero__eyebrow { font-size: clamp(1.3125rem, 1.1rem + 0.9vw, 2rem); line-height: 1.125; letter-spacing: 0.004em; font-weight: var(--w-strong); }
+  .hero__claim { margin: 0; font-size: clamp(2.5rem, 1.8rem + 3vw, 4.5rem); line-height: 1.056; letter-spacing: -0.012em; font-weight: var(--w-strong); }
+  .hero__lockup { position: relative; margin-top: 50px; }
+  .hero__lockup .shot__frame { border-radius: 14px; }
+  .hero__copy { max-width: 28em; margin: 75px auto 0; font-size: clamp(1.3125rem, 1.1rem + 0.9vw, 1.75rem); line-height: 1.286; letter-spacing: 0.007em; font-weight: var(--w-regular); color: var(--fg); text-wrap: pretty; }
+  .hero__copy p { margin: 0; }
+  .hero__links { display: flex; flex-wrap: wrap; gap: 14px 28px; justify-content: center; align-items: center; margin-top: 28px; font-size: 1.3125rem; }
+  .hero__head > *, .hero__lockup { animation: hero-in 0.9s var(--ease-quad) both; }
+  .hero__lockup { animation-delay: 0.2s; }
+  @keyframes hero-in { from { opacity: 0; transform: translateY(14px); } }
+  @media (prefers-reduced-motion: reduce) { .hero__head > *, .hero__lockup { animation: none; } }
+  @media (max-width: 1068px) { .hero { padding-top: 50px; margin-bottom: 83px; } .hero__copy { margin-top: 70px; } }
+  @media (max-width: 734px) { .hero { padding-top: 68px; margin-bottom: 57px; } .hero__lockup { margin-top: 40px; } .hero__copy { margin-top: 47px; max-width: 15em; } }
+
+  /* ---- tiles: contents ---- */
+  .tile__head { margin-bottom: 0.6em; }
+  .tile__headline { font-size: clamp(2rem, 1.6rem + 1.6vw, 3rem); line-height: 1.083; letter-spacing: -0.003em; font-weight: var(--w-strong); color: var(--fg); margin-bottom: 0.4em; text-wrap: balance; }
+  .tile__stat--ink { color: var(--fg); }
+  .tile__caption--dim { color: var(--fg-dim); }
+  .tile__statement--ink { color: var(--fg); }
+  .tile--split { flex-direction: row; align-items: center; gap: clamp(1.5rem, 5vw, 4.5rem); }
+  .tile--split .tile__text { flex: 1 1 0; min-width: 0; }
+  .tile--split .tile__vis { flex: 1.1 1 0; min-width: 0; margin: 0; padding: 0; }
+  .tile--split .tile__p { max-width: 30rem; }
+  .tile--lens .demo { max-width: 100%; }
+  .tile--words .tile__vis { padding: 28px 0; }
+  .tile--words .tile__p { margin-top: auto; }
+  @media (max-width: 734px) { .tile--split { flex-direction: column; align-items: stretch; } .tile--split .tile__vis { margin-top: 28px; } }
+  .stage--vault { padding-block: clamp(2.5rem, 2rem + 4vw, 6rem); align-items: center; }
+  .stage--vault .tv { max-width: 28rem; }
+
+  /* checklist tile = table */
+  .tile--checks { padding-bottom: 40px; }
+  .checks { width: min(100%, 63rem); margin: clamp(2rem, 1rem + 4vw, 5.47rem) auto 0; border-collapse: separate; border-spacing: 0; }
+  .checks caption { padding-bottom: 1.25rem; font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2rem); line-height: 1.2; font-weight: var(--w-strong); letter-spacing: 0.004em; text-align: left; color: #fff; text-wrap: balance; }
+  .checks th, .checks td { padding: 1.125rem 0; border-bottom: 1px solid rgb(151 151 151 / 0.4); text-align: left; font-weight: var(--w-strong); }
+  .checks tbody th { font-size: clamp(1rem, 0.9rem + 0.4vw, 1.1875rem); line-height: 1.3; color: #f5f5f7; padding-right: 1rem; }
+  .checks thead th { border: 0; padding-bottom: 0.5rem; }
+  .checks td, .checks__brand { width: 6rem; text-align: center; }
+  .checks__brand { color: #fff; }
+  .checks__ok { display: inline-block; width: 1.75rem; height: 1.75rem; border-radius: 50%; background: #30d158; position: relative; vertical-align: middle; }
+  .checks__ok::after { content: ""; position: absolute; left: 50%; top: 48%; width: 0.4rem; height: 0.8rem; border: solid #fff; border-width: 0 2.5px 2.5px 0; transform: translate(-50%, -55%) rotate(45deg); }
+
+  /* ---- developers + resources ---- */
+  .developers { background: var(--bg); padding: 112px 0; text-align: center; }
+  .developers__in { width: 38rem; max-width: 87.5%; margin-inline: auto; display: grid; justify-items: center; gap: 0; }
+  .developers__icon { color: var(--fg); margin-bottom: 16px; }
+  .developers__h { font-size: clamp(2rem, 1.65rem + 1.5vw, 3rem); line-height: 1.083; letter-spacing: -0.003em; font-weight: var(--w-strong); }
+  .developers__p { margin: 20px 0 14px; font-size: 1.1875rem; line-height: 1.26; font-weight: var(--w-strong); color: var(--fg-dim); letter-spacing: 0.012em; }
+  .resources { background: var(--bg); padding: 0 0 93px; text-align: center; }
+  .resources__row { width: 61.25rem; max-width: 92%; margin: 40px auto 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 0 10px; }
+  .tile--res { width: 215px; min-height: 224px; margin: 0 0 16px; padding: 24px; display: flex; flex-direction: column; align-items: flex-start; text-align: left; background: var(--main); }
+  .res__h { font-size: 1.5rem; line-height: 1.167; letter-spacing: 0.009em; margin-bottom: 24px; }
+  .res__link { margin-top: auto; font-size: 1.0625rem; }
+  .resources__more { margin-top: 8px; }
+  @media (max-width: 1068px) { .tile--res { width: 336px; min-height: 172px; } .resources__row { width: 43rem; } }
+  @media (max-width: 734px) { .developers { padding: 90px 0; } .tile--res { width: 100%; } .resources__row { width: 87.5%; } }
+  .faq-section { padding: 74px 0 100px; }
+  .faq-h { margin-bottom: 28px; }
+</style>

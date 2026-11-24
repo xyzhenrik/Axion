@@ -1,0 +1,95 @@
+---
+import DocLayout from '../layouts/DocLayout.astro';
+import Tile from '../components/Tile.astro';
+import Button from '../components/Button.astro';
+import { useTr, type Lang } from '../i18n';
+import { href } from '../lib/links';
+import { REPO_URL } from '../config';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const tr = useTr(lang);
+const doc = (p: string) => `${REPO_URL}/blob/main/docs/${p}`;
+
+const features = [
+  {
+    title: tr("Liquid Glass"),
+    text: tr("Toolbar, tab bar, sidebar, menus, popovers and sheets are glass: refractive, blurred, lit at the rim, and physically animated. Flat mode, Reduce Transparency and Reduce Motion turn it down."),
+    link: doc('features/appearance-and-glass.md'),
+  },
+  {
+    title: tr("Safari-style layout"),
+    text: tr("A sidebar that docks or floats, a separate or compact tab bar, a tab overview with live thumbnails, tab groups, tab search and a command palette."),
+    link: doc('features/tabs-and-memory.md'),
+  },
+  {
+    title: tr("Shields"),
+    text: tr("Network and cosmetic filtering with Brave's adblock-rust, plus popup, redirect and tab-under protection and tracking-parameter stripping. Per-site levels and exceptions."),
+    link: doc('features/shields.md'),
+  },
+  {
+    title: tr("Tabs and memory"),
+    text: tr("Background tabs freeze after an idle time and are discarded after a longer one or when you exceed your memory budget. Pinned tabs and tabs playing audio are never touched."),
+    link: doc('features/tabs-and-memory.md'),
+  },
+  {
+    title: tr("Media player and Playlist"),
+    text: tr("Glass controls for fullscreen video, Picture-in-Picture, media keys through MPRIS, and a Playlist to save videos for later, optionally offline."),
+    link: doc('features/media-and-playlist.md'),
+  },
+  {
+    title: tr("Passwords and accounts"),
+    text: tr("An encrypted password vault bound to your device, and local accounts that are fully separate profiles."),
+    link: doc('features/passwords.md'),
+  },
+  {
+    title: tr("Network and VPN"),
+    text: tr("Send an account, its private tabs or single sites through a proxy, WireGuard or Tor, with a kill switch. Tor here is not Tor Browser and adds no fingerprinting resistance."),
+    link: doc('network.md'),
+  },
+  {
+    title: tr("Chrome extensions"),
+    text: tr("Manifest V3 extensions from the Chrome Web Store, a .crx file or an unpacked folder, with a permission review. See the documentation for what works and what does not."),
+    link: doc('features/extensions.md'),
+  },
+  {
+    title: tr("Reader View and translation"),
+    text: tr("A distraction-free reader, and page translation that runs on your computer."),
+    link: doc('features/reading-and-translation.md'),
+  },
+  {
+    title: tr("Everyday tools"),
+    text: tr("Bookmarks and history with import from ten other browsers, downloads, print or save as PDF, a screenshot tool, site permissions and Chromium's developer tools."),
+    link: doc('getting-started.md'),
+  },
+  {
+    title: tr("Make it yours"),
+    text: tr("A setting for everything, including memory budgets and the tab-freezing policy, and fully remappable shortcuts. Light, dark or automatic, accent colours, English and German."),
+    link: doc('settings.md'),
+  },
+];
+---
+<DocLayout lang={lang} route="features" wide
+  heading={tr("Everything Axion does")}
+  intro={tr("Axion is in early alpha. This is what works today.")}>
+  <ul class="cards feat" role="list">
+    {features.map((f) => (
+      <Tile as="li" theme="white" class="feat__card">
+        <h2>{f.title}</h2>
+        <p>{f.text}</p>
+        <Button href={f.link} variant="link" external>{tr("Read the documentation")}</Button>
+      </Tile>
+    ))}
+  </ul>
+  <p class="feat__cta"><Button href={href('download', lang)} size="lg">{tr("Download for Linux")}</Button></p>
+</DocLayout>
+
+<style is:global>
+  .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--tile-gap); margin: 0; padding: 0; list-style: none; }
+  @media (max-width: 1068px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 734px) { .cards { grid-template-columns: 1fr; } }
+  .feat__card { display: grid; gap: var(--s-3); align-content: start; }
+  .feat__card h2 { font-size: 1.5rem; line-height: 1.15; }
+  .feat__card p { color: var(--fg-2); }
+  .feat__cta { margin-top: var(--s-7); text-align: center; }
+</style>

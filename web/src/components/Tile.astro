@@ -1,0 +1,65 @@
+---
+/**
+ * Rounded tile of the 12-column grid. White on the #fafafa page, 18px radius, no shadow, no border.
+ * Gradient / dark themes carry white text. Inside: `.tile__h` headline (21/600), `.tile__p` dim copy (19/600),
+ * `.tile__vis` the visual (usually pinned to the bottom edge), `.tile__statement` the big white sentence.
+ */
+interface Props {
+  theme?: 'white' | 'violet' | 'blue' | 'teal' | 'night' | 'sunset';
+  span?: 6 | 12;
+  as?: 'div' | 'section' | 'li';
+  class?: string;
+  [attr: string]: unknown;
+}
+const { theme = 'white', span = 6, as: Tag = 'section', class: cls, ...rest } = Astro.props;
+---
+<Tag class:list={['tile', `tile--${theme}`, { 'span-12': span === 12 }, cls]} {...rest}><slot /></Tag>
+
+<style is:global>
+  .tile {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    overflow: hidden;
+    border-radius: var(--r-tile);
+    padding: var(--tile-pad);
+    background: var(--surface);
+    color: var(--fg);
+    min-width: 0;
+  }
+  .tile--violet, .tile--blue, .tile--teal, .tile--night, .tile--sunset {
+    color-scheme: dark;
+    --fg: #fff; --fg-dim: rgb(255 255 255 / 0.82); --link: #fff; --line: rgb(255 255 255 / 0.2);
+    color: var(--fg);
+  }
+  .tile--night { --fg: #f5f5f7; --fg-dim: #a1a1a6; --link: var(--accent-bright); }
+  .tile--violet { background: linear-gradient(134deg, #2a1f78 0%, #6a4be8 100%); }
+  .tile--blue   { background: linear-gradient(145deg, #1f4f9e 5%, #17b4f0 95%); }
+  .tile--teal   { background: linear-gradient(150deg, #04768a 10%, #34d4b6 100%); }
+  .tile--night  { background: linear-gradient(187deg, #04121e 0%, #0a3a52 100%); }
+  .tile--sunset { background: linear-gradient(145deg, #3a1d6b 0%, #d4561b 100%); }
+
+  .tile__h { font-size: 1.3125rem; line-height: 1.19; letter-spacing: 0.011em; font-weight: var(--w-strong); color: var(--fg); margin-bottom: 0.6em; }
+  .tile__h:not(:first-child) { margin-top: 0; }
+  .tile__p { font-size: 1.1875rem; line-height: 1.21; letter-spacing: 0.012em; font-weight: var(--w-strong); color: var(--fg-dim); text-wrap: pretty; max-width: 36rem; }
+  .tile__p + .tile__p { margin-top: 0.8em; }
+  .tile__p a, .tile__links a { font-weight: var(--w-strong); }
+  .tile__vis { margin-top: auto; padding-top: 28px; }
+  .tile__vis--center { display: grid; place-items: center; margin-block: auto; }
+  .tile__vis--bleed { margin-inline: calc(var(--tile-pad) * -1); margin-bottom: calc(var(--tile-pad) * -1); padding-top: 28px; }
+  .tile__vis--bleed-right { margin-right: calc(var(--tile-pad) * -1); margin-bottom: calc(var(--tile-pad) * -1); padding-top: 28px; }
+  .tile__links { display: flex; flex-direction: column; gap: 3px; margin-top: 1.2em; font-size: 1.1875rem; }
+  .tile__statement { font-size: clamp(2.375rem, 1.9rem + 2vw, 3.5rem); line-height: 1.07; letter-spacing: -0.005em; font-weight: var(--w-strong); color: #fff; text-wrap: balance; }
+  .tile__featured { flex: 1; display: grid; place-content: center; justify-items: center; text-align: center; gap: 22px; padding: 100px 0 60px; }
+  .tile__stat { font-size: clamp(4rem, 3rem + 5vw, 5rem); line-height: 1; letter-spacing: -0.015em; font-weight: var(--w-strong); }
+  .tile__stat small { font-size: 0.7em; }
+  .tile__caption { font-size: 1.5rem; line-height: 1.167; font-weight: var(--w-strong); letter-spacing: 0.009em; max-width: 16em; }
+
+  /* pictures inside tiles: rounded corners, no frame */
+  .tile .shot { width: 100%; }
+  .tile .shot__frame { border-radius: 12px; box-shadow: 0 0 0 1px var(--line), 0 24px 40px -24px rgb(0 0 0 / 0.35); }
+  .tile__vis--bleed .shot__frame, .tile__vis--bleed-right .shot__frame { border-radius: 12px 0 0 0; box-shadow: 0 0 0 1px var(--line); }
+  .tile__vis--bleed .shot__frame { border-radius: 12px 12px 0 0; }
+</style>

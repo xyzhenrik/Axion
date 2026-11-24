@@ -1,0 +1,37 @@
+---
+/**
+ * Section intro in the page's established rhythm: small label, one big headline (two lines at most),
+ * one paragraph at "lede" size, then links. Centred, 980px wide. `level` 1 renders the headline as h1 (hero).
+ */
+interface Props {
+  eyebrow?: string;
+  title: string;
+  id?: string;
+  level?: 1 | 2;
+  /** Larger type for the hero. */
+  hero?: boolean;
+  align?: 'center' | 'left';
+}
+const { eyebrow, title, id, level = 2, hero = false, align = 'center' } = Astro.props;
+const H = `h${level}` as 'h1' | 'h2';
+---
+<div class:list={['intro', `intro--${align}`, { 'intro--hero': hero }]}>
+  {eyebrow && <p class="intro__eyebrow" aria-hidden={level === 1 ? 'true' : undefined}>{eyebrow}</p>}
+  <H id={id} class:list={['intro__title', hero ? 't-hero' : 't-chapter']} set:html={title.replace(/\|/g, '<br />')} />
+  <div class="intro__lede t-lede"><slot /></div>
+  <div class="intro__links"><slot name="links" /></div>
+</div>
+
+<style>
+  .intro { display: grid; gap: var(--s-4); max-width: 61rem; margin-inline: auto; justify-items: center; text-align: center; }
+  .intro--left { justify-items: start; text-align: left; margin-inline: 0; }
+  .intro__eyebrow { font-size: clamp(1.25rem, 1.05rem + 0.8vw, 2rem); font-weight: var(--w-strong); line-height: 1.12; color: var(--fg); letter-spacing: 0.004em; }
+  .intro--hero .intro__eyebrow { margin-bottom: calc(var(--s-1) * -1); }
+  .intro__title { margin: 0; }
+  .intro__lede { max-width: 49rem; color: var(--fg); }
+  .intro__lede :global(p) { color: inherit; }
+  .intro__lede:empty { display: none; }
+  .intro__links { display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-6); justify-content: center; align-items: center; margin-top: var(--s-2); }
+  .intro__links:empty { display: none; }
+  .intro--left .intro__links { justify-content: flex-start; }
+</style>

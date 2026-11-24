@@ -1,0 +1,50 @@
+---
+import DocLayout from '../layouts/DocLayout.astro';
+import Button from '../components/Button.astro';
+import { useTr, type Lang } from '../i18n';
+import { href } from '../lib/links';
+import { RELEASES_LATEST_URL, REPO_URL } from '../config';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const tr = useTr(lang);
+const INSTALL_DOC = `${REPO_URL}/blob/main/docs/install.md`;
+const TROUBLE_DOC = `${REPO_URL}/blob/main/docs/troubleshooting.md`;
+---
+<DocLayout lang={lang} route="downloadLinux"
+  heading={tr("Install Axion on Linux")}
+  intro={tr("Pick the AppImage or the tarball. Neither needs root, and your settings and data are never touched by an update.")}>
+  <div class="prose">
+    <p><Button href={RELEASES_LATEST_URL} external>{tr("Download from GitHub Releases")}</Button></p>
+
+    <h2 id="requirements">{tr("What you need")}</h2>
+    <ul>
+      <li>{tr("x86_64 Linux with glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40, Arch and newer).")}</li>
+      <li>{tr("A Vulkan-capable GPU with its driver.")}</li>
+      <li>{tr("Wayland or X11.")}</li>
+    </ul>
+
+    <h2 id="appimage">{tr("AppImage")}</h2>
+    <p>{tr("One file you can put anywhere. It updates itself in place.")}</p>
+    <pre><code>chmod +x Axion-*.AppImage
+./Axion-*.AppImage</code></pre>
+    <p>{tr("Move the file to where you want to keep it before the first start: the menu entry points at it, and updates replace it.")}</p>
+
+    <h2 id="tarball">{tr("Tarball")}</h2>
+    <p>{tr("A folder you unpack and install for your user with one command.")}</p>
+    <pre><code>tar -xzf Axion-*-linux-x86_64.tar.gz
+cd Axion-*-linux-x86_64
+./install.sh</code></pre>
+    <p>{tr("The installer copies Axion to ~/.local/opt/axion, links ~/.local/bin/axion, and adds a menu entry and icons. Run ./install.sh --uninstall to remove them again. Your data stays.")}</p>
+
+    <h2 id="verify">{tr("Check your download")}</h2>
+    <pre><code>sha256sum --check --ignore-missing SHA256SUMS</code></pre>
+
+    <h2 id="help">{tr("If something goes wrong")}</h2>
+    <ul>
+      <li><a href={INSTALL_DOC} rel="noopener">{tr("Full install notes, including the sandbox on Ubuntu 24.04")}</a></li>
+      <li><a href={TROUBLE_DOC} rel="noopener">{tr("Troubleshooting, including an AppImage that does not start")}</a></li>
+      <li><a href={href('download', lang)}>{tr("Back to all downloads")}</a></li>
+    </ul>
+  </div>
+</DocLayout>

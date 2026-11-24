@@ -1,0 +1,44 @@
+---
+import DocLayout from '../layouts/DocLayout.astro';
+import { useTr, type Lang } from '../i18n';
+import { href } from '../lib/links';
+import { ISSUES_URL, REPO_URL } from '../config';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const tr = useTr(lang);
+---
+<DocLayout lang={lang} route="privacyPolicy"
+  heading={tr("Privacy policy")}
+  intro={tr("Short version: this website sets no cookies and runs no analytics, and the Axion browser has no telemetry.")}>
+  <div class="prose">
+    <p class="muted">{tr("Last updated: 24 November 2026")}</p>
+
+    <h2 id="website">{tr("This website")}</h2>
+    <ul>
+      <li>{tr("No cookies and no local storage.")}</li>
+      <li>{tr("No analytics, tracking pixels, advertising or social media widgets.")}</li>
+      <li>{tr("Nothing is loaded from other servers: fonts, scripts, images and styles all come from this site.")}</li>
+      <li>{tr("No forms. To reach the project, you open an issue on GitHub.")}</li>
+    </ul>
+    <p>{tr("The site is a set of static files. At the moment it is hosted on GitHub Pages, so GitHub receives the technical data every web request carries (for example your IP address, the page you ask for and your browser's identification) and may log it under its own privacy statement. The project does not run its own server logs and does not see this data. If the host changes, this page will be updated.")}</p>
+    <p>{tr("Links to GitHub and other sites lead to services with their own policies. Nothing is sent to them until you follow a link.")}</p>
+
+    <h2 id="browser">{tr("The Axion browser")}</h2>
+    <p>{tr("Axion has no telemetry and no account with the project. Your bookmarks, history, passwords and settings stay on your computer, in ~/.config/axion and ~/.local/share/axion by default.")}</p>
+    <ul>
+      <li>{tr("Update check: once a day (you can change that or turn it off), Axion asks the project's GitHub releases whether a newer version exists. It sends a plain HTTP request and nothing else.")}</li>
+      <li>{tr("Things you switch on or use yourself contact the servers they need: the filter lists Shields downloads, an optional translation server you set, the search engine you choose, the Chrome Web Store when you install an extension, and every website you visit.")}</li>
+      <li>{tr("Network and VPN routes (proxy, WireGuard, Tor) send traffic through the servers you configure.")}</li>
+    </ul>
+    <p>{tr("A complete list of every connection Axion can make is not published yet. Until it is, the documentation in the repository and the source code are the reference.")}</p>
+
+    <h2 id="rights">{tr("Your rights and contact")}</h2>
+    <p>{tr("Because this site collects no personal data of its own, there is nothing for the project to look up, correct or delete. For data processed by the host, contact the host. For questions about this policy, open an issue on GitHub.")}</p>
+    <ul>
+      <li><a href={ISSUES_URL} rel="noopener">{tr("Open an issue on GitHub")}</a></li>
+      <li><a href={href('imprint', lang)}>{tr("Imprint: who runs this website")}</a></li>
+      <li><a href={REPO_URL} rel="noopener">{tr("Source code on GitHub")}</a></li>
+    </ul>
+  </div>
+</DocLayout>
