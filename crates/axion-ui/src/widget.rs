@@ -162,6 +162,18 @@ pub enum FlatRole {
     Raised,
 }
 
+/// A plate that backs a glass widget (a [`Surface`](Widget::backing)): painted by the glass's own
+/// node under the same transform as its glass, so it stays glued to the glass's edge through
+/// swell, stretch, drag and drip growth. There is no way to add a plate as a *sibling* of
+/// glass that moves with it; use this (or a plate child inside the glass).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Backing {
+    /// A soft-edged plate under text (a menu's), `blur` logical px of softness.
+    Soft { paint: Paint, opacity: f32, blur: f32 },
+    /// A solid card with the glass's shape (a sheet under a popup, a calm card behind glass).
+    Card { paint: Paint, opacity: f32 },
+}
+
 /// How far apart the members of a merge group still connect (logical px, from the config).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fillet {
@@ -212,6 +224,9 @@ pub struct Widget {
     /// A glass control without an action of its own (the pill around a slider) that is tinted
     /// like the glass buttons beside it, so a row of controls over a video reads as one.
     pub button_tint: bool,
+    /// A backing plate glued to this glass (see [`Backing`]); drawn in glass mode only (flat
+    /// mode paints the card itself).
+    pub backing: Option<Backing>,
     /// The merge group of this glass (see [`MergeGroup`]). Glass only ever connects with the
     /// other members of its own group; with `None` it is a drop of its own, however close its
     /// neighbours are. Groups are declared with `Ui::new_merge_group`.
@@ -287,6 +302,7 @@ impl Widget {
             visual_frame: None,
             glass_density: None,
             button_tint: false,
+            backing: None,
             merge_group: None,
             bridge: false,
             flat_role: FlatRole::Auto,
@@ -408,6 +424,12 @@ impl Widget {
     /// See [`Widget::glass_density`].
     pub fn with_glass_density(mut self, level: GlassLevel) -> Self {
         self.glass_density = Some(level);
+        self
+    }
+
+    /// See [`Widget::backing`].
+    pub fn with_backing(mut self, backing: Backing) -> Self {
+        self.backing = Some(backing);
         self
     }
 

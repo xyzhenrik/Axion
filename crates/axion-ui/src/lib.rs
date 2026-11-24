@@ -30,7 +30,7 @@ pub use editor::Editor;
 use knob::Knob;
 pub use theme::{FLAT_BORDER, FlatPaint, GlassLevel, Paint, TextStyle, Theme};
 pub use widget::{
-    ActionId, Align, Background, CAPSULE, Fillet, FlatRole, MergeGroup, Popup, Shadow, Tooltip, Widget,
+    ActionId, Align, Backing, Background, CAPSULE, Fillet, FlatRole, MergeGroup, Popup, Shadow, Tooltip, Widget,
     WidgetKind,
 };
 use widget::{break_lines, caret_x, index_at, layout_wrapped, measure, new_buffer, set_buffer_text};
@@ -2304,8 +2304,39 @@ impl Ui {
                         dark: self.painting_dark.get(),
                     });
                 }
+                // Everything this glass owns that sits behind its content (its backing plate, the
+                // solid card it turns into under a popup, the veil) is painted here in its
+                // layout space, inside the node's subtree: the carry below applies the glass's
+                // own transform (swell, pull, stretch, drip growth) to all of it together with
+                // the glass shape and the content, so no plate stays behind when glass moves.
+                let (surface, surface_radius) = (bg_px, bg_radius);
+                if let Some(backing) = widget.backing.filter(|_| glass_fade > MIN_VISIBLE) {
+                    let (paint, opacity, softness) = match backing {
+                        Backing::Soft { paint, opacity, blur } => (paint, opacity, blur),
+                        Backing::Card { paint, opacity } => (paint, opacity, 0.0),
+                    };
+                    let mut color = theme.color(paint);
+                    color[3] *= opacity * glass_fade;
+                    stacks[depth + 1].content.quads.push(
+                        Quad { softness: softness * s, ..Quad::fill(surface, surface_radius, color) }
+                            .as_backing(),
+                    );
+                }
                 if covering > MIN_VISIBLE && widget.flat_role != FlatRole::Bare {
-                    self.paint_flat_card(widget, theme, bg_px, bg_radius, fade * covering, depth, stacks);
+                    let from = stacks[depth + 1].content.quads.len();
+                    self.paint_flat_card(
+                        widget,
+                        theme,
+                        surface,
+                        surface_radius,
+                        fade * covering,
+                        depth,
+                        stacks,
+                    );
+                    // The card's fill replaces the glass in place: it is the glass's backing.
+                    for q in &mut stacks[depth + 1].content.quads[from..] {
+                        q.backing = q.softness == 0.0 && q.ring == 0.0;
+                    }
                 }
                 if widget.popup_cover
                     && self.theme.config().glass.sheet_under_popup == axion_config::SheetUnderPopup::Dim
@@ -2315,11 +2346,10 @@ impl Ui {
                         * self.covers.amount(node)
                         * fade;
                     if veil > MIN_VISIBLE {
-                        stacks[depth + 1].content.quads.push(Quad::fill(
-                            bg_px,
-                            bg_radius,
-                            [0.0, 0.0, 0.0, veil],
-                        ));
+                        stacks[depth + 1]
+                            .content
+                            .quads
+                            .push(Quad::fill(surface, surface_radius, [0.0, 0.0, 0.0, veil]).as_backing());
                     }
                 }
                 child_depth = depth + 1;
@@ -2329,7 +2359,9 @@ impl Ui {
             Background::Soft(paint, opacity, blur) => {
                 let mut color = theme.color(paint);
                 color[3] *= opacity * fade;
-                content.quads.push(Quad { softness: blur * s, ..Quad::fill(bg_px, bg_radius, color) });
+                content.quads.push(
+                    Quad { softness: blur * s, ..Quad::fill(bg_px, bg_radius, color) }.as_backing(),
+                );
             }
             Background::Fill(paint, opacity) => {
                 if let Some(shadow) = widget.shadow {
@@ -3059,6 +3091,69 @@ fn glass_tint_opacity(widget: &Widget, theme: &Theme) -> Option<f32> {
 /// primary button), so nothing dark hangs around a button.
 fn glass_shadow(widget: &Widget, theme: &Theme) -> f32 {
     if widget.action.is_some() || widget.button_tint { theme.glass_button_shadow() } else { 1.0 }
+}
+
+/// Merge audit: the members of one merge group only connect when they are drawn in the same
+/// glass pass. A group whose members ended up in different layers (another plane, nesting
+/// depth, level or fade) silently stays unmerged: this finds it. One line per violation.
+pub fn merge_violations(layers: &[Layer<'_>]) -> Vec<String> {
+    let mut seen: HashMap<u32, Vec<usize>> = HashMap::new();
+    for (i, layer) in layers.iter().enumerate() {
+        if let Layer::Glass { shapes, .. } = layer {
+            for g in shapes.iter().filter_map(|s| s.group) {
+                let at = seen.entry(g.id).or_default();
+                if !at.contains(&i) {
+                    at.push(i);
+                }
+            }
+        }
+    }
+    let mut out: Vec<String> = seen
+        .into_iter()
+        .filter(|(_, at)| at.len() > 1)
+        .map(|(id, at)| format!("merge group {id} is split over glass layers {at:?}: its members cannot connect"))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Backing audit: every plate that backs glass (`Quad::backing`: a menu's soft plate, the card
+/// a sheet turns into under a popup, a veil) must lie within the bounds of some glass shape (grown
+/// by `tol` physical px). A plate that stayed behind when its glass was dragged, pressed or
+/// swollen pokes out of the glass it belongs to, which is what this finds. One line per
+/// violation (empty: clean).
+pub fn backing_violations(layers: &[Layer<'_>], tol: f32) -> Vec<String> {
+    let shapes: Vec<&GlassShape> = layers
+        .iter()
+        .filter_map(|l| match l {
+            Layer::Glass { shapes, .. } => Some(shapes.iter()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let inside = |q: &Quad| {
+        shapes.iter().any(|g| {
+            // A stretched shape reaches `stretch` times further along its pull axis.
+            let reach = g.half_size * g.stretch.max_element().max(1.0);
+            let (lo, hi) = (g.center - reach - Vec2::splat(tol), g.center + reach + Vec2::splat(tol));
+            let (qlo, qhi) = (q.rect.origin, q.rect.origin + q.rect.size);
+            // Soft plates blur past their rect by their softness; only the rect has to fit.
+            qlo.x >= lo.x && qlo.y >= lo.y && qhi.x <= hi.x && qhi.y <= hi.y
+        })
+    };
+    let mut out = Vec::new();
+    for (i, layer) in layers.iter().enumerate() {
+        let Layer::Content(content) = layer else { continue };
+        for q in content.quads.iter().filter(|q| q.backing) {
+            if !inside(q) {
+                out.push(format!(
+                    "layer {i}: a backing plate at ({:.0}, {:.0}) {:.0}x{:.0} sticks out of its glass",
+                    q.rect.origin.x, q.rect.origin.y, q.rect.size.x, q.rect.size.y
+                ));
+            }
+        }
+    }
+    out
 }
 
 /// Flat mode audit: what in a painted frame is glass or imitates it. Flat mode draws solid
@@ -4912,5 +5007,108 @@ mod tests {
         scene.ui.set_visible(scene.sheet, false);
         scene.ui.animate(1.0 / 60.0);
         assert_eq!(scene.ui.sheet_cover(scene.sheet), 0.0, "closed sheets reopen as glass");
+    }
+
+    /// A glass button with a backing card at (100, 100), 120 x 48.
+    fn backed_button(ui: &mut Ui) -> NodeId {
+        let node = ui.add(
+            ui.root(),
+            Widget::container()
+                .with_background(Background::Glass(GlassLevel::Regular))
+                .with_backing(Backing::Card { paint: Paint::Surface, opacity: 0.8 })
+                .with_action(ActionId(3))
+                .with_radius(CAPSULE),
+            Style {
+                position: Position::Absolute,
+                inset: taffy::Rect { left: length(100.0), top: length(100.0), right: auto(), bottom: auto() },
+                size: Size { width: length(120.0), height: length(48.0) },
+                ..Default::default()
+            },
+        );
+        ui.layout();
+        node
+    }
+
+    fn backing_quads(layers: &[Layer<'_>]) -> Vec<Rect> {
+        layers
+            .iter()
+            .filter_map(|l| match l {
+                Layer::Content(c) => Some(c.quads.iter().filter(|q| q.backing).map(|q| q.rect)),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    #[test]
+    fn a_backing_plate_moves_with_its_glass_when_pressed_and_dragged() {
+        let mut ui = ui();
+        backed_button(&mut ui);
+        let at_rest = {
+            let mut layers = Vec::new();
+            ui.paint(&mut layers);
+            assert!(backing_violations(&layers, 1.0).is_empty());
+            backing_quads(&layers)
+        };
+        assert_eq!(at_rest.len(), 1, "the plate is painted with the glass");
+        ui.handle(UiInput::PointerMove(Vec2::new(160.0, 124.0)));
+        ui.handle(UiInput::PointerDown);
+        ui.handle(UiInput::PointerMove(Vec2::new(160.0 + 90.0, 124.0 + 30.0)));
+        for _ in 0..90 {
+            ui.animate(1.0 / 60.0);
+        }
+        let mut layers = Vec::new();
+        ui.paint(&mut layers);
+        let (shapes, _, _) = glass_and_icons(&ui);
+        let plates = backing_quads(&layers);
+        assert_eq!(plates.len(), 1);
+        // The glass has swollen and been pulled toward the pointer; the plate did the same.
+        let glass = &shapes[0];
+        assert!((plates[0].center() - glass.center).length() < 1.0, "{:?} vs {:?}", plates[0], glass.center);
+        assert!(plates[0].size.x > at_rest[0].size.x, "the plate swells with the glass");
+        assert!((glass.center - Vec2::new(160.0, 124.0)).length() > 1.0, "the glass followed the pointer");
+        let bad = backing_violations(&layers, 1.0);
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+
+    #[test]
+    fn backing_violations_finds_a_plate_left_behind() {
+        use axion_compositor::Content;
+        let glass = GlassShape::rounded_rect(Vec2::new(300.0, 200.0), Vec2::new(60.0, 24.0), 24.0);
+        let mut content = Content::default();
+        // The plate stayed where the glass was before it moved 120 px.
+        content.quads.push(
+            Quad::fill(Rect { origin: Vec2::new(120.0, 176.0), size: Vec2::new(120.0, 48.0) }, 24.0, [1.0; 4])
+                .as_backing(),
+        );
+        let layers = vec![
+            Layer::Glass { shapes: vec![glass], params: Default::default() },
+            Layer::Content(content),
+        ];
+        assert_eq!(backing_violations(&layers, 1.0).len(), 1);
+    }
+
+    #[test]
+    fn merge_violations_finds_a_group_split_over_passes() {
+        let group = Some(axion_glass::MergeGroup { id: 4, fillet: 10.0 });
+        let shape = |x: f32| GlassShape { group, ..GlassShape::circle(Vec2::new(x, 50.0), 20.0) };
+        let glass = |shapes: Vec<GlassShape>| Layer::Glass { shapes, params: Default::default() };
+        let together = vec![glass(vec![shape(10.0), shape(60.0)])];
+        assert!(merge_violations(&together).is_empty());
+        let split = vec![glass(vec![shape(10.0)]), glass(vec![shape(60.0)])];
+        assert_eq!(merge_violations(&split).len(), 1);
+    }
+
+    #[test]
+    fn plain_neighbours_carry_no_group_and_declared_ones_the_configs_fillet() {
+        let mut ui = ui();
+        let a = backed_button(&mut ui);
+        let (shapes, _, _) = glass_and_icons(&ui);
+        assert!(shapes.iter().all(|s| s.group.is_none()));
+        let group = ui.new_merge_group(Fillet::Group);
+        ui.set_merge_group(a, Some(group));
+        let (shapes, _, _) = glass_and_icons(&ui);
+        let fillet = ui.theme().config().glass.group_fillet();
+        assert_eq!(shapes[0].group.map(|g| (g.id, g.fillet)), Some((group.id, fillet)));
     }
 }
