@@ -35,6 +35,7 @@ mod engine_icons;
 mod extension_popup;
 mod extensions;
 mod extensions_popover;
+mod external_links;
 mod eye;
 mod favicon_contrast;
 mod favicons;
@@ -197,7 +198,8 @@ fn main() -> Result<()> {
     }));
     let mut app = App { options: Some(options), browser: None, error: None };
     event_loop.run_app(&mut app)?;
-    let relaunch = app.browser.as_mut().and_then(Browser::take_relaunch);
+    let mut relaunch = app.browser.as_mut().and_then(Browser::take_relaunch);
+    let inbox = app.browser.as_mut().and_then(Browser::take_inbox);
     // Dropping the browser saves everything, then shuts Chromium down; a watchdog ends the
     // process if that takes longer than `window.shutdown_timeout_ms`.
     let pending_swap = app.browser.as_ref().and_then(Browser::pending_swap);
@@ -216,6 +218,25 @@ fn main() -> Result<()> {
         tracing::debug!(path = %dir.display(), "removing the window's data failed: {e}");
     }
     tracing::info!(ms = quit_started.elapsed().as_millis() as u64, "shut down");
+    // Links other apps handed over while this window was closing: not lost, Axion starts again.
+    let late_urls = inbox.map(instance::Inbox::close_and_drain).unwrap_or_default();
+    if !late_urls.is_empty() {
+        tracing::info!(count = late_urls.len(), "opening links that arrived while quitting");
+        match &mut relaunch {
+            Some(relaunch) => relaunch.urls.extend(late_urls),
+            None if !args.iter().any(|a| a.starts_with("--capture=")) => {
+                match axion_update::install::current_exe() {
+                    Some(exe) => {
+                        if let Err(e) = std::process::Command::new(exe).args(&late_urls).spawn() {
+                            tracing::error!("starting Axion for the late links failed: {e}");
+                        }
+                    }
+                    None => tracing::error!("finding Axion's executable failed"),
+                }
+            }
+            None => {}
+        }
+    }
     // Switching accounts or finishing an update: Axion starts again.
     if let Some(relaunch) = relaunch {
         relaunch.spawn()?;

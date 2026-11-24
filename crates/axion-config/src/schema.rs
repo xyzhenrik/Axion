@@ -21,6 +21,7 @@ pub struct Config {
     pub shields: Shields,
     pub network: Network,
     pub tabs: Tabs,
+    pub links: Links,
     pub media: Media,
     pub hardware: Hardware,
     pub playlist: Playlist,
@@ -2478,6 +2479,29 @@ impl Network {
     }
 }
 
+/// Links that arrive from other apps (`xdg-open`, `axion URL`, the default-browser handler).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Links {
+    /// When a link comes from another app while Axion is open: in a new window, or as a new tab
+    /// of the existing one. (Axion has one window per account: where it cannot open one, the
+    /// link opens as a tab and the window is raised.)
+    pub external_in_new_window: ExternalInNewWindow,
+}
+
+/// When a link from another app gets a window of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExternalInNewWindow {
+    /// Only while the existing window is fullscreen, so the link shows next to what is playing.
+    #[default]
+    FullscreenOnly,
+    /// Always.
+    Always,
+    /// Never: always a new tab of the existing window.
+    Never,
+}
+
 /// Tab lifecycle and memory.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -3181,6 +3205,16 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn external_links_setting_reads_from_toml() {
+        let c: super::Config = toml::from_str("[links]\nexternal_in_new_window = \"always\"\n").unwrap();
+        assert_eq!(c.links.external_in_new_window, super::ExternalInNewWindow::Always);
+        let c: super::Config = toml::from_str("[links]\nexternal_in_new_window = \"never\"\n").unwrap();
+        assert_eq!(c.links.external_in_new_window, super::ExternalInNewWindow::Never);
+        let c: super::Config = toml::from_str("").unwrap();
+        assert_eq!(c.links.external_in_new_window, super::ExternalInNewWindow::FullscreenOnly);
+    }
+
     #[test]
     fn old_keep_widths_key_still_loads() {
         let c: super::Config = toml::from_str("[tabs]\nkeep_widths_while_closing = true\n").unwrap();

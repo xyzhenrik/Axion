@@ -692,6 +692,7 @@ impl Browser {
                 focus: focus_allowed(),
                 new_window: config.general.launch_new_window
                     || (options.urls.is_empty() && config.general.launch_empty_new_window),
+                token: crate::instance::Request::token_from_env(),
             };
             match crate::instance::claim(&account_paths.profile, &request, options.waker.clone()) {
                 Ok(crate::instance::Claim::Primary(inbox)) => Some(inbox),
@@ -916,7 +917,7 @@ impl Browser {
                 on_relaunch: single.as_ref().map(|inbox| {
                     let push = inbox.pusher(options.waker.clone());
                     axion_engine::cef::RelaunchHandler::new(move |urls| {
-                        push(crate::instance::Request { urls, focus: true, new_window: false });
+                        push(crate::instance::Request { urls, focus: true, new_window: false, token: None });
                     })
                 }),
             },
@@ -1671,7 +1672,7 @@ impl Browser {
                 }
                 self.edit_address();
             }
-            Action::NewWindow => self.open_new_window(&[]),
+            Action::NewWindow => self.open_new_window(&[], None),
             Action::CloseTab => self.close_tab(self.tabs.active_index()),
             Action::ReopenClosedTab => {
                 if let Some(url) = self.tabs.pop_closed()
@@ -2086,6 +2087,7 @@ impl Browser {
             capture,
             exe: None,
             swap: self.updater.pending_swap(),
+            urls: Vec::new(),
         });
         self.capture = None;
         // The next start of a plain `axion` opens it too.
@@ -2120,7 +2122,7 @@ impl Browser {
 
     /// Opens a new Axion window (a process of its own, see `crate::instance`) showing `urls`
     /// (the homepage without any).
-    fn open_new_window(&mut self, urls: &[String]) {
+    fn open_new_window(&mut self, urls: &[String], token: Option<&str>) {
         // A window that fills the screen (fullscreen, maximized, tiled to the monitor) must not
         // hand that size on: the new one is an ordinary window of the default size.
         let inner = self.window.inner_size();
@@ -2134,7 +2136,7 @@ impl Browser {
             (s.width, s.height)
         });
         let args = crate::instance::new_window_args(&self.account_id, size, urls);
-        if let Err(e) = crate::instance::spawn_window(&args) {
+        if let Err(e) = crate::instance::spawn_window(&args, token) {
             tracing::error!("opening a new window failed: {e}");
         }
     }
@@ -4803,7 +4805,7 @@ impl Browser {
             return;
         }
         tracing::info!(%url, "a tab dragged out of the window opens in a new window");
-        self.open_new_window(std::slice::from_ref(&url));
+        self.open_new_window(std::slice::from_ref(&url), None);
         if let Some(index) = self.tabs.index_of(view) {
             self.close_tab(index);
         }
@@ -4811,38 +4813,63 @@ impl Browser {
     }
 
     /// Opens what other launches of Axion on this profile handed over: their URLs in new tabs
-    /// (the first one shown), and the window brought to the front (not in test runs).
+    /// (the first one shown, always in the normal tab group), and the window brought to the
+    /// front, un-minimized (not in test runs). While the window is quitting the requests stay
+    /// queued: `take_inbox` hands them to `main`, which starts Axion again for them.
     fn open_forwarded_launches(&mut self) {
+        if self.wants_exit() {
+            return;
+        }
         let Some(inbox) = &self.launches else { return };
         let requests = inbox.drain();
         for request in requests {
-            // Fullscreen is left alone: a link from elsewhere gets a window of its own.
-            let fullscreen = self.window.fullscreen().is_some() || self.chrome.page_fullscreen();
-            let window = if request.urls.is_empty() {
+            let urls: Vec<String> =
+                request.urls.iter().filter(|u| crate::external_links::is_openable(u)).cloned().collect();
+            let fullscreen = self.window.fullscreen().is_some()
+                || self.chrome.page_fullscreen()
+                || self.playlist.fullscreen;
+            let policy = crate::external_links::effective_policy(
+                self.config.links.external_in_new_window,
+                self.config.general.fullscreen_link_new_window,
+            );
+            let window = if urls.is_empty() {
                 request.new_window
             } else {
-                request.new_window || (fullscreen && self.config.general.fullscreen_link_new_window)
+                request.new_window
+                    || crate::external_links::placement(policy, fullscreen)
+                        == crate::external_links::Placement::NewWindow
             };
             if window {
-                tracing::info!(urls = request.urls.len(), "opening a new window for another launch");
-                self.open_new_window(&request.urls);
+                tracing::info!(urls = urls.len(), "opening a new window for another launch");
+                self.open_new_window(&urls, request.token.as_deref());
                 self.request_redraw();
                 continue;
             }
-            let mut first = true;
-            for url in request.urls.iter().filter(|u| !u.trim().is_empty()) {
-                tracing::info!(%url, "opening a URL handed over by another launch");
-                if let Err(e) = self.open_tab(url, first) {
-                    tracing::warn!(%url, "could not open the URL of another launch: {e:#}");
+            if !urls.is_empty() {
+                // A link is never opened as a (locked) private tab.
+                if self.private_mode {
+                    self.toggle_private_mode();
                 }
-                first = false;
+                let mut first = true;
+                for url in &urls {
+                    tracing::info!(%url, "opening a URL handed over by another launch");
+                    if let Err(e) = self.open_tab(url, first) {
+                        tracing::warn!(%url, "could not open the URL of another launch: {e:#}");
+                    }
+                    first = false;
+                }
             }
             if request.focus && focus_allowed() {
-                self.window.set_minimized(false);
-                self.window.focus_window();
+                crate::platform::activation::raise(&self.window, request.token.as_deref());
             }
             self.request_redraw();
         }
+    }
+
+    /// The instance socket, for `main` to close once everything has shut down (see
+    /// `instance::Inbox::close_and_drain`).
+    pub fn take_inbox(&mut self) -> Option<crate::instance::Inbox> {
+        self.launches.take()
     }
 
     /// What the perf log reports about the window and pages (`AXION_PERF_LOG`).
@@ -6156,6 +6183,7 @@ impl Browser {
             capture: None,
             exe: Some(exe),
             swap: self.updater.pending_swap(),
+            urls: Vec::new(),
         });
         tracing::info!("relaunching into the updated Axion");
     }

@@ -350,6 +350,8 @@ pub struct Relaunch {
     /// A tarball update that was unpacked next to the installation: swapped in right before the
     /// new process starts (Chromium has shut down, so nothing reads the old files any more).
     pub swap: Option<axion_update::Staged>,
+    /// Links other apps handed to this window while it was quitting: the new process opens them.
+    pub urls: Vec<String>,
 }
 
 impl Relaunch {
@@ -367,6 +369,7 @@ impl Relaunch {
         if let Some(path) = &self.capture {
             args.push(format!("--capture={}", path.display()));
         }
+        args.extend(self.urls.iter().filter(|u| crate::external_links::is_openable(u)).cloned());
         args
     }
 
@@ -409,6 +412,7 @@ mod tests {
             capture: Some(PathBuf::from("/tmp/x.png")),
             exe: None,
             swap: None,
+            urls: vec!["https://a.example/".into(), "--evil".into()],
         };
         assert_eq!(
             relaunch.args(),
@@ -417,10 +421,12 @@ mod tests {
                 "--size=1440x900",
                 "--position=10,-20",
                 "--maximized",
-                "--capture=/tmp/x.png"
+                "--capture=/tmp/x.png",
+                "https://a.example/"
             ]
         );
-        let plain = Relaunch { position: None, maximized: false, capture: None, ..relaunch };
+        let plain =
+            Relaunch { position: None, maximized: false, capture: None, urls: Vec::new(), ..relaunch };
         assert_eq!(plain.args(), ["--account=1a2b3c4d", "--size=1440x900"]);
     }
 }
