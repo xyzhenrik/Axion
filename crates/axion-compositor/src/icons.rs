@@ -153,8 +153,11 @@ pub(crate) fn rasterize(request: RasterizeCustomGlyphRequest) -> Option<Rasteriz
 mod tests {
     use super::*;
 
-    /// Perpendicular gap (24-unit box) between the two triangles of the zoom and restore glyphs.
-    const WINDOW_GLYPH_GAP: f32 = 2.7;
+    /// Perpendicular gap (24-unit box) between the two triangles' outlines (before the rounding
+    /// stroke eats 2 * 2.2 of it) of the zoom and restore glyphs.
+    const WINDOW_GLYPH_GAP: f32 = 8.79;
+    /// Perpendicular distance between the two right-angle tips of the restore glyph's outlines.
+    const RESTORE_TIP_GAP: f32 = 5.6;
 
     /// Vertices of the triangles of a window glyph path (commands M, L, H, h, l, z only).
     fn triangles(icon: Icon) -> Vec<Vec<(f32, f32)>> {
@@ -232,8 +235,8 @@ mod tests {
     fn window_glyph_gaps_match_and_are_centred() {
         let (zoom_gap, zoom_c) = gap_and_centre(Icon::ZoomArrows, false);
         let (restore_gap, restore_c) = gap_and_centre(Icon::RestoreArrows, true);
-        assert!((zoom_gap - restore_gap).abs() < 0.01, "{zoom_gap} vs {restore_gap}");
         assert!((zoom_gap - WINDOW_GLYPH_GAP).abs() < 0.01, "{zoom_gap}");
+        assert!((restore_gap - RESTORE_TIP_GAP).abs() < 0.01, "{restore_gap}");
         for c in [zoom_c, restore_c] {
             assert!((c.0 - 12.0).abs() < 0.01 && (c.1 - 12.0).abs() < 0.01, "{c:?}");
         }

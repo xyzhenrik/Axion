@@ -17,6 +17,8 @@ use winit::window::{CursorIcon, ResizeDirection};
 const PRESSED_DARKEN: f32 = 0.78;
 /// How much darker the ring around a light is than its disc.
 const RING_DARKEN: f32 = 0.78;
+/// How much darker a light is while the pointer is over the lights.
+const HOVER_DARKEN: f32 = 0.94;
 
 /// The colours the lights are drawn in (`window.light_*`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,8 +32,6 @@ pub struct LightColors {
     pub zoom_glyph: Color,
     /// An extra shade multiplied into the glyph colours.
     pub glyph: Color,
-    /// The tint of the glass capsule around the three.
-    pub pill: Color,
 }
 
 impl LightColors {
@@ -46,7 +46,6 @@ impl LightColors {
             minimize_glyph: w.light_minimize_glyph,
             zoom_glyph: w.light_zoom_glyph,
             glyph: w.light_glyph,
-            pill: w.light_pill,
         }
     }
 }
@@ -62,12 +61,6 @@ pub enum Light {
 impl Light {
     /// In the order they sit in (left to right).
     pub const ALL: [Light; 3] = [Light::Close, Light::Minimize, Light::Zoom];
-
-    /// The order they are built in, left to right: on the left close, minimize, zoom; on the
-    /// right it is mirrored (zoom, minimize, close), so close always sits at the window's edge.
-    pub fn order(right: bool) -> [Light; 3] {
-        if right { [Light::Zoom, Light::Minimize, Light::Close] } else { Self::ALL }
-    }
 
     pub fn index(self) -> usize {
         match self {
@@ -156,11 +149,6 @@ impl LightsState {
         *self != before
     }
 
-    /// The light under the pointer, if any.
-    pub fn hovered(&self) -> Option<Light> {
-        self.hovered
-    }
-
     /// The glyphs show on all three lights while the pointer is over any of them.
     pub fn glyphs_shown(&self) -> bool {
         self.hovered.is_some()
@@ -172,7 +160,13 @@ impl LightsState {
     pub fn look(&self, light: Light, colors: &LightColors) -> LightLook {
         let coloured = self.focused || self.hovered.is_some();
         let base = if coloured { light.color(colors) } else { colors.unfocused };
-        let color = if self.pressed == Some(light) { darken(base, PRESSED_DARKEN) } else { base };
+        let color = if self.pressed == Some(light) {
+            darken(base, PRESSED_DARKEN)
+        } else if self.hovered.is_some() {
+            darken(base, HOVER_DARKEN)
+        } else {
+            base
+        };
         let glyph = match light {
             Light::Close => Icon::WindowClose,
             Light::Minimize => Icon::WindowMinimize,
@@ -201,14 +195,14 @@ fn darken(color: Color, by: f32) -> Color {
     Color::rgb(scale(color.r) << 16 | scale(color.g) << 8 | scale(color.b))
 }
 
-/// The capsule of three lights: `3 * size + 2 * gap` plus the padding on both sides.
-pub fn lights_width(size: f32, gap: f32, padding: f32) -> f32 {
-    3.0 * size + 2.0 * gap + 2.0 * padding
+/// The row of three lights: `3 * size + 2 * gap`.
+pub fn lights_width(size: f32, gap: f32) -> f32 {
+    3.0 * size + 2.0 * gap
 }
 
 /// How much of the toolbar's left end the lights take, with the gap to the group next to them.
-pub fn lights_inset(size: f32, gap: f32, padding: f32, margin: f32) -> f32 {
-    lights_width(size, gap, padding) + margin
+pub fn lights_inset(size: f32, gap: f32, margin: f32) -> f32 {
+    lights_width(size, gap) + margin
 }
 
 /// Whether the lights are drawn at all: only with custom decorations, and never in fullscreen.
@@ -357,24 +351,23 @@ mod tests {
 
     #[test]
     fn the_lights_take_room_from_the_toolbar() {
-        assert_eq!(lights_width(16.0, 8.0, 6.0), 76.0);
-        assert_eq!(lights_inset(16.0, 8.0, 6.0, 14.0), 90.0);
+        assert_eq!(lights_width(16.0, 8.0), 64.0);
+        assert_eq!(lights_inset(16.0, 8.0, 14.0), 78.0);
         let c = Config::default();
         assert_eq!(
             lights_inset(
                 c.layout.traffic_light_size,
                 c.layout.traffic_light_gap,
-                c.layout.traffic_light_pill_padding,
                 c.layout.traffic_light_margin
             ),
-            3.0 * 18.0 + 2.0 * 6.5 + 2.0 * 6.0 + 14.0
+            3.0 * 16.0 + 2.0 * 8.0 + 14.0
         );
     }
 
     #[test]
-    fn right_side_lights_are_mirrored() {
-        assert_eq!(Light::order(false), [Light::Close, Light::Minimize, Light::Zoom]);
-        assert_eq!(Light::order(true), [Light::Zoom, Light::Minimize, Light::Close]);
+    fn the_lights_are_red_yellow_green_left_to_right_on_either_side() {
+        // One order, never mirrored: `controls_side` moves the row, not its order.
+        assert_eq!(Light::ALL, [Light::Close, Light::Minimize, Light::Zoom]);
     }
 
     #[test]
@@ -426,7 +419,7 @@ mod tests {
         assert!(s.set_pressed(Some(Light::Close)));
         let held = s.look(Light::Close, &c).color;
         assert!(held.r < red.r, "darker while held");
-        assert_eq!(s.look(Light::Minimize, &c).color, yellow, "the others stay as they are");
+        assert_ne!(s.look(Light::Minimize, &c).color, yellow, "the others only darken on hover");
         // The pointer slides off the held light: the press is over.
         assert!(s.set_hovered(Some(Light::Zoom)));
         assert!(s.look(Light::Close, &c).color.r > held.r, "released");

@@ -551,10 +551,10 @@ impl Icon {
             (Icon::X, Weight::Regular) => Shape::Fill(GlyphPath { d: "M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z", even_odd: false }),
             (Icon::X, Weight::Bold) => Shape::Fill(GlyphPath { d: "M208.49,191.51a12,12,0,0,1-17,17L128,145,64.49,208.49a12,12,0,0,1-17-17L111,128,47.51,64.49a12,12,0,0,1,17-17L128,111l63.51-63.52a12,12,0,0,1,17,17L145,128Z", even_odd: false }),
             (Icon::X, Weight::Fill) => Shape::Fill(GlyphPath { d: "M208,32H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM181.66,170.34a8,8,0,0,1-11.32,11.32L128,139.31,85.66,181.66a8,8,0,0,1-11.32-11.32L116.69,128,74.34,85.66A8,8,0,0,1,85.66,74.34L128,116.69l42.34-42.35a8,8,0,0,1,11.32,11.32L139.31,128Z", even_odd: false }),
-            (Icon::ZoomArrows, _) => Shape::Solid { d: "M6.245 6.245h9.6L6.245 15.845zM17.755 17.755H8.155l9.6-9.6z", rounding: 2.0 },
-            (Icon::RestoreArrows, _) => Shape::Solid { d: "M11.0455 11.0455H1.4455l9.6-9.6zM12.9545 12.9545h9.6l-9.6 9.6z", rounding: 2.0 },
-            (Icon::WindowClose, _) => Shape::Stroke { d: "M6.65 6.65 17.35 17.35M17.35 6.65 6.65 17.35", width: 4.0 },
-            (Icon::WindowMinimize, _) => Shape::Stroke { d: "M7.2 12h9.6", width: 4.0 },
+            (Icon::ZoomArrows, _) => Shape::Solid { d: "M4.05 4.05h9.68L4.05 13.73zM19.95 19.95H10.27l9.68-9.68z", rounding: 4.4 },
+            (Icon::RestoreArrows, _) => Shape::Solid { d: "M10.02 10.02H3.15l6.87-6.87zM13.98 13.98h6.87l-6.87 6.87z", rounding: 2.6 },
+            (Icon::WindowClose, _) => Shape::Stroke { d: "M4.85 4.85 19.15 19.15M19.15 4.85 4.85 19.15", width: 4.2 },
+            (Icon::WindowMinimize, _) => Shape::Stroke { d: "M4.925 12h14.15", width: 4.6 },
         }
     }
 }
