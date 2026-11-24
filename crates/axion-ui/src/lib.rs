@@ -49,7 +49,7 @@ const TOGGLE_INSET: f32 = 2.5;
 const SWITCH_ON: [f32; 4] = [0.204, 0.780, 0.349, 1.0];
 const TOGGLE_KNOB_ASPECT: f32 = 1.55;
 /// A held knob's lens, relative to the knob (width, height).
-const LENS_GROWTH: Vec2 = Vec2::new(1.45, 1.5);
+const LENS_GROWTH: Vec2 = Vec2::new(1.5, 1.5);
 /// How much a fast-moving lens stretches along its motion.
 const LENS_SQUASH: f32 = 0.012;
 /// A moving lens stretches up to this many times `glass.squash`.
@@ -1543,7 +1543,18 @@ impl Ui {
     /// The knob state of a switch or slider, created at `pos` if it isn't animating yet.
     fn knob(&mut self, node: NodeId, pos: f32) -> &mut Knob {
         let spring = self.knob_spring();
-        self.knobs.entry(node).or_insert_with(|| Knob::new(pos, spring))
+        let feel = self.theme.config().motion.feel;
+        let speed = self.theme.config().motion.speed;
+        let (lens_in, lens_out) = if self.theme.config().glass.reduce_motion {
+            (spring, spring)
+        } else {
+            let critical = |ms: f32| Spring::new(axion_config::Feel::response_for(ms) * speed, 1.0);
+            (critical(feel.lens_in_ms), critical(feel.lens_out_ms))
+        };
+        let knob = self.knobs.entry(node).or_insert_with(|| Knob::new(pos, spring));
+        knob.lens_in = lens_in;
+        knob.lens_out = lens_out;
+        knob
     }
 
     fn knob_spring(&self) -> Spring {
@@ -5195,5 +5206,86 @@ mod tests {
         let (shapes, _, _) = glass_and_icons(&ui);
         let fillet = ui.theme().config().glass.group_fillet();
         assert_eq!(shapes[0].group.map(|g| (g.id, g.fillet)), Some((group.id, fillet)));
+    }
+
+    /// A glass button at (100, 100), `w` x 40, with an action.
+    fn glass_button(ui: &mut Ui, w: f32, in_place: bool) -> NodeId {
+        let mut widget = Widget::container()
+            .with_background(Background::Glass(GlassLevel::Regular))
+            .with_action(ActionId(5))
+            .with_radius(CAPSULE);
+        if in_place {
+            widget = widget.pressing_in_place();
+        }
+        let node = ui.add(
+            ui.root(),
+            widget,
+            Style {
+                position: Position::Absolute,
+                inset: taffy::Rect { left: length(100.0), top: length(100.0), right: auto(), bottom: auto() },
+                size: Size { width: length(w), height: length(40.0) },
+                ..Default::default()
+            },
+        );
+        ui.layout();
+        node
+    }
+
+    #[test]
+    fn a_round_button_grows_on_hover_swells_on_press_and_never_overshoots() {
+        let feel = axion_config::Config::default().motion.feel;
+        let mut ui = ui();
+        glass_button(&mut ui, 40.0, false);
+        ui.handle(UiInput::PointerMove(Vec2::new(120.0, 120.0)));
+        for _ in 0..60 {
+            ui.animate(1.0 / 120.0);
+        }
+        let hover = glass_and_icons(&ui).0[0].half_size.x / 20.0;
+        assert!((hover - feel.hover_scale).abs() < 0.02, "hover {hover}");
+        let glow = glass_and_icons(&ui).0[0].glow;
+        assert!(glow > 0.0, "the glass brightens on hover");
+        ui.handle(UiInput::PointerDown);
+        let mut peak: f32 = 0.0;
+        let mut at_95ms = 0.0;
+        for i in 1..=120 {
+            ui.animate(1.0 / 120.0);
+            let scale = glass_and_icons(&ui).0[0].half_size.x / 20.0;
+            peak = peak.max(scale);
+            if i == 12 {
+                at_95ms = scale;
+            }
+        }
+        // x1.38 within ~95 ms, never past it (critically damped: no overshoot).
+        assert!(peak <= feel.press_round_scale + 0.005, "overshoot: {peak}");
+        assert!(at_95ms > 1.0 + (feel.press_round_scale - 1.0) * 0.9, "{at_95ms}");
+        ui.handle(UiInput::PointerUp);
+        for _ in 0..120 {
+            ui.animate(1.0 / 120.0);
+        }
+        let _ = ui.handle(UiInput::PointerMove(Vec2::new(600.0, 500.0)));
+        for _ in 0..120 {
+            ui.animate(1.0 / 120.0);
+        }
+        let rest = glass_and_icons(&ui).0[0].half_size.x / 20.0;
+        assert!((rest - 1.0).abs() < 0.01, "back to rest: {rest}");
+    }
+
+    #[test]
+    fn a_long_pill_pressed_in_place_grows_but_neither_follows_nor_stretches() {
+        let mut ui = ui();
+        glass_button(&mut ui, 300.0, true);
+        ui.handle(UiInput::PointerMove(Vec2::new(250.0, 120.0)));
+        ui.handle(UiInput::PointerDown);
+        ui.handle(UiInput::PointerMove(Vec2::new(250.0 + 90.0, 120.0 + 40.0)));
+        for _ in 0..240 {
+            ui.animate(1.0 / 120.0);
+        }
+        let shape = glass_and_icons(&ui).0[0];
+        assert!((shape.center - Vec2::new(250.0, 120.0)).length() < 0.01, "stays put: {:?}", shape.center);
+        assert_eq!(shape.stretch, Vec2::ONE, "no stretch");
+        let grown = shape.half_size.x / 150.0;
+        assert!(
+            grown > 1.04 && grown <= axion_config::Config::default().motion.feel.press_pill_scale + 0.005
+        );
     }
 }
