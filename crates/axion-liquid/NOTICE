@@ -1,0 +1,24 @@
+axion-liquid: attribution for ideas and formulas re-derived in WGSL
+
+The glass shader (src/shaders/glass.wgsl) was extended in WP2 with techniques described by the
+projects below. No source code was copied: formulas and parameter ideas were re-derived for
+Axion's own signed-distance layout (squircle SDF, explicit union groups, Apple-kit tone mapping).
+
+* iyinchao/liquid-glass-studio (MIT, Copyright (c) 2024 Charles Yin)
+  Fresnel edge band as a power of the normalised edge distance, with a lightness lift;
+  contour-phase highlight on both opposite sides of the contour; refraction edge factor with a
+  limited bevel thickness. Used for: Material::fresnel / fresnel_width, glint direction weights,
+  Material::bevel_max.
+
+* ybouane/liquidglass (MIT per its README and package.json; no LICENSE file)
+  Biconvex dual-surface refraction and dome (plano-convex) magnification, bevel height profile,
+  two-term (outer + contact) shadow, edge-weighted sharpness. Used for: Material::dual_surface,
+  Material::magnify, Material::contact_shadow, Material::edge_clarity.
+
+* whynotmake-it/flutter_liquid_glass (Apache-2.0, Copyright (c) Tim Lehmann)
+  Glint recolouring in a perceptual space (lightness lift, chroma gain) and the idea of a
+  near-white specular tinted by the backdrop. Used for: Material::glint_lift / glint_chroma.
+
+* Inigo Quilez, "smooth minimum" (polynomial smin functions): the cubic blend in smin_w().
+
+The vendored liquid-rust base keeps its own MIT OR Apache-2.0 licence (LICENSE-MIT, LICENSE-APACHE).

@@ -144,7 +144,35 @@ pub struct Material {
     pub saturation: f32,
     /// ... adaptive glass moves from `saturation` to this as it gets thicker.
     pub thick_saturation: f32,
+    /// Lens magnification: how much larger the content looks at the centre (`0` none, `0.3` the
+    /// pressed knob's lens). The magnification fades out across the bevel, where refraction takes
+    /// over, so a lens shows a calm, enlarged centre and strongly bent edges.
+    pub magnify: f32,
+    /// Largest bevel width as a fraction of the shape's half size, so a small shape keeps a narrow
+    /// edge band and a calm centre instead of bending everything (`0.5` = at most half way in).
+    pub bevel_max: f32,
+    /// How much of the frost the edge band loses, `0..=1`: the bent edge stays crisp while the
+    /// centre stays frosted, which is what makes the refraction readable on regular glass.
+    pub edge_clarity: f32,
+    /// Exit-surface refraction, `0..=1`: a second, wider bend as the ray leaves the glass
+    /// (biconvex lens). Stronger bend and a softer inner transition, for clear glass and lenses.
+    pub dual_surface: f32,
+    /// Soft Fresnel brightening along the silhouette, `0..=1`: a luminous edge band that is
+    /// strongest on the lit sides and keeps dark glass readable against a dark page.
+    pub fresnel: f32,
+    /// Width of that band in points.
+    pub fresnel_width: f32,
+    /// How far the specular glint moves toward white in perceptual (OKLab) lightness, `0..=1`:
+    /// `0` keeps the backdrop's lightness, `1` is pure white.
+    pub glint_lift: f32,
+    /// How much of the backdrop's chroma the glint keeps (`1` all of it, `0` a white glint).
+    pub glint_chroma: f32,
+    /// Tight contact shadow right under the edge; [`Material::shadow`] is the wide term.
+    pub contact_shadow: Shadow,
 }
+
+/// Defaults of the WP2 terms shared by the presets.
+const FRESNEL_WIDTH: f32 = 6.0;
 
 impl Material {
     /// `Glass.regular`: adaptive glass for bars, buttons, menus and anything with text.
@@ -160,7 +188,7 @@ impl Material {
             rim_shade: 0.05,
             hairline: 0.0,
             edge: 0.2,
-            shadow: Shadow { offset_y: 8.0, blur: 15.0, opacity: 0.06 },
+            shadow: Shadow { offset_y: 8.0, blur: 18.0, opacity: 0.09 },
             light_tone: Tone {
                 lift: 0.0,
                 luminance: 0.92,
@@ -182,6 +210,15 @@ impl Material {
             dim: 0.0,
             saturation: 1.0,
             thick_saturation: THICK_SATURATION,
+            magnify: 0.0,
+            bevel_max: 0.5,
+            edge_clarity: 0.5,
+            dual_surface: 0.0,
+            fresnel: 0.5,
+            fresnel_width: FRESNEL_WIDTH,
+            glint_lift: 0.7,
+            glint_chroma: 0.45,
+            contact_shadow: Shadow { offset_y: 1.0, blur: 3.0, opacity: 0.10 },
         }
     }
 
@@ -215,6 +252,44 @@ impl Material {
             dim: 0.0,
             saturation: 1.0,
             thick_saturation: 1.0,
+            magnify: 0.0,
+            bevel_max: 0.5,
+            edge_clarity: 0.7,
+            dual_surface: 0.35,
+            fresnel: 0.6,
+            fresnel_width: FRESNEL_WIDTH,
+            glint_lift: 0.7,
+            glint_chroma: 0.45,
+            contact_shadow: Shadow { offset_y: 1.0, blur: 3.0, opacity: 0.05 },
+        }
+    }
+
+    /// The pressed knob's lens: clear, nearly unfrosted glass that magnifies what is under its
+    /// centre and bends its edges strongly. A [`Glass::lens`](crate::Glass::lens) fades toward
+    /// this look as it lifts out of its track.
+    pub const fn lens() -> Self {
+        let tone = Tone {
+            lift: 0.02,
+            luminance: 1.0,
+            luminance_mix: 0.0,
+            lighten: 0.0,
+            darken_to: 1.0,
+            darken: 0.0,
+        };
+        Self {
+            frost: 1.0,
+            refraction: 0.85,
+            specular: 0.5,
+            rim_shade: 0.04,
+            magnify: 0.3,
+            edge_clarity: 0.9,
+            dual_surface: 0.5,
+            fresnel: 0.7,
+            light_tone: tone,
+            dark_tone: tone,
+            shadow: Shadow { offset_y: 8.0, blur: 15.0, opacity: 0.1 },
+            contact_shadow: Shadow { offset_y: 1.0, blur: 3.0, opacity: 0.08 },
+            ..Self::clear()
         }
     }
 
@@ -266,6 +341,15 @@ impl Material {
             dim: 0.0,
             saturation: 1.0,
             thick_saturation: 1.0,
+            magnify: 0.0,
+            bevel_max: 0.5,
+            edge_clarity: 0.0,
+            dual_surface: 0.0,
+            fresnel: 0.0,
+            fresnel_width: FRESNEL_WIDTH,
+            glint_lift: 0.0,
+            glint_chroma: 1.0,
+            contact_shadow: Shadow { offset_y: 0.0, blur: 0.0, opacity: 0.0 },
         }
     }
 
@@ -324,6 +408,19 @@ impl Material {
             dim: f(self.dim, to.dim),
             saturation: f(self.saturation, to.saturation),
             thick_saturation: f(self.thick_saturation, to.thick_saturation),
+            magnify: f(self.magnify, to.magnify),
+            bevel_max: f(self.bevel_max, to.bevel_max),
+            edge_clarity: f(self.edge_clarity, to.edge_clarity),
+            dual_surface: f(self.dual_surface, to.dual_surface),
+            fresnel: f(self.fresnel, to.fresnel),
+            fresnel_width: f(self.fresnel_width, to.fresnel_width),
+            glint_lift: f(self.glint_lift, to.glint_lift),
+            glint_chroma: f(self.glint_chroma, to.glint_chroma),
+            contact_shadow: Shadow {
+                offset_y: f(self.contact_shadow.offset_y, to.contact_shadow.offset_y),
+                blur: f(self.contact_shadow.blur, to.contact_shadow.blur),
+                opacity: f(self.contact_shadow.opacity, to.contact_shadow.opacity),
+            },
         }
     }
 }
@@ -457,6 +554,8 @@ impl Material {
             m.specular -= 0.05 * tau;
             m.shadow.blur += 33.0 * tau;
             m.shadow.opacity += 0.19 * tau;
+            m.contact_shadow.opacity += 0.04 * tau;
+            m.contact_shadow.blur += 2.0 * tau;
             // Colour drains from the frost sooner than the glass thickens otherwise: a menu is
             // panel-sized long before it is 320 pt.
             let drain = smoothstep(DRAIN_FROM, DRAIN_TO, min_side);

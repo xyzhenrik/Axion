@@ -7,6 +7,7 @@
 //!   --list             print the scene names and exit
 //!   --zoom=X,Y,W,H,K   also write NAME_zoom.png: that pixel region, enlarged K times (nearest)
 //!   --sheet=FILE       also tile the rendered scenes into one contact sheet (3 per row)
+//!   --compare=DIR      with --sheet: put DIR/NAME.png (a earlier run) left of each new picture, 2 per row
 //!   --bench            GPU time per scene at 2560 x 1440 (median of 60 frames, ms) instead of PNGs
 //!   --bench-frames=N   frames per bench measurement
 //! AXION_GPU=high|low|<adapter name>   picks the graphics card (low = the integrated GPU budget case)
@@ -29,7 +30,7 @@ use lab::{Backdrop, Gpu, Picture};
 
 fn main() {
     let mut out = PathBuf::from("target/glass-lab");
-    let (mut only, mut zoom, mut sheet) = (String::new(), None, None);
+    let (mut only, mut zoom, mut sheet, mut compare) = (String::new(), None, None, None::<PathBuf>);
     let (mut list, mut bench, mut frames) = (false, false, 60usize);
     for arg in std::env::args().skip(1) {
         if let Some(v) = arg.strip_prefix("--out=") {
@@ -43,6 +44,8 @@ fn main() {
             }
         } else if let Some(v) = arg.strip_prefix("--sheet=") {
             sheet = Some(PathBuf::from(v));
+        } else if let Some(v) = arg.strip_prefix("--compare=") {
+            compare = Some(PathBuf::from(v));
         } else if let Some(v) = arg.strip_prefix("--bench-frames=") {
             frames = v.parse().unwrap_or(frames);
         } else if arg == "--list" {
@@ -76,10 +79,18 @@ fn main() {
             zoomed(&picture, (x, y, w, h), k).save(&out.join(format!("{}_zoom.png", case.name)));
         }
         println!("{}", case.name);
+        if let Some(dir) = &compare {
+            let before = Picture::load(&dir.join(format!("{}.png", case.name)));
+            pictures.push(before.unwrap_or_else(|| Picture {
+                width: picture.width,
+                height: picture.height,
+                rgba: vec![24; picture.rgba.len()],
+            }));
+        }
         pictures.push(picture);
     }
     if let Some(path) = sheet {
-        contact_sheet(&pictures).save(&path);
+        contact_sheet(&pictures, if compare.is_some() { 2 } else { 3 }).save(&path);
     }
 }
 
@@ -96,9 +107,9 @@ fn zoomed(p: &Picture, (x, y, w, h): (u32, u32, u32, u32), k: u32) -> Picture {
     Picture { width: w * k, height: h * k, rgba }
 }
 
-fn contact_sheet(pictures: &[Picture]) -> Picture {
+fn contact_sheet(pictures: &[Picture], cols: u32) -> Picture {
     let Some(first) = pictures.first() else { return Picture { width: 1, height: 1, rgba: vec![0; 4] } };
-    let (cols, gap) = (3u32, 4u32);
+    let gap = 4u32;
     let rows = (pictures.len() as u32).div_ceil(cols);
     let (w, h) = (cols * (first.width + gap), rows * (first.height + gap));
     let mut rgba = vec![24u8; (4 * w * h) as usize];
