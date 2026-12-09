@@ -147,9 +147,52 @@ impl<'a> ImageDraw<'a> {
     }
 }
 
+/// How labels and icons blend into the glass below them: the kit's vibrancy contract. Light ink
+/// on dark glass adds to it (plus-lighter), dark ink on light glass multiplies it (plus-darker),
+/// so text keeps the colour and lightness of what is behind it instead of covering it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Blend {
+    /// Ordinary alpha blending.
+    #[default]
+    Normal,
+    /// `dst + src · alpha` (the glyph shader premultiplies): for light labels on a dark face.
+    PlusLighter,
+    /// `dst · (1 - alpha + src · alpha)`: for dark labels on a light face.
+    PlusDarker,
+}
+
+impl Blend {
+    fn state(self) -> wgpu::BlendState {
+        let keep_alpha = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let color = |src_factor, dst_factor| wgpu::BlendComponent {
+            src_factor,
+            dst_factor,
+            operation: wgpu::BlendOperation::Add,
+        };
+        match self {
+            Blend::Normal => wgpu::BlendState::ALPHA_BLENDING,
+            Blend::PlusLighter => wgpu::BlendState {
+                color: color(wgpu::BlendFactor::One, wgpu::BlendFactor::One),
+                alpha: keep_alpha,
+            },
+            Blend::PlusDarker => wgpu::BlendState {
+                color: color(wgpu::BlendFactor::Dst, wgpu::BlendFactor::OneMinusSrcAlpha),
+                alpha: keep_alpha,
+            },
+        }
+    }
+}
+
 /// Solid shapes, then images, then icons and text — all above what was drawn before.
 #[derive(Default)]
 pub struct Content<'a> {
+    /// How the text and icons of this content blend into what is below (quads and images always
+    /// blend normally). See [`Blend`].
+    pub blend: Blend,
     pub quads: Vec<Quad>,
     pub images: Vec<ImageDraw<'a>>,
     pub icons: Vec<IconDraw>,
@@ -254,6 +297,7 @@ impl Scene<'_> {
                 }
                 Layer::Content(c) => {
                     2u8.hash(&mut h);
+                    c.blend.hash(&mut h);
                     c.clip.is_some().hash(&mut h);
                     if let Some(clip) = &c.clip {
                         rect(&mut h, clip);
@@ -367,6 +411,7 @@ struct Targets {
 /// Per-content-layer text state (glyphon prepares one renderer per draw batch).
 struct TextBatch {
     renderer: TextRenderer,
+    blend: Blend,
 }
 
 pub struct Compositor {
@@ -502,6 +547,7 @@ impl Compositor {
         let text_viewport = Viewport::new(device, &cache);
         let first = TextBatch {
             renderer: TextRenderer::new(&mut text_atlas, device, wgpu::MultisampleState::default(), None),
+            blend: Blend::Normal,
         };
         let empty_text = glyphon::Buffer::new(fonts, glyphon::Metrics::new(1.0, 1.0));
 
@@ -768,14 +814,23 @@ impl Compositor {
                 custom_glyphs: &glyphs,
             });
         }
-        while self.text_batches.len() <= batch {
-            let renderer = TextRenderer::new(
-                &mut self.text_atlas,
-                &self.device,
+        let new_renderer = |atlas: &mut TextAtlas, device: &wgpu::Device| {
+            TextRenderer::with_blend(
+                atlas,
+                device,
                 wgpu::MultisampleState::default(),
                 None,
-            );
-            self.text_batches.push(TextBatch { renderer });
+                content.blend.state(),
+            )
+        };
+        while self.text_batches.len() <= batch {
+            let renderer = new_renderer(&mut self.text_atlas, &self.device);
+            self.text_batches.push(TextBatch { renderer, blend: content.blend });
+        }
+        if self.text_batches[batch].blend != content.blend {
+            // This batch drew with another blend last frame: its pipeline is fixed.
+            let renderer = new_renderer(&mut self.text_atlas, &self.device);
+            self.text_batches[batch] = TextBatch { renderer, blend: content.blend };
         }
         let renderer = &mut self.text_batches[batch].renderer;
         if let Err(error) = renderer.prepare_with_custom(

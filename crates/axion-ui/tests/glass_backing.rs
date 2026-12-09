@@ -528,3 +528,59 @@ fn a_glass_card_over_a_picture_shows_the_picture() {
     }
     assert!(failures.is_empty(), "the card hides the picture:\n{}", failures.join("\n"));
 }
+
+/// Vibrancy: a light icon with plus-lighter adds to what is below it (brighter than the
+/// backdrop, never darker), a dark icon with plus-darker multiplies it (darker, never brighter),
+/// and a tint of the backdrop stays: the icon is not painted over it.
+#[test]
+fn labels_blend_additively_or_multiplying_over_their_backdrop() {
+    use axion_compositor::{Blend, Content, IconDraw, IconWeight};
+    let Some(gpu) = gpu() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    let empty = Ui::new(Theme::new(&Config::default(), false), 1.0);
+    let mut fonts = empty.fonts();
+    let mut compositor = Compositor::new(&gpu.device, &gpu.queue, FORMAT, &mut fonts);
+    let icon = |color: [f32; 4], blend: Blend| {
+        let rect = axion_compositor::Rect::new(100.0, 60.0, 120.0, 120.0);
+        let icons = vec![IconDraw {
+            icon: axion_compositor::Icon::Plus,
+            weight: IconWeight::Bold,
+            rect,
+            color,
+            rotation: 0.0,
+        }];
+        Layer::Content(Content { icons, blend, ..Default::default() })
+    };
+    let mut frame = |color: [f32; 4], blend: Blend| {
+        let scene = Scene { clear: [0.4, 0.5, 0.6, 1.0], layers: vec![icon(color, blend)] };
+        compositor.render(&scene, &mut fonts, &gpu.target, SIZE);
+        compositor.read_back().map(|(_, _, p)| p).unwrap_or_default()
+    };
+    let (normal_light, lighter) =
+        (frame([0.5, 0.5, 0.5, 1.0], Blend::Normal), frame([0.5, 0.5, 0.5, 1.0], Blend::PlusLighter));
+    let (normal_dark, darker) =
+        (frame([0.5, 0.5, 0.5, 1.0], Blend::Normal), frame([0.5, 0.5, 0.5, 1.0], Blend::PlusDarker));
+    assert_eq!(normal_light.len(), (SIZE.0 * SIZE.1 * 4) as usize);
+    let backdrop = [
+        (0.4_f32 * 255.0).round() as i32,
+        (0.5_f32 * 255.0).round() as i32,
+        (0.6_f32 * 255.0).round() as i32,
+    ];
+    let (mut brighter, mut dimmer) = (0, 0);
+    for i in (0..normal_light.len()).step_by(4) {
+        for c in 0..3 {
+            let (l, d) = (lighter[i + c] as i32, darker[i + c] as i32);
+            assert!(l >= backdrop[c] - 1, "plus-lighter never darkens ({l} < {})", backdrop[c]);
+            assert!(d <= backdrop[c] + 1, "plus-darker never brightens ({d} > {})", backdrop[c]);
+            brighter += i32::from(l > backdrop[c] + 20);
+            dimmer += i32::from(d < backdrop[c] - 20);
+        }
+    }
+    assert!(brighter > 200 && dimmer > 200, "the icon shows: {brighter} brighter, {dimmer} darker");
+    // Plus-lighter over a mid-grey icon colour keeps the backdrop's hue: blue stays the strongest.
+    let centre = ((120 * SIZE.0 + 160) * 4) as usize;
+    assert!(lighter[centre + 2] >= lighter[centre], "hue kept: {:?}", &lighter[centre..centre + 3]);
+    let _ = (normal_dark, normal_light);
+}

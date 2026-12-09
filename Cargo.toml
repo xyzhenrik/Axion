@@ -46,6 +46,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 wgpu = "30"
 winit = "0.30"
 
+# glyphon with a blend state per text renderer (vibrancy), see vendor/glyphon/AXION.md.
+[patch.crates-io]
+glyphon = { path = "vendor/glyphon" }
+
 # The userspace WireGuard stack (axion-net) runs its crypto and TCP/IP code in debug builds
 # too: keep it fast enough that the loopback tests move tens of megabytes in seconds.
 [profile.dev.package.boringtun]
