@@ -1,0 +1,13 @@
+[package]
+name = "axion-motion"
+description = "SwiftUI-equivalent animation core for Axion: Spring(duration, bounce), Animation, Animated<T>, Transaction"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+
+[lints]
+workspace = true

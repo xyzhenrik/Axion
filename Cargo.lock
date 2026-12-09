@@ -758,6 +758,7 @@ dependencies = [
 name = "axion-liquid"
 version = "0.4.1"
 dependencies = [
+ "axion-motion",
  "bytemuck",
  "glam",
  "pollster",
@@ -773,6 +774,13 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "axion-motion"
+version = "0.4.1"
+dependencies = [
+ "glam",
 ]
 
 [[package]]
@@ -805,6 +813,7 @@ name = "axion-physics"
 version = "0.4.1"
 dependencies = [
  "axion-liquid",
+ "axion-motion",
  "glam",
 ]
 
