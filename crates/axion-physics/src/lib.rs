@@ -4,14 +4,11 @@
 //! curves, so motion can be interrupted and redirected at any time (grab a sliding panel
 //! mid-flight and it simply follows the pointer from its current velocity).
 
-use std::collections::VecDeque;
 use std::f32::consts::TAU;
-use std::time::{Duration, Instant};
 
 use axion_motion::Spring as MotionSpring;
 pub use axion_motion::VectorArithmetic as Animatable;
 use axion_motion::VectorArithmetic;
-use glam::Vec2;
 
 /// Spring parameters, expressed like SwiftUI/UIKit springs (see `docs/physics.md`).
 ///
@@ -133,141 +130,16 @@ impl<T: VectorArithmetic> Animated<T> {
     }
 }
 
-/// Estimates pointer velocity from recent samples, for flings on release.
-#[derive(Clone, Debug)]
-pub struct VelocityTracker {
-    samples: VecDeque<(Instant, Vec2)>,
-    window: Duration,
-}
-
-impl Default for VelocityTracker {
-    fn default() -> Self {
-        Self::new(Duration::from_millis(80))
-    }
-}
-
-impl VelocityTracker {
-    pub fn new(window: Duration) -> Self {
-        Self { samples: VecDeque::new(), window }
-    }
-
-    pub fn push(&mut self, time: Instant, position: Vec2) {
-        self.samples.push_back((time, position));
-        while let Some(&(t, _)) = self.samples.front() {
-            if time.duration_since(t) > self.window && self.samples.len() > 2 {
-                self.samples.pop_front();
-            } else {
-                break;
-            }
-        }
-    }
-
-    pub fn clear(&mut self) {
-        self.samples.clear();
-    }
-
-    /// Velocity in units per second; zero if there aren't enough samples.
-    pub fn velocity(&self) -> Vec2 {
-        match (self.samples.front(), self.samples.back()) {
-            (Some(&(t0, p0)), Some(&(t1, p1))) => {
-                let dt = t1.duration_since(t0).as_secs_f32();
-                if dt > 1e-4 { (p1 - p0) / dt } else { Vec2::ZERO }
-            }
-            _ => Vec2::ZERO,
-        }
-    }
-}
-
-/// UIScrollView's rubber-band constant `c`.
-pub const RUBBER_BAND_C: f32 = 0.55;
-
-/// UIScrollView's rubber band: `f(x, d, c) = (1 - 1 / (x·c/d + 1)) · d`, with `x` the overscroll
-/// distance, `d` the view's dimension along the axis (`range`) and `c` 0.55. Approaches `range`
-/// asymptotically, slope `c` at the boundary.
-pub fn rubber_band_with(offset: f32, range: f32, c: f32) -> f32 {
-    if range <= 0.0 || c <= 0.0 {
-        return 0.0;
-    }
-    let x = offset.abs();
-    ((1.0 - 1.0 / (x * c / range + 1.0)) * range).copysign(offset)
-}
-
-/// [`rubber_band_with`] at Apple's constant 0.55.
-pub fn rubber_band(offset: f32, range: f32) -> f32 {
-    rubber_band_with(offset, range, RUBBER_BAND_C)
-}
-
-/// How much glass stretches when pulled `distance` away from its rest position: the Apple
-/// rubber band over the element's `range` (its size), scaled so the asymptote is `max`.
-/// `stretch = max · f(distance, range, c) / range`; 0 at rest, `max` only at infinity.
-pub fn drag_stretch(distance: f32, max: f32, range: f32, c: f32) -> f32 {
-    if max <= 0.0 || range <= 0.0 {
-        return 0.0;
-    }
-    max * rubber_band_with(distance.max(0.0), range, c) / range
-}
-
-/// `UIScrollView.DecelerationRate.normal`.
-pub const DECELERATION_NORMAL: f32 = 0.998;
-/// `UIScrollView.DecelerationRate.fast`.
-pub const DECELERATION_FAST: f32 = 0.99;
-
-/// Where a fling released with `velocity` (units/s) comes to rest, relative to its start:
-/// `v/1000 · rate / (1 - rate)` (WWDC18 "Designing Fluid Interfaces" `project`).
-pub fn project(velocity: f32, rate: f32) -> f32 {
-    if rate >= 1.0 { 0.0 } else { velocity / 1000.0 * rate / (1.0 - rate) }
-}
-
-/// Rubber-banding applied to a 2D offset along its own direction.
-pub fn rubber_band_vec(offset: Vec2, limit: f32) -> Vec2 {
-    let len = offset.length();
-    if len < 1e-6 { Vec2::ZERO } else { offset / len * rubber_band(len, limit) }
-}
-
-/// Exponential decay of a fling velocity. `rate` is the fraction kept per millisecond,
-/// like `UIScrollView.decelerationRate` (0.998 normal, 0.99 fast).
-pub fn decay(velocity: Vec2, dt: f32, rate: f32) -> Vec2 {
-    velocity * rate.powf(dt * 1000.0)
-}
+// The canonical implementations live in `axion-motion` (gestures); re-exported for existing users.
+pub use axion_motion::{
+    DECELERATION_FAST, DECELERATION_NORMAL, RUBBER_BAND_C, VelocityTracker, decay, drag_stretch, project,
+    rubber_band, rubber_band_vec, rubber_band_with,
+};
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn drag_stretch_is_monotonic_saturating_and_capped() {
-        let (max, range, c) = (0.08, 40.0, RUBBER_BAND_C);
-        assert_eq!(drag_stretch(0.0, max, range, c), 0.0);
-        let mut last = 0.0;
-        let mut last_gain = f32::MAX;
-        for i in 1..=200 {
-            let v = drag_stretch(i as f32 * 5.0, max, range, c);
-            assert!(v >= last && v <= max, "{v}");
-            let gain = v - last;
-            assert!(gain <= last_gain + 1e-6, "resistance grows: gain {gain}");
-            last_gain = gain;
-            last = v;
-        }
-        assert!((drag_stretch(1e7, max, range, c) - max).abs() < 1e-4, "asymptote is the maximum");
-        // At x = d the Apple curve is 0.3548 d, so 35.48 % of the maximum.
-        assert!((drag_stretch(range, max, range, c) / max - 0.354_838_7).abs() < 1e-5);
-        assert_eq!(drag_stretch(50.0, 0.0, range, c), 0.0);
-        assert_eq!(drag_stretch(-3.0, max, range, c), 0.0);
-    }
-
-    #[test]
-    fn rubber_band_matches_apples_values() {
-        // f(d, d, 0.55) = (1 - 1/1.55) d = 0.35484 d
-        assert!((rubber_band(100.0, 100.0) - 35.483_87).abs() < 1e-3);
-        // f(2d) = (1 - 1/2.1) d
-        assert!((rubber_band(200.0, 100.0) - 52.380_95).abs() < 1e-3);
-        // Same as the closed form x·d·c / (d + c·x).
-        let (x, d, c) = (37.0_f32, 120.0_f32, 0.55_f32);
-        assert!((rubber_band(x, d) - x * d * c / (d + c * x)).abs() < 1e-3);
-        // Slope c at the boundary.
-        assert!((rubber_band(0.01, 100.0) / 0.01 - 0.55).abs() < 1e-3);
-        assert!((rubber_band_with(100.0, 100.0, 1.0) - 50.0).abs() < 1e-4);
-    }
+    use glam::Vec2;
 
     #[test]
     fn spring_parametrisation_is_apples() {
@@ -339,13 +211,6 @@ mod tests {
     }
 
     #[test]
-    fn projection_matches_uikit_deceleration() {
-        // 1000 pt/s at the normal rate travels 0.998/0.002 = 499 pt.
-        assert!((project(1000.0, DECELERATION_NORMAL) - 499.0).abs() < 0.5);
-        assert!((project(1000.0, DECELERATION_FAST) - 99.0).abs() < 0.01);
-    }
-
-    #[test]
     fn spring_converges_to_target() {
         let mut a = Animated::new(0.0_f32, Spring::BOUNCY);
         a.target = 100.0;
@@ -387,30 +252,6 @@ mod tests {
         a.step(10.0);
         assert!(a.value.is_finite());
         assert!(a.value.length() < 200.0);
-    }
-
-    #[test]
-    fn rubber_band_is_bounded_and_monotonic() {
-        let limit = 100.0;
-        let mut last = 0.0;
-        for i in 1..1000 {
-            let v = rubber_band(i as f32, limit);
-            assert!(v > last && v < limit);
-            last = v;
-        }
-        assert_eq!(rubber_band(-50.0, limit), -rubber_band(50.0, limit));
-    }
-
-    #[test]
-    fn velocity_tracker_measures_constant_motion() {
-        let mut t = VelocityTracker::default();
-        let start = Instant::now();
-        for i in 0..10 {
-            let time = start + Duration::from_millis(i * 10);
-            t.push(time, Vec2::new(i as f32 * 10.0, 0.0));
-        }
-        let v = t.velocity();
-        assert!((v.x - 1000.0).abs() < 1.0, "{v}");
     }
 
     /// The UI's springs and the kit's (`axion_liquid::Spring`) are one model: the same
