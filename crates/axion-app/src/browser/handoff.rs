@@ -44,10 +44,10 @@ impl Browser {
     /// private, or the record cannot be written (the drag then carries just the link).
     pub(super) fn start_handoff(&mut self, view: ViewId, new_window: bool) -> Option<PathBuf> {
         let tabs = &self.config.tabs;
-        if !tabs.drag_handoff || self.private_mode {
+        if !tabs.drag_handoff || (self.private_mode && !tabs.drag_handoff_private) {
             return None;
         }
-        let tab = find_tab(&self.tabs, &self.parked, view).filter(|t| !t.private)?;
+        let tab = find_tab(&self.tabs, &self.parked, view).filter(|t| t.private == self.private_mode)?;
         let record = Record {
             account: self.account_id.clone(),
             pid: std::process::id(),
@@ -60,6 +60,8 @@ impl Browser {
             zoom: tab.zoom,
             pinned: tab.pinned,
             muted: tab.muted,
+            private: tab.private,
+            cookies: Vec::new(),
         };
         let path =
             handoff::new_path(&self.handoff_dir, record.pid, record.view, std::time::SystemTime::now());
@@ -71,6 +73,9 @@ impl Browser {
         }
         if self.config.tabs.drag_handoff_history {
             self.engine.request_nav_history(view);
+        }
+        if self.config.tabs.drag_handoff_cookies {
+            self.engine.request_cookies(view);
         }
         self.engine.run_script(view, &handoff::scroll_probe_script(), false);
         tracing::info!(?view, path = %path.display(), "tab hand-off: record written");
@@ -113,6 +118,18 @@ impl Browser {
         self.rewrite_handoff_record();
     }
 
+    /// The engine read the cookies of the dragged tab's profile: those of the sites the tab
+    /// visited travel with it.
+    pub(super) fn handoff_cookies(&mut self, view: ViewId, all: Vec<axion_engine::CookieData>) {
+        let max = self.config.tabs.drag_handoff_cookies_max as usize;
+        let Some(h) = self.handoff_out.as_mut().filter(|h| h.view == view) else { return };
+        let mut urls: Vec<&str> = h.record.history.iter().map(|e| e.url.as_str()).collect();
+        urls.push(&h.record.url);
+        h.record.cookies = handoff::relevant_cookies(all, &urls, max);
+        tracing::info!(?view, cookies = h.record.cookies.len(), "tab hand-off: cookies read");
+        self.rewrite_handoff_record();
+    }
+
     /// A page message may be the scroll position of the dragged tab; true when it was.
     pub(super) fn handoff_scroll(&mut self, view: ViewId, message: &str) -> bool {
         let Some(scroll) = handoff::parse_scroll_report(message) else { return false };
@@ -142,7 +159,11 @@ impl Browser {
         let wait = Duration::from_millis(u64::from(tabs.drag_handoff_new_window_ack_ms));
         h.out.ended(Instant::now(), wait);
         let path = h.out.path.clone();
-        let args = self.new_window_args_for(&[format!("--adopt-tab={}", path.display())]);
+        let mut extra = vec![format!("--adopt-tab={}", path.display())];
+        if h.record.private {
+            extra.push("--private-window".to_owned());
+        }
+        let args = self.new_window_args_for(&extra);
         match crate::instance::spawn_window(&args, None) {
             Ok(()) => tracing::info!("tab hand-off: a new window was started for the tab"),
             // No window, so nothing can have adopted it: the tab stays.
@@ -197,7 +218,7 @@ impl Browser {
 
     fn close_handed_off_tab(&mut self, view: ViewId) {
         let Some(index) = self.tabs.index_of(view) else { return };
-        if self.tabs.len() == 1 && self.parked.is_empty() {
+        if handoff::closes_with_last_tab(self.tabs.len(), self.parked.len(), self.private_window) {
             // Its window held nothing else: it goes with the tab.
             tracing::info!("tab hand-off: the window is empty, closing it");
             self.close_last_tab_quietly(index);
@@ -219,12 +240,20 @@ impl Browser {
             let _ = handoff::write_ack(path, Ack::Failed);
             return;
         };
-        let mine = record.pid == std::process::id();
-        if record.account != self.account_id || self.is_locked() || (self.private_locked() && !mine) {
-            tracing::info!(account = %record.account, "tab hand-off: not for this window");
+        // A private tab only goes among private tabs and a normal one among normal ones; a
+        // locked private window still takes its tab (the lock screen covers it).
+        let window = handoff::Window {
+            account: &self.account_id,
+            pid: std::process::id(),
+            private_shown: self.private_mode,
+        };
+        let verdict = handoff::admit(&record, &window);
+        if let handoff::Verdict::Refuse(why) = verdict {
+            tracing::info!(?why, "tab hand-off: not for this window");
             let _ = handoff::write_ack(path, Ack::Failed);
             return;
         }
+        let mine = verdict == handoff::Verdict::Reorder;
         let target = at.and_then(|p| self.drop_target(p));
         let index = target.map_or(usize::MAX, |t| if t.private { usize::MAX } else { t.index });
         if mine {
@@ -270,10 +299,13 @@ impl Browser {
         record.limit_history(self.config.tabs.drag_handoff_history_max as usize);
         let replay = Replay::new(&record);
         let first = replay.as_ref().and_then(Replay::first_url).unwrap_or(&record.url).to_owned();
-        let view = self.engine.create_view(&first, self.view_size(), false)?;
-        let shown_private = self.private_mode;
+        if self.config.tabs.drag_handoff_cookies && !record.cookies.is_empty() {
+            self.engine.set_cookies(record.private, &record.cookies);
+        }
+        let view = self.engine.create_view(&first, self.view_size(), record.private)?;
         let previous = self.tabs.active().map(|t| t.view);
         let mut tab = Tab::new(view, &first);
+        tab.private = record.private;
         tab.title.clone_from(&record.title);
         tab.pinned = record.pinned;
         tab.muted = record.muted;
@@ -283,19 +315,14 @@ impl Browser {
         if record.muted {
             self.engine.set_audio_muted(view, true);
         }
-        if shown_private {
-            // The private tabs are in front: the tab waits among the normal ones.
-            tab.needs_snapshot = true;
-            self.parked.insert_at(index, tab, false);
-        } else {
-            self.tabs.insert_at(index, tab, true);
-            self.on_active_changed(previous);
-        }
+        // The shown group is the tab's own kind (`handoff::admit`).
+        self.tabs.insert_at(index, tab, true);
+        self.on_active_changed(previous);
         if let Some(replay) = replay {
             self.replays.insert(view, ReplayRun { replay, armed: false, since: Instant::now() });
         }
         if replace_blank {
-            self.close_blank_start_tab(view);
+            self.close_blank_start_tab(view, record.private);
         }
         self.chrome.release_tab_widths(&self.ui, None, true);
         self.tabs_changed = true;
@@ -305,11 +332,10 @@ impl Browser {
     }
 
     /// A new window made for a dropped tab starts with the start page: it goes once the tab is in.
-    fn close_blank_start_tab(&mut self, keep: ViewId) {
-        let blank =
-            self.tabs.all().iter().position(|t| {
-                t.view != keep && !t.private && (is_home_url(&t.url) || t.url == "about:blank")
-            });
+    fn close_blank_start_tab(&mut self, keep: ViewId, private: bool) {
+        let blank = self.tabs.all().iter().position(|t| {
+            t.view != keep && t.private == private && (is_home_url(&t.url) || t.url == "about:blank")
+        });
         if let Some(index) = blank
             && self.tabs.len() > 1
             && let Some(tab) = self.tabs.remove(index)
@@ -330,6 +356,9 @@ impl Browser {
     /// A window started with `--adopt-tab=PATH` takes its tab as soon as it is running.
     fn start_pending_adoption(&mut self) {
         let Some(path) = self.adopt_pending.take() else { return };
+        if self.private_window && !self.private_mode {
+            self.toggle_private_mode();
+        }
         if !self.config.tabs.drag_handoff {
             let _ = handoff::write_ack(&path, Ack::Failed);
             return;

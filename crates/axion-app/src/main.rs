@@ -176,6 +176,7 @@ fn main() -> Result<()> {
         }),
         maximized: args.iter().any(|a| a == "--maximized"),
         new_window: args.iter().any(|a| a == "--new-window"),
+        private_window: args.iter().any(|a| a == "--private-window"),
         adopt: args.iter().find_map(|a| a.strip_prefix("--adopt-tab=")).map(Into::into),
         account: args.iter().find_map(|a| a.strip_prefix("--account=")).map(str::to_owned),
         onboarding: args.iter().any(|a| a == "--onboarding"),

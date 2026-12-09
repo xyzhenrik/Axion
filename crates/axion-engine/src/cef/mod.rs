@@ -5,6 +5,7 @@
 //! [`required_features`] and build a [`CefEngine`] on the main thread.
 
 mod client;
+mod cookies;
 mod dialogs;
 mod dmabuf;
 mod download;
@@ -1091,6 +1092,21 @@ impl Engine for CefEngine {
         history::request(&host, state.ctx.clone(), state.browser_id);
     }
 
+    fn request_cookies(&mut self, view: ViewId) {
+        let Some(state) = self.views.get(&view).filter(|v| !v.closing) else { return };
+        let context =
+            if state.private { self.private_context.clone() } else { request_context_get_global_context() };
+        let (ctx, browser_id) = (state.ctx.clone(), state.browser_id);
+        cookies::request(context.as_ref(), ctx, browser_id);
+    }
+
+    fn set_cookies(&mut self, private: bool, list: &[crate::CookieData]) {
+        let context = if private { self.private_context() } else { request_context_get_global_context() };
+        if let Some(context) = context {
+            cookies::set(&context, list);
+        }
+    }
+
     fn set_zoom_level(&mut self, view: ViewId, level: f64) {
         if let Some(host) = self.host(view) {
             host.set_zoom_level(level);
@@ -1498,6 +1514,7 @@ impl Engine for CefEngine {
                 | EngineEvent::FullscreenRequested { view, .. }
                 | EngineEvent::PageMessage { view, .. }
                 | EngineEvent::NavHistory { view, .. }
+                | EngineEvent::Cookies { view, .. }
                 | EngineEvent::RequestBlocked { view, .. }
                 | EngineEvent::ProxyFailed { view, .. }
                 | EngineEvent::ExternalProtocol { view, .. }

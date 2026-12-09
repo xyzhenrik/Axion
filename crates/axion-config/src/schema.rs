@@ -2814,6 +2814,15 @@ pub struct Tabs {
     /// A drop on another app waits this long (ms) for an Axion window to acknowledge; no answer
     /// means nobody adopted the tab and it stays where it is.
     pub drag_handoff_ack_ms: u32,
+    /// The hand-off carries the cookies of the sites the tab visited (logins survive the move
+    /// to a window with its own Chromium profile).
+    pub drag_handoff_cookies: bool,
+    /// At most this many cookies travel with a tab.
+    pub drag_handoff_cookies_max: u32,
+    /// Private tabs may be dragged out into a new private window (or onto another private
+    /// window). The record, with the tab's cookies, is a file in the profile (owner only) that
+    /// is removed as soon as the move is answered.
+    pub drag_handoff_private: bool,
     /// A new window started for a dropped tab has this long (ms) to adopt it.
     pub drag_handoff_new_window_ack_ms: u32,
     /// A dragged tab counts as leaving the window once the pointer is this far outside it
@@ -2966,6 +2975,9 @@ impl Default for Tabs {
             drag_handoff_history: true,
             drag_handoff_history_max: 25,
             drag_handoff_ack_ms: 3000,
+            drag_handoff_cookies: true,
+            drag_handoff_cookies_max: 2000,
+            drag_handoff_private: true,
             drag_handoff_new_window_ack_ms: 30_000,
             drag_out_distance: 12.0,
             drag_out_image: true,

@@ -15,6 +15,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use axion_engine::CookieData;
 use serde_json::{Value, json};
 
 /// Extension of a record file.
@@ -56,6 +57,12 @@ pub struct Record {
     pub zoom: f64,
     pub pinned: bool,
     pub muted: bool,
+    /// A private tab: only a private window takes it (and its cookies come along into that
+    /// window's private profile, never a normal one).
+    pub private: bool,
+    /// The cookies of the sites the tab visited: the receiving window has a Chromium profile
+    /// of its own, so the logins travel with the tab.
+    pub cookies: Vec<CookieData>,
 }
 
 impl Record {
@@ -75,6 +82,8 @@ impl Record {
             "zoom": self.zoom,
             "pinned": self.pinned,
             "muted": self.muted,
+            "private": self.private,
+            "cookies": self.cookies.iter().map(cookie_json).collect::<Vec<_>>(),
         })
         .to_string()
     }
@@ -117,6 +126,12 @@ impl Record {
             zoom: v.get("zoom").and_then(Value::as_f64).unwrap_or(0.0),
             pinned: v.get("pinned").and_then(Value::as_bool).unwrap_or(false),
             muted: v.get("muted").and_then(Value::as_bool).unwrap_or(false),
+            private: v.get("private").and_then(Value::as_bool).unwrap_or(false),
+            cookies: v
+                .get("cookies")
+                .and_then(Value::as_array)
+                .map(|list| list.iter().filter_map(cookie_from_json).collect())
+                .unwrap_or_default(),
         };
         record.normalize();
         Some(record)
@@ -155,6 +170,95 @@ impl Record {
         self.limit_history(max);
         self.normalize();
     }
+}
+
+fn cookie_json(c: &CookieData) -> Value {
+    json!({
+        "n": c.name, "v": c.value, "d": c.domain, "p": c.path,
+        "s": c.secure, "h": c.http_only, "ss": c.same_site, "e": c.expires,
+    })
+}
+
+fn cookie_from_json(v: &Value) -> Option<CookieData> {
+    Some(CookieData {
+        name: v.get("n")?.as_str()?.to_owned(),
+        value: v.get("v")?.as_str()?.to_owned(),
+        domain: v.get("d")?.as_str()?.to_owned(),
+        path: v.get("p").and_then(Value::as_str).unwrap_or("/").to_owned(),
+        secure: v.get("s").and_then(Value::as_bool).unwrap_or(false),
+        http_only: v.get("h").and_then(Value::as_bool).unwrap_or(false),
+        same_site: v.get("ss").and_then(Value::as_i64).and_then(|n| i32::try_from(n).ok()).unwrap_or(0),
+        expires: v.get("e").and_then(Value::as_i64),
+    })
+}
+
+/// The cookies that belong to the tab: those a page of one of `urls` can see (the cookie's
+/// domain is the page's host or a parent of it), at most `max` of them.
+pub fn relevant_cookies(all: Vec<CookieData>, urls: &[&str], max: usize) -> Vec<CookieData> {
+    let hosts: Vec<String> = urls.iter().filter_map(|u| host_of(u)).collect();
+    all.into_iter()
+        .filter(|c| {
+            let domain = c.domain.trim_start_matches('.').to_ascii_lowercase();
+            !domain.is_empty() && hosts.iter().any(|h| h == &domain || h.ends_with(&format!(".{domain}")))
+        })
+        .take(max)
+        .collect()
+}
+
+fn host_of(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit('@').next()?.split(':').next()?;
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+/// What a window does with a tab record dropped on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// The tab came from this very window (dragged out and back in): it is only reordered,
+    /// and no window is created or closed.
+    Reorder,
+    /// Another window's tab joins this one.
+    Adopt,
+    /// Not for this window: the source keeps the tab.
+    Refuse(Refusal),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    OtherAccount,
+    /// Private tabs and normal tabs never mix: a private tab does not go into the normal
+    /// tabs, nor a normal one among private ones.
+    OtherKind,
+}
+
+/// The window's side of a hand-off.
+#[derive(Clone, Copy, Debug)]
+pub struct Window<'a> {
+    pub account: &'a str,
+    pub pid: u32,
+    /// Private tabs are the shown group.
+    pub private_shown: bool,
+}
+
+/// Decides what the window does with `record`.
+pub fn admit(record: &Record, window: &Window) -> Verdict {
+    if record.account != window.account {
+        Verdict::Refuse(Refusal::OtherAccount)
+    } else if record.pid == window.pid {
+        Verdict::Reorder
+    } else if record.private != window.private_shown {
+        Verdict::Refuse(Refusal::OtherKind)
+    } else {
+        Verdict::Adopt
+    }
+}
+
+/// Whether the window closes once its shown tab `view_count` is handed away: a window holds
+/// nothing else when the other group is empty or it is a private window (whose only job is its
+/// private tabs).
+pub fn closes_with_last_tab(shown_tabs: usize, other_group_tabs: usize, private_window: bool) -> bool {
+    shown_tabs == 1 && (other_group_tabs == 0 || private_window)
 }
 
 /// How a receiver answers.
@@ -427,7 +531,61 @@ mod tests {
             zoom: 1.5,
             pinned: true,
             muted: true,
+            private: false,
+            cookies: vec![CookieData {
+                name: "sid".into(),
+                value: "x y".into(),
+                domain: ".c.test".into(),
+                path: "/".into(),
+                secure: true,
+                http_only: true,
+                same_site: 2,
+                expires: Some(1_900_000_000),
+            }],
         }
+    }
+
+    fn window(private_shown: bool) -> Window<'static> {
+        Window { account: "default", pid: 1, private_shown }
+    }
+
+    #[test]
+    fn a_tab_dropped_back_on_its_own_window_only_reorders() {
+        let r = record();
+        let mine = Window { pid: r.pid, ..window(false) };
+        assert_eq!(admit(&r, &mine), Verdict::Reorder);
+        assert_eq!(admit(&r, &window(false)), Verdict::Adopt);
+    }
+
+    #[test]
+    fn private_and_normal_tabs_never_mix() {
+        let mut r = record();
+        assert_eq!(admit(&r, &window(true)), Verdict::Refuse(Refusal::OtherKind));
+        r.private = true;
+        assert_eq!(admit(&r, &window(false)), Verdict::Refuse(Refusal::OtherKind));
+        assert_eq!(admit(&r, &window(true)), Verdict::Adopt);
+        r.account = "other".into();
+        assert_eq!(admit(&r, &window(true)), Verdict::Refuse(Refusal::OtherAccount));
+    }
+
+    #[test]
+    fn an_emptied_window_closes_but_not_the_source_that_has_more() {
+        assert!(closes_with_last_tab(1, 0, false));
+        assert!(!closes_with_last_tab(1, 2, false));
+        assert!(!closes_with_last_tab(2, 0, false));
+        // A private window ignores its (unused) normal group.
+        assert!(closes_with_last_tab(1, 1, true));
+    }
+
+    #[test]
+    fn only_the_visited_sites_cookies_travel() {
+        let c = |d: &str| CookieData { name: "a".into(), domain: d.into(), ..Default::default() };
+        let all = vec![c(".example.com"), c("www.example.com"), c("other.org"), c("ample.com"), c("")];
+        let kept = relevant_cookies(all, &["https://www.example.com/a?b", "about:blank"], 10);
+        let domains: Vec<_> = kept.iter().map(|c| c.domain.as_str()).collect();
+        assert_eq!(domains, [".example.com", "www.example.com"]);
+        let many = vec![c("a.test"); 5];
+        assert_eq!(relevant_cookies(many, &["http://a.test:8080/"], 2).len(), 2);
     }
 
     #[test]
