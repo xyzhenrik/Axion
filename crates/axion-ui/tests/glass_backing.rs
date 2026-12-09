@@ -313,14 +313,11 @@ fn glass_button_over_black_is_not_a_grey_disc() {
         return;
     };
     let config = Config::default();
-    // The most a button may lift its backdrop: its tint (the button opacity at the configured
-    // Transparent <-> Tinted amount, of the scheme's glass colour: light grey-white, or the dark
-    // scheme's 0x2C) plus the rim light and rounding. A frosted button, never an opaque plate.
-    let button = axion_ui::Theme::new(&config, false).glass_button_opacity();
-    let allowed = |dark: bool| {
-        let tint_lum = if dark { 44.0 } else { 249.0 };
-        (button * tint_lum).ceil() as i32 + 8
-    };
+    // The most a button may lift its backdrop: what the kit's face of the scheme gives (Apple's
+    // dark face dodges a few levels and pulls toward a dark grey; the light face is white frost
+    // and lifts a black backdrop a good way: a face, not a fill or plate, and nothing of ours
+    // is added to it) plus the rim light. A regression guard against opaque plates.
+    let allowed = |dark: bool| if dark { 48 } else { 150 };
     let mut failures = Vec::new();
     for dark in [true, false] {
         for backdrop in [0.0_f32, 0.06, 0.12] {

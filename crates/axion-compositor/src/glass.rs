@@ -142,10 +142,23 @@ impl GlassParams {
         let tone = |t: &axion_liquid::Tone, f: &mut dyn FnMut(f32)| {
             [t.lift, t.luminance, t.luminance_mix, t.lighten, t.darken_to, t.darken].into_iter().for_each(f)
         };
-        [m.refraction, m.depth, m.dispersion, m.frost, m.splay, m.specular, m.rim, m.rim_shade, m.hairline, m.edge]
+        [
+            m.refraction,
+            m.depth,
+            m.dispersion,
+            m.frost,
+            m.splay,
+            m.specular,
+            m.rim,
+            m.rim_shade,
+            m.hairline,
+            m.edge,
+        ]
+        .into_iter()
+        .for_each(&mut *f);
+        [m.shadow.offset_y, m.shadow.blur, m.shadow.opacity, m.dim, f32::from(m.adaptive)]
             .into_iter()
             .for_each(&mut *f);
-        [m.shadow.offset_y, m.shadow.blur, m.shadow.opacity, m.dim, f32::from(m.adaptive)].into_iter().for_each(&mut *f);
         tone(&m.light_tone, &mut *f);
         tone(&m.dark_tone, &mut *f);
         if let Some(t) = m.tint {
@@ -191,9 +204,9 @@ pub(crate) fn build_scene(shapes: &[GlassShape], params: &GlassParams) -> Scene 
         let center = shape.center / scale;
         let mut material = params.material;
         material.shadow.opacity *= shape.shadow.clamp(0.0, 1.0);
-        let corner = Shape::Smooth { radius: shape.corner_radius / scale, smoothing: params.corner_smoothing };
-        let mut glass =
-            Glass::new(Rect::centered(center, half * 2.0)).shape(corner).material(material);
+        let corner =
+            Shape::Smooth { radius: shape.corner_radius / scale, smoothing: params.corner_smoothing };
+        let mut glass = Glass::new(Rect::centered(center, half * 2.0)).shape(corner).material(material);
         if let Some(group) = shape.group {
             let fillet = group.fillet / scale;
             let id = *containers.entry(group.id).or_insert_with(|| scene.add_container(fillet, 0));
@@ -258,7 +271,16 @@ impl GlassPass {
             return;
         }
         let scene = build_scene(shapes, params);
-        self.renderer.render_over(device, queue, encoder, texture, view, size, params.scale.max(0.01), &scene);
+        self.renderer.render_over(
+            device,
+            queue,
+            encoder,
+            texture,
+            view,
+            size,
+            params.scale.max(0.01),
+            &scene,
+        );
     }
 }
 
@@ -281,7 +303,10 @@ mod tests {
     fn only_declared_groups_share_a_container() {
         let group = Some(MergeGroup { id: 7, fillet: 20.0 });
         let shape = |x: f32, group| GlassShape { group, ..GlassShape::circle(Vec2::new(x, 50.0), 20.0) };
-        let scene = build_scene(&[shape(30.0, group), shape(75.0, group), shape(120.0, None), shape(160.0, None)], &params(1.0));
+        let scene = build_scene(
+            &[shape(30.0, group), shape(75.0, group), shape(120.0, None), shape(160.0, None)],
+            &params(1.0),
+        );
         let containers: Vec<_> = scene.ids().map(|id| scene.glass(id).unwrap().container).collect();
         assert_eq!(containers.iter().filter(|c| c.is_some()).count(), 2);
         assert_eq!(containers[0], containers[1], "one group, one container");
@@ -327,7 +352,10 @@ mod tests {
 
     #[test]
     fn presence_scales_every_strength() {
-        let scene = build_scene(&[GlassShape::circle(Vec2::new(50.0, 50.0), 20.0)], &GlassParams { presence: 0.4, ..params(1.0) });
+        let scene = build_scene(
+            &[GlassShape::circle(Vec2::new(50.0, 50.0), 20.0)],
+            &GlassParams { presence: 0.4, ..params(1.0) },
+        );
         let id = scene.ids().next().unwrap();
         assert_eq!(scene.presence_of(id), 0.4);
     }

@@ -1,9 +1,9 @@
 //! Resolves the configuration into concrete paint for one colour scheme.
 
+use axion_compositor::GlassParams;
 use axion_compositor::IconWeight;
-use axion_config::{ChromeIconWeight, Color, Config, GlassMaterial};
-use axion_glass::GlassParams;
-use glam::Vec2;
+use axion_compositor::axion_liquid::{Color as KitColor, Material, Shadow, TINT_MAX};
+use axion_config::{ChromeIconWeight, Color, Config, DARK_GLASS_TINT, LIGHT_GLASS_TINT};
 
 /// How much a glass surface separates from what's behind it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -103,13 +103,6 @@ pub fn contrast(a: [f32; 3], b: [f32; 3]) -> f32 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
-/// The lens (see `Theme::lens`): bezel width (logical px) and multipliers on the material.
-const LENS_BEZEL: f32 = 16.0;
-const LENS_REFRACTION: f32 = 1.6;
-const LENS_DISPERSION: f32 = 1.5;
-const LENS_TINT: f32 = 0.03;
-const LENS_RIM: f32 = 1.5;
-const LENS_SHADOW: f32 = 0.45;
 /// Reduce Transparency: how far the opaque lens leans from the glass tint towards the label
 /// colour (lighter in dark, darker in light), so text on it keeps its contrast.
 const LENS_OPAQUE_MIX: f32 = 0.14;
@@ -139,17 +132,6 @@ pub struct FlatPaint {
     pub shadow: [f32; 4],
     pub shadow_dy: f32,
     pub shadow_blur: f32,
-}
-
-/// Tint strength of every glass level under Reduce Transparency (nearly opaque).
-const REDUCED_TRANSPARENCY_OPACITY: f32 = 0.94;
-
-fn pick_level(l: axion_config::Levels, level: GlassLevel) -> f32 {
-    match level {
-        GlassLevel::Thin | GlassLevel::Lens => l.thin,
-        GlassLevel::Regular => l.regular,
-        GlassLevel::Thick => l.thick,
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -184,14 +166,10 @@ impl Theme {
         .to_f32()
     }
 
-    /// The rim light multiplier of tinted glass (`glass.tinted_rim`).
-    pub fn tinted_rim(&self) -> f32 {
-        self.config.glass.tinted_rim.clamp(0.0, 4.0)
-    }
-
-    /// The tint strength of tinted glass (`glass.tinted_opacity`).
+    /// The strength of the stained-glass tint of a tinted button: `glass.tinted_opacity` of the
+    /// most the kit's material tints (it still lets 15 % of the backdrop through).
     pub fn tinted_opacity(&self) -> f32 {
-        self.config.glass.tinted_opacity.clamp(0.0, 1.0)
+        self.config.glass.tinted_opacity.clamp(0.0, 1.0) * TINT_MAX
     }
 
     /// Tinted glass for `tint` (an accent, a destructive red): the colour the glass is really
@@ -250,48 +228,11 @@ impl Theme {
         }
     }
 
-    fn material(&self) -> &GlassMaterial {
-        if self.dark { &self.config.glass.dark } else { &self.config.glass.light }
-    }
-
-    /// A held knob: clear (no blur or tint), magnifying across its whole height, with a bright
-    /// rim and a soft shadow beneath (Liquid Glass switch, iPadOS 26).
-    fn lens(&self, scale: f32) -> GlassParams {
-        let m = self.material();
-        let glass = &self.config.glass;
-        let bezel = LENS_BEZEL * scale;
-        let tint = if glass.reduce_transparency {
-            let rgb = self.reduced_lens_color();
-            // A lens lies over the label or track it highlights (a knob, a segmented pill): it
-            // stays a see-through highlight, panels are the opaque ones.
-            [rgb[0], rgb[1], rgb[2], glass.reduced_lens_opacity.clamp(0.0, 1.0)]
-        } else {
-            [1.0, 1.0, 1.0, LENS_TINT]
-        };
-        GlassParams {
-            refraction: if glass.reduce_transparency {
-                0.0
-            } else {
-                m.refraction.max(0.5) * bezel * LENS_REFRACTION
-            },
-            bezel_width: bezel,
-            dispersion: m.dispersion * LENS_DISPERSION,
-            frost: 0.0,
-            blur_radius: 0.0,
-            tint,
-            rim: m.rim * LENS_RIM,
-            shadow: m.shadow * LENS_SHADOW,
-            shadow_dy: 8.0,
-            hairline: [0.0; 4],
-            light_dir: Vec2::new(-0.55, -0.85),
-        }
-    }
-
     /// The opaque colour of a lens (hover highlight, held knob or pill) under Reduce Transparency:
     /// the glass tint nudged towards the label colour, so it stands out from the surface it
     /// lies on yet keeps label text and icons legible in both themes (never plain white).
     pub fn reduced_lens_color(&self) -> [f32; 3] {
-        let base = self.material().tint.to_f32();
+        let base = Color::rgb(if self.dark { DARK_GLASS_TINT } else { LIGHT_GLASS_TINT }).to_f32();
         let label = self.color(Paint::Label);
         [0, 1, 2].map(|i| base[i] * (1.0 - LENS_OPAQUE_MIX) + label[i] * LENS_OPAQUE_MIX)
     }
@@ -382,77 +323,71 @@ impl Theme {
         }
     }
 
-    /// Where the glass sits between Transparent (0) and Tinted (1): `glass.tint_amount`.
-    pub fn tint_amount(&self) -> f32 {
-        self.config.glass.tint_amount.clamp(0.0, 1.0)
-    }
-
-    /// A value that is `transparent` at `tint_amount` 0 and 1 at 1, linearly between.
-    fn toward_tinted(&self, transparent: f32) -> f32 {
-        transparent + (1.0 - transparent) * self.tint_amount()
-    }
-
-    /// The tint strength of `level` (see [`Theme::glass`]): the level's opacity, less of it
-    /// towards Transparent.
-    pub fn glass_opacity(&self, level: GlassLevel) -> f32 {
-        if self.config.glass.reduce_transparency {
-            REDUCED_TRANSPARENCY_OPACITY
-        } else {
-            let k = self.toward_tinted(self.config.glass.transparent_opacity.clamp(0.0, 1.0));
-            (pick_level(self.material().opacity, level) * k).clamp(0.0, 1.0)
-        }
-    }
-
-    /// The tint strength of a glass button: `glass.button_opacity` at Transparent, up to
-    /// `glass.button_tinted_opacity` at Tinted.
-    pub fn glass_button_opacity(&self) -> f32 {
-        if self.config.glass.reduce_transparency {
-            REDUCED_TRANSPARENCY_OPACITY
-        } else {
-            let g = &self.config.glass;
-            let (a, b) = (g.button_opacity.clamp(0.0, 1.0), g.button_tinted_opacity.clamp(0.0, 1.0));
-            a + (b - a) * self.tint_amount()
-        }
-    }
-
     /// The share of the drop shadow a glass button casts (see `Glass::button_shadow`).
     pub fn glass_button_shadow(&self) -> f32 {
         self.config.glass.button_shadow.clamp(0.0, 1.0)
     }
 
-    /// Glass parameters for `level`, in physical pixels at `scale`.
+    /// The kit's regular glass with the configured knobs (`[glass.material]`).
+    fn kit_material(&self) -> Material {
+        let m = &self.config.glass.material;
+        Material {
+            refraction: m.refraction,
+            depth: m.depth,
+            dispersion: m.dispersion,
+            frost: m.frost,
+            splay: m.splay,
+            specular: m.specular,
+            rim: m.rim,
+            rim_shade: m.rim_shade,
+            edge: m.edge,
+            shadow: Shadow { offset_y: m.shadow_offset_y, blur: m.shadow_blur, opacity: m.shadow_opacity },
+            ..Material::regular()
+        }
+    }
+
+    /// A held knob: clear glass (no frost, no tint), magnifying across its whole height, with a
+    /// bright rim and a soft shadow beneath (Liquid Glass switch, iPadOS 26).
+    fn lens(&self) -> Material {
+        let glass = &self.config.glass;
+        let kit = self.kit_material();
+        let clear = Material::clear();
+        let lens = Material {
+            refraction: kit.refraction.max(clear.refraction),
+            depth: kit.depth,
+            dispersion: kit.dispersion,
+            frost: 0.0,
+            ..clear
+        };
+        if glass.reduce_transparency {
+            // A lens lies over the label or track it highlights (a knob, a segmented pill): it
+            // stays a see-through highlight, panels are the opaque ones.
+            let [r, g, b] = self.reduced_lens_color();
+            Material {
+                refraction: 0.0,
+                tint: Some(KitColor { r, g, b, a: glass.reduced_lens_opacity.clamp(0.0, 1.0) }),
+                ..lens
+            }
+        } else {
+            lens
+        }
+    }
+
+    /// Glass parameters for `level` at `scale` (physical pixels per logical pixel). The three
+    /// thicknesses are one material: the kit's glass gets thicker by itself with its size.
     pub fn glass(&self, level: GlassLevel, scale: f32) -> GlassParams {
         let glass = &self.config.glass;
-        let m = self.material();
-        if level == GlassLevel::Lens {
-            return self.lens(scale);
-        }
-        let pick = |l: axion_config::Levels| pick_level(l, level);
-        // Tint towards the accent a little, as the design asks.
-        let base = m.tint.to_f32();
-        let accent = self.config.appearance.accent.to_f32();
-        let k = self.config.appearance.accent_tint.clamp(0.0, 1.0);
-        let tint = [0, 1, 2].map(|i| base[i] * (1.0 - k) + accent[i] * k);
-        let opacity = self.glass_opacity(level);
-        let bezel = glass.bezel_width * scale;
-        // Transparent <-> Tinted: the clearer the glass, the less blur and tint and the more
-        // visible lens and rim (one control, see `glass.tint_amount`).
-        let blur_k = self.toward_tinted(glass.transparent_blur.clamp(0.0, 1.0));
-        let refraction_k = self.toward_tinted(glass.transparent_refraction.max(0.0));
-        let rim_k = self.toward_tinted(glass.transparent_rim.max(0.0));
-        let hairline = if self.dark { glass.hairline_dark } else { glass.hairline_light };
         GlassParams {
-            refraction: if glass.reduce_transparency { 0.0 } else { m.refraction * bezel * refraction_k },
-            bezel_width: bezel,
-            dispersion: m.dispersion,
-            shadow_dy: glass.shadow_dy.max(0.0) * scale,
-            hairline: [0.0, 0.0, 0.0, hairline.clamp(0.0, 1.0)],
-            frost: 1.0,
-            blur_radius: pick(m.blur) * scale * if glass.reduce_transparency { 1.0 } else { blur_k },
-            tint: [tint[0], tint[1], tint[2], opacity],
-            rim: m.rim * rim_k,
-            shadow: m.shadow,
-            light_dir: Vec2::new(-0.55, -0.85),
+            material: if level == GlassLevel::Lens { self.lens() } else { self.kit_material() },
+            dark: self.dark,
+            transparency: glass.transparency.clamp(0.0, 1.0),
+            reduce_transparency: glass.reduce_transparency,
+            increase_contrast: glass.increase_contrast,
+            adapt_to_content: glass.adapt_to_content,
+            corner_smoothing: glass.corner_smoothing.clamp(0.0, 1.0),
+            light_angle: glass.light_angle,
+            presence: 1.0,
+            scale,
         }
     }
 }

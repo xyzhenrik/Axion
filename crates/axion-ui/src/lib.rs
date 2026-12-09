@@ -17,9 +17,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use axion_compositor::glyphon::{self, FontSystem};
-use axion_compositor::{Content, IconDraw, ImageDraw, Layer, Quad, Rect};
+use axion_compositor::{Content, GlassRole, GlassShape, IconDraw, ImageDraw, Layer, Quad, Rect};
 use axion_config::{Key, Modifiers};
-use axion_glass::{GlassRole, GlassShape};
 use axion_physics::{Animated, Spring};
 use glam::{Mat2, Vec2};
 pub use taffy;
@@ -804,7 +803,7 @@ impl Ui {
     }
 
     /// The group's shape-level form for painting (physical px; flat mode: no fillet at all).
-    fn shape_group(&self, widget: &Widget) -> Option<axion_glass::MergeGroup> {
+    fn shape_group(&self, widget: &Widget) -> Option<axion_compositor::MergeGroup> {
         let group = widget.merge_group?;
         let glass = &self.theme.config().glass;
         let fillet = match group.fillet {
@@ -813,7 +812,7 @@ impl Ui {
             Fillet::Lens => glass.lens_fillet(),
             Fillet::Px(px) => px,
         };
-        Some(axion_glass::MergeGroup { id: group.id, fillet: fillet * self.scale })
+        Some(axion_compositor::MergeGroup { id: group.id, fillet: fillet * self.scale })
     }
 
     pub fn set_visual_frame(&mut self, node: NodeId, frame: Option<Rect>) {
@@ -2198,29 +2197,21 @@ impl Ui {
                     .glass
                     .iter()
                     .filter(|g| g.level == level && g.fade == fade && g.tint == tint && g.dark == dark)
-                    .map(|g| {
-                        let mut shape = g.shape;
-                        if let Some(opacity) = &mut shape.tint_opacity {
-                            *opacity *= fade;
-                        }
-                        shape
-                    })
+                    .map(|g| g.shape)
                     .collect();
                 let mut params = theme.glass(level, s);
                 if let Some(tint) = tint {
+                    // The kit's `Glass.regular.tint(colour)`: the primary action, stained glass.
                     let glass = theme.tinted_glass(tint).0;
-                    params.tint = [glass[0], glass[1], glass[2], theme.tinted_opacity()];
-                    params.rim *= theme.tinted_rim();
+                    params.material = params.material.tint(axion_compositor::axion_liquid::Color {
+                        r: glass[0],
+                        g: glass[1],
+                        b: glass[2],
+                        a: theme.config().glass.tinted_opacity.clamp(0.0, 1.0),
+                    });
                 }
-                if fade < 1.0 {
-                    // Fading glass loses blur, tint, refraction and light together.
-                    params.blur_radius *= fade;
-                    params.tint[3] *= fade;
-                    params.refraction *= fade;
-                    params.dispersion *= fade;
-                    params.rim *= fade;
-                    params.shadow *= fade;
-                }
+                // Fading glass loses lensing, tone, tint, light and shadow together.
+                params.presence = fade;
                 layers.push(Layer::Glass { shapes, params });
             }
             if !stack.content.is_empty() {
@@ -2422,7 +2413,6 @@ impl Ui {
                     _ => unreachable!("matched above"),
                 };
                 let mut shape = GlassShape::rounded_rect(bg_px.center(), bg_px.size * 0.5, bg_radius);
-                shape.tint_opacity = glass_tint_opacity(widget, theme);
                 shape.shadow = glass_shadow(widget, theme);
                 // Glass only connects with the members of its own merge group; every other
                 // shape is a drop of its own, however close its neighbours are.
@@ -2541,7 +2531,6 @@ impl Ui {
                     );
                     shape.stretch = xf.stretch;
                     shape.stretch_angle = xf.angle;
-                    shape.tint_opacity = glass_tint_opacity(glass, theme);
                     shape.shadow = glass_shadow(glass, theme);
                     shape.glow = lens_glow.unwrap_or(0.0);
                     stacks[depth].glass.push(GlassItem {
@@ -3228,17 +3217,6 @@ fn transform_content(c: &mut Content<'_>, m: &Mark, xf: &PressXf) {
     }
 }
 
-/// The tint strength of a glass widget's shape: its own density if it has one, else the
-/// button strength for a button (a widget with an action) so a glass button is pure refractive
-/// glass without a grey plate (tinted primary buttons excepted), else `None` (the pass's level strength).
-fn glass_tint_opacity(widget: &Widget, theme: &Theme) -> Option<f32> {
-    widget.glass_density.map(|l| theme.glass_opacity(l)).or_else(|| {
-        // A tinted (primary) button keeps its level's strength: the colour is its point.
-        ((widget.action.is_some() || widget.button_tint) && matches!(widget.background, Background::Glass(_)))
-            .then(|| theme.glass_button_opacity())
-    })
-}
-
 /// How much of the pass's drop shadow a glass widget's shape casts: all of it for a panel, only
 /// `glass.button_shadow` (none by default) for a button (a widget with an action, or a tinted
 /// primary button), so nothing dark hangs around a button.
@@ -3480,7 +3458,8 @@ mod tests {
                 let ground = theme.color(Paint::Ground);
                 // What a row lies on: the sidebar/bar glass (near-opaque tint over the ground).
                 let glass = theme.glass(GlassLevel::Regular, 1.0);
-                let panel = over(glass.tint, glass.tint[3].max(0.94), [ground[0], ground[1], ground[2]]);
+                let _ = glass;
+                let panel = [ground[0], ground[1], ground[2]];
                 let mut surfaces = vec![
                     ("rest", panel),
                     ("hover", over(label, HOVER_ALPHA, panel)),
@@ -3489,7 +3468,9 @@ mod tests {
                     ("selected+hover", over(label, HOVER_ALPHA, over(surface, 0.7, panel))),
                 ];
                 if reduce {
-                    let lens = theme.glass(GlassLevel::Lens, 1.0).tint;
+                    let tint =
+                        theme.glass(GlassLevel::Lens, 1.0).material.tint.expect("a reduced lens is tinted");
+                    let lens = [tint.r, tint.g, tint.b, tint.a];
                     // A see-through highlight over the label it lies on: the label's own colour
                     // must stay legible on it (the lens never hides what it lies over).
                     assert!(lens[3] < 0.5, "a see-through lens");
@@ -3516,19 +3497,14 @@ mod tests {
         let primary = Widget::container()
             .with_action(ActionId(1))
             .with_background(Background::TintedGlass(GlassLevel::Thin, Paint::Accent));
-        // A panel keeps its level's strength, a glass button is far clearer, a primary button
-        // keeps its colour; none of them has a fill of its own.
-        assert_eq!(glass_tint_opacity(&panel, &theme), None);
-        // A button is clear glass at the Transparent end and a light frost (never a plate: far
-        // less than a panel) at the default Tinted-leaning amount.
-        let mut config = axion_config::Config::default();
-        config.glass.tint_amount = 0.0;
-        let clear_theme = Theme::new(&config, false);
-        let clear = glass_tint_opacity(&button, &clear_theme).expect("button strength");
-        assert!(clear <= 0.1 && clear < clear_theme.glass_opacity(GlassLevel::Thin) / 3.0);
-        let frosted = glass_tint_opacity(&button, &theme).expect("button strength");
-        assert!(frosted < theme.glass_opacity(GlassLevel::Thin) * 0.65, "{frosted}");
-        assert_eq!(glass_tint_opacity(&primary, &theme), None);
+        // Plain glass of every level is the kit's untinted material: no colour, no fill. Only the
+        // primary button is stained glass, and no button casts a shadow plate around itself.
+        for level in [GlassLevel::Thin, GlassLevel::Regular, GlassLevel::Thick] {
+            assert_eq!(theme.glass(level, 1.0).material.tint, None);
+        }
+        assert_eq!(glass_shadow(&panel, &theme), 1.0);
+        assert_eq!(glass_shadow(&button, &theme), 0.0);
+        assert_eq!(glass_shadow(&primary, &theme), 0.0);
         for w in [&button, &primary] {
             assert!(matches!(w.background, Background::Glass(_) | Background::TintedGlass(..)));
         }
@@ -5281,7 +5257,7 @@ mod tests {
 
     #[test]
     fn merge_violations_finds_a_group_split_over_passes() {
-        let group = Some(axion_glass::MergeGroup { id: 4, fillet: 10.0 });
+        let group = Some(axion_compositor::MergeGroup { id: 4, fillet: 10.0 });
         let shape = |x: f32| GlassShape { group, ..GlassShape::circle(Vec2::new(x, 50.0), 20.0) };
         let glass = |shapes: Vec<GlassShape>| Layer::Glass { shapes, params: Default::default() };
         let together = vec![glass(vec![shape(10.0), shape(60.0)])];

@@ -3604,7 +3604,9 @@ mod tests {
         assert_eq!(c.colors.light.ground, Color::rgb(0xF2F2F7));
         assert_eq!(c.colors.dark.ground, Color::rgb(0x1C1C1E));
         assert_eq!(c.colors.dark.surface, Color::rgb(0x2C2C2E));
-        assert!(c.colors.light.surface != Color::rgb(0xFFFFFF) && c.colors.light.surface != Color::rgb(0x000000));
+        assert!(
+            c.colors.light.surface != Color::rgb(0xFFFFFF) && c.colors.light.surface != Color::rgb(0x000000)
+        );
     }
 
     /// The glass tints (flat cards, Reduce Transparency, lens highlights) and the chrome greys
@@ -3619,7 +3621,12 @@ mod tests {
         };
         let c = Config::default();
         // Glass tints: Apple's own `#F9F9FB` / `#2C2C2E`, within 2/255 of grey.
-        for tint in [Color::rgb(LIGHT_GLASS_TINT), Color::rgb(DARK_GLASS_TINT), c.colors.light.surface, c.colors.dark.surface] {
+        for tint in [
+            Color::rgb(LIGHT_GLASS_TINT),
+            Color::rgb(DARK_GLASS_TINT),
+            c.colors.light.surface,
+            c.colors.dark.surface,
+        ] {
             assert!(spread(tint) <= 3.0 / 255.0, "{tint:?} is not neutral");
         }
         // The system greys of the chrome lean a touch cool (`#F2F2F7`), never warm.

@@ -9603,7 +9603,7 @@ impl Browser {
                 .map(|l| match l {
                     Layer::Image(_) => "image".to_owned(),
                     Layer::Glass { shapes, params } => {
-                        format!("glass×{}(blur {:.0})", shapes.len(), params.blur_radius)
+                        format!("glass×{}(frost {:.0})", shapes.len(), params.material.frost)
                     }
                     Layer::Content(c) => {
                         format!(

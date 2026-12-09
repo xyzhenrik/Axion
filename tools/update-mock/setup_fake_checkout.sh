@@ -31,7 +31,7 @@ cp axion "$BASE/checkout/target/release/axion"
 cat > "$BASE/bin/cargo" <<'EOS'
 #!/bin/sh
 echo "$@" >> "$(dirname "$0")/cargo.log"
-for crate in axion-glass axion-ui axion-compositor axion-engine axion-update axion-app; do
+for crate in axion-liquid axion-ui axion-compositor axion-engine axion-update axion-app; do
   echo "   Compiling $crate v0.0.1 ($(pwd))"
   sleep 0.6
 done

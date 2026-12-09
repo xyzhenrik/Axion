@@ -369,6 +369,10 @@ fn more_opaque(amount: f32, k: f32) -> f32 {
     if k >= 0.0 { amount + (1.0 - amount) * k } else { amount * (1.0 + k) }
 }
 
+/// The most a tint colours the glass: at full strength 15 % of the backdrop still shows
+/// through (stained glass, never a solid fill).
+pub const TINT_MAX: f32 = 0.85;
+
 /// Grey Apple's tinted dark glass settles on: `systemGray6` dark, `#1C1C1E`.
 pub(crate) const NEAR_BLACK: f32 = 0x1C as f32 / 255.0;
 
@@ -679,7 +683,10 @@ mod tests {
                         for face in [&m.light_tone, &m.dark_tone] {
                             let out = tone([grey; 3], face);
                             let spread = out[0].max(out[1]).max(out[2]) - out[0].min(out[1]).min(out[2]);
-                            assert!(spread < 1e-4, "grey {grey} at {side} pt, slider {transparency}: {out:?}");
+                            assert!(
+                                spread < 1e-4,
+                                "grey {grey} at {side} pt, slider {transparency}: {out:?}"
+                            );
                         }
                     }
                 }

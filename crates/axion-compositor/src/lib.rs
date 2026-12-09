@@ -16,13 +16,13 @@ mod probe;
 /// Cells per side of a page palette measurement ([`Compositor::sample_palette`]).
 pub const PALETTE_CELLS: u32 = 32;
 
+pub use axion_liquid;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
-pub use axion_liquid;
+use glass::GlassPass;
+pub use glass::{GlassParams, GlassRole, GlassShape, MergeGroup};
 pub use glyphon;
 use glyphon::{Cache, ColorMode, CustomGlyph, Resolution, SwashCache, TextAtlas, TextRenderer, Viewport};
-pub use glass::{GlassParams, GlassRole, GlassShape, MergeGroup};
-use glass::GlassPass;
 pub use icons::{Icon, IconWeight};
 
 const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;

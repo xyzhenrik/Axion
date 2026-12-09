@@ -294,7 +294,7 @@ fn material_gpu(resolved: &crate::material::Resolved, presence: f32, press: f32,
     let tint = m.tint.map_or([0.0; 4], |c| {
         let lab = c.to_oklab();
         // Stained glass, never a solid fill: full alpha keeps 15 % of the backdrop.
-        [lab[0], lab[1], lab[2], c.a * 0.85 * p]
+        [lab[0], lab[1], lab[2], c.a * crate::TINT_MAX * p]
     });
     MaterialGpu {
         optics: [m.refraction * p, resolved.adapt, m.dispersion * p, m.frost * 0.5 * s * p],

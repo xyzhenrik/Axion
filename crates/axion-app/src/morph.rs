@@ -164,7 +164,7 @@ impl SheetMorph {
     ) -> Frame {
         self.origin = Some(origin);
         self.join = glass;
-        self.bridge_depth = config.glass.bezel_width.max(0.0);
+        self.bridge_depth = config.glass.material.depth.max(0.0);
         self.proxy(ui, origin.plane);
         glass.map_or(Frame { origin: origin.point, size: Vec2::ZERO }, |(f, _)| f)
     }

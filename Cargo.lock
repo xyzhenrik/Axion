@@ -728,17 +728,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "axion-glass"
-version = "0.4.1"
-dependencies = [
- "bytemuck",
- "glam",
- "pollster",
- "tracing",
- "wgpu",
-]
-
-[[package]]
 name = "axion-i18n"
 version = "0.4.1"
 dependencies = [
@@ -877,7 +866,6 @@ version = "0.4.1"
 dependencies = [
  "axion-compositor",
  "axion-config",
- "axion-glass",
  "axion-physics",
  "glam",
  "glyphon",
