@@ -1053,6 +1053,85 @@ pub struct BounceSpec {
     pub bounce: f32,
 }
 
+/// What kind of motion a [`CurveSpec`] describes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CurveKind {
+    /// `Spring(duration:bounce:)`.
+    #[default]
+    Spring,
+    /// `.interactiveSpring`: a spring that follows a gesture (never blended into another).
+    Interactive,
+    /// A spring that leaves at `launch` x its landing speed (surfaces opening and closing).
+    Launched,
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+}
+
+/// One named animation curve: what `Animation` UI code gets when it asks for the token.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CurveSpec {
+    pub kind: CurveKind,
+    /// Springs: the perceptual settle time; easing curves: their length (seconds).
+    pub duration: f32,
+    /// Springs: bounce, 0 none, positive overshoots, negative over-damped.
+    pub bounce: f32,
+    /// Launched springs: the share of the full launch speed.
+    pub launch: f32,
+}
+
+impl Default for CurveSpec {
+    fn default() -> Self {
+        Self { kind: CurveKind::Spring, duration: 0.5, bounce: 0.0, launch: 1.0 }
+    }
+}
+
+impl CurveSpec {
+    const fn spring(duration: f32, bounce: f32) -> Self {
+        Self { kind: CurveKind::Spring, duration, bounce, launch: 1.0 }
+    }
+}
+
+/// The named animation curves (`motion.curves.*`), SwiftUI's presets by default. UI code never
+/// builds a spring inline: it asks for one of these (or a token derived from another `motion`
+/// key) and the motion policy (flat mode, Reduce Motion, `motion.speed`) shapes it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Curves {
+    /// `.smooth`: `Spring(duration: 0.5, bounce: 0)`.
+    pub smooth: CurveSpec,
+    /// `.snappy`: `Spring(duration: 0.5, bounce: 0.15)`.
+    pub snappy: CurveSpec,
+    /// `.bouncy`: `Spring(duration: 0.5, bounce: 0.3)`.
+    pub bouncy: CurveSpec,
+    /// `.interactiveSpring` (response 0.15, damping fraction 0.86).
+    pub interactive: CurveSpec,
+    /// A sheet, menu or popover opening out of its origin (the kit's `EMERGE`).
+    pub sheet_present: CurveSpec,
+    /// ... and closing back into it (`RECEDE`).
+    pub sheet_dismiss: CurveSpec,
+    /// What a press or a knob uses under Reduce Motion: a short critically damped spring (the
+    /// swell stays, the bounce goes).
+    pub reduced_feedback: CurveSpec,
+}
+
+impl Default for Curves {
+    fn default() -> Self {
+        Self {
+            smooth: CurveSpec::spring(0.5, 0.0),
+            snappy: CurveSpec::spring(0.5, 0.15),
+            bouncy: CurveSpec::spring(0.5, 0.3),
+            interactive: CurveSpec { kind: CurveKind::Interactive, duration: 0.15, bounce: 0.14, launch: 1.0 },
+            sheet_present: CurveSpec { kind: CurveKind::Launched, duration: 0.45, bounce: 0.0, launch: 1.0 },
+            sheet_dismiss: CurveSpec { kind: CurveKind::Launched, duration: 0.3, bounce: 0.0, launch: 1.0 },
+            reduced_feedback: CurveSpec::spring(0.15, 0.0),
+        }
+    }
+}
+
 /// A launched spring (`axion_liquid::Animated::launch_to`): a surface that leaves at full speed
 /// and lands softly, as iOS 27 opens and closes menus, popovers and sheets.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -1128,6 +1207,8 @@ pub struct Motion {
     pub open_guard_frames: u32,
     /// Hover, press, hold and lens timings and sizes measured on iPadOS 26 (see [`Feel`]).
     pub feel: Feel,
+    /// Named animation curves (`.smooth`, `.snappy`, ...) that UI code asks for by name.
+    pub curves: Curves,
 }
 
 /// How glass reacts to the pointer: sizes and timings measured from recordings of the real
@@ -1161,6 +1242,9 @@ pub struct Feel {
     pub jelly: BounceSpec,
     /// The dim behind a context menu fades in and out in this long (ms), ease-out.
     pub dim_ms: f32,
+    /// The lens a held button forms (its fill and glow) arrives on a critically damped spring of
+    /// this response (seconds): nearly at once, as the fill is white as soon as it is touched.
+    pub lens_fill_response: f32,
 }
 
 impl Default for Feel {
@@ -1177,6 +1261,7 @@ impl Default for Feel {
             hover_glow: 0.45,
             jelly: BounceSpec { duration: 0.3, bounce: 0.1 },
             dim_ms: 190.0,
+            lens_fill_response: 0.03,
         }
     }
 }
@@ -1219,6 +1304,7 @@ impl Default for Motion {
             open_step_max_ms: 20.0,
             open_guard_frames: 4,
             feel: Feel::default(),
+            curves: Curves::default(),
         }
     }
 }
