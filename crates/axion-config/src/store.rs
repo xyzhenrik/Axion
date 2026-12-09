@@ -71,9 +71,44 @@ const REMOVED_GLASS_KEYS: &[&str] = &[
     "shadow_dy",
 ];
 
+/// `[motion]` keys of the old drip (a spring and an overshoot clamp per edge, a neck lead): the
+/// launched springs `motion.emerge` / `motion.recede` replace them.
+const REMOVED_MOTION_KEYS: &[&str] = &[
+    "liquid_open",
+    "liquid_close",
+    "liquid_small",
+    "liquid_small_close",
+    "liquid_neck_lead",
+    "max_overshoot_px",
+];
+
+/// `[motion.feel]` keys nothing read any more.
+const REMOVED_FEEL_KEYS: &[&str] = &[
+    "menu_open_ms",
+    "menu_close_ms",
+    "morph_open_ms",
+    "morph_close_ms",
+    "sheet_up_ms",
+    "sheet_down_ms",
+    "press_in_ms",
+    "press_out_ms",
+    "lens_in_ms",
+    "lens_out_ms",
+];
+
 /// Drops the removed glass keys; `tint_amount` (the old Transparent <-> Tinted slider) becomes
 /// `transparency`, which is the same control on iOS 27's scale.
 fn migrate_legacy_glass(user: &mut toml::Table) {
+    if let Some(motion) = user.get_mut("motion").and_then(toml::Value::as_table_mut) {
+        for key in REMOVED_MOTION_KEYS {
+            motion.remove(*key);
+        }
+        if let Some(feel) = motion.get_mut("feel").and_then(toml::Value::as_table_mut) {
+            for key in REMOVED_FEEL_KEYS {
+                feel.remove(*key);
+            }
+        }
+    }
     let Some(glass) = user.get_mut("glass").and_then(toml::Value::as_table_mut) else { return };
     if let Some(amount) = glass.remove("tint_amount") {
         glass.entry("transparency").or_insert(amount);

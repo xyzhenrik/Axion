@@ -1617,8 +1617,10 @@ impl Ui {
         let (lens_in, lens_out) = if self.theme.config().glass.reduce_motion {
             (spring, spring)
         } else {
-            let critical = |ms: f32| Spring::new(axion_config::Feel::response_for(ms) * speed, 1.0);
-            (critical(feel.lens_in_ms), critical(feel.lens_out_ms))
+            let kit = |spec: axion_config::BounceSpec| {
+                Spring::from_duration_bounce(spec.duration * speed, spec.bounce)
+            };
+            (kit(feel.lens_form), kit(feel.lens_settle))
         };
         let knob = self.knobs.entry(node).or_insert_with(|| Knob::new(pos, spring));
         knob.lens_in = lens_in;
@@ -1936,11 +1938,12 @@ impl Ui {
         }
         let Some((glass, _)) = self.press_target(node) else { return };
         let out = self.press_out_spring();
+        let jelly = self.jelly_spring();
         if let Some(press) = self.press_scale.get_mut(&glass)
             && !press.releasing
         {
             press.release();
-            press.set_spring(out);
+            press.set_spring(out, jelly);
         }
     }
 
@@ -2008,13 +2011,14 @@ impl Ui {
     fn release_press(&mut self, node: NodeId) {
         let hold = self.theme.config().motion.tap_hold.max(0.0);
         let out = self.press_out_spring();
+        let jelly = self.jelly_spring();
         if let Some(press) = self.press_scale.get_mut(&node) {
             if press.held_for < hold && !self.theme.config().glass.reduce_motion {
                 // A tap, over within a frame or two: the swell is shown first (see `animate`).
                 press.releasing = true;
             } else {
                 press.release();
-                press.set_spring(out);
+                press.set_spring(out, jelly);
             }
         }
     }
@@ -2087,27 +2091,43 @@ impl Ui {
         rounded_contains(frame, radius, p).then_some((within, frame, radius, widget.glass_density))
     }
 
-    /// The spring of the swell of a pressed round button (`pill`: false) or a held pill: critically
-    /// damped, arriving in `motion.feel.press_in_ms` / `hold_pill_ms` (measured on iPadOS 26).
+    /// A kit spring (`motion.feel.*`: duration and bounce) at the configured speed.
+    fn kit_spring(&self, spec: axion_config::BounceSpec) -> Spring {
+        Spring::from_duration_bounce(spec.duration * self.theme.config().motion.speed, spec.bounce)
+    }
+
+    /// The spring of the swell of a pressed round button (`round`) or a held pill: the kit's
+    /// `PRESS_DOWN` (`motion.feel.press_down`), or the slow creep of `hold_pill_ms` (measured on
+    /// iPadOS 26) for a pill.
     fn press_in_spring(&self, round: bool) -> Spring {
         if self.theme.config().glass.reduce_motion {
             return Spring::new(0.15, 1.0);
         }
         let feel = &self.theme.config().motion.feel;
-        let ms = if round { feel.press_in_ms } else { feel.hold_pill_ms };
-        Spring::new(axion_config::Feel::response_for(ms) * self.theme.config().motion.speed, 1.0)
+        if round {
+            return self.kit_spring(feel.press_down);
+        }
+        Spring::new(
+            axion_config::Feel::response_for(feel.hold_pill_ms) * self.theme.config().motion.speed,
+            1.0,
+        )
     }
 
-    /// The spring back to rest after a press, `motion.feel.press_out_ms`, no overshoot.
+    /// The spring back to rest after a press: the kit's `PRESS_RELEASE`, with its little bounce
+    /// (`motion.feel.press_release`).
     fn press_out_spring(&self) -> Spring {
         if self.theme.config().glass.reduce_motion {
             return Spring::new(0.15, 1.0);
         }
-        let feel = &self.theme.config().motion.feel;
-        Spring::new(
-            axion_config::Feel::response_for(feel.press_out_ms) * self.theme.config().motion.speed,
-            1.0,
-        )
+        self.kit_spring(self.theme.config().motion.feel.press_release)
+    }
+
+    /// The spring a stretched glass settles back on: the kit's `JELLY`.
+    fn jelly_spring(&self) -> Spring {
+        if self.theme.config().glass.reduce_motion {
+            return Spring::new(0.15, 1.0);
+        }
+        self.kit_spring(self.theme.config().motion.feel.jelly)
     }
 
     /// How far held glass follows the pointer at most (logical px).
@@ -2120,11 +2140,12 @@ impl Ui {
         self.update_covers(dt);
         let hold = self.theme.config().motion.tap_hold.max(0.0);
         let out = self.press_out_spring();
+        let jelly = self.jelly_spring();
         self.press_scale.retain(|_, press| {
             press.held_for += dt;
             if press.releasing && press.held_for >= hold {
                 press.release();
-                press.set_spring(out);
+                press.set_spring(out, jelly);
             }
             press.scale.step(dt);
             press.offset.step(dt);
@@ -3013,11 +3034,11 @@ struct Press {
 
 impl Press {
     /// The spring everything moves on from now on.
-    fn set_spring(&mut self, spring: Spring) {
+    fn set_spring(&mut self, spring: Spring, jelly: Spring) {
         self.scale.spring = spring;
         self.offset.spring = spring;
         self.held.spring = spring;
-        self.distance.spring = spring;
+        self.distance.spring = jelly;
     }
 
     /// Everything springs back to rest.
@@ -5303,7 +5324,7 @@ mod tests {
     }
 
     #[test]
-    fn a_round_button_grows_on_hover_swells_on_press_and_never_overshoots() {
+    fn a_round_button_grows_on_hover_and_swells_on_press_without_overshooting_on_the_way_in() {
         let feel = axion_config::Config::default().motion.feel;
         let mut ui = ui();
         glass_button(&mut ui, 40.0, false);
@@ -5317,18 +5338,20 @@ mod tests {
         assert!(glow > 0.0, "the glass brightens on hover");
         ui.handle(UiInput::PointerDown);
         let mut peak: f32 = 0.0;
-        let mut at_95ms = 0.0;
+        let mut at_down = 0.0;
+        // The kit's `PRESS_DOWN` lasts `press_down.duration`: the swell has arrived by then.
+        let down_frame = (feel.press_down.duration * 120.0).ceil() as usize;
         for i in 1..=120 {
             ui.animate(1.0 / 120.0);
             let scale = glass_and_icons(&ui).0[0].half_size.x / 20.0;
             peak = peak.max(scale);
-            if i == 12 {
-                at_95ms = scale;
+            if i == down_frame {
+                at_down = scale;
             }
         }
-        // x1.38 within ~95 ms, never past it (critically damped: no overshoot).
+        // x1.38 within the press-down time, never past it (no bounce on the way in).
         assert!(peak <= feel.press_round_scale + 0.005, "overshoot: {peak}");
-        assert!(at_95ms > 1.0 + (feel.press_round_scale - 1.0) * 0.9, "{at_95ms}");
+        assert!(at_down > 1.0 + (feel.press_round_scale - 1.0) * 0.9, "{at_down}");
         ui.handle(UiInput::PointerUp);
         for _ in 0..120 {
             ui.animate(1.0 / 120.0);

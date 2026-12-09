@@ -25,6 +25,7 @@ axion-media.workspace = true
 axion-net.workspace = true
 axion-reader.workspace = true
 axion-translate.workspace = true
+axion-liquid.workspace = true
 axion-physics.workspace = true
 axion-shields.workspace = true
 axion-tabs.workspace = true

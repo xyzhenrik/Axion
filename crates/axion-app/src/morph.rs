@@ -87,7 +87,7 @@ impl SheetMorph {
             dim,
             dim_in: true,
             radius,
-            drip: Drip::sheet(),
+            drip: Drip::new(),
             origin: None,
             join: None,
             bridge_depth: 0.0,

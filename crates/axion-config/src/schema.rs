@@ -1022,23 +1022,28 @@ pub struct SpringSpec {
     pub damping: f32,
 }
 
-/// A liquid-glass preset: a spring plus the most its edges may pass their target.
+/// A spring in the kit's terms (`axion_liquid::Spring`): the perceptual settle time and the
+/// bounce (0 none, positive overshoots, negative over-damped).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LiquidSpec {
-    /// Period of the spring in seconds (about the time the shape takes to arrive).
-    pub response: f32,
-    /// Damping ratio: 1 and above arrive without overshoot, below 1 overshoots once.
-    pub damping: f32,
-    /// Hard cap on the overshoot, as a share of the distance an edge travels (0 = none). The
-    /// damping already stays under it; the cap guards redirected or interrupted motion.
-    pub overshoot: f32,
+pub struct BounceSpec {
+    /// Perceptual duration in seconds.
+    pub duration: f32,
+    /// Bounce in -1..1.
+    pub bounce: f32,
 }
 
-impl LiquidSpec {
-    pub fn spring(&self) -> SpringSpec {
-        SpringSpec { response: self.response, damping: self.damping }
-    }
+/// A launched spring (`axion_liquid::Animated::launch_to`): a surface that leaves at full speed
+/// and lands softly, as iOS 27 opens and closes menus, popovers and sheets.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaunchSpec {
+    /// Perceptual settle time in seconds.
+    pub duration: f32,
+    /// Bounce: 0 lands without overshoot (what iOS 27 shows), positive overshoots once.
+    pub bounce: f32,
+    /// Share of the full launch speed (1 = leaves at the speed of the exponential landing).
+    pub launch: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1055,21 +1060,11 @@ pub struct Motion {
     pub interactive: SpringSpec,
     /// The press swell of glass (the damping of a pressed button's spring).
     pub liquid: SpringSpec,
-    /// A sheet (Settings, History, Passwords) flowing out of the glass it was opened from: one
-    /// gentle approach, overshoot at most 2-3 %.
-    pub liquid_open: LiquidSpec,
-    /// A sheet draining back into its origin: quicker than opening, no overshoot.
-    pub liquid_close: LiquidSpec,
-    /// A popover or menu flowing out of its button (or the pointer).
-    pub liquid_small: LiquidSpec,
-    /// A popover or menu draining back: quicker than opening, no overshoot.
-    pub liquid_small_close: LiquidSpec,
-    /// Closing: the neck (the edge facing the origin) sinks into the origin's glass on a spring
-    /// this much quicker (its response times this, 0-1), so the body never detaches.
-    pub liquid_neck_lead: f32,
-    /// Hard clamp: a flowing surface never passes its target frame by more than this many
-    /// logical px, whatever the preset's overshoot share allows.
-    pub max_overshoot_px: f32,
+    /// A menu, popover or sheet opening out of its button (`Spring::EMERGE` in the kit: leaves at
+    /// full speed, no overshoot, 95 % there after 0.21 s, settled by 0.45 s).
+    pub emerge: LaunchSpec,
+    /// … and closing back into it (`Spring::RECEDE`): the same launched curve, quicker.
+    pub recede: LaunchSpec,
     /// Reduce Motion and flat mode: the period of the short fade a surface appears and leaves
     /// with (seconds, critically damped).
     pub reduce_response: f32,
@@ -1129,10 +1124,10 @@ pub struct Feel {
     pub press_pill_scale: f32,
     /// A pill grows at most this many logical px at each edge.
     pub press_pill_grow_px: f32,
-    /// Round button: time to full size (ms), then the size follows the fill that is white at once.
-    pub press_in_ms: f32,
-    /// Round button: time back to rest after release (ms).
-    pub press_out_ms: f32,
+    /// A pressed round button grows to size on this spring (`PRESS_DOWN` in the kit).
+    pub press_down: BounceSpec,
+    /// … and springs back after the release (`PRESS_RELEASE`: a little bounce).
+    pub press_release: BounceSpec,
     /// A held pill creeps to its full size over this long (ms): slow, no discrete step.
     pub hold_pill_ms: f32,
     /// Pointer hover on a round button: grows to this many times its size and brightens (a
@@ -1142,25 +1137,14 @@ pub struct Feel {
     pub hover_pill_scale: f32,
     /// Hover glow as a share (0-1) of the press glow.
     pub hover_glow: f32,
-    /// Switch / slider knob lens: time from knob to clear lens (ms) …
-    pub lens_in_ms: f32,
-    /// … and back to the knob (ms).
-    pub lens_out_ms: f32,
+    /// Switch / slider knob: the lens lifts out of the knob on this spring (`LIFT`) …
+    pub lens_form: BounceSpec,
+    /// … and drops back to a solid knob once the finger lifts (`KNOB_SETTLE`: no wobble).
+    pub lens_settle: BounceSpec,
+    /// A dragged glass stretches along the drag and settles back on this spring (`JELLY`).
+    pub jelly: BounceSpec,
     /// The dim behind a context menu fades in and out in this long (ms), ease-out.
     pub dim_ms: f32,
-    /// A menu or popover opens in this long (ms): ease-out, top edge fixed, no overshoot.
-    pub menu_open_ms: f32,
-    /// … and closes in this long (ms).
-    pub menu_close_ms: f32,
-    /// A popover that is a drop of a round button (the history list) grows out of it in this
-    /// long (ms) …
-    pub morph_open_ms: f32,
-    /// … and drains back in this long (ms).
-    pub morph_close_ms: f32,
-    /// A sheet slides up in this long (ms), critically damped, no overshoot …
-    pub sheet_up_ms: f32,
-    /// … and down in this long (ms), quicker and more linear.
-    pub sheet_down_ms: f32,
 }
 
 impl Default for Feel {
@@ -1169,21 +1153,16 @@ impl Default for Feel {
             press_round_scale: 1.38,
             press_pill_scale: 1.08,
             press_pill_grow_px: 13.0,
-            press_in_ms: 95.0,
-            press_out_ms: 120.0,
+            press_down: BounceSpec { duration: 0.25, bounce: 0.0 },
+            press_release: BounceSpec { duration: 0.5, bounce: 0.35 },
             hold_pill_ms: 800.0,
             hover_scale: 1.12,
             hover_pill_scale: 1.03,
             hover_glow: 0.45,
-            lens_in_ms: 190.0,
-            lens_out_ms: 300.0,
+            lens_form: BounceSpec { duration: 0.3, bounce: 0.15 },
+            lens_settle: BounceSpec { duration: 0.18, bounce: 0.0 },
+            jelly: BounceSpec { duration: 0.3, bounce: 0.1 },
             dim_ms: 190.0,
-            menu_open_ms: 125.0,
-            menu_close_ms: 100.0,
-            morph_open_ms: 280.0,
-            morph_close_ms: 130.0,
-            sheet_up_ms: 400.0,
-            sheet_down_ms: 240.0,
         }
     }
 }
@@ -1207,15 +1186,9 @@ impl Default for Motion {
             bouncy: SpringSpec { response: 0.50, damping: 0.70 },
             interactive: SpringSpec { response: 0.15, damping: 0.86 },
             liquid: SpringSpec { response: 0.50, damping: 0.62 },
-            // Sheets: up in ~0.4 s, down in ~0.24 s, never past the target (iPadOS 26). The
-            // numbers are `Feel::response_for(sheet_up_ms / sheet_down_ms / ...)` of the defaults.
-            liquid_open: LiquidSpec { response: 0.37, damping: 1.0, overshoot: 0.0 },
-            liquid_close: LiquidSpec { response: 0.23, damping: 1.0, overshoot: 0.0 },
-            // Menus: open in ~125 ms, close in ~100 ms.
-            liquid_small: LiquidSpec { response: 0.135, damping: 1.0, overshoot: 0.0 },
-            liquid_small_close: LiquidSpec { response: 0.108, damping: 1.0, overshoot: 0.0 },
-            liquid_neck_lead: 0.7,
-            max_overshoot_px: 8.0,
+            // The kit's launched springs (`Spring::EMERGE` / `Spring::RECEDE`).
+            emerge: LaunchSpec { duration: 0.45, bounce: 0.0, launch: 1.0 },
+            recede: LaunchSpec { duration: 0.3, bounce: 0.0, launch: 1.0 },
             reduce_response: 0.16,
             fade_scale_from: 0.96,
             content_reveal_from: 0.8,

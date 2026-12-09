@@ -633,6 +633,7 @@ dependencies = [
  "axion-extensions",
  "axion-i18n",
  "axion-import",
+ "axion-liquid",
  "axion-media",
  "axion-net",
  "axion-physics",
