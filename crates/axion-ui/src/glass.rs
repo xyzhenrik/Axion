@@ -8,11 +8,9 @@ use super::*;
 pub(crate) struct Xf {
     pub(crate) scale: f32,
     pub(crate) offset: Vec2,
-    pub(crate) stretch: Vec2,
-    pub(crate) angle: f32,
-    /// The glass's own linear transform (swell × stretch along its pull axis), also applied to
+    /// The glass's own linear transform (the press swell), also applied to
     /// everything inside it about the glass's centre: positions map exactly, sizes by the
-    /// matrix's diagonal (exact for pulls along an axis).
+    /// matrix's diagonal .
     pub(crate) lin: Mat2,
     /// How a box is resized: per axis, the diagonal of `lin` without any rotation (boxes stay
     /// axis-aligned: the compositor has no rotated quads, rotation only moves positions).
@@ -25,20 +23,6 @@ pub(crate) struct Xf {
     /// Set for an animated frame (popover growing): the whole subtree is mapped from the
     /// layout frame onto the visual one, so items move with it instead of staying put.
     pub(crate) carry: Option<Carry>,
-}
-
-/// The shared stretch transform of glass and its content: `e` along the unit direction `dir`
-/// (the glass's own shader: `(1 + e, 1 / (1 + e))` along/across, area preserving) after the
-/// uniform `swell`. Returns the stretch angle and the full 2×2 matrix `swell · R·diag·Rᵀ`
-/// the glass applies to its own points about its centre.
-pub(crate) fn stretch_matrix(dir: Vec2, e: f32, swell: f32) -> (f32, Mat2) {
-    let (along, across) = (1.0 + e, 1.0 / (1.0 + e));
-    let (c, s) = (dir.x, dir.y);
-    let m = Mat2::from_cols(
-        Vec2::new(along * c * c + across * s * s, (along - across) * c * s),
-        Vec2::new((along - across) * c * s, along * s * s + across * c * c),
-    );
-    (dir.y.atan2(dir.x), m * swell)
 }
 
 /// Maps the layout frame's centre onto the visual frame's.
@@ -238,8 +222,7 @@ pub fn backing_violations(layers: &[Layer<'_>], tol: f32) -> Vec<String> {
         .collect();
     let inside = |q: &Quad| {
         shapes.iter().any(|g| {
-            // A stretched shape reaches `stretch` times further along its pull axis.
-            let reach = g.half_size * g.stretch.max_element().max(1.0);
+            let reach = g.half_size;
             let (lo, hi) = (g.center - reach - Vec2::splat(tol), g.center + reach + Vec2::splat(tol));
             let (qlo, qhi) = (q.rect.origin, q.rect.origin + q.rect.size);
             // Soft plates blur past their rect by their softness; only the rect has to fit.

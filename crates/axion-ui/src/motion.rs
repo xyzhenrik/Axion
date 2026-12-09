@@ -34,8 +34,6 @@ pub enum Anim {
     PressPill,
     /// `motion.feel.press_release`: springing back after the release.
     PressRelease,
-    /// `motion.feel.jelly`: a stretched glass settling.
-    Jelly,
     /// `motion.feel.lens_fill_response`: the lens fill and glow of a held button.
     LensFill,
     /// `motion.switch`: a switch or slider knob travelling.
@@ -56,7 +54,7 @@ pub enum Prop {
     /// A press or a knob answering the pointer: it stays under Reduce Motion, on a short
     /// critically damped spring.
     Feedback,
-    /// Decorative glass motion (stretch, lift, jelly): none under Reduce Motion or in flat mode.
+    /// Decorative glass motion (lift): none under Reduce Motion or in flat mode.
     Decorative,
 }
 
@@ -108,7 +106,6 @@ impl Ui {
             Anim::PressRelease => {
                 Animation::spring(motion.feel.press_release.duration, motion.feel.press_release.bounce)
             }
-            Anim::Jelly => Animation::spring(motion.feel.jelly.duration, motion.feel.jelly.bounce),
             Anim::PressPill => {
                 Animation::spring_response(axion_config::Feel::response_for(motion.feel.hold_pill_ms), 1.0)
             }
@@ -237,7 +234,7 @@ mod tests {
         let ui = ui_with(|c| c.glass.style = axion_config::GlassStyle::Flat);
         let a = ui.animation(Anim::Bouncy);
         let tx = Transaction::animated(a.clone());
-        assert_eq!(ui.resolve(&a, Prop::Decorative, &tx), None, "no jelly, lift or stretch");
+        assert_eq!(ui.resolve(&a, Prop::Decorative, &tx), None, "no lift");
         let Some(Animation::Spring(s)) = ui.resolve(&a, Prop::Layout, &tx) else { panic!("spring") };
         assert!(s.bounce.abs() < 1e-6 && s.duration == 0.5, "same timing, critically damped: {s:?}");
         let launched = ui.animation(Anim::SheetPresent);

@@ -24,7 +24,7 @@ mod transaction;
 mod tree;
 mod widget;
 
-use glass::{Carry, Mark, Xf, glass_shadow, marks, stretch_matrix, transform_since};
+use glass::{Carry, Mark, Xf, glass_shadow, marks, transform_since};
 pub use glass::{backing_violations, flat_violations, merge_violations};
 use knobs::glow_of;
 use paint::{Stack, rounded_contains};
@@ -69,8 +69,6 @@ const SWITCH_ON: [f32; 4] = [0.204, 0.780, 0.349, 1.0];
 const TOGGLE_KNOB_ASPECT: f32 = 1.55;
 /// A held knob's lens, relative to the knob (width, height).
 const LENS_GROWTH: Vec2 = Vec2::new(1.5, 1.5);
-/// A moving lens stretches up to this many times `glass.squash`.
-const LENS_SQUASH_RATIO: f32 = 1.75;
 const SLIDER_KNOB: f32 = 24.0;
 const SLIDER_TRACK: f32 = 4.0;
 /// Line slider thickness at rest and while dragged.
@@ -89,9 +87,6 @@ const MIN_TEXT_SCALE: f32 = 0.5;
 const MAX_TEXT_SCALE: f32 = 3.0;
 /// Surfaces bigger than this (sheets, the sidebar) don't react at all.
 const PRESS_MAX_SIZE: f32 = 200.0;
-/// How much held glass stretches toward the pointer (relative to the pull over the glass's
-/// size; how far it follows is `glass.drag_follow_px`).
-const PULL_STRETCH: f32 = 1.4;
 /// Clicks closer together than this (time, then distance in logical px) count as a double
 /// (or triple) click in a text field.
 const MULTI_CLICK_TIME: std::time::Duration = std::time::Duration::from_millis(450);

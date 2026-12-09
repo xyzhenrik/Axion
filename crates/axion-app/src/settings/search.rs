@@ -347,8 +347,6 @@ pub const INDEX: &[Entry] = &[
     control(C::LiquidGlass, S::Refraction, &["distortion", "lens", "brechung", "liquid glass"]),
     control(C::LiquidGlass, S::Blur, &["frosted", "unschärfe", "weichzeichnen", "milky"]),
     control(C::LiquidGlass, S::Dispersion, &["rainbow", "chromatic", "prism", "farbsaum"]),
-    control(C::LiquidGlass, S::Squash, &["stretch", "jelly", "wobble", "physics", "physik", "dehnen"]),
-    control(C::LiquidGlass, S::DragStretch, &["stretch", "pull", "drag", "jelly", "ziehen", "dehnen"]),
     control(
         C::LiquidGlass,
         S::BridgeFillet,

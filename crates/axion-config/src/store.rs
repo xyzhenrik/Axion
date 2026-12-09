@@ -69,6 +69,11 @@ const REMOVED_GLASS_KEYS: &[&str] = &[
     "hairline_light",
     "hairline_dark",
     "shadow_dy",
+    // Glass never stretches, squashes or skews under a drag any more.
+    "squash",
+    "drag_stretch_max",
+    "drag_range_min",
+    "rubber_band_c",
 ];
 
 /// `[motion]` keys of the old drip (a spring and an overshoot clamp per edge, a neck lead): the
@@ -97,6 +102,8 @@ const REMOVED_FEEL_KEYS: &[&str] = &[
     // The knob's lens is the kit's now (`Scene::pointer_down` / `pointer_up`: LIFT, KNOB_SETTLE).
     "lens_form",
     "lens_settle",
+    // A dragged glass no longer stretches, so nothing settles on the jelly spring.
+    "jelly",
 ];
 
 /// Drops the removed glass keys; `tint_amount` (the old Transparent <-> Tinted slider) becomes
@@ -310,12 +317,12 @@ mod tests {
         std::fs::create_dir_all(&paths.dir).unwrap();
         std::fs::write(
             &paths.config,
-            "[glass]\nsquash = 0.0\nbezel_width = 22.0\ntint_amount = 0.3\nshadow_dy = 6.0\n\
+            "[glass]\nsquash = 0.0\ndrag_stretch_max = 0.2\nrubber_band_c = 0.5\nbezel_width = 22.0\ntint_amount = 0.3\nshadow_dy = 6.0\n\
              [glass.light]\nrefraction = 0.5\n[glass.dark.blur]\nthin = 20.0\n",
         )
         .unwrap();
         let config = load_config(&paths).unwrap();
-        assert_eq!(config.glass.squash, 0.0);
+        assert_eq!(config.glass.transparency, 0.3);
         assert_eq!(config.glass.transparency, 0.3, "the old slider is the new one");
         assert_eq!(config.glass.material, crate::GlassMaterial::default());
         std::fs::remove_dir_all(&paths.dir).unwrap();

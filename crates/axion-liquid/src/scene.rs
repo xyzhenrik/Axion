@@ -116,7 +116,7 @@ pub struct Glass {
     pub material: Material,
     /// Reacts to presses: grows, lights up from the touch point, bounces back.
     pub interactive: bool,
-    /// Draggable liquid lens: follows the pointer, lifts and stretches with velocity.
+    /// Draggable liquid lens: follows the pointer and lifts (it never deforms under drag).
     pub lens: bool,
     /// Container this glass merges within.
     pub container: Option<ContainerId>,
@@ -194,8 +194,6 @@ pub(crate) struct Node {
     pub presence: Animated,
     pub press: Animated,
     pub lift: Animated,
-    pub stretch: Animated,
-    pub stretch_dir: Vec2,
     /// Outline being morphed away from: `morph` 0 draws this shape, 1 draws `glass.shape`.
     pub from_shape: Shape,
     pub morph: Animated,
@@ -231,18 +229,9 @@ pub(crate) struct Geometry {
     /// Corner extent (points) and superellipse exponent (2 = circular).
     pub radius: f32,
     pub exponent: f32,
-    pub axis: Vec2,
-    pub stretch: f32,
 }
 
 impl Geometry {
-    /// Conservative half-extent including stretch.
-    pub fn reach(&self) -> Vec2 {
-        // Stretching along the axis thins it across by the inverse: the larger of the two.
-        let along = 1.0 + self.stretch;
-        self.half * along.max(1.0 / along)
-    }
-
     fn contains(&self, p: Vec2) -> bool {
         let q = (p - self.center).abs() - self.half + Vec2::splat(self.radius);
         let c = q.max(Vec2::ZERO);
@@ -261,8 +250,6 @@ struct Drag {
     id: GlassId,
     grab: Vec2,
     pointer: Vec2,
-    moved: Vec2,
-    velocity: Vec2,
 }
 
 const MATERIALIZE_IN: Spring = Spring::new(0.4, 0.0);
@@ -270,22 +257,11 @@ const MATERIALIZE_OUT: Spring = Spring::new(0.3, 0.0);
 const PRESS_DOWN: Spring = Spring::new(0.25, 0.0);
 const PRESS_RELEASE: Spring = Spring::new(0.5, 0.35);
 const LIFT: Spring = Spring::new(0.3, 0.15);
-/// Stretch along a drag settling back. iOS 27 shows almost none: a dragged glass pill keeps
-/// its shape even in a fast flick, so the jelly is small and barely bounces (0.2.5 had
-/// 0.35 s / 0.4 and a 25 % stretch, which read as the shape being squeezed and smashed).
-const JELLY: Spring = Spring::new(0.3, 0.1);
 const GLOW_IN: Spring = Spring::new(0.2, 0.0);
 const GLOW_SPREAD: Spring = Spring::new(0.45, 0.0);
 const GLOW_OUT: Spring = Spring::new(0.6, 0.0);
 const LIGHT_SWEEP: Spring = Spring::new(0.8, 0.0);
-/// Drag speed (pt/s) that produces the full stretch.
-const STRETCH_SPEED: f32 = 2500.0;
-const MAX_STRETCH: f32 = 0.1;
 const LENS_LIFT: f32 = 0.3;
-/// Largest squash along an axis a host can drive (`-0.5`: half as long, twice as thick) and
-/// largest stretch (the lens' own is [`MAX_STRETCH`]).
-const MAX_SQUASH: f32 = 0.5;
-const MAX_STRETCH_DRIVEN: f32 = 1.0;
 
 /// All glass on screen plus the shared appearance, light and touch state.
 ///
@@ -302,7 +278,7 @@ pub struct Scene {
     /// Colour scheme, transparency slider and accessibility settings.
     pub appearance: Appearance,
     /// `false` turns every spring off: frames, materialize, press and lens motion land
-    /// instantly, and press growth, lens lift and stretch are skipped. Liquid merging is
+    /// instantly, and press growth, lens lift are skipped. Liquid merging is
     /// geometry, not physics; control it with container spacing.
     pub physics: bool,
     /// `true` (default): a higher layer refracts the glass rendered below it, rebuilt only
@@ -382,8 +358,6 @@ impl Scene {
             presence,
             press: at(0.0),
             lift: at(0.0),
-            stretch: at(0.0),
-            stretch_dir: Vec2::X,
             from_shape: glass.shape,
             morph: at(1.0),
             from_material: glass.material,
@@ -647,11 +621,6 @@ impl Scene {
         self.nodes.get(id).map_or(0.0, |n| n.presence.value)
     }
 
-    /// The stretch along the glass' axis right now (negative: squashed; 0 when it does not exist).
-    pub fn stretch_of(&self, id: GlassId) -> f32 {
-        self.nodes.get(id).map_or(0.0, |n| n.stretch.value)
-    }
-
     /// How far a lens is lifted out of its knob right now (`0..=1`; 0 when it does not exist).
     pub fn lift_of(&self, id: GlassId) -> f32 {
         self.nodes.get(id).map_or(0.0, |n| n.lift.value)
@@ -677,17 +646,6 @@ impl Scene {
     pub fn set_press(&mut self, id: GlassId, press: f32) {
         if let Some(node) = self.nodes.get_mut(id) {
             node.press.snap(press.clamp(0.0, 1.5));
-        }
-    }
-
-    /// Stretches the glass along `direction` (a unit vector) by `amount` (`0` = none, `0.1` =
-    /// 10 % longer and correspondingly thinner), right now.
-    pub fn set_stretch(&mut self, id: GlassId, direction: Vec2, amount: f32) {
-        if let Some(node) = self.nodes.get_mut(id) {
-            if direction.length_squared() > 0.0 && direction.is_finite() {
-                node.stretch_dir = direction.normalize();
-            }
-            node.stretch.snap(amount.clamp(-MAX_SQUASH, MAX_STRETCH_DRIVEN));
         }
     }
 
@@ -733,8 +691,7 @@ impl Scene {
                 node.lift.animate_to(1.0, lift);
             }
             let center = Vec2::new(node.x.target, node.y.target) + size * 0.5;
-            self.drag =
-                Some(Drag { id, grab: center - p, pointer: p, moved: Vec2::ZERO, velocity: Vec2::ZERO });
+            self.drag = Some(Drag { id, grab: center - p, pointer: p });
         }
         self.pressed = Some(id);
         self.touch.pos = p;
@@ -750,7 +707,6 @@ impl Scene {
             self.touch.pos = p;
         }
         let Some(drag) = &mut self.drag else { return };
-        drag.moved += p - drag.pointer;
         drag.pointer = p;
         let center = p + drag.grab;
         let id = drag.id;
@@ -767,11 +723,9 @@ impl Scene {
         let release = self.spring(PRESS_RELEASE);
         // iOS 27: the lens drops back to a solid knob in about 0.1 s, without a wobble.
         let lift = self.spring(Spring::KNOB_SETTLE);
-        let jelly = self.spring(JELLY);
         if let Some(node) = self.pressed.take().and_then(|id| self.nodes.get_mut(id)) {
             node.press.animate_to(0.0, release);
             node.lift.launch_to(0.0, lift, 1.0);
-            node.stretch.animate_to(0.0, jelly);
         }
         self.drag = None;
         self.touch.intensity.animate_to(0.0, GLOW_OUT);
@@ -785,11 +739,7 @@ impl Scene {
             return false;
         }
         // `max` first: a NaN step (a first frame with no previous timestamp) counts as zero.
-        let elapsed = dt.max(0.0);
-        let dt = elapsed.min(1.0 / 30.0);
-        // Drag speed is travel over the real time since the last update. Over the clamped
-        // step, a stalled frame would read as a fast drag and flash a full stretch.
-        self.update_drag_stretch(elapsed);
+        let dt = if dt > 0.0 { dt.min(1.0 / 30.0) } else { 0.0 };
 
         let mut moving = false;
         for node in self.nodes.values_mut() {
@@ -801,7 +751,6 @@ impl Scene {
                 &mut node.presence,
                 &mut node.press,
                 &mut node.lift,
-                &mut node.stretch,
                 &mut node.morph,
                 &mut node.material_mix,
             ] {
@@ -812,13 +761,12 @@ impl Scene {
         moving |= self.touch.radius.step(dt);
         moving |= self.light_angle.step(dt);
         self.nodes.retain(|_, n| !(n.removing && n.is_gone()));
-        moving || self.drag.as_ref().is_some_and(|d| d.velocity != Vec2::ZERO)
+        moving
     }
 
     /// Physics off: jumps every animation to its target.
     fn settle(&mut self) {
         for node in self.nodes.values_mut() {
-            node.stretch.target = 0.0;
             for a in [
                 &mut node.x,
                 &mut node.y,
@@ -827,7 +775,6 @@ impl Scene {
                 &mut node.presence,
                 &mut node.press,
                 &mut node.lift,
-                &mut node.stretch,
                 &mut node.morph,
                 &mut node.material_mix,
             ] {
@@ -838,26 +785,6 @@ impl Scene {
             a.snap(a.target);
         }
         self.nodes.retain(|_, n| !n.removing);
-    }
-
-    fn update_drag_stretch(&mut self, dt: f32) {
-        let still = self.still();
-        let Some(drag) = &mut self.drag else { return };
-        if dt > 0.0 {
-            let v = drag.moved / dt;
-            drag.moved = Vec2::ZERO;
-            drag.velocity = drag.velocity.lerp(v, 0.5);
-            if drag.velocity.length_squared() < 1.0 {
-                drag.velocity = Vec2::ZERO;
-            }
-        }
-        let Some(node) = self.nodes.get_mut(drag.id) else { return };
-        let speed = drag.velocity.length();
-        if speed > 1.0 {
-            node.stretch_dir = drag.velocity / speed;
-        }
-        let target = if still { 0.0 } else { (speed / STRETCH_SPEED).min(1.0) * MAX_STRETCH };
-        node.stretch.animate_to(target, JELLY);
     }
 
     pub(crate) fn z_of(&self, node: &Node) -> i32 {
@@ -883,14 +810,7 @@ impl Scene {
             radius = r0 + (radius - r0) * t;
             exponent = e0 + (exponent - e0) * t;
         }
-        Geometry {
-            center: Vec2::new(node.x.value, node.y.value) + size * 0.5,
-            half,
-            radius,
-            exponent,
-            axis: node.stretch_dir,
-            stretch: node.stretch.value.clamp(-MAX_SQUASH, MAX_STRETCH_DRIVEN),
-        }
+        Geometry { center: Vec2::new(node.x.value, node.y.value) + size * 0.5, half, radius, exponent }
     }
 }
 
@@ -1057,31 +977,6 @@ mod tests {
     }
 
     #[test]
-    fn fast_drag_stretches_lens() {
-        let mut scene = Scene::new();
-        let id = scene.add(Glass::new(Rect::new(0.0, 0.0, 40.0, 40.0)).lens());
-        settle(&mut scene);
-        scene.pointer_down(Vec2::new(20.0, 20.0));
-        for i in 1..20 {
-            scene.pointer_move(Vec2::new(20.0 + i as f32 * 30.0, 20.0));
-            scene.update(1.0 / 120.0);
-        }
-        assert!(scene.nodes[id].stretch.value > 0.05, "stretch {}", scene.nodes[id].stretch.value);
-    }
-
-    #[test]
-    fn stalled_frame_does_not_fake_a_fast_drag() {
-        // 100 pt in half a second is a slow drag, however long the frame took.
-        let mut scene = Scene::new();
-        let id = scene.add(Glass::new(Rect::new(0.0, 0.0, 40.0, 40.0)).lens());
-        settle(&mut scene);
-        scene.pointer_down(Vec2::new(20.0, 20.0));
-        scene.pointer_move(Vec2::new(120.0, 20.0));
-        scene.update(0.5);
-        assert!(scene.nodes[id].stretch.target < 0.02, "stretch {}", scene.nodes[id].stretch.target);
-    }
-
-    #[test]
     fn bad_input_never_keeps_the_scene_animating() {
         let mut scene = Scene::new();
         let id = scene.add(Glass::new(Rect::new(0.0, 0.0, 40.0, 40.0)));
@@ -1227,20 +1122,6 @@ mod tests {
             assert!(scene.glass(button).is_some());
         }
     }
-
-    #[test]
-    fn reduce_motion_disables_stretch() {
-        let mut scene = Scene::new();
-        scene.appearance.reduce_motion = true;
-        let id = scene.add(Glass::new(Rect::new(0.0, 0.0, 40.0, 40.0)).lens());
-        settle(&mut scene);
-        scene.pointer_down(Vec2::new(20.0, 20.0));
-        for i in 1..20 {
-            scene.pointer_move(Vec2::new(20.0 + i as f32 * 30.0, 20.0));
-            scene.update(1.0 / 120.0);
-        }
-        assert!(scene.nodes[id].stretch.value.abs() < 1e-3);
-    }
 }
 
 #[cfg(test)]
@@ -1254,11 +1135,9 @@ mod driven_tests {
         let id = scene.add(Glass::new(Rect::new(0.0, 0.0, 40.0, 40.0)));
         scene.set_presence(id, 0.5);
         scene.set_press(id, 1.0);
-        scene.set_stretch(id, Vec2::new(0.0, 2.0), 0.08);
         scene.set_touch(Vec2::new(5.0, 5.0), 20.0, 1.0);
         let node = &scene.nodes[id];
-        assert_eq!((node.presence.value, node.press.value, node.stretch_dir), (0.5, 1.0, Vec2::Y));
-        assert_eq!(scene.geometry(node).stretch, 0.08);
+        assert_eq!((node.presence.value, node.press.value), (0.5, 1.0));
         assert_eq!(scene.touch.intensity.value, 1.0);
     }
 

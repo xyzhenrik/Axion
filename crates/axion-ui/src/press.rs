@@ -67,11 +67,10 @@ impl Ui {
         }
         let Some((glass, _)) = self.press_target(node) else { return };
         let out = self.tx(Anim::PressRelease, Prop::Feedback);
-        let jelly = self.tx(Anim::Jelly, Prop::Feedback);
         if let Some(press) = self.press_get_mut(glass)
             && !press.releasing
         {
-            press.release(&out, &jelly);
+            press.release(&out);
         }
     }
 
@@ -119,19 +118,15 @@ impl Ui {
             lens,
             held: Animated::new(0.0),
             pull,
-            distance: Animated::new(0.0),
-            dir: Vec2::X,
             held_for: 0.0,
             releasing: false,
             swelling: swelling.clone(),
-            settling: swelling.clone(),
         });
         press.held_for = 0.0;
         press.releasing = false;
         press.lens = lens;
         press.pull = pull;
         press.swelling = swelling.clone();
-        press.settling = swelling.clone();
         press.held.set(glow, &fill);
         press.scale.set(1.0 + swell, &swelling);
     }
@@ -140,14 +135,13 @@ impl Ui {
     pub(crate) fn release_press(&mut self, node: NodeId) {
         let hold = self.theme.config().motion.tap_hold.max(0.0);
         let out = self.tx(Anim::PressRelease, Prop::Feedback);
-        let jelly = self.tx(Anim::Jelly, Prop::Feedback);
         let reduce_motion = self.theme.config().glass.reduce_motion;
         if let Some(press) = self.press_get_mut(node) {
             if press.held_for < hold && !reduce_motion {
                 // A tap, over within a frame or two: the swell is shown first (see `animate`).
                 press.releasing = true;
             } else {
-                press.release(&out, &jelly);
+                press.release(&out);
             }
         }
     }
@@ -155,19 +149,11 @@ impl Ui {
     /// While glass is held, it follows the pointer a little (rubber band) when dragged away.
     pub(crate) fn pull_glass(&mut self, p: Vec2) {
         let Some((glass, anchor)) = self.press_anchor else { return };
-        // Reduce Motion: it swells in place and does not drift, but it still stretches.
+        // Reduce Motion: it swells in place and does not drift.
         let still = self.theme.config().glass.reduce_motion;
         if let Some(press) = self.press_get_mut(glass) {
             let d = p - anchor;
-            // The stretch follows how far the pointer is from where it went down (only along
-            // the axes the glass may be pulled on), however little the glass itself follows.
-            let free = Vec2::new(f32::from(press.pull.x > 0.0), f32::from(press.pull.y > 0.0));
-            let reach = d * free;
-            if reach.length() > 0.0 {
-                press.dir = reach / reach.length();
-            }
-            let (swelling, settling) = (press.swelling.clone(), press.settling.clone());
-            press.distance.set(reach.length(), &settling);
+            let swelling = press.swelling.clone();
             let pulled = if still {
                 Vec2::ZERO
             } else if press.pull.x == press.pull.y {
@@ -254,11 +240,6 @@ pub(crate) struct Press {
     pub(crate) held: Animated<f32>,
     /// How far it follows the pointer along each axis (rubber band limits, logical px).
     pub(crate) pull: Vec2,
-    /// How far the pointer is from where it went down (logical px, sprung): what the stretch
-    /// grows with, along `dir`, on a saturating curve (`axion_motion::drag_stretch`).
-    pub(crate) distance: Animated<f32>,
-    /// Unit direction of the pull (kept while the stretch springs back).
-    pub(crate) dir: Vec2,
     /// How long it has been held (s, summed frame times): a tap still shows its swell for
     /// `motion.tap_hold` before it springs back.
     pub(crate) held_for: f32,
@@ -266,19 +247,15 @@ pub(crate) struct Press {
     pub(crate) releasing: bool,
     /// What the swell and the pull move on now: the press-in, then the press-out.
     pub(crate) swelling: Transaction,
-    /// What the stretch moves on: the press-in while held, then the jelly.
-    pub(crate) settling: Transaction,
 }
 
 impl Press {
-    /// Everything springs back to rest: the swell and the pull on `out`, the stretch on `jelly`.
-    pub(crate) fn release(&mut self, out: &Transaction, jelly: &Transaction) {
+    /// Everything springs back to rest: the swell and the pull on `out`.
+    pub(crate) fn release(&mut self, out: &Transaction) {
         self.releasing = false;
         self.swelling = out.clone();
-        self.settling = jelly.clone();
         self.scale.set(1.0, out);
         self.offset.set(Vec2::ZERO, out);
         self.held.set(0.0, out);
-        self.distance.set(0.0, jelly);
     }
 }

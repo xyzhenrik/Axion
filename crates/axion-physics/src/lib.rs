@@ -132,8 +132,8 @@ impl<T: VectorArithmetic> Animated<T> {
 
 // The canonical implementations live in `axion-motion` (gestures); re-exported for existing users.
 pub use axion_motion::{
-    DECELERATION_FAST, DECELERATION_NORMAL, RUBBER_BAND_C, VelocityTracker, decay, drag_stretch, project,
-    rubber_band, rubber_band_vec, rubber_band_with,
+    DECELERATION_FAST, DECELERATION_NORMAL, RUBBER_BAND_C, VelocityTracker, decay, project, rubber_band,
+    rubber_band_vec, rubber_band_with,
 };
 
 #[cfg(test)]

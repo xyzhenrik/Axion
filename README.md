@@ -43,8 +43,8 @@ genuinely refracts whatever is underneath it.
 ### Interface
 
 - **Liquid Glass** - the toolbar, tab bar, sidebar, menus, popovers and sheets are glass. Shapes are
-  signed distance fields, so neighbouring shapes merge like drops and split again, stretch and squash
-  while you drag, and spring back with real physics. The material refracts and disperses the content
+  signed distance fields, so neighbouring shapes merge like drops and split again, and spring back
+  with real physics. The material refracts and disperses the content
   beneath it, blurs it, adds a specular rim and adapts its tint for legibility on any backdrop.
 - **Flat mode** - one switch turns glass into solid cards with a border and a soft shadow, skipping
   the glass passes entirely. Same layout, much lighter on weak GPUs. "Reduce Transparency" and

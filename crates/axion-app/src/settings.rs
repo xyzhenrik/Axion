@@ -247,8 +247,6 @@ enum Setting {
     Refraction,
     Blur,
     Dispersion,
-    Squash,
-    DragStretch,
     BridgeFillet,
     LockPrivateTabs,
     HideAdElements,
@@ -354,8 +352,6 @@ impl Setting {
             Setting::Refraction => tr_mark("Refraction"),
             Setting::Blur => tr_mark("Blur"),
             Setting::Dispersion => tr_mark("Colour dispersion"),
-            Setting::Squash => tr_mark("Squash when moving"),
-            Setting::DragStretch => tr_mark("Drag stretch (maximum)"),
             Setting::BridgeFillet => tr_mark("Popover merge fillet"),
             Setting::LockPrivateTabs => tr_mark("Lock private tabs with the account password"),
             Setting::HideAdElements => tr_mark("Hide empty ad spaces"),
@@ -531,8 +527,6 @@ impl Setting {
             // Blur is a factor on the default radii of all three thicknesses.
             Setting::Blur => (0.0, 2.0),
             Setting::Dispersion => (0.0, 0.4),
-            Setting::Squash => (0.0, 0.2),
-            Setting::DragStretch => (0.0, 0.2),
             Setting::BridgeFillet => (0.0, 60.0),
             Setting::FreezeAfter => (0.0, 60.0),
             Setting::HideControlsAfter => (1.0, 10.0),
@@ -563,8 +557,6 @@ impl Setting {
             Setting::Refraction => percent(c.glass.material.refraction),
             Setting::Blur => percent(c.glass.material.frost / defaults.glass.material.frost.max(0.001)),
             Setting::Dispersion => percent(c.glass.material.dispersion),
-            Setting::Squash => percent(c.glass.squash),
-            Setting::DragStretch => percent(c.glass.drag_stretch_max),
             Setting::BridgeFillet => format!("{:.0} px", c.glass.bridge_fillet),
             Setting::FreezeAfter => minutes(c.tabs.freeze_after_minutes),
             Setting::DiscardAfter => minutes(c.tabs.discard_after_minutes),
@@ -694,8 +686,6 @@ impl Setting {
             Setting::Refraction => c.glass.material.refraction,
             Setting::Blur => c.glass.material.frost / defaults.glass.material.frost,
             Setting::Dispersion => c.glass.material.dispersion,
-            Setting::Squash => c.glass.squash,
-            Setting::DragStretch => c.glass.drag_stretch_max,
             Setting::BridgeFillet => c.glass.bridge_fillet,
         };
         let (min, max) = self.range();
@@ -818,8 +808,6 @@ impl Setting {
             Setting::Refraction => c.glass.material.refraction = v,
             Setting::Blur => c.glass.material.frost = (defaults.glass.material.frost * v * 2.0).round() / 2.0,
             Setting::Dispersion => c.glass.material.dispersion = v,
-            Setting::Squash => c.glass.squash = v,
-            Setting::DragStretch => c.glass.drag_stretch_max = v,
             Setting::BridgeFillet => c.glass.bridge_fillet = v.round(),
         }
     }
@@ -2372,8 +2360,6 @@ impl SettingsSheet {
                     Setting::Refraction,
                     Setting::Blur,
                     Setting::Dispersion,
-                    Setting::Squash,
-                    Setting::DragStretch,
                     Setting::BridgeFillet,
                 ] {
                     self.control(ui, config, setting);
@@ -5120,14 +5106,7 @@ mod tests {
     #[test]
     fn sliders_round_trip_through_config() {
         let mut config = Config::default();
-        for setting in [
-            Setting::TextScale,
-            Setting::Refraction,
-            Setting::Blur,
-            Setting::Squash,
-            Setting::BridgeFillet,
-            Setting::DragStretch,
-        ] {
+        for setting in [Setting::TextScale, Setting::Refraction, Setting::Blur, Setting::BridgeFillet] {
             setting.set(&mut config, 0.5);
             // Values are rounded to sensible steps (text size to 0.05), so allow one step.
             assert!((setting.get(&config) - 0.5).abs() < 0.12, "{setting:?}: {}", setting.get(&config));

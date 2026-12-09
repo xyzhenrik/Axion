@@ -436,7 +436,7 @@ pub struct Appearance {
     pub reduce_transparency: bool,
     /// Increase Contrast: stronger edges and a contrasting border.
     pub increase_contrast: bool,
-    /// Reduce Motion: no bounce, no stretch, no press scale.
+    /// Reduce Motion: no bounce, no press scale.
     pub reduce_motion: bool,
     /// `true` (Apple's default): small adaptive glass flips light or dark with the content
     /// behind it. `false`: it follows [`Appearance::dark`] like large glass, for interfaces

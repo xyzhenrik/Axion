@@ -1,6 +1,5 @@
 //! The knob of a switch or slider, on the liquid kit's lens. At rest an opaque white pill; while
-//! held it lifts into a clear glass lens (`Scene::pointer_down`), stretches with the drag's
-//! velocity and glows where it is pressed, and on release drops back into the solid knob on
+//! held it lifts into a clear glass lens (`Scene::pointer_down`) and glows where it is pressed, and on release drops back into the solid knob on
 //! `Spring::KNOB_SETTLE` (`Scene::pointer_up`). The knob's travel (rubber band past the ends,
 //! release velocity) is ours; everything the glass does is the kit's.
 
@@ -39,15 +38,12 @@ pub(crate) struct Knob {
     /// What `pos` travels on (`motion.switch` through the motion policy).
     tx: Transaction,
     /// The knob's lens: one liquid glass in a scene of its own, which owns the lift, the
-    /// press glow and the stretch.
+    /// press glow.
     scene: Scene,
     lens: GlassId,
     drag: Option<Drag>,
     /// Smoothed speed along the travel (units per second): the velocity handed to `pos` on release.
     speed: f32,
-    /// How far the pointer is beyond the travel's ends (units of the travel, unbanded; 0 inside
-    /// it): the glass is pulled by that much, and stretches with it on the drag curve.
-    pub over: f32,
     /// Where the knob would come to rest if flung with the release velocity (travel units),
     /// set by `release`: `position + project(velocity, fast deceleration)`.
     pub projected: f32,
@@ -75,7 +71,6 @@ impl Knob {
             lens,
             drag: None,
             speed: 0.0,
-            over: 0.0,
             projected: pos,
             follow: false,
         }
@@ -112,7 +107,6 @@ impl Knob {
         }
         let travel = travel.max(1.0);
         let raw = drag.start_pos + (x - drag.start_x) / travel;
-        self.over = if raw < 0.0 { -raw } else { (raw - 1.0).max(0.0) };
         let pos = if raw < 0.0 {
             rubber_band(raw, OVERPULL)
         } else if raw > 1.0 {
@@ -128,7 +122,7 @@ impl Knob {
             self.speed += (v - self.speed) * VELOCITY_SMOOTHING;
             drag.last = (x, now);
         }
-        // The lens follows the banded knob, so it stretches with the speed the knob really has.
+        // The lens follows the banded knob, so it sits where the knob really is.
         let lens_x = drag.start_x + (pos - drag.start_pos) * travel;
         self.scene.pointer_move(Vec2::new(lens_x, 0.0));
         self.pos.snap(pos);
@@ -161,7 +155,6 @@ impl Knob {
         self.pos.step(dt);
         if self.drag.is_none() {
             self.speed *= 1.0 - VELOCITY_SMOOTHING;
-            self.over *= 1.0 - VELOCITY_SMOOTHING;
         }
         self.scene.update(dt);
     }
@@ -169,12 +162,6 @@ impl Knob {
     /// How far the lens has lifted out of the knob (0 solid knob, 1 clear glass).
     pub fn lens(&self) -> f32 {
         self.scene.lift_of(self.lens)
-    }
-
-    /// How much the lens is stretched along its travel by the drag's velocity (the kit's own
-    /// jelly: 0.1 = 10 % longer).
-    pub fn stretch(&self) -> f32 {
-        self.scene.stretch_of(self.lens).max(0.0)
     }
 
     /// The press glow of the lens (0-1).
@@ -189,11 +176,7 @@ impl Knob {
 
     /// Nothing left to animate.
     pub fn is_settled(&self) -> bool {
-        self.drag.is_none()
-            && self.lens() < 0.002
-            && self.glow() < 0.002
-            && self.stretch() < 0.002
-            && self.pos.is_settled()
+        self.drag.is_none() && self.lens() < 0.002 && self.glow() < 0.002 && self.pos.is_settled()
     }
 }
 
@@ -238,17 +221,6 @@ mod tests {
         k.drag_to(-200.0, 20.0);
         assert!(k.pos.value() < 0.0 && k.pos.value() > -OVERPULL);
         assert!(k.release(0.0), "a drag");
-    }
-
-    #[test]
-    fn a_fast_drag_stretches_the_lens() {
-        let mut k = knob();
-        k.press(0.0);
-        for i in 1..=20 {
-            k.drag_to(i as f32 * 20.0, 600.0);
-            k.step(1.0 / 120.0);
-        }
-        assert!(k.stretch() > 0.02, "the kit's jelly: {}", k.stretch());
     }
 
     #[test]

@@ -106,16 +106,6 @@ pub fn rubber_band_inverse(shown: f32, range: f32, c: f32) -> f32 {
     (range * s / (range - s) / c).copysign(shown)
 }
 
-/// How much glass stretches when pulled `distance` away from its rest position: the Apple
-/// rubber band over the element's `range` (its size), scaled so the asymptote is `max`.
-/// `stretch = max · f(distance, range, c) / range`; 0 at rest, `max` only at infinity.
-pub fn drag_stretch(distance: f32, max: f32, range: f32, c: f32) -> f32 {
-    if max <= 0.0 || range <= 0.0 {
-        return 0.0;
-    }
-    max * rubber_band_with(distance.max(0.0), range, c) / range
-}
-
 /// `UIScrollView.DecelerationRate.normal`.
 pub const DECELERATION_NORMAL: f32 = 0.998;
 /// `UIScrollView.DecelerationRate.fast`.
@@ -152,26 +142,6 @@ pub fn decay(velocity: Vec2, dt: f32, rate: f32) -> Vec2 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn drag_stretch_is_monotonic_saturating_and_capped() {
-        let (max, range, c) = (0.08, 40.0, RUBBER_BAND_C);
-        assert_eq!(drag_stretch(0.0, max, range, c), 0.0);
-        let mut last = 0.0;
-        let mut last_gain = f32::MAX;
-        for i in 1..=200 {
-            let v = drag_stretch(i as f32 * 5.0, max, range, c);
-            assert!(v >= last && v <= max, "{v}");
-            let gain = v - last;
-            assert!(gain <= last_gain + 1e-6, "resistance grows: gain {gain}");
-            last_gain = gain;
-            last = v;
-        }
-        assert!((drag_stretch(1e7, max, range, c) - max).abs() < 1e-4);
-        assert!((drag_stretch(range, max, range, c) / max - 0.354_838_7).abs() < 1e-5);
-        assert_eq!(drag_stretch(50.0, 0.0, range, c), 0.0);
-        assert_eq!(drag_stretch(-3.0, max, range, c), 0.0);
-    }
 
     #[test]
     fn rubber_band_matches_apples_values() {

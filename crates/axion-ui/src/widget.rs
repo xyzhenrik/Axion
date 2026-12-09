@@ -166,7 +166,7 @@ pub enum FlatRole {
 
 /// A plate that backs a glass widget (a [`Surface`](Widget::backing)): painted by the glass's own
 /// node under the same transform as its glass, so it stays glued to the glass's edge through
-/// swell, stretch, drag and drip growth. There is no way to add a plate as a *sibling* of
+/// swell, drag and drip growth. There is no way to add a plate as a *sibling* of
 /// glass that moves with it; use this (or a plate child inside the glass).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Backing {
@@ -245,7 +245,7 @@ pub struct Widget {
     /// like the glass buttons beside it, so a row of controls over a video reads as one.
     pub button_tint: bool,
     /// Pressing this glass (a long element: the address field, a tab) only grows it a little
-    /// where it stands: it does not follow the pointer or stretch (iPadOS long press).
+    /// where it stands: it does not follow the pointer (iPadOS long press).
     pub press_in_place: bool,
     /// A backing plate glued to this glass (see [`Backing`]); drawn in glass mode only (flat
     /// mode paints the card itself).
@@ -262,8 +262,8 @@ pub struct Widget {
     /// How a glass background is drawn in flat mode (see [`FlatRole`]); ignored with glass.
     pub flat_role: FlatRole,
     /// Glass that is one element (the toolbar's nav capsule, the address field): pressing any
-    /// button in it turns the whole glass into one lens that swells, follows the pointer and
-    /// stretches, carrying all its content along, instead of the button becoming a lens of
+    /// button in it turns the whole glass into one lens that swells, follows the pointer,
+    /// carrying all its content along, instead of the button becoming a lens of
     /// its own.
     pub press_whole: bool,
     /// Lights up under the pointer. Off for glass buttons that are pure glass (the media

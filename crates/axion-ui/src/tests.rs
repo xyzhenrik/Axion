@@ -780,12 +780,11 @@ fn liquid_mode_still_paints_glass() {
 }
 
 #[test]
-fn flat_mode_stops_presses_stretch_and_merging() {
+fn flat_mode_stops_presses_and_merging() {
     let mut ui = flat_ui();
     let (_, button, _) = row(&mut ui);
     ui.layout();
     assert!(ui.press_target(button).is_none(), "no lens, no swell");
-    assert_eq!(ui.theme().config().glass.squash(), 0.0);
     assert_eq!(ui.theme().config().glass.group_fillet(), 0.0);
 }
 
@@ -818,7 +817,7 @@ fn assert_icons_above_glass(layers: &[Layer<'_>]) {
             for later in &layers[i + 1..] {
                 let Layer::Glass { shapes, .. } = later else { continue };
                 for shape in shapes {
-                    let reach = shape.half_size * shape.stretch.max_element().max(1.0) + Vec2::splat(1.0);
+                    let reach = shape.half_size + Vec2::splat(1.0);
                     let covers =
                         (icon.rect.center() - shape.center).abs().cmple(reach + icon.rect.size / 2.0);
                     assert!(
@@ -902,7 +901,7 @@ fn icons_are_drawn_above_every_glass_that_could_cover_them() {
 }
 
 #[test]
-fn a_held_button_stretches_its_icon_with_its_glass() {
+fn a_held_button_carries_its_icon_with_its_glass() {
     let mut ui = ui();
     let (_, button, _) = row(&mut ui);
     ui.add(button, Widget::icon(axion_compositor::Icon::Back, 20.0), Style::default());
@@ -935,9 +934,9 @@ fn a_held_button_stretches_its_icon_with_its_glass() {
     assert!((icon.rect.center() - lens.center).length() < 0.01);
     assert!(lens.center.x > 28.5);
     assert!(icon.rect.size.x > 20.0 * 1.2, "scaled with the lens: {:?}", icon.rect.size);
-    // Stretched along the pull (x) and narrower across it, like the glass.
-    assert!(icon.rect.size.x / icon.rect.size.y > 1.0 + 1e-3, "{:?}", icon.rect.size);
-    assert!(lens.stretch.x > 1.0 && lens.stretch.y < 1.0);
+    // Pulling never deforms: the icon (and the glass) keep their aspect.
+    assert!((icon.rect.size.x / icon.rect.size.y - 1.0).abs() < 1e-3, "{:?}", icon.rect.size);
+    assert!((lens.half_size.x / lens.half_size.y - 1.0).abs() < 1e-3, "{:?}", lens.half_size);
 }
 
 fn glass_and_icons(ui: &Ui) -> (Vec<GlassShape>, Vec<Rect>, usize) {
@@ -959,75 +958,17 @@ fn glass_and_icons(ui: &Ui) -> (Vec<GlassShape>, Vec<Rect>, usize) {
     (shapes, icons, quads)
 }
 
-/// The stretch of a held button at a pointer distance: (icon size ratio x/y, glass stretch).
-fn pulled(distance: f32) -> (f32, f32) {
-    let mut ui = ui();
-    let (_, button, _) = row(&mut ui);
-    ui.add(button, Widget::icon(axion_compositor::Icon::Back, 20.0), Style::default());
-    let mut style = ui.style(button);
-    style.justify_content = JustifyContent::CENTER;
-    style.align_items = AlignItems::CENTER;
-    ui.set_style(button, style);
-    ui.layout();
-    ui.handle(UiInput::PointerMove(Vec2::new(28.0, 28.0)));
-    ui.handle(UiInput::PointerDown);
-    ui.handle(UiInput::PointerMove(Vec2::new(28.0 + distance, 28.0)));
-    for _ in 0..200 {
-        ui.animate(1.0 / 60.0);
-    }
-    let (shapes, icons, _) = glass_and_icons(&ui);
-    (icons[0].size.x / icons[0].size.y, shapes[1].stretch.x)
-}
-
-#[test]
-fn the_drag_stretch_grows_with_distance_but_saturates_at_the_maximum() {
-    let max = 1.0 + axion_config::Config::default().glass.drag_stretch_max;
-    let (_, near) = pulled(5.0);
-    let (_, mid) = pulled(30.0);
-    let (_, far) = pulled(150.0);
-    let (icon_far, huge) = pulled(1.0e6);
-    assert!(near > 1.0 && near < mid && mid < far && far <= huge, "{near} {mid} {far} {huge}");
-    // Resistance: the second 25 px add less than the first 25.
-    assert!((mid - near) / 25.0 < (near - 1.0) / 5.0, "per-px gain falls");
-    assert!((huge - max).abs() < 0.002, "asymptote {huge} vs {max}");
-    // The icon is deformed by the same amount (its aspect, not just its place).
-    assert!(icon_far > 1.0 + (max - 1.0) * 0.8, "{icon_far}");
-}
-
-#[test]
-fn small_buttons_need_a_long_pull_to_approach_the_maximum() {
-    let max = axion_config::Config::default().glass.drag_stretch_max;
-    let (_, at_80) = pulled(80.0);
-    let (_, at_300) = pulled(300.0);
-    let (_, at_5000) = pulled(1.0e6);
-    // 44 px buttons use the 24 px minimum range (a thumb's pull): 80 px is well on the way
-    // (the real glass stretches up to x1.6 within a finger's travel), 300 px nearly there.
-    assert!((at_80 - 1.0) > max * 0.5, "{at_80}");
-    assert!((at_300 - 1.0) < max * 0.95 && at_300 > at_80, "{at_300}");
-    assert!((at_5000 - 1.0) > max * 0.95, "{at_5000}");
-}
-
-/// Half extents of a glass shape's bounding box as drawn (the shader's stretch about the
-/// centre along `stretch_angle`).
+/// Half extents of a glass shape's bounding box as drawn.
 fn shape_half_extents(shape: &GlassShape) -> Vec2 {
-    let (c, s) = (shape.stretch_angle.cos(), shape.stretch_angle.sin());
-    let (a, b) = (shape.stretch.x, shape.stretch.y);
-    let m00 = a * c * c + b * s * s;
-    let m11 = a * s * s + b * c * c;
-    let m01 = (a - b) * c * s;
-    Vec2::new(
-        shape.half_size.x * m00.abs() + shape.half_size.y * m01.abs(),
-        shape.half_size.x * m01.abs() + shape.half_size.y * m11.abs(),
-    )
+    shape.half_size
 }
 
 /// Pointer pulls of the numerical checks: along x and along y, at several distances.
 const PULLS: [f32; 6] = [0.0, 6.0, 25.0, 80.0, 300.0, 600.0];
 
 #[test]
-fn a_held_buttons_icon_deforms_exactly_like_its_glass() {
+fn a_held_buttons_icon_scales_exactly_like_its_glass() {
     for axis in [Vec2::X, Vec2::Y] {
-        let mut rest: Option<(Vec2, Vec2)> = None;
         for distance in PULLS {
             let mut ui = ui();
             let (_, button, _) = row(&mut ui);
@@ -1055,13 +996,6 @@ fn a_held_buttons_icon_deforms_exactly_like_its_glass() {
             assert!((gh - ih).abs() < 0.01 * gh, "height ratio: glass {gh} icon {ih}");
             // Where it sits inside the glass is where it sits at rest: still centred.
             assert!((icon.center() - shapes[1].center).length() < 0.01);
-            if distance == 0.0 {
-                rest = Some((glass, icon.size));
-            } else if let Some((g0, i0)) = rest {
-                // It really changes with the pull: the glass's growth is the icon's.
-                assert!(glass.x != g0.x || glass.y != g0.y);
-                assert!(icon.size.x != i0.x || icon.size.y != i0.y);
-            }
         }
     }
 }
@@ -1106,7 +1040,7 @@ fn group(ui: &mut Ui) -> Vec<NodeId> {
 }
 
 #[test]
-fn every_icon_of_a_pulled_glass_group_deforms_with_the_group() {
+fn every_icon_of_a_pulled_glass_group_scales_with_the_group() {
     let mut rest_icons: Vec<Rect> = Vec::new();
     let mut rest_glass = Vec2::ZERO;
     for axis in [Vec2::X, Vec2::Y] {
@@ -1134,7 +1068,7 @@ fn every_icon_of_a_pulled_glass_group_deforms_with_the_group() {
             assert_eq!(icons.len(), 3);
             for (rest, held) in rest_icons.iter().zip(&icons) {
                 // Each icon keeps its place inside the glass, scaled by the glass's own
-                // stretch about the group's centre.
+                // swell about the group's centre.
                 let rest_off = rest.center() - Vec2::new(74.0, 22.0);
                 let want = glass.center + rest_off * g;
                 let (iw, ih) = (held.size.x / rest.size.x, held.size.y / rest.size.y);
@@ -1153,7 +1087,7 @@ fn every_icon_of_a_pulled_glass_group_deforms_with_the_group() {
 }
 
 #[test]
-fn glass_nested_in_a_pulled_group_is_deformed_with_it() {
+fn glass_nested_in_a_pulled_group_scales_with_it() {
     let mut ui = ui();
     let buttons = group(&mut ui);
     // A small glass pill inside the group's last button slot.
@@ -1273,25 +1207,6 @@ fn glass_nested_in_an_opening_popover_follows_its_visual_frame() {
             assert!((thin.center - icon.rect.center()).length() < 0.01);
         }
     }
-}
-
-#[test]
-fn no_drag_stretch_in_flat_mode() {
-    let mut config = axion_config::Config::default();
-    config.glass.style = axion_config::GlassStyle::Flat;
-    let mut ui = Ui::new(Theme::new(&config, false), 1.0);
-    ui.set_viewport(Vec2::new(800.0, 600.0), 1.0);
-    let (_, button, _) = row(&mut ui);
-    ui.add(button, Widget::icon(axion_compositor::Icon::Back, 20.0), Style::default());
-    ui.layout();
-    ui.handle(UiInput::PointerMove(Vec2::new(28.0, 28.0)));
-    ui.handle(UiInput::PointerDown);
-    ui.handle(UiInput::PointerMove(Vec2::new(280.0, 28.0)));
-    for _ in 0..120 {
-        ui.animate(1.0 / 60.0);
-    }
-    let (shapes, _, _) = glass_and_icons(&ui);
-    assert!(shapes.iter().all(|s| (s.stretch.x - 1.0).abs() < 1e-5), "{:?}", shapes);
 }
 
 #[test]
@@ -1927,7 +1842,7 @@ fn a_round_button_grows_on_hover_and_swells_on_press_without_overshooting_on_the
 }
 
 #[test]
-fn a_long_pill_pressed_in_place_grows_but_neither_follows_nor_stretches() {
+fn a_long_pill_pressed_in_place_grows_but_does_not_follow() {
     let mut ui = ui();
     glass_button(&mut ui, 300.0, true);
     ui.handle(UiInput::PointerMove(Vec2::new(250.0, 120.0)));
@@ -1938,7 +1853,6 @@ fn a_long_pill_pressed_in_place_grows_but_neither_follows_nor_stretches() {
     }
     let shape = glass_and_icons(&ui).0[0];
     assert!((shape.center - Vec2::new(250.0, 120.0)).length() < 0.01, "stays put: {:?}", shape.center);
-    assert_eq!(shape.stretch, Vec2::ONE, "no stretch");
     let grown = shape.half_size.x / 150.0;
     assert!(grown > 1.04 && grown <= axion_config::Config::default().motion.feel.press_pill_scale + 0.005);
 }

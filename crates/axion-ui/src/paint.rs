@@ -211,8 +211,6 @@ impl Ui {
                 let xf = Xf {
                     scale: 1.0,
                     offset: Vec2::ZERO,
-                    stretch: Vec2::ONE,
-                    angle: 0.0,
                     lin: Mat2::from_diagonal(ratio),
                     size: ratio,
                     ratio: Vec2::ONE,
@@ -276,8 +274,6 @@ impl Ui {
                     shape.center += xf.offset;
                     shape.half_size *= xf.scale * xf.ratio;
                     shape.corner_radius *= xf.scale * xf.ratio.min_element();
-                    shape.stretch = xf.stretch;
-                    shape.stretch_angle = xf.angle;
                 }
                 shape.glow = lens_glow.unwrap_or(0.0);
                 // Turning solid: the glass fades (blur, tint, refraction and light together)
@@ -381,8 +377,6 @@ impl Ui {
                         bg_px.size * 0.5 * xf.scale,
                         bg_radius * xf.scale,
                     );
-                    shape.stretch = xf.stretch;
-                    shape.stretch_angle = xf.angle;
                     shape.shadow = glass_shadow(glass, theme);
                     shape.glow = lens_glow.unwrap_or(0.0);
                     stacks[depth].glass.push(GlassItem {
@@ -500,8 +494,7 @@ impl Ui {
                     let surface = theme.color(Paint::Surface);
                     let rest = [surface[0], surface[1], surface[2], SEGMENT_PILL_OPACITY];
                     let rect = Rect { origin: pill.origin * s, size: pill.size * s };
-                    let stretch = self.knob_stretch(held, px.size.x);
-                    self.paint_pill(rect, rest, lens, stretch, glow_of(held), fade, depth, stacks);
+                    self.paint_pill(rect, rest, lens, glow_of(held), fade, depth, stacks);
                 }
             }
             WidgetKind::Toggle { on } => {
@@ -529,8 +522,7 @@ impl Ui {
                     origin.x + TOGGLE_INSET * s + knob.x / 2.0 + travel * pos,
                     origin.y + size.y / 2.0,
                 );
-                let stretch = self.knob_stretch(held, travel);
-                self.paint_knob(center, knob, lens, stretch, glow_of(held), fade, depth, true, stacks);
+                self.paint_knob(center, knob, lens, glow_of(held), fade, depth, true, stacks);
             }
             WidgetKind::Slider { value, line: true } => {
                 let held = self.knob_get(node);
@@ -548,14 +540,12 @@ impl Ui {
                 content.quads.push(Quad::fill(filled, h / 2.0, faded([label[0], label[1], label[2], 0.95])));
                 // A dragged slider's fill end is a glass lens (no knob at rest).
                 if lens > MIN_VISIBLE {
-                    let stretch = self.knob_stretch(held, px.size.x);
                     let center = Vec2::new(px.origin.x + px.size.x * value, y);
                     let side = rest.max(LINE_SLIDER) * LINE_LENS * s;
                     self.paint_knob(
                         center,
                         Vec2::splat(side),
                         lens,
-                        stretch,
                         glow_of(held),
                         fade,
                         depth,
@@ -583,19 +573,8 @@ impl Ui {
                 let value = &held.map_or(*value, |k| k.pos.value().clamp(0.0, 1.0));
                 let filled = Rect { size: Vec2::new(width * value, track_h), ..track };
                 content.quads.push(Quad::fill(filled, track_h / 2.0, faded(theme.color(Paint::Accent))));
-                let stretch = self.knob_stretch(held, width);
                 let center = Vec2::new(px.origin.x + inset + width * value, y);
-                self.paint_knob(
-                    center,
-                    Vec2::splat(knob),
-                    lens,
-                    stretch,
-                    glow_of(held),
-                    fade,
-                    depth,
-                    true,
-                    stacks,
-                );
+                self.paint_knob(center, Vec2::splat(knob), lens, glow_of(held), fade, depth, true, stacks);
             }
         }
 
@@ -718,33 +697,14 @@ impl Ui {
         }
     }
 
-    /// How far a held knob's lens stretches along its travel (`travel_px`, physical px): the
-    /// kit's own jelly (it stretches with the drag's velocity), and, on top, how far the pointer
-    /// is pulled past the ends of the travel, on the saturating drag curve (up to
-    /// `glass.drag_stretch_max`, a little more for a long lens).
-    pub(crate) fn knob_stretch(&self, knob: Option<&knob::Knob>, travel_px: f32) -> f32 {
-        let Some(k) = knob else { return 0.0 };
-        let glass = &self.theme.config().glass;
-        let over_px = k.over * travel_px / self.scale;
-        let by_pull = axion_motion::drag_stretch(
-            over_px,
-            glass.drag_stretch_max() * LENS_SQUASH_RATIO,
-            (travel_px / self.scale).max(glass.drag_range_min()),
-            glass.rubber_band_c(),
-        );
-        k.stretch().max(by_pull)
-    }
-
     /// A switch or slider knob (physical px): opaque white at rest (a line slider has
-    /// none: `rest_knob` off), a clear glass lens while held (`lens` 0→1), stretched along fast
-    /// motion.
+    /// none: `rest_knob` off), a clear glass lens while held (`lens` 0→1).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn paint_knob(
         &self,
         center: Vec2,
         knob: Vec2,
         lens: f32,
-        stretch: f32,
         glow: f32,
         fade: f32,
         depth: usize,
@@ -755,8 +715,7 @@ impl Ui {
         // Flat mode: a plain knob that never swells into a lens.
         let lens = if self.theme.flat() { 0.0 } else { lens };
         let grow = Vec2::ONE + (LENS_GROWTH - Vec2::ONE) * lens;
-        let stretch = stretch * lens;
-        let size = knob * grow * Vec2::new(1.0 + stretch, 1.0 / (1.0 + stretch).sqrt());
+        let size = knob * grow;
         let rect = Rect { origin: center - size / 2.0, size };
         let radius = size.y / 2.0;
         // The opaque knob fades out as the lens forms, and back in as it frosts over.
@@ -788,7 +747,6 @@ impl Ui {
         rect: Rect,
         rest: [f32; 4],
         lens: f32,
-        stretch: f32,
         glow: f32,
         fade: f32,
         depth: usize,
@@ -797,7 +755,7 @@ impl Ui {
         let s = self.scale;
         let lens = if self.theme.flat() { 0.0 } else { lens };
         let grow = Vec2::ONE + (Vec2::new(1.12, 1.25) - Vec2::ONE) * lens;
-        let size = rect.size * grow * Vec2::new(1.0 + stretch * lens, 1.0 / (1.0 + stretch * lens).sqrt());
+        let size = rect.size * grow;
         let center = rect.center();
         let radius = size.y / 2.0;
         let r = Rect { origin: center - size / 2.0, size };

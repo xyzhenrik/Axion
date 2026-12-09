@@ -118,20 +118,7 @@ impl Ui {
         press_on: bool,
     ) -> Option<Xf> {
         let s = self.scale;
-        let press = self.press_get(node).filter(|_| press_on).map(|press| {
-            let glass = &self.theme.config().glass;
-            // The stretch grows with the pointer's distance but resists more and more; its limit
-            // is what a pull used to reach at most (and never more than the glass's size allows:
-            // wide bars barely stretch).
-            let limit = glass
-                .drag_stretch_max()
-                .min(PULL_STRETCH * self.pull_limit() * s / bg_px.size.max_element().max(1.0));
-            // UIScrollView's rubber band over the glass's own size, but at least
-            // `glass.drag_range_min` (its "range"): small buttons need a long pull.
-            let range = (bg_px.size.max_element() / s).max(glass.drag_range_min());
-            let e = axion_motion::drag_stretch(press.distance.value(), limit, range, glass.rubber_band_c());
-            (press, e)
-        });
+        let press = self.press_get(node).filter(|_| press_on);
         let fx = if widget.participates() { self.fx(node) } else { None };
         let (k, rotation, offset) = fx
             .map_or((1.0, 0.0, Vec2::ZERO), |f| (f.scale.value(), f.rotation.value(), f.offset.value() * s));
@@ -154,13 +141,12 @@ impl Ui {
         if at_rest {
             return None;
         }
-        let (angle, press_lin, press_offset, press_scale, stretch) = match press {
-            Some((press, e)) => {
-                let (angle, lin) = stretch_matrix(press.dir, e, press.scale.value());
+        let (press_lin, press_offset, press_scale) = match press {
+            Some(press) => {
                 let pull = Vec2::new(press.offset.value().x, press.offset.value().y) * s;
-                (angle, lin, pull, press.scale.value(), Vec2::new(1.0 + e, 1.0 / (1.0 + e)))
+                (Mat2::from_diagonal(Vec2::splat(press.scale.value())), pull, press.scale.value())
             }
-            None => (0.0, Mat2::IDENTITY, Vec2::ZERO, 1.0, Vec2::ONE),
+            None => (Mat2::IDENTITY, Vec2::ZERO, 1.0),
         };
         let spin = Mat2::from_angle(rotation.to_radians());
         let lin = Mat2::from_diagonal(ratio) * spin * (press_lin * k);
@@ -169,8 +155,6 @@ impl Ui {
         Some(Xf {
             scale: press_scale * k,
             offset: total,
-            stretch,
-            angle,
             lin,
             size: diag,
             ratio,

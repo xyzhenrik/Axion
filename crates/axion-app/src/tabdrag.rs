@@ -2,8 +2,7 @@
 //! back) and in the toolbar's tabs. A press on a tab becomes a drag once the pointer moved
 //! `tabs.drag_threshold`; shorter moves stay clicks.
 //!
-//! While dragging, the tab follows the pointer as a lifted glass lens (on a spring, stretched
-//! along its motion), its own row stays as an empty slot at the place it would drop, and the
+//! While dragging, the tab follows the pointer as a lifted glass lens (on a spring, never deformed), its own row stays as an empty slot at the place it would drop, and the
 //! other rows slide aside on springs (each row's drawn position follows its laid-out one).
 
 use axion_compositor::Rect as Frame;
@@ -23,8 +22,6 @@ use crate::tabs::Tab;
 
 /// The lens grows this much when lifted.
 const LIFT: f32 = 1.06;
-/// Stretch per logical px/s of the lens's speed (up to `glass.squash`).
-const STRETCH_PER_SPEED: f32 = 0.00008;
 /// How far outside the sidebar (or the bar's band) a drop still counts, logical px.
 const DROP_MARGIN: f32 = 48.0;
 
@@ -308,13 +305,8 @@ impl TabDrag {
             active.lens.snap(active.lens.target);
         }
         active.lens.step(dt);
-        let speed = active.lens.velocity;
-        let stretch = (speed.length() * STRETCH_PER_SPEED).min(config.glass.squash());
-        let dir = if speed.length() > 0.0 { (speed / speed.length()).abs() } else { Vec2::ZERO };
-        // Longer along the motion, a little narrower across it.
         let lift = if config.glass.is_flat() { 1.0 } else { LIFT };
-        let scale = Vec2::splat(lift) * (Vec2::ONE + dir * stretch)
-            / (Vec2::ONE + Vec2::new(dir.y, dir.x) * stretch * 0.5);
+        let scale = Vec2::splat(lift);
         let mut style = ui.style(self.lens);
         let origin = active.lens.value;
         style.inset = Rect { left: length(origin.x), right: auto(), top: length(origin.y), bottom: auto() };

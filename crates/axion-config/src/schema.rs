@@ -810,18 +810,6 @@ pub struct Glass {
     /// How far (logical px) pulled glass follows a held pointer at most (the rubber band's
     /// limit); a held button follows the finger, big bars barely move.
     pub drag_follow_px: f32,
-    /// Maximum squash along the direction of motion (0.08 = 8%).
-    pub squash: f32,
-    /// Largest stretch of glass pulled by a held pointer (0.05 = 5%): the asymptote of the
-    /// drag curve, reached only far from the glass's rest position.
-    pub drag_stretch_max: f32,
-    /// Smallest range `d` (logical px) of the drag curve's rubber band: the band's range is the
-    /// element's size, but at least this, so small buttons need a long pull to approach the
-    /// maximum (the curve stays nearly linear much longer).
-    pub drag_range_min: f32,
-    /// Advanced: the rubber-band constant `c` of `f(x, d) = (1 - 1/(x·c/d + 1))·d`; Apple's
-    /// UIScrollView uses 0.55 (smaller: stiffer, the pull saturates later).
-    pub rubber_band_c: f32,
     /// Smooth-union radius in logical pixels of the merge group of a popover or menu and the
     /// bar or button it flows out of (with the broad bridge that joins them): how wide the
     /// concave fillets at the junction's ends are.
@@ -860,7 +848,7 @@ pub struct Glass {
     pub popup_dim: f32,
     /// Replace glass with opaque surfaces.
     pub reduce_transparency: bool,
-    /// Replace springs and squash with short fades.
+    /// Replace springs with short fades.
     pub reduce_motion: bool,
 }
 
@@ -878,27 +866,6 @@ impl Glass {
     /// Fillet of a knob lens and its track (0 in flat mode).
     pub fn lens_fillet(&self) -> f32 {
         if self.is_flat() { 0.0 } else { self.lens_fillet.max(0.0) }
-    }
-
-    /// Maximum squash of moving glass (0 under Reduce Motion and in flat mode).
-    pub fn squash(&self) -> f32 {
-        if self.reduce_motion || self.is_flat() { 0.0 } else { self.squash.max(0.0) }
-    }
-
-    /// Largest stretch of pulled glass and of its content (0 in flat mode; Reduce Motion keeps it:
-    /// the glass still stretches under the pointer, only springs and drift are reduced).
-    pub fn drag_stretch_max(&self) -> f32 {
-        if self.is_flat() { 0.0 } else { self.drag_stretch_max.max(0.0) }
-    }
-
-    /// Smallest range of the drag curve in logical px (at least 1).
-    pub fn drag_range_min(&self) -> f32 {
-        self.drag_range_min.max(1.0)
-    }
-
-    /// The rubber-band constant (clamped to a usable range; default exactly 0.55).
-    pub fn rubber_band_c(&self) -> f32 {
-        self.rubber_band_c.clamp(0.05, 2.0)
     }
 
     /// Smooth-union radius of a popover's merge group (0 in flat mode: no bridges).
@@ -927,12 +894,6 @@ impl Default for Glass {
             group_fillet: 14.0,
             lens_fillet: 10.0,
             drag_follow_px: 30.0,
-            squash: 0.08,
-            // Along-motion stretch up to x1.6 of the rest size at constant area (the held
-            // swell is x1.38 already): 1.6 / 1.38 - 1 = 0.17 at the asymptote.
-            drag_stretch_max: 0.22,
-            drag_range_min: 24.0,
-            rubber_band_c: 0.55,
             bridge_fillet: 30.0,
             menu_anchor_gap: 10.0,
             sheet_under_popup: SheetUnderPopup::Keep,
@@ -1243,8 +1204,6 @@ pub struct Feel {
     pub hover_pill_scale: f32,
     /// Hover glow as a share (0-1) of the press glow.
     pub hover_glow: f32,
-    /// A dragged glass stretches along the drag and settles back on this spring (`JELLY`).
-    pub jelly: BounceSpec,
     /// The dim behind a context menu fades in and out in this long (ms), ease-out.
     pub dim_ms: f32,
     /// The lens a held button forms (its fill and glow) arrives on a critically damped spring of
@@ -1264,7 +1223,6 @@ impl Default for Feel {
             hover_scale: 1.12,
             hover_pill_scale: 1.03,
             hover_glow: 0.45,
-            jelly: BounceSpec { duration: 0.3, bounce: 0.1 },
             dim_ms: 190.0,
             lens_fill_response: 0.03,
         }
@@ -3831,13 +3789,13 @@ mod tests {
             [appearance]
             accent = "#E2457A"
             [glass]
-            squash = 0.0
+            transparency = 0.5
             "##,
         )
         .unwrap();
         assert_eq!(c.appearance.accent, Color::rgb(0xE2457A));
         assert_eq!(c.appearance.font_family, "Inter");
-        assert_eq!(c.glass.squash, 0.0);
+        assert_eq!(c.glass.transparency, 0.5);
         assert_eq!(c.glass.material, GlassMaterial::default());
     }
 
@@ -3933,15 +3891,13 @@ mod glass_style_tests {
     }
 
     #[test]
-    fn flat_mode_switches_off_merging_squash_bridges_and_bounce() {
+    fn flat_mode_switches_off_merging_bridges_and_bounce() {
         let mut glass = Glass::default();
         assert_eq!(glass.group_fillet(), glass.group_fillet);
-        assert_eq!(glass.squash(), glass.squash);
         assert_eq!(glass.bridge_fillet(), glass.bridge_fillet);
         assert_eq!(glass.damping(0.6), 0.6, "liquid keeps its bounce");
         glass.style = GlassStyle::Flat;
         assert_eq!(glass.group_fillet(), 0.0);
-        assert_eq!(glass.squash(), 0.0);
         assert_eq!(glass.bridge_fillet(), 0.0);
         assert_eq!(glass.damping(0.6), FLAT_DAMPING);
         assert_eq!(glass.damping(1.4), 1.4, "already over-damped springs stay as they are");
@@ -3956,25 +3912,5 @@ mod glass_style_tests {
         assert!(l.margin <= FLAT_MARGIN);
         assert_eq!((l.page_margin, l.page_corner_radius), (0.0, 0.0));
         assert_eq!(l.sidebar_width, c.layout.sidebar_width, "everything else is as configured");
-    }
-
-    #[test]
-    fn drag_stretch_is_off_in_flat_mode_but_kept_under_reduce_motion() {
-        let mut glass = Glass::default();
-        assert_eq!(glass.drag_stretch_max(), glass.drag_stretch_max);
-        assert_eq!(glass.drag_stretch_max, 0.22, "up to x1.6 of the rest size with the held swell");
-        assert_eq!(glass.drag_range_min(), 24.0);
-        glass.reduce_motion = true;
-        assert_eq!(glass.drag_stretch_max(), glass.drag_stretch_max, "dragging still stretches");
-        glass.reduce_motion = false;
-        glass.style = GlassStyle::Flat;
-        assert_eq!(glass.drag_stretch_max(), 0.0);
-        assert_eq!(Glass::default().rubber_band_c(), 0.55, "Apple's UIScrollView constant");
-    }
-
-    #[test]
-    fn reduce_motion_also_stops_the_squash() {
-        let glass = Glass { reduce_motion: true, ..Glass::default() };
-        assert_eq!(glass.squash(), 0.0);
     }
 }

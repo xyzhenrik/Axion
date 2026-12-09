@@ -286,8 +286,6 @@ impl Scene<'_> {
                         v2(&mut h, s.center);
                         v2(&mut h, s.half_size);
                         f(&mut h, s.corner_radius);
-                        v2(&mut h, s.stretch);
-                        f(&mut h, s.stretch_angle);
                         s.group.map(|g| (g.id, g.fillet.to_bits())).hash(&mut h);
                         f(&mut h, s.glow);
                         (s.role == GlassRole::Bridge).hash(&mut h);

@@ -1,7 +1,7 @@
 //! Glass in the compositor: the shapes the UI describes, and the pass that draws them with
 //! `axion-liquid`.
 //!
-//! The UI animates its own geometry (press swell, drag stretch, morphs) and hands in the shapes
+//! The UI animates its own geometry (press swell, morphs) and hands in the shapes
 //! of the frame in physical pixels. Each [`Layer::Glass`](crate::Layer::Glass) becomes a
 //! driven `axion_liquid::Scene` (no springs of its own, the host owns the motion) that is drawn
 //! straight over the frame built so far.
@@ -37,11 +37,6 @@ pub struct GlassShape {
     pub center: Vec2,
     pub half_size: Vec2,
     pub corner_radius: f32,
-    /// Squash and stretch along `stretch_angle`: x scales along the angle, y across it.
-    /// `(1, 1)` is undeformed; keep `x * y ≈ 1` to preserve area like a liquid.
-    pub stretch: Vec2,
-    /// Direction of the stretch in radians (screen space).
-    pub stretch_angle: f32,
     /// The merge group this shape belongs to. Shapes only ever connect with members of their
     /// own group (smooth union with the group's fillet); everything else, ungrouped shapes
     /// and other groups alike, is a drop of its own, however close its neighbours are.
@@ -61,8 +56,6 @@ impl GlassShape {
             center,
             half_size,
             corner_radius,
-            stretch: Vec2::ONE,
-            stretch_angle: 0.0,
             group: None,
             glow: 0.0,
             role: GlassRole::Surface,
@@ -234,12 +227,6 @@ pub(crate) fn build_scene(shapes: &[GlassShape], params: &GlassParams) -> Scene 
                 touch = (center, half.max_element() * TOUCH_REACH);
             }
         }
-        // x along, y across: the liquid's stretch keeps the area, so only the ratio counts.
-        let along = (shape.stretch.x.max(0.05) / shape.stretch.y.max(0.05)).sqrt();
-        if (along - 1.0).abs() > 1e-4 {
-            let (sin, cos) = shape.stretch_angle.sin_cos();
-            scene.set_stretch(id, Vec2::new(cos, sin), along - 1.0);
-        }
     }
     scene.set_touch(touch.0, touch.1, glow);
     scene
@@ -337,17 +324,14 @@ mod tests {
     }
 
     #[test]
-    fn bridges_press_and_stretch_carry_over() {
+    fn bridges_and_press_carry_over() {
         let mut bridge = GlassShape::circle(Vec2::new(50.0, 50.0), 20.0);
         bridge.role = GlassRole::Bridge;
         let mut pressed = GlassShape::circle(Vec2::new(150.0, 50.0), 20.0);
         pressed.glow = 0.8;
-        pressed.stretch = Vec2::new(1.21, 1.0 / 1.21);
         let scene = build_scene(&[bridge, pressed], &params(1.0));
         let ids: Vec<_> = scene.ids().collect();
         assert!(scene.glass(ids[0]).unwrap().bridge && !scene.glass(ids[1]).unwrap().bridge);
-        assert!((scene.stretch_of(ids[1]) - 0.21).abs() < 1e-3, "{}", scene.stretch_of(ids[1]));
-        assert_eq!(scene.stretch_of(ids[0]), 0.0);
         assert_eq!(scene.touch_intensity(), 0.8);
     }
 

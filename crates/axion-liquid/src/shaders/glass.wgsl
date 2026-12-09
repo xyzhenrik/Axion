@@ -18,8 +18,7 @@ struct Globals {
 
 struct Shape {
     center_half: vec4f, // center (px), half size (px)
-    params: vec4f,      // corner radius, inward shrink, stretch axis (x, y)
-    stretch: vec4f,     // scale along axis, scale across axis, corner exponent, unused
+    params: vec4f,      // corner radius, inward shrink, corner exponent, unused
     extra: vec4f,       // thickness depth (px), bevel width (px), unused, unused
 };
 
@@ -117,15 +116,9 @@ fn sdg_rrect(p: vec2f, half: vec2f, r: f32, n: f32, soft: f32) -> vec3f {
 
 fn sdg_shape(p: vec2f, s: Shape) -> vec3f {
     let soft = s.extra.x * 0.35;
-    let axis = s.params.zw;
-    let across = vec2f(-axis.y, axis.x);
     let rel = p - s.center_half.xy;
-    let u = dot(rel, axis) / s.stretch.x;
-    let v = dot(rel, across) / s.stretch.y;
-    let dg = sdg_rrect(u * axis + v * across, s.center_half.zw, s.params.x, s.stretch.z, soft);
-    let m = min(s.stretch.x, s.stretch.y);
-    let grad = (dot(dg.yz, axis) / s.stretch.x * axis + dot(dg.yz, across) / s.stretch.y * across) * m;
-    return vec3f(dg.x * m + s.params.y, grad);
+    let dg = sdg_rrect(rel, s.center_half.zw, s.params.x, s.params.z, soft);
+    return vec3f(dg.x + s.params.y, dg.yz);
 }
 
 // Cubic smooth minimum (Inigo Quilez): the blended distance, and how much of `b` to mix into

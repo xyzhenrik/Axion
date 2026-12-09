@@ -28,9 +28,8 @@ pub use animated::Animated;
 pub use animation::Animation;
 pub use curve::UnitCurve;
 pub use fluid::{
-    DECELERATION_FAST, DECELERATION_NORMAL, RUBBER_BAND_C, VelocityTracker, decay, decay_distance,
-    drag_stretch, project, rubber_band, rubber_band_inverse, rubber_band_slope, rubber_band_vec,
-    rubber_band_with,
+    DECELERATION_FAST, DECELERATION_NORMAL, RUBBER_BAND_C, VelocityTracker, decay, decay_distance, project,
+    rubber_band, rubber_band_inverse, rubber_band_slope, rubber_band_vec, rubber_band_with,
 };
 pub use gesture::{DEFAULT_MINIMUM_DISTANCE, DragAxis, DragGesture, DragPhase, DragReport, DragValue};
 pub use keyframes::{Keyframe, KeyframePlayer, KeyframeTrack, Keyframes};

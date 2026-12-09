@@ -227,7 +227,6 @@ impl Ui {
     pub(crate) fn step_states(&mut self, dt: f32) {
         let hold = self.theme.config().motion.tap_hold.max(0.0);
         let out = self.tx(Anim::PressRelease, Prop::Feedback);
-        let jelly = self.tx(Anim::Jelly, Prop::Feedback);
         let snap = self.theme.config().glass.reduce_motion;
         // A slider's knob is under the pointer while dragged; after a click on the track (or a
         // value set from outside) it springs to the value (snapping under Reduce Motion).
@@ -255,18 +254,12 @@ impl Ui {
             if let Some(press) = &mut entry.press {
                 press.held_for += dt;
                 if press.releasing && press.held_for >= hold {
-                    press.release(&out, &jelly);
+                    press.release(&out);
                 }
-                let moving = [
-                    press.scale.step(dt),
-                    press.held.step(dt),
-                    press.offset.step(dt),
-                    press.distance.step(dt),
-                ];
+                let moving = [press.scale.step(dt), press.held.step(dt), press.offset.step(dt)];
                 let resting = press.scale.target() == 1.0
                     && press.held.target() == 0.0
-                    && press.offset.target() == Vec2::ZERO
-                    && press.distance.target() == 0.0;
+                    && press.offset.target() == Vec2::ZERO;
                 if resting && !moving.contains(&true) {
                     entry.press = None;
                 }

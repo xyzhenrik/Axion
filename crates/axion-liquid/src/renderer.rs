@@ -52,7 +52,6 @@ struct Globals {
 struct ShapeGpu {
     center_half: [f32; 4],
     params: [f32; 4],
-    stretch: [f32; 4],
     extra: [f32; 4],
 }
 
@@ -177,7 +176,7 @@ fn cluster(scene: &Scene, layers: Layers) -> Vec<Vec<Member>> {
             if b.container != a.container {
                 break;
             }
-            let gap = (a.geo.center - b.geo.center).abs() - (a.geo.reach() + b.geo.reach());
+            let gap = (a.geo.center - b.geo.center).abs() - (a.geo.half + b.geo.half);
             if gap.max_element() < spacing {
                 let (ra, rb) = (find(&mut parent, i), find(&mut parent, j));
                 parent[ra.max(rb)] = ra.min(rb);
@@ -243,7 +242,6 @@ fn pack(scene: &Scene, layers: Layers, scale: f32, viewport: Vec2, out: &mut Pac
             let pm = presence(member);
             let others = members.iter().any(|o| o.id != member.id && presence(o) > 0.5);
             let shrink = (1.0 - pm) * g.half.min_element() * if others { 1.0 } else { 0.15 };
-            let along = 1.0 + g.stretch;
             // Each shape's own material at its own size: a 52 pt bar fused to a 400 pt
             // panel stays thin glass, a tinted button next to a plain one stays tinted.
             let resolved = if scene.nodes[member.id].glass.bridge {
@@ -267,8 +265,7 @@ fn pack(scene: &Scene, layers: Layers, scale: f32, viewport: Vec2, out: &mut Pac
             let bevel = depth.min(m.bevel_max * g.half.min_element() * s).max(1.0);
             out.shapes.push(ShapeGpu {
                 center_half: [g.center.x * s, g.center.y * s, g.half.x * s, g.half.y * s],
-                params: [g.radius * s, shrink * s, g.axis.x, g.axis.y],
-                stretch: [along, 1.0 / along, g.exponent, 0.0],
+                params: [g.radius * s, shrink * s, g.exponent, 0.0],
                 extra: [depth, bevel, 0.0, 0.0],
             });
             out.materials.push(material_gpu(&resolved, p, press, s));
@@ -278,7 +275,7 @@ fn pack(scene: &Scene, layers: Layers, scale: f32, viewport: Vec2, out: &mut Pac
             let lens = m.magnify * g.half.max_element() * s;
             out.reach = out.reach.max(bend.max(lens) + 8.0 * m.frost * 0.5 * s * p + 8.0);
             let c = g.center * s;
-            let r = g.reach() * s;
+            let r = g.half * s;
             bounds = union(bounds, [c.x - r.x, c.y - r.y, c.x + r.x, c.y + r.y]);
         }
 
