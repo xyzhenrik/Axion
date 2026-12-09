@@ -1557,7 +1557,7 @@ impl Onboarding {
                 position: Position::Absolute,
                 inset: Rect { left: length(0.0), right: auto(), top: length(18.0), bottom: auto() },
                 size: dims(card_size.x, 32.0),
-                padding: pad(20.0, 0.0),
+                padding: pad(CARD_PAD_X, 0.0),
                 justify_content: JustifyContent::FLEX_END,
                 ..row(0.0)
             },

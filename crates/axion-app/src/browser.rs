@@ -8860,6 +8860,7 @@ impl Browser {
                 // Capture aid: switch the open overview to the private or normal tabs.
                 "overview-private" => self.overview_action(OverviewAction::ShowPrivate),
                 "overview-normal" => self.overview_action(OverviewAction::ShowNormal),
+                "overview-search" => self.overview_action(OverviewAction::ToggleSearch),
                 "passwords" => self.open_passwords(),
                 "passwords-settings" => {
                     self.settings.set_category(Category::Passwords);

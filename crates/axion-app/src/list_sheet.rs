@@ -564,12 +564,19 @@ impl ListSheet {
                 ..column(LINE_GAP)
             },
         );
-        let message = ui.add_label(
+        // The empty/loading line sits centred, a little below the top of the list.
+        let message_row = ui.add(
             viewport,
-            "",
-            TextStyle::Body,
-            Style { padding: padding(12.0, 12.0), position: Position::Absolute, ..Default::default() },
+            Widget::container(),
+            Style {
+                position: Position::Absolute,
+                inset: Rect { left: length(0.0), right: length(0.0), top: length(48.0), bottom: auto() },
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::CENTER,
+                ..Default::default()
+            },
         );
+        let message = ui.add_label(message_row, "", TextStyle::Body, Style::default());
         if let Some(w) = ui.widget_mut(message) {
             w.set_paint(Paint::Secondary);
         }
