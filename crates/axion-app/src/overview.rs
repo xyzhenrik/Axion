@@ -136,6 +136,8 @@ pub struct Overview {
     grid: NodeId,
     /// A line in place of the cards (locked private tabs).
     note: NodeId,
+    /// "No Results" shown when the search matches no tab.
+    empty: (NodeId, NodeId),
     ghost: NodeId,
     cards: Vec<Card>,
     fade: Animated<f32>,
@@ -318,6 +320,26 @@ impl Overview {
         }
         ui.set_visible(note_row, false);
 
+        let empty_row = ui.add(
+            backdrop,
+            Widget::container(),
+            Style {
+                position: Position::Absolute,
+                inset: insets(0.0, 0.0, GRID_TOP, 0.0),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::CENTER,
+                align_items: AlignItems::CENTER,
+                gap: Size { width: length(0.0), height: length(LABEL_GAP) },
+                ..Default::default()
+            },
+        );
+        ui.add(empty_row, Widget::icon(Icon::Search, 34.0).with_paint(Paint::Secondary), Style::default());
+        let empty_label = ui.add_label(empty_row, "", TextStyle::Title2, Style::default());
+        if let Some(w) = ui.widget_mut(empty_label) {
+            w.set_paint(Paint::Secondary);
+        }
+        ui.set_visible(empty_row, false);
+
         // Top bar (Safari): sidebar · [Private | N Tabs] · new tab, search, done.
         let header = ui.add(
             backdrop,
@@ -371,6 +393,8 @@ impl Overview {
             Widget::container().with_background(Background::Glass(GlassLevel::Thin)).with_radius(CAPSULE),
             Style {
                 size: Size { width: length(360.0), height: length(SEGMENT_HEIGHT + 6.0) },
+                max_size: Size { width: percent(1.0), height: auto() },
+                flex_shrink: 1.0,
                 padding: Rect {
                     left: length(14.0),
                     right: length(14.0),
@@ -417,6 +441,7 @@ impl Overview {
             normal_segment,
             grid,
             note: note_label,
+            empty: (empty_row, empty_label),
             ghost,
             cards: Vec::new(),
             fade: Animated::new(0.0, Spring::SMOOTH),
@@ -702,7 +727,10 @@ impl Overview {
             let close = ui.add(
                 image,
                 Widget::container()
-                    .with_background(Background::Glass(GlassLevel::Thin))
+                    .with_background(Background::TintedGlass(
+                        GlassLevel::Thin,
+                        Paint::Fixed(Color::rgb(0x6E6E73)),
+                    ))
                     .with_radius(CAPSULE)
                     .with_action(OverviewAction::Close(i).id()),
                 Style {
@@ -715,7 +743,9 @@ impl Overview {
             );
             ui.add(
                 close,
-                Widget::icon(Icon::Close, 12.0).with_icon_weight(IconWeight::Bold),
+                Widget::icon(Icon::Close, 12.0)
+                    .with_icon_weight(IconWeight::Bold)
+                    .with_paint(Paint::OnColor(Color::rgb(0x6E6E73))),
                 Style::default(),
             );
 
@@ -764,6 +794,25 @@ impl Overview {
         self.content_height = rows as f32 * (thumb_height + LABEL_GAP + LABEL_HEIGHT)
             + headers as f32 * GROUP_HEADER_HEIGHT
             + lines.saturating_sub(1) as f32 * ROW_GAP;
+        // Fewer cards than before (a closed tab, a narrower search): never stay scrolled past
+        // the end of the content.
+        let max = self.max_scroll();
+        if self.scroll > max {
+            self.scroll = max;
+            let mut style = ui.style(self.grid);
+            style.inset.top = length(GRID_TOP - max);
+            ui.set_style(self.grid, style);
+        }
+        // Searching with no match: say so instead of showing a bare window.
+        let none = !query.is_empty() && self.cards.is_empty();
+        let text = if none { tr("No Results").to_string() } else { String::new() };
+        ui.set_text(self.empty.1, &text);
+        ui.set_visible(self.empty.0, none);
+    }
+
+    fn max_scroll(&self) -> f32 {
+        let visible = self.window.y - GRID_TOP - TOOLBAR_BOTTOM;
+        (self.content_height - visible).max(0.0)
     }
 
     /// Opens the overview, zooming the current page (`page`, logical) into its card.
@@ -839,8 +888,7 @@ impl Overview {
     }
 
     pub fn scroll_by(&mut self, ui: &mut Ui, dy: f32) {
-        let visible = self.window.y - GRID_TOP - TOOLBAR_BOTTOM - 56.0 - 24.0;
-        let max = (self.content_height - visible).max(0.0);
+        let max = self.max_scroll();
         let scroll = (self.scroll - dy).clamp(0.0, max);
         if scroll != self.scroll {
             self.scroll = scroll;

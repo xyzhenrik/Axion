@@ -231,6 +231,7 @@
 
 # crates/axion-app/src/overview.rs
 "Search Tabs" = "Tabs durchsuchen"
+"No Results" = "Keine Ergebnisse"
 
 # crates/axion-app/src/passwords.rs
 "Account password" = "Account-Passwort"
