@@ -14,7 +14,7 @@ use glam::Vec2;
 use crate::interstitial::date_text;
 use crate::popover::Popover;
 
-const BASE: u32 = 9140;
+const BASE: u32 = 9220;
 const DETAILS: ActionId = ActionId(BASE);
 const SETTINGS: ActionId = ActionId(BASE + 1);
 const RESET: ActionId = ActionId(BASE + 2);
@@ -508,5 +508,17 @@ mod tests {
     fn action_ids_are_distinct() {
         assert_ne!(DETAILS, SETTINGS);
         assert_ne!(SETTINGS, RESET);
+    }
+
+    /// Regression: the popover's ids once began at 9140, inside Settings' language rows
+    /// (1131 + 14 languages), so a click in the padlock popover changed the UI language. Settings
+    /// decodes ids whether or not its sheet is open, and it is asked before the popover.
+    #[test]
+    fn ids_are_not_claimed_by_settings_or_the_chrome() {
+        for id in [DETAILS, SETTINGS, RESET] {
+            assert!(crate::settings::SettingsAction::from_id(id).is_none(), "{id:?} is a Settings id");
+            assert!(crate::chrome::ChromeAction::from_id(id).is_none(), "{id:?} is a chrome id");
+            assert_eq!(crate::action_ids::owners(id), ["page info"]);
+        }
     }
 }

@@ -59,7 +59,7 @@ pub const RANGES: &[Block] = &[
     block("lock screen", 9000, 9010),
     block("settings import", 9020, 9040),
     block("settings reading", 9100, 9140),
-    block("page info", 9140, 9160),
+    block("page info", 9220, 9240),
     block("overview header", 9200, 9210),
     block("update alert", 9250, 9260),
     block("toast", 9210, 9220),
