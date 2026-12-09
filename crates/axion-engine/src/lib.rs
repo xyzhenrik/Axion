@@ -66,6 +66,22 @@ pub struct NavEntry {
     pub title: String,
 }
 
+/// One cookie, as it moves with a tab handed to another window.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CookieData {
+    pub name: String,
+    pub value: String,
+    /// With a leading `.` it is a domain cookie (visible to subdomains), without a host cookie.
+    pub domain: String,
+    pub path: String,
+    pub secure: bool,
+    pub http_only: bool,
+    /// Chromium's `SameSite` value (0 unspecified, 1 none, 2 lax, 3 strict).
+    pub same_site: i32,
+    /// Unix time in seconds; `None` is a session cookie.
+    pub expires: Option<i64>,
+}
+
 /// A view's size in logical pixels, and the scale factor to physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewSize {
@@ -247,6 +263,12 @@ pub enum EngineEvent {
         view: ViewId,
         entries: Vec<NavEntry>,
         current: usize,
+    },
+    /// The cookies of the view's profile (the account's or the private one), answering
+    /// [`Engine::request_cookies`].
+    Cookies {
+        view: ViewId,
+        cookies: Vec<CookieData>,
     },
     /// A message from the page script (a console message starting with
     /// [`PAGE_MESSAGE_PREFIX`]; the page's own console output isn't reported).
@@ -435,6 +457,12 @@ pub trait Engine {
     /// Asks for the view's back/forward list; it arrives as [`EngineEvent::NavHistory`]
     /// (nothing for a discarded view).
     fn request_nav_history(&mut self, view: ViewId);
+    /// Asks for all cookies of the profile the view belongs to (private views: the private
+    /// in-memory profile); they arrive as [`EngineEvent::Cookies`].
+    fn request_cookies(&mut self, view: ViewId);
+    /// Adds cookies to the account's profile, or to the private one (a tab handed over from
+    /// another window brings its logins).
+    fn set_cookies(&mut self, private: bool, cookies: &[CookieData]);
 
     fn resize(&mut self, view: ViewId, size: ViewSize);
     /// Hidden views stop rendering and get throttled (background tabs).

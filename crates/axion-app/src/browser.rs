@@ -270,6 +270,9 @@ pub struct Options {
     /// A hand-off record to adopt as the first tab (`--adopt-tab=PATH`, set for a window that
     /// was started for a dragged-out tab).
     pub adopt: Option<PathBuf>,
+    /// The window shows private tabs and closes with the last one (`--private-window`, set for
+    /// a window started for a dragged-out private tab).
+    pub private_window: bool,
     /// Show the first-run introduction (`--onboarding`), whatever the profile says.
     pub onboarding: bool,
     /// Run the scripted resize benchmark (`--bench-resize`, see `resize_bench`), then quit.
@@ -548,6 +551,9 @@ pub struct Browser {
     handoff_aid_at: Option<(Instant, crate::platform::dragout::Outcome)>,
     /// A record to adopt as soon as the window runs (`--adopt-tab`).
     adopt_pending: Option<PathBuf>,
+    /// A window made for a dragged-out private tab (`--private-window`): it shows private tabs
+    /// and closes with the last one.
+    private_window: bool,
     /// Adopted tabs whose back/forward list is still being rebuilt.
     replays: std::collections::HashMap<ViewId, handoff::ReplayRun>,
     /// The tab adopted last (to take it back out if its answer could not be written).
@@ -1297,6 +1303,7 @@ impl Browser {
             handoff_out: None,
             handoff_aid_at: None,
             adopt_pending: options.adopt.clone(),
+            private_window: options.private_window,
             replays: std::collections::HashMap::new(),
             last_adopted: None,
             drag_waker: options.waker.clone(),
@@ -1619,7 +1626,10 @@ impl Browser {
         let Some(tab) = self.tabs.remove(index) else { return };
         self.engine.close_view(tab.view);
         self.tabs_changed = true;
-        if self.tabs.is_empty() && self.private_mode {
+        if self.tabs.is_empty() && self.private_mode && self.private_window {
+            // A private window has no normal tabs to go back to.
+            self.quit_at = Some(Instant::now());
+        } else if self.tabs.is_empty() && self.private_mode {
             // Closing the last private tab leaves private browsing, like Safari.
             self.toggle_private_mode();
         } else if self.tabs.is_empty() {
@@ -5097,7 +5107,10 @@ impl Browser {
             self.handoff_drag_ended(outcome);
             return;
         }
-        if outcome != crate::platform::dragout::Outcome::NotAccepted || !self.config.tabs.drag_out_new_window
+        // Without a hand-off a private tab would reopen as a normal one: it stays.
+        if outcome != crate::platform::dragout::Outcome::NotAccepted
+            || !self.config.tabs.drag_out_new_window
+            || self.private_mode
         {
             return;
         }
@@ -5593,6 +5606,7 @@ impl Browser {
                         }
                     }
                 }
+                EngineEvent::Cookies { view, cookies } => self.handoff_cookies(view, cookies),
                 EngineEvent::NavHistory { view, entries, current } => {
                     self.handoff_history(view, entries, current);
                 }
@@ -7263,9 +7277,10 @@ impl Browser {
     /// nothing moved. Returns whether the system drag started; if not, the tab drag goes on.
     fn drag_tab_out(&mut self) -> bool {
         let tabs = &self.config.tabs;
-        // Moving a private tab to another window would end its privacy: only links may leave.
-        let new_window = tabs.drag_out_new_window && !self.private_mode;
-        let handoff_wanted = tabs.drag_handoff && !self.private_mode;
+        // A private tab leaves only with its state, into a private window (`drag_handoff_private`).
+        let may_move = !self.private_mode || (tabs.drag_handoff && tabs.drag_handoff_private);
+        let new_window = tabs.drag_out_new_window && may_move;
+        let handoff_wanted = tabs.drag_handoff && may_move;
         if !tabs.drag_out_links && !new_window && !handoff_wanted {
             return false;
         }
