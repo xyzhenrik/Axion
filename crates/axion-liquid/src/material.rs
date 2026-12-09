@@ -394,7 +394,11 @@ pub(crate) const SCHEME_EDGE_DARK: f32 = 1.2;
 
 /// How much colour thick regular glass keeps of the backdrop behind it: a dark panel over an
 /// orange page reads as a dark orange, which is brown; Apple's dark menus stay nearly grey.
-pub const THICK_SATURATION: f32 = 0.1;
+pub const THICK_SATURATION: f32 = 0.0;
+
+/// The sizes (pt) between which adaptive glass drains to `thick_saturation`.
+const DRAIN_FROM: f32 = 44.0;
+const DRAIN_TO: f32 = 160.0;
 
 /// The most a tint colours the glass: at full strength 15 % of the backdrop still shows
 /// through (stained glass, never a solid fill).
@@ -453,7 +457,10 @@ impl Material {
             m.specular -= 0.05 * tau;
             m.shadow.blur += 33.0 * tau;
             m.shadow.opacity += 0.19 * tau;
-            m.saturation += (m.thick_saturation - m.saturation) * tau;
+            // Colour drains from the frost sooner than the glass thickens otherwise: a menu is
+            // panel-sized long before it is 320 pt.
+            let drain = smoothstep(DRAIN_FROM, DRAIN_TO, min_side);
+            m.saturation += (m.thick_saturation - m.saturation) * drain;
             // Large light glass reads as white frost, so dark text on it stays legible even
             // over a dark, busy backdrop; the luminosity fill grows with it so the face
             // whitens instead of washing toward a flat grey.
@@ -792,6 +799,8 @@ mod tests {
         let large = Material::regular().resolve(400.0, &a).material.saturation;
         assert_eq!(small, 1.0);
         assert!((large - THICK_SATURATION).abs() < 1e-5, "{large}");
+        // A menu-sized panel is already drained.
+        assert!(Material::regular().resolve(200.0, &a).material.saturation <= THICK_SATURATION + 1e-5);
         // Clear glass is not adaptive: it keeps all the colour at any size.
         assert_eq!(Material::clear().resolve(400.0, &a).material.saturation, 1.0);
     }

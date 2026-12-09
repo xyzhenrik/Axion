@@ -347,6 +347,10 @@ impl Theme {
             shadow: Shadow { offset_y: m.shadow_offset_y, blur: m.shadow_blur, opacity: m.shadow_opacity },
             saturation: m.saturation,
             thick_saturation: m.thick_saturation,
+            dark_tone: axion_compositor::axion_liquid::Tone {
+                lift: m.dark_lift,
+                ..Material::regular().dark_tone
+            },
             ..Material::regular()
         }
     }

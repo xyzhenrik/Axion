@@ -400,9 +400,24 @@ fn panel(transparency: f32, dark: bool, side: f32, backdrop: &[u8]) -> Option<(f
     scene.appearance.transparency = transparency;
     scene.appearance.dark = dark;
     let o = (256.0 - side) / 2.0;
-    scene.add(Glass::new(Rect::new(o, o, side, side)).shape(Shape::Rounded(30.0)));
+    // The kit's own faces keep the backdrop's colour; Axion's panels drain it (see below).
+    let material = Material { thick_saturation: 1.0, ..Material::regular() };
+    scene.add(Glass::new(Rect::new(o, o, side, side)).shape(Shape::Rounded(30.0)).material(material));
     settle(&mut scene);
     render_at(&scene, backdrop, 0.5).map(|frame| centre(&frame))
+}
+
+#[test]
+fn a_dark_panel_over_an_orange_backdrop_is_neutral_grey_by_default() {
+    let backdrop = solid([242, 128, 26]);
+    let mut scene = Scene::new();
+    scene.appearance.dark = true;
+    scene.add(Glass::new(Rect::new(48.0, 48.0, 160.0, 160.0)).shape(Shape::Rounded(30.0)));
+    settle(&mut scene);
+    let Some(frame) = render_at(&scene, &backdrop, 0.5) else { return };
+    let i = (((SIZE / 2) * SIZE + SIZE / 2) * 4) as usize;
+    let (r, b) = (frame[i] as i32, frame[i + 2] as i32);
+    assert!((r - b).abs() <= 12, "brown: r {r} b {b}");
 }
 
 #[test]

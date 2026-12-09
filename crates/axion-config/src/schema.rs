@@ -713,8 +713,11 @@ pub struct GlassMaterial {
     /// How much of the backdrop's colour small glass keeps (0 grey .. 1 all of it) …
     pub saturation: f32,
     /// … and thick glass (panels, menus, sheets): a dark panel over an orange page would
-    /// otherwise turn brown.
+    /// otherwise turn brown. 0 is a neutral grey frost.
     pub thick_saturation: f32,
+    /// How far the dark face lifts the backdrop (the kit's `#101010` dodge is 0.063 on clear
+    /// glass, 0.03 on regular): a little more makes dark bars read as glass on a dark ground.
+    pub dark_lift: f32,
 }
 
 impl Default for GlassMaterial {
@@ -733,7 +736,8 @@ impl Default for GlassMaterial {
             shadow_blur: 15.0,
             shadow_opacity: 0.06,
             saturation: 1.0,
-            thick_saturation: 0.1,
+            thick_saturation: 0.0,
+            dark_lift: 0.07,
         }
     }
 }
