@@ -760,6 +760,7 @@ version = "0.4.1"
 dependencies = [
  "bytemuck",
  "glam",
+ "image",
  "pollster",
  "slotmap",
  "wgpu",

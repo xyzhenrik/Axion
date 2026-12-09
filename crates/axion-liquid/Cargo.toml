@@ -14,6 +14,7 @@ slotmap = "1.1"
 wgpu.workspace = true
 
 [dev-dependencies]
+image.workspace = true
 pollster.workspace = true
 
 [lints]
