@@ -16,11 +16,11 @@ use std::cell::{Cell, RefCell, RefMut};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use axion_compositor::axion_liquid::Spring as KitSpring;
+use axion_compositor::axion_liquid::{Animated, Spring as KitSpring};
 use axion_compositor::glyphon::{self, FontSystem};
 use axion_compositor::{Blend, Content, GlassRole, GlassShape, IconDraw, ImageDraw, Layer, Quad, Rect};
 use axion_config::{Key, Modifiers};
-use axion_physics::{Animated, Spring};
+use axion_physics::Spring;
 use glam::{Mat2, Vec2};
 pub use taffy;
 use taffy::prelude::*;
@@ -73,7 +73,6 @@ const PRESS_MAX_SIZE: f32 = 200.0;
 /// How much held glass stretches toward the pointer (relative to the pull over the glass's
 /// size; how far it follows is `glass.drag_follow_px`).
 const PULL_STRETCH: f32 = 1.4;
-const PRESS_SETTLED: f32 = 0.001;
 /// The fill of a pressed button is white within a frame: its glow spring's response (s).
 const PRESS_FILL_RESPONSE: f32 = 0.03;
 /// Clicks closer together than this (time, then distance in logical px) count as a double
@@ -2093,7 +2092,7 @@ impl Ui {
         let spring = self.press_in_spring(lens);
         let press = self.press_scale.entry(node).or_insert_with(|| Press {
             scale: Animated::new(1.0, spring),
-            offset: Animated::new(Vec2::ZERO, spring),
+            offset: [Animated::new(0.0, spring); 2],
             lens,
             held: Animated::new(0.0, spring),
             pull,
@@ -2105,10 +2104,10 @@ impl Ui {
         press.held_for = 0.0;
         press.releasing = false;
         press.scale.spring = spring;
-        press.offset.spring = spring;
+        press.offset.iter_mut().for_each(|a| a.spring = spring);
         press.distance.spring = spring;
         press.lens = lens;
-        press.held.spring = Spring::new(PRESS_FILL_RESPONSE, 1.0);
+        press.held.spring = KitSpring::new(PRESS_FILL_RESPONSE, 0.0);
         press.held.target = glow;
         press.pull = pull;
         press.scale.target = 1.0 + swell;
@@ -2145,7 +2144,7 @@ impl Ui {
                 press.dir = reach / reach.length();
             }
             press.distance.target = reach.length();
-            press.offset.target = if still {
+            let pulled = if still {
                 Vec2::ZERO
             } else if press.pull.x == press.pull.y {
                 axion_physics::rubber_band_vec(d, press.pull.x)
@@ -2155,6 +2154,8 @@ impl Ui {
                     axion_physics::rubber_band(d.y, press.pull.y),
                 )
             };
+            press.offset[0].target = pulled.x;
+            press.offset[1].target = pulled.y;
         }
     }
 
@@ -2199,40 +2200,40 @@ impl Ui {
     }
 
     /// A kit spring (`motion.feel.*`: duration and bounce) at the configured speed.
-    fn kit_spring(&self, spec: axion_config::BounceSpec) -> Spring {
-        Spring::from_duration_bounce(spec.duration * self.theme.config().motion.speed, spec.bounce)
+    fn kit_spring(&self, spec: axion_config::BounceSpec) -> KitSpring {
+        KitSpring::new(spec.duration * self.theme.config().motion.speed, spec.bounce)
     }
 
     /// The spring of the swell of a pressed round button (`round`) or a held pill: the kit's
     /// `PRESS_DOWN` (`motion.feel.press_down`), or the slow creep of `hold_pill_ms` (measured on
     /// iPadOS 26) for a pill.
-    fn press_in_spring(&self, round: bool) -> Spring {
+    fn press_in_spring(&self, round: bool) -> KitSpring {
         if self.theme.config().glass.reduce_motion {
-            return Spring::new(0.15, 1.0);
+            return KitSpring::new(0.15, 0.0);
         }
         let feel = &self.theme.config().motion.feel;
         if round {
             return self.kit_spring(feel.press_down);
         }
-        Spring::new(
+        KitSpring::new(
             axion_config::Feel::response_for(feel.hold_pill_ms) * self.theme.config().motion.speed,
-            1.0,
+            0.0,
         )
     }
 
     /// The spring back to rest after a press: the kit's `PRESS_RELEASE`, with its little bounce
     /// (`motion.feel.press_release`).
-    fn press_out_spring(&self) -> Spring {
+    fn press_out_spring(&self) -> KitSpring {
         if self.theme.config().glass.reduce_motion {
-            return Spring::new(0.15, 1.0);
+            return KitSpring::new(0.15, 0.0);
         }
         self.kit_spring(self.theme.config().motion.feel.press_release)
     }
 
     /// The spring a stretched glass settles back on: the kit's `JELLY`.
-    fn jelly_spring(&self) -> Spring {
+    fn jelly_spring(&self) -> KitSpring {
         if self.theme.config().glass.reduce_motion {
-            return Spring::new(0.15, 1.0);
+            return KitSpring::new(0.15, 0.0);
         }
         self.kit_spring(self.theme.config().motion.feel.jelly)
     }
@@ -2254,18 +2255,18 @@ impl Ui {
                 press.release();
                 press.set_spring(out, jelly);
             }
-            press.scale.step(dt);
-            press.offset.step(dt);
-            press.held.step(dt);
-            press.distance.step(dt);
-            !(press.scale.target == 1.0
-                && press.scale.is_settled(PRESS_SETTLED)
+            let moving = [
+                press.scale.step(dt),
+                press.held.step(dt),
+                press.offset[0].step(dt),
+                press.offset[1].step(dt),
+                press.distance.step(dt),
+            ];
+            let resting = press.scale.target == 1.0
                 && press.held.target == 0.0
-                && press.held.is_settled(PRESS_SETTLED)
-                && press.offset.target == Vec2::ZERO
-                && press.offset.is_settled(0.05)
-                && press.distance.target == 0.0
-                && press.distance.is_settled(0.05))
+                && press.offset.iter().all(|a| a.target == 0.0)
+                && press.distance.target == 0.0;
+            !(resting && !moving.contains(&true))
         });
         // A slider's knob is under the pointer while dragged; after a click on the track (or a
         // value set from outside) it springs to the value (snapping under Reduce Motion).
@@ -2458,7 +2459,7 @@ impl Ui {
         // Held glass swells and leans toward the pointer; its content moves with it.
         let flat = theme.flat();
         let press_xf = self.press_scale.get(&node).filter(|_| !flat).map(|press| {
-            let offset = press.offset.value * s;
+            let offset = Vec2::new(press.offset[0].value, press.offset[1].value) * s;
             // The stretch grows with the pointer's distance but resists more and more; its
             // limit is what a pull used to reach at most (and never more than the glass's
             // size allows: wide bars barely stretch).
@@ -3183,17 +3184,18 @@ struct Stack<'a> {
 
 /// A held (or springing back) glass: its swell and its pull toward the pointer.
 struct Press {
-    scale: Animated<f32>,
-    offset: Animated<Vec2>,
+    scale: Animated,
+    /// The pull toward the pointer, per axis.
+    offset: [Animated; 2],
     /// A button's own lens (see `Ui::press_target`), not group glass.
     lens: bool,
     /// 1 while held, 0 at rest (on the same spring): how far a lens has formed.
-    held: Animated<f32>,
+    held: Animated,
     /// How far it follows the pointer along each axis (rubber band limits, logical px).
     pull: Vec2,
     /// How far the pointer is from where it went down (logical px, sprung): what the stretch
     /// grows with, along `dir`, on a saturating curve (`axion_physics::drag_stretch`).
-    distance: Animated<f32>,
+    distance: Animated,
     /// Unit direction of the pull (kept while the stretch springs back).
     dir: Vec2,
     /// How long it has been held (s, summed frame times): a tap still shows its swell for
@@ -3205,9 +3207,9 @@ struct Press {
 
 impl Press {
     /// The spring everything moves on from now on.
-    fn set_spring(&mut self, spring: Spring, jelly: Spring) {
+    fn set_spring(&mut self, spring: KitSpring, jelly: KitSpring) {
         self.scale.spring = spring;
-        self.offset.spring = spring;
+        self.offset.iter_mut().for_each(|a| a.spring = spring);
         self.held.spring = spring;
         self.distance.spring = jelly;
     }
@@ -3216,7 +3218,7 @@ impl Press {
     fn release(&mut self) {
         self.releasing = false;
         self.scale.target = 1.0;
-        self.offset.target = Vec2::ZERO;
+        self.offset.iter_mut().for_each(|a| a.target = 0.0);
         self.held.target = 0.0;
         self.distance.target = 0.0;
     }
