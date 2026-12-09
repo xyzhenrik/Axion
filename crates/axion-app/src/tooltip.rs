@@ -124,7 +124,14 @@ impl Tooltip {
 
     /// A page element's tooltip (`title`, form hints): `Some(text)` shows it under `pointer`
     /// (cut to `max_chars`), `None` hides it. Chromium times it, so there is no dwell here.
-    pub fn set_page(&mut self, ui: &mut Ui, text: Option<&str>, pointer: Vec2, max_chars: usize, offset: f32) {
+    pub fn set_page(
+        &mut self,
+        ui: &mut Ui,
+        text: Option<&str>,
+        pointer: Vec2,
+        max_chars: usize,
+        offset: f32,
+    ) {
         let Some(text) = text else {
             if self.page {
                 self.hide_now(ui);

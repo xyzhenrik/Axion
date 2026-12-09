@@ -141,7 +141,8 @@ impl Browser {
             self.page_reads.read((view, read), false, max);
             return;
         }
-        let Some((private, url)) = find_tab(&self.tabs, &self.parked, view).map(|t| (t.private, t.url.clone()))
+        let Some((private, url)) =
+            find_tab(&self.tabs, &self.parked, view).map(|t| (t.private, t.url.clone()))
         else {
             self.engine.clipboard_reply(view, &read, None);
             return;

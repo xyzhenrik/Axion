@@ -51,7 +51,10 @@ mod tests {
     fn entries_are_parsed_in_time_order() {
         let clicks = parse("9:10,20; 4.5:100,200;nonsense;3:x,1");
         assert_eq!(clicks.len(), 2);
-        assert_eq!(clicks[0], Click { after: Duration::from_secs_f32(4.5), x: 100.0, y: 200.0, ctrl: None, hover: false });
+        assert_eq!(
+            clicks[0],
+            Click { after: Duration::from_secs_f32(4.5), x: 100.0, y: 200.0, ctrl: None, hover: false }
+        );
         assert_eq!(clicks[1].after, Duration::from_secs(9));
     }
 
@@ -66,6 +69,9 @@ mod tests {
     fn a_key_chord_is_an_entry_too() {
         let clicks = parse("2:10,20;3:ctrl+c;4:ctrl+copy;5:ctrl+1");
         assert_eq!(clicks.len(), 2);
-        assert_eq!(clicks[1], Click { after: Duration::from_secs(3), x: 0.0, y: 0.0, ctrl: Some('c'), hover: false });
+        assert_eq!(
+            clicks[1],
+            Click { after: Duration::from_secs(3), x: 0.0, y: 0.0, ctrl: Some('c'), hover: false }
+        );
     }
 }

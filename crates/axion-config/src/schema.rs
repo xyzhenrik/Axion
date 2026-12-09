@@ -2438,7 +2438,13 @@ pub enum PageCopy {
 
 impl Default for Clipboard {
     fn default() -> Self {
-        Self { max_paste_mb: 64, page_copy: PageCopy::Auto, max_page_copy_kb: 4096, page_read_wait_ms: 3000, page_read_ask_ms: 60_000 }
+        Self {
+            max_paste_mb: 64,
+            page_copy: PageCopy::Auto,
+            max_page_copy_kb: 4096,
+            page_read_wait_ms: 3000,
+            page_read_ask_ms: 60_000,
+        }
     }
 }
 

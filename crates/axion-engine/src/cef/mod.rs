@@ -215,7 +215,12 @@ fn clipboard_forwarded(mode: crate::PageCopyMode) -> bool {
 }
 
 /// The script that reports copies of pages (`clipboard.js`) with this run's secret.
-fn clipboard_forward(max_bytes: usize, read_wait_ms: u32, ask_wait_ms: u32, copies: bool) -> ClipboardForward {
+fn clipboard_forward(
+    max_bytes: usize,
+    read_wait_ms: u32,
+    ask_wait_ms: u32,
+    copies: bool,
+) -> ClipboardForward {
     use std::hash::{BuildHasher, Hasher};
     // `RandomState` is seeded by the operating system, differently for every instance.
     let random = || std::collections::hash_map::RandomState::new().build_hasher().finish();
