@@ -2141,6 +2141,11 @@ impl Default for Lists {
 pub struct Ui {
     /// How long the pointer must rest on a button before its tooltip appears (milliseconds).
     pub tooltip_delay_ms: u32,
+    /// A page element's tooltip (its `title`) shows at most this many characters (cut with an
+    /// ellipsis).
+    pub page_tooltip_max_chars: u32,
+    /// Gap between the pointer and a page element's tooltip (logical pixels).
+    pub page_tooltip_offset: f32,
     /// The page context menu's "Search … for “text”" row shows at most this many characters of
     /// the selection (cut with an ellipsis).
     pub page_context_menu_label_chars: u32,
@@ -2183,6 +2188,8 @@ impl Default for Ui {
     fn default() -> Self {
         Self {
             tooltip_delay_ms: 700,
+            page_tooltip_max_chars: 300,
+            page_tooltip_offset: 22.0,
             page_context_menu_label_chars: 14,
             page_context_menu_query_chars: 400,
             page_context_menu_share: true,
@@ -2396,6 +2403,11 @@ pub struct Clipboard {
     pub page_copy: PageCopy,
     /// Text a page copies is cut off at this size (KB).
     pub max_page_copy_kb: u32,
+    /// How long a page's clipboard read (`navigator.clipboard.readText()`) waits for Axion to
+    /// read the desktop clipboard before it gets what Chromium saw (milliseconds).
+    pub page_read_wait_ms: u32,
+    /// The same when the user is asked for the permission first (milliseconds).
+    pub page_read_ask_ms: u32,
 }
 
 /// Who puts what a page copies on the desktop clipboard.
@@ -2413,7 +2425,7 @@ pub enum PageCopy {
 
 impl Default for Clipboard {
     fn default() -> Self {
-        Self { max_paste_mb: 64, page_copy: PageCopy::Auto, max_page_copy_kb: 4096 }
+        Self { max_paste_mb: 64, page_copy: PageCopy::Auto, max_page_copy_kb: 4096, page_read_wait_ms: 3000, page_read_ask_ms: 60_000 }
     }
 }
 

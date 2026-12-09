@@ -14,12 +14,15 @@
   Object.defineProperty(window, KEY, { value: true });
   var PREFIX = '\u0001axion-clipboard:__AXION_NONCE__:';
   var MAX = __AXION_MAX__;
+  // Whether copies and reads go through Axion (else only `navigator.share()` does).
+  var COPIES = __AXION_COPIES__;
   var report = console.debug.bind(console);
   var activation = function () {
     return !!(navigator.userActivation && navigator.userActivation.isActive);
   };
 
   function send(text, html) {
+    if (!COPIES) return;
     try {
       var message = {};
       if (typeof text === 'string' && text) message.text = text.slice(0, MAX);
@@ -55,6 +58,36 @@
     return box.innerHTML;
   }
 
+  // navigator.share(): Chromium on Linux has none, and sites then hide their Share button or
+  // fall back to copying. Here it copies what is shared and Axion says so.
+  if (typeof navigator.share !== 'function') {
+    var shareData = function (data) {
+      var out = {};
+      ['title', 'text', 'url'].forEach(function (k) {
+        if (data && data[k] !== undefined && data[k] !== null) out[k] = String(data[k]).slice(0, MAX);
+      });
+      return out;
+    };
+    var canShare = function (data) {
+      var d = shareData(data);
+      return !!(d.title || d.text || d.url) && !(data && data.files && data.files.length);
+    };
+    Object.defineProperty(Navigator.prototype, 'canShare', {
+      value: function (data) { return canShare(data); }, configurable: true, writable: true, enumerable: true,
+    });
+    Object.defineProperty(Navigator.prototype, 'share', {
+      value: function (data) {
+        if (!activation()) {
+          return Promise.reject(new DOMException('Must be handling a user gesture to perform a share request.', 'NotAllowedError'));
+        }
+        if (!canShare(data)) return Promise.reject(new TypeError('Invalid share data'));
+        try { report(PREFIX + JSON.stringify({ share: shareData(data) })); } catch (e) { /* nothing to share */ }
+        return Promise.resolve();
+      },
+      configurable: true, writable: true, enumerable: true,
+    });
+  }
+
   // navigator.clipboard.writeText(text)
   var proto = window.Clipboard && Clipboard.prototype;
   if (proto && typeof proto.writeText === 'function') {
@@ -68,6 +101,76 @@
       return result.then(function (value) { done(); return value; }, function (error) {
         if (active && error && error.name === 'NotAllowedError') { done(); return undefined; }
         throw error;
+      });
+    };
+  }
+
+  // Reading: Chromium (after the page's permission) sees an empty clipboard where the desktop
+  // only shows it to the focused client, so the browser reads it and answers by id.
+  var waiting = {};
+  var HOST_WAIT_MS = __AXION_READ_WAIT__;
+  var HOST_ASK_MS = __AXION_READ_ASK__;
+  function notAllowed() {
+    return new DOMException('Read permission denied.', 'NotAllowedError');
+  }
+  // A read Chromium refused only because its window has no focus on the desktop, after a click.
+  function unfocused(error, active) {
+    return active && error && error.name === 'NotAllowedError' && !document.hasFocus();
+  }
+  Object.defineProperty(window, '__axionClipboardReply', {
+    value: function (id, text, html, allowed) {
+      var done = waiting[id];
+      if (done) { delete waiting[id]; done({ text: text, html: html, allowed: allowed !== false }); }
+    },
+  });
+  // `ask`: Chromium refused before the permission (no focus), so the browser asks the user.
+  function hostRead(ask) {
+    return new Promise(function (resolve) {
+      if (!COPIES) { resolve(null); return; }
+      var id = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+      waiting[id] = resolve;
+      report(PREFIX + JSON.stringify({ read: id, ask: !!ask }));
+      setTimeout(function () {
+        if (waiting[id]) { delete waiting[id]; resolve(null); }
+      }, ask ? HOST_ASK_MS : HOST_WAIT_MS);
+    });
+  }
+  if (proto && typeof proto.readText === 'function') {
+    var rawReadText = proto.readText;
+    proto.readText = function () {
+      var active = activation();
+      // Chromium's own answer first: it carries the permission and its errors.
+      return rawReadText.apply(this, arguments).then(function (value) {
+        if (value) return value;
+        return hostRead(false).then(function (got) { return got && typeof got.text === 'string' ? got.text : value; });
+      }, function (error) {
+        if (!unfocused(error, active)) throw error;
+        return hostRead(true).then(function (got) {
+          if (!got || !got.allowed) throw notAllowed();
+          return typeof got.text === 'string' ? got.text : '';
+        });
+      });
+    };
+  }
+  if (proto && typeof proto.read === 'function') {
+    var rawRead = proto.read;
+    var items = function (got, fallback) {
+      var parts = {};
+      if (typeof got.text === 'string' && got.text) parts['text/plain'] = new Blob([got.text], { type: 'text/plain' });
+      if (typeof got.html === 'string' && got.html) parts['text/html'] = new Blob([got.html], { type: 'text/html' });
+      return Object.keys(parts).length ? [new ClipboardItem(parts)] : fallback;
+    };
+    proto.read = function () {
+      var active = activation();
+      return rawRead.apply(this, arguments).then(function (list) {
+        if (list && list.length) return list;
+        return hostRead(false).then(function (got) { return got ? items(got, list) : list; });
+      }, function (error) {
+        if (!unfocused(error, active)) throw error;
+        return hostRead(true).then(function (got) {
+          if (!got || !got.allowed) throw notAllowed();
+          return items(got, []);
+        });
       });
     };
   }

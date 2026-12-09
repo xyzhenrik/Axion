@@ -72,6 +72,8 @@ pub struct Tooltip {
     anchor: Option<(NodeId, Frame)>,
     /// Last position set, to relayout only when it moved.
     placed: Option<Vec2>,
+    /// The capsule shows a page element's tooltip (Chromium decided when), not a button's.
+    page: bool,
 }
 
 impl Tooltip {
@@ -110,6 +112,7 @@ impl Tooltip {
             dwell: Dwell::new(),
             anchor: None,
             placed: None,
+            page: false,
         }
     }
 
@@ -119,7 +122,35 @@ impl Tooltip {
         self.hide_now(ui);
     }
 
+    /// A page element's tooltip (`title`, form hints): `Some(text)` shows it under `pointer`
+    /// (cut to `max_chars`), `None` hides it. Chromium times it, so there is no dwell here.
+    pub fn set_page(&mut self, ui: &mut Ui, text: Option<&str>, pointer: Vec2, max_chars: usize, offset: f32) {
+        let Some(text) = text else {
+            if self.page {
+                self.hide_now(ui);
+            }
+            return;
+        };
+        let shown: String = if text.chars().count() > max_chars {
+            text.chars().take(max_chars).chain(std::iter::once('…')).collect()
+        } else {
+            text.to_owned()
+        };
+        ui.set_text(self.label, &shown);
+        ui.set_text(self.shortcut, "");
+        ui.set_visible(self.shortcut, false);
+        ui.set_visible(self.plate, true);
+        if !self.page {
+            self.presence.snap(0.0);
+        }
+        self.page = true;
+        self.placed = None;
+        self.anchor = Some((self.plate, Frame::new(pointer.x, pointer.y, 0.0, offset)));
+        self.presence.target = 1.0;
+    }
+
     fn hide_now(&mut self, ui: &mut Ui) {
+        self.page = false;
         self.anchor = None;
         self.presence.snap(0.0);
         ui.set_opacity(self.plate, 0.0);
@@ -139,9 +170,13 @@ impl Tooltip {
         blocked: bool,
         dt: f32,
     ) {
+        if self.page && blocked {
+            self.hide_now(ui);
+        }
         let hovered = ui.hovered_tooltip().map(|(node, ..)| node);
         let delay = config.ui.tooltip_delay_ms as f32 / 1000.0;
-        match self.dwell.update(hovered, blocked, dt, delay) {
+        let dwelled = if self.page { None } else { self.dwell.update(hovered, blocked, dt, delay) };
+        match dwelled {
             Some(node) => {
                 if self.anchor.map(|(n, _)| n) != Some(node) {
                     self.show(ui, keymap, node);
@@ -151,7 +186,7 @@ impl Tooltip {
                 }
                 self.presence.target = 1.0;
             }
-            None if self.anchor.is_some() => self.hide_now(ui),
+            None if self.anchor.is_some() && !self.page => self.hide_now(ui),
             None => {}
         }
         if self.anchor.is_none() {
