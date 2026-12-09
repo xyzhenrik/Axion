@@ -401,7 +401,11 @@ impl Ui {
     /// The scheme the labels on `node`'s glass are painted in, when the glass adapts to what is
     /// behind it: the face the compositor's shader shows there (`Material::face_lightness`).
     /// `None` leaves the subtree in the scheme it is in.
-    fn adaptive_scheme(&self, node: NodeId) -> Option<Scheme> {
+    fn adaptive_scheme(&self, node: NodeId, depth: usize) -> Option<Scheme> {
+        // Glass on glass sees the glass below it, not the page: it keeps that glass's face.
+        if depth > 0 {
+            return None;
+        }
         let widget = self.widget(node)?;
         let level = match widget.background {
             Background::Glass(level) if !widget.bridge && level != GlassLevel::Lens => level,
@@ -2399,7 +2403,7 @@ impl Ui {
         if self.dark_planes.contains(&node) {
             self.painting.set(Scheme::Dark);
             self.plane_forced.set(true);
-        } else if let Some(scheme) = self.adaptive_scheme(node) {
+        } else if let Some(scheme) = self.adaptive_scheme(node, depth) {
             // Adaptive glass over content of the other lightness: it shows the other face, and
             // its labels and icons are drawn in that face's scheme.
             self.painting.set(scheme);

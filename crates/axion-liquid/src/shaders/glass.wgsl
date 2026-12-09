@@ -34,7 +34,7 @@ struct Material {
     optics: vec4f,      // refraction, light/dark adaptivity, dispersion, frost sigma (px)
     lighting: vec4f,    // splay, specular, rim, rim shade
     edge: vec4f,        // inner hairline, outer edge burn, contrast border, dim
-    shadow: vec4f,      // offset y (px), sigma (px), opacity, unused
+    shadow: vec4f,      // offset y (px), sigma (px), opacity, saturation of the frosted backdrop
     light_a: vec4f,     // light tone: lift, luminance, luminance mix, lighten
     light_b: vec4f,     // light tone: darken to, darken, unused, unused
     dark_a: vec4f,      // dark tone
@@ -56,6 +56,11 @@ const FLIP_AT: f32 = 0.36;
 const FLIP_BAND: f32 = 0.06;
 const SCHEME_EDGE_LIGHT: f32 = -0.2;
 const SCHEME_EDGE_DARK: f32 = 1.2;
+
+// Tinted glass: how much of the face's lightness (around the mid between the two faces) the
+// tint's lightness follows.
+const TINT_FOLLOW_AT: f32 = 0.55;
+const TINT_FOLLOW: f32 = 0.25;
 
 const ETA: f32 = 1.5;               // index of refraction of the virtual glass
 const KIT_OFFSET: f32 = 40.0;       // Figma inner-shadow offset/spread in the kit (pt)
@@ -399,6 +404,9 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
 
     // Tone mapping: light and dark faces, chosen by scheme or by the backdrop.
     var g = encode(col);
+    // Frosted colour: thick glass keeps less of it (see Material::saturation).
+    let grey = blend_lum(g);
+    g = vec3f(grey) + (g - vec3f(grey)) * mat.shadow.w;
     // The face follows what is under the glass itself, not a screen-sized average: a bar next to
     // a white page must not turn light because the page is 60 px away. The pyramid level whose
     // blur (sigma about 0.96 * 2^n px at level n) is a few times smaller than the glass is thick.
@@ -415,10 +423,12 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
     let lightness = smoothstep(flip - FLIP_BAND, flip + FLIP_BAND, bg);
     g = mix(tone(g, mat.dark_a, mat.dark_b), tone(g, mat.light_a, mat.light_b), lightness);
 
-    // Stained-glass tint: keep hue and chroma, let lightness follow the backdrop.
+    // Stained-glass tint: keep hue and chroma, let lightness follow the backdrop a little: a
+    // primary button stays a vivid colour over a dark ground (Apple's blue is #0A84FF there)
+    // instead of sinking into a deep navy.
     if mat.tint.w > 0.0 {
         let lab = oklab(decode(g));
-        let l = clamp(mat.tint.x + (lab.x - 0.65) * 0.6, 0.15, 0.97);
+        let l = clamp(mat.tint.x + (lab.x - TINT_FOLLOW_AT) * TINT_FOLLOW, 0.15, 0.97);
         g = mix(g, encode(oklab_to_linear(vec3f(l, mat.tint.y, mat.tint.z))), mat.tint.w);
     }
 

@@ -710,6 +710,11 @@ pub struct GlassMaterial {
     pub shadow_blur: f32,
     /// Drop shadow: opacity of black.
     pub shadow_opacity: f32,
+    /// How much of the backdrop's colour small glass keeps (0 grey .. 1 all of it) …
+    pub saturation: f32,
+    /// … and thick glass (panels, menus, sheets): a dark panel over an orange page would
+    /// otherwise turn brown.
+    pub thick_saturation: f32,
 }
 
 impl Default for GlassMaterial {
@@ -727,6 +732,8 @@ impl Default for GlassMaterial {
             shadow_offset_y: 8.0,
             shadow_blur: 15.0,
             shadow_opacity: 0.06,
+            saturation: 1.0,
+            thick_saturation: 0.1,
         }
     }
 }

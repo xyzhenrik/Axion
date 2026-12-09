@@ -138,6 +138,12 @@ pub struct Material {
     pub tint: Option<Color>,
     /// Localised dimming of the backdrop, `0..=1` (Apple: 0.35 for Clear over bright media).
     pub dim: f32,
+    /// How much of the backdrop's colour the frosted glass keeps, `0..=1` (1 all of it, 0 a
+    /// grey): small glass is clear enough to show colour, but a large dark panel over an orange
+    /// page would otherwise turn brown, so ...
+    pub saturation: f32,
+    /// ... adaptive glass moves from `saturation` to this as it gets thicker.
+    pub thick_saturation: f32,
 }
 
 impl Material {
@@ -174,6 +180,8 @@ impl Material {
             adaptive: true,
             tint: None,
             dim: 0.0,
+            saturation: 1.0,
+            thick_saturation: THICK_SATURATION,
         }
     }
 
@@ -205,6 +213,8 @@ impl Material {
             adaptive: false,
             tint: None,
             dim: 0.0,
+            saturation: 1.0,
+            thick_saturation: 1.0,
         }
     }
 
@@ -254,6 +264,8 @@ impl Material {
             adaptive: false,
             tint: None,
             dim: 0.0,
+            saturation: 1.0,
+            thick_saturation: 1.0,
         }
     }
 
@@ -310,6 +322,8 @@ impl Material {
             adaptive: if t < 0.5 { self.adaptive } else { to.adaptive },
             tint,
             dim: f(self.dim, to.dim),
+            saturation: f(self.saturation, to.saturation),
+            thick_saturation: f(self.thick_saturation, to.thick_saturation),
         }
     }
 }
@@ -378,6 +392,10 @@ pub(crate) const FLIP_BAND: f32 = 0.06;
 pub(crate) const SCHEME_EDGE_LIGHT: f32 = -0.2;
 pub(crate) const SCHEME_EDGE_DARK: f32 = 1.2;
 
+/// How much colour thick regular glass keeps of the backdrop behind it: a dark panel over an
+/// orange page reads as a dark orange, which is brown; Apple's dark menus stay nearly grey.
+pub const THICK_SATURATION: f32 = 0.1;
+
 /// The most a tint colours the glass: at full strength 15 % of the backdrop still shows
 /// through (stained glass, never a solid fill).
 pub const TINT_MAX: f32 = 0.85;
@@ -435,6 +453,7 @@ impl Material {
             m.specular -= 0.05 * tau;
             m.shadow.blur += 33.0 * tau;
             m.shadow.opacity += 0.19 * tau;
+            m.saturation += (m.thick_saturation - m.saturation) * tau;
             // Large light glass reads as white frost, so dark text on it stays legible even
             // over a dark, busy backdrop; the luminosity fill grows with it so the face
             // whitens instead of washing toward a flat grey.
@@ -764,5 +783,16 @@ mod tests {
         assert_eq!(value("FLIP_BAND"), FLIP_BAND);
         assert_eq!(value("SCHEME_EDGE_LIGHT"), SCHEME_EDGE_LIGHT);
         assert_eq!(value("SCHEME_EDGE_DARK"), SCHEME_EDGE_DARK);
+    }
+
+    #[test]
+    fn thick_glass_keeps_less_of_the_backdrops_colour_than_thin_glass() {
+        let a = Appearance::default();
+        let small = Material::regular().resolve(44.0, &a).material.saturation;
+        let large = Material::regular().resolve(400.0, &a).material.saturation;
+        assert_eq!(small, 1.0);
+        assert!((large - THICK_SATURATION).abs() < 1e-5, "{large}");
+        // Clear glass is not adaptive: it keeps all the colour at any size.
+        assert_eq!(Material::clear().resolve(400.0, &a).material.saturation, 1.0);
     }
 }

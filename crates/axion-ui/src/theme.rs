@@ -345,6 +345,8 @@ impl Theme {
             rim_shade: m.rim_shade,
             edge: m.edge,
             shadow: Shadow { offset_y: m.shadow_offset_y, blur: m.shadow_blur, opacity: m.shadow_opacity },
+            saturation: m.saturation,
+            thick_saturation: m.thick_saturation,
             ..Material::regular()
         }
     }
