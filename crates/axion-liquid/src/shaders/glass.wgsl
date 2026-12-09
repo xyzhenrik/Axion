@@ -50,6 +50,13 @@ struct Material {
 @group(0) @binding(5) var pyr: texture_2d<f32>;
 @group(0) @binding(6) var<storage, read> materials: array<Material>;
 
+// Which face glass shows (see `Material::face_lightness`, the CPU twin; a test keeps these equal
+// to its constants).
+const FLIP_AT: f32 = 0.36;
+const FLIP_BAND: f32 = 0.06;
+const SCHEME_EDGE_LIGHT: f32 = -0.2;
+const SCHEME_EDGE_DARK: f32 = 1.2;
+
 const ETA: f32 = 1.5;               // index of refraction of the virtual glass
 const KIT_OFFSET: f32 = 40.0;       // Figma inner-shadow offset/spread in the kit (pt)
 // Blur sigma of pyramid level 1 in level-0 px: 13-tap kernel + bilinear (var 1.75)
@@ -399,10 +406,10 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
     // to flip, until (adaptivity 0) it never does and follows the scheme. Moving the threshold,
     // rather than blending scheme and content by adaptivity, keeps the face fully light or
     // fully dark: a 50/50 blend of the two faces is the flat grey Apple's glass never shows.
-    let scheme_edge = select(1.2, -0.2, globals.misc.z > 0.5);
-    let flip = mix(scheme_edge, 0.36, mat.optics.y);
+    let scheme_edge = select(SCHEME_EDGE_DARK, SCHEME_EDGE_LIGHT, globals.misc.z > 0.5);
+    let flip = mix(scheme_edge, FLIP_AT, mat.optics.y);
     // Narrow, so content only briefly sits in between, where the faces blend toward grey.
-    let lightness = smoothstep(flip - 0.06, flip + 0.06, bg);
+    let lightness = smoothstep(flip - FLIP_BAND, flip + FLIP_BAND, bg);
     g = mix(tone(g, mat.dark_a, mat.dark_b), tone(g, mat.light_a, mat.light_b), lightness);
 
     // Stained-glass tint: keep hue and chroma, let lightness follow the backdrop.

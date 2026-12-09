@@ -371,12 +371,12 @@ fn more_opaque(amount: f32, k: f32) -> f32 {
 
 /// Backdrop luminance at which small adaptive glass flips from its dark to its light face, and
 /// the half width of the blend around it.
-const FLIP_AT: f32 = 0.36;
-const FLIP_BAND: f32 = 0.06;
+pub(crate) const FLIP_AT: f32 = 0.36;
+pub(crate) const FLIP_BAND: f32 = 0.06;
 /// Where glass that follows the colour scheme flips: far outside any luminance, so the face
 /// is the scheme's. (`glass.wgsl` uses the same.)
-const SCHEME_EDGE_LIGHT: f32 = -0.2;
-const SCHEME_EDGE_DARK: f32 = 1.2;
+pub(crate) const SCHEME_EDGE_LIGHT: f32 = -0.2;
+pub(crate) const SCHEME_EDGE_DARK: f32 = 1.2;
 
 /// The most a tint colours the glass: at full strength 15 % of the backdrop still shows
 /// through (stained glass, never a solid fill).
@@ -743,5 +743,26 @@ mod tests {
     #[test]
     fn white_oklab_lightness_is_one() {
         assert!((Color::WHITE.to_oklab()[0] - 1.0).abs() < 1e-3);
+    }
+
+    /// The face-choice constants are defined once in `glass.wgsl` and mirrored by the CPU twin
+    /// (`face_lightness`): they must agree.
+    #[test]
+    fn the_shaders_face_constants_are_the_cpu_twins() {
+        let shader = include_str!("shaders/glass.wgsl");
+        let value = |name: &str| -> f32 {
+            let line = shader
+                .lines()
+                .find(|l| l.starts_with(&format!("const {name}: f32 =")))
+                .unwrap_or_else(|| panic!("glass.wgsl has no `const {name}`"));
+            line.split('=')
+                .nth(1)
+                .and_then(|v| v.trim().trim_end_matches(';').parse().ok())
+                .expect("a number")
+        };
+        assert_eq!(value("FLIP_AT"), FLIP_AT);
+        assert_eq!(value("FLIP_BAND"), FLIP_BAND);
+        assert_eq!(value("SCHEME_EDGE_LIGHT"), SCHEME_EDGE_LIGHT);
+        assert_eq!(value("SCHEME_EDGE_DARK"), SCHEME_EDGE_DARK);
     }
 }

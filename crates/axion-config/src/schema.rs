@@ -779,6 +779,13 @@ pub struct Glass {
     /// Apple's own interfaces; its labels and icons follow the face it shows (the compositor
     /// measures what lies behind). Off it follows the colour scheme like large glass.
     pub adapt_to_content: bool,
+    /// How far (luminance, 0-1) the content behind a glass must pass the point where its face
+    /// flips before it flips back, so content hovering around it (video) does not flicker.
+    pub face_hysteresis: f32,
+    /// Vibrancy: labels and icons in the scheme's own ink blend with the glass under them (light
+    /// ink is added to it, dark ink multiplied), keeping its colour and lightness, as on Apple's
+    /// glass. Off they are painted over it.
+    pub vibrancy: bool,
     /// Increase Contrast: stronger edges (a contrasting border) on every glass.
     pub increase_contrast: bool,
     /// Direction the specular light comes from, in degrees (0 = from the top, clockwise).
@@ -902,6 +909,8 @@ impl Default for Glass {
             transparency: 0.5,
             corner_smoothing: 0.6,
             adapt_to_content: true,
+            face_hysteresis: 0.05,
+            vibrancy: true,
             increase_contrast: false,
             light_angle: 0.0,
             group_fillet: 14.0,
