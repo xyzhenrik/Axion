@@ -9,6 +9,7 @@ impl Ui {
         let (popup, sheet) = (widget.popup != Popup::None, widget.popup_cover);
         let node = self.tree.new_leaf_with_context(style, widget).unwrap_or_else(|_| unreachable!());
         let _ = self.tree.add_child(parent, node);
+        self.state.invalidate();
         if popup {
             self.popups.push(node);
         }
@@ -170,11 +171,9 @@ impl Ui {
             if self.field_select.is_some_and(|(f, _)| f == n) {
                 self.field_select = None;
             }
-            if let Some(knob) = self.knobs.remove(&n) {
-                self.retire_knob(n, knob);
-            }
             let _ = self.tree.remove(n);
         }
+        self.state.invalidate();
         self.needs_layout = true;
     }
 
@@ -182,6 +181,7 @@ impl Ui {
     /// are dropped from the list stay alive; remove them with [`Ui::remove`].
     pub fn set_children(&mut self, node: NodeId, children: &[NodeId]) {
         let _ = self.tree.set_children(node, children);
+        self.state.invalidate();
         self.needs_layout = true;
     }
 

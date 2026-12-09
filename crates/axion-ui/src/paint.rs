@@ -172,7 +172,7 @@ impl Ui {
 
         // Held glass swells and leans toward the pointer; its content moves with it.
         let flat = theme.flat();
-        let press_xf = self.press_scale.get(&node).filter(|_| !flat).map(|press| {
+        let press_xf = self.press_get(node).filter(|_| !flat).map(|press| {
             let offset = Vec2::new(press.offset[0].value, press.offset[1].value) * s;
             // The stretch grows with the pointer's distance but resists more and more; its
             // limit is what a pull used to reach at most (and never more than the glass's
@@ -203,7 +203,7 @@ impl Ui {
         // Reduce Transparency: opaque glass has no clearer lens to show, so a pressed button
         // keeps its plain highlight (the lens still swells).
         let opaque = self.theme.config().glass.reduce_transparency || flat;
-        let lens_glow = self.press_scale.get(&node).filter(|p| p.lens).map(|press| {
+        let lens_glow = self.press_get(node).filter(|p| p.lens).map(|press| {
             let t = press.held.value.clamp(0.0, 1.0);
             if opaque { 0.0 } else { LENS_PRESS_GLOW[usize::from(theme.dark)] * t }
         });
@@ -512,7 +512,7 @@ impl Ui {
             }
             WidgetKind::Image { view: None, .. } => {}
             WidgetKind::Segmented { selected } => {
-                let held = self.knobs.get(&node);
+                let held = self.knob_get(node);
                 let pos = held.map_or_else(|| self.segment_pos(node, *selected), |k| k.pos.value);
                 let lens = held.map_or(0.0, |k| k.lens().clamp(0.0, 1.0));
                 if let Some(pill) = self.segment_pill(node, pos) {
@@ -524,7 +524,7 @@ impl Ui {
                 }
             }
             WidgetKind::Toggle { on } => {
-                let held = self.knobs.get(&node);
+                let held = self.knob_get(node);
                 let pos = held.map_or(if *on { 1.0 } else { 0.0 }, |k| k.pos.value);
                 let lens = held.map_or(0.0, |k| k.lens().clamp(0.0, 1.0));
                 // The track blends from grey to the accent with the knob's position.
@@ -552,7 +552,7 @@ impl Ui {
                 self.paint_knob(center, knob, lens, stretch, glow_of(held), fade, depth, true, stacks);
             }
             WidgetKind::Slider { value, line: true } => {
-                let held = self.knobs.get(&node);
+                let held = self.knob_get(node);
                 let lens = held.map_or(0.0, |k| k.lens().clamp(0.0, 1.0));
                 // Where the knob is (it springs to a clicked place), not only the value.
                 let value = &held.map_or(*value, |k| k.pos.value.clamp(0.0, 1.0));
@@ -596,7 +596,7 @@ impl Ui {
                     track_h / 2.0,
                     faded([label[0], label[1], label[2], 0.15]),
                 ));
-                let held = self.knobs.get(&node);
+                let held = self.knob_get(node);
                 let lens = held.map_or(0.0, |k| k.lens().clamp(0.0, 1.0));
                 // Where the knob is (it springs to a clicked place), not only the value.
                 let value = &held.map_or(*value, |k| k.pos.value.clamp(0.0, 1.0));

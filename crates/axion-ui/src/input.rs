@@ -137,14 +137,14 @@ impl Ui {
                         } else {
                             self.segment_travel(node)
                         };
-                        if let Some(knob) = self.knobs.get_mut(&node) {
+                        if let Some(knob) = self.knob_get_mut(node) {
                             knob.drag_to(p.x, travel);
                         }
                     } else {
                         events.extend(self.slide_to(node, p));
                         // Dragged: the knob is under the pointer, not on its way there.
                         if let Some(value) = self.slider_value(node)
-                            && let Some(knob) = self.knobs.get_mut(&node)
+                            && let Some(knob) = self.knob_get_mut(node)
                         {
                             knob.follow = true;
                             knob.pos.snap(value);

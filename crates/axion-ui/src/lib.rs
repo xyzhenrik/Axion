@@ -16,15 +16,18 @@ mod knobs;
 mod layout;
 mod paint;
 mod press;
+mod state;
 mod theme;
 mod tree;
 mod widget;
 
 use glass::{Carry, Mark, PressXf, glass_shadow, marks, stretch_matrix, transform_since};
 pub use glass::{backing_violations, flat_violations, merge_violations};
-use knobs::{RetiredKnob, glow_of};
+use knobs::glow_of;
 use paint::{Stack, rounded_contains};
 use press::Press;
+pub use state::StateKey;
+use state::StateStore;
 
 use std::cell::{Cell, RefCell, RefMut};
 use std::collections::{HashMap, HashSet};
@@ -112,8 +115,6 @@ const LENS_PRESS_GLOW: [f32; 2] = [0.16, 0.09];
 /// never drawn much smaller than it is.
 /// Fading glass is grouped into this many opacity steps (each step is one glass pass).
 const GLASS_FADE_STEPS: f32 = 24.0;
-/// A rebuilt control this close (logical px) to where a moving one was takes its knob over.
-const KNOB_ADOPT_DISTANCE: f32 = 40.0;
 /// The resting pill of a segmented control, relative to the surface colour.
 const SEGMENT_PILL_OPACITY: f32 = 0.92;
 
@@ -221,8 +222,8 @@ pub struct Ui {
     field_select: Option<(NodeId, Option<(usize, usize)>)>,
     /// The last click in a text field: when, where, and how many in a row.
     last_click: Option<(Instant, Vec2, u8)>,
-    /// Glass that swells while a button on it is held, springing back on release.
-    press_scale: HashMap<NodeId, Press>,
+    /// Animation and gesture state that outlives rebuilds of the tree (presses, knobs, scroll).
+    state: StateStore,
     /// The glass (or lens) being held and where the pointer went down (for the pull toward
     /// the pointer).
     press_anchor: Option<(NodeId, Vec2)>,
@@ -232,12 +233,6 @@ pub struct Ui {
     /// The clip rectangles (physical px) of the clipped subtrees being painted, innermost last:
     /// glass cannot be cut to one, so glass that is not wholly inside it is painted flat.
     clip_stack: RefCell<Vec<Rect>>,
-    /// Switch and slider knobs that are held or still animating.
-    knobs: HashMap<NodeId, Knob>,
-    /// Knobs that were still moving when their control was rebuilt (a settings page is rebuilt
-    /// after every change): the rebuilt control at the same place takes over, so a click
-    /// animates instead of jumping (see `Ui::adopt_retired_knobs`).
-    retired_knobs: Vec<RetiredKnob>,
     focus: Option<NodeId>,
     /// A slider being dragged.
     dragging: Option<NodeId>,
@@ -282,12 +277,10 @@ impl Ui {
             last_click: None,
             focus: None,
             dragging: None,
-            press_scale: HashMap::new(),
+            state: StateStore::default(),
             press_anchor: None,
             painting_clipped: Cell::new(0),
             clip_stack: RefCell::new(Vec::new()),
-            knobs: HashMap::new(),
-            retired_knobs: Vec::new(),
             caret_epoch: Instant::now(),
             needs_layout: true,
             stale_hoists: Vec::new(),
@@ -543,3 +536,6 @@ const BACKDROP_STEP: f32 = 1.0 / 128.0;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod state_tests;

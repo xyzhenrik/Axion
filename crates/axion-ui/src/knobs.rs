@@ -27,55 +27,11 @@ impl Ui {
         }
     }
 
-    /// A control about to be removed keeps its moving knob for a rebuilt twin.
-    pub(crate) fn retire_knob(&mut self, node: NodeId, knob: Knob) {
-        if self.theme.config().glass.reduce_motion || knob.is_settled() {
-            return;
-        }
-        if let Some(kind) = self.knob_kind(node) {
-            self.retired_knobs.push(RetiredKnob { kind, center: self.frame(node).center(), knob });
-        }
-    }
-
-    /// After a rebuild: a new control of the same kind at (nearly) the place of a retired one
-    /// continues its knob, which now springs to the new value from where it was.
-    pub(crate) fn adopt_retired_knobs(&mut self) {
-        if self.retired_knobs.is_empty() {
-            return;
-        }
-        let mut retired = std::mem::take(&mut self.retired_knobs);
-        let mut stack = vec![self.root];
-        while let Some(node) = stack.pop() {
-            stack.extend(self.tree.children(node).unwrap_or_default());
-            let Some(kind) = self.knob_kind(node) else { continue };
-            if self.knobs.contains_key(&node) {
-                continue;
-            }
-            let at = self.frame(node).center();
-            let best = retired
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| r.kind == kind && r.center.distance(at) < KNOB_ADOPT_DISTANCE)
-                .min_by(|a, b| a.1.center.distance(at).total_cmp(&b.1.center.distance(at)))
-                .map(|(i, _)| i);
-            if let Some(i) = best {
-                let mut knob = retired.swap_remove(i).knob;
-                let rest = self.knob_rest(node);
-                if knob.is_held() {
-                    knob.release(rest);
-                } else {
-                    knob.go(rest);
-                }
-                self.knobs.insert(node, knob);
-            }
-        }
-    }
-
     /// The knob state of a switch or slider, created at `pos` if it isn't animating yet.
     pub(crate) fn knob(&mut self, node: NodeId, pos: f32) -> &mut Knob {
         let spring = self.knob_spring();
         let reduce_motion = self.theme.config().glass.reduce_motion;
-        let knob = self.knobs.entry(node).or_insert_with(|| Knob::new(pos, spring, reduce_motion));
+        let knob = self.state_entry(node).knob.get_or_insert_with(|| Knob::new(pos, spring, reduce_motion));
         knob.configure(spring, reduce_motion);
         knob
     }
@@ -155,7 +111,7 @@ impl Ui {
         let children = self.tree.children(node).unwrap_or_default();
         let n = children.len().max(1);
         let tapped = self.pointer.and_then(|p| children.iter().position(|&c| self.frame(c).contains(p)));
-        let knob = self.knobs.get_mut(&node)?;
+        let knob = self.knob_get_mut(node)?;
         let moved = knob.release(0.0);
         let dragged_to = knob.projected;
         let index = if moved {
@@ -164,7 +120,7 @@ impl Ui {
             tapped.unwrap_or(selected)
         };
         let target = if n < 2 { 0.0 } else { index as f32 / (n - 1) as f32 };
-        if let Some(knob) = self.knobs.get_mut(&node) {
+        if let Some(knob) = self.knob_get_mut(node) {
             knob.go(target);
         }
         if index == selected {
@@ -191,14 +147,14 @@ impl Ui {
             Some(WidgetKind::Toggle { on }) => Some(*on),
             Some(WidgetKind::Slider { value, .. }) => {
                 let value = *value;
-                if let Some(knob) = self.knobs.get_mut(&node) {
+                if let Some(knob) = self.knob_get_mut(node) {
                     knob.release(value);
                 }
                 return None;
             }
             _ => None,
         }?;
-        let knob = self.knobs.get_mut(&node)?;
+        let knob = self.knob_get_mut(node)?;
         let moved = knob.release(0.0);
         let dragged_to = knob.projected;
         let now_on = if moved { dragged_to > 0.5 } else { !on };
@@ -272,7 +228,7 @@ impl Ui {
         } else {
             value.clamp(0.0, 1.0)
         };
-        if let Some(knob) = self.knobs.get_mut(&node) {
+        if let Some(knob) = self.knob_get_mut(node) {
             knob.set(target);
         }
         match self.tree.get_node_context_mut(node).map(|w| &mut w.kind) {
@@ -287,11 +243,4 @@ impl Ui {
 /// The press glow of a held knob's lens.
 pub(crate) fn glow_of(knob: Option<&Knob>) -> f32 {
     knob.map_or(0.0, Knob::glow)
-}
-
-/// A moving knob whose control was removed (see `Ui::retire_knob`).
-pub(crate) struct RetiredKnob {
-    pub(crate) kind: u8,
-    pub(crate) center: Vec2,
-    pub(crate) knob: Knob,
 }

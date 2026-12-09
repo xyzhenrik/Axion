@@ -13,7 +13,7 @@ impl Ui {
         self.refresh_stale_hoists();
         self.compute_layout();
         self.update_frames(self.root, Vec2::ZERO);
-        self.adopt_retired_knobs();
+        self.rebind_knobs();
     }
 
     /// Debug aid for translations: every visible label whose text does not fit its box (cut by

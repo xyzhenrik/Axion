@@ -65,7 +65,7 @@ impl Ui {
         let Some((glass, _)) = self.press_target(node) else { return };
         let out = self.press_out_spring();
         let jelly = self.jelly_spring();
-        if let Some(press) = self.press_scale.get_mut(&glass)
+        if let Some(press) = self.press_get_mut(glass)
             && !press.releasing
         {
             press.release();
@@ -110,7 +110,7 @@ impl Ui {
         // Round buttons arrive in ~`press_in_ms` (the fill is white at once, see the glow);
         // a held pill creeps to its size over `hold_pill_ms`. Nothing overshoots.
         let spring = self.press_in_spring(lens);
-        let press = self.press_scale.entry(node).or_insert_with(|| Press {
+        let press = self.state_entry(node).press.get_or_insert_with(|| Press {
             scale: Animated::new(1.0, spring),
             offset: [Animated::new(0.0, spring); 2],
             lens,
@@ -138,8 +138,9 @@ impl Ui {
         let hold = self.theme.config().motion.tap_hold.max(0.0);
         let out = self.press_out_spring();
         let jelly = self.jelly_spring();
-        if let Some(press) = self.press_scale.get_mut(&node) {
-            if press.held_for < hold && !self.theme.config().glass.reduce_motion {
+        let reduce_motion = self.theme.config().glass.reduce_motion;
+        if let Some(press) = self.press_get_mut(node) {
+            if press.held_for < hold && !reduce_motion {
                 // A tap, over within a frame or two: the swell is shown first (see `animate`).
                 press.releasing = true;
             } else {
@@ -154,7 +155,7 @@ impl Ui {
         let Some((glass, anchor)) = self.press_anchor else { return };
         // Reduce Motion: it swells in place and does not drift, but it still stretches.
         let still = self.theme.config().glass.reduce_motion;
-        if let Some(press) = self.press_scale.get_mut(&glass) {
+        if let Some(press) = self.press_get_mut(glass) {
             let d = p - anchor;
             // The stretch follows how far the pointer is from where it went down (only along
             // the axes the glass may be pulled on), however little the glass itself follows.
@@ -266,47 +267,7 @@ impl Ui {
     /// Advances UI animations (glass press feedback). Call once per frame.
     pub fn animate(&mut self, dt: f32) {
         self.update_covers(dt);
-        let hold = self.theme.config().motion.tap_hold.max(0.0);
-        let out = self.press_out_spring();
-        let jelly = self.jelly_spring();
-        self.press_scale.retain(|_, press| {
-            press.held_for += dt;
-            if press.releasing && press.held_for >= hold {
-                press.release();
-                press.set_spring(out, jelly);
-            }
-            let moving = [
-                press.scale.step(dt),
-                press.held.step(dt),
-                press.offset[0].step(dt),
-                press.offset[1].step(dt),
-                press.distance.step(dt),
-            ];
-            let resting = press.scale.target == 1.0
-                && press.held.target == 0.0
-                && press.offset.iter().all(|a| a.target == 0.0)
-                && press.distance.target == 0.0;
-            !(resting && !moving.contains(&true))
-        });
-        // A slider's knob is under the pointer while dragged; after a click on the track (or a
-        // value set from outside) it springs to the value (snapping under Reduce Motion).
-        let snap = self.theme.config().glass.reduce_motion;
-        let sliders: Vec<(NodeId, f32)> =
-            self.knobs.keys().filter_map(|&n| self.slider_value(n).map(|v| (n, v))).collect();
-        for (node, value) in sliders {
-            if let Some(knob) = self.knobs.get_mut(&node) {
-                if knob.follow || snap {
-                    knob.pos.snap(value);
-                } else {
-                    knob.go(value);
-                }
-            }
-        }
-        let tree = &self.tree;
-        self.knobs.retain(|node, knob| {
-            knob.step(dt);
-            tree.get_node_context(*node).is_some() && !knob.is_settled()
-        });
+        self.step_states(dt);
     }
 }
 
