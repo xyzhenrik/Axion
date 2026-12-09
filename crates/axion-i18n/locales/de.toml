@@ -518,6 +518,8 @@
 "Pages keep their own player; in fullscreen, Axion's takes over." = "Seiten behalten ihren eigenen Player; im Vollbild übernimmt Axions Player."
 "Panels" = "Panels"
 "Paste" = "Einfügen"
+"Paste and Go" = "Einfügen und öffnen"
+"Copy URL" = "URL kopieren"
 "Paste plain text" = "Als Nur-Text einfügen"
 "Photo" = "Foto"
 "Pin tab" = "Tab anheften"

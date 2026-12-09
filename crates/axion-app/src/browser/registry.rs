@@ -14,6 +14,10 @@ impl Browser {
         if !self.config.general.context_menus || self.is_locked() {
             return None;
         }
+        // A text field of the chrome (also in Settings and the sheets): its edit menu.
+        if let Some(field) = self.ui.text_field_at(p) {
+            return Some(MenuTarget::Field(field));
+        }
         // Sheets lie over everything: their rows, or nothing.
         for kind in [SheetKind::History, SheetKind::Downloads] {
             let sheet = self.sheet(kind);
@@ -124,6 +128,21 @@ impl Browser {
             MenuTarget::Extension(i) => {
                 facts.extension_enabled = self.extensions.views().get(*i).is_some_and(|e| e.enabled);
             }
+            MenuTarget::Field(node) => {
+                let state = self.ui.field_edit_state(*node);
+                let address = *node == self.chrome.address_field;
+                facts.field = state.map(|s| context_registry::FieldFacts {
+                    has_selection: s.has_selection,
+                    empty: s.empty,
+                    secure: s.secure,
+                    clipboard_text: false,
+                    address,
+                    page_url: address
+                        && self.tabs.active().is_some_and(|t| {
+                            !t.url.is_empty() && !t.url.starts_with("about:") && !t.url.starts_with("axion:")
+                        }),
+                });
+            }
             MenuTarget::Player => {
                 facts.player = self.player.target().map(|(_, p)| PlayerFacts {
                     paused: p.paused,
@@ -140,11 +159,26 @@ impl Browser {
 
     /// Opens the menu of `target` dripping out of `at` (logical px).
     pub(super) fn open_registry_menu(&mut self, target: MenuTarget, at: Vec2) {
-        let facts = self.menu_facts(&target);
+        let mut facts = self.menu_facts(&target);
+        if let MenuTarget::Field(node) = &target {
+            // Right click on a field that is not being edited: it takes the focus first (as a
+            // left click does); a focused field keeps its caret and selection.
+            if self.ui.focused() != Some(*node) {
+                let events = self.ui.focus(*node);
+                self.handle_ui_events(events);
+                facts = self.menu_facts(&target);
+            }
+            // Read now, not while the menu is built: arboard answers from the owner at once.
+            let text = self.clipboard.as_mut().and_then(|c| c.get_text().ok());
+            if let Some(field) = &mut facts.field {
+                field.clipboard_text = text.is_some_and(|t| !t.is_empty());
+            }
+        }
         let items = context_registry::items(&target, &facts, &self.keymap);
         if items.is_empty() {
             return;
         }
+        let keeps_focus = matches!(target, MenuTarget::Field(_));
         self.close_other_menus();
         self.context_tab = None;
         self.context_row = None;
@@ -154,7 +188,15 @@ impl Browser {
         let width = crate::page_menu::menu_width(&items, window);
         let anchor = crate::page_menu::anchor(at, window, width);
         self.menu_target = Some(target);
-        self.context_menus.open_overlay(&mut self.ui, &self.config, anchor, window, width, items);
+        self.context_menus.open_overlay(
+            &mut self.ui,
+            &self.config,
+            anchor,
+            window,
+            width,
+            items,
+            keeps_focus,
+        );
     }
 
     /// A right click at `p` on something the registry knows. Returns whether it opened a menu.
@@ -209,7 +251,7 @@ impl Browser {
         let window = self.logical_size();
         let width = crate::page_menu::menu_width(&items, window);
         let anchor = crate::page_menu::anchor(at, window, width);
-        self.context_menus.open_overlay(&mut self.ui, &self.config, anchor, window, width, items);
+        self.context_menus.open_overlay(&mut self.ui, &self.config, anchor, window, width, items, false);
     }
 
     /// The new tab's address for a row's open commands.
@@ -221,6 +263,39 @@ impl Browser {
             self.open_private_tab(url);
         } else if let Err(e) = self.open_tab(url, !background) {
             tracing::error!("opening {url} failed: {e:#}");
+        }
+    }
+
+    /// A chosen row of a text field's edit menu.
+    fn field_command(&mut self, node: axion_ui::taffy::NodeId, verb: Verb) {
+        match verb {
+            Verb::FieldCut => {
+                if let Some(text) = self.ui.field_cut(node) {
+                    self.put_on_clipboard(text);
+                }
+            }
+            Verb::FieldCopy => {
+                if let Some(text) = self.ui.field_selected_text(node) {
+                    self.put_on_clipboard(text);
+                }
+            }
+            Verb::FieldPaste | Verb::FieldPasteAndGo => {
+                // The text arrives a moment later (see `take_field_pastes`).
+                let max = u64::from(self.config.clipboard.max_paste_mb) * 1024 * 1024;
+                self.paste_and_go = (verb == Verb::FieldPasteAndGo).then_some(node);
+                self.field_paste.read(node, true, max);
+            }
+            Verb::FieldSelectAll => self.ui.field_select_all(node),
+            Verb::FieldCopyPageUrl => self.copy_link(),
+            _ => {}
+        }
+    }
+
+    fn put_on_clipboard(&mut self, text: String) {
+        if let Some(clipboard) = &mut self.clipboard
+            && let Err(e) = clipboard.set_text(text)
+        {
+            tracing::warn!("copying failed: {e}");
         }
     }
 
@@ -255,6 +330,7 @@ impl Browser {
                 _ => {}
             },
             MenuTarget::Tile { url, pinned } => self.tile_command(&url, pinned, verb),
+            MenuTarget::Field(node) => self.field_command(node, verb),
             MenuTarget::Player => match verb {
                 Verb::Player(control) => self.player_control(control),
                 Verb::CopyPlayerAddress => {

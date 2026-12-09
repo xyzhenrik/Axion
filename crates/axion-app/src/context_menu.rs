@@ -353,6 +353,7 @@ impl ContextMenus {
 
     /// Opens the registry's menu, dripping out of `anchor` (a point or a control, logical px) above
     /// everything else.
+    #[allow(clippy::too_many_arguments)]
     pub fn open_overlay(
         &mut self,
         ui: &mut Ui,
@@ -361,6 +362,7 @@ impl ContextMenus {
         window: Vec2,
         width: f32,
         items: Vec<MenuItem>,
+        keeps_focus: bool,
     ) {
         for (k, (_, menu)) in self.menus.iter_mut().enumerate() {
             if k != self.overlay {
@@ -371,6 +373,7 @@ impl ContextMenus {
         let menu = &mut self.menus[self.overlay].1;
         menu.set_placement(Placement::Over);
         menu.set_min_width(width);
+        menu.set_keeps_focus(keeps_focus);
         menu.set_covered_nodes(ui, Vec::new());
         menu.open(ui, config, anchor, window, items);
         // Above the planes made after it (the media player's, the sheets').

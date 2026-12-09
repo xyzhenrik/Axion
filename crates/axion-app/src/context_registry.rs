@@ -93,6 +93,8 @@ pub enum Target {
     },
     /// The fullscreen (or inline) media player's controls.
     Player,
+    /// A text field of the chrome (address bar, find bar, settings, …): its edit menu.
+    Field(axion_ui::taffy::NodeId),
 }
 
 /// What a chosen row does. The target it acts on is the one the menu was opened for.
@@ -136,6 +138,15 @@ pub enum Verb {
     RemoveTile,
     Player(Control),
     CopyPlayerAddress,
+    /// A text field's edit menu.
+    FieldCut,
+    FieldCopy,
+    FieldPaste,
+    /// Address bar: replaces its text with the clipboard and goes there.
+    FieldPasteAndGo,
+    FieldSelectAll,
+    /// Address bar: the current page's address.
+    FieldCopyPageUrl,
 }
 
 fn shortcut(keymap: &Keymap, action: Action) -> Option<String> {
@@ -183,8 +194,25 @@ pub struct Facts {
     pub extension_enabled: bool,
     /// The player's state, while one is the target.
     pub player: Option<PlayerFacts>,
+    /// The text field's state, while one is the target.
+    pub field: Option<FieldFacts>,
     /// The fullscreen player (else an inline one).
     pub playback_speeds: Vec<f32>,
+}
+
+/// A text field, for its edit menu.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FieldFacts {
+    pub has_selection: bool,
+    pub empty: bool,
+    /// A password field: Cut and Copy are off.
+    pub secure: bool,
+    /// The clipboard holds text.
+    pub clipboard_text: bool,
+    /// The address field (adds Paste and Go).
+    pub address: bool,
+    /// The address field shows a page whose address can be copied.
+    pub page_url: bool,
 }
 
 /// The playing video, for the player's menu.
@@ -225,7 +253,31 @@ pub fn items(target: &Target, facts: &Facts, keymap: &Keymap) -> Vec<MenuItem> {
         ],
         Target::Tile { pinned, .. } => tile_items(*pinned, facts),
         Target::Player => player_items(facts, keymap),
+        Target::Field(_) => field_items(facts.field.unwrap_or_default(), keymap),
     }
+}
+
+/// Cut, Copy, Paste (and Paste and Go in the address bar), Select All. What does not apply is
+/// dimmed.
+fn field_items(field: FieldFacts, keymap: &Keymap) -> Vec<MenuItem> {
+    let can_copy = field.has_selection && !field.secure;
+    let paste =
+        keyed(keymap, Icon::Note, tr("Paste"), Verb::FieldPaste, Action::Paste).enabled(field.clipboard_text);
+    let mut items = vec![
+        row(Icon::Close, tr("Cut"), Verb::FieldCut).enabled(can_copy),
+        row(Icon::Copy, tr("Copy"), Verb::FieldCopy).enabled(can_copy),
+        paste,
+    ];
+    if field.address {
+        items.push(
+            row(Icon::Forward, tr("Paste and Go"), Verb::FieldPasteAndGo).enabled(field.clipboard_text),
+        );
+    }
+    items.push(row(Icon::Overview, tr("Select All"), Verb::FieldSelectAll).enabled(!field.empty).separated());
+    if field.address && field.page_url {
+        items.push(row(Icon::Globe, tr("Copy URL"), Verb::FieldCopyPageUrl));
+    }
+    items
 }
 
 fn sidebar_items(entry: SidebarEntry, facts: &Facts, keymap: &Keymap) -> Vec<MenuItem> {
@@ -494,6 +546,43 @@ mod tests {
 
     fn labels(target: &Target, facts: &Facts) -> Vec<String> {
         items(target, facts, &Keymap::default()).into_iter().map(|i| i.label).collect()
+    }
+
+    fn field(f: FieldFacts) -> Vec<MenuItem> {
+        let facts = Facts { field: Some(f), ..Facts::default() };
+        let node = axion_ui::taffy::NodeId::new(1);
+        items(&Target::Field(node), &facts, &Keymap::default())
+    }
+
+    #[test]
+    fn field_menu_rows_follow_the_field() {
+        let plain = FieldFacts { clipboard_text: true, ..Default::default() };
+        let all = field(FieldFacts { has_selection: true, ..plain });
+        let names: Vec<_> = all.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(names, ["Cut", "Copy", "Paste", "Select All"]);
+        assert!(all.iter().all(|i| !i.disabled || i.label == "Select All"));
+        // Nothing selected: no Cut / Copy. Empty clipboard: no Paste.
+        let none = field(FieldFacts { empty: false, clipboard_text: false, ..plain });
+        let off: Vec<_> = none.iter().filter(|i| i.disabled).map(|i| i.label.as_str()).collect();
+        assert_eq!(off, ["Cut", "Copy", "Paste"]);
+        // A password field never gives its text away.
+        let secure = field(FieldFacts { has_selection: true, secure: true, ..plain });
+        assert!(secure[0].disabled && secure[1].disabled);
+        // An empty field has nothing to select.
+        assert!(field(FieldFacts { empty: true, ..plain }).last().unwrap().disabled);
+    }
+
+    #[test]
+    fn address_field_menu_adds_paste_and_go_and_copy_url() {
+        let facts = FieldFacts { address: true, page_url: true, clipboard_text: true, ..Default::default() };
+        let rows = field(facts);
+        let names: Vec<_> = rows.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(names, ["Cut", "Copy", "Paste", "Paste and Go", "Select All", "Copy URL"]);
+        let go = &rows[3];
+        assert!(!go.disabled);
+        assert!(field(FieldFacts { clipboard_text: false, ..facts })[3].disabled);
+        let no_page = field(FieldFacts { page_url: false, ..facts });
+        assert!(no_page.iter().all(|i| i.label != "Copy URL"));
     }
 
     fn finished(file_exists: bool) -> Facts {
