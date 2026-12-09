@@ -238,7 +238,9 @@ pub(crate) struct Geometry {
 impl Geometry {
     /// Conservative half-extent including stretch.
     pub fn reach(&self) -> Vec2 {
-        self.half * (1.0 + self.stretch)
+        // Stretching along the axis thins it across by the inverse: the larger of the two.
+        let along = 1.0 + self.stretch;
+        self.half * along.max(1.0 / along)
     }
 
     fn contains(&self, p: Vec2) -> bool {
@@ -280,6 +282,10 @@ const LIGHT_SWEEP: Spring = Spring::new(0.8, 0.0);
 const STRETCH_SPEED: f32 = 2500.0;
 const MAX_STRETCH: f32 = 0.1;
 const LENS_LIFT: f32 = 0.3;
+/// Largest squash along an axis a host can drive (`-0.5`: half as long, twice as thick) and
+/// largest stretch (the lens' own is [`MAX_STRETCH`]).
+const MAX_SQUASH: f32 = 0.5;
+const MAX_STRETCH_DRIVEN: f32 = 1.0;
 
 /// All glass on screen plus the shared appearance, light and touch state.
 ///
@@ -624,6 +630,33 @@ impl Scene {
         }
     }
 
+    /// Handles of every glass in the scene, oldest first.
+    pub fn ids(&self) -> impl Iterator<Item = GlassId> + '_ {
+        let mut all: Vec<(u64, GlassId)> = self.nodes.iter().map(|(id, n)| (n.order, id)).collect();
+        all.sort_unstable_by_key(|(order, _)| *order);
+        all.into_iter().map(|(_, id)| id)
+    }
+
+    /// A container's description.
+    pub fn container(&self, id: ContainerId) -> Option<&Container> {
+        self.containers.get(id)
+    }
+
+    /// How present the glass is right now (`0..=1`; 0 when it does not exist).
+    pub fn presence_of(&self, id: GlassId) -> f32 {
+        self.nodes.get(id).map_or(0.0, |n| n.presence.value)
+    }
+
+    /// The stretch along the glass' axis right now (negative: squashed; 0 when it does not exist).
+    pub fn stretch_of(&self, id: GlassId) -> f32 {
+        self.nodes.get(id).map_or(0.0, |n| n.stretch.value)
+    }
+
+    /// Intensity of the touch glow right now (`0..=1`).
+    pub fn touch_intensity(&self) -> f32 {
+        self.touch.intensity.value
+    }
+
     /// Sets how present the glass is right now (`0..=1`) without animating: every strength
     /// (lensing, tone, tint, light, shadow) scales with it. For hosts that drive the fade
     /// themselves.
@@ -649,7 +682,7 @@ impl Scene {
             if direction.length_squared() > 0.0 && direction.is_finite() {
                 node.stretch_dir = direction.normalize();
             }
-            node.stretch.snap(amount.max(0.0));
+            node.stretch.snap(amount.clamp(-MAX_SQUASH, MAX_STRETCH_DRIVEN));
         }
     }
 
@@ -851,7 +884,7 @@ impl Scene {
             radius,
             exponent,
             axis: node.stretch_dir,
-            stretch: node.stretch.value.max(0.0),
+            stretch: node.stretch.value.clamp(-MAX_SQUASH, MAX_STRETCH_DRIVEN),
         }
     }
 }

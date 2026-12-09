@@ -9,20 +9,27 @@
 //! sidebar). The target is blitted to the window. All coordinates are physical pixels with the
 //! origin top-left, and colours are sRGB-encoded (CEF frames are too), blended as on the web.
 
+mod glass;
 mod icons;
 mod probe;
 
 /// Cells per side of a page palette measurement ([`Compositor::sample_palette`]).
 pub const PALETTE_CELLS: u32 = 32;
 
-use axion_glass::{GlassInPlace, GlassParams, GlassRenderer, GlassShape};
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
+pub use axion_liquid;
 pub use glyphon;
 use glyphon::{Cache, ColorMode, CustomGlyph, Resolution, SwashCache, TextAtlas, TextRenderer, Viewport};
+pub use glass::{GlassParams, GlassRole, GlassShape, MergeGroup};
+use glass::GlassPass;
 pub use icons::{Icon, IconWeight};
 
 const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// The sRGB view of the target the glass pass reads and writes: it hands the liquid linear
+/// light to refract and blend in, while the bytes stay the sRGB-encoded ones everything else
+/// draws.
+const GLASS_VIEW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 /// An axis-aligned rectangle in physical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -235,22 +242,12 @@ impl Scene<'_> {
                         f(&mut h, s.corner_radius);
                         v2(&mut h, s.stretch);
                         f(&mut h, s.stretch_angle);
-                        s.tint_opacity.map(f32::to_bits).hash(&mut h);
                         s.group.map(|g| (g.id, g.fillet.to_bits())).hash(&mut h);
                         f(&mut h, s.glow);
-                        (s.role == axion_glass::GlassRole::Bridge).hash(&mut h);
+                        (s.role == GlassRole::Bridge).hash(&mut h);
                         f(&mut h, s.shadow);
                     }
-                    let p = params;
-                    for v in [p.refraction, p.bezel_width, p.dispersion, p.frost] {
-                        f(&mut h, v);
-                    }
-                    for v in [p.blur_radius, p.rim, p.shadow, p.shadow_dy] {
-                        f(&mut h, v);
-                    }
-                    color(&mut h, &p.tint);
-                    color(&mut h, &p.hairline);
-                    v2(&mut h, p.light_dir);
+                    params.feed(&mut |v| f(&mut h, v));
                 }
                 Layer::Content(c) => {
                     2u8.hash(&mut h);
@@ -356,6 +353,8 @@ struct Targets {
     size: (u32, u32),
     texture: wgpu::Texture,
     view: wgpu::TextureView,
+    /// The sRGB view of `texture` the glass pass works through.
+    glass_view: wgpu::TextureView,
 }
 
 /// Per-content-layer text state (glyphon prepares one renderer per draw batch).
@@ -366,7 +365,7 @@ struct TextBatch {
 pub struct Compositor {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    glass: GlassRenderer,
+    glass: GlassPass,
     quad_pipeline: wgpu::RenderPipeline,
     quad_bind_group: wgpu::BindGroup,
     viewport_buffer: wgpu::Buffer,
@@ -495,7 +494,7 @@ impl Compositor {
         Self {
             device: device.clone(),
             queue: queue.clone(),
-            glass: GlassRenderer::new(device, TARGET_FORMAT),
+            glass: GlassPass::new(device, GLASS_VIEW_FORMAT),
             quad_pipeline,
             quad_bind_group,
             viewport_buffer,
@@ -532,12 +531,16 @@ impl Compositor {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
+                view_formats: &[GLASS_VIEW_FORMAT],
             })
         };
         let texture = make("compositor target");
         let view = texture.create_view(&Default::default());
-        self.targets = Some(Targets { size, texture, view });
+        let glass_view = texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(GLASS_VIEW_FORMAT),
+            ..Default::default()
+        });
+        self.targets = Some(Targets { size, texture, view, glass_view });
     }
 
     /// Rounds the window's corners: `radius` physical px, on a surface whose alpha mode is
@@ -588,10 +591,15 @@ impl Compositor {
                     pass.draw(0..4, 0..1);
                 }
                 Layer::Glass { shapes, params } => {
-                    self.glass.render_in_place(
+                    self.glass.draw(
                         &self.device,
+                        &self.queue,
                         &mut encoder,
-                        GlassInPlace { texture: &targets.texture, view: &targets.view, shapes, params },
+                        &targets.texture,
+                        &targets.glass_view,
+                        size,
+                        shapes,
+                        params,
                     );
                 }
                 Layer::Content(content) => {

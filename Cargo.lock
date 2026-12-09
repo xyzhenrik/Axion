@@ -670,8 +670,8 @@ dependencies = [
 name = "axion-compositor"
 version = "0.4.1"
 dependencies = [
- "axion-glass",
  "axion-icons",
+ "axion-liquid",
  "bytemuck",
  "glam",
  "glyphon",
