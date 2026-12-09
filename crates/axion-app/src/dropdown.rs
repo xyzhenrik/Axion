@@ -38,6 +38,23 @@ pub struct DropdownItem {
     pub action: ActionId,
     /// The current choice: ticked, and the list opens scrolled to it.
     pub selected: bool,
+    /// Shown dimmed and not choosable (a disabled `<option>`).
+    pub disabled: bool,
+    /// A caption row (an `<optgroup>`'s label): not choosable, never highlighted.
+    pub heading: bool,
+}
+
+impl Default for DropdownItem {
+    fn default() -> Self {
+        Self { label: String::new(), action: ActionId(0), selected: false, disabled: false, heading: false }
+    }
+}
+
+impl DropdownItem {
+    /// Whether the row can be highlighted and chosen.
+    pub fn selectable(&self) -> bool {
+        !self.disabled && !self.heading
+    }
 }
 
 pub struct Dropdown {
@@ -59,6 +76,33 @@ pub struct Dropdown {
     /// Centred on the anchor's centre line instead of starting at its left edge (the tour's
     /// language button stands in the middle of the sheet).
     centred: bool,
+    /// The search box on top (the language pickers); a web page's `<select>` has none.
+    field_box: NodeId,
+    searchable: bool,
+    /// The list is as wide as its longest label needs (within `ui.select_*_width`), not only
+    /// as wide as the button.
+    fit_labels: bool,
+    min_width: f32,
+    max_width: f32,
+    /// What was typed lately to jump to a row, and how long ago (seconds).
+    typed: String,
+    typed_idle: f32,
+    type_ahead_secs: f32,
+}
+
+/// Width of one character of a label, estimated for sizing a list to its longest label.
+const CHAR_WIDTH: f32 = 8.0;
+
+/// The row type-ahead jumps to: the first selectable row at or after `from` (wrapping) whose
+/// label starts with `typed` (case-insensitive). `rows` is (label, selectable).
+pub fn type_ahead_match(rows: &[(&str, bool)], from: usize, typed: &str) -> Option<usize> {
+    let typed = typed.to_lowercase();
+    if typed.is_empty() || rows.is_empty() {
+        return None;
+    }
+    (0..rows.len())
+        .map(|k| (from + k) % rows.len())
+        .find(|&i| rows[i].1 && rows[i].0.trim_start().to_lowercase().starts_with(&typed))
 }
 
 /// The indices of the `labels` that contain every word of `query` (case-insensitive).
@@ -96,12 +140,16 @@ pub fn scroll_to_centre(row: usize, rows: usize, view: f32) -> f32 {
     ((row as f32 + 0.5) * ROW_HEIGHT - view / 2.0).clamp(0.0, max)
 }
 
-/// The highlight after moving `delta` rows among `rows` (it stops at the ends).
-pub fn step(highlighted: usize, delta: isize, rows: usize) -> usize {
-    if rows == 0 {
-        return 0;
+/// The next selectable row from `from` in direction `delta` (+-1), or `from` if there is none.
+pub fn step_selectable(from: usize, delta: isize, selectable: &[bool]) -> usize {
+    let mut i = from as isize + delta;
+    while i >= 0 && (i as usize) < selectable.len() {
+        if selectable[i as usize] {
+            return i as usize;
+        }
+        i += delta;
     }
-    (highlighted as isize + delta).clamp(0, rows as isize - 1) as usize
+    from
 }
 
 impl Dropdown {
@@ -188,6 +236,14 @@ impl Dropdown {
             anchor: Frame::default(),
             window: Vec2::ZERO,
             centred: false,
+            field_box,
+            searchable: true,
+            fit_labels: false,
+            min_width: MIN_WIDTH,
+            max_width: f32::MAX,
+            typed: String::new(),
+            typed_idle: 0.0,
+            type_ahead_secs: 1.0,
         }
     }
 
@@ -228,7 +284,7 @@ impl Dropdown {
 
     /// Whether `action` is the id of a row of the open list.
     pub fn owns(&self, action: ActionId) -> bool {
-        self.is_open() && self.items.iter().any(|i| i.action == action)
+        self.is_open() && self.items.iter().any(|i| i.selectable() && i.action == action)
     }
 
     /// Opens the list below `anchor` (the picker button), scrolled to the current choice.
@@ -241,6 +297,45 @@ impl Dropdown {
         window: Vec2,
         items: Vec<DropdownItem>,
     ) -> Vec<UiEvent> {
+        self.searchable = true;
+        self.fit_labels = false;
+        self.min_width = MIN_WIDTH;
+        self.max_width = f32::MAX;
+        self.open_inner(ui, config, anchor, window, items)
+    }
+
+    /// Opens the list of a web page's `<select>` below (or above) its control: no search box,
+    /// as wide as the longest label needs, rows that are disabled or headings skipped by the
+    /// highlight. Type-ahead jumps to a row (see [`Dropdown::type_ahead`]).
+    pub fn open_select(
+        &mut self,
+        ui: &mut Ui,
+        config: &Config,
+        anchor: Frame,
+        window: Vec2,
+        items: Vec<DropdownItem>,
+    ) {
+        self.searchable = false;
+        self.fit_labels = true;
+        self.min_width = config.ui.select_min_width.max(1.0);
+        self.max_width = config.ui.select_max_width.max(self.min_width);
+        self.type_ahead_secs = config.ui.select_type_ahead_ms as f32 / 1000.0;
+        self.centred = false;
+        let _ = self.open_inner(ui, config, anchor, window, items);
+    }
+
+    fn open_inner(
+        &mut self,
+        ui: &mut Ui,
+        config: &Config,
+        anchor: Frame,
+        window: Vec2,
+        items: Vec<DropdownItem>,
+    ) -> Vec<UiEvent> {
+        self.typed.clear();
+        let mut style = ui.style(self.field_box);
+        style.display = if self.searchable { Display::Flex } else { Display::None };
+        ui.set_style(self.field_box, style);
         self.items = items;
         self.anchor = anchor;
         self.window = window;
@@ -248,13 +343,18 @@ impl Dropdown {
         self.query.clear();
         ui.set_field_text(self.field, "");
         self.shown = (0..self.items.len()).collect();
-        self.highlighted = self.items.iter().position(|i| i.selected).unwrap_or(0);
+        self.highlighted = self
+            .items
+            .iter()
+            .position(|i| i.selected && i.selectable())
+            .or_else(|| self.items.iter().position(DropdownItem::selectable))
+            .unwrap_or(0);
         self.rebuild(ui);
         self.scroll = scroll_to_centre(self.highlighted, self.shown.len(), self.view_height());
         self.apply_scroll(ui);
         let target = self.target();
         self.popover.open(ui, config, anchor, target);
-        ui.focus(self.field)
+        if self.searchable { ui.focus(self.field) } else { Vec::new() }
     }
 
     pub fn close(&mut self, ui: &mut Ui, config: &Config) {
@@ -271,8 +371,14 @@ impl Dropdown {
     }
 
     fn target(&self) -> Frame {
-        let width = self.anchor.size.x.max(MIN_WIDTH);
-        let height = 2.0 * PADDING + FIELD_HEIGHT + FIELD_GAP + self.view_height();
+        let mut width = self.anchor.size.x.max(self.min_width);
+        if self.fit_labels {
+            let longest = self.items.iter().map(|i| i.label.chars().count()).max().unwrap_or(0) as f32;
+            let wanted = longest * CHAR_WIDTH + 2.0 * PADDING + 24.0 + TICK + 16.0;
+            width = width.max(wanted).min(self.max_width).min((self.window.x - 16.0).max(self.min_width));
+        }
+        let field = if self.searchable { FIELD_HEIGHT + FIELD_GAP } else { 0.0 };
+        let height = 2.0 * PADDING + field + self.view_height();
         let mut frame = target_frame(Placement::BelowStart, self.anchor, self.window, width, height, 8.0);
         if self.centred {
             let margin = 8.0;
@@ -308,9 +414,11 @@ impl Dropdown {
         }
         for (k, &i) in self.shown.iter().enumerate() {
             let item = &self.items[i];
+            let widget = Widget::container().with_radius(ROW_RADIUS);
+            let widget = if item.selectable() { widget.with_action(item.action) } else { widget };
             let row = ui.add(
                 self.list,
-                Widget::container().with_action(item.action).with_radius(ROW_RADIUS),
+                widget,
                 Style {
                     size: Size { width: percent(1.0), height: length(ROW_HEIGHT) },
                     flex_shrink: 0.0,
@@ -337,6 +445,11 @@ impl Dropdown {
                 },
             );
             ui.set_label_lines(label, 1);
+            if (item.heading || item.disabled)
+                && let Some(w) = ui.widget_mut(label)
+            {
+                w.set_paint(Paint::Secondary);
+            }
             if item.selected {
                 ui.add(row, Widget::icon(Icon::Check, TICK).with_paint(Paint::Accent), Style::default());
             }
@@ -356,7 +469,7 @@ impl Dropdown {
         }
         for (k, row) in rows.into_iter().enumerate() {
             if let Some(w) = ui.widget_mut(row) {
-                w.background = if k == self.highlighted {
+                w.background = if k == self.highlighted && self.is_selectable_row(k) {
                     Background::Fill(Paint::Accent, HIGHLIGHT_OPACITY)
                 } else {
                     Background::None
@@ -382,9 +495,63 @@ impl Dropdown {
         self.apply_scroll(ui);
     }
 
+    fn is_selectable_row(&self, k: usize) -> bool {
+        self.shown.get(k).is_some_and(|&i| self.items[i].selectable())
+    }
+
     /// Up / Down: moves the highlight (and scrolls it into view).
     pub fn move_highlight(&mut self, ui: &mut Ui, delta: isize) {
-        self.highlighted = step(self.highlighted, delta, self.shown.len());
+        let selectable: Vec<bool> = (0..self.shown.len()).map(|k| self.is_selectable_row(k)).collect();
+        self.highlighted = step_selectable(self.highlighted, delta, &selectable);
+        self.show_highlight(ui);
+    }
+
+    /// Home / End: the first or last selectable row.
+    pub fn highlight_edge(&mut self, ui: &mut Ui, last: bool) {
+        let n = self.shown.len();
+        let found = if last {
+            (0..n).rev().find(|&k| self.is_selectable_row(k))
+        } else {
+            (0..n).find(|&k| self.is_selectable_row(k))
+        };
+        if let Some(k) = found {
+            self.highlighted = k;
+            self.show_highlight(ui);
+        }
+    }
+
+    /// Typed text jumps to the next row whose label starts with what was typed lately (a
+    /// `<select>`'s type-ahead). Returns whether a row matched.
+    pub fn type_ahead(&mut self, ui: &mut Ui, text: &str) -> bool {
+        if self.searchable || text.chars().all(char::is_control) {
+            return false;
+        }
+        self.typed.push_str(text);
+        self.typed_idle = 0.0;
+        let rows: Vec<(&str, bool)> = (0..self.shown.len())
+            .map(|k| (self.items[self.shown[k]].label.as_str(), self.is_selectable_row(k)))
+            .collect();
+        // One letter pressed again and again cycles through the rows that start with it.
+        let first = self.typed.chars().next();
+        let repeated = self.typed.chars().all(|c| Some(c) == first);
+        let from = if repeated { self.highlighted + 1 } else { self.highlighted };
+        let typed: String = if repeated { self.typed.chars().take(1).collect() } else { self.typed.clone() };
+        match type_ahead_match(&rows, from, &typed) {
+            Some(k) => {
+                self.highlighted = k;
+                self.show_highlight(ui);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether type-ahead is under way (Space then belongs to the typed text, not to "choose").
+    pub fn is_typing(&self) -> bool {
+        !self.typed.is_empty()
+    }
+
+    fn show_highlight(&mut self, ui: &mut Ui) {
         self.scroll = scroll_to_show(self.scroll, self.highlighted, self.shown.len(), self.view_height());
         self.apply_scroll(ui);
         self.paint_highlight(ui);
@@ -392,12 +559,16 @@ impl Dropdown {
 
     /// The highlighted row's action (Enter).
     pub fn chosen(&self) -> Option<ActionId> {
-        self.shown.get(self.highlighted).map(|&i| self.items[i].action)
+        self.shown.get(self.highlighted).map(|&i| &self.items[i]).filter(|i| i.selectable()).map(|i| i.action)
     }
 
     /// Follows the search field, the popover's drip and the window; call every frame.
     pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        if self.popover.is_open() {
+        self.typed_idle += dt;
+        if self.typed_idle > self.type_ahead_secs {
+            self.typed.clear();
+        }
+        if self.popover.is_open() && self.searchable {
             let typed = ui.field_text(self.field).unwrap_or_default().to_owned();
             if typed != self.query {
                 self.query = typed;
@@ -411,7 +582,7 @@ impl Dropdown {
         let labels: Vec<&str> = self.items.iter().map(|i| i.label.as_str()).collect();
         self.shown = filter(&labels, &self.query);
         // The first match is the one Enter takes.
-        self.highlighted = 0;
+        self.highlighted = (0..self.shown.len()).find(|&k| self.is_selectable_row(k)).unwrap_or(0);
         self.scroll = 0.0;
         self.rebuild(ui);
         self.apply_scroll(ui);
@@ -458,11 +629,68 @@ mod tests {
     }
 
     #[test]
-    fn the_highlight_stops_at_the_ends() {
-        assert_eq!(step(0, -1, 5), 0);
-        assert_eq!(step(4, 1, 5), 4);
-        assert_eq!(step(2, 1, 5), 3);
-        assert_eq!(step(0, 1, 0), 0);
+    fn the_highlight_stops_at_the_ends_and_skips_unchoosable_rows() {
+        let all = [true; 5];
+        assert_eq!(step_selectable(0, -1, &all), 0);
+        assert_eq!(step_selectable(4, 1, &all), 4);
+        assert_eq!(step_selectable(2, 1, &all), 3);
+        assert_eq!(step_selectable(0, 1, &[]), 0);
+        let some = [false, true, false, false, true, false];
+        assert_eq!(step_selectable(1, 1, &some), 4);
+        assert_eq!(step_selectable(4, -1, &some), 1);
+        // Nothing choosable further on: the highlight stays.
+        assert_eq!(step_selectable(4, 1, &some), 4);
+    }
+
+    #[test]
+    fn type_ahead_finds_the_next_label_that_starts_with_the_text() {
+        let rows = [("Apple", true), ("Avocado", true), ("Apricot", false), ("Banana", true)];
+        assert_eq!(type_ahead_match(&rows, 0, "a"), Some(0));
+        assert_eq!(type_ahead_match(&rows, 1, "a"), Some(1));
+        // The disabled "Apricot" is skipped; the search wraps.
+        assert_eq!(type_ahead_match(&rows, 2, "a"), Some(0));
+        assert_eq!(type_ahead_match(&rows, 0, "AV"), Some(1));
+        assert_eq!(type_ahead_match(&rows, 0, "ban"), Some(3));
+        assert_eq!(type_ahead_match(&rows, 0, "x"), None);
+        assert_eq!(type_ahead_match(&rows, 0, ""), None);
+    }
+
+    #[test]
+    fn a_select_list_skips_headings_and_disabled_rows() {
+        let config = Config::default();
+        let (mut ui, mut dropdown) = built();
+        let rows = |label: &str, k: u32, heading: bool, disabled: bool, selected: bool| DropdownItem {
+            label: label.into(),
+            action: ActionId(1200 + k),
+            selected,
+            disabled,
+            heading,
+        };
+        let items = vec![
+            rows("Fruit", 0, true, false, false),
+            rows("Apple", 1, false, false, false),
+            rows("Kale", 2, false, true, false),
+            rows("Pear", 3, false, false, false),
+        ];
+        let anchor = Frame::new(100.0, 100.0, 80.0, 24.0);
+        dropdown.open_select(&mut ui, &config, anchor, Vec2::new(1000.0, 700.0), items);
+        // Opens on the first choosable row; there is no search box.
+        assert_eq!(dropdown.chosen(), Some(ActionId(1201)));
+        assert!(
+            !dropdown.owns(ActionId(1200)) && !dropdown.owns(ActionId(1202)) && dropdown.owns(ActionId(1203))
+        );
+        dropdown.move_highlight(&mut ui, 1);
+        assert_eq!(dropdown.chosen(), Some(ActionId(1203)));
+        dropdown.highlight_edge(&mut ui, false);
+        assert_eq!(dropdown.chosen(), Some(ActionId(1201)));
+        assert!(dropdown.type_ahead(&mut ui, "p"));
+        assert_eq!(dropdown.chosen(), Some(ActionId(1203)));
+        assert!(dropdown.is_typing());
+        // The typed text is forgotten after the configured time.
+        dropdown.animate(&mut ui, config.ui.select_type_ahead_ms as f32 / 1000.0 + 0.1);
+        assert!(!dropdown.is_typing());
+        // Wider than a short button: as wide as the minimum.
+        assert!(dropdown.target().size.x >= config.ui.select_min_width);
     }
 
     fn built() -> (Ui, Dropdown) {
@@ -478,6 +706,7 @@ mod tests {
                 label: format!("Language {i}"),
                 action: ActionId(1100 + i as u32),
                 selected: i == selected,
+                ..Default::default()
             })
             .collect()
     }

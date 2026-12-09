@@ -2177,6 +2177,15 @@ pub struct Ui {
     /// A dropdown list (the language pickers in Settings) shows this many rows at once and
     /// scrolls beyond them.
     pub dropdown_visible_rows: u32,
+    /// A web page's `<select>` list is at least this wide (logical px) ...
+    pub select_min_width: f32,
+    /// ... and at most this wide (it is as wide as its longest option needs, in between).
+    pub select_max_width: f32,
+    /// Typing in an open `<select>` list jumps to the option that starts with what was typed;
+    /// the typed text is forgotten after this many milliseconds.
+    pub select_type_ahead_ms: u32,
+    /// Most options of one `<select>` shown (the list is cut off beyond; at most 1000).
+    pub select_max_options: u32,
 }
 
 impl Default for Ui {
@@ -2195,6 +2204,10 @@ impl Default for Ui {
             idle_check_interval_ms: 50,
             max_site_icons_in_memory: 512,
             dropdown_visible_rows: 9,
+            select_min_width: 120.0,
+            select_max_width: 520.0,
+            select_type_ahead_ms: 1000,
+            select_max_options: 800,
         }
     }
 }

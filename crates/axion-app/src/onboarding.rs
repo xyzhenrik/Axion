@@ -1847,6 +1847,7 @@ impl Onboarding {
                     .to_owned(),
                 action: ActionId(LANGUAGE_BASE + i as u32),
                 selected: config.general.language == language,
+                ..Default::default()
             })
             .collect()
     }

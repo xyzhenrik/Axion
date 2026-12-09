@@ -4060,6 +4060,7 @@ impl SettingsSheet {
                     label: language_name(language).to_owned(),
                     action: SettingsAction::Language(language).id(),
                     selected: language == config.general.language,
+                    ..Default::default()
                 })
                 .collect(),
             Picker::TranslateTarget => {
@@ -4073,6 +4074,7 @@ impl SettingsSheet {
                             label: tr(name).to_owned(),
                             action: SettingsAction::TranslateTarget(i).id(),
                             selected: Some(i) == current,
+                            ..Default::default()
                         })
                     })
                     .collect();
