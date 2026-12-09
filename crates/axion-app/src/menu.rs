@@ -402,6 +402,8 @@ pub struct Menu {
     destructive_color: Color,
     /// Never joined to its anchor by a bridge, whatever the placement.
     unjoined: bool,
+    /// Clicking a row leaves the focused text field focused (a field's edit menu).
+    keeps_focus: bool,
 }
 
 impl Menu {
@@ -434,7 +436,14 @@ impl Menu {
             lit_row: None,
             destructive_color: Color::rgb(0xD0362B),
             unjoined: false,
+            keeps_focus: false,
         }
+    }
+
+    /// Whether a click on a row keeps the focus (and selection) of the text field it came
+    /// from. Set before `open`.
+    pub fn set_keeps_focus(&mut self, keeps: bool) {
+        self.keeps_focus = keeps;
     }
 
     /// Draws the menu (and its submenu) above the planes made after it.
@@ -605,7 +614,8 @@ impl Menu {
         let container = if item.disabled {
             Widget::container().with_radius(CAPSULE)
         } else {
-            Widget::container().with_action(self.slot(slot)).with_radius(CAPSULE)
+            let row = Widget::container().with_action(self.slot(slot)).with_radius(CAPSULE);
+            if self.keeps_focus { row.keeping_focus() } else { row }
         };
         // A destructive row is lit by red-tinted glass (see `track_hover`), not by the grey plate.
         let container = if item.destructive { container.without_hover_fill() } else { container };

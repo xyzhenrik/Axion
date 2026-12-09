@@ -381,6 +381,8 @@ pub struct Browser {
     /// Pastes into the chrome's text fields (the address, searches), read off the main thread
     /// like the page's: the app owning the clipboard may take long to send it.
     field_paste: ClipboardReader<axion_ui::taffy::NodeId>,
+    /// The address field whose pending paste is a "Paste and Go" (its menu row).
+    paste_and_go: Option<axion_ui::taffy::NodeId>,
     player: PlayerOverlay,
     /// Reader view and page translation: buttons, popovers, backends.
     reading: reading::ReadingUi,
@@ -1191,6 +1193,7 @@ impl Browser {
             file_drag_at: None,
             clipboard_reader: ClipboardReader::default(),
             field_paste: ClipboardReader::default(),
+            paste_and_go: None,
             player,
             playlist,
             playlist_ui,
@@ -5325,8 +5328,20 @@ impl Browser {
     /// Clipboard text read for a chrome field: pasted if that field still has the focus.
     fn take_field_pastes(&mut self) {
         while let Some((node, data)) = self.field_paste.poll() {
+            let go = self.paste_and_go.take_if(|n| *n == node).is_some();
             if let Some(text) = data.text.filter(|_| self.ui.focused() == Some(node)) {
-                self.ui.paste(&text);
+                if go && node == self.chrome.address_field {
+                    // Paste and Go replaces the address and goes there, as Enter would.
+                    let text = text.trim().to_owned();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    self.ui.set_field_text(node, &text);
+                    let text = self.finish_completion(text);
+                    self.navigate_from_address(&text);
+                } else {
+                    self.ui.paste(&text);
+                }
             }
         }
     }
@@ -8362,6 +8377,13 @@ impl Browser {
                     let (_, events) = self.ui.handle(UiInput::Text(typed["type:".len()..].to_owned()));
                     self.handle_ui_events(events);
                     self.autocomplete_address();
+                }
+                // Capture aid: edit the address and right click it (its edit menu).
+                "address-edit-menu" => {
+                    self.edit_address();
+                    self.ui.layout();
+                    let c = self.chrome.address_frame(&self.ui).center();
+                    self.context_click_for_test(&format!("{}x{}", c.x, c.y));
                 }
                 "bookmarks" => self.show_panel(Panel::Bookmarks),
                 // Capture aid: "go:TEXT" commits TEXT as if typed into the address field + Enter.

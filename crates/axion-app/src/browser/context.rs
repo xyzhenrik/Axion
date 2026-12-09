@@ -39,6 +39,16 @@ impl Browser {
             }
             return true;
         }
+        // A field being edited (the address in the compact bar is also the tab's segment): the
+        // edit menu, not the tab's.
+        if button == Button::Right
+            && !self.is_locked()
+            && let Some(field) = self.ui.text_field_at(p)
+            && self.ui.focused() == Some(field)
+            && self.registry_click(p)
+        {
+            return true;
+        }
         if button == Button::Middle && self.config.tabs.middle_click_closes_tab && !self.is_locked() {
             // The tab overview's cards (a click on a card's close button counts as the card).
             if let Some(OverviewAction::Select(i) | OverviewAction::Close(i)) = self

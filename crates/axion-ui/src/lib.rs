@@ -148,6 +148,14 @@ pub enum UiEvent {
     },
 }
 
+/// What a text field's edit menu depends on (see [`Ui::field_edit_state`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FieldEditState {
+    pub has_selection: bool,
+    pub empty: bool,
+    pub secure: bool,
+}
+
 /// What the pointer is over, for choosing the mouse cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiCursor {
@@ -904,6 +912,49 @@ impl Ui {
 
     pub fn blur(&mut self) -> Vec<UiEvent> {
         if self.focus.take().is_some() { vec![UiEvent::FocusChanged { node: None }] } else { Vec::new() }
+    }
+
+    /// The text field at `p`, if one is the topmost thing there.
+    pub fn text_field_at(&self, p: Vec2) -> Option<NodeId> {
+        let hit = self.hit(p)?;
+        matches!(self.widget(hit)?.kind, WidgetKind::TextField(_)).then_some(hit)
+    }
+
+    /// What a field's edit menu needs: whether it has a selection, whether it is empty, and
+    /// whether it is a password field (which never gives its text away).
+    pub fn field_edit_state(&self, node: NodeId) -> Option<FieldEditState> {
+        match &self.widget(node)?.kind {
+            WidgetKind::TextField(f) => Some(FieldEditState {
+                has_selection: f.editor.selected_text().is_some_and(|s| !s.is_empty()),
+                empty: f.editor.text().is_empty(),
+                secure: f.secure,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The selected text of a field (none for a password field), for a menu's Copy.
+    pub fn field_selected_text(&self, node: NodeId) -> Option<String> {
+        match &self.widget(node)?.kind {
+            WidgetKind::TextField(f) if !f.secure => f.editor.selected_text().map(str::to_owned),
+            _ => None,
+        }
+    }
+
+    /// Deletes a field's selection and returns it (a menu's Cut); none for a password field.
+    pub fn field_cut(&mut self, node: NodeId) -> Option<String> {
+        let text = self.field_selected_text(node).filter(|t| !t.is_empty())?;
+        self.edit_field(node, Editor::backspace);
+        Some(text)
+    }
+
+    pub fn field_select_all(&mut self, node: NodeId) {
+        self.edit_field(node, Editor::select_all);
+    }
+
+    /// Inserts `text` into field `node` (replacing its selection), focused or not.
+    pub fn field_insert(&mut self, node: NodeId, text: &str) {
+        self.edit_field(node, |e| e.insert(text));
     }
 
     /// Inserts clipboard text into the focused field.
@@ -3513,6 +3564,32 @@ mod tests {
         );
         ui.layout();
         (bar, button, field)
+    }
+
+    #[test]
+    fn field_edit_menu_helpers() {
+        let mut ui = ui();
+        let (_, button, field) = row(&mut ui);
+        assert_eq!(ui.text_field_at(Vec2::new(200.0, 28.0)), Some(field));
+        assert_eq!(ui.text_field_at(Vec2::new(28.0, 28.0)), None);
+        assert_ne!(Some(button), ui.text_field_at(Vec2::new(200.0, 28.0)));
+        ui.set_field_text(field, "hello world");
+        let state = ui.field_edit_state(field).unwrap();
+        assert!(!state.empty && !state.has_selection && !state.secure);
+        assert_eq!(ui.field_cut(field), None);
+        ui.field_select_all(field);
+        assert!(ui.field_edit_state(field).unwrap().has_selection);
+        assert_eq!(ui.field_selected_text(field).as_deref(), Some("hello world"));
+        ui.field_insert(field, "x");
+        assert_eq!(ui.field_text(field), Some("x"));
+        ui.field_select_all(field);
+        assert_eq!(ui.field_cut(field).as_deref(), Some("x"));
+        assert!(ui.field_edit_state(field).unwrap().empty);
+        ui.set_secure(field, true);
+        ui.set_field_text(field, "pw");
+        ui.field_select_all(field);
+        assert_eq!(ui.field_selected_text(field), None);
+        assert_eq!(ui.field_cut(field), None);
     }
 
     #[test]
