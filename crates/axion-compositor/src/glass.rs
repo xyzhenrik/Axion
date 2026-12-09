@@ -254,6 +254,11 @@ impl GlassPass {
         Self { renderer: Renderer::new(device, format) }
     }
 
+    /// Starts a frame (see `Renderer::begin_frame`).
+    pub fn begin_frame(&mut self) {
+        self.renderer.begin_frame();
+    }
+
     /// Draws `shapes` over `texture` (the frame so far; `view` is its sRGB view).
     #[allow(clippy::too_many_arguments)]
     pub fn draw(

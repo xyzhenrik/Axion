@@ -180,11 +180,19 @@ fn glass_panels_keep_their_shadow() {
         return;
     };
     let config = Config::default();
-    let baseline = render(&gpu, None, 0.5);
-    let (ui, origin, size) = button_with(&config, true, Background::Glass(GlassLevel::Regular), None, false);
-    let frame = render(&gpu, Some(&ui), 0.5);
-    let (diff, _) = worst_outside(&frame, &baseline, origin, size, RIM_ALLOWANCE);
-    assert!(diff > 8, "a panel's drop shadow vanished (difference {diff})");
+    // The kit's shadow is deliberately faint (6 % black at this size): what must show is that a
+    // panel casts it and an otherwise identical button does not.
+    let (panel, origin, size) =
+        button_with(&config, true, Background::Glass(GlassLevel::Regular), None, false);
+    let (button, ..) = button_with(&config, true, Background::Glass(GlassLevel::Regular), None, true);
+    let (diff, _) = worst_outside(
+        &render(&gpu, Some(&panel), 0.5),
+        &render(&gpu, Some(&button), 0.5),
+        origin,
+        size,
+        RIM_ALLOWANCE,
+    );
+    assert!(diff >= 1, "a panel's drop shadow vanished (difference {diff})");
 }
 
 /// A glass pill (a control group: a panel without an action, as the Playlist's volume capsule)

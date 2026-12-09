@@ -134,6 +134,9 @@ pub struct FlatPaint {
     pub shadow_blur: f32,
 }
 
+/// The slider position of the kit's own values (a lens ignores the user's slider).
+const DEFAULT_TRANSPARENCY: f32 = 0.5;
+
 #[derive(Clone, Debug)]
 pub struct Theme {
     pub dark: bool,
@@ -377,11 +380,14 @@ impl Theme {
     /// thicknesses are one material: the kit's glass gets thicker by itself with its size.
     pub fn glass(&self, level: GlassLevel, scale: f32) -> GlassParams {
         let glass = &self.config.glass;
+        // A lens lies over the label or track it highlights: it handles Reduce Transparency
+        // itself (a see-through tint) and never takes the frosted, opaque faces panels do.
+        let lens = level == GlassLevel::Lens;
         GlassParams {
-            material: if level == GlassLevel::Lens { self.lens() } else { self.kit_material() },
+            material: if lens { self.lens() } else { self.kit_material() },
             dark: self.dark,
-            transparency: glass.transparency.clamp(0.0, 1.0),
-            reduce_transparency: glass.reduce_transparency,
+            transparency: if lens { DEFAULT_TRANSPARENCY } else { glass.transparency.clamp(0.0, 1.0) },
+            reduce_transparency: glass.reduce_transparency && !lens,
             increase_contrast: glass.increase_contrast,
             adapt_to_content: glass.adapt_to_content,
             corner_smoothing: glass.corner_smoothing.clamp(0.0, 1.0),

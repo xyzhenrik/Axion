@@ -485,7 +485,7 @@ struct BindCache<K> {
 }
 
 impl<K: PartialEq> BindCache<K> {
-    const CAPACITY: usize = 4;
+    const CAPACITY: usize = 16;
 
     const fn new() -> Self {
         Self { entries: Vec::new() }
@@ -517,17 +517,18 @@ struct Binds {
     down_first: BindCache<wgpu::TextureView>,
     /// Glass pass: the backdrop it refracts, and whether it blurs from the layer pyramid.
     /// Holds the storage buffers too, so it is cleared whenever they are reallocated.
-    glass: BindCache<(wgpu::TextureView, bool)>,
+    glass: BindCache<(wgpu::TextureView, bool, usize)>,
 }
 
 /// Draws [`Scene`]s with Liquid Glass. Create one per target format and reuse it.
 pub struct Renderer {
     format: wgpu::TextureFormat,
     pipelines: Pipelines,
-    globals: wgpu::Buffer,
-    shapes: wgpu::Buffer,
-    materials: wgpu::Buffer,
-    groups: wgpu::Buffer,
+    /// GPU buffers, one set per [`Renderer::render_over`] call of a frame: `queue.write_buffer`
+    /// lands before any command of the submission, so passes of one encoder cannot share them.
+    sets: Vec<BufferSet>,
+    /// Index of the buffer set the next pass uses (see [`Renderer::begin_frame`]).
+    pass: usize,
     /// Blur of the content alone.
     pyramid: Option<Pyramid>,
     /// Blur of a layer backdrop (content plus the glass below it). Made, with
@@ -539,15 +540,40 @@ pub struct Renderer {
     /// Region of `pyramid` that currently holds a valid blur of the content.
     cached: Option<Bounds>,
     packed: Packed,
-    /// What the GPU buffers hold now, so a frame where nothing moved uploads nothing.
-    uploaded: Uploaded,
     binds: Binds,
     /// Per layer: whether it needs a backdrop that includes the glass below it. Kept to reuse
     /// its allocation.
     rebuild: Vec<bool>,
 }
 
-/// Last contents written to the renderer's buffers.
+/// The GPU buffers of one pass and what they hold now, so a pass where nothing moved uploads
+/// nothing.
+struct BufferSet {
+    globals: wgpu::Buffer,
+    shapes: wgpu::Buffer,
+    materials: wgpu::Buffer,
+    groups: wgpu::Buffer,
+    uploaded: Uploaded,
+}
+
+impl BufferSet {
+    fn new(device: &wgpu::Device) -> Self {
+        Self {
+            globals: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("axion-liquid globals"),
+                size: size_of::<Globals>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            shapes: storage(device, "axion-liquid shapes", size_of::<ShapeGpu>() as u64 * 16),
+            materials: storage(device, "axion-liquid materials", size_of::<MaterialGpu>() as u64 * 16),
+            groups: storage(device, "axion-liquid groups", size_of::<GroupGpu>() as u64 * 16),
+            uploaded: Uploaded::default(),
+        }
+    }
+}
+
+/// Last contents written to a pass's buffers.
 #[derive(Default)]
 struct Uploaded {
     globals: Option<Globals>,
@@ -632,15 +658,8 @@ impl Renderer {
         };
         Self {
             format,
-            globals: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("axion-liquid globals"),
-                size: size_of::<Globals>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            shapes: storage(device, "axion-liquid shapes", size_of::<ShapeGpu>() as u64 * 16),
-            materials: storage(device, "axion-liquid materials", size_of::<MaterialGpu>() as u64 * 16),
-            groups: storage(device, "axion-liquid groups", size_of::<GroupGpu>() as u64 * 16),
+            sets: vec![BufferSet::new(device)],
+            pass: 0,
             pipelines,
             pyramid: None,
             layered: None,
@@ -648,7 +667,6 @@ impl Renderer {
             backdrop: None,
             cached: None,
             packed: Packed::default(),
-            uploaded: Uploaded::default(),
             binds: Binds { blit: BindCache::new(), down_first: BindCache::new(), glass: BindCache::new() },
             rebuild: Vec::new(),
         }
@@ -726,6 +744,13 @@ impl Renderer {
         // `content` is replaced by the private backdrop inside; any view does here.
         let frame = Frame { content: view, target: view, size, scale, content_changed: true };
         self.render_inner(device, queue, encoder, &frame, scene, .., Some(target));
+        self.pass += 1;
+    }
+
+    /// Starts a frame: the next [`Renderer::render_over`] uses the first set of buffers again.
+    /// Call it once per submitted encoder that holds several `render_over` calls.
+    pub fn begin_frame(&mut self) {
+        self.pass = 0;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -742,6 +767,9 @@ impl Renderer {
         let size = frame.size;
         if size.0 == 0 || size.1 == 0 {
             return;
+        }
+        while self.sets.len() <= self.pass {
+            self.sets.push(BufferSet::new(device));
         }
         let layers = (layers.start_bound().cloned(), layers.end_bound().cloned());
         pack(scene, layers, frame.scale, Vec2::new(size.0 as f32, size.1 as f32), &mut self.packed);
@@ -818,10 +846,11 @@ impl Renderer {
         }
 
         // Glass pass inputs: the shared buffers, the backdrop `src` and its blur pyramid.
-        let (globals, shapes, materials, groups) =
-            (&self.globals, &self.shapes, &self.materials, &self.groups);
+        let pass = self.pass;
+        let set = &self.sets[pass];
+        let (globals, shapes, materials, groups) = (&set.globals, &set.shapes, &set.materials, &set.groups);
         let mut glass_group = |src: &wgpu::TextureView, blur: &Pyramid, layered: bool| {
-            binds.glass.get((src.clone(), layered), |(src, _)| {
+            binds.glass.get((src.clone(), layered, pass), |(src, ..)| {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("axion-liquid glass"),
                     layout: &pipelines.glass.get_bind_group_layout(0),
@@ -899,31 +928,32 @@ impl Renderer {
         };
         // Rendering again with nothing moved (only the content changed, or the host redrew)
         // uploads nothing.
-        if self.uploaded.globals != Some(globals) {
-            queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
-            self.uploaded.globals = Some(globals);
+        let set = &mut self.sets[self.pass];
+        if set.uploaded.globals != Some(globals) {
+            queue.write_buffer(&set.globals, 0, bytemuck::bytes_of(&globals));
+            set.uploaded.globals = Some(globals);
         }
         let grown = write_storage(
             device,
             queue,
-            &mut self.shapes,
+            &mut set.shapes,
             "axion-liquid shapes",
             &self.packed.shapes,
-            &mut self.uploaded.shapes,
+            &mut set.uploaded.shapes,
         ) | write_storage(
             device,
             queue,
-            &mut self.materials,
+            &mut set.materials,
             "axion-liquid materials",
             &self.packed.materials,
-            &mut self.uploaded.materials,
+            &mut set.uploaded.materials,
         ) | write_storage(
             device,
             queue,
-            &mut self.groups,
+            &mut set.groups,
             "axion-liquid groups",
             &self.packed.groups,
-            &mut self.uploaded.groups,
+            &mut set.uploaded.groups,
         );
         if grown {
             // The glass bind groups point at the old buffers.

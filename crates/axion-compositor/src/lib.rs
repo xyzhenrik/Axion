@@ -579,6 +579,7 @@ impl Compositor {
         let mut encoder =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("compositor") });
         clear(&mut encoder, &targets.view, scene.clear);
+        self.glass.begin_frame();
 
         let mut text_batch = 0;
         for layer in &scene.layers {

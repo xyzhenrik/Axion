@@ -513,3 +513,48 @@ fn glass_drawn_over_the_target_matches_a_normal_render() {
     let Some(got) = gpu.read() else { return };
     assert!(difference(&got, &expected) <= 1, "render_over differs from render");
 }
+
+#[test]
+fn several_passes_in_one_encoder_do_not_share_their_buffers() {
+    // `write_buffer` lands before the whole submission, so two `render_over` calls recorded
+    // into one encoder must each keep their own shapes. The reference submits them one by one.
+    let one = |x: f32| {
+        let mut scene = Scene::new();
+        scene.physics = false;
+        scene.add(Glass::new(Rect::new(x, 10.0, 30.0, 30.0)));
+        scene.update(0.0);
+        scene
+    };
+    let (a, b) = (one(6.0), one(34.0));
+    let Some(gpu) = Gpu::new(&stripes()) else { return };
+    let draw = |together: bool| {
+        let mut renderer = Renderer::new(&gpu.device, FORMAT);
+        gpu.draw(&mut renderer, &Scene::new(), (SIZE, SIZE), 2.0, true);
+        let view = gpu.target.create_view(&Default::default());
+        renderer.begin_frame();
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        for scene in [&a, &b] {
+            renderer.render_over(
+                &gpu.device,
+                &gpu.queue,
+                &mut encoder,
+                &gpu.target,
+                &view,
+                (SIZE, SIZE),
+                2.0,
+                scene,
+            );
+            if !together {
+                gpu.queue.submit([std::mem::replace(
+                    &mut encoder,
+                    gpu.device.create_command_encoder(&Default::default()),
+                )
+                .finish()]);
+            }
+        }
+        gpu.queue.submit([encoder.finish()]);
+        gpu.read()
+    };
+    let (Some(together), Some(apart)) = (draw(true), draw(false)) else { return };
+    assert!(difference(&together, &apart) <= 1, "passes of one encoder disagree with separate submissions");
+}
