@@ -195,6 +195,23 @@ fn cluster(scene: &Scene, layers: Layers) -> Vec<Vec<Member>> {
     groups
 }
 
+/// A bridge member's material: halfway between the first and last glass it joins, each resolved
+/// at its own size (a bridge has none of its own: it is only the neck between them).
+fn bridge_material(scene: &Scene, members: &[Member], own_side: f32) -> crate::material::Resolved {
+    let mut joined = members.iter().filter(|m| !scene.nodes[m.id].glass.bridge).map(|m| {
+        scene.material_of(&scene.nodes[m.id]).resolve(m.geo.half.min_element() * 2.0, &scene.appearance)
+    });
+    let (Some(first), last) = (joined.next(), joined.next_back()) else {
+        return crate::Material::regular().resolve(own_side, &scene.appearance);
+    };
+    let Some(last) = last else { return first };
+    crate::material::Resolved {
+        material: first.material.lerp(&last.material, 0.5),
+        adapt: (first.adapt + last.adapt) * 0.5,
+        contrast: first.contrast.max(last.contrast),
+    }
+}
+
 fn pack(scene: &Scene, layers: Layers, scale: f32, viewport: Vec2, out: &mut Packed) {
     out.shapes.clear();
     out.materials.clear();
@@ -223,9 +240,13 @@ fn pack(scene: &Scene, layers: Layers, scale: f32, viewport: Vec2, out: &mut Pac
             let along = 1.0 + g.stretch;
             // Each shape's own material at its own size: a 52 pt bar fused to a 400 pt
             // panel stays thin glass, a tinted button next to a plain one stays tinted.
-            let resolved = scene
-                .material_of(&scene.nodes[member.id])
-                .resolve(g.half.min_element() * 2.0, &scene.appearance);
+            let resolved = if scene.nodes[member.id].glass.bridge {
+                bridge_material(scene, &members, g.half.min_element() * 2.0)
+            } else {
+                scene
+                    .material_of(&scene.nodes[member.id])
+                    .resolve(g.half.min_element() * 2.0, &scene.appearance)
+            };
             let m = resolved.material;
             let depth = (m.depth * s).min(g.half.min_element() * s).max(1.0);
             out.shapes.push(ShapeGpu {
@@ -513,6 +534,8 @@ pub struct Renderer {
     /// `layer_textures`, the first time glass overlaps glass.
     layered: Option<Pyramid>,
     layer_textures: Vec<wgpu::TextureView>,
+    /// Private copy of the region under the glass for [`Renderer::render_over`].
+    backdrop: Option<Backdrop>,
     /// Region of `pyramid` that currently holds a valid blur of the content.
     cached: Option<Bounds>,
     packed: Packed,
@@ -622,6 +645,7 @@ impl Renderer {
             pyramid: None,
             layered: None,
             layer_textures: Vec::new(),
+            backdrop: None,
             cached: None,
             packed: Packed::default(),
             uploaded: Uploaded::default(),
@@ -678,6 +702,43 @@ impl Renderer {
         scene: &Scene,
         layers: impl RangeBounds<i32>,
     ) {
+        self.render_inner(device, queue, encoder, frame, scene, layers, None);
+    }
+
+    /// Draws all glass of `scene` straight over `target` (the compositor's frame so far),
+    /// which already holds what lies beneath: only the region the glass can sample is copied
+    /// into a private backdrop, blurred and refracted, then the glass is drawn onto `target`.
+    /// `target` must allow `COPY_SRC` and be copy-compatible with the renderer's format (the
+    /// sRGB and plain variants of one format are); `view` is the sRGB view of it. Glass on
+    /// glass inside one call is not supported: call once per stacking level.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_over(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::Texture,
+        view: &wgpu::TextureView,
+        size: (u32, u32),
+        scale: f32,
+        scene: &Scene,
+    ) {
+        // `content` is replaced by the private backdrop inside; any view does here.
+        let frame = Frame { content: view, target: view, size, scale, content_changed: true };
+        self.render_inner(device, queue, encoder, &frame, scene, .., Some(target));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_inner(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame<'_>,
+        scene: &Scene,
+        layers: impl RangeBounds<i32>,
+        over: Option<&wgpu::Texture>,
+    ) {
         let size = frame.size;
         if size.0 == 0 || size.1 == 0 {
             return;
@@ -696,8 +757,11 @@ impl Renderer {
         }
         self.upload(device, queue, frame, scene);
         let pipelines = &self.pipelines;
-        let copy = self.binds.blit.get(frame.content.clone(), |src| blit_bind_group(device, pipelines, src));
-        blit(pipelines, encoder, &copy, frame.target, None, size);
+        if over.is_none() {
+            let copy =
+                self.binds.blit.get(frame.content.clone(), |src| blit_bind_group(device, pipelines, src));
+            blit(pipelines, encoder, &copy, frame.target, None, size);
+        }
         if self.packed.layers.is_empty() {
             return;
         }
@@ -717,7 +781,8 @@ impl Renderer {
         rebuild.resize(layers.len(), false);
         let mut below = layers[0].bounds;
         for (i, layer) in layers.iter().enumerate().skip(1) {
-            rebuild[i] = scene.glass_on_glass && intersects(expand(layer.bounds, reach), below);
+            rebuild[i] =
+                over.is_none() && scene.glass_on_glass && intersects(expand(layer.bounds, reach), below);
             below = union(below, layer.bounds);
         }
         if rebuild.contains(&true) && self.layer_textures.is_empty() {
@@ -725,15 +790,27 @@ impl Renderer {
             self.layered = Some(Pyramid::new(device, &self.pipelines, size));
         }
 
+        let region = tail(0);
+        let content = match over {
+            Some(texture) => {
+                let Some(view) =
+                    copy_backdrop(&mut self.backdrop, device, self.format, encoder, texture, region, size)
+                else {
+                    return;
+                };
+                view
+            }
+            None => frame.content.clone(),
+        };
+        let content_changed = frame.content_changed || over.is_some();
         let Some(pyramid) = &self.pyramid else { return };
         let pipelines = &self.pipelines;
         let binds = &mut self.binds;
-        let region = tail(0);
-        if frame.content_changed || !self.cached.is_some_and(|c| contains(c, region)) {
+        if content_changed || !self.cached.is_some_and(|c| contains(c, region)) {
             // Content that holds still is blurred across the whole screen, once: the glass
             // can then move anywhere over it without another build.
-            let region = if frame.content_changed { region } else { screen };
-            let first = binds.down_first.get(frame.content.clone(), |src| {
+            let region = if content_changed { region } else { screen };
+            let first = binds.down_first.get(content.clone(), |src| {
                 down_bind_group(device, &pipelines.down_first, &pipelines.sampler, src)
             });
             pyramid.build(pipelines, encoder, &first, region);
@@ -772,8 +849,8 @@ impl Renderer {
 
         // `src` is the backdrop the next layer refracts, `group` the glass bind group reading
         // it and its blur, and `baked` the number of layers already drawn into it.
-        let mut group = glass_group(frame.content, pyramid, false);
-        let (mut src, mut baked, mut slot) = (frame.content, 0, 0);
+        let mut group = glass_group(&content, pyramid, false);
+        let (mut src, mut baked, mut slot) = (&content, 0, 0);
         for (i, layer) in layers.iter().enumerate() {
             if let (true, Some(layered)) = (rebuild[i], &self.layered) {
                 let region = tail(i);
@@ -853,6 +930,65 @@ impl Renderer {
             self.binds.glass.clear();
         }
     }
+}
+
+/// The texture [`Renderer::render_over`] copies its backdrop into.
+struct Backdrop {
+    size: (u32, u32),
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+/// Copies `region` (px) of `source` into the renderer's private backdrop (made on first use and
+/// whenever the size changes) and returns its view.
+fn copy_backdrop(
+    slot: &mut Option<Backdrop>,
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    encoder: &mut wgpu::CommandEncoder,
+    source: &wgpu::Texture,
+    region: Bounds,
+    size: (u32, u32),
+) -> Option<wgpu::TextureView> {
+    if slot.as_ref().is_none_or(|b| b.size != size) {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("axion-liquid backdrop"),
+            size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        *slot = Some(Backdrop { size, texture, view });
+    }
+    let backdrop = slot.as_ref()?;
+    let x0 = region[0].floor().max(0.0) as u32;
+    let y0 = region[1].floor().max(0.0) as u32;
+    let x1 = (region[2].ceil().max(0.0) as u32).min(size.0);
+    let y1 = (region[3].ceil().max(0.0) as u32).min(size.1);
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let origin = wgpu::Origin3d { x: x0, y: y0, z: 0 };
+    encoder.copy_texture_to_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: source,
+            mip_level: 0,
+            origin,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyTextureInfo {
+            texture: &backdrop.texture,
+            mip_level: 0,
+            origin,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::Extent3d { width: x1 - x0, height: y1 - y0, depth_or_array_layers: 1 },
+    );
+    Some(backdrop.view.clone())
 }
 
 /// Draws the glass groups of `layer` with the glass bind group `group` into `dst`.

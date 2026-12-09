@@ -488,3 +488,28 @@ fn fused_glass_keeps_each_shapes_own_tint() {
         assert!(b - r > 5.0, "tinted_first {tinted_first}: the neck shows no trace of the tint ({r}, {b})");
     }
 }
+
+#[test]
+fn glass_drawn_over_the_target_matches_a_normal_render() {
+    // The compositor draws glass onto the frame it has built so far. Copying only the region
+    // under the glass into a private backdrop must give the same picture as rendering with
+    // the content as an input.
+    let mut scene = Scene::new();
+    scene.physics = false;
+    scene.add(Glass::new(Rect::new(6.0, 6.0, 40.0, 28.0)).shape(Shape::Rounded(10.0)));
+    scene.add(Glass::new(Rect::new(30.0, 20.0, 28.0, 28.0)).material(Material::clear()));
+    scene.update(0.0);
+    let Some(gpu) = Gpu::new(&stripes()) else { return };
+    let mut normal = Renderer::new(&gpu.device, FORMAT);
+    let Some(expected) = gpu.draw(&mut normal, &scene, (SIZE, SIZE), 2.0, true) else { return };
+
+    // Content only first (an empty scene blits it), then the glass over it.
+    let mut over = Renderer::new(&gpu.device, FORMAT);
+    gpu.draw(&mut over, &Scene::new(), (SIZE, SIZE), 2.0, true);
+    let view = gpu.target.create_view(&Default::default());
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    over.render_over(&gpu.device, &gpu.queue, &mut encoder, &gpu.target, &view, (SIZE, SIZE), 2.0, &scene);
+    gpu.queue.submit([encoder.finish()]);
+    let Some(got) = gpu.read() else { return };
+    assert!(difference(&got, &expected) <= 1, "render_over differs from render");
+}

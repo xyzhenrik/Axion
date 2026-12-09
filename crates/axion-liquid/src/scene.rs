@@ -122,6 +122,9 @@ pub struct Glass {
     pub container: Option<ContainerId>,
     /// Stacking order when not in a container.
     pub z: i32,
+    /// Only joins its container's neighbours (the bridge between a popover and its anchor):
+    /// it takes no material of its own, the average of the glass it joins instead.
+    pub bridge: bool,
 }
 
 impl Glass {
@@ -135,6 +138,7 @@ impl Glass {
             lens: false,
             container: None,
             z: 0,
+            bridge: false,
         }
     }
 
@@ -165,6 +169,12 @@ impl Glass {
     /// Places the glass in a container.
     pub fn container(mut self, container: ContainerId) -> Self {
         self.container = Some(container);
+        self
+    }
+
+    /// Makes the glass a bridge member (see [`Glass::bridge`]).
+    pub fn bridge(mut self) -> Self {
+        self.bridge = true;
         self
     }
 
@@ -612,6 +622,43 @@ impl Scene {
             node.from_shape = shape;
             node.morph.snap(1.0);
         }
+    }
+
+    /// Sets how present the glass is right now (`0..=1`) without animating: every strength
+    /// (lensing, tone, tint, light, shadow) scales with it. For hosts that drive the fade
+    /// themselves.
+    pub fn set_presence(&mut self, id: GlassId, presence: f32) {
+        if let Some(node) = self.nodes.get_mut(id) {
+            node.presence.snap(presence.clamp(0.0, 1.0));
+        }
+    }
+
+    /// Sets the press state right now (`0..=1`, no animation): it brightens the specular light.
+    /// Growth is geometry the host already applies when it drives the frame, so with
+    /// [`Scene::physics`] off the glass does not swell by itself.
+    pub fn set_press(&mut self, id: GlassId, press: f32) {
+        if let Some(node) = self.nodes.get_mut(id) {
+            node.press.snap(press.clamp(0.0, 1.5));
+        }
+    }
+
+    /// Stretches the glass along `direction` (a unit vector) by `amount` (`0` = none, `0.1` =
+    /// 10 % longer and correspondingly thinner), right now.
+    pub fn set_stretch(&mut self, id: GlassId, direction: Vec2, amount: f32) {
+        if let Some(node) = self.nodes.get_mut(id) {
+            if direction.length_squared() > 0.0 && direction.is_finite() {
+                node.stretch_dir = direction.normalize();
+            }
+            node.stretch.snap(amount.max(0.0));
+        }
+    }
+
+    /// Places the touch glow (the light a finger or pointer pours into glass) right now:
+    /// `position` and `radius` in points, `intensity` in `0..=1`.
+    pub fn set_touch(&mut self, position: Vec2, radius: f32, intensity: f32) {
+        self.touch.pos = position;
+        self.touch.radius.snap(radius.max(0.0));
+        self.touch.intensity.snap(intensity.clamp(0.0, 1.0));
     }
 
     /// Points the specular light: degrees, 0 = from the top, clockwise. Drive it from
@@ -1155,5 +1202,35 @@ mod tests {
             scene.update(1.0 / 120.0);
         }
         assert!(scene.nodes[id].stretch.value.abs() < 1e-3);
+    }
+}
+
+#[cfg(test)]
+mod driven_tests {
+    use super::*;
+
+    #[test]
+    fn host_driven_state_lands_without_animating() {
+        let mut scene = Scene::new();
+        scene.physics = false;
+        let id = scene.add(Glass::new(Rect::new(0.0, 0.0, 40.0, 40.0)));
+        scene.set_presence(id, 0.5);
+        scene.set_press(id, 1.0);
+        scene.set_stretch(id, Vec2::new(0.0, 2.0), 0.08);
+        scene.set_touch(Vec2::new(5.0, 5.0), 20.0, 1.0);
+        let node = &scene.nodes[id];
+        assert_eq!((node.presence.value, node.press.value, node.stretch_dir), (0.5, 1.0, Vec2::Y));
+        assert_eq!(scene.geometry(node).stretch, 0.08);
+        assert_eq!(scene.touch.intensity.value, 1.0);
+    }
+
+    #[test]
+    fn a_driven_press_does_not_swell_the_glass() {
+        // The host already applies press growth to the frame it hands in.
+        let mut scene = Scene::new();
+        scene.physics = false;
+        let id = scene.add(Glass::new(Rect::new(0.0, 0.0, 40.0, 40.0)));
+        scene.set_press(id, 1.0);
+        assert_eq!(scene.geometry(&scene.nodes[id]).half, Vec2::splat(20.0));
     }
 }
