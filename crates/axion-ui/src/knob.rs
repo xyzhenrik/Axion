@@ -1,11 +1,13 @@
-//! The knob of a switch or slider. At rest an opaque white pill; while held it turns into a
-//! clear glass lens that follows the pointer, can be pulled a little past the ends (rubber
-//! band), and on release springs to its place and frosts back into the white knob — as Liquid
-//! Glass controls do on iPadOS 26.
+//! The knob of a switch or slider, on the liquid kit's lens. At rest an opaque white pill; while
+//! held it lifts into a clear glass lens (`Scene::pointer_down`), stretches with the drag's
+//! velocity and glows where it is pressed, and on release drops back into the solid knob on
+//! `Spring::KNOB_SETTLE` (`Scene::pointer_up`). The knob's travel (rubber band past the ends,
+//! release velocity) is ours; everything the glass does is the kit's.
 
 use std::time::Instant;
 
-use axion_physics::{Animated, DECELERATION_FAST, Spring, project, rubber_band};
+use axion_compositor::axion_liquid::{Animated, Glass, GlassId, Rect, Scene, Spring, Vec2};
+use axion_physics::{DECELERATION_FAST, project, rubber_band};
 
 /// How far (in units of the travel) the knob can be pulled past an end.
 const OVERPULL: f32 = 0.18;
@@ -14,22 +16,24 @@ const MIN_SAMPLE_DT: f32 = 0.002;
 const STALE_VELOCITY: f32 = 0.08;
 /// Pointer movement (logical px) that turns a press into a drag.
 const DRAG_SLOP: f32 = 3.0;
-/// The lens frosts back once the knob is this close (in units of the travel) to its place.
-const REFROST_DISTANCE: f32 = 0.06;
-/// Velocity smoothing for the squash while dragging.
+/// Velocity smoothing of the release velocity.
 const VELOCITY_SMOOTHING: f32 = 0.35;
+/// Size of the lens in the knob's own scene (points). Only its shape matters for the kit's
+/// physics; the UI paints the lens at the control's real size.
+const LENS: f32 = 24.0;
 
 pub(crate) struct Knob {
     /// Position along the travel: 0 at the start, 1 at the end (beyond while over-pulled).
-    pub pos: Animated<f32>,
-    /// 0: opaque knob, 1: clear glass lens.
-    pub lens: Animated<f32>,
-    /// The springs the lens forms and frosts back on (`motion.feel.lens_form` / `lens_settle`).
-    pub lens_in: Spring,
-    pub lens_out: Spring,
+    pub pos: Animated,
+    /// The spring `pos` travels on (`motion.switch`).
+    spring: Spring,
+    /// The knob's lens: one liquid glass in a scene of its own, which owns the lift, the
+    /// press glow and the stretch.
+    scene: Scene,
+    lens: GlassId,
     drag: Option<Drag>,
-    /// Smoothed speed along the travel (units per second), for the squash.
-    pub speed: f32,
+    /// Smoothed speed along the travel (units per second): the velocity handed to `pos` on release.
+    speed: f32,
     /// How far the pointer is beyond the travel's ends (units of the travel, unbanded; 0 inside
     /// it): the glass is pulled by that much, and stretches with it on the drag curve.
     pub over: f32,
@@ -49,12 +53,15 @@ struct Drag {
 }
 
 impl Knob {
-    pub fn new(pos: f32, spring: Spring) -> Self {
+    pub fn new(pos: f32, spring: Spring, reduce_motion: bool) -> Self {
+        let mut scene = Scene::new();
+        scene.appearance.reduce_motion = reduce_motion;
+        let lens = scene.add(Glass::new(Rect::new(0.0, 0.0, LENS, LENS)).lens());
         Self {
             pos: Animated::new(pos, spring),
-            lens: Animated::new(0.0, spring),
-            lens_in: spring,
-            lens_out: spring,
+            spring,
+            scene,
+            lens,
             drag: None,
             speed: 0.0,
             over: 0.0,
@@ -63,10 +70,23 @@ impl Knob {
         }
     }
 
-    /// Pointer down at `x` (logical px): the knob swells into the lens.
+    /// Retunes the spring and Reduce Motion (the settings can change while a knob lives).
+    pub fn configure(&mut self, spring: Spring, reduce_motion: bool) {
+        self.spring = spring;
+        self.pos.spring = spring;
+        self.scene.appearance.reduce_motion = reduce_motion;
+    }
+
+    /// Springs to `target` (travel units), keeping the velocity it has.
+    pub fn go(&mut self, target: f32) {
+        self.pos.animate_to(target, self.spring);
+    }
+
+    /// Pointer down at `x` (logical px): the knob lifts into the lens.
     pub fn press(&mut self, x: f32) {
-        self.lens.target = 1.0;
-        self.lens.spring = self.lens_in;
+        let at = Vec2::new(x, 0.0);
+        self.scene.place(self.lens, Rect::centered(at, Vec2::splat(LENS)));
+        self.scene.pointer_down(at);
         self.drag =
             Some(Drag { start_x: x, start_pos: self.pos.value, last: (x, Instant::now()), moved: false });
     }
@@ -80,7 +100,8 @@ impl Knob {
         if !drag.moved {
             return;
         }
-        let raw = drag.start_pos + (x - drag.start_x) / travel.max(1.0);
+        let travel = travel.max(1.0);
+        let raw = drag.start_pos + (x - drag.start_x) / travel;
         self.over = if raw < 0.0 { -raw } else { (raw - 1.0).max(0.0) };
         let pos = if raw < 0.0 {
             rubber_band(raw, OVERPULL)
@@ -93,10 +114,13 @@ impl Knob {
         let dt = now.duration_since(drag.last.1).as_secs_f32();
         // Events closer than this are batched input, not motion: they carry no usable speed.
         if dt >= MIN_SAMPLE_DT {
-            let v = (x - drag.last.0) / travel.max(1.0) / dt;
+            let v = (x - drag.last.0) / travel / dt;
             self.speed += (v - self.speed) * VELOCITY_SMOOTHING;
             drag.last = (x, now);
         }
+        // The lens follows the banded knob, so it stretches with the speed the knob really has.
+        let lens_x = drag.start_x + (pos - drag.start_pos) * travel;
+        self.scene.pointer_move(Vec2::new(lens_x, 0.0));
         self.pos.snap(pos);
     }
 
@@ -111,14 +135,15 @@ impl Knob {
         self.follow = false;
         self.pos.velocity = v;
         self.projected = self.pos.value + project(v, DECELERATION_FAST);
-        self.pos.target = target;
+        self.scene.pointer_up();
+        self.go(target);
         moved
     }
 
     /// Goes to `target` without a press (the value was set from outside).
     pub fn set(&mut self, target: f32) {
         if self.drag.is_none() {
-            self.pos.target = target;
+            self.go(target);
         }
     }
 
@@ -127,12 +152,24 @@ impl Knob {
         if self.drag.is_none() {
             self.speed *= 1.0 - VELOCITY_SMOOTHING;
             self.over *= 1.0 - VELOCITY_SMOOTHING;
-            if (self.pos.value - self.pos.target).abs() < REFROST_DISTANCE {
-                self.lens.target = 0.0;
-                self.lens.spring = self.lens_out;
-            }
         }
-        self.lens.step(dt);
+        self.scene.update(dt);
+    }
+
+    /// How far the lens has lifted out of the knob (0 solid knob, 1 clear glass).
+    pub fn lens(&self) -> f32 {
+        self.scene.lift_of(self.lens)
+    }
+
+    /// How much the lens is stretched along its travel by the drag's velocity (the kit's own
+    /// jelly: 0.1 = 10 % longer).
+    pub fn stretch(&self) -> f32 {
+        self.scene.stretch_of(self.lens).max(0.0)
+    }
+
+    /// The press glow of the lens (0-1).
+    pub fn glow(&self) -> f32 {
+        self.scene.touch_intensity()
     }
 
     /// The pointer is still down on it.
@@ -143,9 +180,10 @@ impl Knob {
     /// Nothing left to animate.
     pub fn is_settled(&self) -> bool {
         self.drag.is_none()
-            && self.lens.target == 0.0
-            && self.lens.is_settled(0.002)
-            && self.pos.is_settled(0.001)
+            && self.lens() < 0.002
+            && self.glow() < 0.002
+            && self.stretch() < 0.002
+            && self.pos.is_at_rest()
     }
 }
 
@@ -153,23 +191,26 @@ impl Knob {
 mod tests {
     use super::*;
 
+    const SPRING: Spring = Spring::new(0.3, 0.2);
+
     fn knob() -> Knob {
-        Knob::new(0.0, Spring::new(0.3, 0.8))
+        Knob::new(0.0, SPRING, false)
     }
 
     #[test]
-    fn tap_swells_then_frosts_at_the_other_end() {
+    fn tap_lifts_then_drops_back_at_the_other_end() {
         let mut k = knob();
         k.press(10.0);
         for _ in 0..10 {
             k.step(1.0 / 120.0);
         }
-        assert!(k.lens.value > 0.3, "the lens appears while held");
+        assert!(k.lens() > 0.15, "the lens appears while held: {}", k.lens());
+        assert!(k.glow() > 0.1, "and glows where it is pressed");
         assert!(!k.release(1.0), "a tap, not a drag");
-        for _ in 0..240 {
+        for _ in 0..360 {
             k.step(1.0 / 120.0);
         }
-        assert!((k.pos.value - 1.0).abs() < 0.01 && k.lens.value < 0.01 && k.is_settled());
+        assert!((k.pos.value - 1.0).abs() < 0.01 && k.lens() < 0.01 && k.is_settled());
     }
 
     #[test]
@@ -183,6 +224,17 @@ mod tests {
         k.drag_to(-200.0, 20.0);
         assert!(k.pos.value < 0.0 && k.pos.value > -OVERPULL);
         assert!(k.release(0.0), "a drag");
+    }
+
+    #[test]
+    fn a_fast_drag_stretches_the_lens() {
+        let mut k = knob();
+        k.press(0.0);
+        for i in 1..=20 {
+            k.drag_to(i as f32 * 20.0, 600.0);
+            k.step(1.0 / 120.0);
+        }
+        assert!(k.stretch() > 0.02, "the kit's jelly: {}", k.stretch());
     }
 
     #[test]
@@ -201,9 +253,19 @@ mod tests {
     }
 
     #[test]
+    fn reduce_motion_never_lifts_the_lens() {
+        let mut k = Knob::new(0.0, SPRING, true);
+        k.press(0.0);
+        for _ in 0..60 {
+            k.step(1.0 / 120.0);
+        }
+        assert!(k.lens() < 1e-3, "no decorative lift under Reduce Motion: {}", k.lens());
+    }
+
+    #[test]
     fn default_switch_spring_settles_quickly() {
         let spec = axion_config::Config::default().motion.switch;
-        let mut k = Knob::new(0.0, Spring::new(spec.response, spec.damping));
+        let mut k = Knob::new(0.0, Spring::new(spec.response, 1.0 - spec.damping), false);
         k.press(0.0);
         k.release(1.0);
         let mut t = 0.0;

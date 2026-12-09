@@ -16,6 +16,7 @@ use std::cell::{Cell, RefCell, RefMut};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use axion_compositor::axion_liquid::Spring as KitSpring;
 use axion_compositor::glyphon::{self, FontSystem};
 use axion_compositor::{Blend, Content, GlassRole, GlassShape, IconDraw, ImageDraw, Layer, Quad, Rect};
 use axion_config::{Key, Modifiers};
@@ -49,8 +50,6 @@ const SWITCH_ON: [f32; 4] = [0.204, 0.780, 0.349, 1.0];
 const TOGGLE_KNOB_ASPECT: f32 = 1.55;
 /// A held knob's lens, relative to the knob (width, height).
 const LENS_GROWTH: Vec2 = Vec2::new(1.5, 1.5);
-/// How much a fast-moving lens stretches along its motion.
-const LENS_SQUASH: f32 = 0.012;
 /// A moving lens stretches up to this many times `glass.squash`.
 const LENS_SQUASH_RATIO: f32 = 1.75;
 const SLIDER_KNOB: f32 = 24.0;
@@ -305,11 +304,6 @@ impl Ui {
             self.reshape_all();
             self.needs_layout = true;
         }
-    }
-
-    /// How much moving glass may squash (`glass.squash`; none with Reduce Motion or flat).
-    fn squash(&self) -> f32 {
-        self.theme.config().glass.squash()
     }
 
     /// Text is shaped at the display scale times the user's text size.
@@ -1725,7 +1719,7 @@ impl Ui {
                 if knob.is_held() {
                     knob.release(rest);
                 } else {
-                    knob.pos.target = rest;
+                    knob.go(rest);
                 }
                 self.knobs.insert(node, knob);
             }
@@ -1735,31 +1729,21 @@ impl Ui {
     /// The knob state of a switch or slider, created at `pos` if it isn't animating yet.
     fn knob(&mut self, node: NodeId, pos: f32) -> &mut Knob {
         let spring = self.knob_spring();
-        let feel = self.theme.config().motion.feel;
-        let speed = self.theme.config().motion.speed;
-        let (lens_in, lens_out) = if self.theme.config().glass.reduce_motion {
-            (spring, spring)
-        } else {
-            let kit = |spec: axion_config::BounceSpec| {
-                Spring::from_duration_bounce(spec.duration * speed, spec.bounce)
-            };
-            (kit(feel.lens_form), kit(feel.lens_settle))
-        };
-        let knob = self.knobs.entry(node).or_insert_with(|| Knob::new(pos, spring));
-        knob.lens_in = lens_in;
-        knob.lens_out = lens_out;
+        let reduce_motion = self.theme.config().glass.reduce_motion;
+        let knob = self.knobs.entry(node).or_insert_with(|| Knob::new(pos, spring, reduce_motion));
+        knob.configure(spring, reduce_motion);
         knob
     }
 
-    fn knob_spring(&self) -> Spring {
+    /// The spring a knob travels on (`motion.switch`, in the kit's duration and bounce).
+    fn knob_spring(&self) -> KitSpring {
         let motion = &self.theme.config().motion;
         if self.theme.config().glass.reduce_motion {
-            Spring::new(0.15, 1.0)
+            KitSpring::new(0.15, 0.0)
         } else {
-            Spring::new(
-                motion.switch.response * motion.speed,
-                self.theme.config().glass.damping(motion.switch.damping),
-            )
+            let damping = self.theme.config().glass.damping(motion.switch.damping);
+            let bounce = if damping <= 1.0 { 1.0 - damping } else { 1.0 / damping - 1.0 };
+            KitSpring::new(motion.switch.response * motion.speed, bounce)
         }
     }
 
@@ -1836,7 +1820,7 @@ impl Ui {
         };
         let target = if n < 2 { 0.0 } else { index as f32 / (n - 1) as f32 };
         if let Some(knob) = self.knobs.get_mut(&node) {
-            knob.pos.target = target;
+            knob.go(target);
         }
         if index == selected {
             return None;
@@ -1873,7 +1857,7 @@ impl Ui {
         let moved = knob.release(0.0);
         let dragged_to = knob.projected;
         let now_on = if moved { dragged_to > 0.5 } else { !on };
-        knob.pos.target = if now_on { 1.0 } else { 0.0 };
+        knob.go(if now_on { 1.0 } else { 0.0 });
         if now_on == on {
             return None;
         }
@@ -2293,7 +2277,7 @@ impl Ui {
                 if knob.follow || snap {
                     knob.pos.snap(value);
                 } else {
-                    knob.pos.target = value;
+                    knob.go(value);
                 }
             }
         }
@@ -2815,19 +2799,19 @@ impl Ui {
             WidgetKind::Segmented { selected } => {
                 let held = self.knobs.get(&node);
                 let pos = held.map_or_else(|| self.segment_pos(node, *selected), |k| k.pos.value);
-                let lens = held.map_or(0.0, |k| k.lens.value.clamp(0.0, 1.0));
+                let lens = held.map_or(0.0, |k| k.lens().clamp(0.0, 1.0));
                 if let Some(pill) = self.segment_pill(node, pos) {
                     let surface = theme.color(Paint::Surface);
                     let rest = [surface[0], surface[1], surface[2], SEGMENT_PILL_OPACITY];
                     let rect = Rect { origin: pill.origin * s, size: pill.size * s };
                     let stretch = self.knob_stretch(held, px.size.x);
-                    self.paint_pill(rect, rest, lens, stretch, fade, depth, stacks);
+                    self.paint_pill(rect, rest, lens, stretch, glow_of(held), fade, depth, stacks);
                 }
             }
             WidgetKind::Toggle { on } => {
                 let held = self.knobs.get(&node);
                 let pos = held.map_or(if *on { 1.0 } else { 0.0 }, |k| k.pos.value);
-                let lens = held.map_or(0.0, |k| k.lens.value.clamp(0.0, 1.0));
+                let lens = held.map_or(0.0, |k| k.lens().clamp(0.0, 1.0));
                 // The track blends from grey to the accent with the knob's position.
                 let t = pos.clamp(0.0, 1.0);
                 let off = theme.color(Paint::Label);
@@ -2850,11 +2834,11 @@ impl Ui {
                     origin.y + size.y / 2.0,
                 );
                 let stretch = self.knob_stretch(held, travel);
-                self.paint_knob(center, knob, lens, stretch, fade, depth, true, stacks);
+                self.paint_knob(center, knob, lens, stretch, glow_of(held), fade, depth, true, stacks);
             }
             WidgetKind::Slider { value, line: true } => {
                 let held = self.knobs.get(&node);
-                let lens = held.map_or(0.0, |k| k.lens.value.clamp(0.0, 1.0));
+                let lens = held.map_or(0.0, |k| k.lens().clamp(0.0, 1.0));
                 // Where the knob is (it springs to a clicked place), not only the value.
                 let value = &held.map_or(*value, |k| k.pos.value.clamp(0.0, 1.0));
                 let rest = widget.track.unwrap_or(LINE_SLIDER);
@@ -2871,7 +2855,17 @@ impl Ui {
                     let stretch = self.knob_stretch(held, px.size.x);
                     let center = Vec2::new(px.origin.x + px.size.x * value, y);
                     let side = rest.max(LINE_SLIDER) * LINE_LENS * s;
-                    self.paint_knob(center, Vec2::splat(side), lens, stretch, fade, depth, false, stacks);
+                    self.paint_knob(
+                        center,
+                        Vec2::splat(side),
+                        lens,
+                        stretch,
+                        glow_of(held),
+                        fade,
+                        depth,
+                        false,
+                        stacks,
+                    );
                 }
             }
             WidgetKind::Slider { value, line: false } => {
@@ -2888,14 +2882,24 @@ impl Ui {
                     faded([label[0], label[1], label[2], 0.15]),
                 ));
                 let held = self.knobs.get(&node);
-                let lens = held.map_or(0.0, |k| k.lens.value.clamp(0.0, 1.0));
+                let lens = held.map_or(0.0, |k| k.lens().clamp(0.0, 1.0));
                 // Where the knob is (it springs to a clicked place), not only the value.
                 let value = &held.map_or(*value, |k| k.pos.value.clamp(0.0, 1.0));
                 let filled = Rect { size: Vec2::new(width * value, track_h), ..track };
                 content.quads.push(Quad::fill(filled, track_h / 2.0, faded(theme.color(Paint::Accent))));
                 let stretch = self.knob_stretch(held, width);
                 let center = Vec2::new(px.origin.x + inset + width * value, y);
-                self.paint_knob(center, Vec2::splat(knob), lens, stretch, fade, depth, true, stacks);
+                self.paint_knob(
+                    center,
+                    Vec2::splat(knob),
+                    lens,
+                    stretch,
+                    glow_of(held),
+                    fade,
+                    depth,
+                    true,
+                    stacks,
+                );
             }
         }
 
@@ -3018,14 +3022,13 @@ impl Ui {
         }
     }
 
-    /// How far a held knob's lens stretches along its travel (`travel_px`, physical px): by
-    /// its speed (as before, up to `glass.squash`), and by how far the pointer is pulled past
-    /// the ends of the travel, on the saturating drag curve (up to `glass.drag_stretch_max`,
-    /// a little more for a long lens).
+    /// How far a held knob's lens stretches along its travel (`travel_px`, physical px): the
+    /// kit's own jelly (it stretches with the drag's velocity), and, on top, how far the pointer
+    /// is pulled past the ends of the travel, on the saturating drag curve (up to
+    /// `glass.drag_stretch_max`, a little more for a long lens).
     fn knob_stretch(&self, knob: Option<&knob::Knob>, travel_px: f32) -> f32 {
         let Some(k) = knob else { return 0.0 };
         let glass = &self.theme.config().glass;
-        let by_speed = (k.speed.abs() * LENS_SQUASH).min(self.squash() * LENS_SQUASH_RATIO);
         let over_px = k.over * travel_px / self.scale;
         let by_pull = axion_physics::drag_stretch(
             over_px,
@@ -3033,7 +3036,7 @@ impl Ui {
             (travel_px / self.scale).max(glass.drag_range_min()),
             glass.rubber_band_c(),
         );
-        by_speed.max(by_pull)
+        k.stretch().max(by_pull)
     }
 
     /// A switch or slider knob (physical px): opaque white at rest (a line slider has
@@ -3046,6 +3049,7 @@ impl Ui {
         knob: Vec2,
         lens: f32,
         stretch: f32,
+        glow: f32,
         fade: f32,
         depth: usize,
         rest_knob: bool,
@@ -3069,7 +3073,7 @@ impl Ui {
         }
         let glass = lens * fade;
         if glass > MIN_VISIBLE {
-            let shape = GlassShape::rounded_rect(center, size / 2.0, radius);
+            let shape = GlassShape { glow, ..GlassShape::rounded_rect(center, size / 2.0, radius) };
             stacks[depth + 1].glass.push(GlassItem {
                 level: GlassLevel::Lens,
                 fade: quantize_fade(glass),
@@ -3089,6 +3093,7 @@ impl Ui {
         rest: [f32; 4],
         lens: f32,
         stretch: f32,
+        glow: f32,
         fade: f32,
         depth: usize,
         stacks: &mut [Stack<'_>],
@@ -3109,7 +3114,7 @@ impl Ui {
         }
         let glass = lens * fade;
         if glass > MIN_VISIBLE {
-            let shape = GlassShape::rounded_rect(center, size / 2.0, radius);
+            let shape = GlassShape { glow, ..GlassShape::rounded_rect(center, size / 2.0, radius) };
             stacks[depth + 1].glass.push(GlassItem {
                 level: GlassLevel::Lens,
                 fade: quantize_fade(glass),
@@ -3215,6 +3220,11 @@ impl Press {
         self.held.target = 0.0;
         self.distance.target = 0.0;
     }
+}
+
+/// The press glow of a held knob's lens.
+fn glow_of(knob: Option<&Knob>) -> f32 {
+    knob.map_or(0.0, Knob::glow)
 }
 
 /// A moving knob whose control was removed (see `Ui::retire_knob`).
@@ -4408,7 +4418,7 @@ mod tests {
         let (_, button, _) = row(&mut ui);
         ui.layout();
         assert!(ui.press_target(button).is_none(), "no lens, no swell");
-        assert_eq!(ui.squash(), 0.0);
+        assert_eq!(ui.theme().config().glass.squash(), 0.0);
         assert_eq!(ui.theme().config().glass.group_fillet(), 0.0);
     }
 

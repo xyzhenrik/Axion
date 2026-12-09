@@ -1157,10 +1157,6 @@ pub struct Feel {
     pub hover_pill_scale: f32,
     /// Hover glow as a share (0-1) of the press glow.
     pub hover_glow: f32,
-    /// Switch / slider knob: the lens lifts out of the knob on this spring (`LIFT`) …
-    pub lens_form: BounceSpec,
-    /// … and drops back to a solid knob once the finger lifts (`KNOB_SETTLE`: no wobble).
-    pub lens_settle: BounceSpec,
     /// A dragged glass stretches along the drag and settles back on this spring (`JELLY`).
     pub jelly: BounceSpec,
     /// The dim behind a context menu fades in and out in this long (ms), ease-out.
@@ -1179,8 +1175,6 @@ impl Default for Feel {
             hover_scale: 1.12,
             hover_pill_scale: 1.03,
             hover_glow: 0.45,
-            lens_form: BounceSpec { duration: 0.3, bounce: 0.15 },
-            lens_settle: BounceSpec { duration: 0.18, bounce: 0.0 },
             jelly: BounceSpec { duration: 0.3, bounce: 0.1 },
             dim_ms: 190.0,
         }

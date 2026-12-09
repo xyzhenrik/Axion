@@ -94,6 +94,9 @@ const REMOVED_FEEL_KEYS: &[&str] = &[
     "press_out_ms",
     "lens_in_ms",
     "lens_out_ms",
+    // The knob's lens is the kit's now (`Scene::pointer_down` / `pointer_up`: LIFT, KNOB_SETTLE).
+    "lens_form",
+    "lens_settle",
 ];
 
 /// Drops the removed glass keys; `tint_amount` (the old Transparent <-> Tinted slider) becomes

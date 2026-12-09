@@ -652,6 +652,11 @@ impl Scene {
         self.nodes.get(id).map_or(0.0, |n| n.stretch.value)
     }
 
+    /// How far a lens is lifted out of its knob right now (`0..=1`; 0 when it does not exist).
+    pub fn lift_of(&self, id: GlassId) -> f32 {
+        self.nodes.get(id).map_or(0.0, |n| n.lift.value)
+    }
+
     /// Intensity of the touch glow right now (`0..=1`).
     pub fn touch_intensity(&self) -> f32 {
         self.touch.intensity.value
