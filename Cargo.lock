@@ -633,6 +633,7 @@ dependencies = [
  "axion-extensions",
  "axion-i18n",
  "axion-import",
+ "axion-liquid",
  "axion-media",
  "axion-net",
  "axion-physics",
@@ -670,8 +671,8 @@ dependencies = [
 name = "axion-compositor"
 version = "0.4.1"
 dependencies = [
- "axion-glass",
  "axion-icons",
+ "axion-liquid",
  "bytemuck",
  "glam",
  "glyphon",
@@ -728,17 +729,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "axion-glass"
-version = "0.4.1"
-dependencies = [
- "bytemuck",
- "glam",
- "pollster",
- "tracing",
- "wgpu",
-]
-
-[[package]]
 name = "axion-i18n"
 version = "0.4.1"
 dependencies = [
@@ -762,6 +752,17 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "axion-liquid"
+version = "0.4.1"
+dependencies = [
+ "bytemuck",
+ "glam",
+ "pollster",
+ "slotmap",
+ "wgpu",
 ]
 
 [[package]]
@@ -803,6 +804,7 @@ dependencies = [
 name = "axion-physics"
 version = "0.4.1"
 dependencies = [
+ "axion-liquid",
  "glam",
 ]
 
@@ -866,7 +868,6 @@ version = "0.4.1"
 dependencies = [
  "axion-compositor",
  "axion-config",
- "axion-glass",
  "axion-physics",
  "glam",
  "glyphon",
@@ -2943,8 +2944,6 @@ dependencies = [
 [[package]]
 name = "glyphon"
 version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "faea0bba2b305a172098adfc17f1a34a30282361903957da8c7a51049b4fae7b"
 dependencies = [
  "cosmic-text",
  "etagere",

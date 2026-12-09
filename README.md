@@ -354,7 +354,7 @@ non-rendering crates (`engine`, `shields`, `tabs`, `store`, `config`, `accounts`
 | `axion-app` | The `axion` binary: window, input routing, tabs, chrome (bar and sidebar), settings, player, playlist, wiring. |
 | `axion-engine` | `Engine` trait and the Chromium (CEF) backend: off-screen rendering, dma-buf frames, input, popups, downloads, DevTools. |
 | `axion-compositor` | Builds a frame from layers (page textures, glass, quads, text, icons) and the luminance probe. |
-| `axion-glass` | Liquid Glass: SDF shapes and merging, refraction, blur, specular, WGSL shaders. |
+| `axion-liquid` | Liquid Glass (vendored from liquid-rust): squircle SDF glass, refraction, blur pyramid, springs, WGSL shaders. |
 | `axion-physics` | Springs, drag and fling, rubber-banding, gesture-to-motion mapping. |
 | `axion-ui` | Retained widget tree, `taffy` layout, `glyphon` text, hit-testing, focus and editing. |
 | `axion-config` | Settings schema with design-token defaults, TOML load/save, live reload, keymap. |

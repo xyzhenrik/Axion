@@ -251,6 +251,11 @@ impl LuminanceProbe {
         true
     }
 
+    /// Whether a measurement is in flight (started, not yet collected).
+    pub fn pending(&self) -> bool {
+        self.state.load(Ordering::Acquire) != IDLE
+    }
+
     pub fn latest(&self) -> Option<[f32; 3]> {
         self.latest
     }

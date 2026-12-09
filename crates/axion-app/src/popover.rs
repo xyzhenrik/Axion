@@ -252,7 +252,7 @@ impl Popover {
         ui.set_visible(self.root, true);
         ui.set_popup(self.root, Popup::Open);
         self.find_join(ui, anchor);
-        self.bridge_depth = config.glass.bezel_width.max(0.0);
+        self.bridge_depth = config.glass.material.depth.max(0.0);
         if self.unjoined && anchor.size.max_element() > MENU_FROM_TOP_MIN {
             // A menu of a long element (a context menu): a point at its top edge's middle that
             // grows down and out, the top edge fixed.

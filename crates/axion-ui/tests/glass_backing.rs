@@ -180,11 +180,19 @@ fn glass_panels_keep_their_shadow() {
         return;
     };
     let config = Config::default();
-    let baseline = render(&gpu, None, 0.5);
-    let (ui, origin, size) = button_with(&config, true, Background::Glass(GlassLevel::Regular), None, false);
-    let frame = render(&gpu, Some(&ui), 0.5);
-    let (diff, _) = worst_outside(&frame, &baseline, origin, size, RIM_ALLOWANCE);
-    assert!(diff > 8, "a panel's drop shadow vanished (difference {diff})");
+    // The kit's shadow is deliberately faint (6 % black at this size): what must show is that a
+    // panel casts it and an otherwise identical button does not.
+    let (panel, origin, size) =
+        button_with(&config, true, Background::Glass(GlassLevel::Regular), None, false);
+    let (button, ..) = button_with(&config, true, Background::Glass(GlassLevel::Regular), None, true);
+    let (diff, _) = worst_outside(
+        &render(&gpu, Some(&panel), 0.5),
+        &render(&gpu, Some(&button), 0.5),
+        origin,
+        size,
+        RIM_ALLOWANCE,
+    );
+    assert!(diff >= 1, "a panel's drop shadow vanished (difference {diff})");
 }
 
 /// A glass pill (a control group: a panel without an action, as the Playlist's volume capsule)
@@ -313,14 +321,11 @@ fn glass_button_over_black_is_not_a_grey_disc() {
         return;
     };
     let config = Config::default();
-    // The most a button may lift its backdrop: its tint (the button opacity at the configured
-    // Transparent <-> Tinted amount, of the scheme's glass colour: light grey-white, or the dark
-    // scheme's 0x2C) plus the rim light and rounding. A frosted button, never an opaque plate.
-    let button = axion_ui::Theme::new(&config, false).glass_button_opacity();
-    let allowed = |dark: bool| {
-        let tint_lum = if dark { 44.0 } else { 249.0 };
-        (button * tint_lum).ceil() as i32 + 8
-    };
+    // The most a button may lift its backdrop: what the kit's face of the scheme gives (Apple's
+    // dark face dodges a few levels and pulls toward a dark grey; the light face is white frost
+    // and lifts a black backdrop a good way: a face, not a fill or plate, and nothing of ours
+    // is added to it) plus the rim light. A regression guard against opaque plates.
+    let allowed = |dark: bool| if dark { 48 } else { 150 };
     let mut failures = Vec::new();
     for dark in [true, false] {
         for backdrop in [0.0_f32, 0.06, 0.12] {
@@ -522,4 +527,60 @@ fn a_glass_card_over_a_picture_shows_the_picture() {
         }
     }
     assert!(failures.is_empty(), "the card hides the picture:\n{}", failures.join("\n"));
+}
+
+/// Vibrancy: a light icon with plus-lighter adds to what is below it (brighter than the
+/// backdrop, never darker), a dark icon with plus-darker multiplies it (darker, never brighter),
+/// and a tint of the backdrop stays: the icon is not painted over it.
+#[test]
+fn labels_blend_additively_or_multiplying_over_their_backdrop() {
+    use axion_compositor::{Blend, Content, IconDraw, IconWeight};
+    let Some(gpu) = gpu() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    let empty = Ui::new(Theme::new(&Config::default(), false), 1.0);
+    let mut fonts = empty.fonts();
+    let mut compositor = Compositor::new(&gpu.device, &gpu.queue, FORMAT, &mut fonts);
+    let icon = |color: [f32; 4], blend: Blend| {
+        let rect = axion_compositor::Rect::new(100.0, 60.0, 120.0, 120.0);
+        let icons = vec![IconDraw {
+            icon: axion_compositor::Icon::Plus,
+            weight: IconWeight::Bold,
+            rect,
+            color,
+            rotation: 0.0,
+        }];
+        Layer::Content(Content { icons, blend, ..Default::default() })
+    };
+    let mut frame = |color: [f32; 4], blend: Blend| {
+        let scene = Scene { clear: [0.4, 0.5, 0.6, 1.0], layers: vec![icon(color, blend)] };
+        compositor.render(&scene, &mut fonts, &gpu.target, SIZE);
+        compositor.read_back().map(|(_, _, p)| p).unwrap_or_default()
+    };
+    let (normal_light, lighter) =
+        (frame([0.5, 0.5, 0.5, 1.0], Blend::Normal), frame([0.5, 0.5, 0.5, 1.0], Blend::PlusLighter));
+    let (normal_dark, darker) =
+        (frame([0.5, 0.5, 0.5, 1.0], Blend::Normal), frame([0.5, 0.5, 0.5, 1.0], Blend::PlusDarker));
+    assert_eq!(normal_light.len(), (SIZE.0 * SIZE.1 * 4) as usize);
+    let backdrop = [
+        (0.4_f32 * 255.0).round() as i32,
+        (0.5_f32 * 255.0).round() as i32,
+        (0.6_f32 * 255.0).round() as i32,
+    ];
+    let (mut brighter, mut dimmer) = (0, 0);
+    for i in (0..normal_light.len()).step_by(4) {
+        for c in 0..3 {
+            let (l, d) = (lighter[i + c] as i32, darker[i + c] as i32);
+            assert!(l >= backdrop[c] - 1, "plus-lighter never darkens ({l} < {})", backdrop[c]);
+            assert!(d <= backdrop[c] + 1, "plus-darker never brightens ({d} > {})", backdrop[c]);
+            brighter += i32::from(l > backdrop[c] + 20);
+            dimmer += i32::from(d < backdrop[c] - 20);
+        }
+    }
+    assert!(brighter > 200 && dimmer > 200, "the icon shows: {brighter} brighter, {dimmer} darker");
+    // Plus-lighter over a mid-grey icon colour keeps the backdrop's hue: blue stays the strongest.
+    let centre = ((120 * SIZE.0 + 160) * 4) as usize;
+    assert!(lighter[centre + 2] >= lighter[centre], "hue kept: {:?}", &lighter[centre..centre + 3]);
+    let _ = (normal_dark, normal_light);
 }

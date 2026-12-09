@@ -17,9 +17,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use axion_compositor::glyphon::{self, FontSystem};
-use axion_compositor::{Content, IconDraw, ImageDraw, Layer, Quad, Rect};
+use axion_compositor::{Blend, Content, GlassRole, GlassShape, IconDraw, ImageDraw, Layer, Quad, Rect};
 use axion_config::{Key, Modifiers};
-use axion_glass::{GlassRole, GlassShape};
 use axion_physics::{Animated, Spring};
 use glam::{Mat2, Vec2};
 pub use taffy;
@@ -171,15 +170,25 @@ pub struct Ui {
     // font system mutably) can coexist.
     fonts: RefCell<FontSystem>,
     theme: Theme,
-    /// The theme in dark, for planes that are always dark (see `set_plane_dark`).
+    /// The theme in dark, for planes that are always dark (see `set_plane_dark`) and glass over
+    /// dark content (see `Ui::set_backdrop`).
     dark_theme: Theme,
+    /// … and in light, for glass over light content under a dark scheme.
+    light_theme: Theme,
     dark_planes: HashSet<NodeId>,
     /// Nodes that take up screen space other floating things keep clear of (see `claim_space`).
     space_claims: Vec<NodeId>,
     /// Where a claiming node is heading (a popover still growing): its area counts in full at once.
     claim_targets: HashMap<NodeId, Rect>,
-    /// Set while painting a dark plane.
-    painting_dark: Cell<bool>,
+    /// The scheme the subtree being painted is in: the theme's, or forced by a dark plane or by
+    /// the face of the adaptive glass it lies on.
+    painting: Cell<Scheme>,
+    /// Set inside a dark plane: its scheme is not up to the glass faces.
+    plane_forced: Cell<bool>,
+    /// What lies behind the glass, as the compositor measured it (see `Ui::set_backdrop`).
+    backdrop: Option<Vec<f32>>,
+    /// The face each adaptive glass showed in the last paint (`true`: light), for hysteresis.
+    faces: RefCell<HashMap<NodeId, bool>>,
     /// The last merge group id handed out (`Ui::new_merge_group`).
     last_group: u32,
     /// Popup layers (`Widget::popup`) and glass sheets (`Widget::popup_cover`) that were added;
@@ -238,10 +247,14 @@ impl Ui {
             root,
             fonts: RefCell::new(FontSystem::new()),
             dark_theme: Theme::new(theme.config(), true),
+            light_theme: Theme::new(theme.config(), false),
             dark_planes: HashSet::new(),
             space_claims: Vec::new(),
             claim_targets: HashMap::new(),
-            painting_dark: Cell::new(false),
+            painting: Cell::new(Scheme::Default),
+            plane_forced: Cell::new(false),
+            backdrop: None,
+            faces: RefCell::new(HashMap::new()),
             last_group: 0,
             popups: Vec::new(),
             sheets: Vec::new(),
@@ -286,6 +299,7 @@ impl Ui {
         let text_changed =
             theme.font_family() != self.theme.font_family() || theme.text_scale() != self.theme.text_scale();
         self.dark_theme = Theme::new(theme.config(), true);
+        self.light_theme = Theme::new(theme.config(), false);
         self.theme = theme;
         if text_changed {
             self.reshape_all();
@@ -314,7 +328,115 @@ impl Ui {
     }
 
     fn paint_theme(&self) -> &Theme {
-        if self.painting_dark.get() { &self.dark_theme } else { &self.theme }
+        self.theme_of(self.painting.get())
+    }
+
+    fn theme_of(&self, scheme: Scheme) -> &Theme {
+        match scheme {
+            Scheme::Default => &self.theme,
+            Scheme::Dark => &self.dark_theme,
+            Scheme::Light => &self.light_theme,
+        }
+    }
+
+    /// Hands in what lies behind the glass: the compositor's grid of `BACKDROP_CELLS`² sRGB
+    /// luminances over the whole window (see `Compositor::backdrop`). Adaptive glass (small
+    /// glass flips light or dark with the content behind it, `glass.adapt_to_content`) paints
+    /// its labels and icons in the scheme of the face it shows. Returns whether the grid
+    /// changed enough to matter (a face may have flipped): the host repaints then.
+    pub fn set_backdrop(&mut self, grid: Option<&[f32]>) -> bool {
+        let changed = match (&self.backdrop, grid) {
+            (None, None) => false,
+            (Some(old), Some(new)) => {
+                old.len() != new.len() || old.iter().zip(new).any(|(a, b)| (a - b).abs() > BACKDROP_STEP)
+            }
+            _ => true,
+        };
+        if changed {
+            self.backdrop = grid.map(<[f32]>::to_vec);
+            if grid.is_none() {
+                self.faces.borrow_mut().clear();
+            }
+        }
+        changed
+    }
+
+    /// The luminance behind `rect` (logical px): the mean of the measured cells it covers, which
+    /// is what the glass's own face choice looks at (a pyramid level about as wide as the glass
+    /// is thick), not a wider area that would pull in a bright page next to a dark bar.
+    fn backdrop_over(&self, rect: Rect) -> Option<f32> {
+        let grid = self.backdrop.as_deref()?;
+        let n = (grid.len() as f32).sqrt() as usize;
+        if n == 0 || n * n != grid.len() || self.size.x <= 0.0 || self.size.y <= 0.0 {
+            return None;
+        }
+        let cell = |v: f32, extent: f32| ((v / extent * n as f32).floor() as i64).clamp(0, n as i64 - 1);
+        let (x0, x1) = (cell(rect.origin.x, self.size.x), cell(rect.origin.x + rect.size.x, self.size.x));
+        let (y0, y1) = (cell(rect.origin.y, self.size.y), cell(rect.origin.y + rect.size.y, self.size.y));
+        let (mut sum, mut count) = (0.0, 0.0);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                sum += grid[y as usize * n + x as usize];
+                count += 1.0;
+            }
+        }
+        Some(sum / count)
+    }
+
+    /// Which vibrancy content a label or icon in `paint` on stack `depth` joins: over glass
+    /// (`depth` > 0), ink in the theme's own label colours blends with it instead of covering
+    /// it: the scheme's light ink is added (plus-lighter), its dark ink multiplied (plus-darker).
+    /// Fixed and accent colours, and anything off glass, paint normally.
+    fn ink_of(&self, paint: Paint, depth: usize) -> Option<Ink> {
+        let theme = self.paint_theme();
+        if depth == 0 || !theme.config().glass.vibrancy || theme.flat() {
+            return None;
+        }
+        match paint {
+            Paint::Label | Paint::Secondary => Some(if theme.dark { Ink::Light } else { Ink::Dark }),
+            _ => None,
+        }
+    }
+
+    /// The scheme the labels on `node`'s glass are painted in, when the glass adapts to what is
+    /// behind it: the face the compositor's shader shows there (`Material::face_lightness`).
+    /// `None` leaves the subtree in the scheme it is in.
+    fn adaptive_scheme(&self, node: NodeId, depth: usize) -> Option<Scheme> {
+        // Glass on glass sees the glass below it, not the page: it keeps that glass's face.
+        if depth > 0 {
+            return None;
+        }
+        let widget = self.widget(node)?;
+        let level = match widget.background {
+            Background::Glass(level) if !widget.bridge && level != GlassLevel::Lens => level,
+            _ => return None,
+        };
+        let theme = self.paint_theme();
+        let glass = &theme.config().glass;
+        if !glass.adapt_to_content || theme.flat() || self.plane_forced.get() || glass.reduce_transparency {
+            return None;
+        }
+        let frame = widget.visual_frame.unwrap_or(widget.frame);
+        let luma = self.backdrop_over(frame)?;
+        let params = theme.glass(level, self.scale);
+        // Hysteresis: a glass keeps its face until the backdrop is `glass.face_hysteresis` past the
+        // flip point on the other side, so content hovering around it (video) doesn't flicker.
+        let hysteresis = glass.face_hysteresis.max(0.0);
+        let mut faces = self.faces.borrow_mut();
+        let biased = match faces.get(&node) {
+            Some(true) => luma + hysteresis,
+            Some(false) => luma - hysteresis,
+            None => luma,
+        };
+        let light =
+            params.material.face_lightness(frame.size.min_element(), &params.appearance(), biased) >= 0.5;
+        faces.insert(node, light);
+        drop(faces);
+        Some(if light == self.theme.dark {
+            if light { Scheme::Light } else { Scheme::Dark }
+        } else {
+            Scheme::Default
+        })
     }
 
     /// Window size in logical pixels and the scale factor to physical pixels.
@@ -804,7 +926,7 @@ impl Ui {
     }
 
     /// The group's shape-level form for painting (physical px; flat mode: no fillet at all).
-    fn shape_group(&self, widget: &Widget) -> Option<axion_glass::MergeGroup> {
+    fn shape_group(&self, widget: &Widget) -> Option<axion_compositor::MergeGroup> {
         let group = widget.merge_group?;
         let glass = &self.theme.config().glass;
         let fillet = match group.fillet {
@@ -813,7 +935,7 @@ impl Ui {
             Fillet::Lens => glass.lens_fillet(),
             Fillet::Px(px) => px,
         };
-        Some(axion_glass::MergeGroup { id: group.id, fillet: fillet * self.scale })
+        Some(axion_compositor::MergeGroup { id: group.id, fillet: fillet * self.scale })
     }
 
     pub fn set_visual_frame(&mut self, node: NodeId, frame: Option<Rect>) {
@@ -1618,8 +1740,10 @@ impl Ui {
         let (lens_in, lens_out) = if self.theme.config().glass.reduce_motion {
             (spring, spring)
         } else {
-            let critical = |ms: f32| Spring::new(axion_config::Feel::response_for(ms) * speed, 1.0);
-            (critical(feel.lens_in_ms), critical(feel.lens_out_ms))
+            let kit = |spec: axion_config::BounceSpec| {
+                Spring::from_duration_bounce(spec.duration * speed, spec.bounce)
+            };
+            (kit(feel.lens_form), kit(feel.lens_settle))
         };
         let knob = self.knobs.entry(node).or_insert_with(|| Knob::new(pos, spring));
         knob.lens_in = lens_in;
@@ -1937,11 +2061,12 @@ impl Ui {
         }
         let Some((glass, _)) = self.press_target(node) else { return };
         let out = self.press_out_spring();
+        let jelly = self.jelly_spring();
         if let Some(press) = self.press_scale.get_mut(&glass)
             && !press.releasing
         {
             press.release();
-            press.set_spring(out);
+            press.set_spring(out, jelly);
         }
     }
 
@@ -2009,13 +2134,14 @@ impl Ui {
     fn release_press(&mut self, node: NodeId) {
         let hold = self.theme.config().motion.tap_hold.max(0.0);
         let out = self.press_out_spring();
+        let jelly = self.jelly_spring();
         if let Some(press) = self.press_scale.get_mut(&node) {
             if press.held_for < hold && !self.theme.config().glass.reduce_motion {
                 // A tap, over within a frame or two: the swell is shown first (see `animate`).
                 press.releasing = true;
             } else {
                 press.release();
-                press.set_spring(out);
+                press.set_spring(out, jelly);
             }
         }
     }
@@ -2088,27 +2214,43 @@ impl Ui {
         rounded_contains(frame, radius, p).then_some((within, frame, radius, widget.glass_density))
     }
 
-    /// The spring of the swell of a pressed round button (`pill`: false) or a held pill: critically
-    /// damped, arriving in `motion.feel.press_in_ms` / `hold_pill_ms` (measured on iPadOS 26).
+    /// A kit spring (`motion.feel.*`: duration and bounce) at the configured speed.
+    fn kit_spring(&self, spec: axion_config::BounceSpec) -> Spring {
+        Spring::from_duration_bounce(spec.duration * self.theme.config().motion.speed, spec.bounce)
+    }
+
+    /// The spring of the swell of a pressed round button (`round`) or a held pill: the kit's
+    /// `PRESS_DOWN` (`motion.feel.press_down`), or the slow creep of `hold_pill_ms` (measured on
+    /// iPadOS 26) for a pill.
     fn press_in_spring(&self, round: bool) -> Spring {
         if self.theme.config().glass.reduce_motion {
             return Spring::new(0.15, 1.0);
         }
         let feel = &self.theme.config().motion.feel;
-        let ms = if round { feel.press_in_ms } else { feel.hold_pill_ms };
-        Spring::new(axion_config::Feel::response_for(ms) * self.theme.config().motion.speed, 1.0)
+        if round {
+            return self.kit_spring(feel.press_down);
+        }
+        Spring::new(
+            axion_config::Feel::response_for(feel.hold_pill_ms) * self.theme.config().motion.speed,
+            1.0,
+        )
     }
 
-    /// The spring back to rest after a press, `motion.feel.press_out_ms`, no overshoot.
+    /// The spring back to rest after a press: the kit's `PRESS_RELEASE`, with its little bounce
+    /// (`motion.feel.press_release`).
     fn press_out_spring(&self) -> Spring {
         if self.theme.config().glass.reduce_motion {
             return Spring::new(0.15, 1.0);
         }
-        let feel = &self.theme.config().motion.feel;
-        Spring::new(
-            axion_config::Feel::response_for(feel.press_out_ms) * self.theme.config().motion.speed,
-            1.0,
-        )
+        self.kit_spring(self.theme.config().motion.feel.press_release)
+    }
+
+    /// The spring a stretched glass settles back on: the kit's `JELLY`.
+    fn jelly_spring(&self) -> Spring {
+        if self.theme.config().glass.reduce_motion {
+            return Spring::new(0.15, 1.0);
+        }
+        self.kit_spring(self.theme.config().motion.feel.jelly)
     }
 
     /// How far held glass follows the pointer at most (logical px).
@@ -2121,11 +2263,12 @@ impl Ui {
         self.update_covers(dt);
         let hold = self.theme.config().motion.tap_hold.max(0.0);
         let out = self.press_out_spring();
+        let jelly = self.jelly_spring();
         self.press_scale.retain(|_, press| {
             press.held_for += dt;
             if press.releasing && press.held_for >= hold {
                 press.release();
-                press.set_spring(out);
+                press.set_spring(out, jelly);
             }
             press.scale.step(dt);
             press.offset.step(dt);
@@ -2169,10 +2312,11 @@ impl Ui {
         // before the next one, so later planes cover earlier ones — including their text.
         for plane in self.tree.children(self.root).unwrap_or_default() {
             let mut stacks: Vec<Stack<'a>> = Vec::new();
-            self.painting_dark.set(self.dark_planes.contains(&plane));
+            self.painting.set(Scheme::Default);
+            self.plane_forced.set(false);
             self.paint_node(plane, 0, 1.0, 1.0, &mut stacks);
             self.flush(stacks, layers);
-            self.painting_dark.set(false);
+            self.painting.set(Scheme::Default);
         }
     }
 
@@ -2184,49 +2328,62 @@ impl Ui {
         for stack in stacks {
             let mut groups: Vec<GlassPass> = Vec::new();
             for item in &stack.glass {
-                let key = (item.level, item.fade, item.tint, item.dark);
+                let key = (item.level, item.fade, item.tint, item.scheme);
                 if !groups.contains(&key) {
                     groups.push(key);
                 }
             }
-            groups.sort_by_key(|(level, fade, tint, dark)| {
-                (*level as u8, (fade * GLASS_FADE_STEPS) as u32, tint.is_some(), *dark)
+            groups.sort_by_key(|(level, fade, tint, scheme)| {
+                (*level as u8, (fade * GLASS_FADE_STEPS) as u32, tint.is_some(), *scheme as u8)
             });
-            for (level, fade, tint, dark) in groups {
-                let theme = if dark { &self.dark_theme } else { &self.theme };
+            for (level, fade, tint, scheme) in groups {
+                let theme = self.theme_of(scheme);
                 let shapes: Vec<GlassShape> = stack
                     .glass
                     .iter()
-                    .filter(|g| g.level == level && g.fade == fade && g.tint == tint && g.dark == dark)
-                    .map(|g| {
-                        let mut shape = g.shape;
-                        if let Some(opacity) = &mut shape.tint_opacity {
-                            *opacity *= fade;
-                        }
-                        shape
-                    })
+                    .filter(|g| g.level == level && g.fade == fade && g.tint == tint && g.scheme == scheme)
+                    .map(|g| g.shape)
                     .collect();
                 let mut params = theme.glass(level, s);
                 if let Some(tint) = tint {
+                    // The kit's `Glass.regular.tint(colour)`: the primary action, stained glass.
                     let glass = theme.tinted_glass(tint).0;
-                    params.tint = [glass[0], glass[1], glass[2], theme.tinted_opacity()];
-                    params.rim *= theme.tinted_rim();
+                    params.material = params.material.tint(axion_compositor::axion_liquid::Color {
+                        r: glass[0],
+                        g: glass[1],
+                        b: glass[2],
+                        a: theme.config().glass.tinted_opacity.clamp(0.0, 1.0),
+                    });
                 }
-                if fade < 1.0 {
-                    // Fading glass loses blur, tint, refraction and light together.
-                    params.blur_radius *= fade;
-                    params.tint[3] *= fade;
-                    params.refraction *= fade;
-                    params.dispersion *= fade;
-                    params.rim *= fade;
-                    params.shadow *= fade;
-                }
+                // Fading glass loses lensing, tone, tint, light and shadow together.
+                params.presence = fade;
                 layers.push(Layer::Glass { shapes, params });
             }
-            if !stack.content.is_empty() {
-                layers.push(Layer::Content(stack.content));
+            let have_glass = !stack.glass.is_empty();
+            let Stack { mut content, light_ink, dark_ink, after, .. } = stack;
+            // Vibrancy only over glass this stack really draws: elsewhere (a flat card, a sheet
+            // gone solid) the ink is ordinary content.
+            let inks = [(light_ink, Blend::PlusLighter), (dark_ink, Blend::PlusDarker)];
+            if have_glass {
+                if !content.is_empty() {
+                    layers.push(Layer::Content(content));
+                }
+                for (mut ink, blend) in inks {
+                    if !ink.is_empty() {
+                        ink.blend = blend;
+                        layers.push(Layer::Content(ink));
+                    }
+                }
+            } else {
+                for (ink, _) in inks {
+                    content.icons.extend(ink.icons);
+                    content.text.extend(ink.text);
+                }
+                if !content.is_empty() {
+                    layers.push(Layer::Content(content));
+                }
             }
-            layers.extend(stack.after);
+            layers.extend(after);
         }
     }
 
@@ -2242,9 +2399,14 @@ impl Ui {
     ) {
         // A dark plane may also be nested (the Playlist's black video area): its whole subtree
         // paints in the dark scheme.
-        let outer = self.painting_dark.get();
+        let (outer, outer_forced) = (self.painting.get(), self.plane_forced.get());
         if self.dark_planes.contains(&node) {
-            self.painting_dark.set(true);
+            self.painting.set(Scheme::Dark);
+            self.plane_forced.set(true);
+        } else if let Some(scheme) = self.adaptive_scheme(node, depth) {
+            // Adaptive glass over content of the other lightness: it shows the other face, and
+            // its labels and icons are drawn in that face's scheme.
+            self.painting.set(scheme);
         }
         // A glass sheet under a popup is turning into a solid card, and so is the glass in it;
         // a popup inside the sheet (a dropdown) is glass of its own again.
@@ -2258,7 +2420,8 @@ impl Ui {
         }
         self.paint_node_inner(node, depth, inherited_alpha, inherited_fade, stacks);
         self.covering.set(outer_cover);
-        self.painting_dark.set(outer);
+        self.painting.set(outer);
+        self.plane_forced.set(outer_forced);
     }
 
     /// `glass.sheet_under_popup` is `solid` and there is glass to turn (not flat mode).
@@ -2422,7 +2585,6 @@ impl Ui {
                     _ => unreachable!("matched above"),
                 };
                 let mut shape = GlassShape::rounded_rect(bg_px.center(), bg_px.size * 0.5, bg_radius);
-                shape.tint_opacity = glass_tint_opacity(widget, theme);
                 shape.shadow = glass_shadow(widget, theme);
                 // Glass only connects with the members of its own merge group; every other
                 // shape is a drop of its own, however close its neighbours are.
@@ -2447,7 +2609,7 @@ impl Ui {
                         fade: quantize_fade(glass_fade),
                         tint,
                         shape,
-                        dark: self.painting_dark.get(),
+                        scheme: self.painting.get(),
                     });
                 }
                 // Everything this glass owns that sits behind its content (its backing plate, the
@@ -2541,7 +2703,6 @@ impl Ui {
                     );
                     shape.stretch = xf.stretch;
                     shape.stretch_angle = xf.angle;
-                    shape.tint_opacity = glass_tint_opacity(glass, theme);
                     shape.shadow = glass_shadow(glass, theme);
                     shape.glow = lens_glow.unwrap_or(0.0);
                     stacks[depth].glass.push(GlassItem {
@@ -2549,7 +2710,7 @@ impl Ui {
                         fade: quantize_fade(fade),
                         tint,
                         shape,
-                        dark: self.painting_dark.get(),
+                        scheme: self.painting.get(),
                     });
                 }
             }
@@ -2607,20 +2768,30 @@ impl Ui {
                 color[3] *= alpha;
                 let (_, h) = measure(&label.buffer);
                 let top = px.origin.y + ((px.size.y - h) / 2.0).max(0.0);
-                content.text.push(text_area(&label.buffer, px.origin.x, top, px, color));
+                let area = text_area(&label.buffer, px.origin.x, top, px, color);
+                match self.ink_of(label.paint, child_depth) {
+                    Some(Ink::Light) => stacks[child_depth].light_ink.text.push(area),
+                    Some(Ink::Dark) => stacks[child_depth].dark_ink.text.push(area),
+                    None => content.text.push(area),
+                }
             }
             WidgetKind::Icon { icon, weight, size, paint } => {
                 let mut color = theme.color(*paint);
                 color[3] *= alpha;
                 let side = size * s;
                 let origin = (px.center() - Vec2::splat(side / 2.0)).round();
-                content.icons.push(IconDraw {
+                let draw = IconDraw {
                     icon: *icon,
                     weight: theme.icon_weight(*weight),
                     rect: Rect { origin, size: Vec2::splat(side) },
                     color,
                     rotation: widget.rotation,
-                });
+                };
+                match self.ink_of(*paint, child_depth) {
+                    Some(Ink::Light) => stacks[child_depth].light_ink.icons.push(draw),
+                    Some(Ink::Dark) => stacks[child_depth].dark_ink.icons.push(draw),
+                    None => content.icons.push(draw),
+                }
             }
             WidgetKind::Progress { value, paint } => {
                 if *value > 0.0 && *value < 1.0 {
@@ -2904,7 +3075,7 @@ impl Ui {
                 fade: quantize_fade(glass),
                 tint: None,
                 shape,
-                dark: self.painting_dark.get(),
+                scheme: self.painting.get(),
             });
         }
     }
@@ -2944,7 +3115,7 @@ impl Ui {
                 fade: quantize_fade(glass),
                 tint: None,
                 shape,
-                dark: self.painting_dark.get(),
+                scheme: self.painting.get(),
             });
         }
     }
@@ -2995,6 +3166,11 @@ impl Ui {
 #[derive(Default)]
 struct Stack<'a> {
     content: Content<'a>,
+    /// Labels and icons in the scheme's light ink on this stack's glass (drawn plus-lighter) and
+    /// in its dark ink (plus-darker): vibrancy, see `glass.vibrancy`. Merged back into
+    /// `content` when the stack has no glass of its own (a flat card, a solid sheet).
+    light_ink: Content<'a>,
+    dark_ink: Content<'a>,
     glass: Vec<GlassItem>,
     /// Layers of clipped subtrees on this stack, drawn after its content.
     after: Vec<Layer<'a>>,
@@ -3024,11 +3200,11 @@ struct Press {
 
 impl Press {
     /// The spring everything moves on from now on.
-    fn set_spring(&mut self, spring: Spring) {
+    fn set_spring(&mut self, spring: Spring, jelly: Spring) {
         self.scale.spring = spring;
         self.offset.spring = spring;
         self.held.spring = spring;
-        self.distance.spring = spring;
+        self.distance.spring = jelly;
     }
 
     /// Everything springs back to rest.
@@ -3054,12 +3230,34 @@ struct GlassItem {
     /// A strong tint colour (tinted glass), instead of the level's own.
     tint: Option<[f32; 4]>,
     shape: GlassShape,
-    /// Painted in the dark scheme (a dark plane, see `Ui::set_plane_dark`).
-    dark: bool,
+    /// The scheme it is painted in (a dark plane, see `Ui::set_plane_dark`, or the face of
+    /// adaptive glass, see `Ui::set_backdrop`).
+    scheme: Scheme,
 }
 
-/// What glass is drawn together in one pass: level, fade, tint, dark scheme.
-type GlassPass = (GlassLevel, f32, Option<[f32; 4]>, bool);
+/// What glass is drawn together in one pass: level, fade, tint, scheme.
+type GlassPass = (GlassLevel, f32, Option<[f32; 4]>, Scheme);
+
+/// Ink that blends with the glass under it (see `Ui::ink_of`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ink {
+    Light,
+    Dark,
+}
+
+/// The scheme a subtree is painted in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scheme {
+    /// The UI's theme.
+    Default,
+    /// Dark, whatever the theme is.
+    Dark,
+    /// Light, whatever the theme is.
+    Light,
+}
+
+/// A change of a backdrop luminance smaller than this does not repaint (about one 8-bit step).
+const BACKDROP_STEP: f32 = 1.0 / 128.0;
 
 /// The press transform of held glass (physical px).
 struct PressXf {
@@ -3134,10 +3332,19 @@ struct Mark {
     after: usize,
     /// Glass shapes of the pass (see `glass_marks`: taken after the node's own shape).
     glass: usize,
+    /// Icons and text already in the stack's light-ink and dark-ink contents.
+    light: (usize, usize),
+    dark: (usize, usize),
 }
 
 impl Mark {
-    const NONE: Mark = Mark { quads: 0, images: 0, icons: 0, text: 0, after: 0, glass: 0 };
+    const NONE: Mark =
+        Mark { quads: 0, images: 0, icons: 0, text: 0, after: 0, glass: 0, light: (0, 0), dark: (0, 0) };
+
+    /// The mark of a light-ink or dark-ink content: only icons and text.
+    fn ink((icons, text): (usize, usize)) -> Mark {
+        Mark { icons, text, ..Mark::NONE }
+    }
 }
 
 fn marks(stacks: &[Stack<'_>]) -> Vec<Mark> {
@@ -3150,6 +3357,8 @@ fn marks(stacks: &[Stack<'_>]) -> Vec<Mark> {
             text: s.content.text.len(),
             after: s.after.len(),
             glass: s.glass.len(),
+            light: (s.light_ink.icons.len(), s.light_ink.text.len()),
+            dark: (s.dark_ink.icons.len(), s.dark_ink.text.len()),
         })
         .collect()
 }
@@ -3176,6 +3385,8 @@ fn transform_since(
             }
         }
         transform_content(&mut stack.content, m, xf);
+        transform_content(&mut stack.light_ink, &Mark::ink(m.light), xf);
+        transform_content(&mut stack.dark_ink, &Mark::ink(m.dark), xf);
         for layer in stack.after.iter_mut().skip(m.after) {
             match layer {
                 Layer::Content(c) => {
@@ -3226,17 +3437,6 @@ fn transform_content(c: &mut Content<'_>, m: &Mark, xf: &PressXf) {
             bottom: br.y.ceil() as i32,
         };
     }
-}
-
-/// The tint strength of a glass widget's shape: its own density if it has one, else the
-/// button strength for a button (a widget with an action) so a glass button is pure refractive
-/// glass without a grey plate (tinted primary buttons excepted), else `None` (the pass's level strength).
-fn glass_tint_opacity(widget: &Widget, theme: &Theme) -> Option<f32> {
-    widget.glass_density.map(|l| theme.glass_opacity(l)).or_else(|| {
-        // A tinted (primary) button keeps its level's strength: the colour is its point.
-        ((widget.action.is_some() || widget.button_tint) && matches!(widget.background, Background::Glass(_)))
-            .then(|| theme.glass_button_opacity())
-    })
 }
 
 /// How much of the pass's drop shadow a glass widget's shape casts: all of it for a panel, only
@@ -3480,7 +3680,8 @@ mod tests {
                 let ground = theme.color(Paint::Ground);
                 // What a row lies on: the sidebar/bar glass (near-opaque tint over the ground).
                 let glass = theme.glass(GlassLevel::Regular, 1.0);
-                let panel = over(glass.tint, glass.tint[3].max(0.94), [ground[0], ground[1], ground[2]]);
+                let _ = glass;
+                let panel = [ground[0], ground[1], ground[2]];
                 let mut surfaces = vec![
                     ("rest", panel),
                     ("hover", over(label, HOVER_ALPHA, panel)),
@@ -3489,7 +3690,9 @@ mod tests {
                     ("selected+hover", over(label, HOVER_ALPHA, over(surface, 0.7, panel))),
                 ];
                 if reduce {
-                    let lens = theme.glass(GlassLevel::Lens, 1.0).tint;
+                    let tint =
+                        theme.glass(GlassLevel::Lens, 1.0).material.tint.expect("a reduced lens is tinted");
+                    let lens = [tint.r, tint.g, tint.b, tint.a];
                     // A see-through highlight over the label it lies on: the label's own colour
                     // must stay legible on it (the lens never hides what it lies over).
                     assert!(lens[3] < 0.5, "a see-through lens");
@@ -3516,19 +3719,14 @@ mod tests {
         let primary = Widget::container()
             .with_action(ActionId(1))
             .with_background(Background::TintedGlass(GlassLevel::Thin, Paint::Accent));
-        // A panel keeps its level's strength, a glass button is far clearer, a primary button
-        // keeps its colour; none of them has a fill of its own.
-        assert_eq!(glass_tint_opacity(&panel, &theme), None);
-        // A button is clear glass at the Transparent end and a light frost (never a plate: far
-        // less than a panel) at the default Tinted-leaning amount.
-        let mut config = axion_config::Config::default();
-        config.glass.tint_amount = 0.0;
-        let clear_theme = Theme::new(&config, false);
-        let clear = glass_tint_opacity(&button, &clear_theme).expect("button strength");
-        assert!(clear <= 0.1 && clear < clear_theme.glass_opacity(GlassLevel::Thin) / 3.0);
-        let frosted = glass_tint_opacity(&button, &theme).expect("button strength");
-        assert!(frosted < theme.glass_opacity(GlassLevel::Thin) * 0.65, "{frosted}");
-        assert_eq!(glass_tint_opacity(&primary, &theme), None);
+        // Plain glass of every level is the kit's untinted material: no colour, no fill. Only the
+        // primary button is stained glass, and no button casts a shadow plate around itself.
+        for level in [GlassLevel::Thin, GlassLevel::Regular, GlassLevel::Thick] {
+            assert_eq!(theme.glass(level, 1.0).material.tint, None);
+        }
+        assert_eq!(glass_shadow(&panel, &theme), 1.0);
+        assert_eq!(glass_shadow(&button, &theme), 0.0);
+        assert_eq!(glass_shadow(&primary, &theme), 0.0);
         for w in [&button, &primary] {
             assert!(matches!(w.background, Background::Glass(_) | Background::TintedGlass(..)));
         }
@@ -5281,7 +5479,7 @@ mod tests {
 
     #[test]
     fn merge_violations_finds_a_group_split_over_passes() {
-        let group = Some(axion_glass::MergeGroup { id: 4, fillet: 10.0 });
+        let group = Some(axion_compositor::MergeGroup { id: 4, fillet: 10.0 });
         let shape = |x: f32| GlassShape { group, ..GlassShape::circle(Vec2::new(x, 50.0), 20.0) };
         let glass = |shapes: Vec<GlassShape>| Layer::Glass { shapes, params: Default::default() };
         let together = vec![glass(vec![shape(10.0), shape(60.0)])];
@@ -5327,7 +5525,7 @@ mod tests {
     }
 
     #[test]
-    fn a_round_button_grows_on_hover_swells_on_press_and_never_overshoots() {
+    fn a_round_button_grows_on_hover_and_swells_on_press_without_overshooting_on_the_way_in() {
         let feel = axion_config::Config::default().motion.feel;
         let mut ui = ui();
         glass_button(&mut ui, 40.0, false);
@@ -5341,18 +5539,20 @@ mod tests {
         assert!(glow > 0.0, "the glass brightens on hover");
         ui.handle(UiInput::PointerDown);
         let mut peak: f32 = 0.0;
-        let mut at_95ms = 0.0;
+        let mut at_down = 0.0;
+        // The kit's `PRESS_DOWN` lasts `press_down.duration`: the swell has arrived by then.
+        let down_frame = (feel.press_down.duration * 120.0).ceil() as usize;
         for i in 1..=120 {
             ui.animate(1.0 / 120.0);
             let scale = glass_and_icons(&ui).0[0].half_size.x / 20.0;
             peak = peak.max(scale);
-            if i == 12 {
-                at_95ms = scale;
+            if i == down_frame {
+                at_down = scale;
             }
         }
-        // x1.38 within ~95 ms, never past it (critically damped: no overshoot).
+        // x1.38 within the press-down time, never past it (no bounce on the way in).
         assert!(peak <= feel.press_round_scale + 0.005, "overshoot: {peak}");
-        assert!(at_95ms > 1.0 + (feel.press_round_scale - 1.0) * 0.9, "{at_95ms}");
+        assert!(at_down > 1.0 + (feel.press_round_scale - 1.0) * 0.9, "{at_down}");
         ui.handle(UiInput::PointerUp);
         for _ in 0..120 {
             ui.animate(1.0 / 120.0);
@@ -5382,5 +5582,132 @@ mod tests {
         assert!(
             grown > 1.04 && grown <= axion_config::Config::default().motion.feel.press_pill_scale + 0.005
         );
+    }
+
+    /// Whether the glass button's layer is painted in the dark scheme.
+    fn button_is_dark(theme_dark: bool, adapt: bool, backdrop: Option<f32>) -> bool {
+        let mut config = axion_config::Config::default();
+        config.glass.adapt_to_content = adapt;
+        let mut ui = Ui::new(Theme::new(&config, theme_dark), 1.0);
+        ui.set_viewport(Vec2::new(800.0, 600.0), 1.0);
+        glass_button(&mut ui, 40.0, false);
+        let grid = backdrop.map(|v| vec![v; 32 * 32]);
+        ui.set_backdrop(grid.as_deref());
+        let mut layers = Vec::new();
+        ui.paint(&mut layers);
+        layers
+            .iter()
+            .find_map(|l| if let Layer::Glass { params, .. } = l { Some(params.dark) } else { None })
+            .expect("a glass layer")
+    }
+
+    #[test]
+    fn small_glass_paints_its_labels_in_the_scheme_of_the_face_it_shows() {
+        // Dark content under a light chrome: the glass shows its dark face, so its labels and
+        // icons are painted dark-scheme (light); the other way round likewise.
+        assert!(button_is_dark(false, true, Some(0.05)));
+        assert!(!button_is_dark(false, true, Some(0.9)));
+        assert!(!button_is_dark(true, true, Some(0.9)));
+        assert!(button_is_dark(true, true, Some(0.05)));
+        // Without a measurement, or when adapting is off, the scheme is the theme's.
+        for dark in [false, true] {
+            assert_eq!(button_is_dark(dark, true, None), dark);
+            assert_eq!(button_is_dark(dark, false, Some(0.05)), dark);
+            assert_eq!(button_is_dark(dark, false, Some(0.9)), dark);
+        }
+    }
+
+    #[test]
+    fn a_new_measurement_asks_for_a_repaint_only_when_it_differs() {
+        let mut ui = ui();
+        let flat = vec![0.5; 32 * 32];
+        assert!(ui.set_backdrop(Some(&flat)));
+        assert!(!ui.set_backdrop(Some(&flat)));
+        let mut nearly = flat.clone();
+        nearly[0] += 0.001;
+        assert!(!ui.set_backdrop(Some(&nearly)), "below one 8-bit step");
+        nearly[0] += 0.2;
+        assert!(ui.set_backdrop(Some(&nearly)));
+        assert!(ui.set_backdrop(None));
+    }
+
+    /// The blend of every content layer that holds an icon, in drawing order.
+    fn icon_blends(
+        mut config: axion_config::Config,
+        dark: bool,
+        tweak: impl Fn(&mut axion_config::Config),
+    ) -> Vec<Blend> {
+        tweak(&mut config);
+        let mut ui = Ui::new(Theme::new(&config, dark), 1.0);
+        ui.set_viewport(Vec2::new(800.0, 600.0), 1.0);
+        let button = glass_button(&mut ui, 60.0, false);
+        ui.add(button, Widget::icon(axion_compositor::Icon::Plus, 20.0), Style::default());
+        ui.layout();
+        let mut layers = Vec::new();
+        ui.paint(&mut layers);
+        layers
+            .iter()
+            .filter_map(|l| if let Layer::Content(c) = l { Some(c) } else { None })
+            .filter(|c| !c.icons.is_empty())
+            .map(|c| c.blend)
+            .collect()
+    }
+
+    #[test]
+    fn icons_on_glass_blend_with_it_in_the_ink_of_their_scheme() {
+        let config = axion_config::Config::default;
+        assert_eq!(icon_blends(config(), false, |_| {}), [Blend::PlusDarker], "dark ink multiplies");
+        assert_eq!(icon_blends(config(), true, |_| {}), [Blend::PlusLighter], "light ink adds");
+        // Off: the ordinary blend. Flat mode has no glass to blend with.
+        assert_eq!(icon_blends(config(), false, |c| c.glass.vibrancy = false), [Blend::Normal]);
+        assert_eq!(
+            icon_blends(config(), true, |c| c.glass.style = axion_config::GlassStyle::Flat),
+            [Blend::Normal]
+        );
+    }
+
+    #[test]
+    fn a_label_off_glass_is_painted_normally() {
+        let mut ui = ui();
+        let root = ui.root();
+        ui.add_label(root, "plain", TextStyle::Body, Style::default());
+        ui.layout();
+        let mut layers = Vec::new();
+        ui.paint(&mut layers);
+        assert!(layers.iter().all(|l| !matches!(l, Layer::Content(c) if c.blend != Blend::Normal)));
+    }
+
+    #[test]
+    fn a_face_does_not_flicker_while_the_backdrop_hovers_around_the_flip_point() {
+        let faces = |hysteresis: f32, lumas: &[f32]| -> Vec<bool> {
+            let mut config = axion_config::Config::default();
+            config.glass.face_hysteresis = hysteresis;
+            let mut ui = Ui::new(Theme::new(&config, false), 1.0);
+            ui.set_viewport(Vec2::new(800.0, 600.0), 1.0);
+            glass_button(&mut ui, 40.0, false);
+            lumas
+                .iter()
+                .map(|&luma| {
+                    ui.set_backdrop(Some(&vec![luma; 32 * 32]));
+                    let mut layers = Vec::new();
+                    ui.paint(&mut layers);
+                    layers
+                        .iter()
+                        .find_map(
+                            |l| if let Layer::Glass { params, .. } = l { Some(params.dark) } else { None },
+                        )
+                        .expect("a glass layer")
+                })
+                .collect()
+        };
+        // Video hovering either side of the flip point (0.36).
+        let video = [0.33, 0.39, 0.33, 0.39, 0.34, 0.38];
+        let without = faces(0.0, &video);
+        assert!(without.windows(2).any(|w| w[0] != w[1]), "flickers without hysteresis: {without:?}");
+        let with = faces(axion_config::Config::default().glass.face_hysteresis, &video);
+        assert!(with.windows(2).all(|w| w[0] == w[1]), "steady with it: {with:?}");
+        // A real change of content still flips it, both ways.
+        let flips = faces(axion_config::Config::default().glass.face_hysteresis, &[0.05, 0.9, 0.05]);
+        assert_eq!(flips, [true, false, true]);
     }
 }

@@ -171,6 +171,7 @@ impl Browser {
             self.frame.alpha != SurfaceAlpha::Opaque,
         ) * self.scale();
         self.compositor.set_window_shape(radius, self.frame.alpha);
+        self.compositor.set_corner_smoothing(self.config.glass.corner_smoothing);
         self.frame.shape = radius;
         radius
     }

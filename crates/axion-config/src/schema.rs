@@ -679,35 +679,67 @@ impl Default for Appearance {
     }
 }
 
-/// Opacity or blur for the three glass thicknesses.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Levels {
-    /// Floating controls over content (tab bar, media controls).
-    pub thin: f32,
-    /// Panels (sidebar, popovers).
-    pub regular: f32,
-    /// Sheets that need the most separation (settings, tab overview chrome).
-    pub thick: f32,
+/// The optical knobs of regular glass, named after Figma's GLASS panel in Apple's iOS 26/27 kit
+/// (the defaults are the kit's `Glass.regular` values, see `axion-liquid`). Lengths are in
+/// logical pixels. Light and dark glass share them: the kit's two faces (the light and the dark
+/// tone mapping) are built into the material.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GlassMaterial {
+    /// Bevel displacement strength (0–1; Figma Refraction / 100).
+    pub refraction: f32,
+    /// Bevel width: how far the curved edge reaches inward.
+    pub depth: f32,
+    /// Chromatic split inside the bevel (0–1; Figma Dispersion / 100).
+    pub dispersion: f32,
+    /// Backdrop blur radius (Figma Frost).
+    pub frost: f32,
+    /// How widely the specular light spreads around the rim (0–1; Figma Splay).
+    pub splay: f32,
+    /// Specular rim strength (0–1; Figma Light %).
+    pub specular: f32,
+    /// Bright inner rims at the lit and the opposite edge (the kit's `#282828` dodge = 0.157).
+    pub rim: f32,
+    /// Broad soft shade under the lit edge.
+    pub rim_shade: f32,
+    /// Darkened outer hairline, the iOS 27 edge (0–1).
+    pub edge: f32,
+    /// Drop shadow: vertical offset.
+    pub shadow_offset_y: f32,
+    /// Drop shadow: Figma blur radius.
+    pub shadow_blur: f32,
+    /// Drop shadow: opacity of black.
+    pub shadow_opacity: f32,
+    /// How much of the backdrop's colour small glass keeps (0 grey .. 1 all of it) …
+    pub saturation: f32,
+    /// … and thick glass (panels, menus, sheets): a dark panel over an orange page would
+    /// otherwise turn brown. 0 is a neutral grey frost.
+    pub thick_saturation: f32,
+    /// How far the dark face lifts the backdrop (the kit's `#101010` dodge is 0.063 on clear
+    /// glass, 0.03 on regular): a little more makes dark bars read as glass on a dark ground.
+    pub dark_lift: f32,
 }
 
-/// Glass appearance for one colour scheme.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GlassMaterial {
-    pub tint: Color,
-    /// Tint opacity per thickness.
-    pub opacity: Levels,
-    /// Backdrop blur radius in logical pixels per thickness.
-    pub blur: Levels,
-    /// Refraction strength (0–1) relative to the bezel width.
-    pub refraction: f32,
-    /// Chromatic dispersion at the rim (0–1).
-    pub dispersion: f32,
-    /// Rim highlight strength (0–1).
-    pub rim: f32,
-    /// Drop shadow strength (0–1).
-    pub shadow: f32,
+impl Default for GlassMaterial {
+    fn default() -> Self {
+        Self {
+            refraction: 0.7,
+            depth: 30.0,
+            dispersion: 0.2,
+            frost: 10.0,
+            splay: 0.2,
+            specular: 0.3,
+            rim: 0.157,
+            rim_shade: 0.05,
+            edge: 0.2,
+            shadow_offset_y: 8.0,
+            shadow_blur: 15.0,
+            shadow_opacity: 0.06,
+            saturation: 1.0,
+            thick_saturation: 0.0,
+            dark_lift: 0.07,
+        }
+    }
 }
 
 /// How the chrome is drawn.
@@ -746,16 +778,32 @@ pub const FLAT_DAMPING: f32 = 1.0;
 pub struct Glass {
     /// Liquid Glass or the flat, glass-free look (see [`GlassStyle`]). Live-switchable.
     pub style: GlassStyle,
-    pub light: GlassMaterial,
-    pub dark: GlassMaterial,
-    /// Width of the curved rim in logical pixels.
-    pub bezel_width: f32,
-    /// Deprecated and ignored (kept so old config files still load): glass never merges by
-    /// distance any more. Only shapes declared one merge group connect (see `group_fillet`,
-    /// `bridge_fillet`, `lens_fillet`).
-    pub merge_distance: f32,
+    /// The kit's optical knobs of regular glass (see [`GlassMaterial`]).
+    pub material: GlassMaterial,
+    /// iOS 27's Liquid Glass slider (0–1): 0 ultra clear, 0.5 the kit's own values, 1 fully
+    /// tinted (near-black dark glass, white light glass). Old files called it `tint_amount`.
+    pub transparency: f32,
+    /// Corner smoothing of every glass outline (Figma's, 0–1): 0 circular arcs, 0.6 Apple's
+    /// continuous corners.
+    pub corner_smoothing: f32,
+    /// Small glass (buttons, tab bars) flips light or dark with the content behind it, as in
+    /// Apple's own interfaces; its labels and icons follow the face it shows (the compositor
+    /// measures what lies behind). Off it follows the colour scheme like large glass.
+    pub adapt_to_content: bool,
+    /// How far (luminance, 0-1) the content behind a glass must pass the point where its face
+    /// flips before it flips back, so content hovering around it (video) does not flicker.
+    pub face_hysteresis: f32,
+    /// Vibrancy: labels and icons in the scheme's own ink blend with the glass under them (light
+    /// ink is added to it, dark ink multiplied), keeping its colour and lightness, as on Apple's
+    /// glass. Off they are painted over it.
+    pub vibrancy: bool,
+    /// Increase Contrast: stronger edges (a contrasting border) on every glass.
+    pub increase_contrast: bool,
+    /// Direction the specular light comes from, in degrees (0 = from the top, clockwise).
+    pub light_angle: f32,
     /// Fillet in logical pixels of an explicit merge group of buttons or tabs (a dragged tab
-    /// and its bar, a cluster that morphs): how far apart its members still connect.
+    /// and its bar, a cluster that morphs): how far apart its members still connect. Only
+    /// shapes declared one merge group connect; glass never merges by distance.
     pub group_fillet: f32,
     /// Fillet in logical pixels of a held knob's lens and its track.
     pub lens_fillet: f32,
@@ -771,9 +819,6 @@ pub struct Glass {
     /// element's size, but at least this, so small buttons need a long pull to approach the
     /// maximum (the curve stays nearly linear much longer).
     pub drag_range_min: f32,
-    /// Deprecated and ignored (kept so old config files still load): the drag curve is now
-    /// UIScrollView's rubber band over the element's size, see `rubber_band_c`.
-    pub drag_resistance: f32,
     /// Advanced: the rubber-band constant `c` of `f(x, d) = (1 - 1/(x·c/d + 1))·d`; Apple's
     /// UIScrollView uses 0.55 (smaller: stiffer, the pull saturates later).
     pub rubber_band_c: f32,
@@ -798,10 +843,6 @@ pub struct Glass {
     /// Opacity (0–1) of the soft plate under a menu's rows: menus carry text, so their glass is
     /// made denser than thick glass in the middle while the edges still refract.
     pub menu_plate_opacity: f32,
-    /// Tint opacity (0–1) of every glass *button* (a glass widget with an action), whatever its
-    /// thickness: buttons are pure refractive glass, never a grey plate. Text-bearing panels keep
-    /// their level's opacity.
-    pub button_opacity: f32,
     /// Share (0-1) of the glass drop shadow that a glass *button* casts. 0 (the default): none,
     /// so a button is pure refractive glass with nothing dark around it; panels, sheets and
     /// popovers keep their shadow.
@@ -811,36 +852,9 @@ pub struct Glass {
     /// highlights, so it stays a see-through highlight (no blur, no refraction) that never hides
     /// what is under it.
     pub reduced_lens_opacity: f32,
-    /// Tint opacity (0–1) of tinted (primary, destructive) glass buttons: how much of the accent
-    /// colour the glass takes. The rest is the backdrop, refracted, with the rim light on top.
+    /// Strength (0–1) of the stained-glass tint of tinted (primary, destructive) glass buttons:
+    /// 1 is the kit's `Glass.regular.tint()`, which still lets 15 % of the backdrop through.
     pub tinted_opacity: f32,
-    /// Rim light of tinted glass buttons relative to plain glass (1 = the same): coloured glass
-    /// reads as glass by its bright, refractive edge.
-    pub tinted_rim: f32,
-    /// Extra tint opacity over busy or mid-grey backdrops, to keep labels legible.
-    pub adaptive_opacity: f32,
-    /// How tinted the glass is, one continuous control (iPadOS 26 "Transparent <-> Tinted",
-    /// 0-1): opacity, blur, refraction and rim light move together between the two ends (see
-    /// the `transparent_*` keys). 1 = the level values as set; the default leans Tinted, as
-    /// the recording of the real thing does.
-    pub tint_amount: f32,
-    /// At `tint_amount` 0 the tint opacity is this share of the level's (measured: 0.24 / 0.65).
-    pub transparent_opacity: f32,
-    /// At `tint_amount` 0 the backdrop blur radius is this share of the level's (almost none).
-    pub transparent_blur: f32,
-    /// At `tint_amount` 0 the refraction is this many times the level's (more visible lens).
-    pub transparent_refraction: f32,
-    /// At `tint_amount` 0 the rim light is this many times the level's (more rim when clearer).
-    pub transparent_rim: f32,
-    /// Opacity (0-1) of a glass *button's* tint at `tint_amount` 1 (`button_opacity` is the
-    /// value at 0): rest buttons are frosted glass, never a plate.
-    pub button_tinted_opacity: f32,
-    /// Strength (0-1) of the 1 px dark hairline just inside a glass edge, in the light scheme …
-    pub hairline_light: f32,
-    /// … and in the dark scheme.
-    pub hairline_dark: f32,
-    /// How far (logical px) the drop shadow is shifted down.
-    pub shadow_dy: f32,
     /// Opacity (0-1) of the black dim behind context menus and sheets (no blur; pull-down menus
     /// do not dim). Measured on iPadOS 26: 0.231.
     pub popup_dim: f32,
@@ -900,32 +914,16 @@ impl Glass {
 
 impl Default for Glass {
     fn default() -> Self {
-        // Strongly blurred (measured: a 60 px haze from a button behind a menu).
-        let blur = Levels { thin: 28.0, regular: 30.0, thick: 40.0 };
         Self {
             style: GlassStyle::Liquid,
-            light: GlassMaterial {
-                tint: Color::rgb(LIGHT_GLASS_TINT),
-                // Frosted white: ~0.70 over a blurred backdrop at the default `tint_amount`.
-                opacity: Levels { thin: 0.70, regular: 0.80, thick: 0.90 },
-                blur,
-                refraction: 0.55,
-                dispersion: 0.12,
-                rim: 0.95,
-                shadow: 0.20,
-            },
-            dark: GlassMaterial {
-                tint: Color::rgb(DARK_GLASS_TINT),
-                // Dark glass is the backdrop plus ~5% white, a little more for panels.
-                opacity: Levels { thin: 0.40, regular: 0.55, thick: 0.72 },
-                blur,
-                refraction: 0.55,
-                dispersion: 0.10,
-                rim: 0.32,
-                shadow: 0.45,
-            },
-            bezel_width: 22.0,
-            merge_distance: 20.0,
+            material: GlassMaterial::default(),
+            transparency: 0.5,
+            corner_smoothing: 0.6,
+            adapt_to_content: true,
+            face_hysteresis: 0.05,
+            vibrancy: true,
+            increase_contrast: false,
+            light_angle: 0.0,
             group_fillet: 14.0,
             lens_fillet: 10.0,
             drag_follow_px: 30.0,
@@ -934,7 +932,6 @@ impl Default for Glass {
             // swell is x1.38 already): 1.6 / 1.38 - 1 = 0.17 at the asymptote.
             drag_stretch_max: 0.22,
             drag_range_min: 24.0,
-            drag_resistance: 40.0,
             rubber_band_c: 0.55,
             bridge_fillet: 30.0,
             menu_anchor_gap: 10.0,
@@ -942,21 +939,9 @@ impl Default for Glass {
             sheet_cover_ms: 150.0,
             sheet_dim_opacity: 0.25,
             menu_plate_opacity: 0.6,
-            button_opacity: 0.04,
             button_shadow: 0.0,
             reduced_lens_opacity: 0.22,
-            tinted_opacity: 0.65,
-            tinted_rim: 1.6,
-            adaptive_opacity: 0.12,
-            tint_amount: 0.8,
-            transparent_opacity: 0.37,
-            transparent_blur: 0.15,
-            transparent_refraction: 1.5,
-            transparent_rim: 1.4,
-            button_tinted_opacity: 0.45,
-            hairline_light: 0.14,
-            hairline_dark: 0.30,
-            shadow_dy: 6.0,
+            tinted_opacity: 1.0,
             popup_dim: 0.231,
             reduce_transparency: false,
             reduce_motion: false,
@@ -1057,23 +1042,28 @@ pub struct SpringSpec {
     pub damping: f32,
 }
 
-/// A liquid-glass preset: a spring plus the most its edges may pass their target.
+/// A spring in the kit's terms (`axion_liquid::Spring`): the perceptual settle time and the
+/// bounce (0 none, positive overshoots, negative over-damped).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LiquidSpec {
-    /// Period of the spring in seconds (about the time the shape takes to arrive).
-    pub response: f32,
-    /// Damping ratio: 1 and above arrive without overshoot, below 1 overshoots once.
-    pub damping: f32,
-    /// Hard cap on the overshoot, as a share of the distance an edge travels (0 = none). The
-    /// damping already stays under it; the cap guards redirected or interrupted motion.
-    pub overshoot: f32,
+pub struct BounceSpec {
+    /// Perceptual duration in seconds.
+    pub duration: f32,
+    /// Bounce in -1..1.
+    pub bounce: f32,
 }
 
-impl LiquidSpec {
-    pub fn spring(&self) -> SpringSpec {
-        SpringSpec { response: self.response, damping: self.damping }
-    }
+/// A launched spring (`axion_liquid::Animated::launch_to`): a surface that leaves at full speed
+/// and lands softly, as iOS 27 opens and closes menus, popovers and sheets.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaunchSpec {
+    /// Perceptual settle time in seconds.
+    pub duration: f32,
+    /// Bounce: 0 lands without overshoot (what iOS 27 shows), positive overshoots once.
+    pub bounce: f32,
+    /// Share of the full launch speed (1 = leaves at the speed of the exponential landing).
+    pub launch: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1090,21 +1080,11 @@ pub struct Motion {
     pub interactive: SpringSpec,
     /// The press swell of glass (the damping of a pressed button's spring).
     pub liquid: SpringSpec,
-    /// A sheet (Settings, History, Passwords) flowing out of the glass it was opened from: one
-    /// gentle approach, overshoot at most 2-3 %.
-    pub liquid_open: LiquidSpec,
-    /// A sheet draining back into its origin: quicker than opening, no overshoot.
-    pub liquid_close: LiquidSpec,
-    /// A popover or menu flowing out of its button (or the pointer).
-    pub liquid_small: LiquidSpec,
-    /// A popover or menu draining back: quicker than opening, no overshoot.
-    pub liquid_small_close: LiquidSpec,
-    /// Closing: the neck (the edge facing the origin) sinks into the origin's glass on a spring
-    /// this much quicker (its response times this, 0-1), so the body never detaches.
-    pub liquid_neck_lead: f32,
-    /// Hard clamp: a flowing surface never passes its target frame by more than this many
-    /// logical px, whatever the preset's overshoot share allows.
-    pub max_overshoot_px: f32,
+    /// A menu, popover or sheet opening out of its button (`Spring::EMERGE` in the kit: leaves at
+    /// full speed, no overshoot, 95 % there after 0.21 s, settled by 0.45 s).
+    pub emerge: LaunchSpec,
+    /// … and closing back into it (`Spring::RECEDE`): the same launched curve, quicker.
+    pub recede: LaunchSpec,
     /// Reduce Motion and flat mode: the period of the short fade a surface appears and leaves
     /// with (seconds, critically damped).
     pub reduce_response: f32,
@@ -1164,10 +1144,10 @@ pub struct Feel {
     pub press_pill_scale: f32,
     /// A pill grows at most this many logical px at each edge.
     pub press_pill_grow_px: f32,
-    /// Round button: time to full size (ms), then the size follows the fill that is white at once.
-    pub press_in_ms: f32,
-    /// Round button: time back to rest after release (ms).
-    pub press_out_ms: f32,
+    /// A pressed round button grows to size on this spring (`PRESS_DOWN` in the kit).
+    pub press_down: BounceSpec,
+    /// … and springs back after the release (`PRESS_RELEASE`: a little bounce).
+    pub press_release: BounceSpec,
     /// A held pill creeps to its full size over this long (ms): slow, no discrete step.
     pub hold_pill_ms: f32,
     /// Pointer hover on a round button: grows to this many times its size and brightens (a
@@ -1177,25 +1157,14 @@ pub struct Feel {
     pub hover_pill_scale: f32,
     /// Hover glow as a share (0-1) of the press glow.
     pub hover_glow: f32,
-    /// Switch / slider knob lens: time from knob to clear lens (ms) …
-    pub lens_in_ms: f32,
-    /// … and back to the knob (ms).
-    pub lens_out_ms: f32,
+    /// Switch / slider knob: the lens lifts out of the knob on this spring (`LIFT`) …
+    pub lens_form: BounceSpec,
+    /// … and drops back to a solid knob once the finger lifts (`KNOB_SETTLE`: no wobble).
+    pub lens_settle: BounceSpec,
+    /// A dragged glass stretches along the drag and settles back on this spring (`JELLY`).
+    pub jelly: BounceSpec,
     /// The dim behind a context menu fades in and out in this long (ms), ease-out.
     pub dim_ms: f32,
-    /// A menu or popover opens in this long (ms): ease-out, top edge fixed, no overshoot.
-    pub menu_open_ms: f32,
-    /// … and closes in this long (ms).
-    pub menu_close_ms: f32,
-    /// A popover that is a drop of a round button (the history list) grows out of it in this
-    /// long (ms) …
-    pub morph_open_ms: f32,
-    /// … and drains back in this long (ms).
-    pub morph_close_ms: f32,
-    /// A sheet slides up in this long (ms), critically damped, no overshoot …
-    pub sheet_up_ms: f32,
-    /// … and down in this long (ms), quicker and more linear.
-    pub sheet_down_ms: f32,
 }
 
 impl Default for Feel {
@@ -1204,21 +1173,16 @@ impl Default for Feel {
             press_round_scale: 1.38,
             press_pill_scale: 1.08,
             press_pill_grow_px: 13.0,
-            press_in_ms: 95.0,
-            press_out_ms: 120.0,
+            press_down: BounceSpec { duration: 0.25, bounce: 0.0 },
+            press_release: BounceSpec { duration: 0.5, bounce: 0.35 },
             hold_pill_ms: 800.0,
             hover_scale: 1.12,
             hover_pill_scale: 1.03,
             hover_glow: 0.45,
-            lens_in_ms: 190.0,
-            lens_out_ms: 300.0,
+            lens_form: BounceSpec { duration: 0.3, bounce: 0.15 },
+            lens_settle: BounceSpec { duration: 0.18, bounce: 0.0 },
+            jelly: BounceSpec { duration: 0.3, bounce: 0.1 },
             dim_ms: 190.0,
-            menu_open_ms: 125.0,
-            menu_close_ms: 100.0,
-            morph_open_ms: 280.0,
-            morph_close_ms: 130.0,
-            sheet_up_ms: 400.0,
-            sheet_down_ms: 240.0,
         }
     }
 }
@@ -1242,15 +1206,9 @@ impl Default for Motion {
             bouncy: SpringSpec { response: 0.50, damping: 0.70 },
             interactive: SpringSpec { response: 0.15, damping: 0.86 },
             liquid: SpringSpec { response: 0.50, damping: 0.62 },
-            // Sheets: up in ~0.4 s, down in ~0.24 s, never past the target (iPadOS 26). The
-            // numbers are `Feel::response_for(sheet_up_ms / sheet_down_ms / ...)` of the defaults.
-            liquid_open: LiquidSpec { response: 0.37, damping: 1.0, overshoot: 0.0 },
-            liquid_close: LiquidSpec { response: 0.23, damping: 1.0, overshoot: 0.0 },
-            // Menus: open in ~125 ms, close in ~100 ms.
-            liquid_small: LiquidSpec { response: 0.135, damping: 1.0, overshoot: 0.0 },
-            liquid_small_close: LiquidSpec { response: 0.108, damping: 1.0, overshoot: 0.0 },
-            liquid_neck_lead: 0.7,
-            max_overshoot_px: 8.0,
+            // The kit's launched springs (`Spring::EMERGE` / `Spring::RECEDE`).
+            emerge: LaunchSpec { duration: 0.45, bounce: 0.0, launch: 1.0 },
+            recede: LaunchSpec { duration: 0.3, bounce: 0.0, launch: 1.0 },
             reduce_response: 0.16,
             fade_scale_from: 0.96,
             content_reveal_from: 0.8,
@@ -3639,10 +3597,40 @@ mod tests {
         assert_eq!(c.colors.light.ground, Color::rgb(0xF2F2F7));
         assert_eq!(c.colors.dark.ground, Color::rgb(0x1C1C1E));
         assert_eq!(c.colors.dark.surface, Color::rgb(0x2C2C2E));
-        for tint in [c.glass.light.tint, c.glass.dark.tint, c.colors.light.surface] {
-            assert!(tint != Color::rgb(0xFFFFFF) && tint != Color::rgb(0x000000));
+        assert!(
+            c.colors.light.surface != Color::rgb(0xFFFFFF) && c.colors.light.surface != Color::rgb(0x000000)
+        );
+    }
+
+    /// The glass tints (flat cards, Reduce Transparency, lens highlights) and the chrome greys
+    /// are neutral: no channel strays from another by more than the 2/255 of Apple's own
+    /// `#F9F9FB` / `#2C2C2E`, so nothing tints the glass warm or brown. The kit's tone mapping
+    /// in `axion-liquid` is scalar greys only (tested there); the accent is never mixed in.
+    #[test]
+    fn default_glass_tints_are_neutral() {
+        let spread = |c: Color| {
+            let [r, g, b, _] = c.to_f32();
+            r.max(g).max(b) - r.min(g).min(b)
+        };
+        let c = Config::default();
+        // Glass tints: Apple's own `#F9F9FB` / `#2C2C2E`, within 2/255 of grey.
+        for tint in [
+            Color::rgb(LIGHT_GLASS_TINT),
+            Color::rgb(DARK_GLASS_TINT),
+            c.colors.light.surface,
+            c.colors.dark.surface,
+        ] {
+            assert!(spread(tint) <= 3.0 / 255.0, "{tint:?} is not neutral");
         }
-        assert_eq!(c.glass.dark.tint, Color::rgb(DARK_GLASS_TINT));
+        // The system greys of the chrome lean a touch cool (`#F2F2F7`), never warm.
+        for ground in [Color::rgb(LIGHT_GROUND), Color::rgb(DARK_GROUND), Color::rgb(DARK_TERTIARY)] {
+            assert!(spread(ground) <= 6.0 / 255.0, "{ground:?} is not neutral");
+        }
+        // Warm means red above blue: never, by more than rounding.
+        for tint in [Color::rgb(LIGHT_GLASS_TINT), Color::rgb(DARK_GLASS_TINT)] {
+            let [r, _, b, _] = tint.to_f32();
+            assert!(r <= b + 0.5 / 255.0, "{tint:?} leans warm");
+        }
     }
 
     use super::*;
@@ -3765,7 +3753,7 @@ mod tests {
         assert_eq!(c.appearance.accent, Color::rgb(0xE2457A));
         assert_eq!(c.appearance.font_family, "Inter");
         assert_eq!(c.glass.squash, 0.0);
-        assert_eq!(c.glass.bezel_width, Glass::default().bezel_width);
+        assert_eq!(c.glass.material, GlassMaterial::default());
     }
 
     #[test]

@@ -1,15 +1,16 @@
 [package]
-name = "axion-glass"
-description = "Liquid Glass material renderer for Axion (SDF shapes, refraction, blur, specular)"
+name = "axion-liquid"
+description = "Liquid Glass for Axion: squircle SDF glass, refraction, blur pyramid, Apple springs (vendored from liquid-rust)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license = "MIT OR Apache-2.0"
 
 [dependencies]
 bytemuck.workspace = true
 glam.workspace = true
-tracing.workspace = true
+slotmap = "1.1"
 wgpu.workspace = true
 
 [dev-dependencies]

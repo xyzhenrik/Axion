@@ -1,21 +1,15 @@
-//! The "drip" from the design ("Drip — button to popover"): a glass shape flows out of the
-//! button that opened it to its final rectangle, and flows back into it when it closes. Its
+//! The "drip" from the design ("Drip — button to popover"): a glass shape grows out of the
+//! button that opened it to its final rectangle, and shrinks back into it when it closes. Its
 //! content follows the glass (axion-ui maps it onto the glass's visual frame and fades it with
 //! the glass's growth), so there is no separate content animation to fall out of step.
 //!
-//! Each edge of the shape is a spring of its own, and the surface behaves like one drop of
-//! liquid: it grows out of its origin in a single gentle approach (`motion.liquid_open` for a
-//! sheet, `motion.liquid_small` for a popover or menu; damping a little under critical, so
-//! the edges pass their target by 2-3 % of their travel once and never ring), and its
-//! near edge, the neck facing the origin, stays attached to the origin's glass through the
-//! popover bridge until the body has left. Closing is quicker and never overshoots
-//! (`motion.liquid_close`, `liquid_small_close`, critically damped): the neck sinks into the
-//! origin's glass first (`motion.liquid_neck_lead`), the body follows, and the shape is gone
-//! as soon as it fits inside the origin.
-//!
-//! Every edge is also clamped: it never passes its target by more than the preset's
-//! `overshoot` share of its travel, nor by more than `motion.max_overshoot_px`, so redirected
-//! or interrupted motion cannot slosh over the window or the neighbouring chrome.
+//! The motion is the kit's own (`axion-liquid`, `Scene::morph_from` / `shrink_into`): each edge
+//! of the shape is a value on a *launched* spring (`Animated::launch_to`), full speed on the
+//! first frame and an exponential landing, never an overshoot. Opening uses `motion.emerge`
+//! (`Spring::EMERGE`: 95 % there after 0.21 s, settled by 0.45 s), closing `motion.recede`
+//! (`Spring::RECEDE`, quicker); the last frame of a close is exactly the origin's frame. A
+//! spring from rest would lag for 50 ms and leave a growing menu squeezed into a blob, which
+//! is what the old per-edge springs and their overshoot clamps worked around.
 //!
 //! Flat mode (`glass.style = "flat"`) and Reduce Motion have no drops: the shape is simply at
 //! its target frame and appears with a short fade and a slight scale on a critically damped
@@ -24,17 +18,22 @@
 //! bridges, no proxy).
 
 use axion_compositor::Rect as Frame;
-use axion_config::{Config, LiquidSpec, SpringSpec};
-use axion_physics::{Animated, Spring};
+use axion_config::{Config, LaunchSpec, SpringSpec};
+use axion_liquid::{Animated, Spring as Launched};
+use axion_physics::Spring;
 use glam::Vec2;
 
+/// An edge counts as arrived within this many logical px of its target …
 const SETTLED_PX: f32 = 0.4;
+/// … and slower than this (logical px per second): a launched landing is still creeping
+/// towards its target at a few px/s when it is within a fraction of a pixel of it.
+const SETTLED_SPEED: f32 = 20.0;
 /// Fade mode: the card counts as gone / shown at this fade.
 const FADE_SETTLED: f32 = 0.004;
-/// An edge that travels less than this (logical px) is not clamped: there is no direction.
-const MIN_TRAVEL_PX: f32 = 0.5;
 /// A shape this close (logical px) to inside its origin counts as drained into it.
 const INSIDE_TOLERANCE_PX: f32 = 0.5;
+/// Frames longer than this (window hidden, debugger) are clamped.
+const MAX_FRAME: f32 = 0.1;
 
 /// Edge indices: left, top, right, bottom.
 const LEFT: usize = 0;
@@ -50,62 +49,18 @@ pub enum Phase {
     Closing,
 }
 
-/// Which presets a drip moves on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Class {
-    /// A popover or menu (`motion.liquid_small`, `liquid_small_close`).
-    Small,
-    /// A modal sheet (`motion.liquid_open`, `liquid_close`).
-    Sheet,
-    /// A popover that is a drop of a small round button (the back button's history list):
-    /// `motion.feel.morph_open_ms` / `morph_close_ms`.
-    Morph,
-}
-
-/// Anchors up to this size (logical px, both ways) are round buttons whose popover morphs out
-/// of them (like `LENS_BUTTON_MAX` in axion-ui).
-const MORPH_ANCHOR_MAX: f32 = 64.0;
-
-impl Class {
-    fn open(self, config: &Config) -> LiquidSpec {
-        match self {
-            Class::Small => config.motion.liquid_small,
-            Class::Sheet => config.motion.liquid_open,
-            Class::Morph => morph_spec(config.motion.feel.morph_open_ms),
-        }
-    }
-
-    fn close(self, config: &Config) -> LiquidSpec {
-        match self {
-            Class::Small => config.motion.liquid_small_close,
-            Class::Sheet => config.motion.liquid_close,
-            Class::Morph => morph_spec(config.motion.feel.morph_close_ms),
-        }
-    }
-}
-
-/// A critically damped preset that has arrived after `ms` (no overshoot).
-fn morph_spec(ms: f32) -> LiquidSpec {
-    LiquidSpec { response: axion_config::Feel::response_for(ms), damping: 1.0, overshoot: 0.0 }
-}
-
 pub struct Drip {
     /// Left, top, right, bottom (logical px).
-    edges: [Animated<f32>; 4],
+    edges: [Animated; 4],
     /// Where it came from (and returns to).
     anchor: Frame,
     target: Frame,
     phase: Phase,
-    class: Class,
-    /// Per edge: the direction it travels (±1, 0 = none) and how far it may pass its target.
-    dir: [f32; 4],
-    allow: [f32; 4],
-    /// The current preset's overshoot share, and the hard cap in px (`motion.max_overshoot_px`).
-    overshoot: f32,
-    max_px: f32,
     /// Fade mode (flat or Reduce Motion, see the module docs): no drip, a fade instead.
     flat: bool,
-    fade: Animated<f32>,
+    fade: Animated,
+    /// The spring a retarget glides on (the launched one, or the fade's in fade mode).
+    glide: Launched,
     /// Fade mode: the share of its size the card appears at (`motion.fade_scale_from`).
     fade_scale: f32,
     /// Opening: the first steps are limited to `step_max` seconds each (see `Motion::open_step_max_ms`).
@@ -124,15 +79,14 @@ pub fn spring(config: &Config, spec: SpringSpec) -> Spring {
     }
 }
 
-/// A liquid preset as a spring: Reduce Motion and flat mode use the short, critically damped
-/// fade (`motion.reduce_response`) instead of the preset.
-pub fn liquid_spring(config: &Config, spec: LiquidSpec) -> Spring {
-    let motion = &config.motion;
-    if config.glass.reduce_motion {
-        Spring::new(motion.reduce_response * motion.speed, 1.0)
-    } else {
-        Spring::new(spec.response * motion.speed, config.glass.damping(spec.damping))
-    }
+/// The kit's spring of a launched preset, at the configured speed.
+fn launched(config: &Config, spec: LaunchSpec) -> Launched {
+    Launched::new(spec.duration * config.motion.speed, spec.bounce)
+}
+
+/// The short, critically damped fade of Reduce Motion and flat mode (`motion.reduce_response`).
+fn fade_spring(config: &Config) -> Launched {
+    Launched::new(config.motion.reduce_response * config.motion.speed, 0.0)
 }
 
 fn edges_of(frame: Frame) -> [f32; 4] {
@@ -140,28 +94,9 @@ fn edges_of(frame: Frame) -> [f32; 4] {
     [frame.origin.x, frame.origin.y, max.x, max.y]
 }
 
-/// The edge of `glass` that faces `anchor` (the neck it drains through): the side with the
-/// widest gap between them, or, while they overlap, the side the glass's centre lies to.
-fn near_edge(anchor: Frame, glass: Frame) -> usize {
-    let (amin, amax) = (anchor.origin, anchor.origin + anchor.size);
-    let (gmin, gmax) = (glass.origin, glass.origin + glass.size);
-    let gaps = [
-        (gmin.x - amax.x, LEFT),   // the glass right of the anchor: its left edge faces it
-        (gmin.y - amax.y, TOP),    // below
-        (amin.x - gmax.x, RIGHT),  // left of it
-        (amin.y - gmax.y, BOTTOM), // above
-    ];
-    let (gap, edge) = gaps.iter().copied().fold((f32::MIN, TOP), |a, b| if b.0 > a.0 { b } else { a });
-    if gap > 0.0 {
-        return edge;
-    }
-    let d = glass.center() - anchor.center();
-    match (d.x.abs() > d.y.abs(), d.x >= 0.0, d.y >= 0.0) {
-        (true, true, _) => LEFT,
-        (true, false, _) => RIGHT,
-        (false, _, true) => TOP,
-        (false, _, false) => BOTTOM,
-    }
+/// Whether a launched edge has arrived.
+fn arrived(edge: &Animated) -> bool {
+    (edge.value - edge.target).abs() < SETTLED_PX && edge.velocity.abs() < SETTLED_SPEED
 }
 
 impl Default for Drip {
@@ -171,29 +106,15 @@ impl Default for Drip {
 }
 
 impl Drip {
-    /// A drip for a popover or menu.
     pub fn new() -> Self {
-        Self::with_class(Class::Small)
-    }
-
-    /// A drip for a modal sheet.
-    pub fn sheet() -> Self {
-        Self::with_class(Class::Sheet)
-    }
-
-    pub fn with_class(class: Class) -> Self {
         Self {
-            edges: std::array::from_fn(|_| Animated::new(0.0, Spring::SNAPPY)),
+            edges: std::array::from_fn(|_| Animated::new(0.0, Launched::SNAPPY)),
             anchor: Frame::default(),
             target: Frame::default(),
             phase: Phase::Closed,
-            class,
-            dir: [0.0; 4],
-            allow: [0.0; 4],
-            overshoot: 0.0,
-            max_px: 0.0,
             flat: false,
-            fade: Animated::new(0.0, Spring::CRISP),
+            fade: Animated::new(0.0, Launched::SMOOTH),
+            glide: Launched::EMERGE,
             fade_scale: 1.0,
             guard_frames: 0,
             step_max: f32::INFINITY,
@@ -209,9 +130,8 @@ impl Drip {
     }
 
     /// Fade mode: the card is at its target at once and fades in or out.
-    fn start_fade(&mut self, config: &Config, spec: LiquidSpec, to: f32) {
-        self.fade.spring = liquid_spring(config, spec);
-        self.fade.target = to;
+    fn start_fade(&mut self, config: &Config, to: f32) {
+        self.fade.animate_to(to, fade_spring(config));
     }
 
     /// Whether the drop is off (flat mode, Reduce Motion): the card only fades, so nothing
@@ -226,45 +146,28 @@ impl Drip {
         if self.flat { self.fade.value.clamp(0.0, 1.0) } else { 1.0 }
     }
 
-    /// Aims every edge at `frame` and works out how far each may pass it: the preset's share of
-    /// the distance it has left to travel, at most `motion.max_overshoot_px`.
-    fn set_targets(&mut self, frame: Frame) {
-        for (i, (edge, value)) in self.edges.iter_mut().zip(edges_of(frame)).enumerate() {
-            edge.target = value;
-            let travel = value - edge.value;
-            self.dir[i] = if travel.abs() < MIN_TRAVEL_PX { 0.0 } else { travel.signum() };
-            self.allow[i] = (travel.abs() * self.overshoot).min(self.max_px).max(0.0);
+    /// Sends every edge to `frame`: launched on `spring` (a surface a tap sends somewhere), or
+    /// retargeted keeping its velocity (`launch` 0: the list grew, the window was resized).
+    fn send_to(&mut self, frame: Frame, spring: Launched, launch: f32) {
+        for (edge, value) in self.edges.iter_mut().zip(edges_of(frame)) {
+            if launch > 0.0 {
+                edge.launch_to(value, spring, launch);
+            } else {
+                edge.animate_to(value, spring);
+            }
         }
     }
 
-    fn set_cap(&mut self, config: &Config, spec: LiquidSpec) {
-        self.overshoot = spec.overshoot.max(0.0);
-        self.max_px = config.motion.max_overshoot_px.max(0.0);
-        self.fade_scale = config.motion.fade_scale_from.clamp(0.0, 1.0);
-    }
-
-    /// Opening: every edge on the class's open preset, so the shape grows as one.
-    fn open_springs(&mut self, config: &Config) {
-        let spec = self.class.open(config);
-        let spring = liquid_spring(config, spec);
-        self.set_cap(config, spec);
-        self.arm_guard(config);
-        for edge in &mut self.edges {
-            edge.spring = spring;
-        }
-    }
-
-    /// Starts flowing from `anchor` to `target` (logical px).
+    /// Starts growing from `anchor` to `target` (logical px).
     pub fn open(&mut self, config: &Config, anchor: Frame, target: Frame) {
         self.open_from(config, anchor, anchor, target);
     }
 
-    /// Starts flowing from `start` (a shape inside `anchor`) to `target`; it drains back into
+    /// Starts growing from `start` (a shape inside `anchor`) to `target`; it shrinks back into
     /// `anchor` when it closes.
     pub fn open_from(&mut self, config: &Config, anchor: Frame, start: Frame, target: Frame) {
-        self.pick_class(anchor);
         self.flat = config.glass.is_flat() || config.glass.reduce_motion;
-        self.open_springs(config);
+        self.arm_guard(config);
         if self.phase == Phase::Closed {
             // Fade mode: it starts where it ends, and only fades.
             let from = if self.flat { target } else { start };
@@ -273,26 +176,27 @@ impl Drip {
             }
             self.fade.snap(0.0);
         }
-        if self.flat {
-            self.start_fade(config, self.class.open(config), 1.0);
-        }
+        self.begin_opening(config, anchor, target);
+    }
+
+    fn begin_opening(&mut self, config: &Config, anchor: Frame, target: Frame) {
         self.anchor = anchor;
         self.target = target;
-        self.set_targets(target);
+        if self.flat {
+            self.glide = fade_spring(config);
+            self.start_fade(config, 1.0);
+            self.send_to(target, self.glide, 0.0);
+        } else {
+            let spec = config.motion.emerge;
+            self.glide = launched(config, spec);
+            self.send_to(target, self.glide, spec.launch);
+        }
+        self.fade_scale = config.motion.fade_scale_from.clamp(0.0, 1.0);
         self.phase = Phase::Opening;
     }
 
-    /// A popover or menu out of a small round button morphs (teardrop, ~280 ms); out of
-    /// anything else it opens as a menu (~125 ms).
-    fn pick_class(&mut self, anchor: Frame) {
-        if self.class != Class::Sheet {
-            self.class =
-                if anchor.size.max_element() <= MORPH_ANCHOR_MAX { Class::Morph } else { Class::Small };
-        }
-    }
-
     /// Opens from a point at the top edge's middle of `target` (a context menu: top edge fixed,
-    /// it grows down and out, ease-out) when closed; else like [`Drip::show`].
+    /// it grows down and out) when closed; else like [`Drip::show`].
     pub fn show_from_top(&mut self, config: &Config, anchor: Frame, target: Frame) {
         if self.phase == Phase::Closed {
             let start = Frame { origin: Vec2::new(target.center().x, target.origin.y), size: Vec2::ZERO };
@@ -303,61 +207,45 @@ impl Drip {
     }
 
     /// Moves the target (the list grew while typing, the window was resized) without
-    /// restarting: the glass glides to its new size instead of jumping or dripping again.
+    /// restarting: the glass glides to its new size instead of jumping or growing again.
     pub fn retarget(&mut self, target: Frame) {
         if self.phase == Phase::Opening || self.phase == Phase::Open {
             self.target = target;
-            self.set_targets(target);
+            self.send_to(target, self.glide, 0.0);
         }
     }
 
-    /// Opens if closed or closing (dripping out of `anchor`), else glides to `target`.
+    /// Opens if closed or closing (growing out of `anchor`), else glides to `target`.
     pub fn show(&mut self, config: &Config, anchor: Frame, target: Frame) {
         match self.phase {
             Phase::Open | Phase::Opening => self.retarget(target),
-            // Reopened while draining back: turn around from where it is, no new drip.
+            // Reopened while shrinking back: turn around from where it is, no new start.
             Phase::Closing => {
                 self.flat = config.glass.is_flat() || config.glass.reduce_motion;
-                self.open_springs(config);
-                if self.flat {
-                    self.start_fade(config, self.class.open(config), 1.0);
-                }
-                self.anchor = anchor;
-                self.target = target;
-                self.set_targets(target);
-                self.phase = Phase::Opening;
+                self.begin_opening(config, anchor, target);
             }
             Phase::Closed => self.open(config, anchor, target),
         }
     }
 
-    /// Drains back into `anchor` instead of where it came from.
+    /// Shrinks back into `anchor` instead of where it came from.
     pub fn close_into(&mut self, config: &Config, anchor: Frame) {
         self.anchor = anchor;
         self.close(config);
     }
 
-    /// Drains back into the anchor: the neck sinks into it first, the body follows.
+    /// Shrinks back into the anchor and lands exactly on its frame.
     pub fn close(&mut self, config: &Config) {
         if self.phase == Phase::Closed {
             return;
         }
-        let spec = self.class.close(config);
-        self.set_cap(config, spec);
         self.flat = config.glass.is_flat() || config.glass.reduce_motion;
         if self.flat {
-            self.start_fade(config, spec, 0.0);
-            self.phase = Phase::Closing;
-            return;
+            self.start_fade(config, 0.0);
+        } else {
+            let spec = config.motion.recede;
+            self.send_to(self.anchor, launched(config, spec), spec.launch);
         }
-        let near = near_edge(self.anchor, self.frame());
-        let body = liquid_spring(config, spec);
-        let neck =
-            Spring::new(body.response * config.motion.liquid_neck_lead.clamp(0.05, 1.0), body.damping_ratio);
-        for (i, edge) in self.edges.iter_mut().enumerate() {
-            edge.spring = if i == near { neck } else { body };
-        }
-        self.set_targets(Frame { origin: self.anchor.center(), size: Vec2::ZERO });
         self.phase = Phase::Closing;
     }
 
@@ -387,35 +275,24 @@ impl Drip {
         } else {
             dt
         };
-        for (i, edge) in self.edges.iter_mut().enumerate() {
+        let dt = dt.clamp(0.0, MAX_FRAME);
+        for edge in &mut self.edges {
             edge.step(dt);
-            // The hard clamp: never further past the target than allowed, and no momentum
-            // left in that direction.
-            let dir = self.dir[i];
-            if dir != 0.0 {
-                let limit = edge.target + dir * self.allow[i];
-                if (edge.value - limit) * dir > 0.0 {
-                    edge.value = limit;
-                    if edge.velocity * dir > 0.0 {
-                        edge.velocity = 0.0;
-                    }
-                }
-            }
         }
+        let landed = self.edges.iter().all(arrived);
         if self.flat {
             self.fade.step(dt);
-            let glided = self.edges.iter().all(|e| e.is_settled(SETTLED_PX));
+            let faded_in = (self.fade.value - 1.0).abs() < FADE_SETTLED;
             self.phase = match self.phase {
-                Phase::Opening if glided && self.fade.is_settled(FADE_SETTLED) => Phase::Open,
+                Phase::Opening if landed && faded_in => Phase::Open,
                 Phase::Closing if self.fade.value <= FADE_SETTLED => Phase::Closed,
                 phase => phase,
             };
             return self.phase;
         }
-        let settled = self.edges.iter().all(|e| e.is_settled(SETTLED_PX));
         self.phase = match self.phase {
-            Phase::Opening if settled => Phase::Open,
-            Phase::Closing if settled || self.inside_anchor() => Phase::Closed,
+            Phase::Opening if landed => Phase::Open,
+            Phase::Closing if landed || self.inside_anchor() => Phase::Closed,
             phase => phase,
         };
         self.phase
@@ -501,16 +378,24 @@ mod tests {
         let hitch = grown_after(&config, &[0.1]);
         let smooth = grown_after(&config, &[0.02]);
         assert!((hitch - smooth).abs() < 1e-6, "hitch {hitch} vs one short frame {smooth}");
-        assert!(hitch < 0.2, "the first frame shows a drop, not the final glass: {hitch}");
+        assert!(hitch < 0.3, "the first frame shows a drop, not the final glass: {hitch}");
         // Without the guard the same frame leaps far ahead (the bug).
         let mut off = Config::default();
         off.motion.open_step_max_ms = 0.0;
-        assert!(grown_after(&off, &[0.1]) > 0.3);
+        assert!(grown_after(&off, &[0.1]) > 0.6);
         // The guard only covers the first frames: later ones are as long as they are.
         let frames = config.motion.open_guard_frames as usize;
         let mut dts = vec![0.016; frames];
         dts.push(0.1);
         assert!(grown_after(&config, &dts) > grown_after(&config, &vec![0.016; frames + 1]));
+    }
+
+    #[test]
+    fn a_surface_leaves_at_full_speed() {
+        // Launched: a fifth of the way on the first 60 Hz frame (a spring from rest: 3 %).
+        let mut config = Config::default();
+        config.motion.open_step_max_ms = 0.0;
+        assert!(grown_after(&config, &[1.0 / 60.0]) > 0.2);
     }
 
     #[test]
@@ -545,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn drains_neck_first_and_stays_attached() {
+    fn closing_shrinks_into_the_anchor_without_ever_swelling() {
         let config = Config::default();
         let mut drip = Drip::new();
         // The page menu button in the bar, the menu below it.
@@ -557,23 +442,39 @@ mod tests {
         }
         drip.close(&config);
         let mut last = drip.frame();
-        let mut frames = 0;
+        let (mut frames, mut widest) = (0, 0.0_f32);
         while drip.step(1.0 / 120.0) != Phase::Closed {
-            let f = drip.frame();
-            // The neck reaches into the anchor early and stays there: never a detached drop.
-            if frames > 12 {
-                assert!(f.origin.y <= anchor.origin.y + anchor.size.y, "frame {frames}: {f:?}");
-            }
-            // The neck leads: the body is never shorter than a sliver while it still drains.
-            last = f;
+            last = drip.frame();
+            widest = widest.max(last.size.x);
             frames += 1;
             assert!(frames < 600, "never settles");
         }
-        // Not instant: it drains over a visible stretch of frames, but quickly.
+        assert!(widest <= target.size.x + 0.01, "never swells while closing: {widest}");
+        // Quick but not instant, and the last frame is the button itself.
         assert!(frames > 8 && frames < 120, "{frames}");
-        // It ends inside the anchor.
-        assert!(last.size.x <= anchor.size.x && last.size.y <= anchor.size.y);
+        assert!(
+            (drip.frame().center() - anchor.center()).length() < 1.0 || last.size.x <= anchor.size.x + 1.0
+        );
         assert!(anchor.contains(last.center()));
+    }
+
+    #[test]
+    fn no_edge_ever_passes_its_target() {
+        // The launched landing is exponential: no overshoot, whatever happens mid-flight.
+        let config = Config::default();
+        let anchor = Frame::new(100.0, 10.0, 34.0, 34.0);
+        let target = Frame::new(60.0, 60.0, 300.0, 400.0);
+        let mut drip = Drip::new();
+        drip.open(&config, anchor, target);
+        let (to, from) = (edges_of(target), edges_of(anchor));
+        for _ in 0..480 {
+            drip.step(1.0 / 240.0);
+            let now = edges_of(drip.frame());
+            for i in 0..4 {
+                let dir = (to[i] - from[i]).signum();
+                assert!((now[i] - to[i]) * dir <= 1e-3, "edge {i} at {} past {}", now[i], to[i]);
+            }
+        }
     }
 
     fn flat_config() -> Config {
@@ -626,9 +527,7 @@ mod tests {
     #[test]
     fn flat_springs_are_never_underdamped() {
         let flat = flat_config();
-        for spec in
-            [flat.motion.snappy, flat.motion.liquid, flat.motion.liquid_open.spring(), flat.motion.fling]
-        {
+        for spec in [flat.motion.snappy, flat.motion.liquid, flat.motion.fling] {
             assert!(spring(&flat, spec).damping_ratio >= 1.0);
         }
         let liquid = Config::default();
@@ -636,13 +535,18 @@ mod tests {
     }
 
     #[test]
-    fn near_edge_faces_the_anchor() {
-        let anchor = Frame::new(20.0, 600.0, 240.0, 44.0);
-        assert_eq!(near_edge(anchor, Frame::new(20.0, 400.0, 240.0, 186.0)), BOTTOM);
-        assert_eq!(near_edge(anchor, Frame::new(20.0, 660.0, 240.0, 100.0)), TOP);
-        assert_eq!(near_edge(anchor, Frame::new(280.0, 600.0, 200.0, 100.0)), LEFT);
-        // Overlapping: by where its centre lies.
-        assert_eq!(near_edge(anchor, Frame::new(0.0, 0.0, 280.0, 1000.0)), BOTTOM);
+    fn the_presets_are_the_kits_launched_springs() {
+        // `axion_liquid::Spring::EMERGE` / `RECEDE`, so a change to the kit's feel is one place.
+        let m = Config::default().motion;
+        assert_eq!(
+            (m.emerge.duration, m.emerge.bounce),
+            (Launched::EMERGE.duration, Launched::EMERGE.bounce)
+        );
+        assert_eq!(
+            (m.recede.duration, m.recede.bounce),
+            (Launched::RECEDE.duration, Launched::RECEDE.bounce)
+        );
+        assert_eq!((m.emerge.launch, m.recede.launch), (1.0, 1.0));
     }
 }
 

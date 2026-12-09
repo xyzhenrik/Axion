@@ -24,7 +24,7 @@ pub(crate) struct Knob {
     pub pos: Animated<f32>,
     /// 0: opaque knob, 1: clear glass lens.
     pub lens: Animated<f32>,
-    /// The springs the lens forms and frosts back on (`motion.feel.lens_in_ms` / `lens_out_ms`).
+    /// The springs the lens forms and frosts back on (`motion.feel.lens_form` / `lens_settle`).
     pub lens_in: Spring,
     pub lens_out: Spring,
     drag: Option<Drag>,

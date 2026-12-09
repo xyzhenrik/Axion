@@ -7,7 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-axion-glass.workspace = true
+axion-liquid.workspace = true
 axion-icons.workspace = true
 bytemuck.workspace = true
 glam.workspace = true

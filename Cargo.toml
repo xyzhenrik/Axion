@@ -18,7 +18,7 @@ axion-accounts = { path = "crates/axion-accounts" }
 axion-config = { path = "crates/axion-config" }
 axion-engine = { path = "crates/axion-engine" }
 axion-extensions = { path = "crates/axion-extensions" }
-axion-glass = { path = "crates/axion-glass" }
+axion-liquid = { path = "crates/axion-liquid" }
 axion-icons = { path = "crates/axion-icons" }
 axion-i18n = { path = "crates/axion-i18n" }
 axion-import = { path = "crates/axion-import" }
@@ -45,6 +45,10 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 wgpu = "30"
 winit = "0.30"
+
+# glyphon with a blend state per text renderer (vibrancy), see vendor/glyphon/AXION.md.
+[patch.crates-io]
+glyphon = { path = "vendor/glyphon" }
 
 # The userspace WireGuard stack (axion-net) runs its crypto and TCP/IP code in debug builds
 # too: keep it fast enough that the loopback tests move tens of megabytes in seconds.

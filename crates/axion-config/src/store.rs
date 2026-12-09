@@ -28,7 +28,7 @@ fn read_optional(path: &Path) -> Result<String, ConfigError> {
 }
 
 /// Loads `config.toml` over the defaults; a missing file yields the defaults. Partial
-/// sections (even one key of `[glass.light]`) keep every other default.
+/// sections (even one key of `[glass.material]`) keep every other default.
 pub fn load_config(paths: &ConfigPaths) -> Result<Config, ConfigError> {
     let text = read_optional(&paths.config)?;
     let parse_err = |source| ConfigError::Parse { path: paths.config.clone(), source };
@@ -37,6 +37,8 @@ pub fn load_config(paths: &ConfigPaths) -> Result<Config, ConfigError> {
         .get("appearance")
         .and_then(toml::Value::as_table)
         .is_some_and(|a| a.contains_key("icon_weight_light") || a.contains_key("icon_weight_dark"));
+    let mut user = user;
+    migrate_legacy_glass(&mut user);
     let mut merged = toml::Table::try_from(Config::default())?;
     merge(&mut merged, user);
     // Round-trip through text so errors (wrong types, unknown keys) carry the file's name.
@@ -45,6 +47,75 @@ pub fn load_config(paths: &ConfigPaths) -> Result<Config, ConfigError> {
     config.appearance.migrate_legacy(has_weight_keys);
     config.network = config.network.without_session_state();
     Ok(config)
+}
+
+/// `[glass]` keys of the old home-made glass engine. The glass is now the kit's material
+/// (`[glass.material]`, `glass.transparency`), so these have no meaning any more: a file that
+/// still has them keeps loading and the keys are dropped (the next save no longer writes them).
+const REMOVED_GLASS_KEYS: &[&str] = &[
+    "light",
+    "dark",
+    "bezel_width",
+    "merge_distance",
+    "drag_resistance",
+    "button_opacity",
+    "button_tinted_opacity",
+    "tinted_rim",
+    "adaptive_opacity",
+    "transparent_opacity",
+    "transparent_blur",
+    "transparent_refraction",
+    "transparent_rim",
+    "hairline_light",
+    "hairline_dark",
+    "shadow_dy",
+];
+
+/// `[motion]` keys of the old drip (a spring and an overshoot clamp per edge, a neck lead): the
+/// launched springs `motion.emerge` / `motion.recede` replace them.
+const REMOVED_MOTION_KEYS: &[&str] = &[
+    "liquid_open",
+    "liquid_close",
+    "liquid_small",
+    "liquid_small_close",
+    "liquid_neck_lead",
+    "max_overshoot_px",
+];
+
+/// `[motion.feel]` keys nothing read any more.
+const REMOVED_FEEL_KEYS: &[&str] = &[
+    "menu_open_ms",
+    "menu_close_ms",
+    "morph_open_ms",
+    "morph_close_ms",
+    "sheet_up_ms",
+    "sheet_down_ms",
+    "press_in_ms",
+    "press_out_ms",
+    "lens_in_ms",
+    "lens_out_ms",
+];
+
+/// Drops the removed glass keys; `tint_amount` (the old Transparent <-> Tinted slider) becomes
+/// `transparency`, which is the same control on iOS 27's scale.
+fn migrate_legacy_glass(user: &mut toml::Table) {
+    if let Some(motion) = user.get_mut("motion").and_then(toml::Value::as_table_mut) {
+        for key in REMOVED_MOTION_KEYS {
+            motion.remove(*key);
+        }
+        if let Some(feel) = motion.get_mut("feel").and_then(toml::Value::as_table_mut) {
+            for key in REMOVED_FEEL_KEYS {
+                feel.remove(*key);
+            }
+        }
+    }
+    let Some(glass) = user.get_mut("glass").and_then(toml::Value::as_table_mut) else { return };
+    if let Some(amount) = glass.remove("tint_amount") {
+        glass.entry("transparency").or_insert(amount);
+    }
+    for key in REMOVED_GLASS_KEYS {
+        glass.remove(*key);
+    }
 }
 
 /// Deep-merges `over` into `base`: tables merge key by key, everything else replaces.
@@ -231,15 +302,32 @@ mod tests {
     }
 
     #[test]
+    fn a_file_with_the_old_glass_keys_still_loads() {
+        let paths = ConfigPaths::in_dir(temp_dir("legacy-glass"));
+        std::fs::create_dir_all(&paths.dir).unwrap();
+        std::fs::write(
+            &paths.config,
+            "[glass]\nsquash = 0.0\nbezel_width = 22.0\ntint_amount = 0.3\nshadow_dy = 6.0\n\
+             [glass.light]\nrefraction = 0.5\n[glass.dark.blur]\nthin = 20.0\n",
+        )
+        .unwrap();
+        let config = load_config(&paths).unwrap();
+        assert_eq!(config.glass.squash, 0.0);
+        assert_eq!(config.glass.transparency, 0.3, "the old slider is the new one");
+        assert_eq!(config.glass.material, crate::GlassMaterial::default());
+        std::fs::remove_dir_all(&paths.dir).unwrap();
+    }
+
+    #[test]
     fn saves_only_changes() {
         let paths = ConfigPaths::in_dir(temp_dir("diff"));
         let mut config = Config::default();
         config.appearance.accent = crate::Color::rgb(0xE2457A);
-        config.glass.light.dispersion = 0.2;
+        config.glass.material.dispersion = 0.3;
         save_config(&paths, &config).unwrap();
         let text = std::fs::read_to_string(&paths.config).unwrap();
         assert!(text.contains("accent") && text.contains("dispersion"), "{text}");
-        assert!(!text.contains("homepage") && !text.contains("bezel_width"), "{text}");
+        assert!(!text.contains("homepage") && !text.contains("refraction"), "{text}");
         assert_eq!(load_config(&paths).unwrap(), config);
         std::fs::remove_dir_all(&paths.dir).unwrap();
     }

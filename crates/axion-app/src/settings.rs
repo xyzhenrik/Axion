@@ -560,11 +560,9 @@ impl Setting {
             },
             Setting::TextScale => percent(c.appearance.text_scale),
             Setting::PageCorner => format!("{:.0} px", c.layout.page_corner_radius),
-            Setting::Refraction => percent(c.glass.light.refraction),
-            Setting::Blur => {
-                percent(c.glass.light.blur.regular / defaults.glass.light.blur.regular.max(0.001))
-            }
-            Setting::Dispersion => percent(c.glass.light.dispersion),
+            Setting::Refraction => percent(c.glass.material.refraction),
+            Setting::Blur => percent(c.glass.material.frost / defaults.glass.material.frost.max(0.001)),
+            Setting::Dispersion => percent(c.glass.material.dispersion),
             Setting::Squash => percent(c.glass.squash),
             Setting::DragStretch => percent(c.glass.drag_stretch_max),
             Setting::BridgeFillet => format!("{:.0} px", c.glass.bridge_fillet),
@@ -693,9 +691,9 @@ impl Setting {
             Setting::MemoryBudget => c.tabs.memory_budget_mb as f32,
             Setting::TextScale => c.appearance.text_scale,
             Setting::PageCorner => c.layout.page_corner_radius,
-            Setting::Refraction => c.glass.light.refraction,
-            Setting::Blur => c.glass.light.blur.regular / defaults.glass.light.blur.regular,
-            Setting::Dispersion => c.glass.light.dispersion,
+            Setting::Refraction => c.glass.material.refraction,
+            Setting::Blur => c.glass.material.frost / defaults.glass.material.frost,
+            Setting::Dispersion => c.glass.material.dispersion,
             Setting::Squash => c.glass.squash,
             Setting::DragStretch => c.glass.drag_stretch_max,
             Setting::BridgeFillet => c.glass.bridge_fillet,
@@ -817,24 +815,9 @@ impl Setting {
             Setting::MemoryBudget => c.tabs.memory_budget_mb = ((v / 256.0).round() * 256.0) as u32,
             Setting::TextScale => c.appearance.text_scale = (v * 20.0).round() / 20.0,
             Setting::PageCorner => c.layout.page_corner_radius = v.round(),
-            Setting::Refraction => {
-                c.glass.light.refraction = v;
-                c.glass.dark.refraction = v;
-            }
-            Setting::Blur => {
-                for (m, d) in
-                    [(&mut c.glass.light, &defaults.glass.light), (&mut c.glass.dark, &defaults.glass.dark)]
-                {
-                    m.blur.thin = (d.blur.thin * v).round();
-                    m.blur.regular = (d.blur.regular * v).round();
-                    m.blur.thick = (d.blur.thick * v).round();
-                }
-            }
-            Setting::Dispersion => {
-                c.glass.light.dispersion = v;
-                c.glass.dark.dispersion =
-                    v * defaults.glass.dark.dispersion / defaults.glass.light.dispersion;
-            }
+            Setting::Refraction => c.glass.material.refraction = v,
+            Setting::Blur => c.glass.material.frost = (defaults.glass.material.frost * v * 2.0).round() / 2.0,
+            Setting::Dispersion => c.glass.material.dispersion = v,
             Setting::Squash => c.glass.squash = v,
             Setting::DragStretch => c.glass.drag_stretch_max = v,
             Setting::BridgeFillet => c.glass.bridge_fillet = v.round(),

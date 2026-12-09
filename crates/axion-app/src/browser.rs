@@ -209,6 +209,8 @@ struct SiteClick {
 /// How long a click into a site player gets to start it before we click again.
 /// How long after a pause it is checked that nothing plays again.
 const PAUSE_CHECK: Duration = Duration::from_millis(700);
+/// How soon to look at a backdrop measurement the GPU has not finished yet.
+const BACKDROP_RECHECK: Duration = Duration::from_millis(8);
 const SITE_CLICK_RETRY: Duration = Duration::from_millis(1200);
 const SITE_CLICK_TRIES: u32 = 3;
 const DAY_SECONDS: i64 = 24 * 60 * 60;
@@ -9474,6 +9476,14 @@ impl Browser {
         let page_px = Rect { origin: page.origin * s, size: page.size * s };
         let anchor = self.slide_anchor();
 
+        // Small glass shows the face of what lies behind it, and its labels follow: the
+        // compositor measures the backdrop while it draws, a frame or two behind.
+        let adaptive = self.config.glass.adapt_to_content
+            && !self.config.glass.is_flat()
+            && !self.config.glass.reduce_transparency;
+        self.compositor.set_backdrop_probe(adaptive);
+        self.compositor.collect_backdrop();
+        self.ui.set_backdrop(self.compositor.backdrop());
         let theme = self.ui.theme();
         let mut layers = Vec::new();
         // The page ends where its rectangle ends (below the bar, beside a docked sidebar), with
@@ -9603,7 +9613,7 @@ impl Browser {
                 .map(|l| match l {
                     Layer::Image(_) => "image".to_owned(),
                     Layer::Glass { shapes, params } => {
-                        format!("glass×{}(blur {:.0})", shapes.len(), params.blur_radius)
+                        format!("glass×{}(frost {:.0})", shapes.len(), params.material.frost)
                     }
                     Layer::Content(c) => {
                         format!(
@@ -9643,6 +9653,7 @@ impl Browser {
             self.frames_skipped += 1;
             self.idle_skips = self.idle_skips.saturating_add(1);
             self.idle_redraw_at = Some(now + self.idle_wait());
+            self.look_again_for_backdrop(now);
             return Ok(());
         }
         self.idle_skips = 0;
@@ -9696,6 +9707,7 @@ impl Browser {
         self.frames_presented += 1;
         self.shown_fingerprint = Some(fingerprint);
         self.probe_presented();
+        self.look_again_for_backdrop(Instant::now());
 
         if let Some((path, at)) = &self.capture
             && Instant::now() >= *at
@@ -9912,6 +9924,15 @@ impl Browser {
         if self.refresh_watch.due(now) && self.refresh_watch.changed(monitor_refresh(&self.window), now) {
             self.sync_frame_rate();
             tracing::debug!(interval = ?self.frame_interval, "monitor refresh rate changed");
+        }
+    }
+
+    /// A backdrop measurement is on its way (see `Compositor::set_backdrop_probe`): look at it
+    /// again soon, so the glass faces catch up even when nothing else asks for a frame.
+    fn look_again_for_backdrop(&mut self, now: Instant) {
+        if self.compositor.backdrop_pending() {
+            let soon = now + BACKDROP_RECHECK;
+            self.idle_redraw_at = Some(self.idle_redraw_at.map_or(soon, |at| at.min(soon)));
         }
     }
 
