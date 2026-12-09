@@ -667,6 +667,27 @@ mod tests {
     }
 
     #[test]
+    fn untinted_glass_never_colours_a_neutral_backdrop() {
+        // The kit's fills are greys and a luminosity pull: over any grey, light or dark face, at
+        // every slider position and size, the result stays grey (no warm or brown cast).
+        for transparency in [0.0, 0.5, 1.0] {
+            for side in [44.0, 180.0, 400.0] {
+                let a = Appearance { transparency, ..Appearance::default() };
+                for preset in [Material::regular(), Material::clear(), Material::clear_bar()] {
+                    let m = preset.resolve(side, &a).material;
+                    for grey in [0.0, 0.1, 0.35, 0.6, 0.85, 1.0] {
+                        for face in [&m.light_tone, &m.dark_tone] {
+                            let out = tone([grey; 3], face);
+                            let spread = out[0].max(out[1]).max(out[2]) - out[0].min(out[1]).min(out[2]);
+                            assert!(spread < 1e-4, "grey {grey} at {side} pt, slider {transparency}: {out:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn white_oklab_lightness_is_one() {
         assert!((Color::WHITE.to_oklab()[0] - 1.0).abs() < 1e-3);
     }
