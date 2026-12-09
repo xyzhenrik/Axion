@@ -399,7 +399,10 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
 
     // Tone mapping: light and dark faces, chosen by scheme or by the backdrop.
     var g = encode(col);
-    let top = max(globals.misc.y - 1.0, 0.0);
+    // The face follows what is under the glass itself, not a screen-sized average: a bar next to
+    // a white page must not turn light because the page is 60 px away. The pyramid level whose
+    // blur (sigma about 0.96 * 2^n px at level n) is a few times smaller than the glass is thick.
+    let top = clamp(log2(max(depth, 2.0)) - 1.5, 0.0, max(globals.misc.y - 1.0, 0.0));
     let bg = luminance(encode(textureSampleLevel(pyr, samp, center_uv, top).rgb));
     // Small glass (adaptivity 1) flips at a backdrop of ~0.36, biased toward light: it only
     // turns dark over genuinely dark content. Larger glass needs ever more contrasting content

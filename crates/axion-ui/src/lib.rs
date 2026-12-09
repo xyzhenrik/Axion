@@ -361,19 +361,21 @@ impl Ui {
         changed
     }
 
-    /// The luminance behind `p` (logical px): the mean of the measured cells around it, about
-    /// as wide an area as the glass's own blur level looks at.
-    fn backdrop_at(&self, p: Vec2) -> Option<f32> {
+    /// The luminance behind `rect` (logical px): the mean of the measured cells it covers, which
+    /// is what the glass's own face choice looks at (a pyramid level about as wide as the glass
+    /// is thick), not a wider area that would pull in a bright page next to a dark bar.
+    fn backdrop_over(&self, rect: Rect) -> Option<f32> {
         let grid = self.backdrop.as_deref()?;
         let n = (grid.len() as f32).sqrt() as usize;
         if n == 0 || n * n != grid.len() || self.size.x <= 0.0 || self.size.y <= 0.0 {
             return None;
         }
         let cell = |v: f32, extent: f32| ((v / extent * n as f32).floor() as i64).clamp(0, n as i64 - 1);
-        let (cx, cy) = (cell(p.x, self.size.x), cell(p.y, self.size.y));
+        let (x0, x1) = (cell(rect.origin.x, self.size.x), cell(rect.origin.x + rect.size.x, self.size.x));
+        let (y0, y1) = (cell(rect.origin.y, self.size.y), cell(rect.origin.y + rect.size.y, self.size.y));
         let (mut sum, mut count) = (0.0, 0.0);
-        for y in (cy - 1).max(0)..=(cy + 1).min(n as i64 - 1) {
-            for x in (cx - 1).max(0)..=(cx + 1).min(n as i64 - 1) {
+        for y in y0..=y1 {
+            for x in x0..=x1 {
                 sum += grid[y as usize * n + x as usize];
                 count += 1.0;
             }
@@ -411,7 +413,7 @@ impl Ui {
             return None;
         }
         let frame = widget.visual_frame.unwrap_or(widget.frame);
-        let luma = self.backdrop_at(frame.center())?;
+        let luma = self.backdrop_over(frame)?;
         let params = theme.glass(level, self.scale);
         // Hysteresis: a glass keeps its face until the backdrop is `glass.face_hysteresis` past the
         // flip point on the other side, so content hovering around it (video) doesn't flicker.
