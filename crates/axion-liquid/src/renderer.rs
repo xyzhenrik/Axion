@@ -82,6 +82,12 @@ struct MaterialGpu {
     dark_a: [f32; 4],
     dark_b: [f32; 4],
     tint: [f32; 4],
+    /// Magnify, edge clarity, dual surface, unused.
+    lens: [f32; 4],
+    /// Fresnel strength, Fresnel width (px), glint lift, glint chroma.
+    fresnel: [f32; 4],
+    /// Contact shadow: offset y (px), sigma (px), opacity, unused.
+    contact: [f32; 4],
 }
 
 type Bounds = [f32; 4];
@@ -247,17 +253,30 @@ fn pack(scene: &Scene, layers: Layers, scale: f32, viewport: Vec2, out: &mut Pac
                     .material_of(&scene.nodes[member.id])
                     .resolve(g.half.min_element() * 2.0, &scene.appearance)
             };
+            let mut resolved = resolved;
+            let node = &scene.nodes[member.id];
+            if node.glass.lens && node.lift.value > 0.0 {
+                // A lifted knob turns into the clear, magnifying lens. It keeps its size-resolved
+                // adaptivity and tint-free look; `lift` overshoots with the spring, so clamp.
+                resolved.material = resolved.material.lerp(&crate::Material::lens(), node.lift.value);
+            }
             let m = resolved.material;
             let depth = (m.depth * s).min(g.half.min_element() * s).max(1.0);
+            // The bend itself is limited to a fraction of the size: a small shape keeps a narrow
+            // edge band and a calm centre.
+            let bevel = depth.min(m.bevel_max * g.half.min_element() * s).max(1.0);
             out.shapes.push(ShapeGpu {
                 center_half: [g.center.x * s, g.center.y * s, g.half.x * s, g.half.y * s],
                 params: [g.radius * s, shrink * s, g.axis.x, g.axis.y],
                 stretch: [along, 1.0 / along, g.exponent, 0.0],
-                extra: [depth, 0.0, 0.0, 0.0],
+                extra: [depth, bevel, 0.0, 0.0],
             });
             out.materials.push(material_gpu(&resolved, p, press, s));
             margin = margin.max(m.shadow.offset_y.abs() * s + 1.5 * m.shadow.blur * s);
-            out.reach = out.reach.max(depth * 1.2 * m.refraction + 8.0 * m.frost * 0.5 * s * p + 8.0);
+            margin = margin.max(m.contact_shadow.offset_y.abs() * s + 1.5 * m.contact_shadow.blur * s);
+            let bend = bevel * (1.0 + 0.8 * m.dual_surface) * 1.2 * m.refraction;
+            let lens = m.magnify * g.half.max_element() * s;
+            out.reach = out.reach.max(bend.max(lens) + 8.0 * m.frost * 0.5 * s * p + 8.0);
             let c = g.center * s;
             let r = g.reach() * s;
             bounds = union(bounds, [c.x - r.x, c.y - r.y, c.x + r.x, c.y + r.y]);
@@ -311,6 +330,14 @@ fn material_gpu(resolved: &crate::material::Resolved, presence: f32, press: f32,
         dark_a: tone_a(m.dark_tone),
         dark_b: tone_b(m.dark_tone),
         tint,
+        lens: [m.magnify * p, m.edge_clarity, m.dual_surface, 0.0],
+        fresnel: [m.fresnel * p, m.fresnel_width * s, m.glint_lift, m.glint_chroma],
+        contact: [
+            m.contact_shadow.offset_y * s,
+            m.contact_shadow.blur * 0.5 * s,
+            m.contact_shadow.opacity * p,
+            0.0,
+        ],
     }
 }
 

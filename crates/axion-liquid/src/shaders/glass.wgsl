@@ -20,7 +20,7 @@ struct Shape {
     center_half: vec4f, // center (px), half size (px)
     params: vec4f,      // corner radius, inward shrink, stretch axis (x, y)
     stretch: vec4f,     // scale along axis, scale across axis, corner exponent, unused
-    extra: vec4f,       // bevel depth (px), unused, unused, unused
+    extra: vec4f,       // thickness depth (px), bevel width (px), unused, unused
 };
 
 struct Group {
@@ -40,6 +40,9 @@ struct Material {
     dark_a: vec4f,      // dark tone
     dark_b: vec4f,
     tint: vec4f,        // OKLab L, a, b, strength
+    lens: vec4f,        // magnify, edge clarity (frost lost at the edge), dual surface, unused
+    fresnel: vec4f,     // Fresnel strength, Fresnel width (px), glint lift (OKLab L), glint chroma
+    contact: vec4f,     // contact shadow: offset y (px), sigma (px), opacity, unused
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -125,15 +128,19 @@ fn sdg_shape(p: vec2f, s: Shape) -> vec3f {
     return vec3f(dg.x * m + s.params.y, grad);
 }
 
-// Quadratic smooth minimum (Inigo Quilez): the blended distance, and how much of `b`
-// to mix into anything carried along with it.
+// Cubic smooth minimum (Inigo Quilez): the blended distance, and how much of `b` to mix into
+// anything carried along with it. Cubic rather than quadratic: the blend has no kink where it
+// starts, so the neck of two merging shapes thins into a rounded waist, not an X-shaped pinch.
+// The radius is scaled by 1.5 so a pair still fuses at the same gap as with the quadratic
+// blend (k / 2) and pulls the surface in by at most k / 4.
 fn smin_w(a: f32, b: f32, k: f32) -> vec2f {
     if k <= 0.0 {
         return vec2f(min(a, b), select(1.0, 0.0, a < b));
     }
-    let h = max(k - abs(a - b), 0.0);
-    let n = 0.5 * h / k;
-    return vec2f(min(a, b) - 0.25 * h * h / k, select(1.0 - n, n, a < b));
+    let kc = k * 1.5;
+    let h = max(kc - abs(a - b), 0.0) / kc;
+    let n = 0.5 * h * h * h;
+    return vec2f(min(a, b) - n * kc / 3.0, select(1.0 - n, n, a < b));
 }
 
 fn sdg_group(p: vec2f, grp: Group) -> vec3f {
@@ -148,20 +155,20 @@ fn sdg_group(p: vec2f, grp: Group) -> vec3f {
 
 struct Field {
     dg: vec3f,    // distance and normal, as sdg_group
-    attrs: vec3f, // bevel depth (px) and centre (px), blended as the shapes fuse
+    attrs: vec4f, // thickness depth (px), bevel width (px) and centre (px), blended as the shapes fuse
     mat: Material, // material, blended the same way
 };
 
 fn mix_material(a: Material, b: Material, t: f32) -> Material {
     return Material(mix(a.optics, b.optics, t), mix(a.lighting, b.lighting, t), mix(a.edge, b.edge, t), mix(a.shadow, b.shadow, t),
         mix(a.light_a, b.light_a, t), mix(a.light_b, b.light_b, t), mix(a.dark_a, b.dark_a, t), mix(a.dark_b, b.dark_b, t),
-        mix(a.tint, b.tint, t));
+        mix(a.tint, b.tint, t), mix(a.lens, b.lens, t), mix(a.fresnel, b.fresnel, t), mix(a.contact, b.contact, t));
 }
 
 fn field_group(p: vec2f, grp: Group) -> Field {
     let first = shapes[grp.info.x];
     var dg = sdg_shape(p, first);
-    var attrs = vec3f(first.extra.x, first.center_half.xy);
+    var attrs = vec4f(first.extra.xy, first.center_half.xy);
     var mat = materials[grp.info.x];
     // Same for every pixel of the quad, so the branch costs nothing; a row of equal buttons
     // skips the material loads entirely.
@@ -171,7 +178,7 @@ fn field_group(p: vec2f, grp: Group) -> Field {
         let b = sdg_shape(p, s);
         let w = smin_w(dg.x, b.x, grp.geo.x);
         dg = vec3f(w.x, mix(dg.yz, b.yz, w.y));
-        attrs = mix(attrs, vec3f(s.extra.x, s.center_half.xy), w.y);
+        attrs = mix(attrs, vec4f(s.extra.xy, s.center_half.xy), w.y);
         if blend {
             mat = mix_material(mat, materials[grp.info.x + i], w.y);
         }
@@ -336,11 +343,15 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
     let depth = max(field.attrs.x, 1.0);
 
     let dg = field.dg;
-    let glen = max(length(dg.yz), 1e-3);
-    let d = dg.x / glen;
-    let n = dg.yz / glen;
+    // Where two fused shapes' normals oppose (the saddle of a neck) the gradient vanishes and
+    // `field / |gradient|` would blow up: floor the divisor, and let the glint fade out there.
+    let glen_raw = length(dg.yz);
+    let d = dg.x / max(glen_raw, 0.4);
+    let n = dg.yz / max(glen_raw, 1e-3);
     let cov = coverage(d);
-    let center_uv = field.attrs.yz * globals.viewport.zw;
+    let center = field.attrs.zw;
+    let center_uv = center * globals.viewport.zw;
+    let bevel = max(field.attrs.y, 1.0);
 
     // Outside: drop shadow and the darkened hairline edge.
     var dark = 0.0;
@@ -350,10 +361,17 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
         let detail = sqrt(max(stats.a - mean * mean, 0.0));
         // Apple: shadows grow over busy content (text), fade over flat light content.
         let adapt = mix(0.7, 1.6, smoothstep(0.02, 0.12, detail)) * mix(1.0, 0.65, smoothstep(0.5, 0.85, mean));
+        // Two terms: a wide soft shadow and a tight contact shadow right under the edge. Each is
+        // skipped where it is out of reach (3.5 sigma past the shape), saving the field evaluation.
         var shadow = 0.0;
-        if mat.shadow.z > 0.0 {
+        if mat.shadow.z > 0.0 && dg.x - abs(mat.shadow.x) < 3.5 * mat.shadow.y {
             let shadow_d = sdg_group(p - vec2f(0.0, mat.shadow.x), grp).x;
             shadow = mat.shadow.z * adapt * (1.0 - phi(shadow_d, mat.shadow.y));
+        }
+        if mat.contact.z > 0.0 && dg.x - abs(mat.contact.x) < 3.5 * mat.contact.y {
+            let contact_d = sdg_group(p - vec2f(0.0, mat.contact.x), grp).x;
+            let contact = mat.contact.z * sqrt(adapt) * (1.0 - phi(contact_d, mat.contact.y));
+            shadow = 1.0 - (1.0 - clamp(shadow, 0.0, 1.0)) * (1.0 - clamp(contact, 0.0, 1.0));
         }
 
         var edge_dark = 0.0;
@@ -381,24 +399,42 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
         return vec4f(0.0, 0.0, 0.0, dark);
     }
 
-    // Refraction through the squircle bevel, per channel for dispersion.
-    let t = clamp(-d / depth, 0.0, 1.0);
-    let sigma = mat.optics.w;
+    // Refraction through the squircle bevel, per channel for dispersion. The bevel is the narrow
+    // edge band (limited by the shape's size on the CPU); inside it the centre is calm.
+    let t_raw = -d / bevel;
+    let t = clamp(t_raw, 0.0, 1.0);
+    let dual = mat.lens.z;
+    let band_end = 1.0 + 0.8 * dual;
+    // Lens: the content under the centre is magnified (sampled toward the centre), the more so the
+    // deeper inside; the magnification fades out across the thickness where refraction takes over.
+    var base = p;
+    if mat.lens.x > 0.0 {
+        let w = smoothstep(0.0, 1.0, clamp(-d / depth, 0.0, 1.0));
+        base = center + (p - center) / (1.0 + mat.lens.x * w);
+    }
+    // The edge band keeps part of its sharpness: frost only builds up toward the centre.
+    let crisp = 1.0 - t;
+    let sigma = mat.optics.w * (1.0 - mat.lens.y * crisp * crisp);
     var col: vec3f;
-    if t < 1.0 && mat.optics.x > 0.0 {
-        let slope = bevel_slope(t);
-        let reach = mat.optics.x * depth;
+    if t_raw < band_end && mat.optics.x > 0.0 {
+        let reach = mat.optics.x * bevel;
         let disp = mat.optics.z * 0.25;
-        let off_g = reach * refract_offset(slope, ETA);
+        // Exit surface of a biconvex lens: a second, wider bend in the same direction.
+        var second = 0.0;
+        if dual > 0.0 {
+            second = 0.5 * dual * refract_offset(bevel_slope(clamp(t_raw / band_end, 0.0, 1.0)), ETA);
+        }
+        let slope = bevel_slope(t);
+        let off_g = reach * (refract_offset(slope, ETA) + second);
         if disp > 0.0 {
-            let off_r = reach * refract_offset(slope, ETA - disp);
-            let off_b = reach * refract_offset(slope, ETA + disp);
-            col = vec3f(frost(p - n * off_r, sigma).r, frost(p - n * off_g, sigma).g, frost(p - n * off_b, sigma).b);
+            let off_r = reach * (refract_offset(slope, ETA - disp) + second);
+            let off_b = reach * (refract_offset(slope, ETA + disp) + second);
+            col = vec3f(frost(base - n * off_r, sigma).r, frost(base - n * off_g, sigma).g, frost(base - n * off_b, sigma).b);
         } else {
-            col = frost(p - n * off_g, sigma);
+            col = frost(base - n * off_g, sigma);
         }
     } else {
-        col = frost(p, sigma);
+        col = frost(base, sigma);
     }
     col *= 1.0 - mat.edge.w;
 
@@ -439,13 +475,32 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
     let to_light = globals.light.xy;
     let facing = dot(n, to_light);
     let splay = mat.lighting.x;
+    // Where the normal is ill-defined (the neck's saddle) the light fades instead of flashing.
+    let contour = smoothstep(0.08, 0.45, glen_raw);
+
+    // Fresnel: a soft luminous band along the silhouette (liquid-glass-studio's `(1 + d/k)^p`),
+    // brightest on the lit side, present all round, so dark glass keeps its outline.
+    if mat.fresnel.x > 0.0 {
+        let f = pow(clamp(1.0 + d / max(mat.fresnel.y, 1.0), 0.0, 1.0), 3.0);
+        let side = 0.45 + 0.55 * max(pow(max(facing, 0.0), 2.0), 0.5 * pow(max(-facing, 0.0), 2.0));
+        g += (vec3f(1.0) - clamp(g, vec3f(0.0), vec3f(1.0))) * clamp(f * side * mat.fresnel.x * contour, 0.0, 1.0);
+    }
+
+    // Light: a crisp line just inside the edge, brightest facing the light, weaker on
+    // the opposite edge (Apple lights glass from two opposite sides); splay spreads it
+    // around to the flanks. The line is a lifted copy of what is behind it: lightness moves toward
+    // white and chroma shrinks in OKLab, so over a colourful backdrop the glint is a near-white
+    // specular with a hint of the hue, never a saturated yellow or orange line.
     let lit = splay + (1.0 - splay) * pow(max(facing, 0.0), 2.0);
     let back = splay + (0.4 - splay) * pow(max(-facing, 0.0), 2.0);
     let dir = select(back, lit, facing > 0.0);
     let line = exp(d / (0.25 * pt * (1.0 + splay)));
-    let vivid = vec3f(blend_lum(g)) + (g - vec3f(blend_lum(g))) * 2.2;
-    let highlight = vivid * 1.45 + vec3f(0.05);
-    g = mix(g, highlight, clamp(line * dir * mat.lighting.y * 2.5, 0.0, 1.0));
+    let glint = clamp(line * dir * mat.lighting.y * 2.5 * mix(1.0, contour, 0.7), 0.0, 1.0);
+    if glint > 0.003 {
+        let lab = oklab(decode(g));
+        let lifted = vec3f(lab.x + (1.0 - lab.x) * mat.fresnel.z, lab.yz * mat.fresnel.w);
+        g = mix(g, clamp(encode(oklab_to_linear(lifted)), vec3f(0.0), vec3f(1.0)), glint);
+    }
 
     // Inner shadows from the kit, skipped deep inside where they vanish.
     let rim_sigma = 5.0 * pt;

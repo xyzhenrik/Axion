@@ -573,3 +573,85 @@ fn several_passes_in_one_encoder_do_not_share_their_buffers() {
     let (Some(together), Some(apart)) = (draw(true), draw(false)) else { return };
     assert!(difference(&together, &apart) <= 1, "passes of one encoder disagree with separate submissions");
 }
+
+// ---------------------------------------------------------------- WP2 optics
+
+/// A dark page with one bright square (a stand-in for a dot) in the middle.
+fn dot_page() -> Vec<u8> {
+    (0..SIZE * SIZE)
+        .flat_map(|i| {
+            let (x, y) = (i % SIZE, i / SIZE);
+            if x.abs_diff(64) < 6 && y.abs_diff(64) < 6 { [250, 250, 250, 255] } else { [20, 20, 20, 255] }
+        })
+        .collect()
+}
+
+fn bright_pixels(data: &[u8]) -> usize {
+    (0..SIZE * SIZE).filter(|&i| data[4 * i as usize] > 128).count()
+}
+
+#[test]
+fn magnify_enlarges_the_content_under_the_centre() {
+    let lens = |magnify: f32| {
+        let m = Material {
+            frost: 0.0,
+            magnify,
+            shadow: Shadow { offset_y: 0.0, blur: 0.0, opacity: 0.0 },
+            ..Material::lens()
+        };
+        let mut scene = Scene::new();
+        scene.add(Glass::new(Rect::new(14.0, 14.0, 36.0, 36.0)).material(m));
+        settle(&mut scene);
+        render_over(&scene, &dot_page()).map(|o| bright_pixels(&o))
+    };
+    let (Some(flat), Some(magnified)) = (lens(0.0), lens(0.5)) else { return };
+    assert!(
+        magnified as f32 > flat as f32 * 1.3,
+        "a magnifying lens shows the dot larger: {flat} bright pixels without, {magnified} with"
+    );
+}
+
+#[test]
+fn dark_glass_keeps_a_visible_silhouette() {
+    // Dark glass over a dark page: the Fresnel band must lift the edge above the interior.
+    let mut scene = Scene::new();
+    scene.appearance.dark = true;
+    scene.add(Glass::new(Rect::new(10.0, 10.0, 44.0, 44.0)).shape(Shape::Rounded(14.0)));
+    settle(&mut scene);
+    let Some(out) = render_over(&scene, &flat(24)) else { return };
+    let row = 64;
+    let edge = (20..26).map(|x| pixel(&out, x, row)[0]).max().unwrap_or(0);
+    let inside = pixel(&out, 64, row)[0];
+    assert!(edge > inside + 12, "edge {edge} against interior {inside}");
+}
+
+#[test]
+fn the_glint_over_a_saturated_backdrop_is_near_white() {
+    // Orange sky: the old glint was a saturated orange/yellow line. Now it is mostly white.
+    let orange: Vec<u8> = (0..SIZE * SIZE).flat_map(|_| [245, 140, 30, 255]).collect();
+    let mut scene = Scene::new();
+    scene.add(Glass::new(Rect::new(14.0, 14.0, 36.0, 36.0)).material(Material::clear()));
+    settle(&mut scene);
+    let Some(out) = render_over(&scene, &orange) else { return };
+    // The lit rim is along the top edge (light from the top by default).
+    let rim = (28..34).map(|y| pixel(&out, 64, y)[2]).max().unwrap_or(0);
+    assert!(rim > 130, "the rim should be lifted toward white, blue channel {rim}");
+}
+
+#[test]
+fn a_lifted_lens_becomes_the_clear_magnifying_lens() {
+    let page = dot_page();
+    let mut scene = Scene::new();
+    scene.add(Glass::new(Rect::new(14.0, 14.0, 36.0, 36.0)).interactive().lens());
+    settle(&mut scene);
+    let Some(rest) = render_over(&scene, &page) else { return };
+    scene.pointer_down(axion_liquid::Vec2::new(32.0, 32.0));
+    settle(&mut scene);
+    let Some(pressed) = render_over(&scene, &page) else { return };
+    assert!(
+        bright_pixels(&pressed) > bright_pixels(&rest) * 2,
+        "pressed lens magnifies: {} against {}",
+        bright_pixels(&pressed),
+        bright_pixels(&rest)
+    );
+}
