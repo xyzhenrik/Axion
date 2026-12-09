@@ -119,6 +119,7 @@ mod update;
 mod update_alert;
 mod url;
 mod volume_popover;
+mod web_select;
 mod window_frame;
 mod window_resize;
 mod zoom;

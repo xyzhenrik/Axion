@@ -122,6 +122,7 @@ mod site_settings;
 mod start;
 mod tabgroups;
 mod volume;
+mod web_select;
 
 const DEFAULT_WINDOW_SIZE: (f64, f64) = (1440.0, 900.0);
 /// `AXION_RESIZE_LOG`: a resize's timings are logged once no resize came for this long.
@@ -329,6 +330,9 @@ pub struct Browser {
     restart_pill: RestartPill,
     /// The language dropdowns of Settings.
     dropdown: Dropdown,
+    /// The glass list of a web page's `<select>` and the page's request it answers.
+    select_list: Dropdown,
+    web_select: Option<(ViewId, crate::web_select::Open)>,
     updater: Updater,
     update_alert: UpdateAlert,
     print_dialog: PrintDialog,
@@ -1090,6 +1094,7 @@ impl Browser {
         let tooltip_parent = ui.root();
         let link_preview = LinkPreview::build(&mut ui, tooltip_parent);
         let tooltip = Tooltip::build(&mut ui, tooltip_parent);
+        let select_list = Dropdown::build(&mut ui);
         let (_, alert_plane) = lock_screen.planes();
         let root = ui.root();
         let mut planes = ui.children(root);
@@ -1141,6 +1146,8 @@ impl Browser {
             restart: restart::RestartHint::default(),
             restart_pill,
             dropdown,
+            select_list,
+            web_select: None,
             updater: Updater::new(),
             update_alert,
             print_dialog,
@@ -2446,6 +2453,10 @@ impl Browser {
             return;
         }
         if self.shot_metrics(view, message) {
+            return;
+        }
+        if crate::web_select::is_message(message) {
+            self.web_select_message(view, message);
             return;
         }
         if message.starts_with(axion_extensions::PAGE_MARKER) {
@@ -4477,6 +4488,9 @@ impl Browser {
         let _op = crate::stall::op("chrome events");
         for event in events {
             match event {
+                UiEvent::Clicked { action, .. } if self.select_list.owns(action) => {
+                    self.web_select_choose(action)
+                }
                 UiEvent::Clicked { action, .. } if crate::eye::owns(action) => {
                     // The eye of a password field: keep typing where the focus was.
                     if let Some(field) = crate::eye::toggle(&mut self.ui, action) {
@@ -5881,6 +5895,7 @@ impl Browser {
             || self.menu.is_open()
             || self.account_menu.is_open()
             || self.dropdown.is_open()
+            || self.select_list.is_open()
             || self.context_menus.is_open()
             || self.shields_popover.is_open()
             || self.circuit_popover.is_open()
@@ -6984,7 +6999,16 @@ impl Browser {
                     MouseScrollDelta::LineDelta(x, y) => Vec2::new(x, y) * LINE_SCROLL,
                     MouseScrollDelta::PixelDelta(p) => Vec2::new(p.x as f32, p.y as f32) / self.scale(),
                 };
-                if self.dropdown.is_open() {
+                if self.select_list.is_open()
+                    && self.pointer.is_none_or(|p| !self.select_list.contains(&self.ui, p))
+                {
+                    // A wheel over the page puts a `<select>` list away (the page scrolls on).
+                    self.close_web_select();
+                }
+                if self.select_list.is_open() {
+                    // The page's `<select>` list scrolls.
+                    self.select_list.scroll_by(&mut self.ui, delta.y);
+                } else if self.dropdown.is_open() {
                     // The language list scrolls; the sheet under it rests.
                     if self.pointer.is_some_and(|p| self.dropdown.contains(&self.ui, p)) {
                         self.dropdown.scroll_by(&mut self.ui, delta.y);
@@ -7332,6 +7356,11 @@ impl Browser {
             self.pending_move = None;
             return;
         }
+        if pressed && self.select_list.is_open() && !self.select_list.contains(&self.ui, p) {
+            // A click outside only dismisses the page's `<select>` list.
+            self.close_web_select();
+            return;
+        }
         if pressed && self.dropdown.is_open() && !self.dropdown.contains(&self.ui, p) {
             // A click outside only dismisses the dropdown list.
             self.dropdown.close(&mut self.ui, &self.config);
@@ -7570,6 +7599,9 @@ impl Browser {
             && input::key(event) == Some(Key::Named("Escape".into()))
         {
             self.update_alert_action(AlertAction::Backdrop);
+            return false;
+        }
+        if pressed && self.select_list.is_open() && self.web_select_key(event) {
             return false;
         }
         if pressed && self.dropdown.is_open() {
@@ -9197,6 +9229,8 @@ impl Browser {
         self.toast.animate(&mut self.ui, &self.config, dt);
         self.update_alert.animate(&mut self.ui, dt);
         self.dropdown.animate(&mut self.ui, dt);
+        self.select_list.animate(&mut self.ui, dt);
+        self.web_select_follow();
         self.animate_restart_hint(dt);
         self.print_dialog.animate(&mut self.ui, &self.config, dt);
         let page = self.page_rect();
@@ -10249,8 +10283,9 @@ fn page_script(config: &Config, installed_extensions: &[String]) -> String {
         String::new()
     };
     format!(
-        "{bridge}\n{}\n{}\n{}\n{store}\n{}",
+        "{bridge}\n{}\n{}\n{}\n{}\n{store}\n{}",
         axion_vault::autofill::page_script(config.passwords.submit_settle_ms),
+        crate::web_select::page_script(&bridge_secret(), config.ui.select_max_options),
         axion_reader::page_script(&config.reader),
         axion_translate::page::page_script(&config.translation),
         crate::interstitial::gpc_script(config.security.send_gpc)
