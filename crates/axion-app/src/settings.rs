@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use axion_compositor::{Icon, Rect as Frame};
 use axion_config::{
     ACCENT_SWATCHES, Action as KeyAction, BookmarksBar, ChromeIconWeight, ClearRange, Color, Config,
-    ControlsSide, GlassStyle, GpuChoice, Keymap, PageFrames, PermissionDefault, PlaylistSort, ReaderFont,
-    ReaderTheme, RemoveDownloads, ShieldLevel, TabBarStyle, ThemeMode, TintMode, TranslationBackend,
-    UiLanguage, WindowDecorations,
+    ControlsSide, ExternalInNewWindow, GlassStyle, GpuChoice, Keymap, PageFrames, PermissionDefault,
+    PlaylistSort, ReaderFont, ReaderTheme, RemoveDownloads, ShieldLevel, TabBarStyle, ThemeMode, TintMode,
+    TranslationBackend, UiLanguage, WindowDecorations,
 };
 use axion_i18n::{tr, tr_fmt, tr_mark, tr_n};
 use axion_ui::taffy::prelude::*;
@@ -856,6 +856,8 @@ pub enum SettingsAction {
     WindowFrame(WindowDecorations),
     /// The side of the toolbar Axion's window buttons sit on.
     ControlsSide(ControlsSide),
+    /// When a link from another app gets a window of its own.
+    ExternalLinks(ExternalInNewWindow),
     SearchEngine(usize),
     Accent(usize),
     ClearHistory,
@@ -1161,6 +1163,9 @@ impl SettingsAction {
                     SettingsAction::ControlsSide(side) => {
                         WINDOW_BASE + 2 + (side == ControlsSide::Right) as u32
                     }
+                    SettingsAction::ExternalLinks(ExternalInNewWindow::FullscreenOnly) => WINDOW_BASE + 4,
+                    SettingsAction::ExternalLinks(ExternalInNewWindow::Always) => WINDOW_BASE + 5,
+                    SettingsAction::ExternalLinks(ExternalInNewWindow::Never) => WINDOW_BASE + 6,
                     SettingsAction::GlassStyle(GlassStyle::Liquid) => 26,
                     SettingsAction::GlassStyle(GlassStyle::Flat) => 27,
                     SettingsAction::ShowWelcomeTour => 28,
@@ -1375,6 +1380,9 @@ impl SettingsAction {
             n if n == WINDOW_BASE + 1 => SettingsAction::WindowFrame(WindowDecorations::System),
             n if n == WINDOW_BASE + 2 => SettingsAction::ControlsSide(ControlsSide::Left),
             n if n == WINDOW_BASE + 3 => SettingsAction::ControlsSide(ControlsSide::Right),
+            n if n == WINDOW_BASE + 4 => SettingsAction::ExternalLinks(ExternalInNewWindow::FullscreenOnly),
+            n if n == WINDOW_BASE + 5 => SettingsAction::ExternalLinks(ExternalInNewWindow::Always),
+            n if n == WINDOW_BASE + 6 => SettingsAction::ExternalLinks(ExternalInNewWindow::Never),
             n if ImportAction::from_id(n).is_some() => SettingsAction::Import(ImportAction::from_id(n)?),
             n if NetAction::from_id(n).is_some() => SettingsAction::Network(NetAction::from_id(n)?),
             n if PrefAction::from_id(n).is_some() => SettingsAction::Prefs(PrefAction::from_id(n)?),
@@ -2232,6 +2240,27 @@ impl SettingsSheet {
                 self.note(
                     ui,
                     tr("A link opened from another app, or axion URL, adds a tab to the open window instead of starting a second browser. Applies after restarting Axion."),
+                );
+                let row_node = self.row(ui, tr("Links from other apps"));
+                let modes = [
+                    (
+                        tr("Tab, window if fullscreen"),
+                        SettingsAction::ExternalLinks(ExternalInNewWindow::FullscreenOnly).id(),
+                    ),
+                    (tr("Always a window"), SettingsAction::ExternalLinks(ExternalInNewWindow::Always).id()),
+                    (tr("Always a tab"), SettingsAction::ExternalLinks(ExternalInNewWindow::Never).id()),
+                ];
+                let current = [
+                    ExternalInNewWindow::FullscreenOnly,
+                    ExternalInNewWindow::Always,
+                    ExternalInNewWindow::Never,
+                ]
+                .iter()
+                .position(|&m| m == config.links.external_in_new_window);
+                segmented(ui, row_node, &modes, current);
+                self.note(
+                    ui,
+                    tr("Links open as tabs. While the main window is fullscreen they open in one extra window, and later links join its tabs."),
                 );
                 let row_node = self.row(ui, tr("Welcome tour"));
                 glass_pill(ui, row_node, tr("Show Welcome Tour"), SettingsAction::ShowWelcomeTour);
@@ -4340,6 +4369,10 @@ impl SettingsSheet {
                 config.window.controls_side = side;
                 Outcome::Changed
             }
+            SettingsAction::ExternalLinks(mode) => {
+                config.links.external_in_new_window = mode;
+                Outcome::Changed
+            }
             SettingsAction::ShowWelcomeTour => return Outcome::ShowWelcomeTour,
             SettingsAction::MakeDefaultBrowser => return Outcome::MakeDefaultBrowser,
             SettingsAction::IconWeight(i) => {
@@ -5151,6 +5184,9 @@ mod tests {
             SettingsAction::WindowFrame(WindowDecorations::System),
             SettingsAction::ControlsSide(ControlsSide::Left),
             SettingsAction::ControlsSide(ControlsSide::Right),
+            SettingsAction::ExternalLinks(ExternalInNewWindow::FullscreenOnly),
+            SettingsAction::ExternalLinks(ExternalInNewWindow::Always),
+            SettingsAction::ExternalLinks(ExternalInNewWindow::Never),
             SettingsAction::IconWeight(2),
             SettingsAction::SearchEngine(4),
             SettingsAction::Accent(5),

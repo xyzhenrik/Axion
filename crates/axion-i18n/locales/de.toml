@@ -1417,6 +1417,11 @@
 # Default browser, single instance (default_browser.rs, settings.rs, onboarding.rs)
 "Default browser" = "Standardbrowser"
 "Make Default" = "Als Standard festlegen"
+"Links from other apps" = "Links aus anderen Apps"
+"Tab, window if fullscreen" = "Tab, Fenster bei Vollbild"
+"Always a window" = "Immer ein Fenster"
+"Always a tab" = "Immer ein Tab"
+"Links open as tabs. While the main window is fullscreen they open in one extra window, and later links join its tabs." = "Links öffnen sich als Tabs. Solange das Hauptfenster im Vollbild ist, öffnen sie sich in einem zusätzlichen Fenster, weitere Links kommen als Tabs dazu."
 "Setting Axion as the default browser…" = "Axion wird als Standardbrowser festgelegt…"
 "Axion could not be made the default browser: {reason}" = "Axion konnte nicht als Standardbrowser festgelegt werden: {reason}"
 "Checking which browser is the default…" = "Prüfe, welcher Browser der Standard ist…"
