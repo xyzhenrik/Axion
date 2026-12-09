@@ -258,7 +258,9 @@ impl Ui {
             }
             Background::Glass(_) | Background::TintedGlass(..) => {
                 let (level, tint) = match widget.background {
-                    Background::TintedGlass(level, paint) => (level, Some(self.shown_tint(node, widget, theme.color(paint)))),
+                    Background::TintedGlass(level, paint) => {
+                        (level, Some(self.shown_tint(node, widget, theme.color(paint))))
+                    }
                     Background::Glass(level) => (level, None),
                     _ => unreachable!("matched above"),
                 };

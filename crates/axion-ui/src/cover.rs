@@ -17,7 +17,6 @@ use taffy::NodeId;
 
 use crate::{Rect, Ui};
 
-
 /// A shown popup: where it is painted in the tree and the screen area it takes.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LivePopup {
@@ -120,7 +119,6 @@ mod tests {
         assert_eq!(covering(&[3, 0], SHEET, &[a]), 1);
         assert_eq!(covering(&[3, 0], SHEET, &[]), 0);
     }
-
 
     fn sheet_ui() -> (Ui, NodeId) {
         let mut ui = Ui::new(Theme::new(&axion_config::Config::default(), false), 1.0);

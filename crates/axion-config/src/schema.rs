@@ -1124,7 +1124,12 @@ impl Default for Curves {
             smooth: CurveSpec::spring(0.5, 0.0),
             snappy: CurveSpec::spring(0.5, 0.15),
             bouncy: CurveSpec::spring(0.5, 0.3),
-            interactive: CurveSpec { kind: CurveKind::Interactive, duration: 0.15, bounce: 0.14, launch: 1.0 },
+            interactive: CurveSpec {
+                kind: CurveKind::Interactive,
+                duration: 0.15,
+                bounce: 0.14,
+                launch: 1.0,
+            },
             sheet_present: CurveSpec { kind: CurveKind::Launched, duration: 0.45, bounce: 0.0, launch: 1.0 },
             sheet_dismiss: CurveSpec { kind: CurveKind::Launched, duration: 0.3, bounce: 0.0, launch: 1.0 },
             reduced_feedback: CurveSpec::spring(0.15, 0.0),

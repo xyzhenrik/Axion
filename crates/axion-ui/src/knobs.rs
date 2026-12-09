@@ -34,7 +34,8 @@ impl Ui {
     pub(crate) fn knob(&mut self, node: NodeId, pos: f32) -> &mut Knob {
         let tx = self.knob_tx();
         let reduce_motion = self.theme.config().glass.reduce_motion;
-        let knob = self.state_entry(node).knob.get_or_insert_with(|| Knob::new(pos, tx.clone(), reduce_motion));
+        let knob =
+            self.state_entry(node).knob.get_or_insert_with(|| Knob::new(pos, tx.clone(), reduce_motion));
         knob.configure(tx, reduce_motion);
         knob
     }

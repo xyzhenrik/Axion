@@ -51,13 +51,9 @@ impl Effects {
 
     /// Advances every value; `true` while any is still moving.
     pub(crate) fn step(&mut self, dt: f32) -> bool {
-        let mut moving = [
-            self.opacity.step(dt),
-            self.scale.step(dt),
-            self.offset.step(dt),
-            self.rotation.step(dt),
-        ]
-        .contains(&true);
+        let mut moving =
+            [self.opacity.step(dt), self.scale.step(dt), self.offset.step(dt), self.rotation.step(dt)]
+                .contains(&true);
         if let Some(t) = &mut self.tint {
             moving |= t.step(dt);
         }
@@ -113,7 +109,14 @@ impl Ui {
     /// The transform of `node`'s subtree: its own effects, an animated frame and (`press_on`) the
     /// press swell of held glass, composed about `bg_px`'s centre. `px` is the layout frame and
     /// `bg_px` the background's (both physical px). `None` while everything is at rest.
-    pub(crate) fn effect_xf(&self, node: NodeId, widget: &Widget, px: Rect, bg_px: Rect, press_on: bool) -> Option<Xf> {
+    pub(crate) fn effect_xf(
+        &self,
+        node: NodeId,
+        widget: &Widget,
+        px: Rect,
+        bg_px: Rect,
+        press_on: bool,
+    ) -> Option<Xf> {
         let s = self.scale;
         let press = self.press_get(node).filter(|_| press_on).map(|press| {
             let glass = &self.theme.config().glass;
@@ -130,8 +133,8 @@ impl Ui {
             (press, e)
         });
         let fx = if widget.participates() { self.fx(node) } else { None };
-        let (k, rotation, offset) =
-            fx.map_or((1.0, 0.0, Vec2::ZERO), |f| (f.scale.value(), f.rotation.value(), f.offset.value() * s));
+        let (k, rotation, offset) = fx
+            .map_or((1.0, 0.0, Vec2::ZERO), |f| (f.scale.value(), f.rotation.value(), f.offset.value() * s));
         // An animated frame: the layout the subtree was laid out in, mapped onto where the node is drawn.
         let (centre_delta, ratio) = match fx.and_then(|f| f.frame.as_ref()) {
             Some(frame) if px.size.min_element() > 0.0 => {

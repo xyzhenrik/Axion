@@ -7,8 +7,8 @@
 //! physical pixels with the window's scale factor.
 
 mod cover;
-mod effect;
 mod editor;
+mod effect;
 mod fields;
 mod glass;
 mod input;
@@ -36,10 +36,10 @@ use std::cell::{Cell, RefCell, RefMut};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use axion_motion::Animated;
 use axion_compositor::glyphon::{self, FontSystem};
 use axion_compositor::{Blend, Content, GlassRole, GlassShape, IconDraw, ImageDraw, Layer, Quad, Rect};
 use axion_config::{Key, Modifiers};
+use axion_motion::Animated;
 use glam::{Mat2, Vec2};
 pub use taffy;
 use taffy::prelude::*;
@@ -542,3 +542,5 @@ mod tests;
 
 #[cfg(test)]
 mod state_tests;
+#[cfg(test)]
+mod transaction_tests;

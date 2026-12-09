@@ -99,7 +99,8 @@ impl Ui {
                 self.forget_cover(sheet);
             }
         }
-        let gone: Vec<NodeId> = self.state.cover_nodes().into_iter().filter(|n| !self.sheets.contains(n)).collect();
+        let gone: Vec<NodeId> =
+            self.state.cover_nodes().into_iter().filter(|n| !self.sheets.contains(n)).collect();
         for node in gone {
             self.forget_cover(node);
         }

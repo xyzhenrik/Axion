@@ -262,7 +262,10 @@ mod tests {
         let speed = k.speed;
         assert!(speed > 0.5, "moving right: {speed}");
         assert!(k.release(1.0));
-        assert!((k.pos.velocity() - speed).abs() < 1e-3 * speed.max(1.0), "spring starts with the release velocity");
+        assert!(
+            (k.pos.velocity() - speed).abs() < 1e-3 * speed.max(1.0),
+            "spring starts with the release velocity"
+        );
         assert!(k.projected > k.pos.value(), "a rightward fling projects further right");
     }
 
@@ -279,7 +282,11 @@ mod tests {
     #[test]
     fn default_switch_spring_settles_quickly() {
         let spec = axion_config::Config::default().motion.switch;
-        let mut k = Knob::new(0.0, Transaction::animated(Animation::spring_response(spec.response, spec.damping)), false);
+        let mut k = Knob::new(
+            0.0,
+            Transaction::animated(Animation::spring_response(spec.response, spec.damping)),
+            false,
+        );
         k.press(0.0);
         k.release(1.0);
         let mut t = 0.0;

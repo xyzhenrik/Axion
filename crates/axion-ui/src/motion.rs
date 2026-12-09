@@ -102,7 +102,9 @@ impl Ui {
             Anim::SheetPresent => curve_animation(curves.sheet_present),
             Anim::SheetDismiss => curve_animation(curves.sheet_dismiss),
             Anim::ReducedFeedback => curve_animation(curves.reduced_feedback),
-            Anim::PressDown => Animation::spring(motion.feel.press_down.duration, motion.feel.press_down.bounce),
+            Anim::PressDown => {
+                Animation::spring(motion.feel.press_down.duration, motion.feel.press_down.bounce)
+            }
             Anim::PressRelease => {
                 Animation::spring(motion.feel.press_release.duration, motion.feel.press_release.bounce)
             }
