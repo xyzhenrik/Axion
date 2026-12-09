@@ -22,6 +22,11 @@ pub(super) struct PermissionsUi {
     picks: std::collections::HashMap<PermissionId, PendingPick>,
     /// Whether the engine's own screen picker was last switched on.
     own_picker: Option<bool>,
+    /// Clipboard reads of pages waiting for the user's answer, by the id of the request that
+    /// asks (the engine never heard of those ids), with the page's read id.
+    clipboard_reads: std::collections::HashMap<PermissionId, (ViewId, String)>,
+    /// Ids of those requests count up from `READ_ID_BASE`.
+    next_read: u64,
 }
 
 /// A page's `getDisplayMedia()` waiting in the screen picker.
@@ -34,6 +39,8 @@ struct PendingPick {
 
 /// Picks get request ids of their own, far above the engine's counter.
 const PICK_ID_BASE: u64 = 1 << 62;
+/// Clipboard reads asked by the browser itself too.
+const READ_ID_BASE: u64 = 1 << 61;
 
 impl PermissionsUi {
     pub fn build(ui: &mut Ui, bar: axion_ui::taffy::NodeId, store: Option<&axion_store::Store>) -> Self {
@@ -53,6 +60,8 @@ impl PermissionsUi {
             applied: None,
             picks: std::collections::HashMap::new(),
             own_picker: None,
+            clipboard_reads: std::collections::HashMap::new(),
+            next_read: 0,
         }
     }
 }
@@ -118,6 +127,48 @@ impl Browser {
         }
     }
 
+    /// A page reads the clipboard and Axion reads it for the page. `ask`: Chromium did not get to
+    /// ask the user (no focus on the desktop), so the permission is decided here, like any
+    /// other: remembered answers and defaults first, else the prompt.
+    pub(super) fn clipboard_read_requested(&mut self, view: ViewId, read: String, ask: bool) {
+        // Only a page in front reads (the prompt is shown for it too).
+        if Some(view) != self.active_view() {
+            self.engine.clipboard_reply(view, &read, None);
+            return;
+        }
+        let max = u64::from(self.config.clipboard.max_paste_mb) * 1024 * 1024;
+        if !ask {
+            self.page_reads.read((view, read), false, max);
+            return;
+        }
+        let Some((private, url)) = find_tab(&self.tabs, &self.parked, view).map(|t| (t.private, t.url.clone()))
+        else {
+            self.engine.clipboard_reply(view, &read, None);
+            return;
+        };
+        let origin = crate::permissions::origin_of(&url);
+        let kinds = vec![PermissionKind::Clipboard];
+        let decision = self.permissions.model.decide(&self.config, view, &origin, &kinds, private);
+        tracing::info!(?view, %origin, ?decision, "clipboard read permission");
+        match decision {
+            Decision::Allow => {
+                self.permissions.model.grant(view, &kinds);
+                self.page_reads.read((view, read), false, max);
+            }
+            Decision::Block => self.engine.clipboard_reply(view, &read, None),
+            Decision::Ask => {
+                let id = PermissionId(READ_ID_BASE + self.permissions.next_read);
+                self.permissions.next_read += 1;
+                self.permissions.clipboard_reads.insert(id, (view, read));
+                let request = Request { view, id, origin, kinds, private };
+                if let Some(old) = self.permissions.model.enqueue(request) {
+                    self.drop_request(&old);
+                }
+                self.sync_permission_prompt();
+            }
+        }
+    }
+
     /// The page called `getDisplayMedia()` and the engine's own picker is on: lists what can
     /// be shared and puts it to the user as a prompt of its own.
     pub(super) fn screen_pick_requested(&mut self, view: ViewId, token: u64, origin: String, audio: bool) {
@@ -170,6 +221,10 @@ impl Browser {
     /// A request that will not be answered by the user any more: a screen pick is refused, the
     /// engine's own requests are dismissed.
     fn drop_request(&mut self, request: &Request) {
+        if let Some((view, read)) = self.permissions.clipboard_reads.remove(&request.id) {
+            self.engine.clipboard_reply(view, &read, None);
+            return;
+        }
         match self.permissions.picks.remove(&request.id) {
             Some(pick) => self.engine.answer_screen_pick(request.view, pick.token, None),
             None => self.engine.answer_permission(request.view, request.id, PermissionAnswer::Dismiss),
@@ -179,6 +234,9 @@ impl Browser {
     /// Chromium withdrew a request (the page navigated or closed).
     pub(super) fn permission_cancelled(&mut self, view: ViewId, id: PermissionId) {
         self.permissions.model.take(view, id);
+        if let Some((view, read)) = self.permissions.clipboard_reads.remove(&id) {
+            self.engine.clipboard_reply(view, &read, None);
+        }
         self.sync_permission_prompt();
     }
 
@@ -193,6 +251,7 @@ impl Browser {
     pub(super) fn permissions_closed(&mut self, view: ViewId) {
         for request in self.permissions.model.closed(view) {
             self.permissions.picks.remove(&request.id);
+            self.permissions.clipboard_reads.remove(&request.id);
         }
         self.permissions.stops.retain(|(v, ..)| *v != view);
         self.sync_permission_prompt();
@@ -257,6 +316,7 @@ impl Browser {
             self.sync_permission_prompt();
             return;
         }
+        let read = self.permissions.clipboard_reads.remove(&id);
         let answer = match choice {
             Choice::Allow | Choice::AllowWhileVisiting => PermissionAnswer::Allow,
             Choice::Block => PermissionAnswer::Deny,
@@ -283,7 +343,17 @@ impl Browser {
                 remember.private,
             );
         }
-        self.engine.answer_permission(view, id, answer);
+        if let Some((view, read)) = read {
+            match answer {
+                PermissionAnswer::Allow => {
+                    let max = u64::from(self.config.clipboard.max_paste_mb) * 1024 * 1024;
+                    self.page_reads.read((view, read), false, max);
+                }
+                _ => self.engine.clipboard_reply(view, &read, None),
+            }
+        } else {
+            self.engine.answer_permission(view, id, answer);
+        }
         self.permissions.prompt.hide();
         self.sync_permission_prompt();
         self.refresh_site_permissions();

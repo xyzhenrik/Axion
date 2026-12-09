@@ -215,15 +215,18 @@ fn clipboard_forwarded(mode: crate::PageCopyMode) -> bool {
 }
 
 /// The script that reports copies of pages (`clipboard.js`) with this run's secret.
-fn clipboard_forward(max_bytes: usize) -> ClipboardForward {
+fn clipboard_forward(max_bytes: usize, read_wait_ms: u32, ask_wait_ms: u32, copies: bool) -> ClipboardForward {
     use std::hash::{BuildHasher, Hasher};
     // `RandomState` is seeded by the operating system, differently for every instance.
     let random = || std::collections::hash_map::RandomState::new().build_hasher().finish();
     let nonce = format!("{:016x}{:016x}", random(), random());
     let script = include_str!("clipboard.js")
         .replace("__AXION_NONCE__", &nonce)
-        .replace("__AXION_MAX__", &max_bytes.to_string());
-    ClipboardForward { script, nonce, max_bytes }
+        .replace("__AXION_MAX__", &max_bytes.to_string())
+        .replace("__AXION_READ_WAIT__", &read_wait_ms.to_string())
+        .replace("__AXION_READ_ASK__", &ask_wait_ms.to_string())
+        .replace("__AXION_COPIES__", &copies.to_string());
+    ClipboardForward { script, nonce, max_bytes, copies }
 }
 
 /// `AXION_FAKE_MEDIA_DEVICES=1`: tests use Chromium's fake capture devices.
@@ -315,6 +318,10 @@ pub struct CefOptions {
     pub page_copy: crate::PageCopyMode,
     /// Text a page copies is cut off at this size.
     pub max_page_copy_bytes: usize,
+    /// How long a page's clipboard read waits for the browser's answer (milliseconds).
+    pub page_read_wait_ms: u32,
+    /// How long it waits when the user is asked first (milliseconds).
+    pub page_read_ask_ms: u32,
 
     /// Takes the URLs of a launch that Chromium's process singleton handed over (instead of
     /// Chromium opening a window of its own).
@@ -410,9 +417,14 @@ impl CefEngine {
         shared.accelerated.set(options.accelerated);
         shared.max_frame_rate.set(options.max_frame_rate);
         shared.real_popups.set(options.real_popups);
-        if clipboard_forwarded(options.page_copy) {
-            *shared.clipboard.borrow_mut() = Some(clipboard_forward(options.max_page_copy_bytes));
-        }
+        // Always there: `navigator.share()` goes through it, copies and reads only where Chromium
+        // cannot reach the desktop clipboard.
+        *shared.clipboard.borrow_mut() = Some(clipboard_forward(
+            options.max_page_copy_bytes,
+            options.page_read_wait_ms,
+            options.page_read_ask_ms,
+            clipboard_forwarded(options.page_copy),
+        ));
         Ok(Self {
             device,
             queue,
@@ -1216,6 +1228,16 @@ impl Engine for CefEngine {
         frame.execute_java_script(Some(&paste::script(data).as_str().into()), None, 0);
     }
 
+    fn clipboard_reply(&mut self, view: ViewId, id: &str, data: Option<&PasteData>) {
+        let script = paste::reply_script(id, data);
+        let Some(browser) = self.browser(view) else { return };
+        // The asking frame is not known: the main frame and the focused one get it, and each
+        // ignores ids it did not ask for.
+        for frame in [browser.main_frame(), browser.focused_frame()].into_iter().flatten() {
+            frame.execute_java_script(Some(&script.as_str().into()), None, 0);
+        }
+    }
+
     fn fetch_favicon(&mut self, view: ViewId, url: &str, max_size: u32) {
         let Some(state) = self.views.get(&view).filter(|v| !v.closing) else { return };
         let Some(host) = state.browser.as_ref().and_then(|b| b.host()) else { return };
@@ -1511,6 +1533,9 @@ impl Engine for CefEngine {
                 | EngineEvent::ScreenshotFailed { view, .. }
                 | EngineEvent::CursorChanged { view, .. }
                 | EngineEvent::LinkHover { view, .. }
+                | EngineEvent::PageTooltip { view, .. }
+                | EngineEvent::ShareRequested { view, .. }
+                | EngineEvent::ClipboardReadRequested { view, .. }
                 | EngineEvent::FullscreenRequested { view, .. }
                 | EngineEvent::PageMessage { view, .. }
                 | EngineEvent::NavHistory { view, .. }
@@ -1668,12 +1693,12 @@ mod tests {
 
     #[test]
     fn the_clipboard_script_carries_its_secret_and_limit() {
-        let forward = clipboard_forward(1234);
+        let forward = clipboard_forward(1234, 500, 900, true);
         assert!(forward.script.contains(&forward.nonce));
         assert!(forward.script.contains("var MAX = 1234;"));
         assert!(!forward.script.contains("__AXION_"));
         // Every run has its own secret.
-        assert_ne!(forward.nonce, clipboard_forward(1234).nonce);
+        assert_ne!(forward.nonce, clipboard_forward(1234, 500, 900, true).nonce);
         assert_eq!(forward.nonce.len(), 32);
     }
 

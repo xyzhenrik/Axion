@@ -387,6 +387,9 @@ pub struct Browser {
     field_paste: ClipboardReader<axion_ui::taffy::NodeId>,
     /// The address field whose pending paste is a "Paste and Go" (its menu row).
     paste_and_go: Option<axion_ui::taffy::NodeId>,
+    /// Reads of the clipboard that pages asked for (`navigator.clipboard.readText()`), by page
+    /// and request id.
+    page_reads: ClipboardReader<(ViewId, String)>,
     player: PlayerOverlay,
     /// Reader view and page translation: buttons, popovers, backends.
     reading: reading::ReadingUi,
@@ -976,6 +979,8 @@ impl Browser {
                     axion_config::PageCopy::Never => axion_engine::PageCopyMode::Never,
                 },
                 max_page_copy_bytes: config.clipboard.max_page_copy_kb as usize * 1024,
+                page_read_wait_ms: config.clipboard.page_read_wait_ms,
+                page_read_ask_ms: config.clipboard.page_read_ask_ms,
 
                 on_relaunch: single.as_ref().map(|inbox| {
                     let push = inbox.pusher(options.waker.clone());
@@ -1201,6 +1206,7 @@ impl Browser {
             clipboard_reader: ClipboardReader::default(),
             field_paste: ClipboardReader::default(),
             paste_and_go: None,
+            page_reads: ClipboardReader::default(),
             player,
             playlist,
             playlist_ui,
@@ -5371,6 +5377,11 @@ impl Browser {
             }
         }
         self.take_field_pastes();
+        while let Some(((view, id), data)) = self.page_reads.poll() {
+            if !self.is_locked() {
+                self.engine.clipboard_reply(view, &id, Some(&data));
+            }
+        }
         while let Some((view, data)) = self.clipboard_reader.poll() {
             // Only into the page that is still shown (and not locked away meanwhile).
             if Some(view) == self.active_view() && !self.is_locked() {
@@ -5523,6 +5534,19 @@ impl Browser {
                         self.link_preview.set_hover(&self.config, view, url);
                     }
                 }
+                EngineEvent::PageTooltip { view, text } => {
+                    if Some(view) == self.active_view() {
+                        let pointer = self.pointer.unwrap_or_default();
+                        let ui = &self.config.ui;
+                        self.tooltip.set_page(
+                            &mut self.ui,
+                            text.as_deref(),
+                            pointer,
+                            ui.page_tooltip_max_chars as usize,
+                            ui.page_tooltip_offset,
+                        );
+                    }
+                }
                 EngineEvent::FullscreenRequested { view, fullscreen } => {
                     if Some(view) == self.active_view() {
                         self.release_pointer_holds();
@@ -5667,6 +5691,18 @@ impl Browser {
                 EngineEvent::Dialog { view, id, request } => self.dialog_requested(view, id, request),
                 EngineEvent::DialogCancelled { view, id } => self.dialog_cancelled(view, id),
                 EngineEvent::LoadFailed { view, url, code } => self.load_failed(view, &url, code),
+                EngineEvent::ShareRequested { view, text } => {
+                    if Some(view) == self.active_view()
+                        && let Some(clipboard) = &mut self.clipboard
+                        && clipboard.set_text(text).is_ok()
+                    {
+                        tracing::info!("a page shared: copied to the clipboard");
+                        self.show_toast(Icon::Check, tr("Link copied"));
+                    }
+                }
+                EngineEvent::ClipboardReadRequested { view, id, ask } => {
+                    self.clipboard_read_requested(view, id, ask)
+                }
                 EngineEvent::ClipboardWrite { view, text, html } => {
                     self.page_clipboard_write(view, text, html)
                 }
@@ -10032,6 +10068,11 @@ impl Browser {
             let pos = Vec2::new(click.x, click.y);
             let modifiers = axion_engine::Modifiers::default();
             self.engine.send_input(view, &InputEvent::MouseMove { pos, modifiers });
+            if click.hover {
+                // Where the pointer rests, so a page tooltip is drawn under it.
+                self.pointer = Some(pos + self.page_rect().origin);
+                continue;
+            }
             for pressed in [true, false] {
                 self.engine.send_input(
                     view,

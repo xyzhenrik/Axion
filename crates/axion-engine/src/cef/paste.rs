@@ -41,6 +41,20 @@ pub(super) fn script(data: &PasteData) -> String {
     )
 }
 
+/// The script that answers a page's clipboard read (`id` is a plain token, see the report
+/// parser): `clipboard.js` waits for it.
+pub(super) fn reply_script(id: &str, data: Option<&PasteData>) -> String {
+    let field = |f: fn(&PasteData) -> &Option<String>| {
+        data.and_then(|d| f(d).as_deref()).map_or_else(|| "null".to_owned(), js_string)
+    };
+    let (text, html) = (field(|d| &d.text), field(|d| &d.html));
+    let allowed = data.is_some();
+    format!(
+        "window.__axionClipboardReply && window.__axionClipboardReply({}, {text}, {html}, {allowed});",
+        js_string(id)
+    )
+}
+
 /// A JavaScript string literal.
 fn js_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);

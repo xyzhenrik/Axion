@@ -223,6 +223,13 @@ pub enum EngineEvent {
         view: ViewId,
         url: Option<String>,
     },
+    /// Chromium wants a tooltip for the hovered page element (its `title`, a form hint ...):
+    /// `Some(text)` to show, `None` to hide it. Off-screen Chromium has no native tooltip
+    /// window, so the browser draws it.
+    PageTooltip {
+        view: ViewId,
+        text: Option<String>,
+    },
     FullscreenRequested {
         view: ViewId,
         fullscreen: bool,
@@ -256,6 +263,23 @@ pub enum EngineEvent {
         view: ViewId,
         text: Option<String>,
         html: Option<String>,
+    },
+    /// A page called `navigator.share()` (Chromium on Linux has no share sheet): the browser
+    /// puts `text` on the clipboard and says so.
+    ShareRequested {
+        view: ViewId,
+        text: String,
+    },
+    /// A page read the clipboard (`navigator.clipboard.readText()` / `read()`, allowed by
+    /// the permission) where Chromium cannot see it: the browser answers with
+    /// [`Engine::clipboard_reply`].
+    ClipboardReadRequested {
+        view: ViewId,
+        id: String,
+        /// Chromium did not get to ask the user (the document has no focus on the desktop):
+        /// the browser asks, as for [`EngineEvent::PermissionRequest`] with
+        /// [`PermissionKind::Clipboard`], before it answers.
+        ask: bool,
     },
     /// The view's back/forward list, answering [`Engine::request_nav_history`] (oldest first;
     /// `current` indexes the entry shown).
@@ -557,6 +581,9 @@ pub trait Engine {
     /// `paste` event with the data (text, HTML, image files); if it doesn't handle it, the
     /// text (or an image in rich text) is inserted.
     fn paste(&mut self, view: ViewId, data: &PasteData);
+    /// Answers an [`EngineEvent::ClipboardReadRequested`] with the clipboard's content (text
+    /// and HTML only), or `None` when the user refused.
+    fn clipboard_reply(&mut self, view: ViewId, id: &str, data: Option<&PasteData>);
 
     /// Downloads and decodes a favicon through the view's network stack (cache, cookies,
     /// blocking rules apply). Arrives as [`EngineEvent::FaviconReady`].

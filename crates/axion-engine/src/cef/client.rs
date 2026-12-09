@@ -85,6 +85,8 @@ pub(super) struct ClipboardForward {
     pub script: String,
     pub nonce: String,
     pub max_bytes: usize,
+    /// Copies and reads go through Axion (else only `navigator.share()` does).
+    pub copies: bool,
 }
 
 /// A popup Chromium made for a page, waiting to become a view of the engine.
@@ -282,11 +284,20 @@ pub(super) struct ViewContext {
 
 impl ViewContext {
     /// What a copy report of the page script says, if it is one of ours: `<secret>:<json>`.
-    fn clipboard_report(&self, report: &str) -> Option<(Option<String>, Option<String>)> {
+    fn clipboard_report(&self, report: &str) -> Option<ClipboardReport> {
         let forward = self.shared.clipboard.borrow();
         let forward = forward.as_ref()?;
         let json = report.strip_prefix(forward.nonce.as_str())?.strip_prefix(':')?;
-        parse_clipboard_report(json, forward.max_bytes)
+        if let Some(share) = parse_clipboard_share(json, forward.max_bytes) {
+            return Some(ClipboardReport::Share(share));
+        }
+        if !forward.copies {
+            return None;
+        }
+        if let Some((id, ask)) = parse_clipboard_read(json) {
+            return Some(ClipboardReport::Read(id, ask));
+        }
+        parse_clipboard_report(json, forward.max_bytes).map(|(t, h)| ClipboardReport::Write(t, h))
     }
 
     fn emit(&self, browser: Option<&mut Browser>, event: EngineEvent) {
@@ -754,8 +765,17 @@ wrap_display_handler! {
                 return 1;
             }
             if let Some(report) = message.strip_prefix(CLIPBOARD_PREFIX) {
-                if let Some((text, html)) = self.ctx.clipboard_report(report) {
-                    self.ctx.emit(browser, EngineEvent::ClipboardWrite { view: self.ctx.view, text, html });
+                match self.ctx.clipboard_report(report) {
+                    Some(ClipboardReport::Write(text, html)) => {
+                        self.ctx.emit(browser, EngineEvent::ClipboardWrite { view: self.ctx.view, text, html });
+                    }
+                    Some(ClipboardReport::Share(text)) => {
+                        self.ctx.emit(browser, EngineEvent::ShareRequested { view: self.ctx.view, text });
+                    }
+                    Some(ClipboardReport::Read(id, ask)) => {
+                        self.ctx.emit(browser, EngineEvent::ClipboardReadRequested { view: self.ctx.view, id, ask });
+                    }
+                    None => {}
                 }
                 return 1;
             }
@@ -779,6 +799,14 @@ wrap_display_handler! {
         fn on_status_message(&self, browser: Option<&mut Browser>, value: Option<&CefString>) {
             let url = value.map(|v| v.to_string()).filter(|v| !v.is_empty());
             self.ctx.emit(browser, EngineEvent::LinkHover { view: self.ctx.view, url });
+        }
+
+        // Off-screen Chromium has no tooltip window: it asks here, and the browser draws the
+        // text. Empty text means the tooltip goes away.
+        fn on_tooltip(&self, browser: Option<&mut Browser>, text: Option<&mut CefString>) -> ::std::os::raw::c_int {
+            let text = text.map(|t| t.to_string()).filter(|t| !t.is_empty());
+            self.ctx.emit(browser, EngineEvent::PageTooltip { view: self.ctx.view, text });
+            1
         }
 
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
@@ -1558,6 +1586,40 @@ fn parse_screen_pick(report: &str) -> Option<(u64, bool)> {
     Some((digits.parse().ok()?, audio))
 }
 
+/// What the page's clipboard script reports.
+enum ClipboardReport {
+    Write(Option<String>, Option<String>),
+    /// The page reads the clipboard (`readText()`, `read()`) and waits for the reply with this id.
+    Read(String, bool),
+    /// `navigator.share()`: what it shares, as one text.
+    Share(String),
+}
+
+/// What `navigator.share()` shares (`{"share": {"title", "text", "url"}}`): the text and the
+/// address, else the title, one per line.
+fn parse_clipboard_share(json: &str, max_bytes: usize) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    let share = value.get("share")?;
+    let part = |name: &str| share.get(name).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+    let mut lines: Vec<&str> = [part("text"), part("url")].into_iter().flatten().collect();
+    if lines.is_empty() {
+        lines.extend(part("title"));
+    }
+    (!lines.is_empty()).then(|| cut(&lines.join("\n"), max_bytes).to_owned())
+}
+
+/// The request id of a read report (`{"read": "<id>"}`).
+/// `ask` is set when Chromium refused the read before its permission (the document has no
+/// focus on the desktop), so the browser asks the user itself.
+fn parse_clipboard_read(json: &str) -> Option<(String, bool)> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    let id = value.get("read")?.as_str()?;
+    let ask = value.get("ask").and_then(|v| v.as_bool()).unwrap_or(false);
+    // The id goes into a script: only plain tokens.
+    (!id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric()))
+        .then(|| (id.to_owned(), ask))
+}
+
 /// `scheme://host[:port]` of an address.
 /// The text and HTML of a copy report (`{"text": ..., "html": ...}`); `None` unless there is some.
 fn parse_clipboard_report(json: &str, max_bytes: usize) -> Option<(Option<String>, Option<String>)> {
@@ -1592,6 +1654,22 @@ fn origin_of(url: &str) -> String {
 #[cfg(test)]
 mod clipboard_report_tests {
     use super::*;
+
+    #[test]
+    fn share_reports_join_text_and_address() {
+        let json = r#"{"share":{"title":"T","text":"Look","url":"https://a.b/"}}"#;
+        assert_eq!(parse_clipboard_share(json, 100), Some("Look\nhttps://a.b/".into()));
+        assert_eq!(parse_clipboard_share(r#"{"share":{"title":"T"}}"#, 100), Some("T".into()));
+        assert_eq!(parse_clipboard_share(r#"{"share":{}}"#, 100), None);
+    }
+
+    #[test]
+    fn read_reports_carry_a_plain_id() {
+        assert_eq!(parse_clipboard_read(r#"{"read":"ab12"}"#), Some(("ab12".into(), false)));
+        assert_eq!(parse_clipboard_read(r#"{"read":"ab12","ask":true}"#), Some(("ab12".into(), true)));
+        assert_eq!(parse_clipboard_read(r#"{"read":"a');alert(1);('"}"#), None);
+        assert_eq!(parse_clipboard_read(r#"{"text":"x"}"#), None);
+    }
 
     #[test]
     fn reports_carry_text_and_html() {
