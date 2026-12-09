@@ -765,6 +765,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "axion-liquid"
+version = "0.4.1"
+dependencies = [
+ "bytemuck",
+ "glam",
+ "pollster",
+ "slotmap",
+ "wgpu",
+]
+
+[[package]]
 name = "axion-media"
 version = "0.4.1"
 dependencies = [

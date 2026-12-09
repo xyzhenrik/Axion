@@ -19,6 +19,7 @@ axion-config = { path = "crates/axion-config" }
 axion-engine = { path = "crates/axion-engine" }
 axion-extensions = { path = "crates/axion-extensions" }
 axion-glass = { path = "crates/axion-glass" }
+axion-liquid = { path = "crates/axion-liquid" }
 axion-icons = { path = "crates/axion-icons" }
 axion-i18n = { path = "crates/axion-i18n" }
 axion-import = { path = "crates/axion-import" }
