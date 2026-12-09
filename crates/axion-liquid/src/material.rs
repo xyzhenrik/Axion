@@ -369,6 +369,15 @@ fn more_opaque(amount: f32, k: f32) -> f32 {
     if k >= 0.0 { amount + (1.0 - amount) * k } else { amount * (1.0 + k) }
 }
 
+/// Backdrop luminance at which small adaptive glass flips from its dark to its light face, and
+/// the half width of the blend around it.
+const FLIP_AT: f32 = 0.36;
+const FLIP_BAND: f32 = 0.06;
+/// Where glass that follows the colour scheme flips: far outside any luminance, so the face
+/// is the scheme's. (`glass.wgsl` uses the same.)
+const SCHEME_EDGE_LIGHT: f32 = -0.2;
+const SCHEME_EDGE_DARK: f32 = 1.2;
+
 /// The most a tint colours the glass: at full strength 15 % of the backdrop still shows
 /// through (stained glass, never a solid fill).
 pub const TINT_MAX: f32 = 0.85;
@@ -399,6 +408,20 @@ fn tint_faces(m: &mut Material, k: f32) {
 }
 
 impl Material {
+    /// Which face this glass shows over a backdrop of the given luminance (sRGB-encoded,
+    /// `0.2126 R + 0.7152 G + 0.0722 B`): `0` the dark face, `1` the light one, in between only
+    /// while the backdrop sits at the flip point. The CPU twin of the shader's choice, so a host
+    /// can colour the labels it draws over the glass to match its face. `min_side` is the
+    /// element's smaller side in points.
+    pub fn face_lightness(&self, min_side: f32, appearance: &Appearance, backdrop_luminance: f32) -> f32 {
+        let resolved = self.resolve(min_side, appearance);
+        // Large glass follows the scheme (the flip point lies outside every luminance); small
+        // glass flips at the backdrop's 0.36, biased toward light.
+        let scheme_edge = if appearance.dark { SCHEME_EDGE_DARK } else { SCHEME_EDGE_LIGHT };
+        let flip = scheme_edge + (FLIP_AT - scheme_edge) * resolved.adapt;
+        smoothstep(flip - FLIP_BAND, flip + FLIP_BAND, backdrop_luminance)
+    }
+
     /// Adapts the material to an element whose smaller side is `min_side` points.
     pub(crate) fn resolve(&self, min_side: f32, appearance: &Appearance) -> Resolved {
         let mut m = *self;
@@ -692,6 +715,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_face_follows_the_scheme_for_panels_and_the_backdrop_for_buttons() {
+        let m = Material::regular();
+        let (light, dark) = (Appearance::default(), Appearance { dark: true, ..Appearance::default() });
+        // A panel: the scheme's face over any backdrop.
+        for luma in [0.0, 0.2, 0.5, 1.0] {
+            assert_eq!(m.face_lightness(400.0, &light, luma), 1.0);
+            assert_eq!(m.face_lightness(400.0, &dark, luma), 0.0);
+        }
+        // A button flips with the content behind it, in either scheme.
+        for a in [&light, &dark] {
+            assert_eq!(m.face_lightness(44.0, a, 0.05), 0.0, "dark over dark content");
+            assert_eq!(m.face_lightness(44.0, a, 0.9), 1.0, "light over light content");
+            let mid = m.face_lightness(44.0, a, FLIP_AT);
+            assert!(mid > 0.4 && mid < 0.6, "blends at the flip point: {mid}");
+        }
+        // Not adapting to content: small glass follows the scheme as well.
+        let fixed = Appearance { adapt_to_content: false, ..light };
+        assert_eq!(m.face_lightness(44.0, &fixed, 0.05), 1.0);
+        // Clear glass never adapts.
+        assert_eq!(Material::clear().face_lightness(44.0, &light, 0.05), 1.0);
     }
 
     #[test]

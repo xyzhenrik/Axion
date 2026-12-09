@@ -435,4 +435,22 @@ mod tests {
         let v = t.velocity();
         assert!((v.x - 1000.0).abs() < 1.0, "{v}");
     }
+
+    /// The UI's springs and the kit's (`axion_liquid::Spring`) are one model: the same
+    /// duration and bounce give the same motion, so a kit preset can be used anywhere.
+    #[test]
+    fn springs_agree_with_the_kits() {
+        for (duration, bounce) in [(0.5, 0.0), (0.5, 0.15), (0.5, 0.3), (0.25, 0.0), (0.3, 0.1), (0.4, -0.4)]
+        {
+            let ours = Spring::from_duration_bounce(duration, bounce);
+            let kit = axion_liquid::Spring::new(duration, bounce);
+            for t in [0.01_f32, 0.05, 0.2, 0.6] {
+                let (xx, xv, vx, vv) = ours.propagator(t);
+                let (x0, v0) = (1.0_f32, 2.0_f32);
+                let (kx, kv) = kit.solve(x0, v0, t);
+                assert!((xx * x0 + xv * v0 - kx).abs() < 2e-3, "{duration}/{bounce} at {t}: x");
+                assert!((vx * x0 + vv * v0 - kv).abs() < 2e-2, "{duration}/{bounce} at {t}: v");
+            }
+        }
+    }
 }

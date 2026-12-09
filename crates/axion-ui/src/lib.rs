@@ -170,15 +170,23 @@ pub struct Ui {
     // font system mutably) can coexist.
     fonts: RefCell<FontSystem>,
     theme: Theme,
-    /// The theme in dark, for planes that are always dark (see `set_plane_dark`).
+    /// The theme in dark, for planes that are always dark (see `set_plane_dark`) and glass over
+    /// dark content (see `Ui::set_backdrop`).
     dark_theme: Theme,
+    /// … and in light, for glass over light content under a dark scheme.
+    light_theme: Theme,
     dark_planes: HashSet<NodeId>,
     /// Nodes that take up screen space other floating things keep clear of (see `claim_space`).
     space_claims: Vec<NodeId>,
     /// Where a claiming node is heading (a popover still growing): its area counts in full at once.
     claim_targets: HashMap<NodeId, Rect>,
-    /// Set while painting a dark plane.
-    painting_dark: Cell<bool>,
+    /// The scheme the subtree being painted is in: the theme's, or forced by a dark plane or by
+    /// the face of the adaptive glass it lies on.
+    painting: Cell<Scheme>,
+    /// Set inside a dark plane: its scheme is not up to the glass faces.
+    plane_forced: Cell<bool>,
+    /// What lies behind the glass, as the compositor measured it (see `Ui::set_backdrop`).
+    backdrop: Option<Vec<f32>>,
     /// The last merge group id handed out (`Ui::new_merge_group`).
     last_group: u32,
     /// Popup layers (`Widget::popup`) and glass sheets (`Widget::popup_cover`) that were added;
@@ -237,10 +245,13 @@ impl Ui {
             root,
             fonts: RefCell::new(FontSystem::new()),
             dark_theme: Theme::new(theme.config(), true),
+            light_theme: Theme::new(theme.config(), false),
             dark_planes: HashSet::new(),
             space_claims: Vec::new(),
             claim_targets: HashMap::new(),
-            painting_dark: Cell::new(false),
+            painting: Cell::new(Scheme::Default),
+            plane_forced: Cell::new(false),
+            backdrop: None,
             last_group: 0,
             popups: Vec::new(),
             sheets: Vec::new(),
@@ -285,6 +296,7 @@ impl Ui {
         let text_changed =
             theme.font_family() != self.theme.font_family() || theme.text_scale() != self.theme.text_scale();
         self.dark_theme = Theme::new(theme.config(), true);
+        self.light_theme = Theme::new(theme.config(), false);
         self.theme = theme;
         if text_changed {
             self.reshape_all();
@@ -313,7 +325,80 @@ impl Ui {
     }
 
     fn paint_theme(&self) -> &Theme {
-        if self.painting_dark.get() { &self.dark_theme } else { &self.theme }
+        self.theme_of(self.painting.get())
+    }
+
+    fn theme_of(&self, scheme: Scheme) -> &Theme {
+        match scheme {
+            Scheme::Default => &self.theme,
+            Scheme::Dark => &self.dark_theme,
+            Scheme::Light => &self.light_theme,
+        }
+    }
+
+    /// Hands in what lies behind the glass: the compositor's grid of `BACKDROP_CELLS`² sRGB
+    /// luminances over the whole window (see `Compositor::backdrop`). Adaptive glass (small
+    /// glass flips light or dark with the content behind it, `glass.adapt_to_content`) paints
+    /// its labels and icons in the scheme of the face it shows. Returns whether the grid
+    /// changed enough to matter (a face may have flipped): the host repaints then.
+    pub fn set_backdrop(&mut self, grid: Option<&[f32]>) -> bool {
+        let changed = match (&self.backdrop, grid) {
+            (None, None) => false,
+            (Some(old), Some(new)) => {
+                old.len() != new.len() || old.iter().zip(new).any(|(a, b)| (a - b).abs() > BACKDROP_STEP)
+            }
+            _ => true,
+        };
+        if changed {
+            self.backdrop = grid.map(<[f32]>::to_vec);
+        }
+        changed
+    }
+
+    /// The luminance behind `p` (logical px): the mean of the measured cells around it, about
+    /// as wide an area as the glass's own blur level looks at.
+    fn backdrop_at(&self, p: Vec2) -> Option<f32> {
+        let grid = self.backdrop.as_deref()?;
+        let n = (grid.len() as f32).sqrt() as usize;
+        if n == 0 || n * n != grid.len() || self.size.x <= 0.0 || self.size.y <= 0.0 {
+            return None;
+        }
+        let cell = |v: f32, extent: f32| ((v / extent * n as f32).floor() as i64).clamp(0, n as i64 - 1);
+        let (cx, cy) = (cell(p.x, self.size.x), cell(p.y, self.size.y));
+        let (mut sum, mut count) = (0.0, 0.0);
+        for y in (cy - 1).max(0)..=(cy + 1).min(n as i64 - 1) {
+            for x in (cx - 1).max(0)..=(cx + 1).min(n as i64 - 1) {
+                sum += grid[y as usize * n + x as usize];
+                count += 1.0;
+            }
+        }
+        Some(sum / count)
+    }
+
+    /// The scheme the labels on `node`'s glass are painted in, when the glass adapts to what is
+    /// behind it: the face the compositor's shader shows there (`Material::face_lightness`).
+    /// `None` leaves the subtree in the scheme it is in.
+    fn adaptive_scheme(&self, node: NodeId) -> Option<Scheme> {
+        let widget = self.widget(node)?;
+        let level = match widget.background {
+            Background::Glass(level) if !widget.bridge && level != GlassLevel::Lens => level,
+            _ => return None,
+        };
+        let theme = self.paint_theme();
+        let glass = &theme.config().glass;
+        if !glass.adapt_to_content || theme.flat() || self.plane_forced.get() || glass.reduce_transparency {
+            return None;
+        }
+        let frame = widget.visual_frame.unwrap_or(widget.frame);
+        let luma = self.backdrop_at(frame.center())?;
+        let params = theme.glass(level, self.scale);
+        let light =
+            params.material.face_lightness(frame.size.min_element(), &params.appearance(), luma) >= 0.5;
+        Some(if light == self.theme.dark {
+            if light { Scheme::Light } else { Scheme::Dark }
+        } else {
+            Scheme::Default
+        })
     }
 
     /// Window size in logical pixels and the scale factor to physical pixels.
@@ -2189,10 +2274,11 @@ impl Ui {
         // before the next one, so later planes cover earlier ones — including their text.
         for plane in self.tree.children(self.root).unwrap_or_default() {
             let mut stacks: Vec<Stack<'a>> = Vec::new();
-            self.painting_dark.set(self.dark_planes.contains(&plane));
+            self.painting.set(Scheme::Default);
+            self.plane_forced.set(false);
             self.paint_node(plane, 0, 1.0, 1.0, &mut stacks);
             self.flush(stacks, layers);
-            self.painting_dark.set(false);
+            self.painting.set(Scheme::Default);
         }
     }
 
@@ -2204,20 +2290,20 @@ impl Ui {
         for stack in stacks {
             let mut groups: Vec<GlassPass> = Vec::new();
             for item in &stack.glass {
-                let key = (item.level, item.fade, item.tint, item.dark);
+                let key = (item.level, item.fade, item.tint, item.scheme);
                 if !groups.contains(&key) {
                     groups.push(key);
                 }
             }
-            groups.sort_by_key(|(level, fade, tint, dark)| {
-                (*level as u8, (fade * GLASS_FADE_STEPS) as u32, tint.is_some(), *dark)
+            groups.sort_by_key(|(level, fade, tint, scheme)| {
+                (*level as u8, (fade * GLASS_FADE_STEPS) as u32, tint.is_some(), *scheme as u8)
             });
-            for (level, fade, tint, dark) in groups {
-                let theme = if dark { &self.dark_theme } else { &self.theme };
+            for (level, fade, tint, scheme) in groups {
+                let theme = self.theme_of(scheme);
                 let shapes: Vec<GlassShape> = stack
                     .glass
                     .iter()
-                    .filter(|g| g.level == level && g.fade == fade && g.tint == tint && g.dark == dark)
+                    .filter(|g| g.level == level && g.fade == fade && g.tint == tint && g.scheme == scheme)
                     .map(|g| g.shape)
                     .collect();
                 let mut params = theme.glass(level, s);
@@ -2254,9 +2340,14 @@ impl Ui {
     ) {
         // A dark plane may also be nested (the Playlist's black video area): its whole subtree
         // paints in the dark scheme.
-        let outer = self.painting_dark.get();
+        let (outer, outer_forced) = (self.painting.get(), self.plane_forced.get());
         if self.dark_planes.contains(&node) {
-            self.painting_dark.set(true);
+            self.painting.set(Scheme::Dark);
+            self.plane_forced.set(true);
+        } else if let Some(scheme) = self.adaptive_scheme(node) {
+            // Adaptive glass over content of the other lightness: it shows the other face, and
+            // its labels and icons are drawn in that face's scheme.
+            self.painting.set(scheme);
         }
         // A glass sheet under a popup is turning into a solid card, and so is the glass in it;
         // a popup inside the sheet (a dropdown) is glass of its own again.
@@ -2270,7 +2361,8 @@ impl Ui {
         }
         self.paint_node_inner(node, depth, inherited_alpha, inherited_fade, stacks);
         self.covering.set(outer_cover);
-        self.painting_dark.set(outer);
+        self.painting.set(outer);
+        self.plane_forced.set(outer_forced);
     }
 
     /// `glass.sheet_under_popup` is `solid` and there is glass to turn (not flat mode).
@@ -2458,7 +2550,7 @@ impl Ui {
                         fade: quantize_fade(glass_fade),
                         tint,
                         shape,
-                        dark: self.painting_dark.get(),
+                        scheme: self.painting.get(),
                     });
                 }
                 // Everything this glass owns that sits behind its content (its backing plate, the
@@ -2559,7 +2651,7 @@ impl Ui {
                         fade: quantize_fade(fade),
                         tint,
                         shape,
-                        dark: self.painting_dark.get(),
+                        scheme: self.painting.get(),
                     });
                 }
             }
@@ -2914,7 +3006,7 @@ impl Ui {
                 fade: quantize_fade(glass),
                 tint: None,
                 shape,
-                dark: self.painting_dark.get(),
+                scheme: self.painting.get(),
             });
         }
     }
@@ -2954,7 +3046,7 @@ impl Ui {
                 fade: quantize_fade(glass),
                 tint: None,
                 shape,
-                dark: self.painting_dark.get(),
+                scheme: self.painting.get(),
             });
         }
     }
@@ -3064,12 +3156,27 @@ struct GlassItem {
     /// A strong tint colour (tinted glass), instead of the level's own.
     tint: Option<[f32; 4]>,
     shape: GlassShape,
-    /// Painted in the dark scheme (a dark plane, see `Ui::set_plane_dark`).
-    dark: bool,
+    /// The scheme it is painted in (a dark plane, see `Ui::set_plane_dark`, or the face of
+    /// adaptive glass, see `Ui::set_backdrop`).
+    scheme: Scheme,
 }
 
-/// What glass is drawn together in one pass: level, fade, tint, dark scheme.
-type GlassPass = (GlassLevel, f32, Option<[f32; 4]>, bool);
+/// What glass is drawn together in one pass: level, fade, tint, scheme.
+type GlassPass = (GlassLevel, f32, Option<[f32; 4]>, Scheme);
+
+/// The scheme a subtree is painted in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scheme {
+    /// The UI's theme.
+    Default,
+    /// Dark, whatever the theme is.
+    Dark,
+    /// Light, whatever the theme is.
+    Light,
+}
+
+/// A change of a backdrop luminance smaller than this does not repaint (about one 8-bit step).
+const BACKDROP_STEP: f32 = 1.0 / 128.0;
 
 /// The press transform of held glass (physical px).
 struct PressXf {
@@ -5381,5 +5488,52 @@ mod tests {
         assert!(
             grown > 1.04 && grown <= axion_config::Config::default().motion.feel.press_pill_scale + 0.005
         );
+    }
+
+    /// Whether the glass button's layer is painted in the dark scheme.
+    fn button_is_dark(theme_dark: bool, adapt: bool, backdrop: Option<f32>) -> bool {
+        let mut config = axion_config::Config::default();
+        config.glass.adapt_to_content = adapt;
+        let mut ui = Ui::new(Theme::new(&config, theme_dark), 1.0);
+        ui.set_viewport(Vec2::new(800.0, 600.0), 1.0);
+        glass_button(&mut ui, 40.0, false);
+        let grid = backdrop.map(|v| vec![v; 32 * 32]);
+        ui.set_backdrop(grid.as_deref());
+        let mut layers = Vec::new();
+        ui.paint(&mut layers);
+        layers
+            .iter()
+            .find_map(|l| if let Layer::Glass { params, .. } = l { Some(params.dark) } else { None })
+            .expect("a glass layer")
+    }
+
+    #[test]
+    fn small_glass_paints_its_labels_in_the_scheme_of_the_face_it_shows() {
+        // Dark content under a light chrome: the glass shows its dark face, so its labels and
+        // icons are painted dark-scheme (light); the other way round likewise.
+        assert!(button_is_dark(false, true, Some(0.05)));
+        assert!(!button_is_dark(false, true, Some(0.9)));
+        assert!(!button_is_dark(true, true, Some(0.9)));
+        assert!(button_is_dark(true, true, Some(0.05)));
+        // Without a measurement, or when adapting is off, the scheme is the theme's.
+        for dark in [false, true] {
+            assert_eq!(button_is_dark(dark, true, None), dark);
+            assert_eq!(button_is_dark(dark, false, Some(0.05)), dark);
+            assert_eq!(button_is_dark(dark, false, Some(0.9)), dark);
+        }
+    }
+
+    #[test]
+    fn a_new_measurement_asks_for_a_repaint_only_when_it_differs() {
+        let mut ui = ui();
+        let flat = vec![0.5; 32 * 32];
+        assert!(ui.set_backdrop(Some(&flat)));
+        assert!(!ui.set_backdrop(Some(&flat)));
+        let mut nearly = flat.clone();
+        nearly[0] += 0.001;
+        assert!(!ui.set_backdrop(Some(&nearly)), "below one 8-bit step");
+        nearly[0] += 0.2;
+        assert!(ui.set_backdrop(Some(&nearly)));
+        assert!(ui.set_backdrop(None));
     }
 }

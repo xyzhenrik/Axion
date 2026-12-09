@@ -776,8 +776,8 @@ pub struct Glass {
     /// continuous corners.
     pub corner_smoothing: f32,
     /// Small glass (buttons, tab bars) flips light or dark with the content behind it, as in
-    /// Apple's own interfaces. Off (the default) it follows the colour scheme like large glass:
-    /// the chrome's labels follow the scheme and would vanish on flipped glass.
+    /// Apple's own interfaces; its labels and icons follow the face it shows (the compositor
+    /// measures what lies behind). Off it follows the colour scheme like large glass.
     pub adapt_to_content: bool,
     /// Increase Contrast: stronger edges (a contrasting border) on every glass.
     pub increase_contrast: bool,
@@ -901,7 +901,7 @@ impl Default for Glass {
             material: GlassMaterial::default(),
             transparency: 0.5,
             corner_smoothing: 0.6,
-            adapt_to_content: false,
+            adapt_to_content: true,
             increase_contrast: false,
             light_angle: 0.0,
             group_fillet: 14.0,

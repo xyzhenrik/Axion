@@ -804,6 +804,7 @@ dependencies = [
 name = "axion-physics"
 version = "0.4.1"
 dependencies = [
+ "axion-liquid",
  "glam",
 ]
 

@@ -16,6 +16,9 @@ mod probe;
 /// Cells per side of a page palette measurement ([`Compositor::sample_palette`]).
 pub const PALETTE_CELLS: u32 = 32;
 
+/// Cells per side of the backdrop measurement ([`Compositor::backdrop`]).
+pub const BACKDROP_CELLS: u32 = 32;
+
 pub use axion_liquid;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
@@ -328,7 +331,9 @@ fn hash_text_area(h: &mut std::hash::DefaultHasher, t: &glyphon::TextArea<'_>) {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct ViewportUniform {
     size: [f32; 2],
-    _pad: [f32; 2],
+    /// Corner smoothing of every rounded rectangle.
+    smoothing: f32,
+    _pad: f32,
 }
 
 #[repr(C)]
@@ -347,6 +352,8 @@ struct ImageUniform {
     viewport: [f32; 2],
     radius: f32,
     opacity: f32,
+    smoothing: f32,
+    _pad: [f32; 3],
 }
 
 struct Targets {
@@ -377,6 +384,8 @@ pub struct Compositor {
     /// The window's corner radius (physical px) and how its surface treats alpha, see
     /// [`Compositor::set_window_shape`].
     window_radius: f32,
+    /// Corner smoothing of every rounded rectangle (see [`Compositor::set_corner_smoothing`]).
+    corner_smoothing: f32,
     window_alpha: SurfaceAlpha,
     sampler: wgpu::Sampler,
     text_atlas: TextAtlas,
@@ -387,6 +396,11 @@ pub struct Compositor {
     probe: probe::LuminanceProbe,
     /// The page palette (see [`Compositor::sample_palette`]).
     palette: probe::LuminanceProbe,
+    /// The window as it looks just before the first glass layer, averaged into a grid: what
+    /// small glass sees behind it, for labels to follow the glass face.
+    backdrop_probe: probe::LuminanceProbe,
+    backdrop_wanted: bool,
+    backdrop_grid: Option<Vec<f32>>,
     targets: Option<Targets>,
 }
 
@@ -410,7 +424,7 @@ impl Compositor {
         });
         let quad_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("quad"),
-            entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX)],
+            entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
         });
         let quad_pipeline = pipeline(
             device,
@@ -503,6 +517,7 @@ impl Compositor {
             blit_pipeline,
             blit_premultiplied_pipeline,
             window_radius: 0.0,
+            corner_smoothing: 0.0,
             window_alpha: SurfaceAlpha::Opaque,
             sampler,
             text_atlas,
@@ -512,6 +527,9 @@ impl Compositor {
             empty_text,
             probe: probe::LuminanceProbe::new(device, 1),
             palette: probe::LuminanceProbe::new(device, PALETTE_CELLS),
+            backdrop_probe: probe::LuminanceProbe::new(device, BACKDROP_CELLS),
+            backdrop_wanted: false,
+            backdrop_grid: None,
             targets: None,
         }
     }
@@ -551,6 +569,46 @@ impl Compositor {
         self.window_alpha = alpha;
     }
 
+    /// Draws every rounded rectangle (plates, cards, shadows, page and picture clips, the window's
+    /// corners) with Figma corner smoothing `smoothing` (0 circular arcs, 0.6 Apple's continuous
+    /// corners): the outline `axion-liquid` gives glass, so what backs glass lies on it exactly.
+    pub fn set_corner_smoothing(&mut self, smoothing: f32) {
+        self.corner_smoothing = smoothing.clamp(0.0, 1.0);
+    }
+
+    /// Measures what lies behind the glass (just before the first glass layer of a frame) into a
+    /// grid of [`BACKDROP_CELLS`]² luminances, collected a frame or two later: a host that
+    /// colours labels to follow the face of adaptive glass needs it. Off: no probe, no extra
+    /// submission.
+    pub fn set_backdrop_probe(&mut self, on: bool) {
+        self.backdrop_wanted = on;
+        if !on {
+            self.backdrop_grid = None;
+        }
+    }
+
+    /// The last backdrop measurement: sRGB-encoded luminance per cell, row by row, top first.
+    pub fn backdrop(&self) -> Option<&[f32]> {
+        self.backdrop_grid.as_deref()
+    }
+
+    /// Whether a backdrop measurement is on its way (the host should look again soon).
+    pub fn backdrop_pending(&self) -> bool {
+        self.backdrop_probe.pending()
+    }
+
+    /// Collects a finished backdrop measurement. Returns whether the grid changed.
+    pub fn collect_backdrop(&mut self) -> bool {
+        let Some(cells) = self.backdrop_probe.poll(&self.device) else { return false };
+        let grid: Vec<f32> = cells
+            .iter()
+            .map(|c| (0.2126 * f32::from(c[0]) + 0.7152 * f32::from(c[1]) + 0.0722 * f32::from(c[2])) / 255.0)
+            .collect();
+        let changed = self.backdrop_grid.as_deref() != Some(grid.as_slice());
+        self.backdrop_grid = Some(grid);
+        changed
+    }
+
     /// Whether the present blit cuts the window's corners.
     pub fn rounds_window(&self) -> bool {
         self.window_radius > 0.0 && self.window_alpha != SurfaceAlpha::Opaque
@@ -572,7 +630,11 @@ impl Compositor {
         self.queue.write_buffer(
             &self.viewport_buffer,
             0,
-            bytemuck::bytes_of(&ViewportUniform { size: viewport.to_array(), _pad: [0.0; 2] }),
+            bytemuck::bytes_of(&ViewportUniform {
+                size: viewport.to_array(),
+                smoothing: self.corner_smoothing,
+                _pad: 0.0,
+            }),
         );
         self.text_viewport.update(&self.queue, Resolution { width: size.0, height: size.1 });
 
@@ -582,6 +644,7 @@ impl Compositor {
         self.glass.begin_frame();
 
         let mut text_batch = 0;
+        let mut probed = false;
         for layer in &scene.layers {
             match layer {
                 Layer::Image(image) => {
@@ -592,6 +655,20 @@ impl Compositor {
                     pass.draw(0..4, 0..1);
                 }
                 Layer::Glass { shapes, params } => {
+                    if !probed && self.backdrop_wanted && !shapes.is_empty() {
+                        // What the glass sees: everything drawn so far, measured before any glass.
+                        probed = true;
+                        let next = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("compositor"),
+                        });
+                        self.queue.submit([std::mem::replace(&mut encoder, next).finish()]);
+                        self.backdrop_probe.start(
+                            &self.device,
+                            &self.queue,
+                            &targets.view,
+                            Rect::new(0.0, 0.0, 1.0, 1.0),
+                        );
+                    }
                     self.glass.draw(
                         &self.device,
                         &self.queue,
@@ -753,6 +830,8 @@ impl Compositor {
             viewport: viewport.to_array(),
             radius: image.radius,
             opacity: image.opacity,
+            smoothing: self.corner_smoothing,
+            _pad: [0.0; 3],
         };
         let texture = image.texture;
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {

@@ -136,6 +136,18 @@ impl Default for GlassParams {
 }
 
 impl GlassParams {
+    /// The system-wide settings of this layer, as the liquid scene takes them.
+    pub fn appearance(&self) -> Appearance {
+        Appearance {
+            dark: self.dark,
+            transparency: self.transparency,
+            reduce_transparency: self.reduce_transparency,
+            increase_contrast: self.increase_contrast,
+            reduce_motion: false,
+            adapt_to_content: self.adapt_to_content,
+        }
+    }
+
     /// Calls `f` with every number that makes two params look different (for fingerprints).
     pub(crate) fn feed(&self, f: &mut impl FnMut(f32)) {
         let m = &self.material;
@@ -186,14 +198,7 @@ pub(crate) fn build_scene(shapes: &[GlassShape], params: &GlassParams) -> Scene 
     let mut scene = Scene::new();
     scene.physics = false;
     scene.glass_on_glass = false;
-    scene.appearance = Appearance {
-        dark: params.dark,
-        transparency: params.transparency,
-        reduce_transparency: params.reduce_transparency,
-        increase_contrast: params.increase_contrast,
-        reduce_motion: false,
-        adapt_to_content: params.adapt_to_content,
-    };
+    scene.appearance = params.appearance();
     scene.set_light_angle(params.light_angle);
     scene.update(0.0);
 

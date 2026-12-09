@@ -8,6 +8,8 @@ struct Draw {
     viewport: vec2f,
     radius: f32,
     opacity: f32,
+    // Corner smoothing (0 = circular arcs).
+    smoothing: f32,
 }
 
 @group(0) @binding(0) var<uniform> draw: Draw;
@@ -33,10 +35,31 @@ fn texture_uv(corner: vec2f) -> vec2f {
     return draw.uv.xy + corner * draw.uv.zw;
 }
 
-fn sd_round_box(p: vec2f, b: vec2f, r: f32) -> f32 {
-    let rr = clamp(r, 0.0, min(b.x, b.y));
-    let q = abs(p) - b + vec2f(rr);
-    return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - rr;
+
+// A rounded box with Apple's continuous (squircle) corners: the corner is a superellipse fitted
+// to Figma's corner smoothing, the same outline `axion-liquid` gives glass, so plates, cards and
+// clips lie exactly on the glass they back. `smoothing` 0 is a plain circular arc.
+fn sd_squircle(p: vec2f, b: vec2f, r: f32, smoothing: f32) -> f32 {
+    let budget = min(b.x, b.y);
+    let rr = clamp(r, 0.0, budget);
+    if (rr <= 0.0) {
+        return length(max(abs(p) - b, vec2f(0.0))) + min(max(abs(p).x - b.x, abs(p).y - b.y), 0.0);
+    }
+    let s = min(clamp(smoothing, 0.0, 1.0), max(budget / rr - 1.0, 0.0));
+    let extent = rr * (1.0 + 0.42 * s + 0.18 * s * s);
+    let n = 2.0 + 0.95 * s + 0.6 * s * s;
+    let w = abs(p) - (b - vec2f(extent));
+    let g = max(w.x, w.y);
+    if (g <= 0.0) {
+        return g - extent;
+    }
+    let q = max(w, vec2f(1e-7));
+    if (n <= 2.001) {
+        return length(q) - extent;
+    }
+    let l = pow(pow(q.x, n) + pow(q.y, n), 1.0 / n);
+    let grad = pow(q / l, vec2f(n - 1.0));
+    return (l - extent) / length(grad);
 }
 
 @fragment
@@ -45,7 +68,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     var alpha = color.a * draw.opacity;
     if (draw.radius > 0.0) {
         let half_size = draw.rect.zw * 0.5;
-        let d = sd_round_box((in.uv - 0.5) * draw.rect.zw, half_size, draw.radius);
+        let d = sd_squircle((in.uv - 0.5) * draw.rect.zw, half_size, draw.radius, draw.smoothing);
         alpha *= clamp(0.5 - d, 0.0, 1.0);
     }
     return vec4f(color.rgb, alpha);

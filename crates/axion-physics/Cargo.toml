@@ -9,5 +9,8 @@ publish.workspace = true
 [dependencies]
 glam.workspace = true
 
+[dev-dependencies]
+axion-liquid.workspace = true
+
 [lints]
 workspace = true
