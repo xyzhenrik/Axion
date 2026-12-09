@@ -273,6 +273,8 @@ pub struct Widget {
     /// Floats above the bars (a popover's card): never part of the window's own chrome, so a press
     /// on it is never the start of a window move.
     pub overlay: bool,
+    /// Explicit identity (see [`Widget::id`]).
+    pub(crate) state_id: Option<u64>,
     /// Absolute frame in logical pixels, updated by layout.
     pub(crate) frame: Rect,
 }
@@ -320,8 +322,19 @@ impl Widget {
             popup_cover: false,
             keeps_focus: false,
             overlay: false,
+            state_id: None,
             frame: Rect::default(),
         }
+    }
+
+    /// Gives the widget an identity (SwiftUI's `.id`): the animation and gesture state kept for
+    /// it (see [`StateKey`]) follows it across rebuilds of the tree, whatever its position among
+    /// its siblings. Without one, the position among the siblings that have no id is the identity.
+    pub fn id(mut self, key: impl std::hash::Hash) -> Self {
+        let mut h = std::hash::DefaultHasher::new();
+        key.hash(&mut h);
+        self.state_id = Some(std::hash::Hasher::finish(&h));
+        self
     }
 
     pub fn container() -> Self {
