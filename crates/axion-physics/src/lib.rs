@@ -6,37 +6,19 @@
 
 use std::collections::VecDeque;
 use std::f32::consts::TAU;
-use std::ops::{Add, Mul, Sub};
 use std::time::{Duration, Instant};
 
+use axion_motion::Spring as MotionSpring;
+pub use axion_motion::VectorArithmetic as Animatable;
+use axion_motion::VectorArithmetic;
 use glam::Vec2;
-
-/// A value that springs can animate.
-pub trait Animatable: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<f32, Output = Self> {
-    const ZERO: Self;
-    fn magnitude(self) -> f32;
-}
-
-impl Animatable for f32 {
-    const ZERO: Self = 0.0;
-    fn magnitude(self) -> f32 {
-        self.abs()
-    }
-}
-
-impl Animatable for Vec2 {
-    const ZERO: Self = Vec2::ZERO;
-    fn magnitude(self) -> f32 {
-        self.length()
-    }
-}
 
 /// Spring parameters, expressed like SwiftUI/UIKit springs (see `docs/physics.md`).
 ///
-/// `response` is the period (seconds) of the undamped oscillation, i.e. the "perceptual
-/// duration". `damping_ratio` of 1.0 is critically damped (no overshoot); below 1.0 bounces.
-/// With unit mass: `stiffness = (2π / response)²`, `damping = 4π · damping_ratio / response`
-/// (`spring(response:dampingFraction:)`, CASpringAnimation's mass/stiffness/damping).
+/// A view of [`axion_motion::Spring`] (the one spring model) in `response` / `damping_ratio`
+/// terms: `response` is the period (seconds) of the undamped oscillation, `damping_ratio` of 1.0
+/// is critically damped (no overshoot), below 1.0 bounces. With unit mass
+/// `stiffness = (2π / response)²`, `damping = 4π · damping_ratio / response`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spring {
     pub response: f32,
@@ -73,6 +55,11 @@ impl Spring {
         Self { damping_ratio: self.damping_ratio.max(1.0), ..self }
     }
 
+    /// The same spring in the motion crate's `(duration, bounce)` terms.
+    pub fn to_motion(self) -> MotionSpring {
+        MotionSpring::response_damping(self.response, self.damping_ratio.max(0.0))
+    }
+
     /// Undamped angular frequency ω = 2π / response.
     pub fn angular_frequency(&self) -> f32 {
         TAU / self.response.max(1e-3)
@@ -93,27 +80,17 @@ impl Spring {
     /// `(x_x, x_v, v_x, v_v)` with `x(t) = x_x·x0 + x_v·v0`, `v(t) = v_x·x0 + v_v·v0`, where
     /// `x0` is the offset from the target and `v0` the starting velocity.
     pub fn propagator(&self, t: f32) -> (f32, f32, f32, f32) {
-        let w = self.angular_frequency();
-        let z = self.damping_ratio.max(0.0);
-        let zw = z * w;
-        let e = (-zw * t).exp();
-        if (z - 1.0).abs() < 1e-4 {
-            // Critically damped.
-            return (e * (1.0 + w * t), e * t, -e * w * w * t, e * (1.0 - w * t));
-        }
-        if z < 1.0 {
-            let wd = w * (1.0 - z * z).sqrt();
-            let (sn, cs) = (wd * t).sin_cos();
-            (e * (cs + zw / wd * sn), e * sn / wd, -e * w * w / wd * sn, e * (cs - zw / wd * sn))
-        } else {
-            let s = w * (z * z - 1.0).sqrt();
-            let (sh, ch) = ((s * t).sinh(), (s * t).cosh());
-            (e * (ch + zw / s * sh), e * sh / s, -e * w * w / s * sh, e * (ch - zw / s * sh))
-        }
+        self.to_motion().propagator(t)
     }
 }
 
-/// A value moving towards a target under a spring.
+impl From<Spring> for MotionSpring {
+    fn from(s: Spring) -> Self {
+        s.to_motion()
+    }
+}
+
+/// A value moving towards a target under a spring (the motion crate's analytic stepper).
 #[derive(Clone, Copy, Debug)]
 pub struct Animated<T> {
     pub value: T,
@@ -122,19 +99,19 @@ pub struct Animated<T> {
     pub spring: Spring,
 }
 
-impl<T: Animatable> Animated<T> {
+impl<T: VectorArithmetic> Animated<T> {
     /// Frames longer than this (window hidden, debugger) are clamped to avoid explosions.
     const MAX_FRAME: f32 = 0.1;
 
     pub fn new(value: T, spring: Spring) -> Self {
-        Self { value, velocity: T::ZERO, target: value, spring }
+        Self { value, velocity: T::zero(), target: value, spring }
     }
 
     /// Jump to `value` with no motion.
     pub fn snap(&mut self, value: T) {
         self.value = value;
         self.target = value;
-        self.velocity = T::ZERO;
+        self.velocity = T::zero();
     }
 
     /// Advances by `dt` with the exact solution of the spring (no integration error, stable
@@ -145,14 +122,14 @@ impl<T: Animatable> Animated<T> {
             return;
         }
         let (xx, xv, vx, vv) = self.spring.propagator(dt);
-        let x0 = self.value - self.target;
+        let x0 = self.value.sub(self.target);
         let v0 = self.velocity;
-        self.value = self.target + x0 * xx + v0 * xv;
-        self.velocity = x0 * vx + v0 * vv;
+        self.value = self.target.add(x0.scale(xx)).add(v0.scale(xv));
+        self.velocity = x0.scale(vx).add(v0.scale(vv));
     }
 
     pub fn is_settled(&self, epsilon: f32) -> bool {
-        (self.target - self.value).magnitude() < epsilon && self.velocity.magnitude() < epsilon
+        self.target.sub(self.value).magnitude() < epsilon && self.velocity.magnitude() < epsilon
     }
 }
 

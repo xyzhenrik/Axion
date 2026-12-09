@@ -1,97 +1,13 @@
 //! Analytic damped springs with Apple's `duration` / `bounce` parameterisation.
 //!
-//! Springs are solved in closed form, so any frame delta (60 Hz, 120 Hz, a dropped
+//! [`Spring`] is `axion_motion::Spring`, so any frame delta (60 Hz, 120 Hz, a dropped
 //! frame) lands on the same curve, and retargeting mid-flight keeps velocity — the
-//! behaviour of SwiftUI's `spring(duration:bounce:)`.
+//! behaviour of SwiftUI's `spring(duration:bounce:)`. [`Animated`] is the scalar the scene
+//! drives, with the kit's launch and float-rest handling on top of that spring.
 
-use std::f32::consts::TAU;
-
-/// Spring timing in Apple's terms: `duration` is the perceptual settle time in
-/// seconds, `bounce` is 0 for no overshoot, positive for bounce, negative for a
-/// flatter, over-damped curve.
-///
-/// ```
-/// use axion_liquid::Spring;
-/// assert_eq!(Spring::SNAPPY.bounce, 0.15);
-/// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Spring {
-    /// Perceptual duration in seconds.
-    pub duration: f32,
-    /// Bounce in `-1.0..1.0`. Solved within `-0.95..=0.95`, where a spring still settles.
-    pub bounce: f32,
-}
-
-impl Spring {
-    /// SwiftUI `.smooth`: no overshoot.
-    pub const SMOOTH: Self = Self::new(0.5, 0.0);
-    /// SwiftUI `.snappy`: small overshoot, used for layout and morphs.
-    pub const SNAPPY: Self = Self::new(0.5, 0.15);
-    /// SwiftUI `.bouncy`: visible overshoot, used after release.
-    pub const BOUNCY: Self = Self::new(0.5, 0.3);
-    /// SwiftUI `.interactiveSpring`: tight follow of a finger.
-    pub const INTERACTIVE: Self = Self::new(0.15, 0.14);
-    /// A surface opening (a menu, popover or sheet growing out of its button). Use it with
-    /// [`Animated::launch_to`] at a launch of 1: the surface leaves at full speed and
-    /// decelerates exponentially (time constant 72 ms), 95 % there after 0.21 s, settled by
-    /// 0.45 s. Measured on iOS 27 (60 fps recording of Control Center, share sheets and
-    /// lock-screen sheets): no ease-in, no overshoot.
-    pub const EMERGE: Self = Self::new(0.45, 0.0);
-    /// A surface closing back into its button: the same launched curve, quicker (time
-    /// constant 48 ms, 95 % after 0.14 s). Closing never bounces.
-    pub const RECEDE: Self = Self::new(0.3, 0.0);
-    /// A slider or switch knob dropping from its glass lens back to a solid knob once the
-    /// finger lifts: about 0.1 s, no wobble (iOS 27).
-    pub const KNOB_SETTLE: Self = Self::new(0.18, 0.0);
-
-    /// Creates a spring from a duration (seconds) and bounce.
-    pub const fn new(duration: f32, bounce: f32) -> Self {
-        Self { duration, bounce }
-    }
-
-    /// The critically damped version of this spring, used for Reduce Motion.
-    pub fn without_bounce(self) -> Self {
-        Self::new(self.duration * 0.8, self.bounce.min(0.0))
-    }
-
-    /// Natural frequency ω0 = 2π / duration, in radians per second.
-    pub fn angular_frequency(self) -> f32 {
-        TAU / self.duration.max(1e-3)
-    }
-
-    fn damping_ratio(self) -> f32 {
-        // At a bounce of 1 the spring rings forever and the host never stops rendering;
-        // at -1 the ratio is infinite, and past either end the value runs away.
-        let bounce = self.bounce.clamp(-0.95, 0.95);
-        if bounce >= 0.0 { 1.0 - bounce } else { 1.0 / (1.0 + bounce) }
-    }
-
-    /// Advances displacement `x0` and velocity `v0` by `t` seconds, returning the new
-    /// displacement and velocity.
-    pub fn solve(self, x0: f32, v0: f32, t: f32) -> (f32, f32) {
-        let w0 = self.angular_frequency();
-        let zeta = self.damping_ratio();
-        if zeta < 1.0 {
-            let a = zeta * w0;
-            let wd = w0 * (1.0 - zeta * zeta).sqrt();
-            let (s, c) = (wd * t).sin_cos();
-            let e = (-a * t).exp();
-            let b = (v0 + a * x0) / wd;
-            (e * (x0 * c + b * s), e * (v0 * c - (x0 * wd + a * b) * s))
-        } else if zeta == 1.0 {
-            let e = (-w0 * t).exp();
-            let b = v0 + w0 * x0;
-            (e * (x0 + b * t), e * (v0 - w0 * b * t))
-        } else {
-            let q = (zeta * zeta - 1.0).sqrt();
-            let (r1, r2) = (-w0 * (zeta - q), -w0 * (zeta + q));
-            let c2 = (v0 - r1 * x0) / (r2 - r1);
-            let c1 = x0 - c2;
-            let (e1, e2) = ((r1 * t).exp(), (r2 * t).exp());
-            (c1 * e1 + c2 * e2, c1 * r1 * e1 + c2 * r2 * e2)
-        }
-    }
-}
+/// The one spring model lives in `axion-motion`; the kit re-exports it unchanged
+/// (`Spring(duration, bounce)`, the analytic `solve`, the iOS 27 launch presets).
+pub use axion_motion::Spring;
 
 /// A scalar driven by a [`Spring`] toward a target.
 #[derive(Clone, Copy, Debug, PartialEq)]
