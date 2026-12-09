@@ -33,6 +33,47 @@ pub fn effective_policy(policy: ExternalInNewWindow, fullscreen_switch: bool) ->
     }
 }
 
+/// Where a link goes while the policy puts it in a window of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkTarget {
+    /// The one extra window opened for earlier links is still there: the link joins it as a tab.
+    ExistingWindow,
+    /// There is none (never opened, or closed since): open one.
+    NewWindow,
+}
+
+/// `NewWindow` placements from the policy `FullscreenOnly` share one extra window (the user
+/// wants one new window while the main window is fullscreen, not one per link); `Always` is
+/// explicit and gives every link its own. `extra_alive`: the window opened for earlier links
+/// still runs.
+pub fn link_target(policy: ExternalInNewWindow, extra_alive: bool) -> LinkTarget {
+    match policy {
+        ExternalInNewWindow::FullscreenOnly if extra_alive => LinkTarget::ExistingWindow,
+        _ => LinkTarget::NewWindow,
+    }
+}
+
+/// A new extra window may take this long (seconds) to open its socket before it counts as lost.
+pub const WINDOW_START_TIMEOUT_SECS: u64 = 30;
+/// Links waiting for the extra window's socket are offered again this often (milliseconds).
+pub const FORWARD_RETRY_MS: u64 = 100;
+
+/// The extra window opened for links while the main window was fullscreen, and the links
+/// waiting for it to start listening.
+pub struct LinkWindow {
+    pub pid: u32,
+    pub started: std::time::Instant,
+    pub last_try: std::time::Instant,
+    pub queued: Vec<crate::instance::Request>,
+}
+
+impl LinkWindow {
+    pub fn new(pid: u32) -> Self {
+        let now = std::time::Instant::now();
+        Self { pid, started: now, last_try: now, queued: Vec::new() }
+    }
+}
+
 /// Whether a handed-over argument is something to open (not blank, not a switch).
 pub fn is_openable(url: &str) -> bool {
     let url = url.trim();
@@ -68,6 +109,16 @@ mod tests {
     #[test]
     fn the_default_is_fullscreen_only() {
         assert_eq!(ExternalInNewWindow::default(), ExternalInNewWindow::FullscreenOnly);
+    }
+
+    #[test]
+    fn fullscreen_links_share_one_extra_window() {
+        use ExternalInNewWindow::*;
+        assert_eq!(link_target(FullscreenOnly, false), LinkTarget::NewWindow);
+        assert_eq!(link_target(FullscreenOnly, true), LinkTarget::ExistingWindow);
+        // Closed since: the next one opens a window again.
+        assert_eq!(link_target(FullscreenOnly, false), LinkTarget::NewWindow);
+        assert_eq!(link_target(Always, true), LinkTarget::NewWindow);
     }
 
     #[test]

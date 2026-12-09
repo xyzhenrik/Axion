@@ -533,6 +533,8 @@ pub struct Browser {
     profile_dir: PathBuf,
     /// Launches of Axion on this profile that were handed to this window (`crate::instance`).
     launches: Option<crate::instance::Inbox>,
+    /// The extra window that took the links which arrived while this window was fullscreen.
+    link_window: Option<crate::external_links::LinkWindow>,
     /// Set in an extra window (`--new-window`): its Chromium data directory, removed at quit.
     window_profile: Option<PathBuf>,
     /// The tab being dragged out of the window as a system drag: its address, kept until the
@@ -736,6 +738,20 @@ impl Browser {
                     None
                 }
             }
+        } else if config.general.single_instance
+            && options.new_window
+            && let Ok(socket) = crate::instance::window_socket(&account_paths.profile, std::process::id())
+        {
+            // An extra window listens on a socket of its own: the main window hands it the
+            // links that arrive while it is fullscreen (one extra window for all of them).
+            let waker = options.waker.clone();
+            crate::instance::listen_as_window(&socket, move || {
+                if let Some(wake) = &waker {
+                    wake.wake();
+                }
+            })
+            .inspect_err(|e| tracing::warn!("this window cannot receive links: {e}"))
+            .ok()
         } else {
             None
         };
@@ -1274,6 +1290,7 @@ impl Browser {
             paths,
             profile_dir: profile.clone(),
             launches: single,
+            link_window: None,
             window_profile,
             dragged_out: None,
             handoff_dir: crate::handoff::dir(&profile),
@@ -1764,7 +1781,9 @@ impl Browser {
                 }
                 self.edit_address();
             }
-            Action::NewWindow => self.open_new_window(&[], None),
+            Action::NewWindow => {
+                self.open_new_window(&[], None);
+            }
             Action::CloseTab => self.close_tab(self.tabs.active_index()),
             Action::ReopenClosedTab => {
                 if let Some(url) = self.tabs.pop_closed()
@@ -2214,7 +2233,7 @@ impl Browser {
 
     /// Opens a new Axion window (a process of its own, see `crate::instance`) showing `urls`
     /// (the homepage without any).
-    fn open_new_window(&mut self, urls: &[String], token: Option<&str>) {
+    fn open_new_window(&mut self, urls: &[String], token: Option<&str>) -> Option<u32> {
         // A window that fills the screen (fullscreen, maximized, tiled to the monitor) must not
         // hand that size on: the new one is an ordinary window of the default size.
         let inner = self.window.inner_size();
@@ -2228,8 +2247,12 @@ impl Browser {
             (s.width, s.height)
         });
         let args = crate::instance::new_window_args(&self.account_id, size, urls);
-        if let Err(e) = crate::instance::spawn_window(&args, token) {
-            tracing::error!("opening a new window failed: {e}");
+        match crate::instance::spawn_window(&args, token) {
+            Ok(pid) => Some(pid),
+            Err(e) => {
+                tracing::error!("opening a new window failed: {e}");
+                None
+            }
         }
     }
 
@@ -5094,6 +5117,7 @@ impl Browser {
         if self.wants_exit() {
             return;
         }
+        self.flush_link_window();
         let Some(inbox) = &self.launches else { return };
         let requests = inbox.drain();
         for request in requests {
@@ -5106,7 +5130,8 @@ impl Browser {
                 self.config.links.external_in_new_window,
                 self.config.general.fullscreen_link_new_window,
             );
-            let window = if urls.is_empty() {
+            let window = if urls.is_empty() || self.window_profile.is_some() {
+                // An extra window only opens another one when asked to.
                 request.new_window
             } else {
                 request.new_window
@@ -5114,8 +5139,15 @@ impl Browser {
                         == crate::external_links::Placement::NewWindow
             };
             if window {
-                tracing::info!(urls = urls.len(), "opening a new window for another launch");
-                self.open_new_window(&urls, request.token.as_deref());
+                let shared = !request.new_window
+                    && !urls.is_empty()
+                    && policy == axion_config::ExternalInNewWindow::FullscreenOnly;
+                if shared {
+                    self.link_in_extra_window(urls, &request, policy);
+                } else {
+                    tracing::info!(urls = urls.len(), "opening a new window for another launch");
+                    self.open_new_window(&urls, request.token.as_deref());
+                }
                 self.request_redraw();
                 continue;
             }
@@ -5137,6 +5169,67 @@ impl Browser {
                 crate::platform::activation::raise(&self.window, request.token.as_deref());
             }
             self.request_redraw();
+        }
+    }
+
+    /// A link that wants a window while this one is fullscreen: it joins the extra window
+    /// opened for earlier links (as a tab), or opens one if there is none (any more).
+    fn link_in_extra_window(
+        &mut self,
+        urls: Vec<String>,
+        request: &crate::instance::Request,
+        policy: axion_config::ExternalInNewWindow,
+    ) {
+        use crate::external_links::{LinkTarget, LinkWindow, link_target};
+        let alive = self.link_window.as_ref().is_some_and(|w| crate::instance::pid_alive(w.pid));
+        match link_target(policy, alive) {
+            LinkTarget::ExistingWindow => {
+                tracing::info!(urls = urls.len(), "a link joins the extra window");
+                if let Some(w) = &mut self.link_window {
+                    w.queued.push(crate::instance::Request {
+                        urls,
+                        focus: request.focus,
+                        new_window: false,
+                        token: request.token.clone(),
+                    });
+                }
+                self.flush_link_window();
+            }
+            LinkTarget::NewWindow => {
+                tracing::info!(urls = urls.len(), "opening the extra window for links");
+                self.link_window = self.open_new_window(&urls, request.token.as_deref()).map(LinkWindow::new);
+            }
+        }
+    }
+
+    /// Hands the links waiting for the extra window to it once it listens; opens a new one
+    /// when it was closed (or never came up) with links still waiting.
+    fn flush_link_window(&mut self) {
+        use crate::external_links::{FORWARD_RETRY_MS, LinkWindow, WINDOW_START_TIMEOUT_SECS};
+        let Some(w) = &mut self.link_window else { return };
+        let lost = !crate::instance::pid_alive(w.pid)
+            || (!w.queued.is_empty()
+                && w.started.elapsed() >= Duration::from_secs(WINDOW_START_TIMEOUT_SECS));
+        if lost {
+            let queued = std::mem::take(&mut w.queued);
+            self.link_window = None;
+            if !queued.is_empty() {
+                let urls: Vec<String> = queued.iter().flat_map(|r| r.urls.clone()).collect();
+                let token = queued.last().and_then(|r| r.token.clone());
+                self.link_window = self.open_new_window(&urls, token.as_deref()).map(LinkWindow::new);
+            }
+            return;
+        }
+        if w.queued.is_empty() || w.last_try.elapsed() < Duration::from_millis(FORWARD_RETRY_MS) {
+            return;
+        }
+        w.last_try = Instant::now();
+        let Ok(socket) = crate::instance::window_socket(&self.profile_dir, w.pid) else { return };
+        while let Some(request) = w.queued.first() {
+            if crate::instance::forward(&socket, request).is_err() {
+                break;
+            }
+            w.queued.remove(0);
         }
     }
 

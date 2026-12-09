@@ -111,7 +111,7 @@ pub fn new_window_args(account: &str, size: Option<(f64, f64)>, urls: &[String])
 
 /// Starts another Axion process for a new window. Its environment (`AXION_PROFILE_DIR`,
 /// `AXION_NO_FOCUS` …) carries over; the child is reaped in the background.
-pub fn spawn_window(args: &[String], activation_token: Option<&str>) -> io::Result<()> {
+pub fn spawn_window(args: &[String], activation_token: Option<&str>) -> io::Result<u32> {
     let mut exe = std::env::current_exe()?;
     // Linux appends " (deleted)" to the path of a binary that was replaced while it runs (an
     // update, a rebuild): start the file that is there now.
@@ -126,10 +126,35 @@ pub fn spawn_window(args: &[String], activation_token: Option<&str>) -> io::Resu
         command.env("XDG_ACTIVATION_TOKEN", token).env("DESKTOP_STARTUP_ID", token);
     }
     let mut child = command.spawn()?;
+    let pid = child.id();
     std::thread::Builder::new().name("axion-window-wait".into()).spawn(move || {
         let _ = child.wait();
     })?;
-    Ok(())
+    Ok(pid)
+}
+
+/// The socket an extra window (process `pid`, a child of the instance on `profile`) listens on,
+/// so the instance can hand later links to it (see `external_links::LinkWindow`).
+pub fn window_socket(profile: &Path, pid: u32) -> io::Result<PathBuf> {
+    socket_path(&window_profile_dir(profile, pid))
+}
+
+/// Whether process `pid` still runs.
+pub fn pid_alive(pid: u32) -> bool {
+    Path::new("/proc").join(pid.to_string()).exists()
+}
+
+/// Hands `request` to the window listening on `socket`.
+pub fn forward(socket: &Path, request: &Request) -> io::Result<()> {
+    send(socket, request)
+}
+
+/// Makes this extra window listen on its own socket; its requests arrive in the inbox.
+pub fn listen_as_window(socket: &Path, wake: impl Fn() + Send + Sync + 'static) -> io::Result<Inbox> {
+    match claim_at(socket, &Request::default(), wake)? {
+        Claim::Primary(inbox) => Ok(inbox),
+        Claim::Forwarded => Err(io::Error::new(io::ErrorKind::AddrInUse, "the window socket is taken")),
+    }
 }
 
 /// The URLs among a launch's arguments, as the running window should open them: existing paths
