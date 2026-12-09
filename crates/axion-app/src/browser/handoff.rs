@@ -280,6 +280,8 @@ impl Browser {
                 Ack::Failed
             }
         };
+        // The cookies are in this window's profile now: off the disk at once.
+        handoff::strip_cookies(path);
         if let Err(e) = handoff::write_ack(path, ack) {
             // The source cannot learn that it was adopted: it keeps its tab, and so would we
             // have a duplicate. Take ours back out.

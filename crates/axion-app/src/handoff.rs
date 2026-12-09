@@ -378,12 +378,31 @@ pub fn remove(record: &Path) {
     let _ = std::fs::remove_file(ack_path(record));
 }
 
-/// A drag's hand-off, from the source's side: waits for the receiver's answer.
+/// Takes the cookies out of the record file: the receiver has them, and they (private tabs'
+/// too) should not stay on disk until the source cleans up.
+pub fn strip_cookies(path: &Path) {
+    if let Some(mut record) = read_record(path)
+        && !record.cookies.is_empty()
+    {
+        record.cookies.clear();
+        let _ = write_record(path, &record);
+    }
+}
+
+/// A drag's hand-off, from the source's side: waits for the receiver's answer. The record
+/// (and the answer) is deleted when this is dropped: the answer came, the wait ran out, the
+/// drag failed or the window quit.
 #[derive(Debug)]
 pub struct Outgoing {
     pub path: PathBuf,
     /// Set once the drag ended: the answer is awaited until then + the wait.
     deadline: Option<Instant>,
+}
+
+impl Drop for Outgoing {
+    fn drop(&mut self) {
+        remove(&self.path);
+    }
 }
 
 /// What waiting for the answer came to.
@@ -690,6 +709,30 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("axion-handoff-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn cookies_leave_the_disk_when_the_receiver_has_them_and_the_record_when_the_source_is_done() {
+        let dir = scratch("cookies");
+        prepare(&dir).expect("dir");
+        let path = new_path(&dir, 1, 3, SystemTime::now());
+        let mut private = record();
+        private.private = true;
+        write_record(&path, &private).expect("write");
+        assert!(!read_record(&path).expect("read").cookies.is_empty());
+        // The receiver took them: the rest of the record is still there for the source.
+        strip_cookies(&path);
+        let left = read_record(&path).expect("still a record");
+        assert!(left.cookies.is_empty());
+        assert_eq!(left.url, private.url);
+        assert!(!std::fs::read_to_string(&path).expect("text").contains("sid"));
+        // The source going away (answer, timeout, failure or quit) drops its Outgoing.
+        write_ack(&path, Ack::Adopted).expect("ack");
+        drop(Outgoing::new(path.clone()));
+        assert_eq!(read_record(&path), None);
+        assert_eq!(read_ack(&path), None);
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
