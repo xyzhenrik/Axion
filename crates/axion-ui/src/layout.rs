@@ -14,6 +14,7 @@ impl Ui {
         self.compute_layout();
         self.update_frames(self.root, Vec2::ZERO);
         self.rebind_knobs();
+        self.sync_effects();
     }
 
     /// Debug aid for translations: every visible label whose text does not fit its box (cut by

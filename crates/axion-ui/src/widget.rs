@@ -5,6 +5,8 @@ use axion_compositor::{Icon, IconWeight, Rect};
 
 use crate::editor::Editor;
 use crate::theme::{GlassLevel, Paint, TextStyle};
+use axion_motion::{Animation, Transaction};
+use glam::Vec2;
 
 /// Identifies what a clickable widget does; the app decides what the ids mean.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -215,6 +217,24 @@ pub struct Widget {
     pub opacity: f32,
     /// An icon's clockwise rotation in degrees (a chevron turning as a section folds).
     pub rotation: f32,
+    /// Effect: scales the widget and everything in it about its centre (SwiftUI `scaleEffect`).
+    /// Animated like the other effects when the widget [`participates`](Widget::participates).
+    pub scale: f32,
+    /// Effect: moves the widget and everything in it (logical px, SwiftUI `offset`).
+    pub offset: Vec2,
+    /// Effect: turns the positions of everything in the widget about its centre (degrees,
+    /// clockwise; SwiftUI `rotationEffect`). Boxes stay axis-aligned: the compositor has no
+    /// rotated quads.
+    pub spin: f32,
+    /// Implicit animation (SwiftUI `.animation(_, value:)`): the animation and the hash of the
+    /// value; the widget's effects, layout frame and background paint animate with it when the
+    /// hash differs from the one the node last saw.
+    pub(crate) implicit: Option<(Animation, u64)>,
+    /// Takes part in animation under the ambient transaction (`Ui::with_animation`) without an
+    /// implicit animation of its own.
+    pub(crate) animates: bool,
+    /// The ambient transaction when the widget was added, kept until the next layout applies it.
+    pub(crate) tx: Option<Transaction>,
     /// Draws the widget's own background (glass, fill, shadow) in this rectangle (absolute,
     /// logical px) instead of its layout frame — for animating glass without relayout.
     pub visual_frame: Option<Rect>,
@@ -304,6 +324,12 @@ impl Widget {
             selected: false,
             opacity: 1.0,
             rotation: 0.0,
+            scale: 1.0,
+            offset: Vec2::ZERO,
+            spin: 0.0,
+            implicit: None,
+            animates: false,
+            tx: None,
             visual_frame: None,
             glass_density: None,
             button_tint: false,
@@ -334,6 +360,51 @@ impl Widget {
         let mut h = std::hash::DefaultHasher::new();
         key.hash(&mut h);
         self.state_id = Some(std::hash::Hasher::finish(&h));
+        self
+    }
+
+    /// SwiftUI's `.animation(_, value:)`: while `value` is unchanged between rebuilds the widget
+    /// follows the ambient transaction; when it changes, the widget's animatable properties
+    /// (opacity, scale, offset, rotation, layout frame, background paint) and those of its
+    /// subtree that take part animate with `animation`, from where they are, keeping their
+    /// velocity if they were already moving. Needs [`Widget::id`] (or a stable position) so the
+    /// running animation is found again after a rebuild.
+    pub fn animation(mut self, animation: Animation, value: impl std::hash::Hash) -> Self {
+        let mut h = std::hash::DefaultHasher::new();
+        value.hash(&mut h);
+        self.implicit = Some((animation, std::hash::Hasher::finish(&h)));
+        self
+    }
+
+    /// The widget's effect properties animate under the ambient transaction (`Ui::with_animation`),
+    /// as every SwiftUI view's do, without an implicit animation of their own.
+    pub fn animates(mut self) -> Self {
+        self.animates = true;
+        self
+    }
+
+    /// Whether the widget's effect properties are animated (they have a record in the state store).
+    pub fn participates(&self) -> bool {
+        self.implicit.is_some() || self.animates
+    }
+
+    pub fn with_opacity(mut self, opacity: f32) -> Self {
+        self.opacity = opacity.clamp(0.0, 1.0);
+        self
+    }
+
+    pub fn with_scale_effect(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    pub fn with_offset_effect(mut self, offset: Vec2) -> Self {
+        self.offset = offset;
+        self
+    }
+
+    pub fn with_rotation_effect(mut self, degrees: f32) -> Self {
+        self.spin = degrees;
         self
     }
 

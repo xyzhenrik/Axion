@@ -114,7 +114,7 @@ impl Ui {
             if widget.popup != Popup::None {
                 self.covering.set(0.0);
             } else if widget.popup_cover && self.sheet_solid_under_popup() {
-                self.covering.set(outer_cover.max(self.covers.amount(node)));
+                self.covering.set(outer_cover.max(self.cover_amount(node)));
             }
         }
         self.paint_node_inner(node, depth, inherited_alpha, inherited_fade, stacks);
@@ -142,7 +142,7 @@ impl Ui {
         }
         let Some(widget) = self.widget(node) else { return };
         // `fade` (opacity) applies to everything; `alpha` additionally dims disabled content.
-        let fade = inherited_fade * widget.opacity;
+        let fade = inherited_fade * self.shown_opacity(node, widget);
         if fade <= MIN_VISIBLE {
             return;
         }
@@ -170,41 +170,13 @@ impl Ui {
             c
         };
 
-        // Held glass swells and leans toward the pointer; its content moves with it.
         let flat = theme.flat();
-        let press_xf = self.press_get(node).filter(|_| !flat).map(|press| {
-            let offset = Vec2::new(press.offset[0].value, press.offset[1].value) * s;
-            // The stretch grows with the pointer's distance but resists more and more; its
-            // limit is what a pull used to reach at most (and never more than the glass's
-            // size allows: wide bars barely stretch).
-            let glass = &self.theme.config().glass;
-            let limit = glass
-                .drag_stretch_max()
-                .min(PULL_STRETCH * self.pull_limit() * s / bg_px.size.max_element().max(1.0));
-            // UIScrollView's rubber band over the glass's own size, but at least
-            // `glass.drag_range_min` (its "range"): small buttons need a long pull.
-            let range = (bg_px.size.max_element() / s).max(glass.drag_range_min());
-            let e = axion_physics::drag_stretch(press.distance.value, limit, range, glass.rubber_band_c());
-            let (angle, lin) = stretch_matrix(press.dir, e, press.scale.value);
-            // Everything inside the glass (icons, labels, nested glass, at any depth) is a
-            // texture painted on it: it undergoes the glass's own transform about the glass's
-            // centre (`lin`: swell and stretch) and moves with the glass's centre (`offset`).
-            PressXf {
-                scale: press.scale.value,
-                offset,
-                stretch: Vec2::new(1.0 + e, 1.0 / (1.0 + e)),
-                angle,
-                lin,
-                text_scale: lin.x_axis.x.abs(),
-                carry: Some(Carry { from: bg_px.center(), to: bg_px.center() + offset }),
-            }
-        });
         // How far a lens has formed (0 at rest, 1 held): it lightens with it.
         // Reduce Transparency: opaque glass has no clearer lens to show, so a pressed button
         // keeps its plain highlight (the lens still swells).
         let opaque = self.theme.config().glass.reduce_transparency || flat;
         let lens_glow = self.press_get(node).filter(|p| p.lens).map(|press| {
-            let t = press.held.value.clamp(0.0, 1.0);
+            let t = press.held.value().clamp(0.0, 1.0);
             if opaque { 0.0 } else { LENS_PRESS_GLOW[usize::from(theme.dark)] * t }
         });
         // A lens of a button without glass of its own is drawn in the pass of the glass it
@@ -219,7 +191,12 @@ impl Ui {
         let lensed = lens_glow.is_some()
             && (lens_on.is_some()
                 || matches!(widget.background, Background::Glass(_) | Background::TintedGlass(..)));
-        let press_xf = press_xf.filter(|_| lensed || lens_glow.is_none());
+        // Held glass swells and leans toward the pointer, and every effect of the node (scale,
+        // offset, rotation, an animated frame) goes into the same transform: everything inside
+        // the glass (icons, labels, nested glass, at any depth) is a texture painted on it and
+        // undergoes it about the glass's centre.
+        let press_on = !flat && (lensed || lens_glow.is_none());
+        let press_xf = self.effect_xf(node, widget, px, bg_px, press_on);
         // Far outside a scrolled list's visible part: the row and everything in it is cut away
         // (nothing moves it in: not held, not animating its frame).
         if press_xf.is_none() && widget.visual_frame.is_none() && self.far_outside_clip(px) {
@@ -231,12 +208,14 @@ impl Ui {
         let (frame_xf, reveal) = match widget.visual_frame {
             Some(_) if px.size.min_element() > 0.0 => {
                 let ratio = bg_px.size / px.size;
-                let xf = PressXf {
+                let xf = Xf {
                     scale: 1.0,
                     offset: Vec2::ZERO,
                     stretch: Vec2::ONE,
                     angle: 0.0,
                     lin: Mat2::from_diagonal(ratio),
+                    size: ratio,
+                    ratio: Vec2::ONE,
                     text_scale: ratio.min_element(),
                     carry: Some(Carry { from: px.center(), to: bg_px.center() }),
                 };
@@ -279,7 +258,7 @@ impl Ui {
             }
             Background::Glass(_) | Background::TintedGlass(..) => {
                 let (level, tint) = match widget.background {
-                    Background::TintedGlass(level, paint) => (level, Some(theme.color(paint))),
+                    Background::TintedGlass(level, paint) => (level, Some(self.shown_tint(node, widget, theme.color(paint)))),
                     Background::Glass(level) => (level, None),
                     _ => unreachable!("matched above"),
                 };
@@ -293,8 +272,8 @@ impl Ui {
                 }
                 if let Some(xf) = &press_xf {
                     shape.center += xf.offset;
-                    shape.half_size *= xf.scale;
-                    shape.corner_radius *= xf.scale;
+                    shape.half_size *= xf.scale * xf.ratio;
+                    shape.corner_radius *= xf.scale * xf.ratio.min_element();
                     shape.stretch = xf.stretch;
                     shape.stretch_angle = xf.angle;
                 }
@@ -350,7 +329,7 @@ impl Ui {
                 {
                     // A veil over the sheet's glass, under its content.
                     let veil = self.theme.config().glass.sheet_dim_opacity.clamp(0.0, 1.0)
-                        * self.covers.amount(node)
+                        * self.cover_amount(node)
                         * fade;
                     if veil > MIN_VISIBLE {
                         stacks[depth + 1]
@@ -382,7 +361,7 @@ impl Ui {
                         [0.0, 0.0, 0.0, opacity * fade],
                     ));
                 }
-                let mut color = theme.color(paint);
+                let mut color = self.shown_tint(node, widget, theme.color(paint));
                 color[3] *= opacity * fade;
                 content.quads.push(Quad::fill(bg_px, bg_radius, color));
             }
@@ -513,7 +492,7 @@ impl Ui {
             WidgetKind::Image { view: None, .. } => {}
             WidgetKind::Segmented { selected } => {
                 let held = self.knob_get(node);
-                let pos = held.map_or_else(|| self.segment_pos(node, *selected), |k| k.pos.value);
+                let pos = held.map_or_else(|| self.segment_pos(node, *selected), |k| k.pos.value());
                 let lens = held.map_or(0.0, |k| k.lens().clamp(0.0, 1.0));
                 if let Some(pill) = self.segment_pill(node, pos) {
                     let surface = theme.color(Paint::Surface);
@@ -525,7 +504,7 @@ impl Ui {
             }
             WidgetKind::Toggle { on } => {
                 let held = self.knob_get(node);
-                let pos = held.map_or(if *on { 1.0 } else { 0.0 }, |k| k.pos.value);
+                let pos = held.map_or(if *on { 1.0 } else { 0.0 }, |k| k.pos.value());
                 let lens = held.map_or(0.0, |k| k.lens().clamp(0.0, 1.0));
                 // The track blends from grey to the accent with the knob's position.
                 let t = pos.clamp(0.0, 1.0);
@@ -555,7 +534,7 @@ impl Ui {
                 let held = self.knob_get(node);
                 let lens = held.map_or(0.0, |k| k.lens().clamp(0.0, 1.0));
                 // Where the knob is (it springs to a clicked place), not only the value.
-                let value = &held.map_or(*value, |k| k.pos.value.clamp(0.0, 1.0));
+                let value = &held.map_or(*value, |k| k.pos.value().clamp(0.0, 1.0));
                 let rest = widget.track.unwrap_or(LINE_SLIDER);
                 let swollen = widget.track.map_or(LINE_SLIDER_HELD, |t| t * LINE_SLIDER_SWELL);
                 let h = (rest + (swollen - rest) * lens) * s;
@@ -599,7 +578,7 @@ impl Ui {
                 let held = self.knob_get(node);
                 let lens = held.map_or(0.0, |k| k.lens().clamp(0.0, 1.0));
                 // Where the knob is (it springs to a clicked place), not only the value.
-                let value = &held.map_or(*value, |k| k.pos.value.clamp(0.0, 1.0));
+                let value = &held.map_or(*value, |k| k.pos.value().clamp(0.0, 1.0));
                 let filled = Rect { size: Vec2::new(width * value, track_h), ..track };
                 content.quads.push(Quad::fill(filled, track_h / 2.0, faded(theme.color(Paint::Accent))));
                 let stretch = self.knob_stretch(held, width);
@@ -666,9 +645,9 @@ impl Ui {
     /// Content, nested glass (any depth) and clipped lists all move together.
     pub(crate) fn carry_subtree(
         stacks: &mut [Stack<'_>],
-        press_xf: Option<PressXf>,
+        press_xf: Option<Xf>,
         mark: Option<Vec<Mark>>,
-        frame_xf: Option<PressXf>,
+        frame_xf: Option<Xf>,
         frame_mark: Option<Vec<Mark>>,
         glass_mark: Option<&[Mark]>,
         child_depth: usize,
@@ -745,7 +724,7 @@ impl Ui {
         let Some(k) = knob else { return 0.0 };
         let glass = &self.theme.config().glass;
         let over_px = k.over * travel_px / self.scale;
-        let by_pull = axion_physics::drag_stretch(
+        let by_pull = axion_motion::drag_stretch(
             over_px,
             glass.drag_stretch_max() * LENS_SQUASH_RATIO,
             (travel_px / self.scale).max(glass.drag_range_min()),

@@ -1,11 +1,15 @@
 //! Building and editing the widget tree: add/remove, content setters, merge groups.
 
+use axion_motion::Transaction;
+
 use super::*;
+use crate::motion::{Anim, Prop};
 
 impl Ui {
     // ---- building ----
 
-    pub fn add(&mut self, parent: NodeId, widget: Widget, style: Style) -> NodeId {
+    pub fn add(&mut self, parent: NodeId, mut widget: Widget, style: Style) -> NodeId {
+        self.stamp_transaction(&mut widget);
         let (popup, sheet) = (widget.popup != Popup::None, widget.popup_cover);
         let node = self.tree.new_leaf_with_context(style, widget).unwrap_or_else(|_| unreachable!());
         let _ = self.tree.add_child(parent, node);
@@ -58,13 +62,13 @@ impl Ui {
     }
 
     /// Points each glass sheet's cover at 1 while a popup is open over it, and 0 otherwise, and
-    /// advances the springs (see the `cover` module).
-    pub(crate) fn update_covers(&mut self, dt: f32) {
+    /// (the springs are stepped with the rest of the state store, see the `cover` module).
+    pub(crate) fn update_covers(&mut self) {
         let config = self.theme.config();
         let ms = config.glass.sheet_cover_ms.max(0.0);
         let snap = config.glass.reduce_motion || ms <= 0.0;
-        let spring = Spring::new(ms / 1000.0, 1.0);
         let enabled = config.glass.sheet_under_popup != axion_config::SheetUnderPopup::Keep;
+        let tx = if snap { Transaction::disabled() } else { self.tx(Anim::Cover, Prop::Layout) };
         let tree = &self.tree;
         self.popups.retain(|&n| tree.get_node_context(n).is_some());
         self.sheets.retain(|&n| tree.get_node_context(n).is_some());
@@ -89,28 +93,26 @@ impl Ui {
         }
         for (sheet, shown, covered) in targets {
             if shown {
-                self.covers.set_target(sheet, covered, spring);
+                self.set_cover(sheet, covered, &tx);
             } else {
                 // A sheet that was closed starts as glass the next time it opens.
-                self.covers.forget(sheet);
+                self.forget_cover(sheet);
             }
         }
-        for node in self.covers.nodes() {
-            if !self.sheets.contains(&node) {
-                self.covers.forget(node);
-            }
+        let gone: Vec<NodeId> = self.state.cover_nodes().into_iter().filter(|n| !self.sheets.contains(n)).collect();
+        for node in gone {
+            self.forget_cover(node);
         }
-        self.covers.step(dt, snap);
     }
 
     /// Whether a sheet is still turning into a solid card or back (so frames keep coming).
     pub fn covers_moving(&self) -> bool {
-        self.covers.is_moving()
+        self.state.covers_moving()
     }
 
     /// How far the glass sheet `node` has turned into a solid card under a popup (0 glass, 1 solid).
     pub fn sheet_cover(&self, node: NodeId) -> f32 {
-        self.covers.amount(node)
+        self.cover_amount(node)
     }
 
     pub fn add_label(&mut self, parent: NodeId, text: &str, style: TextStyle, layout: Style) -> NodeId {
@@ -453,12 +455,6 @@ impl Ui {
     pub fn set_passthrough(&mut self, node: NodeId, passthrough: bool) {
         if let Some(w) = self.tree.get_node_context_mut(node) {
             w.passthrough = passthrough;
-        }
-    }
-
-    pub fn set_opacity(&mut self, node: NodeId, opacity: f32) {
-        if let Some(w) = self.tree.get_node_context_mut(node) {
-            w.opacity = opacity.clamp(0.0, 1.0);
         }
     }
 

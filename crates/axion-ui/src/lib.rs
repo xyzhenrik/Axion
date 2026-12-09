@@ -7,6 +7,7 @@
 //! physical pixels with the window's scale factor.
 
 mod cover;
+mod effect;
 mod editor;
 mod fields;
 mod glass;
@@ -14,14 +15,16 @@ mod input;
 mod knob;
 mod knobs;
 mod layout;
+mod motion;
 mod paint;
 mod press;
 mod state;
 mod theme;
+mod transaction;
 mod tree;
 mod widget;
 
-use glass::{Carry, Mark, PressXf, glass_shadow, marks, stretch_matrix, transform_since};
+use glass::{Carry, Mark, Xf, glass_shadow, marks, stretch_matrix, transform_since};
 pub use glass::{backing_violations, flat_violations, merge_violations};
 use knobs::glow_of;
 use paint::{Stack, rounded_contains};
@@ -33,16 +36,15 @@ use std::cell::{Cell, RefCell, RefMut};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use axion_compositor::axion_liquid::{Animated, Spring as KitSpring};
+use axion_motion::Animated;
 use axion_compositor::glyphon::{self, FontSystem};
 use axion_compositor::{Blend, Content, GlassRole, GlassShape, IconDraw, ImageDraw, Layer, Quad, Rect};
 use axion_config::{Key, Modifiers};
-use axion_physics::Spring;
 use glam::{Mat2, Vec2};
 pub use taffy;
 use taffy::prelude::*;
 
-use cover::{Covers, LivePopup};
+use cover::LivePopup;
 pub use editor::Editor;
 use knob::Knob;
 pub use theme::{FLAT_BORDER, FlatPaint, GlassLevel, Paint, TextStyle, Theme};
@@ -90,8 +92,6 @@ const PRESS_MAX_SIZE: f32 = 200.0;
 /// How much held glass stretches toward the pointer (relative to the pull over the glass's
 /// size; how far it follows is `glass.drag_follow_px`).
 const PULL_STRETCH: f32 = 1.4;
-/// The fill of a pressed button is white within a frame: its glow spring's response (s).
-const PRESS_FILL_RESPONSE: f32 = 0.03;
 /// Clicks closer together than this (time, then distance in logical px) count as a double
 /// (or triple) click in a text field.
 const MULTI_CLICK_TIME: std::time::Duration = std::time::Duration::from_millis(450);
@@ -208,8 +208,10 @@ pub struct Ui {
     /// the ones that are gone are dropped when looked at (see `update_covers`).
     popups: Vec<NodeId>,
     sheets: Vec<NodeId>,
-    /// How far each covered sheet has turned into a solid card.
-    covers: Covers,
+    /// The ambient transaction (`with_animation`): what a change made now animates with.
+    transaction: axion_motion::Transaction,
+    /// Some widget takes part in animation or has an effect record: layouts sync the effects.
+    fx_possible: bool,
     /// How far the sheet being painted (or the one the painted node lies in) is covered.
     covering: Cell<f32>,
     scale: f32,
@@ -265,7 +267,8 @@ impl Ui {
             last_group: 0,
             popups: Vec::new(),
             sheets: Vec::new(),
-            covers: Covers::default(),
+            transaction: axion_motion::Transaction::default(),
+            fx_possible: false,
             covering: Cell::new(0.0),
             theme,
             scale,

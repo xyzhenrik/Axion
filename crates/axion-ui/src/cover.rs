@@ -8,15 +8,15 @@
 //! solid card, on a spring, and back into glass when the popup closes.
 //!
 //! This module is the state: which sheets are covered, by how many popups, and how far each
-//! sheet has turned (0 glass, 1 solid). Painting reads [`Covers::amount`]; the painter decides
+//! sheet has turned (0 glass, 1 solid). Painting reads `Ui::cover_amount`; the painter decides
 //! what "turned" looks like (`glass.sheet_under_popup`).
 
-use std::collections::HashMap;
+use axion_motion::{Animated, Transaction};
 
-use axion_physics::{Animated, Spring};
 use taffy::NodeId;
 
-use crate::Rect;
+use crate::{Rect, Ui};
+
 
 /// A shown popup: where it is painted in the tree and the screen area it takes.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,75 +41,46 @@ fn overlaps(a: Rect, b: Rect) -> bool {
         && b.origin.y < a.origin.y + a.size.y
 }
 
-/// The sheets that are (or are still turning back from being) covered.
-#[derive(Default)]
-pub(crate) struct Covers {
-    nodes: HashMap<NodeId, Animated<f32>>,
-}
-
 /// Settled below this.
 const SETTLED: f32 = 0.002;
 
-impl Covers {
+impl Ui {
     /// How far `node` has turned into a solid card (0: glass).
-    pub fn amount(&self, node: NodeId) -> f32 {
-        self.nodes.get(&node).map_or(0.0, |a| a.value.clamp(0.0, 1.0))
+    pub(crate) fn cover_amount(&self, node: NodeId) -> f32 {
+        self.entry_of(node).and_then(|e| e.cover.as_ref()).map_or(0.0, |c| c.value().clamp(0.0, 1.0))
     }
 
-    /// Whether anything is still turning (the frame loop keeps going).
-    pub fn is_moving(&self) -> bool {
-        self.nodes.values().any(|a| !a.is_settled(SETTLED))
-    }
-
-    /// Sets where `node` is heading (1 covered, 0 glass).
-    pub fn set_target(&mut self, node: NodeId, covered: bool, spring: Spring) {
+    /// Sets where the sheet `node` is heading (1 covered, 0 glass) on `tx`. The state lives
+    /// under the node's key, so a sheet that is rebuilt while it turns keeps turning.
+    pub(crate) fn set_cover(&mut self, node: NodeId, covered: bool, tx: &Transaction) {
         let target = if covered { 1.0 } else { 0.0 };
-        match self.nodes.get_mut(&node) {
-            Some(a) => {
-                a.target = target;
-                a.spring = spring;
-            }
-            None if covered => {
-                let mut a = Animated::new(0.0, spring);
-                a.target = target;
-                self.nodes.insert(node, a);
-            }
-            None => {}
+        let turning = self.entry_of(node).is_some_and(|e| e.cover.is_some());
+        if !covered && !turning {
+            return;
+        }
+        let cover = self.state_entry(node).cover.get_or_insert_with(|| Animated::new(0.0));
+        cover.set(target, tx);
+        // Close enough to rest: lands, so a sheet never keeps a state it cannot see.
+        if cover.target() <= 0.0 && cover.value() < SETTLED && cover.velocity().abs() < SETTLED {
+            cover.snap(0.0);
         }
     }
 
     /// A sheet that is gone (hidden or removed) forgets its state: it comes back as glass.
-    pub fn forget(&mut self, node: NodeId) {
-        self.nodes.remove(&node);
-    }
-
-    /// Nodes with a state.
-    pub fn nodes(&self) -> Vec<NodeId> {
-        self.nodes.keys().copied().collect()
-    }
-
-    /// Advances every sheet; `snap` (Reduce Motion) jumps to the target instead.
-    pub fn step(&mut self, dt: f32, snap: bool) {
-        for a in self.nodes.values_mut() {
-            if snap {
-                a.snap(a.target);
-            } else {
-                a.step(dt);
-            }
+    pub(crate) fn forget_cover(&mut self, node: NodeId) {
+        if let Some(entry) = self.entry_of_mut(node) {
+            entry.cover = None;
         }
-        self.nodes.retain(|_, a| a.target > 0.0 || !a.is_settled(SETTLED));
-    }
-
-    #[cfg(test)]
-    pub fn target(&self, node: NodeId) -> Option<f32> {
-        self.nodes.get(&node).map(|a| a.target)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::motion::{Anim, Prop};
+    use crate::{Background, GlassLevel, Theme, Widget};
     use glam::Vec2;
+    use taffy::Style;
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect { origin: Vec2::new(x, y), size: Vec2::new(w, h) }
@@ -150,56 +121,74 @@ mod tests {
         assert_eq!(covering(&[3, 0], SHEET, &[]), 0);
     }
 
-    fn node(n: u64) -> NodeId {
-        NodeId::new(n)
+
+    fn sheet_ui() -> (Ui, NodeId) {
+        let mut ui = Ui::new(Theme::new(&axion_config::Config::default(), false), 1.0);
+        let root = ui.root();
+        let sheet = ui.add(
+            root,
+            Widget::container().with_background(Background::Glass(GlassLevel::Regular)).with_popup_cover(),
+            Style::default(),
+        );
+        ui.layout();
+        (ui, sheet)
     }
 
     #[test]
     fn the_spring_heads_for_one_when_covered_and_back_to_zero_when_not() {
-        let spring = Spring::new(0.15, 1.0);
-        let mut covers = Covers::default();
-        let sheet = node(1);
-        covers.set_target(sheet, true, spring);
-        assert_eq!(covers.target(sheet), Some(1.0));
-        assert_eq!(covers.amount(sheet), 0.0);
+        let (mut ui, sheet) = sheet_ui();
+        let tx = ui.tx(Anim::Cover, Prop::Layout);
+        ui.set_cover(sheet, true, &tx);
+        assert_eq!(ui.cover_amount(sheet), 0.0);
         for _ in 0..8 {
-            covers.step(1.0 / 60.0, false);
+            ui.step_states(1.0 / 60.0);
         }
-        let mid = covers.amount(sheet);
+        let mid = ui.cover_amount(sheet);
         assert!(mid > 0.1 && mid < 1.0, "in motion after 8 frames: {mid}");
         for _ in 0..120 {
-            covers.step(1.0 / 60.0, false);
+            ui.step_states(1.0 / 60.0);
         }
-        assert!(covers.amount(sheet) > 0.99);
-        covers.set_target(sheet, false, spring);
-        assert_eq!(covers.target(sheet), Some(0.0));
+        assert!(ui.cover_amount(sheet) > 0.99);
+        ui.set_cover(sheet, false, &tx);
         for _ in 0..180 {
-            covers.step(1.0 / 60.0, false);
+            ui.step_states(1.0 / 60.0);
         }
-        assert_eq!(covers.amount(sheet), 0.0);
-        assert!(covers.nodes().is_empty(), "a settled glass sheet keeps no state");
-        assert!(!covers.is_moving());
+        assert_eq!(ui.cover_amount(sheet), 0.0);
+        assert!(!ui.has_state(sheet), "a settled glass sheet keeps no state");
+        assert!(!ui.covers_moving());
     }
 
     #[test]
-    fn it_never_overshoots_and_reduce_motion_snaps() {
-        let mut covers = Covers::default();
-        let sheet = node(2);
-        covers.set_target(sheet, true, Spring::new(0.15, 1.0));
+    fn it_never_overshoots_and_a_disabled_transaction_snaps() {
+        let (mut ui, sheet) = sheet_ui();
+        let tx = ui.tx(Anim::Cover, Prop::Layout);
+        ui.set_cover(sheet, true, &tx);
         for _ in 0..90 {
-            covers.step(1.0 / 60.0, false);
-            assert!(covers.amount(sheet) <= 1.0);
+            ui.step_states(1.0 / 60.0);
+            assert!(ui.cover_amount(sheet) <= 1.0);
         }
-        let mut snapping = Covers::default();
-        snapping.set_target(sheet, true, Spring::new(0.15, 1.0));
-        snapping.step(1.0 / 60.0, true);
-        assert_eq!(snapping.amount(sheet), 1.0);
+        let (mut snapping, other) = sheet_ui();
+        snapping.set_cover(other, true, &Transaction::disabled());
+        assert_eq!(snapping.cover_amount(other), 1.0);
     }
 
     #[test]
     fn an_uncovered_glass_sheet_gets_no_state() {
-        let mut covers = Covers::default();
-        covers.set_target(node(3), false, Spring::new(0.15, 1.0));
-        assert!(covers.nodes().is_empty());
+        let (mut ui, sheet) = sheet_ui();
+        let tx = ui.tx(Anim::Cover, Prop::Layout);
+        ui.set_cover(sheet, false, &tx);
+        assert!(!ui.has_state(sheet));
+    }
+
+    #[test]
+    fn reduce_motion_snaps_the_cover() {
+        let mut config = axion_config::Config::default();
+        config.glass.reduce_motion = true;
+        let mut ui = Ui::new(Theme::new(&config, false), 1.0);
+        let root = ui.root();
+        let sheet = ui.add(root, Widget::container().with_popup_cover(), Style::default());
+        let tx = ui.tx(Anim::Cover, Prop::Layout);
+        ui.set_cover(sheet, true, &tx);
+        assert_eq!(ui.cover_amount(sheet), 1.0, "no turning under Reduce Motion");
     }
 }

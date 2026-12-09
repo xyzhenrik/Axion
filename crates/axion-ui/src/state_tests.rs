@@ -45,16 +45,16 @@ fn a_rebuilt_page_keeps_the_press_of_a_node_with_the_same_place() {
     let mut ui = ui();
     let (page, nodes) = button_page(&mut ui, &[1, 2, 3], false);
     hold(&mut ui, nodes[1]);
-    let before = ui.press_get(nodes[1]).expect("held").scale.value;
+    let before = ui.press_get(nodes[1]).expect("held").scale.value();
     assert!(before > 1.0);
     // The page is rebuilt from scratch (all node ids are new).
     ui.remove(page);
     let (_, rebuilt) = button_page(&mut ui, &[1, 2, 3], false);
     assert_ne!(rebuilt[1], nodes[1]);
-    assert_eq!(ui.press_get(rebuilt[1]).map(|p| p.scale.value), Some(before), "the swell carries on");
+    assert_eq!(ui.press_get(rebuilt[1]).map(|p| p.scale.value()), Some(before), "the swell carries on");
     assert!(ui.press_get(rebuilt[0]).is_none() && ui.press_get(rebuilt[2]).is_none());
     ui.animate(1.0 / 120.0);
-    assert!(ui.press_get(rebuilt[1]).expect("still held").scale.value >= before);
+    assert!(ui.press_get(rebuilt[1]).expect("still held").scale.value() >= before);
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn scroll_offsets_and_springs_outlive_a_rebuild() {
     let mut ui = ui();
     let (page, nodes) = button_page(&mut ui, &[1, 2], false);
     ui.set_scroll_offset(nodes[0], Vec2::new(0.0, 120.0));
-    ui.state_entry(nodes[1]).springs.insert("x", Animated::new(3.0, KitSpring::new(0.3, 0.0)));
+    ui.state_entry(nodes[1]).springs.insert("x", Animated::new(3.0));
     ui.remove(page);
     let (_, rebuilt) = button_page(&mut ui, &[1, 2], false);
     assert_eq!(ui.scroll_offset(rebuilt[0]), Vec2::new(0.0, 120.0));

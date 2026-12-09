@@ -1,9 +1,11 @@
-//! Press transforms of held glass and the glass lints.
+//! Effect transforms (a node's scale, offset, rotation, press swell and animated frame) and the glass lints.
 
 use super::*;
 
-/// The press transform of held glass (physical px).
-pub(crate) struct PressXf {
+/// The transform of a node's whole subtree, glass included (physical px): what a node's effect record
+/// (see `effect.rs`: its own scale, offset and rotation, the press swell and pull, an animated frame)
+/// composes into.
+pub(crate) struct Xf {
     pub(crate) scale: f32,
     pub(crate) offset: Vec2,
     pub(crate) stretch: Vec2,
@@ -12,6 +14,11 @@ pub(crate) struct PressXf {
     /// everything inside it about the glass's centre: positions map exactly, sizes by the
     /// matrix's diagonal (exact for pulls along an axis).
     pub(crate) lin: Mat2,
+    /// How a box is resized: per axis, the diagonal of `lin` without any rotation (boxes stay
+    /// axis-aligned: the compositor has no rotated quads, rotation only moves positions).
+    pub(crate) size: Vec2,
+    /// The per-axis resize of an animated frame alone (the node's own glass shape takes it).
+    pub(crate) ratio: Vec2,
     /// Text can only scale uniformly: it follows the horizontal scale, so a line of text
     /// grows and shrinks in width with the glass.
     pub(crate) text_scale: f32,
@@ -40,7 +47,7 @@ pub(crate) struct Carry {
     pub(crate) to: Vec2,
 }
 
-impl PressXf {
+impl Xf {
     /// Where an item centred at `c` ends up (the glass's transform about its centre).
     pub(crate) fn place(&self, c: Vec2) -> Vec2 {
         match &self.carry {
@@ -51,7 +58,7 @@ impl PressXf {
 
     /// Per-axis scale of a box.
     pub(crate) fn diag(&self) -> Vec2 {
-        Vec2::new(self.lin.x_axis.x.abs(), self.lin.y_axis.y.abs())
+        self.size
     }
 
     pub(crate) fn rect(&self, r: Rect) -> Rect {
@@ -112,7 +119,7 @@ pub(crate) fn transform_since(
     stacks: &mut [Stack<'_>],
     mark: &[Mark],
     glass_mark: Option<&[Mark]>,
-    xf: &PressXf,
+    xf: &Xf,
     from_depth: usize,
 ) {
     for (d, stack) in stacks.iter_mut().enumerate().skip(from_depth) {
@@ -149,7 +156,7 @@ pub(crate) fn transform_since(
     }
 }
 
-pub(crate) fn transform_content(c: &mut Content<'_>, m: &Mark, xf: &PressXf) {
+pub(crate) fn transform_content(c: &mut Content<'_>, m: &Mark, xf: &Xf) {
     for q in c.quads.iter_mut().skip(m.quads) {
         q.rect = xf.rect(q.rect);
         q.radius *= xf.uniform();

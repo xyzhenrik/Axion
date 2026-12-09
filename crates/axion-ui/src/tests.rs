@@ -1458,7 +1458,7 @@ fn a_click_on_a_segment_animates_the_pill() {
     ui.handle(UiInput::PointerDown);
     let (_, events) = ui.handle(UiInput::PointerUp);
     assert_eq!(events, vec![UiEvent::ValueChanged { node: seg, value: 2.0 }]);
-    let pos = |ui: &Ui| ui.knob_get(seg).map(|k| k.pos.value);
+    let pos = |ui: &Ui| ui.knob_get(seg).map(|k| k.pos.value());
     assert_eq!(pos(&ui), Some(0.0), "the knob starts at the old segment");
     let mut seen = Vec::new();
     for _ in 0..8 {
@@ -1492,7 +1492,7 @@ fn a_rebuilt_segmented_control_continues_the_pills_motion() {
     for _ in 0..6 {
         ui.animate(1.0 / 120.0);
     }
-    let before = ui.knob_get(seg).expect("moving").pos.value;
+    let before = ui.knob_get(seg).expect("moving").pos.value();
     assert!(before > 0.0 && before < 0.9);
     // The page is rebuilt with the new selection.
     ui.clear_children(page);
@@ -1502,10 +1502,10 @@ fn a_rebuilt_segmented_control_continues_the_pills_motion() {
     }
     ui.layout();
     let adopted = ui.knob_get(seg2).expect("the rebuilt control took the knob over");
-    assert!((adopted.pos.value - before).abs() < 1e-6, "continues from where it was");
-    assert_eq!(adopted.pos.target, 1.0);
+    assert!((adopted.pos.value() - before).abs() < 1e-6, "continues from where it was");
+    assert_eq!(adopted.pos.target(), 1.0);
     ui.animate(1.0 / 120.0);
-    let after = ui.knob_get(seg2).expect("still moving").pos.value;
+    let after = ui.knob_get(seg2).expect("still moving").pos.value();
     assert!(after > before && after < 1.0, "{before} -> {after}");
 }
 
@@ -1527,11 +1527,11 @@ fn a_click_on_a_slider_track_animates_the_knob() {
     let (_, events) = ui.handle(UiInput::PointerDown);
     assert!(matches!(events[..], [UiEvent::ValueChanged { value, .. }] if value > 0.9));
     ui.handle(UiInput::PointerUp);
-    assert_eq!(ui.knob_get(slider).map(|k| k.pos.value), Some(0.0), "starts at the old value");
+    assert_eq!(ui.knob_get(slider).map(|k| k.pos.value()), Some(0.0), "starts at the old value");
     let mut seen = Vec::new();
     for _ in 0..6 {
         ui.animate(1.0 / 120.0);
-        seen.push(ui.knob_get(slider).expect("moving").pos.value);
+        seen.push(ui.knob_get(slider).expect("moving").pos.value());
     }
     assert!(seen.windows(2).all(|w| w[1] > w[0]) && seen[5] < 0.9, "{seen:?}");
     for _ in 0..240 {
@@ -1543,7 +1543,7 @@ fn a_click_on_a_slider_track_animates_the_knob() {
     ui.handle(UiInput::PointerDown);
     ui.handle(UiInput::PointerMove(at(40.0)));
     let value = ui.slider_value(slider).expect("slider");
-    assert_eq!(ui.knob_get(slider).map(|k| k.pos.value), Some(value));
+    assert_eq!(ui.knob_get(slider).map(|k| k.pos.value()), Some(value));
 }
 
 /// A tap that is over within one frame (touchpad tap) still shows the press swell for
@@ -1556,7 +1556,7 @@ fn a_tap_shows_its_press_swell_before_springing_back() {
     ui.handle(UiInput::PointerMove(Vec2::new(28.0, 28.0)));
     ui.handle(UiInput::PointerDown);
     ui.handle(UiInput::PointerUp);
-    let size = |ui: &Ui| ui.press_get(button).map(|p| p.scale.value);
+    let size = |ui: &Ui| ui.press_get(button).map(|p| p.scale.value());
     for _ in 0..4 {
         ui.animate(1.0 / 120.0);
     }

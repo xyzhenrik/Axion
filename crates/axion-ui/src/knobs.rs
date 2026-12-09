@@ -1,6 +1,9 @@
 //! Switch, segmented-control and slider knobs.
 
+use axion_motion::Transaction;
+
 use super::*;
+use crate::motion::{Anim, Prop};
 
 impl Ui {
     pub(crate) fn is_toggle(&self, node: NodeId) -> bool {
@@ -29,23 +32,17 @@ impl Ui {
 
     /// The knob state of a switch or slider, created at `pos` if it isn't animating yet.
     pub(crate) fn knob(&mut self, node: NodeId, pos: f32) -> &mut Knob {
-        let spring = self.knob_spring();
+        let tx = self.knob_tx();
         let reduce_motion = self.theme.config().glass.reduce_motion;
-        let knob = self.state_entry(node).knob.get_or_insert_with(|| Knob::new(pos, spring, reduce_motion));
-        knob.configure(spring, reduce_motion);
+        let knob = self.state_entry(node).knob.get_or_insert_with(|| Knob::new(pos, tx.clone(), reduce_motion));
+        knob.configure(tx, reduce_motion);
         knob
     }
 
-    /// The spring a knob travels on (`motion.switch`, in the kit's duration and bounce).
-    pub(crate) fn knob_spring(&self) -> KitSpring {
-        let motion = &self.theme.config().motion;
-        if self.theme.config().glass.reduce_motion {
-            KitSpring::new(0.15, 0.0)
-        } else {
-            let damping = self.theme.config().glass.damping(motion.switch.damping);
-            let bounce = if damping <= 1.0 { 1.0 - damping } else { 1.0 / damping - 1.0 };
-            KitSpring::new(motion.switch.response * motion.speed, bounce)
-        }
+    /// What a knob travels on: `motion.switch` through the motion policy (flat mode never
+    /// bounces, Reduce Motion takes the short critical spring).
+    pub(crate) fn knob_tx(&self) -> Transaction {
+        self.tx(Anim::KnobSettle, Prop::Feedback)
     }
 
     /// (track size, knob size) of a switch, logical px.

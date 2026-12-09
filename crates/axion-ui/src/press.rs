@@ -1,6 +1,9 @@
 //! Press, hover and swell of glass, and the animation step.
 
+use axion_motion::Transaction;
+
 use super::*;
+use crate::motion::{Anim, Prop};
 
 impl Ui {
     /// The nearest glass at or above `node` (the surface a button sits on).
@@ -63,13 +66,12 @@ impl Ui {
             return;
         }
         let Some((glass, _)) = self.press_target(node) else { return };
-        let out = self.press_out_spring();
-        let jelly = self.jelly_spring();
+        let out = self.tx(Anim::PressRelease, Prop::Feedback);
+        let jelly = self.tx(Anim::Jelly, Prop::Feedback);
         if let Some(press) = self.press_get_mut(glass)
             && !press.releasing
         {
-            press.release();
-            press.set_spring(out, jelly);
+            press.release(&out, &jelly);
         }
     }
 
@@ -109,43 +111,43 @@ impl Ui {
         } * strength;
         // Round buttons arrive in ~`press_in_ms` (the fill is white at once, see the glow);
         // a held pill creeps to its size over `hold_pill_ms`. Nothing overshoots.
-        let spring = self.press_in_spring(lens);
+        let swelling = self.press_in_tx(lens);
+        let fill = self.tx(Anim::LensFill, Prop::Decorative);
         let press = self.state_entry(node).press.get_or_insert_with(|| Press {
-            scale: Animated::new(1.0, spring),
-            offset: [Animated::new(0.0, spring); 2],
+            scale: Animated::new(1.0),
+            offset: Animated::new(Vec2::ZERO),
             lens,
-            held: Animated::new(0.0, spring),
+            held: Animated::new(0.0),
             pull,
-            distance: Animated::new(0.0, spring),
+            distance: Animated::new(0.0),
             dir: Vec2::X,
             held_for: 0.0,
             releasing: false,
+            swelling: swelling.clone(),
+            settling: swelling.clone(),
         });
         press.held_for = 0.0;
         press.releasing = false;
-        press.scale.spring = spring;
-        press.offset.iter_mut().for_each(|a| a.spring = spring);
-        press.distance.spring = spring;
         press.lens = lens;
-        press.held.spring = KitSpring::new(PRESS_FILL_RESPONSE, 0.0);
-        press.held.target = glow;
         press.pull = pull;
-        press.scale.target = 1.0 + swell;
+        press.swelling = swelling.clone();
+        press.settling = swelling.clone();
+        press.held.set(glow, &fill);
+        press.scale.set(1.0 + swell, &swelling);
     }
 
     /// Lets held glass (or a lens) spring back.
     pub(crate) fn release_press(&mut self, node: NodeId) {
         let hold = self.theme.config().motion.tap_hold.max(0.0);
-        let out = self.press_out_spring();
-        let jelly = self.jelly_spring();
+        let out = self.tx(Anim::PressRelease, Prop::Feedback);
+        let jelly = self.tx(Anim::Jelly, Prop::Feedback);
         let reduce_motion = self.theme.config().glass.reduce_motion;
         if let Some(press) = self.press_get_mut(node) {
             if press.held_for < hold && !reduce_motion {
                 // A tap, over within a frame or two: the swell is shown first (see `animate`).
                 press.releasing = true;
             } else {
-                press.release();
-                press.set_spring(out, jelly);
+                press.release(&out, &jelly);
             }
         }
     }
@@ -164,19 +166,19 @@ impl Ui {
             if reach.length() > 0.0 {
                 press.dir = reach / reach.length();
             }
-            press.distance.target = reach.length();
+            let (swelling, settling) = (press.swelling.clone(), press.settling.clone());
+            press.distance.set(reach.length(), &settling);
             let pulled = if still {
                 Vec2::ZERO
             } else if press.pull.x == press.pull.y {
-                axion_physics::rubber_band_vec(d, press.pull.x)
+                axion_motion::rubber_band_vec(d, press.pull.x)
             } else {
                 Vec2::new(
-                    axion_physics::rubber_band(d.x, press.pull.x),
-                    axion_physics::rubber_band(d.y, press.pull.y),
+                    axion_motion::rubber_band(d.x, press.pull.x),
+                    axion_motion::rubber_band(d.y, press.pull.y),
                 )
             };
-            press.offset[0].target = pulled.x;
-            press.offset[1].target = pulled.y;
+            press.offset.set(pulled, &swelling);
         }
     }
 
@@ -220,43 +222,11 @@ impl Ui {
         rounded_contains(frame, radius, p).then_some((within, frame, radius, widget.glass_density))
     }
 
-    /// A kit spring (`motion.feel.*`: duration and bounce) at the configured speed.
-    pub(crate) fn kit_spring(&self, spec: axion_config::BounceSpec) -> KitSpring {
-        KitSpring::new(spec.duration * self.theme.config().motion.speed, spec.bounce)
-    }
-
-    /// The spring of the swell of a pressed round button (`round`) or a held pill: the kit's
+    /// The transaction of the swell of a pressed round button (`round`) or a held pill: the kit's
     /// `PRESS_DOWN` (`motion.feel.press_down`), or the slow creep of `hold_pill_ms` (measured on
-    /// iPadOS 26) for a pill.
-    pub(crate) fn press_in_spring(&self, round: bool) -> KitSpring {
-        if self.theme.config().glass.reduce_motion {
-            return KitSpring::new(0.15, 0.0);
-        }
-        let feel = &self.theme.config().motion.feel;
-        if round {
-            return self.kit_spring(feel.press_down);
-        }
-        KitSpring::new(
-            axion_config::Feel::response_for(feel.hold_pill_ms) * self.theme.config().motion.speed,
-            0.0,
-        )
-    }
-
-    /// The spring back to rest after a press: the kit's `PRESS_RELEASE`, with its little bounce
-    /// (`motion.feel.press_release`).
-    pub(crate) fn press_out_spring(&self) -> KitSpring {
-        if self.theme.config().glass.reduce_motion {
-            return KitSpring::new(0.15, 0.0);
-        }
-        self.kit_spring(self.theme.config().motion.feel.press_release)
-    }
-
-    /// The spring a stretched glass settles back on: the kit's `JELLY`.
-    pub(crate) fn jelly_spring(&self) -> KitSpring {
-        if self.theme.config().glass.reduce_motion {
-            return KitSpring::new(0.15, 0.0);
-        }
-        self.kit_spring(self.theme.config().motion.feel.jelly)
+    /// iPadOS 26) for a pill. Shaped by the motion policy (Reduce Motion: a short critical spring).
+    pub(crate) fn press_in_tx(&self, round: bool) -> Transaction {
+        self.tx(if round { Anim::PressDown } else { Anim::PressPill }, Prop::Feedback)
     }
 
     /// How far held glass follows the pointer at most (logical px).
@@ -264,27 +234,29 @@ impl Ui {
         self.theme.config().glass.drag_follow_px.max(0.0)
     }
 
-    /// Advances UI animations (glass press feedback). Call once per frame.
+    /// Advances UI animations (glass press feedback, effects, covers). Call once per frame.
     pub fn animate(&mut self, dt: f32) {
-        self.update_covers(dt);
+        self.sync_effects();
+        self.update_covers();
         self.step_states(dt);
     }
 }
 
-/// A held (or springing back) glass: its swell and its pull toward the pointer.
+/// A held (or springing back) glass: its swell and its pull toward the pointer. Every value is an
+/// `axion_motion::Animated`; the transactions say which spring it follows now.
 pub(crate) struct Press {
-    pub(crate) scale: Animated,
-    /// The pull toward the pointer, per axis.
-    pub(crate) offset: [Animated; 2],
+    pub(crate) scale: Animated<f32>,
+    /// The pull toward the pointer (logical px).
+    pub(crate) offset: Animated<Vec2>,
     /// A button's own lens (see `Ui::press_target`), not group glass.
     pub(crate) lens: bool,
     /// 1 while held, 0 at rest (on the same spring): how far a lens has formed.
-    pub(crate) held: Animated,
+    pub(crate) held: Animated<f32>,
     /// How far it follows the pointer along each axis (rubber band limits, logical px).
     pub(crate) pull: Vec2,
     /// How far the pointer is from where it went down (logical px, sprung): what the stretch
-    /// grows with, along `dir`, on a saturating curve (`axion_physics::drag_stretch`).
-    pub(crate) distance: Animated,
+    /// grows with, along `dir`, on a saturating curve (`axion_motion::drag_stretch`).
+    pub(crate) distance: Animated<f32>,
     /// Unit direction of the pull (kept while the stretch springs back).
     pub(crate) dir: Vec2,
     /// How long it has been held (s, summed frame times): a tap still shows its swell for
@@ -292,23 +264,21 @@ pub(crate) struct Press {
     pub(crate) held_for: f32,
     /// Let go, but still waiting out `motion.tap_hold`.
     pub(crate) releasing: bool,
+    /// What the swell and the pull move on now: the press-in, then the press-out.
+    pub(crate) swelling: Transaction,
+    /// What the stretch moves on: the press-in while held, then the jelly.
+    pub(crate) settling: Transaction,
 }
 
 impl Press {
-    /// The spring everything moves on from now on.
-    pub(crate) fn set_spring(&mut self, spring: KitSpring, jelly: KitSpring) {
-        self.scale.spring = spring;
-        self.offset.iter_mut().for_each(|a| a.spring = spring);
-        self.held.spring = spring;
-        self.distance.spring = jelly;
-    }
-
-    /// Everything springs back to rest.
-    pub(crate) fn release(&mut self) {
+    /// Everything springs back to rest: the swell and the pull on `out`, the stretch on `jelly`.
+    pub(crate) fn release(&mut self, out: &Transaction, jelly: &Transaction) {
         self.releasing = false;
-        self.scale.target = 1.0;
-        self.offset.iter_mut().for_each(|a| a.target = 0.0);
-        self.held.target = 0.0;
-        self.distance.target = 0.0;
+        self.swelling = out.clone();
+        self.settling = jelly.clone();
+        self.scale.set(1.0, out);
+        self.offset.set(Vec2::ZERO, out);
+        self.held.set(0.0, out);
+        self.distance.set(0.0, jelly);
     }
 }

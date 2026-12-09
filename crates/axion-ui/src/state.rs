@@ -14,6 +14,8 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::*;
+use crate::effect::Effects;
+use crate::motion::{Anim, Prop};
 
 /// How many `Ui::animate` calls an entry whose node disappeared waits for a rebuilt node to take
 /// it over (a rebuild, its layout and its first paint all happen between two frames' animates).
@@ -37,7 +39,11 @@ pub(crate) struct NodeState {
     /// A scrolled container's offset (logical px).
     pub(crate) scroll: Vec2,
     /// Any further running animation of the widget, by name.
-    pub(crate) springs: HashMap<&'static str, Animated>,
+    pub(crate) springs: HashMap<&'static str, Animated<f32>>,
+    /// The node's animated effects (scale, offset, rotation, opacity, tint, frame).
+    pub(crate) fx: Option<Effects>,
+    /// How far a glass sheet has turned into a solid card under a popup (0 glass, 1 solid).
+    pub(crate) cover: Option<Animated<f32>>,
     /// The node that used this entry last.
     node: Cell<Option<NodeId>>,
     /// `Ui::animate` calls since `node` vanished.
@@ -46,7 +52,12 @@ pub(crate) struct NodeState {
 
 impl NodeState {
     fn is_empty(&self) -> bool {
-        self.knob.is_none() && self.press.is_none() && self.scroll == Vec2::ZERO && self.springs.is_empty()
+        self.knob.is_none()
+            && self.press.is_none()
+            && self.scroll == Vec2::ZERO
+            && self.springs.is_empty()
+            && self.fx.is_none()
+            && self.cover.is_none()
     }
 }
 
@@ -65,6 +76,32 @@ impl StateStore {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// Whether any node has an effect record.
+    pub(crate) fn has_effects(&self) -> bool {
+        self.entries.values().any(|e| e.fx.is_some())
+    }
+
+    /// Whether any press, knob, effect, cover or named spring is still moving or held.
+    pub(crate) fn is_moving(&self) -> bool {
+        self.entries.values().any(|e| {
+            e.press.is_some()
+                || e.knob.is_some()
+                || e.springs.values().any(|a| !a.is_settled())
+                || e.fx.as_ref().is_some_and(Effects::is_moving)
+                || e.cover.as_ref().is_some_and(|c| !c.is_settled())
+        })
+    }
+
+    /// The nodes that have a cover state.
+    pub(crate) fn cover_nodes(&self) -> Vec<NodeId> {
+        self.entries.values().filter(|e| e.cover.is_some()).filter_map(|e| e.node.get()).collect()
+    }
+
+    /// Whether a glass sheet is still turning into a solid card or back.
+    pub(crate) fn covers_moving(&self) -> bool {
+        self.entries.values().any(|e| e.cover.as_ref().is_some_and(|c| !c.is_settled()))
     }
 }
 
@@ -116,7 +153,7 @@ impl Ui {
         }
     }
 
-    fn entry_of(&self, node: NodeId) -> Option<&NodeState> {
+    pub(crate) fn entry_of(&self, node: NodeId) -> Option<&NodeState> {
         if self.state.is_empty() {
             return None;
         }
@@ -127,7 +164,7 @@ impl Ui {
         Some(entry)
     }
 
-    fn entry_of_mut(&mut self, node: NodeId) -> Option<&mut NodeState> {
+    pub(crate) fn entry_of_mut(&mut self, node: NodeId) -> Option<&mut NodeState> {
         if self.state.is_empty() {
             return None;
         }
@@ -154,7 +191,7 @@ impl Ui {
 
     /// A running animation of `node` by name (see [`NodeState::springs`]).
     pub fn spring_value(&self, node: NodeId, name: &'static str) -> Option<f32> {
-        self.entry_of(node)?.springs.get(name).map(|a| a.value)
+        self.entry_of(node)?.springs.get(name).map(|a| a.value())
     }
 
     /// The scroll offset kept for `node`.
@@ -185,12 +222,12 @@ impl Ui {
         self.entry_of_mut(node)?.press.as_mut()
     }
 
-    /// One frame of the state store: steps the knobs and presses, follows sliders, forgets what
-    /// has settled and what lost its node.
+    /// One frame of the state store: steps the knobs, presses, effects and covers, follows
+    /// sliders, forgets what has settled and what lost its node.
     pub(crate) fn step_states(&mut self, dt: f32) {
         let hold = self.theme.config().motion.tap_hold.max(0.0);
-        let out = self.press_out_spring();
-        let jelly = self.jelly_spring();
+        let out = self.tx(Anim::PressRelease, Prop::Feedback);
+        let jelly = self.tx(Anim::Jelly, Prop::Feedback);
         let snap = self.theme.config().glass.reduce_motion;
         // A slider's knob is under the pointer while dragged; after a click on the track (or a
         // value set from outside) it springs to the value (snapping under Reduce Motion).
@@ -218,20 +255,18 @@ impl Ui {
             if let Some(press) = &mut entry.press {
                 press.held_for += dt;
                 if press.releasing && press.held_for >= hold {
-                    press.release();
-                    press.set_spring(out, jelly);
+                    press.release(&out, &jelly);
                 }
                 let moving = [
                     press.scale.step(dt),
                     press.held.step(dt),
-                    press.offset[0].step(dt),
-                    press.offset[1].step(dt),
+                    press.offset.step(dt),
                     press.distance.step(dt),
                 ];
-                let resting = press.scale.target == 1.0
-                    && press.held.target == 0.0
-                    && press.offset.iter().all(|a| a.target == 0.0)
-                    && press.distance.target == 0.0;
+                let resting = press.scale.target() == 1.0
+                    && press.held.target() == 0.0
+                    && press.offset.target() == Vec2::ZERO
+                    && press.distance.target() == 0.0;
                 if resting && !moving.contains(&true) {
                     entry.press = None;
                 }
@@ -242,7 +277,22 @@ impl Ui {
                     entry.knob = None;
                 }
             }
-            entry.springs.retain(|_, a| a.step(dt) || a.value != a.target);
+            entry.springs.retain(|_, a| a.step(dt) || !a.is_settled());
+            if let Some(fx) = &mut entry.fx {
+                fx.step(dt);
+                // The node no longer takes part (rebuilt as a plain widget): it is drawn at its
+                // declared values again, so the record goes.
+                let node = entry.node.get().and_then(|n| tree.get_node_context(n));
+                if node.is_some_and(|w| !w.participates()) {
+                    entry.fx = None;
+                }
+            }
+            if let Some(cover) = &mut entry.cover {
+                cover.step(dt);
+                if cover.is_settled() && cover.target() <= 0.0 {
+                    entry.cover = None;
+                }
+            }
             if entry.is_empty() {
                 return false;
             }

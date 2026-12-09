@@ -6,8 +6,8 @@
 
 use std::time::Instant;
 
-use axion_compositor::axion_liquid::{Animated, Glass, GlassId, Rect, Scene, Spring, Vec2};
-use axion_physics::{DECELERATION_FAST, project, rubber_band};
+use axion_compositor::axion_liquid::{Glass, GlassId, Rect, Scene, Vec2};
+use axion_motion::{Animated, DECELERATION_FAST, Transaction, project, rubber_band};
 
 /// How far (in units of the travel) the knob can be pulled past an end.
 const OVERPULL: f32 = 0.18;
@@ -21,12 +21,23 @@ const VELOCITY_SMOOTHING: f32 = 0.35;
 /// Size of the lens in the knob's own scene (points). Only its shape matters for the kit's
 /// physics; the UI paints the lens at the control's real size.
 const LENS: f32 = 24.0;
+/// The span the release velocity is handed over across: `Animated::follow` measures a velocity
+/// from a step of this length (s). Only the ratio matters.
+const HANDOFF_DT: f32 = 1.0 / 60.0;
+
+/// Gives `pos` the velocity `v` (units per second) at its current value: the spring that follows
+/// leaves the release point at the pointer's speed.
+fn hand_velocity(pos: &mut Animated<f32>, v: f32) {
+    let value = pos.value();
+    pos.snap(value - v * HANDOFF_DT);
+    pos.follow(value, HANDOFF_DT);
+}
 
 pub(crate) struct Knob {
     /// Position along the travel: 0 at the start, 1 at the end (beyond while over-pulled).
-    pub pos: Animated,
-    /// The spring `pos` travels on (`motion.switch`).
-    spring: Spring,
+    pub pos: Animated<f32>,
+    /// What `pos` travels on (`motion.switch` through the motion policy).
+    tx: Transaction,
     /// The knob's lens: one liquid glass in a scene of its own, which owns the lift, the
     /// press glow and the stretch.
     scene: Scene,
@@ -53,13 +64,13 @@ struct Drag {
 }
 
 impl Knob {
-    pub fn new(pos: f32, spring: Spring, reduce_motion: bool) -> Self {
+    pub fn new(pos: f32, tx: Transaction, reduce_motion: bool) -> Self {
         let mut scene = Scene::new();
         scene.appearance.reduce_motion = reduce_motion;
         let lens = scene.add(Glass::new(Rect::new(0.0, 0.0, LENS, LENS)).lens());
         Self {
-            pos: Animated::new(pos, spring),
-            spring,
+            pos: Animated::new(pos),
+            tx,
             scene,
             lens,
             drag: None,
@@ -70,16 +81,15 @@ impl Knob {
         }
     }
 
-    /// Retunes the spring and Reduce Motion (the settings can change while a knob lives).
-    pub fn configure(&mut self, spring: Spring, reduce_motion: bool) {
-        self.spring = spring;
-        self.pos.spring = spring;
+    /// Retunes the animation and Reduce Motion (the settings can change while a knob lives).
+    pub fn configure(&mut self, tx: Transaction, reduce_motion: bool) {
+        self.tx = tx;
         self.scene.appearance.reduce_motion = reduce_motion;
     }
 
     /// Springs to `target` (travel units), keeping the velocity it has.
     pub fn go(&mut self, target: f32) {
-        self.pos.animate_to(target, self.spring);
+        self.pos.set(target, &self.tx);
     }
 
     /// Pointer down at `x` (logical px): the knob lifts into the lens.
@@ -88,7 +98,7 @@ impl Knob {
         self.scene.place(self.lens, Rect::centered(at, Vec2::splat(LENS)));
         self.scene.pointer_down(at);
         self.drag =
-            Some(Drag { start_x: x, start_pos: self.pos.value, last: (x, Instant::now()), moved: false });
+            Some(Drag { start_x: x, start_pos: self.pos.value(), last: (x, Instant::now()), moved: false });
     }
 
     /// Pointer at `x`; `travel` is the knob's full travel in logical px.
@@ -133,8 +143,8 @@ impl Knob {
         let fresh = drag.as_ref().is_some_and(|d| d.last.1.elapsed().as_secs_f32() < STALE_VELOCITY);
         let v = if moved && fresh { self.speed } else { 0.0 };
         self.follow = false;
-        self.pos.velocity = v;
-        self.projected = self.pos.value + project(v, DECELERATION_FAST);
+        hand_velocity(&mut self.pos, v);
+        self.projected = self.pos.value() + project(v, DECELERATION_FAST);
         self.scene.pointer_up();
         self.go(target);
         moved
@@ -183,7 +193,7 @@ impl Knob {
             && self.lens() < 0.002
             && self.glow() < 0.002
             && self.stretch() < 0.002
-            && self.pos.is_at_rest()
+            && self.pos.is_settled()
     }
 }
 
@@ -191,10 +201,14 @@ impl Knob {
 mod tests {
     use super::*;
 
-    const SPRING: Spring = Spring::new(0.3, 0.2);
+    use axion_motion::Animation;
+
+    fn spring() -> Transaction {
+        Transaction::animated(Animation::spring(0.3, 0.2))
+    }
 
     fn knob() -> Knob {
-        Knob::new(0.0, SPRING, false)
+        Knob::new(0.0, spring(), false)
     }
 
     #[test]
@@ -210,7 +224,7 @@ mod tests {
         for _ in 0..360 {
             k.step(1.0 / 120.0);
         }
-        assert!((k.pos.value - 1.0).abs() < 0.01 && k.lens() < 0.01 && k.is_settled());
+        assert!((k.pos.value() - 1.0).abs() < 0.01 && k.lens() < 0.01 && k.is_settled());
     }
 
     #[test]
@@ -218,11 +232,11 @@ mod tests {
         let mut k = knob();
         k.press(0.0);
         k.drag_to(10.0, 20.0);
-        assert!((k.pos.value - 0.5).abs() < 1e-4);
+        assert!((k.pos.value() - 0.5).abs() < 1e-4);
         k.drag_to(200.0, 20.0);
-        assert!(k.pos.value > 1.0 && k.pos.value < 1.0 + OVERPULL, "{}", k.pos.value);
+        assert!(k.pos.value() > 1.0 && k.pos.value() < 1.0 + OVERPULL, "{}", k.pos.value());
         k.drag_to(-200.0, 20.0);
-        assert!(k.pos.value < 0.0 && k.pos.value > -OVERPULL);
+        assert!(k.pos.value() < 0.0 && k.pos.value() > -OVERPULL);
         assert!(k.release(0.0), "a drag");
     }
 
@@ -248,13 +262,13 @@ mod tests {
         let speed = k.speed;
         assert!(speed > 0.5, "moving right: {speed}");
         assert!(k.release(1.0));
-        assert_eq!(k.pos.velocity, speed, "spring starts with the release velocity");
-        assert!(k.projected > k.pos.value, "a rightward fling projects further right");
+        assert!((k.pos.velocity() - speed).abs() < 1e-3 * speed.max(1.0), "spring starts with the release velocity");
+        assert!(k.projected > k.pos.value(), "a rightward fling projects further right");
     }
 
     #[test]
     fn reduce_motion_never_lifts_the_lens() {
-        let mut k = Knob::new(0.0, SPRING, true);
+        let mut k = Knob::new(0.0, spring(), true);
         k.press(0.0);
         for _ in 0..60 {
             k.step(1.0 / 120.0);
@@ -265,7 +279,7 @@ mod tests {
     #[test]
     fn default_switch_spring_settles_quickly() {
         let spec = axion_config::Config::default().motion.switch;
-        let mut k = Knob::new(0.0, Spring::new(spec.response, 1.0 - spec.damping), false);
+        let mut k = Knob::new(0.0, Transaction::animated(Animation::spring_response(spec.response, spec.damping)), false);
         k.press(0.0);
         k.release(1.0);
         let mut t = 0.0;
@@ -273,8 +287,8 @@ mod tests {
         let mut visible = None;
         while !k.is_settled() && t < 2.0 {
             k.step(1.0 / 240.0);
-            peak = peak.max(k.pos.value);
-            if (k.pos.value - 1.0).abs() > 0.02 {
+            peak = peak.max(k.pos.value());
+            if (k.pos.value() - 1.0).abs() > 0.02 {
                 visible = None;
             } else if visible.is_none() {
                 visible = Some(t);
