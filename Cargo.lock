@@ -621,6 +621,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "axion-anim"
+version = "0.4.1"
+dependencies = [
+ "glam",
+]
+
+[[package]]
 name = "axion-app"
 version = "0.4.1"
 dependencies = [
