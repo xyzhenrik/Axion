@@ -6,6 +6,7 @@ use axion_net::{ConnectionStatus, NetEvent, Target};
 
 use super::*;
 use crate::network::{self as net, BlockedAction, Chip};
+use crate::platform::notify::Message;
 
 impl Browser {
     /// Every loop iteration: follow the vault, the connections and the engine's settings.
@@ -82,7 +83,7 @@ impl Browser {
         }
     }
 
-    fn tabs_have_private(&self) -> bool {
+    pub(super) fn tabs_have_private(&self) -> bool {
         self.tabs.all().iter().chain(self.parked.all()).any(|t| t.private)
     }
 
@@ -92,7 +93,10 @@ impl Browser {
         if self.config.network.notify_changes {
             match &event.status {
                 ConnectionStatus::Up { .. } if !was_up => {
-                    self.show_toast(Icon::Network, &tr_fmt!("Connected via {name}", name = name));
+                    let text = tr_fmt!("Connected via {name}", name = name);
+                    self.announce(
+                        Message::new(text, "", "network.connected").slot(format!("axion-network-{name}")),
+                    );
                 }
                 ConnectionStatus::Failed(_) | ConnectionStatus::Blocked(_) if was_up => {
                     let text = if self.config.network.kill_switch {
@@ -100,7 +104,9 @@ impl Browser {
                     } else {
                         tr_fmt!("Connection to {name} is down. Requests go directly.", name = name)
                     };
-                    self.show_toast(Icon::WifiOff, &text);
+                    self.announce(
+                        Message::new(text, "", "network.disconnected").slot(format!("axion-network-{name}")),
+                    );
                 }
                 _ => {}
             }

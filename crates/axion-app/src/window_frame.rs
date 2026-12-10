@@ -8,9 +8,10 @@
 //! ([`LightsState`]) and how much room they take ([`lights_width`]). `chrome.rs` draws them,
 //! `browser.rs` routes the pointer to the winit calls.
 
-use axion_compositor::Icon;
+use axion_compositor::{Icon, Rect};
 use axion_config::{Color, Config, WindowDecorations};
 use glam::Vec2;
+use winit::event::MouseButton;
 use winit::window::{CursorIcon, ResizeDirection};
 
 /// How much darker a pressed light is.
@@ -259,6 +260,57 @@ pub fn resize_enabled(config: &Config, maximized: bool, fullscreen: bool) -> boo
     config.window.decorations == WindowDecorations::Custom && !maximized && !fullscreen
 }
 
+/// Where a screen lets the window be moved: its bars, less the controls on them (logical px).
+/// A screen built on the component kit reports both after layout.
+#[derive(Debug, Default)]
+pub struct DragRegions {
+    bars: Vec<Rect>,
+    controls: Vec<Rect>,
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "filled once the toolbar is built on the kit"))]
+impl DragRegions {
+    pub fn clear(&mut self) {
+        self.bars.clear();
+        self.controls.clear();
+    }
+
+    /// Free space of this area moves the window.
+    pub fn add_bar(&mut self, area: Rect) {
+        self.bars.push(area);
+    }
+
+    /// A button, field or tab: a press there is its own.
+    pub fn add_control(&mut self, area: Rect) {
+        self.controls.push(area);
+    }
+}
+
+impl DragRegions {
+    pub fn contains(&self, p: Vec2) -> bool {
+        self.bars.iter().any(|r| r.contains(p)) && !self.controls.iter().any(|r| r.contains(p))
+    }
+}
+
+/// What a press on a drag region does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FramePress {
+    Move,
+    ToggleMaximize,
+    /// The desktop's window menu.
+    Menu,
+}
+
+/// `clicks` counts presses in quick succession: every second one maximizes or restores.
+pub fn frame_press(button: MouseButton, clicks: u32) -> Option<FramePress> {
+    match button {
+        MouseButton::Left if clicks >= 2 && clicks.is_multiple_of(2) => Some(FramePress::ToggleMaximize),
+        MouseButton::Left => Some(FramePress::Move),
+        MouseButton::Right => Some(FramePress::Menu),
+        _ => None,
+    }
+}
+
 /// The corner radius (logical px) the window is cut to: none while maximized or fullscreen,
 /// with the system frame, or where the surface cannot show transparency.
 pub fn window_corner_radius(config: &Config, maximized: bool, fullscreen: bool, transparent: bool) -> f32 {
@@ -327,6 +379,28 @@ mod tests {
         assert!(!resize_enabled(&config, false, true), "fullscreen");
         config.window.decorations = WindowDecorations::System;
         assert!(!resize_enabled(&config, false, false), "the desktop's frame resizes");
+    }
+
+    #[test]
+    fn a_drag_region_is_a_bar_without_its_controls() {
+        let mut regions = DragRegions::default();
+        assert!(!regions.contains(Vec2::new(5.0, 5.0)));
+        regions.add_bar(Rect::new(0.0, 0.0, 800.0, 52.0));
+        regions.add_control(Rect::new(100.0, 8.0, 36.0, 36.0));
+        assert!(regions.contains(Vec2::new(60.0, 20.0)));
+        assert!(!regions.contains(Vec2::new(110.0, 20.0)), "on a button");
+        assert!(!regions.contains(Vec2::new(60.0, 80.0)), "below the bar");
+        regions.clear();
+        assert!(!regions.contains(Vec2::new(60.0, 20.0)));
+    }
+
+    #[test]
+    fn a_double_click_maximizes_and_a_right_click_opens_the_menu() {
+        assert_eq!(frame_press(MouseButton::Left, 1), Some(FramePress::Move));
+        assert_eq!(frame_press(MouseButton::Left, 2), Some(FramePress::ToggleMaximize));
+        assert_eq!(frame_press(MouseButton::Left, 3), Some(FramePress::Move));
+        assert_eq!(frame_press(MouseButton::Right, 1), Some(FramePress::Menu));
+        assert_eq!(frame_press(MouseButton::Middle, 1), None);
     }
 
     #[test]

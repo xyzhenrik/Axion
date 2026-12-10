@@ -484,8 +484,21 @@ pub enum SystemNotifications {
 }
 
 /// `[notifications]`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Notifications {
     pub system: SystemNotifications,
+    /// Say when a download finished or failed.
+    pub downloads: bool,
+    /// Say when a tab was closed, with an "Undo" button.
+    pub closed_tab: bool,
+    /// How long clearing data waits so that "Undo" can still call it off (seconds); 0 clears
+    /// at once, with no "Undo". Quitting clears what is still waiting.
+    pub undo_seconds: u32,
+}
+
+impl Default for Notifications {
+    fn default() -> Self {
+        Self { system: SystemNotifications::default(), downloads: true, closed_tab: true, undo_seconds: 10 }
+    }
 }

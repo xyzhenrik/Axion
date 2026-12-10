@@ -326,6 +326,7 @@ impl Browser {
     pub(super) fn close_tab_in(&mut self, private: bool, view: ViewId) {
         if private == self.private_mode {
             if let Some(i) = self.tabs.index_of(view) {
+                self.note_closed_tab(i);
                 self.close_tab(i);
             }
             return;

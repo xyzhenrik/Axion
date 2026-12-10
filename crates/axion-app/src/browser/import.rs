@@ -131,7 +131,8 @@ impl Browser {
                 );
                 if report.bookmarks_added + report.history_added + report.icons_added > 0 {
                     self.import_refresh_views();
-                    self.show_toast(Icon::Check, &import::toast_text(&report, finished.wanted));
+                    let summary = import::toast_text(&report, finished.wanted);
+                    self.announce(crate::platform::notify::Message::new(summary, "", "transfer.complete"));
                 }
                 ImportStatus { text, error: false }
             }

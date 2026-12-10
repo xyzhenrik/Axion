@@ -31,7 +31,7 @@ use wayland_client::protocol::wl_shm_pool::WlShmPool;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, event_created_child};
 
-use super::{Image, MIME_MOZ_URL, MIME_PLAIN, MIME_PLAIN_UTF8, MIME_URI_LIST, Payload, data_for};
+use super::{Image, Payload, data_for};
 
 /// How long the serving thread waits for a drag to end (a drop that was never finished).
 const DRAG_TIMEOUT: Duration = Duration::from_secs(120);
@@ -197,17 +197,11 @@ impl Source {
             "tab drag out (Wayland): starting wl_data_device.start_drag"
         );
         let source = self.manager.create_data_source(&self.qh, ());
-        let defaults: &[&str] = if payload.links {
-            &[MIME_PLAIN_UTF8, MIME_PLAIN, MIME_URI_LIST, MIME_MOZ_URL, super::MIME_TAB]
-        } else if payload.handoff.is_some() {
-            &[MIME_URI_LIST, super::MIME_TAB]
-        } else {
-            &[super::MIME_TAB]
-        };
-        for mime in super::offered_mimes(defaults) {
+        for mime in super::offered_mimes(payload.mimes()) {
             tracing::debug!(%mime, "drag-out source: offer");
             source.offer(mime);
         }
+        // Copy only: with Move a file manager would take a download out of its folder.
         if self.manager.version() >= 3 {
             source.set_actions(DndAction::Copy);
         }
@@ -226,7 +220,7 @@ impl Source {
         }
         tracing::debug!(has_image = icon.is_some(), "tab drag out (Wayland): drag image");
         state.icon = icon;
-        tracing::debug!(url = %payload.url, serial, "tab drag out started (Wayland)");
+        tracing::debug!(what = %payload.describe(), serial, "drag out started (Wayland)");
         state.drag = Some((source, payload));
         drop(guard);
         let (inner, conn) = (Arc::clone(&self.inner), self.conn.clone());

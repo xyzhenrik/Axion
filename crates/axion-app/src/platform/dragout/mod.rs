@@ -1,5 +1,6 @@
-//! Dragging a tab out of the window into other apps: the drop there is the tab's link (a
-//! `text/uri-list` for browsers and file managers, plain text for text fields).
+//! Dragging things out of the window into other apps: a tab (the drop there is its link, a
+//! `text/uri-list` for browsers and file managers, plain text for text fields) or downloaded
+//! files (a `text/uri-list` of `file://` URIs, which file managers copy; never moved).
 //!
 //! winit 0.30 cannot be a drag source, so each display server gets its own implementation:
 //! Wayland starts a `wl_data_source` drag on winit's own connection ([`wayland`]); X11 (and
@@ -8,15 +9,25 @@
 mod wayland;
 mod x11;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use winit::window::Window;
 
+/// What a drag carries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Payload {
+    Tab(TabPayload),
+    /// Downloaded files. One that is gone by the time of the drop is left out; with none left,
+    /// nothing is sent.
+    Files(Vec<PathBuf>),
+}
+
 /// What a dropped tab carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Payload {
+pub struct TabPayload {
     pub url: String,
     /// The tab's title (for `text/x-moz-url`; may be empty).
     pub title: String,
@@ -75,7 +86,7 @@ pub fn resolve(end: End, links: bool, link_data_sent: bool) -> Outcome {
 
 impl Ended {
     pub(crate) fn set(&self, outcome: Outcome) {
-        tracing::info!(?outcome, "tab drag out: the drag ended");
+        tracing::info!(?outcome, "drag out: the drag ended");
         self.state.store(if outcome == Outcome::Delivered { 2 } else { 1 }, Ordering::SeqCst);
         if let Some(waker) = &self.waker {
             waker.wake();
@@ -98,6 +109,36 @@ impl Ended {
 }
 
 impl Payload {
+    /// Whether `text/uri-list` is offered.
+    pub fn offers_uri_list(&self) -> bool {
+        match self {
+            Self::Tab(tab) => tab.offers_uri_list(),
+            Self::Files(_) => true,
+        }
+    }
+
+    /// The MIME types a drag of this offers, in order of preference.
+    pub fn mimes(&self) -> &'static [&'static str] {
+        match self {
+            Self::Tab(tab) if tab.links => {
+                &[MIME_PLAIN_UTF8, MIME_PLAIN, MIME_URI_LIST, MIME_MOZ_URL, MIME_TAB]
+            }
+            Self::Tab(tab) if tab.handoff.is_some() => &[MIME_URI_LIST, MIME_TAB],
+            Self::Tab(_) => &[MIME_TAB],
+            Self::Files(_) => &[MIME_URI_LIST, MIME_PLAIN_UTF8],
+        }
+    }
+
+    /// For the log.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Tab(tab) => tab.url.clone(),
+            Self::Files(files) => format!("{} file(s)", files.len()),
+        }
+    }
+}
+
+impl TabPayload {
     /// Whether `text/uri-list` is offered: for the link, or for the hand-off record.
     pub fn offers_uri_list(&self) -> bool {
         self.links || self.handoff.is_some()
@@ -148,6 +189,26 @@ pub const MIME_MOZ_URL: &str = "text/x-moz-url";
 
 /// The bytes of `mime` for `payload`, if it is one of ours.
 pub fn data_for(payload: &Payload, mime: &str) -> Option<Vec<u8>> {
+    match payload {
+        Payload::Tab(tab) => tab_data(tab, mime),
+        Payload::Files(files) => file_data(files, mime),
+    }
+}
+
+/// The files that still exist, as `text/uri-list` or as their paths (one per line).
+fn file_data(files: &[PathBuf], mime: &str) -> Option<Vec<u8>> {
+    let there = files.iter().filter(|path| path.exists());
+    let text: String = match mime {
+        MIME_URI_LIST => there.map(|path| format!("{}\r\n", crate::downloads::file_uri(path))).collect(),
+        MIME_PLAIN_UTF8 | MIME_PLAIN | "UTF8_STRING" | "STRING" | "TEXT" => {
+            there.map(|path| path.to_string_lossy()).collect::<Vec<_>>().join("\n")
+        }
+        _ => return None,
+    };
+    (!text.is_empty()).then(|| text.into_bytes())
+}
+
+fn tab_data(payload: &TabPayload, mime: &str) -> Option<Vec<u8>> {
     if mime == MIME_TAB {
         return Some(payload.plain());
     }
@@ -255,12 +316,13 @@ mod tests {
 
     #[test]
     fn payload_formats() {
-        let p = Payload {
+        let tab = TabPayload {
             url: "https://example.com/a?b=1".into(),
             title: "Ex".into(),
             links: true,
             handoff: None,
         };
+        let p = Payload::Tab(tab.clone());
         let moz: Vec<u16> = data_for(&p, MIME_MOZ_URL)
             .unwrap_or_default()
             .chunks(2)
@@ -272,7 +334,7 @@ mod tests {
         assert_eq!(data_for(&p, "UTF8_STRING"), data_for(&p, MIME_PLAIN_UTF8));
         assert_eq!(data_for(&p, "image/png"), None);
         // Without links only the private type carries anything.
-        let bare = Payload { links: false, ..p };
+        let bare = Payload::Tab(TabPayload { links: false, ..tab });
         assert_eq!(data_for(&bare, MIME_URI_LIST), None);
         assert!(data_for(&bare, MIME_TAB).is_some());
     }
@@ -280,24 +342,45 @@ mod tests {
     #[test]
     fn a_handoff_record_is_the_only_uri_list() {
         let record = std::path::PathBuf::from("/run/user/1000/handoff/tab 1.axiontab");
-        let p = Payload {
+        let tab = TabPayload {
             url: "https://example.com/".into(),
             title: String::new(),
             links: true,
             handoff: Some(record.clone()),
         };
+        let p = Payload::Tab(tab.clone());
         let uri = String::from_utf8(data_for(&p, MIME_URI_LIST).unwrap_or_default()).unwrap_or_default();
         assert_eq!(uri, "file:///run/user/1000/handoff/tab%201.axiontab\r\n");
         // The link still reaches text fields.
         assert_eq!(data_for(&p, MIME_PLAIN).as_deref(), Some(&b"https://example.com/"[..]));
         // Links off: the record is all that is offered (no text a field could take).
-        let bare = Payload { links: false, ..p };
+        let bare = Payload::Tab(TabPayload { links: false, ..tab });
         assert!(bare.offers_uri_list());
         assert_eq!(data_for(&bare, MIME_URI_LIST).as_deref(), Some(uri.as_bytes()));
         assert_eq!(data_for(&bare, MIME_PLAIN), None);
         assert_eq!(data_for(&bare, MIME_MOZ_URL), None);
         // A delivery now means a target read the record.
         assert_eq!(resolve(End::Finished, bare.offers_uri_list(), true), Outcome::Delivered);
+    }
+
+    #[test]
+    fn files_go_as_encoded_uris_and_vanished_ones_not_at_all() {
+        let dir = std::env::temp_dir().join(format!("axion-dragout-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let (a, gone) = (dir.join("a b ü.txt"), dir.join("gone.txt"));
+        std::fs::write(&a, "x").expect("temp file");
+        let payload = Payload::Files(vec![a.clone(), gone.clone()]);
+        let uris = String::from_utf8(data_for(&payload, MIME_URI_LIST).unwrap_or_default()).expect("utf8");
+        assert_eq!(uris, format!("{}\r\n", crate::downloads::file_uri(&a)));
+        assert!(uris.starts_with("file:///") && uris.contains("a%20b%20%C3%BC.txt"), "{uris}");
+        assert_eq!(data_for(&payload, MIME_PLAIN_UTF8), Some(a.to_string_lossy().into_owned().into_bytes()));
+        assert_eq!(data_for(&payload, MIME_MOZ_URL), None);
+        assert_eq!(data_for(&payload, MIME_TAB), None);
+        assert_eq!(payload.mimes(), [MIME_URI_LIST, MIME_PLAIN_UTF8]);
+        std::fs::remove_file(&a).expect("remove");
+        assert_eq!(data_for(&payload, MIME_URI_LIST), None, "nothing left to send");
+        assert_eq!(data_for(&payload, MIME_PLAIN_UTF8), None);
+        std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 
     #[test]

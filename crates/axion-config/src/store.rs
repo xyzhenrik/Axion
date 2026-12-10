@@ -67,6 +67,7 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("media", "now_playing_marquee"),
     ("media", "now_playing_marquee_speed"),
     ("appearance", "accent_tint"),
+    ("updates", "desktop_notification_when_focused"),
 ];
 
 /// Renamed keys, as `(section, old, new)`.

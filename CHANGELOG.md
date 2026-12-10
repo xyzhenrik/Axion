@@ -15,6 +15,13 @@
 - The `[glass]` and `[motion]` config sections and the related keys. Older config files still load.
 
 ### New
+- **System notifications**: finished and failed downloads, updates, connection changes, imports and
+  extension installs are announced by the desktop instead of an in-window toast. Closed tabs and
+  cleared data offer "Undo" (clearing waits `notifications.undo_seconds`). Without a notification
+  server, in private browsing and with `notifications.system = "never"` the toast remains. Config:
+  `[notifications]`; `updates.desktop_notification_when_focused` is gone.
+- **Drag downloads out**: a finished download's row can be dragged into a file manager or another
+  app (a copy; the file stays). Config: `downloads.drag_out`.
 - **Tab hand-off between windows**: a tab dragged out of its window keeps its address, title, back/forward history, scroll position, zoom, pinned and muted state. Dropped on another Axion window of the account it is adopted there at the drop position (dropped back on its own window it just reorders); dropped on nothing it opens in a new window with that state. The source tab closes only after the receiver acknowledged, so a failed hand-off never loses or duplicates a tab. The page reloads (restored, not moved live); needs X11/XWayland drops. Config: `tabs.drag_handoff*`.
 - **Internal pages and managers**: a task manager (Shift+Esc, `axion://tasks/`) with memory and CPU per
   tab and process and End process; a bookmark manager (`axion://bookmarks/`: folders, search, add,

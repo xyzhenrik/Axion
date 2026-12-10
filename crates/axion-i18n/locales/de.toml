@@ -1874,3 +1874,11 @@
 "Shared process" = "Geteilter Prozess"
 "Utility" = "Dienstprogramm"
 "Utility process" = "Dienstprogramm-Prozess"
+
+# crates/axion-app/src/browser/notices.rs
+"Clearing browsing data" = "Browserdaten werden gelöscht"
+"Download complete" = "Download abgeschlossen"
+"Removing website data" = "Website-Daten werden entfernt"
+"Tab closed" = "Tab geschlossen"
+"You have {seconds} seconds to undo this." = "Du hast {seconds} Sekunden, um das zu widerrufen."
+"{count} tabs closed" = "{count} Tabs geschlossen"

@@ -1,196 +1,453 @@
-//! Desktop notifications through the freedesktop `org.freedesktop.Notifications` D-Bus service.
+//! Desktop notifications through the freedesktop `org.freedesktop.Notifications` D-Bus service,
+//! or inside a Flatpak through the notification portal ([`portal`]).
 //!
-//! Used for "Axion X is available" when the window is not in front. Everything degrades to
-//! nothing: without a session bus, a notification daemon or action support the in-app toast
-//! (which always shows) is all there is. One thread per notification waits for its
-//! `ActionInvoked` / `NotificationClosed` signals and reports them through a channel that the
-//! browser drains every frame.
+//! One thread sends (the bus may be slow or missing) and one long-lived thread listens for what
+//! the user does with the notifications; both wake the window's event loop, which sleeps while
+//! idle. What cannot be shown comes back as [`Event::Undelivered`], for the window to show
+//! itself.
+
+mod portal;
 
 use std::collections::HashMap;
+use std::hash::Hash;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
-use axion_config::Updates;
+use axion_config::{SystemNotifications, Updates};
+use axion_engine::cef::Waker;
 use axion_update::{Clock, Release};
 use zbus::blocking::{Connection, MessageIterator};
 use zbus::zvariant::Value;
 
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
+/// The desktop entry (and icon theme name) the desktop integration installs.
+const DESKTOP_ENTRY: &str = "axion";
+const APP_NAME: &str = "Axion";
 /// The action key a click on the notification's body invokes (freedesktop spec).
-const DEFAULT_ACTION: &str = "default";
-const UPDATE_ACTION: &str = "update";
-const LATER_ACTION: &str = "later";
+pub const DEFAULT_ACTION: &str = "default";
 /// Normal urgency (low 0, normal 1, critical 2).
-const URGENCY_NORMAL: u8 = 1;
-/// The daemon's own default timeout.
-const TIMEOUT_DEFAULT: i32 = -1;
-/// The body is the release notes' first line, cut to this many characters.
-const BODY_CHARS: usize = 140;
+pub const URGENCY_NORMAL: u8 = 1;
+pub const URGENCY_LOW: u8 = 0;
+/// The server's own default timeout.
+pub const TIMEOUT_DEFAULT: i32 = -1;
+/// A server that does not answer (the bus may try to start one that never comes) is given up on
+/// after this, and the window shows the message itself.
+const CALL_TIMEOUT: Duration = Duration::from_secs(3);
+/// Side of the picture sent along when the desktop does not know Axion's icon (px).
+const ICON_SIDE: u32 = 64;
 
-/// What the user did with a notification.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NotifyEvent {
-    /// "Update" (or a click on the notification): open Info & Updates and ask to install.
+/// What a notification is about: handed back with the user's answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Intent {
+    Info,
+    /// A new version: open Info & Updates.
     Update,
-    /// "Later": remind again after `updates.remind_later_hours`.
-    Later,
+    /// A downloaded file.
+    File(PathBuf),
+    /// Something that can be taken back, by the browser's number for it.
+    Undo(u64),
 }
 
-/// Everything `Notify` is called with, apart from the replaced id.
+/// One notification. Texts are already translated.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Payload {
-    pub app_name: String,
-    pub icon: String,
+pub struct Message {
     pub summary: String,
     pub body: String,
-    /// Pairs of action key and label, flattened like the D-Bus call wants them.
-    pub actions: Vec<String>,
+    /// freedesktop category (`transfer.complete`, ...).
+    pub category: &'static str,
     pub urgency: u8,
+    /// Not kept in the desktop's notification list.
+    pub transient: bool,
     pub timeout_ms: i32,
+    /// Buttons as (key, label); [`DEFAULT_ACTION`] (a click on the body) is added by itself.
+    pub actions: Vec<(&'static str, String)>,
+    /// Pointless without its button ("Undo"): a server without buttons does not get it.
+    pub needs_action: bool,
+    /// Replaces the notification last sent with the same slot.
+    pub slot: Option<String>,
+    pub intent: Intent,
 }
 
-/// The first non-empty line of the release notes, cut to `max` characters.
-pub fn first_line(notes: &str, max: usize) -> String {
-    let line = notes.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
-    if line.chars().count() <= max {
-        return line.to_owned();
+impl Message {
+    pub fn new(summary: impl Into<String>, body: impl Into<String>, category: &'static str) -> Self {
+        Self {
+            summary: summary.into(),
+            body: body.into(),
+            category,
+            urgency: URGENCY_NORMAL,
+            transient: false,
+            timeout_ms: TIMEOUT_DEFAULT,
+            actions: Vec::new(),
+            needs_action: false,
+            slot: None,
+            intent: Intent::Info,
+        }
     }
-    let cut: String = line.chars().take(max.saturating_sub(1)).collect();
-    format!("{}…", cut.trim_end())
-}
 
-/// The notification for an available update. `summary` and the labels are already translated.
-pub fn update_payload(summary: &str, notes: &str, update_label: &str, later_label: &str) -> Payload {
-    Payload {
-        app_name: "Axion".into(),
-        // The icon theme name the desktop integration installs.
-        icon: "axion".into(),
-        summary: summary.to_owned(),
-        body: first_line(notes, BODY_CHARS),
-        actions: vec![
-            DEFAULT_ACTION.into(),
-            update_label.into(),
-            UPDATE_ACTION.into(),
-            update_label.into(),
-            LATER_ACTION.into(),
-            later_label.into(),
-        ],
-        urgency: URGENCY_NORMAL,
-        timeout_ms: TIMEOUT_DEFAULT,
+    pub fn action(mut self, key: &'static str, label: impl Into<String>) -> Self {
+        self.actions.push((key, label.into()));
+        self
+    }
+
+    pub fn intent(mut self, intent: Intent) -> Self {
+        self.intent = intent;
+        self
+    }
+
+    pub fn slot(mut self, slot: impl Into<String>) -> Self {
+        self.slot = Some(slot.into());
+        self
+    }
+
+    /// Key and label pairs, flattened like `Notify` wants them. The body's click does what the
+    /// first button does.
+    fn flat_actions(&self) -> Vec<&str> {
+        let default = self.actions.first().map(|(_, label)| [DEFAULT_ACTION, label.as_str()]);
+        default
+            .into_iter()
+            .flatten()
+            .chain(self.actions.iter().flat_map(|(key, label)| [*key, label.as_str()]))
+            .collect()
     }
 }
 
-/// Whether an automatically found `release` is announced on the desktop: the checks are on,
-/// the user wants desktop notifications, it is not skipped or snoozed, it was not announced
-/// before, and the window is not in front (unless the user asked for that too: then the toast
-/// would be a second, redundant notice).
-pub fn should_notify(updates: &Updates, release: &Release, window_focused: bool, clock: &dyn Clock) -> bool {
+/// What came of a notification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// The user clicked it or one of its buttons. `token` is the xdg-activation token that lets
+    /// the window come to the front.
+    Invoked { intent: Intent, action: String, token: Option<String> },
+    /// The desktop did not show it: the window has to.
+    Undelivered(Box<Message>),
+}
+
+/// Where a message goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Desktop { buttons: bool },
+    Window,
+}
+
+/// `capabilities` is the server's list, `None` without a server. `always` also sends what then
+/// lacks its button.
+pub fn delivery(mode: SystemNotifications, capabilities: Option<&[String]>, needs_action: bool) -> Delivery {
+    let Some(capabilities) = capabilities else { return Delivery::Window };
+    let buttons = capabilities.iter().any(|c| c == "actions");
+    match mode {
+        SystemNotifications::Never => Delivery::Window,
+        SystemNotifications::Auto if needs_action && !buttons => Delivery::Window,
+        SystemNotifications::Auto | SystemNotifications::Always => Delivery::Desktop { buttons },
+    }
+}
+
+/// Whether an automatically found `release` is announced: the checks are on, it is not skipped
+/// or snoozed, and it was not announced before.
+pub fn should_announce_update(updates: &Updates, release: &Release, clock: &dyn Clock) -> bool {
     updates.enabled
-        && updates.desktop_notification
-        && (!window_focused || updates.desktop_notification_when_focused)
         && updates.notified_version != release.version.to_string()
         && axion_update::may_notify(updates, release, clock)
 }
 
-/// Sends notifications and collects what the user did with them.
-pub struct Notifier {
-    events: Receiver<NotifyEvent>,
-    sender: Sender<NotifyEvent>,
+/// A signal of the notification server about one of its notifications.
+#[derive(Clone, Debug)]
+enum Signal<K> {
+    Token(K, String),
+    Action(K, String),
+    Closed(K),
 }
 
-impl Default for Notifier {
+struct Open {
+    intent: Intent,
+    slot: Option<String>,
+    token: Option<String>,
+}
+
+/// The notifications that are ours. The bus tells every client about every notification: only
+/// ids in here are answered.
+struct Table<K> {
+    open: HashMap<K, Open>,
+}
+
+impl<K> Default for Table<K> {
     fn default() -> Self {
-        let (sender, events) = channel();
-        Self { events, sender }
+        Self { open: HashMap::new() }
     }
+}
+
+impl<K: Eq + Hash + Clone> Table<K> {
+    /// The notification a new one of `slot` replaces.
+    fn replaces(&self, slot: Option<&str>) -> Option<K> {
+        let slot = slot?;
+        self.open.iter().find(|(_, o)| o.slot.as_deref() == Some(slot)).map(|(k, _)| k.clone())
+    }
+
+    fn register(&mut self, id: K, intent: Intent, slot: Option<String>) {
+        if let Some(old) = self.replaces(slot.as_deref()) {
+            self.open.remove(&old);
+        }
+        self.open.insert(id, Open { intent, slot, token: None });
+    }
+
+    fn signal(&mut self, signal: Signal<K>) -> Option<Event> {
+        match signal {
+            Signal::Token(id, token) => {
+                self.open.get_mut(&id)?.token = Some(token);
+                None
+            }
+            Signal::Action(id, action) => {
+                let open = self.open.get_mut(&id)?;
+                Some(Event::Invoked { intent: open.intent.clone(), action, token: open.token.take() })
+            }
+            Signal::Closed(id) => {
+                self.open.remove(&id);
+                None
+            }
+        }
+    }
+}
+
+fn session_bus() -> zbus::Result<Connection> {
+    zbus::blocking::connection::Builder::session()?.method_timeout(CALL_TIMEOUT).build()
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // A poisoned lock only means a listener panicked; the table is still usable.
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Hands events to the window and wakes its loop.
+#[derive(Clone)]
+struct Outbox {
+    events: Sender<Event>,
+    waker: Option<Waker>,
+}
+
+impl Outbox {
+    fn send(&self, event: Event) {
+        // Fails only once the browser is gone.
+        let _ = self.events.send(event);
+        if let Some(waker) = &self.waker {
+            waker.wake();
+        }
+    }
+}
+
+/// Sends notifications and collects what the user did with them.
+pub struct Notifier {
+    events: Receiver<Event>,
+    outbox: Outbox,
+    /// The sending thread, started with the first message.
+    jobs: Option<Sender<(Message, SystemNotifications)>>,
 }
 
 impl Notifier {
-    /// Shows `payload` on a background thread (the bus may be slow or missing).
-    pub fn send(&self, payload: Payload) {
-        let sender = self.sender.clone();
-        let spawned = std::thread::Builder::new().name("notify".into()).spawn(move || {
-            if let Err(e) = deliver(&payload, &sender) {
-                tracing::debug!("desktop notification not shown: {e}");
+    pub fn new(waker: Option<Waker>) -> Self {
+        let (sender, events) = channel();
+        Self { events, outbox: Outbox { events: sender, waker }, jobs: None }
+    }
+
+    /// Shows `message` on the sending thread.
+    pub fn send(&mut self, message: Message, mode: SystemNotifications) {
+        if self.jobs.is_none() {
+            let (jobs, queue) = channel();
+            let outbox = self.outbox.clone();
+            let spawned =
+                std::thread::Builder::new().name("notify".into()).spawn(move || send_loop(&queue, &outbox));
+            match spawned {
+                Ok(_) => self.jobs = Some(jobs),
+                Err(e) => tracing::warn!("desktop notification thread not started: {e}"),
             }
-        });
-        if let Err(e) = spawned {
-            tracing::debug!("desktop notification thread not started: {e}");
+        }
+        let undelivered = match &self.jobs {
+            Some(jobs) => jobs.send((message, mode)).err().map(|e| e.0.0),
+            None => Some(message),
+        };
+        if let Some(message) = undelivered {
+            self.jobs = None;
+            self.outbox.send(Event::Undelivered(Box::new(message)));
         }
     }
 
-    /// What the user did since the last call.
-    pub fn events(&self) -> Vec<NotifyEvent> {
+    /// What happened since the last call.
+    pub fn events(&self) -> Vec<Event> {
         self.events.try_iter().collect()
     }
 }
 
-/// The `Notify` call itself; returns the notification's id.
-fn notify_call(connection: &Connection, payload: &Payload) -> zbus::Result<u32> {
-    let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
-    hints.insert("urgency", Value::U8(payload.urgency));
-    hints.insert("desktop-entry", Value::from("axion"));
-    let actions: Vec<&str> = payload.actions.iter().map(String::as_str).collect();
-    let reply = connection.call_method(
-        Some(SERVICE),
-        PATH,
-        Some(SERVICE),
-        "Notify",
-        &(
-            payload.app_name.as_str(),
-            0u32,
-            payload.icon.as_str(),
-            payload.summary.as_str(),
-            payload.body.as_str(),
-            actions,
-            hints,
-            payload.timeout_ms,
-        ),
-    )?;
-    reply.body().deserialize()
-}
-
-/// Calls `Notify` and waits for the user's answer (until the notification closes).
-fn deliver(payload: &Payload, events: &Sender<NotifyEvent>) -> zbus::Result<()> {
-    let connection = Connection::session()?;
-    // Listening starts before the call, so a quick click is not missed.
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .interface(SERVICE)?
-        .path(PATH)?
-        .build();
-    let signals = MessageIterator::for_match_rule(rule, &connection, Some(16))?;
-    let id = notify_call(&connection, payload)?;
-    for message in signals {
-        let message = message?;
-        let header = message.header();
-        let Some(member) = header.member() else { continue };
-        match member.as_str() {
-            "ActionInvoked" => {
-                let (notification, key): (u32, String) = message.body().deserialize()?;
-                if notification != id {
-                    continue;
-                }
-                let event = if key == LATER_ACTION { NotifyEvent::Later } else { NotifyEvent::Update };
-                // Fails only once the browser is gone.
-                let _ = events.send(event);
+fn send_loop(queue: &Receiver<(Message, SystemNotifications)>, outbox: &Outbox) {
+    let sandboxed = std::path::Path::new("/.flatpak-info").exists();
+    let mut session: Option<Session> = None;
+    for (message, mode) in queue {
+        if session.is_none() {
+            session = Session::open(sandboxed, outbox)
+                .inspect_err(|e| tracing::debug!("no desktop notifications: {e}"))
+                .ok();
+        }
+        let shown = match &mut session {
+            Some(session) => session.show(&message, mode),
+            None => Ok(false),
+        };
+        match shown {
+            Ok(true) => {}
+            Ok(false) => outbox.send(Event::Undelivered(Box::new(message))),
+            Err(e) => {
+                tracing::debug!("desktop notification not shown: {e}");
+                // The bus or the server went away: the next one connects again.
+                session = None;
+                outbox.send(Event::Undelivered(Box::new(message)));
             }
-            "NotificationClosed" => {
-                let (notification, _reason): (u32, u32) = message.body().deserialize()?;
-                if notification == id {
-                    break;
-                }
-            }
-            _ => {}
         }
     }
-    Ok(())
+}
+
+enum Session {
+    Freedesktop(Freedesktop),
+    Portal(portal::Portal),
+}
+
+impl Session {
+    fn open(sandboxed: bool, outbox: &Outbox) -> zbus::Result<Self> {
+        Ok(if sandboxed {
+            Self::Portal(portal::Portal::open(outbox)?)
+        } else {
+            Self::Freedesktop(Freedesktop::open(outbox)?)
+        })
+    }
+
+    /// `Ok(false)`: not shown, by the decision of [`delivery`].
+    fn show(&mut self, message: &Message, mode: SystemNotifications) -> zbus::Result<bool> {
+        match self {
+            Self::Freedesktop(s) => s.show(message, mode),
+            Self::Portal(s) => s.show(message, mode),
+        }
+    }
+}
+
+struct Freedesktop {
+    connection: Connection,
+    table: Arc<Mutex<Table<u32>>>,
+}
+
+impl Freedesktop {
+    fn open(outbox: &Outbox) -> zbus::Result<Self> {
+        let connection = session_bus()?;
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .interface(SERVICE)?
+            .path(PATH)?
+            .build();
+        // Listening starts before the first call, so a quick click is not missed.
+        let signals = MessageIterator::for_match_rule(rule, &connection, Some(64))?;
+        let table: Arc<Mutex<Table<u32>>> = Arc::default();
+        let (shared, outbox) = (Arc::clone(&table), outbox.clone());
+        std::thread::Builder::new().name("notify-listen".into()).spawn(move || {
+            for message in signals {
+                let Ok(message) = message else { break };
+                let Some(signal) = parse_signal(&message) else { continue };
+                let event = lock(&shared).signal(signal);
+                if let Some(event) = event {
+                    outbox.send(event);
+                }
+            }
+        })?;
+        Ok(Self { connection, table })
+    }
+
+    fn capabilities(&self) -> Option<Vec<String>> {
+        self.connection
+            .call_method(Some(SERVICE), PATH, Some(SERVICE), "GetCapabilities", &())
+            .and_then(|reply| reply.body().deserialize())
+            .inspect_err(|e| tracing::debug!("no notification server: {e}"))
+            .ok()
+    }
+
+    fn show(&mut self, message: &Message, mode: SystemNotifications) -> zbus::Result<bool> {
+        let capabilities = self.capabilities();
+        let Delivery::Desktop { buttons } = delivery(mode, capabilities.as_deref(), message.needs_action)
+        else {
+            return Ok(false);
+        };
+        let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
+        hints.insert("urgency", Value::U8(message.urgency));
+        hints.insert("desktop-entry", Value::from(DESKTOP_ENTRY));
+        hints.insert("category", Value::from(message.category));
+        if message.transient {
+            hints.insert("transient", Value::from(true));
+        }
+        if let Some(image) = fallback_image() {
+            hints.insert("image-data", Value::from(image));
+        }
+        let actions = if buttons { message.flat_actions() } else { Vec::new() };
+        // Held across the call: the listener looks the id up only once it is in the table.
+        let mut table = lock(&self.table);
+        let replaces = table.replaces(message.slot.as_deref()).unwrap_or(0);
+        let id: u32 = self
+            .connection
+            .call_method(
+                Some(SERVICE),
+                PATH,
+                Some(SERVICE),
+                "Notify",
+                &(
+                    APP_NAME,
+                    replaces,
+                    DESKTOP_ENTRY,
+                    message.summary.as_str(),
+                    message.body.as_str(),
+                    actions,
+                    hints,
+                    message.timeout_ms,
+                ),
+            )?
+            .body()
+            .deserialize()?;
+        table.register(id, message.intent.clone(), message.slot.clone());
+        Ok(true)
+    }
+}
+
+fn parse_signal(message: &zbus::Message) -> Option<Signal<u32>> {
+    let header = message.header();
+    let body = message.body();
+    match header.member()?.as_str() {
+        "ActionInvoked" => body.deserialize().ok().map(|(id, key)| Signal::Action(id, key)),
+        "ActivationToken" => body.deserialize().ok().map(|(id, token)| Signal::Token(id, token)),
+        "NotificationClosed" => body.deserialize::<(u32, u32)>().ok().map(|(id, _)| Signal::Closed(id)),
+        _ => None,
+    }
+}
+
+/// `image-data` (width, height, row stride, alpha, bits, channels, pixels).
+type ImageData = (i32, i32, i32, bool, i32, i32, Vec<u8>);
+
+/// The app icon's pixels, only where the desktop cannot find the icon by name (a build that
+/// was never installed).
+fn fallback_image() -> Option<ImageData> {
+    if desktop_entry_installed() {
+        return None;
+    }
+    let icon = crate::app_icon::image(crate::app_icon::Variant::Light)?;
+    let small = image::imageops::resize(&icon, ICON_SIDE, ICON_SIDE, image::imageops::FilterType::Triangle);
+    let side = i32::try_from(ICON_SIDE).ok()?;
+    Some((side, side, side * 4, true, 8, 4, small.into_raw()))
+}
+
+fn desktop_entry_installed() -> bool {
+    let home = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
+    home.into_iter()
+        .chain([PathBuf::from("/usr/local/share"), PathBuf::from("/usr/share")])
+        .any(|dir| dir.join("applications/axion.desktop").exists())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axion_update::{Release, Version};
+    use axion_update::Version;
 
     struct Fixed(u64);
     impl Clock for Fixed {
@@ -212,81 +469,138 @@ mod tests {
     }
 
     #[test]
-    fn the_body_is_the_first_line_cut_to_length() {
-        assert_eq!(first_line("\n\n  What's new in 0.4  \nmore", 140), "What's new in 0.4");
-        assert_eq!(first_line("", 140), "");
-        let long = "word ".repeat(60);
-        let cut = first_line(&long, 20);
-        assert!(cut.chars().count() <= 20 && cut.ends_with('…'), "{cut}");
-        // Multi-byte text is cut on characters.
-        assert_eq!(first_line("ääääää", 4).chars().count(), 4);
-    }
-
-    #[test]
-    fn the_payload_has_the_app_icon_actions_and_normal_urgency() {
-        let p = update_payload("Axion 0.4.0 is available", "## Faster tabs\nmore", "Update", "Later");
-        assert_eq!(p.icon, "axion");
-        assert_eq!(p.app_name, "Axion");
-        assert_eq!(p.summary, "Axion 0.4.0 is available");
-        assert_eq!(p.body, "## Faster tabs");
-        assert_eq!(p.urgency, 1);
-        assert_eq!(p.timeout_ms, -1);
-        assert_eq!(p.actions, ["default", "Update", "update", "Update", "later", "Later"]);
-    }
-
-    #[test]
-    fn the_decision_follows_the_settings() {
+    fn an_update_is_announced_once_unless_skipped_or_snoozed() {
         let clock = Fixed(1000);
         let r = release("0.4.0");
-        let on = Updates::default();
-        assert!(should_notify(&on, &r, false, &clock), "in the background it is announced");
-        assert!(!should_notify(&on, &r, true, &clock), "in front only the toast shows");
-
-        let when_focused = Updates { desktop_notification_when_focused: true, ..Updates::default() };
-        assert!(should_notify(&when_focused, &r, true, &clock));
-
-        let off = Updates { desktop_notification: false, ..Updates::default() };
-        assert!(!should_notify(&off, &r, false, &clock));
-        let disabled = Updates { enabled: false, ..Updates::default() };
-        assert!(!should_notify(&disabled, &r, false, &clock));
-
-        // Once per version.
+        assert!(should_announce_update(&Updates::default(), &r, &clock));
+        let off = Updates { enabled: false, ..Updates::default() };
+        assert!(!should_announce_update(&off, &r, &clock));
         let told = Updates { notified_version: "0.4.0".into(), ..Updates::default() };
-        assert!(!should_notify(&told, &r, false, &clock));
-        assert!(should_notify(&told, &release("0.5.0"), false, &clock));
-
-        // Skipped versions and "remind me later" stay silent.
+        assert!(!should_announce_update(&told, &r, &clock));
+        assert!(should_announce_update(&told, &release("0.5.0"), &clock));
         let skipped = Updates { skipped_version: "0.4.0".into(), ..Updates::default() };
-        assert!(!should_notify(&skipped, &r, false, &clock));
+        assert!(!should_announce_update(&skipped, &r, &clock));
         let snoozed = Updates { remind_until: 5000, ..Updates::default() };
-        assert!(!should_notify(&snoozed, &r, false, &clock));
-        assert!(should_notify(&snoozed, &r, false, &Fixed(6000)));
+        assert!(!should_announce_update(&snoozed, &r, &clock));
+        assert!(should_announce_update(&snoozed, &r, &Fixed(6000)));
     }
 
-    /// Sends one real notification (manual test: `cargo test -p axion-app real_notification --
-    /// --ignored`), then closes it again. Needs a session bus with a notification daemon.
     #[test]
-    #[ignore = "shows a real desktop notification"]
-    fn real_notification() {
-        let payload = update_payload(
-            "Axion test notification",
-            "Sent by Axion's test suite; ignore it.",
-            "Update",
-            "Later",
+    fn the_fallback_follows_the_mode_and_the_servers_capabilities() {
+        use SystemNotifications::{Always, Auto, Never};
+        let full = vec!["body".to_owned(), "actions".to_owned()];
+        let plain = vec!["body".to_owned()];
+        for needs in [false, true] {
+            assert_eq!(delivery(Auto, None, needs), Delivery::Window, "no server");
+            assert_eq!(delivery(Always, None, needs), Delivery::Window);
+            assert_eq!(delivery(Never, Some(&full), needs), Delivery::Window);
+            assert_eq!(delivery(Auto, Some(&full), needs), Delivery::Desktop { buttons: true });
+        }
+        assert_eq!(delivery(Auto, Some(&plain), false), Delivery::Desktop { buttons: false });
+        assert_eq!(delivery(Auto, Some(&plain), true), Delivery::Window, "Undo needs its button");
+        assert_eq!(delivery(Always, Some(&plain), true), Delivery::Desktop { buttons: false });
+    }
+
+    #[test]
+    fn only_our_ids_are_answered() {
+        let mut table: Table<u32> = Table::default();
+        table.register(7, Intent::Undo(1), Some("tab".into()));
+        assert_eq!(table.signal(Signal::Action(8, "undo".into())), None, "another program's");
+        assert_eq!(table.signal(Signal::Token(8, "x".into())), None);
+        assert_eq!(table.signal(Signal::Token(7, "token-1".into())), None);
+        assert_eq!(
+            table.signal(Signal::Action(7, "undo".into())),
+            Some(Event::Invoked {
+                intent: Intent::Undo(1),
+                action: "undo".into(),
+                token: Some("token-1".into())
+            })
         );
-        let connection = Connection::session().expect("session bus");
-        let id = notify_call(&connection, &payload).expect("Notify");
-        assert!(id > 0);
-        std::thread::sleep(std::time::Duration::from_secs(4));
-        connection
-            .call_method(Some(SERVICE), PATH, Some(SERVICE), "CloseNotification", &(id,))
-            .expect("CloseNotification");
+        assert_eq!(table.signal(Signal::Closed(7)), None);
+        assert_eq!(table.signal(Signal::Action(7, "undo".into())), None, "closed");
     }
 
     #[test]
-    fn without_a_bus_nothing_happens() {
-        // Delivery on a missing bus is an error the caller swallows; the events stay empty.
-        let notifier = Notifier::default();
-        assert!(notifier.events().is_empty());
+    fn a_slot_replaces_its_earlier_notification() {
+        let mut table: Table<u32> = Table::default();
+        table.register(1, Intent::Undo(1), Some("tab".into()));
+        assert_eq!(table.replaces(Some("tab")), Some(1));
+        assert_eq!(table.replaces(Some("network")), None);
+        assert_eq!(table.replaces(None), None);
+        // The server may hand out a new id: the old one is forgotten either way.
+        table.register(2, Intent::Undo(2), Some("tab".into()));
+        assert_eq!(table.open.len(), 1);
+        assert_eq!(table.replaces(Some("tab")), Some(2));
+    }
+
+    #[test]
+    fn the_body_click_does_what_the_first_button_does() {
+        let message =
+            Message::new("a", "b", "transfer.complete").action("open", "Open").action("dir", "Show");
+        assert_eq!(message.flat_actions(), ["default", "Open", "open", "Open", "dir", "Show"]);
+        assert!(Message::new("a", "b", "c").flat_actions().is_empty());
+    }
+
+    /// A stand-in notification server, to run the real thread and signals against:
+    /// `AXION_FAKE_NOTIFY=1 dbus-run-session -- cargo test -p axion-app fake_server -- --ignored`.
+    /// Never on the desktop's own bus (it would take the real server's name).
+    struct Fake;
+
+    #[zbus::interface(name = "org.freedesktop.Notifications")]
+    impl Fake {
+        fn get_capabilities(&self) -> Vec<String> {
+            vec!["actions".into(), "body".into()]
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        async fn notify(
+            &self,
+            #[zbus(connection)] connection: &zbus::Connection,
+            _app_name: String,
+            _replaces_id: u32,
+            _app_icon: String,
+            _summary: String,
+            _body: String,
+            actions: Vec<String>,
+            hints: HashMap<String, zbus::zvariant::OwnedValue>,
+            _timeout: i32,
+        ) -> u32 {
+            assert!(hints.contains_key("desktop-entry") && hints.contains_key("category"));
+            assert_eq!(actions, ["default", "Undo", "undo", "Undo"]);
+            // The answer arrives before the call returns: the sender must still match it.
+            for (member, text) in [("ActivationToken", "token-9"), ("ActionInvoked", "undo")] {
+                connection
+                    .emit_signal(None::<&str>, PATH, SERVICE, member, &(42u32, text))
+                    .await
+                    .expect("signal");
+            }
+            42
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a private session bus (dbus-run-session)"]
+    fn fake_server() {
+        assert!(std::env::var_os("AXION_FAKE_NOTIFY").is_some(), "run under dbus-run-session");
+        let _server = zbus::blocking::connection::Builder::session()
+            .and_then(|b| b.name(SERVICE))
+            .and_then(|b| b.serve_at(PATH, Fake))
+            .and_then(|b| b.build())
+            .expect("a bus with the name free");
+        let mut notifier = Notifier::new(None);
+        let mut message = Message::new("Tab closed", "Example", "x-axion.undo")
+            .action("undo", "Undo")
+            .intent(Intent::Undo(3));
+        message.needs_action = true;
+        notifier.send(message.clone(), SystemNotifications::Auto);
+        let event = notifier.events.recv_timeout(Duration::from_secs(5)).expect("an answer");
+        assert_eq!(
+            event,
+            Event::Invoked { intent: Intent::Undo(3), action: "undo".into(), token: Some("token-9".into()) }
+        );
+        // "never" comes back for the window to show.
+        notifier.send(message.clone(), SystemNotifications::Never);
+        let event = notifier.events.recv_timeout(Duration::from_secs(5)).expect("returned");
+        assert_eq!(event, Event::Undelivered(Box::new(message)));
     }
 }

@@ -116,6 +116,18 @@ impl Atoms {
         })
     }
 
+    /// The types a drag of `payload` offers, the preferred ones first.
+    fn offered(&self, payload: &Payload) -> Vec<Atom> {
+        match payload {
+            Payload::Tab(tab) if tab.links => {
+                vec![self.uri_list, self.plain_utf8, self.plain, self.utf8_string, self.string]
+            }
+            Payload::Tab(tab) if tab.handoff.is_some() => vec![self.uri_list, self.tab],
+            Payload::Tab(_) => vec![self.tab],
+            Payload::Files(_) => vec![self.uri_list, self.plain_utf8, self.utf8_string],
+        }
+    }
+
     /// The MIME name of a target atom we serve.
     fn mime(&self, target: Atom) -> Option<&'static str> {
         if target == self.uri_list {
@@ -297,7 +309,7 @@ fn run(
             .ok()
     });
     tracing::debug!(has_image = icon.is_some(), "drag-out XDND: drag image");
-    tracing::debug!(url = %payload.url, "tab drag out started (XDND)");
+    tracing::debug!(what = %payload.describe(), "drag out started (XDND)");
 
     let started = Instant::now();
     // The window the drag is over (with its XDND version), and whether it accepts a drop.
@@ -374,19 +386,12 @@ fn run(
             if let Some((new, version)) = now {
                 tracing::debug!(window = new, version, "drag-out XDND: enter");
                 let flags = version << 24;
-                send(
-                    &conn,
-                    new,
-                    source,
-                    atoms.enter,
-                    if payload.links {
-                        [source, flags, atoms.uri_list, atoms.plain_utf8, atoms.plain]
-                    } else if payload.handoff.is_some() {
-                        [source, flags, atoms.uri_list, atoms.tab, 0]
-                    } else {
-                        [source, flags, atoms.tab, 0, 0]
-                    },
-                )?;
+                // Up to three types fit in the message itself.
+                let mut types = [source, flags, 0, 0, 0];
+                for (slot, atom) in types[2..].iter_mut().zip(atoms.offered(payload)) {
+                    *slot = atom;
+                }
+                send(&conn, new, source, atoms.enter, types)?;
             }
             over = now;
         }
@@ -442,16 +447,9 @@ fn answer(
     let property = if request.property == 0 { request.target } else { request.property };
     let mut done = false;
     if request.target == atoms.targets {
-        let all =
-            [atoms.targets, atoms.uri_list, atoms.plain_utf8, atoms.plain, atoms.utf8_string, atoms.string];
-        let list: &[Atom] = if payload.links {
-            &all
-        } else if payload.handoff.is_some() {
-            &[atoms.targets, atoms.uri_list, atoms.tab]
-        } else {
-            &[atoms.targets, atoms.tab]
-        };
-        conn.change_property32(PropMode::REPLACE, request.requestor, property, AtomEnum::ATOM, list)?;
+        let mut list = vec![atoms.targets];
+        list.extend(atoms.offered(payload));
+        conn.change_property32(PropMode::REPLACE, request.requestor, property, AtomEnum::ATOM, &list)?;
         done = true;
     } else if let Some(bytes) = atoms.mime(request.target).and_then(|mime| data_for(payload, mime)) {
         conn.change_property8(PropMode::REPLACE, request.requestor, property, request.target, &bytes)?;

@@ -1127,6 +1127,8 @@ pub struct Downloads {
     /// A download's row shows the favicon of the site it came from (the file type's icon when
     /// the site has none).
     pub show_site_icons: bool,
+    /// A finished download's row can be dragged into other apps as the file itself (a copy).
+    pub drag_out: bool,
 }
 
 impl Default for Downloads {
@@ -1138,6 +1140,7 @@ impl Default for Downloads {
             remove_list_items: RemoveDownloads::Manually,
             list_limit: 500,
             show_site_icons: true,
+            drag_out: true,
         }
     }
 }
@@ -1750,11 +1753,8 @@ pub struct Updates {
     /// While an update runs, its progress lines and bar refresh this often (ms).
     pub progress_interval_ms: u32,
     /// Also announce a found update with a desktop notification (freedesktop Notifications),
-    /// besides the in-app toast and badge. Once per version.
+    /// instead of the in-app toast, besides the badge. Once per version.
     pub desktop_notification: bool,
-    /// Send the desktop notification even while Axion's window has the focus (then the toast
-    /// is enough, so off by default).
-    pub desktop_notification_when_focused: bool,
     /// When the last check ran (Unix seconds; 0: never). Written by Axion.
     pub last_checked: u64,
     /// A version the user chose to skip: no automatic notice for it. Written by Axion.
@@ -1782,7 +1782,6 @@ impl Default for Updates {
             max_extracted_mb: 4096,
             progress_interval_ms: 250,
             desktop_notification: true,
-            desktop_notification_when_focused: false,
             last_checked: 0,
             skipped_version: String::new(),
             notified_version: String::new(),

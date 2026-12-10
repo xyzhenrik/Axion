@@ -10,13 +10,15 @@ use crate::desktop_integration::Target;
 use crate::settings::DefaultBrowserView;
 
 /// What the toast's buttons mean right now.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) enum ToastKind {
     /// "Update": opens About.
     #[default]
     Update,
     /// "Make Default" / "Don't ask again".
     DefaultBrowser,
+    /// The button of a notification shown in the window instead (see `notices`).
+    Notice(crate::platform::notify::Intent),
 }
 
 pub(super) struct DefaultBrowser {
@@ -143,9 +145,11 @@ impl Browser {
     /// The toast's first button.
     pub(super) fn toast_primary(&mut self) {
         self.toast.dismiss(&mut self.ui);
-        match self.toast_kind {
+        match self.toast_kind.clone() {
             ToastKind::Update => self.open_about(false),
             ToastKind::DefaultBrowser => self.make_default_browser(),
+            // The toast's button is the notification's first one.
+            ToastKind::Notice(intent) => self.notice_invoked(intent, ""),
         }
     }
 

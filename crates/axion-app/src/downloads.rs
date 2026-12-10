@@ -339,6 +339,14 @@ impl Downloads {
         }
     }
 
+    /// The file of row `index`, if it is a finished download that is still there.
+    pub fn row_file(&self, list: List, index: usize) -> Option<PathBuf> {
+        let (Row::Stored(id), _) = self.rows[list as usize].get(index)? else { return None };
+        let d = self.stored.get(id).filter(|d| d.state == "complete")?;
+        let path = PathBuf::from(&d.path);
+        path.exists().then_some(path)
+    }
+
     /// A row's `k`th button.
     pub fn row_button(&self, list: List, index: usize, k: usize, engine: &mut impl Engine) {
         self.row_button_with(list, index, k, &mut |id, action| engine.download_action(id, action));

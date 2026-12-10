@@ -66,7 +66,8 @@ use crate::passwords::{Outcome as PasswordsOutcome, Passwords};
 use crate::perf_log::{FrameOutcome, PerfLog};
 use crate::pip::{PipControl, PipOutcome, PipWindow};
 use crate::platform::clipboard::ClipboardReader;
-use crate::platform::dragout::{DragOut, Payload};
+use crate::platform::dragout::{DragOut, Payload, TabPayload};
+use crate::platform::notify::Message;
 use crate::platform::pointer::PointerProbe;
 use crate::player::{
     Context as PlayerContext, Control as PlayerControl, Mode as PlayerMode, Outcome as PlayerOutcome,
@@ -101,6 +102,7 @@ mod context;
 mod default_browser;
 mod dialogs;
 mod ext_popup;
+mod file_drag;
 mod frame;
 mod handoff;
 mod import;
@@ -108,6 +110,7 @@ mod internal_pages;
 mod network;
 mod network_popup;
 mod network_requests;
+mod notices;
 mod onboarding;
 mod page_context;
 mod permissions;
@@ -341,6 +344,8 @@ pub struct Browser {
     update_check_at: Option<Instant>,
     /// Desktop notifications (an update was found while the window is in the background).
     notifier: crate::platform::notify::Notifier,
+    /// What can still be taken back (see `notices`).
+    undos: notices::Undos,
     /// The running update's progress lines are refreshed on this schedule (and the bar moves).
     update_progress_at: Instant,
     update_progress_tick: u32,
@@ -363,6 +368,8 @@ pub struct Browser {
     /// Starts drags of a tab's link into other apps (see `platform::dragout`); `None` before it
     /// was connected or where the display server does not allow it.
     drag_out: Option<DragOut>,
+    /// A held press on a finished download's row (the file, where): moving makes it a drag.
+    file_press: Option<(PathBuf, Vec2)>,
     /// How often connecting `drag_out` was tried, and when last.
     drag_out_tries: u8,
     drag_out_tried_at: Option<Instant>,
@@ -1144,7 +1151,8 @@ impl Browser {
             sheet_delete_confirm: None,
             hardware_status,
             update_check_at,
-            notifier: crate::platform::notify::Notifier::default(),
+            notifier: crate::platform::notify::Notifier::new(options.waker.clone()),
+            undos: notices::Undos::default(),
             update_progress_at: Instant::now(),
             update_progress_tick: 0,
             update_phase: Phase::Idle,
@@ -1157,6 +1165,7 @@ impl Browser {
             palette,
             file_drop: FileDrop::default(),
             drag_out: None,
+            file_press: None,
             drag_out_tries: 0,
             drag_out_tried_at: None,
             pointer_probe: None,
@@ -1740,7 +1749,10 @@ impl Browser {
             Action::NewWindow => {
                 self.open_new_window(&[], None);
             }
-            Action::CloseTab => self.close_tab(self.tabs.active_index()),
+            Action::CloseTab => {
+                self.note_closed_tab(self.tabs.active_index());
+                self.close_tab(self.tabs.active_index());
+            }
             Action::ReopenClosedTab => {
                 if let Some(url) = self.tabs.pop_closed()
                     && let Err(e) = self.open_tab(&url, true)
@@ -3542,6 +3554,7 @@ impl Browser {
             OverviewAction::Select(i) => self.close_overview(i),
             OverviewAction::Done => self.close_overview(self.tabs.active_index()),
             OverviewAction::Close(i) if !self.is_locked() => {
+                self.note_closed_tab(i);
                 if self.tabs.len() == 1 && !self.private_mode {
                     // The only tab: no new one until the overview is left.
                     self.close_last_tab_quietly(i);
@@ -4898,7 +4911,10 @@ impl Browser {
                         self.toggle_private_mode();
                         self.select_tab(i);
                     }
-                    Some(ChromeAction::CloseTab(i)) => self.close_tab(i),
+                    Some(ChromeAction::CloseTab(i)) => {
+                        self.note_closed_tab(i);
+                        self.close_tab(i);
+                    }
                     Some(ChromeAction::OpenBookmark(i)) => {
                         self.bookmark_command(crate::context_menu::BookmarkCommand::Open(i))
                     }
@@ -4947,6 +4963,7 @@ impl Browser {
         let started = Instant::now();
         self.open_forwarded_launches();
         self.poll_drag_out();
+        self.notices_pump();
         self.poll_handoff();
         self.poll_default_browser();
         self.pump_engine();
@@ -5572,6 +5589,9 @@ impl Browser {
                 }
                 EngineEvent::DownloadUpdated(info) => {
                     let playlist_download = self.playlist_download_update(&info);
+                    if !playlist_download {
+                        self.announce_download(&info);
+                    }
                     self.downloads.update(
                         info,
                         self.store.as_ref(),
@@ -5824,19 +5844,13 @@ impl Browser {
                 self.settings_outcome(Outcome::Changed);
             }
             Outcome::ClearBrowsingData => {
-                downloads::clear_browsing_data(
-                    &self.config,
-                    self.store.as_ref(),
-                    &mut self.engine,
-                    unix_now(),
-                );
+                let config = Box::new(self.config.clone());
+                self.clear_with_undo(notices::ClearJob::Browsing { config, now: unix_now() });
                 self.settings_outcome(Outcome::DataPage);
             }
             Outcome::RemoveSiteData(site) => {
                 let sites = site.map(|s| vec![s]).unwrap_or_default();
-                let all = sites.is_empty();
-                self.engine.clear_data(&axion_engine::ClearData { cache: false, all_site_data: all, sites });
-                self.engine.request_site_data();
+                self.clear_with_undo(notices::ClearJob::Sites(sites));
             }
             Outcome::ForgetPermissions(which) => self.forget_site_permissions(which),
         }
@@ -5885,6 +5899,8 @@ impl Browser {
     /// A short notification out of the share button (the address field when the
     /// button is hidden, e.g. in a narrow window), over the page or the Home page alike.
     fn show_toast(&mut self, icon: Icon, text: &str) {
+        // No button: nothing left over from an earlier toast may act or be dismissed.
+        self.toast_kind = default_browser::ToastKind::default();
         let mut anchor = self.chrome.share_frame(&self.ui);
         if anchor.size.x <= 0.0 {
             anchor = self.chrome.address_frame(&self.ui);
@@ -6107,13 +6123,13 @@ impl Browser {
         match event {
             Event::Installed(name) => {
                 let text = axion_i18n::tr_fmt!("Installed {name}. Relaunch to use it.", name = name);
-                self.show_toast(Icon::Extensions, &text);
+                self.announce(Message::new(text, "", "x-axion.extension"));
                 self.web_store_configure_all();
             }
             Event::Failed(why) => {
                 tracing::warn!("installing the extension failed: {why}");
                 let text = axion_i18n::tr_fmt!("Could not install the extension: {why}", why = why);
-                self.show_toast(Icon::Info, &text);
+                self.announce(Message::new(text, "", "transfer.error"));
             }
             Event::StoreReady if std::env::var_os("AXION_AUTO_CONFIRM_STORE_INSTALL").is_some() => {
                 // Test aid: automated runs cannot click the dialog.
@@ -6135,7 +6151,7 @@ impl Browser {
                     "Updated {names}. Relaunch to use the new version.",
                     names = names.join(", ")
                 );
-                self.show_toast(Icon::Extensions, &text);
+                self.announce(Message::new(text, "", "x-axion.extension"));
             }
         }
     }
@@ -6277,7 +6293,6 @@ impl Browser {
             self.updater.check(&self.config, false);
             self.refresh_about();
         }
-        self.poll_notifications();
         self.tick_update_progress();
         let notices = self.updater.poll();
         if notices.is_empty() {
@@ -6295,34 +6310,17 @@ impl Browser {
                     // Once per version, and never for a skipped one or while reminded later.
                     if let Some(release) = update
                         && !manual
-                        && axion_update::may_notify(
+                        && crate::platform::notify::should_announce_update(
                             &self.config.updates,
                             &release,
                             &axion_update::SystemClock,
                         )
-                        && self.config.updates.notified_version != release.version.to_string()
                     {
-                        // Decided before the version is marked as announced.
-                        let desktop = crate::platform::notify::should_notify(
-                            &self.config.updates,
-                            &release,
-                            self.window.has_focus(),
-                            &axion_update::SystemClock,
-                        );
                         self.config.updates.notified_version = release.version.to_string();
                         self.config_dirty_since.get_or_insert(Instant::now());
                         let text =
                             tr_fmt!("Axion {version} is available", version = release.version.to_string());
-                        self.toast_kind = default_browser::ToastKind::Update;
-                        self.show_toast_with_action(Icon::Download, &text, tr("Update"));
-                        if desktop {
-                            self.notifier.send(crate::platform::notify::update_payload(
-                                &text,
-                                &axion_update::plain_notes(&release.notes, 400),
-                                tr("Update"),
-                                tr("Later"),
-                            ));
-                        }
+                        self.announce_update(&text, &axion_update::plain_notes(&release.notes, 400));
                     }
                 }
                 Notice::Changed => self.sync_update_alert(),
@@ -6331,25 +6329,6 @@ impl Browser {
         // The page redraws when the install starts or ends, not for every progress line.
         if checked || self.updater.phase() != self.update_phase {
             self.refresh_about();
-        }
-    }
-
-    /// What the user did with a desktop notification: "Update" opens Info & Updates and asks to
-    /// install, "Later" snoozes the reminders.
-    fn poll_notifications(&mut self) {
-        for event in self.notifier.events() {
-            match event {
-                crate::platform::notify::NotifyEvent::Update => {
-                    self.window.focus_window();
-                    self.open_about(false);
-                    self.request_update_install();
-                }
-                crate::platform::notify::NotifyEvent::Later => {
-                    axion_update::remind_later(&mut self.config.updates, &axion_update::SystemClock);
-                    self.config_dirty_since.get_or_insert(Instant::now());
-                    self.refresh_about();
-                }
-            }
         }
     }
 
@@ -7095,6 +7074,9 @@ impl Browser {
             }
             return;
         }
+        if self.drag_file_out(p) {
+            return;
+        }
         let pressed_tab = self.tab_drag_tab();
         let tab = pressed_tab.and_then(|view| find_tab(&self.tabs, &self.parked, view).cloned());
         let (chrome, favicons) = (&self.chrome, &self.favicons);
@@ -7174,7 +7156,8 @@ impl Browser {
         /// A failed connection (the compositor was not ready, no seat yet) is tried again a few times.
         const MAX_TRIES: u8 = 5;
         const RETRY_AFTER: Duration = Duration::from_secs(2);
-        let wanted = self.config.tabs.drag_out_links
+        let wanted = self.config.downloads.drag_out
+            || self.config.tabs.drag_out_links
             || self.config.tabs.drag_out_new_window
             || self.config.tabs.drag_handoff;
         if self.drag_out.is_some() || self.drag_out_tries >= MAX_TRIES || !wanted {
@@ -7189,7 +7172,7 @@ impl Browser {
         if self.drag_out.is_none() {
             tracing::debug!(
                 tries = self.drag_out_tries,
-                "dragging tabs out as links is not available (yet) on this display server"
+                "dragging out of the window is not available (yet) on this display server"
             );
         }
     }
@@ -7229,7 +7212,7 @@ impl Browser {
         let handoff = self.start_handoff(item.view, new_window);
         let Some(drag_out) = &mut self.drag_out else { return false };
         tracing::info!(%url, links, new_window, handoff = handoff.is_some(), "tab drag out: the pointer left the window, starting the system drag");
-        if !drag_out.start(Payload { url: url.clone(), title, links, handoff }, image) {
+        if !drag_out.start(Payload::Tab(TabPayload { url: url.clone(), title, links, handoff }), image) {
             tracing::debug!("tab drag out: the system refused the drag; the tab drag goes on");
             self.drop_handoff("the system refused the drag");
             return false;
@@ -7298,6 +7281,7 @@ impl Browser {
         let events = self.ui.end_interaction();
         self.pointer_captured_by_ui = false;
         self.tab_drag.release_press();
+        self.file_press = None;
         self.handle_ui_events(events);
     }
 
@@ -7520,6 +7504,7 @@ impl Browser {
                 {
                     self.tab_drag.press(item, p);
                 }
+                self.press_download_row(p);
                 if consumed {
                     return;
                 }
@@ -7534,6 +7519,7 @@ impl Browser {
                 return;
             } else {
                 self.tab_drag.release_press();
+                self.file_press = None;
                 let captured = std::mem::take(&mut self.pointer_captured_by_ui);
                 let (_, events) = self.ui.handle(UiInput::PointerUp);
                 self.handle_ui_events(events);
@@ -9624,6 +9610,10 @@ impl Browser {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
+        let pump = match (pump, self.undos.next_due()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         // A full page screenshot waits for the page to scroll and draw.
         match self.snap.next_deadline() {
             Some(at) => Some(pump.map_or(at, |p| p.min(at))),
@@ -9777,6 +9767,7 @@ impl Drop for Browser {
         let started = Instant::now();
         // The window goes at once; the rest of the shutdown happens unseen.
         self.window.set_visible(false);
+        self.flush_clears();
         self.track_window_state(true);
         self.playlist_flush_all();
         if self.config_dirty_since.take().is_some()

@@ -58,11 +58,7 @@ pub fn render(spec: &Spec, fonts: &mut FontSystem) -> Image {
         None => BARE_ICON + 2.0 * BARE_PADDING,
     };
     let (w, h) = ((width * s).round() as u32, (height * s).round() as u32);
-    let (ground, ink, dim, edge) = if spec.dark {
-        ([36u8, 36, 40], [245u8, 245, 247], [170u8, 170, 178], [255u8, 255, 255])
-    } else {
-        ([248u8, 248, 250], [28u8, 28, 30], [110u8, 110, 118], [0u8, 0, 0])
-    };
+    let (ground, ink, dim, edge) = palette(spec.dark);
     let mut card = RgbaImage::from_fn(w, h, |_, _| image::Rgba([ground[0], ground[1], ground[2], 255]));
     let mut swash = SwashCache::new();
 
@@ -144,7 +140,86 @@ pub fn render(spec: &Spec, fonts: &mut FontSystem) -> Image {
         }
     }
 
-    finish(&card, s, spec.opacity.clamp(0.0, 1.0), edge)
+    finish(&card, s, RADIUS * s, spec.opacity.clamp(0.0, 1.0), edge)
+}
+
+/// The capsule's height, its file glyph and its widest.
+const FILE_HEIGHT: f32 = 32.0;
+const FILE_GLYPH: (f32, f32) = (13.0, 16.0);
+const FILE_FOLD: f32 = 4.0;
+const FILE_MAX_WIDTH: f32 = 260.0;
+
+/// What a dragged file's capsule shows.
+pub struct FileSpec<'a> {
+    pub name: &'a str,
+    /// Buffer scale: painted at this many pixels per logical px.
+    pub scale: u32,
+    /// 0 (invisible) to 1 (solid).
+    pub opacity: f32,
+    pub dark: bool,
+    pub font_family: &'a str,
+}
+
+/// The drag image of a downloaded file: a capsule with a sheet of paper and the file's name.
+pub fn render_file(spec: &FileSpec, fonts: &mut FontSystem) -> Image {
+    let s = spec.scale.max(1) as f32;
+    let (ground, ink, dim, edge) = palette(spec.dark);
+    let height = (FILE_HEIGHT * s).round() as u32;
+    let pad = STRIP_PADDING * s;
+    let text_x = pad + (FILE_GLYPH.0 + GAP) * s;
+    let size = STRIP_TEXT * s;
+    // The capsule is as wide as the name, up to a limit.
+    let room = FILE_MAX_WIDTH * s - text_x - pad;
+    let width = (text_x + text_width(fonts, spec.font_family, spec.name, (size, 500)).min(room) + pad)
+        .ceil()
+        .max(MIN_WIDTH * s) as u32;
+    let mut card =
+        RgbaImage::from_fn(width, height, |_, _| image::Rgba([ground[0], ground[1], ground[2], 255]));
+
+    let (gw, gh) = ((FILE_GLYPH.0 * s) as i32, (FILE_GLYPH.1 * s) as i32);
+    let (gx, gy) = (pad as i32, (height as i32 - gh) / 2);
+    let fold = (FILE_FOLD * s) as i32;
+    for y in 0..gh {
+        for x in 0..gw {
+            // The folded corner at the top right is cut off, its flap a shade darker.
+            if x - (gw - fold) > y {
+                continue;
+            }
+            let flap = x >= gw - fold && y < fold;
+            blend(&mut card, gx + x, gy + y, dim, if flap { 1.0 } else { 0.55 });
+        }
+    }
+
+    text(
+        &mut card,
+        fonts,
+        &mut SwashCache::new(),
+        spec.font_family,
+        spec.name,
+        (size, 500),
+        width as f32 - text_x - pad,
+        (text_x, height as f32 / 2.0),
+        ink,
+    );
+    finish(&card, s, height as f32 / 2.0, spec.opacity.clamp(0.0, 1.0), edge)
+}
+
+fn text_width(fonts: &mut FontSystem, family: &str, text: &str, (size, weight): (f32, u16)) -> f32 {
+    let mut buffer = Buffer::new(fonts, Metrics::new(size, (size * 1.25).round()));
+    buffer.set_wrap(axion_compositor::glyphon::Wrap::None);
+    let attrs = Attrs::new().family(Family::Name(family)).weight(Weight(weight));
+    buffer.set_text(text, &attrs, Shaping::Advanced, None);
+    buffer.shape_until_scroll(fonts, false);
+    buffer.layout_runs().map(|r| r.line_w).fold(0.0, f32::max)
+}
+
+/// Ground, ink, dimmed ink and border of a drag image.
+fn palette(dark: bool) -> ([u8; 3], [u8; 3], [u8; 3], [u8; 3]) {
+    if dark {
+        ([36, 36, 40], [245, 245, 247], [170, 170, 178], [255, 255, 255])
+    } else {
+        ([248, 248, 250], [28, 28, 30], [110, 110, 118], [0, 0, 0])
+    }
 }
 
 /// Scales `src` to cover `w` x `h`, keeping the top-left part (a page's top is what identifies it).
@@ -238,9 +313,9 @@ fn text(
 
 /// Rounds the corners, draws the hairline border, applies `opacity` and converts to premultiplied
 /// B, G, R, A.
-fn finish(card: &RgbaImage, s: f32, opacity: f32, edge: [u8; 3]) -> Image {
+fn finish(card: &RgbaImage, s: f32, radius: f32, opacity: f32, edge: [u8; 3]) -> Image {
     let (w, h) = card.dimensions();
-    let (radius, border) = (RADIUS * s, BORDER * s);
+    let border = BORDER * s;
     let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
     let mut bgra = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
@@ -304,6 +379,18 @@ mod tests {
         assert!(img.bgra[mid + 2] > img.bgra[mid], "red channel leads: {:?}", &img.bgra[mid..mid + 4]);
         // Premultiplied: no colour above its alpha.
         assert!(img.bgra.chunks(4).all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
+    }
+
+    #[test]
+    fn a_file_is_a_capsule_as_wide_as_its_name() {
+        let spec = |name| FileSpec { name, scale: 2, opacity: 1.0, dark: true, font_family: "sans-serif" };
+        let mut fonts = FontSystem::new();
+        let short = render_file(&spec("a.pdf"), &mut fonts);
+        let long = render_file(&spec("a very long file name that goes on and on and on.tar.zst"), &mut fonts);
+        assert_eq!(short.height, (FILE_HEIGHT * 2.0) as u32);
+        assert!(short.width < long.width && long.width <= (FILE_MAX_WIDTH * 2.0).ceil() as u32);
+        assert_eq!(short.bgra.len(), (short.width * short.height * 4) as usize);
+        assert_eq!(short.bgra[3], 0, "the corner is round");
     }
 
     #[test]

@@ -7,7 +7,7 @@ use axion_config::WindowDecorations;
 use winit::window::ResizeDirection;
 
 use super::*;
-use crate::window_frame::{self, resize_cursor, resize_hit};
+use crate::window_frame::{self, FramePress, resize_cursor, resize_hit};
 
 /// What the browser keeps for the window's frame.
 pub(super) struct FrameState {
@@ -21,6 +21,8 @@ pub(super) struct FrameState {
     pub press_override: Option<window_frame::Light>,
     /// Presses on the toolbar's free space, to tell a double click (maximize) from a drag.
     pub clicks: ClickCounter,
+    /// Where kit-built screens let the window be moved (the old toolbar answers for itself).
+    pub drag_regions: window_frame::DragRegions,
     /// How the surface treats alpha: anything but `Opaque` can show transparent corners.
     pub alpha: SurfaceAlpha,
     /// The corner radius the compositor was last given (physical px, for the frame skip).
@@ -38,6 +40,7 @@ impl FrameState {
             hover_override: None,
             press_override: None,
             clicks: ClickCounter::default(),
+            drag_regions: Default::default(),
             alpha,
             shape: 0.0,
         }
@@ -102,33 +105,36 @@ impl Browser {
         if !self.custom_frame() {
             return false;
         }
-        match button {
-            MouseButton::Left => {
-                if let Some(direction) = self.resize_edge_at(p) {
-                    match self.window.drag_resize_window(direction) {
-                        Ok(()) => return true,
-                        Err(e) => tracing::debug!("the window cannot be resized by dragging: {e}"),
-                    }
-                    return false;
-                }
-                if !self.chrome.is_drag_region(&self.ui, &self.config, p) {
-                    return false;
-                }
-                let count = self.frame.clicks.press(MouseButton::Left, p);
-                if count >= 2 && count.is_multiple_of(2) {
-                    self.run(Action::ToggleMaximize);
-                } else if let Err(e) = self.window.drag_window() {
+        if button == MouseButton::Left
+            && let Some(direction) = self.resize_edge_at(p)
+        {
+            return self
+                .window
+                .drag_resize_window(direction)
+                .inspect_err(|e| tracing::debug!("the window cannot be resized by dragging: {e}"))
+                .is_ok();
+        }
+        if !matches!(button, MouseButton::Left | MouseButton::Right) || !self.is_drag_region(p) {
+            return false;
+        }
+        let clicks = if button == MouseButton::Left { self.frame.clicks.press(button, p) } else { 1 };
+        match window_frame::frame_press(button, clicks) {
+            Some(FramePress::ToggleMaximize) => self.run(Action::ToggleMaximize),
+            Some(FramePress::Move) => {
+                if let Err(e) = self.window.drag_window() {
                     tracing::debug!("the window cannot be moved by dragging: {e}");
                 }
-                true
             }
-            MouseButton::Right if self.chrome.is_drag_region(&self.ui, &self.config, p) => {
-                self.window
-                    .show_window_menu(winit::dpi::LogicalPosition::new(f64::from(p.x), f64::from(p.y)));
-                true
+            Some(FramePress::Menu) => {
+                self.window.show_window_menu(winit::dpi::LogicalPosition::new(f64::from(p.x), f64::from(p.y)))
             }
-            _ => false,
+            None => return false,
         }
+        true
+    }
+
+    fn is_drag_region(&self, p: Vec2) -> bool {
+        self.frame.drag_regions.contains(p) || self.chrome.is_drag_region(&self.ui, &self.config, p)
     }
 
     /// The window buttons' and the matching shortcuts' actions.
