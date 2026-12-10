@@ -1,12 +1,17 @@
 [package]
 name = "axion-icons"
-description = "Axion's icon set: vendored Phosphor icons (MIT) as generated path tables, no rendering code"
+description = "Axion's icon set: vendored Phosphor icons (MIT) and own glyphs as generated path tables, no rendering code"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The generator outlines our own glyphs' strokes with it; the library itself does not use it.
+kurbo = "0.13"
+
+[dev-dependencies]
+tiny-skia = "0.12"
 
 [lints]
 workspace = true

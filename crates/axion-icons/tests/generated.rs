@@ -16,9 +16,7 @@ fn every_icon_has_a_drawing_in_every_weight() {
     for &icon in Icon::ALL {
         for weight in Weight::ALL {
             match icon.shape(weight) {
-                Shape::Fill(p) => {
-                    assert!(icon.is_phosphor() && p.d.starts_with('M'), "{icon:?} {weight:?}");
-                }
+                Shape::Fill(p) => assert!(p.d.starts_with('M'), "{icon:?} {weight:?}"),
                 Shape::Stroke { d, .. } | Shape::Solid { d, .. } => {
                     assert!(!icon.is_phosphor() && d.starts_with('M'), "{icon:?}");
                 }
@@ -30,7 +28,8 @@ fn every_icon_has_a_drawing_in_every_weight() {
 
 #[test]
 fn bold_and_fill_differ_from_regular() {
-    for &icon in Icon::ALL.iter().filter(|i| i.is_phosphor()) {
+    // The window-button glyphs have one look whatever the weight.
+    for &icon in Icon::ALL.iter().filter(|i| matches!(i.shape(Weight::Regular), Shape::Fill(_))) {
         let d = |w| match icon.shape(w) {
             Shape::Fill(p) => p.d,
             _ => unreachable!(),

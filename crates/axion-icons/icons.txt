@@ -58,10 +58,8 @@ note
 path
 pause
 pencil-simple
-picture-in-picture
 play
 playlist
-plus
 puzzle-piece
 push-pin
 repeat

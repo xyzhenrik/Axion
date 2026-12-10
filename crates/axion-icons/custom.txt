@@ -1,20 +1,134 @@
-# Glyphs that are not Phosphor icons: the window buttons' shapes (24-unit box, drawn by the
-# compositor, laid out at half the button's diameter: `layout.traffic_light_glyph` = 0.5, so one
-# unit is 1/48 of the disc). Format: Name kind param path-data
-#   stroke W   the path is stroked W units wide with round caps
-#   solid R    the path is filled and rounded by a stroke R units wide around it
-# All sizes below were measured on the iPadOS 26 reference (disc diameter D = 52 px):
-#   close x      18.5 units across (0.385 D) including the round caps, stroke 4.2 (0.087 D)
-#   minimise     18.75 units long (0.39 D) including the caps, 4.6 thick (0.095 D)
-#   zoom         two right triangles, together a square 20.3 units wide (0.42 D): right angles at
-#                the top-left and bottom-right outer corners, legs 16.8 (0.35 D), corners rounded
-#                to radius 2.2, a diagonal gap of 4.4 between the hypotenuses (0.09 D)
-# The path outlines of the triangles are inset by the rounding radius (2.2), so the finished
-# glyphs fill 1.85..22.15 and sit centred.
-ZoomArrows solid 4.4 M4.05 4.05h9.68L4.05 13.73zM19.95 19.95H10.27l9.68-9.68z
-# Restore: our own design (the reference does not show it). The same two triangles turned so the
-# right angles point at the centre (tips 3.0 units apart), in the same overall box, with a
-# smaller rounding (1.3) so the small triangles keep their shape.
-RestoreArrows solid 2.6 M10.02 10.02H3.15l6.87-6.87zM13.98 13.98h6.87l-6.87 6.87z
-WindowClose stroke 4.2 M4.85 4.85 19.15 19.15M19.15 4.85 4.85 19.15
-WindowMinimize stroke 4.6 M4.925 12h14.15
+# Axion's own glyphs. Two kinds of entry; every shape here is original artwork, drawn for Axion.
+#
+# 1. Window-button glyphs: `Name kind param path-data`, drawn by the compositor in a 24-unit
+#    box laid out at half the button's diameter (`layout.traffic_light_glyph` = 0.5), so one unit
+#    is 1/48 of the disc D.
+#      stroke W   the path is stroked W units wide with round caps
+#      solid R    the path is filled and rounded by a stroke R units wide around it
+#    close      0.45 D across including the caps, stroke 0.09 D
+#    minimise   0.50 D long including the caps, 0.092 D thick (longer than the x is wide, so
+#               the two read as the same size)
+#    plus       0.49 D across, stroke 0.09 D (zoom while Option is held)
+#    zoom       two right triangles, together a square 0.45 D wide, corners rounded, a diagonal
+#               gap of 0.09 D between the hypotenuses
+#    restore    the same triangles turned so the right angles point at the centre
+#
+# 2. Hero glyphs: the icons where the browser's feel matters most. `@Name` starts a glyph (all
+#    window-button lines come before the first one); each following line is `weights op shape`
+#    in a 24-unit box.
+#      weights   which weights the line belongs to: any of r (regular), b (bold), f (fill).
+#                A glyph without a single `f` line uses its bold drawing as fill.
+#      op        line       stroked with the weight's width, round caps and joins
+#                line=W     stroked W units wide
+#                fill       filled outline
+#                cut        outline knocked out of what is filled
+#                cutline=W  stroke knocked out of what is filled
+#      shape     SVG path data, `rect X Y W H R` (rounded rectangle) or `circle X Y R`
+#    The generator turns strokes into outlines in Phosphor's 256-unit box, so heroes are drawn
+#    exactly like Phosphor icons. Knockouts must lie inside once-filled ink, must not overlap
+#    each other, and stroked ones must not bend tighter than half their width.
+#    Metrics: stroke 1.7 / 2.35 units (Phosphor: 1.5 / 2.25), squares about 18 units across,
+#    circles about 19, upright shapes about 19.5 tall.
+
+ZoomArrows solid 4.4 M3.4 3.4h10.98L3.4 14.38zM20.6 20.6H9.62l10.98-10.98z
+RestoreArrows solid 2.6 M10.02 10.02H2.12l7.9-7.9zM13.98 13.98h7.9l-7.9 7.9z
+WindowClose stroke 4.2 M3.3 3.3 20.7 20.7M20.7 3.3 3.3 20.7
+WindowMinimize stroke 4.4 M2.3 12h19.4
+WindowPlus stroke 4.2 M2.4 12h19.2M12 2.4v19.2
+
+# Sidebar: a window with a narrow left pane; selected (fill) shades the pane.
+@Sidebar
+rbf line rect 2.7 4.5 18.6 15 3.6
+rbf line M9.3 4.5v15
+rb line=1.35 M5.2 8.2h1.6M5.2 11.2h1.6
+f fill M9.3 4.5H6.3C4.3 4.5 2.7 6.1 2.7 8.1v7.8c0 2 1.6 3.6 3.6 3.6h3z
+f cutline=1.35 M5.2 8.2h1.6
+f cutline=1.35 M5.2 11.2h1.6
+
+# Tab overview: one page in front of another.
+@TabOverview
+rbf line M7.9 16H6.4C4.6 16 3.2 14.6 3.2 12.8V6.4C3.2 4.6 4.6 3.2 6.4 3.2h6.4C14.6 3.2 16 4.6 16 6.4v1.5
+rbf line rect 8 8 12.8 12.8 3.2
+f fill rect 8 8 12.8 12.8 3.2
+
+# Share: an arrow leaving an open tray.
+@Share
+rbf line M8.6 9.3H7.8C6.4 9.3 5.3 10.4 5.3 11.8v6.7c0 1.4 1.1 2.5 2.5 2.5h8.4c1.4 0 2.5-1.1 2.5-2.5v-6.7c0-1.4-1.1-2.5-2.5-2.5h-.8
+rbf line M12 14.6V3
+rbf line M8.4 6.4 12 2.8l3.6 3.6
+f fill M10 9.3H7.8c-1.4 0-2.5 1.1-2.5 2.5v6.7c0 1.4 1.1 2.5 2.5 2.5h8.4c1.4 0 2.5-1.1 2.5-2.5v-6.7c0-1.4-1.1-2.5-2.5-2.5H14v5.3c0 2.7-4 2.7-4 0z
+
+# Downloads: an arrow in a ring (the kit draws the progress arc over the ring).
+@DownloadCircle
+rb line circle 12 12 9.05
+rb line M12 7.4v8.8
+rb line M8.5 12.9l3.5 3.5 3.5-3.5
+f fill circle 12 12 10
+f cut M11 7.5c0-1.33 2-1.33 2 0v6.2l2-2c.94-.94 2.35.47 1.41 1.41l-3.7 3.7c-.39.39-1.03.39-1.42 0l-3.7-3.7c-.94-.94.47-2.35 1.41-1.41l2 2z
+
+# Reader: a page of text.
+@Reader
+rb line rect 4.7 3 14.6 18 3.4
+rb line=1.5 M8.4 8.2h7.2M8.4 12h7.2M8.4 15.8h4.4
+f fill rect 3.9 2.2 16.2 19.6 4.1
+f cutline=1.6 M8.4 8.2h7.2
+f cutline=1.6 M8.4 12h7.2
+f cutline=1.6 M8.4 15.8h4.4
+
+# Page menu (left end of the address field): a page above two lines of text.
+@PageMenu
+rb line rect 4.6 3.8 14.8 9.8 2.6
+rbf line M4.6 17.2h14.8
+rbf line M4.6 20.8h9.4
+f fill rect 3.65 2.85 16.7 11.7 3.4
+
+# Close and stop: smaller than the other toolbar glyphs, it sits inside tabs and fields.
+@TabClose
+rb line M7 7l10 10M17 7 7 17
+
+# Picture in picture: a screen with a small floating video in its corner.
+@PictureInPicture
+rb line rect 2.7 4.5 18.6 15 3.6
+rb fill rect 11.8 11.4 7 5.6 1.6
+f fill rect 1.85 3.65 20.3 16.7 4.4
+f cut rect 10.4 10 9.8 8.4 2.6
+f fill rect 11.8 11.4 7 5.6 1.4
+
+# Reload: an open ring ending in an arrowhead at the top.
+@Reload
+rbf line M17.6 8.2A7.4 7.4 0 1 1 12 5.6h1.2
+rbf line M11 2.6 14 5.6l-3 3
+
+# Liquid Glass slider, left end: a clear pane with a glint.
+@GlassClear
+rbf line rect 4 4 16 16 5
+rbf line=1.4 M7.4 11.2c0-2.2 1.6-3.8 3.8-3.8
+
+# Liquid Glass slider, right end: the same pane, tinted.
+@GlassTinted
+rf fill rect 3.15 3.15 17.7 17.7 5.8
+b fill rect 2.8 2.8 18.4 18.4 6.1
+rf cutline=1.4 M7.4 11.2c0-2.2 1.6-3.8 3.8-3.8
+b cutline=1.9 M7.4 11.2c0-2.2 1.6-3.8 3.8-3.8
+
+# Privacy shield.
+@Shield
+rbf line M12 2.9c2.2 1.6 4.7 2.5 7.2 2.7v5.5c0 4.7-2.9 8.1-7.2 9.9-4.3-1.8-7.2-5.2-7.2-9.9V5.6C7.3 5.4 9.8 4.5 12 2.9z
+f fill M12 2.9c2.2 1.6 4.7 2.5 7.2 2.7v5.5c0 4.7-2.9 8.1-7.2 9.9-4.3-1.8-7.2-5.2-7.2-9.9V5.6C7.3 5.4 9.8 4.5 12 2.9z
+
+# Back, forward, disclosure.
+@ChevronLeft
+rbf line M15 4.8 7.9 12l7.1 7.2
+@ChevronRight
+rbf line M9 4.8l7.1 7.2L9 19.2
+@ChevronDown
+rbf line M5 8.7l7 6.8 7-6.8
+
+# New tab.
+@Plus
+rbf line M12 4.3v15.4M4.3 12h15.4
+
+# Search.
+@Search
+rbf line circle 10.5 10.5 6.9
+rbf line M15.6 15.6l4.8 4.8

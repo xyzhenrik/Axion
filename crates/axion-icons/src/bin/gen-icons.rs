@@ -1,4 +1,6 @@
 //! Generates `src/generated.rs` from `icons.txt`, `custom.txt` and the vendored `svg/` files.
+//! Our own "hero" glyphs (`@Name` blocks in custom.txt) are expanded to filled outlines here, in
+//! the same 256-unit box and three weights as Phosphor's.
 //!
 //! `cargo run -p axion-icons --bin gen-icons` writes the file; `--check` only compares and
 //! exits non-zero when the checked-in file is stale. Any missing slug, missing weight file or
@@ -8,7 +10,19 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use kurbo::{Affine, BezPath, Circle, PathEl, RoundedRect, Shape as _, Stroke, StrokeOpts};
+
 const WEIGHTS: [(&str, &str); 3] = [("Regular", ""), ("Bold", "-bold"), ("Fill", "-fill")];
+
+/// Stroke width of a hero glyph per weight (as in `WEIGHTS`), in its 24-unit box. The fill
+/// weight strokes a little heavier than regular so open parts match the solid ones.
+const HERO_WIDTHS: [f64; 3] = [1.7, 2.35, 1.9];
+/// The weights' letters in custom.txt, as in `WEIGHTS`.
+const HERO_LETTERS: [char; 3] = ['r', 'b', 'f'];
+/// Hero box (24) to Phosphor box (256).
+const HERO_SCALE: f64 = 256.0 / 24.0;
+/// Curve tolerance of the stroked outlines, in the 24-unit box.
+const TOLERANCE: f64 = 0.01;
 
 fn main() -> ExitCode {
     let check = std::env::args().any(|a| a == "--check");
@@ -51,6 +65,13 @@ struct Custom {
     d: String,
 }
 
+/// One line of a hero glyph.
+struct Part {
+    weights: String,
+    op: String,
+    shape: String,
+}
+
 fn generate(root: &Path) -> Result<String, String> {
     let manifest = read(&root.join("icons.txt"))?;
     let mut slugs: Vec<&str> =
@@ -80,8 +101,24 @@ fn generate(root: &Path) -> Result<String, String> {
     }
 
     let mut customs = Vec::new();
+    let mut heroes: Vec<(String, Vec<Part>)> = Vec::new();
     for line in read(&root.join("custom.txt"))?.lines().map(str::trim) {
         if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(name) = line.strip_prefix('@') {
+            heroes.push((name.into(), Vec::new()));
+            continue;
+        }
+        if let Some((_, parts)) = heroes.last_mut() {
+            let mut fields = line.splitn(3, ' ');
+            let (Some(weights), Some(op), Some(shape)) = (fields.next(), fields.next(), fields.next()) else {
+                return Err(format!("custom.txt: cannot parse `{line}`"));
+            };
+            if !weights.chars().all(|c| HERO_LETTERS.contains(&c)) {
+                return Err(format!("custom.txt: unknown weight in `{line}`"));
+            }
+            parts.push(Part { weights: weights.into(), op: op.into(), shape: shape.into() });
             continue;
         }
         let mut parts = line.splitn(4, ' ');
@@ -96,9 +133,19 @@ fn generate(root: &Path) -> Result<String, String> {
         customs.push(Custom { variant: variant.into(), kind: kind.into(), param: param.into(), d: d.into() });
     }
 
+    let first_hero = glyphs.len();
+    for (name, parts) in heroes {
+        let mut paths = Vec::new();
+        for weight in 0..WEIGHTS.len() {
+            let d = outline(&parts, weight).map_err(|e| format!("custom.txt, @{name}: {e}"))?;
+            paths.push((d, false));
+        }
+        glyphs.push(Glyph { slug: kebab(&name), variant: name, paths });
+    }
+
     let mut all: Vec<(&str, String, &str)> = Vec::new();
-    for g in &glyphs {
-        all.push((&g.variant, g.slug.clone(), "phosphor"));
+    for (i, g) in glyphs.iter().enumerate() {
+        all.push((&g.variant, g.slug.clone(), if i < first_hero { "phosphor" } else { "hero" }));
     }
     for c in &customs {
         all.push((&c.variant, kebab(&c.variant), "custom"));
@@ -115,9 +162,9 @@ fn generate(root: &Path) -> Result<String, String> {
     );
     out.push_str("// Do not edit; run the generator instead.\n\n");
     out.push_str("use crate::{GlyphPath, Weight};\n\n");
-    out.push_str("/// How a custom (non-Phosphor) glyph is drawn, in a 24-unit box.\n");
+    out.push_str("/// How a glyph is drawn. `Stroke` and `Solid` are in a 24-unit box.\n");
     out.push_str("#[derive(Clone, Copy, Debug, PartialEq)]\npub enum Shape {\n");
-    out.push_str("    /// A Phosphor outline in the 256-unit box, filled.\n    Fill(GlyphPath),\n");
+    out.push_str("    /// An outline in Phosphor\'s 256-unit box (Phosphor icons and our hero glyphs), filled.\n    Fill(GlyphPath),\n");
     out.push_str("    /// Stroked this many units wide with round caps.\n    Stroke { d: &'static str, width: f32 },\n");
     out.push_str("    /// Filled, then rounded by a stroke this many units wide around it.\n    Solid { d: &'static str, rounding: f32 },\n}\n\n");
     out.push_str("#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]\n#[non_exhaustive]\npub enum Icon {\n");
@@ -135,17 +182,20 @@ fn generate(root: &Path) -> Result<String, String> {
     for (variant, slug, _) in &all {
         writeln!(out, "            Icon::{variant} => \"{slug}\",").ok();
     }
-    out.push_str("        }\n    }\n\n    /// Whether this is a Phosphor icon (it has all three weights), not a custom glyph.\n");
+    out.push_str("        }\n    }\n\n    /// Whether this is a Phosphor icon, not one of our own glyphs.\n");
     out.push_str("    pub const fn is_phosphor(self) -> bool {\n        !matches!(self");
-    for (i, c) in customs.iter().enumerate() {
+    let own: Vec<&str> = all.iter().filter(|a| a.2 != "phosphor").map(|a| a.0).collect();
+    for (i, variant) in own.iter().enumerate() {
         out.push_str(if i == 0 { ", " } else { " | " });
-        write!(out, "Icon::{}", c.variant).ok();
+        write!(out, "Icon::{variant}").ok();
     }
-    if customs.is_empty() {
+    if own.is_empty() {
         out.push_str(", _");
     }
     out.push_str(")\n    }\n\n    pub fn from_slug(slug: &str) -> Option<Icon> {\n        Icon::ALL.iter().copied().find(|i| i.slug() == slug)\n    }\n\n");
-    out.push_str("    /// The drawing for a weight (custom glyphs have one look whatever the weight).\n");
+    out.push_str(
+        "    /// The drawing for a weight (the window-button glyphs have one look whatever the weight).\n",
+    );
     out.push_str("    pub const fn shape(self, weight: Weight) -> Shape {\n        match (self, weight) {\n");
     for g in &glyphs {
         for ((w, _), (d, even_odd)) in WEIGHTS.iter().zip(&g.paths) {
@@ -177,6 +227,98 @@ fn generate(root: &Path) -> Result<String, String> {
     }
     out.push_str("        }\n    }\n}\n");
     Ok(out)
+}
+
+/// The filled outline (non-zero rule, 256-unit box) of a hero glyph in one weight: ink winds
+/// positively and knockouts negatively.
+fn outline(parts: &[Part], weight: usize) -> Result<String, String> {
+    // A glyph without its own fill drawing uses the bold one.
+    let weight = if weight == 2 && !parts.iter().any(|p| p.weights.contains('f')) { 1 } else { weight };
+    let mut out = BezPath::new();
+    for part in parts.iter().filter(|p| p.weights.contains(HERO_LETTERS[weight])) {
+        let shape = shape(&part.shape)?;
+        let (op, width) = match part.op.split_once('=') {
+            Some((op, w)) => (op, w.parse::<f64>().map_err(|e| format!("width `{w}`: {e}"))?),
+            None => (part.op.as_str(), HERO_WIDTHS[weight]),
+        };
+        let (stroked, ink) = match op {
+            "line" => (true, true),
+            "cutline" => (true, false),
+            "fill" => (false, true),
+            "cut" => (false, false),
+            _ => return Err(format!("unknown op `{op}`")),
+        };
+        // Each subpath is outlined and wound on its own, so crossing strokes unite.
+        for sub in subpaths(&shape) {
+            let sub = if stroked {
+                kurbo::stroke(sub.iter(), &Stroke::new(width), &StrokeOpts::default(), TOLERANCE)
+            } else {
+                sub
+            };
+            out.extend(oriented(sub, ink));
+        }
+    }
+    if out.elements().is_empty() {
+        return Err(format!("no drawing for {}", WEIGHTS[weight].0));
+    }
+    out.apply_affine(Affine::scale(HERO_SCALE));
+    Ok(svg(&out))
+}
+
+fn shape(text: &str) -> Result<BezPath, String> {
+    let numbers = |rest: &str| -> Result<Vec<f64>, String> {
+        rest.split_whitespace().map(|n| n.parse().map_err(|e| format!("`{n}`: {e}"))).collect()
+    };
+    if let Some(rest) = text.strip_prefix("rect ") {
+        let &[x, y, w, h, r] = numbers(rest)?.as_slice() else {
+            return Err(format!("`{text}` needs X Y W H R"));
+        };
+        Ok(RoundedRect::new(x, y, x + w, y + h, r).to_path(TOLERANCE))
+    } else if let Some(rest) = text.strip_prefix("circle ") {
+        let &[x, y, r] = numbers(rest)?.as_slice() else {
+            return Err(format!("`{text}` needs X Y R"));
+        };
+        Ok(Circle::new((x, y), r).to_path(TOLERANCE))
+    } else {
+        BezPath::from_svg(text).map_err(|e| format!("`{text}`: {e}"))
+    }
+}
+
+fn subpaths(path: &BezPath) -> Vec<BezPath> {
+    let mut out: Vec<BezPath> = Vec::new();
+    for &el in path.elements() {
+        match out.last_mut() {
+            Some(last) if !matches!(el, PathEl::MoveTo(_)) => last.push(el),
+            _ => out.push(std::iter::once(el).collect()),
+        }
+    }
+    out
+}
+
+/// The path wound so its signed area is positive (ink) or negative (knockout).
+fn oriented(path: BezPath, ink: bool) -> BezPath {
+    if (path.area() > 0.0) == ink { path } else { path.reverse_subpaths() }
+}
+
+/// Compact SVG path data with two decimals.
+fn svg(path: &BezPath) -> String {
+    let n = |v: f64| {
+        let s = format!("{v:.2}");
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
+    let p = |q: kurbo::Point| format!("{} {}", n(q.x), n(q.y));
+    let mut d = String::new();
+    for el in path.elements() {
+        match *el {
+            PathEl::MoveTo(a) => write!(d, "M{}", p(a)),
+            PathEl::LineTo(a) => write!(d, "L{}", p(a)),
+            PathEl::QuadTo(a, b) => write!(d, "Q{} {}", p(a), p(b)),
+            PathEl::CurveTo(a, b, c) => write!(d, "C{} {} {}", p(a), p(b), p(c)),
+            PathEl::ClosePath => write!(d, "Z"),
+        }
+        .ok();
+    }
+    d
 }
 
 /// A number as a Rust float literal.

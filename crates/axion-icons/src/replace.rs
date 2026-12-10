@@ -1,5 +1,6 @@
 //! The old (Lucide era) icon names, kept as associated constants so existing call sites compile
-//! unchanged (`Icon::Back` is `Icon::CaretLeft`), plus the table of every old name.
+//! unchanged (`Icon::Back` is `Icon::ChevronLeft`), plus the table of every old name. Old names
+//! that are now the name of one of our own glyphs (`Sidebar`, `Reload`, ...) need no entry.
 
 use crate::Icon;
 
@@ -16,22 +17,17 @@ macro_rules! legacy {
 }
 
 legacy! {
-    Back => CaretLeft,
-    Forward => CaretRight,
-    Sidebar => SidebarSimple,
-    Shield => ShieldCheck,
-    Reload => ArrowClockwise,
-    Stop => X,
-    Close => X,
+    Back => ChevronLeft,
+    Forward => ChevronRight,
+    Stop => TabClose,
+    Close => TabClose,
     Extensions => PuzzlePiece,
-    Overview => SquaresFour,
+    Overview => TabOverview,
     TabGroup => StackSimple,
     NewTabGroup => FolderSimplePlus,
     Bookmark => BookmarkSimple,
     History => ClockCounterClockwise,
     Media => MusicNotes,
-    Search => MagnifyingGlass,
-    Share => Export,
     Fullscreen => ArrowsOutSimple,
     ExitFullscreen => ArrowsInSimple,
     Volume => SpeakerHigh,
@@ -40,9 +36,7 @@ legacy! {
     More => DotsThree,
     Lock => LockSimple,
     LockOpen => LockSimpleOpen,
-    ChevronDown => CaretDown,
     ChevronUp => CaretUp,
-    ChevronRight => CaretRight,
     ChevronUpDown => CaretUpDown,
     Menu => List,
     ZoomIn => MagnifyingGlassPlus,
@@ -55,7 +49,7 @@ legacy! {
     SkipBack => Rewind,
     /// Ten seconds forward in the player (see `SkipBack`).
     SkipForward => FastForward,
-    Download => DownloadSimple,
+    Download => DownloadCircle,
     Folder => FolderSimple,
     Card => CreditCard,
     EyeOff => EyeSlash,
@@ -83,11 +77,11 @@ legacy! {
 mod tests {
     use super::*;
 
-    /// Every Lucide name the old set had maps to a generated icon, and the table lists all
-    /// 88 of them (names Phosphor shares are the same variant).
+    /// Every Lucide name the old set had is still an `Icon`: either a table entry or a variant
+    /// of the same name.
     #[test]
     fn every_old_name_has_a_replacement() {
-        const SAME_NAME: [&str; 27] = [
+        const SAME_NAME: [&str; 35] = [
             "Plus",
             "Gear",
             "Pause",
@@ -115,13 +109,21 @@ mod tests {
             "Translate",
             "Microphone",
             "Warning",
+            "PictureInPicture",
+            "Sidebar",
+            "Shield",
+            "Reload",
+            "Search",
+            "Share",
+            "ChevronDown",
+            "ChevronRight",
         ];
         let named = |n: &str| Icon::ALL.iter().any(|i| format!("{i:?}") == n);
-        assert!(SAME_NAME.iter().all(|n| named(n)));
+        assert!(SAME_NAME.iter().all(|n| named(n)), "a name is gone");
         for (old, new) in LEGACY {
             assert!(Icon::ALL.contains(new), "{old} -> {new:?} is not generated");
         }
-        // 56 renamed + 26 same-name + PictureInPicture + the four window glyphs = 89 old names.
-        assert_eq!(LEGACY.len() + SAME_NAME.len() + 1 + 4, 89);
+        // The renamed and same-name ones plus the four old window glyphs are the 89 old names.
+        assert_eq!(LEGACY.len() + SAME_NAME.len() + 4, 89);
     }
 }
