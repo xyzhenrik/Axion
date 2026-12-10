@@ -733,6 +733,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "axion-glass"
+version = "0.4.1"
+dependencies = [
+ "bytemuck",
+ "image",
+ "pollster",
+ "tracing",
+ "wgpu",
+]
+
+[[package]]
 name = "axion-i18n"
 version = "0.4.1"
 dependencies = [

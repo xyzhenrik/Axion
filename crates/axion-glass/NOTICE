@@ -1,0 +1,22 @@
+axion-glass: attribution
+
+axion-glass is a rewrite of Axion's earlier glass crate, axion-liquid (git tag
+`pre-macos-rewrite`), for the macOS "Golden Gate" model in docs/macos. Parts of it are reused:
+
+* From axion-liquid, which was vendored from al1h3n/liquid-rust (MIT OR Apache-2.0, see
+  LICENSE-MIT and LICENSE-APACHE, which stay with this crate):
+  the rounded-box distance field with superellipse (continuous) corners and its gradient
+  (`sdg_rrect`), the Figma smoothed-corner to superellipse fit (`shape::continuous_corner`),
+  the squircle bevel slope and Snell offset (`bevel_slope`, `refract_offset`), the erf
+  approximation used for analytic soft shadows, and the B-spline filtered texture fetch.
+
+* Inigo Quilez, "smooth minimum": the cubic polynomial smooth-min used to merge the members of a
+  glass container.
+
+* Marius Bjørge, "Bandwidth-Efficient Rendering" (SIGGRAPH 2015): the dual-Kawase down/up
+  filter used for the blur pyramid (re-derived, no code copied).
+
+* Björn Ottosson, "A perceptual color space for image processing" (OKLab, public domain
+  matrices): colour mixing toward the neutral floor and the chroma checks.
+
+Visual constants come from docs/macos/design-spec.md (measured or estimated; tunable tokens).
