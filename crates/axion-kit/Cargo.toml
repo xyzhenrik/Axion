@@ -1,0 +1,23 @@
+[package]
+name = "axion-kit"
+description = "Axion's component library: immediate-mode builders over a retained, keyed state store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axion-anim.workspace = true
+axion-config.workspace = true
+axion-glass.workspace = true
+axion-icons.workspace = true
+glam.workspace = true
+taffy = "0.15"
+tracing.workspace = true
+
+[[example]]
+name = "gallery"
+path = "examples/gallery/main.rs"
+
+[lints]
+workspace = true

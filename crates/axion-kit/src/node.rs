@@ -1,0 +1,346 @@
+//! The tree of one build: an arena of [`Node`]s linked as first child / next sibling, plus the
+//! paint ops and text they refer to. Everything is cleared (not freed) before each build, so a
+//! steady-state rebuild allocates nothing.
+
+use axion_glass::{Rect, Variant};
+use axion_icons::{Icon, Weight};
+
+use crate::draw::Level;
+use crate::key::KeyId;
+use crate::theme::{ColorRole, TextRole};
+use crate::transition::Transition;
+
+/// "No node" in the arena's links.
+pub(crate) const NIL: u32 = u32::MAX;
+
+/// A node of the current build (an index into the arena).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NodeId(pub(crate) u32);
+
+/// What input a node takes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Sense(u8);
+
+impl Sense {
+    pub const NONE: Sense = Sense(0);
+    /// Gets hover state (also while a descendant is hovered).
+    pub const HOVER: Sense = Sense(1);
+    /// Gets presses and clicks (implies hover).
+    pub const CLICK: Sense = Sense(1 | 2);
+    /// Takes keyboard focus (Tab) and is activated by the activate keys.
+    pub const FOCUS: Sense = Sense(4);
+    /// Gets drag movement while pressed.
+    pub const DRAG: Sense = Sense(1 | 2 | 8);
+    /// Gets scroll-wheel and touchpad scrolling.
+    pub const SCROLL: Sense = Sense(1 | 16);
+
+    pub const fn contains(self, other: Sense) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub(crate) const fn hits(self) -> bool {
+        self.0 & (1 | 2 | 8 | 16) != 0
+    }
+}
+
+impl std::ops::BitOr for Sense {
+    type Output = Sense;
+    fn bitor(self, rhs: Sense) -> Sense {
+        Sense(self.0 | rhs.0)
+    }
+}
+
+impl std::ops::BitOrAssign for Sense {
+    fn bitor_assign(&mut self, rhs: Sense) {
+        self.0 |= rhs.0;
+    }
+}
+
+/// The outline of a node: what fills, glass, clipping and the focus ring follow.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Corner {
+    #[default]
+    Square,
+    /// Continuous corners of this radius (pt).
+    Radius(f32),
+    /// Fully rounded short sides.
+    Capsule,
+    /// A circle in the shorter side.
+    Circle,
+}
+
+impl Corner {
+    /// The radius for a box of `w` × `h`, in the box's units.
+    pub fn radius(self, w: f32, h: f32) -> f32 {
+        let half = 0.5 * w.min(h).max(0.0);
+        match self {
+            Corner::Square => 0.0,
+            Corner::Radius(r) => r.clamp(0.0, half),
+            Corner::Capsule | Corner::Circle => half,
+        }
+    }
+}
+
+/// A node drawn as glass.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlassSpec {
+    /// The glass level (1: toolbar and other chrome; 2: popovers, menus, sheets).
+    pub level: u8,
+    pub variant: Variant,
+    /// Accent tint (straight sRGB) and prominence.
+    pub tint: Option<([f32; 3], f32)>,
+    /// The solid fill used instead in Flat mode.
+    pub flat: ColorRole,
+}
+
+impl GlassSpec {
+    pub fn new(level: u8) -> Self {
+        let flat = if level <= 1 { ColorRole::Fill2 } else { ColorRole::ContentBackground };
+        Self { level, variant: Variant::Regular, tint: None, flat }
+    }
+}
+
+/// Horizontal placement of text in its box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextAlign {
+    #[default]
+    Start,
+    Center,
+    End,
+}
+
+/// One thing a node draws, relative to its box. Colours are straight sRGB; the node's opacity
+/// is applied when the [`crate::DrawList`] is made.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PaintOp {
+    /// Fills the node's outline, shrunk by `inset` (pt).
+    Fill { color: [f32; 4], inset: f32 },
+    /// Strokes the outline (centred on it after shrinking by `inset`).
+    Stroke { color: [f32; 4], width: f32, inset: f32 },
+    /// The node's text (see [`crate::Ui::label`]): a range of the arena's text.
+    Text { start: u32, end: u32, role: TextRole, emphasized: bool, color: [f32; 4], align: TextAlign },
+    /// An icon centred in the node, `size` pt square.
+    Icon { icon: Icon, weight: Weight, size: f32, color: [f32; 4] },
+    /// An image registered with the compositor (favicons, thumbnails), filling the outline.
+    Image { id: u64, opacity: f32 },
+    /// A soft shadow under the outline.
+    Shadow { offset_y: f32, blur: f32, color: [f32; 4] },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OpSlot {
+    pub op: PaintOp,
+    pub next: u32,
+}
+
+/// What decides a leaf's size besides its style.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum Measure {
+    #[default]
+    None,
+    Text {
+        start: u32,
+        end: u32,
+        role: TextRole,
+        emphasized: bool,
+        hash: u64,
+    },
+}
+
+/// Accessibility role, kept for AccessKit later.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Role {
+    #[default]
+    Group,
+    Button,
+    Label,
+    Image,
+    Toggle,
+    Slider,
+    TextInput,
+    Menu,
+    Dialog,
+    Custom,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Node {
+    pub key: KeyId,
+    /// This node's own key segment in the arena's key text.
+    pub key_seg: (u32, u32),
+    pub parent: u32,
+    pub first_child: u32,
+    pub last_child: u32,
+    pub next_sibling: u32,
+    /// Running number for auto keys among the children.
+    pub auto_count: u32,
+    pub role: Role,
+    pub style: taffy::Style,
+    pub sense: Sense,
+    pub enabled: bool,
+    pub corner: Corner,
+    pub glass: Option<GlassSpec>,
+    /// Glass merge container: children's glass within this spacing (pt) merges.
+    pub container: Option<f32>,
+    /// Explicit layer (popovers, tooltips); otherwise inherited.
+    pub layer: Option<Level>,
+    pub first_op: u32,
+    pub last_op: u32,
+    pub measure: Measure,
+    pub opacity: f32,
+    pub clip: bool,
+    pub animate_layout: bool,
+    pub transition: Transition,
+    pub dismissable: bool,
+    /// Laid out on its own at this window position (pt) instead of in its parent.
+    pub floating: Option<[f32; 2]>,
+    /// Children are shifted by this (scroll views).
+    pub content_offset: [f32; 2],
+    /// Glass bounce on click.
+    pub bounce: bool,
+    /// Absolute layout rect in pt (after layout).
+    pub rect: Rect,
+}
+
+impl Node {
+    pub fn new(key: KeyId, key_seg: (u32, u32), parent: u32) -> Self {
+        Self {
+            key,
+            key_seg,
+            parent,
+            first_child: NIL,
+            last_child: NIL,
+            next_sibling: NIL,
+            auto_count: 0,
+            role: Role::Group,
+            style: taffy::Style::DEFAULT,
+            sense: Sense::NONE,
+            enabled: true,
+            corner: Corner::Square,
+            glass: None,
+            container: None,
+            layer: None,
+            first_op: NIL,
+            last_op: NIL,
+            measure: Measure::None,
+            opacity: 1.0,
+            clip: false,
+            animate_layout: false,
+            transition: Transition::None,
+            dismissable: false,
+            floating: None,
+            content_offset: [0.0, 0.0],
+            bounce: false,
+            rect: Rect::default(),
+        }
+    }
+}
+
+/// The nodes, ops and strings of one build.
+#[derive(Default)]
+pub(crate) struct Arena {
+    pub nodes: Vec<Node>,
+    pub ops: Vec<OpSlot>,
+    /// Label text.
+    pub text: String,
+    /// Key segments (readable ids).
+    pub keys: String,
+}
+
+impl Arena {
+    pub fn clear(&mut self) {
+        self.nodes.clear();
+        self.ops.clear();
+        self.text.clear();
+        self.keys.clear();
+    }
+
+    pub fn node(&self, id: u32) -> &Node {
+        &self.nodes[id as usize]
+    }
+
+    pub fn node_mut(&mut self, id: u32) -> &mut Node {
+        &mut self.nodes[id as usize]
+    }
+
+    /// Appends a node as the last child of `parent` (or as the root for `NIL`).
+    pub fn push(&mut self, node: Node) -> u32 {
+        let id = self.nodes.len() as u32;
+        let parent = node.parent;
+        self.nodes.push(node);
+        if parent != NIL {
+            let p = &mut self.nodes[parent as usize];
+            let last = p.last_child;
+            p.last_child = id;
+            if last == NIL {
+                p.first_child = id;
+            } else {
+                self.nodes[last as usize].next_sibling = id;
+            }
+        }
+        id
+    }
+
+    pub fn push_op(&mut self, node: u32, op: PaintOp) {
+        let slot = self.ops.len() as u32;
+        self.ops.push(OpSlot { op, next: NIL });
+        let n = &mut self.nodes[node as usize];
+        let last = n.last_op;
+        n.last_op = slot;
+        if last == NIL {
+            n.first_op = slot;
+        } else {
+            self.ops[last as usize].next = slot;
+        }
+    }
+
+    pub fn children(&self, id: u32) -> Children<'_> {
+        Children { arena: self, next: self.nodes[id as usize].first_child }
+    }
+
+    pub fn ops(&self, id: u32) -> Ops<'_> {
+        Ops { arena: self, next: self.nodes[id as usize].first_op }
+    }
+
+    pub fn text(&self, start: u32, end: u32) -> &str {
+        &self.text[start as usize..end as usize]
+    }
+}
+
+pub(crate) struct Children<'a> {
+    arena: &'a Arena,
+    next: u32,
+}
+
+impl Iterator for Children<'_> {
+    type Item = u32;
+    fn next(&mut self) -> Option<u32> {
+        if self.next == NIL {
+            return None;
+        }
+        let id = self.next;
+        self.next = self.arena.nodes[id as usize].next_sibling;
+        Some(id)
+    }
+}
+
+pub(crate) struct Ops<'a> {
+    arena: &'a Arena,
+    next: u32,
+}
+
+impl Iterator for Ops<'_> {
+    type Item = PaintOp;
+    fn next(&mut self) -> Option<PaintOp> {
+        if self.next == NIL {
+            return None;
+        }
+        let slot = self.arena.ops[self.next as usize];
+        self.next = slot.next;
+        Some(slot.op)
+    }
+}
