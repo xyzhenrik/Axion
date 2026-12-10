@@ -1,0 +1,784 @@
+//! The kit's output: a [`DrawList`] of layers in compositing order (plan §4.4), in physical
+//! pixels.
+//!
+//! # Contract for the compositor (WP-B2)
+//!
+//! Draw [`DrawList::layers`] in order over the frame (page cards first, which the kit does not
+//! know about). For each [`Layer`]:
+//! 1. if its level is [`Level::Glass`] and [`Layer::glass`] is not empty, call
+//!    `axion_glass::Glass::draw_level` with [`Level::glass_id`], the layer's scene and the
+//!    [`DrawList::glass_style`]: the glass samples everything composed so far;
+//! 2. then draw [`Layer::prims`] in order (fills, strokes, text, icons, images, shadows, clips).
+//!
+//! Each glass level appears once per list, so it is drawn at most once per queue submission;
+//! call `Glass::after_submit` after the submission. In Flat mode every glass scene is empty
+//! (the kit emits solid fills instead), so the glass renderer is never built.
+//!
+//! [`Layer::changed`] and [`Layer::dirty`] tell what moved since the previous list: a glass
+//! level's backdrop only needs recapturing when a layer below it changed (or a page frame
+//! arrived).
+
+use axion_anim::MotionToken;
+use axion_glass::{Face, GlassContainer, GlassScene, GlassShape, LevelId, Rect, ShapeKind};
+use axion_icons::{Icon, Weight};
+
+use crate::input::Hit;
+use crate::key::KeyId;
+use crate::node::{Arena, Corner, NIL, PaintOp, TextAlign};
+use crate::store::StateStore;
+use crate::theme::{ColorRole, KitTheme, TextRole, Tuning};
+use crate::transition::{GhostItem, Look, Transition, fade, scale_rect, transform_prim};
+use crate::ui::Violation;
+
+/// Highest glass level (1: chrome, 2: popovers/menus/sheets, 3: menus over popovers).
+pub const MAX_GLASS_LEVEL: u8 = 3;
+/// Content, the glass levels, and the overlay.
+pub const LAYER_COUNT: usize = MAX_GLASS_LEVEL as usize + 2;
+
+/// Where something is composited.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Level {
+    /// Level 0: fills, text, icons and images on the window background.
+    #[default]
+    Content,
+    /// Glass of stacking level n (1..=[`MAX_GLASS_LEVEL`]) plus the content on it.
+    Glass(u8),
+    /// Above everything: tooltips, drag images.
+    Overlay,
+}
+
+impl Level {
+    /// Glass of the window chrome: toolbar groups, address field, tab track, sidebar controls.
+    pub const CHROME: Level = Level::Glass(1);
+    /// Floating glass: popovers, menus, sheets, the overlay sidebar.
+    pub const FLOATING: Level = Level::Glass(2);
+    /// Floating glass above floating glass (a menu out of a popover).
+    pub const FLOATING_TOP: Level = Level::Glass(3);
+
+    /// Position in [`DrawList::layers`].
+    pub fn index(self) -> usize {
+        match self {
+            Level::Content => 0,
+            Level::Glass(n) => n.clamp(1, MAX_GLASS_LEVEL) as usize,
+            Level::Overlay => LAYER_COUNT - 1,
+        }
+    }
+
+    pub fn from_index(index: usize) -> Level {
+        match index {
+            0 => Level::Content,
+            i if i < LAYER_COUNT - 1 => Level::Glass(i as u8),
+            _ => Level::Overlay,
+        }
+    }
+
+    /// The glass renderer's level id (None for content and overlay).
+    pub fn glass_id(self) -> Option<LevelId> {
+        match self {
+            Level::Glass(n) => Some(LevelId(n.clamp(1, MAX_GLASS_LEVEL))),
+            _ => None,
+        }
+    }
+}
+
+/// A slice of [`DrawList`]'s text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TextRef {
+    pub start: u32,
+    pub end: u32,
+}
+
+/// One drawing primitive, in physical pixels. Colours are straight sRGB with the widget's
+/// opacity already multiplied into alpha.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Prim {
+    /// A filled (continuous-corner) rounded rectangle.
+    Rect {
+        rect: Rect,
+        radius: f32,
+        color: [f32; 4],
+    },
+    /// A rounded-rectangle outline, centred on the rectangle's edge.
+    Stroke {
+        rect: Rect,
+        radius: f32,
+        width: f32,
+        color: [f32; 4],
+    },
+    /// Text laid out in `rect`: `size`/`line_height` in px, the style's tracking comes from
+    /// `role` (spec §3.11 table).
+    Text {
+        rect: Rect,
+        text: TextRef,
+        role: TextRole,
+        emphasized: bool,
+        size: f32,
+        line_height: f32,
+        color: [f32; 4],
+        align: TextAlign,
+    },
+    /// An icon filling `rect` (square).
+    Icon {
+        rect: Rect,
+        icon: Icon,
+        weight: Weight,
+        color: [f32; 4],
+    },
+    /// An image the app registered with the compositor under `id`.
+    Image {
+        rect: Rect,
+        radius: f32,
+        id: u64,
+        opacity: f32,
+    },
+    /// A soft shadow under a rounded rectangle.
+    Shadow {
+        rect: Rect,
+        radius: f32,
+        offset_y: f32,
+        blur: f32,
+        color: [f32; 4],
+    },
+    /// Clips the following prims of this layer to a rounded rectangle (nested clips intersect).
+    PushClip {
+        rect: Rect,
+        radius: f32,
+    },
+    PopClip,
+}
+
+impl Prim {
+    /// The area the prim touches (clips touch nothing).
+    pub fn bounds(&self) -> Rect {
+        match *self {
+            Prim::Rect { rect, .. }
+            | Prim::Text { rect, .. }
+            | Prim::Icon { rect, .. }
+            | Prim::Image { rect, .. } => rect,
+            Prim::Stroke { rect, width, .. } => rect.outset(0.5 * width),
+            Prim::Shadow { rect, offset_y, blur, .. } => {
+                let mut r = rect.outset(blur);
+                r.y += offset_y;
+                r
+            }
+            Prim::PushClip { .. } | Prim::PopClip => Rect::default(),
+        }
+    }
+}
+
+/// Which transition root a prim belongs to (for exit ghosts).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Owner {
+    pub key: KeyId,
+    pub parent: u32,
+}
+
+/// Everything at one level.
+#[derive(Clone, Debug, Default)]
+pub struct Layer {
+    pub level: Level,
+    /// The level's glass (empty for content, overlay and in Flat mode).
+    pub glass: GlassScene,
+    /// Drawn after the glass.
+    pub prims: Vec<Prim>,
+    /// Union of everything drawn (px).
+    pub bounds: Rect,
+    /// Something differs from the previous list.
+    pub changed: bool,
+    /// Area that needs redrawing: old and new bounds when changed, else empty.
+    pub dirty: Rect,
+    pub(crate) prim_owner: Vec<u32>,
+    pub(crate) glass_owner: Vec<u32>,
+    /// Container keys, parallel to `glass.containers`.
+    pub(crate) container_keys: Vec<KeyId>,
+}
+
+impl Layer {
+    fn clear(&mut self) {
+        self.glass.containers.clear();
+        self.glass.shapes.clear();
+        self.prims.clear();
+        self.prim_owner.clear();
+        self.glass_owner.clear();
+        self.container_keys.clear();
+        self.bounds = Rect::default();
+        self.changed = false;
+        self.dirty = Rect::default();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.prims.is_empty() && self.glass.shapes.is_empty()
+    }
+
+    pub(crate) fn push(&mut self, prim: Prim, owner: u32) {
+        self.bounds = self.bounds.union(&prim.bounds());
+        self.prims.push(prim);
+        self.prim_owner.push(owner);
+    }
+
+    /// The container for `key` (added with `make` when new); returns its index.
+    pub(crate) fn container(&mut self, key: KeyId, make: impl FnOnce() -> GlassContainer) -> usize {
+        if let Some(i) = self.container_keys.iter().position(|k| *k == key) {
+            return i;
+        }
+        self.container_keys.push(key);
+        self.glass.container(make())
+    }
+
+    pub(crate) fn push_glass(&mut self, shape: GlassShape, owner: u32) {
+        self.bounds = self.bounds.union(&shape.rect);
+        self.glass.add(shape);
+        self.glass_owner.push(owner);
+    }
+}
+
+/// One frame of the kit, ready for the compositor.
+#[derive(Clone, Debug)]
+pub struct DrawList {
+    /// Frame size in physical pixels.
+    pub size: [u32; 2],
+    /// Physical pixels per pt.
+    pub scale: f32,
+    /// The window background (straight sRGB), under everything.
+    pub background: [f32; 4],
+    /// Liquid or Flat.
+    pub glass_style: axion_glass::Style,
+    /// Counts lists made by this `Ui`.
+    pub frame: u64,
+    pub(crate) layers: Vec<Layer>,
+    pub(crate) text: String,
+    pub(crate) owners: Vec<Owner>,
+}
+
+impl Default for DrawList {
+    fn default() -> Self {
+        Self {
+            size: [0, 0],
+            scale: 1.0,
+            background: [0.0; 4],
+            glass_style: axion_glass::Style::Liquid,
+            frame: 0,
+            layers: (0..LAYER_COUNT)
+                .map(|i| Layer { level: Level::from_index(i), ..Layer::default() })
+                .collect(),
+            text: String::new(),
+            owners: Vec::new(),
+        }
+    }
+}
+
+impl DrawList {
+    /// The layers in compositing order (always [`LAYER_COUNT`], empty ones included).
+    pub fn layers(&self) -> &[Layer] {
+        &self.layers
+    }
+
+    pub fn layer(&self, level: Level) -> &Layer {
+        &self.layers[level.index()]
+    }
+
+    pub(crate) fn layer_mut(&mut self, index: usize) -> &mut Layer {
+        &mut self.layers[index]
+    }
+
+    /// The text of a [`Prim::Text`].
+    pub fn text(&self, text: TextRef) -> &str {
+        self.text.get(text.start as usize..text.end as usize).unwrap_or("")
+    }
+
+    /// Whether any layer changed since the previous list.
+    pub fn changed(&self) -> bool {
+        self.layers.iter().any(|l| l.changed)
+    }
+
+    /// Union of every layer's dirty area.
+    pub fn dirty(&self) -> Rect {
+        self.layers.iter().fold(Rect::default(), |acc, l| acc.union(&l.dirty))
+    }
+
+    /// Prims over all layers (tests and debugging).
+    pub fn prims(&self) -> impl Iterator<Item = &Prim> {
+        self.layers.iter().flat_map(|l| l.prims.iter())
+    }
+
+    pub(crate) fn clear(&mut self) {
+        for layer in &mut self.layers {
+            layer.clear();
+        }
+        self.text.clear();
+        self.owners.clear();
+    }
+
+    pub(crate) fn push_text(&mut self, s: &str) -> TextRef {
+        let start = self.text.len() as u32;
+        self.text.push_str(s);
+        TextRef { start, end: self.text.len() as u32 }
+    }
+
+    pub(crate) fn push_owner(&mut self, key: KeyId, parent: u32) -> u32 {
+        self.owners.push(Owner { key, parent });
+        (self.owners.len() - 1) as u32
+    }
+
+    /// Whether `owner` is `key` or lies inside it.
+    pub(crate) fn owned_by(&self, mut owner: u32, key: KeyId) -> bool {
+        while owner != NIL {
+            let Some(o) = self.owners.get(owner as usize) else { return false };
+            if o.key == key {
+                return true;
+            }
+            owner = o.parent;
+        }
+        false
+    }
+
+    /// Compares with the list before and sets [`Layer::changed`] / [`Layer::dirty`].
+    pub(crate) fn diff(&mut self, prev: &DrawList) {
+        let size_changed = self.size != prev.size || self.scale != prev.scale;
+        for (layer, old) in self.layers.iter_mut().zip(&prev.layers) {
+            let same = !size_changed
+                && layer.prims == old.prims
+                && layer.glass.shapes == old.glass.shapes
+                && layer.glass.containers == old.glass.containers
+                && layer.prims.iter().all(|p| match p {
+                    Prim::Text { text, .. } => {
+                        self.text.get(text.start as usize..text.end as usize)
+                            == prev.text.get(text.start as usize..text.end as usize)
+                    }
+                    _ => true,
+                });
+            layer.changed = !same;
+            layer.dirty = if same { Rect::default() } else { layer.bounds.union(&old.bounds) };
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Making the list from a laid-out build.
+
+/// Scale and translation of a subtree (pt → pt): `p' = k·p + t`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Xform {
+    k: f32,
+    t: [f32; 2],
+}
+
+impl Xform {
+    const IDENTITY: Xform = Xform { k: 1.0, t: [0.0, 0.0] };
+
+    /// This after scaling by `s` about `c`.
+    fn then_scale(self, s: f32, c: [f32; 2]) -> Xform {
+        if s == 1.0 {
+            return self;
+        }
+        Xform {
+            k: self.k * s,
+            t: [self.k * (1.0 - s) * c[0] + self.t[0], self.k * (1.0 - s) * c[1] + self.t[1]],
+        }
+    }
+
+    /// This after moving by `d`.
+    fn then_translate(self, d: [f32; 2]) -> Xform {
+        Xform { k: self.k, t: [self.t[0] + self.k * d[0], self.t[1] + self.k * d[1]] }
+    }
+
+    fn rect(self, r: Rect) -> Rect {
+        Rect::new(self.k * r.x + self.t[0], self.k * r.y + self.t[1], self.k * r.w, self.k * r.h)
+    }
+
+    fn point(self, p: [f32; 2]) -> [f32; 2] {
+        [self.k * p[0] + self.t[0], self.k * p[1] + self.t[1]]
+    }
+}
+
+/// What a node passes on to its children.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Ctx {
+    xf: Xform,
+    opacity: f32,
+    layer: usize,
+    /// Highest glass level among the ancestors (0: none).
+    glass_above: u8,
+    container: KeyId,
+    spacing: f32,
+    owner: u32,
+    hit_parent: u32,
+    /// Hit clip (pt).
+    clip: Rect,
+    /// Translation of animate_layout ancestors (pt).
+    delta: [f32; 2],
+}
+
+pub(crate) struct Emitter<'a> {
+    pub arena: &'a Arena,
+    pub store: &'a mut StateStore,
+    pub theme: &'a KitTheme,
+    pub tuning: &'a Tuning,
+    pub draw: &'a mut DrawList,
+    pub hits: &'a mut Vec<Hit>,
+    /// The key showing the focus ring.
+    pub focus: Option<KeyId>,
+    pub scale: f32,
+    pub viewport: [f32; 2],
+    pub violations: &'a mut Vec<Violation>,
+    pub deferred: &'a mut Vec<(u32, Ctx)>,
+}
+
+fn px(r: Rect, s: f32) -> Rect {
+    Rect::new(r.x * s, r.y * s, r.w * s, r.h * s)
+}
+
+fn to_anim(r: Rect) -> axion_anim::Rect {
+    axion_anim::Rect::new(r.x, r.y, r.w, r.h)
+}
+
+fn from_anim(r: axion_anim::Rect) -> Rect {
+    Rect::new(r.x, r.y, r.w, r.h)
+}
+
+impl Emitter<'_> {
+    pub fn run(&mut self) {
+        let s = self.scale;
+        self.draw.size = [(self.viewport[0] * s).round() as u32, (self.viewport[1] * s).round() as u32];
+        self.draw.scale = s;
+        self.draw.background = self.theme.color(ColorRole::WindowBackground);
+        self.draw.glass_style = self.theme.glass_style();
+        if self.arena.nodes.is_empty() {
+            return;
+        }
+        let window = Rect::new(0.0, 0.0, self.viewport[0], self.viewport[1]);
+        let root = Ctx {
+            xf: Xform::IDENTITY,
+            opacity: 1.0,
+            layer: 0,
+            glass_above: 0,
+            container: KeyId::NONE,
+            spacing: 0.0,
+            owner: NIL,
+            hit_parent: NIL,
+            clip: window,
+            delta: [0.0, 0.0],
+        };
+        self.deferred.clear();
+        self.node(0, root);
+        let mut i = 0;
+        while i < self.deferred.len() {
+            let (node, ctx) = self.deferred[i];
+            self.node(node, ctx);
+            i += 1;
+        }
+        self.deferred.clear();
+        self.ghosts();
+    }
+
+    fn node(&mut self, index: u32, ctx: Ctx) {
+        let arena = self.arena;
+        let node = arena.node(index);
+        let key = node.key;
+        let moves = self.theme.motion.moves();
+        let layout_motion = self.theme.motion.resolve(MotionToken::Layout);
+        let morph_motion = self.theme.motion.resolve(MotionToken::MorphOpen);
+        let anchor = match node.transition {
+            Transition::MorphFrom(anchor) => self.store.get(anchor).map(|s| s.rect),
+            _ => None,
+        };
+        let parent_animates = node.parent != NIL && arena.node(node.parent).animate_layout;
+        let Some(state) = self.store.get_mut(key) else { return };
+
+        let look = Look::at(
+            node.transition,
+            state.presence.value(),
+            moves,
+            self.theme.theme.motion.morph_content_from,
+            self.tuning.scale_from,
+        );
+
+        // Layout animation and morphs move the node's own shape.
+        let target =
+            Rect::new(node.rect.x + ctx.delta[0], node.rect.y + ctx.delta[1], node.rect.w, node.rect.h);
+        let mut shape = target;
+        let mut delta = ctx.delta;
+        let morph = matches!(node.transition, Transition::MorphFrom(_));
+        if moves && (parent_animates || morph) {
+            let goal = to_anim(node.rect);
+            if !state.rect_anim_on {
+                state.rect_anim_on = true;
+                let start = match anchor {
+                    Some(a) if morph && state.presence.value() < 1.0 => to_anim(a),
+                    _ => goal,
+                };
+                state.rect_anim.set(start);
+            }
+            state.rect_anim.animate_to(goal, if morph { morph_motion } else { layout_motion });
+            let a = from_anim(state.rect_anim.value());
+            shape = Rect::new(a.x + ctx.delta[0], a.y + ctx.delta[1], a.w, a.h);
+            if parent_animates {
+                delta = [delta[0] + a.x - node.rect.x, delta[1] + a.y - node.rect.y];
+            }
+        } else {
+            state.rect_anim_on = false;
+        }
+
+        let bounce = if node.bounce { state.bounce.value() } else { 1.0 };
+        let k = look.scale * bounce;
+        let xf = ctx.xf.then_scale(k, shape.center());
+        let visual = xf.rect(shape);
+        let press = state.press.value();
+        let press_point = xf.point(state.press_point);
+        let focus_amount = state.focus.value();
+
+        let base = ctx.opacity * node.opacity;
+        let shape_alpha = base * look.shape_alpha;
+        let content_alpha = base * look.content_alpha;
+
+        // Level.
+        let mut layer = node.layer.map_or(ctx.layer, |l| l.index().max(ctx.layer));
+        let mut glass_level = 0;
+        if let Some(glass) = node.glass {
+            let level = glass.level.clamp(1, MAX_GLASS_LEVEL);
+            if ctx.glass_above >= level {
+                self.violations.push(Violation::GlassInGlass(key));
+            } else {
+                glass_level = level;
+                layer = layer.max(level as usize);
+            }
+        }
+
+        let owner = if node.transition != Transition::None {
+            self.draw.push_owner(key, ctx.owner)
+        } else {
+            ctx.owner
+        };
+
+        let mut hit_parent = ctx.hit_parent;
+        if node.enabled && node.sense.hits() {
+            self.hits.push(Hit {
+                key,
+                rect: visual,
+                clip: ctx.clip,
+                sense: node.sense,
+                parent: ctx.hit_parent,
+                rank: layer as u8,
+            });
+            hit_parent = (self.hits.len() - 1) as u32;
+        }
+
+        let s = self.scale;
+        let radius = node.corner.radius(visual.w, visual.h);
+        let rect_px = px(visual, s);
+
+        // The surface: glass, or its flat stand-in.
+        if glass_level > 0
+            && let Some(glass) = node.glass
+        {
+            if self.theme.liquid() {
+                let (container_key, spacing) =
+                    if ctx.container != KeyId::NONE { (ctx.container, ctx.spacing) } else { (key, 0.0) };
+                let face = if glass_level == 1 { Face::Auto } else { Face::Appearance };
+                let l = self.draw.layer_mut(layer);
+                let container = l.container(container_key, || {
+                    GlassContainer::new(container_key.0, spacing * s).face(face)
+                });
+                let kind = match node.corner {
+                    Corner::Square => ShapeKind::RoundedRect { radius: 0.0 },
+                    Corner::Radius(_) => ShapeKind::RoundedRect { radius: radius * s },
+                    Corner::Capsule => ShapeKind::Capsule,
+                    Corner::Circle => ShapeKind::Circle,
+                };
+                let mut shape =
+                    GlassShape::new(rect_px, kind, container).variant(glass.variant).lensing(shape_alpha);
+                if let Some((color, prominence)) = glass.tint {
+                    shape = shape.tint(color, prominence);
+                }
+                if press > 0.0 {
+                    shape = shape.press([press_point[0] * s, press_point[1] * s], press);
+                }
+                l.push_glass(shape, owner);
+            } else {
+                let color = fade(self.theme.color(glass.flat), shape_alpha);
+                self.draw
+                    .layer_mut(layer)
+                    .push(Prim::Rect { rect: rect_px, radius: radius * s, color }, owner);
+            }
+            if let Some(border) = self.theme.theme.border {
+                let color = fade(crate::theme::rgba(border), shape_alpha);
+                let prim = Prim::Stroke { rect: rect_px, radius: radius * s, width: s, color };
+                self.draw.layer_mut(layer).push(prim, owner);
+            }
+        }
+
+        // What the node draws on it.
+        for op in arena.ops(index) {
+            let prim = match op {
+                PaintOp::Fill { color, inset } => {
+                    let r = visual.outset(-inset * xf.k);
+                    Prim::Rect {
+                        rect: px(r, s),
+                        radius: node.corner.radius(r.w, r.h) * s,
+                        color: fade(color, content_alpha),
+                    }
+                }
+                PaintOp::Stroke { color, width, inset } => {
+                    let r = visual.outset(-inset * xf.k);
+                    Prim::Stroke {
+                        rect: px(r, s),
+                        radius: node.corner.radius(r.w, r.h) * s,
+                        width: width * xf.k * s,
+                        color: fade(color, content_alpha),
+                    }
+                }
+                PaintOp::Text { start, end, role, emphasized, color, align } => {
+                    let style = self.theme.text_style(role);
+                    let text = self.draw.push_text(arena.text(start, end));
+                    Prim::Text {
+                        rect: rect_px,
+                        text,
+                        role,
+                        emphasized,
+                        size: style.size * xf.k * s,
+                        line_height: style.leading * xf.k * s,
+                        color: fade(color, content_alpha),
+                        align,
+                    }
+                }
+                PaintOp::Icon { icon, weight, size, color } => {
+                    let side = size * xf.k;
+                    let [cx, cy] = visual.center();
+                    let r = Rect::new(cx - 0.5 * side, cy - 0.5 * side, side, side);
+                    Prim::Icon { rect: px(r, s), icon, weight, color: fade(color, content_alpha) }
+                }
+                PaintOp::Image { id, opacity } => {
+                    Prim::Image { rect: rect_px, radius: radius * s, id, opacity: opacity * content_alpha }
+                }
+                PaintOp::Shadow { offset_y, blur, color } => Prim::Shadow {
+                    rect: rect_px,
+                    radius: radius * s,
+                    offset_y: offset_y * xf.k * s,
+                    blur: blur * xf.k * s,
+                    color: fade(color, content_alpha),
+                },
+            };
+            self.draw.layer_mut(layer).push(prim, owner);
+        }
+
+        // Keyboard focus ring: accent, outside the outline with a gap.
+        if self.focus == Some(key) && focus_amount > 0.0 {
+            let ring = &self.theme.theme.controls.focus_ring;
+            let out = (ring.gap + 0.5 * ring.width) * xf.k;
+            let r = visual.outset(out);
+            let accent = self.theme.color(ColorRole::Accent);
+            let prim = Prim::Stroke {
+                rect: px(r, s),
+                radius: (radius + out) * s,
+                width: ring.width * xf.k * s,
+                color: fade(accent, ring.opacity * focus_amount * content_alpha),
+            };
+            self.draw.layer_mut(layer).push(prim, owner);
+        }
+
+        // Children.
+        let clip = if node.clip { ctx.clip.intersect(&visual) } else { ctx.clip };
+        let (container, spacing) = match node.container {
+            Some(spacing) => (key, spacing),
+            None => (ctx.container, ctx.spacing),
+        };
+        let child = Ctx {
+            xf: xf.then_translate(node.content_offset),
+            opacity: content_alpha,
+            layer,
+            glass_above: ctx.glass_above.max(glass_level),
+            container,
+            spacing,
+            owner,
+            hit_parent,
+            clip,
+            delta,
+        };
+        if node.clip {
+            for l in layer..LAYER_COUNT - 1 {
+                self.draw.layer_mut(l).push(Prim::PushClip { rect: rect_px, radius: radius * s }, owner);
+            }
+        }
+        for c in arena.children(index) {
+            if arena.node(c).floating.is_some() {
+                let window = Rect::new(0.0, 0.0, self.viewport[0], self.viewport[1]);
+                let float = Ctx {
+                    xf: Xform::IDENTITY,
+                    container: KeyId::NONE,
+                    spacing: 0.0,
+                    hit_parent: NIL,
+                    clip: window,
+                    delta: [0.0, 0.0],
+                    ..child
+                };
+                self.deferred.push((c, float));
+            } else {
+                self.node(c, child);
+            }
+        }
+        if node.clip {
+            for l in layer..LAYER_COUNT - 1 {
+                self.draw.layer_mut(l).push(Prim::PopClip, owner);
+            }
+        }
+    }
+
+    /// Keys that left, drawn from their copies while they animate out.
+    fn ghosts(&mut self) {
+        let moves = self.theme.motion.moves();
+        let content_from = self.theme.theme.motion.morph_content_from;
+        let s = self.scale;
+        for state in self.store.map.values() {
+            let Some(ghost) = &state.ghost else { continue };
+            let p = state.presence.value();
+            let look = Look::at(ghost.transition, p, moves, content_from, self.tuning.scale_from);
+            let [cx, cy] = ghost.bounds.center();
+            let owner = self.draw.push_owner(ghost.key, NIL);
+            let anchor = match ghost.transition {
+                Transition::MorphFrom(anchor) if moves => self.store.get(anchor).map(|a| px(a.rect, s)),
+                _ => None,
+            };
+            for item in &ghost.items {
+                match item {
+                    GhostItem::Glass { layer, shape, container } => {
+                        let mut shape = *shape;
+                        shape.rect = match anchor {
+                            Some(a) => a.lerp(&shape.rect, p.max(0.0)),
+                            None => scale_rect(shape.rect, look.scale, cx, cy),
+                        };
+                        shape.lensing *= look.shape_alpha;
+                        let l = self.draw.layer_mut(*layer as usize);
+                        let container_copy = *container;
+                        shape.container = l.container(KeyId(container.id.0), || container_copy);
+                        l.push_glass(shape, owner);
+                    }
+                    GhostItem::Prim { layer, prim } => {
+                        let mut prim = transform_prim(*prim, look.content_alpha, look.scale, cx, cy);
+                        if let Prim::Text { text, .. } = &mut prim {
+                            let slice = ghost.text.get(text.start as usize..text.end as usize).unwrap_or("");
+                            *text = self.draw.push_text(slice);
+                        }
+                        self.draw.layer_mut(*layer as usize).push(prim, owner);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn levels_index_in_compositing_order() {
+        let order = [Level::Content, Level::Glass(1), Level::Glass(2), Level::Glass(3), Level::Overlay];
+        for (i, level) in order.iter().enumerate() {
+            assert_eq!(level.index(), i);
+            assert_eq!(Level::from_index(i), *level);
+        }
+        assert_eq!(Level::Glass(2).glass_id(), Some(LevelId(2)));
+        assert_eq!(Level::Overlay.glass_id(), None);
+        assert!(Level::Glass(1) < Level::Glass(2) && Level::Glass(3) < Level::Overlay);
+    }
+}

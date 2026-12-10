@@ -774,6 +774,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "axion-kit"
+version = "0.4.1"
+dependencies = [
+ "axion-anim",
+ "axion-config",
+ "axion-glass",
+ "axion-icons",
+ "glam",
+ "taffy",
+ "tracing",
+]
+
+[[package]]
 name = "axion-media"
 version = "0.4.1"
 dependencies = [

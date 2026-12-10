@@ -1,0 +1,275 @@
+//! The design tokens the kit draws from: the resolved [`Theme`] of `axion-config` plus the
+//! [`MotionTable`] of `axion-anim`, and the semantic names builders use instead of numbers
+//! ([`ControlSize`], [`TextRole`], [`ColorRole`]).
+
+use axion_anim::{Motion as AnimMotion, MotionTable, ReduceMotion};
+use axion_config::{Color, Config, FadeToken, Motion, Scheme, SizeToken, SpringToken, TextStyle, Theme};
+
+/// The five control sizes of spec §3.1 (mini to medium are rounded rectangles, large and extra
+/// large capsules).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ControlSize {
+    Mini,
+    Small,
+    #[default]
+    Medium,
+    Large,
+    ExtraLarge,
+}
+
+/// The text styles of spec §3.11.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextRole {
+    LargeTitle,
+    Title1,
+    Title2,
+    Title3,
+    Headline,
+    #[default]
+    Body,
+    Callout,
+    Subheadline,
+    Footnote,
+    Caption1,
+    Caption2,
+}
+
+/// Named colours of the current scheme.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ColorRole {
+    #[default]
+    Label,
+    SecondaryLabel,
+    TertiaryLabel,
+    QuaternaryLabel,
+    Separator,
+    Fill1,
+    Fill2,
+    Fill3,
+    Fill4,
+    WindowBackground,
+    ContentBackground,
+    GroupedBox,
+    SidebarBackground,
+    Accent,
+    OnAccent,
+    Destructive,
+}
+
+/// Interaction timings and distances the kit needs that have no `axion-config` key yet. The
+/// defaults are the platform's usual values; the app may override them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tuning {
+    /// Seconds a press must be held to count as a long press.
+    pub long_press: f32,
+    /// Two clicks within this many seconds are a double click.
+    pub double_click: f32,
+    /// A press that moves further than this (pt) is a drag, not a click.
+    pub drag_threshold: f32,
+    /// Start (and end) scale of [`crate::Transition::Scale`].
+    pub scale_from: f32,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self { long_press: 0.5, double_click: 0.4, drag_threshold: 4.0, scale_from: 0.92 }
+    }
+}
+
+/// A theme snapshot plus the motion table resolved from it.
+#[derive(Clone, Debug)]
+pub struct KitTheme {
+    pub theme: Theme,
+    pub motion: MotionTable,
+    /// `appearance.text_scale`.
+    pub text_scale: f32,
+    /// `appearance.destructive`.
+    pub destructive: Color,
+}
+
+impl KitTheme {
+    /// Resolves the theme for `scheme` from the config (accent, glass amount and accessibility
+    /// from their config keys).
+    pub fn from_config(config: &Config, scheme: Scheme) -> Self {
+        let theme = Theme::resolve(
+            config,
+            scheme,
+            config.appearance.accent,
+            config.glass.amount,
+            &config.preferences.accessibility,
+        );
+        let mut kit = Self::new(theme);
+        if config.appearance.text_scale.is_finite() && config.appearance.text_scale > 0.0 {
+            kit.text_scale = config.appearance.text_scale;
+        }
+        kit.destructive = config.appearance.destructive;
+        kit
+    }
+
+    /// Wraps an already resolved theme.
+    pub fn new(theme: Theme) -> Self {
+        let motion = motion_table(&theme.motion, theme.reduce_motion);
+        let destructive = theme.colors.hues.red;
+        Self { theme, motion, text_scale: 1.0, destructive }
+    }
+
+    /// Whether glass is drawn as glass (false: Flat mode, no glass layers at all).
+    pub fn liquid(&self) -> bool {
+        self.theme.glass.liquid
+    }
+
+    pub fn glass_style(&self) -> axion_glass::Style {
+        if self.liquid() { axion_glass::Style::Liquid } else { axion_glass::Style::Flat }
+    }
+
+    pub fn size(&self, size: ControlSize) -> SizeToken {
+        let s = &self.theme.controls.sizes;
+        match size {
+            ControlSize::Mini => s.mini,
+            ControlSize::Small => s.small,
+            ControlSize::Medium => s.medium,
+            ControlSize::Large => s.large,
+            ControlSize::ExtraLarge => s.extra_large,
+        }
+    }
+
+    /// The text style with `appearance.text_scale` applied (never below `theme.text.min_size`).
+    pub fn text_style(&self, role: TextRole) -> TextStyle {
+        let t = &self.theme.text;
+        let mut style = match role {
+            TextRole::LargeTitle => t.large_title,
+            TextRole::Title1 => t.title1,
+            TextRole::Title2 => t.title2,
+            TextRole::Title3 => t.title3,
+            TextRole::Headline => t.headline,
+            TextRole::Body => t.body,
+            TextRole::Callout => t.callout,
+            TextRole::Subheadline => t.subheadline,
+            TextRole::Footnote => t.footnote,
+            TextRole::Caption1 => t.caption1,
+            TextRole::Caption2 => t.caption2,
+        };
+        if self.text_scale != 1.0 {
+            let ratio = style.leading / style.size.max(f32::EPSILON);
+            style.size = (style.size * self.text_scale).max(t.min_size);
+            style.leading = style.size * ratio;
+        }
+        style
+    }
+
+    /// Straight sRGB in 0–1.
+    pub fn color(&self, role: ColorRole) -> [f32; 4] {
+        let c = &self.theme.colors;
+        rgba(match role {
+            ColorRole::Label => c.label,
+            ColorRole::SecondaryLabel => c.secondary_label,
+            ColorRole::TertiaryLabel => c.tertiary_label,
+            ColorRole::QuaternaryLabel => c.quaternary_label,
+            ColorRole::Separator => c.separator,
+            ColorRole::Fill1 => c.fill1,
+            ColorRole::Fill2 => c.fill2,
+            ColorRole::Fill3 => c.fill3,
+            ColorRole::Fill4 => c.fill4,
+            ColorRole::WindowBackground => c.window_background,
+            ColorRole::ContentBackground => c.content_background,
+            ColorRole::GroupedBox => c.grouped_box,
+            ColorRole::SidebarBackground => c.sidebar_background,
+            ColorRole::Accent => self.theme.accent,
+            ColorRole::OnAccent => c.on_accent,
+            ColorRole::Destructive => self.destructive,
+        })
+    }
+}
+
+/// A config colour as straight sRGB in 0–1.
+pub fn rgba(c: Color) -> [f32; 4] {
+    c.to_f32()
+}
+
+fn spring(token: SpringToken) -> AnimMotion {
+    AnimMotion::spring(token.duration, token.bounce)
+}
+
+fn fade(seconds: f32) -> AnimMotion {
+    AnimMotion::linear(seconds)
+}
+
+/// The motion table for `[motion]` with the Reduce Motion policy.
+pub fn motion_table(motion: &Motion, reduce_motion: bool) -> MotionTable {
+    let FadeToken { fade_in: hover_in, fade_out: hover_out } = motion.hover;
+    let FadeToken { fade_in: menu_in, fade_out: menu_out } = motion.menu_plain;
+    let mut table = MotionTable::from_lookup(|key| {
+        Some(match key {
+            "hover_in" => fade(hover_in),
+            "hover_out" => fade(hover_out),
+            "press_in" => spring(motion.press),
+            "press_release" => spring(motion.press_release),
+            "toggle" => spring(motion.toggle),
+            "knob_lift" => spring(motion.knob_lift),
+            "selection" => spring(motion.selection),
+            "morph_open" => spring(motion.morph_open),
+            "morph_close" => spring(motion.morph_close),
+            "menu_in" => fade(menu_in),
+            "menu_out" => fade(menu_out),
+            "sheet" => spring(motion.sheet),
+            "overview" => spring(motion.overview),
+            "layout" => spring(motion.layout),
+            "tooltip_fade" => fade(motion.tooltip.fade),
+            "bounce_click" => spring(motion.bounce_click),
+            _ => return None,
+        })
+    });
+    table.reduce = ReduceMotion {
+        enabled: reduce_motion,
+        duration_scale: motion.reduce_duration_scale,
+        crossfade: motion.reduce_cross_fade,
+    };
+    table.bounce_scale = motion.bounce_click_scale;
+    table.tooltip_delay = motion.tooltip.delay;
+    table
+}
+
+#[cfg(test)]
+mod tests {
+    use axion_anim::MotionToken;
+
+    use super::*;
+
+    #[test]
+    fn every_motion_token_comes_from_config() {
+        let mut config = Config::default();
+        config.motion.sheet = SpringToken::new(0.9, 0.1);
+        config.motion.hover.fade_out = 0.3;
+        let kit = KitTheme::from_config(&config, Scheme::Light);
+        assert_eq!(kit.motion.resolve(MotionToken::Sheet), AnimMotion::spring(0.9, 0.1));
+        assert_eq!(kit.motion.resolve(MotionToken::HoverOut), AnimMotion::linear(0.3));
+        assert_eq!(kit.motion.tooltip_delay, config.motion.tooltip.delay);
+        // Every token key is mapped (the lookup returns None only for unknown keys).
+        for token in MotionToken::ALL {
+            let table = motion_table(&config.motion, false);
+            assert!(
+                matches!(table.resolve(token), AnimMotion::Spring(_) | AnimMotion::Linear { .. }),
+                "{token:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reduce_motion_comes_from_accessibility() {
+        let mut config = Config::default();
+        config.preferences.accessibility.reduce_motion = true;
+        let kit = KitTheme::from_config(&config, Scheme::Dark);
+        assert!(!kit.motion.moves());
+        assert_eq!(kit.motion.reduce.crossfade, config.motion.reduce_cross_fade);
+    }
+
+    #[test]
+    fn text_scale_scales_sizes() {
+        let mut config = Config::default();
+        config.appearance.text_scale = 2.0;
+        let kit = KitTheme::from_config(&config, Scheme::Light);
+        let body = config.theme.text.body;
+        assert_eq!(kit.text_style(TextRole::Body).size, body.size * 2.0);
+        assert!((kit.text_style(TextRole::Body).leading - body.leading * 2.0).abs() < 1e-4);
+    }
+}
