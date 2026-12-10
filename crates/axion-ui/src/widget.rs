@@ -4,9 +4,7 @@ use axion_compositor::glyphon::{self, Attrs, Buffer, Family, FontSystem, Metrics
 use axion_compositor::{Icon, IconWeight, Rect};
 
 use crate::editor::Editor;
-use crate::theme::{GlassLevel, Paint, TextStyle};
-use axion_motion::{Animation, Transaction};
-use glam::Vec2;
+use crate::theme::{Level, Paint, TextStyle};
 
 /// Identifies what a clickable widget does; the app decides what the ids mean.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -18,15 +16,12 @@ pub const CAPSULE: f32 = f32::INFINITY;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Background {
     None,
-    Glass(GlassLevel),
-    /// Glass tinted strongly with a colour (a primary button: still refracts and catches light).
-    TintedGlass(GlassLevel, Paint),
+    /// A solid card (see [`crate::Theme::surface_paint`]).
+    Surface(Level),
+    /// A card filled with a colour (a primary button).
+    Tinted(Level, Paint),
     /// A solid fill with an opacity multiplier.
     Fill(Paint, f32),
-    /// A fill with soft edges (blur radius in logical px) at an opacity: it is full over its
-    /// inside and fades out over its edge. Menus use it as a plate on their glass, so the rows
-    /// read cleanly while the glass at the edges still refracts.
-    Soft(Paint, f32, f32),
 }
 
 /// A drop shadow below a filled widget (black, CSS-like offset and blur).
@@ -150,10 +145,10 @@ pub struct Tooltip {
     pub action: Option<axion_config::Action>,
 }
 
-/// How a glass background is drawn without glass (flat mode). By default a card at the top
-/// level and an inset inside another card.
+/// How a surface background is drawn. By default a card at the top level and an inset inside
+/// another card.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum FlatRole {
+pub enum SurfaceRole {
     #[default]
     Auto,
     /// Nothing: the widget only groups content that lies on the toolbar's surface.
@@ -162,40 +157,6 @@ pub enum FlatRole {
     Field,
     /// A pill raised from a tinted strip (the open tab on the tab strip).
     Raised,
-}
-
-/// A plate that backs a glass widget (a [`Surface`](Widget::backing)): painted by the glass's own
-/// node under the same transform as its glass, so it stays glued to the glass's edge through
-/// swell, drag and drip growth. There is no way to add a plate as a *sibling* of
-/// glass that moves with it; use this (or a plate child inside the glass).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Backing {
-    /// A soft-edged plate under text (a menu's), `blur` logical px of softness.
-    Soft { paint: Paint, opacity: f32, blur: f32 },
-    /// A solid card with the glass's shape (a sheet under a popup, a calm card behind glass).
-    Card { paint: Paint, opacity: f32 },
-}
-
-/// How far apart the members of a merge group still connect (logical px, from the config).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Fillet {
-    /// `glass.group_fillet`: buttons and tabs declared a group.
-    Group,
-    /// `glass.bridge_fillet`: a popover and the glass it flows out of.
-    Bridge,
-    /// `glass.lens_fillet`: a held knob's lens and its track.
-    Lens,
-    /// An explicit radius (tests and examples; app code uses the config keys).
-    Px(f32),
-}
-
-/// A set of glass shapes that are allowed to flow into each other: popover and anchor, a
-/// sheet and the glass it opens from, a knob lens and its track, a dragged tab and its bar.
-/// Everything not in one group stays separate. Made by `Ui::new_merge_group`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MergeGroup {
-    pub id: u32,
-    pub fillet: Fillet,
 }
 
 pub struct Widget {
@@ -207,85 +168,25 @@ pub struct Widget {
     /// Makes the widget clickable.
     pub action: Option<ActionId>,
     pub enabled: bool,
-    /// Shows the hover/press highlight over the widget. Off for backdrops (a modal sheet's
-    /// dimmed window): their highlight would cover the whole window and flash it whenever the
-    /// pointer crosses a gap between the sheet's rows.
-    pub feedback: bool,
     /// Draws the widget in its "on" state (e.g. the sidebar toggle while the sidebar is open).
     pub selected: bool,
-    /// Fades the widget and everything inside it (0–1); glass loses blur, tint and light.
+    /// Fades the widget and everything inside it (0–1).
     pub opacity: f32,
-    /// An icon's clockwise rotation in degrees (a chevron turning as a section folds).
+    /// An icon's clockwise rotation in degrees (a chevron of a folded section).
     pub rotation: f32,
-    /// Effect: scales the widget and everything in it about its centre (SwiftUI `scaleEffect`).
-    /// Animated like the other effects when the widget [`participates`](Widget::participates).
-    pub scale: f32,
-    /// Effect: moves the widget and everything in it (logical px, SwiftUI `offset`).
-    pub offset: Vec2,
-    /// Effect: turns the positions of everything in the widget about its centre (degrees,
-    /// clockwise; SwiftUI `rotationEffect`). Boxes stay axis-aligned: the compositor has no
-    /// rotated quads.
-    pub spin: f32,
-    /// Implicit animation (SwiftUI `.animation(_, value:)`): the animation and the hash of the
-    /// value; the widget's effects, layout frame and background paint animate with it when the
-    /// hash differs from the one the node last saw.
-    pub(crate) implicit: Option<(Animation, u64)>,
-    /// Takes part in animation under the ambient transaction (`Ui::with_animation`) without an
-    /// implicit animation of its own.
-    pub(crate) animates: bool,
-    /// The ambient transaction when the widget was added, kept until the next layout applies it.
-    pub(crate) tx: Option<Transaction>,
-    /// Draws the widget's own background (glass, fill, shadow) in this rectangle (absolute,
-    /// logical px) instead of its layout frame — for animating glass without relayout.
-    pub visual_frame: Option<Rect>,
-    /// Glass drawn in its own level's pass (so it flows into that level's glass) but tinted
-    /// as densely as this level: popovers that grow out of thin bar glass and carry text.
-    pub glass_density: Option<GlassLevel>,
-    /// A glass control without an action of its own (the pill around a slider) that is tinted
-    /// like the glass buttons beside it, so a row of controls over a video reads as one.
-    pub button_tint: bool,
-    /// Pressing this glass (a long element: the address field, a tab) only grows it a little
-    /// where it stands: it does not follow the pointer (iPadOS long press).
-    pub press_in_place: bool,
-    /// A backing plate glued to this glass (see [`Backing`]); drawn in glass mode only (flat
-    /// mode paints the card itself).
-    pub backing: Option<Backing>,
-    /// The merge group of this glass (see [`MergeGroup`]). Glass only ever connects with the
-    /// other members of its own group; with `None` it is a drop of its own, however close its
-    /// neighbours are. Groups are declared with `Ui::new_merge_group`.
-    pub merge_group: Option<MergeGroup>,
-    /// Glass that only joins the other members of its group (a popover's bridge to its bar):
-    /// it lies over their buttons, so the pointer passes through it (its children are still
-    /// hit); it is no surface of its own (see `Ui::glass_at`); and it has no tint of its own,
-    /// so across it the tint blends from the glass it joins.
-    pub bridge: bool,
-    /// How a glass background is drawn in flat mode (see [`FlatRole`]); ignored with glass.
-    pub flat_role: FlatRole,
-    /// Glass that is one element (the toolbar's nav capsule, the address field): pressing any
-    /// button in it turns the whole glass into one lens that swells, follows the pointer,
-    /// carrying all its content along, instead of the button becoming a lens of
-    /// its own.
-    pub press_whole: bool,
-    /// Lights up under the pointer. Off for glass buttons that are pure glass (the media
-    /// player's circles): their only feedback is their lens when pressed.
-    pub hover_fill: bool,
+    /// The solidity of a surface that carries text, whatever its level.
+    pub density: Option<Level>,
+    /// How a surface background is drawn (see [`SurfaceRole`]).
+    pub role: SurfaceRole,
     /// Children are drawn only inside this widget's frame (scrolling lists).
     pub clip: bool,
-    /// A line slider's track thickness at rest (logical px); `None` is the default thin line.
+    /// A line slider's track thickness (logical px); `None` is the default thin line.
     /// The widget's own frame (its height) is what grabs the pointer, not the track.
     pub track: Option<f32>,
-    /// Shown in a glass label after the pointer rests on the widget (see `Ui::hovered_tooltip`).
+    /// Shown in a label after the pointer rests on the widget (see `Ui::hovered_tooltip`).
     pub tooltip: Option<Tooltip>,
     /// The pointer passes through this widget and everything inside it (a tab that is closing).
     pub passthrough: bool,
-    /// This widget is a popup layer (a menu, a popover, a dropdown, a dialog): while it is open
-    /// it covers the glass sheets painted before it (see [`Widget::popup_cover`]). Toasts and
-    /// tooltips are not popups.
-    pub popup: Popup,
-    /// A glass sheet (History, Settings…): while a popup is open over it, it turns into a calm
-    /// solid card (or dims, or stays, by `glass.sheet_under_popup`), and so does the glass
-    /// inside it.
-    pub popup_cover: bool,
     /// Pressing it leaves the keyboard focus where it is (a row of the list under a text field:
     /// the field keeps its caret and the list, which closes with the focus, stays until the click
     /// is done).
@@ -293,22 +194,8 @@ pub struct Widget {
     /// Floats above the bars (a popover's card): never part of the window's own chrome, so a press
     /// on it is never the start of a window move.
     pub overlay: bool,
-    /// Explicit identity (see [`Widget::id`]).
-    pub(crate) state_id: Option<u64>,
     /// Absolute frame in logical pixels, updated by layout.
     pub(crate) frame: Rect,
-}
-
-/// Whether a widget is a popup layer, and if so whether it still counts as open.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Popup {
-    /// Not a popup.
-    #[default]
-    None,
-    /// A popup: it covers the sheets below it while it is shown.
-    Open,
-    /// A popup on its way out: shown still, but the sheets below it already come back.
-    Closing,
 }
 
 impl Widget {
@@ -320,91 +207,23 @@ impl Widget {
             shadow: None,
             action: None,
             enabled: true,
-            feedback: true,
             selected: false,
             opacity: 1.0,
             rotation: 0.0,
-            scale: 1.0,
-            offset: Vec2::ZERO,
-            spin: 0.0,
-            implicit: None,
-            animates: false,
-            tx: None,
-            visual_frame: None,
-            glass_density: None,
-            button_tint: false,
-            press_in_place: false,
-            backing: None,
-            merge_group: None,
-            bridge: false,
-            flat_role: FlatRole::Auto,
-            press_whole: false,
-            hover_fill: true,
+            density: None,
+            role: SurfaceRole::Auto,
             clip: false,
             track: None,
             tooltip: None,
             passthrough: false,
-            popup: Popup::None,
-            popup_cover: false,
             keeps_focus: false,
             overlay: false,
-            state_id: None,
             frame: Rect::default(),
         }
     }
 
-    /// Gives the widget an identity (SwiftUI's `.id`): the animation and gesture state kept for
-    /// it (see [`StateKey`]) follows it across rebuilds of the tree, whatever its position among
-    /// its siblings. Without one, the position among the siblings that have no id is the identity.
-    pub fn id(mut self, key: impl std::hash::Hash) -> Self {
-        let mut h = std::hash::DefaultHasher::new();
-        key.hash(&mut h);
-        self.state_id = Some(std::hash::Hasher::finish(&h));
-        self
-    }
-
-    /// SwiftUI's `.animation(_, value:)`: while `value` is unchanged between rebuilds the widget
-    /// follows the ambient transaction; when it changes, the widget's animatable properties
-    /// (opacity, scale, offset, rotation, layout frame, background paint) and those of its
-    /// subtree that take part animate with `animation`, from where they are, keeping their
-    /// velocity if they were already moving. Needs [`Widget::id`] (or a stable position) so the
-    /// running animation is found again after a rebuild.
-    pub fn animation(mut self, animation: Animation, value: impl std::hash::Hash) -> Self {
-        let mut h = std::hash::DefaultHasher::new();
-        value.hash(&mut h);
-        self.implicit = Some((animation, std::hash::Hasher::finish(&h)));
-        self
-    }
-
-    /// The widget's effect properties animate under the ambient transaction (`Ui::with_animation`),
-    /// as every SwiftUI view's do, without an implicit animation of their own.
-    pub fn animates(mut self) -> Self {
-        self.animates = true;
-        self
-    }
-
-    /// Whether the widget's effect properties are animated (they have a record in the state store).
-    pub fn participates(&self) -> bool {
-        self.implicit.is_some() || self.animates
-    }
-
     pub fn with_opacity(mut self, opacity: f32) -> Self {
         self.opacity = opacity.clamp(0.0, 1.0);
-        self
-    }
-
-    pub fn with_scale_effect(mut self, scale: f32) -> Self {
-        self.scale = scale;
-        self
-    }
-
-    pub fn with_offset_effect(mut self, offset: Vec2) -> Self {
-        self.offset = offset;
-        self
-    }
-
-    pub fn with_rotation_effect(mut self, degrees: f32) -> Self {
-        self.spin = degrees;
         self
     }
 
@@ -491,51 +310,15 @@ impl Widget {
         self
     }
 
-    /// See [`Widget::popup`].
-    pub fn as_popup(mut self) -> Self {
-        self.popup = Popup::Open;
+    /// See [`Widget::density`].
+    pub fn with_density(mut self, level: Level) -> Self {
+        self.density = Some(level);
         self
     }
 
-    /// See [`Widget::popup_cover`].
-    pub fn with_popup_cover(mut self) -> Self {
-        self.popup_cover = true;
-        self
-    }
-
-    /// See [`Widget::button_tint`].
-    pub fn with_button_tint(mut self) -> Self {
-        self.button_tint = true;
-        self
-    }
-
-    /// See [`Widget::glass_density`].
-    pub fn with_glass_density(mut self, level: GlassLevel) -> Self {
-        self.glass_density = Some(level);
-        self
-    }
-
-    /// See [`Widget::press_in_place`].
-    pub fn pressing_in_place(mut self) -> Self {
-        self.press_in_place = true;
-        self
-    }
-
-    /// See [`Widget::backing`].
-    pub fn with_backing(mut self, backing: Backing) -> Self {
-        self.backing = Some(backing);
-        self
-    }
-
-    /// See [`Widget::merge_group`].
-    pub fn with_merge_group(mut self, group: MergeGroup) -> Self {
-        self.merge_group = Some(group);
-        self
-    }
-
-    /// See [`Widget::flat_role`].
-    pub fn with_flat_role(mut self, role: FlatRole) -> Self {
-        self.flat_role = role;
+    /// See [`Widget::role`].
+    pub fn with_role(mut self, role: SurfaceRole) -> Self {
+        self.role = role;
         self
     }
 
@@ -551,31 +334,13 @@ impl Widget {
         self
     }
 
-    /// See [`Widget::bridge`].
-    pub fn as_bridge(mut self) -> Self {
-        self.bridge = true;
-        self
-    }
-
-    /// See [`Widget::press_whole`].
-    pub fn pressed_whole(mut self) -> Self {
-        self.press_whole = true;
-        self
-    }
-
     /// See [`Widget::tooltip`].
     pub fn with_tooltip(mut self, label: &str, action: Option<axion_config::Action>) -> Self {
         self.tooltip = Some(Tooltip { label: label.to_owned(), action });
         self
     }
 
-    /// See [`Widget::hover_fill`].
-    pub fn without_hover_fill(mut self) -> Self {
-        self.hover_fill = false;
-        self
-    }
-
-    /// A line slider's track thickness at rest (logical px); it swells while dragged.
+    /// A line slider's track thickness (logical px).
     pub fn with_track(mut self, thickness: f32) -> Self {
         self.track = Some(thickness.max(1.0));
         self
@@ -598,12 +363,6 @@ impl Widget {
 
     pub fn with_action(mut self, action: ActionId) -> Self {
         self.action = Some(action);
-        self
-    }
-
-    /// Clickable without a hover/press highlight (see [`Widget::feedback`]).
-    pub fn without_feedback(mut self) -> Self {
-        self.feedback = false;
         self
     }
 

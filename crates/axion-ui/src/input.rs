@@ -26,7 +26,7 @@ impl Ui {
                 }
             }
         }
-        let solid = !widget.bridge && widget.background != Background::None
+        let solid = widget.background != Background::None
             || widget.action.is_some()
             || matches!(
                 widget.kind,
@@ -55,34 +55,27 @@ impl Ui {
     }
 
     /// Ends whatever the pointer holds without a click: a slider/toggle drag (it settles where
-    /// it is, springing back), a held button (its glass springs back), a text selection.
-    /// For a button-up that never reached the UI: pointer outside the window, focus lost, Esc,
-    /// the held control hidden or removed. Returns the events of the settled drag.
+    /// it is), a held button, a text selection. For a button-up that never reached the UI:
+    /// pointer outside the window, focus lost, Esc, the held control hidden or removed.
+    /// Returns the events of the settled drag.
     pub fn end_interaction(&mut self) -> Vec<UiEvent> {
         let mut events = Vec::new();
         self.field_select = None;
         if let Some(node) = self.dragging.take() {
-            events.extend(self.release_knob(node));
+            events.extend(self.release_control(node));
         }
         self.pressed = None;
-        if let Some((held, _)) = self.press_anchor.take() {
-            self.release_press(held);
-        }
         events
     }
 
     /// Whether the pointer holds something (a drag or a pressed button).
     pub fn is_holding(&self) -> bool {
-        self.dragging.is_some() || self.pressed.is_some() || self.press_anchor.is_some()
+        self.dragging.is_some() || self.pressed.is_some()
     }
 
     /// Lets go of the held button without a click (the press became a drag of it).
-    /// The held glass (or lens) springs back.
     pub fn cancel_press(&mut self) {
         self.pressed = None;
-        if let Some((held, _)) = self.press_anchor.take() {
-            self.release_press(held);
-        }
     }
 
     /// The button under the pointer, if any.
@@ -132,23 +125,9 @@ impl Ui {
                 self.pointer = Some(p);
                 if let Some(node) = self.dragging {
                     if self.is_toggle(node) || self.is_segmented(node) {
-                        let travel = if self.is_toggle(node) {
-                            self.toggle_travel(node)
-                        } else {
-                            self.segment_travel(node)
-                        };
-                        if let Some(knob) = self.knob_get_mut(node) {
-                            knob.drag_to(p.x, travel);
-                        }
+                        self.drag_held(node, p.x);
                     } else {
                         events.extend(self.slide_to(node, p));
-                        // Dragged: the knob is under the pointer, not on its way there.
-                        if let Some(value) = self.slider_value(node)
-                            && let Some(knob) = self.knob_get_mut(node)
-                        {
-                            knob.follow = true;
-                            knob.pos.snap(value);
-                        }
                     }
                     return (true, events);
                 }
@@ -161,38 +140,23 @@ impl Ui {
                     }
                     return (true, events);
                 }
-                self.pull_glass(p);
                 let hit = self.hit(p);
-                let before = self.hover;
                 self.hover = hit.and_then(|n| self.actionable(n));
-                if self.hover != before && self.pressed.is_none() {
-                    if let Some(old) = before {
-                        self.unhover_glass(old);
-                    }
-                    if let Some(new) = self.hover {
-                        self.hover_glass(new);
-                    }
-                }
                 hit.is_some() || self.pressed.is_some()
             }
             UiInput::PointerLeave => {
                 self.pointer = None;
-                if let Some(old) = self.hover.take() {
-                    self.unhover_glass(old);
-                }
+                self.hover = None;
                 false
             }
             UiInput::PointerDown => self.pointer_down(&mut events),
             UiInput::PointerUp => {
                 self.field_select = None;
                 if let Some(node) = self.dragging.take() {
-                    events.extend(self.release_knob(node));
+                    events.extend(self.release_control(node));
                     return (true, events);
                 }
                 let pressed = self.pressed.take();
-                if let Some((held, _)) = self.press_anchor.take() {
-                    self.release_press(held);
-                }
                 if let (Some(node), Some(p)) = (pressed, self.pointer)
                     && self.hit(p).and_then(|n| self.actionable(n)) == Some(node)
                     && let Some(action) = self.widget(node).and_then(|w| w.action)
@@ -231,21 +195,17 @@ impl Ui {
                 // Decided on release: a tap flips it, a drag puts it where the knob is let go.
                 let pos = if *on { 1.0 } else { 0.0 };
                 events.extend(self.blur());
-                self.knob(hit, pos).press(p.x);
-                self.dragging = Some(hit);
+                self.hold(hit, pos, p.x);
                 return true;
             }
             Some(WidgetKind::Segmented { selected }) => {
                 let pos = self.segment_pos(hit, *selected);
                 events.extend(self.blur());
-                self.knob(hit, pos).press(p.x);
-                self.dragging = Some(hit);
+                self.hold(hit, pos, p.x);
                 return true;
             }
-            Some(WidgetKind::Slider { value, .. }) => {
-                let value = *value;
+            Some(WidgetKind::Slider { .. }) => {
                 events.extend(self.blur());
-                self.knob(hit, value).press(p.x);
                 self.dragging = Some(hit);
                 events.extend(self.slide_to(hit, p));
                 return true;
@@ -289,11 +249,6 @@ impl Ui {
             events.extend(self.blur());
         }
         self.pressed = self.actionable(hit);
-        // A field takes the press for its caret and selection: its glass stays put.
-        if let Some((held, lens)) = self.pressed.filter(|_| !is_field).and_then(|n| self.press_target(n)) {
-            self.press_glass(held, lens);
-            self.press_anchor = Some((held, p));
-        }
         true
     }
 

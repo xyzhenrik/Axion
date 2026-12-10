@@ -1,119 +1,15 @@
-//! Building and editing the widget tree: add/remove, content setters, merge groups.
-
-use axion_motion::Transaction;
+//! Building and editing the widget tree: add/remove, content setters.
 
 use super::*;
-use crate::motion::{Anim, Prop};
 
 impl Ui {
     // ---- building ----
 
-    pub fn add(&mut self, parent: NodeId, mut widget: Widget, style: Style) -> NodeId {
-        self.stamp_transaction(&mut widget);
-        let (popup, sheet) = (widget.popup != Popup::None, widget.popup_cover);
+    pub fn add(&mut self, parent: NodeId, widget: Widget, style: Style) -> NodeId {
         let node = self.tree.new_leaf_with_context(style, widget).unwrap_or_else(|_| unreachable!());
         let _ = self.tree.add_child(parent, node);
-        self.state.invalidate();
-        if popup {
-            self.popups.push(node);
-        }
-        if sheet {
-            self.sheets.push(node);
-        }
         self.needs_layout = true;
         node
-    }
-
-    /// Marks a popup layer open or closing (see [`Widget::popup`]): a closing popup no longer
-    /// covers the glass sheets under it, so they turn back while it still flows out.
-    pub fn set_popup(&mut self, node: NodeId, state: Popup) {
-        if let Some(widget) = self.tree.get_node_context_mut(node) {
-            widget.popup = state;
-            if state != Popup::None && !self.popups.contains(&node) {
-                self.popups.push(node);
-            }
-        }
-    }
-
-    /// Whether `node` and all its ancestors are shown.
-    pub(crate) fn is_shown(&self, node: NodeId) -> bool {
-        let mut at = Some(node);
-        while let Some(n) = at {
-            if !self.is_visible(n) {
-                return false;
-            }
-            at = self.tree.parent(n);
-        }
-        true
-    }
-
-    /// The child indices from the root down to `node`: paint order within the tree.
-    pub(crate) fn paint_path(&self, node: NodeId) -> Vec<usize> {
-        let mut path = Vec::new();
-        let mut at = node;
-        while let Some(parent) = self.tree.parent(at) {
-            path.push(
-                self.tree.children(parent).unwrap_or_default().iter().position(|&c| c == at).unwrap_or(0),
-            );
-            at = parent;
-        }
-        path.reverse();
-        path
-    }
-
-    /// Points each glass sheet's cover at 1 while a popup is open over it, and 0 otherwise, and
-    /// (the springs are stepped with the rest of the state store, see the `cover` module).
-    pub(crate) fn update_covers(&mut self) {
-        let config = self.theme.config();
-        let ms = config.glass.sheet_cover_ms.max(0.0);
-        let snap = config.glass.reduce_motion || ms <= 0.0;
-        let enabled = config.glass.sheet_under_popup != axion_config::SheetUnderPopup::Keep;
-        let tx = if snap { Transaction::disabled() } else { self.tx(Anim::Cover, Prop::Layout) };
-        let tree = &self.tree;
-        self.popups.retain(|&n| tree.get_node_context(n).is_some());
-        self.sheets.retain(|&n| tree.get_node_context(n).is_some());
-        let live: Vec<LivePopup> = if enabled && !self.sheets.is_empty() {
-            self.popups
-                .iter()
-                .filter(|&&n| self.widget(n).is_some_and(|w| w.popup == Popup::Open) && self.is_shown(n))
-                .filter_map(|&n| Some(LivePopup { path: self.paint_path(n), frame: self.widget(n)?.frame }))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let mut targets = Vec::with_capacity(self.sheets.len());
-        for &sheet in &self.sheets {
-            let shown = self.is_shown(sheet);
-            let covered = shown
-                && !live.is_empty()
-                && self
-                    .widget(sheet)
-                    .is_some_and(|w| cover::covering(&self.paint_path(sheet), w.frame, &live) > 0);
-            targets.push((sheet, shown, covered));
-        }
-        for (sheet, shown, covered) in targets {
-            if shown {
-                self.set_cover(sheet, covered, &tx);
-            } else {
-                // A sheet that was closed starts as glass the next time it opens.
-                self.forget_cover(sheet);
-            }
-        }
-        let gone: Vec<NodeId> =
-            self.state.cover_nodes().into_iter().filter(|n| !self.sheets.contains(n)).collect();
-        for node in gone {
-            self.forget_cover(node);
-        }
-    }
-
-    /// Whether a sheet is still turning into a solid card or back (so frames keep coming).
-    pub fn covers_moving(&self) -> bool {
-        self.state.covers_moving()
-    }
-
-    /// How far the glass sheet `node` has turned into a solid card under a popup (0 glass, 1 solid).
-    pub fn sheet_cover(&self, node: NodeId) -> f32 {
-        self.cover_amount(node)
     }
 
     pub fn add_label(&mut self, parent: NodeId, text: &str, style: TextStyle, layout: Style) -> NodeId {
@@ -167,16 +63,13 @@ impl Ui {
             }
             if self.dragging == Some(n) {
                 self.dragging = None;
-            }
-            if self.press_anchor.is_some_and(|(held, _)| held == n) {
-                self.press_anchor = None;
+                self.held = None;
             }
             if self.field_select.is_some_and(|(f, _)| f == n) {
                 self.field_select = None;
             }
             let _ = self.tree.remove(n);
         }
-        self.state.invalidate();
         self.needs_layout = true;
     }
 
@@ -184,7 +77,6 @@ impl Ui {
     /// are dropped from the list stay alive; remove them with [`Ui::remove`].
     pub fn set_children(&mut self, node: NodeId, children: &[NodeId]) {
         let _ = self.tree.set_children(node, children);
-        self.state.invalidate();
         self.needs_layout = true;
     }
 
@@ -258,8 +150,7 @@ impl Ui {
             if !visible && self.is_holding() {
                 // A hidden control can't receive its button-up: it lets go now.
                 let below = self.descendants(node);
-                let held =
-                    self.dragging.into_iter().chain(self.pressed).chain(self.press_anchor.map(|(g, _)| g));
+                let held = self.dragging.into_iter().chain(self.pressed);
                 if held.into_iter().any(|h| below.contains(&h)) {
                     self.end_interaction();
                 }
@@ -385,15 +276,6 @@ impl Ui {
         }
     }
 
-    /// Declares where a claiming node ends up (`None` once it is leaving), so others keep clear
-    /// of the whole area while it still grows or shrinks.
-    pub fn set_claim_target(&mut self, node: NodeId, target: Option<Rect>) {
-        match target {
-            Some(r) => self.claim_targets.insert(node, r),
-            None => self.claim_targets.remove(&node),
-        };
-    }
-
     /// The frames (as drawn now, logical px) of every shown node that claimed space, except
     /// `except` and their descendants' owners.
     pub fn claimed_areas(&self, except: &[NodeId]) -> Vec<Rect> {
@@ -402,53 +284,15 @@ impl Ui {
             .filter(|n| !except.contains(n) && self.is_visible(**n))
             .filter_map(|&n| {
                 let w = self.widget(n)?;
-                let mut r = w.visual_frame.unwrap_or(w.frame);
-                if let Some(t) = self.claim_targets.get(&n) {
-                    let lo = r.origin.min(t.origin);
-                    let hi = (r.origin + r.size).max(t.origin + t.size);
-                    r = Rect { origin: lo, size: hi - lo };
-                }
+                let r = w.frame;
                 (r.size.x > 1.0 && r.size.y > 1.0 && w.opacity > 0.01).then_some(r)
             })
             .collect()
     }
 
-    /// Declares a new merge group: glass widgets that carry it (`Widget::merge_group`) flow into
-    /// each other within `fillet`, and into nothing else. Members must lie in the same glass
-    /// pass (same plane, nesting depth, level and fade) to connect; see `merge_violations`.
-    pub fn new_merge_group(&mut self, fillet: Fillet) -> MergeGroup {
-        self.last_group += 1;
-        MergeGroup { id: self.last_group, fillet }
-    }
-
-    /// Puts `node`'s glass into `group` (or takes it out of its group).
-    pub fn set_merge_group(&mut self, node: NodeId, group: Option<MergeGroup>) {
+    pub fn set_opacity(&mut self, node: NodeId, opacity: f32) {
         if let Some(w) = self.tree.get_node_context_mut(node) {
-            w.merge_group = group;
-        }
-    }
-
-    /// The merge group of `node`'s glass.
-    pub fn merge_group(&self, node: NodeId) -> Option<MergeGroup> {
-        self.widget(node).and_then(|w| w.merge_group)
-    }
-
-    /// The group's shape-level form for painting (physical px; flat mode: no fillet at all).
-    pub(crate) fn shape_group(&self, widget: &Widget) -> Option<axion_compositor::MergeGroup> {
-        let group = widget.merge_group?;
-        let glass = &self.theme.config().glass;
-        let fillet = match group.fillet {
-            Fillet::Group => glass.group_fillet(),
-            Fillet::Bridge => glass.bridge_fillet(),
-            Fillet::Lens => glass.lens_fillet(),
-            Fillet::Px(px) => px,
-        };
-        Some(axion_compositor::MergeGroup { id: group.id, fillet: fillet * self.scale })
-    }
-
-    pub fn set_visual_frame(&mut self, node: NodeId, frame: Option<Rect>) {
-        if let Some(w) = self.tree.get_node_context_mut(node) {
-            w.visual_frame = frame;
+            w.opacity = opacity.clamp(0.0, 1.0);
         }
     }
 

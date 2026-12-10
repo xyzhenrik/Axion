@@ -1,6 +1,6 @@
 [package]
 name = "axion-ui"
-description = "Retained UI tree for Axion: layout, text, hit-testing, focus, glass widgets"
+description = "Retained UI tree for Axion: layout, text, hit-testing, focus, widgets"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
