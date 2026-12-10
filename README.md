@@ -2,7 +2,7 @@
 
 # Axion
 
-**A Liquid Glass web browser for Linux, modelled on iPadOS Safari - built in Rust on Chromium (CEF).**
+**A web browser for Linux - built in Rust on Chromium (CEF).**
 
 [![License](https://img.shields.io/badge/license-see%20LICENSE-blue)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-stable%20%7C%202024%20edition-orange?logo=rust)](https://www.rust-lang.org/)
@@ -23,16 +23,15 @@
 
 ---
 
-Axion is a desktop browser that takes the calm, touch-friendly layout of Safari on iPadOS 26 - a
-sidebar, a compact tab bar, a tab overview grid - and renders it with **real Liquid Glass**:
-translucent, refractive, physically animated material that bends and tints the web page behind it.
-It runs the Chromium engine (through the Chromium Embedded Framework) and ships with built-in
-content blocking on par with the best privacy browsers, memory controls for people with many tabs,
-and its own media player.
+Axion is a desktop browser with a sidebar, a compact tab bar and a tab overview grid. It runs the
+Chromium engine (through the Chromium Embedded Framework) and ships with built-in content blocking
+on par with the best privacy browsers, memory controls for people with many tabs, and its own media
+player.
 
 Everything is drawn by Axion itself on the GPU with [wgpu](https://wgpu.rs/): web pages arrive as
-textures, and the interface, the glass and the page are composited in a single frame, so glass
-genuinely refracts whatever is underneath it.
+textures, and the interface and the page are composited in a single frame. The interface is
+currently plain and static; it is being rebuilt, modelled on macOS (Safari for the browser chrome,
+System Settings for the settings).
 
 > [!NOTE]
 > Axion is in **early development** (version 0.x). It is usable day to day on the author's machine,
@@ -42,34 +41,26 @@ genuinely refracts whatever is underneath it.
 
 ### Interface
 
-- **Liquid Glass** - the toolbar, tab bar, sidebar, menus, popovers and sheets are glass. Shapes are
-  signed distance fields, so neighbouring shapes merge like drops and split again, and spring back
-  with real physics. The material refracts and disperses the content
-  beneath it, blurs it, adds a specular rim and adapts its tint for legibility on any backdrop.
-- **Flat mode** - one switch turns glass into solid cards with a border and a soft shadow, skipping
-  the glass passes entirely. Same layout, much lighter on weak GPUs. "Reduce Transparency" and
-  "Reduce Motion" settings degrade the effects gracefully.
-- **Safari-style layout** - choose a *separate* tab row below the address bar or a *compact* single
-  row where the current tab holds the address. The sidebar can dock next to the page or float over it
-  (and then refracts it). The page is a rounded card; the chrome flips between light and dark to
-  match the page's top edge.
+- **Layout** - choose a *separate* tab row below the address bar or a *compact* single row where the
+  current tab holds the address. The sidebar can dock next to the page or float over it. The chrome
+  can flip between light and dark to match the page.
 - **Tab overview** - a grid of live tab thumbnails with a Private / tabs switch and search.
 - **Tab groups and tab search** - name and colour groups of tabs (right-click a tab); they show in
   the sidebar, the tab bar and the overview, fold away, and come back after a restart.
   `Ctrl+Shift+A` searches open tabs by title, address or group.
 - **Command palette** - `Ctrl+K` finds any action by name and shows its shortcut.
-- **Link preview** - a small glass bubble shows where the link under the pointer leads.
+- **Link preview** - a small bubble shows where the link under the pointer leads.
 - **Sidebar** - tab groups, a locked *Private* section, Bookmarks, Reading List, History, Playlist,
   Downloads and Passwords, plus the account switcher at the bottom.
 - **Start page** - clock and greeting, search field, your top sites, Shields statistics (trackers
   blocked, bandwidth and time saved) and your own backgrounds, including animated and **video live
   wallpapers**.
 - **Context menus**, address-bar suggestions, find on page, page zoom (remembered per site), share,
-  downloads popover and a glass toast/alert system - all native Axion UI, not web content.
+  downloads popover, toasts and alerts - all native Axion UI, not web content.
 - **Light, dark or automatic** theme, accent colours, text scale, icon weight and corner radius.
 - **English and German** interface.
-- **First-run tour** - a five-step introduction that lets you pick language, theme, accent, tab bar
-  style, sidebar mode and glass level with a live preview (replayable from Settings).
+- **First-run tour** - a short introduction that lets you pick language, theme, accent, tab bar
+  style and sidebar mode (replayable from Settings).
 
 ### Privacy and security
 
@@ -106,7 +97,7 @@ genuinely refracts whatever is underneath it.
 
 ### Media
 
-- **Own media player** - when a video goes fullscreen, Axion's glass controls take over: play/pause,
+- **Own media player** - when a video goes fullscreen, Axion's controls take over: play/pause,
   seek, volume, speed, captions, Picture-in-Picture, and keyboard control (`Space`, `J`/`K`/`L`,
   `M`, `F`, `C`, `<`/`>`...).
 - **Picture-in-Picture** window and **MPRIS** integration (media keys, desktop media widgets).
@@ -144,7 +135,7 @@ genuinely refracts whatever is underneath it.
 
 ## Screenshots
 
-_New screenshots follow with the Liquid Glass revamp._
+_New screenshots follow with the interface rebuild._
 
 ## Documentation
 
@@ -161,7 +152,7 @@ User documentation lives in [`docs/`](docs/README.md):
   [reading and translation](docs/features/reading-and-translation.md),
   [Chrome extensions](docs/features/extensions.md),
   [site permissions](docs/features/site-permissions.md),
-  [appearance](docs/features/appearance-and-glass.md),
+  [appearance](docs/features/appearance.md),
   [hardware acceleration](docs/features/hardware-acceleration.md), [updates](docs/features/updates.md).
 - [Configuration files](docs/configuration.md) and [Troubleshooting](docs/troubleshooting.md).
 
@@ -283,9 +274,6 @@ search_url = "https://duckduckgo.com/?q={}"
 theme = "dark"               # "light" | "dark" | "auto"
 accent = "#F2742B"
 
-[glass]
-style = "liquid"             # "liquid" | "flat"
-
 [layout]
 tab_bar = "separate"         # "separate" | "compact"
 float_sidebar = true
@@ -353,9 +341,7 @@ non-rendering crates (`engine`, `shields`, `tabs`, `store`, `config`, `accounts`
 |---|---|
 | `axion-app` | The `axion` binary: window, input routing, tabs, chrome (bar and sidebar), settings, player, playlist, wiring. |
 | `axion-engine` | `Engine` trait and the Chromium (CEF) backend: off-screen rendering, dma-buf frames, input, popups, downloads, DevTools. |
-| `axion-compositor` | Builds a frame from layers (page textures, glass, quads, text, icons) and the luminance probe. |
-| `axion-liquid` | Liquid Glass (vendored from liquid-rust): squircle SDF glass, refraction, blur pyramid, springs, WGSL shaders. |
-| `axion-physics` | Springs, drag and fling, rubber-banding, gesture-to-motion mapping. |
+| `axion-compositor` | Builds a frame from layers (page textures, quads, text, icons) and measures the page's colour. |
 | `axion-ui` | Retained widget tree, `taffy` layout, `glyphon` text, hit-testing, focus and editing. |
 | `axion-config` | Settings schema with design-token defaults, TOML load/save, live reload, keymap. |
 | `axion-shields` | `adblock-rust` engine, filter-list cache, popup/redirect/cookie policy, tracking parameters. |
@@ -373,18 +359,15 @@ non-rendering crates (`engine`, `shields`, `tabs`, `store`, `config`, `accounts`
 | `axion-update` | Release checks (GitHub or a manifest), checksum verification, AppImage and Git updates. |
 
 **Rendering model.** CEF renders each visible tab off-screen and hands frames over as dma-buf
-textures (or CPU buffers as a fallback). The compositor draws an ordered list of layers; every glass
-layer samples the *already-rendered layers beneath it*, which is why glass refracts both page
-content and other UI. Glass shapes are signed distance fields merged with a smooth minimum; the
-refraction offset comes from the field's gradient and a lens height profile, with chromatic
-dispersion, a downsampled blur, rim light and a backdrop-adaptive tint.
+textures (or CPU buffers as a fallback). The compositor draws an ordered list of layers: textures
+and content (rounded rectangles, text and icons).
 
 ## Status and roadmap
 
 Axion is **early alpha**. What works today:
 
 - The full browsing chrome (tabs, address bar, sidebar, tab overview, menus, find,
-  zoom, downloads, settings) in Liquid Glass and flat modes, light and dark.
+  zoom, downloads, settings), light and dark.
 - Shields, per-site settings, private tabs, accounts, the password manager, bookmarks, history,
   session restore, the start page with backgrounds, DevTools.
 - Tab freezing and discarding with a memory budget.
@@ -462,6 +445,6 @@ Brave's [adblock-rust](https://github.com/brave/adblock-rust),
 (Apache-2.0), the [Phosphor](https://phosphoricons.com) icons (MIT, see [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES))
 and the wider Rust ecosystem.
 
-Axion's design is inspired by Apple's Safari on iPadOS, but it contains **no Apple assets, code or
+Axion's design is inspired by Apple's Safari, but it contains **no Apple assets, code or
 branding**. Safari is a trademark of Apple Inc. Axion is an independent project and is not
 affiliated with, endorsed by or sponsored by Apple Inc., Google LLC or Brave Software, Inc.

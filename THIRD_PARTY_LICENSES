@@ -65,10 +65,3 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-Liquid Glass shader techniques (crates/axion-liquid, see crates/axion-liquid/NOTICE)
--------------------------------------------------------------------------------------
-Formulas and parameter ideas for the Fresnel edge band, glint, dual-surface refraction, lens
-magnification and contact shadow were re-derived (not copied) from iyinchao/liquid-glass-studio
-(MIT, (c) 2024 Charles Yin), ybouane/liquidglass (MIT per its README) and
-whynotmake-it/flutter_liquid_glass (Apache-2.0, (c) Tim Lehmann).

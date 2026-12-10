@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Changed
+
+- The interface is plain and static: all glass, visual effects (including hover and press effects),
+  animations and physics are gone, ahead of a rebuild modelled on macOS. Popovers, menus and sheets
+  appear at once on solid surfaces; switches and sliders change instantly.
+
+### Removed
+
+- The Liquid Glass settings page, the glass/flat choice, Reduce Motion / Reduce Transparency, the
+  tab-closing animation, the scrolling Now Playing title and the welcome tour's glass step.
+- The `[glass]` and `[motion]` config sections and the related keys. Older config files still load.
+
 ### New
 - **Tab hand-off between windows**: a tab dragged out of its window keeps its address, title, back/forward history, scroll position, zoom, pinned and muted state. Dropped on another Axion window of the account it is adopted there at the drop position (dropped back on its own window it just reorders); dropped on nothing it opens in a new window with that state. The source tab closes only after the receiver acknowledged, so a failed hand-off never loses or duplicates a tab. The page reloads (restored, not moved live); needs X11/XWayland drops. Config: `tabs.drag_handoff*`.
 - **Internal pages and managers**: a task manager (Shift+Esc, `axion://tasks/`) with memory and CPU per
