@@ -15,7 +15,7 @@ pub struct Color {
 /// The accent colours from the design system ("Foundations"): Settings › Appearance offers
 /// them as the accent, and accounts use them for their avatars.
 pub const ACCENT_SWATCHES: [Color; 6] = [
-    Color::rgb(0x2E6BFF),
+    Color::rgb(0x0088FF),
     Color::rgb(0x5B5BF0),
     Color::rgb(0xE2457A),
     Color::rgb(0xF2742B),

@@ -38,7 +38,7 @@ pub fn load_config(paths: &ConfigPaths) -> Result<Config, ConfigError> {
         .and_then(toml::Value::as_table)
         .is_some_and(|a| a.contains_key("icon_weight_light") || a.contains_key("icon_weight_dark"));
     let mut user = user;
-    drop_removed_keys(&mut user);
+    drop_removed_keys(&mut user)?;
     let mut merged = toml::Table::try_from(Config::default())?;
     merge(&mut merged, user);
     // Round-trip through text so errors (wrong types, unknown keys) carry the file's name.
@@ -49,9 +49,13 @@ pub fn load_config(paths: &ConfigPaths) -> Result<Config, ConfigError> {
     Ok(config)
 }
 
-/// Whole sections that no longer exist (the effects and animations): a file that still
-/// has them keeps loading and they are dropped (the next save no longer writes them).
-const REMOVED_SECTIONS: &[&str] = &["glass", "motion"];
+/// Token sections whose unknown keys are dropped with a warning instead of refusing the file:
+/// the old effects and animation settings lived under some of these names, and tokens come and
+/// go while the interface is rebuilt. The next save no longer writes them.
+const TOKEN_SECTIONS: &[&str] = &["glass", "motion", "theme", "controls", "notifications"];
+
+/// Old `[glass]` switches that live on under `[preferences.accessibility]`.
+const MOVED_TO_ACCESSIBILITY: &[&str] = &["reduce_transparency", "reduce_motion", "increase_contrast"];
 
 /// Single keys that no longer exist, as `(section, key)`.
 const REMOVED_KEYS: &[(&str, &str)] = &[
@@ -68,14 +72,22 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
 /// Renamed keys, as `(section, old, new)`.
 const RENAMED_KEYS: &[(&str, &str, &str)] = &[("home", "glass_ground", "neutral_ground")];
 
-/// Drops removed sections and keys and renames renamed ones.
-fn drop_removed_keys(user: &mut toml::Table) {
-    for section in REMOVED_SECTIONS {
-        user.remove(*section);
+/// Drops removed keys, moves moved ones and renames renamed ones.
+fn drop_removed_keys(user: &mut toml::Table) -> Result<(), ConfigError> {
+    move_accessibility_switches(user);
+    let defaults = toml::Table::try_from(Config::default())?;
+    for section in TOKEN_SECTIONS {
+        if let Some(table) = user.get_mut(*section).and_then(toml::Value::as_table_mut)
+            && let Some(known) = defaults.get(*section).and_then(toml::Value::as_table)
+        {
+            drop_unknown_keys(table, known, section);
+        }
     }
     for (section, key) in REMOVED_KEYS {
-        if let Some(table) = user.get_mut(*section).and_then(toml::Value::as_table_mut) {
-            table.remove(*key);
+        if let Some(table) = user.get_mut(*section).and_then(toml::Value::as_table_mut)
+            && table.remove(*key).is_some()
+        {
+            tracing::warn!("ignoring the removed setting {section}.{key}");
         }
     }
     for (section, old, new) in RENAMED_KEYS {
@@ -84,6 +96,46 @@ fn drop_removed_keys(user: &mut toml::Table) {
         {
             table.entry(*new).or_insert(value);
         }
+    }
+    Ok(())
+}
+
+/// Removes (and reports) every key of `user` that the defaults don't have.
+fn drop_unknown_keys(user: &mut toml::Table, known: &toml::Table, path: &str) {
+    user.retain(|key, value| {
+        let Some(default) = known.get(key) else {
+            tracing::warn!("ignoring the unknown setting {path}.{key}");
+            return false;
+        };
+        if let (toml::Value::Table(value), toml::Value::Table(default)) = (value, default) {
+            drop_unknown_keys(value, default, &format!("{path}.{key}"));
+        }
+        true
+    });
+}
+
+/// The table `name` inside `parent`, created if missing; `None` if the key holds something else.
+fn subtable<'a>(parent: &'a mut toml::Table, name: &str) -> Option<&'a mut toml::Table> {
+    parent.entry(name).or_insert_with(|| toml::Value::Table(toml::Table::new())).as_table_mut()
+}
+
+/// Moves the old accessibility switches of `[glass]` to `[preferences.accessibility]`, unless
+/// the file already sets them there.
+fn move_accessibility_switches(user: &mut toml::Table) {
+    let Some(glass) = user.get_mut("glass").and_then(toml::Value::as_table_mut) else { return };
+    // Only switches that were on matter; off is the default.
+    let on: Vec<&str> = MOVED_TO_ACCESSIBILITY
+        .iter()
+        .copied()
+        .filter(|key| glass.remove(*key).and_then(|v| v.as_bool()) == Some(true))
+        .collect();
+    if on.is_empty() {
+        return;
+    }
+    let Some(preferences) = subtable(user, "preferences") else { return };
+    let Some(accessibility) = subtable(preferences, "accessibility") else { return };
+    for key in on {
+        accessibility.entry(key).or_insert(toml::Value::Boolean(true));
     }
 }
 
@@ -287,7 +339,36 @@ mod tests {
         assert!(!config.home.neutral_ground, "the renamed key keeps its value");
         save_config(&paths, &config).unwrap();
         let text = std::fs::read_to_string(&paths.config).unwrap();
-        assert!(!text.contains("glass") && !text.contains("motion"), "{text}");
+        assert!(!text.contains("[glass") && !text.contains("[motion"), "{text}");
+        assert!(config.preferences.accessibility.reduce_motion, "the old switch moved");
+        assert_eq!(config.glass, crate::Glass::default());
+        assert_eq!(config.motion, crate::Motion::default());
+        std::fs::remove_dir_all(&paths.dir).unwrap();
+    }
+
+    #[test]
+    fn new_tokens_save_and_load_and_unknown_ones_are_ignored() {
+        let paths = ConfigPaths::in_dir(temp_dir("tokens"));
+        let mut config = Config::default();
+        config.glass.style = crate::GlassStyle::Flat;
+        config.glass.amount = 1.0;
+        config.motion.press.bounce = 0.1;
+        config.theme.dark.hues.blue = crate::Color::rgb(0x123456);
+        config.controls.menu.row_height = 26.0;
+        config.notifications.system = crate::SystemNotifications::Never;
+        save_config(&paths, &config).unwrap();
+        assert_eq!(load_config(&paths).unwrap(), config);
+        std::fs::write(
+            &paths.config,
+            "[glass]\nrefraction = 2.0\nblur = 3\ndispersion_old = 1\nmerge_distance = 4\n\
+             bridge_fillet = 4\namount = 0.25\n[controls.menu]\nnot_a_token = 1\n\
+             [theme.dark]\nnot_a_colour = \"#000000\"\n",
+        )
+        .unwrap();
+        let loaded = load_config(&paths).unwrap();
+        assert_eq!(loaded.glass.amount, 0.25);
+        assert_eq!(loaded.theme, Config::default().theme);
+        assert_eq!(loaded.controls, Config::default().controls);
         std::fs::remove_dir_all(&paths.dir).unwrap();
     }
 

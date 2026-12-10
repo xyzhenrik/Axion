@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Color;
+use crate::{Color, Controls, Glass, Motion, Notifications, ThemeTokens};
 
 /// All of Axion's settings. Every section and key is optional in `config.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -12,7 +12,12 @@ pub struct Config {
     pub home: Home,
     pub appearance: Appearance,
     pub colors: Colors,
+    pub theme: ThemeTokens,
+    pub glass: Glass,
+    pub motion: Motion,
+    pub controls: Controls,
     pub radii: Radii,
+    pub notifications: Notifications,
     pub layout: Layout,
     pub privacy: Privacy,
     pub permissions: Permissions,
@@ -648,7 +653,7 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             theme: ThemeMode::Auto,
-            accent: Color::rgb(0x2E6BFF),
+            accent: Color::rgb(0x0088FF),
             destructive: Color::rgb(0xD0362B),
             font_family: "Inter".into(),
             text_scale: 1.0,
@@ -825,6 +830,19 @@ pub struct Layout {
     pub traffic_light_gap: f32,
     /// Gap between the window buttons and the toolbar group next to them.
     pub traffic_light_margin: f32,
+    /// Centre of the first window button, from the window's left and top edges.
+    pub traffic_light_center_x: f32,
+    pub traffic_light_center_y: f32,
+    /// Toolbar content starts this far from the window's edge when the buttons are there.
+    pub traffic_light_content_start: f32,
+    /// Height of a toolbar button group (capsule).
+    pub capsule_height: f32,
+    /// Distance of the capsules from the window's top edge.
+    pub capsule_top: f32,
+    /// Gap between two capsules.
+    pub capsule_gap: f32,
+    /// Width of one icon cell inside a capsule.
+    pub toolbar_cell_width: f32,
     /// Tabs in their own row under the address bar, or in one compact row with it.
     pub tab_bar: TabBarStyle,
     /// Separate tab bar: the row of tabs is hidden while exactly one tab is open and there are
@@ -874,8 +892,8 @@ impl Default for Layout {
     fn default() -> Self {
         Self {
             margin: 8.0,
-            bar_height: 46.0,
-            sidebar_width: 316.0,
+            bar_height: 52.0,
+            sidebar_width: 232.0,
             sidebar: SidebarMode::Auto,
             sidebar_visible: true,
             window_resize_wait: 0.1,
@@ -894,12 +912,19 @@ impl Default for Layout {
             bookmarks_bar: BookmarksBar::Always,
             page_corner_radius: 0.0,
             page_margin: 0.0,
-            window_corner_radius: 14.0,
-            traffic_light_size: 16.0,
+            window_corner_radius: 20.0,
+            traffic_light_size: 14.0,
             traffic_light_glyph: 0.5,
-            traffic_light_ring: 0.0,
-            traffic_light_gap: 8.0,
+            traffic_light_ring: 1.0,
+            traffic_light_gap: 9.0,
             traffic_light_margin: 14.0,
+            traffic_light_center_x: 25.0,
+            traffic_light_center_y: 26.0,
+            traffic_light_content_start: 78.0,
+            capsule_height: 36.0,
+            capsule_top: 7.5,
+            capsule_gap: 8.0,
+            toolbar_cell_width: 36.0,
             tab_bar: TabBarStyle::Separate,
             hide_single_tab_bar: true,
             home_button: true,
@@ -1516,13 +1541,13 @@ impl Default for WindowBehavior {
             decorations: WindowDecorations::Custom,
             controls_side: ControlsSide::Left,
             resize_border_px: 6.0,
-            light_close: Color::rgb(0xEB362F),
-            light_minimize: Color::rgb(0xF9CA47),
-            light_zoom: Color::rgb(0x5BC75A),
-            light_unfocused: Color::rgb(0x9A9A9F),
-            light_close_glyph: Color::rgb(0x6A100D),
-            light_minimize_glyph: Color::rgb(0x705915),
-            light_zoom_glyph: Color::rgb(0x368035),
+            light_close: Color::rgb(0xFF5F57),
+            light_minimize: Color::rgb(0xFEBC2E),
+            light_zoom: Color::rgb(0x28C840),
+            light_unfocused: Color::rgb(0xA7A7A7),
+            light_close_glyph: Color::rgb(0x80302C),
+            light_minimize_glyph: Color::rgb(0x7F5E17),
+            light_zoom_glyph: Color::rgb(0x146420),
             light_glyph: Color::rgb(0xFFFFFF),
         }
     }

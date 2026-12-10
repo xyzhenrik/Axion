@@ -13,6 +13,8 @@ mod preferences;
 mod schema;
 mod security;
 mod store;
+mod theme;
+mod tokens;
 mod watch;
 mod window_state;
 
@@ -24,6 +26,8 @@ pub use preferences::*;
 pub use schema::*;
 pub use security::{HttpsMode, Security};
 pub use store::{ConfigPaths, load_config, load_keymap, save_config};
+pub use theme::*;
+pub use tokens::*;
 pub use watch::{Changed, ConfigWatcher};
 pub use window_state::{MonitorRect, WINDOW_STATE_FILE, WindowState, is_visible};
 

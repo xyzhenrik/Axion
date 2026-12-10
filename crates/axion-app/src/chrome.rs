@@ -5159,11 +5159,12 @@ mod tests {
         chrome.update_lights(&mut ui, Some(zoom), None, true, false);
         assert!((0..3).all(|i| ui.is_visible(chrome.lights[2].glyphs[i])), "glyphs show on all three");
         ui.layout();
-        // The glyph box sits exactly in the middle of its disc, on both axes.
+        // The glyph box sits in the middle of its disc on both axes (the layout rounds to whole
+        // pixels: a 7 px box in a 14 px disc may land half a pixel off).
         for i in 0..3 {
             let disc = ui.frame(chrome.lights[2].discs[i]).center();
             let glyph = ui.frame(chrome.lights[2].glyphs[i]).center();
-            assert!((disc - glyph).abs().max_element() < 0.01, "glyph {i} off centre: {disc:?} vs {glyph:?}");
+            assert!((disc - glyph).abs().max_element() <= 0.5, "glyph {i} off centre: {disc:?} vs {glyph:?}");
         }
         chrome.update_lights(&mut ui, None, None, false, false);
         assert!(!ui.is_visible(chrome.lights[2].glyphs[0]));
