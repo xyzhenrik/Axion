@@ -65,3 +65,10 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+Inter (assets/fonts/InterVariable.ttf)
+--------------------------------------
+
+Axion bundles the Inter typeface, version 4.1 (https://github.com/rsms/inter), unmodified. Its
+licence, the SIL Open Font License 1.1, is in assets/fonts/Inter-OFL.txt.

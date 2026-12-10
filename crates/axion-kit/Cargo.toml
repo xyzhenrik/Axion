@@ -12,8 +12,17 @@ axion-config.workspace = true
 axion-glass.workspace = true
 axion-icons.workspace = true
 glam.workspace = true
+glyphon = "0.12"
+kurbo = "0.13"
 taffy = "0.15"
+tiny-skia = "0.12"
 tracing.workspace = true
+
+[dev-dependencies]
+# The gallery draws through the compositor (a dev-only cycle: the compositor consumes the kit).
+axion-compositor.workspace = true
+image.workspace = true
+wgpu.workspace = true
 
 [[example]]
 name = "gallery"

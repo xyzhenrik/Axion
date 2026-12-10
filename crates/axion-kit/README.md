@@ -115,4 +115,9 @@ ui.row("toolbar", |ui| {
   for popovers and menus. Glass inside glass is a mistake; debug builds stop with a message.
 - **Keyboard:** Tab and Shift-Tab move focus, Space and Enter click, and Esc closes the top
   popover (`.on_dismiss(Msg::Close)`).
-- **Try it:** `cargo run -p axion-kit --example gallery -- --page empty --dump`.
+- **Text** is Inter (bundled, `assets/fonts/`), shaped once by a `TextEngine` that layout and
+  the compositor share: `ui.set_text_measure(Box::new(text.clone()))` with a `SharedText`.
+- **Drawing** is `axion_compositor::kit::KitCompositor::render`: it draws only when something
+  changed, and only the area that changed. An idle window draws nothing.
+- **Try it:** `cargo run -p axion-kit --example gallery -- --page render --capture out.png`
+  (`--dark`, `--flat`, `--reduce-transparency`, `--bench 200`; `AXION_GPU=low` for the iGPU).

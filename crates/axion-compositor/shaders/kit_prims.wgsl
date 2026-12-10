@@ -1,0 +1,130 @@
+// The kit's instanced primitives: filled and stroked rounded rectangles with continuous
+// (superellipse) corners, analytic soft shadows and icon masks, each clipped to a rounded
+// rectangle. Colours are straight sRGB and blend in sRGB space (as macOS and the web do): the
+// target is a linear-format view of the frame.
+
+struct Frame {
+    size: vec2f,
+    _pad: vec2f,
+}
+
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var atlas: texture_2d<f32>;
+@group(0) @binding(2) var atlas_sampler: sampler;
+
+struct Instance {
+    // x, y, width, height (px).
+    @location(0) rect: vec4f,
+    // Straight sRGB colour.
+    @location(1) color: vec4f,
+    // Corner extent (px), superellipse exponent, kind (0 fill, 1 stroke, 2 shadow, 3 icon),
+    // stroke width or shadow sigma (px).
+    @location(2) shape: vec4f,
+    // Icon: atlas texel min, max.
+    @location(3) uv: vec4f,
+    // Clip rectangle min, max (px).
+    @location(4) clip: vec4f,
+    // Clip corner extent (px), exponent, unused, unused.
+    @location(5) clip_shape: vec4f,
+}
+
+struct VsOut {
+    @builtin(position) pos: vec4f,
+    @location(0) p: vec2f,
+    @location(1) @interpolate(flat) rect: vec4f,
+    @location(2) @interpolate(flat) color: vec4f,
+    @location(3) @interpolate(flat) shape: vec4f,
+    @location(4) uv: vec2f,
+    @location(5) @interpolate(flat) clip: vec4f,
+    @location(6) @interpolate(flat) clip_shape: vec4f,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
+    let corner = vec2f(f32(vi & 1u), f32((vi >> 1u) & 1u));
+    let kind = inst.shape.z;
+    // Room for anti-aliasing, the stroke's outer half and the shadow's tail.
+    var pad = 1.0;
+    if kind > 0.5 && kind < 1.5 {
+        pad = 0.5 * inst.shape.w + 1.0;
+    } else if kind > 1.5 && kind < 2.5 {
+        pad = 3.0 * inst.shape.w + 1.0;
+    } else if kind > 2.5 {
+        pad = 0.0;
+    }
+    var lo = inst.rect.xy - vec2f(pad);
+    var hi = inst.rect.xy + inst.rect.zw + vec2f(pad);
+    // Never cover more than the clip.
+    lo = max(lo, inst.clip.xy);
+    hi = max(min(hi, inst.clip.zw), lo);
+    let p = mix(lo, hi, corner);
+    var out: VsOut;
+    out.pos = vec4f(p / frame.size * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), 0.0, 1.0);
+    out.p = p;
+    out.rect = inst.rect;
+    out.color = inst.color;
+    out.shape = inst.shape;
+    let t = (p - inst.rect.xy) / max(inst.rect.zw, vec2f(1e-3));
+    out.uv = mix(inst.uv.xy, inst.uv.zw, t) / vec2f(textureDimensions(atlas));
+    out.clip = inst.clip;
+    out.clip_shape = inst.clip_shape;
+    return out;
+}
+
+// Distance to a rounded box whose corners are superellipses of exponent n with extent r along
+// each edge (n = 2: circular). Divided by the gradient length: a true distance near the edge.
+fn sd_rrect(p: vec2f, half: vec2f, r_in: f32, n: f32) -> f32 {
+    let r = clamp(r_in, 0.0, min(half.x, half.y));
+    let w = abs(p) - (half - vec2f(r));
+    let g = max(w.x, w.y);
+    if g > 0.0 && r > 0.0 {
+        let q = max(w, vec2f(1e-7));
+        if n <= 2.001 {
+            return length(q) - r;
+        }
+        let l = pow(pow(q.x, n) + pow(q.y, n), 1.0 / n);
+        let grad = pow(q / l, vec2f(n - 1.0));
+        return (l - r) / length(grad);
+    }
+    if r <= 0.0 {
+        return length(max(w, vec2f(0.0))) + min(g, 0.0);
+    }
+    return g - r;
+}
+
+fn erf_approx(x: f32) -> f32 {
+    let c = clamp(x, -4.0, 4.0);
+    return tanh(c * (1.1283792 + 0.1003 * c * c));
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4f {
+    let half = 0.5 * in.rect.zw;
+    let centre = in.rect.xy + half;
+    let kind = in.shape.z;
+    var coverage = 1.0;
+    if kind < 2.5 {
+        let d = sd_rrect(in.p - centre, half, in.shape.x, in.shape.y);
+        if kind < 0.5 {
+            coverage = clamp(0.5 - d, 0.0, 1.0);
+        } else if kind < 1.5 {
+            coverage = clamp(0.5 - (abs(d) - 0.5 * in.shape.w), 0.0, 1.0);
+        } else {
+            // A Gaussian-blurred shape: the share of the kernel inside.
+            let sigma = max(in.shape.w, 1e-3);
+            coverage = 0.5 - 0.5 * erf_approx(d / (sigma * 1.4142135));
+        }
+    } else {
+        coverage = textureSampleLevel(atlas, atlas_sampler, in.uv, 0.0).r;
+    }
+    // The rounded clip.
+    let clip_half = 0.5 * (in.clip.zw - in.clip.xy);
+    let clip_centre = in.clip.xy + clip_half;
+    let dc = sd_rrect(in.p - clip_centre, clip_half, in.clip_shape.x, in.clip_shape.y);
+    coverage *= clamp(0.5 - dc, 0.0, 1.0);
+    let a = in.color.a * coverage;
+    if a <= 0.0 {
+        discard;
+    }
+    return vec4f(in.color.rgb, a);
+}

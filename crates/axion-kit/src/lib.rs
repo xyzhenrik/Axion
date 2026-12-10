@@ -17,26 +17,33 @@
 //!   `axion_glass` scenes (see [`draw`] for the compositor contract). Glass inside glass is
 //!   refused ([`Violation::GlassInGlass`]).
 //!
-//! Text shaping, icon rasterising and the compositor are WP-B2; the controls are Phase C.
+//! - Text is shaped with glyphon in the bundled Inter ([`TextEngine`], shared with the
+//!   compositor through [`SharedText`]); icons are rasterised into a mask atlas ([`IconCache`]).
+//!   `axion-compositor`'s `kit` module draws the list.
 
+pub mod atlas;
 pub mod draw;
 mod focus;
+pub mod icons;
 mod input;
 mod key;
 mod layout;
 mod node;
 mod response;
 mod store;
+pub mod text;
 mod theme;
 mod transition;
 mod ui;
 
+pub use atlas::{AtlasSlot, MaskAtlas};
 pub use axion_anim::MotionToken;
 pub use axion_config::{Chord, Modifiers, Scheme};
 pub use axion_glass::Rect;
 pub use axion_icons::{Icon, Weight};
 pub use draw::{DrawList, LAYER_COUNT, Layer, Level, MAX_GLASS_LEVEL, Prim, TextRef};
 pub use focus::KitKeys;
+pub use icons::IconCache;
 pub use input::{Drag, Events, InputEvent, PointerButton};
 pub use key::{IntoKey, KeyHasher, KeyId};
 pub use layout::{EstimateMeasure, TextMeasure};
@@ -45,6 +52,7 @@ pub use response::{
     Align, Builder, Container, Element, IconSize, IconWidget, Justify, Label, Response, Widget,
 };
 pub use store::{StateStore, WidgetState};
+pub use text::{PlacedText, SharedText, TextBuffers, TextEngine, TextHandle};
 pub use theme::{ColorRole, ControlSize, KitTheme, TextRole, Tuning, motion_table, rgba};
 pub use transition::Transition;
 pub use ui::{FrameInfo, Ui, Violation};

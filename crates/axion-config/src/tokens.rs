@@ -191,6 +191,8 @@ tokens! {
         reduce_duration_scale: f32 = 0.6,
         /// Morphs become cross-fades of this length under Reduce Motion.
         reduce_cross_fade: f32 = 0.15,
+        /// Scale a scale transition starts from (and ends at when leaving).
+        scale_transition_from: f32 = 0.92,
     }
 }
 
@@ -448,6 +450,18 @@ tokens! {
 }
 
 tokens! {
+    /// How pointer input is read: what counts as a long press, a double click or a drag.
+    Interaction {
+        /// Seconds a press is held to count as a long press.
+        long_press: f32 = 0.5,
+        /// Two clicks within this many seconds are a double click.
+        double_click: f32 = 0.4,
+        /// A press that moves further than this (pt) is a drag, not a click.
+        drag_threshold: f32 = 4.0,
+    }
+}
+
+tokens! {
     /// `[controls]`: control metrics.
     Controls {
         sizes: Sizes = Sizes::default(),
@@ -466,6 +480,7 @@ tokens! {
         sidebar: SidebarRows = SidebarRows::default(),
         rows: Rows = Rows::default(),
         window_buttons: WindowButtons = WindowButtons::default(),
+        interaction: Interaction = Interaction::default(),
     }
 }
 

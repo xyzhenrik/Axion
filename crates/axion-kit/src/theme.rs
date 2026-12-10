@@ -56,8 +56,8 @@ pub enum ColorRole {
     Destructive,
 }
 
-/// Interaction timings and distances the kit needs that have no `axion-config` key yet. The
-/// defaults are the platform's usual values; the app may override them.
+/// Interaction timings and distances: `controls.interaction` and
+/// `motion.scale_transition_from` (see [`Tuning::from_config`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tuning {
     /// Seconds a press must be held to count as a long press.
@@ -72,7 +72,25 @@ pub struct Tuning {
 
 impl Default for Tuning {
     fn default() -> Self {
-        Self { long_press: 0.5, double_click: 0.4, drag_threshold: 4.0, scale_from: 0.92 }
+        Self::from_config(&Config::default())
+    }
+}
+
+impl Tuning {
+    /// The config's values; a non-finite or non-positive one keeps its default.
+    pub fn from_config(config: &Config) -> Self {
+        let i = &config.controls.interaction;
+        let d = axion_config::Interaction::default();
+        let pick = |v: f32, fallback: f32| if v.is_finite() && v > 0.0 { v } else { fallback };
+        Self {
+            long_press: pick(i.long_press, d.long_press),
+            double_click: pick(i.double_click, d.double_click),
+            drag_threshold: pick(i.drag_threshold, d.drag_threshold),
+            scale_from: pick(
+                config.motion.scale_transition_from,
+                axion_config::Motion::default().scale_transition_from,
+            ),
+        }
     }
 }
 
@@ -85,6 +103,8 @@ pub struct KitTheme {
     pub text_scale: f32,
     /// `appearance.destructive`.
     pub destructive: Color,
+    /// Interaction timings (`controls.interaction`); [`crate::Ui`] takes them with the theme.
+    pub tuning: Tuning,
 }
 
 impl KitTheme {
@@ -103,6 +123,7 @@ impl KitTheme {
             kit.text_scale = config.appearance.text_scale;
         }
         kit.destructive = config.appearance.destructive;
+        kit.tuning = Tuning::from_config(config);
         kit
     }
 
@@ -110,7 +131,7 @@ impl KitTheme {
     pub fn new(theme: Theme) -> Self {
         let motion = motion_table(&theme.motion, theme.reduce_motion);
         let destructive = theme.colors.hues.red;
-        Self { theme, motion, text_scale: 1.0, destructive }
+        Self { theme, motion, text_scale: 1.0, destructive, tuning: Tuning::default() }
     }
 
     /// Whether glass is drawn as glass (false: Flat mode, no glass layers at all).
@@ -261,6 +282,22 @@ mod tests {
         let kit = KitTheme::from_config(&config, Scheme::Dark);
         assert!(!kit.motion.moves());
         assert_eq!(kit.motion.reduce.crossfade, config.motion.reduce_cross_fade);
+    }
+
+    #[test]
+    fn tuning_comes_from_config() {
+        let mut config = Config::default();
+        assert_eq!(
+            Tuning::default(),
+            Tuning { long_press: 0.5, double_click: 0.4, drag_threshold: 4.0, scale_from: 0.92 }
+        );
+        config.controls.interaction.long_press = 0.8;
+        config.controls.interaction.drag_threshold = -1.0;
+        config.motion.scale_transition_from = 0.8;
+        let kit = KitTheme::from_config(&config, Scheme::Light);
+        assert_eq!(kit.tuning.long_press, 0.8);
+        assert_eq!(kit.tuning.drag_threshold, 4.0);
+        assert_eq!(kit.tuning.scale_from, 0.8);
     }
 
     #[test]

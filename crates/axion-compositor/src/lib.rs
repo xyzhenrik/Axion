@@ -6,8 +6,15 @@
 //! Layers render into one offscreen target, which is blitted to the window. All coordinates are
 //! physical pixels with the origin top-left, and colours are sRGB-encoded (CEF frames are too),
 //! blended as on the web.
+//!
+//! [`kit::KitCompositor`] is the compositor of the macOS rebuild: it draws `axion-kit` draw
+//! lists with `axion-glass`. [`Compositor`] stays the path of the current `axion-ui` screens
+//! until they are migrated.
 
+pub mod headless;
 mod icons;
+pub mod kit;
+pub mod kit_glass;
 mod probe;
 
 /// Cells per side of a page palette measurement ([`Compositor::sample_palette`]).
@@ -916,6 +923,8 @@ mod tests {
             ("quad.wgsl", include_str!("../shaders/quad.wgsl")),
             ("image.wgsl", include_str!("../shaders/image.wgsl")),
             ("probe.wgsl", include_str!("../shaders/probe.wgsl")),
+            ("kit_prims.wgsl", include_str!("../shaders/kit_prims.wgsl")),
+            ("kit_image.wgsl", include_str!("../shaders/kit_image.wgsl")),
         ] {
             let module = naga::front::wgsl::parse_str(source)
                 .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));

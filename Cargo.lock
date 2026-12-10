@@ -676,11 +676,15 @@ dependencies = [
 name = "axion-compositor"
 version = "0.4.1"
 dependencies = [
+ "axion-config",
+ "axion-glass",
  "axion-icons",
+ "axion-kit",
  "bytemuck",
  "glam",
  "glyphon",
  "kurbo",
+ "pollster",
  "tiny-skia 0.12.0",
  "tracing",
  "wgpu",
@@ -778,12 +782,18 @@ name = "axion-kit"
 version = "0.4.1"
 dependencies = [
  "axion-anim",
+ "axion-compositor",
  "axion-config",
  "axion-glass",
  "axion-icons",
  "glam",
+ "glyphon",
+ "image",
+ "kurbo",
  "taffy",
+ "tiny-skia 0.12.0",
  "tracing",
+ "wgpu",
 ]
 
 [[package]]

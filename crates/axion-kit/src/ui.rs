@@ -73,8 +73,8 @@ pub struct Ui<M = ()> {
 impl<M> Ui<M> {
     pub fn new(theme: KitTheme) -> Self {
         Self {
+            tuning: theme.tuning,
             theme,
-            tuning: Tuning::default(),
             keys: KitKeys::default(),
             arena: Arena::default(),
             parents: Vec::new(),
@@ -107,8 +107,10 @@ impl<M> Ui<M> {
         &self.theme
     }
 
-    /// Switches theme (scheme, accent, accessibility, tokens): the next frame rebuilds.
+    /// Switches theme (scheme, accent, accessibility, tokens, and the theme's [`Tuning`]): the
+    /// next frame rebuilds.
     pub fn set_theme(&mut self, theme: KitTheme) {
+        self.tuning = theme.tuning;
         self.theme = theme;
         self.invalidated = true;
     }
