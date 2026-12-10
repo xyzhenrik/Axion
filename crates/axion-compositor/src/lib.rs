@@ -1,39 +1,25 @@
 //! Builds each window frame from a [`Scene`]: an ordered list of layers.
 //!
 //! - [`Layer::Image`]: a texture (a page frame, a thumbnail).
-//! - [`Layer::Glass`]: Liquid Glass shapes that refract **everything drawn so far**.
 //! - [`Layer::Content`]: rounded rectangles, text and icons on top.
 //!
-//! Layers render into one offscreen target; a glass layer reads it as its backdrop and draws
-//! over it, inside the regions of its shapes only, so glass can sit on glass (a card inside the
-//! sidebar). The target is blitted to the window. All coordinates are physical pixels with the
-//! origin top-left, and colours are sRGB-encoded (CEF frames are too), blended as on the web.
+//! Layers render into one offscreen target, which is blitted to the window. All coordinates are
+//! physical pixels with the origin top-left, and colours are sRGB-encoded (CEF frames are too),
+//! blended as on the web.
 
-mod glass;
 mod icons;
 mod probe;
 
 /// Cells per side of a page palette measurement ([`Compositor::sample_palette`]).
 pub const PALETTE_CELLS: u32 = 32;
 
-/// Cells per side of the backdrop measurement ([`Compositor::backdrop`]).
-pub const BACKDROP_CELLS: u32 = 32;
-
-pub use axion_liquid;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
-use glass::GlassPass;
-pub use glass::{GlassParams, GlassRole, GlassShape, MergeGroup};
 pub use glyphon;
 use glyphon::{Cache, ColorMode, CustomGlyph, Resolution, SwashCache, TextAtlas, TextRenderer, Viewport};
 pub use icons::{Icon, IconWeight};
 
 const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-/// The sRGB view of the target the glass pass reads and writes: it hands the liquid linear
-/// light to refract and blend in, while the bytes stay the sRGB-encoded ones everything else
-/// draws.
-const GLASS_VIEW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-
 /// An axis-aligned rectangle in physical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -86,20 +72,17 @@ pub struct Quad {
     /// A shadow that is trimmed where its shape lies, so a translucent card above it doesn't
     /// darken.
     pub knockout: bool,
-    /// A plate that backs a glass shape (a menu's soft plate, a card under glass): it must stay
-    /// glued to its glass, see `axion_ui::backing_violations`.
-    pub backing: bool,
 }
 
 impl Quad {
     pub fn fill(rect: Rect, radius: f32, color: [f32; 4]) -> Self {
-        Self { rect, radius, color, softness: 0.0, ring: 0.0, knockout: false, backing: false }
+        Self { rect, radius, color, softness: 0.0, ring: 0.0, knockout: false }
     }
 
     /// CSS-like `box-shadow: 0 offset_y blur color`.
     pub fn shadow(rect: Rect, radius: f32, offset_y: f32, blur: f32, color: [f32; 4]) -> Self {
         let rect = Rect { origin: rect.origin + Vec2::new(0.0, offset_y), size: rect.size };
-        Self { rect, radius, color, softness: blur, ring: 0.0, knockout: false, backing: false }
+        Self { rect, radius, color, softness: blur, ring: 0.0, knockout: false }
     }
 
     /// A shadow for a card that is not drawn under the card's own shape.
@@ -107,15 +90,9 @@ impl Quad {
         Self { knockout: true, ..Self::shadow(rect, radius, offset_y, blur, color) }
     }
 
-    /// The quad is a backing plate of a glass shape (see [`Quad::backing`]).
-    pub fn as_backing(mut self) -> Self {
-        self.backing = true;
-        self
-    }
-
     /// An outline `width` px wide, drawn inside the edge of `rect`.
     pub fn ring(rect: Rect, radius: f32, width: f32, color: [f32; 4]) -> Self {
-        Self { rect, radius, color, softness: 0.0, ring: width.max(0.0), knockout: false, backing: false }
+        Self { rect, radius, color, softness: 0.0, ring: width.max(0.0), knockout: false }
     }
 }
 
@@ -147,52 +124,9 @@ impl<'a> ImageDraw<'a> {
     }
 }
 
-/// How labels and icons blend into the glass below them: the kit's vibrancy contract. Light ink
-/// on dark glass adds to it (plus-lighter), dark ink on light glass multiplies it (plus-darker),
-/// so text keeps the colour and lightness of what is behind it instead of covering it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Blend {
-    /// Ordinary alpha blending.
-    #[default]
-    Normal,
-    /// `dst + src · alpha` (the glyph shader premultiplies): for light labels on a dark face.
-    PlusLighter,
-    /// `dst · (1 - alpha + src · alpha)`: for dark labels on a light face.
-    PlusDarker,
-}
-
-impl Blend {
-    fn state(self) -> wgpu::BlendState {
-        let keep_alpha = wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::Zero,
-            dst_factor: wgpu::BlendFactor::One,
-            operation: wgpu::BlendOperation::Add,
-        };
-        let color = |src_factor, dst_factor| wgpu::BlendComponent {
-            src_factor,
-            dst_factor,
-            operation: wgpu::BlendOperation::Add,
-        };
-        match self {
-            Blend::Normal => wgpu::BlendState::ALPHA_BLENDING,
-            Blend::PlusLighter => wgpu::BlendState {
-                color: color(wgpu::BlendFactor::One, wgpu::BlendFactor::One),
-                alpha: keep_alpha,
-            },
-            Blend::PlusDarker => wgpu::BlendState {
-                color: color(wgpu::BlendFactor::Dst, wgpu::BlendFactor::OneMinusSrcAlpha),
-                alpha: keep_alpha,
-            },
-        }
-    }
-}
-
 /// Solid shapes, then images, then icons and text — all above what was drawn before.
 #[derive(Default)]
 pub struct Content<'a> {
-    /// How the text and icons of this content blend into what is below (quads and images always
-    /// blend normally). See [`Blend`].
-    pub blend: Blend,
     pub quads: Vec<Quad>,
     pub images: Vec<ImageDraw<'a>>,
     pub icons: Vec<IconDraw>,
@@ -209,7 +143,6 @@ impl Content<'_> {
 
 pub enum Layer<'a> {
     Image(ImageDraw<'a>),
-    Glass { shapes: Vec<GlassShape>, params: GlassParams },
     Content(Content<'a>),
 }
 
@@ -229,7 +162,6 @@ impl Scene<'_> {
             match layer {
                 Layer::Image(i) => out.push(i.texture.clone()),
                 Layer::Content(c) => out.extend(c.images.iter().map(|i| i.texture.clone())),
-                Layer::Glass { .. } => {}
             }
         }
         out
@@ -279,23 +211,8 @@ impl Scene<'_> {
                     0u8.hash(&mut h);
                     image(&mut h, i);
                 }
-                Layer::Glass { shapes, params } => {
-                    1u8.hash(&mut h);
-                    shapes.len().hash(&mut h);
-                    for s in shapes {
-                        v2(&mut h, s.center);
-                        v2(&mut h, s.half_size);
-                        f(&mut h, s.corner_radius);
-                        s.group.map(|g| (g.id, g.fillet.to_bits())).hash(&mut h);
-                        f(&mut h, s.glow);
-                        (s.role == GlassRole::Bridge).hash(&mut h);
-                        f(&mut h, s.shadow);
-                    }
-                    params.feed(&mut |v| f(&mut h, v));
-                }
                 Layer::Content(c) => {
                     2u8.hash(&mut h);
-                    c.blend.hash(&mut h);
                     c.clip.is_some().hash(&mut h);
                     if let Some(clip) = &c.clip {
                         rect(&mut h, clip);
@@ -373,9 +290,7 @@ fn hash_text_area(h: &mut std::hash::DefaultHasher, t: &glyphon::TextArea<'_>) {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct ViewportUniform {
     size: [f32; 2],
-    /// Corner smoothing of every rounded rectangle.
-    smoothing: f32,
-    _pad: f32,
+    _pad: [f32; 2],
 }
 
 #[repr(C)]
@@ -394,28 +309,18 @@ struct ImageUniform {
     viewport: [f32; 2],
     radius: f32,
     opacity: f32,
-    smoothing: f32,
-    _pad: [f32; 3],
+
 }
 
 struct Targets {
     size: (u32, u32),
     texture: wgpu::Texture,
     view: wgpu::TextureView,
-    /// The sRGB view of `texture` the glass pass works through.
-    glass_view: wgpu::TextureView,
-}
-
-/// Per-content-layer text state (glyphon prepares one renderer per draw batch).
-struct TextBatch {
-    renderer: TextRenderer,
-    blend: Blend,
 }
 
 pub struct Compositor {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    glass: GlassPass,
     quad_pipeline: wgpu::RenderPipeline,
     quad_bind_group: wgpu::BindGroup,
     viewport_buffer: wgpu::Buffer,
@@ -428,22 +333,16 @@ pub struct Compositor {
     /// [`Compositor::set_window_shape`].
     window_radius: f32,
     /// Corner smoothing of every rounded rectangle (see [`Compositor::set_corner_smoothing`]).
-    corner_smoothing: f32,
     window_alpha: SurfaceAlpha,
     sampler: wgpu::Sampler,
     text_atlas: TextAtlas,
     text_viewport: Viewport,
-    text_batches: Vec<TextBatch>,
+    text_batches: Vec<TextRenderer>,
     swash: SwashCache,
     empty_text: glyphon::Buffer,
     probe: probe::LuminanceProbe,
     /// The page palette (see [`Compositor::sample_palette`]).
     palette: probe::LuminanceProbe,
-    /// The window as it looks just before the first glass layer, averaged into a grid: what
-    /// small glass sees behind it, for labels to follow the glass face.
-    backdrop_probe: probe::LuminanceProbe,
-    backdrop_wanted: bool,
-    backdrop_grid: Option<Vec<f32>>,
     targets: Option<Targets>,
 }
 
@@ -543,16 +442,12 @@ impl Compositor {
         let cache = Cache::new(device);
         let mut text_atlas = TextAtlas::with_color_mode(device, queue, &cache, TARGET_FORMAT, ColorMode::Web);
         let text_viewport = Viewport::new(device, &cache);
-        let first = TextBatch {
-            renderer: TextRenderer::new(&mut text_atlas, device, wgpu::MultisampleState::default(), None),
-            blend: Blend::Normal,
-        };
+        let first = TextRenderer::new(&mut text_atlas, device, wgpu::MultisampleState::default(), None);
         let empty_text = glyphon::Buffer::new(fonts, glyphon::Metrics::new(1.0, 1.0));
 
         Self {
             device: device.clone(),
             queue: queue.clone(),
-            glass: GlassPass::new(device, GLASS_VIEW_FORMAT),
             quad_pipeline,
             quad_bind_group,
             viewport_buffer,
@@ -561,7 +456,6 @@ impl Compositor {
             blit_pipeline,
             blit_premultiplied_pipeline,
             window_radius: 0.0,
-            corner_smoothing: 0.0,
             window_alpha: SurfaceAlpha::Opaque,
             sampler,
             text_atlas,
@@ -571,9 +465,6 @@ impl Compositor {
             empty_text,
             probe: probe::LuminanceProbe::new(device, 1),
             palette: probe::LuminanceProbe::new(device, PALETTE_CELLS),
-            backdrop_probe: probe::LuminanceProbe::new(device, BACKDROP_CELLS),
-            backdrop_wanted: false,
-            backdrop_grid: None,
             targets: None,
         }
     }
@@ -593,16 +484,12 @@ impl Compositor {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[GLASS_VIEW_FORMAT],
+                view_formats: &[],
             })
         };
         let texture = make("compositor target");
         let view = texture.create_view(&Default::default());
-        let glass_view = texture.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(GLASS_VIEW_FORMAT),
-            ..Default::default()
-        });
-        self.targets = Some(Targets { size, texture, view, glass_view });
+        self.targets = Some(Targets { size, texture, view });
     }
 
     /// Rounds the window's corners: `radius` physical px, on a surface whose alpha mode is
@@ -611,46 +498,6 @@ impl Compositor {
     pub fn set_window_shape(&mut self, radius: f32, alpha: SurfaceAlpha) {
         self.window_radius = radius.max(0.0);
         self.window_alpha = alpha;
-    }
-
-    /// Draws every rounded rectangle (plates, cards, shadows, page and picture clips, the window's
-    /// corners) with Figma corner smoothing `smoothing` (0 circular arcs, 0.6 Apple's continuous
-    /// corners): the outline `axion-liquid` gives glass, so what backs glass lies on it exactly.
-    pub fn set_corner_smoothing(&mut self, smoothing: f32) {
-        self.corner_smoothing = smoothing.clamp(0.0, 1.0);
-    }
-
-    /// Measures what lies behind the glass (just before the first glass layer of a frame) into a
-    /// grid of [`BACKDROP_CELLS`]² luminances, collected a frame or two later: a host that
-    /// colours labels to follow the face of adaptive glass needs it. Off: no probe, no extra
-    /// submission.
-    pub fn set_backdrop_probe(&mut self, on: bool) {
-        self.backdrop_wanted = on;
-        if !on {
-            self.backdrop_grid = None;
-        }
-    }
-
-    /// The last backdrop measurement: sRGB-encoded luminance per cell, row by row, top first.
-    pub fn backdrop(&self) -> Option<&[f32]> {
-        self.backdrop_grid.as_deref()
-    }
-
-    /// Whether a backdrop measurement is on its way (the host should look again soon).
-    pub fn backdrop_pending(&self) -> bool {
-        self.backdrop_probe.pending()
-    }
-
-    /// Collects a finished backdrop measurement. Returns whether the grid changed.
-    pub fn collect_backdrop(&mut self) -> bool {
-        let Some(cells) = self.backdrop_probe.poll(&self.device) else { return false };
-        let grid: Vec<f32> = cells
-            .iter()
-            .map(|c| (0.2126 * f32::from(c[0]) + 0.7152 * f32::from(c[1]) + 0.0722 * f32::from(c[2])) / 255.0)
-            .collect();
-        let changed = self.backdrop_grid.as_deref() != Some(grid.as_slice());
-        self.backdrop_grid = Some(grid);
-        changed
     }
 
     /// Whether the present blit cuts the window's corners.
@@ -676,8 +523,7 @@ impl Compositor {
             0,
             bytemuck::bytes_of(&ViewportUniform {
                 size: viewport.to_array(),
-                smoothing: self.corner_smoothing,
-                _pad: 0.0,
+                _pad: [0.0; 2],
             }),
         );
         self.text_viewport.update(&self.queue, Resolution { width: size.0, height: size.1 });
@@ -685,10 +531,8 @@ impl Compositor {
         let mut encoder =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("compositor") });
         clear(&mut encoder, &targets.view, scene.clear);
-        self.glass.begin_frame();
 
         let mut text_batch = 0;
-        let mut probed = false;
         for layer in &scene.layers {
             match layer {
                 Layer::Image(image) => {
@@ -697,32 +541,6 @@ impl Compositor {
                     pass.set_pipeline(&self.image_pipeline);
                     pass.set_bind_group(0, &bind_group, &[]);
                     pass.draw(0..4, 0..1);
-                }
-                Layer::Glass { shapes, params } => {
-                    if !probed && self.backdrop_wanted && !shapes.is_empty() {
-                        // What the glass sees: everything drawn so far, measured before any glass.
-                        probed = true;
-                        let next = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("compositor"),
-                        });
-                        self.queue.submit([std::mem::replace(&mut encoder, next).finish()]);
-                        self.backdrop_probe.start(
-                            &self.device,
-                            &self.queue,
-                            &targets.view,
-                            Rect::new(0.0, 0.0, 1.0, 1.0),
-                        );
-                    }
-                    self.glass.draw(
-                        &self.device,
-                        &self.queue,
-                        &mut encoder,
-                        &targets.texture,
-                        &targets.glass_view,
-                        size,
-                        shapes,
-                        params,
-                    );
                 }
                 Layer::Content(content) => {
                     self.draw_content(&mut encoder, &targets.view, content, fonts, text_batch, viewport);
@@ -812,25 +630,16 @@ impl Compositor {
                 custom_glyphs: &glyphs,
             });
         }
-        let new_renderer = |atlas: &mut TextAtlas, device: &wgpu::Device| {
-            TextRenderer::with_blend(
-                atlas,
-                device,
+        while self.text_batches.len() <= batch {
+            let renderer = TextRenderer::new(
+                &mut self.text_atlas,
+                &self.device,
                 wgpu::MultisampleState::default(),
                 None,
-                content.blend.state(),
-            )
-        };
-        while self.text_batches.len() <= batch {
-            let renderer = new_renderer(&mut self.text_atlas, &self.device);
-            self.text_batches.push(TextBatch { renderer, blend: content.blend });
+            );
+            self.text_batches.push(renderer);
         }
-        if self.text_batches[batch].blend != content.blend {
-            // This batch drew with another blend last frame: its pipeline is fixed.
-            let renderer = new_renderer(&mut self.text_atlas, &self.device);
-            self.text_batches[batch] = TextBatch { renderer, blend: content.blend };
-        }
-        let renderer = &mut self.text_batches[batch].renderer;
+        let renderer = &mut self.text_batches[batch];
         if let Err(error) = renderer.prepare_with_custom(
             &self.device,
             &self.queue,
@@ -869,7 +678,7 @@ impl Compositor {
             }
         }
         if let Err(error) =
-            self.text_batches[batch].renderer.render(&self.text_atlas, &self.text_viewport, &mut pass)
+            self.text_batches[batch].render(&self.text_atlas, &self.text_viewport, &mut pass)
         {
             tracing::warn!(%error, "drawing text failed");
         }
@@ -883,8 +692,6 @@ impl Compositor {
             viewport: viewport.to_array(),
             radius: image.radius,
             opacity: image.opacity,
-            smoothing: self.corner_smoothing,
-            _pad: [0.0; 3],
         };
         let texture = image.texture;
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -1082,21 +889,16 @@ mod tests {
 
     use super::*;
 
-    fn scene(quad_x: f32, glass_x: f32) -> Scene<'static> {
+    fn scene(quad_x: f32, second_x: f32) -> Scene<'static> {
         let content = Content {
             quads: vec![Quad::fill(Rect::new(quad_x, 0.0, 10.0, 10.0), 2.0, [1.0, 0.0, 0.0, 1.0])],
             ..Default::default()
         };
-        Scene {
-            clear: [0.0, 0.0, 0.0, 1.0],
-            layers: vec![
-                Layer::Glass {
-                    shapes: vec![GlassShape::circle(Vec2::new(glass_x, 5.0), 4.0)],
-                    params: GlassParams::default(),
-                },
-                Layer::Content(content),
-            ],
-        }
+        let second = Content {
+            quads: vec![Quad::fill(Rect::new(second_x, 0.0, 10.0, 10.0), 2.0, [0.0, 1.0, 0.0, 1.0])],
+            ..Default::default()
+        };
+        Scene { clear: [0.0, 0.0, 0.0, 1.0], layers: vec![Layer::Content(second), Layer::Content(content)] }
     }
 
     #[test]

@@ -1,13 +1,12 @@
 [package]
 name = "axion-compositor"
-description = "Axion's frame compositor: page layers, Liquid Glass passes, shapes, text and icons"
+description = "Axion's frame compositor: page layers, shapes, text and icons"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-axion-liquid.workspace = true
 axion-icons.workspace = true
 bytemuck.workspace = true
 glam.workspace = true

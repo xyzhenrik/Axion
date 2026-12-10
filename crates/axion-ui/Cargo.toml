@@ -9,7 +9,6 @@ publish.workspace = true
 [dependencies]
 axion-compositor.workspace = true
 axion-config.workspace = true
-axion-motion.workspace = true
 glam.workspace = true
 glyphon = "0.12"
 taffy = "0.15"

@@ -633,10 +633,8 @@ dependencies = [
  "axion-extensions",
  "axion-i18n",
  "axion-import",
- "axion-liquid",
  "axion-media",
  "axion-net",
- "axion-physics",
  "axion-reader",
  "axion-shields",
  "axion-store",
@@ -672,7 +670,6 @@ name = "axion-compositor"
 version = "0.4.1"
 dependencies = [
  "axion-icons",
- "axion-liquid",
  "bytemuck",
  "glam",
  "glyphon",
@@ -755,19 +752,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "axion-liquid"
-version = "0.4.1"
-dependencies = [
- "axion-motion",
- "bytemuck",
- "glam",
- "image",
- "pollster",
- "slotmap",
- "wgpu",
-]
-
-[[package]]
 name = "axion-media"
 version = "0.4.1"
 dependencies = [
@@ -775,13 +759,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "axion-motion"
-version = "0.4.1"
-dependencies = [
- "glam",
 ]
 
 [[package]]
@@ -807,15 +784,6 @@ dependencies = [
  "tor-rtcompat",
  "tracing",
  "zeroize",
-]
-
-[[package]]
-name = "axion-physics"
-version = "0.4.1"
-dependencies = [
- "axion-liquid",
- "axion-motion",
- "glam",
 ]
 
 [[package]]
@@ -878,7 +846,6 @@ version = "0.4.1"
 dependencies = [
  "axion-compositor",
  "axion-config",
- "axion-motion",
  "glam",
  "glyphon",
  "image",
@@ -2954,6 +2921,8 @@ dependencies = [
 [[package]]
 name = "glyphon"
 version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "faea0bba2b305a172098adfc17f1a34a30282361903957da8c7a51049b4fae7b"
 dependencies = [
  "cosmic-text",
  "etagere",
