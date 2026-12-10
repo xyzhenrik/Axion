@@ -11,10 +11,8 @@ pub struct Config {
     pub general: General,
     pub home: Home,
     pub appearance: Appearance,
-    pub glass: Glass,
     pub colors: Colors,
     pub radii: Radii,
-    pub motion: Motion,
     pub layout: Layout,
     pub privacy: Privacy,
     pub permissions: Permissions,
@@ -149,7 +147,7 @@ pub struct General {
     /// A launch without any URL (the task bar's or launcher's plain Axion entry) while Axion is
     /// already running opens a new window: a minimised window cannot be raised on Wayland.
     pub launch_empty_new_window: bool,
-    /// History and Downloads open as glass sheets over the window (like Settings and
+    /// History and Downloads open as sheets over the window (like Settings and
     /// Passwords). Off: they are lists in the sidebar.
     pub list_sheets: bool,
     /// Right clicks on the chrome (sidebar rows, toolbar buttons, tiles, players, settings rows,
@@ -414,23 +412,19 @@ pub struct Home {
     pub show_stats: bool,
     /// The selected background image: a file name in the account's backgrounds directory
     /// (`<profile>/home/backgrounds/`, where added images are copied). Empty: none, the
-    /// background is the chrome's own neutral ground (see `glass_ground`).
+    /// background is the chrome's own neutral ground (see `neutral_ground`).
     pub background: String,
     /// Without a background image the start page takes the chrome's neutral ground colour
     /// (`colors.*.ground`, the tone around the page card and behind the bars), in light and
     /// dark. Off: plain white or black with the theme. Private tabs stay dark either way.
-    pub glass_ground: bool,
+    pub neutral_ground: bool,
     /// At most this many backgrounds are kept (adding more is refused).
     pub max_backgrounds: u32,
     /// Larger files are refused as backgrounds (MB). Live wallpapers (videos) are big.
     pub max_background_mb: u32,
-    /// Animated GIF/WebP/APNG and video backgrounds play (muted, looped). Off (or with Reduce
-    /// Motion on and `live_wallpapers_ignore_reduce_motion` off, or while the tab is hidden) they show their first frame. Private tabs
-    /// never show a background.
+    /// Animated GIF/WebP/APNG and video backgrounds play (muted, looped). Off, or while the tab is
+    /// hidden, they show their first frame. Private tabs never show a background.
     pub live_wallpapers: bool,
-    /// Live wallpapers keep playing when Reduce Motion (`glass.reduce_motion`) is on. Off, they
-    /// follow Reduce Motion and show their first frame.
-    pub live_wallpapers_ignore_reduce_motion: bool,
     /// Darkens the background image for legibility (0–1).
     pub background_dim: f32,
     /// Blurs the background image (CSS px).
@@ -441,7 +435,7 @@ pub struct Home {
     /// arriving or the Shields numbers changing reuse the last reading; editing the sites reads
     /// them at once).
     pub top_sites_refresh_seconds: f32,
-    /// Draws the start page natively (Liquid Glass tiles and search field that refract the
+    /// Draws the start page natively (tiles and search field over the
     /// wallpaper) instead of the HTML page at `axion://home/`, which stays the fallback (and is
     /// shown for `axion://home/?html=1`). The tab keeps its web view navigated to the HTML page,
     /// hidden while the native page is shown.
@@ -496,11 +490,10 @@ impl Default for Home {
             top_sites_pages: None,
             show_stats: true,
             background: String::new(),
-            glass_ground: true,
+            neutral_ground: true,
             max_backgrounds: 24,
             max_background_mb: 200,
             live_wallpapers: true,
-            live_wallpapers_ignore_reduce_motion: true,
             background_dim: 0.2,
             background_blur: 0.0,
             stats_refresh_seconds: 2.0,
@@ -561,7 +554,7 @@ pub enum AppIconStyle {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TintMode {
-    /// The page's colour is never used: the glass sits on Apple's system greys (light: off-white
+    /// The page's colour is never used: the chrome sits on neutral system greys (light: off-white
     /// `#F2F2F7`, dark: `#1C1C1E`), whatever the website looks like. The default; see `Colors`.
     #[default]
     Neutral,
@@ -584,12 +577,10 @@ pub enum ChromeIconWeight {
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
     pub theme: ThemeMode,
-    /// Accent colour for selection, focus rings and primary buttons. Glass tints towards it.
+    /// Accent colour for selection, focus rings and primary buttons.
     pub accent: Color,
-    /// How strongly glass tints towards the accent (0–1).
-    pub accent_tint: f32,
     /// The destructive red: closing tabs (the tab close button on hover, "Close Tab", "Close
-    /// Other Tabs", ...). Used as a glass tint, never as a fill behind a glass button.
+    /// Other Tabs", ...). Colours the destructive button.
     pub destructive: Color,
     /// UI font family; falls back to the system sans-serif when missing.
     pub font_family: String,
@@ -658,7 +649,6 @@ impl Default for Appearance {
         Self {
             theme: ThemeMode::Auto,
             accent: Color::rgb(0x2E6BFF),
-            accent_tint: 0.06,
             destructive: Color::rgb(0xD0362B),
             font_family: "Inter".into(),
             text_scale: 1.0,
@@ -679,250 +669,15 @@ impl Default for Appearance {
     }
 }
 
-/// The optical knobs of regular glass, named after Figma's GLASS panel in Apple's iOS 26/27 kit
-/// (the defaults are the kit's `Glass.regular` values, see `axion-liquid`). Lengths are in
-/// logical pixels. Light and dark glass share them: the kit's two faces (the light and the dark
-/// tone mapping) are built into the material.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct GlassMaterial {
-    /// Bevel displacement strength (0–1; Figma Refraction / 100).
-    pub refraction: f32,
-    /// Bevel width: how far the curved edge reaches inward.
-    pub depth: f32,
-    /// Chromatic split inside the bevel (0–1; Figma Dispersion / 100).
-    pub dispersion: f32,
-    /// Backdrop blur radius (Figma Frost).
-    pub frost: f32,
-    /// How widely the specular light spreads around the rim (0–1; Figma Splay).
-    pub splay: f32,
-    /// Specular rim strength (0–1; Figma Light %).
-    pub specular: f32,
-    /// Bright inner rims at the lit and the opposite edge (the kit's `#282828` dodge = 0.157).
-    pub rim: f32,
-    /// Broad soft shade under the lit edge.
-    pub rim_shade: f32,
-    /// Darkened outer hairline, the iOS 27 edge (0–1).
-    pub edge: f32,
-    /// Drop shadow: vertical offset.
-    pub shadow_offset_y: f32,
-    /// Drop shadow: Figma blur radius.
-    pub shadow_blur: f32,
-    /// Drop shadow: opacity of black.
-    pub shadow_opacity: f32,
-    /// How much of the backdrop's colour small glass keeps (0 grey .. 1 all of it) …
-    pub saturation: f32,
-    /// … and thick glass (panels, menus, sheets): a dark panel over an orange page would
-    /// otherwise turn brown. 0 is a neutral grey frost.
-    pub thick_saturation: f32,
-    /// How far the dark face lifts the backdrop (the kit's `#101010` dodge is 0.063 on clear
-    /// glass, 0.03 on regular): a little more makes dark bars read as glass on a dark ground.
-    pub dark_lift: f32,
-}
-
-impl Default for GlassMaterial {
-    fn default() -> Self {
-        Self {
-            refraction: 0.7,
-            depth: 30.0,
-            dispersion: 0.2,
-            frost: 10.0,
-            splay: 0.2,
-            specular: 0.3,
-            rim: 0.157,
-            rim_shade: 0.05,
-            edge: 0.2,
-            shadow_offset_y: 8.0,
-            shadow_blur: 15.0,
-            shadow_opacity: 0.06,
-            saturation: 1.0,
-            thick_saturation: 0.0,
-            dark_lift: 0.07,
-        }
-    }
-}
-
-/// How the chrome is drawn.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum GlassStyle {
-    /// Liquid Glass: refraction, blur, merging drops and the glass physics.
-    #[default]
-    Liquid,
-    /// Flat: solid cards with a border and a soft shadow. No refraction, blur, merging, drips,
-    /// stretch or bounce, and the compositor skips the glass passes entirely (the performance
-    /// mode for weak GPUs). Everything else works exactly the same.
-    Flat,
-}
-
-/// What a glass sheet (History, Settings, Passwords…) does while a popup (a context menu, a
-/// dropdown, a confirm dialog) stands over it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SheetUnderPopup {
-    /// The sheet is dimmed a little and stays glass.
-    Dim,
-    /// The sheet turns into a calm solid card (frosted, opaque, no refraction) so the popup is
-    /// the only live glass on screen, and back into glass when the popup closes.
-    #[default]
-    Solid,
-    /// The sheet stays as it is (glass under glass).
-    Keep,
-}
-
-/// The damping ratio flat mode raises every spring to: critically damped, so nothing bounces.
-pub const FLAT_DAMPING: f32 = 1.0;
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Glass {
-    /// Liquid Glass or the flat, glass-free look (see [`GlassStyle`]). Live-switchable.
-    pub style: GlassStyle,
-    /// The kit's optical knobs of regular glass (see [`GlassMaterial`]).
-    pub material: GlassMaterial,
-    /// iOS 27's Liquid Glass slider (0–1): 0 ultra clear, 0.5 the kit's own values, 1 fully
-    /// tinted (near-black dark glass, white light glass). Old files called it `tint_amount`.
-    pub transparency: f32,
-    /// Corner smoothing of every glass outline (Figma's, 0–1): 0 circular arcs, 0.6 Apple's
-    /// continuous corners.
-    pub corner_smoothing: f32,
-    /// Small glass (buttons, tab bars) flips light or dark with the content behind it, as in
-    /// Apple's own interfaces; its labels and icons follow the face it shows (the compositor
-    /// measures what lies behind). Off it follows the colour scheme like large glass.
-    pub adapt_to_content: bool,
-    /// How far (luminance, 0-1) the content behind a glass must pass the point where its face
-    /// flips before it flips back, so content hovering around it (video) does not flicker.
-    pub face_hysteresis: f32,
-    /// Vibrancy: labels and icons in the scheme's own ink blend with the glass under them (light
-    /// ink is added to it, dark ink multiplied), keeping its colour and lightness, as on Apple's
-    /// glass. Off they are painted over it.
-    pub vibrancy: bool,
-    /// Increase Contrast: stronger edges (a contrasting border) on every glass.
-    pub increase_contrast: bool,
-    /// Direction the specular light comes from, in degrees (0 = from the top, clockwise).
-    pub light_angle: f32,
-    /// Fillet in logical pixels of an explicit merge group of buttons or tabs (a dragged tab
-    /// and its bar, a cluster that morphs): how far apart its members still connect. Only
-    /// shapes declared one merge group connect; glass never merges by distance.
-    pub group_fillet: f32,
-    /// Fillet in logical pixels of a held knob's lens and its track.
-    pub lens_fillet: f32,
-    /// How far (logical px) pulled glass follows a held pointer at most (the rubber band's
-    /// limit); a held button follows the finger, big bars barely move.
-    pub drag_follow_px: f32,
-    /// Smooth-union radius in logical pixels of the merge group of a popover or menu and the
-    /// bar or button it flows out of (with the broad bridge that joins them): how wide the
-    /// concave fillets at the junction's ends are.
-    #[serde(alias = "popover_bridge_fillet")]
-    pub bridge_fillet: f32,
-    /// Clear space in logical pixels between a menu that stands apart from its button (above a
-    /// row of controls, as the Playlist's speed and sleep menus) and that button. Such a menu
-    /// is its own card: no bridge, and its glass never flows into the button's.
-    pub menu_anchor_gap: f32,
-    /// What a glass sheet does while a popup stands over it (see [`SheetUnderPopup`]). Flat
-    /// mode is solid already and ignores it.
-    pub sheet_under_popup: SheetUnderPopup,
-    /// How long (ms) a sheet takes to turn solid (or dim) under a popup and back. The change
-    /// is a critically damped spring of about this duration; Reduce Motion makes it instant.
-    pub sheet_cover_ms: f32,
-    /// Opacity (0-1) of the black veil over a sheet under a popup when `sheet_under_popup` is
-    /// `dim`.
-    pub sheet_dim_opacity: f32,
-    /// Opacity (0–1) of the soft plate under a menu's rows: menus carry text, so their glass is
-    /// made denser than thick glass in the middle while the edges still refract.
-    pub menu_plate_opacity: f32,
-    /// Share (0-1) of the glass drop shadow that a glass *button* casts. 0 (the default): none,
-    /// so a button is pure refractive glass with nothing dark around it; panels, sheets and
-    /// popovers keep their shadow.
-    pub button_shadow: f32,
-    /// Reduce Transparency: tint opacity (0-1) of a held knob's lens (switch, slider, the pill of
-    /// a segmented control). Panels turn opaque, but a lens lies over the label or track it
-    /// highlights, so it stays a see-through highlight (no blur, no refraction) that never hides
-    /// what is under it.
-    pub reduced_lens_opacity: f32,
-    /// Strength (0–1) of the stained-glass tint of tinted (primary, destructive) glass buttons:
-    /// 1 is the kit's `Glass.regular.tint()`, which still lets 15 % of the backdrop through.
-    pub tinted_opacity: f32,
-    /// Opacity (0-1) of the black dim behind context menus and sheets (no blur; pull-down menus
-    /// do not dim). Measured on iPadOS 26: 0.231.
-    pub popup_dim: f32,
-    /// Replace glass with opaque surfaces.
-    pub reduce_transparency: bool,
-    /// Replace springs with short fades.
-    pub reduce_motion: bool,
-}
-
-impl Glass {
-    /// Flat mode: no glass is drawn, merged or animated.
-    pub fn is_flat(&self) -> bool {
-        self.style == GlassStyle::Flat
-    }
-
-    /// Fillet of an explicit button/tab merge group (0 in flat mode: nothing merges).
-    pub fn group_fillet(&self) -> f32 {
-        if self.is_flat() { 0.0 } else { self.group_fillet.max(0.0) }
-    }
-
-    /// Fillet of a knob lens and its track (0 in flat mode).
-    pub fn lens_fillet(&self) -> f32 {
-        if self.is_flat() { 0.0 } else { self.lens_fillet.max(0.0) }
-    }
-
-    /// Smooth-union radius of a popover's merge group (0 in flat mode: no bridges).
-    pub fn bridge_fillet(&self) -> f32 {
-        if self.is_flat() { 0.0 } else { self.bridge_fillet.max(0.0) }
-    }
-
-    /// A spring's damping ratio as used: flat mode never bounces, so it is at least critical.
-    pub fn damping(&self, ratio: f32) -> f32 {
-        if self.is_flat() { ratio.max(FLAT_DAMPING) } else { ratio }
-    }
-}
-
-impl Default for Glass {
-    fn default() -> Self {
-        Self {
-            style: GlassStyle::Liquid,
-            material: GlassMaterial::default(),
-            transparency: 0.5,
-            corner_smoothing: 0.6,
-            adapt_to_content: true,
-            face_hysteresis: 0.05,
-            vibrancy: true,
-            increase_contrast: false,
-            light_angle: 0.0,
-            group_fillet: 14.0,
-            lens_fillet: 10.0,
-            drag_follow_px: 30.0,
-            bridge_fillet: 30.0,
-            menu_anchor_gap: 10.0,
-            sheet_under_popup: SheetUnderPopup::Keep,
-            sheet_cover_ms: 150.0,
-            sheet_dim_opacity: 0.25,
-            menu_plate_opacity: 0.6,
-            button_shadow: 0.0,
-            reduced_lens_opacity: 0.22,
-            tinted_opacity: 1.0,
-            popup_dim: 0.231,
-            reduce_transparency: false,
-            reduce_motion: false,
-        }
-    }
-}
-
-/// Apple's system greys, the neutral chrome of `appearance.tint_mode = "neutral"`. Apple
-/// uses neither pure white nor pure black as a background, and neither do we.
-/// Light: `systemGroupedBackground` for the ground (window behind the page card, bars,
-/// popovers, flat-mode and Reduce-Transparency surfaces), a hair lighter for raised surfaces
-/// (fields, cards) and for the glass tint.
+/// Neutral system greys for the chrome. Neither pure white nor pure black is used as a
+/// background, and nothing leans warm.
+/// Light: the ground (window behind the page, bars, popovers) and raised surfaces
+/// (fields, cards), a hair lighter.
 pub const LIGHT_GROUND: u32 = 0xF2F2F7;
 pub const LIGHT_SURFACE: u32 = 0xFAFAFC;
-pub const LIGHT_GLASS_TINT: u32 = 0xF9F9FB;
-/// Dark: `systemBackground`-dark grey for the ground, `secondarySystemBackground` for raised
-/// surfaces and the glass tint, `tertiarySystemBackground` for separators.
+/// Dark: ground, raised surfaces and separators.
 pub const DARK_GROUND: u32 = 0x1C1C1E;
 pub const DARK_SURFACE: u32 = 0x2C2C2E;
-pub const DARK_GLASS_TINT: u32 = 0x2C2C2E;
 pub const DARK_TERTIARY: u32 = 0x3A3A3C;
 
 /// Neutral colours for one colour scheme.
@@ -957,15 +712,15 @@ impl Default for Colors {
             light: Palette {
                 ground: Color::rgb(LIGHT_GROUND),
                 surface: Color::rgb(LIGHT_SURFACE),
-                label: Color::rgb(0x111318),
-                secondary: Color::rgb(0x4A5060),
-                hairline: Color::rgb(0xD9DCE3),
+                label: Color::rgb(0x1D1D1F),
+                secondary: Color::rgb(0x57575C),
+                hairline: Color::rgb(0xD9D9DE),
             },
             dark: Palette {
                 ground: Color::rgb(DARK_GROUND),
                 surface: Color::rgb(DARK_SURFACE),
-                label: Color::rgb(0xF5F6F8),
-                secondary: Color::rgb(0xB9BDC8),
+                label: Color::rgb(0xF5F5F7),
+                secondary: Color::rgb(0xBCBCC1),
                 hairline: Color::rgb(DARK_TERTIARY),
             },
             shield: None,
@@ -995,283 +750,6 @@ impl Default for Radii {
     }
 }
 
-/// A spring, as in SwiftUI: `response` is the period in seconds, `damping` the damping ratio.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SpringSpec {
-    pub response: f32,
-    pub damping: f32,
-}
-
-/// A spring in the kit's terms (`axion_liquid::Spring`): the perceptual settle time and the
-/// bounce (0 none, positive overshoots, negative over-damped).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BounceSpec {
-    /// Perceptual duration in seconds.
-    pub duration: f32,
-    /// Bounce in -1..1.
-    pub bounce: f32,
-}
-
-/// What kind of motion a [`CurveSpec`] describes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CurveKind {
-    /// `Spring(duration:bounce:)`.
-    #[default]
-    Spring,
-    /// `.interactiveSpring`: a spring that follows a gesture (never blended into another).
-    Interactive,
-    /// A spring that leaves at `launch` x its landing speed (surfaces opening and closing).
-    Launched,
-    Linear,
-    EaseIn,
-    EaseOut,
-    EaseInOut,
-}
-
-/// One named animation curve: what `Animation` UI code gets when it asks for the token.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct CurveSpec {
-    pub kind: CurveKind,
-    /// Springs: the perceptual settle time; easing curves: their length (seconds).
-    pub duration: f32,
-    /// Springs: bounce, 0 none, positive overshoots, negative over-damped.
-    pub bounce: f32,
-    /// Launched springs: the share of the full launch speed.
-    pub launch: f32,
-}
-
-impl Default for CurveSpec {
-    fn default() -> Self {
-        Self { kind: CurveKind::Spring, duration: 0.5, bounce: 0.0, launch: 1.0 }
-    }
-}
-
-impl CurveSpec {
-    const fn spring(duration: f32, bounce: f32) -> Self {
-        Self { kind: CurveKind::Spring, duration, bounce, launch: 1.0 }
-    }
-}
-
-/// The named animation curves (`motion.curves.*`), SwiftUI's presets by default. UI code never
-/// builds a spring inline: it asks for one of these (or a token derived from another `motion`
-/// key) and the motion policy (flat mode, Reduce Motion, `motion.speed`) shapes it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Curves {
-    /// `.smooth`: `Spring(duration: 0.5, bounce: 0)`.
-    pub smooth: CurveSpec,
-    /// `.snappy`: `Spring(duration: 0.5, bounce: 0.15)`.
-    pub snappy: CurveSpec,
-    /// `.bouncy`: `Spring(duration: 0.5, bounce: 0.3)`.
-    pub bouncy: CurveSpec,
-    /// `.interactiveSpring` (response 0.15, damping fraction 0.86).
-    pub interactive: CurveSpec,
-    /// A sheet, menu or popover opening out of its origin (the kit's `EMERGE`).
-    pub sheet_present: CurveSpec,
-    /// ... and closing back into it (`RECEDE`).
-    pub sheet_dismiss: CurveSpec,
-    /// What a press or a knob uses under Reduce Motion: a short critically damped spring (the
-    /// swell stays, the bounce goes).
-    pub reduced_feedback: CurveSpec,
-}
-
-impl Default for Curves {
-    fn default() -> Self {
-        Self {
-            smooth: CurveSpec::spring(0.5, 0.0),
-            snappy: CurveSpec::spring(0.5, 0.15),
-            bouncy: CurveSpec::spring(0.5, 0.3),
-            interactive: CurveSpec {
-                kind: CurveKind::Interactive,
-                duration: 0.15,
-                bounce: 0.14,
-                launch: 1.0,
-            },
-            sheet_present: CurveSpec { kind: CurveKind::Launched, duration: 0.45, bounce: 0.0, launch: 1.0 },
-            sheet_dismiss: CurveSpec { kind: CurveKind::Launched, duration: 0.3, bounce: 0.0, launch: 1.0 },
-            reduced_feedback: CurveSpec::spring(0.15, 0.0),
-        }
-    }
-}
-
-/// A launched spring (`axion_liquid::Animated::launch_to`): a surface that leaves at full speed
-/// and lands softly, as iOS 27 opens and closes menus, popovers and sheets.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LaunchSpec {
-    /// Perceptual settle time in seconds.
-    pub duration: f32,
-    /// Bounce: 0 lands without overshoot (what iOS 27 shows), positive overshoots once.
-    pub bounce: f32,
-    /// Share of the full launch speed (1 = leaves at the speed of the exponential landing).
-    pub launch: f32,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Motion {
-    /// Apple `.snappy` (`Spring(duration: 0.5, bounce: 0.15)`): tabs, toggles, buttons.
-    pub snappy: SpringSpec,
-    /// Apple `.smooth` (duration 0.5, bounce 0): sidebar, sheets, settings.
-    pub smooth: SpringSpec,
-    /// Apple `.bouncy` (duration 0.5, bounce 0.3): glass springing back after being pulled.
-    pub bouncy: SpringSpec,
-    /// Apple `interactiveSpring` (response 0.15, dampingFraction 0.86): following the pointer
-    /// while dragging.
-    pub interactive: SpringSpec,
-    /// The press swell of glass (the damping of a pressed button's spring).
-    pub liquid: SpringSpec,
-    /// A menu, popover or sheet opening out of its button (`Spring::EMERGE` in the kit: leaves at
-    /// full speed, no overshoot, 95 % there after 0.21 s, settled by 0.45 s).
-    pub emerge: LaunchSpec,
-    /// … and closing back into it (`Spring::RECEDE`): the same launched curve, quicker.
-    pub recede: LaunchSpec,
-    /// Reduce Motion and flat mode: the period of the short fade a surface appears and leaves
-    /// with (seconds, critically damped).
-    pub reduce_response: f32,
-    /// Reduce Motion and flat mode: a surface fades in at this share of its size and grows to
-    /// full size (also the smallest its text is ever drawn at while it appears).
-    pub fade_scale_from: f32,
-    /// Content on a flowing surface shows once the surface has grown to this share of its
-    /// size (see `content_reveal_to`), so text is never drawn much smaller than it is.
-    pub content_reveal_from: f32,
-    /// … and fully from this share on.
-    pub content_reveal_to: f32,
-    /// Deprecated and ignored (kept so old config files still load): see `liquid_close`.
-    pub drain: SpringSpec,
-    /// Deprecated and ignored: see `liquid_neck_lead`.
-    pub drain_neck: SpringSpec,
-    /// Deprecated and ignored.
-    pub drain_absorb: SpringSpec,
-    /// Deprecated and ignored.
-    pub drain_drop: f32,
-    /// Overview zoom, scroll hand-off.
-    pub fling: SpringSpec,
-    /// A closing tab shrinking and fading away (tab bar, sidebar, overview). The tabs beside it
-    /// slide into the gap on `snappy`.
-    pub tab_close: SpringSpec,
-    /// A switch's knob travelling (and the knob swelling into a glass lens), also segmented
-    /// controls. Quick: settles in about 0.2 s with a small bounce.
-    pub switch: SpringSpec,
-    /// Multiplies every spring response (0.5 = twice as fast).
-    pub speed: f32,
-    /// A click (press and release without moving, a touchpad tap) holds the press swell of a
-    /// glass button at least this long (seconds) before it springs back, so a tap that is over
-    /// within one frame still animates. 0 turns the minimum off.
-    pub tap_hold: f32,
-    /// A popover, menu or sheet that opens advances at most this long (milliseconds) per frame
-    /// for its first `open_guard_frames` frames. Building the new surface (text, glass) takes
-    /// time that would otherwise count as animation time: the first step then leaps ahead and
-    /// the glass seems to appear at its final place before it grows out of its button. 0 turns
-    /// the guard off.
-    pub open_step_max_ms: f32,
-    /// How many frames after opening `open_step_max_ms` applies.
-    pub open_guard_frames: u32,
-    /// Hover, press, hold and lens timings and sizes measured on iPadOS 26 (see [`Feel`]).
-    pub feel: Feel,
-    /// Named animation curves (`.smooth`, `.snappy`, ...) that UI code asks for by name.
-    pub curves: Curves,
-}
-
-/// How glass reacts to the pointer: sizes and timings measured from recordings of the real
-/// thing (docs/glass-reference-1.md, -2.md). Every time is when the move is essentially done
-/// (a critically damped spring: no overshoot); Reduce Motion shortens them, flat mode ignores
-/// the swell.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Feel {
-    /// A pressed round button (up to 44 px) grows to this many times its size (x1.35-1.40).
-    pub press_round_scale: f32,
-    /// A pressed or held long pill (the address field, a tab) grows to this many times its
-    /// size (measured x1.07 wide, x1.10 tall).
-    pub press_pill_scale: f32,
-    /// A pill grows at most this many logical px at each edge.
-    pub press_pill_grow_px: f32,
-    /// A pressed round button grows to size on this spring (`PRESS_DOWN` in the kit).
-    pub press_down: BounceSpec,
-    /// … and springs back after the release (`PRESS_RELEASE`: a little bounce).
-    pub press_release: BounceSpec,
-    /// A held pill creeps to its full size over this long (ms): slow, no discrete step.
-    pub hold_pill_ms: f32,
-    /// Pointer hover on a round button: grows to this many times its size and brightens (a
-    /// clicking-only iPad has no hover, so this is a share of the press).
-    pub hover_scale: f32,
-    /// … and a long pill grows to this many times its size.
-    pub hover_pill_scale: f32,
-    /// Hover glow as a share (0-1) of the press glow.
-    pub hover_glow: f32,
-    /// The dim behind a context menu fades in and out in this long (ms), ease-out.
-    pub dim_ms: f32,
-    /// The lens a held button forms (its fill and glow) arrives on a critically damped spring of
-    /// this response (seconds): nearly at once, as the fill is white as soon as it is touched.
-    pub lens_fill_response: f32,
-}
-
-impl Default for Feel {
-    fn default() -> Self {
-        Self {
-            press_round_scale: 1.38,
-            press_pill_scale: 1.08,
-            press_pill_grow_px: 13.0,
-            press_down: BounceSpec { duration: 0.25, bounce: 0.0 },
-            press_release: BounceSpec { duration: 0.5, bounce: 0.35 },
-            hold_pill_ms: 800.0,
-            hover_scale: 1.12,
-            hover_pill_scale: 1.03,
-            hover_glow: 0.45,
-            dim_ms: 190.0,
-            lens_fill_response: 0.03,
-        }
-    }
-}
-
-impl Feel {
-    /// The response (period, s) of a critically damped spring that has essentially arrived
-    /// (98 %) after `ms` milliseconds.
-    pub fn response_for(ms: f32) -> f32 {
-        (ms.max(1.0) / 1000.0) / SETTLE_PER_RESPONSE
-    }
-}
-
-/// A critically damped spring is within 2 % of its target after ~0.92 of its response.
-const SETTLE_PER_RESPONSE: f32 = 0.923;
-
-impl Default for Motion {
-    fn default() -> Self {
-        Self {
-            snappy: SpringSpec { response: 0.50, damping: 0.85 },
-            smooth: SpringSpec { response: 0.50, damping: 1.00 },
-            bouncy: SpringSpec { response: 0.50, damping: 0.70 },
-            interactive: SpringSpec { response: 0.15, damping: 0.86 },
-            liquid: SpringSpec { response: 0.50, damping: 0.62 },
-            // The kit's launched springs (`Spring::EMERGE` / `Spring::RECEDE`).
-            emerge: LaunchSpec { duration: 0.45, bounce: 0.0, launch: 1.0 },
-            recede: LaunchSpec { duration: 0.3, bounce: 0.0, launch: 1.0 },
-            reduce_response: 0.16,
-            fade_scale_from: 0.96,
-            content_reveal_from: 0.8,
-            content_reveal_to: 0.96,
-            drain: SpringSpec { response: 0.42, damping: 0.55 },
-            drain_neck: SpringSpec { response: 0.34, damping: 1.00 },
-            drain_absorb: SpringSpec { response: 0.20, damping: 1.00 },
-            drain_drop: 18.0,
-            fling: SpringSpec { response: 0.60, damping: 0.85 },
-            tab_close: SpringSpec { response: 0.34, damping: 0.95 },
-            switch: SpringSpec { response: 0.18, damping: 0.80 },
-            speed: 1.0,
-            tap_hold: 0.09,
-            open_step_max_ms: 20.0,
-            open_guard_frames: 4,
-            feel: Feel::default(),
-            curves: Curves::default(),
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SidebarMode {
@@ -1280,19 +758,6 @@ pub enum SidebarMode {
     Auto,
     Docked,
     Overlay,
-}
-
-/// How the page follows a docked sidebar that slides in or out.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SidebarSlideResize {
-    /// The page is re-laid out continuously while the panel moves (a new size every few
-    /// pixels); Chromium's frames lag a frame or two behind the rectangle.
-    #[default]
-    Live,
-    /// The page is resized once, as the slide starts, and stands still under or beside the
-    /// panel until the slide settles.
-    Final,
 }
 
 /// Window chrome geometry in logical pixels.
@@ -1305,15 +770,6 @@ pub struct Layout {
     pub sidebar_width: f32,
     pub sidebar: SidebarMode,
     pub sidebar_visible: bool,
-    /// Whether the page resizes with a docked sidebar while it slides, or once it has settled.
-    pub sidebar_slide_resize: SidebarSlideResize,
-    /// With `sidebar_slide_resize = "live"`: the page is resized again once the panel moved
-    /// this many logical pixels (each size costs Chromium a layout and a frame).
-    pub sidebar_slide_resize_step: f32,
-    /// With `sidebar_slide_resize = "live"`: seconds the page is resized ahead of the panel,
-    /// so Chromium's frame of a size arrives as the panel gets there (the first estimate of
-    /// Chromium's delay, then measured).
-    pub sidebar_slide_lead: f32,
     /// While the window is being resized: seconds the shown page may take to deliver its
     /// frame of the size it was last given before it is given the window's newest size anyway
     /// (sizes in between are skipped; each costs Chromium a layout and a frame). 0 resizes
@@ -1322,7 +778,7 @@ pub struct Layout {
     /// Seconds after the window last changed size before the tabs in the background follow
     /// it (they are not shown meanwhile; resizing them at every step made a resize lag).
     pub background_resize_delay: f32,
-    /// Always float the sidebar over the page as a rounded glass card (it never pushes the
+    /// Always float the sidebar over the page as a rounded card (it never pushes the
     /// page), whatever the window size.
     pub float_sidebar: bool,
     /// Corner radius of the sidebar card (docked or floating).
@@ -1417,14 +873,11 @@ pub enum TabBarStyle {
 impl Default for Layout {
     fn default() -> Self {
         Self {
-            margin: 16.0,
+            margin: 8.0,
             bar_height: 46.0,
             sidebar_width: 316.0,
             sidebar: SidebarMode::Auto,
             sidebar_visible: true,
-            sidebar_slide_resize: SidebarSlideResize::Live,
-            sidebar_slide_resize_step: 2.0,
-            sidebar_slide_lead: 0.05,
             window_resize_wait: 0.1,
             background_resize_delay: 0.3,
             float_sidebar: false,
@@ -1439,8 +892,8 @@ impl Default for Layout {
             tab_icon_width: 36.0,
             pinned_tab_width: 0.0,
             bookmarks_bar: BookmarksBar::Always,
-            page_corner_radius: 10.0,
-            page_margin: 8.0,
+            page_corner_radius: 0.0,
+            page_margin: 0.0,
             window_corner_radius: 14.0,
             traffic_light_size: 16.0,
             traffic_light_glyph: 0.5,
@@ -2016,7 +1469,7 @@ pub struct WindowBehavior {
     /// With `decorations = "custom"`: width (logical px) of the strip along the window's edges
     /// that resizes it when dragged (the corners count double).
     pub resize_border_px: f32,
-    /// With `decorations = "custom"`: the flat colours of the window buttons (never glass).
+    /// With `decorations = "custom"`: the flat colours of the window buttons .
     pub light_close: Color,
     pub light_minimize: Color,
     pub light_zoom: Color,
@@ -2350,11 +1803,11 @@ impl Updates {
     }
 }
 
-/// Short glass notifications ("Link copied").
+/// Short notifications ("Link copied").
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Toast {
-    /// How long a toast stays before it springs away (seconds).
+    /// How long a toast stays before it goes away (seconds).
     pub duration_seconds: f32,
     /// How long a toast with a button ("Axion 0.2.0 is available" – Update) stays (seconds).
     pub action_duration_seconds: f32,
@@ -2817,10 +2270,6 @@ pub struct Tabs {
     /// A press on a tab turns into dragging it (to reorder, or to move it between normal and
     /// private tabs) once the pointer moved this far (logical px); shorter moves are clicks.
     pub drag_threshold: f32,
-    /// A tab that is closed shrinks and fades away while the tabs beside it slide into its place
-    /// (tab bar, sidebar and tab overview). Off: tabs vanish at once. Reduce Motion and flat
-    /// mode keep only a short fade.
-    pub close_animation: bool,
     /// Closing tabs with the pointer in the tab bar: the remaining tabs keep their widths until
     /// the pointer leaves the bar, so the next close button stays under the pointer.
     #[serde(alias = "keep_widths_while_closing")]
@@ -2873,7 +2322,7 @@ pub struct Tabs {
     /// second (0: as many as the display shows). Each page frame costs Chromium a frame of its
     /// own GPU work and Axion a copy: a busy chat-app-like page (DOM updates, WebGL, canvas,
     /// video) kept Chromium's processes at 0.75 CPU cores at 60, 1.3 at 120 and 1.55 at 240
-    /// frames per second, for motion that hardly looks smoother.
+    /// frames per second, for little visible gain.
     pub max_frame_rate_cap: u32,
     /// GPU-shared page frames are copied this many milliseconds after Chromium hands them over
     /// (0: at once). Chromium reports a frame once its drawing is *submitted*, and the driver
@@ -2999,7 +2448,6 @@ impl Default for Tabs {
             close_after_days: 0,
             check_interval_seconds: 5.0,
             drag_threshold: 6.0,
-            close_animation: true,
             keep_width_while_closing: false,
             drag_out_links: false,
             drag_out_new_window: true,
@@ -3047,7 +2495,7 @@ pub struct Media {
     /// Hide the controls of a playing video after this long without pointer movement.
     pub hide_controls_after_seconds: f32,
     /// Axion's fullscreen player shows what plays at the top: "Title - Channel - Site" (from the
-    /// page's media session, else the page title), in a glass pill between the buttons.
+    /// page's media session, else the page title), in a pill between the buttons.
     pub fullscreen_title: bool,
     /// Hover previews and autoplaying tiles (YouTube's grids, Twitch's directory) are told
     /// apart from real playback: they never are the Now Playing card, the desktop's media
@@ -3124,14 +2572,14 @@ pub struct Media {
     /// Narrowest the PiP window can be made (logical px).
     pub pip_min_width: f32,
     /// Thickness (logical px) of the progress bar's track in the fullscreen player, the
-    /// Playlist player and Picture in Picture (at rest; it grows while it is dragged).
+    /// Playlist player and Picture in Picture.
     pub progress_thickness: f32,
     /// Height (logical px) of the area that grabs the progress bar: the track alone would be
     /// too thin to hit comfortably. At least 24.
     pub progress_hit_height: f32,
     /// Opacity (0-1) of a black veil over the whole picture of Picture in Picture while its
     /// controls show. 0 (the default): none. The controls keep their labels legible through
-    /// their own glass tint instead, so the picture stays clean.
+    /// their own backgrounds instead, so the picture stays clean.
     pub controls_scrim: f32,
     /// Side of the cover picture shown for sound without a picture (fullscreen player,
     /// Picture in Picture), as a share (0.1-1) of the shorter side of the picture area.
@@ -3144,10 +2592,6 @@ pub struct Media {
     /// Fetch the artwork the page offers (media session artwork, poster, preview image) for the
     /// Now Playing card; otherwise (and for private tabs) it shows the site's icon.
     pub now_playing_artwork: bool,
-    /// Scroll a title that is too long for the Now Playing card (otherwise it is cut off).
-    pub now_playing_marquee: bool,
-    /// Scroll speed of that title (logical px per second).
-    pub now_playing_marquee_speed: f32,
     /// Show a turning ring on the players while a video loads or buffers.
     pub loading_indicator: bool,
     /// A player that left the page's document (a site swapping its `<audio>` element) while
@@ -3257,8 +2701,6 @@ impl Default for Media {
             now_playing_artwork_size: 52.0,
             now_playing_gap: 10.0,
             now_playing_artwork: true,
-            now_playing_marquee: true,
-            now_playing_marquee_speed: 28.0,
             loading_indicator: true,
             now_playing_keep_seconds: 30.0,
             loading_spin_seconds: 0.9,
@@ -3587,23 +3029,7 @@ impl Default for Playlist {
     }
 }
 
-/// Flat mode: the gap around the toolbar's rows (logical px), at most.
-pub const FLAT_MARGIN: f32 = 8.0;
-
 impl Config {
-    /// The layout as used: in flat mode the chrome is one conventional toolbar surface with the
-    /// page filling the area under (and beside) it: small margins, no page margin, square page.
-    /// Liquid mode uses `layout` as configured.
-    pub fn effective_layout(&self) -> Layout {
-        let mut layout = self.layout.clone();
-        if self.glass.is_flat() {
-            layout.margin = layout.margin.min(FLAT_MARGIN);
-            layout.page_margin = 0.0;
-            layout.page_corner_radius = 0.0;
-        }
-        layout
-    }
-
     /// The full default configuration as TOML, for documentation and the settings UI.
     pub fn default_toml() -> String {
         toml::to_string_pretty(&Self::default()).unwrap_or_default()
@@ -3645,34 +3071,20 @@ mod tests {
         );
     }
 
-    /// The glass tints (flat cards, Reduce Transparency, lens highlights) and the chrome greys
-    /// are neutral: no channel strays from another by more than the 2/255 of Apple's own
-    /// `#F9F9FB` / `#2C2C2E`, so nothing tints the glass warm or brown. The kit's tone mapping
-    /// in `axion-liquid` is scalar greys only (tested there); the accent is never mixed in.
+    /// The chrome greys are neutral: they never lean warm.
     #[test]
-    fn default_glass_tints_are_neutral() {
-        let spread = |c: Color| {
-            let [r, g, b, _] = c.to_f32();
-            r.max(g).max(b) - r.min(g).min(b)
-        };
+    fn default_chrome_greys_are_neutral() {
         let c = Config::default();
-        // Glass tints: Apple's own `#F9F9FB` / `#2C2C2E`, within 2/255 of grey.
-        for tint in [
-            Color::rgb(LIGHT_GLASS_TINT),
-            Color::rgb(DARK_GLASS_TINT),
+        for grey in [
+            c.colors.light.ground,
             c.colors.light.surface,
+            c.colors.dark.ground,
             c.colors.dark.surface,
+            c.colors.dark.hairline,
         ] {
-            assert!(spread(tint) <= 3.0 / 255.0, "{tint:?} is not neutral");
-        }
-        // The system greys of the chrome lean a touch cool (`#F2F2F7`), never warm.
-        for ground in [Color::rgb(LIGHT_GROUND), Color::rgb(DARK_GROUND), Color::rgb(DARK_TERTIARY)] {
-            assert!(spread(ground) <= 6.0 / 255.0, "{ground:?} is not neutral");
-        }
-        // Warm means red above blue: never, by more than rounding.
-        for tint in [Color::rgb(LIGHT_GLASS_TINT), Color::rgb(DARK_GLASS_TINT)] {
-            let [r, _, b, _] = tint.to_f32();
-            assert!(r <= b + 0.5 / 255.0, "{tint:?} leans warm");
+            let [r, g, b, _] = grey.to_f32();
+            assert!(r.max(g).max(b) - r.min(g).min(b) <= 6.0 / 255.0, "{grey:?} is not neutral");
+            assert!(r <= b + 0.5 / 255.0, "{grey:?} leans warm");
         }
     }
 
@@ -3788,15 +3200,11 @@ mod tests {
             r##"
             [appearance]
             accent = "#E2457A"
-            [glass]
-            transparency = 0.5
             "##,
         )
         .unwrap();
         assert_eq!(c.appearance.accent, Color::rgb(0xE2457A));
         assert_eq!(c.appearance.font_family, "Inter");
-        assert_eq!(c.glass.transparency, 0.5);
-        assert_eq!(c.glass.material, GlassMaterial::default());
     }
 
     #[test]
@@ -3851,66 +3259,5 @@ mod private_prompt_tests {
     #[test]
     fn the_unlock_card_opens_by_itself_by_default() {
         assert!(Privacy::default().prompt_unlock_on_open);
-    }
-}
-
-#[cfg(test)]
-mod glass_style_tests {
-    use super::*;
-
-    #[test]
-    fn liquid_is_the_default_and_the_key_round_trips() {
-        assert_eq!(Config::default().glass.style, GlassStyle::Liquid);
-        assert!(!Config::default().glass.is_flat());
-        let mut c = Config::default();
-        c.glass.style = GlassStyle::Flat;
-        let text = toml::to_string(&c).unwrap();
-        assert!(text.contains("style = \"flat\""), "{text}");
-        let back: Config = toml::from_str(&text).unwrap();
-        assert_eq!(back.glass.style, GlassStyle::Flat);
-        let c: Config = toml::from_str("[glass]\nstyle = \"liquid\"").unwrap();
-        assert_eq!(c.glass.style, GlassStyle::Liquid);
-        assert!(toml::from_str::<Config>("[glass]\nstyle = \"jelly\"").is_err());
-    }
-
-    #[test]
-    fn a_sheet_turns_solid_under_a_popup_by_default_and_the_key_round_trips() {
-        let glass = Glass::default();
-        assert_eq!(glass.sheet_under_popup, SheetUnderPopup::Keep);
-        assert_eq!(glass.sheet_cover_ms, 150.0);
-        for (text, want) in [
-            ("dim", SheetUnderPopup::Dim),
-            ("solid", SheetUnderPopup::Solid),
-            ("keep", SheetUnderPopup::Keep),
-        ] {
-            let c: Config = toml::from_str(&format!("[glass]\nsheet_under_popup = \"{text}\"")).unwrap();
-            assert_eq!(c.glass.sheet_under_popup, want);
-            assert!(toml::to_string(&c).unwrap().contains(&format!("sheet_under_popup = \"{text}\"")));
-        }
-        assert!(toml::from_str::<Config>("[glass]\nsheet_under_popup = \"frosted\"").is_err());
-    }
-
-    #[test]
-    fn flat_mode_switches_off_merging_bridges_and_bounce() {
-        let mut glass = Glass::default();
-        assert_eq!(glass.group_fillet(), glass.group_fillet);
-        assert_eq!(glass.bridge_fillet(), glass.bridge_fillet);
-        assert_eq!(glass.damping(0.6), 0.6, "liquid keeps its bounce");
-        glass.style = GlassStyle::Flat;
-        assert_eq!(glass.group_fillet(), 0.0);
-        assert_eq!(glass.bridge_fillet(), 0.0);
-        assert_eq!(glass.damping(0.6), FLAT_DAMPING);
-        assert_eq!(glass.damping(1.4), 1.4, "already over-damped springs stay as they are");
-    }
-
-    #[test]
-    fn flat_mode_lays_the_chrome_out_as_one_toolbar_with_a_full_bleed_page() {
-        let mut c = Config::default();
-        assert_eq!(c.effective_layout(), c.layout, "liquid uses the layout as configured");
-        c.glass.style = GlassStyle::Flat;
-        let l = c.effective_layout();
-        assert!(l.margin <= FLAT_MARGIN);
-        assert_eq!((l.page_margin, l.page_corner_radius), (0.0, 0.0));
-        assert_eq!(l.sidebar_width, c.layout.sidebar_width, "everything else is as configured");
     }
 }

@@ -28,7 +28,7 @@ fn read_optional(path: &Path) -> Result<String, ConfigError> {
 }
 
 /// Loads `config.toml` over the defaults; a missing file yields the defaults. Partial
-/// sections (even one key of `[glass.material]`) keep every other default.
+/// sections keep every other default.
 pub fn load_config(paths: &ConfigPaths) -> Result<Config, ConfigError> {
     let text = read_optional(&paths.config)?;
     let parse_err = |source| ConfigError::Parse { path: paths.config.clone(), source };
@@ -38,7 +38,7 @@ pub fn load_config(paths: &ConfigPaths) -> Result<Config, ConfigError> {
         .and_then(toml::Value::as_table)
         .is_some_and(|a| a.contains_key("icon_weight_light") || a.contains_key("icon_weight_dark"));
     let mut user = user;
-    migrate_legacy_glass(&mut user);
+    drop_removed_keys(&mut user);
     let mut merged = toml::Table::try_from(Config::default())?;
     merge(&mut merged, user);
     // Round-trip through text so errors (wrong types, unknown keys) carry the file's name.
@@ -49,82 +49,41 @@ pub fn load_config(paths: &ConfigPaths) -> Result<Config, ConfigError> {
     Ok(config)
 }
 
-/// `[glass]` keys of the old home-made glass engine. The glass is now the kit's material
-/// (`[glass.material]`, `glass.transparency`), so these have no meaning any more: a file that
-/// still has them keeps loading and the keys are dropped (the next save no longer writes them).
-const REMOVED_GLASS_KEYS: &[&str] = &[
-    "light",
-    "dark",
-    "bezel_width",
-    "merge_distance",
-    "drag_resistance",
-    "button_opacity",
-    "button_tinted_opacity",
-    "tinted_rim",
-    "adaptive_opacity",
-    "transparent_opacity",
-    "transparent_blur",
-    "transparent_refraction",
-    "transparent_rim",
-    "hairline_light",
-    "hairline_dark",
-    "shadow_dy",
-    // Glass never stretches, squashes or skews under a drag any more.
-    "squash",
-    "drag_stretch_max",
-    "drag_range_min",
-    "rubber_band_c",
+/// Whole sections that no longer exist (the glass effects and animations): a file that still
+/// has them keeps loading and they are dropped (the next save no longer writes them).
+const REMOVED_SECTIONS: &[&str] = &["glass", "motion"];
+
+/// Single keys that no longer exist, as `(section, key)`.
+const REMOVED_KEYS: &[(&str, &str)] = &[
+    ("layout", "sidebar_slide_resize"),
+    ("layout", "sidebar_slide_resize_step"),
+    ("layout", "sidebar_slide_lead"),
+    ("tabs", "close_animation"),
+    ("home", "live_wallpapers_ignore_reduce_motion"),
+    ("media", "now_playing_marquee"),
+    ("media", "now_playing_marquee_speed"),
+    ("appearance", "accent_tint"),
 ];
 
-/// `[motion]` keys of the old drip (a spring and an overshoot clamp per edge, a neck lead): the
-/// launched springs `motion.emerge` / `motion.recede` replace them.
-const REMOVED_MOTION_KEYS: &[&str] = &[
-    "liquid_open",
-    "liquid_close",
-    "liquid_small",
-    "liquid_small_close",
-    "liquid_neck_lead",
-    "max_overshoot_px",
-];
+/// Renamed keys, as `(section, old, new)`.
+const RENAMED_KEYS: &[(&str, &str, &str)] = &[("home", "glass_ground", "neutral_ground")];
 
-/// `[motion.feel]` keys nothing read any more.
-const REMOVED_FEEL_KEYS: &[&str] = &[
-    "menu_open_ms",
-    "menu_close_ms",
-    "morph_open_ms",
-    "morph_close_ms",
-    "sheet_up_ms",
-    "sheet_down_ms",
-    "press_in_ms",
-    "press_out_ms",
-    "lens_in_ms",
-    "lens_out_ms",
-    // The knob's lens is the kit's now (`Scene::pointer_down` / `pointer_up`: LIFT, KNOB_SETTLE).
-    "lens_form",
-    "lens_settle",
-    // A dragged glass no longer stretches, so nothing settles on the jelly spring.
-    "jelly",
-];
-
-/// Drops the removed glass keys; `tint_amount` (the old Transparent <-> Tinted slider) becomes
-/// `transparency`, which is the same control on iOS 27's scale.
-fn migrate_legacy_glass(user: &mut toml::Table) {
-    if let Some(motion) = user.get_mut("motion").and_then(toml::Value::as_table_mut) {
-        for key in REMOVED_MOTION_KEYS {
-            motion.remove(*key);
-        }
-        if let Some(feel) = motion.get_mut("feel").and_then(toml::Value::as_table_mut) {
-            for key in REMOVED_FEEL_KEYS {
-                feel.remove(*key);
-            }
+/// Drops removed sections and keys and renames renamed ones.
+fn drop_removed_keys(user: &mut toml::Table) {
+    for section in REMOVED_SECTIONS {
+        user.remove(*section);
+    }
+    for (section, key) in REMOVED_KEYS {
+        if let Some(table) = user.get_mut(*section).and_then(toml::Value::as_table_mut) {
+            table.remove(*key);
         }
     }
-    let Some(glass) = user.get_mut("glass").and_then(toml::Value::as_table_mut) else { return };
-    if let Some(amount) = glass.remove("tint_amount") {
-        glass.entry("transparency").or_insert(amount);
-    }
-    for key in REMOVED_GLASS_KEYS {
-        glass.remove(*key);
+    for (section, old, new) in RENAMED_KEYS {
+        if let Some(table) = user.get_mut(*section).and_then(toml::Value::as_table_mut)
+            && let Some(value) = table.remove(*old)
+        {
+            table.entry(*new).or_insert(value);
+        }
     }
 }
 
@@ -312,19 +271,23 @@ mod tests {
     }
 
     #[test]
-    fn a_file_with_the_old_glass_keys_still_loads() {
-        let paths = ConfigPaths::in_dir(temp_dir("legacy-glass"));
+    fn a_file_with_removed_sections_and_keys_still_loads() {
+        let paths = ConfigPaths::in_dir(temp_dir("removed-keys"));
         std::fs::create_dir_all(&paths.dir).unwrap();
         std::fs::write(
             &paths.config,
-            "[glass]\nsquash = 0.0\ndrag_stretch_max = 0.2\nrubber_band_c = 0.5\nbezel_width = 22.0\ntint_amount = 0.3\nshadow_dy = 6.0\n\
-             [glass.light]\nrefraction = 0.5\n[glass.dark.blur]\nthin = 20.0\n",
+            "[glass]\nstyle = \"liquid\"\nreduce_motion = true\n[glass.material]\nfrost = 1.0\n\
+             [motion]\nspeed = 2.0\n[motion.snappy]\nresponse = 0.5\ndamping = 0.8\n\
+             [layout]\nsidebar_slide_lead = 0.1\n[tabs]\nclose_animation = false\n\
+             [media]\nnow_playing_marquee = true\n[appearance]\naccent_tint = 0.1\n\
+             [home]\nglass_ground = false\nlive_wallpapers_ignore_reduce_motion = true\n",
         )
         .unwrap();
         let config = load_config(&paths).unwrap();
-        assert_eq!(config.glass.transparency, 0.3);
-        assert_eq!(config.glass.transparency, 0.3, "the old slider is the new one");
-        assert_eq!(config.glass.material, crate::GlassMaterial::default());
+        assert!(!config.home.neutral_ground, "the renamed key keeps its value");
+        save_config(&paths, &config).unwrap();
+        let text = std::fs::read_to_string(&paths.config).unwrap();
+        assert!(!text.contains("glass") && !text.contains("motion"), "{text}");
         std::fs::remove_dir_all(&paths.dir).unwrap();
     }
 
@@ -333,11 +296,11 @@ mod tests {
         let paths = ConfigPaths::in_dir(temp_dir("diff"));
         let mut config = Config::default();
         config.appearance.accent = crate::Color::rgb(0xE2457A);
-        config.glass.material.dispersion = 0.3;
+        config.appearance.text_scale = 1.25;
         save_config(&paths, &config).unwrap();
         let text = std::fs::read_to_string(&paths.config).unwrap();
-        assert!(text.contains("accent") && text.contains("dispersion"), "{text}");
-        assert!(!text.contains("homepage") && !text.contains("refraction"), "{text}");
+        assert!(text.contains("accent") && text.contains("text_scale"), "{text}");
+        assert!(!text.contains("homepage") && !text.contains("font_family"), "{text}");
         assert_eq!(load_config(&paths).unwrap(), config);
         std::fs::remove_dir_all(&paths.dir).unwrap();
     }

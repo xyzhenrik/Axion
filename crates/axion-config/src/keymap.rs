@@ -99,7 +99,7 @@ pub enum Action {
     MinimizeWindow,
     /// Maximizes the window, or restores it.
     ToggleMaximize,
-    /// Opens the tab's media popover (volume, quality, captions, audio, speed) as a glass overlay:
+    /// Opens the tab's media popover (volume, quality, captions, audio, speed) as an overlay:
     /// the way to the page player's functions while the address bar is hidden (page fullscreen).
     MediaMenu,
     // Media keys: only while a video plays fullscreen with Axion's controls, so plain keys

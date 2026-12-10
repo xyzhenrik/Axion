@@ -22,7 +22,7 @@ pub enum HttpsMode {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Security {
-    /// Show `alert()`, `confirm()` and `prompt()` as glass sheets. Off: pages never get an
+    /// Show `alert()`, `confirm()` and `prompt()` as sheets. Off: pages never get an
     /// answer from the user (alerts are dismissed, confirms say no, prompts are cancelled).
     pub js_dialogs: bool,
     /// Ask before a page with unsaved changes is left ("Leave site?"). Off: pages are left
