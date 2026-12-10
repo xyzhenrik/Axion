@@ -269,7 +269,7 @@ pub const DNS_PROVIDERS: [(&str, &str); 4] = [
     ("Mullvad", "https://dns.mullvad.net/dns-query"),
 ];
 
-/// Web content accessibility.
+/// Accessibility of web content and of the interface.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Accessibility {
@@ -277,6 +277,14 @@ pub struct Accessibility {
     pub force_dark: bool,
     /// Caret browsing (a text cursor on pages, F7). Applies after a restart.
     pub caret_browsing: bool,
+    /// Axion's own interface: opaque, frosted surfaces instead of glass.
+    pub reduce_transparency: bool,
+    /// Contrasting borders and mostly black or white chrome (implies Reduce Transparency).
+    pub increase_contrast: bool,
+    /// Calm, critically damped animations; morphs become cross-fades.
+    pub reduce_motion: bool,
+    /// Borders around controls and panels.
+    pub show_borders: bool,
 }
 
 /// `[preferences]`: see the module docs.

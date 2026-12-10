@@ -360,7 +360,7 @@ mod tests {
                 c.layout.traffic_light_gap,
                 c.layout.traffic_light_margin
             ),
-            3.0 * 16.0 + 2.0 * 8.0 + 14.0
+            3.0 * 14.0 + 2.0 * 9.0 + 14.0
         );
     }
 

@@ -1,0 +1,491 @@
+//! Design tokens of the rebuilt interface: the `[glass]`, `[motion]`, `[controls]` and
+//! `[notifications]` sections. Values come from the macOS design spec; sizes are logical px
+//! (1 pt = 1 px at scale 1), times are seconds, opacities and shares are 0-1.
+
+use serde::{Deserialize, Serialize};
+
+use crate::Color;
+
+/// Declares a token struct together with its defaults, so every value is written once.
+macro_rules! tokens {
+    (
+        $(#[$meta:meta])*
+        $name:ident { $($(#[$fmeta:meta])* $field:ident: $ty:ty = $default:expr,)+ }
+    ) => {
+        $(#[$meta])*
+        #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+        #[serde(default, deny_unknown_fields)]
+        pub struct $name {
+            $($(#[$fmeta])* pub $field: $ty,)+
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                Self { $($field: $default,)+ }
+            }
+        }
+    };
+}
+pub(crate) use tokens;
+
+// ---------------------------------------------------------------------------------------------
+// [glass]
+
+/// How the chrome is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GlassStyle {
+    /// Liquid Glass.
+    #[default]
+    Liquid,
+    /// The performance mode: opaque surfaces and no glass passes at all.
+    Flat,
+}
+
+/// A soft black shadow.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Shadow {
+    pub offset_y: f32,
+    pub blur: f32,
+    pub opacity: f32,
+}
+
+impl Shadow {
+    const fn new(offset_y: f32, blur: f32, opacity: f32) -> Self {
+        Self { offset_y, blur, opacity }
+    }
+}
+
+tokens! {
+    /// `[glass]`: the Liquid Glass slider (`style`, `amount`) and the internal optics tokens.
+    /// Values given as three numbers are the slider at 0 (clear), 0.5 and 1 (tinted).
+    Glass {
+        style: GlassStyle = GlassStyle::Liquid,
+        /// The one user-facing glass control, from clear (0) to tinted (1).
+        amount: f32 = 0.5,
+        /// Saturation the blurred backdrop is reduced to before tinting (no warm cast).
+        backdrop_saturation_light: f32 = 0.5,
+        backdrop_saturation_dark: f32 = 0.35,
+        /// Neutral grey the backdrop is mixed towards.
+        floor_light: Color = Color::rgb(0xF6F6F8),
+        floor_dark: Color = Color::rgb(0x1E1E20),
+        floor_weight_light: [f32; 3] = [0.35, 0.65, 0.92],
+        floor_weight_dark: [f32; 3] = [0.30, 0.55, 0.88],
+        /// Added to the floor weight of menus (large glass, more opaque).
+        menu_floor_extra: f32 = 0.15,
+        /// Blur of regular glass (Gaussian sigma).
+        blur_sigma: f32 = 12.0,
+        /// Blur of clear glass (over media).
+        clear_blur_sigma: f32 = 3.0,
+        blur_scale: [f32; 3] = [0.7, 1.0, 1.3],
+        refraction_scale: [f32; 3] = [1.0, 1.0, 0.6],
+        /// Extra blur factor under Reduce Transparency.
+        reduce_transparency_blur_scale: f32 = 1.5,
+        /// Black dimming layer under clear glass on bright backdrops.
+        clear_dim: f32 = 0.35,
+        /// Width of the refracting edge band of large panes and of small controls.
+        band_large: f32 = 7.0,
+        band_small: f32 = 4.0,
+        /// Displacement at the outer edge as a share of the band width.
+        refraction_strength: f32 = 0.5,
+        ior: f32 = 1.5,
+        /// Exponent of the squircle lens height profile.
+        profile_exponent: f32 = 4.0,
+        /// Superellipse exponent of continuous corners.
+        corner_exponent: f32 = 5.0,
+        /// Chromatic dispersion at the very edge (px); 0 is off.
+        dispersion: f32 = 0.0,
+        rim_width: f32 = 1.0,
+        /// Brightness added by the rim over the interior.
+        rim_brightness: f32 = 0.19,
+        /// Direction of the fixed key light (degrees).
+        light_angle: f32 = -50.0,
+        /// The dark outer hairline outside the rim.
+        edge_width: f32 = 1.0,
+        edge_opacity_light: f32 = 0.12,
+        edge_opacity_dark: f32 = 0.35,
+        shadow_large: Shadow = Shadow::new(4.0, 18.0, 0.18),
+        shadow_small: Shadow = Shadow::new(1.5, 8.0, 0.12),
+        /// Shadow strength factor over busy backdrops.
+        shadow_busy_scale: f32 = 1.4,
+        /// Shapes of one container merge within this distance.
+        container_spacing: f32 = 10.0,
+        /// The light that appears inside pressed glass.
+        press_glow_opacity: f32 = 0.18,
+        press_glow_radius: f32 = 48.0,
+        /// Backdrop luminance at which small glass flips between light and dark.
+        flip_luminance: f32 = 0.5,
+        flip_hysteresis: f32 = 0.08,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// [motion]
+
+/// A spring as duration (s) and bounce (0 = critically damped).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SpringToken {
+    pub duration: f32,
+    pub bounce: f32,
+}
+
+impl SpringToken {
+    pub const fn new(duration: f32, bounce: f32) -> Self {
+        Self { duration, bounce }
+    }
+}
+
+impl Default for SpringToken {
+    /// The "smooth" preset.
+    fn default() -> Self {
+        Self::new(0.5, 0.0)
+    }
+}
+
+/// A linear fade (where the spec uses no spring).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FadeToken {
+    pub fade_in: f32,
+    pub fade_out: f32,
+}
+
+tokens! {
+    /// When tooltips appear.
+    TooltipTiming {
+        /// Wait before the first tooltip.
+        delay: f32 = 0.8,
+        /// Wait while moving on to a neighbouring item.
+        repeat_delay: f32 = 0.0,
+        fade: f32 = 0.12,
+    }
+}
+
+tokens! {
+    /// `[motion]`: every animation of the interface.
+    Motion {
+        hover: FadeToken = FadeToken { fade_in: 0.12, fade_out: 0.20 },
+        press: SpringToken = SpringToken::new(0.20, 0.0),
+        press_release: SpringToken = SpringToken::new(0.35, 0.25),
+        toggle: SpringToken = SpringToken::new(0.30, 0.25),
+        knob_lift: SpringToken = SpringToken::new(0.25, 0.2),
+        selection: SpringToken = SpringToken::new(0.35, 0.12),
+        morph_open: SpringToken = SpringToken::new(0.48, 0.10),
+        morph_close: SpringToken = SpringToken::new(0.38, 0.0),
+        menu_plain: FadeToken = FadeToken { fade_in: 0.10, fade_out: 0.20 },
+        sheet: SpringToken = SpringToken::new(0.40, 0.0),
+        /// Black over the window behind a sheet.
+        sheet_dim: f32 = 0.20,
+        overview: SpringToken = SpringToken::new(0.45, 0.05),
+        layout: SpringToken = SpringToken::new(0.5, 0.0),
+        tooltip: TooltipTiming = TooltipTiming::default(),
+        bounce_click: SpringToken = SpringToken::new(0.30, 0.35),
+        bounce_click_scale: f32 = 1.04,
+        /// A morphing panel stays merged with its anchor up to this progress.
+        morph_merge_until: f32 = 0.4,
+        /// Panel content starts fading in at this progress.
+        morph_content_from: f32 = 0.35,
+        /// Duration factor of springs under Reduce Motion.
+        reduce_duration_scale: f32 = 0.6,
+        /// Morphs become cross-fades of this length under Reduce Motion.
+        reduce_cross_fade: f32 = 0.15,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// [controls]
+
+/// Height and corner radius of one control size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SizeToken {
+    pub height: f32,
+    pub radius: f32,
+    /// Radius of the inner element of a popup button.
+    pub popup_radius: f32,
+}
+
+impl SizeToken {
+    const fn new(height: f32, radius: f32, popup_radius: f32) -> Self {
+        Self { height, radius, popup_radius }
+    }
+}
+
+tokens! {
+    /// The five control sizes (large and extra large are capsules).
+    Sizes {
+        mini: SizeToken = SizeToken::new(16.0, 4.5, 2.5),
+        small: SizeToken = SizeToken::new(20.0, 5.0, 3.5),
+        medium: SizeToken = SizeToken::new(24.0, 6.0, 4.5),
+        large: SizeToken = SizeToken::new(28.0, 14.0, 5.5),
+        extra_large: SizeToken = SizeToken::new(36.0, 18.0, 6.5),
+    }
+}
+
+tokens! {
+    /// Push and glass buttons.
+    Buttons {
+        /// Extra tint of a hovered glass button.
+        glass_hover_tint: f32 = 0.04,
+        /// A hovered accent button gets this much lighter, a pressed one this much darker.
+        prominent_hover_lighten: f32 = 0.06,
+        prominent_press_darken: f32 = 0.08,
+        disabled_opacity: f32 = 0.5,
+    }
+}
+
+tokens! {
+    /// Toolbar buttons (the capsule geometry is in `[layout]`).
+    Toolbar {
+        glyph_size: f32 = 16.5,
+        glyph_opacity: f32 = 0.85,
+        divider_width: f32 = 1.0,
+        divider_inset: f32 = 9.0,
+        /// Label colour over a hovered and a pressed cell.
+        hover_fill: f32 = 0.07,
+        press_fill: f32 = 0.13,
+    }
+}
+
+tokens! {
+    /// Text fields inside panels.
+    TextField {
+        height: f32 = 24.0,
+        radius: f32 = 5.0,
+    }
+}
+
+tokens! {
+    /// The keyboard focus ring (accent).
+    FocusRing {
+        width: f32 = 3.0,
+        gap: f32 = 1.0,
+        opacity: f32 = 0.5,
+    }
+}
+
+/// Track and knob of one switch size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SwitchSize {
+    pub width: f32,
+    pub height: f32,
+    pub knob_width: f32,
+    pub knob_height: f32,
+}
+
+impl SwitchSize {
+    const fn new(width: f32, height: f32, knob_width: f32, knob_height: f32) -> Self {
+        Self { width, height, knob_width, knob_height }
+    }
+
+    /// Gap between the knob and the track's edge.
+    pub fn margin(&self) -> f32 {
+        (self.height - self.knob_height) / 2.0
+    }
+}
+
+tokens! {
+    /// Switches.
+    Switch {
+        mini: SwitchSize = SwitchSize::new(36.6, 16.0, 21.7, 13.0),
+        regular: SwitchSize = SwitchSize::new(54.0, 24.0, 32.6, 20.2),
+        large: SwitchSize = SwitchSize::new(64.0, 28.0, 38.0, 24.0),
+        /// Swell of the glass knob while pressed.
+        press_scale_x: f32 = 1.18,
+        press_scale_y: f32 = 1.12,
+        drag_tracking: f32 = 0.4,
+        disabled_opacity: f32 = 0.5,
+        contact_shadow: Shadow = Shadow::new(1.0, 2.0, 0.10),
+        ambient_shadow: Shadow = Shadow::new(3.0, 12.0, 0.10),
+    }
+}
+
+tokens! {
+    /// Sliders.
+    Slider {
+        track_height: f32 = 8.0,
+        knob_width: f32 = 24.0,
+        knob_height: f32 = 16.0,
+        knob_radius: f32 = 8.0,
+        knob_shadow: Shadow = Shadow::new(0.0, 2.0, 0.24),
+        press_darken: f32 = 0.08,
+        press_scale: f32 = 1.15,
+        /// Diameter of a tick as a share of the track height.
+        tick_share: f32 = 0.25,
+    }
+}
+
+tokens! {
+    /// Segmented controls.
+    Segmented {
+        radius: f32 = 6.0,
+        /// Gap between the track and the selection.
+        inset: f32 = 2.0,
+        font_size: f32 = 13.0,
+        hover_fill: f32 = 0.05,
+        /// Swell of the lens while dragged.
+        drag_scale: f32 = 1.08,
+    }
+}
+
+tokens! {
+    /// Menus and context menus.
+    Menu {
+        font_size: f32 = 13.0,
+        row_height: f32 = 24.0,
+        highlight_height: f32 = 22.0,
+        highlight_inset: f32 = 6.0,
+        highlight_radius: f32 = 4.5,
+        separator_width: f32 = 1.0,
+        separator_margin: f32 = 5.0,
+        /// How long the chosen row blinks on activation.
+        blink: f32 = 0.07,
+    }
+}
+
+impl Menu {
+    /// The menu's corner radius, concentric with the row highlight.
+    pub fn radius(&self) -> f32 {
+        self.highlight_radius + self.highlight_inset
+    }
+}
+
+tokens! {
+    /// Popovers.
+    Popover {
+        radius: f32 = 16.0,
+        padding: f32 = 14.0,
+        min_width: f32 = 220.0,
+    }
+}
+
+tokens! {
+    /// Sheets.
+    Sheet {
+        radius: f32 = 16.0,
+        /// Distance from the window's edge.
+        inset: f32 = 8.0,
+    }
+}
+
+tokens! {
+    /// Alerts.
+    Alert {
+        width: f32 = 260.0,
+        radius: f32 = 20.0,
+        text_inset: f32 = 22.0,
+        button_inset: f32 = 16.0,
+        button_height: f32 = 28.0,
+        button_gap: f32 = 6.0,
+        icon_size: f32 = 64.0,
+    }
+}
+
+tokens! {
+    /// Tooltips (their timing is `motion.tooltip`).
+    Tooltip {
+        font_size: f32 = 11.0,
+        padding_x: f32 = 8.0,
+        padding_y: f32 = 4.0,
+        radius: f32 = 6.0,
+        max_chars: u32 = 75,
+    }
+}
+
+/// Text size and row height of one sidebar size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SidebarRow {
+    pub text: f32,
+    pub height: f32,
+}
+
+impl SidebarRow {
+    const fn new(text: f32, height: f32) -> Self {
+        Self { text, height }
+    }
+}
+
+tokens! {
+    /// Sidebar rows (the width is `layout.sidebar_width`).
+    SidebarRows {
+        small: SidebarRow = SidebarRow::new(11.0, 24.0),
+        medium: SidebarRow = SidebarRow::new(13.0, 30.0),
+        large: SidebarRow = SidebarRow::new(15.0, 32.0),
+        selection_height: f32 = 32.0,
+        selection_radius: f32 = 9.0,
+        selection_inset: f32 = 10.0,
+        header_size: f32 = 11.0,
+        header_gap: f32 = 14.0,
+        press_fill: f32 = 0.10,
+    }
+}
+
+tokens! {
+    /// Rows of lists and the tab bar.
+    Rows {
+        list_hover_fill: f32 = 0.05,
+        tab_hover_fill: f32 = 0.05,
+    }
+}
+
+tokens! {
+    /// Axion's own window buttons (size and position are in `[layout]`, colours in `[window]`).
+    WindowButtons {
+        rim_darken: f32 = 0.2,
+        press_darken: f32 = 0.18,
+        /// Vertical gradient: the top this much lighter, the bottom this much darker.
+        depth: f32 = 0.06,
+        /// Extent and stroke of the glyphs as shares of the diameter.
+        glyph_extent: f32 = 0.39,
+        glyph_stroke: f32 = 0.09,
+        /// Gap between the two triangles of the zoom glyph, as a share of the diameter.
+        zoom_gap: f32 = 0.12,
+    }
+}
+
+tokens! {
+    /// `[controls]`: control metrics.
+    Controls {
+        sizes: Sizes = Sizes::default(),
+        buttons: Buttons = Buttons::default(),
+        toolbar: Toolbar = Toolbar::default(),
+        text_field: TextField = TextField::default(),
+        focus_ring: FocusRing = FocusRing::default(),
+        switch: Switch = Switch::default(),
+        slider: Slider = Slider::default(),
+        segmented: Segmented = Segmented::default(),
+        menu: Menu = Menu::default(),
+        popover: Popover = Popover::default(),
+        sheet: Sheet = Sheet::default(),
+        alert: Alert = Alert::default(),
+        tooltip: Tooltip = Tooltip::default(),
+        sidebar: SidebarRows = SidebarRows::default(),
+        rows: Rows = Rows::default(),
+        window_buttons: WindowButtons = WindowButtons::default(),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// [notifications]
+
+/// Whether messages go to the desktop's notification service.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SystemNotifications {
+    /// Use it when a notification server answers, else show them in the window.
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
+/// `[notifications]`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Notifications {
+    pub system: SystemNotifications,
+}
