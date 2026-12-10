@@ -1,4 +1,4 @@
-//! Find on Page: a glass bar that drips out of the address field (see [`Popover`]) with the
+//! Find on Page: a bar that opens below the address field (see [`Popover`]) with the
 //! search field, the match count ("3 of 17"), a case toggle, previous / next and close.
 //!
 //! It searches as you type: every change of the field starts a new search in the engine
@@ -11,7 +11,7 @@ use axion_config::Config;
 use axion_engine::{Engine, FindRequest, ViewId};
 use axion_i18n::tr;
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 
 use crate::popover::Popover;
 
@@ -59,7 +59,7 @@ pub struct FindBar {
 }
 
 impl FindBar {
-    /// `parent` is the toolbar, so the bar's glass flows out of the address field's.
+    /// `parent` is the toolbar, so the bar opens below the address field's.
     pub fn build(ui: &mut Ui, parent: NodeId) -> Self {
         let popover = Popover::build(
             ui,
@@ -78,8 +78,7 @@ impl FindBar {
                 },
                 ..Default::default()
             },
-        )
-        .detached();
+        );
         let plate = popover.root();
         ui.add(
             plate,
@@ -156,7 +155,7 @@ impl FindBar {
         })
     }
 
-    /// Drips out of `anchor` (the address field) to search `view`. The field keeps the last
+    /// Opens below `anchor` (the address field) to search `view`. The field keeps the last
     /// search, which runs again on this page.
     /// `page_top`: where the page starts (logical px); the bar floats just inside it, under
     /// the tab strip and bookmarks bar.
@@ -179,7 +178,7 @@ impl FindBar {
         self.show_match_case(ui);
         let target = target(anchor, window_width, page_top);
         self.target = Some(target);
-        self.popover.open(ui, config, anchor, target);
+        self.popover.open(ui, target);
     }
 
     /// Glides along when the address field moved (the window or the bar changed); call every
@@ -193,17 +192,16 @@ impl FindBar {
     }
 
     /// Flows back into the address field and removes the highlights from the page.
-    pub fn close(&mut self, ui: &mut Ui, config: &Config, engine: &mut impl Engine) {
+    pub fn close(&mut self, ui: &mut Ui, engine: &mut impl Engine) {
         if let Some(view) = self.view.take() {
             engine.stop_finding(view);
         }
         self.query.clear();
-        self.popover.close(ui, config);
+        self.popover.close(ui);
     }
 
-    /// Advances the drip and searches when the field changed; call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32, engine: &mut impl Engine) {
-        self.popover.animate(ui, dt);
+    /// Searches when the field changed; call every frame.
+    pub fn update(&mut self, ui: &mut Ui, engine: &mut impl Engine) {
         let Some(view) = self.view() else { return };
         let text = ui.field_text(self.field).unwrap_or_default();
         if text == self.query {
@@ -270,9 +268,9 @@ impl FindBar {
     fn show_match_case(&self, ui: &mut Ui) {
         if let Some(w) = ui.widget_mut(self.case_button) {
             w.background = if self.match_case {
-                Background::TintedGlass(GlassLevel::Thin, Paint::Accent)
+                Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
             } else {
-                Background::Glass(GlassLevel::Thin)
+                Background::Surface(SurfaceLevel::Thin)
             };
         }
     }
@@ -293,7 +291,7 @@ fn button(ui: &mut Ui, parent: NodeId, action: ActionId) -> NodeId {
         Widget::container()
             .with_action(action)
             .with_radius(CAPSULE)
-            .with_background(Background::Glass(GlassLevel::Thin)),
+            .with_background(Background::Surface(SurfaceLevel::Thin)),
         Style {
             size: Size { width: length(BUTTON), height: length(BUTTON) },
             flex_shrink: 0.0,

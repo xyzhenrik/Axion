@@ -13,13 +13,13 @@
 </head>
 <body>
 <div id="backdrop" aria-hidden="true"></div>
-<div id="bg-hint" class="glass thick" role="status" aria-live="polite" hidden></div>
+<div id="bg-hint" class="surface thick" role="status" aria-live="polite" hidden></div>
 
-<button id="gear" class="glass round" type="button" data-t-attrs="aria-label" aria-label="Customize start page" aria-haspopup="dialog" aria-expanded="false">
+<button id="gear" class="surface round" type="button" data-t-attrs="aria-label" aria-label="Customize start page" aria-haspopup="dialog" aria-expanded="false">
   <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path class="i" d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z"/><path class="i" d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4.9a7.5 7.5 0 0 0-2.6-1.5L14 2.4h-4l-.4 2.5A7.5 7.5 0 0 0 7 6.4l-2.4-.9-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-.9a7.5 7.5 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 2.6-1.5l2.4.9 2-3.4z"/></svg>
 </button>
 
-<section id="panel" class="glass thick" role="dialog" data-t-attrs="aria-label" aria-label="Customize start page" hidden>
+<section id="panel" class="surface thick" role="dialog" data-t-attrs="aria-label" aria-label="Customize start page" hidden>
   <h2 data-t>Start Page</h2>
   <div class="rows">
     <label class="row"><span data-t>Clock</span><input type="checkbox" class="switch" data-widget="clock"></label>
@@ -57,7 +57,7 @@
     <div id="greeting" class="greeting"></div>
   </section>
 
-  <section id="private-card" class="glass card" hidden>
+  <section id="private-card" class="surface card" hidden>
     <div class="private-title">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path class="i" d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><path class="i" d="M4 4l16 16"/></svg>
       <span data-t>Private Browsing</span>
@@ -65,11 +65,11 @@
     <p data-t>Axion doesn't remember the pages you visit in private tabs, your searches or what you type into forms. Their cookies and site data are gone when the private tabs close. Downloads and bookmarks you save are kept.</p>
   </section>
 
-  <form id="search" class="glass search" role="search" autocomplete="off">
+  <form id="search" class="surface search" role="search" autocomplete="off">
     <button type="button" id="engine" class="engine" data-t-attrs="aria-label" aria-label="Search engine" aria-haspopup="menu" aria-expanded="false"><span id="engine-icon" class="engine-icon"></span><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path class="i" d="M7 10l5 5 5-5"/></svg></button>
     <input id="query" type="text" enterkeyhint="search" spellcheck="false" data-t-attrs="aria-label" aria-label="Search or enter website">
     <svg class="search-glyph" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path class="i" d="M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM16.2 16.2l4.3 4.3"/></svg>
-    <div id="engine-menu" class="glass thick menu" role="menu" hidden></div>
+    <div id="engine-menu" class="surface thick menu" role="menu" hidden></div>
   </form>
 
   <section id="sites" data-t-attrs="aria-label" aria-label="Top sites">
@@ -84,7 +84,7 @@
   </section>
 </main>
 
-<dialog id="edit" class="glass thick">
+<dialog id="edit" class="surface thick">
   <form method="dialog" id="edit-form">
     <h2 id="edit-title" data-t>Add Site</h2>
     <label class="field"><span data-t>Name</span><input id="edit-name" type="text" spellcheck="false" autocomplete="off"></label>

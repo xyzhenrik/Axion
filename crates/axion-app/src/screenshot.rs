@@ -1,14 +1,13 @@
 //! The screenshot tool's interface: a dim overlay over the page with a drag-to-select
-//! rectangle, a glass toolbar to choose what to capture (selection, visible area, full
-//! page), and a glass review card with the result (copy, save). Capturing itself is the
+//! rectangle, a toolbar to choose what to capture (selection, visible area, full
+//! page), and a review card with the result (copy, save). Capturing itself is the
 //! engine's (see `browser/capture.rs`).
 
 use axion_compositor::{Icon, Rect as Frame};
 use axion_config::{Color, Config};
 use axion_i18n::tr;
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 use crate::print_dialog::{button, chip, gap};
@@ -26,7 +25,6 @@ const DISMISS: ActionId = ActionId(9413);
 const CARD_WIDTH: f32 = 460.0;
 const PREVIEW_MAX: Vec2 = Vec2::new(416.0, 280.0);
 const RADIUS: f32 = 24.0;
-const START_SCALE: f32 = 0.88;
 const BACKDROP_DIM: f32 = 0.231;
 const TOOLBAR_MARGIN: f32 = 24.0;
 const EDGE: f32 = 2.0;
@@ -80,7 +78,6 @@ pub struct ShotTool {
     toolbar_dirty: bool,
     review_dirty: bool,
     review: Option<Review>,
-    appear: Animated<f32>,
     review_open: bool,
 }
 
@@ -101,11 +98,28 @@ fn absolute(ui: &mut Ui, parent: NodeId, widget: Widget) -> NodeId {
     )
 }
 
+/// Moves an absolute node so its top-left lies at `at` (absolute logical px).
+fn move_to(ui: &mut Ui, node: NodeId, at: Vec2) {
+    let origin = ui.parent(node).map_or(Vec2::ZERO, |p| ui.frame(p).origin);
+    let mut style = ui.style(node);
+    style.inset =
+        Rect { left: length(at.x - origin.x), right: auto(), top: length(at.y - origin.y), bottom: auto() };
+    ui.set_style(node, style);
+}
+
+/// Places an absolute node at `frame` (absolute logical px).
+fn put(ui: &mut Ui, node: NodeId, frame: Frame) {
+    move_to(ui, node, frame.origin);
+    let mut style = ui.style(node);
+    style.size = Size { width: length(frame.size.x.max(0.0)), height: length(frame.size.y.max(0.0)) };
+    ui.set_style(node, style);
+}
+
 impl ShotTool {
     pub fn build(ui: &mut Ui) -> Self {
         let overlay = ui.add(
             ui.root(),
-            Widget::container().without_feedback(),
+            Widget::container(),
             Style {
                 position: Position::Absolute,
                 inset: Rect { left: length(0.0), right: length(0.0), top: length(0.0), bottom: length(0.0) },
@@ -117,7 +131,6 @@ impl ShotTool {
                 ui,
                 overlay,
                 Widget::container()
-                    .without_feedback()
                     .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), 1.0)),
             )
         };
@@ -127,17 +140,13 @@ impl ShotTool {
                 ui,
                 overlay,
                 Widget::container()
-                    .without_feedback()
                     .with_background(Background::Fill(Paint::Fixed(Color::rgb(0xFFFFFF)), 0.95)),
             )
         };
         let edges = [edge(ui), edge(ui), edge(ui), edge(ui)];
         let size_chip = ui.add(
             overlay,
-            Widget::container()
-                .without_feedback()
-                .with_radius(CAPSULE)
-                .with_background(Background::Glass(GlassLevel::Thin)),
+            Widget::container().with_radius(CAPSULE).with_background(Background::Surface(SurfaceLevel::Thin)),
             Style {
                 position: Position::Absolute,
                 padding: Rect {
@@ -153,7 +162,9 @@ impl ShotTool {
         ui.set_label_lines(size_label, 1);
         let toolbar = ui.add(
             overlay,
-            Widget::container().with_radius(CAPSULE).with_background(Background::Glass(GlassLevel::Regular)),
+            Widget::container()
+                .with_radius(CAPSULE)
+                .with_background(Background::Surface(SurfaceLevel::Regular)),
             Style {
                 position: Position::Absolute,
                 gap: gap(8.0, 0.0),
@@ -171,7 +182,6 @@ impl ShotTool {
             ui.root(),
             Widget::container()
                 .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), BACKDROP_DIM))
-                .without_feedback()
                 .with_action(REVIEW_BACKDROP),
             Style {
                 position: Position::Absolute,
@@ -183,7 +193,7 @@ impl ShotTool {
         );
         let review_card = ui.add(
             review_root,
-            Widget::container().with_background(Background::Glass(GlassLevel::Thick)).with_radius(RADIUS),
+            Widget::container().with_background(Background::Surface(SurfaceLevel::Thick)).with_radius(RADIUS),
             Style {
                 size: Size { width: length(CARD_WIDTH), height: auto() },
                 max_size: Size { width: percent(0.94), height: auto() },
@@ -217,7 +227,6 @@ impl ShotTool {
             toolbar_dirty: false,
             review_dirty: false,
             review: None,
-            appear: Animated::new(0.0, Spring::SNAPPY),
             review_open: false,
         }
     }
@@ -263,7 +272,7 @@ impl ShotTool {
         self.review = None;
         ui.set_visible(self.overlay, false);
         self.review_open = false;
-        self.appear.target = 0.0;
+        ui.set_visible(self.review_root, false);
     }
 
     pub fn set_mode(&mut self, mode: ShotMode) {
@@ -346,29 +355,13 @@ impl ShotTool {
     // ---- review ----
 
     /// Shows the result: `image` is its texture, `info` the line under it.
-    pub fn show_review(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        image: (wgpu::TextureView, (u32, u32)),
-        info: String,
-    ) {
+    pub fn show_review(&mut self, ui: &mut Ui, image: (wgpu::TextureView, (u32, u32)), info: String) {
         self.phase = Phase::Review;
         self.review = Some(Review { image: Some(image), info });
         self.review_dirty = true;
         ui.set_visible(self.overlay, false);
         ui.set_visible(self.review_root, true);
         self.review_open = true;
-        self.appear.spring = if config.glass.reduce_motion {
-            Spring::new(0.15, 1.0)
-        } else {
-            Spring::new(
-                config.motion.snappy.response * config.motion.speed,
-                config.glass.damping(config.motion.snappy.damping),
-            )
-        };
-        self.appear.snap(0.0);
-        self.appear.target = 1.0;
     }
 
     fn rebuild_toolbar(&mut self, ui: &mut Ui) {
@@ -440,8 +433,8 @@ impl ShotTool {
         button(ui, buttons, SAVE, tr("Save"), true);
     }
 
-    /// Lays the overlay out and advances animations. Call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, config: &Config, page: Frame, dt: f32) {
+    /// Lays the overlay out. Call every frame.
+    pub fn update(&mut self, ui: &mut Ui, config: &Config, page: Frame) {
         if self.phase == Phase::Select {
             self.page = page;
             if self.toolbar_dirty {
@@ -452,21 +445,8 @@ impl ShotTool {
         if self.review_dirty {
             self.rebuild_review(ui);
         }
-        if ui.is_visible(self.review_root) {
-            self.appear.step(dt);
-            let k = self.appear.value.clamp(0.0, 1.2);
-            if !self.review_open && k < 0.01 {
-                ui.set_visible(self.review_root, false);
-                return;
-            }
-            ui.set_opacity(self.review_root, k.min(1.0));
-            let frame = ui.frame(self.review_card);
-            if frame.size.x > 0.0 {
-                let scale = START_SCALE + (1.0 - START_SCALE) * k;
-                let size = frame.size * scale;
-                let origin = frame.origin + (frame.size - size) / 2.0;
-                ui.set_visual_frame(self.review_card, Some(Frame { origin, size: size.max(Vec2::ONE) }));
-            }
+        if !self.review_open {
+            ui.set_visible(self.review_root, false);
         }
     }
 
@@ -498,7 +478,7 @@ impl ShotTool {
             ],
         };
         for (node, rect) in self.dims.iter().zip(rects) {
-            ui.set_visual_frame(*node, Some(rect));
+            put(ui, *node, rect);
             ui.set_opacity(*node, dim);
         }
         match sel {
@@ -511,7 +491,7 @@ impl ShotTool {
                     Frame::new(sx + sw, sy - EDGE, EDGE, sh + 2.0 * EDGE),
                 ];
                 for (node, rect) in self.edges.iter().zip(lines) {
-                    ui.set_visual_frame(*node, Some(rect));
+                    put(ui, *node, rect);
                 }
                 ui.set_text(
                     self.size_label,
@@ -522,11 +502,11 @@ impl ShotTool {
                 let y = if below { sy + sh + 8.0 } else { (sy - 8.0 - chip.y).max(py) };
                 let x = (sx + sw / 2.0 - chip.x / 2.0).clamp(px, (pr - chip.x).max(px));
                 ui.set_visible(self.size_chip, true);
-                ui.set_visual_frame(self.size_chip, Some(Frame { origin: Vec2::new(x, y), size: chip }));
+                move_to(ui, self.size_chip, Vec2::new(x, y));
             }
             None => {
                 for node in &self.edges {
-                    ui.set_visual_frame(*node, Some(Frame::new(0.0, 0.0, 0.0, 0.0)));
+                    put(ui, *node, Frame::new(0.0, 0.0, 0.0, 0.0));
                 }
                 ui.set_visible(self.size_chip, false);
             }
@@ -534,7 +514,7 @@ impl ShotTool {
         let bar = ui.frame(self.toolbar).size;
         let x = px + (page.size.x - bar.x) / 2.0;
         let y = pb - TOOLBAR_MARGIN - bar.y;
-        // Placed by layout (not a visual frame): its glass buttons must move with it.
+        // Placed by layout (not a visual frame): its buttons must move with it.
         let mut style = ui.style(self.toolbar);
         let inset = Rect { left: length(x.max(px)), top: length(y.max(py)), right: auto(), bottom: auto() };
         if style.inset != inset {
@@ -580,7 +560,7 @@ mod tests {
         tool.start(&mut ui, page());
         let config = Config::default();
         ui.layout();
-        tool.animate(&mut ui, &config, page(), 0.016);
+        tool.update(&mut ui, &config, page());
         ui.layout();
         (ui, tool)
     }
@@ -594,11 +574,9 @@ mod tests {
         tool.review_dirty = true;
         ui.set_visible(tool.review_root, true);
         tool.review_open = true;
-        tool.appear.snap(1.0);
-        tool.appear.target = 1.0;
-        tool.animate(&mut ui, &config, page(), 0.016);
+        tool.update(&mut ui, &config, page());
         ui.layout();
-        tool.animate(&mut ui, &config, page(), 0.016);
+        tool.update(&mut ui, &config, page());
         (ui, tool)
     }
 
@@ -663,12 +641,12 @@ mod tests {
         // A press after closing starts nothing.
         tool.pointer_down(Vec2::new(300.0, 200.0));
         assert!(tool.selection().is_none());
-        // The review fades out and its backdrop stops taking clicks.
+        // The review goes and its backdrop stops taking clicks.
         let (mut ui, mut tool) = review_tool();
         tool.close(&mut ui);
         let config = Config::default();
         for _ in 0..240 {
-            tool.animate(&mut ui, &config, page(), 0.016);
+            tool.update(&mut ui, &config, page());
         }
         assert!(!ui.is_visible(tool.review_root), "the faded review no longer covers the window");
         assert!(click(&mut ui, Vec2::new(5.0, 5.0)).is_empty());

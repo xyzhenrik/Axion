@@ -1,15 +1,14 @@
-//! Tab search (Ctrl+Shift+A): a glass card over the dimmed window with a search field and a
+//! Tab search (Ctrl+Shift+A): a card over the dimmed window with a search field and a
 //! list of matching open tabs, recently closed tabs and history. Up / Down move the
 //! selection, Enter opens it, Escape closes the card.
 
-use axion_compositor::{Icon, Rect as Frame};
-use axion_config::{Color, Config};
+use axion_compositor::Icon;
+use axion_config::Color;
 use axion_engine::ViewId;
 use axion_i18n::tr;
-use axion_physics::{Animated, Spring};
 use axion_store::Store;
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, UiEvent, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, UiEvent, Widget};
 use glam::Vec2;
 
 use crate::favicons::{Favicons, favicon_or};
@@ -26,7 +25,6 @@ const FIELD_HEIGHT: f32 = 44.0;
 const ROW_HEIGHT: f32 = 50.0;
 const ICON: f32 = 20.0;
 const TOP: f32 = 96.0;
-const START_SCALE: f32 = 0.94;
 const BACKDROP_DIM: f32 = 0.22;
 /// Rows shown at most.
 pub const MAX_ROWS: usize = 10;
@@ -151,7 +149,6 @@ pub struct TabSearch {
     rows: Vec<NodeId>,
     selected: usize,
     open: bool,
-    appear: Animated<f32>,
 }
 
 impl TabSearch {
@@ -160,7 +157,6 @@ impl TabSearch {
             ui.root(),
             Widget::container()
                 .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), BACKDROP_DIM))
-                .without_feedback()
                 .with_action(BACKDROP),
             Style {
                 position: Position::Absolute,
@@ -178,7 +174,7 @@ impl TabSearch {
         );
         let card = ui.add(
             root,
-            Widget::container().with_background(Background::Glass(GlassLevel::Thick)).with_radius(RADIUS),
+            Widget::container().with_background(Background::Surface(SurfaceLevel::Thick)).with_radius(RADIUS),
             Style {
                 size: Size { width: length(WIDTH), height: auto() },
                 max_size: Size { width: percent(0.94), height: auto() },
@@ -254,7 +250,6 @@ impl TabSearch {
             rows: Vec::new(),
             selected: 0,
             open: false,
-            appear: Animated::new(0.0, Spring::SNAPPY),
         }
     }
 
@@ -284,18 +279,8 @@ impl TabSearch {
         ui.frame(self.card).contains(p)
     }
 
-    pub fn open(&mut self, ui: &mut Ui, config: &Config) -> Vec<UiEvent> {
+    pub fn open(&mut self, ui: &mut Ui) -> Vec<UiEvent> {
         self.open = true;
-        self.appear.spring = if config.glass.reduce_motion {
-            Spring::new(0.15, 1.0)
-        } else {
-            Spring::new(
-                config.motion.snappy.response * config.motion.speed,
-                config.glass.damping(config.motion.snappy.damping),
-            )
-        };
-        self.appear.snap(0.0);
-        self.appear.target = 1.0;
         ui.set_field_text(self.field, "");
         ui.set_visible(self.root, true);
         ui.focus(self.field)
@@ -303,7 +288,7 @@ impl TabSearch {
 
     pub fn close(&mut self, ui: &mut Ui) {
         self.open = false;
-        self.appear.target = 0.0;
+        ui.set_visible(self.root, false);
         let _ = ui.blur();
     }
 
@@ -344,10 +329,7 @@ impl TabSearch {
         for (i, result) in results.iter().enumerate() {
             let row = ui.add(
                 self.list,
-                Widget::container()
-                    .with_action(ActionId(ROW_BASE + i as u32))
-                    .with_radius(CAPSULE)
-                    .without_feedback(),
+                Widget::container().with_action(ActionId(ROW_BASE + i as u32)).with_radius(CAPSULE),
                 Style {
                     size: Size { width: percent(1.0), height: length(ROW_HEIGHT) },
                     padding: Rect {
@@ -400,26 +382,6 @@ impl TabSearch {
         ui.set_visible(self.empty, results.is_empty());
         self.results = results;
         self.paint_selection(ui);
-    }
-
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        if !ui.is_visible(self.root) {
-            return;
-        }
-        self.appear.step(dt);
-        let k = self.appear.value.clamp(0.0, 1.2);
-        if !self.open && k < 0.01 {
-            ui.set_visible(self.root, false);
-            return;
-        }
-        ui.set_opacity(self.root, k.min(1.0));
-        let frame = ui.frame(self.card);
-        if frame.size.x > 0.0 {
-            let scale = START_SCALE + (1.0 - START_SCALE) * k;
-            let size = frame.size * scale;
-            let origin = Vec2::new(frame.origin.x + (frame.size.x - size.x) / 2.0, frame.origin.y);
-            ui.set_visual_frame(self.card, Some(Frame { origin, size: size.max(Vec2::ONE) }));
-        }
     }
 }
 

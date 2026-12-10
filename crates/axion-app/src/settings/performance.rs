@@ -153,7 +153,7 @@ impl SettingsSheet {
                 if dns.template == *template {
                     pill_button(ui, pills, name, action, false);
                 } else {
-                    glass_pill(ui, pills, name, action);
+                    action_pill(ui, pills, name, action);
                 }
             }
             let row_node = self.row(ui, tr("Provider address"));

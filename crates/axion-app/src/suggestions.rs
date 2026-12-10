@@ -1,8 +1,7 @@
 //! Suggestions under the address field while typing: what the input itself means (a search or
-//! an address), then matching bookmarks and history — as a glass card, navigable with ↑/↓.
+//! an address), then matching bookmarks and history — as a card, navigable with ↑/↓.
 
 use axion_compositor::{Icon, Rect as Frame};
-use axion_config::Config;
 use axion_store::Store;
 use axion_ui::taffy::prelude::*;
 use axion_ui::{ActionId, Background, CAPSULE, Paint, TextStyle, Ui, Widget};
@@ -105,7 +104,7 @@ pub fn provisional(input: &str, search_url: &str, previous: &[Suggestion]) -> Ve
 
 pub struct SuggestionList {
     popover: Popover,
-    /// The glass panel the rows sit on.
+    /// The panel the rows sit on.
     plate: NodeId,
     rows: Vec<NodeId>,
     items: Vec<Suggestion>,
@@ -117,7 +116,7 @@ pub struct SuggestionList {
 }
 
 impl SuggestionList {
-    /// `parent` is the toolbar, so the card's glass flows out of the bar.
+    /// `parent` is the toolbar, so the card opens below the bar.
     pub fn build(ui: &mut Ui, parent: NodeId) -> Self {
         let popover = Popover::build(
             ui,
@@ -160,6 +159,12 @@ impl SuggestionList {
         self.rows.get(i).map(|&row| ui.frame(row).center())
     }
 
+    /// Whether `node` is the card or inside it (test aid).
+    #[cfg(test)]
+    pub(crate) fn holds(&self, ui: &Ui, node: NodeId) -> bool {
+        std::iter::successors(Some(node), |&n| ui.parent(n)).any(|n| n == self.plate)
+    }
+
     /// The card's frame (test aid).
     #[cfg(test)]
     pub(crate) fn card(&self, ui: &Ui) -> Frame {
@@ -171,7 +176,6 @@ impl SuggestionList {
     pub fn update(
         &mut self,
         ui: &mut Ui,
-        config: &Config,
         query: &str,
         anchor: Frame,
         favicons: &Favicons,
@@ -183,7 +187,7 @@ impl SuggestionList {
         self.query = query.to_owned();
         self.items = if query.trim().is_empty() { Vec::new() } else { items() };
         self.selected = None;
-        self.rebuild(ui, config, anchor, favicons);
+        self.rebuild(ui, anchor, favicons);
     }
 
     /// The query the list was last built for.
@@ -201,7 +205,6 @@ impl SuggestionList {
     pub fn set_items(
         &mut self,
         ui: &mut Ui,
-        config: &Config,
         query: &str,
         items: Vec<Suggestion>,
         anchor: Frame,
@@ -217,7 +220,7 @@ impl SuggestionList {
         let selected = self.selected.and_then(|i| self.items.get(i)).map(|s| s.url.clone());
         self.items = if query.trim().is_empty() { Vec::new() } else { items };
         self.selected = selected.and_then(|url| self.items.iter().position(|s| s.url == url));
-        self.rebuild(ui, config, anchor, favicons);
+        self.rebuild(ui, anchor, favicons);
     }
 
     /// Whether the pointer holds one of the rows (pressed, not yet let go).
@@ -229,26 +232,21 @@ impl SuggestionList {
     }
 
     /// Applies the answer that waited for a held row to be let go. Call every frame.
-    pub fn flush_pending(&mut self, ui: &mut Ui, config: &Config, anchor: Frame, favicons: &Favicons) {
+    pub fn flush_pending(&mut self, ui: &mut Ui, anchor: Frame, favicons: &Favicons) {
         if self.pending.is_some()
             && !self.row_held(ui)
             && let Some((query, items)) = self.pending.take()
         {
-            self.set_items(ui, config, &query, items, anchor, favicons);
+            self.set_items(ui, &query, items, anchor, favicons);
         }
     }
 
-    pub fn hide(&mut self, ui: &mut Ui, config: &Config) {
+    pub fn hide(&mut self, ui: &mut Ui) {
         self.pending = None;
         self.items.clear();
         self.query.clear();
         self.selected = None;
-        self.popover.close(ui, config);
-    }
-
-    /// Advances the drip; call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        self.popover.animate(ui, dt);
+        self.popover.close(ui);
     }
 
     fn target(&self, anchor: Frame) -> Frame {
@@ -261,15 +259,15 @@ impl SuggestionList {
         )
     }
 
-    fn rebuild(&mut self, ui: &mut Ui, config: &Config, anchor: Frame, favicons: &Favicons) {
+    fn rebuild(&mut self, ui: &mut Ui, anchor: Frame, favicons: &Favicons) {
         ui.clear_children(self.plate);
         self.rows.clear();
         if self.items.is_empty() {
-            self.popover.close(ui, config);
+            self.popover.close(ui);
             return;
         }
         let target = self.target(anchor);
-        self.popover.open(ui, config, anchor, target);
+        self.popover.open(ui, target);
 
         for (i, item) in self.items.iter().enumerate() {
             let row = ui.add(

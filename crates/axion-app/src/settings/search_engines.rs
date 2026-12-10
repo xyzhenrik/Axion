@@ -90,7 +90,7 @@ impl SettingsSheet {
             if url == current {
                 self.pref_caption(ui, row_node, tr("Default"));
             } else {
-                glass_pill(
+                action_pill(
                     ui,
                     row_node,
                     tr("Make Default"),
@@ -105,7 +105,7 @@ impl SettingsSheet {
             if !url.is_empty() && url == *current {
                 self.pref_caption(ui, row_node, tr("Default"));
             } else if !url.is_empty() {
-                glass_pill(
+                action_pill(
                     ui,
                     row_node,
                     tr("Make Default"),

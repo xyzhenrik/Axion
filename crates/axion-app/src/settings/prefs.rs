@@ -325,14 +325,14 @@ impl SettingsSheet {
         Some(Outcome::Changed)
     }
 
-    /// A small round glass button with a cross, for removing a list entry.
+    /// A small round button with a cross, for removing a list entry.
     pub(super) fn remove_button(&mut self, ui: &mut Ui, parent: NodeId, action: PrefAction) {
         let remove = ui.add(
             parent,
             Widget::container()
                 .with_action(SettingsAction::Prefs(action).id())
                 .with_radius(CAPSULE)
-                .with_background(Background::Glass(GlassLevel::Thin)),
+                .with_background(Background::Surface(SurfaceLevel::Thin)),
             Style {
                 size: Size { width: length(28.0), height: length(28.0) },
                 flex_shrink: 0.0,

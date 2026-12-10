@@ -119,10 +119,10 @@ impl Browser {
             return;
         }
         let title = tab.label();
-        self.menu.close(&mut self.ui, &self.config);
+        self.menu.close(&mut self.ui);
         self.close_find();
         self.snap.pdf_view = Some(view);
-        self.print_dialog.show(&mut self.ui, &self.config, &title);
+        self.print_dialog.show(&mut self.ui, &title);
     }
 
     pub(super) fn close_print(&mut self) {
@@ -208,7 +208,7 @@ impl Browser {
         if self.shot.is_active() {
             return self.close_screenshot();
         }
-        self.menu.close(&mut self.ui, &self.config);
+        self.menu.close(&mut self.ui);
         self.close_find();
         let page = self.page_rect();
         self.shot.start(&mut self.ui, page);
@@ -415,7 +415,7 @@ impl Browser {
             axion_config::ShotFormat::Jpeg => "JPEG",
         };
         let info = format!("{w} \u{00D7} {h} px \u{00B7} {format}");
-        self.shot.show_review(&mut self.ui, &self.config, texture, info);
+        self.shot.show_review(&mut self.ui, texture, info);
     }
 
     fn copy_shot(&mut self) {

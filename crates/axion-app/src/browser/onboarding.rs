@@ -53,10 +53,10 @@ impl Browser {
         if self.settings.is_open() {
             self.close_settings();
         }
-        self.menu.close(&mut self.ui, &self.config);
-        self.account_menu.close(&mut self.ui, &self.config);
-        self.shields_popover.close(&mut self.ui, &self.config);
-        self.downloads_popover.close(&mut self.ui, &self.config);
+        self.menu.close(&mut self.ui);
+        self.account_menu.close(&mut self.ui);
+        self.shields_popover.close(&mut self.ui);
+        self.downloads_popover.close(&mut self.ui);
         if let Some(view) = self.active_view() {
             self.engine.set_focus(view, false);
         }
@@ -103,23 +103,19 @@ impl Browser {
         }
     }
 
-    /// A click, toggle or Enter in the introduction.
+    /// A click or Enter in the introduction.
     pub(super) fn onboarding_event(&mut self, event: UiEvent) {
         let reaction = match event {
             UiEvent::Clicked { action, .. } => {
                 if self.dropdown.owns(action) {
                     // A row of the language dropdown: the list closes, the choice is a pick.
-                    self.dropdown.close(&mut self.ui, &self.config);
+                    self.dropdown.close(&mut self.ui);
                 }
                 match self.onboarding.click(action) {
                     Some(click) => self.onboarding.press(&mut self.ui, &self.config, click),
                     None => Reaction::Nothing,
                 }
             }
-            UiEvent::ValueChanged { node, value } => match self.onboarding.toggled(node, value) {
-                Some(pick) => Reaction::Config(pick),
-                None => Reaction::Nothing,
-            },
             UiEvent::Submitted { node, .. } => self.onboarding.submitted(&mut self.ui, &self.config, node),
             _ => Reaction::Nothing,
         };
@@ -149,7 +145,7 @@ impl Browser {
         let Some(anchor) = self.onboarding.language_frame(&self.ui) else { return };
         if self.dropdown.is_open() {
             // The button again: the list goes away.
-            self.dropdown.close(&mut self.ui, &self.config);
+            self.dropdown.close(&mut self.ui);
             return;
         }
         let items = self.onboarding.language_items(&self.config);
@@ -273,7 +269,7 @@ impl Browser {
     fn onboarding_dropdown_key(&mut self, event: &winit::event::KeyEvent, key: &Option<Key>) -> bool {
         let named = |wanted: &str| matches!(key, Some(Key::Named(name)) if name == wanted);
         if named("Escape") {
-            self.dropdown.close(&mut self.ui, &self.config);
+            self.dropdown.close(&mut self.ui);
         } else if named("Up") || named("Down") {
             self.dropdown.move_highlight(&mut self.ui, if named("Up") { -1 } else { 1 });
         } else if named("Enter") {
@@ -346,13 +342,6 @@ impl Browser {
                 TabBarStyle::Compact
             })),
             "sidebar" => self.onboarding_pick(Pick::FloatSidebar(value == "float")),
-            "glass" => self.onboarding_pick(Pick::Glass(if value == "flat" {
-                GlassStyle::Flat
-            } else {
-                GlassStyle::Liquid
-            })),
-            "motion" => self.onboarding_pick(Pick::ReduceMotion(value != "off")),
-            "transparency" => self.onboarding_pick(Pick::ReduceTransparency(value != "off")),
             // Toggles the browser at this index in the import step.
             "import" => self.onboarding_click(Click::Import(value.parse().unwrap_or(0))),
             "name" => self.onboarding.set_name(&mut self.ui, value),

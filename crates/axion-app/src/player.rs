@@ -1,5 +1,5 @@
 //! Axion's own media controls, laid out like Safari's player on iPadOS 26 (see
-//! docs/reference/safari-ipados26.md): dark glass circles for close / fullscreen and
+//! docs/reference/safari-ipados26.md): dark circles for close / fullscreen and
 //! Picture-in-Picture at the top left, a volume capsule at the top right, skip back, play/pause
 //! and skip forward in the middle, the progress capsule along the bottom and a speed button
 //! (with its menu) above it. Driven through the media bridge.
@@ -20,9 +20,8 @@ use axion_config::{Color, Config};
 use axion_engine::ViewId;
 use axion_i18n::tr;
 use axion_media::{Action, Command, Kind, PageMedia, Player, format_time};
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Align, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Align, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 const ACTION_BASE: u32 = 9500;
@@ -36,14 +35,13 @@ const ICON_RATIO: f32 = 0.5;
 const SCRUB_SETTLE: Duration = Duration::from_millis(600);
 /// The progress bar's grab area is never shorter than this (logical px).
 pub const MIN_HIT_HEIGHT: f32 = 24.0;
-const SETTLED: f32 = 0.01;
 const MENU_WIDTH: f32 = 224.0;
 /// Space inside the heading pill, left and right of its text (logical px).
 const HEADING_PAD: f32 = 16.0;
 /// A heading pill narrower than this is not worth showing.
 const HEADING_MIN_WIDTH: f32 = 120.0;
 const MENU_ROW: f32 = 34.0;
-/// Space between neighbouring glass circles: wide enough that they don't flow into each other.
+/// Space between neighbouring circles: wide enough that they don't flow into each other.
 const CIRCLE_GAP: f32 = 16.0;
 
 /// Sizes (logical px), measured on Safari's fullscreen player.
@@ -173,7 +171,7 @@ pub struct PlayerOverlay {
     volume: NodeId,
     mute_icon: NodeId,
     /// The heading at the top centre: a row the width of the gap between the buttons, holding
-    /// the glass pill with "Title - Channel - Site".
+    /// the pill with "Title - Channel - Site".
     heading_row: NodeId,
     heading_pill: NodeId,
     heading_title: NodeId,
@@ -201,7 +199,7 @@ pub struct PlayerOverlay {
     time: NodeId,
     scrubber: NodeId,
     remaining: NodeId,
-    opacity: Animated<f32>,
+    shown: bool,
     mode: Mode,
     /// The nodes have been laid out (once, on first use).
     laid_out: bool,
@@ -264,12 +262,12 @@ fn row(gap: f32) -> Style {
     }
 }
 
-/// The glass thickness whose tint the player's controls take: they lie over any picture, so they
+/// The thickness whose tint the player's controls take: they lie over any picture, so they
 /// carry a denser tint than a plain button (never a fill behind them).
 /// Corner radius of the cover picture.
 pub const COVER_RADIUS: f32 = 18.0;
 
-pub const CONTROL_DENSITY: GlassLevel = GlassLevel::Regular;
+pub const CONTROL_DENSITY: SurfaceLevel = SurfaceLevel::Regular;
 
 fn square(side: f32) -> Size<Dimension> {
     Size { width: length(side), height: length(side) }
@@ -284,9 +282,7 @@ fn absolute(
     Style { position: Position::Absolute, inset: Rect { left, right, top, bottom }, ..Default::default() }
 }
 
-/// A dark glass circle with an icon (and, for the skip buttons, the seconds inside it). Pure
-/// glass at any size: no highlight fill under the pointer, and pressed it becomes a lens of
-/// its own that swells and follows the pointer, like the other glass buttons.
+/// A dark circle with an icon (and, for the skip buttons, the seconds inside it).
 fn circle(
     ui: &mut Ui,
     parent: NodeId,
@@ -300,10 +296,8 @@ fn circle(
         Widget::container()
             .with_action(control.id())
             .with_radius(CAPSULE)
-            .with_background(Background::Glass(GlassLevel::Thick))
-            .with_glass_density(CONTROL_DENSITY)
-            .pressed_whole()
-            .without_hover_fill(),
+            .with_background(Background::Surface(SurfaceLevel::Thick))
+            .with_density(CONTROL_DENSITY),
         Style { size: square(side), flex_shrink: 0.0, justify_content: JustifyContent::CENTER, ..row(0.0) },
     );
     let glyph_side = side * ICON_RATIO;
@@ -346,7 +340,7 @@ fn time_label(ui: &mut Ui, parent: NodeId, text: &str) -> NodeId {
 
 impl PlayerOverlay {
     pub fn build(ui: &mut Ui) -> Self {
-        // Under the controls (and not faded with them): a cover for sound without a picture.
+        // Under the controls (and not hidden with them): a cover for sound without a picture.
         let cover = ui.add(
             ui.root(),
             Widget::container().with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), 1.0)),
@@ -380,9 +374,8 @@ impl PlayerOverlay {
         let volume_capsule = ui.add(
             root,
             Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thick))
-                .with_button_tint()
-                .with_glass_density(CONTROL_DENSITY)
+                .with_background(Background::Surface(SurfaceLevel::Thick))
+                .with_density(CONTROL_DENSITY)
                 .with_radius(CAPSULE),
             Style {
                 padding: Rect {
@@ -416,7 +409,7 @@ impl PlayerOverlay {
         let mute_icon =
             ui.add(mute, Widget::icon(Icon::Volume, 18.0).with_paint(Paint::Label), Style::default());
 
-        // Top centre: what plays, "Title - Channel - Site", in a glass pill. The row spans the
+        // Top centre: what plays, "Title - Channel - Site", in a pill. The row spans the
         // gap between the buttons; the pill is as wide as its text and shrinks into the row,
         // the title giving way first (an ellipsis), then the channel; the site keeps its width.
         let heading_row =
@@ -424,9 +417,8 @@ impl PlayerOverlay {
         let heading_pill = ui.add(
             heading_row,
             Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thick))
-                .with_button_tint()
-                .with_glass_density(CONTROL_DENSITY)
+                .with_background(Background::Surface(SurfaceLevel::Thick))
+                .with_density(CONTROL_DENSITY)
                 .with_radius(CAPSULE),
             Style {
                 padding: Rect {
@@ -489,7 +481,7 @@ impl PlayerOverlay {
         ui.set_visible(quality_button, false);
         let menu = ui.add(
             root,
-            Widget::container().with_background(Background::Glass(GlassLevel::Thick)).with_radius(18.0),
+            Widget::container().with_background(Background::Surface(SurfaceLevel::Thick)).with_radius(18.0),
             Style {
                 size: Size { width: length(MENU_WIDTH), height: auto() },
                 flex_direction: FlexDirection::Column,
@@ -508,9 +500,8 @@ impl PlayerOverlay {
         let bar = ui.add(
             root,
             Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thick))
-                .with_button_tint()
-                .with_glass_density(CONTROL_DENSITY)
+                .with_background(Background::Surface(SurfaceLevel::Thick))
+                .with_density(CONTROL_DENSITY)
                 .with_radius(CAPSULE),
             Style {
                 padding: Rect {
@@ -571,7 +562,7 @@ impl PlayerOverlay {
             time,
             scrubber,
             remaining,
-            opacity: Animated::new(0.0, Spring::SNAPPY),
+            shown: false,
             mode: Mode::Hidden,
             laid_out: false,
             target: None,
@@ -612,10 +603,10 @@ impl PlayerOverlay {
 
     /// The controls are showing (fullscreen ones may have hidden themselves).
     pub fn is_shown(&self) -> bool {
-        self.mode != Mode::Hidden && self.opacity.target > 0.5
+        self.mode != Mode::Hidden && self.shown
     }
 
-    /// The pointer moved: fullscreen controls that had faded out are there again at once (not
+    /// The pointer moved: fullscreen controls that had hidden are there again at once (not
     /// only with the next frame), so a press right after the move hits them.
     pub fn reveal(&mut self, ui: &mut Ui) {
         if self.mode == Mode::Fullscreen && self.target.is_some() && !ui.is_visible(self.root) {
@@ -644,7 +635,7 @@ impl PlayerOverlay {
             self.caption_box.hide(ui);
             self.target = None;
             self.close_menu(ui);
-            self.fade(ui, false, dt);
+            self.show_controls(ui, false);
             return;
         };
         if !self.laid_out {
@@ -667,7 +658,7 @@ impl PlayerOverlay {
         if !visible {
             self.close_menu(ui);
         }
-        self.fade(ui, visible, dt);
+        self.show_controls(ui, visible);
         self.show_captions(ui, config, rect);
     }
 
@@ -681,7 +672,7 @@ impl PlayerOverlay {
         ui.set_style(self.caption_box.layer(), style);
         let m = FULLSCREEN;
         let lift = m.margin + m.bar_height + m.small + 2.0 * CIRCLE_GAP;
-        let bottom = config.media.caption_bottom_margin + lift * self.opacity.value.clamp(0.0, 1.0);
+        let bottom = config.media.caption_bottom_margin + if self.shown { lift } else { 0.0 };
         let width = rect.size.x * config.media.caption_max_width.clamp(0.2, 1.0);
         let cue = player.cue.clone();
         self.caption_box.show(ui, config, &cue, config.media.caption_font_size, width, bottom);
@@ -876,12 +867,9 @@ impl PlayerOverlay {
         }
     }
 
-    fn fade(&mut self, ui: &mut Ui, visible: bool, dt: f32) {
-        self.opacity.target = if visible { 1.0 } else { 0.0 };
-        self.opacity.step(dt);
-        let shown = self.opacity.value > SETTLED || visible;
-        ui.set_visible(self.root, shown);
-        ui.set_opacity(self.root, self.opacity.value.clamp(0.0, 1.0));
+    fn show_controls(&mut self, ui: &mut Ui, visible: bool) {
+        self.shown = visible;
+        ui.set_visible(self.root, visible);
     }
 
     fn close_menu(&mut self, ui: &mut Ui) {

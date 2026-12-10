@@ -1,8 +1,7 @@
-//! The card an extension's toolbar popup (`action.default_popup`) is shown in: glass that drips
-//! out of the icon that was clicked, holding the popup page. The page is its own off-screen
-//! browser (see `browser/ext_popup.rs`); its frames are drawn into the card's picture, the card
-//! only follows the size the page wants. Built on [`Popover`] like the other popovers, so it
-//! merges with the address field's glass and comes and goes the same way.
+//! The card an extension's toolbar popup (`action.default_popup`) is shown in: it appears below
+//! the icon that was clicked, holding the popup page. The page is its own off-screen browser (see
+//! `browser/ext_popup.rs`); its frames are drawn into the card's picture, the card only follows
+//! the size the page wants. Built on [`Popover`] like the other popovers.
 
 use axion_compositor::Rect as Frame;
 use axion_config::Config;
@@ -13,15 +12,12 @@ use glam::Vec2;
 use crate::home::Image;
 use crate::popover::Popover;
 
-/// Glass around the page.
+/// Padding around the page.
 const PADDING: f32 = 6.0;
 const RADIUS: f32 = 22.0;
 /// The page's own corners, inside the card.
 const PAGE_RADIUS: f32 = 16.0;
-/// Below the anchor at least this far, and beyond the glass merge distance: the card is
-/// never pulled into the toolbar's glass.
-/// Clear space between the anchor and the card (the former merge distance + 6, kept so the
-/// layout is unchanged).
+/// Clear space between the anchor and the card.
 const GAP: f32 = 26.0;
 /// The card stays this far from the window's edges.
 const EDGE: f32 = 8.0;
@@ -59,7 +55,7 @@ pub fn place_clear(natural: Frame, list: Option<Frame>, window: Vec2) -> Frame {
 }
 
 impl ExtensionPopupCard {
-    /// `parent` is the toolbar, so the card's glass merges with it.
+    /// `parent` is the toolbar.
     pub fn build(ui: &mut Ui, parent: NodeId) -> Self {
         let popover = Popover::build(
             ui,
@@ -85,7 +81,7 @@ impl ExtensionPopupCard {
                 ..Default::default()
             },
         );
-        Self { popover: popover.unjoined(), picture, placed: Frame::default() }
+        Self { popover, picture, placed: Frame::default() }
     }
 
     /// How far below its anchor the card sits.
@@ -111,7 +107,7 @@ impl ExtensionPopupCard {
         Frame::new(left, anchor.origin.y + anchor.size.y + gap, size.x, size.y)
     }
 
-    /// Drips out of `anchor` for a page of `content` px; an open card glides to the new size.
+    /// Opens below `anchor` for a page of `content` px; an open card takes the new size.
     pub fn show(&mut self, ui: &mut Ui, config: &Config, anchor: Frame, window: Vec2, content: Vec2) {
         let mut style = ui.style(self.picture);
         style.size = Size { width: length(content.x), height: length(content.y) };
@@ -121,11 +117,11 @@ impl ExtensionPopupCard {
         if self.popover.is_open() {
             self.popover.retarget(ui, target);
         } else {
-            self.popover.open(ui, config, anchor, target);
+            self.popover.open(ui, target);
         }
     }
 
-    /// Moves an open card to `target` (it glides), e.g. out of the extensions list's way.
+    /// Moves an open card to `target`, e.g. out of the extensions list's way.
     pub fn follow(&mut self, ui: &mut Ui, target: Frame) {
         if (target.origin - self.placed.origin).abs().max_element() > 0.5
             || (target.size - self.placed.size).abs().max_element() > 0.5
@@ -151,16 +147,11 @@ impl ExtensionPopupCard {
         ui.frame(self.picture)
     }
 
-    pub fn close(&mut self, ui: &mut Ui, config: &Config) {
-        self.popover.close(ui, config);
+    pub fn close(&mut self, ui: &mut Ui) {
+        self.popover.close(ui);
     }
 
-    /// Advances the drip; call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        self.popover.animate(ui, dt);
-    }
-
-    /// Whether `p` is on the card (its page or its glass).
+    /// Whether `p` is on the card (its page or its border).
     pub fn contains(&self, ui: &Ui, p: Vec2) -> bool {
         self.popover.contains(ui, p)
     }

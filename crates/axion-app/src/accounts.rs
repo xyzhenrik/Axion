@@ -8,12 +8,11 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use axion_compositor::{Icon, Rect as Frame};
-use axion_config::{Color, Config};
+use axion_compositor::Icon;
+use axion_config::Color;
 use axion_i18n::tr;
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, UiEvent, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, UiEvent, Widget};
 use glam::Vec2;
 
 const CREATE: ActionId = ActionId(9650);
@@ -24,8 +23,6 @@ const REMOVE_PHOTO: ActionId = ActionId(9653);
 const PREVIEW: f32 = 64.0;
 const WIDTH: f32 = 340.0;
 const RADIUS: f32 = 22.0;
-/// The sheet grows from this size as it appears.
-const START_SCALE: f32 = 0.88;
 const BACKDROP_DIM: f32 = 0.231;
 const ERROR: Color = Color::rgb(0xD0362B);
 
@@ -38,7 +35,7 @@ pub enum SheetAction {
     RemovePhoto,
 }
 
-/// A small glass sheet asking for the new account's name (a password can be set later).
+/// A small sheet asking for the new account's name (a password can be set later).
 pub struct AddAccountSheet {
     root: NodeId,
     alert: NodeId,
@@ -50,14 +47,13 @@ pub struct AddAccountSheet {
     picture: NodeId,
     remove_photo: NodeId,
     open: bool,
-    appear: Animated<f32>,
 }
 
 fn capsule_button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, primary: bool) {
     let background = if primary {
-        Background::TintedGlass(GlassLevel::Thin, Paint::Accent)
+        Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
     } else {
-        Background::Glass(GlassLevel::Thin)
+        Background::Surface(SurfaceLevel::Thin)
     };
     let button = ui.add(
         parent,
@@ -76,14 +72,14 @@ fn capsule_button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, pri
     }
 }
 
-/// A thin-glass capsule button (the sheet's photo buttons).
-fn glass_button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str) -> NodeId {
+/// A thin-capsule button (the sheet's photo buttons).
+fn photo_button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str) -> NodeId {
     let button = ui.add(
         parent,
         Widget::container()
             .with_action(action)
             .with_radius(CAPSULE)
-            .with_background(Background::Glass(GlassLevel::Thin)),
+            .with_background(Background::Surface(SurfaceLevel::Thin)),
         Style {
             size: Size { width: auto(), height: length(34.0) },
             padding: Rect { left: length(14.0), right: length(14.0), top: length(0.0), bottom: length(0.0) },
@@ -111,7 +107,6 @@ impl AddAccountSheet {
             ui.root(),
             Widget::container()
                 .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), BACKDROP_DIM))
-                .without_feedback()
                 .with_action(CANCEL),
             Style {
                 position: Position::Absolute,
@@ -123,7 +118,7 @@ impl AddAccountSheet {
         );
         let alert = ui.add(
             root,
-            Widget::container().with_background(Background::Glass(GlassLevel::Thick)).with_radius(RADIUS),
+            Widget::container().with_background(Background::Surface(SurfaceLevel::Thick)).with_radius(RADIUS),
             Style {
                 size: Size { width: length(WIDTH), height: auto() },
                 flex_direction: FlexDirection::Column,
@@ -172,8 +167,8 @@ impl AddAccountSheet {
                 ..Default::default()
             },
         );
-        glass_button(ui, photo_buttons, CHOOSE_PHOTO, tr("Choose Photo…"));
-        let remove_photo = glass_button(ui, photo_buttons, REMOVE_PHOTO, tr("Remove Photo"));
+        photo_button(ui, photo_buttons, CHOOSE_PHOTO, tr("Choose Photo…"));
+        let remove_photo = photo_button(ui, photo_buttons, REMOVE_PHOTO, tr("Remove Photo"));
         ui.set_visible(remove_photo, false);
         let field_box = ui.add(
             alert,
@@ -219,17 +214,7 @@ impl AddAccountSheet {
         capsule_button(ui, buttons, CREATE, tr("Add and Switch"), true);
         ui.claim_space(alert);
         ui.set_visible(root, false);
-        Self {
-            root,
-            alert,
-            field,
-            error,
-            icon,
-            picture,
-            remove_photo,
-            open: false,
-            appear: Animated::new(0.0, Spring::SNAPPY),
-        }
+        Self { root, alert, field, error, icon, picture, remove_photo, open: false }
     }
 
     pub fn is_open(&self) -> bool {
@@ -257,18 +242,8 @@ impl AddAccountSheet {
     }
 
     /// Opens with an empty name field focused; returns the focus events.
-    pub fn open(&mut self, ui: &mut Ui, config: &Config) -> Vec<UiEvent> {
+    pub fn open(&mut self, ui: &mut Ui) -> Vec<UiEvent> {
         self.open = true;
-        self.appear.spring = if config.glass.reduce_motion {
-            Spring::new(0.15, 1.0)
-        } else {
-            Spring::new(
-                config.motion.snappy.response * config.motion.speed,
-                config.glass.damping(config.motion.snappy.damping),
-            )
-        };
-        self.appear.snap(0.0);
-        self.appear.target = 1.0;
         ui.set_field_text(self.field, "");
         self.set_photo(ui, None);
         ui.set_visible(self.error, false);
@@ -278,7 +253,7 @@ impl AddAccountSheet {
 
     pub fn close(&mut self, ui: &mut Ui) {
         self.open = false;
-        self.appear.target = 0.0;
+        ui.set_visible(self.root, false);
         let _ = ui.blur();
     }
 
@@ -309,27 +284,6 @@ impl AddAccountSheet {
     /// Capture aid: types a name.
     pub fn set_name(&self, ui: &mut Ui, name: &str) {
         ui.set_field_text(self.field, name);
-    }
-
-    /// Advances the appear / disappear animation. Call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        if !ui.is_visible(self.root) {
-            return;
-        }
-        self.appear.step(dt);
-        let k = self.appear.value.clamp(0.0, 1.2);
-        if !self.open && k < 0.01 {
-            ui.set_visible(self.root, false);
-            return;
-        }
-        ui.set_opacity(self.root, k.min(1.0));
-        let frame = ui.frame(self.alert);
-        if frame.size.x > 0.0 {
-            let scale = START_SCALE + (1.0 - START_SCALE) * k;
-            let size = frame.size * scale;
-            let origin = frame.origin + (frame.size - size) / 2.0;
-            ui.set_visual_frame(self.alert, Some(Frame { origin, size: size.max(Vec2::ONE) }));
-        }
     }
 }
 

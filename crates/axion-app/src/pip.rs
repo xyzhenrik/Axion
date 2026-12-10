@@ -17,9 +17,8 @@
 //!
 //! The size is remembered (`window.toml`, `window.restore_pip_size`): as an area, so the next
 //! video, of whatever shape, appears as big. A video of another aspect in the open window
-//! re-fits the window once, keeping its area, centred where it was and on screen, animated by
-//! `motion.smooth` (Reduce Motion: at once).
-//! Dragging the video moves the window, its thin edge band resizes it (never the controls: they keep clear of it). Glass controls (close, back to
+//! re-fits the window once, keeping its area, centred where it was and on screen.
+//! Dragging the video moves the window, its thin edge band resizes it (never the controls: they keep clear of it). Controls (close, back to
 //! the tab, ±10 s, play/pause, progress) show while the pointer is over it (Safari, iPadOS 26).
 //!
 //! The picture is the video's tab's frame: cropped to the video while that tab is shown in the
@@ -37,17 +36,15 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::drip;
 use crate::player::volume_actions;
 use anyhow::{Context as _, Result};
 use axion_compositor::{Compositor, Icon, Rect as Frame, Scene};
 use axion_config::Config;
 use axion_engine::ViewId;
 use axion_media::{Action, Command, Player};
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
 use axion_ui::{
-    ActionId, Align, Background, CAPSULE, GlassLevel, Paint, TextStyle, Theme, Ui, UiEvent, UiInput, Widget,
+    ActionId, Align, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Theme, Ui, UiEvent, UiInput, Widget,
 };
 use glam::Vec2;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -119,7 +116,7 @@ pub enum PipOutcome {
     BackToTab(ViewId),
 }
 
-/// A control: a glass circle with its glyph (and the seconds inside the skip buttons). Placed
+/// A control: a circle with its glyph (and the seconds inside the skip buttons). Placed
 /// and sized by [`layout`] afterwards.
 pub(crate) struct Button {
     pub(crate) node: NodeId,
@@ -140,10 +137,8 @@ pub(crate) fn circle(
         Widget::container()
             .with_action(control.id())
             .with_radius(CAPSULE)
-            .with_background(Background::Glass(GlassLevel::Thick))
-            .with_glass_density(crate::player::CONTROL_DENSITY)
-            .pressed_whole()
-            .without_hover_fill(),
+            .with_background(Background::Surface(SurfaceLevel::Thick))
+            .with_density(crate::player::CONTROL_DENSITY),
         Style {
             position: Position::Absolute,
             size: Size { width: length(side), height: length(side) },
@@ -232,7 +227,7 @@ impl Sizing {
     }
 }
 
-/// Close and "back to the tab" sit in the top corners; the progress bar is a glass bar along
+/// Close and "back to the tab" sit in the top corners; the progress bar is a bar along
 /// the bottom, as tall as a button and lifted clear of the resize band; skip, play and skip sit
 /// between them, centred in the window as far as the space allows. The control
 /// scale shrinks (to the minimum target) when the window is too small for the configured one.
@@ -349,12 +344,9 @@ struct ResizeDrag {
 
 /// The window re-fitting itself to another video's aspect.
 struct Refit {
-    from: Vec2,
     to: Vec2,
     /// The window's centre (physical px, screen) where it can be placed (not on Wayland).
     centre: Option<Vec2>,
-    /// 0 → 1.
-    progress: Animated<f32>,
     /// The size limits and the aspect hint were updated for it (the first frame only does
     /// that, so the window manager knows them before it is asked for the new size).
     armed: bool,
@@ -474,7 +466,7 @@ pub struct PipWindow {
     volume_icon: NodeId,
     volume_slider: NodeId,
     /// 0 closed, 1 open.
-    volume_open: Animated<f32>,
+    volume_open: bool,
     /// The volume slider was moved a moment ago.
     volume_set_at: Option<Instant>,
     /// The window size and control sizing the controls were last laid out for.
@@ -490,7 +482,7 @@ pub struct PipWindow {
     scrubbed_at: Option<Instant>,
     /// Presses and window-manager calls are simulated (capture aids): no real grab.
     pub synthetic: bool,
-    controls_opacity: Animated<f32>,
+    controls_shown: bool,
     hovered: bool,
     /// The pointer (logical px), for resizing at the edges.
     pointer: Option<Vec2>,
@@ -601,14 +593,13 @@ impl PipWindow {
             },
         );
         let spinner = crate::spinner::Spinner::build(&mut ui, ring_overlay, SPINNER_SIDE);
-        // The progress bar: a glass capsule as tall as a button around the slider, so the
+        // The progress bar: a capsule as tall as a button around the slider, so the
         // whole capsule is the thing to grab (not a thin line).
         let bar = ui.add(
             controls,
             Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thick))
-                .with_button_tint()
-                .with_glass_density(crate::player::CONTROL_DENSITY)
+                .with_background(Background::Surface(SurfaceLevel::Thick))
+                .with_density(crate::player::CONTROL_DENSITY)
                 .with_radius(CAPSULE),
             Style {
                 position: Position::Absolute,
@@ -636,16 +627,15 @@ impl PipWindow {
         let volume_capsule = ui.add(
             controls,
             Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thick))
-                .with_button_tint()
-                .with_glass_density(crate::player::CONTROL_DENSITY)
+                .with_background(Background::Surface(SurfaceLevel::Thick))
+                .with_density(crate::player::CONTROL_DENSITY)
                 .with_radius(CAPSULE)
                 .with_clip(),
             Style { position: Position::Absolute, ..Default::default() },
         );
         let volume_button = ui.add(
             volume_capsule,
-            Widget::container().with_action(PipControl::Mute.id()).with_radius(CAPSULE).without_hover_fill(),
+            Widget::container().with_action(PipControl::Mute.id()).with_radius(CAPSULE),
             Style {
                 position: Position::Absolute,
                 justify_content: JustifyContent::CENTER,
@@ -684,7 +674,7 @@ impl PipWindow {
             volume_button,
             volume_icon,
             volume_slider,
-            volume_open: Animated::new(0.0, Spring::SNAPPY),
+            volume_open: false,
             volume_set_at: None,
             laid_out: None,
             sizing: Sizing::new(config),
@@ -693,7 +683,7 @@ impl PipWindow {
             layout: None,
             scrubbed_at: None,
             synthetic: false,
-            controls_opacity: Animated::new(0.0, Spring::SNAPPY),
+            controls_shown: false,
             hovered: false,
             pointer: None,
             aspect: 16.0 / 9.0,
@@ -812,8 +802,8 @@ impl PipWindow {
         self.pointer = None;
         self.ui.end_interaction();
         self.ui.handle(UiInput::PointerLeave);
-        self.controls_opacity = Animated::new(0.0, Spring::SNAPPY);
-        self.volume_open = Animated::new(0.0, Spring::SNAPPY);
+        self.controls_shown = false;
+        self.volume_open = false;
         self.end_drag();
         self.refit = None;
         if let Some(output) = self.output.take() {
@@ -941,13 +931,11 @@ impl PipWindow {
         place(&mut self.ui, self.bar, l.bar);
     }
 
-    /// Places the volume capsule: the speaker button, and the slider the capsule opens to
-    /// (every frame while it moves).
+    /// Places the volume capsule: the speaker button, and the slider the capsule opens to.
     fn place_volume(&mut self) {
         let Some(l) = self.layout else { return };
-        let open = self.volume_open.value.clamp(0.0, 1.0);
         let side = l.volume.size.x;
-        let width = side + (l.volume_open.size.x - side) * open;
+        let width = if self.volume_open { l.volume_open.size.x } else { side };
         let place = |ui: &mut Ui, node: NodeId, x: f32, y: f32, w: f32, h: f32| {
             let mut style = ui.style(node);
             style.position = Position::Absolute;
@@ -959,7 +947,7 @@ impl PipWindow {
         };
         place(&mut self.ui, self.volume_capsule, l.volume.origin.x, l.volume.origin.y, width, side);
         place(&mut self.ui, self.volume_button, 0.0, 0.0, side, side);
-        // The slider keeps its size while the capsule opens over it (the capsule clips it).
+        // The slider keeps its size; the closed capsule clips it.
         let slider = (l.volume_open.size.x - side - side * 0.4).max(1.0);
         place(&mut self.ui, self.volume_slider, side, 0.0, slider, side);
         self.ui.set_icon_size(self.volume_icon, side * ICON_RATIO);
@@ -1147,7 +1135,7 @@ impl PipWindow {
             self.end_drag();
         }
         self.update_hints(config);
-        self.step_refit(dt, config);
+        self.step_refit();
         let Some(output) = &self.output else { return };
         let target_size = Vec2::new(output.config.width as f32, output.config.height as f32);
         // Sound without a picture: the cover (artwork) on black.
@@ -1196,27 +1184,19 @@ impl PipWindow {
         // The volume opens while the pointer is on it (or drags its slider), and closes when it
         // leaves.
         let on_volume = self.pointer.zip(self.layout).is_some_and(|(p, l)| {
-            let area = if self.volume_open.target > 0.5 { l.volume_open } else { l.volume };
+            let area = if self.volume_open { l.volume_open } else { l.volume };
             area.contains(p)
         });
         let dragging = self.ui.dragging() == Some(self.volume_slider);
-        self.volume_open.target = if self.hovered && (on_volume || dragging) { 1.0 } else { 0.0 };
-        if config.glass.reduce_motion {
-            self.volume_open.snap(self.volume_open.target);
-        } else {
-            self.volume_open.step(dt);
-        }
+        self.volume_open = self.hovered && (on_volume || dragging);
         let paused = self.player.as_ref().is_some_and(|p| !p.is_playing());
-        self.controls_opacity.target = if self.hovered || paused { 1.0 } else { 0.0 };
-        self.controls_opacity.step(dt);
-        self.ui.set_opacity(self.controls, self.controls_opacity.value.clamp(0.0, 1.0));
-        self.ui.set_visible(self.controls, self.controls_opacity.value > 0.01);
+        self.controls_shown = self.hovered || paused;
+        self.ui.set_visible(self.controls, self.controls_shown);
         self.show_captions(config);
         let loading = self.player.as_ref().is_some_and(|p| p.loading && !p.paused);
         self.spinner.update(&mut self.ui, config, loading, dt);
         self.apply_layout();
         self.place_volume();
-        self.ui.animate(dt);
         self.ui.layout();
 
         let Some(output) = &self.output else { return };
@@ -1251,7 +1231,7 @@ impl PipWindow {
         let size = (window.x * media.caption_pip_size_ratio).max(media.caption_pip_min_size);
         let base = media.caption_bottom_margin * size / media.caption_font_size.max(1.0) * 0.6;
         let lift = self.layout.map_or(0.0, |l| (window.y - l.bar.origin.y).max(0.0));
-        let bottom = base + lift * self.controls_opacity.value.clamp(0.0, 1.0);
+        let bottom = base + if self.controls_shown { lift } else { 0.0 };
         let cue = self.player.as_ref().map(|p| p.cue.clone()).unwrap_or_default();
         let width = window.x * media.caption_max_width.clamp(0.2, 1.0);
         self.caption_box.show(&mut self.ui, config, &cue, size, width, bottom);
@@ -1418,29 +1398,18 @@ impl PipWindow {
             Vec2::new(p.x as f32 + size.width as f32 / 2.0, p.y as f32 + size.height as f32 / 2.0)
         });
         tracing::debug!(?from, ?to, "PiP window re-fits to the new video's aspect");
-        let mut progress = Animated::new(0.0, drip::spring(config, config.motion.smooth));
-        progress.target = 1.0;
         self.drag = None;
-        self.refit = Some(Refit { from, to, centre, progress, armed: false });
+        self.refit = Some(Refit { to, centre, armed: false });
     }
 
-    /// One frame of the re-fit: the window's size (and place) in between.
-    fn step_refit(&mut self, dt: f32, config: &Config) {
+    /// The re-fit: the window takes its new size (and place).
+    fn step_refit(&mut self) {
         let Some(refit) = &mut self.refit else { return };
         if !refit.armed {
             refit.armed = true;
             return;
         }
-        let reduce = config.glass.reduce_motion;
-        if reduce {
-            refit.progress.snap(1.0);
-        } else {
-            refit.progress.step(dt);
-        }
-        let done = reduce || refit.progress.is_settled(0.002);
-        let t = if done { 1.0 } else { refit.progress.value };
-        let (from, to, centre) = (refit.from, refit.to, refit.centre);
-        let size = from + (to - from) * t;
+        let (size, centre) = (refit.to, refit.centre);
         let Some(output) = &self.output else { return };
         let scale = output.scale();
         let physical = PhysicalSize::new(
@@ -1467,7 +1436,7 @@ impl PipWindow {
             self.resized(granted);
         }
         self.settled = Some(physical);
-        if done {
+        {
             self.refit = None;
             self.refit_ended = Some(Instant::now());
             tracing::debug!(

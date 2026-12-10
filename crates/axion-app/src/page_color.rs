@@ -10,14 +10,13 @@
 //! has loaded (`extreme` uses `theme-color` only with `tint_prefer_theme_color`). It is worked
 //! out again only when the
 //! page loads, its theme colours change or the colour scheme switches — never while scrolling —
-//! and the window colour follows changes on a spring.
+//! and the window takes the colour at once.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use axion_config::{Appearance, TintMode};
 use axion_engine::{ThemeColor, ViewId};
-use axion_physics::{Animated, Spring};
 
 /// Bits kept per channel for the histogram (16 levels: near shades count as one colour).
 const HISTOGRAM_BITS: u32 = 4;
@@ -74,12 +73,11 @@ pub struct PageTint {
     /// The tab whose frame is being measured.
     measuring: Option<ViewId>,
     dark: bool,
-    tint: Option<[Animated<f32>; 3]>,
 }
 
 impl PageTint {
     pub fn new(dark: bool) -> Self {
-        Self { pages: HashMap::new(), measuring: None, dark, tint: None }
+        Self { pages: HashMap::new(), measuring: None, dark }
     }
 
     /// A new page started loading in `view`: its theme colours are the old page's no more.
@@ -169,22 +167,6 @@ impl PageTint {
                 Some(cap_saturation(theme.or(page.measured.map(|m| m.extreme))?))
             }
         }
-    }
-
-    /// Moves the window tint towards `target` on `spring` (`None`: no tint; it snaps when it
-    /// first appears). Returns the colour to show.
-    pub fn step(&mut self, target: Option<[f32; 3]>, spring: Spring, dt: f32) -> Option<[f32; 4]> {
-        let Some(target) = target else {
-            self.tint = None;
-            return None;
-        };
-        let tint = self.tint.get_or_insert_with(|| target.map(|c| Animated::new(c, spring)));
-        for (channel, value) in tint.iter_mut().zip(target) {
-            channel.spring = spring;
-            channel.target = value;
-            channel.step(dt);
-        }
-        Some([tint[0].value, tint[1].value, tint[2].value, 1.0])
     }
 }
 
@@ -473,19 +455,5 @@ mod tests {
         // The scheme switch measures again.
         tint.set_dark(true, Some(view), Duration::ZERO);
         assert!(tint.wants_measure(view));
-    }
-
-    #[test]
-    fn the_tint_springs_to_a_new_colour() {
-        let mut tint = PageTint::new(false);
-        let spring = Spring::new(0.4, 1.0);
-        assert_eq!(tint.step(Some([1.0; 3]), spring, 0.016), Some([1.0, 1.0, 1.0, 1.0]));
-        let mid = tint.step(Some([0.0; 3]), spring, 0.05).unwrap();
-        assert!(mid[0] > 0.0 && mid[0] < 1.0, "{mid:?}");
-        let mut last = mid;
-        for _ in 0..200 {
-            last = tint.step(Some([0.0; 3]), spring, 0.016).unwrap();
-        }
-        assert!(last[0].abs() < 1e-3, "{last:?}");
     }
 }

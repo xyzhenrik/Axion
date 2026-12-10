@@ -4,23 +4,20 @@
 //! Chromium makes a popup view for it; Axion shows that view in a small always-on-top window of
 //! its own (the same kind of window as the video PiP, see `pip.rs`) instead of letting it
 //! become a tab. The page renders whatever it likes into it (its own controls included), so
-//! pointer input goes to the view and only a thin glass layer is ours, shown while the pointer
+//! pointer input goes to the view and only a thin layer is ours, shown while the pointer
 //! is over the window: a grip to move it, close, and back to the tab that opened it. The
 //! window's edge band resizes it; its size is the view's size.
 //!
 //! The opener's tab keeps playing while it floats: it counts as playing media, so it is never
 //! frozen or discarded (`Browser::tab_infos`).
 
-use std::time::Instant;
-
 use crate::pip::{Button, Output, PipControl, TOP_BUTTON, circle, edge_at};
 use anyhow::Result;
 use axion_compositor::{Compositor, Icon, Scene};
 use axion_config::Config;
 use axion_engine::{InputEvent, Modifiers, MouseButton as PageButton, ViewId, ViewSize};
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{Background, CAPSULE, GlassLevel, Theme, Ui, UiEvent, UiInput, Widget};
+use axion_ui::{Background, CAPSULE, SurfaceLevel, Theme, Ui, UiEvent, UiInput, Widget};
 use glam::Vec2;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -63,7 +60,6 @@ pub struct DocPipWindow {
     initial: Vec2,
     hovered: bool,
     pointer: Option<Vec2>,
-    controls_opacity: Animated<f32>,
     modifiers: Modifiers,
     /// The pointer press that went to the page (its release goes there too).
     page_press: Option<PageButton>,
@@ -71,7 +67,6 @@ pub struct DocPipWindow {
     off_page: bool,
     laid_out: Option<(Vec2, f32)>,
     side: f32,
-    last_frame: Instant,
     /// Presses and window-manager calls are simulated (capture aids): no real grab.
     pub synthetic: bool,
 }
@@ -120,8 +115,8 @@ impl DocPipWindow {
             controls,
             Widget::container()
                 .with_radius(CAPSULE)
-                .with_background(Background::Glass(GlassLevel::Thick))
-                .with_glass_density(crate::player::CONTROL_DENSITY),
+                .with_background(Background::Surface(SurfaceLevel::Thick))
+                .with_density(crate::player::CONTROL_DENSITY),
             Style { position: Position::Absolute, ..Default::default() },
         );
         ui.set_visible(controls, false);
@@ -141,13 +136,11 @@ impl DocPipWindow {
             initial,
             hovered: false,
             pointer: None,
-            controls_opacity: Animated::new(0.0, Spring::SNAPPY),
             modifiers: Modifiers::default(),
             page_press: None,
             off_page: false,
             laid_out: None,
             side: TOP_BUTTON,
-            last_frame: Instant::now(),
             synthetic: false,
         }
     }
@@ -186,7 +179,6 @@ impl DocPipWindow {
         }
         self.ui.set_viewport(output.logical_size(), output.scale());
         self.side = (TOP_BUTTON * config.media.pip_control_scale).max(config.media.pip_min_target);
-        self.last_frame = Instant::now();
         self.output = Some(output);
         Ok(())
     }
@@ -211,7 +203,7 @@ impl DocPipWindow {
     }
 
     fn controls_shown(&self) -> bool {
-        self.controls_opacity.value > 0.3
+        self.hovered
     }
 
     /// 0 close, 1 back to tab, 2 grip: what is under `p` (only while the controls show).
@@ -277,7 +269,7 @@ impl DocPipWindow {
                 self.set_cursor(edge, on_control);
                 let off_page = edge.is_some() || on_control;
                 if off_page && !self.off_page && self.page_press.is_none() {
-                    // Left the page for the glass: the page's hover ends.
+                    // Left the page for the: the page's hover ends.
                     out.push(DocPipOutcome::Input(
                         self.view,
                         InputEvent::MouseLeave { modifiers: self.modifiers },
@@ -401,7 +393,7 @@ impl DocPipWindow {
         ));
     }
 
-    /// Clicks on the glass controls.
+    /// Clicks on the controls.
     fn collect(&mut self, events: Vec<UiEvent>, out: &mut Vec<DocPipOutcome>) {
         for event in events {
             if let UiEvent::Clicked { action, .. } = event {
@@ -461,27 +453,16 @@ impl DocPipWindow {
         }
     }
 
-    /// Draws the page's newest frame and the glass over it.
-    pub fn render(&mut self, picture: Option<(wgpu::TextureView, (u32, u32))>, config: &Config) {
+    /// Draws the page's newest frame and the over it.
+    pub fn render(&mut self, picture: Option<(wgpu::TextureView, (u32, u32))>) {
         if self.output.is_none() {
             return;
         }
-        let now = Instant::now();
-        let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
-        self.last_frame = now;
         if picture.is_some() {
             self.ui.set_image(self.picture, picture);
         }
-        self.controls_opacity.target = if self.hovered { 1.0 } else { 0.0 };
-        if config.glass.reduce_motion {
-            self.controls_opacity.snap(self.controls_opacity.target);
-        } else {
-            self.controls_opacity.step(dt);
-        }
-        self.ui.set_opacity(self.controls, self.controls_opacity.value.clamp(0.0, 1.0));
-        self.ui.set_visible(self.controls, self.controls_opacity.value > 0.01);
+        self.ui.set_visible(self.controls, self.hovered);
         self.apply_layout();
-        self.ui.animate(dt);
         self.ui.layout();
         let Some(output) = self.output.as_ref() else { return };
         let Some((compositor, _)) = &mut self.compositor else { return };

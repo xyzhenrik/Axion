@@ -90,7 +90,7 @@ impl Light {
 /// What a light looks like right now.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LightLook {
-    /// The flat colour of its disc (never glass).
+    /// The flat colour of its disc .
     pub color: Color,
     /// The slightly darker ring around the disc.
     pub ring: Color,

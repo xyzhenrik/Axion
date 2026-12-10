@@ -1,4 +1,4 @@
-//! The command palette (Ctrl+K): a glass sheet with a search field and a list of every
+//! The command palette (Ctrl+K): a sheet with a search field and a list of every
 //! browser action, fuzzy-filtered as you type, each with the shortcut it is bound to. Up/Down
 //! move the selection, Enter runs it, Escape closes.
 //!
@@ -140,8 +140,7 @@ impl CommandPalette {
                 },
                 ..Default::default()
             },
-        )
-        .detached();
+        );
         let plate = popover.root();
         let header = ui.add(
             plate,
@@ -237,11 +236,11 @@ impl CommandPalette {
         self.rebuild(ui);
         let target = self.target_frame(anchor, window_width, page_top);
         self.target = Some(target);
-        self.popover.open(ui, config, anchor, target);
+        self.popover.open(ui, target);
     }
 
-    pub fn close(&mut self, ui: &mut Ui, config: &Config) {
-        self.popover.close(ui, config);
+    pub fn close(&mut self, ui: &mut Ui) {
+        self.popover.close(ui);
     }
 
     /// Keeps the sheet centred under the bar when the window changes.
@@ -256,9 +255,8 @@ impl CommandPalette {
         }
     }
 
-    /// Advances the drip and filters when the field changed; call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        self.popover.animate(ui, dt);
+    /// Filters when the field changed; call every frame.
+    pub fn update(&mut self, ui: &mut Ui) {
         if !self.is_open() {
             return;
         }

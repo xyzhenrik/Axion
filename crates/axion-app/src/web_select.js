@@ -1,5 +1,5 @@
 // Axion <select> bridge. Injected into every frame. Chromium's own list for a <select> is a
-// popup widget that off-screen rendering does not show, so Axion draws the list itself, as glass:
+// popup widget that off-screen rendering does not show, so Axion draws the list itself:
 // a press on a (single-choice) <select>, or Space / F4 / Alt+Down on a focused one, is stopped
 // here and reported to the browser (a console message the engine swallows) with the options and
 // where the control is. The browser calls `__axionSelectChoose(token, index)` in the top frame

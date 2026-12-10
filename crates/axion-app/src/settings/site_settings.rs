@@ -336,7 +336,7 @@ impl SettingsSheet {
             if let Some(w) = ui.widget_mut(summary) {
                 w.set_paint(Paint::Secondary);
             }
-            glass_pill(ui, row_node, tr("Details"), SettingsAction::Prefs(PrefAction::OpenSite(i)));
+            action_pill(ui, row_node, tr("Details"), SettingsAction::Prefs(PrefAction::OpenSite(i)));
             self.remove_button(ui, row_node, PrefAction::RemoveSite(i));
         }
         if rows.len() > MAX_SITES {
@@ -354,7 +354,7 @@ impl SettingsSheet {
 
     fn site_details(&mut self, ui: &mut Ui, config: &Config, host: &str) {
         let row_node = self.row_bare(ui, 52.0);
-        glass_pill(ui, row_node, tr("All Sites"), SettingsAction::Prefs(PrefAction::CloseSite));
+        action_pill(ui, row_node, tr("All Sites"), SettingsAction::Prefs(PrefAction::CloseSite));
         let title = ui.add_label(row_node, host, TextStyle::Title2, grow_label());
         ui.set_label_lines(title, 1);
 
@@ -428,13 +428,13 @@ impl SettingsSheet {
             let row_node = self.row(ui, tr(crate::permissions::kind_name(kind)));
             let state = if allowed { tr("Allowed") } else { tr("Blocked") };
             self.pref_caption(ui, row_node, state);
-            glass_pill(ui, row_node, tr("Ask Again"), SettingsAction::ForgetPermission(i));
+            action_pill(ui, row_node, tr("Ask Again"), SettingsAction::ForgetPermission(i));
         }
         let row_node = self.row(ui, tr("Zoom"));
         match &site.zoom {
             Some(zoom) => {
                 self.pref_caption(ui, row_node, zoom);
-                glass_pill(
+                action_pill(
                     ui,
                     row_node,
                     tr("Use Default Zoom"),

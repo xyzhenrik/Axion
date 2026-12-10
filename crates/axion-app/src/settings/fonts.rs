@@ -80,7 +80,7 @@ impl SettingsSheet {
         ui.set_field_text(field, &f.encoding);
         self.prefs.fields.fonts[4] = Some(field);
         let row_node = self.button_row(ui);
-        glass_pill(ui, row_node, tr("Use Defaults"), SettingsAction::Prefs(PrefAction::ResetFonts));
+        action_pill(ui, row_node, tr("Use Defaults"), SettingsAction::Prefs(PrefAction::ResetFonts));
         pill_button(ui, row_node, tr("Apply Fonts"), SettingsAction::Prefs(PrefAction::ApplyFonts), false);
         self.pref_status(ui);
         self.note(

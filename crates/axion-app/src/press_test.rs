@@ -24,9 +24,8 @@ use crate::tab_search::{ResultKind, SearchResult, TabSearch};
 use crate::window_frame::{resize_enabled, resize_hit};
 
 const WINDOW: Vec2 = Vec2::new(1400.0, 900.0);
-const FRAME: f32 = 1.0 / 60.0;
 
-/// A chrome in a 1400 x 900 window with its layout settled.
+/// A chrome in a 1400 x 900 window with its layout done.
 struct Rig {
     config: Config,
     ui: Ui,
@@ -47,10 +46,10 @@ impl Rig {
         rig
     }
 
-    /// Runs the animations to rest, `each` once per frame.
+    /// Lays the window out, calling `each` once per frame.
     fn settle(&mut self, mut each: impl FnMut(&mut Ui)) {
-        for _ in 0..240 {
-            self.chrome.animate_all(&mut self.ui, FRAME);
+        for _ in 0..3 {
+            self.chrome.update(&mut self.ui);
             each(&mut self.ui);
             self.chrome.apply_layout(&mut self.ui, &self.config, WINDOW);
             self.ui.layout();
@@ -116,9 +115,9 @@ fn three() -> Vec<Suggestion> {
 }
 
 /// What `Browser::handle_ui_events` does with the events of a press on the suggestion card.
-fn browser_reacts(list: &mut SuggestionList, ui: &mut Ui, config: &Config, events: &[UiEvent]) {
+fn browser_reacts(list: &mut SuggestionList, ui: &mut Ui, events: &[UiEvent]) {
     if focus_lost(events) {
-        list.hide(ui, config);
+        list.hide(ui);
     }
 }
 
@@ -129,9 +128,9 @@ fn suggestions_rig(items: Vec<Suggestion>) -> (Rig, SuggestionList) {
     rig.ui.set_field_text(rig.chrome.address_field, "sda");
     rig.ui.focus(rig.chrome.address_field);
     let anchor = rig.chrome.address_frame(&rig.ui);
-    list.update(&mut rig.ui, &rig.config, "sda", anchor, &rig.favicons, || items);
+    list.update(&mut rig.ui, "sda", anchor, &rig.favicons, || items);
     assert!(list.is_visible());
-    rig.settle(|ui| list.animate(ui, FRAME));
+    rig.settle(|_| {});
     (rig, list)
 }
 
@@ -144,11 +143,11 @@ fn a_suggestion_row_is_clicked_by_a_real_press_and_release() {
         let (mut rig, mut list) = suggestions_rig(three());
         let field = rig.chrome.address_field;
         let at = list.row_center(&rig.ui, row).expect("row");
-        let config = rig.config.clone();
+        let _config = rig.config.clone();
         let mut pressed_events = Vec::new();
         let events = click(&mut rig.ui, at, |ui, events| {
             pressed_events = events.to_vec();
-            browser_reacts(&mut list, ui, &config, events);
+            browser_reacts(&mut list, ui, events);
         });
         assert!(!focus_lost(&pressed_events), "row {row}: the press leaves the focus where it is");
         assert_eq!(rig.ui.focused(), Some(field), "row {row}");
@@ -168,14 +167,14 @@ fn a_worker_answer_between_press_and_release_does_not_cancel_the_click() {
     let (mut rig, mut list) = suggestions_rig(three());
     let at = list.row_center(&rig.ui, 1).expect("row");
     let anchor = rig.chrome.address_frame(&rig.ui);
-    let config = rig.config.clone();
+    let _config = rig.config.clone();
     let answer = vec![
         sug(Kind::Search, "Search for sda", "https://search.example/?q=sda"),
         sug(Kind::History, "Other", "https://other.example/"),
     ];
     let events = click(&mut rig.ui, at, |ui, events| {
-        browser_reacts(&mut list, ui, &config, events);
-        list.set_items(ui, &config, "sda", answer.clone(), anchor, &rig.favicons);
+        browser_reacts(&mut list, ui, events);
+        list.set_items(ui, "sda", answer.clone(), anchor, &rig.favicons);
         ui.layout();
     });
     assert_eq!(clicked(&events), [ActionId(5001)]);
@@ -185,7 +184,7 @@ fn a_worker_answer_between_press_and_release_does_not_cancel_the_click() {
         "the pressed row's meaning held"
     );
     // Let go: the answer is applied.
-    list.flush_pending(&mut rig.ui, &config, anchor, &rig.favicons);
+    list.flush_pending(&mut rig.ui, anchor, &rig.favicons);
     assert_eq!(list.get(1).map(|s| s.url.as_str()), Some("https://other.example/"));
     assert!(list.get(2).is_none());
 }
@@ -214,8 +213,11 @@ fn window_frame_regions_never_claim_the_suggestion_card() {
     for ix in 0..=20 {
         for iy in 0..=10 {
             let p = card.origin + Vec2::new(card.size.x * ix as f32 / 20.0, card.size.y * iy as f32 / 10.0);
-            // The corners are rounded: only points the UI covers count.
-            if !rig.ui.covers(p) || p.x >= card.origin.x + card.size.x || p.y >= card.origin.y + card.size.y {
+            // The corners are rounded: only points on the card count.
+            if !rig.ui.hit(p).is_some_and(|n| list.holds(&rig.ui, n))
+                || p.x >= card.origin.x + card.size.x
+                || p.y >= card.origin.y + card.size.y
+            {
                 continue;
             }
             checked += 1;
@@ -226,7 +228,7 @@ fn window_frame_regions_never_claim_the_suggestion_card() {
     assert!(checked > 100, "{checked} points checked");
 }
 
-/// A popover built inside the bar it flows out of (the page menu, Shields, the palette, the
+/// A popover built inside the bar it opens below (the page menu, Shields, the palette, the
 /// suggestions) that reaches up into the bar's rows is not free toolbar space.
 #[test]
 fn a_popover_over_the_bar_is_not_a_drag_region() {
@@ -237,12 +239,9 @@ fn a_popover_over_the_bar_is_not_a_drag_region() {
         22.0,
         Style { size: Size { width: length(300.0), height: length(220.0) }, ..Default::default() },
     );
-    let anchor = rig.chrome.address_frame(&rig.ui);
     let target = Frame::new(500.0, 4.0, 300.0, 220.0);
-    popover.open(&mut rig.ui, &rig.config, anchor, target);
-    rig.settle(|ui| {
-        popover.animate(ui, FRAME);
-    });
+    popover.open(&mut rig.ui, target);
+    rig.settle(|_| {});
     let inside = Vec2::new(650.0, 40.0);
     assert!(rig.page_top() > inside.y, "the point lies in the bar's rows");
     assert!(rig.ui.covers(inside));
@@ -261,7 +260,7 @@ fn a_palette_row_is_clicked() {
     let page_top = rig.page_top();
     palette.open(&mut rig.ui, &rig.config, &Keymap::default(), anchor, WINDOW.x, page_top);
     rig.ui.focus(palette.field());
-    rig.settle(|ui| palette.animate(ui, FRAME));
+    rig.settle(|ui| palette.update(ui));
     for row in [0, 2] {
         let id = ActionId(6500 + row);
         let at = centre_of(&rig.ui, id);
@@ -285,9 +284,9 @@ fn a_tab_search_row_is_clicked() {
             group: None,
         })
         .collect();
-    search.open(&mut rig.ui, &rig.config);
+    search.open(&mut rig.ui);
     search.set_results(&mut rig.ui, results, &rig.favicons);
-    rig.settle(|ui| search.animate(ui, FRAME));
+    rig.settle(|_| {});
     assert!(search.is_open());
     for row in [0usize, 3] {
         let at = rig
@@ -325,7 +324,7 @@ fn a_menu_row_is_clicked_with_or_without_a_focused_field() {
         if editing {
             rig.ui.focus(rig.chrome.address_field);
         }
-        rig.settle(|ui| menu.animate(ui, FRAME));
+        rig.settle(|_| {});
         let id = ActionId(PAGE_MENU_BASE + 1);
         let at = centre_of(&rig.ui, id);
         let events = click(&mut rig.ui, at, |_, _| {});
@@ -375,8 +374,8 @@ fn the_tour_language_dropdown_is_clicked_above_the_tour() {
     let _ = tour.open(&mut ui, &config, WINDOW, 0);
     let settle = |ui: &mut Ui, tour: &mut Onboarding, dropdown: &mut Dropdown| {
         for _ in 0..240 {
-            tour.animate(ui, &config, FRAME);
-            dropdown.animate(ui, FRAME);
+            tour.update(ui, &config);
+            dropdown.update(ui, 0.016);
             ui.layout();
         }
     };

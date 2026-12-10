@@ -1,12 +1,11 @@
-//! The Translate popover: drips out of the Translate button in the address field. It offers
+//! The Translate popover: opens below the Translate button in the address field. It offers
 //! the translation, asks before anything is downloaded, shows progress, and restores the
 //! original.
 
 use axion_compositor::{Icon, Rect as Frame};
-use axion_config::Config;
 use axion_i18n::tr;
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 use crate::popover::Popover;
@@ -99,7 +98,7 @@ pub struct TranslatePopover {
 }
 
 impl TranslatePopover {
-    /// `parent` is the toolbar, so the popover's glass merges with it.
+    /// `parent` is the toolbar.
     pub fn build(ui: &mut Ui, parent: NodeId) -> Self {
         let popover = Popover::build(
             ui,
@@ -126,30 +125,16 @@ impl TranslatePopover {
     }
 
     /// Opens below `anchor`, or shows `content` in the open popover.
-    pub fn open(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        anchor: Frame,
-        window_width: f32,
-        content: &Content,
-    ) {
+    pub fn open(&mut self, ui: &mut Ui, anchor: Frame, window_width: f32, content: &Content) {
         let height = self.fill(ui, content);
         let left = (anchor.origin.x - PADDING - 8.0).clamp(8.0, (window_width - WIDTH - 8.0).max(8.0));
         let target = Frame::new(left, anchor.origin.y + anchor.size.y + GAP_BELOW_ANCHOR, WIDTH, height);
-        self.popover.open(ui, config, anchor, target);
+        self.popover.open(ui, target);
         self.shown = Some(content.clone());
     }
 
     /// Follows progress without rebuilding; anything else rebuilds.
-    pub fn update(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        anchor: Frame,
-        window_width: f32,
-        content: &Content,
-    ) {
+    pub fn update(&mut self, ui: &mut Ui, anchor: Frame, window_width: f32, content: &Content) {
         if !self.is_open() || self.shown.as_ref() == Some(content) {
             return;
         }
@@ -179,7 +164,7 @@ impl TranslatePopover {
                 _ => {}
             }
         }
-        self.open(ui, config, anchor, window_width, content);
+        self.open(ui, anchor, window_width, content);
     }
 
     /// Fills the popover and returns its height.
@@ -313,12 +298,8 @@ impl TranslatePopover {
         height
     }
 
-    pub fn close(&mut self, ui: &mut Ui, config: &Config) {
-        self.popover.close(ui, config);
-    }
-
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        self.popover.animate(ui, dt);
+    pub fn close(&mut self, ui: &mut Ui) {
+        self.popover.close(ui);
     }
 
     pub fn contains(&self, ui: &Ui, p: Vec2) -> bool {
@@ -342,9 +323,9 @@ fn megabytes(done: u64, total: u64) -> String {
 /// A capsule button; `primary` is the accent one.
 fn button(ui: &mut Ui, parent: NodeId, id: ActionId, icon: Icon, text: &str, primary: bool) {
     let (background, paint) = if primary {
-        (Background::TintedGlass(GlassLevel::Thin, Paint::Accent), Paint::OnAccent)
+        (Background::Tinted(SurfaceLevel::Thin, Paint::Accent), Paint::OnAccent)
     } else {
-        (Background::Glass(GlassLevel::Thin), Paint::Label)
+        (Background::Surface(SurfaceLevel::Thin), Paint::Label)
     };
     let node = ui.add(
         parent,

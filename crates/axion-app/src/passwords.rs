@@ -1,6 +1,6 @@
 //! Passwords: the sheet that manages the vault (search, a list grouped by kind, details with
 //! copy and reveal, editing and a password generator), the unlock card shown while the vault is
-//! locked (styled like the private browsing one), and the small glass prompt under the address
+//! locked (styled like the private browsing one), and the small prompt under the address
 //! bar that offers to fill a saved login or to save a new one.
 //!
 //! Secrets stay out of logs; only the user's clicks put them on the clipboard or into a page.
@@ -14,9 +14,8 @@ use axion_compositor::{Icon, Rect as Frame};
 use axion_config::{Color, Config};
 use axion_engine::ViewId;
 use axion_i18n::{tr, tr_fmt, tr_mark, tr_n};
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, UiEvent, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, UiEvent, Widget};
 use axion_vault::autofill::{PageEvent, Submission, Targets};
 use axion_vault::formparse::FormKind;
 use axion_vault::submission::{self, Candidate, Plan, Signals, Stored, Verdict};
@@ -24,9 +23,7 @@ use axion_vault::{DeviceKey, ItemData, Kind, Login, Vault, VaultError, site};
 use glam::Vec2;
 use zeroize::Zeroizing;
 
-use crate::drip::Phase;
 use crate::favicons::{Favicons, SiteIcon};
-use crate::morph::{Origin, SheetMorph};
 use crate::popover::Popover;
 
 /// Clear of the chrome's ranges (its other-group tab rows start at 12 000 and its panel
@@ -68,14 +65,13 @@ const GROUP_INSET: f32 = 16.0;
 const BACKDROP_DIM: f32 = 0.231;
 const ALERT_WIDTH: f32 = 340.0;
 const ALERT_RADIUS: f32 = 22.0;
-const ALERT_START_SCALE: f32 = 0.88;
 const PROMPT_WIDTH: f32 = 320.0;
 const PROMPT_RADIUS: f32 = 22.0;
 const PROMPT_GAP: f32 = 10.0;
 const PROMPT_PADDING: f32 = 10.0;
 const PROMPT_GAP_ROWS: f32 = 8.0;
 const PROMPT_MARGIN: f32 = 8.0;
-/// Fixed row heights, so the drip knows the prompt's size before layout.
+/// Fixed row heights, so the prompt's size is known before layout.
 const PROMPT_HEADER: f32 = 44.0;
 const PROMPT_ROW: f32 = 46.0;
 const PROMPT_LINE: f32 = 44.0;
@@ -247,7 +243,7 @@ enum PromptState {
     Save(PendingSave),
 }
 
-/// The glass prompt that drips out of the address field (see [`Popover`]).
+/// The prompt that opens below the address field (see [`Popover`]).
 struct Prompt {
     popover: Popover,
     root: NodeId,
@@ -255,9 +251,9 @@ struct Prompt {
     /// The master password field and its error line (unlock prompt only).
     field: Option<NodeId>,
     error: Option<NodeId>,
-    /// The content's height (fixed rows, so the drip knows its target before layout).
+    /// The content's height (fixed rows, so its target is known before layout).
     height: f32,
-    /// The address field it flows out of (logical px), as of the last frame.
+    /// The address field it opens below (logical px), as of the last frame.
     address: Frame,
 }
 
@@ -266,14 +262,9 @@ pub struct Passwords {
     vault: Option<Vault>,
     root: NodeId,
     sheet: NodeId,
-    /// The sheet flows out of where it was opened from (once unlocked) and drains back.
-    morph: SheetMorph,
-    /// Where the sheet comes from, and the address field (when that is gone).
-    origin: Option<(Origin, Origin)>,
     /// The sheet's laid out frame (logical px).
     sheet_frame: Frame,
-    /// The toolbar, and the address field in it (logical px; the prompt's anchor).
-    bar: NodeId,
+    /// The address field (logical px; the prompt's anchor).
     address: Frame,
     list_viewport: NodeId,
     list: NodeId,
@@ -292,7 +283,6 @@ pub struct Passwords {
     confirm_field: NodeId,
     alert_error: NodeId,
     alert_button: NodeId,
-    alert_appear: Animated<f32>,
     open: bool,
     /// Item ids of the list's rows, by row.
     list_ids: Vec<String>,
@@ -472,9 +462,9 @@ fn secondary(ui: &mut Ui, parent: NodeId, text: &str, style: TextStyle) -> NodeI
 
 fn capsule_button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, primary: bool) -> NodeId {
     let background = if primary {
-        Background::TintedGlass(GlassLevel::Thin, Paint::Accent)
+        Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
     } else {
-        Background::Glass(GlassLevel::Thin)
+        Background::Surface(SurfaceLevel::Thin)
     };
     let button = ui.add(
         parent,
@@ -504,7 +494,7 @@ fn pill(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, destructive: 
         Widget::container()
             .with_action(action)
             .with_radius(CAPSULE)
-            .with_background(Background::TintedGlass(GlassLevel::Thin, color)),
+            .with_background(Background::Tinted(SurfaceLevel::Thin, color)),
         Style { size: Size { width: auto(), height: length(34.0) }, padding: padding(16.0, 0.0), ..row(0.0) },
     );
     painted(ui, button, text, TextStyle::Callout, on);
@@ -517,7 +507,7 @@ fn icon_button(ui: &mut Ui, parent: NodeId, action: ActionId, icon: Icon, size: 
         Widget::container()
             .with_action(action)
             .with_radius(CAPSULE)
-            .with_background(Background::Glass(GlassLevel::Thin)),
+            .with_background(Background::Surface(SurfaceLevel::Thin)),
         Style {
             size: Size { width: length(size), height: length(size) },
             flex_shrink: 0.0,
@@ -576,33 +566,11 @@ fn field_box(ui: &mut Ui, parent: NodeId, placeholder: &str, layout: Style) -> N
     )
 }
 
-fn spring(config: &Config) -> Spring {
-    if config.glass.reduce_motion {
-        Spring::new(0.15, 1.0)
-    } else {
-        Spring::new(
-            config.motion.snappy.response * config.motion.speed,
-            config.glass.damping(config.motion.snappy.damping),
-        )
-    }
-}
-
-/// Scales `node` from its layout frame by the appear value `k` (0–1).
-fn scale_in(ui: &mut Ui, node: NodeId, k: f32) {
-    let frame = ui.frame(node);
-    if frame.size.x > 0.0 {
-        let scale = ALERT_START_SCALE + (1.0 - ALERT_START_SCALE) * k;
-        let size = frame.size * scale;
-        let origin = frame.origin + (frame.size - size) / 2.0;
-        ui.set_visual_frame(node, Some(Frame { origin, size: size.max(Vec2::ONE) }));
-    }
-}
-
 impl Passwords {
     /// Builds the sheet and prompt and opens the vault at `path` (locked), bound to this
     /// device's key. The vault's master password is the password of the account named
     /// `account`.
-    /// The prompt's glass lives in `bar` (the toolbar), so it flows out of the address field.
+    /// The prompt lives in `bar` (the toolbar), below the address field.
     pub fn build(ui: &mut Ui, bar: NodeId, path: &Path, device: Arc<dyn DeviceKey>, account: &str) -> Self {
         let vault =
             Vault::open(path, device).inspect_err(|e| tracing::error!("passwords unavailable: {e}")).ok();
@@ -616,7 +584,6 @@ impl Passwords {
             ui.root(),
             Widget::container()
                 .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), BACKDROP_DIM))
-                .without_feedback()
                 .with_action(CLOSE),
             Style {
                 position: Position::Absolute,
@@ -627,8 +594,7 @@ impl Passwords {
         let sheet = ui.add(
             root,
             Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thick))
-                .with_popup_cover()
+                .with_background(Background::Surface(SurfaceLevel::Thick))
                 .with_radius(SHEET_RADIUS),
             Style { position: Position::Absolute, flex_direction: FlexDirection::Row, ..Default::default() },
         );
@@ -729,8 +695,7 @@ impl Passwords {
         let alert = ui.add(
             alert_layer,
             Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thick))
-                .as_popup()
+                .with_background(Background::Surface(SurfaceLevel::Thick))
                 .with_radius(ALERT_RADIUS),
             Style {
                 size: Size { width: length(ALERT_WIDTH), height: auto() },
@@ -772,15 +737,12 @@ impl Passwords {
         let alert_button = capsule_button(ui, buttons, UNLOCK, tr("Unlock"), true);
         ui.set_visible(root, false);
         ui.set_visible(alert_layer, false);
-        let morph = SheetMorph::build(sheet, root, SHEET_RADIUS, BACKDROP_DIM);
+        ui.claim_space(sheet);
         Self {
             vault,
             root,
             sheet,
-            morph,
-            origin: None,
             sheet_frame: Frame::default(),
-            bar,
             address: Frame::default(),
             list_viewport,
             list,
@@ -798,7 +760,6 @@ impl Passwords {
             confirm_field,
             alert_error,
             alert_button,
-            alert_appear: Animated::new(0.0, Spring::SNAPPY),
             open: false,
             list_ids: Vec::new(),
             shown: Detail::Empty,
@@ -1011,18 +972,10 @@ impl Passwords {
 
     /// Opens the sheet. With an account password it is asked for first, every time (also
     /// while the session is unlocked; then it is only checked).
-    /// Opens out of the glass at `origin` (or `fallback`, the address field). The sheet flows
+    /// Opens out of the at `origin` (or `fallback`, the address field). The sheet flows
     /// out once the vault is unlocked.
-    pub fn open(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        window: Vec2,
-        origin: Origin,
-        fallback: Origin,
-    ) -> Outcome {
+    pub fn open(&mut self, ui: &mut Ui, config: &Config, window: Vec2) -> Outcome {
         self.sync_related(config);
-        self.origin = Some((origin, fallback));
         self.open = true;
         self.icons_requested.clear();
         self.prompt.hide();
@@ -1032,8 +985,8 @@ impl Passwords {
         self.refresh(ui, config)
     }
 
-    /// Closes: a shown sheet drains back into where it came from (or `fallback`).
-    pub fn close(&mut self, ui: &mut Ui, config: &Config, fallback: Origin) {
+    /// Closes the sheet.
+    pub fn close(&mut self, ui: &mut Ui) {
         self.open = false;
         self.asking = None;
         // What was revealed is hidden again next time.
@@ -1048,20 +1001,10 @@ impl Passwords {
         crate::eye::hide(ui, self.alert_field);
         crate::eye::hide(ui, self.confirm_field);
         ui.set_visible(self.alert_layer, false);
-        let draining = ui.is_visible(self.root) && ui.is_visible(self.sheet) && self.morph.is_shown();
-        self.morph.close(ui, config, fallback);
-        if !draining {
-            self.finish_close(ui);
-        }
+        self.finish_close(ui);
     }
 
-    /// The address field: where the sheet comes from when the prompt opens it, and where it
-    /// drains back into when its own origin is gone.
-    fn address_origin(&self) -> Origin {
-        Origin { plane: self.bar, point: self.address.center(), control: self.address }
-    }
-
-    /// Once the sheet has drained (or right away, without one): its details go, it hides.
+    /// The sheet's details go, it hides.
     fn finish_close(&mut self, ui: &mut Ui) {
         self.clear_detail(ui);
         ui.set_visible(self.root, false);
@@ -1075,7 +1018,6 @@ impl Passwords {
         style.size = Size { width: length(size.x), height: length(size.y) };
         ui.set_style(self.sheet, style);
         self.sheet_frame = Frame { origin, size };
-        self.morph.retarget(self.sheet_frame);
     }
 
     /// Scrolls the list by `dy` logical px (wheel: positive scrolls up).
@@ -1098,19 +1040,14 @@ impl Passwords {
             return Outcome::Nothing;
         }
         if let Some(reason) = self.asking {
-            return self.ask_again(ui, config, reason);
+            return self.ask_again(ui, reason);
         }
         if let Some(w) = ui.widget_mut(self.alert_layer) {
             w.background = Background::None;
         }
         if self.is_unlocked() {
-            // After the unlock alert the window is dimmed already.
-            let dimmed = ui.is_visible(self.alert_layer);
             ui.set_visible(self.alert_layer, false);
             ui.set_visible(self.sheet, true);
-            if let Some((origin, fallback)) = self.origin {
-                self.morph.open(ui, config, origin, fallback, self.sheet_frame, !dimmed);
-            }
             self.rebuild_list(ui);
             self.show_detail(ui, config);
             return Outcome::Nothing;
@@ -1148,15 +1085,12 @@ impl Passwords {
         let has_vault = self.vault.is_some();
         ui.set_visible(ui.parent(self.alert_field).unwrap_or(self.alert_field), has_vault);
         ui.set_visible(self.confirm_box, has_vault && !set_up);
-        self.alert_appear.spring = spring(config);
-        self.alert_appear.snap(0.0);
-        self.alert_appear.target = 1.0;
         if has_vault { Outcome::Events(ui.focus(self.alert_field)) } else { Outcome::Nothing }
     }
 
     /// The alert asking for the password before `reason`. Opening the sheet hides it until
     /// then; for a card's details the sheet stays and the alert lies on top.
-    fn ask_again(&mut self, ui: &mut Ui, config: &Config, reason: Reauth) -> Outcome {
+    fn ask_again(&mut self, ui: &mut Ui, reason: Reauth) -> Outcome {
         let over_sheet = reason != Reauth::OpenSheet && self.is_unlocked();
         ui.set_visible(self.sheet, over_sheet);
         ui.set_visible(self.alert_layer, true);
@@ -1184,9 +1118,6 @@ impl Passwords {
         ui.set_text(self.alert_button, if self.is_unlocked() { tr("Continue") } else { tr("Unlock") });
         ui.set_visible(ui.parent(self.alert_field).unwrap_or(self.alert_field), true);
         ui.set_visible(self.confirm_box, false);
-        self.alert_appear.spring = spring(config);
-        self.alert_appear.snap(0.0);
-        self.alert_appear.target = 1.0;
         Outcome::Events(ui.focus(self.alert_field))
     }
 
@@ -1200,7 +1131,7 @@ impl Passwords {
         reason: Reauth,
     ) -> Outcome {
         let Some(vault) = &mut self.vault else {
-            self.close(ui, config, self.address_origin());
+            self.close(ui);
             return Outcome::Nothing;
         };
         let password = Zeroizing::new(ui.field_text(self.alert_field).unwrap_or_default().to_owned());
@@ -1240,7 +1171,7 @@ impl Passwords {
             return self.answer_again(ui, config, clipboard, reason);
         }
         let Some(vault) = &mut self.vault else {
-            self.close(ui, config, self.address_origin());
+            self.close(ui);
             return Outcome::Nothing;
         };
         let password = Zeroizing::new(ui.field_text(self.alert_field).unwrap_or_default().to_owned());
@@ -1817,7 +1748,7 @@ impl Passwords {
                 ui.set_field_text(self.alert_field, "");
                 return self.refresh(ui, config);
             }
-            CLOSE | CANCEL_UNLOCK => self.close(ui, config, self.address_origin()),
+            CLOSE | CANCEL_UNLOCK => self.close(ui),
             UNLOCK => return self.try_unlock(ui, config, clipboard),
             // Locks the whole account (private tabs too), like the account menu's Lock.
             LOCK => return Outcome::LockSession,
@@ -1894,8 +1825,7 @@ impl Passwords {
                         // Saved once the user unlocks (or sets up) the vault.
                         self.pending = Some(pending);
                         let window = ui.frame(ui.root()).size;
-                        let address = self.address_origin();
-                        return self.open(ui, config, window, address, address);
+                        return self.open(ui, config, window);
                     }
                 }
             }
@@ -2210,7 +2140,7 @@ impl Passwords {
                 && !self.unlock_dismissed.contains(&site::display_host(url))
             {
                 self.prompt.state = Some(PromptState::Unlock { view, url: url.to_owned() });
-                self.build_prompt(ui, config);
+                self.build_prompt(ui);
                 true
             } else {
                 false
@@ -2331,7 +2261,7 @@ impl Passwords {
         };
         let pending = PendingSave { url: p.url.clone(), username, password: p.password.clone(), update };
         self.prompt.state = Some(PromptState::Save(pending));
-        self.build_prompt(ui, config);
+        self.build_prompt(ui);
     }
 
     /// Offers the logins saved for `url`. Returns false when there are none.
@@ -2361,7 +2291,7 @@ impl Passwords {
             return false;
         }
         self.prompt.state = Some(PromptState::Fill { view, url: url.to_owned(), ids });
-        self.build_prompt(ui, config);
+        self.build_prompt(ui);
         true
     }
 
@@ -2390,13 +2320,13 @@ impl Passwords {
                 if !matches!(e, VaultError::WrongPassword) {
                     tracing::error!("unlocking passwords failed: {e}");
                 }
-                self.prompt.set_error(ui, config, Some(&describe(&e)));
+                self.prompt.set_error(ui, Some(&describe(&e)));
                 Outcome::Events(ui.focus(field))
             }
         }
     }
 
-    fn build_prompt(&mut self, ui: &mut Ui, config: &Config) {
+    fn build_prompt(&mut self, ui: &mut Ui) {
         let root = self.prompt.root;
         ui.clear_children(root);
         self.prompt.field = None;
@@ -2420,7 +2350,7 @@ impl Passwords {
                     else {
                         continue;
                     };
-                    // Rows directly on the glass; the hovered one gets a capsule highlight.
+                    // Rows directly on the; the hovered one gets a capsule highlight.
                     let row_node = ui.add(
                         root,
                         Widget::container()
@@ -2485,7 +2415,7 @@ impl Passwords {
             None => return,
         }
         self.prompt.height = height;
-        self.prompt.show(ui, config);
+        self.prompt.show(ui);
     }
 
     /// Hides the prompt (another tab was selected, or the page navigated away).
@@ -2505,13 +2435,9 @@ impl Passwords {
         }
     }
 
-    /// Per frame: the search, the prompt's place under the address bar, animations.
-    pub fn animate(&mut self, ui: &mut Ui, config: &Config, dt: f32, address: Frame) {
+    /// Per frame: the search and the prompt's place under the address bar.
+    pub fn update(&mut self, ui: &mut Ui, config: &Config, address: Frame) {
         self.address = address;
-        let phase = self.morph.animate(ui, dt);
-        if !self.open && phase == Phase::Closed && ui.is_visible(self.root) {
-            self.finish_close(ui);
-        }
         if self.open && ui.is_visible(self.sheet) {
             let query = ui.field_text(self.search).unwrap_or_default().to_owned();
             if query != self.query {
@@ -2519,14 +2445,8 @@ impl Passwords {
                 self.rebuild_list(ui);
             }
         }
-        if self.open && ui.is_visible(self.alert_layer) {
-            self.alert_appear.step(dt);
-            let k = self.alert_appear.value.clamp(0.0, 1.2);
-            ui.set_opacity(self.alert_layer, k.min(1.0));
-            scale_in(ui, self.alert, k);
-        }
         self.settle(ui, config);
-        self.prompt.animate(ui, config, dt, address);
+        self.prompt.update(ui, address);
     }
 
     /// Every loop iteration: auto-lock and clipboard clearing.
@@ -2734,7 +2654,7 @@ impl Passwords {
     }
 
     /// Capture aid: the save prompt as after signing in with new credentials.
-    pub fn show_save_prompt_for_test(&mut self, ui: &mut Ui, config: &Config, view: ViewId, url: &str) {
+    pub fn show_save_prompt_for_test(&mut self, ui: &mut Ui, view: ViewId, url: &str) {
         let _ = view;
         let pending = PendingSave {
             url: url.to_owned(),
@@ -2743,7 +2663,7 @@ impl Passwords {
             update: None,
         };
         self.prompt.state = Some(PromptState::Save(pending));
-        self.build_prompt(ui, config);
+        self.build_prompt(ui);
     }
 }
 
@@ -2768,7 +2688,7 @@ impl Prompt {
     }
 
     /// Centred under the address field, flowing out of it (or gliding to a new size).
-    fn show(&mut self, ui: &mut Ui, config: &Config) {
+    fn show(&mut self, ui: &mut Ui) {
         let a = self.address;
         if a.size.x <= 0.0 {
             return;
@@ -2776,11 +2696,11 @@ impl Prompt {
         let height = self.height + 2.0 * PROMPT_PADDING;
         let left = (a.origin.x + (a.size.x - PROMPT_WIDTH) / 2.0).max(PROMPT_MARGIN);
         let target = Frame::new(left, a.origin.y + a.size.y + PROMPT_GAP, PROMPT_WIDTH, height);
-        self.popover.open(ui, config, a, target);
+        self.popover.open(ui, target);
     }
 
     /// Shows or hides the error line under the password field (the prompt grows or shrinks).
-    fn set_error(&mut self, ui: &mut Ui, config: &Config, text: Option<&str>) {
+    fn set_error(&mut self, ui: &mut Ui, text: Option<&str>) {
         let Some(error) = self.error else { return };
         let shown = ui.is_visible(error);
         if let Some(text) = text {
@@ -2790,21 +2710,21 @@ impl Prompt {
             ui.set_visible(error, text.is_some());
             let delta = PROMPT_GAP_ROWS + PROMPT_ERROR;
             self.height += if text.is_some() { delta } else { -delta };
-            self.show(ui, config);
+            self.show(ui);
         }
     }
 
-    fn animate(&mut self, ui: &mut Ui, config: &Config, dt: f32, address: Frame) {
+    fn update(&mut self, ui: &mut Ui, address: Frame) {
         let moved = address != self.address;
         self.address = address;
         if self.state.is_none() {
             if self.popover.is_open() {
-                self.popover.close(ui, config);
+                self.popover.close(ui);
             }
         } else if moved && self.popover.is_open() {
-            self.show(ui, config);
+            self.show(ui);
         }
-        if self.popover.animate(ui, dt) == Phase::Closed && self.state.is_none() {
+        if !self.popover.is_open() && self.state.is_none() {
             ui.clear_children(self.root);
             self.field = None;
             self.error = None;

@@ -1,6 +1,6 @@
-//! The tab media popover: drips out of the speaker in the address field of a tab that plays
+//! The tab media popover: opens below the speaker in the address field of a tab that plays
 //! sound, is muted or has a player with something to choose (and, from the `media_menu` key, as a
-//! glass overlay over a page in fullscreen, where the address bar is hidden). It holds a slider
+//! overlay over a page in fullscreen, where the address bar is hidden). It holds a slider
 //! for that tab's volume with the speaker's mute toggle beside it, and below it one row per
 //! function the page's own player offers: Quality, Captions, Audio and Speed, each showing its
 //! current choice. A row opens that function's list (the same rows the fullscreen player's menus
@@ -12,9 +12,8 @@
 use std::time::{Duration, Instant};
 
 use axion_compositor::{Icon, Rect as Frame};
-use axion_config::Config;
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 use crate::player::{MenuKind, MenuRow};
@@ -111,11 +110,11 @@ fn row_style(gap: f32) -> Style {
 }
 
 impl VolumePopover {
-    /// `parent` is the toolbar, so the popover's glass merges with it; with `overlay` it is the
-    /// window's root and a card of its own (it opens over a page whose toolbar is hidden).
+    /// `parent` is the toolbar, or the window's root for the popover over a page whose toolbar
+    /// is hidden.
     /// `base` is the first of its [`SPAN`] action ids.
-    pub fn build(ui: &mut Ui, parent: NodeId, base: u32, overlay: bool) -> Self {
-        let mut popover = Popover::build(
+    pub fn build(ui: &mut Ui, parent: NodeId, base: u32) -> Self {
+        let popover = Popover::build(
             ui,
             parent,
             RADIUS,
@@ -131,9 +130,6 @@ impl VolumePopover {
                 ..Default::default()
             },
         );
-        if overlay {
-            popover = popover.unjoined();
-        }
         let plate = popover.root();
         let volume_row = ui.add(
             plate,
@@ -149,14 +145,13 @@ impl VolumePopover {
                 ..row_style(GAP)
             },
         );
-        // The speaker: a pure glass button, no plate behind it.
+        // The speaker: a pure button, no plate behind it.
         let mute = ui.add(
             volume_row,
             Widget::container()
                 .with_action(ActionId(base + MUTE))
                 .with_radius(CAPSULE)
-                .with_background(Background::Glass(GlassLevel::Thin))
-                .with_button_tint(),
+                .with_background(Background::Surface(SurfaceLevel::Thin)),
             Style {
                 size: Size { width: length(ROW), height: length(ROW - 4.0) },
                 flex_shrink: 0.0,
@@ -220,7 +215,7 @@ impl VolumePopover {
     }
 
     /// Opens below `anchor` (the address field's speaker, or a spot at the top of the window).
-    pub fn open(&mut self, ui: &mut Ui, config: &Config, anchor: Frame, window_width: f32, state: &State) {
+    pub fn open(&mut self, ui: &mut Ui, anchor: Frame, window_width: f32, state: &State) {
         self.set_at = None;
         self.menu = None;
         self.built = None;
@@ -228,7 +223,7 @@ impl VolumePopover {
             .clamp(8.0, (window_width - WIDTH - 8.0).max(8.0));
         self.origin = Vec2::new(left, anchor.origin.y + anchor.size.y + GAP_BELOW_ANCHOR);
         self.show(ui, state);
-        self.popover.open(ui, config, anchor, self.frame(state));
+        self.popover.open(ui, self.frame(state));
     }
 
     /// Where it opens to, for the content `state` makes.
@@ -354,12 +349,8 @@ impl VolumePopover {
         ui.add(item, Widget::icon(Icon::ChevronRight, 14.0).with_paint(Paint::Secondary), Style::default());
     }
 
-    pub fn close(&mut self, ui: &mut Ui, config: &Config) {
-        self.popover.close(ui, config);
-    }
-
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        self.popover.animate(ui, dt);
+    pub fn close(&mut self, ui: &mut Ui) {
+        self.popover.close(ui);
     }
 
     pub fn contains(&self, ui: &Ui, p: Vec2) -> bool {

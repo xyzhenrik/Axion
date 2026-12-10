@@ -1,4 +1,4 @@
-//! The extensions popover (the puzzle piece left of the share button): drips out of the toolbar
+//! The extensions popover (the puzzle piece left of the share button): opens below the toolbar
 //! button and lists the installed extensions with their icon, what they can reach and an on/off
 //! switch. A click on a row shows the extension's details: every permission, and Open Popup /
 //! Options / Remove. At the bottom: install from a folder or a `.crx` file, and a Relaunch row
@@ -7,10 +7,10 @@
 //! answered.
 
 use axion_compositor::{Icon, Rect as Frame};
-use axion_config::{Color, Config};
+use axion_config::Color;
 use axion_i18n::{tr, tr_n};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 use crate::extensions::{ExtensionView, access_summary, api_label};
@@ -42,7 +42,7 @@ const INSET: f32 = 12.0;
 const GAP: f32 = 4.0;
 const GAP_BELOW_ANCHOR: f32 = 14.0;
 const RADIUS: f32 = 24.0;
-/// Fixed row heights, so the drip knows its target size before layout.
+/// Fixed row heights, so its target size is known before layout.
 const HEADER: f32 = 30.0;
 const ROW: f32 = 56.0;
 const EMPTY: f32 = 40.0;
@@ -123,7 +123,7 @@ pub struct ExtensionsPopover {
 }
 
 impl ExtensionsPopover {
-    /// `parent` is the toolbar, so the popover's glass merges with it.
+    /// `parent` is the toolbar.
     pub fn build(ui: &mut Ui, parent: NodeId) -> Self {
         let popover = Popover::build(
             ui,
@@ -147,14 +147,7 @@ impl ExtensionsPopover {
 
     /// Opens below `anchor` (the toolbar button), right-aligned with it, or refreshes the
     /// content if already open.
-    pub fn open(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        anchor: Frame,
-        window_width: f32,
-        content: &Content,
-    ) {
+    pub fn open(&mut self, ui: &mut Ui, anchor: Frame, window_width: f32, content: &Content) {
         ui.clear_children(self.plate);
         let mut heights = Vec::new();
         if let Some(pending) = &content.pending {
@@ -169,7 +162,7 @@ impl ExtensionsPopover {
         let right = anchor.origin.x + anchor.size.x + PADDING + 8.0;
         let left = (right - WIDTH).clamp(8.0, (window_width - WIDTH - 8.0).max(8.0));
         let target = Frame::new(left, anchor.origin.y + anchor.size.y + GAP_BELOW_ANCHOR, WIDTH, height);
-        self.popover.open(ui, config, anchor, target);
+        self.popover.open(ui, target);
     }
 
     fn fill_list(&mut self, ui: &mut Ui, content: &Content, heights: &mut Vec<f32>) {
@@ -381,13 +374,8 @@ impl ExtensionsPopover {
         }
     }
 
-    pub fn close(&mut self, ui: &mut Ui, config: &Config) {
-        self.popover.close(ui, config);
-    }
-
-    /// Advances the drip; call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        self.popover.animate(ui, dt);
+    pub fn close(&mut self, ui: &mut Ui) {
+        self.popover.close(ui);
     }
 
     pub fn action(&self, id: ActionId) -> Option<ExtensionsAction> {
@@ -436,7 +424,7 @@ fn icon_of(ui: &mut Ui, parent: NodeId, ext: &ExtensionView, image: Option<&Imag
     }
 }
 
-/// A small icon button at the end of a row (pin, details); pure glass, no plate.
+/// A small icon button at the end of a row (pin, details); plain, no plate.
 fn row_button(ui: &mut Ui, parent: NodeId, id: ActionId, icon: Icon, paint: Paint, tip: &str) {
     let button = ui.add(
         parent,
@@ -457,9 +445,9 @@ fn row_button(ui: &mut Ui, parent: NodeId, id: ActionId, icon: Icon, paint: Pain
 /// A capsule button of the install question; `primary` is the accent one.
 fn capsule_button(ui: &mut Ui, parent: NodeId, id: ActionId, text: &str, primary: bool) {
     let background = if primary {
-        Background::TintedGlass(GlassLevel::Thin, Paint::Accent)
+        Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
     } else {
-        Background::Glass(GlassLevel::Thin)
+        Background::Surface(SurfaceLevel::Thin)
     };
     let node = ui.add(
         parent,
@@ -502,7 +490,7 @@ fn action_row_with_label(
     ui.add(node, Widget::icon(icon, 15.0).with_paint(Paint::Accent), Style::default());
     let style = if emphasis { TextStyle::BodyEmphasis } else { TextStyle::Callout };
     let label = ui.add_label(node, text, style, shrinking());
-    // Accent text on dense glass reads poorly over a light page; only the primary row has it.
+    // Accent text reads poorly over a light page; only the primary row has it.
     if emphasis && let Some(w) = ui.widget_mut(label) {
         w.set_paint(Paint::Accent);
     }

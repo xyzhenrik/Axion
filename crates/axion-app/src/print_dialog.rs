@@ -1,12 +1,11 @@
-//! The print dialog: a glass sheet with the options of "Save as PDF" (paper, orientation,
+//! The print dialog: a sheet with the options of "Save as PDF" (paper, orientation,
 //! margins, scale, backgrounds, header and footer). The choices are kept in `[print]`.
 
-use axion_compositor::{Icon, Rect as Frame};
+use axion_compositor::Icon;
 use axion_config::{Color, Config, PaperSize, PrintMargins};
 use axion_engine::PdfOptions;
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 use axion_i18n::tr;
@@ -25,7 +24,6 @@ const SCALE_UP: ActionId = ActionId(9343);
 
 const WIDTH: f32 = 460.0;
 const RADIUS: f32 = 24.0;
-const START_SCALE: f32 = 0.88;
 const BACKDROP_DIM: f32 = 0.231;
 const SCALE_STEP: u32 = 10;
 const SCALE_MIN: u32 = 25;
@@ -106,7 +104,6 @@ pub struct PrintDialog {
     root: NodeId,
     card: NodeId,
     open: bool,
-    appear: Animated<f32>,
     dirty: bool,
     /// The page's title, shown under the heading.
     page: String,
@@ -118,9 +115,9 @@ pub(crate) fn gap(row: f32, column: f32) -> Size<LengthPercentage> {
 
 pub(crate) fn chip(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, on: bool) {
     let background = if on {
-        Background::TintedGlass(GlassLevel::Thin, Paint::Accent)
+        Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
     } else {
-        Background::Glass(GlassLevel::Thin)
+        Background::Surface(SurfaceLevel::Thin)
     };
     let node = ui.add(
         parent,
@@ -165,9 +162,9 @@ fn row(ui: &mut Ui, parent: NodeId, title: &str) -> NodeId {
 
 pub(crate) fn button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, primary: bool) {
     let background = if primary {
-        Background::TintedGlass(GlassLevel::Thin, Paint::Accent)
+        Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
     } else {
-        Background::Glass(GlassLevel::Thin)
+        Background::Surface(SurfaceLevel::Thin)
     };
     let node = ui.add(
         parent,
@@ -194,7 +191,6 @@ impl PrintDialog {
             ui.root(),
             Widget::container()
                 .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), BACKDROP_DIM))
-                .without_feedback()
                 .with_action(BACKDROP),
             Style {
                 position: Position::Absolute,
@@ -206,10 +202,7 @@ impl PrintDialog {
         );
         let card = ui.add(
             root,
-            Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thick))
-                .as_popup()
-                .with_radius(RADIUS),
+            Widget::container().with_background(Background::Surface(SurfaceLevel::Thick)).with_radius(RADIUS),
             Style {
                 size: Size { width: length(WIDTH), height: auto() },
                 max_size: Size { width: percent(0.94), height: auto() },
@@ -225,14 +218,7 @@ impl PrintDialog {
             },
         );
         ui.set_visible(root, false);
-        Self {
-            root,
-            card,
-            open: false,
-            appear: Animated::new(0.0, Spring::SNAPPY),
-            dirty: false,
-            page: String::new(),
-        }
+        Self { root, card, open: false, dirty: false, page: String::new() }
     }
 
     pub fn is_open(&self) -> bool {
@@ -244,29 +230,18 @@ impl PrintDialog {
     }
 
     /// Opens the dialog for the page called `page`.
-    pub fn show(&mut self, ui: &mut Ui, config: &Config, page: &str) {
+    pub fn show(&mut self, ui: &mut Ui, page: &str) {
         self.page = page.to_owned();
         self.dirty = true;
         if self.open {
             return;
         }
         self.open = true;
-        self.appear.spring = if config.glass.reduce_motion {
-            Spring::new(0.15, 1.0)
-        } else {
-            Spring::new(
-                config.motion.snappy.response * config.motion.speed,
-                config.glass.damping(config.motion.snappy.damping),
-            )
-        };
-        self.appear.snap(0.0);
-        self.appear.target = 1.0;
         ui.set_visible(self.root, true);
     }
 
     pub fn close(&mut self) {
         self.open = false;
-        self.appear.target = 0.0;
     }
 
     /// What a click on `id` means; option clicks are applied to `config` right here.
@@ -354,27 +329,17 @@ impl PrintDialog {
         button(ui, buttons, SAVE, tr("Save as PDF…"), true);
     }
 
-    /// Rebuilds the content after a change and advances the appear animation. Call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, config: &Config, dt: f32) {
+    /// Rebuilds the content after a change and hides it once closed. Call every frame.
+    pub fn update(&mut self, ui: &mut Ui, config: &Config) {
         if !ui.is_visible(self.root) {
+            return;
+        }
+        if !self.open {
+            ui.set_visible(self.root, false);
             return;
         }
         if self.dirty {
             self.rebuild(ui, config);
-        }
-        self.appear.step(dt);
-        let k = self.appear.value.clamp(0.0, 1.2);
-        if !self.open && k < 0.01 {
-            ui.set_visible(self.root, false);
-            return;
-        }
-        ui.set_opacity(self.root, k.min(1.0));
-        let frame = ui.frame(self.card);
-        if frame.size.x > 0.0 {
-            let scale = START_SCALE + (1.0 - START_SCALE) * k;
-            let size = frame.size * scale;
-            let origin = frame.origin + (frame.size - size) / 2.0;
-            ui.set_visual_frame(self.card, Some(Frame { origin, size: size.max(Vec2::ONE) }));
         }
     }
 }

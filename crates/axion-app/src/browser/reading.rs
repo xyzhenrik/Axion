@@ -162,9 +162,9 @@ impl ReadingUi {
         self.reader_popover.contains(ui, p) || self.translate_popover.contains(ui, p)
     }
 
-    pub fn close_popovers(&mut self, ui: &mut Ui, config: &Config) {
-        self.reader_popover.close(ui, config);
-        self.translate_popover.close(ui, config);
+    pub fn close_popovers(&mut self, ui: &mut Ui) {
+        self.reader_popover.close(ui);
+        self.translate_popover.close(ui);
     }
 
     pub fn reader_action(&self, id: ActionId) -> Option<ReaderAction> {
@@ -173,11 +173,6 @@ impl ReadingUi {
 
     pub fn translate_action(&self, id: ActionId) -> Option<TranslateAction> {
         self.translate_popover.action(id)
-    }
-
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        self.reader_popover.animate(ui, dt);
-        self.translate_popover.animate(ui, dt);
     }
 }
 
@@ -214,7 +209,7 @@ impl Browser {
                 Some(axion_reader::Message::State { active }) => {
                     self.reading.pages.entry(view).or_default().reader_active = active;
                     if !active {
-                        self.reading.reader_popover.close(&mut self.ui, &self.config);
+                        self.reading.reader_popover.close(&mut self.ui);
                     }
                 }
                 None => {}
@@ -314,7 +309,7 @@ impl Browser {
         }
         self.reading.jobs.retain(|_, (v, _)| *v != view);
         if self.active_view() == Some(view) {
-            self.reading.close_popovers(&mut self.ui, &self.config);
+            self.reading.close_popovers(&mut self.ui);
         }
     }
 
@@ -358,7 +353,7 @@ impl Browser {
         let tools = self.reading.pages.entry(view).or_default();
         if tools.reader_active {
             self.engine.run_script(view, axion_reader::exit_script(), false);
-            self.reading.reader_popover.close(&mut self.ui, &self.config);
+            self.reading.reader_popover.close(&mut self.ui);
         } else if tools.readable {
             let (look, _) = self.reader_look(self.reader_site().as_deref());
             let dark = self.dark;
@@ -500,7 +495,7 @@ impl Browser {
 
     pub(super) fn translate_button_clicked(&mut self) {
         if self.reading.translate_popover.is_open() {
-            self.reading.translate_popover.close(&mut self.ui, &self.config);
+            self.reading.translate_popover.close(&mut self.ui);
         } else {
             self.close_popups();
             self.open_translate_popover();
@@ -515,7 +510,7 @@ impl Browser {
         let Some(content) = self.translate_content(view) else { return };
         let anchor = self.chrome.translate_button_frame(&self.ui);
         let width = self.logical_size().x;
-        self.reading.translate_popover.open(&mut self.ui, &self.config, anchor, width, &content);
+        self.reading.translate_popover.open(&mut self.ui, anchor, width, &content);
     }
 
     /// The keymap's `translate_page`: translates, or shows the original again.
@@ -592,7 +587,7 @@ impl Browser {
                 {
                     tools.translating = Translating::Idle;
                 }
-                self.reading.translate_popover.close(&mut self.ui, &self.config);
+                self.reading.translate_popover.close(&mut self.ui);
                 return;
             }
             TranslateAction::ShowOriginal => self.translate_show_original(view),
@@ -603,13 +598,13 @@ impl Browser {
                         self.config_dirty_since.get_or_insert(Instant::now());
                     }
                     self.translate_show_original(view);
-                    self.reading.translate_popover.close(&mut self.ui, &self.config);
+                    self.reading.translate_popover.close(&mut self.ui);
                     self.show_toast(Icon::Translate, tr("Won’t offer to translate this site"));
                 }
                 return;
             }
             TranslateAction::OpenSettings => {
-                self.reading.translate_popover.close(&mut self.ui, &self.config);
+                self.reading.translate_popover.close(&mut self.ui);
                 self.settings.set_category(Category::Reading);
                 self.run(Action::OpenSettings);
                 return;
@@ -657,7 +652,7 @@ impl Browser {
         // Leaving Reader view (or a page without an article) closes its Aa popover.
         let reader_active = self.reader_state() == Some(true);
         if self.reading.reader_was_active && !reader_active {
-            self.reading.reader_popover.close(&mut self.ui, &self.config);
+            self.reading.reader_popover.close(&mut self.ui);
         }
         self.reading.reader_was_active = reader_active;
 
@@ -681,7 +676,7 @@ impl Browser {
             self.reading.shown_translate = Some(translate_state);
             self.chrome.set_translate_button(&mut self.ui, translate_state);
             if translate_state.is_none() {
-                self.reading.translate_popover.close(&mut self.ui, &self.config);
+                self.reading.translate_popover.close(&mut self.ui);
             }
         }
         if let Some(view) = active {
@@ -706,7 +701,7 @@ impl Browser {
             {
                 let anchor = self.chrome.translate_button_frame(&self.ui);
                 let width = self.logical_size().x;
-                self.reading.translate_popover.update(&mut self.ui, &self.config, anchor, width, &content);
+                self.reading.translate_popover.update(&mut self.ui, anchor, width, &content);
             }
         }
     }

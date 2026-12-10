@@ -1,4 +1,4 @@
-//! The glass list of a web page's `<select>` (see `crate::web_select`): opening it from the
+//! The list of a web page's `<select>` (see `crate::web_select`): opening it from the
 //! page's report, its keyboard, choosing, and closing.
 
 use super::*;
@@ -37,13 +37,13 @@ impl Browser {
     /// Puts the list away without a choice.
     pub(super) fn close_web_select(&mut self) {
         self.web_select = None;
-        self.select_list.close(&mut self.ui, &self.config);
+        self.select_list.close(&mut self.ui);
     }
 
     /// A row was clicked (or Enter took the highlighted one): the page gets the choice.
     pub(super) fn web_select_choose(&mut self, action: axion_ui::ActionId) {
         let Some((view, open)) = self.web_select.take() else { return };
-        self.select_list.close(&mut self.ui, &self.config);
+        self.select_list.close(&mut self.ui);
         if let Some(index) = protocol::option_of(&open, action) {
             self.engine.run_script(view, &protocol::choose_script(&open.token, index), true);
         }

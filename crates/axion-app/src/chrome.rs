@@ -1,9 +1,9 @@
-//! The browser chrome, modelled on iPadOS 26 Safari:
+//! The browser chrome:
 //!
-//! - a toolbar of three glass groups: navigation (sidebar toggle when the sidebar is closed,
-//!   back, forward), one capsule holding all tabs as equal segments — the active tab is the
-//!   light pill with close, Shields, address, reload and page menu — and actions (share, new
-//!   tab, tab overview);
+//! - a toolbar of three groups: navigation (sidebar toggle when the sidebar is closed, back,
+//!   forward), one capsule holding all tabs as equal segments — the active tab is the light pill
+//!   with close, Shields, address, reload and page menu — and actions (share, new tab, tab
+//!   overview);
 //! - a full-height sidebar: header buttons, the tab list, Private, and a "Saved" section with
 //!   bookmarks, reading list and history; Now Playing and the account button sit at its
 //!   bottom. Docked in wide windows, floating otherwise.
@@ -11,10 +11,9 @@
 use axion_compositor::{Icon, IconWeight, Rect as Frame};
 use axion_config::{Action, Color, Config, ControlsSide, SidebarMode, TabBarStyle};
 use axion_i18n::{tr, tr_n};
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
 use axion_ui::{
-    ActionId, Align, Background, CAPSULE, FlatRole, GlassLevel, Paint, TextStyle, Ui, UiEvent, Widget,
+    ActionId, Align, Background, CAPSULE, Paint, SurfaceLevel, SurfaceRole, TextStyle, Ui, UiEvent, Widget,
 };
 use glam::Vec2;
 
@@ -41,10 +40,6 @@ const TAB_STRIP_HEIGHT: f32 = 38.0;
 /// Tint of the capsule under the tabs that aren't open.
 const TAB_CAPSULE_TINT: f32 = 0.06;
 const TAB_STRIP_GAP: f32 = 8.0;
-/// Below this the F11 fullscreen transition counts as settled.
-const PRESENTATION_SETTLED: f32 = 0.001;
-/// The tab row counts as slid away (and is not drawn) below this share.
-const STRIP_GONE: f32 = 0.01;
 /// The tab close button's dot at rest: the label colour at this opacity.
 const CLOSE_DOT_OPACITY: f32 = 0.85;
 /// The loading line's distance from the address field's ends.
@@ -240,16 +235,6 @@ impl Default for TabOptions {
     }
 }
 
-/// A tab's node taken out of the chrome by [`Chrome::detach_tab`].
-#[derive(Clone, Copy, Debug)]
-pub struct DetachedTab {
-    pub surface: Surface,
-    /// `None` for the compact bar's open segment (it stays; the tab looks like it).
-    pub node: Option<NodeId>,
-    /// Where it was drawn.
-    pub frame: Frame,
-}
-
 /// How far beyond the tabs' row the pointer still keeps closed tabs' widths held (logical px).
 const TAB_HOLD_MARGIN: f32 = 4.0;
 
@@ -441,13 +426,12 @@ pub fn panel_row_icon(ui: &mut Ui, parent: NodeId, item: &PanelItem, side: f32, 
 }
 
 /// A folding group of panel rows (a history day): its heading's chevron, and the clipped
-/// container whose height springs between 0 and `full`.
+/// container whose height is 0 or `full`.
 struct PanelGroup {
     label: String,
     chevron: NodeId,
     content: NodeId,
-    /// 0 (folded) to 1 (open).
-    open: Animated<f32>,
+    open: bool,
     /// The rows' height when open (logical px).
     full: f32,
 }
@@ -466,7 +450,7 @@ pub enum Mode {
     Narrow,
 }
 
-/// Gap between the toolbar's glass groups (wide enough that they don't flow together at rest).
+/// Gap between the toolbar groups (wide enough that they don't flow together at rest).
 const GROUP_GAP: f32 = 14.0;
 const BUTTON: f32 = 38.0;
 const SIDEBAR_BUTTON: f32 = 48.0;
@@ -482,7 +466,6 @@ const PANEL_SEARCH_HEIGHT: f32 = 36.0;
 const PANEL_ROW_HEIGHT: f32 = 52.0;
 /// Extra distance the sidebar slides past the window edge, so its shadow leaves too.
 const SLIDE_OVERSHOOT: f32 = 24.0;
-const SLIDE_SETTLED: f32 = 0.3;
 /// Indentation of tab rows under "N Tabs".
 const TAB_INDENT: f32 = 10.0;
 /// A tab row's close button: a small dot beside the favicon (its slot is kept on every row so
@@ -538,7 +521,8 @@ pub struct Chrome {
 
     sidebar: NodeId,
     /// Horizontal offset of the sidebar (0 = in place), animated.
-    slide: Animated<f32>,
+    /// The sidebar's left edge: its gap to the window, or out of sight.
+    slide: f32,
     private_row: NodeId,
     private_lock: NodeId,
     /// The chevron of "Private", shown instead of the lock while private tabs are unlocked.
@@ -553,10 +537,6 @@ pub struct Chrome {
     group_nodes: Vec<(u32, NodeId, usize, bool)>,
     /// The colour lines under the bar's grouped tabs and the tabs they belong to.
     group_markers: Vec<(NodeId, NodeId)>,
-    /// The row under the pointer, lit with a glass highlight (`update_hover`).
-    hovered_row: Option<NodeId>,
-    /// The tab close button the pointer is on (its dot is lit red), see `update_hover`.
-    hovered_close: Option<NodeId>,
     /// `appearance.destructive`.
     destructive: Color,
     /// Private tabs are the current group (listed under "Private" instead of "N Tabs").
@@ -589,7 +569,6 @@ pub struct Chrome {
     panel_foldable: Option<bool>,
     /// Groups the user opened or folded in this panel session, by heading.
     panel_group_state: std::collections::HashMap<String, bool>,
-    group_spring: Spring,
     tab_group_label: NodeId,
     tab_group_chevron: NodeId,
     /// The current group's tabs, under its row.
@@ -611,19 +590,16 @@ pub struct Chrome {
     /// The separate tab bar's row of tabs.
     tab_strip: NodeId,
     tab_bar: TabBarStyle,
-    /// The separate tab row is shown (1) or slid away (0), animated: it is away while one
-    /// lone tab is open (`layout.hide_single_tab_bar`).
-    strip_k: Animated<f32>,
-    /// `strip_k` has been given its first target (the first one is taken at once).
-    strip_placed: bool,
+    /// Whether the separate tab row is shown (not a lone tab).
+    strip_k: f32,
+    /// The tab row came or went: the page's rectangle changed (see `take_layout_changed`).
+    layout_changed: bool,
     /// Exactly one tab is open and it is neither pinned nor in a group (see `sync_tabs`).
     lone_tab: bool,
     /// `layout.hide_single_tab_bar`.
     hide_lone_tab: bool,
     /// Whole-page fullscreen (F11): all of the chrome gives way to the page …
     presentation: bool,
-    /// … animated 0 (chrome shown) → 1 (only the page).
-    presentation_k: Animated<f32>,
     /// The bar's resting top inset (logical px), for the fullscreen transition.
     bar_top: f32,
     /// `layout.address_max_width`: the widest the separate bar's address field gets.
@@ -634,8 +610,6 @@ pub struct Chrome {
     /// F11 fullscreen: the pointer at the window's top edge brings the bars back over the
     /// page for a while (`layout.fullscreen_reveal_chrome`) …
     revealed: bool,
-    /// … animated 0 (hidden) → 1 (shown). The page keeps its size meanwhile.
-    reveal_k: Animated<f32>,
     /// The active tab's segment; persistent so typing survives tab-list rebuilds.
     address: NodeId,
     address_close: NodeId,
@@ -718,29 +692,29 @@ pub struct Chrome {
     /// Toolbar parts that stay hidden while locked private browsing is shown (only the sidebar
     /// button and the overview button remain).
     lock_hidden: Vec<NodeId>,
-    /// The glass group of the toolbar's left buttons (empty while locked with the sidebar open).
+    /// The group of the toolbar's left buttons (empty while locked with the sidebar open).
     nav: NodeId,
     /// The window size of the last `apply_layout`.
     window: Vec2,
 }
 
 /// Tab segment widths: every tab of the bar is equally wide (the preferred width, shrinking
-/// equally when they don't all fit), and changes spring there.
+/// equally when they don't all fit).
 struct TabWidths {
     /// Segments that follow the shared width (not the compact address segment), and whether
     /// each is pinned (pinned tabs have their own, fixed width).
     pills: Vec<(NodeId, bool)>,
-    width: Animated<f32>,
+    width: f32,
     /// The open segment's width in the compact bar (equal to `width` at rest; wider while the
     /// address is edited).
-    address_width: Animated<f32>,
+    address_width: f32,
     /// Compact bar: the widest a segment gets (infinite = fill), and the editing width.
     compact_max: f32,
     editing_width: f32,
     /// What the open segment last applied: its width and the parts it showed.
     address_applied: f32,
     address_fit: Option<(AddressFit, bool, bool)>,
-    /// The width was set once (the first one snaps instead of springing from nothing).
+    /// The width was set once (for width holds).
     ready: bool,
     applied: f32,
     preferred: f32,
@@ -754,11 +728,8 @@ struct TabWidths {
     hideable: Vec<NodeId>,
     /// The tabs currently show their titles.
     labels_shown: bool,
-    reduce_motion: bool,
     /// The separate tab bar's tabs: (segment, the hairline before it, active).
     separators: Vec<(NodeId, Option<NodeId>, bool)>,
-    /// The hovered node the hairlines were last shown for (`None`: not yet).
-    separator_hover: Option<Option<NodeId>>,
     /// Where the separate tab bar may lie (left edge, width; logical px): it is only as wide
     /// as its tabs, centred in this span.
     strip_area: (f32, f32),
@@ -769,12 +740,11 @@ struct TabWidths {
     /// bar's width then.
     hold: Option<f32>,
     hold_strip: f32,
-    /// How much wider than its tabs the separate bar is held (it springs back to 0 once the
-    /// hold ends).
-    strip_extra: Animated<f32>,
+    /// How much wider than its tabs the separate bar is held.
+    strip_extra: f32,
 }
 
-/// The bookmarks bar: favicons and titles on a glass capsule, what doesn't fit behind a
+/// The bookmarks bar: favicons and titles on a capsule, what doesn't fit behind a
 /// chevron.
 struct BookmarkRow {
     bar: NodeId,
@@ -985,23 +955,6 @@ pub fn bars_shown(s: BarsState) -> BarsShown {
     }
 }
 
-/// The spring the chrome's own transitions move on (sidebar slide, F11): the smooth motion,
-/// critically damped in flat mode, quick and plain with Reduce Motion.
-fn chrome_spring(config: &Config) -> Spring {
-    let motion = &config.motion;
-    if config.glass.reduce_motion {
-        Spring::new(0.2, 1.0)
-    } else {
-        Spring::new(motion.smooth.response * motion.speed, config.glass.damping(motion.smooth.damping))
-    }
-}
-
-/// A 0–1 transition's value, exactly its target once settled (a fullscreen page is edge to
-/// edge with square corners, not a hair off).
-fn settled_value(k: &Animated<f32>) -> f32 {
-    if k.is_settled(PRESENTATION_SETTLED) { k.target } else { k.value.clamp(0.0, 1.0) }
-}
-
 fn square(side: f32) -> Size<Dimension> {
     Size { width: length(side), height: length(side) }
 }
@@ -1038,8 +991,8 @@ fn shrinking_label() -> Style {
     }
 }
 
-/// Builds one row of the window buttons in `parent`: three flat round discs (red, yellow, green;
-/// an explicit exception to the all-glass rule, so no glass, also in the liquid style), each a
+/// Builds one row of the window buttons in `parent`: three round discs (red, yellow, green),
+/// each a
 /// ring-coloured disc with a slightly smaller disc inside it and a glyph that shows while the
 /// pointer is over the row. Sizes and spacing follow the config (`Chrome::apply_layout`).
 fn build_lights(
@@ -1191,16 +1144,15 @@ fn group_row(
     (label, chevron, chevron_icon, lock)
 }
 
-/// A glass capsule grouping toolbar buttons: one element, so pressing any of its buttons
+/// A capsule grouping toolbar buttons: one element, so pressing any of its buttons
 /// presses the whole capsule (see `Widget::press_whole`).
-fn glass_group(ui: &mut Ui, parent: NodeId) -> NodeId {
+fn button_group(ui: &mut Ui, parent: NodeId) -> NodeId {
     ui.add(
         parent,
         Widget::container()
-            .with_background(Background::Glass(GlassLevel::Thin))
-            .with_flat_role(FlatRole::Bare)
-            .with_radius(CAPSULE)
-            .pressed_whole(),
+            .with_background(Background::Surface(SurfaceLevel::Thin))
+            .with_role(SurfaceRole::Bare)
+            .with_radius(CAPSULE),
         Style {
             size: Size { width: auto(), height: length(BAR_CAPSULE) },
             padding: padding(4.0, 4.0, 0.0, 0.0),
@@ -1240,7 +1192,7 @@ impl Chrome {
         let layout = &config.layout;
         let light_colors = LightColors::from_config(config);
 
-        // ---- flat mode's toolbar surface (first, so everything lies above it) ----
+        // ---- the toolbar surface (first, so everything lies above it) ----
         let toolbar_band = ui.add(
             root,
             Widget::container().with_background(Background::Fill(Paint::Surface, 1.0)),
@@ -1261,7 +1213,7 @@ impl Chrome {
         // ---- sidebar ----
         let sidebar = ui.add(
             root,
-            Widget::container().with_background(Background::Glass(GlassLevel::Regular)),
+            Widget::container().with_background(Background::Surface(SurfaceLevel::Regular)),
             Style {
                 position: Position::Absolute,
                 flex_direction: FlexDirection::Column,
@@ -1289,7 +1241,7 @@ impl Chrome {
         let header_toggle = ui.add(
             header,
             Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thin))
+                .with_background(Background::Surface(SurfaceLevel::Thin))
                 .with_radius(CAPSULE)
                 .with_action(ChromeAction::ToggleSidebar.id())
                 .with_tooltip(tr("Hide Sidebar"), Some(Action::ToggleSidebar)),
@@ -1488,14 +1440,13 @@ impl Chrome {
         );
         let now_playing = NowPlayingCard::build(ui, footer, config);
         // The account button (like Claude's app): avatar with initials, then the name, on a
-        // thin glass capsule lying on the sidebar's glass. The account menu flows out of it.
+        // thin capsule lying on the sidebar. The account menu opens below it.
         let account = ui.add(
             footer,
             Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thin))
+                .with_background(Background::Surface(SurfaceLevel::Thin))
                 .with_action(ChromeAction::Account.id())
-                .with_radius(CAPSULE)
-                .pressed_whole(),
+                .with_radius(CAPSULE),
             Style {
                 size: Size { width: auto(), height: length(ACCOUNT_HEIGHT) },
                 padding: padding(6.0, 12.0, 0.0, 0.0),
@@ -1532,8 +1483,7 @@ impl Chrome {
             account_avatar,
             Widget::container()
                 .with_background(Background::Fill(Paint::Fixed(UPDATE_BADGE), 1.0))
-                .with_radius(CAPSULE)
-                .without_feedback(),
+                .with_radius(CAPSULE),
             Style {
                 position: Position::Absolute,
                 inset: Rect {
@@ -1565,7 +1515,7 @@ impl Chrome {
             },
         );
         let bar_lights = build_lights(ui, bar, layout, &light_colors);
-        let nav = glass_group(ui, bar);
+        let nav = button_group(ui, bar);
         let (bar_sidebar_button, _) =
             icon_button(ui, nav, ChromeAction::ToggleSidebar, Widget::icon(Icon::Sidebar, 21.0), BUTTON);
         tip(ui, bar_sidebar_button, tr("Show Sidebar"), Some(Action::ToggleSidebar));
@@ -1592,7 +1542,7 @@ impl Chrome {
             },
         );
         ui.set_visible(address_slot, false);
-        // The other tabs sit on a plain tinted capsule; only the open tab (the address) is glass,
+        // The other tabs sit on a plain tinted capsule; only the open tab (the address) is raised,
         // lying on top of them.
         let tab_capsule = ui.add(
             bar,
@@ -1613,11 +1563,9 @@ impl Chrome {
         let address = ui.add(
             tab_capsule,
             Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thin))
+                .with_background(Background::Surface(SurfaceLevel::Thin))
                 .with_radius(CAPSULE)
-                .with_action(ChromeAction::EditAddress.id())
-                .pressed_whole()
-                .pressing_in_place(),
+                .with_action(ChromeAction::EditAddress.id()),
             Style {
                 flex_grow: ACTIVE_SEGMENT_GROW,
                 flex_shrink: 1.0,
@@ -1755,7 +1703,7 @@ impl Chrome {
             },
         );
 
-        let actions = glass_group(ui, bar);
+        let actions = button_group(ui, bar);
         let bar_lights_right = build_lights(ui, bar, layout, &light_colors);
         // Compact tab bar: the page menu moves out of the (narrow) open segment to here.
         let (page_menu_bar, _) =
@@ -1880,7 +1828,7 @@ impl Chrome {
             tabs_section_open: true,
             saved_section_open: true,
             sidebar,
-            slide: Animated::new(0.0, Spring::SMOOTH),
+            slide: 0.0,
             private_row: ui.parent(private_label).unwrap_or(sidebar),
             private_lock: private_lock.unwrap_or(sidebar),
             lock_hidden: vec![
@@ -1903,8 +1851,6 @@ impl Chrome {
             tab_options: TabOptions::default(),
             group_nodes: Vec::new(),
             group_markers: Vec::new(),
-            hovered_row: None,
-            hovered_close: None,
             destructive: config.appearance.destructive,
             private_mode: false,
             normal_count: 0,
@@ -1926,7 +1872,6 @@ impl Chrome {
             panel_groups: Vec::new(),
             panel_foldable: None,
             panel_group_state: Default::default(),
-            group_spring: Spring::SMOOTH,
             tab_group_label,
             tab_group_chevron,
             sidebar_tabs,
@@ -1943,18 +1888,16 @@ impl Chrome {
             address_slot,
             tab_strip,
             tab_bar: TabBarStyle::Compact,
-            strip_k: Animated::new(1.0, Spring::SMOOTH),
-            strip_placed: false,
+            strip_k: 1.0,
+            layout_changed: false,
             lone_tab: false,
             hide_lone_tab: layout.hide_single_tab_bar,
             presentation: false,
-            presentation_k: Animated::new(0.0, Spring::SMOOTH),
             bar_top: 0.0,
             address_max: layout.address_max_width,
             strip_top: 0.0,
             bookmarks_top: 0.0,
             revealed: false,
-            reveal_k: Animated::new(0.0, Spring::SMOOTH),
             address,
             address_close,
             address_label,
@@ -2009,8 +1952,8 @@ impl Chrome {
             download_state: None,
             tab_widths: TabWidths {
                 pills: Vec::new(),
-                width: Animated::new(layout.tab_width, Spring::SMOOTH),
-                address_width: Animated::new(layout.tab_width, Spring::SMOOTH),
+                width: layout.tab_width,
+                address_width: layout.tab_width,
                 compact_max: f32::INFINITY,
                 editing_width: layout.compact_address_width,
                 address_applied: -1.0,
@@ -2023,14 +1966,12 @@ impl Chrome {
                 pinned: layout.pinned_tab_width,
                 hideable: Vec::new(),
                 labels_shown: true,
-                reduce_motion: false,
                 separators: Vec::new(),
-                separator_hover: None,
                 strip_area: (0.0, 0.0),
                 strip_applied: (-1.0, -1.0),
                 hold: None,
                 hold_strip: 0.0,
-                strip_extra: Animated::new(0.0, Spring::SMOOTH),
+                strip_extra: 0.0,
             },
             bookmarks,
         };
@@ -2081,13 +2022,7 @@ impl Chrome {
         let width = config.layout.sidebar_width;
         // The docked card floats at the page margin from the window's edge: the page starts
         // that same margin after its right edge.
-        (width + self.slide.value).clamp(0.0, width + config.effective_layout().page_margin)
-    }
-
-    /// The sidebar is sliding, or the chrome is moving for F11 fullscreen (the page and
-    /// toolbar follow it every frame).
-    pub fn is_sliding(&self) -> bool {
-        !self.slide.is_settled(SLIDE_SETTLED) || !self.presentation_k.is_settled(PRESENTATION_SETTLED)
+        (width + self.slide).clamp(0.0, width + config.layout.page_margin)
     }
 
     pub fn sidebar_open(&self) -> bool {
@@ -2225,12 +2160,11 @@ impl Chrome {
                             ..column(2.0)
                         },
                     );
-                    let k = if open { 1.0 } else { 0.0 };
                     self.panel_groups.push(PanelGroup {
                         label: section.clone(),
                         chevron,
                         content,
-                        open: Animated::new(k, self.group_spring),
+                        open,
                         full: 0.0,
                     });
                     rows_parent = content;
@@ -2330,9 +2264,9 @@ impl Chrome {
         }
         for group in &self.panel_groups {
             let mut style = ui.style(group.content);
-            style.size.height = length(group.full * group.open.value);
+            style.size.height = length(if group.open { group.full } else { 0.0 });
             ui.set_style(group.content, style);
-            ui.set_visible(group.content, group.open.value > 0.0);
+            ui.set_visible(group.content, group.open);
         }
         ui.set_visible(self.sections_viewport, false);
         ui.set_visible(self.panel, true);
@@ -2351,36 +2285,27 @@ impl Chrome {
         self.panel_group_state.clear();
     }
 
-    /// Folds or opens the panel's `index`th group; its rows and chevron move on springs.
+    /// Folds or opens the panel's `index`th group.
     pub fn toggle_group(&mut self, index: usize) {
         let Some(group) = self.panel_groups.get_mut(index) else { return };
-        let open = group.open.target < 0.5;
-        group.open.target = if open { 1.0 } else { 0.0 };
-        self.panel_group_state.insert(group.label.clone(), open);
+        group.open = !group.open;
+        self.panel_group_state.insert(group.label.clone(), group.open);
     }
 
-    /// Advances the folding groups' springs: the rows' height and the chevron's turn.
-    fn animate_groups(&mut self, ui: &mut Ui, dt: f32) {
+    /// Applies the folding groups' state: the rows' height and the chevron's turn.
+    fn apply_groups(&mut self, ui: &mut Ui) {
         let mut changed = false;
         for group in &mut self.panel_groups {
-            if group.open.is_settled(0.002) {
+            let height = length(if group.open { group.full } else { 0.0 });
+            let mut style = ui.style(group.content);
+            if style.size.height == height && ui.is_visible(group.content) == group.open {
                 continue;
             }
-            group.open.spring = self.group_spring;
-            group.open.step(dt);
-            let settled = group.open.is_settled(0.002);
-            if settled {
-                let target = group.open.target;
-                group.open.snap(target);
-            }
-            // The overshoot of a spring may dip below 0 but a height can't.
-            let k = group.open.value.max(0.0);
-            let mut style = ui.style(group.content);
-            style.size.height = length(group.full * k);
+            style.size.height = height;
             ui.set_style(group.content, style);
-            ui.set_visible(group.content, k > 0.0 || !settled);
+            ui.set_visible(group.content, group.open);
             if let Some(w) = ui.widget_mut(group.chevron) {
-                w.rotation = FOLDED_CHEVRON * (1.0 - group.open.value);
+                w.rotation = if group.open { 0.0 } else { FOLDED_CHEVRON };
             }
             changed = true;
         }
@@ -2518,38 +2443,28 @@ impl Chrome {
         }
     }
 
-    /// Whole-page fullscreen (F11) on or off: the bars slide up and fade, the sidebar slides
-    /// away and the page grows to the whole window (or all of it comes back). Returns whether
-    /// that changed; the caller relayouts (the sidebar's slide starts in `apply_layout`).
-    pub fn set_presentation(&mut self, on: bool, config: &Config) -> bool {
+    /// Whole-page fullscreen (F11) on or off: the bars and the sidebar go and the page takes the
+    /// whole window (or all of it comes back). Returns whether that changed; the caller
+    /// relayouts.
+    pub fn set_presentation(&mut self, on: bool) -> bool {
         if on == self.presentation {
             return false;
         }
         self.presentation = on;
-        let spring = chrome_spring(config);
-        self.presentation_k.spring = spring;
-        self.presentation_k.target = if on { 1.0 } else { 0.0 };
         // Leaving fullscreen brings everything back anyway; entering starts hidden.
         self.revealed = false;
-        self.reveal_k.spring = spring;
-        self.reveal_k.target = 0.0;
-        if !on {
-            self.reveal_k.snap(0.0);
-        }
         true
     }
 
     /// F11 fullscreen: shows the bars over the page (`true`) or hides them again. Returns
     /// whether that changed. Outside F11 fullscreen (and in a video's fullscreen) it does
     /// nothing.
-    pub fn set_fullscreen_reveal(&mut self, revealed: bool, config: &Config) -> bool {
+    pub fn set_fullscreen_reveal(&mut self, revealed: bool) -> bool {
         let revealed = revealed && self.presentation && !self.page_fullscreen;
         if revealed == self.revealed {
             return false;
         }
         self.revealed = revealed;
-        self.reveal_k.spring = chrome_spring(config);
-        self.reveal_k.target = if revealed { 1.0 } else { 0.0 };
         true
     }
 
@@ -2582,14 +2497,14 @@ impl Chrome {
         self.presentation || self.page_fullscreen
     }
 
-    /// How far the chrome has given way to the page (0 shown … 1 page only).
+    /// How far the chrome has given way to the page (0 shown, 1 page only).
     fn chrome_away(&self) -> f32 {
-        if self.page_fullscreen { 1.0 } else { settled_value(&self.presentation_k) }
+        if self.page_fullscreen || self.presentation { 1.0 } else { 0.0 }
     }
 
-    /// How far the bars are out of sight (0 shown … 1 gone): F11's transition, less a reveal.
+    /// 1 while F11 fullscreen has the bars out of sight, 0 while they show.
     fn bars_away(&self) -> f32 {
-        settled_value(&self.presentation_k) * (1.0 - settled_value(&self.reveal_k))
+        if self.chrome_gone() { 1.0 } else { 0.0 }
     }
 
     /// The separate tab row should be slid away (a lone tab, `layout.hide_single_tab_bar`).
@@ -2597,30 +2512,16 @@ impl Chrome {
         self.hide_lone_tab && self.lone_tab
     }
 
-    /// Points `strip_k` at the row's shown/away state; the first target is taken at once.
-    fn retarget_strip(&mut self, config: &Config) {
-        self.strip_k.spring = chrome_spring(config);
-        self.aim_strip();
-    }
-
-    /// Sets `strip_k`'s target from the lone-tab state (the first one is taken at once).
+    /// Shows or removes the separate tab row by the lone-tab state.
     fn aim_strip(&mut self) {
         let target = if self.strip_wanted_away() { 0.0 } else { 1.0 };
-        self.strip_k.target = target;
-        if !self.strip_placed {
-            self.strip_placed = true;
-            self.strip_k.snap(target);
-        }
+        self.layout_changed |= self.strip_k != target;
+        self.strip_k = target;
     }
 
-    /// The separate tab row is sliding in or away (the page follows it every frame).
-    pub fn strip_moving(&self) -> bool {
-        !self.strip_k.is_settled(PRESENTATION_SETTLED)
-    }
-
-    /// How much of the separate tab row is shown (0-1), exactly its target once settled.
-    fn strip_shown(&self) -> f32 {
-        settled_value(&self.strip_k)
+    /// Whether the tab row came or went since the last call (the page's rectangle changed).
+    pub fn take_layout_changed(&mut self) -> bool {
+        std::mem::take(&mut self.layout_changed)
     }
 
     /// The room the separate tab row (with its gap) takes under the toolbar, `shown` of it.
@@ -2628,12 +2529,9 @@ impl Chrome {
         if tab_bar == TabBarStyle::Separate { (TAB_STRIP_HEIGHT + TAB_STRIP_GAP) * shown } else { 0.0 }
     }
 
-    /// F11 fullscreen has fully hidden the bars (and they aren't being revealed).
+    /// F11 fullscreen has hidden the bars (and they aren't being revealed).
     fn chrome_gone(&self) -> bool {
-        self.presentation
-            && self.presentation_k.is_settled(PRESENTATION_SETTLED)
-            && self.reveal_k.target <= 0.0
-            && self.reveal_k.is_settled(PRESENTATION_SETTLED)
+        self.presentation && !self.revealed
     }
 
     /// The bars' state for [`bars_shown`].
@@ -2647,13 +2545,10 @@ impl Chrome {
         }
     }
 
-    /// Places the bar, the tab row and the bookmarks bar for the F11 transition: they slide
-    /// up out of the window together and fade, and are gone once out of sight (no glass over
-    /// the page). A no-op shift while not fullscreen.
+    /// Places the bar, the tab row and the bookmarks bar; in F11 fullscreen they are gone unless
+    /// revealed.
     fn place_bars(&self, ui: &mut Ui) {
-        let away = self.bars_away();
-        // Far enough that the lowest of them (the bookmarks bar) leaves the window.
-        let shift = away * (self.bookmarks_top + BOOKMARKS_BAR_HEIGHT + TAB_STRIP_GAP);
+        let shift = self.bars_away() * (self.bookmarks_top + BOOKMARKS_BAR_HEIGHT + TAB_STRIP_GAP);
         let shown = bars_shown(self.bars_state());
         for (node, top, shown) in [
             (self.bar, self.bar_top, shown.bar),
@@ -2667,29 +2562,8 @@ impl Chrome {
                 ui.set_style(node, style);
             }
             let strip = node == self.tab_strip;
-            // The tab row fades as it slides away (a lone tab); it is gone once away.
-            let fade = if strip { self.strip_shown().powi(2) } else { 1.0 };
-            ui.set_opacity(node, (1.0 - away) * fade);
-            ui.set_visible(node, shown && (!strip || self.strip_shown() > STRIP_GONE));
+            ui.set_visible(node, shown && (!strip || self.strip_k > 0.0));
         }
-        // Flat mode's toolbar surface follows the bars (its height follows the page's top).
-        ui.set_opacity(self.toolbar_band, 1.0 - away);
-    }
-
-    /// Advances the sidebar's slide and the F11 fullscreen transition. Call every frame.
-    pub fn animate_all(&mut self, ui: &mut Ui, dt: f32) {
-        let moving = !self.presentation_k.is_settled(PRESENTATION_SETTLED)
-            || !self.reveal_k.is_settled(PRESENTATION_SETTLED);
-        if moving || self.presentation {
-            self.presentation_k.step(dt);
-            self.reveal_k.step(dt);
-            self.place_bars(ui);
-        }
-        if self.strip_moving() {
-            self.strip_k.step(dt);
-            self.place_bars(ui);
-        }
-        self.animate(ui, dt);
     }
 
     /// Centres the address field (separate bar) or the tab capsule holding it (compact bar) on
@@ -2759,33 +2633,23 @@ impl Chrome {
         }
     }
 
-    /// Advances the sidebar's slide (and the tabs' widths, the bookmarks bar's fit). Call
-    /// every frame.
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        self.animate_groups(ui, dt);
-        self.now_playing.animate(ui, dt);
-        self.animate_tab_widths(ui, dt);
+    /// Keeps the parts that follow the layout in place (bars, folding groups, tab widths, the
+    /// bookmarks bar's fit). Call every frame.
+    pub fn update(&mut self, ui: &mut Ui) {
+        self.place_bars(ui);
+        self.apply_groups(ui);
+        self.apply_tab_widths(ui);
         self.fit_bookmarks(ui);
         self.centre_address(ui);
         self.fit_progress(ui);
         self.fit_group_markers(ui);
-        if self.slide.is_settled(SLIDE_SETTLED) {
-            if self.slide.target < 0.0 && ui.is_visible(self.sidebar) {
-                ui.set_visible(self.sidebar, false);
-            }
-            return;
-        }
-        self.slide.step(dt);
-        let mut side = ui.style(self.sidebar);
-        side.inset.left = length(self.slide.value);
-        ui.set_style(self.sidebar, side);
+        self.update_separators(ui);
     }
 
     /// Positions the toolbar and sidebar for the window size (logical px).
     pub fn apply_layout(&mut self, ui: &mut Ui, config: &Config, window: Vec2) {
         self.window = window;
-        let layout_in_use = config.effective_layout();
-        let l = &layout_in_use;
+        let l = &config.layout;
         self.mode = if window.x >= l.wide_from {
             Mode::Wide
         } else if window.x >= l.narrow_below {
@@ -2814,14 +2678,14 @@ impl Chrome {
         self.tab_bar = l.tab_bar;
         self.hide_lone_tab = l.hide_single_tab_bar;
         self.destructive = config.appearance.destructive;
-        self.retarget_strip(config);
+        self.aim_strip();
         ui.set_visible(self.home_button, l.home_button);
         self.hidden_buttons.clone_from(&config.layout.hidden_toolbar_buttons);
         let separate = l.tab_bar == TabBarStyle::Separate;
         ui.set_visible(self.tab_capsule, !separate);
         ui.set_visible(self.address_slot, separate);
         let mut strip = ui.style(self.tab_strip);
-        // Left and width follow the tabs (see `animate_tab_widths`).
+        // Left and width follow the tabs (see `apply_tab_widths`).
         let area = (bar_left, (window.x - bar_left - m).max(0.0));
         if area != self.tab_widths.strip_area {
             self.tab_widths.strip_area = area;
@@ -2838,24 +2702,16 @@ impl Chrome {
         widths.compact_max =
             if l.compact_tab_max_width > 0.0 { l.compact_tab_max_width } else { f32::INFINITY };
         widths.editing_width = l.compact_address_width;
-        widths.address_width.spring = widths.width.spring;
         widths.address_applied = -1.0;
         widths.address_fit = None;
         widths.min = l.tab_min_width;
         widths.floor = l.tab_icon_width.min(l.tab_min_width);
         widths.pinned = l.pinned_tab_width;
-        widths.reduce_motion = config.glass.reduce_motion;
-        widths.width.spring = Spring::new(
-            config.motion.smooth.response * config.motion.speed,
-            config.glass.damping(config.motion.smooth.damping),
-        );
-        widths.address_width.spring = widths.width.spring;
-        widths.strip_extra.spring = widths.width.spring;
         widths.applied = -1.0;
         let widths_floor = l.tab_icon_width.min(l.tab_min_width);
         let mut address = ui.style(self.address);
         if separate {
-            // Not the tiled compact segment's fixed width (`animate_tab_widths`): it fills the
+            // Not the tiled compact segment's fixed width (`apply_tab_widths`): it fills the
             // room between the groups, up to its maximum.
             address.flex_grow = 1.0;
             address.flex_basis = length(0.0);
@@ -2868,7 +2724,7 @@ impl Chrome {
             address.size.height = length(SEGMENT_HEIGHT);
             address.max_size = Size { width: auto(), height: auto() };
             if self.tiled() {
-                // As wide as every other tab (`animate_tab_widths` sets the width).
+                // As wide as every other tab (`apply_tab_widths` sets the width).
                 address.flex_grow = 0.0;
                 address.flex_basis = auto();
                 address.min_size = Size { width: length(widths_floor), height: auto() };
@@ -2882,52 +2738,37 @@ impl Chrome {
         }
         ui.set_style(self.address, address);
 
-        // The sidebar slides in and out on a spring (see `animate`).
         let hidden_x = -(l.sidebar_width + SLIDE_OVERSHOOT);
-        if show_sidebar && !ui.is_visible(self.sidebar) {
-            self.slide.snap(hidden_x);
-        }
-        // A rounded glass card at a margin from the window's edges (docked: the page margin, so
-        // it and the page card beside it share one gap).
+        // A card at a margin from the window's edges (docked: the page margin).
         let gap = if self.docked { l.page_margin } else { l.margin };
-        self.slide.target = if show_sidebar { gap } else { hidden_x };
-        let motion = &config.motion;
-        self.slide.spring = if config.glass.reduce_motion {
-            Spring::new(0.2, 1.0)
-        } else {
-            Spring::new(motion.smooth.response * motion.speed, config.glass.damping(motion.smooth.damping))
-        };
-        self.group_spring = self.slide.spring;
+        self.slide = if show_sidebar { gap } else { hidden_x };
         let mut side = ui.style(self.sidebar);
         side.size = Size { width: length(l.sidebar_width), height: auto() };
-        side.inset =
-            Rect { left: length(self.slide.value), right: auto(), top: length(gap), bottom: length(gap) };
-        side.display =
-            if show_sidebar || ui.is_visible(self.sidebar) { Display::Flex } else { Display::None };
+        side.inset = Rect { left: length(self.slide), right: auto(), top: length(gap), bottom: length(gap) };
+        side.display = if show_sidebar { Display::Flex } else { Display::None };
         ui.set_style(self.sidebar, side);
-        let flat = config.glass.is_flat();
         if let Some(w) = ui.widget_mut(self.sidebar) {
             // Docked it's a panel beside the page; floating it needs more separation.
             w.background =
-                Background::Glass(if self.docked { GlassLevel::Regular } else { GlassLevel::Thick });
-            // Flat: a docked sidebar is a full-height panel (square), a floating one a card.
-            w.radius = if flat && self.docked { 0.0 } else { l.sidebar_corner_radius };
+                Background::Surface(if self.docked { SurfaceLevel::Regular } else { SurfaceLevel::Thick });
+            // A docked sidebar is a full-height panel (square), a floating one a card.
+            w.radius = if self.docked { 0.0 } else { l.sidebar_corner_radius };
         }
-        // Flat: the address field is a field sunk into the toolbar (separate bar) or a pill
+        // the address field is a field sunk into the toolbar (separate bar) or a pill
         // raised from the tab capsule (compact).
         if let Some(w) = ui.widget_mut(self.address) {
-            w.flat_role = if separate { FlatRole::Field } else { FlatRole::Raised };
+            w.role = if separate { SurfaceRole::Field } else { SurfaceRole::Raised };
         }
 
         // Locked private browsing and the Playlist page show no address bar, tab row or page
         // buttons: only the sidebar's button remains.
         let bare = self.locked || self.playlist_page;
-        // Flat: the toolbar rows lie on one surface spanning the window beside a docked sidebar,
+        // the toolbar rows lie on one surface spanning the window beside a docked sidebar,
         // down to the page's top edge. Its groups are bare; with no toolbar the sidebar button
         // stands on a card of its own.
         let band_left = self.docked_sidebar_width(config).max(0.0);
         let band_height = self.page_rect(config, window).origin.y;
-        let band = flat && !bare && !self.page_fullscreen && band_height > 0.0;
+        let band = !bare && !self.is_fullscreen() && band_height > 0.0;
         ui.set_visible(self.toolbar_band, band);
         let mut band_style = ui.style(self.toolbar_band);
         band_style.inset = Rect { left: length(band_left), right: auto(), top: length(0.0), bottom: auto() };
@@ -2936,7 +2777,7 @@ impl Chrome {
         ui.set_style(self.toolbar_band, band_style);
         for group in [self.nav, self.actions] {
             if let Some(w) = ui.widget_mut(group) {
-                w.flat_role = if bare { FlatRole::Auto } else { FlatRole::Bare };
+                w.role = if bare { SurfaceRole::Auto } else { SurfaceRole::Bare };
             }
         }
         let narrow = self.mode == Mode::Narrow || bare;
@@ -3057,10 +2898,10 @@ impl Chrome {
         if node == self.sidebar {
             return ui.frame(self.sidebar_header).contains(p);
         }
-        let bars = [self.bar, self.tab_strip, self.bookmarks.bar];
+        let bars = [self.toolbar_band, self.bar, self.tab_strip, self.bookmarks.bar];
         let mut at = Some(node);
         while let Some(n) = at {
-            // A popover is built inside the bar it flows out of, but floats above it.
+            // A popover is built inside the bar it opens below, but floats above it.
             if ui.widget(n).is_some_and(|w| w.overlay) {
                 return false;
             }
@@ -3135,13 +2976,7 @@ impl Chrome {
     /// The page's rectangle (logical px): below the toolbar, beside a docked sidebar, with a
     /// small margin to the window edges so its rounded corners read as a card.
     pub fn page_rect(&self, config: &Config, window: Vec2) -> Frame {
-        self.card_rect(
-            config,
-            window,
-            self.chrome_away(),
-            self.docked_sidebar_width(config),
-            self.strip_shown(),
-        )
+        self.card_rect(config, window, self.chrome_away(), self.docked_sidebar_width(config), self.strip_k)
     }
 
     /// The page card for a docked sidebar `sidebar` wide, with the chrome `away` (0–1) gone
@@ -3150,8 +2985,7 @@ impl Chrome {
         if away >= 1.0 {
             return Frame { origin: Vec2::ZERO, size: window };
         }
-        let layout_in_use = config.effective_layout();
-        let l = &layout_in_use;
+        let l = &config.layout;
         // The page's left edge follows the sidebar as it slides.
         let left = sidebar + l.page_margin;
         let strip = Self::strip_room(l.tab_bar, strip) + self.bookmarks_room();
@@ -3164,25 +2998,10 @@ impl Chrome {
 
     /// The page card's corner radius (logical px): square while fullscreen.
     pub fn page_corner_radius(&self, config: &Config) -> f32 {
-        config.effective_layout().page_corner_radius * (1.0 - self.chrome_away())
+        config.layout.page_corner_radius * (1.0 - self.chrome_away())
     }
 
-    /// The page's rectangle once the sidebar's slide and the F11 transition have settled (see
-    /// [`Self::page_rect`]).
-    pub fn settled_page_rect(&self, config: &Config, window: Vec2) -> Frame {
-        if self.page_fullscreen || self.presentation {
-            return Frame { origin: Vec2::ZERO, size: window };
-        }
-        let sidebar = if self.docked {
-            let width = config.layout.sidebar_width;
-            (width + self.slide.target).clamp(0.0, width + config.effective_layout().page_margin)
-        } else {
-            0.0
-        };
-        self.card_rect(config, window, 0.0, sidebar, self.strip_k.target)
-    }
-
-    /// The toolbar node: popovers that should flow out of the bar's glass live in it.
+    /// The toolbar node: popovers that should opens below the bar live in it.
     pub fn bar_node(&self) -> NodeId {
         self.bar
     }
@@ -3228,7 +3047,7 @@ impl Chrome {
         ui.frame(self.account)
     }
 
-    /// The sidebar, the plane the account menu's glass belongs to.
+    /// The sidebar, the plane the account menu belongs to.
     pub fn sidebar_node(&self) -> NodeId {
         self.sidebar
     }
@@ -3341,14 +3160,14 @@ impl Chrome {
         self.apply_layout(ui, config, self.window);
     }
 
-    /// The selection highlight (the thin glass capsule) sits on the Playlist row while its
+    /// The selection highlight (the thin capsule) sits on the Playlist row while its
     /// page is up; the tab rows give theirs up (`sync_tabs`).
     fn mark_playlist_row(&mut self, ui: &mut Ui) {
         if let Some(row) = self.playlist_row
             && let Some(w) = ui.widget_mut(row)
         {
             w.background =
-                if self.playlist_page { Background::Glass(GlassLevel::Thin) } else { Background::None };
+                if self.playlist_page { Background::Surface(SurfaceLevel::Thin) } else { Background::None };
         }
     }
 
@@ -3465,7 +3284,7 @@ impl Chrome {
     /// The card the Playlist page fills: the whole window beside a docked sidebar, with the
     /// page card's margins.
     pub fn playlist_rect(&self, config: &Config, window: Vec2) -> Frame {
-        let margin = config.effective_layout().page_margin;
+        let margin = config.layout.page_margin;
         let origin = Vec2::new(self.docked_sidebar_width(config).max(0.0) + margin, margin);
         Frame { origin, size: (window - origin - Vec2::splat(margin)).max(Vec2::ONE) }
     }
@@ -3550,35 +3369,6 @@ impl Chrome {
         self.items.iter().copied().filter(|i| i.surface == surface).collect()
     }
 
-    /// A closing tab: takes its nodes out of the tree before `sync_tabs` rebuilds it, so they
-    /// can shrink away as ghosts (see `tabclose`). Where a node cannot leave (the compact bar's
-    /// open segment is the address), `node` is `None`. Only tabs that are shown are returned.
-    pub fn detach_tab(&mut self, ui: &mut Ui, view: ViewId) -> Vec<DetachedTab> {
-        let mut out = Vec::new();
-        for item in self.items.clone().into_iter().filter(|i| i.view == view) {
-            let Some(parent) = ui.parent(item.node) else { continue };
-            // A hidden list or sidebar has no rows to show leaving.
-            let shown = match item.surface {
-                Surface::Sidebar => ui.is_visible(self.sidebar) && ui.is_visible(parent),
-                Surface::Bar => ui.is_visible(item.node),
-            };
-            let frame =
-                ui.widget(item.node).and_then(|w| w.visual_frame).unwrap_or_else(|| ui.frame(item.node));
-            if !shown {
-                continue;
-            }
-            if item.node == self.address {
-                out.push(DetachedTab { surface: item.surface, node: None, frame });
-                continue;
-            }
-            let rest: Vec<NodeId> = ui.children(parent).into_iter().filter(|&n| n != item.node).collect();
-            ui.set_children(parent, &rest);
-            self.pills.retain(|&p| p != item.node);
-            out.push(DetachedTab { surface: item.surface, node: Some(item.node), frame });
-        }
-        out
-    }
-
     /// Closing with the pointer on the tabs: they keep their widths while it stays there.
     pub fn hold_tab_widths(&mut self, ui: &Ui, pointer: Option<Vec2>) {
         if self.tab_widths.hold.is_some() || !self.tab_widths.ready {
@@ -3586,13 +3376,13 @@ impl Chrome {
         }
         let Some(area) = self.tab_hold_area(ui) else { return };
         if pointer.is_some_and(|p| area.contains(p)) {
-            self.tab_widths.hold = Some(self.tab_widths.width.value);
+            self.tab_widths.hold = Some(self.tab_widths.width);
             self.tab_widths.hold_strip = self.tab_widths.strip_applied.1.max(0.0);
         }
     }
 
     /// Whether the tabs keep their widths and the pointer has left the bar (or `force`): they
-    /// are free again and spring to their widths. Returns whether they were held.
+    /// are free again. Returns whether they were held.
     pub fn release_tab_widths(&mut self, ui: &Ui, pointer: Option<Vec2>, force: bool) -> bool {
         if self.tab_widths.hold.is_none() {
             return false;
@@ -3714,107 +3504,19 @@ impl Chrome {
         }
     }
 
-    /// The nodes that move when tabs are reordered, keyed so they can be followed across the
-    /// rebuilds of `sync_tabs`: tab rows by view, the sidebar's other rows by node.
-    pub fn moving_nodes(&self, ui: &Ui) -> Vec<(MoveKey, NodeId)> {
-        let mut out: Vec<(MoveKey, NodeId)> =
-            self.items.iter().map(|i| (MoveKey::Tab(i.view, i.surface), i.node)).collect();
-        out.extend(self.group_nodes.iter().map(|&(g, node, _, side)| (MoveKey::Group(g, side), node)));
-        let lists = [self.sidebar_tabs, self.sidebar_other];
-        for node in ui.children(self.sections) {
-            if !lists.contains(&node) {
-                out.push((MoveKey::Node(node), node));
-            }
-        }
-        out
-    }
-
-    /// Lights the tab row under the pointer with a glass highlight (rows have no flat hover
-    /// fill). Call every frame with the UI's hovered node.
-    pub fn update_hover(&mut self, ui: &mut Ui, hovered: Option<NodeId>) {
-        self.update_separators(ui, hovered);
-        self.update_close_hover(ui, hovered);
-        let row = hovered.filter(|&n| {
-            self.items.iter().any(|i| i.node == n && i.surface == Surface::Sidebar)
-                && ui.widget(n).is_some_and(|w| w.background != Background::Glass(GlassLevel::Thin))
-        });
-        if row == self.hovered_row {
-            return;
-        }
-        if let Some(old) = self.hovered_row.take()
-            && let Some(w) = ui.widget_mut(old)
-            && w.background == Background::Glass(GlassLevel::Lens)
-        {
-            w.background = Background::None;
-        }
-        if let Some(new) = row
-            && let Some(w) = ui.widget_mut(new)
-        {
-            w.background = Background::Glass(GlassLevel::Lens);
-        }
-        self.hovered_row = row;
-    }
-
-    /// Lights the dot of the tab close button under the pointer red: tinted glass in the
-    /// destructive colour (a flat tint in flat mode), never a fill behind a glass button.
-    fn update_close_hover(&mut self, ui: &mut Ui, hovered: Option<NodeId>) {
-        let is_close = |ui: &Ui, n: NodeId| {
-            ui.widget(n)
-                .and_then(|w| w.action)
-                .and_then(ChromeAction::from_id)
-                .is_some_and(|a| matches!(a, ChromeAction::CloseTab(_)))
-        };
-        let now = hovered.filter(|&n| is_close(ui, n));
-        if now == self.hovered_close {
-            return;
-        }
-        if let Some(old) = self.hovered_close.take()
-            && is_close(ui, old)
-        {
-            self.paint_close_dot(ui, old, false);
-        }
-        if let Some(new) = now {
-            self.paint_close_dot(ui, new, true);
-        }
-        self.hovered_close = now;
-    }
-
-    /// The dot of close button `button` at rest, or lit red.
-    fn paint_close_dot(&self, ui: &mut Ui, button: NodeId, lit: bool) {
-        let Some(dot) = ui.children(button).first().copied() else { return };
-        if let Some(w) = ui.widget_mut(dot) {
-            w.background = if lit {
-                Background::TintedGlass(GlassLevel::Thin, Paint::Fixed(self.destructive))
-            } else {
-                Background::Fill(Paint::Label, CLOSE_DOT_OPACITY)
-            };
-        }
-        if let Some(cross) = ui.children(dot).first().copied()
-            && let Some(w) = ui.widget_mut(cross)
-        {
-            w.set_paint(if lit { Paint::OnColor(self.destructive) } else { Paint::Surface });
-        }
-    }
-
     /// Rebuilds the tab segments and sidebar rows from the tab model. `other` is the group
     /// not shown (listed in the sidebar only).
     pub fn sync_tabs(&mut self, ui: &mut Ui, tabs: &Tabs, other: &Tabs, favicons: &Favicons) {
-        // The rebuilt close buttons are at rest; the persistent one of the address is put back.
-        if self.hovered_close.take() == Some(self.address_close) {
-            self.paint_close_dot(ui, self.address_close, false);
-        }
         for pill in std::mem::take(&mut self.pills) {
             ui.remove(pill);
         }
         self.items.clear();
-        self.hovered_row = None;
         self.tab_widths.pills.clear();
         self.tab_widths.hideable.clear();
         self.tab_widths.labels_shown = true;
         self.tab_widths.applied = -1.0;
         self.tab_widths.address_fit = None;
         self.tab_widths.separators.clear();
-        self.tab_widths.separator_hover = None;
         let narrow = self.mode == Mode::Narrow;
         let separate = self.tab_bar == TabBarStyle::Separate;
         self.lone_tab = lone_tab(tabs);
@@ -3864,20 +3566,17 @@ impl Chrome {
                 continue;
             }
             let parent = if separate { self.tab_strip } else { self.tab_capsule };
-            let background = if active { Background::Glass(GlassLevel::Thin) } else { Background::None };
+            let background = if active { Background::Surface(SurfaceLevel::Thin) } else { Background::None };
             let height = if separate { TAB_STRIP_HEIGHT - 2.0 * TAB_STRIP_PADDING } else { SEGMENT_HEIGHT };
-            // Every tab is equally wide (see `animate_tab_widths`); pinned ones are just their
+            // Every tab is equally wide (see `apply_tab_widths`); pinned ones are just their
             // favicon.
-            let width =
-                if tab.pinned { self.tab_widths.pinned_side(height) } else { self.tab_widths.width.value };
+            let width = if tab.pinned { self.tab_widths.pinned_side(height) } else { self.tab_widths.width };
             let pill = ui.add(
                 parent,
                 Widget::container()
                     .with_action(ChromeAction::SelectTab(i).id())
                     .with_radius(CAPSULE)
-                    .with_background(background)
-                    .pressed_whole()
-                    .pressing_in_place(),
+                    .with_background(background),
                 Style {
                     flex_grow: 0.0,
                     flex_shrink: if tab.pinned { 0.0 } else { 1.0 },
@@ -3976,7 +3675,7 @@ impl Chrome {
         }
         if separate {
             ui.set_children(self.tab_capsule, &[]);
-            // The strip is also a plane for menus (tab context menus): their glass stays, after
+            // The strip is also a plane for menus (tab context menus): they stay, after
             // the tabs.
             let menus = ui.children(self.tab_strip).into_iter().filter(|n| !order.contains(n));
             let children: Vec<NodeId> = order.iter().copied().chain(menus).collect();
@@ -4173,23 +3872,14 @@ impl Chrome {
         self.editing = editing;
         ui.set_visible(self.address_label, !editing);
         ui.set_visible(self.address_field, editing);
-        // The compact segment grows to its editing width (see `animate_tab_widths`).
+        // The compact segment grows to its editing width (see `apply_tab_widths`).
         self.tab_widths.address_fit = None;
         if editing { ui.focus(self.address_field) } else { ui.blur() }
     }
 }
 
-/// How [`Chrome::moving_nodes`] names a node across rebuilds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum MoveKey {
-    Tab(ViewId, Surface),
-    /// A tab group's header (sidebar) or chip (bar): `true` for the sidebar header.
-    Group(u32, bool),
-    Node(NodeId),
-}
-
-/// One tab in a sidebar list: the active one is a thin glass capsule with a small close button
-/// beside its favicon; the others light up with glass under the pointer (`update_hover`).
+/// One tab in a sidebar list: the active one is a thin capsule with a small close button
+/// beside its favicon; the others are plain.
 fn sidebar_tab_row(
     ui: &mut Ui,
     parent: NodeId,
@@ -4199,14 +3889,10 @@ fn sidebar_tab_row(
     extras: RowExtras,
     favicons: &Favicons,
 ) -> NodeId {
-    let background = if active { Background::Glass(GlassLevel::Thin) } else { Background::None };
+    let background = if active { Background::Surface(SurfaceLevel::Thin) } else { Background::None };
     let row_node = ui.add(
         parent,
-        Widget::container()
-            .with_action(select.id())
-            .with_radius(CAPSULE)
-            .with_background(background)
-            .without_feedback(),
+        Widget::container().with_action(select.id()).with_radius(CAPSULE).with_background(background),
         Style {
             size: Size { width: auto(), height: length(ROW_HEIGHT) },
             padding: padding(TAB_INDENT, 12.0, 0.0, 0.0),
@@ -4305,10 +3991,7 @@ pub fn group_title(group: &crate::tabs::TabGroup) -> String {
 fn group_header_row(ui: &mut Ui, parent: NodeId, group: &crate::tabs::TabGroup, count: usize) -> NodeId {
     let row_node = ui.add(
         parent,
-        Widget::container()
-            .with_action(ChromeAction::ToggleTabGroup(group.id).id())
-            .with_radius(CAPSULE)
-            .without_feedback(),
+        Widget::container().with_action(ChromeAction::ToggleTabGroup(group.id).id()).with_radius(CAPSULE),
         Style {
             size: Size { width: auto(), height: length(GROUP_HEADER_HEIGHT) },
             padding: padding(TAB_INDENT, 12.0, 0.0, 0.0),
@@ -4339,7 +4022,7 @@ fn group_header_row(ui: &mut Ui, parent: NodeId, group: &crate::tabs::TabGroup, 
     row_node
 }
 
-/// A tab group's chip in the tab bar: its name on glass tinted with its colour. A click folds
+/// A tab group's chip in the tab bar: its name on its colour. A click folds
 /// or unfolds the group.
 fn group_chip(ui: &mut Ui, parent: NodeId, group: &crate::tabs::TabGroup, count: usize) -> NodeId {
     let color = group.color.color();
@@ -4348,7 +4031,7 @@ fn group_chip(ui: &mut Ui, parent: NodeId, group: &crate::tabs::TabGroup, count:
         Widget::container()
             .with_action(ChromeAction::ToggleTabGroup(group.id).id())
             .with_radius(CAPSULE)
-            .with_background(Background::TintedGlass(GlassLevel::Thin, Paint::Fixed(color))),
+            .with_background(Background::Tinted(SurfaceLevel::Thin, Paint::Fixed(color))),
         Style {
             size: Size { width: auto(), height: length(GROUP_CHIP_HEIGHT) },
             max_size: Size { width: length(GROUP_CHIP_MAX_WIDTH), height: auto() },
@@ -4404,7 +4087,7 @@ impl BookmarkRow {
     fn build(ui: &mut Ui, root: NodeId) -> Self {
         let bar = ui.add(
             root,
-            Widget::container().with_background(Background::Glass(GlassLevel::Thin)).with_radius(CAPSULE),
+            Widget::container().with_background(Background::Surface(SurfaceLevel::Thin)).with_radius(CAPSULE),
             Style {
                 position: Position::Absolute,
                 size: Size { width: auto(), height: length(BOOKMARKS_BAR_HEIGHT) },
@@ -4469,11 +4152,11 @@ impl TabWidths {
 }
 
 impl Chrome {
-    /// Springs the tabs' shared width towards what fits now (all tabs equally wide: the
+    /// Sets the tabs' shared width to what fits now (all tabs equally wide: the
     /// preferred width, or less when they don't fit), and gives it to every tab segment. In
     /// the compact bar the open segment (the address) is one of them; while the address is
-    /// edited it springs wider and the others shrink equally (see `distribute_compact_widths`).
-    fn animate_tab_widths(&mut self, ui: &mut Ui, dt: f32) {
+    /// edited it is wider and the others shrink equally (see `distribute_compact_widths`).
+    fn apply_tab_widths(&mut self, ui: &mut Ui) {
         let separate = self.tab_bar == TabBarStyle::Separate;
         let tiled = self.tiled();
         let editing = self.editing && tiled;
@@ -4506,7 +4189,7 @@ impl Chrome {
                 widths.pinned_side(height),
                 editing.then_some(widths.editing_width),
             );
-            widths.address_width.target = s.active;
+            widths.address_width = s.active;
             TabSizes { flexible: s.others, pinned: s.pinned }
         } else {
             let s = distribute_tab_widths(
@@ -4518,26 +4201,17 @@ impl Chrome {
                 widths.floor,
                 widths.pinned_side(height),
             );
-            widths.address_width.target = s.flexible;
+            widths.address_width = s.flexible;
             s
         };
         // Closing with the pointer in the bar: the tabs keep their widths until it leaves.
         let target = crate::tabclose::held_width(sizes.flexible, widths.hold);
-        widths.width.target = target;
+        widths.width = target;
         if tiled && !editing {
-            widths.address_width.target =
-                crate::tabclose::held_width(widths.address_width.target, widths.hold);
+            widths.address_width = crate::tabclose::held_width(widths.address_width, widths.hold);
         }
-        if !widths.ready || widths.reduce_motion {
-            widths.width.snap(target);
-            let at = widths.address_width.target;
-            widths.address_width.snap(at);
-            widths.ready = true;
-        } else {
-            widths.width.step(dt);
-            widths.address_width.step(dt);
-        }
-        let width = widths.width.value.max(0.0);
+        widths.ready = true;
+        let width = widths.width.max(0.0);
         if separate {
             // As wide as its tabs (and their gaps), centred in its span.
             let count = widths.pills.len();
@@ -4546,14 +4220,8 @@ impl Chrome {
             let (left, span) = widths.strip_area;
             let natural = (tabs + 2.0 * inner_padding).min(span);
             let held = if widths.hold.is_some() { widths.hold_strip.min(span) } else { 0.0 };
-            widths.strip_extra.target = (held - natural).max(0.0);
-            if widths.reduce_motion {
-                let at = widths.strip_extra.target;
-                widths.strip_extra.snap(at);
-            } else {
-                widths.strip_extra.step(dt);
-            }
-            let strip_width = (natural + widths.strip_extra.value.max(0.0)).min(span);
+            widths.strip_extra = (held - natural).max(0.0);
+            let strip_width = (natural + widths.strip_extra.max(0.0)).min(span);
             let placed = (left + (span - strip_width) / 2.0, strip_width);
             if (placed.0 - widths.strip_applied.0).abs() > 0.05
                 || (placed.1 - widths.strip_applied.1).abs() > 0.05
@@ -4566,12 +4234,12 @@ impl Chrome {
             }
         }
         if tiled {
-            let address_width = widths.address_width.value.max(0.0);
+            let address_width = widths.address_width.max(0.0);
             if (address_width - widths.address_applied).abs() > 0.05 {
                 widths.address_applied = address_width;
                 tracing::debug!(
                     active = address_width,
-                    others = widths.width.value,
+                    others = widths.width,
                     tabs = widths.pills.len() + 1,
                     "compact tab widths"
                 );
@@ -4583,7 +4251,7 @@ impl Chrome {
             }
         }
         let wanted = if tiled {
-            let mut fit = address_fit(self.tab_widths.address_width.value);
+            let mut fit = address_fit(self.tab_widths.address_width);
             fit.text |= editing;
             fit
         } else {
@@ -4664,21 +4332,10 @@ impl Chrome {
         ui.set_style(self.address, style);
     }
 
-    /// The separate tab bar's hairlines: between two tabs, except next to the open tab and
-    /// the one under the pointer (their highlight separates them already).
-    fn update_separators(&mut self, ui: &mut Ui, hovered: Option<NodeId>) {
-        let widths = &mut self.tab_widths;
-        if widths.separator_hover == Some(hovered) {
-            return;
-        }
-        widths.separator_hover = Some(hovered);
-        // The hovered tab (or its close button).
-        let hovered_pill = hovered.and_then(|n| {
-            widths.separators.iter().position(|&(pill, _, _)| pill == n || ui.parent(n) == Some(pill))
-        });
-        let separators = &widths.separators;
-        let lit =
-            |i: usize| separators.get(i).is_some_and(|&(_, _, active)| active) || hovered_pill == Some(i);
+    /// Hairlines between the tabs of the separate bar, left out beside the active one.
+    fn update_separators(&mut self, ui: &mut Ui) {
+        let separators = &self.tab_widths.separators;
+        let lit = |i: usize| separators.get(i).is_some_and(|&(_, _, active)| active);
         for (i, &(_, separator, _)) in separators.iter().enumerate() {
             if let Some(separator) = separator {
                 ui.set_visible(separator, i > 0 && !lit(i) && !lit(i - 1));
@@ -4728,7 +4385,7 @@ impl Chrome {
         false
     }
 
-    /// The plane a tab item lies in (its context menu flows out of it there).
+    /// The plane a tab item lies in (its context menu opens below it there).
     pub fn tab_plane(&self, item: &TabItem) -> NodeId {
         match item.surface {
             Surface::Sidebar => self.sidebar,
@@ -4760,10 +4417,9 @@ impl Chrome {
     // ---- bookmarks bar ----
 
     fn layout_bookmarks_bar(&mut self, ui: &mut Ui, config: &Config, left: f32, window_width: f32) {
-        let layout_in_use = config.effective_layout();
-        let l = &layout_in_use;
+        let l = &config.layout;
         let m = l.margin;
-        let strip = Self::strip_room(l.tab_bar, self.strip_shown());
+        let strip = Self::strip_room(l.tab_bar, self.strip_k);
         let bar = self.bookmarks.bar;
         let mut style = ui.style(bar);
         // Left and width follow the items (see `fit_bookmarks`); the top follows F11's
@@ -4879,7 +4535,7 @@ impl Chrome {
         self.bookmarks.fit.min(self.bookmarks.items.len())..self.bookmarks.items.len()
     }
 
-    /// The bookmarks bar's chevron (logical px), where the overflow menu flows out of.
+    /// The bookmarks bar's chevron (logical px), where the overflow menu opens below.
     pub fn bookmarks_more_frame(&self, ui: &Ui) -> Frame {
         ui.frame(self.bookmarks.more)
     }
@@ -4991,10 +4647,8 @@ mod tests {
             can_next: true,
         };
         chrome.set_now_playing(&mut ui, &config, Some(&card));
-        for _ in 0..240 {
-            chrome.animate(&mut ui, 1.0 / 60.0);
-            ui.layout();
-        }
+        chrome.update(&mut ui);
+        ui.layout();
         let [previous, toggle, next] = chrome.now_playing.buttons();
         let expected = [
             (previous, ChromeAction::NowPlayingPrevious),
@@ -5083,17 +4737,13 @@ mod tests {
     }
 
     /// Regression: F11 fullscreen hid the toolbar and tab row but left the bookmarks bar (and
-    /// flat mode's toolbar surface) over the page. Steps the chrome as the browser does while
-    /// it moves: every bar gone, the page edge to edge with square corners; revealing brings
+    /// the toolbar's surface) over the page. Every bar gone, the page edge to edge with square corners; revealing brings
     /// the bars over the page without resizing it; leaving fullscreen restores everything.
     #[test]
     fn f11_fullscreen_hides_and_restores_all_chrome() {
-        for flat in [false, true] {
+        {
             let mut config = Config::default();
             config.layout.tab_bar = TabBarStyle::Separate;
-            if flat {
-                config.glass.style = axion_config::GlassStyle::Flat;
-            }
             let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
             let mut chrome = Chrome::build(&mut ui, &config);
             let window = Vec2::new(1400.0, 900.0);
@@ -5103,71 +4753,68 @@ mod tests {
             ui.layout();
             let bars = [chrome.bar, chrome.tab_strip, chrome.bookmarks.bar];
             let run = |chrome: &mut Chrome, ui: &mut Ui| {
-                for _ in 0..600 {
-                    chrome.animate_all(ui, 1.0 / 60.0);
+                for _ in 0..3 {
+                    chrome.update(ui);
                     chrome.apply_layout(ui, &config, window);
                     ui.layout();
                 }
             };
-            // The sidebar's first slide in.
             run(&mut chrome, &mut ui);
             let normal = chrome.page_rect(&config, window);
-            assert!(bars.iter().all(|&n| shown(&ui, n)), "flat {flat}: bars before");
-            assert_eq!(ui.is_visible(chrome.toolbar_band), flat);
+            assert!(bars.iter().all(|&n| shown(&ui, n)), "bars before");
+            assert!(ui.is_visible(chrome.toolbar_band));
             assert!(normal.origin.y > 0.0);
-            assert_eq!(chrome.page_corner_radius(&config), config.effective_layout().page_corner_radius);
-            assert_eq!(flat, config.effective_layout().page_corner_radius == 0.0);
+            assert_eq!(chrome.page_corner_radius(&config), config.layout.page_corner_radius);
 
-            assert!(chrome.set_presentation(true, &config));
+            assert!(chrome.set_presentation(true));
             run(&mut chrome, &mut ui);
             for &n in &bars {
-                assert!(!shown(&ui, n), "flat {flat}: {n:?} gone in fullscreen");
+                assert!(!shown(&ui, n), "{n:?} gone in fullscreen");
             }
-            assert!(!ui.is_visible(chrome.toolbar_band), "flat {flat}: no toolbar surface");
-            assert!(!shown(&ui, chrome.sidebar), "flat {flat}: sidebar away");
+            assert!(!ui.is_visible(chrome.toolbar_band), "no toolbar surface");
+            assert!(!shown(&ui, chrome.sidebar), "sidebar away");
             let full = chrome.page_rect(&config, window);
-            assert_eq!((full.origin, full.size), (Vec2::ZERO, window), "flat {flat}: edge to edge");
+            assert_eq!((full.origin, full.size), (Vec2::ZERO, window), "edge to edge");
             assert_eq!(chrome.page_corner_radius(&config), 0.0);
 
             // The pointer at the top edge: the bars come back over the page.
-            assert!(chrome.set_fullscreen_reveal(true, &config));
+            assert!(chrome.set_fullscreen_reveal(true));
             run(&mut chrome, &mut ui);
-            assert!(bars.iter().all(|&n| shown(&ui, n)), "flat {flat}: revealed");
-            assert!(ui.frame(chrome.bookmarks.bar).origin.y > 0.0, "flat {flat}: in the window");
+            assert!(bars.iter().all(|&n| shown(&ui, n)), "revealed");
+            assert!(ui.frame(chrome.bookmarks.bar).origin.y > 0.0, "in the window");
             let still = chrome.page_rect(&config, window);
-            assert_eq!((still.origin, still.size), (Vec2::ZERO, window), "flat {flat}: page keeps its size");
+            assert_eq!((still.origin, still.size), (Vec2::ZERO, window), "page keeps its size");
             assert!(chrome.revealed_bottom(&ui) > ui.frame(chrome.bar).origin.y);
-            assert!(chrome.set_fullscreen_reveal(false, &config));
+            assert!(chrome.set_fullscreen_reveal(false));
             run(&mut chrome, &mut ui);
-            assert!(bars.iter().all(|&n| !shown(&ui, n)), "flat {flat}: hidden again");
+            assert!(bars.iter().all(|&n| !shown(&ui, n)), "hidden again");
 
-            assert!(chrome.set_presentation(false, &config));
+            assert!(chrome.set_presentation(false));
             run(&mut chrome, &mut ui);
-            assert!(bars.iter().all(|&n| shown(&ui, n)), "flat {flat}: bars restored");
-            assert_eq!(ui.is_visible(chrome.toolbar_band), flat);
+            assert!(bars.iter().all(|&n| shown(&ui, n)), "bars restored");
+            assert!(ui.is_visible(chrome.toolbar_band));
             let back = chrome.page_rect(&config, window);
-            // (The sidebar's slide settles within a fraction of a pixel.)
-            assert!((back.origin - normal.origin).length() < 0.1, "flat {flat}: {back:?} vs {normal:?}");
+            assert!((back.origin - normal.origin).length() < 0.1, "{back:?} vs {normal:?}");
             assert!((back.size - normal.size).length() < 0.1);
-            assert_eq!(chrome.page_corner_radius(&config), config.effective_layout().page_corner_radius);
+            assert_eq!(chrome.page_corner_radius(&config), config.layout.page_corner_radius);
             // Revealing outside fullscreen does nothing.
-            assert!(!chrome.set_fullscreen_reveal(true, &config));
+            assert!(!chrome.set_fullscreen_reveal(true));
 
             // A video's fullscreen: no bookmarks bar either.
             chrome.set_page_fullscreen(true);
             chrome.apply_layout(&mut ui, &config, window);
-            assert!(bars.iter().all(|&n| !shown(&ui, n)), "flat {flat}: page fullscreen");
+            assert!(bars.iter().all(|&n| !shown(&ui, n)), "page fullscreen");
             chrome.set_bookmarks_bar_shown(&mut ui, false);
             chrome.set_bookmarks_bar_shown(&mut ui, true);
-            assert!(!shown(&ui, chrome.bookmarks.bar), "flat {flat}: stays hidden when toggled");
+            assert!(!shown(&ui, chrome.bookmarks.bar), "stays hidden when toggled");
             chrome.set_page_fullscreen(false);
             chrome.apply_layout(&mut ui, &config, window);
-            assert!(bars.iter().all(|&n| shown(&ui, n)), "flat {flat}: after the video");
+            assert!(bars.iter().all(|&n| shown(&ui, n)), "after the video");
         }
     }
 
-    /// The separate tab row slides away with one lone tab and comes back with a second tab, a
-    /// pinned or a grouped one; the page follows it; the key turns it off; flat mode and Reduce
+    /// The separate tab row goes with one lone tab and comes back with a second tab, a
+    /// pinned or a grouped one; the page follows it; the key turns it off; and
     /// Motion get there too.
     /// "Hide Button" (`layout.hidden_toolbar_buttons`) takes the share, new tab, extensions and
     /// downloads buttons out of the toolbar, and clearing the list brings them back.
@@ -5224,24 +4871,19 @@ mod tests {
         assert!(!lone_tab(&tabs_of(2, false, None)));
         assert!(!lone_tab(&tabs_of(1, true, None)), "a pinned tab keeps the row");
         assert!(!lone_tab(&tabs_of(1, false, Some(1))), "a grouped tab keeps the row");
-        // (The sidebar's slide settles within a fraction of a pixel.)
         let near =
             |a: Frame, b: Frame| (a.origin - b.origin).length() < 0.1 && (a.size - b.size).length() < 0.1;
-        for (flat, reduce) in [(false, false), (true, false), (false, true)] {
+        {
             let mut config = Config::default();
             config.layout.tab_bar = TabBarStyle::Separate;
-            config.glass.reduce_motion = reduce;
-            if flat {
-                config.glass.style = axion_config::GlassStyle::Flat;
-            }
-            let case = format!("flat {flat}, reduce motion {reduce}");
+            let case = "lone tab";
             let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
             ui.set_viewport(window, 1.0);
             let mut chrome = Chrome::build(&mut ui, &config);
             let other = Tabs::default();
             let settle = |chrome: &mut Chrome, ui: &mut Ui, config: &Config| {
-                for _ in 0..300 {
-                    chrome.animate_all(ui, 1.0 / 60.0);
+                for _ in 0..3 {
+                    chrome.update(ui);
                     chrome.apply_layout(ui, config, window);
                     ui.layout();
                 }
@@ -5252,18 +4894,10 @@ mod tests {
             let with_row = chrome.page_rect(&config, window);
             assert!(shown(&ui, chrome.tab_strip), "{case}: three tabs show the row");
 
-            // Down to one tab: the row slides away over several frames, the page grows into it.
+            // Down to one tab: the row goes at once, the page grows into it.
             chrome.sync_tabs(&mut ui, &tabs_of(1, false, None), &other, &favicons);
-            assert!(chrome.strip_moving(), "{case}: animated, not at once");
-            let mut heights = Vec::new();
-            for _ in 0..300 {
-                chrome.animate_all(&mut ui, 1.0 / 60.0);
-                chrome.apply_layout(&mut ui, &config, window);
-                heights.push(chrome.page_rect(&config, window).size.y);
-            }
-            assert!(heights.windows(2).any(|w| w[1] > w[0] + 0.5), "{case}: grows frame by frame");
-            ui.layout();
-            assert!(!chrome.strip_moving());
+            assert!(chrome.take_layout_changed(), "{case}: the page's rectangle changed");
+            settle(&mut chrome, &mut ui, &config);
             assert!(!shown(&ui, chrome.tab_strip), "{case}: the row is gone");
             let alone = chrome.page_rect(&config, window);
             let gained = alone.size.y - with_row.size.y;
@@ -5272,7 +4906,6 @@ mod tests {
                     && alone.origin.y < with_row.origin.y,
                 "{case}: the page gained the row's room ({gained})"
             );
-            assert!(near(alone, chrome.settled_page_rect(&config, window)));
 
             // A second tab, or a pinned one: back.
             for tabs in [tabs_of(2, false, None), tabs_of(1, true, None)] {
@@ -5335,9 +4968,9 @@ mod tests {
                     chrome.apply_layout(&mut ui, &config, window);
                     chrome.sync_tabs(&mut ui, &tabs, &other, &favicons);
                     let settle = |chrome: &mut Chrome, ui: &mut Ui| {
-                        for _ in 0..90 {
+                        for _ in 0..3 {
                             ui.layout();
-                            chrome.animate_all(ui, 1.0 / 60.0);
+                            chrome.update(ui);
                         }
                         ui.layout();
                     };
@@ -5443,8 +5076,8 @@ mod tests {
         }
     }
 
-    /// A chrome laid out in a 1400 x 900 window, the sidebar slide settled.
-    fn settled_chrome(config: &Config, open: bool, fullscreen: bool) -> (Ui, Chrome) {
+    /// A chrome laid out in a 1400 x 900 window.
+    fn laid_out_chrome(config: &Config, open: bool, fullscreen: bool) -> (Ui, Chrome) {
         let window = Vec2::new(1400.0, 900.0);
         let mut ui = Ui::new(axion_ui::Theme::new(config, false), 1.0);
         let mut chrome = Chrome::build(&mut ui, config);
@@ -5453,8 +5086,8 @@ mod tests {
             chrome.set_page_fullscreen(true);
         }
         ui.set_viewport(window, 1.0);
-        for _ in 0..600 {
-            chrome.animate_all(&mut ui, 1.0 / 60.0);
+        for _ in 0..3 {
+            chrome.update(&mut ui);
             chrome.apply_layout(&mut ui, config, window);
             ui.layout();
         }
@@ -5468,7 +5101,7 @@ mod tests {
     fn window_buttons_sit_where_the_layout_wants_them() {
         use axion_config::WindowDecorations;
         let shown_sets = |config: &Config, open: bool, fullscreen: bool| -> [bool; 3] {
-            let (ui, chrome) = settled_chrome(config, open, fullscreen);
+            let (ui, chrome) = laid_out_chrome(config, open, fullscreen);
             let first = ui.frame(chrome.lights[0].group);
             if ui.is_visible(chrome.lights[0].group) {
                 let nav_left = ui.frame(chrome.nav).origin.x;
@@ -5495,18 +5128,18 @@ mod tests {
     }
 
     /// The window buttons follow the pointer (glyphs), the window's focus (grey) and its
-    /// maximized state (the zoom button's glyph), and every button is a flat disc, never glass.
+    /// maximized state (the zoom button's glyph), and every button is a flat disc.
     #[test]
     fn window_buttons_look_follows_the_state() {
         let config = Config::default();
-        let (mut ui, mut chrome) = settled_chrome(&config, true, false);
+        let (mut ui, mut chrome) = laid_out_chrome(&config, true, false);
         let (close, zoom) = (chrome.lights[2].discs[0], chrome.lights[2].discs[2]);
         let tint = |ui: &Ui, node: NodeId| match ui.widget(node).map(|w| w.background) {
             Some(Background::Fill(Paint::Fixed(c), _)) => c,
             other => panic!("not a flat fill: {other:?}"),
         };
         let disc_colour = |ui: &Ui, chrome: &Chrome, i: usize| tint(ui, chrome.lights[2].inners[i]);
-        // Flat discs with a ring, no glass anywhere in a button.
+        // Flat discs with a ring.
         for i in 0..3 {
             let (ring, inner) = (chrome.lights[2].discs[i], chrome.lights[2].inners[i]);
             assert!(matches!(ui.widget(ring).map(|w| w.background), Some(Background::Fill(..))));
@@ -5558,7 +5191,7 @@ mod tests {
     fn only_free_toolbar_space_drags_the_window() {
         let config = Config::default();
         let window = Vec2::new(1400.0, 900.0);
-        let (ui, mut chrome) = settled_chrome(&config, true, false);
+        let (ui, mut chrome) = laid_out_chrome(&config, true, false);
         let centre = |n: NodeId| ui.frame(n).center();
         let page = chrome.page_rect(&config, window);
         assert!(chrome.is_drag_region(&ui, &config, Vec2::new(700.0, 2.0)), "the margin above the bar");

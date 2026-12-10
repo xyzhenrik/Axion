@@ -1,17 +1,16 @@
-//! The permission prompt that drips out of the address field ("discord.com wants to: use your
+//! The permission prompt that opens below the address field ("discord.com wants to: use your
 //! microphone"), and the capture popover of the address field's recording indicator (what the
-//! tab records, with Stop buttons). Both are glass popovers (see [`Popover`]); flat mode makes
+//! tab records, with Stop buttons). Both are popovers (see [`Popover`]); they are
 //! them plain cards. The model behind them is `crate::permissions`.
 
 use axion_compositor::{Icon, Rect as Frame};
-use axion_config::{Color, Config};
+use axion_config::Color;
 use axion_engine::{PermissionId, PermissionKind, ViewId};
 use axion_i18n::tr;
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
-use crate::drip::Phase;
 use crate::home::Image;
 use crate::permissions::{Capture, Choice, Request, kind_request, offers_visit};
 use crate::popover::Popover;
@@ -42,7 +41,7 @@ const PADDING: f32 = 14.0;
 const ROW_GAP: f32 = 8.0;
 const GAP_BELOW_ANCHOR: f32 = 10.0;
 const MARGIN: f32 = 8.0;
-/// Fixed row heights, so the drip knows the prompt's size before layout.
+/// Fixed row heights, so the prompt's size is known before layout.
 const HEADER: f32 = 44.0;
 const KIND_LINE: f32 = 26.0;
 const NOTE: f32 = 36.0;
@@ -55,7 +54,7 @@ const CAPTURE_ROW: f32 = 40.0;
 pub const MICROPHONE_COLOR: Color = Color::rgb(0xFF9500);
 pub const CAMERA_COLOR: Color = Color::rgb(0x30B650);
 pub const SCREEN_COLOR: Color = Color::rgb(0xFF3B30);
-/// The Stop buttons: solid red, legible on any glass.
+/// The Stop buttons: solid red, legible on any background.
 const STOP_COLOR: Color = Color::rgb(0xE2453A);
 
 /// The icon of a kind.
@@ -122,7 +121,7 @@ pub struct PermissionPrompt {
     root: NodeId,
     shown: Option<Shown>,
     height: f32,
-    /// The address field it flows out of (logical px), as of the last frame.
+    /// The address field it opens below (logical px), as of the last frame.
     address: Frame,
     /// Set while the prompt is the screen picker.
     picker: Option<Picker>,
@@ -130,7 +129,7 @@ pub struct PermissionPrompt {
 }
 
 impl PermissionPrompt {
-    /// `bar` is the toolbar: the prompt's glass flows out of the address field in it.
+    /// `bar` is the toolbar: the prompt opens below the address field in it.
     pub fn build(ui: &mut Ui, bar: NodeId) -> Self {
         let popover = Popover::build(
             ui,
@@ -165,14 +164,7 @@ impl PermissionPrompt {
 
     /// Shows `request` (rebuilt only when it is another one). `picker`: the desktop asks which
     /// screen to share (else the whole screen is shared).
-    pub fn show(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        request: &Request,
-        picker: bool,
-        sources: Option<PickerData>,
-    ) {
+    pub fn show(&mut self, ui: &mut Ui, request: &Request, picker: bool, sources: Option<PickerData>) {
         if self.shown().is_some_and(|s| s == (request.view, request.id)) {
             return;
         }
@@ -180,7 +172,7 @@ impl PermissionPrompt {
         self.request = Some(request.clone());
         self.build_content(ui, request, picker);
         self.shown = Some(Shown { view: request.view, id: request.id });
-        self.open(ui, config);
+        self.open(ui);
     }
 
     /// Closes it (answered, or its tab is no longer shown).
@@ -196,7 +188,7 @@ impl PermissionPrompt {
         }
     }
 
-    fn open(&mut self, ui: &mut Ui, config: &Config) {
+    fn open(&mut self, ui: &mut Ui) {
         let a = self.address;
         if a.size.x <= 0.0 {
             return;
@@ -205,7 +197,7 @@ impl PermissionPrompt {
         let width = self.width();
         let left = (a.origin.x + (a.size.x - width) / 2.0).max(MARGIN);
         let target = Frame::new(left, a.origin.y + a.size.y + GAP_BELOW_ANCHOR, width, height);
-        self.popover.open(ui, config, a, target);
+        self.popover.open(ui, target);
     }
 
     /// A click on one of the screen picker's cards or its sound row; whether it was one.
@@ -447,18 +439,18 @@ impl PermissionPrompt {
         self.height = height;
     }
 
-    /// Per frame: follows the address field, closes when hidden, animates.
-    pub fn animate(&mut self, ui: &mut Ui, config: &Config, dt: f32, address: Frame) {
+    /// Per frame: follows the address field, closes when hidden.
+    pub fn update(&mut self, ui: &mut Ui, address: Frame) {
         let moved = address != self.address;
         self.address = address;
         if self.shown.is_none() {
             if self.popover.is_open() {
-                self.popover.close(ui, config);
+                self.popover.close(ui);
             }
         } else if (moved || !self.popover.is_open()) && address.size.x > 0.0 {
-            self.open(ui, config);
+            self.open(ui);
         }
-        if self.popover.animate(ui, dt) == Phase::Closed && self.shown.is_none() {
+        if !self.popover.is_open() && self.shown.is_none() {
             ui.clear_children(self.root);
         }
     }
@@ -530,17 +522,10 @@ impl CapturePopover {
 
     /// Opens below `anchor` (the indicator) for what `tab` records (its view, host and
     /// capture), or refreshes it; closes if nothing is recorded.
-    pub fn open(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        anchor: Frame,
-        window_width: f32,
-        tab: (ViewId, &str, Capture),
-    ) {
+    pub fn open(&mut self, ui: &mut Ui, anchor: Frame, window_width: f32, tab: (ViewId, &str, Capture)) {
         let (view, host, capture) = tab;
         if !capture.any() {
-            self.close(ui, config);
+            self.close(ui);
             return;
         }
         ui.clear_children(self.root);
@@ -588,17 +573,13 @@ impl CapturePopover {
         let target =
             Frame::new(left, anchor.origin.y + anchor.size.y + GAP_BELOW_ANCHOR, CAPTURE_WIDTH, height);
         self.view = Some(view);
-        self.popover.open(ui, config, anchor, target);
+        self.popover.open(ui, target);
     }
 
-    pub fn close(&mut self, ui: &mut Ui, config: &Config) {
-        if self.popover.phase() != Phase::Closed {
-            self.popover.close(ui, config);
+    pub fn close(&mut self, ui: &mut Ui) {
+        if self.popover.is_open() {
+            self.popover.close(ui);
         }
-    }
-
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        self.popover.animate(ui, dt);
     }
 
     pub fn action(&self, id: ActionId) -> Option<CaptureAction> {
@@ -661,9 +642,9 @@ fn secondary(ui: &mut Ui, parent: NodeId, text: &str, style: TextStyle) -> NodeI
 
 fn capsule_button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, primary: bool) {
     let background = if primary {
-        Background::TintedGlass(GlassLevel::Thin, Paint::Accent)
+        Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
     } else {
-        Background::Glass(GlassLevel::Thin)
+        Background::Surface(SurfaceLevel::Thin)
     };
     let button = ui.add(
         parent,
@@ -690,7 +671,7 @@ fn pill(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str) {
         Widget::container()
             .with_action(action)
             .with_radius(CAPSULE)
-            .with_background(Background::TintedGlass(GlassLevel::Thin, Paint::Fixed(STOP_COLOR))),
+            .with_background(Background::Tinted(SurfaceLevel::Thin, Paint::Fixed(STOP_COLOR))),
         Style {
             size: Size { width: auto(), height: length(32.0) },
             padding: padding(14.0, 0.0),
@@ -710,7 +691,7 @@ fn close_button(ui: &mut Ui, parent: NodeId) {
         Widget::container()
             .with_action(CLOSE)
             .with_radius(CAPSULE)
-            .with_background(Background::Glass(GlassLevel::Thin)),
+            .with_background(Background::Surface(SurfaceLevel::Thin)),
         Style {
             size: Size { width: length(28.0), height: length(28.0) },
             flex_shrink: 0.0,

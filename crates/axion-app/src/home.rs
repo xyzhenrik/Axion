@@ -83,8 +83,6 @@ struct Served {
     dark: bool,
     /// What the tiles' icons get when they would vanish on the page (`appearance.favicon_contrast`).
     contrast: FaviconContrast,
-    /// `glass.style = "flat"`: the page's HTML carries `data-flat` from the first byte.
-    flat: bool,
 }
 
 /// Serves the start page (on Chromium's network thread).
@@ -98,7 +96,7 @@ impl InternalPages for HomeService {
         }
         let served = self.0.read().unwrap_or_else(PoisonError::into_inner);
         Some(match request.path {
-            "/" | "/index.html" => InternalResponse::ok("text/html", page_html(served.flat)),
+            "/" | "/index.html" => InternalResponse::ok("text/html", PAGE_HTML),
             "/home.css" => InternalResponse::ok("text/css", PAGE_CSS),
             // The page's own icon: the app icon (also what `Favicons::get` shows for it).
             "/icon.png" => InternalResponse::ok("image/png", crate::favicons::APP_ICON_PNG),
@@ -156,14 +154,6 @@ impl InternalPages for HomeService {
             _ => return None,
         })
     }
-}
-
-/// An icon cached for a subdomain of `domain` (a site only visited as `gist.github.com` still
-/// gets its tile icon), preferring the current colour scheme.
-/// The page's HTML; in flat style the root carries `data-flat` so the first paint is flat
-/// (no flash of glass before `/api/state` arrives).
-fn page_html(flat: bool) -> String {
-    if flat { PAGE_HTML.replacen("<html ", "<html data-flat ", 1) } else { PAGE_HTML.to_owned() }
 }
 
 fn subdomain_icon(dir: &Path, domain: &str, dark: bool) -> Option<Vec<u8>> {
@@ -235,8 +225,6 @@ struct Inputs {
     contrast: FaviconContrast,
     accent: Color,
     colors: axion_config::Colors,
-    reduce_motion: bool,
-    flat: bool,
 }
 
 /// The start page's side in the browser (main thread).
@@ -447,8 +435,6 @@ impl HomePage {
             contrast: config.appearance.favicon_contrast,
             accent: config.appearance.accent,
             colors: config.colors.clone(),
-            reduce_motion: config.glass.reduce_motion,
-            flat: config.glass.is_flat(),
         };
         let interval = Duration::from_secs_f32(config.home.stats_refresh_seconds.max(0.0));
         let stats_due =
@@ -483,11 +469,7 @@ impl HomePage {
             kinds: &kinds,
             mimes: &mimes,
             needs_thumb: &needs_thumb,
-            live: wallpapers_animated(
-                config.home.live_wallpapers,
-                config.glass.reduce_motion,
-                config.home.live_wallpapers_ignore_reduce_motion,
-            ),
+            live: config.home.live_wallpapers,
             live_setting: config.home.live_wallpapers,
             error: self.add_error.as_deref().unwrap_or_default(),
         };
@@ -505,7 +487,6 @@ impl HomePage {
         served.thumbs_dir = self.library.thumbs_dir();
         served.dark = dark;
         served.contrast = config.appearance.favicon_contrast;
-        served.flat = inputs.flat;
         self.inputs = Some(inputs);
         true
     }
@@ -550,11 +531,7 @@ impl HomePage {
         let facts = BackgroundFacts {
             selected: self.selected(config),
             entries,
-            live: wallpapers_animated(
-                config.home.live_wallpapers,
-                config.glass.reduce_motion,
-                config.home.live_wallpapers_ignore_reduce_motion,
-            ),
+            live: config.home.live_wallpapers,
             error: self.add_error.as_deref().unwrap_or_default(),
         };
         StartModel::with_sites(config, sites, blocked, account_name, private, &facts)
@@ -781,13 +758,6 @@ pub fn expand_home(path: &str) -> PathBuf {
     }
 }
 
-/// The backgrounds `/api/state` lists.
-/// Whether animated wallpapers play: `home.live_wallpapers` is on, and Reduce Motion is off or
-/// the user let wallpapers ignore it (`home.live_wallpapers_ignore_reduce_motion`).
-fn wallpapers_animated(live_wallpapers: bool, reduce_motion: bool, ignore_reduce_motion: bool) -> bool {
-    live_wallpapers && (!reduce_motion || ignore_reduce_motion)
-}
-
 struct Backgrounds<'a> {
     /// The selected one, if any (and it exists).
     selected: Option<&'a str>,
@@ -798,9 +768,9 @@ struct Backgrounds<'a> {
     mimes: &'a [&'a str],
     /// Videos without a thumbnail: the page makes one from the first frame.
     needs_thumb: &'a [&'a str],
-    /// Animated images and videos play (see `wallpapers_animated`).
+    /// Animated images and videos play (`home.live_wallpapers`).
     live: bool,
-    /// The `home.live_wallpapers` setting itself (`live` is also off when Reduce Motion applies).
+    /// The `home.live_wallpapers` setting itself.
     live_setting: bool,
     /// Why the last file could not be added (empty: nothing to report).
     error: &'a str,
@@ -994,14 +964,12 @@ fn state_json(
         "icons": icons_version,
         "accent": css_color(config.appearance.accent),
         "ground": {
-            "enabled": config.home.glass_ground,
+            "enabled": config.home.neutral_ground,
             "light": css_color(config.colors.light.ground),
             "dark": css_color(config.colors.dark.ground),
             "lightSurface": css_color(config.colors.light.surface),
             "darkSurface": css_color(config.colors.dark.surface),
         },
-        "flat": config.glass.is_flat(),
-        "reduceMotion": config.glass.reduce_motion,
         "clock": { "show": home.show_clock, "h24": h24, "format": match home.clock_format {
             ClockFormat::Auto => "auto", ClockFormat::H12 => "12h", ClockFormat::H24 => "24h" } },
         "greeting": { "show": home.show_greeting && !private, "name": first_name },
@@ -1045,41 +1013,6 @@ fn state_json(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn flat_reaches_the_first_paint() {
-        assert!(page_html(true).contains("<html data-flat lang=\"en\">"));
-        assert!(!page_html(false).contains("data-flat"));
-        let mut config = Config::default();
-        let state = |c: &Config| state_json(1, c, None, 0, "", false, &Backgrounds::PRIVATE);
-        assert_eq!(state(&config)["flat"], false);
-        config.glass.style = axion_config::GlassStyle::Flat;
-        assert_eq!(state(&config)["flat"], true);
-    }
-
-    /// Flat stays flat: past the marker, the stylesheet has no blur, no backdrop filter (other
-    /// than `none`), no gradient except the slider's track, and no spring curves.
-    #[test]
-    fn flat_css_has_no_glass() {
-        let (liquid, flat) = PAGE_CSS.split_once("==== FLAT STYLE").expect("the flat block");
-        assert!(liquid.contains("backdrop-filter: blur("), "the marker moved above the glass rules");
-        assert!(!flat.contains("blur("), "blur( in the flat block");
-        for line in flat.lines().filter(|l| l.contains("backdrop-filter")) {
-            assert!(line.contains("none"), "backdrop-filter in the flat block: {line}");
-        }
-        assert!(!flat.contains("mix-blend"), "blend modes in the flat block");
-        assert!(!flat.contains("cubic-bezier"), "spring curves in the flat block");
-        assert!(!flat.contains("scale("), "bounce transforms in the flat block");
-        for line in flat.lines().filter(|l| l.contains("gradient")) {
-            assert!(line.contains("var(--p"), "a glass gradient in the flat block: {line}");
-        }
-        // Every glass surface the liquid rules paint is reset in flat.
-        for surface in ["body .glass", "body .glass.thick", "body dialog", ".search.glass::before"] {
-            assert!(flat.contains(surface), "flat does not reset {surface}");
-        }
-        // A page that loaded before the switch is told live.
-        assert!(PAGE_JS.contains("toggleAttribute(\"data-flat\""));
-    }
 
     #[test]
     fn home_urls() {
@@ -1181,25 +1114,6 @@ mod tests {
         assert!(!config.home.show_clock);
         assert_eq!(config.general.search_url, SEARCH_ENGINES[1].1);
         assert_eq!(config.home.clock_format, ClockFormat::H24);
-    }
-
-    #[test]
-    fn wallpaper_animation_decision() {
-        for live in [false, true] {
-            for reduce in [false, true] {
-                for ignore in [false, true] {
-                    let expected = live && (!reduce || ignore);
-                    assert_eq!(
-                        wallpapers_animated(live, reduce, ignore),
-                        expected,
-                        "{live} {reduce} {ignore}"
-                    );
-                }
-            }
-        }
-        assert!(wallpapers_animated(true, true, true));
-        assert!(!wallpapers_animated(true, true, false));
-        assert!(wallpapers_animated(true, false, false));
     }
 
     #[test]

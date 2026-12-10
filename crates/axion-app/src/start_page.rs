@@ -1,7 +1,7 @@
 //! The native start page: the page behind `axion://home/` drawn by Axion itself (like the
-//! Playlist page) so its glass is real Liquid Glass: the search field, the tiles, the gear's
-//! panel and the Shields row refract the wallpaper, which the browser draws as an image layer
-//! under this page's plane (see `start_wallpaper` and `browser/start.rs`).
+//! Playlist page): the search field, the tiles, the gear's panel and the Shields row over the
+//! wallpaper, which the browser draws as an image layer under this page's plane (see
+//! `start_wallpaper` and `browser/start.rs`).
 //!
 //! This module only builds and updates the nodes; what the buttons mean is decided by the
 //! browser (`browser/start.rs`), what the page shows by [`StartModel`]. The HTML page stays the
@@ -13,9 +13,10 @@ use std::time::Duration;
 use axion_compositor::{Icon, IconWeight, Rect as Frame};
 use axion_config::{ClockFormat, Color, Config};
 use axion_i18n::{tr, tr_fmt};
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Align, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget as UiWidget};
+use axion_ui::{
+    ActionId, Align, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget as UiWidget,
+};
 use glam::Vec2;
 
 use crate::favicons::Favicons;
@@ -171,11 +172,6 @@ const SWATCH_GAP: f32 = 8.0;
 const DIM_MAX: f32 = 0.8;
 const BLUR_MAX: f32 = 30.0;
 const EDITOR_WIDTH: f32 = 380.0;
-/// Springs: paging (smooth, no overshoot beyond the config's), tile actions, the editor's fade.
-const PAGE_SPRING: (f32, f32) = (0.5, 0.9);
-const POP_SPRING: (f32, f32) = (0.3, 0.7);
-const SETTLED: f32 = 0.5;
-const SETTLED_UNIT: f32 = 0.004;
 
 fn row(gap: f32) -> Style {
     Style {
@@ -248,7 +244,6 @@ struct TileNodes {
     face: NodeId,
     /// The mini buttons (pin, edit, remove), none for the Add Site tile.
     actions: Option<NodeId>,
-    hover: Animated<f32>,
 }
 
 /// What the panel's controls are.
@@ -274,7 +269,6 @@ struct Editor {
     title: NodeId,
     name: NodeId,
     url: NodeId,
-    shown: Animated<f32>,
     open: bool,
     /// The site being edited (its address), empty for a new one.
     old: String,
@@ -293,8 +287,8 @@ pub enum Focus {
 
 pub struct StartPage {
     root: NodeId,
-    /// A plane over the page for what floats above its glass: the gear's panel, the engine menu
-    /// and the dialog (so their glass refracts the tiles under them).
+    /// A plane over the page for what floats above it: the gear's panel, the engine menu
+    /// and the dialog.
     overlay: NodeId,
     main: NodeId,
     gear: NodeId,
@@ -333,13 +327,12 @@ pub struct StartPage {
     columns: u32,
     pages: usize,
     page: usize,
-    offset: Animated<f32>,
+    offset: f32,
     swipe: f32,
     swipe_locked_until: Option<std::time::Instant>,
     focus: Focus,
     tag: String,
     sig: String,
-    flat: bool,
 }
 
 impl StartPage {
@@ -350,8 +343,7 @@ impl StartPage {
             // wallpaper layer lies under this plane) but keeps it solid for hit-testing.
             UiWidget::container()
                 .with_background(Background::Fill(Paint::Ground, 1.0))
-                .with_popup_cover()
-                .with_radius(config.effective_layout().page_corner_radius)
+                .with_radius(config.layout.page_corner_radius)
                 .with_clip(),
             Style {
                 position: Position::Absolute,
@@ -408,7 +400,9 @@ impl StartPage {
         // ---- private card ----
         let private_card = ui.add(
             main,
-            UiWidget::container().with_background(Background::Glass(GlassLevel::Regular)).with_radius(22.0),
+            UiWidget::container()
+                .with_background(Background::Surface(SurfaceLevel::Regular))
+                .with_radius(22.0),
             Style {
                 size: Size { width: length(PRIVATE_WIDTH), height: auto() },
                 max_size: Size { width: percent(1.0), height: auto() },
@@ -445,7 +439,7 @@ impl StartPage {
         let search = ui.add(
             main,
             UiWidget::container()
-                .with_background(Background::Glass(GlassLevel::Regular))
+                .with_background(Background::Surface(SurfaceLevel::Regular))
                 .with_radius(CAPSULE),
             Style {
                 size: Size { width: length(SEARCH_WIDTH), height: length(SEARCH_HEIGHT) },
@@ -534,11 +528,11 @@ impl StartPage {
         );
         let card = ui.add(
             stats,
-            // A glass card of its own, so the numbers stay readable over any wallpaper.
+            // A card of its own, so the numbers stay readable over any wallpaper.
             UiWidget::container()
-                .with_background(Background::Glass(GlassLevel::Regular))
-                // The tint of a thick glass: the accent and the purple stay legible on any wallpaper.
-                .with_glass_density(GlassLevel::Thick)
+                .with_background(Background::Surface(SurfaceLevel::Regular))
+                // A solid card: the accent and the purple stay legible on any wallpaper.
+                .with_density(SurfaceLevel::Thick)
                 .with_radius(STATS_RADIUS),
             Style {
                 padding: pad(STATS_PAD.x, STATS_PAD.x, STATS_PAD.y, STATS_PAD.y),
@@ -573,7 +567,7 @@ impl StartPage {
             UiWidget::container()
                 .with_action(StartAction::Gear.id())
                 .with_radius(CAPSULE)
-                .with_background(Background::Glass(GlassLevel::Thin))
+                .with_background(Background::Surface(SurfaceLevel::Thin))
                 .with_tooltip(tr("Customize start page"), None),
             Style {
                 position: Position::Absolute,
@@ -599,8 +593,7 @@ impl StartPage {
                 padding: pad(PANEL_PAD, PANEL_PAD, 14.0, 12.0),
                 ..column(0.0)
             },
-        )
-        .unjoined();
+        );
         let panel = Panel {
             popover,
             controls: Vec::new(),
@@ -610,11 +603,10 @@ impl StartPage {
             height: 0.0,
         };
         let editor = Self::build_editor(ui, overlay, config);
-        let mut menu = Menu::build(ui, overlay, MENU_BASE, Placement::BelowStart);
+        let menu = Menu::build(ui, overlay, MENU_BASE, Placement::BelowStart);
         // The engine menu floats free below its button: no neck joining it to the field.
-        menu.set_unjoined(true);
 
-        let mut page = Self {
+        Self {
             root,
             overlay,
             main,
@@ -651,24 +643,19 @@ impl StartPage {
             columns: 1,
             pages: 1,
             page: 0,
-            offset: Animated::new(0.0, Spring::new(PAGE_SPRING.0, PAGE_SPRING.1)),
+            offset: 0.0,
             swipe: 0.0,
             swipe_locked_until: None,
             focus: Focus::None,
             tag: "en".to_owned(),
             sig: String::new(),
-            flat: false,
-        };
-        page.apply_springs(config);
-        page
+        }
     }
 
     fn build_editor(ui: &mut Ui, root: NodeId, _config: &Config) -> Editor {
         let backdrop = ui.add(
             root,
-            UiWidget::container()
-                .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), 0.18))
-                .without_feedback(),
+            UiWidget::container().with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), 0.18)),
             Style {
                 position: Position::Absolute,
                 inset: Rect { left: length(0.0), right: length(0.0), top: length(0.0), bottom: length(0.0) },
@@ -679,7 +666,7 @@ impl StartPage {
         );
         let card = ui.add(
             backdrop,
-            UiWidget::container().with_background(Background::Glass(GlassLevel::Thick)).with_radius(24.0),
+            UiWidget::container().with_background(Background::Surface(SurfaceLevel::Thick)).with_radius(24.0),
             Style {
                 size: Size { width: length(EDITOR_WIDTH), height: auto() },
                 max_size: Size { width: percent(0.92), height: auto() },
@@ -720,9 +707,9 @@ impl StartPage {
             ui.add(card, UiWidget::container(), Style { justify_content: JustifyContent::END, ..row(24.0) });
         let pill = |ui: &mut Ui, action: StartAction, text: &str, primary: bool| {
             let background = if primary {
-                Background::TintedGlass(GlassLevel::Thin, Paint::Accent)
+                Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
             } else {
-                Background::Glass(GlassLevel::Thin)
+                Background::Surface(SurfaceLevel::Thin)
             };
             let node = ui.add(
                 buttons,
@@ -744,26 +731,7 @@ impl StartPage {
         pill(ui, StartAction::EditorCancel, tr("Cancel"), false);
         pill(ui, StartAction::EditorSave, tr("Save"), true);
         ui.set_visible(backdrop, false);
-        Editor {
-            backdrop,
-            title,
-            name,
-            url,
-            shown: Animated::new(0.0, Spring::new(POP_SPRING.0, POP_SPRING.1)),
-            open: false,
-            old: String::new(),
-        }
-    }
-
-    fn apply_springs(&mut self, config: &Config) {
-        self.offset.spring = crate::drip::spring(
-            config,
-            axion_config::SpringSpec { response: PAGE_SPRING.0, damping: PAGE_SPRING.1 },
-        );
-        self.editor.shown.spring = crate::drip::spring(
-            config,
-            axion_config::SpringSpec { response: POP_SPRING.0, damping: POP_SPRING.1 },
-        );
+        Editor { backdrop, title, name, url, open: false, old: String::new() }
     }
 
     // ---- accessors ----
@@ -852,14 +820,13 @@ impl StartPage {
         self.place(ui, config, rect);
         ui.set_visible(self.root, true);
         ui.set_visible(self.overlay, true);
-        self.apply_springs(config);
     }
 
-    pub fn close(&mut self, ui: &mut Ui, config: &Config) {
+    pub fn close(&mut self, ui: &mut Ui) {
         self.open = false;
         self.focus = Focus::None;
-        self.close_panel(ui, config);
-        self.menu.close(ui, config);
+        self.close_panel(ui);
+        self.menu.close(ui);
         self.close_editor(ui);
         ui.set_visible(self.root, false);
         ui.set_visible(self.overlay, false);
@@ -880,7 +847,7 @@ impl StartPage {
         ui.set_style(self.root, style.clone());
         ui.set_style(self.overlay, style);
         if let Some(w) = ui.widget_mut(self.root) {
-            w.radius = config.effective_layout().page_corner_radius;
+            w.radius = config.layout.page_corner_radius;
         }
         if !changed {
             return;
@@ -951,14 +918,12 @@ impl StartPage {
         favicons: &Favicons,
         icons: u64,
     ) {
-        let flat = config.glass.is_flat();
         let tag = axion_i18n::language().tag().to_owned();
-        let sig = format!("{}|{}|{}|{flat}|{tag}", model.sites.sites.len(), icons, model.sites.columns);
-        let changed = self.model.as_ref() != Some(&model) || self.flat != flat || self.tag != tag;
+        let sig = format!("{}|{}|{}|{tag}", model.sites.sites.len(), icons, model.sites.columns);
+        let changed = self.model.as_ref() != Some(&model) || self.tag != tag;
         if !changed && sig == self.sig {
             return;
         }
-        self.flat = flat;
         self.tag = tag;
         self.private = model.private;
         ui.set_visible(self.clock_block, model.clock_show || model.greeting_show);
@@ -1176,7 +1141,7 @@ impl StartPage {
                 );
             }
         }
-        self.offset.snap(-(self.page as f32) * width);
+        self.offset = -(self.page as f32) * width;
         self.apply_offset(ui);
         self.apply_focus(ui);
     }
@@ -1199,7 +1164,7 @@ impl StartPage {
             UiWidget::container()
                 .with_action(StartAction::Tile(i).id())
                 .with_radius(FACE_RADIUS)
-                .with_background(Background::Glass(GlassLevel::Regular))
+                .with_background(Background::Surface(SurfaceLevel::Regular))
                 .with_tooltip(&tile_tip(site), None),
             Style {
                 size: square(FACE),
@@ -1236,7 +1201,7 @@ impl StartPage {
         }
         let name_box = ui.add(
             root,
-            UiWidget::container().with_action(StartAction::Tile(i).id()).without_hover_fill(),
+            UiWidget::container().with_action(StartAction::Tile(i).id()),
             Style {
                 size: Size { width: percent(1.0), height: length(20.0) },
                 justify_content: JustifyContent::CENTER,
@@ -1297,16 +1262,14 @@ impl StartPage {
                 UiWidget::container()
                     .with_action(action.id())
                     .with_radius(CAPSULE)
-                    .with_background(Background::Glass(GlassLevel::Thin))
+                    .with_background(Background::Surface(SurfaceLevel::Thin))
                     .with_tooltip(tip, None),
                 Style { size: square(MINI), justify_content: JustifyContent::CENTER, ..row(0.0) },
             );
             ui.add(b, UiWidget::icon(icon, 12.0).with_icon_weight(IconWeight::Bold), Style::default());
         }
         ui.set_visible(actions, false);
-        let mut hover = Animated::new(0.0, Spring::new(POP_SPRING.0, POP_SPRING.1));
-        hover.spring = self.offset.spring;
-        TileNodes { root, face, actions: Some(actions), hover }
+        TileNodes { root, face, actions: Some(actions) }
     }
 
     fn build_add_tile(&mut self, ui: &mut Ui, parent: NodeId, width: f32) -> TileNodes {
@@ -1326,7 +1289,7 @@ impl StartPage {
             UiWidget::container()
                 .with_action(StartAction::AddSite.id())
                 .with_radius(FACE_RADIUS)
-                .with_background(Background::Glass(GlassLevel::Thin))
+                .with_background(Background::Surface(SurfaceLevel::Thin))
                 .with_tooltip(tr("Add Site"), None),
             Style {
                 size: square(FACE),
@@ -1343,7 +1306,7 @@ impl StartPage {
         self.tile_labels.push((plus, Ink::Secondary));
         let name_box = ui.add(
             root,
-            UiWidget::container().with_action(StartAction::AddSite.id()).without_hover_fill(),
+            UiWidget::container().with_action(StartAction::AddSite.id()),
             Style {
                 size: Size { width: percent(1.0), height: length(20.0) },
                 justify_content: JustifyContent::CENTER,
@@ -1356,7 +1319,7 @@ impl StartPage {
         if let Some(w) = ui.widget_mut(label) {
             w.set_paint(paint_of(Ink::Secondary, self.over_image));
         }
-        TileNodes { root, face, actions: None, hover: Animated::new(0.0, self.offset.spring) }
+        TileNodes { root, face, actions: None }
     }
 
     // ---- paging ----
@@ -1367,14 +1330,10 @@ impl StartPage {
             return;
         }
         self.page = page;
-        self.offset.target = -(page as f32) * self.sites_width();
         self.sig.clear();
-        // The dots follow at once; the tiles glide.
-        let width = self.sites_width();
-        let current = self.offset.value;
         self.rebuild_dots(ui);
-        self.offset.value = current;
-        self.offset.target = -(page as f32) * width;
+        self.offset = -(page as f32) * self.sites_width();
+        self.apply_offset(ui);
     }
 
     fn rebuild_dots(&mut self, ui: &mut Ui) {
@@ -1425,12 +1384,8 @@ impl StartPage {
 
     fn apply_offset(&mut self, ui: &mut Ui) {
         let mut style = ui.style(self.track);
-        style.margin = Rect {
-            left: length(self.offset.value),
-            right: length(0.0),
-            top: length(0.0),
-            bottom: length(0.0),
-        };
+        style.margin =
+            Rect { left: length(self.offset), right: length(0.0), top: length(0.0), bottom: length(0.0) };
         ui.set_style(self.track, style);
     }
 
@@ -1505,19 +1460,19 @@ impl StartPage {
     }
 
     fn apply_focus(&mut self, ui: &mut Ui) {
-        let tinted = |on: bool, level: GlassLevel| {
-            if on { Background::TintedGlass(level, Paint::Accent) } else { Background::Glass(level) }
+        let tinted = |on: bool, level: SurfaceLevel| {
+            if on { Background::Tinted(level, Paint::Accent) } else { Background::Surface(level) }
         };
         if let Some(w) = ui.widget_mut(self.gear) {
             w.background =
-                tinted(self.focus == Focus::Gear || self.panel.popover.is_open(), GlassLevel::Thin);
+                tinted(self.focus == Focus::Gear || self.panel.popover.is_open(), SurfaceLevel::Thin);
         }
         if let Some(w) = ui.widget_mut(self.engine) {
             w.selected = self.focus == Focus::Engine;
         }
         let count = self.tiles.len();
         for (i, tile) in self.tiles.iter().chain(self.add_tile.iter()).enumerate() {
-            let level = if i < count { GlassLevel::Regular } else { GlassLevel::Thin };
+            let level = if i < count { SurfaceLevel::Regular } else { SurfaceLevel::Thin };
             if let Some(w) = ui.widget_mut(tile.face) {
                 w.background = tinted(self.focus == Focus::Tile(i), level);
             }
@@ -1534,7 +1489,6 @@ impl StartPage {
         self.editor.old = site.map(|s| s.url.clone()).unwrap_or_default();
         self.editor.open = true;
         ui.set_visible(self.editor.backdrop, true);
-        ui.set_opacity(self.editor.backdrop, self.editor.shown.value);
         let _ = ui.focus(if site.is_some() { self.editor.name } else { self.editor.url });
     }
 
@@ -1570,13 +1524,13 @@ impl StartPage {
             w,
             self.panel.height.min(max_h),
         );
-        self.panel.popover.open(ui, config, anchor, target);
+        self.panel.popover.open(ui, target);
         self.apply_focus(ui);
     }
 
-    pub fn close_panel(&mut self, ui: &mut Ui, config: &Config) {
+    pub fn close_panel(&mut self, ui: &mut Ui) {
         if self.panel.popover.is_open() {
-            self.panel.popover.close(ui, config);
+            self.panel.popover.close(ui);
             if ui.focused() == Some(self.panel.path_field) {
                 let _ = ui.blur();
             }
@@ -1586,7 +1540,7 @@ impl StartPage {
 
     pub fn toggle_panel(&mut self, ui: &mut Ui, config: &Config) {
         if self.panel.popover.is_open() {
-            self.close_panel(ui, config);
+            self.close_panel(ui);
         } else {
             self.open_panel(ui, config);
         }
@@ -1856,7 +1810,7 @@ impl StartPage {
                 UiWidget::container()
                     .with_action(StartAction::BackgroundRemove(i).id())
                     .with_radius(CAPSULE)
-                    .with_background(Background::Glass(GlassLevel::Thin))
+                    .with_background(Background::Surface(SurfaceLevel::Thin))
                     .with_tooltip(tr("Remove background"), None),
                 Style {
                     position: Position::Absolute,
@@ -1912,7 +1866,7 @@ impl StartPage {
             UiWidget::container()
                 .with_action(StartAction::AddPath.id())
                 .with_radius(CAPSULE)
-                .with_background(Background::Glass(GlassLevel::Thin)),
+                .with_background(Background::Surface(SurfaceLevel::Thin)),
             Style {
                 size: Size { width: auto(), height: length(30.0) },
                 padding: pad(14.0, 14.0, 0.0, 0.0),
@@ -2045,83 +1999,49 @@ impl StartPage {
 
     // ---- per frame ----
 
-    /// Advances the paging, the tiles' hover, the dialog and the panel; `pointer` is the
+    /// Keeps the paging, the tiles' buttons, the dialog and the gear current; `pointer` is the
     /// pointer in logical px.
-    pub fn animate(&mut self, ui: &mut Ui, config: &Config, dt: f32, pointer: Option<Vec2>) {
+    pub fn update(&mut self, ui: &mut Ui, pointer: Option<Vec2>) {
         if !self.open {
             return;
         }
-        if config.glass.reduce_motion {
-            self.offset.snap(self.offset.target);
-        } else {
-            self.offset.step(dt);
+        if !self.tiles.is_empty() {
+            self.offset = -(self.page as f32) * self.sites_width();
         }
-        let want = -(self.page as f32) * self.sites_width();
-        if (self.offset.target - want).abs() > 0.5 && !self.tiles.is_empty() {
-            self.offset.target = want;
-        }
-        let current = ui.style(self.track).margin.left;
-        if current != length(self.offset.value) {
+        if ui.style(self.track).margin.left != length(self.offset) {
             self.apply_offset(ui);
         }
-        let covered = self.editor.open || self.menu.is_open() && false;
-        for (i, tile) in self.tiles.iter_mut().enumerate() {
-            let hovered = !covered
+        for (i, tile) in self.tiles.iter().enumerate() {
+            let hovered = !self.editor.open
                 && (pointer
                     .is_some_and(|p| ui.frame(tile.root).contains(p) && ui.frame(self.viewport).contains(p))
                     || self.focus == Focus::Tile(i));
-            tile.hover.target = f32::from(u8::from(hovered));
-            if config.glass.reduce_motion {
-                tile.hover.snap(tile.hover.target);
-            } else {
-                tile.hover.step(dt);
-            }
             if let Some(actions) = tile.actions {
-                let v = tile.hover.value.clamp(0.0, 1.0);
-                let show = v > SETTLED_UNIT || hovered;
-                if ui.is_visible(actions) != show {
-                    ui.set_visible(actions, show);
-                }
-                if show {
-                    ui.set_opacity(actions, v);
-                }
+                ui.set_visible(actions, hovered);
             }
         }
-        // The dialog fades.
-        self.editor.shown.target = f32::from(u8::from(self.editor.open));
-        if config.glass.reduce_motion {
-            self.editor.shown.snap(self.editor.shown.target);
-        } else {
-            self.editor.shown.step(dt);
-        }
-        let shown = self.editor.shown.value.clamp(0.0, 1.0);
-        if self.editor.open || shown > SETTLED_UNIT {
-            ui.set_opacity(self.editor.backdrop, shown);
-        } else if ui.is_visible(self.editor.backdrop) {
+        if !self.editor.open {
             ui.set_visible(self.editor.backdrop, false);
         }
-        self.panel.popover.animate(ui, dt);
         // The gear turns accent-tinted while its panel is open.
         self.apply_gear(ui);
-        self.menu.track_hover(ui, config);
-        self.menu.animate(ui, dt);
+        self.menu.track_hover(ui);
         self.fit_stats(ui);
-        let _ = SETTLED;
     }
 
     fn apply_gear(&mut self, ui: &mut Ui) {
         let on = self.focus == Focus::Gear || self.panel.popover.is_open();
         let wanted = if on {
-            Background::TintedGlass(GlassLevel::Thin, Paint::Accent)
+            Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
         } else {
-            Background::Glass(GlassLevel::Thin)
+            Background::Surface(SurfaceLevel::Thin)
         };
         if let Some(w) = ui.widget_mut(self.gear)
             && w.background != wanted
         {
             w.background = wanted;
         }
-        // The glyph reads on the tint (it is the accent colour on plain glass).
+        // The glyph reads on the tint (it is the accent colour on a plain surface).
         let ink = if on { Paint::OnAccent } else { paint_of(Ink::Accent, self.over_image) };
         if let Some(glyph) = ui.children(self.gear).first().copied()
             && let Some(g) = ui.widget_mut(glyph)
@@ -2200,8 +2120,7 @@ mod tests {
     }
 
     fn page_at(width: f32, height: f32, m: StartModel) -> (Ui, StartPage) {
-        let mut config = Config::default();
-        config.glass.reduce_motion = true;
+        let config = Config::default();
         let mut ui = Ui::new(axion_ui::Theme::new(&config, true), 1.0);
         ui.set_viewport(Vec2::new(width, height), 1.0);
         let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());

@@ -2,26 +2,22 @@
 //! back) and in the toolbar's tabs. A press on a tab becomes a drag once the pointer moved
 //! `tabs.drag_threshold`; shorter moves stay clicks.
 //!
-//! While dragging, the tab follows the pointer as a lifted glass lens (on a spring, never deformed), its own row stays as an empty slot at the place it would drop, and the
-//! other rows slide aside on springs (each row's drawn position follows its laid-out one).
+//! While dragging, a copy of the tab (icon and title) follows the pointer, and its own row
+//! stays as an empty slot at the place it would drop.
 
 use axion_compositor::Rect as Frame;
 use axion_config::Config;
 use axion_engine::ViewId;
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{Background, CAPSULE, GlassLevel, TextStyle, Ui, Widget};
+use axion_ui::{Background, CAPSULE, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 #[cfg(test)]
 use crate::chrome::SidebarHeader;
-use crate::chrome::{Chrome, MoveKey, SidebarLayout, SidebarRow, Surface, TabItem};
+use crate::chrome::{Chrome, SidebarLayout, SidebarRow, Surface, TabItem};
 use crate::favicons::{Favicons, favicon_node};
-use crate::tabclose::{Slide, slide_spring};
 use crate::tabs::Tab;
 
-/// The lens grows this much when lifted.
-const LIFT: f32 = 1.06;
 /// How far outside the sidebar (or the bar's band) a drop still counts, logical px.
 const DROP_MARGIN: f32 = 48.0;
 
@@ -61,17 +57,14 @@ struct Active {
     bar: Vec<SidebarRow>,
     /// The sidebar's or bar's frame, for drops near it.
     area: Frame,
-    lens: Animated<Vec2>,
 }
 
 pub struct TabDrag {
     pending: Option<Pending>,
     active: Option<Active>,
-    /// The lens's plane, its glass capsule and content.
+    /// The dragged copy's plane, its capsule and content.
     plane: NodeId,
-    lens: NodeId,
-    /// Drawn positions of rows and segments, following their laid-out ones on springs.
-    moving: Slide<MoveKey>,
+    ghost: NodeId,
 }
 
 /// A row's index among the list's other tabs once the dragged tab (at `source`, when it is
@@ -145,17 +138,8 @@ pub fn bar_target(items: &[SidebarRow], source: ViewId, group: Option<u32>, x: f
     drop_among(&others, source_index, k, |p| group.is_some() && p.group == group)
 }
 
-fn spring(config: &Config) -> Spring {
-    let motion = &config.motion;
-    if config.glass.reduce_motion {
-        Spring::new(0.15, 1.0)
-    } else {
-        Spring::new(motion.snappy.response * motion.speed, config.glass.damping(motion.snappy.damping))
-    }
-}
-
 impl TabDrag {
-    /// Builds the lens's plane (call last, so it lies above the chrome).
+    /// Builds the ghost's plane (call last, so it lies above the chrome).
     pub fn build(ui: &mut Ui) -> Self {
         let plane = ui.add(
             ui.root(),
@@ -166,9 +150,9 @@ impl TabDrag {
                 ..Default::default()
             },
         );
-        let lens = ui.add(
+        let ghost = ui.add(
             plane,
-            Widget::container().with_background(Background::Glass(GlassLevel::Thin)).with_radius(CAPSULE),
+            Widget::container().with_background(Background::Surface(SurfaceLevel::Thin)).with_radius(CAPSULE),
             Style {
                 position: Position::Absolute,
                 flex_direction: FlexDirection::Row,
@@ -184,7 +168,7 @@ impl TabDrag {
             },
         );
         ui.set_visible(plane, false);
-        Self { pending: None, active: None, plane, lens, moving: Slide::default() }
+        Self { pending: None, active: None, plane, ghost }
     }
 
     pub fn is_dragging(&self) -> bool {
@@ -241,8 +225,6 @@ impl TabDrag {
             .iter()
             .map(|i| SidebarRow { view: i.view, frame: ui.frame(i.node), index: i.index, group: i.group })
             .collect();
-        let mut lens = Animated::new(frame.origin, spring(config));
-        lens.target = p - (pending.start - frame.origin);
         self.active = Some(Active {
             item,
             grab: pending.start - frame.origin,
@@ -252,14 +234,13 @@ impl TabDrag {
             sidebar: chrome.sidebar_layout(ui),
             bar,
             area,
-            lens,
         });
-        // The lens: the tab's icon and title on lifted glass.
-        ui.clear_children(self.lens);
+        // The copy: the tab's icon and title.
+        ui.clear_children(self.ghost);
         if let Some(tab) = tab {
-            favicon_node(ui, self.lens, &tab.url, 18.0, favicons);
+            favicon_node(ui, self.ghost, &tab.url, 18.0, favicons);
             ui.add_label(
-                self.lens,
+                self.ghost,
                 &tab.label(),
                 TextStyle::BodyEmphasis,
                 Style {
@@ -276,8 +257,8 @@ impl TabDrag {
     }
 
     /// Before layout, every frame: the drop place follows the pointer, the dragged tab's slot
-    /// moves there, the lens follows on its spring.
-    pub fn update(&mut self, ui: &mut Ui, chrome: &mut Chrome, config: &Config, dt: f32) {
+    /// moves there, the copy follows.
+    pub fn update(&mut self, ui: &mut Ui, chrome: &mut Chrome) {
         let Some(active) = &mut self.active else { return };
         let centre = active.pointer - active.grab + active.size / 2.0;
         let near = Frame {
@@ -298,69 +279,19 @@ impl TabDrag {
             active.target.map(|t| (t.private, t.index, t.on_header.then_some(t.tab_group).flatten()));
         chrome.preview_drag(ui, active.item.view, active.item.surface, preview);
 
-        active.lens.spring = spring(config);
-        active.lens.target = active.pointer - active.grab;
-        // Reduce Motion and flat mode: the tab follows the pointer plainly, without a spring.
-        if config.glass.reduce_motion || config.glass.is_flat() {
-            active.lens.snap(active.lens.target);
-        }
-        active.lens.step(dt);
-        let lift = if config.glass.is_flat() { 1.0 } else { LIFT };
-        let scale = Vec2::splat(lift);
-        let mut style = ui.style(self.lens);
-        let origin = active.lens.value;
+        let origin = active.pointer - active.grab;
+        let mut style = ui.style(self.ghost);
         style.inset = Rect { left: length(origin.x), right: auto(), top: length(origin.y), bottom: auto() };
         style.size = Size { width: length(active.size.x), height: length(active.size.y) };
-        ui.set_style(self.lens, style);
-        let size = active.size * scale;
-        let visual = Frame { origin: origin + (active.size - size) / 2.0, size };
-        ui.set_visual_frame(self.lens, Some(visual));
+        ui.set_style(self.ghost, style);
     }
 
-    /// After layout, every frame: rows and segments are drawn where their springs are, on the
-    /// way to where the layout put them. While dragging, and until they settled after it or
-    /// after a tab was closed (see `remember_rows`).
-    pub fn animate_rows(&mut self, ui: &mut Ui, chrome: &Chrome, config: &Config, dt: f32) {
-        if self.active.is_none() && self.moving.is_idle() {
-            return;
-        }
-        let nodes = chrome.moving_nodes(ui);
-        let settled = self.moving.animate(ui, &nodes, spring(config), config.glass.reduce_motion, dt);
-        if self.active.is_none() && settled {
-            self.moving.clear();
-        }
-    }
-
-    /// Before the chrome rebuilds its tabs for a change of their layout (a tab closed): notes
-    /// where every row and segment is drawn now, so they slide to their new places instead of
-    /// jumping.
-    pub fn remember_rows(&mut self, ui: &Ui, chrome: &Chrome, config: &Config) {
-        let items = chrome.moving_nodes(ui).into_iter().map(|(key, node)| {
-            let drawn = ui.widget(node).and_then(|w| w.visual_frame).unwrap_or_else(|| ui.frame(node));
-            (key, drawn.origin)
-        });
-        self.moving.remember(items, slide_spring(config));
-    }
-
-    /// The pointer went up during a drag: the lens goes, and the dropped tab flies from the
-    /// lens into its new row (`landing`: its key after the drop, e.g. a reopened tab's).
+    /// The pointer went up during a drag.
     pub fn finish(&mut self, ui: &mut Ui) -> Option<Dropped> {
         self.pending = None;
         let active = self.active.take()?;
         ui.set_visible(self.plane, false);
-        ui.set_visual_frame(self.lens, None);
-        self.land(MoveKey::Tab(active.item.view, active.item.surface), active.lens.value);
         Some(Dropped { item: active.item, target: active.target })
-    }
-
-    /// Starts `key`'s row at `from` (logical px), to spring into its place.
-    pub fn land(&mut self, key: MoveKey, from: Vec2) {
-        self.moving.start(key, from, Spring::SNAPPY);
-    }
-
-    /// Where the lens is (logical px), while dragging.
-    pub fn lens_origin(&self) -> Option<Vec2> {
-        self.active.as_ref().map(|a| a.lens.value)
     }
 
     /// Drops the drag without moving anything (Escape, or the tab went away).
@@ -368,7 +299,6 @@ impl TabDrag {
         self.pending = None;
         if self.active.take().is_some() {
             ui.set_visible(self.plane, false);
-            ui.set_visual_frame(self.lens, None);
         }
     }
 }

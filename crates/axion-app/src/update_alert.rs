@@ -1,13 +1,12 @@
-//! The updater's glass alert: asks before anything is changed ("Update Axion to 0.2.0?"),
+//! The updater's alert: asks before anything is changed ("Update Axion to 0.2.0?"),
 //! then shows what happens (a progress bar for downloads, a log panel for the commands of a
 //! source update) and ends with Relaunch or the reason it failed. One alert whose content is
 //! rebuilt for every state (see [`AlertView`]); the texts and states come from `update.rs`.
 
-use axion_compositor::{Icon, Rect as Frame};
-use axion_config::{Color, Config};
-use axion_physics::{Animated, Spring};
+use axion_compositor::Icon;
+use axion_config::Color;
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 /// Action ids must be unique across the whole window: `handle_ui_events` matches the first
@@ -20,7 +19,6 @@ const SECONDARY: ActionId = ActionId(9252);
 
 const WIDTH: f32 = 440.0;
 const RADIUS: f32 = 24.0;
-const START_SCALE: f32 = 0.88;
 const BACKDROP_DIM: f32 = 0.231;
 const ERROR: Color = Color::rgb(0xD0362B);
 const ICON_SIZE: f32 = 30.0;
@@ -45,7 +43,7 @@ pub enum AlertAction {
 pub enum Tone {
     Accent,
     Plain,
-    /// Red glass (Delete).
+    /// Red (Delete).
     Destructive,
 }
 
@@ -75,7 +73,6 @@ pub struct UpdateAlert {
     root: NodeId,
     alert: NodeId,
     open: bool,
-    appear: Animated<f32>,
     view: AlertView,
     dirty: bool,
 }
@@ -86,9 +83,9 @@ fn column_gap(gap: f32) -> Size<LengthPercentage> {
 
 fn button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, tone: Tone) {
     let background = match tone {
-        Tone::Accent => Background::TintedGlass(GlassLevel::Thin, Paint::Accent),
-        Tone::Plain => Background::Glass(GlassLevel::Thin),
-        Tone::Destructive => Background::TintedGlass(GlassLevel::Thin, Paint::Fixed(ERROR)),
+        Tone::Accent => Background::Tinted(SurfaceLevel::Thin, Paint::Accent),
+        Tone::Plain => Background::Surface(SurfaceLevel::Thin),
+        Tone::Destructive => Background::Tinted(SurfaceLevel::Thin, Paint::Fixed(ERROR)),
     };
     let node = ui.add(
         parent,
@@ -134,7 +131,6 @@ impl UpdateAlert {
             ui.root(),
             Widget::container()
                 .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), BACKDROP_DIM))
-                .without_feedback()
                 .with_action(BACKDROP),
             Style {
                 position: Position::Absolute,
@@ -146,10 +142,7 @@ impl UpdateAlert {
         );
         let alert = ui.add(
             root,
-            Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thick))
-                .as_popup()
-                .with_radius(RADIUS),
+            Widget::container().with_background(Background::Surface(SurfaceLevel::Thick)).with_radius(RADIUS),
             Style {
                 size: Size { width: length(WIDTH), height: auto() },
                 max_size: Size { width: percent(0.94), height: auto() },
@@ -166,14 +159,7 @@ impl UpdateAlert {
         );
         ui.claim_space(alert);
         ui.set_visible(root, false);
-        Self {
-            root,
-            alert,
-            open: false,
-            appear: Animated::new(0.0, Spring::SNAPPY),
-            view: AlertView::default(),
-            dirty: false,
-        }
+        Self { root, alert, open: false, view: AlertView::default(), dirty: false }
     }
 
     pub fn is_open(&self) -> bool {
@@ -201,28 +187,17 @@ impl UpdateAlert {
     }
 
     /// Shows `view`: opens the alert, or replaces its content while it is open.
-    pub fn show(&mut self, ui: &mut Ui, config: &Config, view: AlertView) {
+    pub fn show(&mut self, ui: &mut Ui, view: AlertView) {
         self.view = view;
         self.dirty = true;
         if !self.open {
             self.open = true;
-            self.appear.spring = if config.glass.reduce_motion {
-                Spring::new(0.15, 1.0)
-            } else {
-                Spring::new(
-                    config.motion.snappy.response * config.motion.speed,
-                    config.glass.damping(config.motion.snappy.damping),
-                )
-            };
-            self.appear.snap(0.0);
-            self.appear.target = 1.0;
             ui.set_visible(self.root, true);
         }
     }
 
     pub fn close(&mut self) {
         self.open = false;
-        self.appear.target = 0.0;
     }
 
     fn rebuild(&mut self, ui: &mut Ui) {
@@ -351,28 +326,17 @@ impl UpdateAlert {
         }
     }
 
-    /// Rebuilds the content after a change and advances the appear / disappear animation.
-    /// Call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
+    /// Rebuilds the content after a change and hides it once closed. Call every frame.
+    pub fn update(&mut self, ui: &mut Ui) {
         if !ui.is_visible(self.root) {
+            return;
+        }
+        if !self.open {
+            ui.set_visible(self.root, false);
             return;
         }
         if self.dirty {
             self.rebuild(ui);
-        }
-        self.appear.step(dt);
-        let k = self.appear.value.clamp(0.0, 1.2);
-        if !self.open && k < 0.01 {
-            ui.set_visible(self.root, false);
-            return;
-        }
-        ui.set_opacity(self.root, k.min(1.0));
-        let frame = ui.frame(self.alert);
-        if frame.size.x > 0.0 {
-            let scale = START_SCALE + (1.0 - START_SCALE) * k;
-            let size = frame.size * scale;
-            let origin = frame.origin + (frame.size - size) / 2.0;
-            ui.set_visual_frame(self.alert, Some(Frame { origin, size: size.max(Vec2::ONE) }));
         }
     }
 }

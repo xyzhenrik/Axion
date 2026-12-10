@@ -1,17 +1,14 @@
-//! The Now Playing card at the bottom of the sidebar: a compact music player. Artwork (what
-//! the page offers, else the site's icon on a neutral tile), title and site or artist, a
-//! progress bar with elapsed and remaining time that seeks when dragged, and previous /
-//! play-pause / next. It rises out of the account button when something plays and sinks back
-//! when it stops, on springs; while the account menu opens it is lifted out of the menu's way
-//! (the card's glass is a pass of its own, so it never merges with the account button or the
-//! menu). Clicking the artwork or title shows the tab.
+//! The Now Playing card at the bottom of the sidebar: a compact music player. Artwork (what the
+//! page offers, else the site's icon on a neutral tile), title and site or artist, a progress bar
+//! with elapsed and remaining time that seeks when dragged, and previous / play-pause / next. It
+//! shows while something plays; while the account menu is open it moves out of the menu's way.
+//! Clicking the artwork or title shows the tab.
 
 use axion_compositor::{Icon, Rect as Frame};
 use axion_config::Config;
 use axion_i18n::tr;
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 use crate::chrome::ChromeAction;
@@ -24,10 +21,6 @@ const ART_RADIUS: f32 = 11.0;
 const SLIDER_HEIGHT: f32 = 18.0;
 const BUTTON: f32 = 40.0;
 const BUTTON_GAP: f32 = 22.0;
-/// Pause at either end of a scrolling title (seconds).
-const MARQUEE_PAUSE: f32 = 1.6;
-/// The card counts as in or out below this distance of its spring from its target.
-const SETTLED: f32 = 0.004;
 /// After a seek, reports still carry the old time for a moment.
 const SCRUB_SETTLE: std::time::Duration = std::time::Duration::from_millis(600);
 /// The site icon on the artwork tile, relative to the tile.
@@ -67,9 +60,7 @@ pub struct NowPlayingCard {
     art: NodeId,
     favicon: NodeId,
     placeholder: NodeId,
-    title_box: NodeId,
     title: NodeId,
-    subtitle_box: NodeId,
     subtitle: NodeId,
     elapsed: NodeId,
     remaining: NodeId,
@@ -79,15 +70,9 @@ pub struct NowPlayingCard {
     buttons: [NodeId; 3],
     next: NodeId,
     play_icon: NodeId,
-    /// 0 hidden, 1 shown.
-    present: Animated<f32>,
     /// Gap to the account button below (config), logical px.
     gap: f32,
     art_side: f32,
-    marquee: bool,
-    marquee_speed: f32,
-    /// Seconds into the scroll of the title and the subtitle.
-    scroll: [f32; 2],
     texts: [String; 2],
     scrubbed_at: Option<std::time::Instant>,
     duration: f64,
@@ -146,30 +131,18 @@ fn control(ui: &mut Ui, parent: NodeId, action: ChromeAction, icon: Icon, size: 
     (button, glyph)
 }
 
-/// A line of text in a clipped box; the text scrolls when it doesn't fit (see `animate`).
-fn scrolling_line(ui: &mut Ui, parent: NodeId, style: TextStyle, secondary: bool) -> (NodeId, NodeId) {
-    let line = ui.add(
-        parent,
-        Widget::container().with_clip(),
-        Style {
-            flex_shrink: 0.0,
-            overflow: axion_ui::taffy::Point {
-                x: axion_ui::taffy::Overflow::Hidden,
-                y: axion_ui::taffy::Overflow::Hidden,
-            },
-            ..Default::default()
-        },
-    );
+/// A line of text that ends in an ellipsis when it doesn't fit.
+fn one_line(ui: &mut Ui, parent: NodeId, style: TextStyle, secondary: bool) -> NodeId {
     let text = ui.add_label(
-        line,
+        parent,
         "",
         style,
-        Style { flex_shrink: 0.0, position: Position::Relative, ..Default::default() },
+        Style { min_size: Size { width: length(0.0), height: auto() }, ..Default::default() },
     );
     if secondary && let Some(w) = ui.widget_mut(text) {
         w.set_paint(Paint::Secondary);
     }
-    (line, text)
+    text
 }
 
 impl NowPlayingCard {
@@ -178,7 +151,7 @@ impl NowPlayingCard {
         let art_side = media.now_playing_artwork_size.clamp(24.0, 120.0);
         let gap = media.now_playing_gap.max(0.0);
         let height = card_height(art_side);
-        // The holder takes the card's room in the footer (growing as the card appears); the
+        // The holder takes the card's room in the footer ; the
         // card itself floats in it, anchored above the account button.
         let holder = ui.add(
             footer,
@@ -193,7 +166,9 @@ impl NowPlayingCard {
         );
         let root = ui.add(
             holder,
-            Widget::container().with_background(Background::Glass(GlassLevel::Regular)).with_radius(RADIUS),
+            Widget::container()
+                .with_background(Background::Surface(SurfaceLevel::Regular))
+                .with_radius(RADIUS),
             Style {
                 position: Position::Relative,
                 inset: Rect { left: auto(), right: auto(), top: auto(), bottom: length(0.0) },
@@ -257,8 +232,8 @@ impl NowPlayingCard {
                 ..Default::default()
             },
         );
-        let (title_box, title) = scrolling_line(ui, titles, TextStyle::Callout, false);
-        let (subtitle_box, subtitle) = scrolling_line(ui, titles, TextStyle::Footnote, true);
+        let title = one_line(ui, titles, TextStyle::Callout, false);
+        let subtitle = one_line(ui, titles, TextStyle::Footnote, true);
 
         let progress = ui.add(
             root,
@@ -299,9 +274,7 @@ impl NowPlayingCard {
             art,
             favicon,
             placeholder,
-            title_box,
             title,
-            subtitle_box,
             subtitle,
             elapsed,
             remaining,
@@ -309,12 +282,8 @@ impl NowPlayingCard {
             buttons: [previous, toggle, next],
             next,
             play_icon,
-            present: Animated::new(0.0, Spring::SMOOTH),
             gap,
             art_side,
-            marquee: media.now_playing_marquee,
-            marquee_speed: media.now_playing_marquee_speed.max(1.0),
-            scroll: [0.0; 2],
             texts: [String::new(), String::new()],
             scrubbed_at: None,
             duration: 0.0,
@@ -356,21 +325,18 @@ impl NowPlayingCard {
             style.margin.bottom = length(gap);
             ui.set_style(self.root, style);
         }
-        self.marquee = media.now_playing_marquee;
-        self.marquee_speed = media.now_playing_marquee_speed.max(1.0);
-        self.present.spring = crate::drip::spring(config, config.motion.smooth);
-        let wanted = if now.is_some() { 1.0 } else { 0.0 };
-        if self.present.target != wanted {
-            self.present.target = wanted;
-            if wanted > 0.5 {
-                ui.set_visible(self.holder, true);
-            }
+        // The holder takes the card's room in the footer while something plays.
+        let room = if now.is_some() { card_height(self.art_side) + self.gap } else { 0.0 };
+        let mut style = ui.style(self.holder);
+        if style.size.height != length(room) {
+            style.size.height = length(room);
+            ui.set_style(self.holder, style);
         }
+        ui.set_visible(self.holder, now.is_some());
         let Some(now) = now else { return };
         for (node, i, text) in [(self.title, 0, &now.title), (self.subtitle, 1, &now.subtitle)] {
             if self.texts[i] != *text {
                 self.texts[i].clone_from(text);
-                self.scroll[i] = 0.0;
                 ui.set_text(node, text);
             }
         }
@@ -440,48 +406,6 @@ impl NowPlayingCard {
         if style.inset.bottom != bottom {
             style.inset.bottom = bottom;
             ui.set_style(self.root, style);
-        }
-    }
-
-    /// Advances the spring that brings the card in and out, and the scrolling titles.
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        if !self.present.is_settled(SETTLED) {
-            self.present.step(dt);
-        }
-        let k = self.present.value.clamp(0.0, 1.0);
-        let room = (card_height(self.art_side) + self.gap) * k;
-        let mut style = ui.style(self.holder);
-        if style.size.height != length(room) {
-            style.size.height = length(room);
-            ui.set_style(self.holder, style);
-        }
-        ui.set_opacity(self.root, k);
-        if self.present.target < 0.5 && self.present.is_settled(SETTLED) {
-            ui.set_visible(self.holder, false);
-            return;
-        }
-        for (i, (line, text)) in
-            [(self.title_box, self.title), (self.subtitle_box, self.subtitle)].into_iter().enumerate()
-        {
-            let overflow = (ui.frame(text).size.x - ui.frame(line).size.x).max(0.0);
-            let offset = if self.marquee && overflow > 0.5 {
-                self.scroll[i] += dt;
-                let travel = overflow / self.marquee_speed;
-                let t = self.scroll[i] % (2.0 * (travel + MARQUEE_PAUSE));
-                // Pause, scroll to the end, pause, scroll back.
-                let run = |t: f32| ((t - MARQUEE_PAUSE) / travel).clamp(0.0, 1.0);
-                let f =
-                    if t < travel + MARQUEE_PAUSE { run(t) } else { 1.0 - run(t - travel - MARQUEE_PAUSE) };
-                f * overflow
-            } else {
-                0.0
-            };
-            let mut style = ui.style(text);
-            let wanted = length(-offset.round());
-            if style.inset.left != wanted {
-                style.inset.left = wanted;
-                ui.set_style(text, style);
-            }
         }
     }
 }

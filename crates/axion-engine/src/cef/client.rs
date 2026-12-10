@@ -1338,7 +1338,7 @@ wrap_permission_handler! {
 }
 
 // Off-screen Chromium has no native context menu (it logs "Window handle is required" and
-// cancels): the click is reported and Axion's own glass menu takes over.
+// cancels): the click is reported and Axion's own menu takes over.
 wrap_context_menu_handler! {
     pub(super) struct ContextMenuHandlerBuilder {
         ctx: ViewContext,

@@ -1,22 +1,15 @@
-//! Toasts: a small glass notification ("Link copied") that drips out of the control that
-//! caused it, stays for `toast.duration_seconds` and flows back into it. Built on
-//! [`Popover`], so it uses the same liquid spring as every other glass popover (no easing
-//! curves of its own) and works with the sidebar open and over the Home page alike.
+//! Toasts: a small notification ("Link copied") that appears below the control that caused it.
+//! It is a [`Popover`] that closes by itself after `toast.duration_seconds`.
 //!
-//! Anything can raise one with [`Toast::show`]; a new toast replaces the one on screen.
-//!
-//! Placement: a toast never covers a popover, menu or sheet. Everything that floats claims its
-//! glass with `Ui::claim_space` when it is built (every [`Popover`] does, and the alert and
+//! A toast never covers an open popover, menu, alert or sheet: each of those claims its
+//! space with `Ui::claim_space` when it is built (every [`Popover`] does, and the alert and
 //! sheet kinds); each frame the toast asks `Ui::claimed_areas` and, by [`place_clear`], sits
-//! below the lowest claimed area it would overlap. When a popover opens or closes while the
-//! toast is up it glides to its new place on the same springs (and snaps with Reduce Motion).
-//! The order, top to bottom: popover, toast, and the Now Playing card lifts out of the toast's
-//! way (see `NowPlayingCard::set_lift`).
+//! below whatever is in its place. When that changes while the toast is up it moves.
 
 use axion_compositor::{Icon, Rect as Frame};
 use axion_config::Config;
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 
 use crate::popover::Popover;
 
@@ -58,7 +51,7 @@ pub struct Toast {
 }
 
 impl Toast {
-    /// `parent` is the toolbar, so the toast's glass flows out of the bar's.
+    /// `parent` is the toolbar, so the toast opens below the bar's.
     pub fn build(ui: &mut Ui, parent: NodeId) -> Self {
         let popover = Popover::build(
             ui,
@@ -77,8 +70,7 @@ impl Toast {
                 },
                 ..Default::default()
             },
-        )
-        .detached();
+        );
         let plate = popover.root();
         let icon = ui.add(
             plate,
@@ -103,7 +95,7 @@ impl Toast {
         }
     }
 
-    /// Drips out of `anchor` (the control that caused it) with `text` and `icon`, right-aligned
+    /// Opens below `anchor` (the control that caused it) with `text` and `icon`, right-aligned
     /// with it and kept inside the window; stays for the configured time.
     pub fn show(
         &mut self,
@@ -167,7 +159,7 @@ impl Toast {
         self.natural = Frame::new(left, anchor.origin.y + anchor.size.y + GAP_BELOW_ANCHOR, width, HEIGHT);
         self.window = window;
         self.placed = self.clear_of_popovers(ui, config);
-        self.popover.open(ui, config, anchor, self.placed);
+        self.popover.open(ui, self.placed);
         let seconds = if action.is_some() || secondary.is_some() {
             config.toast.action_duration_seconds
         } else {
@@ -182,7 +174,7 @@ impl Toast {
         place_clear(self.natural, &occupied, config.toast.clearance.max(0.0), self.window.y - WINDOW_MARGIN)
     }
 
-    /// The toast's glass as drawn now (`None` while it is away); the Now Playing card keeps
+    /// The toast as drawn now (`None` while it is away); the Now Playing card keeps
     /// clear of it.
     pub fn area(&self) -> Option<Frame> {
         self.popover.frame()
@@ -204,15 +196,15 @@ impl Toast {
     }
 
     /// Flows back into its anchor now.
-    pub fn dismiss(&mut self, ui: &mut Ui, config: &Config) {
+    pub fn dismiss(&mut self, ui: &mut Ui) {
         self.remaining = None;
-        self.popover.close(ui, config);
+        self.popover.close(ui);
     }
 
-    /// Runs the timer and advances the drip; call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, config: &Config, dt: f32) {
+    /// Runs the timer and keeps clear of popovers; call every frame.
+    pub fn update(&mut self, ui: &mut Ui, config: &Config, dt: f32) {
         if self.remaining.is_some() && self.popover.is_open() {
-            // A popover opened or closed in its way: glide to the new place.
+            // A popover opened or closed in its way: move.
             let placed = self.clear_of_popovers(ui, config);
             if placed != self.placed {
                 self.placed = placed;
@@ -222,23 +214,22 @@ impl Toast {
         if let Some(left) = self.remaining {
             let left = left - dt;
             if left <= 0.0 {
-                self.dismiss(ui, config);
+                self.dismiss(ui);
             } else {
                 self.remaining = Some(left);
             }
         }
-        self.popover.animate(ui, dt);
     }
 }
 
-/// A glass pill in a toast with `action` as its click id and an (empty) label; hidden.
+/// A pill in a toast with `action` as its click id and an (empty) label; hidden.
 fn action_button(ui: &mut Ui, plate: NodeId, action: ActionId) -> (NodeId, NodeId) {
     let button = ui.add(
         plate,
         Widget::container()
             .with_action(action)
             .with_radius(CAPSULE)
-            .with_background(Background::Glass(GlassLevel::Thin)),
+            .with_background(Background::Surface(SurfaceLevel::Thin)),
         Style {
             size: Size { width: auto(), height: length(BUTTON_HEIGHT) },
             flex_shrink: 0.0,
@@ -295,7 +286,7 @@ pub fn lift_over(card: Frame, blocker: Frame, clearance: f32) -> f32 {
     if cl < br && cr > bl && ctop < bbottom + clearance && cb > bt { cb - bt + clearance } else { 0.0 }
 }
 
-/// The toast's width for `text` (laid out before the drip knows its target).
+/// The toast's width for `text` (known before layout).
 fn toast_width(text: &str) -> f32 {
     (2.0 * PADDING + ICON + GAP + text.chars().count() as f32 * CHAR_WIDTH).max(MIN_WIDTH)
 }

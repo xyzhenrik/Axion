@@ -71,7 +71,7 @@ pub fn about_json(info: &AboutInfo) -> String {
     }
     serde_json::json!({
         "title": tr("About Axion"),
-        "lead": tr("A browser with Liquid Glass, built on Chromium."),
+        "lead": tr("A web browser built on Chromium."),
         "buttons": buttons,
         "sections": sections,
     })

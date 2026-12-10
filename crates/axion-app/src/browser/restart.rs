@@ -1,6 +1,6 @@
 //! The browser's side of "this change needs a restart": when a setting that is read at start
 //! changes (the graphics card, how page frames are shared, hardware video decoding, the
-//! interface language), the glass alert (the updater's, above every sheet) says so once per
+//! interface language), the alert (the updater's, above every sheet) says so once per
 //! pending change: "Restart Axion to apply this change" with **Restart Axion** and **Later**.
 //! "Later" leaves a small Restart pill in the window (`general.restart_hint_pill`) that opens
 //! the alert again. Nothing shows over fullscreen video; the alert waits for it to end.
@@ -85,7 +85,7 @@ impl Browser {
 
     /// Every frame: raises the alert for a new pending change, takes it away when the change is
     /// undone, and shows or hides the pill.
-    pub(super) fn animate_restart_hint(&mut self, dt: f32) {
+    pub(super) fn update_restart_hint(&mut self) {
         if self.restart.check_due {
             self.restart.check_due = false;
             let now = self.pending_restart();
@@ -113,13 +113,13 @@ impl Browser {
             && self.config.general.restart_hint_pill
             && !self.restart.alert_open
             && !self.restart_pill_hidden();
-        self.restart_pill.set_shown(&mut self.ui, &self.config, wanted);
+        self.restart_pill.set_shown(&mut self.ui, wanted);
         let mut anchor = self.chrome.share_frame(&self.ui);
         if anchor.size.x <= 0.0 {
             anchor = self.chrome.address_frame(&self.ui);
         }
         let window = self.logical_size();
-        self.restart_pill.animate(&mut self.ui, anchor, window, dt);
+        self.restart_pill.update(&mut self.ui, anchor, window);
     }
 
     /// The alert: "Restart Axion to apply this change".
@@ -129,7 +129,6 @@ impl Browser {
         self.sheet_delete_confirm = None;
         self.update_alert.show(
             &mut self.ui,
-            &self.config,
             AlertView {
                 icon: Some(Icon::Reload),
                 title: tr("Restart Axion to apply this change").to_owned(),

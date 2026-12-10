@@ -509,10 +509,10 @@ impl Browser {
     }
 
     fn close_popovers_for_sheet(&mut self) {
-        self.dialogs.info.close(&mut self.ui, &self.config);
-        self.shields_popover.close(&mut self.ui, &self.config);
-        self.menu.close(&mut self.ui, &self.config);
-        self.context_menus.close(&mut self.ui, &self.config);
+        self.dialogs.info.close(&mut self.ui);
+        self.shields_popover.close(&mut self.ui);
+        self.menu.close(&mut self.ui);
+        self.context_menus.close(&mut self.ui);
     }
 
     /// A click in the sheet.
@@ -598,9 +598,7 @@ impl Browser {
 
     // ---- every frame -------------------------------------------------------------------
 
-    pub(super) fn dialogs_tick(&mut self, dt: f32) {
-        self.dialogs.sheet.animate(&mut self.ui, dt);
-        self.dialogs.info.animate(&mut self.ui, dt);
+    pub(super) fn dialogs_tick(&mut self) {
         self.dialogs_sync_sheet();
         self.poll_file_choosers();
         self.sync_privacy_headers();
@@ -686,14 +684,14 @@ impl Browser {
 
     pub(super) fn toggle_page_info(&mut self) {
         if self.dialogs.info.is_open() {
-            self.dialogs.info.close(&mut self.ui, &self.config);
+            self.dialogs.info.close(&mut self.ui);
             return;
         }
         let Some((view, url)) = self.tabs.active().map(|t| (t.view, t.url.clone())) else { return };
-        self.shields_popover.close(&mut self.ui, &self.config);
-        self.downloads_popover.close(&mut self.ui, &self.config);
-        self.extensions_popover.close(&mut self.ui, &self.config);
-        self.menu.close(&mut self.ui, &self.config);
+        self.shields_popover.close(&mut self.ui);
+        self.downloads_popover.close(&mut self.ui);
+        self.extensions_popover.close(&mut self.ui);
+        self.menu.close(&mut self.ui);
         let security: Option<SecurityInfo> = self.engine.security_info(view);
         let mut connection = page_info::connection_of(&url, security.as_ref());
         let host = host_of(&url).unwrap_or_else(|| display_host(&url));
@@ -723,14 +721,7 @@ impl Browser {
         let anchor = self.chrome.page_info_frame(&self.ui);
         let anchor = if anchor.size.x > 0.0 { anchor } else { self.chrome.address_frame(&self.ui) };
         let width = self.logical_size().x;
-        self.dialogs.info.open(
-            &mut self.ui,
-            &self.config,
-            anchor,
-            width,
-            &info,
-            self.config.security.mixed_content_note,
-        );
+        self.dialogs.info.open(&mut self.ui, anchor, width, &info, self.config.security.mixed_content_note);
     }
 
     pub(super) fn page_info_action(&mut self, action: PageInfoAction) {
@@ -738,15 +729,12 @@ impl Browser {
             PageInfoAction::ToggleCertificate => {
                 let anchor = self.chrome.page_info_frame(&self.ui);
                 let width = self.logical_size().x;
-                self.dialogs.info.toggle_details(&mut self.ui, &self.config, anchor, width);
+                self.dialogs.info.toggle_details(&mut self.ui, anchor, width);
             }
             PageInfoAction::OpenSettings => {
-                self.dialogs.info.close(&mut self.ui, &self.config);
+                self.dialogs.info.close(&mut self.ui);
                 self.settings.set_category(Category::Privacy);
                 if !self.settings.is_open() {
-                    let lock = self.chrome.page_info_frame(&self.ui);
-                    self.sheet_origin =
-                        Some(Origin { plane: self.chrome.bar_node(), point: lock.center(), control: lock });
                     self.run(Action::OpenSettings);
                 }
             }
@@ -758,7 +746,7 @@ impl Browser {
                 for (origin, kind, _) in mine {
                     self.forget_site_permissions(Some((origin, kind)));
                 }
-                self.dialogs.info.close(&mut self.ui, &self.config);
+                self.dialogs.info.close(&mut self.ui);
             }
         }
     }

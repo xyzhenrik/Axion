@@ -1,17 +1,15 @@
-//! A glass menu that flows out of its button (see [`Popover`]): the page menu (≡) out of the
-//! address field in the toolbar, and the account menu rising from the account button at the
-//! bottom of the sidebar. Like iPadOS 26 menus it is one glass panel with the rows directly on
-//! it: icon and label, a value or checkmark at the end, grey section captions and hairline
-//! separators. A row can open a submenu: a second glass panel beside the menu, joined to it,
+//! A menu below its button (see [`Popover`]): the page menu (≡) below the address field in the
+//! toolbar, and the account menu above the account button at the bottom of the sidebar. One panel
+//! with the rows directly on it: icon and label, a value or checkmark at the end, grey section
+//! captions and hairline separators. A row can open a submenu: a second panel beside the menu,
 //! while the row stays highlighted. Clicking outside or pressing Escape closes it.
 
 use axion_compositor::{Icon, Rect as Frame};
 use axion_config::{Color, Config};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget, WidgetKind};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, TextStyle, Ui, Widget};
 use glam::Vec2;
 
-use crate::drip::Phase;
 use crate::home::Image;
 use crate::popover::Popover;
 
@@ -41,9 +39,6 @@ const SUBMENU_GAP: f32 = 12.0;
 /// Kept free at the window's edges.
 pub const WINDOW_MARGIN: f32 = 8.0;
 const RADIUS: f32 = 22.0;
-/// The plate's distance from the glass's edge, and the blur of its own edge (logical px).
-const PLATE_INSET: f32 = 14.0;
-const PLATE_BLUR: f32 = 26.0;
 const AVATAR: f32 = 26.0;
 /// The row whose submenu is open stays highlighted (label colour at this opacity).
 const OPEN_ROW_HIGHLIGHT: f32 = 0.08;
@@ -113,9 +108,7 @@ pub enum Placement {
     /// menu of a long element (the address field, a tab), like iPadOS's. Flips above the
     /// anchor when there is no room below.
     BelowCentered,
-    /// Over the button, left-aligned: the menu grows out of it and covers it (a row in the
-    /// sidebar, whose glass is another material than the menu's and so can't be bridged to
-    /// it). It grows upward from the button's bottom edge when it doesn't fit below.
+    /// Above the anchor.
     Over,
     /// Above the button, left-aligned with it, as wide as a menu, never over it: for a button in
     /// a row of controls along the bottom (the Playlist's speed), so the menu leaves the controls
@@ -165,7 +158,7 @@ pub struct MenuItem {
     /// Instead of icon and label: a row of compact buttons. They keep the menu open.
     pub controls: Vec<MenuControl>,
     /// The row closes or deletes something: its icon and label are the destructive red
-    /// (`appearance.destructive`) and the pointer lights it with red-tinted glass.
+    /// (`appearance.destructive`).
     pub destructive: bool,
     pub action: MenuAction,
 }
@@ -255,26 +248,6 @@ impl MenuItem {
         }
         h
     }
-}
-
-/// The soft plate under a menu's rows (see [`Background::Soft`]): inset from the glass's edge
-/// so its bezel still refracts, and fading out towards it and towards the neck the menu flows
-/// out of, so there is no hard edge anywhere.
-fn plate(ui: &mut Ui, panel: NodeId, config: &Config) {
-    let inset = length(PLATE_INSET);
-    ui.add(
-        panel,
-        Widget::container().with_background(Background::Soft(
-            Paint::Ground,
-            config.glass.menu_plate_opacity.clamp(0.0, 1.0),
-            PLATE_BLUR,
-        )),
-        Style {
-            position: Position::Absolute,
-            inset: Rect { left: inset, right: inset, top: inset, bottom: inset },
-            ..Default::default()
-        },
-    );
 }
 
 /// Where a menu of `width` x `height` goes for `placement` around `anchor`, kept inside
@@ -390,24 +363,16 @@ pub struct Menu {
     parent_labels: usize,
     open_sub: Option<Open>,
     window: Vec2,
+    /// The ink of destructive rows (`appearance.destructive`).
+    destructive_color: Color,
     /// The menu is at least this wide (logical px; for rows with long labels).
     min_width: f32,
-    /// See [`Menu::set_covered_if_under`].
-    cover_if_under: Vec<NodeId>,
-    /// The destructive rows (menu or submenu) and the one the pointer lights, see
-    /// [`Menu::track_hover`].
-    destructive_rows: Vec<NodeId>,
-    lit_row: Option<NodeId>,
-    /// `appearance.destructive` as of the last `open`.
-    destructive_color: Color,
-    /// Never joined to its anchor by a bridge, whatever the placement.
-    unjoined: bool,
     /// Clicking a row leaves the focused text field focused (a field's edit menu).
     keeps_focus: bool,
 }
 
 impl Menu {
-    /// `parent` is the plane the menu's glass merges with (the toolbar, the sidebar); row
+    /// `parent` is the plane the menu merges with (the toolbar, the sidebar); row
     /// actions are `base + index`.
     pub fn build(ui: &mut Ui, parent: NodeId, base: u32, placement: Placement) -> Self {
         let column = Style {
@@ -430,12 +395,8 @@ impl Menu {
             parent_labels: 0,
             open_sub: None,
             window: Vec2::ZERO,
-            min_width: 0.0,
-            cover_if_under: Vec::new(),
-            destructive_rows: Vec::new(),
-            lit_row: None,
             destructive_color: Color::rgb(0xD0362B),
-            unjoined: false,
+            min_width: 0.0,
             keeps_focus: false,
         }
     }
@@ -457,17 +418,6 @@ impl Menu {
         self.min_width = width;
     }
 
-    /// A plain floating menu: no liquid bridge to its anchor (a gap of `glass.menu_anchor_gap`
-    /// instead), for menus that open from a button inside another control.
-    pub fn set_unjoined(&mut self, unjoined: bool) {
-        self.unjoined = unjoined;
-    }
-
-    /// See [`Popover::set_bridge_into_join`].
-    pub fn set_bridge_into_join(&mut self, share: f32) {
-        self.popover.set_bridge_into_join(share);
-    }
-
     /// Where the next `open` places the menu.
     pub fn set_placement(&mut self, placement: Placement) {
         self.placement = placement;
@@ -478,43 +428,21 @@ impl Menu {
         self.popover.is_open()
     }
 
-    /// Where the menu flows out of (its button, logical px).
-    pub fn anchor(&self) -> Frame {
-        self.popover.anchor()
-    }
-
     /// See [`Popover::top`].
     pub fn top(&self) -> Option<f32> {
         self.popover.top()
     }
 
-    /// See [`Popover::set_covered_nodes`].
-    pub fn set_covered_nodes(&mut self, ui: &mut Ui, nodes: Vec<NodeId>) {
-        self.cover_if_under.clear();
-        self.popover.set_covered_nodes(ui, nodes);
-    }
-
-    /// Glass controls whose content would show through (or over) the menu where the menu lies on
-    /// them: the ones the next `open` finds under its target fade out as the menu grows, the
-    /// others stay as they are, and the anchor itself is left alone. For a menu above a row of
-    /// controls, where which ones it reaches depends on its size and the window.
-    pub fn set_covered_if_under(&mut self, nodes: Vec<NodeId>) {
-        self.cover_if_under = nodes;
-    }
-
     /// Opens next to `anchor` (logical px, see [`Placement`]), kept inside the window.
     pub fn open(&mut self, ui: &mut Ui, config: &Config, anchor: Frame, window: Vec2, items: Vec<MenuItem>) {
-        self.close_submenu(ui, config);
+        self.close_submenu(ui);
         let root = self.popover.root();
         ui.clear_children(root);
         self.slots.clear();
         self.rows.clear();
         self.labels.clear();
-        self.destructive_rows.clear();
-        self.lit_row = None;
-        self.destructive_color = config.appearance.destructive;
         self.window = window;
-        plate(ui, root, config);
+        self.destructive_color = config.appearance.destructive;
         let mut height = 2.0 * PADDING;
         for (i, mut item) in items.into_iter().enumerate() {
             if self.slots.len() >= MAX_ITEMS {
@@ -543,30 +471,8 @@ impl Menu {
             }
         }
         .max(self.min_width);
-        let standalone = self.unjoined
-            || matches!(
-                self.placement,
-                Placement::AboveStart | Placement::AboveCentered | Placement::BelowCentered
-            );
-        self.popover.set_standalone(ui, standalone);
-        self.sub.set_standalone(ui, standalone);
-        let gap = if standalone { config.glass.menu_anchor_gap.max(0.0) } else { GAP_TO_ANCHOR };
-        let target = target_frame(self.placement, anchor, window, width, height, gap);
-        if !self.cover_if_under.is_empty() {
-            let under = std::mem::take(&mut self.cover_if_under)
-                .into_iter()
-                .filter(|&n| {
-                    let f = ui.frame(n);
-                    let touches = f.origin.x < target.origin.x + target.size.x
-                        && target.origin.x < f.origin.x + f.size.x
-                        && f.origin.y < target.origin.y + target.size.y
-                        && target.origin.y < f.origin.y + f.size.y;
-                    touches && f != anchor
-                })
-                .collect();
-            self.popover.set_covered_nodes(ui, under);
-        }
-        self.popover.open(ui, config, anchor, target);
+        let target = target_frame(self.placement, anchor, window, width, height, GAP_TO_ANCHOR);
+        self.popover.open(ui, target);
     }
 
     /// Adds one entry (caption, separator, row) to `panel`; returns the row.
@@ -617,8 +523,6 @@ impl Menu {
             let row = Widget::container().with_action(self.slot(slot)).with_radius(CAPSULE);
             if self.keeps_focus { row.keeping_focus() } else { row }
         };
-        // A destructive row is lit by red-tinted glass (see `track_hover`), not by the grey plate.
-        let container = if item.destructive { container.without_hover_fill() } else { container };
         let ink = item.destructive.then_some(Paint::Fixed(self.destructive_color));
         let row = ui.add(
             panel,
@@ -681,9 +585,7 @@ impl Menu {
         {
             w.set_paint(ink);
         }
-        if item.destructive && !item.disabled {
-            self.destructive_rows.push(row);
-        }
+
         if let Some(detail) = &item.detail {
             let label = ui.add_label(row, detail, TextStyle::Body, Style::default());
             if let Some(w) = ui.widget_mut(label) {
@@ -752,17 +654,16 @@ impl Menu {
     }
 
     /// Opens the submenu of parent row `row` beside the menu (or keeps it open).
-    fn open_submenu(&mut self, ui: &mut Ui, config: &Config, row: usize) {
+    fn open_submenu(&mut self, ui: &mut Ui, row: usize) {
         if self.open_sub.as_ref().is_some_and(|o| o.row == row) {
             return;
         }
-        self.close_submenu(ui, config);
+        self.close_submenu(ui);
         let Some((node, items)) = self.rows.get_mut(row) else { return };
         let node = *node;
         let items = std::mem::take(items);
         let panel = self.sub.root();
         ui.clear_children(panel);
-        plate(ui, panel, config);
         self.slots.truncate(self.parent_slots);
         self.labels.truncate(self.parent_labels);
         let mut height = 2.0 * PADDING;
@@ -783,87 +684,55 @@ impl Menu {
         let row_frame = ui.frame(node);
         let fits_right =
             menu.origin.x + menu.size.x + SUBMENU_GAP + SUBMENU_WIDTH + WINDOW_MARGIN <= self.window.x;
-        let (left, anchor_x) = if fits_right {
-            (menu.origin.x + menu.size.x + SUBMENU_GAP, menu.origin.x + menu.size.x - ROW_HEIGHT)
+        let left = if fits_right {
+            menu.origin.x + menu.size.x + SUBMENU_GAP
         } else {
-            (menu.origin.x - SUBMENU_GAP - SUBMENU_WIDTH, menu.origin.x)
+            menu.origin.x - SUBMENU_GAP - SUBMENU_WIDTH
         };
         let max_top = (self.window.y - height - WINDOW_MARGIN).max(WINDOW_MARGIN);
         let top = (row_frame.origin.y - PADDING).clamp(WINDOW_MARGIN, max_top);
-        // It flows out of the menu's edge beside the row.
-        let anchor = Frame::new(anchor_x, row_frame.origin.y, ROW_HEIGHT, ROW_HEIGHT);
         let target = Frame::new(left.max(WINDOW_MARGIN), top, SUBMENU_WIDTH, height);
-        self.sub.open(ui, config, anchor, target);
+        self.sub.open(ui, target);
         if let Some(w) = ui.widget_mut(node) {
             w.background = Background::Fill(Paint::Label, OPEN_ROW_HIGHLIGHT);
         }
         self.open_sub = Some(Open { row, node });
     }
 
-    fn close_submenu(&mut self, ui: &mut Ui, config: &Config) {
+    fn close_submenu(&mut self, ui: &mut Ui) {
         if let Some(open) = self.open_sub.take() {
             if let Some(w) = ui.widget_mut(open.node) {
                 w.background = Background::None;
             }
             self.slots.truncate(self.parent_slots);
             self.labels.truncate(self.parent_labels);
-            self.sub.close(ui, config);
+            self.sub.close(ui);
         }
     }
 
     /// Opens the submenu of the row under the pointer, or closes it when the pointer moved to
     /// another row; call every frame.
-    pub fn track_hover(&mut self, ui: &mut Ui, config: &Config) {
-        if !self.popover.is_open() || self.popover.phase() == Phase::Opening {
+    pub fn track_hover(&mut self, ui: &mut Ui) {
+        if !self.popover.is_open() {
             return;
         }
-        self.light_destructive_row(ui);
         let Some(hovered) = ui.hovered() else { return };
         let Some(row) = self.rows.iter().position(|(n, _)| *n == hovered) else { return };
         if self.rows[row].1.is_empty() {
-            self.close_submenu(ui, config);
+            self.close_submenu(ui);
         } else {
-            self.open_submenu(ui, config, row);
+            self.open_submenu(ui, row);
         }
     }
 
-    /// Lights the destructive row under the pointer with red-tinted glass (a lens, like the
-    /// sidebar rows' highlight): the red goes through the glass tint, never a fill.
-    fn light_destructive_row(&mut self, ui: &mut Ui) {
-        let hovered = ui.hovered().filter(|n| self.destructive_rows.contains(n));
-        if hovered == self.lit_row {
-            return;
-        }
-        let red = self.destructive_color;
-        if let Some(old) = self.lit_row.take() {
-            if let Some(w) = ui.widget_mut(old) {
-                w.background = Background::None;
-            }
-            ink_row(ui, old, red, false);
-        }
-        if let Some(new) = hovered {
-            if let Some(w) = ui.widget_mut(new) {
-                w.background = Background::TintedGlass(GlassLevel::Lens, Paint::Fixed(red));
-            }
-            ink_row(ui, new, red, true);
-        }
-        self.lit_row = hovered;
-    }
-
-    pub fn close(&mut self, ui: &mut Ui, config: &Config) {
+    pub fn close(&mut self, ui: &mut Ui) {
         // The submenu flows back with the menu, into its button.
         if self.open_sub.is_some() {
-            self.sub.close_into(ui, config, self.popover.anchor());
+            self.sub.close(ui);
         }
-        self.close_submenu(ui, config);
+        self.close_submenu(ui);
         self.slots.clear();
-        self.popover.close(ui, config);
-    }
-
-    /// Advances the drips; call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        self.popover.animate(ui, dt);
-        self.sub.animate(ui, dt);
+        self.popover.close(ui);
     }
 
     /// Whether `id` is one of this menu's rows or controls.
@@ -872,12 +741,12 @@ impl Menu {
     }
 
     /// Handles a click on one of the menu's rows: opens a submenu (`None`) or says what to do.
-    pub fn click(&mut self, ui: &mut Ui, config: &Config, id: ActionId) -> Option<MenuClick> {
+    pub fn click(&mut self, ui: &mut Ui, id: ActionId) -> Option<MenuClick> {
         let index = id.0.checked_sub(self.base)? as usize;
         match *self.slots.get(index)? {
             Slot::Run(click) => Some(click),
             Slot::Submenu(row) => {
-                self.open_submenu(ui, config, row);
+                self.open_submenu(ui, row);
                 None
             }
         }
@@ -898,28 +767,9 @@ impl Menu {
     }
 
     /// Capture aid: opens the first submenu as if its row was hovered.
-    pub fn open_first_submenu(&mut self, ui: &mut Ui, config: &Config) {
+    pub fn open_first_submenu(&mut self, ui: &mut Ui) {
         if let Some(row) = self.rows.iter().position(|(_, items)| !items.is_empty()) {
-            self.open_submenu(ui, config, row);
-        }
-    }
-}
-
-/// The ink of a destructive row: red on the plain panel, the legible label colour of red glass
-/// (`Paint::OnColor`) while the row is lit by it. The shortcut at its end is secondary text again
-/// once it is not lit.
-fn ink_row(ui: &mut Ui, row: NodeId, red: Color, lit: bool) {
-    let mut first_label = true;
-    for child in ui.children(row) {
-        let Some(w) = ui.widget_mut(child) else { continue };
-        match &w.kind {
-            WidgetKind::Icon { .. } => w.set_paint(if lit { Paint::OnColor(red) } else { Paint::Fixed(red) }),
-            WidgetKind::Label(_) if first_label => {
-                first_label = false;
-                w.set_paint(if lit { Paint::OnColor(red) } else { Paint::Fixed(red) });
-            }
-            WidgetKind::Label(_) => w.set_paint(if lit { Paint::OnColor(red) } else { Paint::Secondary }),
-            _ => {}
+            self.open_submenu(ui, row);
         }
     }
 }
@@ -967,72 +817,38 @@ mod tests {
 
     const WINDOW: Vec2 = Vec2::new(1000.0, 800.0);
 
-    /// A destructive row is red (icon and label) and lit by red-tinted glass under the pointer,
-    /// never by a fill; a normal row is neither, in glass and flat mode.
+    /// A destructive row is red (icon and label); a normal row is not.
     #[test]
-    fn a_destructive_row_is_lit_by_red_glass_not_a_fill() {
-        for flat in [false, true] {
-            let mut config = Config::default();
-            if flat {
-                config.glass.style = axion_config::GlassStyle::Flat;
-            }
-            let red = config.appearance.destructive;
-            let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
-            ui.set_viewport(WINDOW, 1.0);
-            let root = ui.add(
-                ui.root(),
-                Widget::container(),
-                Style {
-                    size: Size { width: length(WINDOW.x), height: length(WINDOW.y) },
-                    ..Default::default()
-                },
-            );
-            let mut menu = Menu::build(&mut ui, root, 17_000, Placement::BelowStart);
-            let items = vec![
-                MenuItem::new(Icon::Reload, "Reload", MenuAction::Settings),
-                MenuItem::new(Icon::Close, "Close Tab", MenuAction::Settings).destructive(),
-            ];
-            menu.open(&mut ui, &config, Frame::new(300.0, 50.0, 200.0, 40.0), WINDOW, items);
-            for _ in 0..120 {
-                menu.animate(&mut ui, 1.0 / 60.0);
-                ui.layout();
-            }
-            let rows = menu.rows.iter().map(|(n, _)| *n).collect::<Vec<_>>();
-            let center = |ui: &Ui, n: NodeId| {
-                let f = ui.frame(n);
-                f.origin + f.size / 2.0
-            };
-            let tinted = Background::TintedGlass(GlassLevel::Lens, Paint::Fixed(red));
-            // Red ink on the destructive row only.
-            let ink = |ui: &Ui, row: NodeId| {
-                ui.children(row)
-                    .into_iter()
-                    .filter_map(|n| match &ui.widget(n)?.kind {
-                        axion_ui::WidgetKind::Label(label) => Some(label.paint),
-                        axion_ui::WidgetKind::Icon { paint, .. } => Some(*paint),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-            };
-            assert!(ink(&ui, rows[1]).contains(&Paint::Fixed(red)), "flat {flat}: red ink");
-            assert!(!ink(&ui, rows[0]).contains(&Paint::Fixed(red)));
-            ui.handle(axion_ui::UiInput::PointerMove(center(&ui, rows[1])));
-            menu.track_hover(&mut ui, &config);
-            assert_eq!(ui.widget(rows[1]).map(|w| w.background), Some(tinted), "flat {flat}: lit");
-            assert!(
-                ink(&ui, rows[1]).iter().all(|p| *p == Paint::OnColor(red)),
-                "flat {flat}: legible on red"
-            );
-            assert!(ui.widget(rows[1]).is_some_and(|w| !w.hover_fill), "no grey plate on top");
-            ui.handle(axion_ui::UiInput::PointerMove(center(&ui, rows[0])));
-            menu.track_hover(&mut ui, &config);
-            assert_eq!(
-                ui.widget(rows[1]).map(|w| w.background),
-                Some(Background::None),
-                "flat {flat}: unlit"
-            );
-            assert_eq!(ui.widget(rows[0]).map(|w| w.background), Some(Background::None));
-        }
+    fn a_destructive_row_has_red_ink() {
+        let config = Config::default();
+        let red = config.appearance.destructive;
+        let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
+        ui.set_viewport(WINDOW, 1.0);
+        let root = ui.add(
+            ui.root(),
+            Widget::container(),
+            Style { size: Size { width: length(WINDOW.x), height: length(WINDOW.y) }, ..Default::default() },
+        );
+        let mut menu = Menu::build(&mut ui, root, 17_000, Placement::BelowStart);
+        let items = vec![
+            MenuItem::new(Icon::Reload, "Reload", MenuAction::Settings),
+            MenuItem::new(Icon::Close, "Close Tab", MenuAction::Settings).destructive(),
+        ];
+        menu.open(&mut ui, &config, Frame::new(300.0, 50.0, 200.0, 40.0), WINDOW, items);
+        ui.layout();
+        let rows = menu.rows.iter().map(|(n, _)| *n).collect::<Vec<_>>();
+        let ink = |ui: &Ui, row: NodeId| {
+            ui.children(row)
+                .into_iter()
+                .filter_map(|n| match &ui.widget(n)?.kind {
+                    axion_ui::WidgetKind::Label(label) => Some(label.paint),
+                    axion_ui::WidgetKind::Icon { paint, .. } => Some(*paint),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(ink(&ui, rows[1]).contains(&Paint::Fixed(red)));
+        assert!(!ink(&ui, rows[0]).contains(&Paint::Fixed(red)));
     }
 
     #[test]
@@ -1071,64 +887,5 @@ mod tests {
         let anchor = Frame::new(100.0, 200.0, 56.0, 42.0);
         let tall = target_frame(Placement::AboveStart, anchor, Vec2::new(1000.0, 300.0), 210.0, 270.0, 10.0);
         assert!(tall.origin.y >= WINDOW_MARGIN);
-    }
-
-    /// What the first scene painted right after `open` draws, as (kind, centre, half-size).
-    fn first_scene(layout: bool) -> Vec<(&'static str, Vec2, Vec2)> {
-        use axion_ui::Theme;
-        let config = Config::default();
-        let mut ui = Ui::new(Theme::new(&config, true), 1.0);
-        ui.set_viewport(WINDOW, 1.0);
-        let root = ui.add(
-            ui.root(),
-            Widget::container(),
-            Style { size: Size { width: length(WINDOW.x), height: length(WINDOW.y) }, ..Default::default() },
-        );
-        let mut menu = Menu::build(&mut ui, root, 100, Placement::Below);
-        ui.layout();
-        let anchor = Frame::new(900.0, 20.0, 40.0, 40.0);
-        let items = vec![
-            MenuItem::new(Icon::Bookmark, "Add Bookmark", MenuAction::AddBookmark),
-            MenuItem::new(Icon::Share, "Copy Link", MenuAction::CopyLink),
-            MenuItem::new(Icon::Settings, "Settings", MenuAction::Settings),
-        ];
-        menu.open(&mut ui, &config, anchor, WINDOW, items);
-        if layout {
-            ui.layout();
-        }
-        let mut layers = Vec::new();
-        ui.paint(&mut layers);
-        let mut out = Vec::new();
-        for layer in &layers {
-            match layer {
-                axion_compositor::Layer::Glass { shapes, .. } => {
-                    out.extend(shapes.iter().map(|s| ("glass", s.center, s.half_size)));
-                }
-                axion_compositor::Layer::Content(c) => {
-                    out.extend(
-                        c.quads
-                            .iter()
-                            .filter(|q| q.color[3] > 0.01)
-                            .map(|q| ("quad", q.rect.origin + q.rect.size / 2.0, q.rect.size / 2.0)),
-                    );
-                    out.extend(c.text.iter().map(|_| ("text", Vec2::ZERO, Vec2::ZERO)));
-                }
-                _ => {}
-            }
-        }
-        out
-    }
-
-    #[test]
-    fn the_first_scene_after_open_has_nothing_at_the_final_position() {
-        for layout in [true, false] {
-            for (kind, center, half) in first_scene(layout) {
-                eprintln!("layout={layout} {kind} centre={center:?} half={half:?}");
-                assert!(
-                    half.x <= 40.0 && half.y <= 40.0,
-                    "layout={layout}: {kind} already {half:?} at {center:?}"
-                );
-            }
-        }
     }
 }

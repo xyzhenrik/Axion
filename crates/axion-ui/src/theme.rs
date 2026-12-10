@@ -5,7 +5,7 @@ use axion_config::{ChromeIconWeight, Color, Config};
 
 /// How much a surface separates from what's behind it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Level {
+pub enum SurfaceLevel {
     Thin,
     Regular,
     Thick,
@@ -104,7 +104,7 @@ pub const SURFACE_SHADOW: [(f32, f32, [f32; 2]); 3] =
     [(1.0, 5.0, [0.08, 0.20]), (2.0, 10.0, [0.10, 0.26]), (3.0, 16.0, [0.12, 0.32])];
 /// Width of a card's border (logical px).
 pub const BORDER: f32 = 1.0;
-/// [`Level::Highlight`]: the label colour at this strength, over whatever it lies on.
+/// [`SurfaceLevel::Highlight`]: the label colour at this strength, over whatever it lies on.
 const HIGHLIGHT_ALPHA: f32 = 0.08;
 
 /// What `Background::Surface(level)` is painted as (see [`Theme::surface_paint`]).
@@ -212,14 +212,14 @@ impl Theme {
     /// surface colour) with a hairline border and a soft shadow. `nested` (a surface inside a
     /// surface: a card on the sidebar, a field in the bar) is an inset in the ground colour
     /// without a shadow, so it stands out from the card it lies on in both schemes.
-    pub fn surface_paint(&self, level: Level, nested: bool) -> SurfacePaint {
+    pub fn surface_paint(&self, level: SurfaceLevel, nested: bool) -> SurfacePaint {
         let i = match level {
-            Level::Thin | Level::Highlight => 0,
-            Level::Regular => 1,
-            Level::Thick => 2,
+            SurfaceLevel::Thin | SurfaceLevel::Highlight => 0,
+            SurfaceLevel::Regular => 1,
+            SurfaceLevel::Thick => 2,
         };
         let hairline = self.color(Paint::Hairline);
-        if level == Level::Highlight {
+        if level == SurfaceLevel::Highlight {
             // A highlight, not a surface: a tint of the label colour that keeps contrast.
             let label = self.color(Paint::Label);
             return SurfacePaint::plain([label[0], label[1], label[2], HIGHLIGHT_ALPHA], [0.0; 4]);
@@ -274,8 +274,8 @@ mod surface_tests {
     fn levels_map_to_ever_more_solid_cards_with_more_shadow() {
         for dark in [false, true] {
             let t = theme(dark);
-            let [thin, regular, thick] =
-                [Level::Thin, Level::Regular, Level::Thick].map(|l| t.surface_paint(l, false));
+            let [thin, regular, thick] = [SurfaceLevel::Thin, SurfaceLevel::Regular, SurfaceLevel::Thick]
+                .map(|l| t.surface_paint(l, false));
             assert!(thin.fill[3] < regular.fill[3] && regular.fill[3] < thick.fill[3]);
             assert_eq!(thick.fill[3], 1.0);
             assert!(thin.shadow[3] < regular.shadow[3] && regular.shadow[3] < thick.shadow[3]);
@@ -289,18 +289,18 @@ mod surface_tests {
     fn nested_cards_are_shadowless_insets_in_the_ground_colour() {
         for dark in [false, true] {
             let t = theme(dark);
-            let inset = t.surface_paint(Level::Thin, true);
+            let inset = t.surface_paint(SurfaceLevel::Thin, true);
             assert_eq!(inset.fill[..3], t.color(Paint::Ground)[..3]);
             assert_eq!(inset.fill[3], 1.0);
             assert_eq!(inset.shadow[3], 0.0);
-            assert_ne!(inset.fill[..3], t.surface_paint(Level::Thin, false).fill[..3]);
+            assert_ne!(inset.fill[..3], t.surface_paint(SurfaceLevel::Thin, false).fill[..3]);
         }
     }
 
     #[test]
     fn highlights_and_tinted_cards_keep_contrast() {
         let t = theme(false);
-        let highlight = t.surface_paint(Level::Highlight, true);
+        let highlight = t.surface_paint(SurfaceLevel::Highlight, true);
         assert_eq!(highlight.fill[..3], t.color(Paint::Label)[..3]);
         assert!(highlight.fill[3] < 0.15, "a faint tint of the label colour, text stays readable");
         assert_eq!(highlight.border[3], 0.0);

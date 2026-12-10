@@ -1,4 +1,4 @@
-//! A web page's `<select>` list, drawn by Axion as a glass dropdown (see `dropdown`). Off-screen
+//! A web page's `<select>` list, drawn by Axion as a dropdown (see `dropdown`). Off-screen
 //! Chromium shows no popup widgets, so `web_select.js` (injected into every frame) stops the
 //! press, reports the options and the control's box, and applies the choice when the browser
 //! sends it back. This module is both ends of that protocol on the browser's side.

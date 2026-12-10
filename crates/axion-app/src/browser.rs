@@ -10,8 +10,7 @@ use axion_accounts::{Accounts, Bases};
 use axion_compositor::Icon;
 use axion_compositor::{Compositor, ImageDraw, Layer, Rect, Scene};
 use axion_config::{
-    Action, Config, ConfigPaths, ConfigWatcher, GlassStyle, Key, Keymap, Modifiers, SidebarSlideResize,
-    TabBarStyle, ThemeMode, UiLanguage,
+    Action, Config, ConfigPaths, ConfigWatcher, Key, Keymap, Modifiers, TabBarStyle, ThemeMode, UiLanguage,
 };
 use axion_engine::cef::{CefEngine, CefOptions};
 use axion_engine::{
@@ -29,7 +28,7 @@ use winit::window::{Fullscreen, Window};
 
 use crate::accounts::{AddAccountSheet, Relaunch, SheetAction};
 use crate::avatars::{Avatars, PhotoChooser, PhotoFor};
-use crate::chrome::{Chrome, ChromeAction, MoveKey, NowPlaying, PanelItem, Section, Surface, TabItem};
+use crate::chrome::{Chrome, ChromeAction, NowPlaying, PanelItem, Section, Surface, TabItem};
 use crate::circuit_popover::CircuitPopover;
 use crate::click_probe;
 use crate::context_menu::ContextMenus;
@@ -56,7 +55,6 @@ use crate::menu::{
     ACCOUNT_MENU_BASE, MAX_ITEMS, Menu, MenuAction, MenuClick, MenuControl, MenuItem, PAGE_MENU_BASE,
     Placement,
 };
-use crate::morph::Origin;
 use crate::mpris::{Mpris, MprisCommand, Track};
 use crate::network_popover::NetworkPopover;
 use crate::now_playing::{Art, ArtStore, first_web_url};
@@ -209,8 +207,6 @@ struct SiteClick {
 /// How long a click into a site player gets to start it before we click again.
 /// How long after a pause it is checked that nothing plays again.
 const PAUSE_CHECK: Duration = Duration::from_millis(700);
-/// How soon to look at a backdrop measurement the GPU has not finished yet.
-const BACKDROP_RECHECK: Duration = Duration::from_millis(8);
 const SITE_CLICK_RETRY: Duration = Duration::from_millis(1200);
 const SITE_CLICK_TRIES: u32 = 3;
 const DAY_SECONDS: i64 = 24 * 60 * 60;
@@ -233,15 +229,7 @@ const CLEAR_HISTORY: &str = tr_mark("Clear History…");
 const CLEAR_HISTORY_CONFIRM: &str = tr_mark("Click Again to Clear");
 /// Pixels per wheel notch.
 pub(crate) const LINE_SCROLL: f32 = 100.0;
-/// Slide anchors (see `Browser::slide_anchor`): the frame's right edge or its middle stays on
-/// the page rectangle's.
-const SLIDE_ANCHOR_STILL: f32 = 1.0;
-const SLIDE_ANCHOR_CENTRED: f32 = 0.5;
 
-/// How fast the measured delay of a live-resized page's frames follows each new measurement.
-const PAGE_LAG_SMOOTHING: f32 = 0.25;
-/// Opacity below which the page's frame from before a sidebar slide is gone (see `slide_fade`).
-const SLIDE_FADE_DONE: f32 = 0.01;
 /// The chrome turns dark on pages whose colour is darker than this.
 const DARK_BELOW: f32 = 0.5;
 
@@ -309,7 +297,7 @@ pub struct Browser {
     circuit_refreshed: Instant,
     /// The tab volume slider, from the speaker in the address field.
     volume_popover: VolumePopover,
-    /// The same popover as a glass overlay over the window, for the `media_menu` key while the
+    /// The same popover as a overlay over the window, for the `media_menu` key while the
     /// address bar is hidden (page fullscreen).
     media_menu: VolumePopover,
     /// What the address field's network chip shows now.
@@ -335,7 +323,7 @@ pub struct Browser {
     restart_pill: RestartPill,
     /// The language dropdowns of Settings.
     dropdown: Dropdown,
-    /// The glass list of a web page's `<select>` and the page's request it answers.
+    /// The list of a web page's `<select>` and the page's request it answers.
     select_list: Dropdown,
     web_select: Option<(ViewId, crate::web_select::Open)>,
     updater: Updater,
@@ -402,8 +390,6 @@ pub struct Browser {
     /// The active page's last reported scroll position (CSS px).
     /// Frames saved so far by the `AXION_CAPTURE_FRAMES` debug aid.
     capture_frame: u32,
-    /// The next frame is audited for glass and glass look-alikes (`flat-audit` capture aid).
-    flat_audit: bool,
     /// Typing latency probe (`AXION_TYPE_PROBE`, see `typing_probe`).
     probe: Option<ProbeRun>,
     /// Clicks still to make into the page (`AXION_CLICK_PROBE`, see `click_probe`), and when
@@ -435,7 +421,7 @@ pub struct Browser {
     session_changed: Instant,
     settings: SettingsSheet,
     passwords: Passwords,
-    /// History and Downloads as glass sheets (`general.list_sheets`).
+    /// History and Downloads as sheets (`general.list_sheets`).
     history_sheet: crate::list_sheet::ListSheet,
     /// Reads, searches and deletes History for its sheet off the UI thread (`list_worker`).
     list_worker: Option<crate::list_worker::ListWorker>,
@@ -522,8 +508,6 @@ pub struct Browser {
     /// raised over the welcome tour while that is up).
     dropdown_below: Option<axion_ui::taffy::NodeId>,
     tab_drag: TabDrag,
-    /// Closed tabs shrinking away in the bar and the sidebar.
-    tab_close: crate::tabclose::TabClose,
     /// Capture aid (`--open=close-burst:N`): the shown tab is closed once per frame, N times.
     close_burst: u32,
     /// Right-click menus of tabs and bookmarks, and the tab (view, private) one was opened for.
@@ -533,8 +517,6 @@ pub struct Browser {
     page_context: Option<page_context::PageContext>,
     /// The view whose "Copy Image" is waiting for its picture.
     copy_image: Option<ViewId>,
-    /// The tab row the open context menu flows out of (view, private, surface).
-    context_row: Option<(ViewId, bool, crate::chrome::Surface)>,
     /// The bookmarks bar's bookmarks (id, url, title), reloaded when `bookmarks_changed`.
     bar_bookmarks: Vec<(i64, String, String)>,
     bookmarks_changed: bool,
@@ -602,10 +584,9 @@ pub struct Browser {
     tabs_changed: bool,
     layout_size: Vec2,
     capture: Option<(PathBuf, Instant)>,
-    /// The window colour around the page (`appearance.tint_from_page`), springing between
+    /// The window colour around the page (`appearance.tint_from_page`), changing between
     /// the pages' colours.
     window_tint: Option<[f32; 4]>,
-    last_tint_step: Instant,
     /// Each page's own colour (theme colour or measured once per load).
     page_colors: PageTint,
     /// The start page (`axion://home/`).
@@ -620,16 +601,12 @@ pub struct Browser {
     overview_at: Option<Instant>,
     address_at: Option<(Instant, String)>,
     open_at: Option<(Instant, String)>,
-    /// Where the next Settings or Passwords sheet comes out of (taken when it opens).
-    sheet_origin: Option<Origin>,
     /// Search engine icons being fetched for the start page (once per run).
     engine_icons: Option<std::sync::mpsc::Receiver<crate::engine_icons::EngineIcon>>,
     /// Icons of the saved logins' sites being fetched for the Passwords list.
     password_icons: Option<std::sync::mpsc::Receiver<crate::engine_icons::EngineIcon>>,
     /// SVG site icons being rewritten for the chrome's colour scheme.
     svg_icons: crate::svg_icons::SvgIcons,
-    /// The page menu row clicked last (where a sheet it opens comes out of).
-    menu_click_frame: Option<Rect>,
     /// Capture aid "sweep:X1:Y1:X2:Y2:N": the pointer moves from one point to the other in N
     /// steps, one per frame (start, end, steps, steps done).
     sweep: Option<(Vec2, Vec2, u32, u32)>,
@@ -638,25 +615,6 @@ pub struct Browser {
     wheel_frames: u32,
     /// F11 fullscreen: when the pointer resting at the top edge brings the bars back.
     fullscreen_reveal_at: Option<Instant>,
-    /// While the sidebar slides: the size the shown view was given for it (its size once the
-    /// slide settles), and a copy of its frame from before the slide (see `redraw_frame`).
-    slide_view_size: Option<(ViewId, Vec2)>,
-    slide_snapshot: Option<wgpu::Texture>,
-    /// Once the page's frame at its new size took over from its wider frame from before an
-    /// opening slide: that old layout, fading out over the new one.
-    slide_fade: Option<(wgpu::Texture, axion_physics::Animated<f32>)>,
-    /// `sidebar_slide_resize = "live"`: the width the shown page was last resized to.
-    slide_live_width: Option<f32>,
-    /// A live-resized page is drawn stretched over the rectangle until its frames have caught
-    /// up with the end of the slide.
-    live_stretch: bool,
-    /// Live resizing: the width (logical) the rectangle had in the previous frame, the sizes
-    /// the page was asked for (when, width in pixels), the width of the latest frame seen, and
-    /// the measured delay between a resize and its frame (seconds).
-    slide_prev_width: Option<f32>,
-    slide_sent: Vec<(Instant, f32)>,
-    slide_seen_width: Option<f32>,
-    page_lag: Option<f32>,
     /// `--bench-resize`: the scripted run; `AXION_RESIZE_LOG=1`: frame timings of each real
     /// resize (logged once it has been still for `RESIZE_LOG_QUIET`), and the counters both use.
     resize_bench: Option<ResizeBench>,
@@ -1030,13 +988,12 @@ impl Browser {
         let network_popover = NetworkPopover::build(&mut ui, chrome.bar_node());
         let circuit_popover = CircuitPopover::build(&mut ui, chrome.bar_node());
         let volume_popover =
-            VolumePopover::build(&mut ui, chrome.bar_node(), crate::action_ids::VOLUME_POPOVER, false);
+            VolumePopover::build(&mut ui, chrome.bar_node(), crate::action_ids::VOLUME_POPOVER);
         let ui_root = ui.root();
         let media_menu = VolumePopover::build(
             &mut ui,
             ui_root,
             crate::action_ids::VOLUME_POPOVER + crate::volume_popover::SPAN,
-            true,
         );
         let reading = reading::ReadingUi::build(&mut ui, chrome.bar_node(), &profile, &config);
         let downloads_popover = DownloadsPopover::build(&mut ui, chrome.bar_node());
@@ -1115,7 +1072,6 @@ impl Browser {
         let update_check_at = axion_update::auto_check_due(&config.updates, &axion_update::SystemClock)
             .then(|| Instant::now() + Duration::from_secs(u64::from(config.updates.startup_delay_seconds)));
         // The dragged tab's lens above the chrome, and the lock screen's alert above all.
-        let tab_close = crate::tabclose::TabClose::build(&mut ui);
         let tab_drag = TabDrag::build(&mut ui);
         let context_menus = ContextMenus::build(
             &mut ui,
@@ -1136,7 +1092,7 @@ impl Browser {
         ui.set_children(root, &planes);
         // Where the sidebar goes back to when the lock screen is gone (see `order_lock_planes`).
         let dropdown_below =
-            planes.iter().position(|&n| n == dropdown.bridge()).and_then(|i| planes.get(i + 1)).copied();
+            planes.iter().position(|&n| n == dropdown.node()).and_then(|i| planes.get(i + 1)).copied();
         let sidebar_before =
             planes.iter().position(|&n| n == chrome.sidebar_node()).and_then(|i| planes.get(i + 1)).copied();
 
@@ -1214,7 +1170,6 @@ impl Browser {
             playlist_ui,
             start_ui,
             capture_frame: 0,
-            flat_audit: false,
             probe: std::env::var("AXION_TYPE_PROBE")
                 .ok()
                 .and_then(|v| typing_probe::Spec::parse(&v))
@@ -1265,7 +1220,6 @@ impl Browser {
             overview_query: String::new(),
             last_frame: Instant::now(),
             window_tint: None,
-            last_tint_step: Instant::now(),
             page_colors: PageTint::new(dark),
             home,
             media_service,
@@ -1299,13 +1253,11 @@ impl Browser {
             sidebar_before,
             dropdown_below,
             tab_drag,
-            tab_close,
             close_burst: 0,
             context_menus,
             context_tab: None,
             page_context: None,
             copy_image: None,
-            context_row: None,
             bar_bookmarks: Vec::new(),
             bookmarks_changed: true,
             no_tabs: Tabs::default(),
@@ -1350,15 +1302,6 @@ impl Browser {
             sweep: None,
             wheel_frames: 0,
             fullscreen_reveal_at: None,
-            slide_view_size: None,
-            slide_snapshot: None,
-            slide_fade: None,
-            slide_live_width: None,
-            live_stretch: false,
-            slide_prev_width: None,
-            slide_sent: Vec::new(),
-            slide_seen_width: None,
-            page_lag: None,
             resize_bench: options.bench_resize.then(|| ResizeBench::new(options.capture_after)),
             shown_fingerprint: None,
             shown_textures: Vec::new(),
@@ -1384,11 +1327,9 @@ impl Browser {
             frame_times: FrameTimes::default(),
             perf_log,
             present_mode,
-            sheet_origin: None,
             engine_icons: None,
             password_icons: None,
             svg_icons: crate::svg_icons::SvgIcons::new(),
-            menu_click_frame: None,
             open_at: options.open.clone().filter(|_| options.capture.is_some()).map(|what| {
                 (
                     Instant::now()
@@ -1478,22 +1419,14 @@ impl Browser {
         self.resize_list_sheets(size);
         self.onboarding.resize(&mut self.ui, &self.config, size);
         let view_size = self.view_size();
-        // While the sidebar slides, the shown tab's size is managed by the slide (see
-        // `redraw_frame`); resizing it here too would make Chromium render an extra size.
-        let sliding = self.slide_view_size.map(|(view, _)| view);
-        let shown = self.display_view().filter(|v| Some(*v) != sliding);
+        let shown = self.display_view();
         if let Some(view) = shown {
             self.resize_shown_view(view, view_size);
         }
         // The overview shows every tab: they follow at once there. Elsewhere the tabs in the
         // background follow once the window is still (see `pace_page_resizes`).
-        let background: Vec<ViewId> = self
-            .tabs
-            .all()
-            .iter()
-            .map(|t| t.view)
-            .filter(|v| Some(*v) != sliding && Some(*v) != shown)
-            .collect();
+        let background: Vec<ViewId> =
+            self.tabs.all().iter().map(|t| t.view).filter(|v| Some(*v) != shown).collect();
         if self.overview.is_open() {
             for view in background {
                 self.engine.resize(view, view_size);
@@ -1630,16 +1563,11 @@ impl Browser {
             self.playlist.pending.remove(&view);
         }
         let previous = self.tabs.active().map(|t| t.view);
-        if self.config.tabs.close_animation
-            && let Some(tab) = self.tabs.all().get(index)
+        if let Some(tab) = self.tabs.all().get(index)
+            && self.config.tabs.keep_width_while_closing
+            && !tab.pinned
         {
-            // The tab shrinks away in the bar and the sidebar (see `tabclose`); the model and
-            // the page switch below do not wait for it.
-            let label = if tab.url.is_empty() { tab.label() } else { crate::url::display_host(&tab.url) };
-            self.tab_close.begin(tab.view, &tab.url, label);
-            if self.config.tabs.keep_width_while_closing && !tab.pinned {
-                self.chrome.hold_tab_widths(&self.ui, self.pointer);
-            }
+            self.chrome.hold_tab_widths(&self.ui, self.pointer);
         }
         let Some(tab) = self.tabs.remove(index) else { return };
         self.engine.close_view(tab.view);
@@ -1876,9 +1804,9 @@ impl Browser {
                 if self.settings.is_open() {
                     self.close_settings();
                 } else {
-                    self.menu.close(&mut self.ui, &self.config);
-                    self.shields_popover.close(&mut self.ui, &self.config);
-                    self.account_menu.close(&mut self.ui, &self.config);
+                    self.menu.close(&mut self.ui);
+                    self.shields_popover.close(&mut self.ui);
+                    self.account_menu.close(&mut self.ui);
                     self.settings.set_account(self.account_info());
                     self.sync_about();
                     self.settings.set_memory_used(self.memory.used());
@@ -1886,11 +1814,8 @@ impl Browser {
                     self.settings.set_default_browser(self.default_browser_view());
                     self.start_default_browser_check();
                     let window = self.logical_size();
-                    // Out of what it was opened from (the address field by default).
-                    let fallback = self.address_origin();
-                    let origin = self.sheet_origin.take().unwrap_or(fallback);
                     self.push_network_state();
-                    self.settings.open(&mut self.ui, &self.config, &self.keymap, window, origin, fallback);
+                    self.settings.open(&mut self.ui, &self.config, &self.keymap, window);
                     if self.settings.category() == Category::Data {
                         self.settings_outcome(Outcome::DataPage);
                     }
@@ -2060,7 +1985,7 @@ impl Browser {
         } else {
             self.page_rect()
         };
-        let events = self.lock_screen.show_alert_over(&mut self.ui, &self.config, page);
+        let events = self.lock_screen.show_alert_over(&mut self.ui, page);
         self.handle_ui_events(events);
     }
 
@@ -2099,13 +2024,13 @@ impl Browser {
 
     fn toggle_account_menu(&mut self) {
         if self.account_menu.is_open() {
-            self.account_menu.close(&mut self.ui, &self.config);
+            self.account_menu.close(&mut self.ui);
             return;
         }
-        self.menu.close(&mut self.ui, &self.config);
-        self.shields_popover.close(&mut self.ui, &self.config);
-        self.downloads_popover.close(&mut self.ui, &self.config);
-        self.extensions_popover.close(&mut self.ui, &self.config);
+        self.menu.close(&mut self.ui);
+        self.shields_popover.close(&mut self.ui);
+        self.downloads_popover.close(&mut self.ui);
+        self.extensions_popover.close(&mut self.ui);
         // The actions below the list must fit in the menu.
         let shown = MAX_ITEMS - 3;
         let mut items: Vec<MenuItem> = self
@@ -2142,7 +2067,7 @@ impl Browser {
     }
 
     fn open_add_account(&mut self) {
-        self.account_menu.close(&mut self.ui, &self.config);
+        self.account_menu.close(&mut self.ui);
         if self.settings.is_open() {
             self.close_settings();
         }
@@ -2150,7 +2075,7 @@ impl Browser {
             self.engine.set_focus(view, false);
         }
         self.new_account_photo = None;
-        let events = self.add_account.open(&mut self.ui, &self.config);
+        let events = self.add_account.open(&mut self.ui);
         self.handle_ui_events(events);
     }
 
@@ -2185,16 +2110,12 @@ impl Browser {
     }
 
     fn open_account_settings(&mut self) {
-        self.account_menu.close(&mut self.ui, &self.config);
+        self.account_menu.close(&mut self.ui);
         self.settings.set_category(Category::Account);
         if self.settings.is_open() {
             self.settings.set_account(self.account_info());
             self.refresh_settings();
         } else {
-            // Out of the account button the account menu came from.
-            let account = self.chrome.account_frame(&self.ui);
-            self.sheet_origin =
-                Some(Origin { plane: self.chrome.sidebar_node(), point: account.center(), control: account });
             self.run(Action::OpenSettings);
         }
     }
@@ -2592,19 +2513,10 @@ impl Browser {
         if self.settings.is_open() {
             self.close_settings();
         }
-        self.shields_popover.close(&mut self.ui, &self.config);
+        self.shields_popover.close(&mut self.ui);
         let window = self.logical_size();
-        let fallback = self.address_origin();
-        let origin = self.sheet_origin.take().unwrap_or(fallback);
-        let outcome = self.passwords.open(&mut self.ui, &self.config, window, origin, fallback);
+        let outcome = self.passwords.open(&mut self.ui, &self.config, window);
         self.passwords_outcome(outcome);
-    }
-
-    /// The address field, where sheets come from by default (keyboard shortcuts) and drain
-    /// back into when their own origin is gone.
-    fn address_origin(&self) -> Origin {
-        let address = self.chrome.address_frame(&self.ui);
-        Origin { plane: self.chrome.bar_node(), point: address.center(), control: address }
     }
 
     /// A language dropdown of Settings opens below its button.
@@ -2628,7 +2540,7 @@ impl Browser {
 
     /// Enter in a dropdown: the highlighted choice, as if its row was clicked.
     fn dropdown_choose(&mut self, id: axion_ui::ActionId) {
-        self.dropdown.close(&mut self.ui, &self.config);
+        self.dropdown.close(&mut self.ui);
         let Some(action) = SettingsAction::from_id(id) else { return };
         let outcome = self.settings.action(&mut self.ui, action, &mut self.config, &self.keymap);
         self.settings_outcome(outcome);
@@ -2636,15 +2548,13 @@ impl Browser {
 
     /// Closes Settings: it drains back into where it came from.
     fn close_settings(&mut self) {
-        let fallback = self.address_origin();
-        self.dropdown.close(&mut self.ui, &self.config);
-        self.settings.close(&mut self.ui, &self.config, fallback);
+        self.dropdown.close(&mut self.ui);
+        self.settings.close(&mut self.ui);
     }
 
     /// Closes Passwords: it drains back into where it came from.
     fn close_passwords(&mut self) {
-        let fallback = self.address_origin();
-        self.passwords.close(&mut self.ui, &self.config, fallback);
+        self.passwords.close(&mut self.ui);
     }
 
     /// Capture aid: one log line per video Axion has state for.
@@ -2696,7 +2606,7 @@ impl Browser {
         });
     }
 
-    /// Keeps the Now Playing card clear of the account menu: as the menu's glass grows upwards
+    /// Keeps the Now Playing card clear of the account menu: as the menu grows upwards
     /// from the account button the card is lifted by as much.
     fn sync_now_playing_lift(&mut self) {
         let account = self.chrome.account_frame(&self.ui).origin.y;
@@ -2973,7 +2883,7 @@ impl Browser {
             (frame.texture.create_view(&Default::default()), size)
         });
         if let Some(pip) = &mut self.doc_pip {
-            pip.render(picture, &self.config);
+            pip.render(picture);
         }
     }
 
@@ -3128,7 +3038,7 @@ impl Browser {
     /// Whole-page fullscreen (F11): the window goes fullscreen and Axion's chrome gives way
     /// to the page; the page's own element fullscreen (video) is separate and keeps working.
     fn set_presentation(&mut self, on: bool) {
-        if !self.chrome.set_presentation(on, &self.config) {
+        if !self.chrome.set_presentation(on) {
             return;
         }
         self.fullscreen_reveal_at = None;
@@ -3155,7 +3065,7 @@ impl Browser {
         if !self.fullscreen_reveal_wanted() {
             self.fullscreen_reveal_at = None;
             if self.chrome.fullscreen_revealed() {
-                self.chrome.set_fullscreen_reveal(false, &self.config);
+                self.chrome.set_fullscreen_reveal(false);
             }
             return;
         }
@@ -3164,7 +3074,7 @@ impl Browser {
             let below = p.y > self.chrome.revealed_bottom(&self.ui) + layout.margin;
             let busy = self.ui.focused().is_some() || (self.tooltips_blocked() && !self.find.is_open());
             if below && !busy {
-                self.chrome.set_fullscreen_reveal(false, &self.config);
+                self.chrome.set_fullscreen_reveal(false);
             }
             return;
         }
@@ -3214,7 +3124,7 @@ impl Browser {
             page_url: &page_url,
         };
         self.player.update(&mut self.ui, &self.config, &cx, dt);
-        // The pointer hides with fullscreen controls that faded out, and is back when they return
+        // The pointer hides with fullscreen controls that hid, and is back when they return
         // or the fullscreen ends: update it on that change, not only on the next pointer event.
         let pointer_hidden = self.player.mode() == PlayerMode::Fullscreen && !self.player.is_shown();
         if pointer_hidden != self.player_pointer_hidden {
@@ -3466,9 +3376,9 @@ impl Browser {
         }
         std::mem::swap(&mut self.tabs, &mut self.parked);
         self.private_mode = !self.private_mode;
-        self.menu.close(&mut self.ui, &self.config);
-        self.shields_popover.close(&mut self.ui, &self.config);
-        self.suggestions.hide(&mut self.ui, &self.config);
+        self.menu.close(&mut self.ui);
+        self.shields_popover.close(&mut self.ui);
+        self.suggestions.hide(&mut self.ui);
         if self.tabs.is_empty() && self.overview.is_open() && !self.private_mode {
             // Normal tabs all closed in the overview: it makes one when it is left.
         } else if self.tabs.is_empty() {
@@ -3507,7 +3417,7 @@ impl Browser {
                 self.close_popups();
             }
         }
-        let radius = self.config.effective_layout().page_corner_radius;
+        let radius = self.config.layout.page_corner_radius;
         self.lock_screen.show(&mut self.ui, page, radius);
         self.order_lock_planes(locked);
         self.tabs_changed = true;
@@ -3594,9 +3504,8 @@ impl Browser {
         }
         self.chrome.set_editing(&mut self.ui, false);
         let window = self.logical_size();
-        let page = self.page_rect();
         let tabs = if self.is_locked() { &self.no_tabs } else { &self.tabs };
-        let events = self.overview.open(&mut self.ui, tabs, &self.favicons, &self.config, window, page);
+        let events = self.overview.open(&mut self.ui, tabs, &self.favicons, window);
         self.overview_query.clear();
         self.handle_ui_events(events);
         self.sync_overview_mode();
@@ -3621,9 +3530,7 @@ impl Browser {
             index
         };
         self.select_tab(index);
-        let page = self.page_rect();
-        let events =
-            self.overview.close(&mut self.ui, &self.tabs, &self.config, self.tabs.active_index(), page);
+        let events = self.overview.close(&mut self.ui);
         self.handle_ui_events(events);
         if let Some(view) = self.active_view() {
             self.engine.set_focus(view, true);
@@ -3635,11 +3542,6 @@ impl Browser {
             OverviewAction::Select(i) => self.close_overview(i),
             OverviewAction::Done => self.close_overview(self.tabs.active_index()),
             OverviewAction::Close(i) if !self.is_locked() => {
-                if self.config.tabs.close_animation
-                    && let Some(view) = self.tabs.all().get(i).map(|t| t.view)
-                {
-                    self.overview.begin_close(&mut self.ui, view, &self.config);
-                }
                 if self.tabs.len() == 1 && !self.private_mode {
                     // The only tab: no new one until the overview is left.
                     self.close_last_tab_quietly(i);
@@ -3835,7 +3737,7 @@ impl Browser {
 
     fn open_page_menu(&mut self) {
         if self.menu.is_open() {
-            self.menu.close(&mut self.ui, &self.config);
+            self.menu.close(&mut self.ui);
             return;
         }
         let Some(tab) = self.tabs.active() else { return };
@@ -3913,7 +3815,7 @@ impl Browser {
             items.len() - 1,
             MenuItem::new(Icon::Info, tr("Check for Updates…"), MenuAction::CheckForUpdates),
         );
-        self.account_menu.close(&mut self.ui, &self.config);
+        self.account_menu.close(&mut self.ui);
         let anchor = self.chrome.page_menu_frame(&self.ui);
         let window = self.logical_size();
         self.menu.open(&mut self.ui, &self.config, anchor, window, items);
@@ -3922,10 +3824,10 @@ impl Browser {
     // ---- command palette ----
 
     fn open_palette(&mut self) {
-        self.reading.close_popovers(&mut self.ui, &self.config);
-        self.menu.close(&mut self.ui, &self.config);
-        self.account_menu.close(&mut self.ui, &self.config);
-        self.suggestions.hide(&mut self.ui, &self.config);
+        self.reading.close_popovers(&mut self.ui);
+        self.menu.close(&mut self.ui);
+        self.account_menu.close(&mut self.ui);
+        self.suggestions.hide(&mut self.ui);
         let anchor = self.chrome.address_frame(&self.ui);
         let width = self.logical_size().x;
         let top = self.page_rect().origin.y;
@@ -3938,7 +3840,7 @@ impl Browser {
         if !self.palette.is_open() {
             return;
         }
-        self.palette.close(&mut self.ui, &self.config);
+        self.palette.close(&mut self.ui);
         if self.ui.focused() == Some(self.palette.field()) {
             let events = self.ui.blur();
             self.handle_ui_events(events);
@@ -3966,7 +3868,7 @@ impl Browser {
         if self.overview.is_open() {
             return;
         }
-        self.menu.close(&mut self.ui, &self.config);
+        self.menu.close(&mut self.ui);
         let anchor = self.chrome.address_frame(&self.ui);
         let width = self.logical_size().x;
         let top = self.page_rect().origin.y;
@@ -3979,7 +3881,7 @@ impl Browser {
         if !self.find.is_open() {
             return;
         }
-        self.find.close(&mut self.ui, &self.config, &mut self.engine);
+        self.find.close(&mut self.ui, &mut self.engine);
         if self.ui.focused() == Some(self.find.field()) {
             let events = self.ui.blur();
             self.handle_ui_events(events);
@@ -4146,49 +4048,39 @@ impl Browser {
             MenuAction::Zoom => {}
             MenuAction::HardReload => self.run(Action::HardReload),
             MenuAction::DevTools => {
-                self.menu.close(&mut self.ui, &self.config);
+                self.menu.close(&mut self.ui);
                 self.run(Action::DevTools);
             }
             MenuAction::FindOnPage => {
-                self.menu.close(&mut self.ui, &self.config);
+                self.menu.close(&mut self.ui);
                 self.run(Action::Find);
             }
             MenuAction::Reader => {
-                self.menu.close(&mut self.ui, &self.config);
+                self.menu.close(&mut self.ui);
                 self.reader_menu_toggle();
             }
             MenuAction::ReaderOptions => {
-                self.menu.close(&mut self.ui, &self.config);
+                self.menu.close(&mut self.ui);
                 self.close_popups();
                 self.open_reader_popover();
             }
             MenuAction::NewWindow => {
-                self.menu.close(&mut self.ui, &self.config);
+                self.menu.close(&mut self.ui);
                 self.run(Action::NewWindow);
             }
             MenuAction::Print => {
-                self.menu.close(&mut self.ui, &self.config);
+                self.menu.close(&mut self.ui);
                 self.run(Action::Print);
             }
             MenuAction::Screenshot => {
-                self.menu.close(&mut self.ui, &self.config);
+                self.menu.close(&mut self.ui);
                 self.run(Action::Screenshot);
             }
             MenuAction::Settings => {
-                // Out of the menu's Settings row (the menu's glass lies in the bar's plane).
-                // The menu is gone by the time Settings closes, so it drains into the address
-                // field, the basin the menu came from.
-                let row = self.menu_click_frame.unwrap_or_else(|| self.menu.anchor());
-                self.sheet_origin =
-                    Some(Origin { plane: self.chrome.bar_node(), point: row.center(), control: row });
                 self.run(Action::OpenSettings);
             }
             MenuAction::CheckForUpdates => {
-                // Out of the menu's row, like Settings.
-                let row = self.menu_click_frame.unwrap_or_else(|| self.menu.anchor());
-                self.sheet_origin =
-                    Some(Origin { plane: self.chrome.bar_node(), point: row.center(), control: row });
-                self.menu.close(&mut self.ui, &self.config);
+                self.menu.close(&mut self.ui);
                 self.open_about(true);
             }
             MenuAction::SwitchAccount(_)
@@ -4221,15 +4113,15 @@ impl Browser {
     /// Capture aid: closes every menu, popover and sheet at once (with `--lead` or
     /// `AXION_CAPTURE_FRAMES` it shows them on their way out).
     fn close_popups(&mut self) {
-        self.menu.close(&mut self.ui, &self.config);
-        self.context_menus.close(&mut self.ui, &self.config);
-        self.account_menu.close(&mut self.ui, &self.config);
-        self.shields_popover.close(&mut self.ui, &self.config);
-        self.reading.close_popovers(&mut self.ui, &self.config);
-        self.downloads_popover.close(&mut self.ui, &self.config);
-        self.extensions_popover.close(&mut self.ui, &self.config);
-        self.permissions.capture.close(&mut self.ui, &self.config);
-        self.suggestions.hide(&mut self.ui, &self.config);
+        self.menu.close(&mut self.ui);
+        self.context_menus.close(&mut self.ui);
+        self.account_menu.close(&mut self.ui);
+        self.shields_popover.close(&mut self.ui);
+        self.reading.close_popovers(&mut self.ui);
+        self.downloads_popover.close(&mut self.ui);
+        self.extensions_popover.close(&mut self.ui);
+        self.permissions.capture.close(&mut self.ui);
+        self.suggestions.hide(&mut self.ui);
         self.passwords.hide_prompt(None, false);
         if self.settings.is_open() {
             self.close_settings();
@@ -4256,7 +4148,7 @@ impl Browser {
     }
 
     /// A dragged tab was let go.
-    fn tab_dropped(&mut self, item: TabItem, target: Option<Target>, lens: Option<Vec2>) {
+    fn tab_dropped(&mut self, item: TabItem, target: Option<Target>) {
         // Rows are rebuilt from the tabs either way (the drag only moved them for show).
         self.tabs_changed = true;
         let Some(target) = target else { return };
@@ -4274,11 +4166,7 @@ impl Browser {
                 }
             }
             TabDrop::Reopen => {
-                if let Some(view) = self.move_to_other_group(item.private, from, target.index)
-                    && let Some(at) = lens
-                {
-                    self.tab_drag.land(MoveKey::Tab(view, Surface::Sidebar), at);
-                }
+                self.move_to_other_group(item.private, from, target.index);
             }
             TabDrop::NeedsUnlock => {
                 // Into locked private tabs: once the password is entered.
@@ -4326,9 +4214,9 @@ impl Browser {
     }
 
     /// The drag's per-frame step before layout (the slot follows the pointer).
-    fn update_tab_drag(&mut self, dt: f32) {
+    fn update_tab_drag(&mut self) {
         self.connect_drag_out();
-        self.tab_drag.update(&mut self.ui, &mut self.chrome, &self.config, dt);
+        self.tab_drag.update(&mut self.ui, &mut self.chrome);
         // Tabs held at their widths after a close are free once the pointer leaves the bar (they
         // slide to their widths), and at once when a drag starts.
         if self.chrome.tab_widths_held() {
@@ -4347,32 +4235,16 @@ impl Browser {
         }
     }
 
-    /// Before the chrome is rebuilt after tabs were closed: their nodes leave the old tree as
-    /// ghosts that shrink away, and the remaining tabs are noted where they are drawn, to slide
-    /// into the gap. Not while the overview covers the bars (it animates its own cards).
-    fn start_close_animations(&mut self) {
-        if !self.tab_close.has_pending() {
-            return;
-        }
-        if !self.config.tabs.close_animation || self.overview.is_open() {
-            self.tab_close.discard_pending();
-            return;
-        }
-        let window = self.logical_size();
-        self.tab_close.adopt(&mut self.ui, &mut self.chrome, &self.favicons, &self.config, window);
-        self.tab_drag.remember_rows(&self.ui, &self.chrome, &self.config);
-    }
-
     fn toggle_shields_popover(&mut self) {
         if self.shields_popover.is_open() {
-            self.shields_popover.close(&mut self.ui, &self.config);
+            self.shields_popover.close(&mut self.ui);
             return;
         }
-        self.menu.close(&mut self.ui, &self.config);
+        self.menu.close(&mut self.ui);
         let Some(info) = self.shields_info() else { return };
         let anchor = self.chrome.shield_frame(&self.ui);
         let width = self.logical_size().x;
-        self.shields_popover.open(&mut self.ui, &self.config, anchor, width, &info);
+        self.shields_popover.open(&mut self.ui, anchor, width, &info);
     }
 
     /// Sets the active page's site level and reloads it, so the change shows at once.
@@ -4405,7 +4277,7 @@ impl Browser {
         if let Some(info) = self.shields_info() {
             let anchor = self.chrome.shield_frame(&self.ui);
             let width = self.logical_size().x;
-            self.shields_popover.update(&mut self.ui, &self.config, anchor, width, &info);
+            self.shields_popover.update(&mut self.ui, anchor, width, &info);
         }
     }
 
@@ -4517,7 +4389,7 @@ impl Browser {
 
     fn navigate_to(&mut self, url: String) {
         self.close_playlist();
-        self.suggestions.hide(&mut self.ui, &self.config);
+        self.suggestions.hide(&mut self.ui);
         if let Some(tab) = self.tabs.active_mut() {
             tab.url.clone_from(&url);
             let view = tab.view;
@@ -4566,14 +4438,14 @@ impl Browser {
                         && crate::playlist_page::PageAction::from_id(action).is_some() =>
                 {
                     if let Some(action) = crate::playlist_page::PageAction::from_id(action) {
-                        self.playlist_ui.page.menu().close(&mut self.ui, &self.config);
+                        self.playlist_ui.page.menu().close(&mut self.ui);
                         self.playlist_action(action);
                     }
                 }
                 UiEvent::Clicked { action, .. } if self.playlist_ui.page.menu().owns(action) => {
-                    let click = self.playlist_ui.page.menu().click(&mut self.ui, &self.config, action);
+                    let click = self.playlist_ui.page.menu().click(&mut self.ui, action);
                     if let Some(MenuClick { action: MenuAction::Playlist(command), .. }) = click {
-                        self.playlist_ui.page.menu().close(&mut self.ui, &self.config);
+                        self.playlist_ui.page.menu().close(&mut self.ui);
                         self.playlist_command(command);
                     }
                 }
@@ -4664,7 +4536,7 @@ impl Browser {
                 UiEvent::Clicked { action, .. } if SettingsAction::from_id(action).is_some() => {
                     if self.dropdown.owns(action) {
                         // A row of a language dropdown: the list closes, the choice runs as the pill's did.
-                        self.dropdown.close(&mut self.ui, &self.config);
+                        self.dropdown.close(&mut self.ui);
                     }
                     let Some(action) = SettingsAction::from_id(action) else { continue };
                     // The backdrop's "close" also fires for clicks on the sheet's background.
@@ -4725,7 +4597,7 @@ impl Browser {
                         // A tab waiting to move into the private ones stays where it is.
                         self.pending_move = None;
                     }
-                    let events = self.lock_screen.action(&mut self.ui, &self.config, action);
+                    let events = self.lock_screen.action(&mut self.ui, action);
                     self.handle_ui_events(events);
                 }
                 UiEvent::Submitted { node, .. } if node == self.lock_screen.field() => self.try_unlock(),
@@ -4803,28 +4675,25 @@ impl Browser {
                     self.toast_secondary()
                 }
                 UiEvent::Clicked { action, .. } if self.account_menu.owns(action) => {
-                    if let Some(click) = self.account_menu.click(&mut self.ui, &self.config, action) {
+                    if let Some(click) = self.account_menu.click(&mut self.ui, action) {
                         if !click.keep_open {
-                            self.account_menu.close(&mut self.ui, &self.config);
+                            self.account_menu.close(&mut self.ui);
                         }
                         self.menu_action(click.action);
                     }
                 }
                 UiEvent::Clicked { action, .. } if self.context_menus.owns(action) => {
-                    if let Some(click) = self.context_menus.click(&mut self.ui, &self.config, action) {
+                    if let Some(click) = self.context_menus.click(&mut self.ui, action) {
                         if !click.keep_open {
-                            self.context_menus.close(&mut self.ui, &self.config);
+                            self.context_menus.close(&mut self.ui);
                         }
                         self.menu_action(click.action);
                     }
                 }
-                UiEvent::Clicked { action, node } if self.menu.owns(action) => {
-                    self.menu_click_frame = Some(self.ui.frame(node));
-                    if let Some(MenuClick { action, keep_open }) =
-                        self.menu.click(&mut self.ui, &self.config, action)
-                    {
+                UiEvent::Clicked { action, .. } if self.menu.owns(action) => {
+                    if let Some(MenuClick { action, keep_open }) = self.menu.click(&mut self.ui, action) {
                         if !keep_open {
-                            self.menu.close(&mut self.ui, &self.config);
+                            self.menu.close(&mut self.ui);
                         }
                         self.menu_action(action);
                     }
@@ -4836,7 +4705,7 @@ impl Browser {
                             self.downloads.row_button(List::Popover, i, k, &mut self.engine);
                         }
                         Some(DownloadsAction::ShowAll) => {
-                            self.downloads_popover.close(&mut self.ui, &self.config);
+                            self.downloads_popover.close(&mut self.ui);
                             self.show_all_downloads();
                         }
                         None => {}
@@ -4864,15 +4733,9 @@ impl Browser {
                     match self.shields_popover.action(action) {
                         Some(PopoverAction::SetLevel(level)) => self.set_shields_level(level),
                         Some(PopoverAction::OpenSettings) => {
-                            self.shields_popover.close(&mut self.ui, &self.config);
+                            self.shields_popover.close(&mut self.ui);
                             self.settings.set_category(Category::Shields);
                             if !self.settings.is_open() {
-                                let shield = self.chrome.shield_frame(&self.ui);
-                                self.sheet_origin = Some(Origin {
-                                    plane: self.chrome.bar_node(),
-                                    point: shield.center(),
-                                    control: shield,
-                                });
                                 self.run(Action::OpenSettings);
                             }
                         }
@@ -4906,7 +4769,7 @@ impl Browser {
                         self.navigate_to(url);
                     }
                 }
-                UiEvent::Clicked { action, node } => match ChromeAction::from_id(action) {
+                UiEvent::Clicked { action, .. } => match ChromeAction::from_id(action) {
                     Some(ChromeAction::ToggleSidebar) => self.run(Action::ToggleSidebar),
                     Some(ChromeAction::Back) => self.run(Action::Back),
                     Some(ChromeAction::Forward) => self.run(Action::Forward),
@@ -4952,17 +4815,9 @@ impl Browser {
                     Some(ChromeAction::PageMenu) => self.open_page_menu(),
                     Some(ChromeAction::Bookmarks) => self.show_panel(Panel::Bookmarks),
                     Some(ChromeAction::History) => {
-                        self.sheet_from_row(node);
                         self.show_list(crate::list_sheet::SheetKind::History);
                     }
                     Some(ChromeAction::Passwords) => {
-                        // The sheet comes out of the row (the sidebar is too big an origin).
-                        let row = self.ui.frame(node);
-                        self.sheet_origin = Some(Origin {
-                            plane: self.chrome.sidebar_node(),
-                            point: row.center(),
-                            control: row,
-                        });
                         self.open_passwords();
                     }
                     Some(ChromeAction::Account) => self.toggle_account_menu(),
@@ -4977,7 +4832,6 @@ impl Browser {
                     Some(ChromeAction::ClearPanel) => self.clear_panel(),
                     Some(ChromeAction::DeletePanelItem(i)) => self.delete_panel_item(i),
                     Some(ChromeAction::Downloads) => {
-                        self.sheet_from_row(node);
                         self.show_list(crate::list_sheet::SheetKind::Downloads);
                     }
                     Some(ChromeAction::Playlist) => {
@@ -5059,14 +4913,14 @@ impl Browser {
                     }
                 }
                 UiEvent::Cancelled { .. } => {
-                    self.suggestions.hide(&mut self.ui, &self.config);
+                    self.suggestions.hide(&mut self.ui);
                     self.chrome.set_editing(&mut self.ui, false);
                     if let Some(view) = self.active_view() {
                         self.engine.set_focus(view, true);
                     }
                 }
                 UiEvent::FocusChanged { node: None } => {
-                    self.suggestions.hide(&mut self.ui, &self.config);
+                    self.suggestions.hide(&mut self.ui);
                     self.chrome.set_editing(&mut self.ui, false);
                     self.tabs_changed = true;
                 }
@@ -6028,7 +5882,7 @@ impl Browser {
         }
     }
 
-    /// A short glass notification out of the share button (the address field when the
+    /// A short notification out of the share button (the address field when the
     /// button is hidden, e.g. in a narrow window), over the page or the Home page alike.
     fn show_toast(&mut self, icon: Icon, text: &str) {
         let mut anchor = self.chrome.share_frame(&self.ui);
@@ -6090,12 +5944,12 @@ impl Browser {
     /// Opens or closes the extensions popover (the toolbar's puzzle piece).
     fn toggle_extensions_popover(&mut self) {
         if self.extensions_popover.is_open() {
-            self.extensions_popover.close(&mut self.ui, &self.config);
+            self.extensions_popover.close(&mut self.ui);
             return;
         }
-        self.shields_popover.close(&mut self.ui, &self.config);
-        self.downloads_popover.close(&mut self.ui, &self.config);
-        self.menu.close(&mut self.ui, &self.config);
+        self.shields_popover.close(&mut self.ui);
+        self.downloads_popover.close(&mut self.ui);
+        self.menu.close(&mut self.ui);
         self.extensions_confirm_remove = false;
         if self.extensions_details.as_ref().is_some_and(|id| self.extensions.get(id).is_none()) {
             self.extensions_details = None;
@@ -6137,7 +5991,7 @@ impl Browser {
         };
         let anchor = self.chrome.extensions_frame(&self.ui);
         let width = self.logical_size().x;
-        self.extensions_popover.open(&mut self.ui, &self.config, anchor, width, &content);
+        self.extensions_popover.open(&mut self.ui, anchor, width, &content);
     }
 
     fn extensions_action(&mut self, action: ExtensionsAction) {
@@ -6189,7 +6043,7 @@ impl Browser {
                     page.as_ref().map(|p| crate::extensions::page_url(&e.id, p))
                 });
                 if let Some(url) = page {
-                    self.extensions_popover.close(&mut self.ui, &self.config);
+                    self.extensions_popover.close(&mut self.ui);
                     if let Err(e) = self.open_tab(&url, true) {
                         tracing::warn!("opening the extension page failed: {e}");
                     }
@@ -6270,9 +6124,9 @@ impl Browser {
             }
             Event::StoreReady => {
                 // The question comes up under the extensions button, whatever else was open.
-                self.shields_popover.close(&mut self.ui, &self.config);
-                self.downloads_popover.close(&mut self.ui, &self.config);
-                self.menu.close(&mut self.ui, &self.config);
+                self.shields_popover.close(&mut self.ui);
+                self.downloads_popover.close(&mut self.ui);
+                self.menu.close(&mut self.ui);
                 self.extensions_confirm_remove = false;
                 self.open_extensions_popover();
             }
@@ -6315,9 +6169,9 @@ impl Browser {
                 if self.extensions.get(&id).is_some() {
                     self.extensions_details = Some(id);
                     self.extensions_confirm_remove = false;
-                    self.shields_popover.close(&mut self.ui, &self.config);
-                    self.downloads_popover.close(&mut self.ui, &self.config);
-                    self.menu.close(&mut self.ui, &self.config);
+                    self.shields_popover.close(&mut self.ui);
+                    self.downloads_popover.close(&mut self.ui);
+                    self.menu.close(&mut self.ui);
                     self.open_extensions_popover();
                 }
             }
@@ -6351,11 +6205,11 @@ impl Browser {
 
     fn toggle_downloads_popover(&mut self) {
         if self.downloads_popover.is_open() {
-            self.downloads_popover.close(&mut self.ui, &self.config);
+            self.downloads_popover.close(&mut self.ui);
         } else {
-            self.shields_popover.close(&mut self.ui, &self.config);
-            self.extensions_popover.close(&mut self.ui, &self.config);
-            self.menu.close(&mut self.ui, &self.config);
+            self.shields_popover.close(&mut self.ui);
+            self.extensions_popover.close(&mut self.ui);
+            self.menu.close(&mut self.ui);
             self.open_downloads_popover();
         }
     }
@@ -6366,18 +6220,12 @@ impl Browser {
         let items = self.downloads.items(List::Popover, self.store.as_ref(), &self.config, unix_now(), limit);
         let anchor = self.chrome.downloads_frame(&self.ui);
         let width = self.logical_size().x;
-        self.downloads_popover.open(&mut self.ui, &self.config, anchor, width, &items, &self.favicons);
+        self.downloads_popover.open(&mut self.ui, anchor, width, &items, &self.favicons);
     }
 
     /// The full Downloads list in the sidebar (opening the sidebar if needed).
     fn show_all_downloads(&mut self) {
         if self.config.general.list_sheets {
-            // Out of the toolbar's download button.
-            let button = self.chrome.downloads_frame(&self.ui);
-            if button.size.x > 0.0 {
-                self.sheet_origin =
-                    Some(Origin { plane: self.chrome.bar_node(), point: button.center(), control: button });
-            }
             self.show_list(crate::list_sheet::SheetKind::Downloads);
             return;
         }
@@ -6527,7 +6375,7 @@ impl Browser {
         match self.updater.current_alert() {
             Some(view) => {
                 self.restart.alert_open = false;
-                self.update_alert.show(&mut self.ui, &self.config, view);
+                self.update_alert.show(&mut self.ui, view);
             }
             // The restart notice and the confirmations are not the updater's to close.
             None if self.restart.alert_open || self.gpu_confirm || self.sheet_delete_confirm.is_some() => {}
@@ -6535,7 +6383,7 @@ impl Browser {
         }
     }
 
-    /// "Update": asks first (glass alert); a package-managed install just opens the page.
+    /// "Update": asks first (alert); a package-managed install just opens the page.
     fn request_update_install(&mut self) {
         if self.updater.mode() == InstallMode::Other {
             self.open_release_page();
@@ -6543,7 +6391,7 @@ impl Browser {
         }
         if let Some(view) = self.updater.prepare_install() {
             self.restart.alert_open = false;
-            self.update_alert.show(&mut self.ui, &self.config, view);
+            self.update_alert.show(&mut self.ui, view);
         }
     }
 
@@ -6587,7 +6435,6 @@ impl Browser {
         self.gpu_confirm = true;
         self.update_alert.show(
             &mut self.ui,
-            &self.config,
             AlertView {
                 icon: Some(Icon::Info),
                 title: tr("Use shared GPU memory on AMD graphics?").to_owned(),
@@ -6789,7 +6636,7 @@ impl Browser {
     /// Tints the window around the page with the page's colour (like Safari) and flips the
     /// chrome light/dark to stay legible on it. The colour is one per page (see `page_color`),
     /// measured on the frame once after loading, so scrolling never changes it.
-    fn adapt_appearance(&mut self, page: Option<&wgpu::TextureView>, dt: f32) {
+    fn adapt_appearance(&mut self, page: Option<&wgpu::TextureView>) {
         let params = TintParams::from_config(&self.config.appearance);
         if let Some(cells) = self.compositor.take_palette() {
             self.page_colors.measured(&cells, &params);
@@ -6806,9 +6653,7 @@ impl Browser {
             self.page_colors.measuring(view);
         }
         let color = view.and_then(|v| self.page_colors.color(v, &params));
-        let spring = crate::drip::spring(&self.config, self.config.motion.smooth);
-        let tint = color.filter(|_| tints);
-        self.window_tint = self.page_colors.step(tint, spring, dt);
+        self.window_tint = color.filter(|_| tints).map(|[r, g, b]| [r, g, b, 1.0]);
         let Some(color) = color.filter(|_| adapt) else { return };
         let dark = lightness(color) < DARK_BELOW;
         if dark != self.dark {
@@ -7153,7 +6998,7 @@ impl Browser {
                 self.tooltip.cancel(&mut self.ui);
                 if self.context_menus.page_open() {
                     // Scrolling the page puts its menu away.
-                    self.context_menus.close(&mut self.ui, &self.config);
+                    self.context_menus.close(&mut self.ui);
                 }
                 let delta = match delta {
                     MouseScrollDelta::LineDelta(x, y) => Vec2::new(x, y) * LINE_SCROLL,
@@ -7259,7 +7104,7 @@ impl Browser {
             self.leave_page();
             return;
         }
-        // Fullscreen controls that faded out come back before the pointer reaches them, so a
+        // Fullscreen controls that hid come back before the pointer reaches them, so a
         // press right after the move already hits them.
         self.player.reveal(&mut self.ui);
         self.fullscreen_reveal_pointer(p);
@@ -7444,7 +7289,7 @@ impl Browser {
         Some(image)
     }
 
-    /// Lets go of whatever the pointer holds in the UI (a slider drag, a held glass button)
+    /// Lets go of whatever the pointer holds in the UI (a slider drag, a held button)
     /// without a click: the button-up got lost (focus lost, Esc, view closed, fullscreen left).
     fn release_pointer_holds(&mut self) {
         if !self.ui.is_holding() || self.tab_drag.is_dragging() {
@@ -7524,20 +7369,20 @@ impl Browser {
         }
         if pressed && self.dropdown.is_open() && !self.dropdown.contains(&self.ui, p) {
             // A click outside only dismisses the dropdown list.
-            self.dropdown.close(&mut self.ui, &self.config);
+            self.dropdown.close(&mut self.ui);
             return;
         }
         if pressed && self.menu.is_open() && !self.menu.contains(&self.ui, p) {
             // A click outside only dismisses the menu.
-            self.menu.close(&mut self.ui, &self.config);
+            self.menu.close(&mut self.ui);
             return;
         }
         if pressed && self.account_menu.is_open() && !self.account_menu.contains(&self.ui, p) {
-            self.account_menu.close(&mut self.ui, &self.config);
+            self.account_menu.close(&mut self.ui);
             return;
         }
         if pressed && self.context_menus.is_open() && !self.context_menus.contains(&self.ui, p) {
-            self.context_menus.close(&mut self.ui, &self.config);
+            self.context_menus.close(&mut self.ui);
             // A right click elsewhere opens that one's menu instead.
             if button != winit::event::MouseButton::Right {
                 return;
@@ -7561,7 +7406,7 @@ impl Browser {
             && !self.extensions_popover.contains(&self.ui, p)
             && !self.chrome.extensions_frame(&self.ui).contains(p)
         {
-            self.extensions_popover.close(&mut self.ui, &self.config);
+            self.extensions_popover.close(&mut self.ui);
             return;
         }
         if pressed
@@ -7569,7 +7414,7 @@ impl Browser {
             && !self.downloads_popover.contains(&self.ui, p)
             && !self.chrome.downloads_frame(&self.ui).contains(p)
         {
-            self.downloads_popover.close(&mut self.ui, &self.config);
+            self.downloads_popover.close(&mut self.ui);
             return;
         }
         if pressed && self.permissions_press(p) {
@@ -7584,10 +7429,10 @@ impl Browser {
             && !self.dialogs.info.contains(&self.ui, p)
             && !self.chrome.page_info_frame(&self.ui).contains(p)
         {
-            self.dialogs.info.close(&mut self.ui, &self.config);
+            self.dialogs.info.close(&mut self.ui);
         }
         if pressed && self.shields_popover.is_open() && !self.shields_popover.contains(&self.ui, p) {
-            self.shields_popover.close(&mut self.ui, &self.config);
+            self.shields_popover.close(&mut self.ui);
             return;
         }
         if pressed
@@ -7595,11 +7440,11 @@ impl Browser {
             && !self.volume_popover.contains(&self.ui, p)
             && !self.chrome.audio_button_frame(&self.ui).contains(p)
         {
-            self.volume_popover.close(&mut self.ui, &self.config);
+            self.volume_popover.close(&mut self.ui);
             return;
         }
         if pressed && self.media_menu.is_open() && !self.media_menu.contains(&self.ui, p) {
-            self.media_menu.close(&mut self.ui, &self.config);
+            self.media_menu.close(&mut self.ui);
             return;
         }
         if pressed
@@ -7607,7 +7452,7 @@ impl Browser {
             && !self.circuit_popover.contains(&self.ui, p)
             && !self.chrome.circuit_button_frame(&self.ui).contains(p)
         {
-            self.circuit_popover.close(&mut self.ui, &self.config);
+            self.circuit_popover.close(&mut self.ui);
             return;
         }
         if pressed
@@ -7615,7 +7460,7 @@ impl Browser {
             && !self.network_popover.contains(&self.ui, p)
             && !self.chrome.network_button_frame(&self.ui).contains(p)
         {
-            self.network_popover.close(&mut self.ui, &self.config);
+            self.network_popover.close(&mut self.ui);
             return;
         }
         if pressed
@@ -7623,7 +7468,7 @@ impl Browser {
             && !self.reading.contains(&self.ui, p)
             && !self.chrome.translate_button_frame(&self.ui).contains(p)
         {
-            self.reading.close_popovers(&mut self.ui, &self.config);
+            self.reading.close_popovers(&mut self.ui);
             return;
         }
         if pressed
@@ -7631,7 +7476,7 @@ impl Browser {
             && !self.playlist_ui.popover.contains(&self.ui, p)
             && !self.chrome.playlist_button_frame(&self.ui).contains(p)
         {
-            self.playlist_ui.popover.close(&mut self.ui, &self.config);
+            self.playlist_ui.popover.close(&mut self.ui);
             return;
         }
         if pressed && self.start_press(p) {
@@ -7643,7 +7488,7 @@ impl Browser {
         if pressed && self.playlist_open() && self.playlist_ui.page.menu().is_open() {
             // A click outside a Playlist menu only dismisses it.
             if !self.playlist_ui.page.menu().contains(&self.ui, p) {
-                self.playlist_ui.page.menu().close(&mut self.ui, &self.config);
+                self.playlist_ui.page.menu().close(&mut self.ui);
                 return;
             }
         }
@@ -7680,12 +7525,11 @@ impl Browser {
                 }
             } else if self.tab_drag.is_dragging() {
                 self.pointer_captured_by_ui = false;
-                let lens = self.tab_drag.lens_origin();
                 let dropped = self.tab_drag.finish(&mut self.ui);
                 // The UI's press was cancelled when the drag began: no click comes of this.
                 let _ = self.ui.handle(UiInput::PointerUp);
                 if let Some(dropped) = dropped {
-                    self.tab_dropped(dropped.item, dropped.target, lens);
+                    self.tab_dropped(dropped.item, dropped.target);
                 }
                 return;
             } else {
@@ -7750,7 +7594,7 @@ impl Browser {
             }
         }
         if pressed && self.dialogs.info.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.dialogs.info.close(&mut self.ui, &self.config);
+            self.dialogs.info.close(&mut self.ui);
             return false;
         }
         // The alert (restart notice, delete confirmation) lies above everything: Escape is its.
@@ -7768,7 +7612,7 @@ impl Browser {
         if pressed && self.dropdown.is_open() {
             match input::key(event) {
                 Some(Key::Named(name)) if name == "Escape" => {
-                    self.dropdown.close(&mut self.ui, &self.config);
+                    self.dropdown.close(&mut self.ui);
                     return false;
                 }
                 Some(Key::Named(name)) if name == "Up" || name == "Down" => {
@@ -7870,15 +7714,15 @@ impl Browser {
             return false;
         }
         if pressed && self.context_menus.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.context_menus.close(&mut self.ui, &self.config);
+            self.context_menus.close(&mut self.ui);
             return false;
         }
         if pressed && self.menu.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.menu.close(&mut self.ui, &self.config);
+            self.menu.close(&mut self.ui);
             return false;
         }
         if pressed && self.account_menu.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.account_menu.close(&mut self.ui, &self.config);
+            self.account_menu.close(&mut self.ui);
             return false;
         }
         if pressed && input::key(event) == Some(Key::Named("Escape".into())) {
@@ -7922,14 +7766,14 @@ impl Browser {
             && self.extensions_popover.is_open()
             && input::key(event) == Some(Key::Named("Escape".into()))
         {
-            self.extensions_popover.close(&mut self.ui, &self.config);
+            self.extensions_popover.close(&mut self.ui);
             return false;
         }
         if pressed
             && self.downloads_popover.is_open()
             && input::key(event) == Some(Key::Named("Escape".into()))
         {
-            self.downloads_popover.close(&mut self.ui, &self.config);
+            self.downloads_popover.close(&mut self.ui);
             return false;
         }
         if pressed && input::key(event) == Some(Key::Named("Escape".into())) && self.permissions_escape() {
@@ -7937,7 +7781,7 @@ impl Browser {
         }
         if pressed && self.shields_popover.is_open() && input::key(event) == Some(Key::Named("Escape".into()))
         {
-            self.shields_popover.close(&mut self.ui, &self.config);
+            self.shields_popover.close(&mut self.ui);
             return false;
         }
         if pressed
@@ -7949,16 +7793,16 @@ impl Browser {
         }
         if pressed && self.circuit_popover.is_open() && input::key(event) == Some(Key::Named("Escape".into()))
         {
-            self.circuit_popover.close(&mut self.ui, &self.config);
+            self.circuit_popover.close(&mut self.ui);
             return false;
         }
         if pressed && self.network_popover.is_open() && input::key(event) == Some(Key::Named("Escape".into()))
         {
-            self.network_popover.close(&mut self.ui, &self.config);
+            self.network_popover.close(&mut self.ui);
             return false;
         }
         if pressed && self.reading.popovers_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.reading.close_popovers(&mut self.ui, &self.config);
+            self.reading.close_popovers(&mut self.ui);
             return false;
         }
         if pressed
@@ -8140,8 +7984,7 @@ impl Browser {
             if let Some(frame) = self.engine.frame(view) {
                 self.page_pacer.frame(frame.texture.width(), frame.texture.height());
             }
-            if !self.chrome.is_sliding()
-                && Some(view) == self.display_view()
+            if Some(view) == self.display_view()
                 && let Some(size) = self.page_pacer.poll(now, wait)
             {
                 self.engine.resize(view, size);
@@ -8149,10 +7992,9 @@ impl Browser {
         }
         if self.background_resize.take_due(now) {
             let size = self.view_size();
-            let sliding = self.slide_view_size.map(|(view, _)| view);
             let views: Vec<ViewId> = self.tabs.all().iter().map(|t| t.view).collect();
             for view in views {
-                if Some(view) != sliding && Some(view) != self.paced_view {
+                if Some(view) != self.paced_view {
                     self.engine.resize(view, size);
                 }
             }
@@ -8189,14 +8031,13 @@ impl Browser {
             self.session_changed = Instant::now();
             let normal_count = if self.private_mode { self.parked.len() } else { self.tabs.len() };
             self.chrome.set_normal_count(normal_count);
-            self.start_close_animations();
             self.chrome.sync_tabs(&mut self.ui, &self.tabs, &self.parked, &self.favicons);
             // The speaker shows for sound, a muted tab, or a player with something to choose.
             let audio = self.tabs.active().map_or((false, false), |t| (t.playing_media, t.muted));
             let offers = self.tab_media_offers();
             self.chrome.set_audio(&mut self.ui, audio.0 || offers, audio.1);
             if !(audio.0 || audio.1 || offers) {
-                self.volume_popover.close(&mut self.ui, &self.config);
+                self.volume_popover.close(&mut self.ui);
             }
             let capture = self.tabs.active().map(|t| t.capture).unwrap_or_default();
             self.chrome.set_capture(&mut self.ui, capture);
@@ -8215,7 +8056,7 @@ impl Browser {
         if self.fullscreen_reveal_at.take_if(|at| now >= *at).is_some() {
             let at_edge = self.pointer.is_some_and(|p| p.y <= self.config.layout.fullscreen_reveal_edge);
             if at_edge && self.fullscreen_reveal_wanted() {
-                self.chrome.set_fullscreen_reveal(true, &self.config);
+                self.chrome.set_fullscreen_reveal(true);
             }
         }
         // Typing an address in F11 fullscreen (Ctrl+L): the bar comes to the field.
@@ -8223,7 +8064,7 @@ impl Browser {
             && !self.chrome.fullscreen_revealed()
             && self.fullscreen_reveal_wanted()
         {
-            self.chrome.set_fullscreen_reveal(true, &self.config);
+            self.chrome.set_fullscreen_reveal(true);
         } else if self.chrome.fullscreen_revealed()
             && let Some(p) = self.pointer
         {
@@ -8338,7 +8179,7 @@ impl Browser {
                 }
                 // Capture aids: the page menu with its zoom submenu open, a zoom step in it,
                 // and closing every popup at once (mid-animation with --lead / frame sequences).
-                "zoom-menu" => self.menu.open_first_submenu(&mut self.ui, &self.config),
+                "zoom-menu" => self.menu.open_first_submenu(&mut self.ui),
                 // Capture aid: pretends a setting waits for a restart (raises the restart notice).
                 "restart-pending" => self.restart_pending_for_test(),
                 "zoom-in" => self.menu_action(MenuAction::ZoomIn),
@@ -8353,7 +8194,7 @@ impl Browser {
                 }
                 "close-popups" => self.close_popups(),
                 // Capture aid: closes the context menus only (a sheet under them stays open).
-                "context-close" => self.context_menus.close(&mut self.ui, &self.config),
+                "context-close" => self.context_menus.close(&mut self.ui),
                 "shields" => self.toggle_shields_popover(),
                 "page-info" => self.toggle_page_info(),
                 what if what.starts_with("dialog-") => self.open_dialog_for_test(what),
@@ -8905,10 +8746,6 @@ impl Browser {
                         self.handle_ui_events(vec![UiEvent::PasteRequested { node }]);
                     }
                 }
-                // Capture aid: audits the next frame of a flat-mode window for glass or anything
-                // that imitates it (a glass pass, a rim, a knocked-out or heavy shadow) and logs
-                // every finding ("flat-audit: ...").
-                "flat-audit" => self.flat_audit = true,
                 // Capture aid: blocks the main thread for MS milliseconds ("stall:MS"), to check
                 // the stall watchdog (`AXION_STALL_LOG`).
                 ms if ms.starts_with("stall:") => {
@@ -9096,7 +8933,7 @@ impl Browser {
                     let target = self.tabs.active().map(|t| (t.view, t.url.clone()));
                     if let Some((view, url)) = target {
                         if what == "save-prompt" {
-                            self.passwords.show_save_prompt_for_test(&mut self.ui, &self.config, view, &url);
+                            self.passwords.show_save_prompt_for_test(&mut self.ui, view, &url);
                         } else {
                             let event = axion_vault::autofill::PageEvent::Form {
                                 targets: Default::default(),
@@ -9209,7 +9046,7 @@ impl Browser {
                     }
                 }
                 "unlock-alert" => {
-                    let events = self.lock_screen.action(&mut self.ui, &self.config, LockScreen::SHOW_ALERT);
+                    let events = self.lock_screen.action(&mut self.ui, LockScreen::SHOW_ALERT);
                     self.handle_ui_events(events);
                 }
                 "tour-language-dropdown" => {
@@ -9246,124 +9083,43 @@ impl Browser {
         }
         let dt = now.duration_since(self.last_frame).as_secs_f32();
         self.last_frame = now;
-        self.ui.animate(dt);
-        let was_sliding = self.chrome.is_sliding();
-        let strip_was_moving = self.chrome.strip_moving();
-        self.chrome.animate_all(&mut self.ui, dt);
-        if strip_was_moving {
-            // The tab row slides in or away (a lone tab): the bookmarks bar and the page follow
-            // it every frame; the page's engine view is resized paced, like with a window resize.
+        self.chrome.update(&mut self.ui);
+        if self.chrome.take_layout_changed() {
+            // The tab row came or went (a lone tab): the page's rectangle changed.
             self.update_layout();
         }
-        if was_sliding {
-            // The page's rectangle and the toolbar follow the sidebar frame by frame, but the
-            // page itself is resized once, as the slide starts, to its size once it settles:
-            // resizing Chromium every frame made it re-render at each size, every new size
-            // starting with an empty frame. While the sidebar moves, the page is drawn from the
-            // rectangle's right edge, which stays put, so its content stands still and the
-            // sidebar slides over it or away from it (see `slide_page_frame`). The other tabs
-            // follow once the slide has settled.
-            let size = self.logical_size();
-            self.chrome.apply_layout(&mut self.ui, &self.config, size);
-            if self.chrome.is_sliding() && self.config.layout.sidebar_slide_resize == SidebarSlideResize::Live
-            {
-                self.resize_page_live(dt);
-            } else if self.chrome.is_sliding() {
-                let end = self.chrome.settled_page_rect(&self.config, size).size;
-                if let Some(view) = self.active_view()
-                    && self.slide_view_size != Some((view, end))
-                {
-                    if self.slide_view_size.is_none_or(|(v, _)| v != view) {
-                        self.slide_snapshot = self.engine.frame(view).map(|f| self.copy_texture(&f.texture));
-                        self.slide_fade = None;
-                    }
-                    self.slide_view_size = Some((view, end));
-                    self.engine.resize(view, ViewSize { logical: end, scale: self.scale() });
-                }
-                // The page's frame at its new size covers the rectangle now: it takes over.
-                let (scale, rect) = (self.scale(), self.page_rect().size.x);
-                let covered = self.active_view().and_then(|v| self.engine.frame(v)).is_some_and(|f| {
-                    let width = f.texture.width() as f32;
-                    (width - (end.x * scale).round()).abs() <= 1.0 && width + 0.5 >= rect * scale
-                });
-                if covered {
-                    self.fade_out_slide_snapshot();
-                }
-            } else {
-                self.fade_out_slide_snapshot();
-                self.slide_view_size = None;
-                self.slide_live_width = None;
-                self.slide_prev_width = None;
-                self.slide_sent.clear();
-                self.slide_seen_width = None;
-                self.update_layout();
-            }
-        }
-        if let Some((_, fade)) = &mut self.slide_fade {
-            fade.step(dt);
-            if fade.value <= SLIDE_FADE_DONE {
-                self.slide_fade = None;
-            }
-        }
-        self.menu.track_hover(&mut self.ui, &self.config);
-        self.account_menu.track_hover(&mut self.ui, &self.config);
-        self.menu.animate(&mut self.ui, dt);
-        self.account_menu.animate(&mut self.ui, dt);
+        self.menu.track_hover(&mut self.ui);
+        self.account_menu.track_hover(&mut self.ui);
         self.sync_now_playing_lift();
-        if self.context_menus.is_open()
-            && let Some((view, private, surface)) = self.context_row
-        {
-            let row = self
-                .chrome
-                .tab_items(surface)
-                .into_iter()
-                .find(|i| i.view == view && i.private == private)
-                .map(|i| i.node);
-            self.context_menus.cover_row(&mut self.ui, row);
-        }
         self.sync_page_menu();
-        self.context_menus.animate(&mut self.ui, &self.config, dt);
-        self.add_account.animate(&mut self.ui, dt);
-        self.group_sheet.animate(&mut self.ui, dt);
-        self.dialogs_tick(dt);
-        self.tab_search.animate(&mut self.ui, dt);
+        self.context_menus.update(&mut self.ui);
+        self.dialogs_tick();
         self.poll_tab_search();
-        self.shields_popover.animate(&mut self.ui, dt);
-        self.network_popover.animate(&mut self.ui, dt);
-        self.circuit_popover.animate(&mut self.ui, dt);
-        self.volume_popover.animate(&mut self.ui, dt);
-        self.media_menu.animate(&mut self.ui, dt);
         self.refresh_volume_popover();
-        self.downloads_popover.animate(&mut self.ui, dt);
-        self.extensions_popover.animate(&mut self.ui, dt);
-        self.ext_popup_tick(dt);
+        self.ext_popup_tick();
         let width = self.logical_size().x;
         let address = self.chrome.address_frame(&self.ui);
         let top = self.page_rect().origin.y;
         self.find.follow(&mut self.ui, address, width, top);
-        self.find.animate(&mut self.ui, dt, &mut self.engine);
+        self.find.update(&mut self.ui, &mut self.engine);
         self.palette.follow(&mut self.ui, address, width, top);
-        self.palette.animate(&mut self.ui, dt);
-        self.lock_screen.animate(&mut self.ui, dt);
-        self.onboarding.animate(&mut self.ui, &self.config, dt);
-        self.settings.animate(&mut self.ui, dt);
+        self.palette.update(&mut self.ui);
+        self.onboarding.update(&mut self.ui, &self.config);
+
         let address = self.chrome.address_frame(&self.ui);
-        self.passwords.animate(&mut self.ui, &self.config, dt, address);
-        self.animate_list_sheets(dt);
-        self.animate_permissions(dt, address);
+        self.passwords.update(&mut self.ui, &self.config, address);
+        self.update_list_sheets();
+        self.update_permissions(address);
         self.update_player(dt);
         self.update_playlist_buttons();
         self.update_reading();
         self.update_zoom_indicator();
-        self.playlist_ui.popover.animate(&mut self.ui, dt);
-        self.reading.animate(&mut self.ui, dt);
         if self.playlist_open() {
             self.update_playlist_page(dt);
         } else if self.playlist.playback.is_some() {
             self.playlist_background_tick();
         }
         self.update_start_page(dt);
-        self.suggestions.animate(&mut self.ui, dt);
         if self.overview.is_open() {
             let query = self.ui.field_text(self.overview.search_field()).unwrap_or_default().to_owned();
             if query != self.overview_query {
@@ -9382,7 +9138,7 @@ impl Browser {
                 .collect();
             let card = self.start_card_picture();
             let (engine, views) = (&self.engine, &mut self.overview_views);
-            self.overview.update(&mut self.ui, dt, |view| {
+            self.overview.update(&mut self.ui, |view| {
                 if home_views.contains(&view) {
                     return card.clone();
                 }
@@ -9395,23 +9151,22 @@ impl Browser {
         }
         self.settings.poll_search(&mut self.ui, &self.config, &self.keymap);
         self.poll_panel_search();
-        self.toast.animate(&mut self.ui, &self.config, dt);
-        self.update_alert.animate(&mut self.ui, dt);
-        self.dropdown.animate(&mut self.ui, dt);
-        self.select_list.animate(&mut self.ui, dt);
+        self.toast.update(&mut self.ui, &self.config, dt);
+        self.update_alert.update(&mut self.ui);
+        self.dropdown.update(&mut self.ui, dt);
         self.web_select_follow();
-        self.animate_restart_hint(dt);
-        self.print_dialog.animate(&mut self.ui, &self.config, dt);
+        self.update_restart_hint();
+        self.print_dialog.update(&mut self.ui, &self.config);
         let page = self.page_rect();
-        self.shot.animate(&mut self.ui, &self.config, page, dt);
+        self.shot.update(&mut self.ui, &self.config, page);
         self.poll_updates();
         let blocked = self.tooltips_blocked();
         let window = self.logical_size();
-        self.tooltip.animate(&mut self.ui, &self.config, &self.keymap, window, blocked, dt);
+        self.tooltip.update(&mut self.ui, &self.config, &self.keymap, window, blocked, dt);
         let (active, pointer) = (self.active_view(), self.pointer);
         // The find bar and the address suggestions do not take the pointer from the page.
         let link_blocked = blocked && !self.find.is_open() && !self.suggestions.is_visible();
-        self.link_preview.animate(&mut self.ui, &self.config, page, pointer, active, link_blocked, dt);
+        self.link_preview.update(&mut self.ui, &self.config, page, pointer, active, link_blocked, dt);
         self.take_engine_icons();
         self.take_tile_icons();
         self.poll_svg_icons();
@@ -9426,19 +9181,14 @@ impl Browser {
         if self.lock_shown.is_some_and(|shown| shown != self.page_rect()) {
             self.update_lock();
         }
-        let hovered = if self.tab_drag.is_dragging() { None } else { self.ui.hovered() };
-        self.chrome.update_hover(&mut self.ui, hovered);
         self.update_frame();
-        self.update_tab_drag(dt);
+        self.update_tab_drag();
         let started = Instant::now();
         self.pace_page_resizes(now);
         self.frame_times.layout += ms_since(started);
         let started = Instant::now();
         self.ui.layout();
         self.frame_times.ui_layout = ms_since(started);
-        self.tab_drag.animate_rows(&mut self.ui, &self.chrome, &self.config, dt);
-        self.tab_close.animate(&mut self.ui, dt);
-        self.overview.animate_cards(&mut self.ui, &self.config, dt);
         // The native start page stands in for its tab's (hidden) web view.
         // Its view stays hidden while the page is covered too, and then has nothing to draw: its
         // last frame belongs to the page the tab came from.
@@ -9462,61 +9212,21 @@ impl Browser {
                 view
             }
         });
-        let slide_frame = frame.as_ref().and_then(|f| self.slide_page_frame(&f.texture));
-        let slide_view = slide_frame.as_ref().map(|t| t.create_view(&Default::default()));
-        let fade = self.slide_fade.as_ref().filter(|_| frame.is_some()).map(|(t, a)| (t.clone(), a.value));
-        let fade_view = fade.as_ref().map(|(t, _)| t.create_view(&Default::default()));
         let s = self.scale();
         let page = self.page_rect();
-        let tint_dt = self.last_tint_step.elapsed().as_secs_f32();
-        self.last_tint_step = Instant::now();
         let wallpaper = self.start_wallpaper_layers();
         let wallpaper_view = wallpaper.as_ref().map(|w| w.0.clone());
-        self.adapt_appearance(page_view.as_ref().or(wallpaper_view.as_ref()), tint_dt);
+        self.adapt_appearance(page_view.as_ref().or(wallpaper_view.as_ref()));
         let page_px = Rect { origin: page.origin * s, size: page.size * s };
-        let anchor = self.slide_anchor();
 
-        // Small glass shows the face of what lies behind it, and its labels follow: the
-        // compositor measures the backdrop while it draws, a frame or two behind.
-        let adaptive = self.config.glass.adapt_to_content
-            && !self.config.glass.is_flat()
-            && !self.config.glass.reduce_transparency;
-        self.compositor.set_backdrop_probe(adaptive);
-        self.compositor.collect_backdrop();
-        self.ui.set_backdrop(self.compositor.backdrop());
         let theme = self.ui.theme();
         let mut layers = Vec::new();
         // The page ends where its rectangle ends (below the bar, beside a docked sidebar), with
         // rounded corners; square in page fullscreen (video).
-        if let (Some(texture), Some(view)) = (&slide_frame, &slide_view) {
-            push_slide_page(
-                &mut layers,
-                view,
-                texture,
-                page_px,
-                self.chrome.page_corner_radius(&self.config) * s,
-                anchor,
-            );
-        } else if let (Some(view), Some(frame)) = (&page_view, &frame)
-            && self.live_stretch
-            && (frame.texture.width() as f32 - page_px.size.x).abs() > 1.0
-        {
-            // A live-resized page (see `resize_page_live`): Chromium's frames trail the
-            // rectangle by a few frames, so the latest one is drawn stretched across it. The
-            // difference is a few percent: content keeps its place relative to the rectangle
-            // (centred or left-aligned) and no edge is ever uncovered or cropped.
-            tracing::trace!(serial = frame.serial, tex = ?(frame.texture.width(), frame.texture.height()), page = ?page_px, "page frame stretched");
-            let mut page = ImageDraw::new(view, page_px);
-            page.radius = self.chrome.page_corner_radius(&self.config) * s;
-            layers.push(Layer::Image(page));
-        } else if let (Some(view), Some(frame)) = (&page_view, &frame) {
-            if self.live_stretch && !self.chrome.is_sliding() {
-                // The frame of the slide's final size arrived: the page is pixel-exact again.
-                self.live_stretch = false;
-            }
+        if let (Some(view), Some(frame)) = (&page_view, &frame) {
             // Drawn at its own pixel size from the page's top-left, never stretched: while the
-            // page is resized (sidebar sliding) Chromium's frames lag a little, and stretching
-            // the older size into the new rectangle made the page wobble and flicker.
+            // page is resized Chromium's frames lag a little, and stretching the older size into
+            // the new rectangle made the page wobble and flicker.
             let tex = Vec2::new(frame.texture.width() as f32, frame.texture.height() as f32);
             tracing::trace!(serial = frame.serial, ?tex, page = ?page_px.size, "page frame composited");
             let shown = page_px.size.min(tex);
@@ -9552,25 +9262,9 @@ impl Browser {
             page.radius = radius;
             layers.push(Layer::Image(page));
         }
-        if let (Some((texture, opacity)), Some(view)) = (&fade, &fade_view) {
-            let first = layers.len();
-            push_slide_page(
-                &mut layers,
-                view,
-                texture,
-                page_px,
-                self.chrome.page_corner_radius(&self.config) * s,
-                anchor,
-            );
-            for layer in &mut layers[first..] {
-                if let Layer::Image(image) = layer {
-                    image.opacity = opacity.clamp(0.0, 1.0);
-                }
-            }
-        }
-        // The native start page's wallpaper lies under its plane (so its glass refracts it): the
+        // The native start page's wallpaper lies under its plane: the
         // picture covers the page card, then the dim.
-        if native && let Some((view, size, opacity, dim)) = &wallpaper {
+        if native && let Some((view, size, dim)) = &wallpaper {
             let radius = self.chrome.page_corner_radius(&self.config) * s;
             let ground = theme.color(Paint::Ground);
             layers.push(Layer::Content(axion_compositor::Content {
@@ -9580,15 +9274,10 @@ impl Browser {
             let mut image = ImageDraw::new(view, page_px);
             image.uv = crate::playlist_page::cover(*size, page_px.size);
             image.radius = radius;
-            image.opacity = *opacity;
             layers.push(Layer::Image(image));
             if *dim > 0.0 {
                 layers.push(Layer::Content(axion_compositor::Content {
-                    quads: vec![axion_compositor::Quad::fill(
-                        page_px,
-                        radius,
-                        [0.0, 0.0, 0.0, dim * opacity],
-                    )],
+                    quads: vec![axion_compositor::Quad::fill(page_px, radius, [0.0, 0.0, 0.0, *dim])],
                     ..Default::default()
                 }));
             }
@@ -9596,25 +9285,11 @@ impl Browser {
         let started = Instant::now();
         self.ui.paint(&mut layers);
         self.frame_times.paint = ms_since(started);
-        if std::mem::take(&mut self.flat_audit) {
-            if self.config.glass.is_flat() {
-                let found = axion_ui::flat_violations(&layers, s);
-                tracing::info!("flat-audit: {} findings", found.len());
-                for line in found {
-                    tracing::warn!("flat-audit: {line}");
-                }
-            } else {
-                tracing::warn!("flat-audit: the window is not in flat mode (glass.style)");
-            }
-        }
         if tracing::enabled!(tracing::Level::TRACE) {
             let kinds: Vec<String> = layers
                 .iter()
                 .map(|l| match l {
                     Layer::Image(_) => "image".to_owned(),
-                    Layer::Glass { shapes, params } => {
-                        format!("glass×{}(frost {:.0})", shapes.len(), params.material.frost)
-                    }
                     Layer::Content(c) => {
                         format!(
                             "content(q{} i{} icons{} t{})",
@@ -9653,7 +9328,6 @@ impl Browser {
             self.frames_skipped += 1;
             self.idle_skips = self.idle_skips.saturating_add(1);
             self.idle_redraw_at = Some(now + self.idle_wait());
-            self.look_again_for_backdrop(now);
             return Ok(());
         }
         self.idle_skips = 0;
@@ -9707,7 +9381,6 @@ impl Browser {
         self.frames_presented += 1;
         self.shown_fingerprint = Some(fingerprint);
         self.probe_presented();
-        self.look_again_for_backdrop(Instant::now());
 
         if let Some((path, at)) = &self.capture
             && Instant::now() >= *at
@@ -9825,7 +9498,7 @@ impl Browser {
         if !typed {
             self.completion_wanted = None;
             if self.suggestions.is_visible() {
-                self.suggestions.hide(&mut self.ui, &self.config);
+                self.suggestions.hide(&mut self.ui);
             }
             let current = self.tabs.active().map(|t| t.url.clone());
             self.chrome.set_address_icon_override(&mut self.ui, None, current.as_deref(), &self.favicons);
@@ -9833,10 +9506,10 @@ impl Browser {
         }
         let anchor = self.chrome.address_frame(&self.ui);
         let newest = self.suggest_generation;
-        self.suggestions.flush_pending(&mut self.ui, &self.config, anchor, &self.favicons);
+        self.suggestions.flush_pending(&mut self.ui, anchor, &self.favicons);
         for answer in answers.unwrap_or_default().into_iter().filter(|a| a.generation == newest) {
-            let (ui, config, favicons) = (&mut self.ui, &self.config, &self.favicons);
-            self.suggestions.set_items(ui, config, &answer.text, answer.items, anchor, favicons);
+            let (ui, favicons) = (&mut self.ui, &self.favicons);
+            self.suggestions.set_items(ui, &answer.text, answer.items, anchor, favicons);
             if let Some(completion) = answer.completion
                 && self.completion_wanted.as_deref() == Some(answer.text.as_str())
             {
@@ -9864,7 +9537,7 @@ impl Browser {
         }
         let store = self.store.as_ref();
         let previous = if asked { self.suggestions.items().to_vec() } else { Vec::new() };
-        self.suggestions.update(&mut self.ui, &self.config, &text, anchor, &self.favicons, || {
+        self.suggestions.update(&mut self.ui, &text, anchor, &self.favicons, || {
             if asked {
                 crate::suggestions::provisional(&text, &search_url, &previous)
             } else {
@@ -9927,15 +9600,6 @@ impl Browser {
         }
     }
 
-    /// A backdrop measurement is on its way (see `Compositor::set_backdrop_probe`): look at it
-    /// again soon, so the glass faces catch up even when nothing else asks for a frame.
-    fn look_again_for_backdrop(&mut self, now: Instant) {
-        if self.compositor.backdrop_pending() {
-            let soon = now + BACKDROP_RECHECK;
-            self.idle_redraw_at = Some(self.idle_redraw_at.map_or(soon, |at| at.min(soon)));
-        }
-    }
-
     /// When the next frame should run, if not at once: after a frame that was skipped (nothing
     /// changed, nothing presented, so nothing waited for the display), one display refresh later.
     pub fn redraw_at(&self) -> Option<Instant> {
@@ -9952,107 +9616,6 @@ impl Browser {
             ui.idle_frames_before_slowing,
             Duration::from_millis(u64::from(ui.idle_check_interval_ms)),
         )
-    }
-
-    /// While the sidebar slides: the frame to show for the page, drawn from the page
-    /// rectangle's right edge (see `push_slide_page`). The page's current frame, unless it is
-    /// narrower than the rectangle and the frame from before the slide isn't (the sidebar is
-    /// opening: the page keeps its wider layout under the sidebar until the slide settles).
-    /// `None` when not sliding.
-    fn slide_page_frame(&self, current: &wgpu::Texture) -> Option<wgpu::Texture> {
-        self.slide_view_size?;
-        let width = self.page_rect().size.x * self.scale();
-        let covers = |t: &wgpu::Texture| t.width() as f32 + 0.5 >= width;
-        match &self.slide_snapshot {
-            Some(snapshot) if !covers(current) && covers(snapshot) => Some(snapshot.clone()),
-            _ => Some(current.clone()),
-        }
-    }
-
-    /// The page's frame at its new size took over from the one before the slide. If the page
-    /// kept that older, wider layout under the opening sidebar, it fades into the new one
-    /// instead of jumping. (A closing sidebar uncovers the page's new, wider frame as soon as it
-    /// comes, a frame or two into the slide: a fade there would only ghost the moving page.)
-    fn fade_out_slide_snapshot(&mut self) {
-        let width = self.page_rect().size.x * self.scale();
-        if let Some(snapshot) = self.slide_snapshot.take().filter(|t| t.width() as f32 > width + 0.5) {
-            let mut fade = axion_physics::Animated::new(
-                1.0,
-                crate::drip::spring(&self.config, self.config.motion.snappy),
-            );
-            fade.target = 0.0;
-            self.slide_fade = Some((snapshot, fade));
-        }
-    }
-
-    /// `sidebar_slide_resize = "live"`: while the sidebar slides, the shown page follows the
-    /// rectangle, resized again whenever its target moved by `sidebar_slide_resize_step`.
-    /// Chromium's frame of a size arrives a few frames after the resize (`page_lag`, measured
-    /// from the frames that come), so the page is resized to where the rectangle will be by then
-    /// (its width plus its speed times the lag, never beyond the settled width). The engine
-    /// keeps the last complete frame until one of the new size arrives and the page is drawn
-    /// stretched over the rectangle (see `redraw_frame`): no blank frames, no jump when the
-    /// slide settles.
-    fn resize_page_live(&mut self, dt: f32) {
-        let Some(view) = self.active_view() else { return };
-        let now = Instant::now();
-        let scale = self.scale();
-        // How long the page's latest frame took: the one that now arrives was asked for at the
-        // size it has.
-        if let Some(frame) = self.engine.frame(view) {
-            let arrived = frame.texture.width() as f32;
-            if self.slide_seen_width != Some(arrived) {
-                self.slide_seen_width = Some(arrived);
-                let asked = self.slide_sent.iter().rposition(|&(_, w)| (w - arrived).abs() <= 1.0);
-                if let Some(i) = asked {
-                    let lag = now.duration_since(self.slide_sent[i].0).as_secs_f32();
-                    let known = self.page_lag.unwrap_or(self.config.layout.sidebar_slide_lead);
-                    self.page_lag = Some(known + (lag - known) * PAGE_LAG_SMOOTHING);
-                    tracing::trace!(arrived, lag, known, "page frame of a live size arrived");
-                    self.slide_sent.drain(..=i);
-                }
-            }
-        }
-        let rect = self.view_size();
-        let end = self.chrome.settled_page_rect(&self.config, self.logical_size()).size.x;
-        let speed = self.slide_prev_width.map_or(0.0, |p| (rect.logical.x - p) / dt.max(1e-3));
-        self.slide_prev_width = Some(rect.logical.x);
-        let lag = self.page_lag.unwrap_or(self.config.layout.sidebar_slide_lead);
-        let ahead = rect.logical.x + speed * lag;
-        let target = ahead.clamp(rect.logical.x.min(end), rect.logical.x.max(end));
-        let step = self.config.layout.sidebar_slide_resize_step.max(0.5);
-        if self.slide_live_width.is_none_or(|w| (w - target).abs() >= step) {
-            self.slide_live_width = Some(target);
-            self.live_stretch = true;
-            self.slide_sent.push((now, (target * scale).round()));
-            self.engine.resize(view, ViewSize { logical: Vec2::new(target, rect.logical.y), scale });
-        }
-    }
-
-    /// Which point of the page's frame stays on the page rectangle's while the sidebar slides:
-    /// its right edge, or its middle for the start page, whose content is centred: it follows
-    /// the rectangle instead of standing still and jumping once the page has re-laid itself out.
-    fn slide_anchor(&self) -> f32 {
-        let home = self.tabs.active().is_some_and(|t| is_home_url(&t.url));
-        if home { SLIDE_ANCHOR_CENTRED } else { SLIDE_ANCHOR_STILL }
-    }
-
-    /// A copy of a page frame (Chromium reuses the textures of its later frames).
-    fn copy_texture(&self, texture: &wgpu::Texture) -> wgpu::Texture {
-        let copy = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("page before the slide"),
-            size: texture.size(),
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: texture.format(),
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let mut encoder = self.device.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_texture(texture.as_image_copy(), copy.as_image_copy(), texture.size());
-        self.queue.submit([encoder.finish()]);
-        copy
     }
 
     /// When the event loop should wake up next at the latest (the engine's next pump).
@@ -10499,42 +10062,6 @@ fn ms_since(started: Instant) -> f32 {
 
 pub(crate) fn unix_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
-}
-
-/// Draws a page frame while the sidebar slides: at its own pixel size, its right edge on the
-/// page rectangle's (which stays put while the left edge follows the sidebar), cropped to the
-/// rectangle. A frame narrower than the rectangle (the sidebar is closing and the wider frame
-/// hasn't come yet, a frame or two) has its left column stretched over the rest.
-fn push_slide_page<'a>(
-    layers: &mut Vec<Layer<'a>>,
-    view: &'a wgpu::TextureView,
-    texture: &wgpu::Texture,
-    page: Rect,
-    radius: f32,
-    anchor: f32,
-) {
-    let tex = Vec2::new(texture.width() as f32, texture.height() as f32);
-    let texel = Vec2::ONE / tex.max(Vec2::ONE);
-    let shown = page.size.min(tex);
-    // The frame's `anchor` point (0 left, 0.5 middle, 1 right) stays on the rectangle's: the
-    // frame's left edge is `anchor * (rectangle - frame)` from the rectangle's.
-    let left = anchor * (page.size.x - tex.x);
-    // The leftmost part of the frame that is shown.
-    let skip = (-left).max(0.0);
-    if shown.x < page.size.x {
-        let mut edge =
-            ImageDraw::new(view, Rect { origin: page.origin, size: Vec2::new(page.size.x, shown.y) });
-        edge.uv = Rect { origin: Vec2::ZERO, size: Vec2::new(texel.x, shown.y * texel.y) };
-        edge.radius = radius;
-        layers.push(Layer::Image(edge));
-    }
-    let mut image = ImageDraw::new(
-        view,
-        Rect { origin: Vec2::new(page.origin.x + left.max(0.0), page.origin.y), size: shown },
-    );
-    image.uv = Rect { origin: Vec2::new(skip * texel.x, 0.0), size: shown * texel };
-    image.radius = radius;
-    layers.push(Layer::Image(image));
 }
 
 /// The refresh rate (millihertz) of the window's monitor, if known (on Wayland only once the

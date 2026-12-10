@@ -243,7 +243,7 @@ impl Browser {
             self.chrome.set_playlist_button(&mut self.ui, state);
             if self.playlist_ui.popover.is_open() {
                 if state.is_none() {
-                    self.playlist_ui.popover.close(&mut self.ui, &self.config);
+                    self.playlist_ui.popover.close(&mut self.ui);
                 } else {
                     self.open_playlist_popover();
                 }
@@ -288,7 +288,7 @@ impl Browser {
 
     pub(super) fn toggle_playlist_popover(&mut self) {
         if self.playlist_ui.popover.is_open() {
-            self.playlist_ui.popover.close(&mut self.ui, &self.config);
+            self.playlist_ui.popover.close(&mut self.ui);
         } else {
             self.close_popups();
             self.open_playlist_popover();
@@ -302,7 +302,7 @@ impl Browser {
         }
         let anchor = self.chrome.playlist_button_frame(&self.ui);
         let width = self.logical_size().x;
-        self.playlist_ui.popover.open(&mut self.ui, &self.config, anchor, width, &infos);
+        self.playlist_ui.popover.open(&mut self.ui, anchor, width, &infos);
     }
 
     pub(super) fn playlist_popover_action(&mut self, action: AddAction) {
@@ -311,7 +311,7 @@ impl Browser {
                 if let (Some(c), Some(view)) =
                     (self.playlist_ui.candidates.get(video).cloned(), self.active_view())
                 {
-                    self.playlist_ui.popover.close(&mut self.ui, &self.config);
+                    self.playlist_ui.popover.close(&mut self.ui);
                     self.add_to_playlist(view, c, download);
                 }
             }
@@ -319,13 +319,13 @@ impl Browser {
                 if let Some(id) =
                     self.playlist_ui.candidates.get(video).and_then(|c| self.playlist.contains(c))
                 {
-                    self.playlist_ui.popover.close(&mut self.ui, &self.config);
+                    self.playlist_ui.popover.close(&mut self.ui);
                     self.remove_playlist_items(&[id]);
                     self.show_toast(Icon::Trash, tr("Removed from Playlist"));
                 }
             }
             AddAction::OpenPlaylist => {
-                self.playlist_ui.popover.close(&mut self.ui, &self.config);
+                self.playlist_ui.popover.close(&mut self.ui);
                 self.open_playlist();
             }
         }
@@ -762,7 +762,7 @@ impl Browser {
             return;
         }
         self.close_popups();
-        self.playlist_ui.popover.close(&mut self.ui, &self.config);
+        self.playlist_ui.popover.close(&mut self.ui);
         if self.overview.is_open() {
             self.close_overview(self.tabs.active_index());
         }
@@ -817,7 +817,7 @@ impl Browser {
         if !in_pip {
             self.stop_playlist_playback(true);
         }
-        self.playlist_ui.page.close(&mut self.ui, &self.config);
+        self.playlist_ui.page.close(&mut self.ui);
         self.chrome.set_playlist_page(&mut self.ui, &self.config, false);
         self.tabs_changed = true;
         self.order_lock_planes(self.is_locked());
@@ -910,7 +910,7 @@ impl Browser {
             );
         }
         self.playlist_playback_tick();
-        self.playlist_ui.page.animate(&mut self.ui, &self.config, dt);
+        self.playlist_ui.page.update(&mut self.ui, &self.config, dt);
     }
 
     /// The item the player area is about: playing, being looked for, or failed.
@@ -1866,7 +1866,7 @@ impl Browser {
         self.playlist.dirty = true;
     }
 
-    fn open_row_menu(&mut self, id: i64, index: usize, row: Rect) {
+    fn open_row_menu(&mut self, id: i64, _index: usize, row: Rect) {
         let Some(item) = self.playlist.item(id) else { return };
         let item = item.clone();
         let mut items = vec![MenuItem::new(Icon::Play, tr("Play"), MenuAction::Playlist(Command::Play(id)))];
@@ -1907,7 +1907,7 @@ impl Browser {
         );
         items.push(MenuItem::new(Icon::Close, tr("Remove"), MenuAction::Playlist(Command::Remove(id))));
         let window = self.logical_size();
-        let at = self.playlist_ui.page.row_menu_at(&self.ui, index);
+        let at = crate::menu::Placement::Over;
         self.playlist_ui.page.open_menu(&mut self.ui, &self.config, row, window, items, at);
     }
 
@@ -2143,7 +2143,7 @@ impl Browser {
         if self.playlist.fullscreen {
             self.playlist_set_fullscreen(false);
         } else if self.playlist_ui.page.menu().is_open() {
-            self.playlist_ui.page.menu().close(&mut self.ui, &self.config);
+            self.playlist_ui.page.menu().close(&mut self.ui);
         } else if self.playlist_ui.page.search_open() {
             let events = self.playlist_ui.page.set_search(&mut self.ui, false);
             self.handle_ui_events(events);

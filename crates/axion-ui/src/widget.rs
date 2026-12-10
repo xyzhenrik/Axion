@@ -4,7 +4,7 @@ use axion_compositor::glyphon::{self, Attrs, Buffer, Family, FontSystem, Metrics
 use axion_compositor::{Icon, IconWeight, Rect};
 
 use crate::editor::Editor;
-use crate::theme::{Level, Paint, TextStyle};
+use crate::theme::{Paint, SurfaceLevel, TextStyle};
 
 /// Identifies what a clickable widget does; the app decides what the ids mean.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -17,9 +17,9 @@ pub const CAPSULE: f32 = f32::INFINITY;
 pub enum Background {
     None,
     /// A solid card (see [`crate::Theme::surface_paint`]).
-    Surface(Level),
+    Surface(SurfaceLevel),
     /// A card filled with a colour (a primary button).
-    Tinted(Level, Paint),
+    Tinted(SurfaceLevel, Paint),
     /// A solid fill with an opacity multiplier.
     Fill(Paint, f32),
 }
@@ -124,7 +124,7 @@ pub enum WidgetKind {
         line: bool,
     },
     /// A segmented control: its children are the segments; the `selected` one sits on a pill
-    /// that turns into a glass lens while held and can be slid to another segment.
+    /// that turns into a lens while held and can be slid to another segment.
     Segmented {
         selected: usize,
     },
@@ -175,7 +175,7 @@ pub struct Widget {
     /// An icon's clockwise rotation in degrees (a chevron of a folded section).
     pub rotation: f32,
     /// The solidity of a surface that carries text, whatever its level.
-    pub density: Option<Level>,
+    pub density: Option<SurfaceLevel>,
     /// How a surface background is drawn (see [`SurfaceRole`]).
     pub role: SurfaceRole,
     /// Children are drawn only inside this widget's frame (scrolling lists).
@@ -311,7 +311,7 @@ impl Widget {
     }
 
     /// See [`Widget::density`].
-    pub fn with_density(mut self, level: Level) -> Self {
+    pub fn with_density(mut self, level: SurfaceLevel) -> Self {
         self.density = Some(level);
         self
     }

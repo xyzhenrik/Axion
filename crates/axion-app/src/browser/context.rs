@@ -126,8 +126,8 @@ impl Browser {
     }
 
     pub(super) fn close_other_menus(&mut self) {
-        self.menu.close(&mut self.ui, &self.config);
-        self.account_menu.close(&mut self.ui, &self.config);
+        self.menu.close(&mut self.ui);
+        self.account_menu.close(&mut self.ui);
     }
 
     /// What decides the rows of the menu of tab `view` (in the normal or private `private`
@@ -164,7 +164,6 @@ impl Browser {
         let items = address_items(info, &choices, &self.keymap);
         self.close_other_menus();
         self.context_tab = Some((view, private));
-        self.context_row = None;
         let plane = self.chrome.bar_node();
         let anchor = self.chrome.address_frame(&self.ui);
         let window = self.logical_size();
@@ -176,7 +175,6 @@ impl Browser {
             window,
             Placement::BelowCentered,
             items,
-            None,
         );
     }
 
@@ -187,10 +185,8 @@ impl Browser {
         let items = tab_items(info, &choices, &self.keymap);
         self.close_other_menus();
         self.context_tab = Some((item.view, item.private));
-        // A sidebar row is covered by its menu (which grows out of it); in the top bar the
-        // menu drips out below the tab's glass instead, bridged to it like the page menu.
+        // A sidebar row's menu lies over it; in the top bar it opens below the tab.
         let in_sidebar = item.surface == crate::chrome::Surface::Sidebar;
-        self.context_row = in_sidebar.then_some((item.view, item.private, item.surface));
         let plane = self.chrome.tab_plane(&item);
         let anchor = self.ui.frame(item.node);
         let window = self.logical_size();
@@ -202,7 +198,6 @@ impl Browser {
             window,
             if in_sidebar { Placement::Over } else { Placement::BelowCentered },
             items,
-            in_sidebar.then_some(item.node),
         );
     }
 
@@ -225,20 +220,10 @@ impl Browser {
         let items = group_items(info, &self.keymap);
         self.close_other_menus();
         self.context_tab = Some((view, private));
-        self.context_row = None;
         let plane = self.chrome.sidebar_node();
         let anchor = self.ui.frame(header);
         let window = self.logical_size();
-        self.context_menus.open(
-            &mut self.ui,
-            &self.config,
-            plane,
-            anchor,
-            window,
-            Placement::Over,
-            items,
-            Some(header),
-        );
+        self.context_menus.open(&mut self.ui, &self.config, plane, anchor, window, Placement::Over, items);
     }
 
     /// Opens bookmark `i`'s context menu, flowing out of it in the bookmarks bar.
@@ -256,14 +241,13 @@ impl Browser {
             window,
             Placement::BelowStart,
             items,
-            None,
         );
     }
 
     /// The bookmarks bar's chevron: the bookmarks that don't fit, as a menu.
     pub(super) fn toggle_bookmarks_overflow(&mut self) {
         if self.context_menus.is_open() {
-            self.context_menus.close(&mut self.ui, &self.config);
+            self.context_menus.close(&mut self.ui);
             return;
         }
         let items: Vec<MenuItem> = self
@@ -282,16 +266,7 @@ impl Browser {
         let anchor = self.chrome.bookmarks_more_frame(&self.ui);
         let plane = self.chrome.bookmarks_bar_node();
         let window = self.logical_size();
-        self.context_menus.open(
-            &mut self.ui,
-            &self.config,
-            plane,
-            anchor,
-            window,
-            Placement::Below,
-            items,
-            None,
-        );
+        self.context_menus.open(&mut self.ui, &self.config, plane, anchor, window, Placement::Below, items);
     }
 
     pub(super) fn bookmark_command(&mut self, command: BookmarkCommand) {

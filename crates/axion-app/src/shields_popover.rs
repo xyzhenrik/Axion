@@ -1,12 +1,11 @@
-//! The Shields popover: drips out of the shield in the address pill and shows what was
+//! The Shields popover: opens below the shield in the address pill and shows what was
 //! blocked on the page, with the site's level (Off / Standard / Aggressive).
 
 use axion_compositor::{Icon, Rect as Frame};
-use axion_config::Config;
 use axion_i18n::{tr, tr_mark};
 use axion_shields::Level;
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 use crate::popover::Popover;
@@ -19,7 +18,7 @@ const INSET: f32 = 16.0;
 const GAP: f32 = 12.0;
 const GAP_BELOW_ANCHOR: f32 = 14.0;
 const RADIUS: f32 = 24.0;
-/// Fixed row heights, so the drip knows its target size before layout.
+/// Fixed row heights, so its target size is known before layout.
 const HEADER: f32 = 40.0;
 const COUNTER: f32 = 44.0;
 const SEGMENTS: f32 = 36.0;
@@ -48,7 +47,7 @@ pub enum PopoverAction {
 
 pub struct ShieldsPopover {
     popover: Popover,
-    /// The glass panel the content sits on.
+    /// The panel the content sits on.
     plate: NodeId,
     /// Labels updated in place while the page keeps loading (see `update_counts`).
     count: Option<NodeId>,
@@ -57,7 +56,7 @@ pub struct ShieldsPopover {
 }
 
 impl ShieldsPopover {
-    /// `parent` is the toolbar, so the popover's glass merges with it.
+    /// `parent` is the toolbar.
     pub fn build(ui: &mut Ui, parent: NodeId) -> Self {
         let popover = Popover::build(
             ui,
@@ -80,19 +79,12 @@ impl ShieldsPopover {
     }
 
     /// Opens below `anchor` (the shield button), or refreshes the content if already open.
-    pub fn open(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        anchor: Frame,
-        window_width: f32,
-        info: &ShieldsInfo,
-    ) {
+    pub fn open(&mut self, ui: &mut Ui, anchor: Frame, window_width: f32, info: &ShieldsInfo) {
         self.fill(ui, info);
         let height = 2.0 * (PADDING + INSET) + HEADER + COUNTER + SEGMENTS + NOTE + FOOTER + 4.0 * GAP;
         let left = (anchor.origin.x - PADDING - 8.0).clamp(8.0, (window_width - WIDTH - 8.0).max(8.0));
         let target = Frame::new(left, anchor.origin.y + anchor.size.y + GAP_BELOW_ANCHOR, WIDTH, height);
-        self.popover.open(ui, config, anchor, target);
+        self.popover.open(ui, target);
     }
 
     fn fill(&mut self, ui: &mut Ui, info: &ShieldsInfo) {
@@ -156,7 +148,7 @@ impl ShieldsPopover {
             Widget::container()
                 .with_action(SETTINGS)
                 .with_radius(CAPSULE)
-                .with_background(Background::Glass(GlassLevel::Thin)),
+                .with_background(Background::Surface(SurfaceLevel::Thin)),
             Style {
                 size: Size { width: auto(), height: length(FOOTER) },
                 padding: Rect {
@@ -174,19 +166,12 @@ impl ShieldsPopover {
 
     /// Refreshes the counters (cheap; call for every blocked request). Rebuilds the content
     /// only when the level changed.
-    pub fn update(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        anchor: Frame,
-        window_width: f32,
-        info: &ShieldsInfo,
-    ) {
+    pub fn update(&mut self, ui: &mut Ui, anchor: Frame, window_width: f32, info: &ShieldsInfo) {
         if !self.is_open() {
             return;
         }
         if self.shown_level != Some(info.level) {
-            self.open(ui, config, anchor, window_width, info);
+            self.open(ui, anchor, window_width, info);
             return;
         }
         if let Some(count) = self.count
@@ -202,13 +187,8 @@ impl ShieldsPopover {
         }
     }
 
-    pub fn close(&mut self, ui: &mut Ui, config: &Config) {
-        self.popover.close(ui, config);
-    }
-
-    /// Advances the drip; call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        self.popover.animate(ui, dt);
+    pub fn close(&mut self, ui: &mut Ui) {
+        self.popover.close(ui);
     }
 
     pub fn action(&self, id: ActionId) -> Option<PopoverAction> {

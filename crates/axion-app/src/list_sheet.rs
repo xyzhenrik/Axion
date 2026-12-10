@@ -1,4 +1,4 @@
-//! History and Downloads as glass sheets: the same big sheet as Settings and Passwords (it flows
+//! History and Downloads as sheets: the same big sheet as Settings and Passwords (it flows
 //! out of the sidebar row that opened it and drains back into it, over the dimmed window), with
 //! a title, an optional search field, the list of [`PanelItem`] rows grouped under day headings
 //! that fold, and the buttons of the rows (a download's pause, show in folder …).
@@ -24,13 +24,11 @@ use axion_compositor::{Icon, Rect as Frame};
 use axion_config::{Color, Config};
 use axion_i18n::{tr, tr_fmt};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 use crate::chrome::{PANEL_BUTTONS, PanelItem, panel_row_icon};
-use crate::drip::Phase;
 use crate::favicons::Favicons;
-use crate::morph::{Origin, SHEET_BACKDROP_DIM, SHEET_MARGIN, SHEET_RADIUS, SheetMorph};
 use crate::url::display_host;
 
 /// Lines that can exist as widgets at once (one block of action ids each). The visible lines
@@ -54,6 +52,10 @@ const DELETE_SELECTED: u32 = 4;
 const CANCEL_SELECTION: u32 = 5;
 const SELECT_ALL: u32 = 6;
 
+/// The window's dim behind a sheet, the sheet's margin to the window and its corner radius.
+const SHEET_BACKDROP_DIM: f32 = 0.231;
+const SHEET_MARGIN: f32 = 32.0;
+const SHEET_RADIUS: f32 = 30.0;
 const SHEET_MAX: Vec2 = Vec2::new(760.0, 640.0);
 const ROW_HEIGHT: f32 = 54.0;
 const HEADER_HEIGHT: f32 = 36.0;
@@ -358,8 +360,6 @@ pub struct ListSheet {
     base: u32,
     root: NodeId,
     sheet: NodeId,
-    morph: SheetMorph,
-    origin: Option<(Origin, Origin)>,
     frame: Frame,
     clear: NodeId,
     clear_label: NodeId,
@@ -435,14 +435,14 @@ fn shrinking() -> Style {
     Style { flex_shrink: 1.0, min_size: Size { width: length(0.0), height: auto() }, ..Default::default() }
 }
 
-/// A round button of pure glass (no fill behind it).
+/// A round button of plain (no fill behind it).
 fn icon_button(ui: &mut Ui, parent: NodeId, action: ActionId, icon: Icon, size: f32) -> NodeId {
     let button = ui.add(
         parent,
         Widget::container()
             .with_action(action)
             .with_radius(CAPSULE)
-            .with_background(Background::Glass(GlassLevel::Thin)),
+            .with_background(Background::Surface(SurfaceLevel::Thin)),
         Style {
             size: Size { width: length(size), height: length(size) },
             flex_shrink: 0.0,
@@ -454,7 +454,7 @@ fn icon_button(ui: &mut Ui, parent: NodeId, action: ActionId, icon: Icon, size: 
     button
 }
 
-/// A capsule of glass with a label; `tint` makes it a tinted (destructive) button.
+/// A capsule with a label; `tint` makes it a tinted (destructive) button.
 fn capsule_button(
     ui: &mut Ui,
     parent: NodeId,
@@ -463,8 +463,8 @@ fn capsule_button(
     tint: Option<Color>,
 ) -> (NodeId, NodeId) {
     let background = match tint {
-        Some(color) => Background::TintedGlass(GlassLevel::Thin, Paint::Fixed(color)),
-        None => Background::Glass(GlassLevel::Thin),
+        Some(color) => Background::Tinted(SurfaceLevel::Thin, Paint::Fixed(color)),
+        None => Background::Surface(SurfaceLevel::Thin),
     };
     let button = ui.add(
         parent,
@@ -495,7 +495,6 @@ impl ListSheet {
             ui.root(),
             Widget::container()
                 .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), SHEET_BACKDROP_DIM))
-                .without_feedback()
                 .with_action(ActionId(base + CLOSE_BACKDROP)),
             Style {
                 position: Position::Absolute,
@@ -506,15 +505,14 @@ impl ListSheet {
         let sheet = ui.add(
             root,
             Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thick))
-                .with_popup_cover()
+                .with_background(Background::Surface(SurfaceLevel::Thick))
                 .with_radius(SHEET_RADIUS),
             Style { position: Position::Absolute, padding: padding(22.0, 18.0), ..column(10.0) },
         );
         let header = ui.add(sheet, Widget::container(), Style { padding: padding(6.0, 4.0), ..row(8.0) });
         ui.add_label(header, kind.title(), TextStyle::Title1, Style { flex_grow: 1.0, ..shrinking() });
         // The Select button toggles selection mode; the clear button (hidden when there is
-        // nothing to clear) clears the list. Both are capsules of glass with a label.
+        // nothing to clear) clears the list. Both are capsules with a label.
         let (select, _) = capsule_button(ui, header, ActionId(base + SELECT), tr("Select"), None);
         let (clear, clear_label) = capsule_button(ui, header, ActionId(base + CLEAR), "", None);
         icon_button(ui, header, ActionId(base + CLOSE_BUTTON), Icon::Close, HEADER_BUTTON);
@@ -580,7 +578,7 @@ impl ListSheet {
         if let Some(w) = ui.widget_mut(message) {
             w.set_paint(Paint::Secondary);
         }
-        // The selection bar: how many rows are selected, Cancel and Delete (red glass).
+        // The selection bar: how many rows are selected, Cancel and Delete (red).
         let bar = ui.add(
             sheet,
             Widget::container(),
@@ -602,15 +600,13 @@ impl ListSheet {
             capsule_button(ui, bar, ActionId(base + DELETE_SELECTED), tr("Delete"), Some(destructive));
         ui.set_visible(bar, false);
         ui.set_visible(root, false);
-        let morph = SheetMorph::build(sheet, root, SHEET_RADIUS, SHEET_BACKDROP_DIM);
+        ui.claim_space(sheet);
         let defaults = axion_config::Config::default();
         let this = Self {
             kind,
             base,
             root,
             sheet,
-            morph,
-            origin: None,
             frame: Frame::default(),
             clear,
             clear_label,
@@ -728,9 +724,8 @@ impl ListSheet {
         self.built.len()
     }
 
-    /// Opens out of `origin` (or `fallback`); `window` is the window's logical size.
-    pub fn open(&mut self, ui: &mut Ui, config: &Config, window: Vec2, origin: Origin, fallback: Origin) {
-        self.origin = Some((origin, fallback));
+    /// Opens; `window` is the window's logical size.
+    pub fn open(&mut self, ui: &mut Ui, config: &Config, window: Vec2) {
         self.open = true;
         self.debounce = Duration::from_millis(u64::from(config.history.search_debounce_ms));
         self.overscan = config.lists.overscan_rows as usize;
@@ -747,11 +742,9 @@ impl ListSheet {
         ui.set_visible(self.root, true);
         ui.set_visible(self.sheet, true);
         self.resize(ui, window);
-        self.morph.open(ui, config, origin, fallback, self.frame, true);
     }
 
-    /// Closes: drains back into where it came from (or `fallback`).
-    pub fn close(&mut self, ui: &mut Ui, config: &Config, fallback: Origin) {
+    pub fn close(&mut self, ui: &mut Ui) {
         if !self.open {
             return;
         }
@@ -759,12 +752,8 @@ impl ListSheet {
         ui.set_field_text(self.search, "");
         self.query.clear();
         self.typed = None;
-        let draining = ui.is_visible(self.root) && self.morph.is_shown();
-        self.morph.close(ui, config, fallback);
-        if !draining {
-            ui.set_visible(self.root, false);
-            self.release(ui);
-        }
+        ui.set_visible(self.root, false);
+        self.release(ui);
     }
 
     /// The sheet is gone: its rows' memory goes with it.
@@ -787,23 +776,11 @@ impl ListSheet {
         style.size = Size { width: length(size.x), height: length(size.y) };
         ui.set_style(self.sheet, style);
         self.frame = Frame { origin, size };
-        self.morph.retarget(self.frame);
     }
 
-    /// Advances the flow, the pointer's hover and the window of built lines; returns the search
+    /// Follows the pointer's hover and the window of built lines; returns the search
     /// text when it changed and rested for the debounce time.
-    pub fn animate(
-        &mut self,
-        ui: &mut Ui,
-        dt: f32,
-        pointer: Option<Vec2>,
-        favicons: &Favicons,
-    ) -> Option<String> {
-        let phase = self.morph.animate(ui, dt);
-        if !self.open && phase == Phase::Closed && ui.is_visible(self.root) {
-            ui.set_visible(self.root, false);
-            self.release(ui);
-        }
+    pub fn update(&mut self, ui: &mut Ui, pointer: Option<Vec2>, favicons: &Favicons) -> Option<String> {
         if !self.open || !ui.is_visible(self.sheet) {
             return None;
         }
@@ -1098,10 +1075,7 @@ impl ListSheet {
         }
         let check = ui.add(
             parent,
-            Widget::container()
-                .with_action(self.id(line, KIND_CHECK))
-                .with_radius(CAPSULE)
-                .without_feedback(),
+            Widget::container().with_action(self.id(line, KIND_CHECK)).with_radius(CAPSULE),
             style,
         );
         let glyph =
@@ -1399,7 +1373,7 @@ impl ListSheet {
 
     fn paint_destructive(&self, ui: &mut Ui, color: Color) {
         if let Some(w) = ui.widget_mut(self.bar_delete) {
-            w.background = Background::TintedGlass(GlassLevel::Thin, Paint::Fixed(color));
+            w.background = Background::Tinted(SurfaceLevel::Thin, Paint::Fixed(color));
         }
         if let Some(w) = ui.widget_mut(self.bar_delete_label) {
             w.set_paint(Paint::OnColor(color));
@@ -1611,8 +1585,7 @@ mod tests {
     fn opened(kind: SheetKind, items: Vec<PanelItem>, config: &Config) -> (Ui, ListSheet, Favicons) {
         let (mut ui, mut sheet) = built(kind);
         let favicons = favicons();
-        let origin = Origin { plane: ui.root(), point: Vec2::new(100.0, 100.0), control: Frame::default() };
-        sheet.open(&mut ui, config, Vec2::new(1200.0, 800.0), origin, origin);
+        sheet.open(&mut ui, config, Vec2::new(1200.0, 800.0));
         sheet.set_items(&mut ui, items, Some("Clear"), "Nothing here", &favicons, false);
         settle(&mut ui, &mut sheet, &favicons);
         (ui, sheet, favicons)
@@ -1620,7 +1593,7 @@ mod tests {
 
     fn settle(ui: &mut Ui, sheet: &mut ListSheet, favicons: &Favicons) {
         for _ in 0..240 {
-            sheet.animate(ui, 1.0 / 60.0, None, favicons);
+            sheet.update(ui, None, favicons);
             ui.layout();
         }
     }
@@ -1818,7 +1791,7 @@ mod tests {
         let at_top = widgets(&ui);
         for step in 0..200 {
             sheet.scroll_by(&mut ui, &favicons, -300.0 - step as f32);
-            sheet.animate(&mut ui, 1.0 / 60.0, None, &favicons);
+            sheet.update(&mut ui, None, &favicons);
             ui.layout();
             assert!(sheet.built_count() < SLOTS);
         }
@@ -2081,10 +2054,10 @@ mod tests {
         config.history.search_debounce_ms = 50;
         let (mut ui, mut sheet, favicons) = opened(SheetKind::History, history(1, 3), &config);
         ui.set_field_text(sheet.search_field(), "rust");
-        assert_eq!(sheet.animate(&mut ui, 0.016, None, &favicons), None);
+        assert_eq!(sheet.update(&mut ui, None, &favicons), None);
         assert!(sheet.search_pending());
         std::thread::sleep(Duration::from_millis(70));
-        assert_eq!(sheet.animate(&mut ui, 0.016, None, &favicons).as_deref(), Some("rust"));
+        assert_eq!(sheet.update(&mut ui, None, &favicons).as_deref(), Some("rust"));
         assert_eq!(sheet.query(), "rust");
         assert!(!sheet.search_pending());
     }

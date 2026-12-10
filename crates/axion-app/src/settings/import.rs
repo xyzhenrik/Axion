@@ -248,13 +248,13 @@ impl SettingsSheet {
             }
         }
         let row_node = self.row(ui, tr("Bookmarks file (HTML or JSON)"));
-        glass_pill(ui, row_node, tr("Import from File…"), SettingsAction::Import(ImportAction::File));
+        action_pill(ui, row_node, tr("Import from File…"), SettingsAction::Import(ImportAction::File));
         self.note(
             ui,
             tr("Reads bookmarks and history without changing the other browser. Entries you already have are kept as they are."),
         );
         let row_node = self.row(ui, tr("Passwords"));
-        glass_pill(ui, row_node, tr("Open Passwords"), SettingsAction::OpenPasswords);
+        action_pill(ui, row_node, tr("Open Passwords"), SettingsAction::OpenPasswords);
         self.note(
             ui,
             tr("Passwords are encrypted by the other browser and can't be read from here. Export them there as a CSV file and import it in Passwords."),

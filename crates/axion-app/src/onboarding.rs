@@ -1,6 +1,6 @@
-//! The first-run introduction: a full-window Liquid Glass sheet with five steps, like the
+//! The first-run introduction: a full-window sheet with four steps, like the
 //! Setup Assistant of macOS or Safari's intro on iPadOS. Welcome and language, appearance,
-//! tabs and sidebar, glass or flat, and the account. When other browsers are installed a sixth
+//! tabs and sidebar, and the account. When other browsers are installed a sixth
 //! step, "Bring your bookmarks", sits before the account: importing there comes right before
 //! the last step, and the account step stays the one that ends with "Start Browsing".
 //!
@@ -16,12 +16,11 @@
 //! - [`Onboarding`]: the widgets, the transitions between steps and the keyboard focus.
 
 use axion_compositor::{Icon, IconWeight, Rect as Frame};
-use axion_config::{ACCENT_SWATCHES, Color, Config, GlassStyle, TabBarStyle, ThemeMode, UiLanguage};
+use axion_config::{ACCENT_SWATCHES, Color, Config, TabBarStyle, ThemeMode, UiLanguage};
 use axion_i18n::{tr, tr_fmt};
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
 use axion_ui::{
-    ActionId, Align, Background, CAPSULE, GlassLevel, Paint, Shadow, TextStyle, Ui, UiEvent, Widget,
+    ActionId, Align, Background, CAPSULE, Paint, Shadow, SurfaceLevel, TextStyle, Ui, UiEvent, Widget,
 };
 use glam::Vec2;
 use zeroize::Zeroizing;
@@ -40,8 +39,6 @@ pub enum Step {
     Appearance,
     /// Compact or separate tab bar; docked or floating sidebar.
     Layout,
-    /// Liquid Glass or flat, and the Reduce Transparency / Motion switches.
-    Glass,
     /// Bookmarks and history of the other browsers found on this computer (only offered when
     /// there are some).
     Import,
@@ -52,23 +49,16 @@ pub enum Step {
 }
 
 impl Step {
-    pub const ALL: [Step; 5] = [Step::Welcome, Step::Appearance, Step::Layout, Step::Glass, Step::Account];
+    pub const ALL: [Step; 4] = [Step::Welcome, Step::Appearance, Step::Layout, Step::Account];
     /// The steps when there is something to import.
-    pub const WITH_IMPORT: [Step; 6] =
-        [Step::Welcome, Step::Appearance, Step::Layout, Step::Glass, Step::Import, Step::Account];
+    pub const WITH_IMPORT: [Step; 5] =
+        [Step::Welcome, Step::Appearance, Step::Layout, Step::Import, Step::Account];
     /// The steps with the default browser offer.
-    pub const WITH_DEFAULT: [Step; 6] =
-        [Step::Welcome, Step::Appearance, Step::Layout, Step::Glass, Step::Default, Step::Account];
+    pub const WITH_DEFAULT: [Step; 5] =
+        [Step::Welcome, Step::Appearance, Step::Layout, Step::Default, Step::Account];
     /// The steps with both.
-    pub const WITH_IMPORT_AND_DEFAULT: [Step; 7] = [
-        Step::Welcome,
-        Step::Appearance,
-        Step::Layout,
-        Step::Glass,
-        Step::Import,
-        Step::Default,
-        Step::Account,
-    ];
+    pub const WITH_IMPORT_AND_DEFAULT: [Step; 6] =
+        [Step::Welcome, Step::Appearance, Step::Layout, Step::Import, Step::Default, Step::Account];
 }
 
 /// How the introduction ended.
@@ -244,14 +234,12 @@ const THEME_BASE: u32 = BASE + 20;
 const ACCENT_BASE: u32 = BASE + 30;
 const TAB_BAR_BASE: u32 = BASE + 40;
 const SIDEBAR_BASE: u32 = BASE + 50;
-const GLASS_BASE: u32 = BASE + 60;
 const IMPORT_BASE: u32 = BASE + 70;
 /// Browsers listed in the import step.
 pub const MAX_SOURCES: usize = 4;
 
 const THEMES: [ThemeMode; 3] = [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Auto];
 const TAB_BARS: [TabBarStyle; 2] = [TabBarStyle::Compact, TabBarStyle::Separate];
-const GLASS_STYLES: [GlassStyle; 2] = [GlassStyle::Liquid, GlassStyle::Flat];
 
 /// A choice that changes the configuration.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -262,9 +250,6 @@ pub enum Pick {
     Accent(usize),
     TabBar(TabBarStyle),
     FloatSidebar(bool),
-    Glass(GlassStyle),
-    ReduceTransparency(bool),
-    ReduceMotion(bool),
 }
 
 impl Pick {
@@ -276,9 +261,6 @@ impl Pick {
             Pick::Accent(i) => config.appearance.accent = ACCENT_SWATCHES[i.min(ACCENT_SWATCHES.len() - 1)],
             Pick::TabBar(style) => config.layout.tab_bar = style,
             Pick::FloatSidebar(float) => config.layout.float_sidebar = float,
-            Pick::Glass(style) => config.glass.style = style,
-            Pick::ReduceTransparency(on) => config.glass.reduce_transparency = on,
-            Pick::ReduceMotion(on) => config.glass.reduce_motion = on,
         }
     }
 }
@@ -322,11 +304,8 @@ fn click_of(id: ActionId) -> Option<Click> {
                 Click::Pick(Pick::TabBar(TAB_BARS[i]))
             } else if let Some(i) = index(SIDEBAR_BASE, 2) {
                 Click::Pick(Pick::FloatSidebar(i == 1))
-            } else if let Some(i) = index(IMPORT_BASE, MAX_SOURCES) {
-                Click::Import(i)
             } else {
-                let i = index(GLASS_BASE, GLASS_STYLES.len())?;
-                Click::Pick(Pick::Glass(GLASS_STYLES[i]))
+                Click::Import(index(IMPORT_BASE, MAX_SOURCES)?)
             }
         }
     })
@@ -379,7 +358,7 @@ pub enum Reaction {
 // ---- constants of the design ----
 
 const ROOT_MARGIN: f32 = 24.0;
-/// Space between neighbouring glass controls (logical px).
+/// Space between neighbouring controls (logical px).
 const CONTROL_GAP: f32 = 23.0;
 const MIN_CARD: Vec2 = Vec2::new(360.0, 300.0);
 const CARD_PAD_X: f32 = 40.0;
@@ -391,22 +370,7 @@ const TILE_RADIUS: f32 = 20.0;
 const TILE_PAD: f32 = 10.0;
 const ICON_SIDE: f32 = 112.0;
 const AVATAR_SIDE: f32 = 84.0;
-/// How far a step slides in from the side (logical px).
-const SLIDE_DISTANCE: f32 = 56.0;
-/// How far the focused tile grows on every side (logical px).
-const FOCUS_GROW: f32 = 4.0;
 const ERROR: Color = Color::rgb(0xD0362B);
-
-fn spring(config: &Config) -> Spring {
-    if config.glass.reduce_motion {
-        Spring::new(0.15, 1.0)
-    } else {
-        Spring::new(
-            config.motion.snappy.response * config.motion.speed,
-            config.glass.damping(config.motion.snappy.damping),
-        )
-    }
-}
 
 fn margin(left: f32, right: f32, top: f32, bottom: f32) -> Rect<LengthPercentageAuto> {
     Rect { left: length(left), right: length(right), top: length(top), bottom: length(bottom) }
@@ -787,175 +751,6 @@ fn mock_split(ui: &mut Ui, parent: NodeId, size: Vec2, tab_bar: TabBarStyle) {
     ui.set_style(dark, style);
 }
 
-/// A vivid backdrop with the demonstration of a glass panel (or its flat counterpart) on it.
-/// `real_glass`: real refracting glass (the tile of Liquid Glass while glass is on); else a
-/// translucent look-alike, so the picture stays in flat mode too.
-fn glass_picture(ui: &mut Ui, parent: NodeId, size: Vec2, flat: bool, real_glass: bool) {
-    let backdrop = ui.add(
-        parent,
-        Widget::container()
-            .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x3552D6)), 1.0))
-            .with_radius(14.0)
-            .with_clip()
-            .with_shadow(Shadow { offset_y: 1.0, blur: 6.0, opacity: 0.2 }),
-        Style { size: dims(size.x, size.y), flex_shrink: 0.0, ..Default::default() },
-    );
-    let blob = |ui: &mut Ui, color: u32, left: f32, top: f32, side: f32| {
-        block(
-            ui,
-            backdrop,
-            Color::rgb(color),
-            1.0,
-            CAPSULE,
-            Style {
-                position: Position::Absolute,
-                inset: Rect {
-                    left: length(size.x * left),
-                    right: auto(),
-                    top: length(size.y * top),
-                    bottom: auto(),
-                },
-                size: dims(size.y * side, size.y * side),
-                ..Default::default()
-            },
-        );
-    };
-    blob(ui, 0xFF5C93, -0.04, 0.02, 0.62);
-    blob(ui, 0xFFC145, 0.62, 0.40, 0.70);
-    blob(ui, 0x25D0A6, 0.30, -0.18, 0.50);
-    blob(ui, 0xA45CFF, 0.80, -0.12, 0.45);
-    let panel_size = dims(size.x * 0.66, size.y * 0.56);
-    let panel_at = |left: f32, top: f32| Rect {
-        left: length(size.x * left),
-        right: auto(),
-        top: length(size.y * top),
-        bottom: auto(),
-    };
-    let panel = if flat {
-        ui.add(
-            backdrop,
-            Widget::container()
-                .with_background(Background::Fill(Paint::Fixed(Color::rgb(0xF2F2F7)), 1.0))
-                .with_radius(12.0)
-                .with_shadow(Shadow { offset_y: 1.0, blur: 3.0, opacity: 0.25 }),
-            Style {
-                position: Position::Absolute,
-                inset: panel_at(0.17, 0.22),
-                size: panel_size,
-                padding: pad(12.0, 12.0),
-                ..column(7.0)
-            },
-        )
-    } else if real_glass {
-        ui.add(
-            backdrop,
-            Widget::container().with_background(Background::Glass(GlassLevel::Regular)).with_radius(18.0),
-            Style {
-                position: Position::Absolute,
-                inset: panel_at(0.17, 0.22),
-                size: panel_size,
-                padding: pad(12.0, 12.0),
-                ..column(7.0)
-            },
-        )
-    } else {
-        // Glass look-alike for flat mode: translucent white with a bright rim.
-        let rim = block(
-            ui,
-            backdrop,
-            Color::rgb(0xFFFFFF),
-            0.55,
-            18.0,
-            Style {
-                position: Position::Absolute,
-                inset: panel_at(0.17, 0.22),
-                size: panel_size,
-                padding: Rect {
-                    left: length(1.5),
-                    right: length(1.5),
-                    top: length(1.5),
-                    bottom: length(1.5),
-                },
-                ..Default::default()
-            },
-        );
-        ui.add(
-            rim,
-            Widget::container()
-                .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x6A82E8)), 0.55))
-                .with_radius(16.5),
-            Style {
-                size: Size { width: percent(1.0), height: percent(1.0) },
-                padding: pad(12.0, 12.0),
-                ..column(7.0)
-            },
-        )
-    };
-    let ink = if flat { Color::rgb(0x8E8E93) } else { Color::rgb(0xFFFFFF) };
-    block(
-        ui,
-        panel,
-        ink,
-        if flat { 0.55 } else { 0.9 },
-        CAPSULE,
-        Style {
-            size: Size { width: percent(0.55), height: length(7.0) },
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    );
-    block(
-        ui,
-        panel,
-        ink,
-        if flat { 0.35 } else { 0.55 },
-        CAPSULE,
-        Style {
-            size: Size { width: percent(0.9), height: length(5.0) },
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    );
-    block(
-        ui,
-        panel,
-        ink,
-        if flat { 0.35 } else { 0.55 },
-        CAPSULE,
-        Style {
-            size: Size { width: percent(0.72), height: length(5.0) },
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    );
-    // A small round button beside the panel: glass drops merge, flat ones do not.
-    let knob_side = size.y * 0.26;
-    let knob_style = Style {
-        position: Position::Absolute,
-        inset: panel_at(0.74, 0.58),
-        size: dims(knob_side, knob_side),
-        ..Default::default()
-    };
-    if flat {
-        ui.add(
-            backdrop,
-            Widget::container()
-                .with_background(Background::Fill(Paint::Fixed(Color::rgb(0xF2F2F7)), 1.0))
-                .with_radius(CAPSULE)
-                .with_shadow(Shadow { offset_y: 1.0, blur: 3.0, opacity: 0.25 }),
-            knob_style,
-        );
-    } else if real_glass {
-        ui.add(
-            backdrop,
-            Widget::container().with_background(Background::Glass(GlassLevel::Regular)).with_radius(CAPSULE),
-            knob_style,
-        );
-    } else {
-        block(ui, backdrop, Color::rgb(0xFFFFFF), 0.4, CAPSULE, knob_style);
-    }
-}
-
 // ---- the sheet ----
 
 /// What a control registers for the keyboard.
@@ -1016,9 +811,6 @@ pub struct Onboarding {
     flow: Flow,
     open: bool,
     window: Vec2,
-    appear: Animated<f32>,
-    /// 1 → 0 while a step slides in from the right, -1 → 0 from the left.
-    slide: Animated<f32>,
     /// The language generation the sheet was built for.
     generation: u32,
     entries: Vec<Entry>,
@@ -1027,8 +819,6 @@ pub struct Onboarding {
     account: AccountView,
     draft: Draft,
     fields: Option<Fields>,
-    reduce_transparency: Option<NodeId>,
-    reduce_motion: Option<NodeId>,
     /// The language button of the first step (the dropdown opens below it).
     language_button: Option<NodeId>,
     /// What the account step says is wrong.
@@ -1037,8 +827,7 @@ pub struct Onboarding {
     has_password: bool,
     max_size: Vec2,
     dim: f32,
-    /// Space between neighbouring glass controls (they never connect: only declared merge
-    /// groups do).
+    /// Space between neighbouring controls.
     apart: f32,
     /// The other browsers found (the import step exists when there are any) and whether the
     /// import of the current picks was started already.
@@ -1054,7 +843,7 @@ impl Onboarding {
     pub fn build(ui: &mut Ui) -> Self {
         let root = ui.add(
             ui.root(),
-            Widget::container().with_background(Background::Fill(Paint::Ground, 0.3)).without_feedback(),
+            Widget::container().with_background(Background::Fill(Paint::Ground, 0.3)),
             Style {
                 position: Position::Absolute,
                 inset: Rect { left: length(0.0), right: length(0.0), top: length(0.0), bottom: length(0.0) },
@@ -1076,8 +865,6 @@ impl Onboarding {
             flow: Flow::at(0, false),
             open: false,
             window: Vec2::new(1280.0, 800.0),
-            appear: Animated::new(0.0, Spring::SNAPPY),
-            slide: Animated::new(0.0, Spring::SNAPPY),
             generation: axion_i18n::generation(),
             entries: Vec::new(),
             focus: None,
@@ -1085,8 +872,6 @@ impl Onboarding {
             account: AccountView::default(),
             draft: Draft::default(),
             fields: None,
-            reduce_transparency: None,
-            reduce_motion: None,
             language_button: None,
             error: None,
             has_password: false,
@@ -1166,19 +951,15 @@ impl Onboarding {
         self.error = None;
         self.focus = None;
         self.window = window;
-        self.appear.spring = spring(config);
-        self.appear.snap(0.0);
-        self.appear.target = 1.0;
-        self.slide.snap(0.0);
         ui.set_visible(self.root, true);
         self.rebuild(ui, config);
         Vec::new()
     }
 
-    /// Closes the sheet (it fades out).
+    /// Closes the sheet.
     pub fn close(&mut self, ui: &mut Ui) {
         self.open = false;
-        self.appear.target = 0.0;
+        ui.set_visible(self.root, false);
         let _ = ui.blur();
     }
 
@@ -1200,25 +981,10 @@ impl Onboarding {
     pub fn wants(&self, event: &UiEvent) -> bool {
         match event {
             UiEvent::Clicked { action, .. } => click_of(*action).is_some(),
-            UiEvent::ValueChanged { node, .. } => {
-                Some(*node) == self.reduce_transparency || Some(*node) == self.reduce_motion
-            }
             UiEvent::Submitted { node, .. } | UiEvent::Cancelled { node } => {
                 self.fields.is_some_and(|f| f.contains(*node))
             }
             _ => false,
-        }
-    }
-
-    /// A toggle changed: the pick it stands for.
-    pub fn toggled(&self, node: NodeId, value: f32) -> Option<Pick> {
-        let on = value > 0.5;
-        if Some(node) == self.reduce_transparency {
-            Some(Pick::ReduceTransparency(on))
-        } else if Some(node) == self.reduce_motion {
-            Some(Pick::ReduceMotion(on))
-        } else {
-            None
         }
     }
 
@@ -1313,9 +1079,6 @@ impl Onboarding {
         }
         self.error = None;
         self.focus = None;
-        self.slide.spring = spring(config);
-        self.slide.snap(direction as f32);
-        self.slide.target = 0.0;
         self.rebuild(ui, config);
         Reaction::Moved
     }
@@ -1326,7 +1089,6 @@ impl Onboarding {
         self.flow.goto(step);
         self.error = None;
         self.focus = None;
-        self.slide.snap(0.0);
         self.rebuild(ui, config);
     }
 
@@ -1434,56 +1196,33 @@ impl Onboarding {
         self.fields.is_some_and(|f| ui.focused().is_some_and(|n| f.contains(n)))
     }
 
-    /// Marks the focused control: it grows a little and thickens its glass.
+    /// Marks the focused control.
     fn apply_focus(&mut self, ui: &mut Ui) {
         for (i, entry) in self.entries.iter().enumerate() {
             let focused = self.focus == Some(i) && matches!(entry.target, Target::Action(_));
             if let Some(w) = ui.widget_mut(entry.node) {
                 w.background = if focused {
                     match entry.base {
-                        Background::Glass(_) => Background::Glass(GlassLevel::Regular),
-                        Background::TintedGlass(_, p) => Background::TintedGlass(GlassLevel::Regular, p),
+                        Background::Surface(_) => Background::Fill(Paint::Label, 0.16),
+                        Background::Tinted(_, p) => Background::Fill(p, 0.75),
                         other => other,
                     }
                 } else {
                     entry.base
                 };
             }
-            let frame = ui.frame(entry.node);
-            let grown = focused.then(|| Frame {
-                origin: frame.origin - Vec2::splat(FOCUS_GROW),
-                size: frame.size + Vec2::splat(FOCUS_GROW * 2.0),
-            });
-            ui.set_visual_frame(entry.node, grown);
         }
     }
 
-    // ---- animation ----
-
-    pub fn animate(&mut self, ui: &mut Ui, config: &Config, dt: f32) {
-        if !ui.is_visible(self.root) {
+    /// Rebuilds after a language change and keeps the focus mark; call every frame.
+    pub fn update(&mut self, ui: &mut Ui, config: &Config) {
+        if !self.open {
             return;
         }
         // The language changed (the first step's pick): every text is rebuilt.
-        if self.open && self.generation != axion_i18n::generation() {
+        if self.generation != axion_i18n::generation() {
             self.sync_draft(ui);
             self.rebuild(ui, config);
-        }
-        self.appear.step(dt);
-        let k = self.appear.value.clamp(0.0, 1.0);
-        if !self.open && k < 0.01 {
-            ui.set_visible(self.root, false);
-            return;
-        }
-        ui.set_opacity(self.root, k);
-        self.slide.step(dt);
-        if let Some(body) = self.body {
-            let s = self.slide.value.clamp(-1.5, 1.5);
-            ui.set_opacity(body, (1.0 - s.abs()).clamp(0.0, 1.0));
-            let mut style = ui.style(body);
-            let offset = if config.glass.reduce_motion { 0.0 } else { s * SLIDE_DISTANCE };
-            style.inset.left = length(offset);
-            ui.set_style(body, style);
         }
         if self.focus.is_some() {
             self.apply_focus(ui);
@@ -1519,8 +1258,6 @@ impl Onboarding {
         ui.clear_children(self.card);
         self.entries.clear();
         self.fields = None;
-        self.reduce_transparency = None;
-        self.reduce_motion = None;
         self.language_button = None;
         let inner = card_size.x - CARD_PAD_X * 2.0;
 
@@ -1543,7 +1280,6 @@ impl Onboarding {
             Step::Welcome => self.welcome(ui, body, config, inner),
             Step::Appearance => self.appearance(ui, body, config, inner),
             Step::Layout => self.layout(ui, body, config, inner),
-            Step::Glass => self.glass(ui, body, config, inner),
             Step::Import => self.import_step(ui, body, config, inner),
             Step::Default => self.default_step(ui, body, inner),
             Step::Account => self.account_step(ui, body, config, inner),
@@ -1588,9 +1324,9 @@ impl Onboarding {
     fn pill(&mut self, ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, kind: PillKind) -> NodeId {
         let (background, label_paint) = match kind {
             PillKind::Primary => {
-                (Background::TintedGlass(GlassLevel::Thin, Paint::Accent), Some(Paint::OnAccent))
+                (Background::Tinted(SurfaceLevel::Thin, Paint::Accent), Some(Paint::OnAccent))
             }
-            PillKind::Plain | PillKind::Small => (Background::Glass(GlassLevel::Thin), None),
+            PillKind::Plain | PillKind::Small => (Background::Surface(SurfaceLevel::Thin), None),
         };
         let height = if kind.is_small() { 32.0 } else { BUTTON_HEIGHT };
         let node = ui.add(
@@ -1696,9 +1432,9 @@ impl Onboarding {
         let node = ui.add(
             parent,
             Widget::container().with_action(action).with_radius(TILE_RADIUS).with_background(if selected {
-                Background::TintedGlass(GlassLevel::Thin, Paint::Accent)
+                Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
             } else {
-                Background::Glass(GlassLevel::Thin)
+                Background::Surface(SurfaceLevel::Thin)
             }),
             Style {
                 flex_direction: FlexDirection::Column,
@@ -1790,7 +1526,7 @@ impl Onboarding {
             ui,
             body,
             tr("Welcome to Axion"),
-            tr("A fast, private browser made of Liquid Glass. A few quick choices and you're ready."),
+            tr("A fast, private browser. A few quick choices and you're ready."),
             inner,
         );
         let caption =
@@ -1800,7 +1536,7 @@ impl Onboarding {
         if let Some(w) = ui.widget_mut(label) {
             w.set_paint(Paint::Secondary);
         }
-        // Many choices: one glass button with the current language; it opens the same dropdown
+        // Many choices: one button with the current language; it opens the same dropdown
         // list (search, scrolling) as Settings.
         let current =
             crate::locale::native_name(config.general.language).unwrap_or_else(|| tr("System default"));
@@ -1809,7 +1545,7 @@ impl Onboarding {
             Widget::container()
                 .with_action(LANGUAGE_PICKER)
                 .with_radius(CAPSULE)
-                .with_background(Background::Glass(GlassLevel::Thin)),
+                .with_background(Background::Surface(SurfaceLevel::Thin)),
             Style {
                 size: Size { width: auto(), height: length(BUTTON_HEIGHT) },
                 padding: pad(20.0, 0.0),
@@ -1830,7 +1566,7 @@ impl Onboarding {
         self.language_button = Some(button);
     }
 
-    /// Where the language dropdown drips out of: the language button of the first step.
+    /// Where the language dropdown opens below: the language button of the first step.
     pub fn language_frame(&self, ui: &Ui) -> Option<Frame> {
         self.language_button.map(|node| ui.frame(node))
     }
@@ -1923,7 +1659,7 @@ impl Onboarding {
                 },
             );
             block(ui, ring, color, 1.0, CAPSULE, Style { size: dims(26.0, 26.0), ..Default::default() });
-            // The ring is a plain fill (not glass), so focus shows as a white inner dot.
+            // The ring is a plain fill , so focus shows as a white inner dot.
             self.entries.push(Entry {
                 node: ring,
                 target: Target::Action(ActionId(ACCENT_BASE + i as u32)),
@@ -2006,52 +1742,6 @@ impl Onboarding {
         }
     }
 
-    fn glass(&mut self, ui: &mut Ui, body: NodeId, config: &Config, inner: f32) {
-        self.title(
-            ui,
-            body,
-            tr("Glass or flat"),
-            tr("Liquid Glass bends and blurs what is behind it. Flat is plainer and easier on weaker graphics hardware."),
-            inner,
-        );
-        let gap = self.apart;
-        let width = self.mock_width(inner, 2, gap, 250.0);
-        let picture = Vec2::new(width, width * if self.compact() { 0.5 } else { 0.58 });
-        let tiles =
-            ui.add(body, Widget::container(), Style { margin: margin(0.0, 0.0, 2.0, 0.0), ..row(gap) });
-        let names = [tr("Liquid Glass"), tr("Flat")];
-        let flat_now = config.glass.is_flat();
-        for (i, &style) in GLASS_STYLES.iter().enumerate() {
-            self.tile(
-                ui,
-                tiles,
-                ActionId(GLASS_BASE + i as u32),
-                config.glass.style == style,
-                names[i],
-                None,
-                move |ui, parent| glass_picture(ui, parent, picture, style == GlassStyle::Flat, !flat_now),
-            );
-        }
-        let switches =
-            ui.add(body, Widget::container(), Style { margin: margin(0.0, 0.0, 4.0, 0.0), ..row(28.0) });
-        for (text, on, transparency) in [
-            (tr("Reduce transparency"), config.glass.reduce_transparency, true),
-            (tr("Reduce motion"), config.glass.reduce_motion, false),
-        ] {
-            let item = ui.add(switches, Widget::container(), row(10.0));
-            let label = ui.add_label(item, text, TextStyle::Callout, Style::default());
-            if let Some(w) = ui.widget_mut(label) {
-                w.set_paint(Paint::Secondary);
-            }
-            let toggle = ui.add(item, Widget::toggle(on), Style::default());
-            if transparency {
-                self.reduce_transparency = Some(toggle);
-            } else {
-                self.reduce_motion = Some(toggle);
-            }
-        }
-    }
-
     fn import_step(&mut self, ui: &mut Ui, body: NodeId, config: &Config, inner: f32) {
         let _ = config;
         self.title(
@@ -2128,7 +1818,7 @@ impl Onboarding {
         }
     }
 
-    /// A browser to import from: a wide piece of glass with its name, what it holds and a
+    /// A browser to import from: a wide card with its name, what it holds and a
     /// selection mark.
     fn source_row(&mut self, ui: &mut Ui, parent: NodeId, index: usize, source: &ImportChoice, width: f32) {
         let action = ActionId(IMPORT_BASE + index as u32);
@@ -2136,9 +1826,9 @@ impl Onboarding {
         let node = ui.add(
             parent,
             Widget::container().with_action(action).with_radius(TILE_RADIUS).with_background(if selected {
-                Background::TintedGlass(GlassLevel::Thin, Paint::Accent)
+                Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
             } else {
-                Background::Glass(GlassLevel::Thin)
+                Background::Surface(SurfaceLevel::Thin)
             }),
             Style {
                 size: Size { width: length(width), height: length(56.0) },
@@ -2337,7 +2027,7 @@ mod tests {
         let both = Flow::at_with(0, true, true);
         assert_eq!(both.steps(), Step::WITH_IMPORT_AND_DEFAULT);
         // Continue skips it: it only offers.
-        let mut flow = Flow::at_with(4, false, true);
+        let mut flow = Flow::at_with(3, false, true);
         assert_eq!(flow.step(), Step::Default);
         assert!(flow.next());
         assert_eq!(flow.step(), Step::Account);
@@ -2371,7 +2061,7 @@ mod tests {
     fn next_walks_through_the_steps_and_ends_finished() {
         let mut flow = Flow::at(0, false);
         assert_eq!(flow.step(), Step::Welcome);
-        for expected in [Step::Appearance, Step::Layout, Step::Glass, Step::Account] {
+        for expected in [Step::Appearance, Step::Layout, Step::Account] {
             assert!(flow.next());
             assert_eq!(flow.step(), expected);
             assert_eq!(flow.ending(), None);
@@ -2428,14 +2118,11 @@ mod tests {
             flow.next();
             seen.push(flow.step());
         }
-        assert_eq!(
-            seen,
-            [Step::Welcome, Step::Appearance, Step::Layout, Step::Glass, Step::Import, Step::Account]
-        );
+        assert_eq!(seen, [Step::Welcome, Step::Appearance, Step::Layout, Step::Import, Step::Account]);
         // "Start Browsing" still ends on the account step; a start beyond the end is clamped.
         assert_eq!(Flow::at(99, true).step(), Step::Account);
-        assert_eq!(Flow::at(4, true).step(), Step::Import);
-        assert_eq!(Flow::at(4, false).step(), Step::Account);
+        assert_eq!(Flow::at(3, true).step(), Step::Import);
+        assert_eq!(Flow::at(3, false).step(), Step::Account);
     }
 
     fn sheet(sources: Vec<ImportChoice>) -> (Ui, Onboarding) {
@@ -2452,7 +2139,7 @@ mod tests {
         let config = Config::default();
         let (mut ui, mut onboarding) = sheet(Vec::new());
         onboarding.set_account(AccountView { name: "Henrik".into(), ..AccountView::default() }, has_password);
-        onboarding.goto(&mut ui, &config, 4);
+        onboarding.goto(&mut ui, &config, 3);
         assert_eq!(onboarding.flow.step(), Step::Account);
         assert!(onboarding.flow.is_last());
         onboarding.set_name(&mut ui, name);
@@ -2518,7 +2205,7 @@ mod tests {
         let config = Config::default();
         let (mut ui, mut onboarding) =
             sheet(vec![choice("Firefox", true), choice("Brave", false), choice("Chrome", false)]);
-        onboarding.goto(&mut ui, &config, 4);
+        onboarding.goto(&mut ui, &config, 3);
         assert_eq!(onboarding.flow.step(), Step::Import);
         // Checking Brave too, then continuing, starts both; the account step follows.
         assert!(matches!(onboarding.press(&mut ui, &config, Click::Import(1)), Reaction::Moved));
@@ -2543,7 +2230,7 @@ mod tests {
     fn nothing_checked_imports_nothing() {
         let config = Config::default();
         let (mut ui, mut onboarding) = sheet(vec![choice("Firefox", false)]);
-        onboarding.goto(&mut ui, &config, 4);
+        onboarding.goto(&mut ui, &config, 3);
         assert!(matches!(onboarding.press(&mut ui, &config, Click::Continue), Reaction::Moved));
     }
 
@@ -2602,16 +2289,12 @@ mod tests {
         Pick::Accent(2).apply(&mut config);
         Pick::TabBar(TabBarStyle::Separate).apply(&mut config);
         Pick::FloatSidebar(true).apply(&mut config);
-        Pick::Glass(GlassStyle::Flat).apply(&mut config);
         Pick::Language(UiLanguage::German).apply(&mut config);
-        Pick::ReduceMotion(true).apply(&mut config);
         assert_eq!(config.appearance.theme, ThemeMode::Dark);
         assert_eq!(config.appearance.accent, ACCENT_SWATCHES[2]);
         assert_eq!(config.layout.tab_bar, TabBarStyle::Separate);
         assert!(config.layout.float_sidebar);
-        assert!(config.glass.is_flat());
         assert_eq!(config.general.language, UiLanguage::German);
-        assert!(config.glass.reduce_motion);
     }
 
     #[test]

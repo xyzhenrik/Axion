@@ -49,7 +49,7 @@ pub fn load_config(paths: &ConfigPaths) -> Result<Config, ConfigError> {
     Ok(config)
 }
 
-/// Whole sections that no longer exist (the glass effects and animations): a file that still
+/// Whole sections that no longer exist (the effects and animations): a file that still
 /// has them keeps loading and they are dropped (the next save no longer writes them).
 const REMOVED_SECTIONS: &[&str] = &["glass", "motion"];
 

@@ -166,7 +166,6 @@
 "PM" = "PM"
 "Page {n}" = "Seite {n}"
 "Pin" = "Anheften"
-"Reduce Motion is on, so the wallpaper shows a still frame." = "Bewegung reduzieren ist aktiv, daher zeigt das Hintergrundbild ein Standbild."
 "Remove background" = "Hintergrund entfernen"
 "Search engine: {name}" = "Suchmaschine: {name}"
 "Search with {engine} or enter website" = "Mit {engine} suchen oder Website eingeben"
@@ -414,7 +413,6 @@
 "Click again to clear" = "Zum Leeren erneut klicken"
 "Close tab" = "Tab schließen"
 "Colour" = "Farbe"
-"Colour dispersion" = "Farbstreuung"
 "Page colour" = "Seitenfarbe"
 "Extreme" = "Extrem"
 "Dominant" = "Vorherrschend"
@@ -468,7 +466,6 @@
 "Last Hour" = "Letzte Stunde"
 "Light" = "Hell"
 "Light or dark chrome to match the page" = "Helle oder dunkle Oberfläche passend zur Seite"
-"Liquid Glass" = "Liquid Glass"
 "Live wallpapers (animated images and videos)" = "Live-Hintergründe (animierte Bilder und Videos)"
 "Lock private tabs with the account password" = "Private Tabs mit dem Account-Passwort sperren"
 "Looking for websites with data…" = "Suche nach Websites mit Daten…"
@@ -489,7 +486,6 @@
 "Medium" = "Mittel"
 "Memory" = "Speicher"
 "Memory budget" = "Speicherbudget"
-"Popover merge fillet" = "Verschmelzung von Popovers"
 "Navigation" = "Navigation"
 "Never" = "Nie"
 "New password" = "Neues Passwort"
@@ -499,7 +495,6 @@
 "No shortcuts match." = "Keine passenden Tastenkürzel."
 "No websites store cookies" = "Keine Websites speichern Cookies"
 "None" = "Keine"
-"Off: wallpapers show a still frame while Reduce Motion is on." = "Aus: Hintergründe zeigen ein Standbild, solange Bewegung reduzieren aktiv ist."
 "Offer to fill saved passwords" = "Gespeicherte Passwörter zum Ausfüllen anbieten"
 "Offer to save passwords" = "Anbieten, Passwörter zu speichern"
 "On Home Page" = "Auf der Startseite"
@@ -526,7 +521,6 @@
 "Pin tab" = "Tab anheften"
 "Plain video files can be downloaded; streams are watched online only." = "Einfache Videodateien können heruntergeladen werden; Streams nur online angesehen."
 "Chrome colour as default background" = "Chromfarbe als Standardhintergrund"
-"Play live wallpapers with Reduce Motion" = "Live-Hintergründe trotz Bewegung reduzieren abspielen"
 "Playback" = "Wiedergabe"
 "Playlist add" = "Zur Playlist hinzufügen"
 "Playlist button in the address field" = "Playlist-Schaltfläche im Adressfeld"
@@ -534,10 +528,6 @@
 "Privacy" = "Datenschutz"
 "Profile" = "Profil"
 "Quit" = "Beenden"
-"Reduce Motion is on (Appearance), so animated wallpapers and videos show a still frame." = "Bewegung reduzieren ist aktiv (Erscheinungsbild), daher zeigen animierte Hintergründe und Videos ein Standbild."
-"Reduce motion" = "Bewegung reduzieren"
-"Reduce transparency" = "Transparenz reduzieren"
-"Refraction" = "Brechung"
 "Regular" = "Normal"
 "Remove All" = "Alle entfernen"
 "Remove tracking parameters from links" = "Tracking-Parameter aus Links entfernen"
@@ -638,11 +628,8 @@
 "Secure Notes" = "Sichere Notizen"
 
 # crates/axion-app/src/settings.rs
-"Flat" = "Flach"
-"Flat: solid cards, no refraction, blur or bounce. Skips the glass work (fast on weak GPUs)." = "Flach: feste Karten ohne Brechung, Unschärfe oder Nachfedern. Spart die Glas-Berechnung (schnell auf schwachen GPUs)."
 
 # crates/axion-app/src/settings/search.rs
-"Glass" = "Glas"
 
 # crates/axion-app/src/settings.rs
 "Developer" = "Entwickler"
@@ -696,14 +683,12 @@
 "Login" = "Login"
 
 # crates/axion-app/src/onboarding.rs
-"A fast, private browser made of Liquid Glass. A few quick choices and you're ready." = "Ein schneller, privater Browser aus Liquid Glass. Ein paar Entscheidungen, dann kann es losgehen."
+"A fast, private browser. A few quick choices and you're ready." = "Ein schneller, privater Browser. Ein paar Entscheidungen, dann kann es losgehen."
 "Beside the page" = "Neben der Seite"
 "Choose where your tabs live and how the sidebar sits next to the page." = "Wähle, wo deine Tabs liegen und wie die Seitenleiste neben der Seite steht."
 "Choose your look" = "Wähle dein Aussehen"
 "Docked" = "Angedockt"
 "Floating" = "Schwebend"
-"Glass or flat" = "Glas oder flach"
-"Liquid Glass bends and blurs what is behind it. Flat is plainer and easier on weaker graphics hardware." = "Liquid Glass bricht und verwischt, was dahinter liegt. Flach ist schlichter und schont schwächere Grafikhardware."
 "Optional password: locks private tabs and protects your saved passwords." = "Optionales Passwort: sperrt private Tabs und schützt deine gespeicherten Passwörter."
 "Over the page" = "Über der Seite"
 "Pick a theme and an accent colour. You can change both any time in Settings." = "Wähle ein Erscheinungsbild und eine Akzentfarbe. Beides lässt sich jederzeit in den Einstellungen ändern."
@@ -960,7 +945,6 @@
 "Gives Axion its icon in the taskbar and the application menu. Applies after restarting Axion." = "Gibt Axion sein Symbol in der Taskleiste und im Anwendungsmenü. Wird nach einem Neustart von Axion übernommen."
 
 # crates/axion-app/src/settings.rs
-"Animate closing tabs" = "Schließen von Tabs animieren"
 "Keep tab widths while closing" = "Tab-Breiten beim Schließen beibehalten"
 # Reader view and page translation (crates/axion-app/src/reader_popover.rs, translate_popover.rs, browser/reading.rs, settings.rs)
 "Reader View" = "Leseansicht"
@@ -1764,7 +1748,7 @@
 "That is not a valid web address." = "Das ist keine gültige Webadresse."
 
 # crates/axion-app/src/internal/about.rs
-"A browser with Liquid Glass, built on Chromium." = "Ein Browser mit Liquid Glass auf Basis von Chromium."
+"A web browser built on Chromium." = "Ein Webbrowser auf Basis von Chromium."
 "About Axion" = "Über Axion"
 "Chromium diagnostic pages" = "Diagnoseseiten von Chromium"
 "Chromium downloads it the first time a page needs DRM." = "Chromium lädt es herunter, sobald eine Seite DRM braucht."

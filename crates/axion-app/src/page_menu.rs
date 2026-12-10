@@ -1,5 +1,5 @@
-//! The page's own context menu: right-clicking inside a page opens a glass [`crate::menu::Menu`]
-//! that drips out of the pointer. Off-screen Chromium has no native menu, so the engine
+//! The page's own context menu: right-clicking inside a page opens a [`crate::menu::Menu`]
+//! that opens below the pointer. Off-screen Chromium has no native menu, so the engine
 //! reports what was clicked ([`ContextMenuParams`]) and this module decides the rows: link,
 //! image, video or audio, selected text, editable field, or the plain page. Rows that don't
 //! apply right now are dimmed, and shortcuts are shown from the keymap. The builder is a pure
@@ -147,7 +147,7 @@ pub fn menu_width(items: &[MenuItem], window: Vec2) -> f32 {
 }
 
 /// Where the menu (`width` wide) opens for a click at `pos` (logical px in the window): a point
-/// the glass drips out of. Near the window's right edge the menu opens to the left of the
+/// the opens below. Near the window's right edge the menu opens to the left of the
 /// pointer instead (the menu itself also grows upward when it doesn't fit below).
 pub fn anchor(pos: Vec2, window: Vec2, width: f32) -> Frame {
     let x = if pos.x + width + WINDOW_MARGIN > window.x { (pos.x - width).max(WINDOW_MARGIN) } else { pos.x };

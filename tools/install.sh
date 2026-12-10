@@ -102,7 +102,7 @@ if [ "$mode" = appimage ]; then
     # The image could not be unpacked here: a plain entry (Axion adds the icons itself at start).
     entry_src=$tmp/axion.desktop
     printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Version=1.0' 'Name=Axion' 'GenericName=Web Browser' \
-      'Comment=Browse the web with Liquid Glass' 'Exec=axion %U' 'Icon=axion' 'Terminal=false' 'StartupWMClass=axion' \
+      'Comment=Browse the web' 'Exec=axion %U' 'Icon=axion' 'Terminal=false' 'StartupWMClass=axion' \
       'StartupNotify=true' 'Categories=Network;WebBrowser;' \
       'MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;' >"$entry_src"
   fi

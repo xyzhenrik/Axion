@@ -41,7 +41,7 @@ impl Browser {
         let shown = self.config.network.show_chip && self.circuit_target().is_some();
         self.chrome.set_circuit_button(&mut self.ui, shown);
         if !shown && self.circuit_popover.is_open() {
-            self.circuit_popover.close(&mut self.ui, &self.config);
+            self.circuit_popover.close(&mut self.ui);
         }
     }
 
@@ -96,18 +96,18 @@ impl Browser {
 
     pub(super) fn toggle_circuit_popover(&mut self) {
         if self.circuit_popover.is_open() {
-            self.circuit_popover.close(&mut self.ui, &self.config);
+            self.circuit_popover.close(&mut self.ui);
             return;
         }
         let Some(view) = self.circuit_view() else { return };
-        self.shields_popover.close(&mut self.ui, &self.config);
-        self.network_popover.close(&mut self.ui, &self.config);
-        self.reading.close_popovers(&mut self.ui, &self.config);
+        self.shields_popover.close(&mut self.ui);
+        self.network_popover.close(&mut self.ui);
+        self.reading.close_popovers(&mut self.ui);
         let anchor = self.chrome.circuit_button_frame(&self.ui);
         let anchor = if anchor.size.x > 0.0 { anchor } else { self.chrome.address_frame(&self.ui) };
         let width = self.logical_size().x;
         self.circuit_refreshed = Instant::now();
-        self.circuit_popover.open(&mut self.ui, &self.config, anchor, width, &view);
+        self.circuit_popover.open(&mut self.ui, anchor, width, &view);
     }
 
     /// Looks at the circuit again while the popover is open.
@@ -116,17 +116,17 @@ impl Browser {
             return;
         }
         let Some(view) = self.circuit_view() else {
-            self.circuit_popover.close(&mut self.ui, &self.config);
+            self.circuit_popover.close(&mut self.ui);
             return;
         };
         let anchor = self.chrome.circuit_button_frame(&self.ui);
         let width = self.logical_size().x;
-        self.circuit_popover.update(&mut self.ui, &self.config, anchor, width, &view);
+        self.circuit_popover.update(&mut self.ui, anchor, width, &view);
     }
 
     pub(super) fn circuit_popover_action(&mut self, action: CircuitAction) {
         let Some(target) = self.circuit_target() else { return };
-        self.circuit_popover.close(&mut self.ui, &self.config);
+        self.circuit_popover.close(&mut self.ui);
         match action {
             CircuitAction::NewCircuit => {
                 self.net.manager.new_circuit(&target.connection, &target.host);

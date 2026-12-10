@@ -1,4 +1,4 @@
-//! The Reader popover ("Aa"): drips out of the Reader button in the address field. Text size,
+//! The Reader popover ("Aa"): opens below the Reader button in the address field. Text size,
 //! font, theme and column width of Reader view, and a way back to the page.
 
 use axion_compositor::{Icon, Rect as Frame};
@@ -6,7 +6,7 @@ use axion_config::{Config, ReaderFont, ReaderTheme};
 use axion_i18n::{tr, tr_mark};
 use axion_reader::Look;
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 use crate::popover::Popover;
@@ -83,7 +83,7 @@ impl Action {
 }
 
 impl ReaderPopover {
-    /// `parent` is the toolbar, so the popover's glass merges with it.
+    /// `parent` is the toolbar.
     pub fn build(ui: &mut Ui, parent: NodeId) -> Self {
         let popover = Popover::build(
             ui,
@@ -119,7 +119,7 @@ impl ReaderPopover {
         let height = 2.0 * (PADDING + INSET) + HEADER + 5.0 * ROW + NOTE + 6.0 * GAP;
         let left = (anchor.origin.x - PADDING - 8.0).clamp(8.0, (window_width - WIDTH - 8.0).max(8.0));
         let target = Frame::new(left, anchor.origin.y + anchor.size.y + GAP_BELOW_ANCHOR, WIDTH, height);
-        self.popover.open(ui, config, anchor, target);
+        self.popover.open(ui, target);
     }
 
     fn fill(&mut self, ui: &mut Ui, config: &Config, look: &Look, per_site: bool) {
@@ -170,7 +170,7 @@ impl ReaderPopover {
             Widget::container()
                 .with_action(Action::Exit.id())
                 .with_radius(CAPSULE)
-                .with_background(Background::Glass(GlassLevel::Thin)),
+                .with_background(Background::Surface(SurfaceLevel::Thin)),
             Style {
                 size: Size { width: auto(), height: length(ROW) },
                 padding: Rect {
@@ -187,12 +187,8 @@ impl ReaderPopover {
         ui.add_label(exit, tr("Exit Reader View"), TextStyle::Callout, Style::default());
     }
 
-    pub fn close(&mut self, ui: &mut Ui, config: &Config) {
-        self.popover.close(ui, config);
-    }
-
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        self.popover.animate(ui, dt);
+    pub fn close(&mut self, ui: &mut Ui) {
+        self.popover.close(ui);
     }
 
     pub fn contains(&self, ui: &Ui, p: Vec2) -> bool {
@@ -214,7 +210,7 @@ fn label(ui: &mut Ui, parent: NodeId, text: &str) {
 /// A round − / + button; dimmed (no action) at its limit.
 fn step_button(ui: &mut Ui, parent: NodeId, action: Action, icon: Icon, enabled: bool) {
     let mut widget =
-        Widget::container().with_radius(CAPSULE).with_background(Background::Glass(GlassLevel::Thin));
+        Widget::container().with_radius(CAPSULE).with_background(Background::Surface(SurfaceLevel::Thin));
     if enabled {
         widget = widget.with_action(action.id());
     }

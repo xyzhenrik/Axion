@@ -2,7 +2,7 @@
 //!
 //! A right click (or the Menu key, Shift+F10) is turned into a [`Target`] by the browser
 //! (`browser/registry.rs`: what is under the pointer); [`items`] is the item provider for each
-//! kind of target and returns the glass menu's rows; a chosen row arrives as a [`Verb`] that the
+//! kind of target and returns the menu's rows; a chosen row arrives as a [`Verb`] that the
 //! browser runs on the target it remembered. So a new place for a menu is a new `Target`, a
 //! provider arm and a verb arm here and there, never ad-hoc menu code in a widget.
 //!

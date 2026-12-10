@@ -31,7 +31,7 @@ pub use taffy;
 use taffy::prelude::*;
 
 pub use editor::Editor;
-pub use theme::{BORDER, Level, Paint, SurfacePaint, TextStyle, Theme};
+pub use theme::{BORDER, Paint, SurfaceLevel, SurfacePaint, TextStyle, Theme};
 pub use widget::{ActionId, Align, Background, CAPSULE, Shadow, SurfaceRole, Tooltip, Widget, WidgetKind};
 use widget::{break_lines, caret_x, index_at, layout_wrapped, measure, new_buffer, set_buffer_text};
 

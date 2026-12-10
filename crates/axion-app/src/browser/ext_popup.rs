@@ -56,7 +56,7 @@ pub(super) struct ExtPopup {
     url: String,
     /// The tab it was opened over: switching tabs closes it.
     tab: Option<ViewId>,
-    /// The icon (or button) it flows out of.
+    /// The icon (or button) it opens below.
     anchor: Rect,
     /// The page's size on screen (logical px) once measured; the card shows from then on.
     size: Option<Vec2>,
@@ -112,10 +112,10 @@ impl Browser {
             return;
         }
         // The popups of other overlays give way.
-        self.extensions_popover.close(&mut self.ui, &self.config);
-        self.shields_popover.close(&mut self.ui, &self.config);
-        self.downloads_popover.close(&mut self.ui, &self.config);
-        self.menu.close(&mut self.ui, &self.config);
+        self.extensions_popover.close(&mut self.ui);
+        self.shields_popover.close(&mut self.ui);
+        self.downloads_popover.close(&mut self.ui);
+        self.menu.close(&mut self.ui);
         // The page starts as large as a popup may get (so what depends on the window lays out
         // fully); it is measured and shrunk to its content from there.
         let config = &self.config.extensions;
@@ -164,7 +164,7 @@ impl Browser {
         let Some(popup) = self.ext_popup.take() else { return };
         self.engine.set_focus(popup.view, false);
         self.engine.close_view(popup.view);
-        self.ext_popup_card.close(&mut self.ui, &self.config);
+        self.ext_popup_card.close(&mut self.ui);
         if popup.hover {
             self.page_cursor = CursorKind::Default;
         }
@@ -178,8 +178,7 @@ impl Browser {
 
     /// Per frame: asks the page for its size, shows its latest frame in the card and moves the
     /// card along. Call before the layout.
-    pub(super) fn ext_popup_tick(&mut self, dt: f32) {
-        self.ext_popup_card.animate(&mut self.ui, dt);
+    pub(super) fn ext_popup_tick(&mut self) {
         let window = self.logical_size();
         let gap = ExtensionPopupCard::gap(&self.config);
         let Some(popup) = self.ext_popup.as_mut() else { return };
@@ -315,7 +314,7 @@ impl Browser {
                 // Closed by the page itself (`window.close()`), or gone.
                 if let Some(popup) = self.ext_popup.take() {
                     self.engine.set_focus(popup.view, false);
-                    self.ext_popup_card.close(&mut self.ui, &self.config);
+                    self.ext_popup_card.close(&mut self.ui);
                     if let Some(active) = self.active_view()
                         && self.ui.focused().is_none()
                     {
@@ -372,7 +371,7 @@ impl Browser {
     }
 
     /// A mouse button at `p`. Returns whether the popup took it: a press on its card (the page
-    /// or its glass), and the release of such a press.
+    /// or its border), and the release of such a press.
     pub(super) fn ext_popup_button(
         &mut self,
         p: Vec2,

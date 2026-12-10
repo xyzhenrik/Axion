@@ -280,7 +280,7 @@ impl Browser {
                 self.passwords.hide_prompt(Some(request.view), true);
                 let picker = self.engine.screen_share_has_picker();
                 let sources = self.permissions.picks.get(&request.id).map(|p| p.data.clone());
-                self.permissions.prompt.show(&mut self.ui, &self.config, &request, picker, sources);
+                self.permissions.prompt.show(&mut self.ui, &request, picker, sources);
             }
             Some(_) => {}
             None => self.permissions.prompt.hide(),
@@ -363,7 +363,7 @@ impl Browser {
     /// Esc closes the capture popover, else dismisses the prompt. Returns whether it did.
     pub(super) fn permissions_escape(&mut self) -> bool {
         if self.permissions.capture.is_open() {
-            self.permissions.capture.close(&mut self.ui, &self.config);
+            self.permissions.capture.close(&mut self.ui);
             return true;
         }
         if self.permissions.prompt.is_open() {
@@ -376,7 +376,7 @@ impl Browser {
     /// A press outside the capture popover closes it (the prompt stays until answered).
     pub(super) fn permissions_press(&mut self, p: Vec2) -> bool {
         if self.permissions.capture.is_open() && !self.permissions.capture.contains(&self.ui, p) {
-            self.permissions.capture.close(&mut self.ui, &self.config);
+            self.permissions.capture.close(&mut self.ui);
             return true;
         }
         false
@@ -384,7 +384,7 @@ impl Browser {
 
     pub(super) fn toggle_capture_popover(&mut self) {
         if self.permissions.capture.is_open() {
-            self.permissions.capture.close(&mut self.ui, &self.config);
+            self.permissions.capture.close(&mut self.ui);
         } else {
             self.open_capture_popover();
         }
@@ -395,7 +395,7 @@ impl Browser {
         let (view, capture, host) = (tab.view, tab.capture, display_host(&tab.url));
         let anchor = self.chrome.capture_frame(&self.ui);
         let width = self.logical_size().x;
-        self.permissions.capture.open(&mut self.ui, &self.config, anchor, width, (view, &host, capture));
+        self.permissions.capture.open(&mut self.ui, anchor, width, (view, &host, capture));
     }
 
     pub(super) fn capture_action(&mut self, action: CaptureAction) {
@@ -407,7 +407,7 @@ impl Browser {
             }
         };
         self.stop_capture(view, kinds);
-        self.permissions.capture.close(&mut self.ui, &self.config);
+        self.permissions.capture.close(&mut self.ui);
     }
 
     /// Ends the tab's capture of `kinds` (and a visit's grant for them); a page that keeps
@@ -446,11 +446,10 @@ impl Browser {
         }
     }
 
-    pub(super) fn animate_permissions(&mut self, dt: f32, address: Rect) {
+    pub(super) fn update_permissions(&mut self, address: Rect) {
         // The shown tab, the lock or Settings may have changed since.
         self.sync_permission_prompt();
-        self.permissions.prompt.animate(&mut self.ui, &self.config, dt, address);
-        self.permissions.capture.animate(&mut self.ui, dt);
+        self.permissions.prompt.update(&mut self.ui, address);
     }
 
     /// Settings › Privacy lists the remembered decisions.

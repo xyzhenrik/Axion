@@ -1,12 +1,11 @@
 //! The sheet that names a tab group and picks its colour (a new group, or Rename Group).
-//! A small glass card over the dimmed window, like the Add Account sheet.
+//! A small card over the dimmed window, like the Add Account sheet.
 
-use axion_compositor::{Icon, IconWeight, Rect as Frame};
-use axion_config::{Color, Config};
+use axion_compositor::{Icon, IconWeight};
+use axion_config::Color;
 use axion_i18n::tr;
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, UiEvent, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, UiEvent, Widget};
 use glam::Vec2;
 
 use crate::tabs::GroupColor;
@@ -18,7 +17,6 @@ const COLOR_BASE: u32 = BASE + 10;
 const WIDTH: f32 = 340.0;
 const RADIUS: f32 = 22.0;
 const SWATCH: f32 = 30.0;
-const START_SCALE: f32 = 0.88;
 const BACKDROP_DIM: f32 = 0.231;
 
 /// A click in the sheet.
@@ -48,7 +46,6 @@ pub struct GroupSheet {
     color: GroupColor,
     purpose: Option<GroupSheetPurpose>,
     open: bool,
-    appear: Animated<f32>,
 }
 
 impl GroupSheet {
@@ -57,7 +54,6 @@ impl GroupSheet {
             ui.root(),
             Widget::container()
                 .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), BACKDROP_DIM))
-                .without_feedback()
                 .with_action(CANCEL),
             Style {
                 position: Position::Absolute,
@@ -69,10 +65,7 @@ impl GroupSheet {
         );
         let alert = ui.add(
             root,
-            Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thick))
-                .as_popup()
-                .with_radius(RADIUS),
+            Widget::container().with_background(Background::Surface(SurfaceLevel::Thick)).with_radius(RADIUS),
             Style {
                 size: Size { width: length(WIDTH), height: auto() },
                 flex_direction: FlexDirection::Column,
@@ -129,7 +122,7 @@ impl GroupSheet {
                 Widget::container()
                     .with_action(ActionId(COLOR_BASE + i as u32))
                     .with_radius(CAPSULE)
-                    .with_background(Background::TintedGlass(GlassLevel::Thin, Paint::Fixed(color.color()))),
+                    .with_background(Background::Tinted(SurfaceLevel::Thin, Paint::Fixed(color.color()))),
                 Style {
                     size: Size { width: length(SWATCH), height: length(SWATCH) },
                     flex_shrink: 0.0,
@@ -159,17 +152,7 @@ impl GroupSheet {
         button(ui, buttons, CANCEL, tr("Cancel"), false);
         button(ui, buttons, SAVE, tr("Save"), true);
         ui.set_visible(root, false);
-        Self {
-            root,
-            alert,
-            title,
-            field,
-            checks,
-            color: GroupColor::Blue,
-            purpose: None,
-            open: false,
-            appear: Animated::new(0.0, Spring::SNAPPY),
-        }
+        Self { root, alert, title, field, checks, color: GroupColor::Blue, purpose: None, open: false }
     }
 
     pub fn is_open(&self) -> bool {
@@ -205,23 +188,12 @@ impl GroupSheet {
     pub fn open(
         &mut self,
         ui: &mut Ui,
-        config: &Config,
         purpose: GroupSheetPurpose,
         name: &str,
         color: GroupColor,
     ) -> Vec<UiEvent> {
         self.open = true;
         self.purpose = Some(purpose);
-        self.appear.spring = if config.glass.reduce_motion {
-            Spring::new(0.15, 1.0)
-        } else {
-            Spring::new(
-                config.motion.snappy.response * config.motion.speed,
-                config.glass.damping(config.motion.snappy.damping),
-            )
-        };
-        self.appear.snap(0.0);
-        self.appear.target = 1.0;
         let heading = match purpose {
             GroupSheetPurpose::New(_) => tr("New Tab Group"),
             GroupSheetPurpose::Edit(_) => tr("Rename Group"),
@@ -236,7 +208,7 @@ impl GroupSheet {
     pub fn close(&mut self, ui: &mut Ui) {
         self.open = false;
         self.purpose = None;
-        self.appear.target = 0.0;
+        ui.set_visible(self.root, false);
         let _ = ui.blur();
     }
 
@@ -255,34 +227,13 @@ impl GroupSheet {
     pub fn name(&self, ui: &Ui) -> String {
         ui.field_text(self.field).unwrap_or_default().trim().to_owned()
     }
-
-    /// Advances the appear / disappear animation. Call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        if !ui.is_visible(self.root) {
-            return;
-        }
-        self.appear.step(dt);
-        let k = self.appear.value.clamp(0.0, 1.2);
-        if !self.open && k < 0.01 {
-            ui.set_visible(self.root, false);
-            return;
-        }
-        ui.set_opacity(self.root, k.min(1.0));
-        let frame = ui.frame(self.alert);
-        if frame.size.x > 0.0 {
-            let scale = START_SCALE + (1.0 - START_SCALE) * k;
-            let size = frame.size * scale;
-            let origin = frame.origin + (frame.size - size) / 2.0;
-            ui.set_visual_frame(self.alert, Some(Frame { origin, size: size.max(Vec2::ONE) }));
-        }
-    }
 }
 
 fn button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, primary: bool) {
     let background = if primary {
-        Background::TintedGlass(GlassLevel::Thin, Paint::Accent)
+        Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
     } else {
-        Background::Glass(GlassLevel::Thin)
+        Background::Surface(SurfaceLevel::Thin)
     };
     let button = ui.add(
         parent,

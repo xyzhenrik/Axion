@@ -9,7 +9,7 @@ pub use axion_icons::{Icon, Weight as IconWeight};
 
 /// Rotated icons (a spinning chevron) are rasterized in steps of this many degrees.
 const ROTATION_STEP: f32 = 4.0;
-/// Rotations are limited to ±this (degrees); springs overshooting further are clamped.
+/// Rotations are limited to ±this (degrees); larger ones are clamped.
 const ROTATION_LIMIT: f32 = 180.0;
 const ROTATION_STEPS: usize = (2.0 * ROTATION_LIMIT / ROTATION_STEP) as usize + 1;
 
@@ -110,7 +110,7 @@ pub(crate) fn rasterize(request: RasterizeCustomGlyphRequest) -> Option<Rasteriz
     paint.set_color_rgba8(255, 255, 255, 255);
     paint.anti_alias = true;
     let transform = if rotation == 0.0 {
-        // A square box (every resting icon) is drawn as is. A box stretched by the glass it
+        // A square box (every resting icon) is drawn as is. A box stretched by the it
         // sits on (held buttons) stretches the icon with it, per axis, about the box's centre.
         if w == h {
             tiny_skia::Transform::identity()
@@ -269,7 +269,7 @@ mod tests {
         b
     }
 
-    /// A glyph box stretched by its glass (taller than wide) stretches the icon with it and
+    /// A stretched glyph box (taller than wide) stretches the icon with it and
     /// keeps it centred in the box, instead of leaving it in the box's top-left corner.
     #[test]
     fn a_stretched_box_stretches_the_icon_about_its_centre() {

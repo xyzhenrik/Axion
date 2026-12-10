@@ -1,19 +1,15 @@
-//! The tab overview from the design ("Tab overview", "Transition — tab zooms into its card"):
-//! a grid of tab thumbnails over the blurred, dimmed window, with a search field and a glass
-//! toolbar. Opening zooms the current page down into its card on a spring; closing zooms the
-//! chosen card back up to full size.
+//! The tab overview: a grid of tab thumbnails over the dimmed window, with a search field and a
+//! toolbar.
 
-use axion_compositor::{Icon, IconWeight, Rect as Frame};
-use axion_config::{Color, Config};
+use axion_compositor::{Icon, IconWeight};
+use axion_config::Color;
 use axion_engine::ViewId;
 use axion_i18n::{tr, tr_n};
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, Shadow, TextStyle, Ui, UiEvent, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, Shadow, SurfaceLevel, TextStyle, Ui, UiEvent, Widget};
 use glam::Vec2;
 
 use crate::favicons::{Favicons, favicon_node};
-use crate::tabclose::{Dying, Kind, Slide, slide_spring};
 use crate::tabs::Tabs;
 use crate::url::display_host;
 
@@ -53,12 +49,6 @@ const TOOLBAR_BOTTOM: f32 = 32.0;
 /// Width of the top bar's right group (three circles), mirrored on the left so the segmented
 /// control stays centred.
 const SIDE_GROUP_WIDTH: f32 = 3.0 * HEADER_HEIGHT + 2.0 * CIRCLE_GAP;
-/// Overview zoom and fade (Safari's is quick): response in seconds and damping.
-const ZOOM_SPRING: (f32, f32) = (0.32, 0.86);
-const FADE_SPRING: (f32, f32) = (0.22, 1.0);
-/// Animation counts as finished below these distances.
-const SETTLED_PX: f32 = 0.5;
-const SETTLED_FADE: f32 = 0.002;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OverviewAction {
@@ -109,21 +99,13 @@ impl OverviewAction {
 struct Card {
     tab: usize,
     view: ViewId,
-    /// The whole card (thumbnail and title).
-    node: NodeId,
     image: NodeId,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Phase {
-    Closed,
-    Opening,
-    Open,
-    Closing,
-}
-
 pub struct Overview {
-    phase: Phase,
+    open: bool,
+    /// Closed since the last [`Overview::update`], which reports it once.
+    just_closed: bool,
     root: NodeId,
     search: NodeId,
     search_box: NodeId,
@@ -138,24 +120,10 @@ pub struct Overview {
     note: NodeId,
     /// "No Results" shown when the search matches no tab.
     empty: (NodeId, NodeId),
-    ghost: NodeId,
     cards: Vec<Card>,
-    fade: Animated<f32>,
-    ghost_origin: Animated<Vec2>,
-    ghost_size: Animated<Vec2>,
-    /// Which tab the ghost shows (the active tab when opening, the chosen one when closing).
-    ghost_view: Option<ViewId>,
-    /// Cards of closed tabs, shrinking away, and the other cards sliding into the gap.
-    dying: Vec<Dying>,
-    slide: Slide<ViewId>,
     scroll: f32,
     content_height: f32,
     window: Vec2,
-}
-
-/// One of the overview's own springs, scaled by the global motion speed.
-fn quick((response, damping): (f32, f32), config: &Config) -> Spring {
-    Spring::new(response * config.motion.speed, config.glass.damping(damping))
 }
 
 fn fixed(color: Color) -> Paint {
@@ -171,12 +139,12 @@ fn row_style(gap: f32) -> Style {
     }
 }
 
-/// A glass circle button of the top bar; `primary` is Safari's blue "done" checkmark.
-fn glass_circle(ui: &mut Ui, parent: NodeId, action: OverviewAction, icon: Icon, primary: bool) -> NodeId {
+/// A circle button of the top bar; `primary` is Safari's blue "done" checkmark.
+fn circle_button(ui: &mut Ui, parent: NodeId, action: OverviewAction, icon: Icon, primary: bool) -> NodeId {
     let background = if primary {
-        Background::TintedGlass(GlassLevel::Thin, Paint::Accent)
+        Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
     } else {
-        Background::Glass(GlassLevel::Thin)
+        Background::Surface(SurfaceLevel::Thin)
     };
     let node = ui.add(
         parent,
@@ -217,9 +185,7 @@ fn segment(ui: &mut Ui, parent: NodeId, text: &str) -> (NodeId, NodeId) {
 fn group_header(ui: &mut Ui, grid: NodeId, group: &crate::tabs::TabGroup, count: usize) {
     let header = ui.add(
         grid,
-        Widget::container()
-            .with_action(crate::chrome::ChromeAction::ToggleTabGroup(group.id).id())
-            .without_feedback(),
+        Widget::container().with_action(crate::chrome::ChromeAction::ToggleTabGroup(group.id).id()),
         Style {
             size: Size { width: percent(1.0), height: length(GROUP_HEADER_HEIGHT) },
             flex_shrink: 0.0,
@@ -257,9 +223,9 @@ fn insets(left: f32, right: f32, top: f32, bottom: f32) -> Rect<LengthPercentage
 impl Overview {
     pub fn build(ui: &mut Ui) -> Self {
         let root = ui.root();
-        // Full-window thick glass blurs the browser behind; a dark veil gives the design's look.
+        // A full-window surface with a dark veil over the browser.
         // An opaque backdrop (Safari): nothing of the window — sidebar, bars, page — shows
-        // through; the page only appears as the card that zooms in and out.
+        // through; the page only appears as its card.
         let backdrop = ui.add(
             root,
             Widget::container().with_background(Background::Fill(Paint::Ground, 1.0)),
@@ -359,7 +325,7 @@ impl Overview {
                 ..Default::default()
             },
         );
-        // Circles further apart than the glass merge distance stay separate drops.
+        // Circles further apart than the merge distance stay separate drops.
         ui.add(
             header,
             Widget::container(),
@@ -372,7 +338,7 @@ impl Overview {
         );
         let segments = ui.add(
             centre,
-            Widget::container().with_background(Background::Glass(GlassLevel::Thin)).with_radius(CAPSULE),
+            Widget::container().with_background(Background::Surface(SurfaceLevel::Thin)).with_radius(CAPSULE),
             Style {
                 size: Size { width: auto(), height: length(SEGMENT_HEIGHT + 6.0) },
                 padding: Rect {
@@ -384,13 +350,13 @@ impl Overview {
                 ..row_style(2.0)
             },
         );
-        // Tap a segment, or hold the pill and slide it across (like a Liquid Glass switch).
+        // Tap a segment, or hold the pill and slide it across (like a switch).
         let segmented = ui.add(segments, Widget::segmented(1), row_style(2.0));
         let private_segment = segment(ui, segmented, tr("Private"));
         let normal_segment = segment(ui, segmented, tr("Tabs"));
         let search_box = ui.add(
             centre,
-            Widget::container().with_background(Background::Glass(GlassLevel::Thin)).with_radius(CAPSULE),
+            Widget::container().with_background(Background::Surface(SurfaceLevel::Thin)).with_radius(CAPSULE),
             Style {
                 size: Size { width: length(360.0), height: length(SEGMENT_HEIGHT + 6.0) },
                 max_size: Size { width: percent(1.0), height: auto() },
@@ -417,21 +383,14 @@ impl Overview {
         );
         ui.set_visible(search_box, false);
         let right = ui.add(header, Widget::container(), row_style(CIRCLE_GAP));
-        glass_circle(ui, right, OverviewAction::NewTab, Icon::Plus, false);
-        glass_circle(ui, right, OverviewAction::ToggleSearch, Icon::Search, false);
-        glass_circle(ui, right, OverviewAction::Done, Icon::Check, true);
-
-        // The zooming page, above everything and outside the fading backdrop.
-        let ghost = ui.add(
-            root,
-            Widget::image().with_radius(THUMB_RADIUS),
-            Style { position: Position::Absolute, ..Default::default() },
-        );
+        circle_button(ui, right, OverviewAction::NewTab, Icon::Plus, false);
+        circle_button(ui, right, OverviewAction::ToggleSearch, Icon::Search, false);
+        circle_button(ui, right, OverviewAction::Done, Icon::Check, true);
 
         ui.set_visible(backdrop, false);
-        ui.set_visible(ghost, false);
         Self {
-            phase: Phase::Closed,
+            open: false,
+            just_closed: false,
             root: backdrop,
             search,
             search_box,
@@ -442,14 +401,7 @@ impl Overview {
             grid,
             note: note_label,
             empty: (empty_row, empty_label),
-            ghost,
             cards: Vec::new(),
-            fade: Animated::new(0.0, Spring::SMOOTH),
-            ghost_origin: Animated::new(Vec2::ZERO, Spring::SMOOTH),
-            ghost_size: Animated::new(Vec2::ONE, Spring::SMOOTH),
-            ghost_view: None,
-            dying: Vec::new(),
-            slide: Slide::default(),
             scroll: 0.0,
             content_height: 0.0,
             window: Vec2::ONE,
@@ -457,7 +409,7 @@ impl Overview {
     }
 
     pub fn is_open(&self) -> bool {
-        self.phase != Phase::Closed
+        self.open
     }
 
     pub fn search_field(&self) -> NodeId {
@@ -502,77 +454,13 @@ impl Overview {
         ui.frame(self.search_box).contains(p)
     }
 
-    /// Hides the overview at once, without zooming a page out of it (e.g. into locked private
-    /// browsing, whose pages must not be seen).
+    /// Hides the overview (into locked private browsing, whose pages must not be seen) without
+    /// reporting it as closed.
     pub fn close_instantly(&mut self, ui: &mut Ui) -> Vec<UiEvent> {
-        self.phase = Phase::Closed;
-        self.fade.snap(0.0);
-        self.ghost_view = None;
-        ui.set_visible(self.ghost, false);
+        self.open = false;
+        self.just_closed = false;
         ui.set_visible(self.root, false);
         ui.blur()
-    }
-
-    /// A tab is about to be closed: its card leaves the grid as a ghost that shrinks away, and
-    /// the cards are noted where they are drawn, to slide into the gap once the grid is rebuilt
-    /// (call before `rebuild`). Nothing happens while the overview is not shown.
-    pub fn begin_close(&mut self, ui: &mut Ui, view: ViewId, config: &Config) {
-        if !self.is_open() || self.phase == Phase::Closing {
-            return;
-        }
-        let drawn = |ui: &Ui, node: NodeId| {
-            ui.widget(node).and_then(|w| w.visual_frame).unwrap_or_else(|| ui.frame(node))
-        };
-        self.slide
-            .remember(self.cards.iter().map(|c| (c.view, drawn(ui, c.node).origin)), slide_spring(config));
-        let Some(at) = self.cards.iter().position(|c| c.view == view) else { return };
-        let card = self.cards.remove(at);
-        let frame = drawn(ui, card.node);
-        let visible = frame.size.x > 0.0
-            && frame.origin.y + frame.size.y > 0.0
-            && frame.origin.y < self.window.y
-            && frame.origin.x < self.window.x;
-        let Some(grid) = ui.parent(card.node) else { return };
-        let rest: Vec<NodeId> = ui.children(grid).into_iter().filter(|&n| n != card.node).collect();
-        ui.set_children(grid, &rest);
-        if !visible {
-            ui.remove(card.node);
-            return;
-        }
-        let mut shown = ui.children(self.root);
-        shown.push(card.node);
-        ui.set_children(self.root, &shown);
-        let mut ghost = Dying::new(ui, card.node, frame, Kind::Card, config);
-        ghost.image = Some((card.image, card.view));
-        self.dying.push(ghost);
-    }
-
-    /// After layout, every frame: the cards slide to their places, the cards of closed tabs
-    /// shrink away.
-    pub fn animate_cards(&mut self, ui: &mut Ui, config: &Config, dt: f32) {
-        if !self.is_open() {
-            for ghost in self.dying.drain(..) {
-                ui.remove(ghost.node);
-            }
-            self.slide.clear();
-            return;
-        }
-        if !self.slide.is_idle() {
-            let nodes: Vec<(ViewId, NodeId)> = self.cards.iter().map(|c| (c.view, c.node)).collect();
-            if self.slide.animate(ui, &nodes, slide_spring(config), config.glass.reduce_motion, dt) {
-                self.slide.clear();
-            }
-        }
-        for ghost in &mut self.dying {
-            ghost.step(ui, dt);
-        }
-        self.dying.retain(|ghost| {
-            let gone = ghost.is_gone();
-            if gone {
-                ui.remove(ghost.node);
-            }
-            !gone
-        });
     }
 
     /// Swaps the segmented control for the search field (and back). Returns the events of
@@ -727,8 +615,8 @@ impl Overview {
             let close = ui.add(
                 image,
                 Widget::container()
-                    .with_background(Background::TintedGlass(
-                        GlassLevel::Thin,
+                    .with_background(Background::Tinted(
+                        SurfaceLevel::Thin,
                         Paint::Fixed(Color::rgb(0x6E6E73)),
                     ))
                     .with_radius(CAPSULE)
@@ -780,14 +668,7 @@ impl Overview {
                 },
             );
             let _ = text;
-            self.cards.push(Card { tab: i, view: tab.view, node: card, image });
-        }
-        // The zooming page belongs to the other group now (switched to/from Private while
-        // opening): end the zoom instead of flying a card that isn't in the grid.
-        if self.ghost_view.is_some_and(|v| !self.cards.iter().any(|c| c.view == v)) {
-            self.ghost_origin.snap(self.ghost_origin.target);
-            self.ghost_size.snap(self.ghost_size.target);
-            self.ghost_view = None;
+            self.cards.push(Card { tab: i, view: tab.view, image });
         }
         rows += section.div_ceil(columns.max(1));
         let lines = rows + headers + breaks;
@@ -815,76 +696,31 @@ impl Overview {
         (self.content_height - visible).max(0.0)
     }
 
-    /// Opens the overview, zooming the current page (`page`, logical) into its card.
-    pub fn open(
-        &mut self,
-        ui: &mut Ui,
-        tabs: &Tabs,
-        favicons: &Favicons,
-        config: &Config,
-        window: Vec2,
-        page: Frame,
-    ) -> Vec<UiEvent> {
+    /// Opens the overview.
+    pub fn open(&mut self, ui: &mut Ui, tabs: &Tabs, favicons: &Favicons, window: Vec2) -> Vec<UiEvent> {
         self.window = window;
         self.scroll = 0.0;
         ui.set_field_text(self.search, "");
         self.rebuild(ui, tabs, favicons);
         ui.set_visible(self.root, true);
         ui.layout();
-        let reduce = config.glass.reduce_motion;
-        self.fade.spring = quick(FADE_SPRING, config);
-        self.fade.snap(0.0);
-        self.fade.target = 1.0;
-        self.ghost_view = tabs.active().map(|t| t.view);
-        let target = self.card_frame(ui, tabs.active_index()).unwrap_or(page);
-        self.start_ghost(page, target, quick(ZOOM_SPRING, config), reduce);
-        self.phase = Phase::Opening;
+        self.open = true;
+        self.just_closed = false;
         // Search starts hidden behind its button (Safari).
         ui.set_visible(self.search_box, false);
         ui.set_visible(self.segments, true);
-        ui.set_field_text(self.search, "");
         ui.blur()
     }
 
-    /// Closes the overview, zooming tab `index`'s card (now the active tab) back up to `page`.
-    pub fn close(
-        &mut self,
-        ui: &mut Ui,
-        tabs: &Tabs,
-        config: &Config,
-        index: usize,
-        page: Frame,
-    ) -> Vec<UiEvent> {
-        if !self.is_open() || self.phase == Phase::Closing {
+    /// Closes the overview.
+    pub fn close(&mut self, ui: &mut Ui) -> Vec<UiEvent> {
+        if !self.open {
             return Vec::new();
         }
-        let from = self.card_frame(ui, index).unwrap_or(page);
-        self.ghost_view = tabs.all().get(index).map(|t| t.view);
-        self.start_ghost(from, page, quick(ZOOM_SPRING, config), config.glass.reduce_motion);
-        self.fade.spring = quick(FADE_SPRING, config);
-        self.fade.target = 0.0;
-        self.phase = Phase::Closing;
+        self.open = false;
+        self.just_closed = true;
+        ui.set_visible(self.root, false);
         ui.blur()
-    }
-
-    fn start_ghost(&mut self, from: Frame, to: Frame, spring: Spring, reduce_motion: bool) {
-        self.ghost_origin.spring = spring;
-        self.ghost_size.spring = spring;
-        if reduce_motion {
-            // Reduce Motion: no zoom, just the cross-fade.
-            self.ghost_origin.snap(to.origin);
-            self.ghost_size.snap(to.size);
-        } else {
-            self.ghost_origin.snap(from.origin);
-            self.ghost_size.snap(from.size);
-        }
-        self.ghost_origin.target = to.origin;
-        self.ghost_size.target = to.size;
-    }
-
-    fn card_frame(&self, ui: &Ui, tab: usize) -> Option<Frame> {
-        let card = self.cards.iter().find(|c| c.tab == tab)?;
-        Some(ui.frame(card.image))
     }
 
     pub fn scroll_by(&mut self, ui: &mut Ui, dy: f32) {
@@ -910,63 +746,18 @@ impl Overview {
         self.cards.first().map(|c| c.tab)
     }
 
-    /// Advances the animations and refreshes thumbnails. `frame_of` gives a view's latest
-    /// frame. Returns `true` when the overview just finished closing.
+    /// Refreshes thumbnails. `frame_of` gives a view's latest frame. Returns `true` once after
+    /// the overview closed.
     pub fn update(
         &mut self,
         ui: &mut Ui,
-        dt: f32,
         mut frame_of: impl FnMut(ViewId) -> Option<(wgpu::TextureView, (u32, u32))>,
     ) -> bool {
-        if !self.is_open() {
-            return false;
+        if !self.open {
+            return std::mem::take(&mut self.just_closed);
         }
-        self.fade.step(dt);
-        self.ghost_origin.step(dt);
-        self.ghost_size.step(dt);
-        let fade = self.fade.value.clamp(0.0, 1.0);
-        ui.set_opacity(self.root, fade);
-
-        let zooming = !(self.ghost_origin.is_settled(SETTLED_PX) && self.ghost_size.is_settled(SETTLED_PX));
-        let ghost_view = self.ghost_view;
         for card in &self.cards {
             ui.set_image(card.image, frame_of(card.view));
-            // The card being zoomed is shown by the ghost instead.
-            let hidden = zooming && Some(card.view) == ghost_view;
-            ui.set_opacity(card.image, if hidden { 0.0 } else { 1.0 });
-        }
-        for (image, view) in self.dying.iter().filter_map(|g| g.image) {
-            ui.set_image(image, frame_of(view));
-        }
-        ui.set_visible(self.ghost, zooming);
-        if zooming {
-            ui.set_image(self.ghost, ghost_view.and_then(&mut frame_of));
-            let origin = self.ghost_origin.value;
-            let size = self.ghost_size.value.max(Vec2::ONE);
-            ui.set_style(
-                self.ghost,
-                Style {
-                    position: Position::Absolute,
-                    inset: Rect {
-                        left: length(origin.x),
-                        right: auto(),
-                        top: length(origin.y),
-                        bottom: auto(),
-                    },
-                    size: Size { width: length(size.x), height: length(size.y) },
-                    ..Default::default()
-                },
-            );
-        }
-
-        match self.phase {
-            Phase::Opening if !zooming && self.fade.is_settled(SETTLED_FADE) => self.phase = Phase::Open,
-            Phase::Closing if !zooming && self.fade.value <= SETTLED_FADE => {
-                self.phase = Phase::Closed;
-                ui.set_visible(self.root, false);
-                return true;
-            }
-            _ => {}
         }
         false
     }

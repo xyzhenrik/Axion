@@ -1,4 +1,4 @@
-//! The settings sheet (design: "Settings"): a large glass sheet over the dimmed browser with
+//! The settings sheet (design: "Settings"): a large sheet over the dimmed browser with
 //! categories on the left. Every change is written to `config.toml` at once.
 
 use std::path::PathBuf;
@@ -6,13 +6,13 @@ use std::path::PathBuf;
 use axion_compositor::{Icon, Rect as Frame};
 use axion_config::{
     ACCENT_SWATCHES, Action as KeyAction, BookmarksBar, ChromeIconWeight, ClearRange, Color, Config,
-    ControlsSide, ExternalInNewWindow, GlassStyle, GpuChoice, Keymap, PageFrames, PermissionDefault,
-    PlaylistSort, ReaderFont, ReaderTheme, RemoveDownloads, ShieldLevel, TabBarStyle, ThemeMode, TintMode,
+    ControlsSide, ExternalInNewWindow, GpuChoice, Keymap, PageFrames, PermissionDefault, PlaylistSort,
+    ReaderFont, ReaderTheme, RemoveDownloads, ShieldLevel, TabBarStyle, ThemeMode, TintMode,
     TranslationBackend, UiLanguage, WindowDecorations,
 };
 use axion_i18n::{tr, tr_fmt, tr_mark, tr_n};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 use zeroize::Zeroizing;
 
@@ -21,7 +21,6 @@ use axion_engine::PermissionKind;
 use crate::default_browser::State as DefaultState;
 use crate::dropdown::DropdownItem;
 use crate::home::Image;
-use crate::morph::{Origin, SheetMorph};
 use crate::passwords::MIN_MASTER_LENGTH;
 use crate::permissions::Group;
 use crate::update::{AboutInfo, AboutState, InstallMode, Phase, RunInfo};
@@ -119,7 +118,6 @@ pub enum Category {
     Account,
     General,
     Appearance,
-    LiquidGlass,
     Tabs,
     Media,
     Reading,
@@ -137,11 +135,10 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 18] = [
+    pub const ALL: [Category; 17] = [
         Category::Account,
         Category::General,
         Category::Appearance,
-        Category::LiquidGlass,
         Category::Tabs,
         Category::Media,
         Category::Reading,
@@ -169,7 +166,6 @@ impl Category {
             Category::Account => tr_mark("Account"),
             Category::General => tr_mark("General"),
             Category::Appearance => tr_mark("Appearance"),
-            Category::LiquidGlass => tr_mark("Liquid Glass"),
             Category::Tabs => tr_mark("Tabs & Memory"),
             Category::Media => tr_mark("Media"),
             Category::Reading => tr_mark("Reading & Translation"),
@@ -192,7 +188,6 @@ impl Category {
             Category::Account => Icon::Person,
             Category::General => Icon::Settings,
             Category::Appearance => Icon::Sidebar,
-            Category::LiquidGlass => Icon::Overview,
             Category::Tabs => Icon::TabGroup,
             Category::Media => Icon::Media,
             Category::Reading => Icon::TextSize,
@@ -231,8 +226,7 @@ enum Setting {
     HomeTopSites,
     HomeStats,
     HomeLive,
-    HomeGlassGround,
-    HomeLiveIgnoreReduceMotion,
+    HomeNeutralGround,
     DevTools,
     HomeDim,
     HomeBlur,
@@ -242,12 +236,6 @@ enum Setting {
     PageCorner,
     FloatSidebar,
     LinkPreview,
-    ReduceTransparency,
-    ReduceMotion,
-    Refraction,
-    Blur,
-    Dispersion,
-    BridgeFillet,
     LockPrivateTabs,
     HideAdElements,
     BlockPopups,
@@ -265,7 +253,6 @@ enum Setting {
     KeepMediaAwake,
     RestoreSession,
     OpenInBackground,
-    CloseAnimation,
     KeepTabWidths,
     MiddleClickClosesTab,
     NewTabJoinsGroup,
@@ -335,9 +322,8 @@ impl Setting {
             Setting::HomeSearch => tr_mark("Search field"),
             Setting::HomeTopSites => tr_mark("Top sites"),
             Setting::HomeStats => tr_mark("Shields statistics"),
-            Setting::HomeGlassGround => tr_mark("Chrome colour as default background"),
+            Setting::HomeNeutralGround => tr_mark("Chrome colour as default background"),
             Setting::HomeLive => tr_mark("Live wallpapers (animated images and videos)"),
-            Setting::HomeLiveIgnoreReduceMotion => tr_mark("Play live wallpapers with Reduce Motion"),
             Setting::DevTools => tr_mark("Developer tools"),
             Setting::HomeDim => tr_mark("Dim background image"),
             Setting::HomeBlur => tr_mark("Blur background image"),
@@ -347,12 +333,6 @@ impl Setting {
             Setting::PageCorner => tr_mark("Page corner radius"),
             Setting::FloatSidebar => tr_mark("Float sidebar over the page"),
             Setting::LinkPreview => tr_mark("Show where a link leads"),
-            Setting::ReduceTransparency => tr_mark("Reduce transparency"),
-            Setting::ReduceMotion => tr_mark("Reduce motion"),
-            Setting::Refraction => tr_mark("Refraction"),
-            Setting::Blur => tr_mark("Blur"),
-            Setting::Dispersion => tr_mark("Colour dispersion"),
-            Setting::BridgeFillet => tr_mark("Popover merge fillet"),
             Setting::LockPrivateTabs => tr_mark("Lock private tabs with the account password"),
             Setting::HideAdElements => tr_mark("Hide empty ad spaces"),
             Setting::BlockPopups => tr_mark("Block popups opened without a click"),
@@ -370,7 +350,6 @@ impl Setting {
             Setting::KeepMediaAwake => tr_mark("Keep tabs playing audio awake"),
             Setting::RestoreSession => tr_mark("Reopen last session's tabs at start"),
             Setting::OpenInBackground => tr_mark("Open new tabs in background"),
-            Setting::CloseAnimation => tr_mark("Animate closing tabs"),
             Setting::KeepTabWidths => tr_mark("Keep tab widths while closing"),
             Setting::MiddleClickClosesTab => tr_mark("Middle click closes tabs"),
             Setting::NewTabJoinsGroup => tr_mark("New tabs join the group they open from"),
@@ -439,15 +418,12 @@ impl Setting {
                 | Setting::HomeTopSites
                 | Setting::HomeStats
                 | Setting::HomeLive
-                | Setting::HomeGlassGround
-                | Setting::HomeLiveIgnoreReduceMotion
+                | Setting::HomeNeutralGround
                 | Setting::DevTools
                 | Setting::TintFromPage
                 | Setting::FloatSidebar
                 | Setting::LinkPreview
                 | Setting::AdaptToPage
-                | Setting::ReduceTransparency
-                | Setting::ReduceMotion
                 | Setting::LockPrivateTabs
                 | Setting::HideAdElements
                 | Setting::BlockPopups
@@ -462,7 +438,6 @@ impl Setting {
                 | Setting::KeepMediaAwake
                 | Setting::RestoreSession
                 | Setting::OpenInBackground
-                | Setting::CloseAnimation
                 | Setting::KeepTabWidths
                 | Setting::MiddleClickClosesTab
                 | Setting::NewTabJoinsGroup
@@ -523,11 +498,6 @@ impl Setting {
             Setting::HomeBlur => (0.0, 30.0),
             Setting::TextScale => (0.85, 1.3),
             Setting::PageCorner => (0.0, 24.0),
-            Setting::Refraction => (0.0, 1.0),
-            // Blur is a factor on the default radii of all three thicknesses.
-            Setting::Blur => (0.0, 2.0),
-            Setting::Dispersion => (0.0, 0.4),
-            Setting::BridgeFillet => (0.0, 60.0),
             Setting::FreezeAfter => (0.0, 60.0),
             Setting::HideControlsAfter => (1.0, 10.0),
             Setting::DiscardAfter => (0.0, 480.0),
@@ -545,7 +515,6 @@ impl Setting {
             m if m < 60.0 => tr_fmt!("{minutes} min", minutes = format!("{m:.0}")),
             m => tr_fmt!("{hours} h", hours = trim_number(m / 60.0)),
         };
-        let defaults = Config::default();
         match self {
             Setting::HomeDim => percent(c.home.background_dim),
             Setting::HomeBlur => match c.home.background_blur {
@@ -554,10 +523,6 @@ impl Setting {
             },
             Setting::TextScale => percent(c.appearance.text_scale),
             Setting::PageCorner => format!("{:.0} px", c.layout.page_corner_radius),
-            Setting::Refraction => percent(c.glass.material.refraction),
-            Setting::Blur => percent(c.glass.material.frost / defaults.glass.material.frost.max(0.001)),
-            Setting::Dispersion => percent(c.glass.material.dispersion),
-            Setting::BridgeFillet => format!("{:.0} px", c.glass.bridge_fillet),
             Setting::FreezeAfter => minutes(c.tabs.freeze_after_minutes),
             Setting::DiscardAfter => minutes(c.tabs.discard_after_minutes),
             Setting::MemoryBudget => match c.tabs.memory_budget_mb {
@@ -583,27 +548,21 @@ impl Setting {
     }
 
     fn get(self, c: &Config) -> f32 {
-        let defaults = Config::default();
         let raw = match self {
             Setting::HomeClock => return c.home.show_clock as u8 as f32,
             Setting::HomeGreeting => return c.home.show_greeting as u8 as f32,
             Setting::HomeSearch => return c.home.show_search as u8 as f32,
             Setting::HomeTopSites => return c.home.show_top_sites as u8 as f32,
             Setting::HomeStats => return c.home.show_stats as u8 as f32,
-            Setting::HomeGlassGround => return c.home.glass_ground as u8 as f32,
+            Setting::HomeNeutralGround => return c.home.neutral_ground as u8 as f32,
             Setting::HomeLive => return c.home.live_wallpapers as u8 as f32,
-            Setting::HomeLiveIgnoreReduceMotion => {
-                return c.home.live_wallpapers_ignore_reduce_motion as u8 as f32;
-            }
-            Setting::DevTools => return c.devtools.enabled as u8 as f32,
             Setting::HomeDim => c.home.background_dim,
             Setting::HomeBlur => c.home.background_blur,
             Setting::TintFromPage => return c.appearance.tint_from_page as u8 as f32,
             Setting::FloatSidebar => return c.layout.float_sidebar as u8 as f32,
             Setting::LinkPreview => return c.link_preview.enabled as u8 as f32,
+            Setting::DevTools => return c.devtools.enabled as u8 as f32,
             Setting::AdaptToPage => return c.appearance.adapt_to_page as u8 as f32,
-            Setting::ReduceTransparency => return c.glass.reduce_transparency as u8 as f32,
-            Setting::ReduceMotion => return c.glass.reduce_motion as u8 as f32,
             Setting::LockPrivateTabs => return c.privacy.lock_private_tabs as u8 as f32,
             Setting::HideAdElements => return c.shields.hide_ad_elements as u8 as f32,
             Setting::BlockPopups => return c.shields.block_popups as u8 as f32,
@@ -622,7 +581,6 @@ impl Setting {
             Setting::KeepMediaAwake => return c.tabs.keep_media_awake as u8 as f32,
             Setting::RestoreSession => return c.tabs.restore_session as u8 as f32,
             Setting::OpenInBackground => return c.tabs.open_links_in_background as u8 as f32,
-            Setting::CloseAnimation => return c.tabs.close_animation as u8 as f32,
             Setting::KeepTabWidths => return c.tabs.keep_width_while_closing as u8 as f32,
             Setting::MiddleClickClosesTab => return c.tabs.middle_click_closes_tab as u8 as f32,
             Setting::NewTabJoinsGroup => return c.tabs.new_tab_joins_group as u8 as f32,
@@ -683,10 +641,6 @@ impl Setting {
             Setting::MemoryBudget => c.tabs.memory_budget_mb as f32,
             Setting::TextScale => c.appearance.text_scale,
             Setting::PageCorner => c.layout.page_corner_radius,
-            Setting::Refraction => c.glass.material.refraction,
-            Setting::Blur => c.glass.material.frost / defaults.glass.material.frost,
-            Setting::Dispersion => c.glass.material.dispersion,
-            Setting::BridgeFillet => c.glass.bridge_fillet,
         };
         let (min, max) = self.range();
         ((raw - min) / (max - min)).clamp(0.0, 1.0)
@@ -696,16 +650,14 @@ impl Setting {
         let (min, max) = self.range();
         let v = min + (max - min) * value;
         let on = value > 0.5;
-        let defaults = Config::default();
         match self {
             Setting::HomeClock => c.home.show_clock = on,
             Setting::HomeGreeting => c.home.show_greeting = on,
             Setting::HomeSearch => c.home.show_search = on,
             Setting::HomeTopSites => c.home.show_top_sites = on,
             Setting::HomeStats => c.home.show_stats = on,
-            Setting::HomeGlassGround => c.home.glass_ground = on,
+            Setting::HomeNeutralGround => c.home.neutral_ground = on,
             Setting::HomeLive => c.home.live_wallpapers = on,
-            Setting::HomeLiveIgnoreReduceMotion => c.home.live_wallpapers_ignore_reduce_motion = on,
             Setting::DevTools => c.devtools.enabled = on,
             Setting::HomeDim => c.home.background_dim = (v * 20.0).round() / 20.0,
             Setting::HomeBlur => c.home.background_blur = v.round(),
@@ -718,8 +670,6 @@ impl Setting {
             Setting::FloatSidebar => c.layout.float_sidebar = on,
             Setting::LinkPreview => c.link_preview.enabled = on,
             Setting::AdaptToPage => c.appearance.adapt_to_page = on,
-            Setting::ReduceTransparency => c.glass.reduce_transparency = on,
-            Setting::ReduceMotion => c.glass.reduce_motion = on,
             Setting::LockPrivateTabs => c.privacy.lock_private_tabs = on,
             Setting::HideAdElements => c.shields.hide_ad_elements = on,
             Setting::BlockPopups => c.shields.block_popups = on,
@@ -740,7 +690,6 @@ impl Setting {
             Setting::KeepMediaAwake => c.tabs.keep_media_awake = on,
             Setting::RestoreSession => c.tabs.restore_session = on,
             Setting::OpenInBackground => c.tabs.open_links_in_background = on,
-            Setting::CloseAnimation => c.tabs.close_animation = on,
             Setting::KeepTabWidths => c.tabs.keep_width_while_closing = on,
             Setting::MiddleClickClosesTab => c.tabs.middle_click_closes_tab = on,
             Setting::NewTabJoinsGroup => c.tabs.new_tab_joins_group = on,
@@ -805,10 +754,6 @@ impl Setting {
             Setting::MemoryBudget => c.tabs.memory_budget_mb = ((v / 256.0).round() * 256.0) as u32,
             Setting::TextScale => c.appearance.text_scale = (v * 20.0).round() / 20.0,
             Setting::PageCorner => c.layout.page_corner_radius = v.round(),
-            Setting::Refraction => c.glass.material.refraction = v,
-            Setting::Blur => c.glass.material.frost = (defaults.glass.material.frost * v * 2.0).round() / 2.0,
-            Setting::Dispersion => c.glass.material.dispersion = v,
-            Setting::BridgeFillet => c.glass.bridge_fillet = v.round(),
         }
     }
 }
@@ -819,8 +764,6 @@ pub enum SettingsAction {
     Close,
     Category(Category),
     Theme(ThemeMode),
-    /// Liquid Glass or the flat, glass-free look.
-    GlassStyle(GlassStyle),
     /// Index into `ICON_WEIGHTS`.
     IconWeight(usize),
     /// Who draws the window's frame: Axion or the desktop.
@@ -1137,8 +1080,6 @@ impl SettingsAction {
                     SettingsAction::ExternalLinks(ExternalInNewWindow::FullscreenOnly) => WINDOW_BASE + 4,
                     SettingsAction::ExternalLinks(ExternalInNewWindow::Always) => WINDOW_BASE + 5,
                     SettingsAction::ExternalLinks(ExternalInNewWindow::Never) => WINDOW_BASE + 6,
-                    SettingsAction::GlassStyle(GlassStyle::Liquid) => 26,
-                    SettingsAction::GlassStyle(GlassStyle::Flat) => 27,
                     SettingsAction::ShowWelcomeTour => 28,
                     SettingsAction::MakeDefaultBrowser => 29,
                     SettingsAction::SearchEngine(i) => 30 + i as u32,
@@ -1250,8 +1191,6 @@ impl SettingsAction {
             n if (LANGUAGE_BASE..LANGUAGE_BASE + UiLanguage::ALL.len() as u32).contains(&n) => {
                 SettingsAction::Language(UiLanguage::ALL[(n - LANGUAGE_BASE) as usize])
             }
-            26 => SettingsAction::GlassStyle(GlassStyle::Liquid),
-            27 => SettingsAction::GlassStyle(GlassStyle::Flat),
             28 => SettingsAction::ShowWelcomeTour,
             29 => SettingsAction::MakeDefaultBrowser,
             30..=39 if ((n - 30) as usize) < SEARCH_ENGINES.len() => {
@@ -1486,8 +1425,6 @@ impl DefaultBrowserView {
 pub struct SettingsSheet {
     root: NodeId,
     sheet: NodeId,
-    /// The sheet flows out of the glass it was opened from and drains back into it.
-    morph: SheetMorph,
     nav: Vec<(Category, NodeId)>,
     content: NodeId,
     /// The clipped area `content` scrolls in.
@@ -1624,7 +1561,6 @@ impl SettingsSheet {
             ui.root(),
             Widget::container()
                 .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), BACKDROP_DIM))
-                .without_feedback()
                 .with_action(SettingsAction::Close.id()),
             Style {
                 position: Position::Absolute,
@@ -1635,8 +1571,7 @@ impl SettingsSheet {
         let sheet = ui.add(
             root,
             Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thick))
-                .with_popup_cover()
+                .with_background(Background::Surface(SurfaceLevel::Thick))
                 .with_radius(SHEET_RADIUS),
             Style { position: Position::Absolute, flex_direction: FlexDirection::Row, ..Default::default() },
         );
@@ -1712,8 +1647,7 @@ impl SettingsSheet {
                     item,
                     Widget::container()
                         .with_background(Background::Fill(Paint::Fixed(UPDATE_DOT), 1.0))
-                        .with_radius(CAPSULE)
-                        .without_feedback(),
+                        .with_radius(CAPSULE),
                     Style {
                         size: Size { width: length(9.0), height: length(9.0) },
                         flex_shrink: 0.0,
@@ -1756,11 +1690,10 @@ impl SettingsSheet {
             },
         );
         ui.set_visible(root, false);
-        let morph = SheetMorph::build(sheet, root, SHEET_RADIUS, BACKDROP_DIM);
+        ui.claim_space(sheet);
         Self {
             root,
             sheet,
-            morph,
             nav,
             content,
             viewport,
@@ -1966,29 +1899,12 @@ impl SettingsSheet {
         self.passwords_status = Some(status);
     }
 
-    /// Opens out of the glass at `origin` (or `fallback`, the address field, if none is there).
-    pub fn open(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        keymap: &Keymap,
-        window: Vec2,
-        origin: Origin,
-        fallback: Origin,
-    ) {
+    /// Opens the sheet.
+    pub fn open(&mut self, ui: &mut Ui, config: &Config, keymap: &Keymap, window: Vec2) {
         self.open = true;
         ui.set_visible(self.root, true);
-        let target = self.resize(ui, window);
+        self.resize(ui, window);
         self.show(ui, config, keymap);
-        self.morph.open(ui, config, origin, fallback, target, true);
-    }
-
-    /// Advances the sheet's flow in or out; call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        let phase = self.morph.animate(ui, dt);
-        if !self.open && phase == crate::drip::Phase::Closed && ui.is_visible(self.root) {
-            ui.set_visible(self.root, false);
-        }
     }
 
     /// Who the default browser is (`None`: not asked yet), whether a change is under way and
@@ -2065,8 +1981,8 @@ impl SettingsSheet {
         self.category = category;
     }
 
-    /// Drains back into the glass it came from (or `fallback`, if that is gone).
-    pub fn close(&mut self, ui: &mut Ui, config: &Config, fallback: Origin) {
+    /// Closes the sheet.
+    pub fn close(&mut self, ui: &mut Ui) {
         if !self.open {
             return;
         }
@@ -2079,7 +1995,7 @@ impl SettingsSheet {
         self.confirm_remove_all = false;
         self.confirm_delete = false;
         self.account_status = None;
-        self.morph.close(ui, config, fallback);
+        ui.set_visible(self.root, false);
     }
 
     /// Lays the sheet out for `window`; returns its frame (logical px).
@@ -2090,9 +2006,7 @@ impl SettingsSheet {
         style.inset = Rect { left: length(origin.x), right: auto(), top: length(origin.y), bottom: auto() };
         style.size = Size { width: length(size.x), height: length(size.y) };
         ui.set_style(self.sheet, style);
-        let frame = Frame { origin, size };
-        self.morph.retarget(frame);
-        frame
+        Frame { origin, size }
     }
 
     /// Rebuilds the current category's page from `config`.
@@ -2185,7 +2099,7 @@ impl SettingsSheet {
                 if self.language_restart_due(config) {
                     let row_node = self.row(ui, tr("Restart to switch language."));
                     primary_button(ui, row_node, tr("Restart Axion"), SettingsAction::RestartAxion);
-                    glass_pill(ui, row_node, tr("Later"), SettingsAction::LanguageLater);
+                    action_pill(ui, row_node, tr("Later"), SettingsAction::LanguageLater);
                 } else if self.pending_language(config).is_some() {
                     self.note(ui, tr("The new language applies after the next start of Axion."));
                 } else {
@@ -2202,7 +2116,7 @@ impl SettingsSheet {
                     let row_node = self.row(ui, tr("Default browser"));
                     let view = self.default_browser.clone();
                     if view.state.as_ref().is_some_and(DefaultState::can_change) && !view.busy {
-                        glass_pill(ui, row_node, tr("Make Default"), SettingsAction::MakeDefaultBrowser);
+                        action_pill(ui, row_node, tr("Make Default"), SettingsAction::MakeDefaultBrowser);
                     }
                     self.note(ui, &view.status());
                     self.control(ui, config, Setting::DefaultBrowserHint);
@@ -2234,7 +2148,7 @@ impl SettingsSheet {
                     tr("Links open as tabs. While the main window is fullscreen they open in one extra window, and later links join its tabs."),
                 );
                 let row_node = self.row(ui, tr("Welcome tour"));
-                glass_pill(ui, row_node, tr("Show Welcome Tour"), SettingsAction::ShowWelcomeTour);
+                action_pill(ui, row_node, tr("Show Welcome Tour"), SettingsAction::ShowWelcomeTour);
                 self.control(ui, config, Setting::HomeButton);
                 self.section(ui, tr("Start page"));
                 for setting in [
@@ -2252,10 +2166,8 @@ impl SettingsSheet {
                     self.control_labeled(ui, config, Setting::HomeDim, tr("Dim"));
                     self.control_labeled(ui, config, Setting::HomeBlur, tr("Blur"));
                 }
-                self.control(ui, config, Setting::HomeGlassGround);
+                self.control(ui, config, Setting::HomeNeutralGround);
                 self.control(ui, config, Setting::HomeLive);
-                self.control(ui, config, Setting::HomeLiveIgnoreReduceMotion);
-                self.note(ui, tr("Off: wallpapers show a still frame while Reduce Motion is on."));
                 let row_node = self.row(ui, tr("Add from file"));
                 self.background_path = Some(text_field(ui, row_node, "~/Pictures/sea.jpg", 220.0, false));
                 pill_button(ui, row_node, tr("Add"), SettingsAction::AddBackgroundPath, false);
@@ -2267,16 +2179,6 @@ impl SettingsSheet {
                     .to_owned(),
                 };
                 self.note(ui, &note);
-                if config.glass.reduce_motion
-                    && config.home.live_wallpapers
-                    && !config.home.live_wallpapers_ignore_reduce_motion
-                {
-                    self.note(
-                        ui,
-                        tr("Reduce Motion is on (Appearance), so animated wallpapers and videos show a still \
-                         frame."),
-                    );
-                }
                 self.section(ui, tr("Developer"));
                 self.control(ui, config, Setting::DevTools);
                 self.note(
@@ -2297,18 +2199,6 @@ impl SettingsSheet {
                     .iter()
                     .position(|&m| m == config.appearance.theme);
                 segmented(ui, row_node, &themes, current);
-                let row_node = self.row(ui, tr("Glass"));
-                let styles = [
-                    (tr("Liquid Glass"), SettingsAction::GlassStyle(GlassStyle::Liquid).id()),
-                    (tr("Flat"), SettingsAction::GlassStyle(GlassStyle::Flat).id()),
-                ];
-                let current =
-                    [GlassStyle::Liquid, GlassStyle::Flat].iter().position(|&m| m == config.glass.style);
-                segmented(ui, row_node, &styles, current);
-                self.note(
-                    ui,
-                    tr("Flat: solid cards, no refraction, blur or bounce. Skips the glass work (fast on weak GPUs)."),
-                );
                 let row_node = self.row(ui, tr("Window frame"));
                 let frames = [
                     (tr("Axion"), SettingsAction::WindowFrame(WindowDecorations::Custom).id()),
@@ -2352,18 +2242,6 @@ impl SettingsSheet {
                     self.control(ui, config, setting);
                 }
                 self.accessibility_section(ui, config);
-            }
-            Category::LiquidGlass => {
-                for setting in [
-                    Setting::ReduceTransparency,
-                    Setting::ReduceMotion,
-                    Setting::Refraction,
-                    Setting::Blur,
-                    Setting::Dispersion,
-                    Setting::BridgeFillet,
-                ] {
-                    self.control(ui, config, setting);
-                }
             }
             Category::Keyboard => {
                 let note = ui.add_label(
@@ -2422,7 +2300,6 @@ impl SettingsSheet {
                     segmented(ui, row_node, &options, current);
                 }
                 self.control(ui, config, Setting::OpenInBackground);
-                self.control(ui, config, Setting::CloseAnimation);
                 self.control(ui, config, Setting::KeepTabWidths);
                 self.control(ui, config, Setting::MiddleClickClosesTab);
                 self.control(ui, config, Setting::NewTabJoinsGroup);
@@ -2516,7 +2393,7 @@ impl SettingsSheet {
                         Widget::container()
                             .with_action(SettingsAction::RemoveTrustedSite(i).id())
                             .with_radius(CAPSULE)
-                            .with_background(Background::Glass(GlassLevel::Thin)),
+                            .with_background(Background::Surface(SurfaceLevel::Thin)),
                         Style {
                             size: Size { width: length(28.0), height: length(28.0) },
                             justify_content: JustifyContent::CENTER,
@@ -2616,9 +2493,9 @@ impl SettingsSheet {
                         .with_action(SettingsAction::ClearHistory.id())
                         .with_radius(CAPSULE)
                         .with_background(if self.confirm_clear {
-                            Background::TintedGlass(GlassLevel::Thin, Paint::Fixed(Color::rgb(0xE2453A)))
+                            Background::Tinted(SurfaceLevel::Thin, Paint::Fixed(Color::rgb(0xE2453A)))
                         } else {
-                            Background::Glass(GlassLevel::Thin)
+                            Background::Surface(SurfaceLevel::Thin)
                         }),
                     Style {
                         size: Size { width: auto(), height: length(36.0) },
@@ -2759,9 +2636,9 @@ impl SettingsSheet {
         pill_button(ui, row_node, tr("Save"), SettingsAction::SaveAccountName, false);
         let row_node = self.row(ui, tr("Photo"));
         avatar(ui, row_node, &account.initials, account.color, PHOTO_PREVIEW, account.picture.as_ref());
-        glass_pill(ui, row_node, tr("Choose Photo…"), SettingsAction::ChooseAccountPhoto);
+        action_pill(ui, row_node, tr("Choose Photo…"), SettingsAction::ChooseAccountPhoto);
         if account.picture.is_some() {
-            glass_pill(ui, row_node, tr("Remove Photo"), SettingsAction::RemoveAccountPhoto);
+            action_pill(ui, row_node, tr("Remove Photo"), SettingsAction::RemoveAccountPhoto);
         }
         if let Some(status) = self.photo_status.clone() {
             self.note(ui, &status);
@@ -3350,7 +3227,7 @@ impl SettingsSheet {
                         Widget::container()
                             .with_action(SettingsAction::RemoveSiteData(i).id())
                             .with_radius(CAPSULE)
-                            .with_background(Background::Glass(GlassLevel::Thin)),
+                            .with_background(Background::Surface(SurfaceLevel::Thin)),
                         Style {
                             size: Size { width: length(28.0), height: length(28.0) },
                             justify_content: JustifyContent::CENTER,
@@ -3414,7 +3291,7 @@ impl SettingsSheet {
                 Widget::container()
                     .with_action(SettingsAction::ForgetPermission(i).id())
                     .with_radius(CAPSULE)
-                    .with_background(Background::Glass(GlassLevel::Thin)),
+                    .with_background(Background::Surface(SurfaceLevel::Thin)),
                 Style {
                     size: Size { width: length(28.0), height: length(28.0) },
                     flex_shrink: 0.0,
@@ -3566,14 +3443,14 @@ impl SettingsSheet {
                     }
                 }
             }
-            // Glass, so it lies above the thumbnail (images draw above fills).
+            // A surface, so it lies above the thumbnail (images draw above fills).
             let side = 22.0;
             let remove = ui.add(
                 ring,
                 Widget::container()
                     .with_action(SettingsAction::RemoveBackground(i).id())
                     .with_radius(CAPSULE)
-                    .with_background(Background::Glass(GlassLevel::Thin)),
+                    .with_background(Background::Surface(SurfaceLevel::Thin)),
                 Style {
                     position: Position::Absolute,
                     inset: Rect {
@@ -3793,7 +3670,7 @@ impl SettingsSheet {
                 );
             }
             let row_node = self.row(ui, tr("Diagnostics"));
-            glass_pill(ui, row_node, tr("Copy Diagnostics"), SettingsAction::CopyDiagnostics);
+            action_pill(ui, row_node, tr("Copy Diagnostics"), SettingsAction::CopyDiagnostics);
         }
 
         if status.as_ref().is_some_and(|h| h.startup.needs_restart(config)) {
@@ -3988,7 +3865,7 @@ impl SettingsSheet {
         }
     }
 
-    /// A row with a glass button showing the current choice and a chevron; it opens a dropdown
+    /// A row with a button showing the current choice and a chevron; it opens a dropdown
     /// list ([`Settings::picker_items`]).
     fn picker_row(&mut self, ui: &mut Ui, label: &str, current: &str, picker: Picker) {
         let row_node = self.row(ui, label);
@@ -3997,7 +3874,7 @@ impl SettingsSheet {
             Widget::container()
                 .with_action(picker.action().id())
                 .with_radius(CAPSULE)
-                .with_background(Background::Glass(GlassLevel::Thin)),
+                .with_background(Background::Surface(SurfaceLevel::Thin)),
             Style {
                 size: Size { width: auto(), height: length(36.0) },
                 padding: padding(16.0, 0.0),
@@ -4014,7 +3891,7 @@ impl SettingsSheet {
         self.pickers.push((picker, button));
     }
 
-    /// Where the dropdown of `picker` drips out of: its button on the page shown.
+    /// Where the dropdown of `picker` opens below: its button on the page shown.
     pub fn picker_frame(&self, ui: &Ui, picker: Picker) -> Option<Frame> {
         self.pickers.iter().find(|(p, _)| *p == picker).map(|(_, node)| ui.frame(*node))
     }
@@ -4324,14 +4201,6 @@ impl SettingsSheet {
                     None => Outcome::Nothing,
                 }
             }
-            SettingsAction::Theme(mode) => {
-                config.appearance.theme = mode;
-                Outcome::Changed
-            }
-            SettingsAction::GlassStyle(style) => {
-                config.glass.style = style;
-                Outcome::Changed
-            }
             SettingsAction::WindowFrame(frame) => {
                 config.window.decorations = frame;
                 Outcome::Changed
@@ -4345,6 +4214,10 @@ impl SettingsSheet {
                 Outcome::Changed
             }
             SettingsAction::ShowWelcomeTour => return Outcome::ShowWelcomeTour,
+            SettingsAction::Theme(mode) => {
+                config.appearance.theme = mode;
+                Outcome::Changed
+            }
             SettingsAction::MakeDefaultBrowser => return Outcome::MakeDefaultBrowser,
             SettingsAction::IconWeight(i) => {
                 set_icon_weight(config, i);
@@ -4618,7 +4491,7 @@ fn primary_button(ui: &mut Ui, parent: NodeId, text: &str, action: SettingsActio
         Widget::container()
             .with_action(action.id())
             .with_radius(CAPSULE)
-            .with_background(Background::TintedGlass(GlassLevel::Thin, Paint::Accent)),
+            .with_background(Background::Tinted(SurfaceLevel::Thin, Paint::Accent)),
         Style { size: Size { width: auto(), height: length(36.0) }, padding: padding(18.0, 0.0), ..row(0.0) },
     );
     let label = ui.add_label(button, text, TextStyle::Callout, Style::default());
@@ -4631,7 +4504,7 @@ fn primary_button(ui: &mut Ui, parent: NodeId, text: &str, action: SettingsActio
 fn idle_pill(ui: &mut Ui, parent: NodeId, text: &str) {
     let button = ui.add(
         parent,
-        Widget::container().with_radius(CAPSULE).with_background(Background::Glass(GlassLevel::Thin)),
+        Widget::container().with_radius(CAPSULE).with_background(Background::Surface(SurfaceLevel::Thin)),
         Style { size: Size { width: auto(), height: length(36.0) }, padding: padding(16.0, 0.0), ..row(0.0) },
     );
     let label = ui.add_label(button, text, TextStyle::Callout, Style::default());
@@ -4652,7 +4525,7 @@ fn pill_button(ui: &mut Ui, parent: NodeId, text: &str, action: SettingsAction, 
         Widget::container()
             .with_action(action.id())
             .with_radius(CAPSULE)
-            .with_background(Background::TintedGlass(GlassLevel::Thin, tint)),
+            .with_background(Background::Tinted(SurfaceLevel::Thin, tint)),
         Style { size: Size { width: auto(), height: length(36.0) }, padding: padding(16.0, 0.0), ..row(0.0) },
     );
     let label = ui.add_label(button, text, TextStyle::Callout, Style::default());
@@ -4661,19 +4534,19 @@ fn pill_button(ui: &mut Ui, parent: NodeId, text: &str, action: SettingsAction, 
     }
 }
 
-/// A button of thin glass (Liquid Glass lying on the sheet's glass), for actions that
+/// A button on the sheet, for actions that
 /// aren't the page's main one.
-pub fn glass_pill(ui: &mut Ui, parent: NodeId, text: &str, action: SettingsAction) {
+pub fn action_pill(ui: &mut Ui, parent: NodeId, text: &str, action: SettingsAction) {
     let button = ui.add(
         parent,
         Widget::container()
             .with_action(action.id())
             .with_radius(CAPSULE)
-            .with_background(Background::Glass(GlassLevel::Thin)),
+            .with_background(Background::Surface(SurfaceLevel::Thin)),
         Style {
             size: Size { width: auto(), height: length(36.0) },
             padding: padding(16.0, 0.0),
-            // Apart enough that neighbouring glass buttons don't merge.
+            // Neighbouring buttons keep apart.
             margin: Rect { left: length(6.0), right: length(0.0), top: length(0.0), bottom: length(0.0) },
             ..row(0.0)
         },
@@ -4686,8 +4559,8 @@ fn destructive_button(ui: &mut Ui, parent: NodeId, text: &str, action: SettingsA
     let button = ui.add(
         parent,
         Widget::container().with_action(action.id()).with_radius(CAPSULE).with_background(
-            Background::TintedGlass(
-                if confirming { GlassLevel::Regular } else { GlassLevel::Thin },
+            Background::Tinted(
+                if confirming { SurfaceLevel::Regular } else { SurfaceLevel::Thin },
                 Paint::Fixed(DESTRUCTIVE),
             ),
         ),
@@ -4838,7 +4711,7 @@ pub fn segmented(ui: &mut Ui, parent: NodeId, options: &[(&str, ActionId)], curr
         ..row(2.0)
     };
     let background = Background::Fill(Paint::Label, 0.07);
-    // With a selection, the Liquid Glass control of the tab overview carries the pill (a tap
+    // With a selection, the segmented control of the tab overview carries the pill (a tap
     // reports the segment's action); without one the segments are plain.
     let widget = match current {
         Some(i) => Widget::segmented(i),
@@ -5106,13 +4979,11 @@ mod tests {
     #[test]
     fn sliders_round_trip_through_config() {
         let mut config = Config::default();
-        for setting in [Setting::TextScale, Setting::Refraction, Setting::Blur, Setting::BridgeFillet] {
+        for setting in [Setting::TextScale, Setting::PageCorner] {
             setting.set(&mut config, 0.5);
             // Values are rounded to sensible steps (text size to 0.05), so allow one step.
             assert!((setting.get(&config) - 0.5).abs() < 0.12, "{setting:?}: {}", setting.get(&config));
         }
-        Setting::ReduceMotion.set(&mut config, 1.0);
-        assert!(config.glass.reduce_motion);
     }
 
     #[test]
@@ -5142,8 +5013,6 @@ mod tests {
             SettingsAction::Category(Category::Privacy),
             SettingsAction::Theme(ThemeMode::Dark),
             SettingsAction::Language(UiLanguage::German),
-            SettingsAction::GlassStyle(GlassStyle::Liquid),
-            SettingsAction::GlassStyle(GlassStyle::Flat),
             SettingsAction::WindowFrame(WindowDecorations::Custom),
             SettingsAction::WindowFrame(WindowDecorations::System),
             SettingsAction::ControlsSide(ControlsSide::Left),

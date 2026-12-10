@@ -104,17 +104,16 @@ pub fn page_of_url(url: &str) -> Option<Page> {
     Page::from_host(host)
 }
 
-/// How the pages look: Axion's accent and whether glass is off.
+/// How the pages look: Axion's accent and language.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Theme {
     pub accent: String,
-    pub flat: bool,
     pub language: String,
 }
 
 impl Default for Theme {
     fn default() -> Self {
-        Self { accent: "#0A84FF".to_owned(), flat: false, language: "en".to_owned() }
+        Self { accent: "#0A84FF".to_owned(), language: "en".to_owned() }
     }
 }
 
@@ -153,12 +152,11 @@ impl Hub {
         // `<` never appears raw inside the script element.
         let json = serde_json::Value::Object(strings).to_string().replace('<', "\\u003c");
         format!(
-            "<!doctype html><html lang=\"{lang}\" data-style=\"{style}\"><head><meta charset=\"utf-8\">\
+            "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\">\
 <meta name=\"color-scheme\" content=\"light dark\"><title>{title}</title>\
 <link rel=\"stylesheet\" href=\"/internal.css\"></head><body>\
 <script type=\"application/json\" id=\"i18n\">{json}</script><script src=\"/internal.js\"></script></body></html>",
             lang = escape(&theme.language),
-            style = if theme.flat { "flat" } else { "glass" },
             title = escape(&title),
         )
     }
@@ -290,10 +288,10 @@ mod tests {
     #[test]
     fn the_theme_reaches_the_pages_and_bad_accents_do_not() {
         let hub = Hub::default();
-        hub.set_theme(Theme { accent: "#FF3B30".into(), flat: true, language: "de".into() });
+        hub.set_theme(Theme { accent: "#FF3B30".into(), language: "de".into() });
         let html =
             String::from_utf8(hub.serve(&request("about", "/", false)).expect("html").body).expect("utf-8");
-        assert!(html.contains("data-style=\"flat\"") && html.contains("lang=\"de\""));
+        assert!(html.contains("lang=\"de\""));
         let css = String::from_utf8(hub.serve(&request("about", "/internal.css", false)).expect("css").body)
             .expect("utf-8");
         assert!(css.starts_with(":root{--accent:#FF3B30}"));

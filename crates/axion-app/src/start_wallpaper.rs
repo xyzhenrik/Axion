@@ -1,5 +1,5 @@
 //! The native start page's wallpaper: the selected background as a GPU texture that the browser
-//! draws as an image layer under the page's plane, so the glass of the page refracts it.
+//! draws as an image layer under the page's plane, under it.
 //!
 //! Pictures are decoded, scaled down to what the window needs and blurred (the Blur setting) on
 //! a worker thread, then uploaded once: an idle start page costs no GPU time (the scene's
@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use axion_physics::{Animated, Spring};
 use image::{AnimationDecoder, ImageFormat, ImageReader, RgbaImage};
 
 /// The edge of what is baked is rounded up to a multiple of this (px), so small resizes do not
@@ -22,8 +21,6 @@ use image::{AnimationDecoder, ImageFormat, ImageReader, RgbaImage};
 const BUCKET: u32 = 512;
 const MIN_EDGE: u32 = 1024;
 const MAX_EDGE: u32 = 3072;
-/// The wallpaper fades in over this response (a spring; instant with Reduce Motion).
-const FADE_SPRING: (f32, f32) = (0.35, 1.0);
 
 /// What was baked: the picture, the blur and the size bucket.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,7 +81,6 @@ pub struct Wallpaper {
     /// The picture asked for last had nothing to show (a format that cannot be decoded and no
     /// thumbnail): the page keeps its ground.
     failed: Option<String>,
-    fade: Animated<f32>,
 }
 
 /// The edge to bake a picture for a window whose longest side is `longest` physical px.
@@ -117,7 +113,6 @@ impl Wallpaper {
             pending: None,
             next: None,
             failed: None,
-            fade: Animated::new(0.0, Spring::new(FADE_SPRING.0, FADE_SPRING.1)),
         }
     }
 
@@ -166,14 +161,12 @@ impl Wallpaper {
                             delay: Duration::from_millis(u64::from(*delay)),
                         })
                         .collect();
-                    // A different picture fades in; the same one re-baked (blur) swaps at once.
+                    // A different picture starts at its first frame.
                     if self.shown.as_ref().is_none_or(|(k, ..)| k.name != baked.key.name) {
-                        self.fade.snap(0.0);
                         self.frame = 0;
                         self.elapsed = Duration::ZERO;
                     }
                     self.frame = self.frame.min(uploaded.len() - 1);
-                    self.fade.target = 1.0;
                     self.failed = None;
                     self.shown = Some((baked.key, uploaded));
                     changed = true;
@@ -199,7 +192,6 @@ impl Wallpaper {
         self.pending = None;
         self.next = None;
         self.failed = None;
-        self.fade.snap(0.0);
     }
 
     /// Plays or pauses an animated picture (a paused one keeps its frame).
@@ -230,21 +222,6 @@ impl Wallpaper {
     pub fn view(&self) -> Option<(&wgpu::TextureView, (u32, u32))> {
         let (_, frames) = self.shown.as_ref()?;
         frames.get(self.frame).map(|f| (&f.view, f.size))
-    }
-
-    /// Advances the fade; returns whether it still moves.
-    pub fn animate(&mut self, dt: f32, reduce_motion: bool, spring: Spring) -> bool {
-        self.fade.spring = spring;
-        if reduce_motion {
-            self.fade.snap(self.fade.target);
-        } else {
-            self.fade.step(dt);
-        }
-        !self.fade.is_settled(0.004)
-    }
-
-    pub fn opacity(&self) -> f32 {
-        self.fade.value.clamp(0.0, 1.0)
     }
 
     fn upload(&self, w: u32, h: u32, rgba: &[u8]) -> wgpu::TextureView {
@@ -361,7 +338,7 @@ const MIN_DELAY: Duration = Duration::from_millis(20);
 /// What decides whether a wallpaper that moves (animated image, video) plays.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PlayInputs {
-    /// `wallpapers_animated(...)`: Live wallpapers on, and Reduce Motion off or ignored.
+    /// `home.live_wallpapers` is on.
     pub live: bool,
     /// The start page is the page being shown (not covered by Settings, the overview, the
     /// Playlist, …) and the window is visible.

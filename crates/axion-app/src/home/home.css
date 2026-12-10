@@ -4,17 +4,17 @@
 :root {
   color-scheme: light dark;
   --ground: #ffffff;
-  --label: #111318;
-  --secondary: #4a5060;
-  --hairline: rgba(17, 19, 24, 0.09);
+  --label: #1d1d1f;
+  --secondary: #57575c;
+  --hairline: rgba(29, 29, 31, 0.09);
   --accent: #2e6bff;
-  --glass: rgba(255, 255, 255, 0.62);
-  --glass-thick: rgba(255, 255, 255, 0.82);
-  --glass-edge: rgba(17, 19, 24, 0.08);
-  --glass-rim: rgba(255, 255, 255, 0.95);
-  --glass-shadow: 0 10px 34px rgba(17, 19, 24, 0.10), 0 1px 3px rgba(17, 19, 24, 0.06);
-  --field: rgba(17, 19, 24, 0.05);
-  --tile: rgba(17, 19, 24, 0.04);
+  --surface: rgba(255, 255, 255, 0.62);
+  --surface-thick: rgba(255, 255, 255, 0.82);
+  --surface-edge: rgba(29, 29, 31, 0.08);
+  --surface-rim: rgba(255, 255, 255, 0.95);
+  --surface-shadow: 0 10px 34px rgba(29, 29, 31, 0.10), 0 1px 3px rgba(29, 29, 31, 0.06);
+  --field: rgba(29, 29, 31, 0.05);
+  --tile: rgba(29, 29, 31, 0.04);
   --shield: #1f9d57;
   --text-shadow: none;
   --radius-card: 20px;
@@ -33,32 +33,32 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --ground: #000000;
-    --label: #f5f6f8;
-    --secondary: #a8aebb;
+    --label: #f5f5f7;
+    --secondary: #aeaeb2;
     --hairline: rgba(255, 255, 255, 0.10);
-    --glass: rgba(30, 32, 38, 0.58);
-    --glass-thick: rgba(26, 28, 34, 0.86);
-    --glass-edge: rgba(255, 255, 255, 0.10);
-    --glass-rim: rgba(255, 255, 255, 0.16);
-    --glass-shadow: 0 12px 38px rgba(0, 0, 0, 0.45);
+    --surface: rgba(30, 30, 32, 0.58);
+    --surface-thick: rgba(28, 28, 30, 0.86);
+    --surface-edge: rgba(255, 255, 255, 0.10);
+    --surface-rim: rgba(255, 255, 255, 0.16);
+    --surface-shadow: 0 12px 38px rgba(0, 0, 0, 0.45);
     --field: rgba(255, 255, 255, 0.07);
     --tile: rgba(255, 255, 255, 0.05);
     --shield: #7be0a8;
-  }
+}
 }
 
 /* Private browsing is always dark, like Axion's private chrome. */
 body.private {
   color-scheme: dark;
   --ground: #000000;
-  --label: #f5f6f8;
-  --secondary: #a8aebb;
+  --label: #f5f5f7;
+  --secondary: #aeaeb2;
   --hairline: rgba(255, 255, 255, 0.10);
-  --glass: rgba(30, 32, 38, 0.58);
-  --glass-thick: rgba(26, 28, 34, 0.86);
-  --glass-edge: rgba(255, 255, 255, 0.10);
-  --glass-rim: rgba(255, 255, 255, 0.16);
-  --glass-shadow: 0 12px 38px rgba(0, 0, 0, 0.45);
+  --surface: rgba(30, 30, 32, 0.58);
+  --surface-thick: rgba(28, 28, 30, 0.86);
+  --surface-edge: rgba(255, 255, 255, 0.10);
+  --surface-rim: rgba(255, 255, 255, 0.16);
+  --surface-shadow: 0 12px 38px rgba(0, 0, 0, 0.45);
   --field: rgba(255, 255, 255, 0.07);
   --tile: rgba(255, 255, 255, 0.05);
 }
@@ -66,7 +66,7 @@ body.private {
 /* The default ground (no background image): Axion's own neutral chrome grey, so the page blends
    with the bars and sidebar around it. home.js sets --ax-ground-* / --ax-surface-* from the app's
    palette (`colors.*`, live) and adds `chrome-ground` to the body; the fallbacks below are the
-   shipped palette. `home.glass_ground = false` leaves the plain white/black above. */
+   shipped palette. `home.neutral_ground = false` leaves the plain white/black above. */
 :root {
   --ax-ground-light: #f2f2f7;
   --ax-ground-dark: #1c1c1e;
@@ -75,24 +75,24 @@ body.private {
 }
 body.chrome-ground:not(.has-image) {
   --ground: var(--ax-ground-light);
-  --glass: color-mix(in srgb, var(--ax-surface-light) 72%, transparent);
-  --glass-thick: color-mix(in srgb, var(--ax-surface-light) 90%, transparent);
-  --tile: rgba(17, 19, 24, 0.05);
-  --field: rgba(17, 19, 24, 0.06);
+  --surface: color-mix(in srgb, var(--ax-surface-light) 72%, transparent);
+  --surface-thick: color-mix(in srgb, var(--ax-surface-light) 90%, transparent);
+  --tile: rgba(29, 29, 31, 0.05);
+  --field: rgba(29, 29, 31, 0.06);
 }
 @media (prefers-color-scheme: dark) {
   body.chrome-ground:not(.has-image) {
     --ground: var(--ax-ground-dark);
-    --glass: color-mix(in srgb, var(--ax-surface-dark) 70%, transparent);
-    --glass-thick: color-mix(in srgb, var(--ax-surface-dark) 92%, transparent);
+    --surface: color-mix(in srgb, var(--ax-surface-dark) 70%, transparent);
+    --surface-thick: color-mix(in srgb, var(--ax-surface-dark) 92%, transparent);
     --tile: rgba(255, 255, 255, 0.06);
     --field: rgba(255, 255, 255, 0.09);
-  }
+}
 }
 body.chrome-ground.private:not(.has-image) {
   --ground: var(--ax-ground-dark);
-  --glass: color-mix(in srgb, var(--ax-surface-dark) 70%, transparent);
-  --glass-thick: color-mix(in srgb, var(--ax-surface-dark) 92%, transparent);
+  --surface: color-mix(in srgb, var(--ax-surface-dark) 70%, transparent);
+  --surface-thick: color-mix(in srgb, var(--ax-surface-dark) 92%, transparent);
   --tile: rgba(255, 255, 255, 0.06);
   --field: rgba(255, 255, 255, 0.09);
 }
@@ -101,10 +101,10 @@ body.chrome-ground.private:not(.has-image) {
 body.has-image {
   --label: #ffffff;
   --secondary: rgba(255, 255, 255, 0.82);
-  --glass: rgba(255, 255, 255, 0.20);
-  --glass-edge: rgba(255, 255, 255, 0.28);
-  --glass-rim: rgba(255, 255, 255, 0.55);
-  --glass-shadow: 0 14px 40px rgba(10, 10, 30, 0.25);
+  --surface: rgba(255, 255, 255, 0.20);
+  --surface-edge: rgba(255, 255, 255, 0.28);
+  --surface-rim: rgba(255, 255, 255, 0.55);
+  --surface-shadow: 0 14px 40px rgba(0, 0, 0, 0.25);
   --tile: rgba(255, 255, 255, 0.12);
   --field: rgba(255, 255, 255, 0.16);
   --text-shadow: 0 1px 12px rgba(0, 0, 0, 0.35);
@@ -134,7 +134,6 @@ input { font: inherit; color: inherit; }
   background-size: cover;
   z-index: -1;
   opacity: 0;
-  transition: opacity 0.35s ease;
 }
 body.has-image #backdrop { opacity: 1; }
 /* A live wallpaper: a muted, looping video that covers the backdrop (dim and blur apply to it). */
@@ -182,15 +181,13 @@ body.has-image #backdrop { opacity: 1; }
   opacity: var(--dim, 0.2);
 }
 
-/* Glass: translucent, blurred, with a light rim on top and a soft shadow. */
-.glass {
-  background: var(--glass);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
-  box-shadow: inset 0 1px 0 var(--glass-rim), inset 0 0 0 0.5px var(--glass-edge), var(--glass-shadow);
+/* A card. */
+.surface {
+  background: var(--surface);
+  box-shadow: inset 0 1px 0 var(--surface-rim), inset 0 0 0 0.5px var(--surface-edge), var(--surface-shadow);
 }
-.glass.thick { background: var(--glass-thick); }
-body.has-image .glass.thick { background: rgba(28, 28, 40, 0.62); --label: #fff; color: #fff; }
+.surface.thick { background: var(--surface-thick); }
+body.has-image .surface.thick { background: rgba(30, 30, 32, 0.62); --label: #fff; color: #fff; }
 
 .round {
   width: 40px;
@@ -207,12 +204,9 @@ body.has-image .glass.thick { background: rgba(28, 28, 40, 0.62); --label: #fff;
   right: 18px;
   z-index: 5;
   color: var(--accent);
-  transition: transform 0.25s cubic-bezier(.3, 1.4, .5, 1), background 0.2s;
 }
-#gear:hover { transform: scale(1.06); }
 #gear[aria-expanded="true"] {
-  transform: rotate(40deg);
-  background: color-mix(in srgb, var(--accent) 22%, var(--glass));
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface));
 }
 body.has-image #gear { color: #fff; }
 body.has-image #gear[aria-expanded="true"] { background: color-mix(in srgb, var(--accent) 70%, transparent); }
@@ -228,11 +222,6 @@ body.has-image #gear[aria-expanded="true"] { background: color-mix(in srgb, var(
   padding: 14px 16px 12px;
   z-index: 6;
   transform-origin: top right;
-  animation: drip 0.42s cubic-bezier(.25, 1.35, .45, 1);
-}
-@keyframes drip {
-  from { transform: scale(0.6, 0.3); opacity: 0; border-radius: 40px; }
-  to { transform: none; opacity: 1; }
 }
 #panel h2 { font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--secondary); margin: 2px 0 8px; }
 .rows { display: flex; flex-direction: column; }
@@ -268,11 +257,9 @@ body.has-image #gear[aria-expanded="true"] { background: color-mix(in srgb, var(
   justify-content: center;
   background: var(--tile);
   box-shadow: inset 0 0 0 1px var(--hairline);
-  transition: transform 0.25s cubic-bezier(.3, 1.5, .5, 1), outline-color 0.2s;
   outline: 2.5px solid transparent;
   outline-offset: 2px;
 }
-.bg-swatch:hover { transform: scale(1.05); }
 .bg-swatch[aria-checked="true"], .bg-swatch[aria-checked="true"]:focus-visible { outline-color: var(--accent); }
 .bg-swatch img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .bg-swatch.none { background: var(--ground); }
@@ -304,15 +291,13 @@ body.has-image #gear[aria-expanded="true"] { background: color-mix(in srgb, var(
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--glass-thick);
+  background: var(--surface-thick);
   color: var(--label);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22), inset 0 0 0 0.5px var(--glass-edge);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22), inset 0 0 0 0.5px var(--surface-edge);
   opacity: 0;
   transform: scale(0.6);
-  transition: opacity 0.18s, transform 0.25s cubic-bezier(.3, 1.6, .5, 1);
 }
 .bg-item:hover .bg-remove, .bg-item:focus-within .bg-remove { opacity: 1; transform: none; }
-.bg-remove:hover { background: #d0362b; color: #fff; }
 /* Sliders: an accent-filled track (`--p`, set by home.js) and a white knob, like Axion's own. */
 .row input[type="range"] {
   appearance: none;
@@ -327,7 +312,7 @@ input[type="range"]::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 999px;
   background: linear-gradient(to right, var(--accent) 0 var(--p, 0%), var(--field) var(--p, 0%) 100%);
-  box-shadow: inset 0 0 0 0.5px var(--glass-edge);
+  box-shadow: inset 0 0 0 0.5px var(--surface-edge);
 }
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -338,9 +323,7 @@ input[type="range"]::-webkit-slider-thumb {
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
-  transition: transform 0.2s cubic-bezier(.3, 1.5, .5, 1);
 }
-input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.15); }
 input[type="range"]:focus-visible { outline: 0; }
 input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: var(--focus-ring), 0 1px 4px rgba(0, 0, 0, 0.25); }
 .link { color: var(--accent); font-weight: 600; font-size: 14px; }
@@ -355,7 +338,6 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: var(--focu
   font-weight: 600;
   white-space: nowrap;
 }
-.pill:hover { filter: brightness(0.96); }
 .pill.primary { background: var(--accent); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35); }
 
 /* An iOS-like switch. */
@@ -365,11 +347,10 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: var(--focu
   height: 26px;
   border-radius: 999px;
   background: var(--field);
-  box-shadow: inset 0 0 0 0.5px var(--glass-edge);
+  box-shadow: inset 0 0 0 0.5px var(--surface-edge);
   position: relative;
   margin: 0;
   cursor: pointer;
-  transition: background 0.25s;
   flex-shrink: 0;
 }
 .switch::after {
@@ -382,17 +363,14 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: var(--focu
   border-radius: 999px;
   background: #fff;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
-  transition: left 0.32s cubic-bezier(.3, 1.5, .5, 1), width 0.2s;
 }
-.switch:active::after { width: 32px; }
 .switch:checked { background: var(--accent); }
 .switch:focus-visible { outline: 0; box-shadow: var(--focus-ring); }
 .switch:checked::after { left: 14px; }
-.switch:checked:active::after { left: 10px; }
 
 .segments { display: flex; background: var(--field); border-radius: 9px; padding: 2px; }
 .segments button { height: 26px; padding: 0 10px; border-radius: 7px; font-size: 12px; font-weight: 600; color: var(--secondary); }
-.segments button[aria-checked="true"] { background: var(--glass-thick); color: var(--accent); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
+.segments button[aria-checked="true"] { background: var(--surface-thick); color: var(--accent); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
 
 main {
   min-height: 100vh;
@@ -435,26 +413,21 @@ main {
   /* Above the tiles and the Shields card, so the engine menu covers them. */
   z-index: 3;
 }
-/* The field's glass lies on a pseudo-element: glass on the form itself would make it the
-   backdrop root of the engine menu inside it, and the menu would blur only the field. */
-.search.glass {
+
+.search.surface {
   background: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
-.search.glass::before {
+.search.surface::before {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: var(--glass);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
+  background: var(--surface);
   z-index: -1;
   pointer-events: none;
 }
 .search { isolation: isolate; }
-.search:focus-within { box-shadow: inset 0 1px 0 var(--glass-rim), var(--focus-ring), var(--glass-shadow); }
+.search:focus-within { box-shadow: inset 0 1px 0 var(--surface-rim), var(--focus-ring), var(--surface-shadow); }
 #query:focus-visible { outline: 0; }
 .engine {
   height: 40px;
@@ -466,7 +439,7 @@ main {
   color: var(--secondary);
   flex-shrink: 0;
 }
-.engine:hover, .engine[aria-expanded="true"] { background: var(--field); }
+.engine[aria-expanded="true"] { background: var(--field); }
 .engine-icon {
   width: 26px;
   height: 26px;
@@ -502,7 +475,6 @@ main {
   padding: 6px;
   z-index: 4;
   transform-origin: top left;
-  animation: drip 0.38s cubic-bezier(.25, 1.35, .45, 1);
 }
 .menu button {
   width: 100%;
@@ -516,14 +488,14 @@ main {
   font-weight: 500;
   text-align: left;
 }
-.menu button:hover, .menu button:focus-visible { background: var(--field); outline: 0; }
+.menu button:focus-visible { background: var(--field); outline: 0; }
 .menu button[aria-checked="true"] { color: var(--accent); }
 .menu .mark { width: 20px; height: 20px; border-radius: 6px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: var(--tile); font-size: 11px; font-weight: 800; }
 .menu .check { margin-left: auto; color: var(--accent); font-weight: 700; }
 
 #sites { width: min(880px, 100%); display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .pages { width: 100%; overflow: hidden; }
-.pages-track { display: flex; transition: transform 0.5s cubic-bezier(.25, 1.1, .4, 1); }
+.pages-track { display: flex; }
 .page {
   flex: 0 0 100%;
   display: grid;
@@ -552,12 +524,10 @@ main {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 0.3s cubic-bezier(.3, 1.5, .5, 1);
 }
-.tile:hover .face, .tile:focus-visible .face { transform: scale(1.06); }
+.tile:focus-visible .face { transform: scale(1.06); }
 .tile:focus-visible { outline: 0; }
-.tile:focus-visible .face { box-shadow: var(--focus-ring), var(--glass-shadow); }
-.tile:active .face { transform: scale(0.97); }
+.tile:focus-visible .face { box-shadow: var(--focus-ring), var(--surface-shadow); }
 .tile .icon {
   width: 40px;
   height: 40px;
@@ -588,7 +558,6 @@ main {
   gap: 4px;
   opacity: 0;
   transform: scale(0.6);
-  transition: opacity 0.18s, transform 0.25s cubic-bezier(.3, 1.6, .5, 1);
 }
 .tile:hover .actions, .tile:focus-within .actions { opacity: 1; transform: none; }
 .tile .actions button {
@@ -598,16 +567,16 @@ main {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--glass-thick);
+  background: var(--surface-thick);
   color: var(--label);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18), inset 0 0 0 0.5px var(--glass-edge);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18), inset 0 0 0 0.5px var(--surface-edge);
   text-shadow: none;
 }
 .tile .pin-dot { position: absolute; top: 4px; left: calc(50% - 40px); width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--ground); }
-.tile.add .face { background: transparent; box-shadow: inset 0 0 0 1.5px var(--hairline); -webkit-backdrop-filter: none; backdrop-filter: none; color: var(--secondary); }
+.tile.add .face { background: transparent; box-shadow: inset 0 0 0 1.5px var(--hairline); color: var(--secondary); }
 
 .dots { display: flex; gap: 8px; height: 10px; }
-.dots button { width: 8px; height: 8px; border-radius: 50%; background: var(--secondary); opacity: 0.3; transition: opacity 0.2s, width 0.3s; }
+.dots button { width: 8px; height: 8px; border-radius: 50%; background: var(--secondary); opacity: 0.3; }
 .dots button[aria-selected="true"] { opacity: 1; width: 20px; border-radius: 4px; background: var(--accent); }
 
 /* Lean Shields row, pinned to the viewport bottom regardless of content height. */
@@ -649,52 +618,38 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 .field input { height: 38px; border-radius: 12px; border: 0; outline: 0; padding: 0 12px; background: var(--field); font-size: 15px; color: var(--label); }
 .field input:focus { box-shadow: var(--focus-ring); }
 
-/* Flat mode (`glass.style = "flat"`, set on <body> by home.js): the same page without glass.
-   Solid cards with a 1px border and a subtle shadow; no blur, rim light, bounce or glow. */
-body.flat {
-  --flat-card: #fafafc;
-  --glass-rim: transparent;
-  --glass-shadow: 0 1px 4px rgba(17, 19, 24, 0.10);
+/* Solid cards with a 1px border and a subtle shadow. */
+:root body {
+  --card-bg: #fafafc;
+  --surface-rim: transparent;
+  --surface-shadow: 0 1px 4px rgba(29, 29, 31, 0.10);
   --text-shadow: none;
 }
 @media (prefers-color-scheme: dark) {
-  body.flat { --flat-card: #2c2c2e; --glass-shadow: 0 2px 6px rgba(0, 0, 0, 0.26); }
+  :root body { --card-bg: #2c2c2e; --surface-shadow: 0 2px 6px rgba(0, 0, 0, 0.26); }
 }
-body.flat.private, body.flat.has-image { --flat-card: #2c2c2e; --glass-edge: rgba(255, 255, 255, 0.12); --glass-shadow: 0 2px 6px rgba(0, 0, 0, 0.26); }
-body.flat .glass, body.flat .glass.thick, body.flat.has-image .glass.thick, body.flat .search.glass {
-  background: var(--flat-card);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  box-shadow: inset 0 0 0 1px var(--glass-edge), var(--glass-shadow);
+:root body.private, :root body.has-image { --card-bg: #2c2c2e; --surface-edge: rgba(255, 255, 255, 0.12); --surface-shadow: 0 2px 6px rgba(0, 0, 0, 0.26); }
+:root body .surface, :root body .surface.thick, :root body.has-image .surface.thick, :root body .search.surface {
+  background: var(--card-bg);
+  box-shadow: inset 0 0 0 1px var(--surface-edge), var(--surface-shadow);
 }
-body.flat .search.glass::before { display: none; }
-body.flat .search:focus-within { box-shadow: inset 0 0 0 1px var(--glass-edge), var(--focus-ring); }
-body.flat .tile:focus-visible .face { box-shadow: var(--focus-ring); }
-body.flat .tile .face { box-shadow: inset 0 0 0 1px var(--glass-edge); }
-body.flat .tile.add .face { background: transparent; box-shadow: inset 0 0 0 1.5px var(--hairline); }
-body.flat .bg-remove, body.flat .tile .actions button { background: var(--flat-card); box-shadow: inset 0 0 0 1px var(--glass-edge); }
-body.flat .bg-swatch { transition: outline-color 0.2s; }
-body.flat .bg-swatch:hover { transform: none; }
-body.flat .pill.primary { box-shadow: none; }
-body.flat input[type="range"]::-webkit-slider-thumb { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12); transition: none; }
-body.flat input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: var(--focus-ring); }
-body.flat .switch::after { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12); transition: left 0.15s ease, width 0.1s; }
-body.flat .segments button[aria-checked="true"] { background: var(--flat-card); box-shadow: inset 0 0 0 1px var(--glass-edge); }
-body.flat .tile .actions, body.flat .bg-remove { transition: opacity 0.12s; transform: none; }
-body.flat .stats { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4); }
-body.flat:not(.has-image):not(.private) .stats { text-shadow: none; }
+:root body .search.surface::before { display: none; }
+:root body .search:focus-within { box-shadow: inset 0 0 0 1px var(--surface-edge), var(--focus-ring); }
+:root body .tile:focus-visible .face { box-shadow: var(--focus-ring); }
+:root body .tile .face { box-shadow: inset 0 0 0 1px var(--surface-edge); }
+:root body .tile.add .face { background: transparent; box-shadow: inset 0 0 0 1.5px var(--hairline); }
+:root body .bg-remove, :root body .tile .actions button { background: var(--card-bg); box-shadow: inset 0 0 0 1px var(--surface-edge); }
+:root body .pill.primary { box-shadow: none; }
+:root body input[type="range"]::-webkit-slider-thumb { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12); }
+:root body input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: var(--focus-ring); }
+:root body .switch::after { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12); }
+:root body .segments button[aria-checked="true"] { background: var(--card-bg); box-shadow: inset 0 0 0 1px var(--surface-edge); }
+:root body .tile .actions, :root body .bg-remove { transform: none; }
+:root body .stats { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4); }
+:root body:not(.has-image):not(.private) .stats { text-shadow: none; }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
-}
-
-/* ==== FLAT STYLE (`glass.style = "flat"`) ====
-   Everything below is scoped to `html[data-flat]`, which home.rs puts into the served HTML
-   (first paint) and home.js keeps live from `/api/state`. Colours are the native flat mode's
-   neutral Apple-grey tokens (the LIGHT and DARK constants in axion-config); the accent stays `--accent`.
-   No glass effects and no springs: a unit test in home.rs keeps
-   it that way (everything above this marker is the liquid look and stays untouched). */
-html[data-flat] {
+/* Neutral grey tokens (the LIGHT and DARK constants in axion-config); the accent stays `--accent`. */
+html:root {
   --f-ground: var(--ax-ground-light);
   --f-surface: var(--ax-surface-light);
   --f-inset: #f2f2f7;
@@ -705,10 +660,9 @@ html[data-flat] {
   --f-label: #1c1c1e;
   --f-secondary: #636366;
   --f-pop: 0 2px 10px rgba(0, 0, 0, 0.10);
-  --f-ease: 0.14s ease;
 }
 @media (prefers-color-scheme: dark) {
-  html[data-flat] {
+  html:root {
     --f-ground: var(--ax-ground-dark);
     --f-surface: var(--ax-surface-dark);
     --f-inset: #1c1c1e;
@@ -719,9 +673,9 @@ html[data-flat] {
     --f-label: #ffffff;
     --f-secondary: #aeaeb2;
     --f-pop: 0 2px 12px rgba(0, 0, 0, 0.45);
-  }
 }
-html[data-flat] body.private {
+}
+html:root body.private {
   --f-ground: #1c1c1e;
   --f-surface: #2c2c2e;
   --f-inset: #1c1c1e;
@@ -733,114 +687,85 @@ html[data-flat] body.private {
   --f-secondary: #aeaeb2;
   --f-pop: 0 2px 12px rgba(0, 0, 0, 0.45);
 }
-html[data-flat] body {
+html:root body {
   --ground: var(--f-ground);
   --hairline: var(--f-sep);
-  --glass: var(--f-surface);
-  --glass-thick: var(--f-surface);
-  --glass-edge: var(--f-sep);
-  --glass-rim: transparent;
-  --glass-shadow: none;
+  --surface: var(--f-surface);
+  --surface-thick: var(--f-surface);
+  --surface-edge: var(--f-sep);
+  --surface-rim: transparent;
+  --surface-shadow: none;
   --field: var(--f-inset);
   --tile: var(--f-inset);
   --text-shadow: none;
   --focus-ring: 0 0 0 2px var(--accent);
   --accent-soft: color-mix(in srgb, var(--accent) 16%, var(--f-surface));
 }
-html[data-flat] body:not(.has-image) { --label: var(--f-label); --secondary: var(--f-secondary); }
-/* Over a wallpaper the loose text (clock, names, Shields) stays white, on a flat dim scrim
+html:root body:not(.has-image) { --label: var(--f-label); --secondary: var(--f-secondary); }
+/* Over a wallpaper the loose text (clock, names, Shields) stays white, on a dim scrim
    instead of a text glow; the cards keep their own dark-on-light / light-on-dark labels. */
-html[data-flat] body.has-image #backdrop::before {
+html:root body.has-image #backdrop::before {
   content: "";
   position: absolute;
   inset: 0;
   background: rgba(0, 0, 0, 0.22);
 }
-html[data-flat] .stats { text-shadow: none; }
+html:root .stats { text-shadow: none; }
 
 /* Cards: solid surface, 1px border, no blur, no rim, no specular. */
-html[data-flat] body .glass,
-html[data-flat] body .glass.thick,
-html[data-flat] body dialog {
+html:root body .surface, html:root body .surface.thick, html:root body dialog {
   background: var(--f-surface);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
   box-shadow: 0 0 0 1px var(--f-sep);
   --label: var(--f-label);
   --secondary: var(--f-secondary);
   color: var(--f-label);
   text-shadow: none;
 }
-html[data-flat] body .glass.thick { box-shadow: 0 0 0 1px var(--f-sep), var(--f-pop); }
-html[data-flat] body .glass.search { background: var(--f-surface); box-shadow: 0 0 0 1px var(--f-sep); }
-html[data-flat] .search.glass::before { content: none; }
-html[data-flat] body .search:focus-within { box-shadow: 0 0 0 2px var(--accent); }
-html[data-flat] dialog::backdrop { background: rgba(0, 0, 0, 0.3); }
-
-/* Motion: short plain transitions, no springs, no drip, no squash. */
-html[data-flat] #panel, html[data-flat] .menu { animation: flat-in 0.12s linear; }
-@keyframes flat-in { from { opacity: 0; } to { opacity: 1; } }
-html[data-flat] #gear { transition: background-color var(--f-ease); }
-html[data-flat] body #gear { color: var(--accent); }
-html[data-flat] #gear:hover { transform: none; background: var(--f-hover); }
-html[data-flat] #gear[aria-expanded="true"] { transform: none; background: var(--accent-soft); }
-html[data-flat] body.has-image #gear[aria-expanded="true"] { background: var(--accent-soft); }
-html[data-flat] .pages-track { transition: transform 0.2s ease-out; }
-html[data-flat] .dots button { transition: opacity var(--f-ease), width var(--f-ease); }
-html[data-flat] .pill:hover { filter: none; background: var(--f-hover); }
-html[data-flat] .pill.primary, html[data-flat] .pill.primary:hover { background: var(--accent); box-shadow: none; }
-
-/* Top sites. */
-html[data-flat] .tile .face { transition: background-color var(--f-ease); }
-html[data-flat] .tile:hover .face, html[data-flat] .tile:focus-visible .face, html[data-flat] .tile:active .face {
+html:root body .surface.thick { box-shadow: 0 0 0 1px var(--f-sep), var(--f-pop); }
+html:root body .surface.search { background: var(--f-surface); box-shadow: 0 0 0 1px var(--f-sep); }
+html:root .search.surface::before { content: none; }
+html:root body .search:focus-within { box-shadow: 0 0 0 2px var(--accent); }
+html:root dialog::backdrop { background: rgba(0, 0, 0, 0.3); }
+html:root body #gear { color: var(--accent); }
+html:root #gear[aria-expanded="true"] { transform: none; background: var(--accent-soft); }
+html:root body.has-image #gear[aria-expanded="true"] { background: var(--accent-soft); }
+html:root .pill.primary { background: var(--accent); box-shadow: none; }
+html:root .tile:focus-visible .face {
   transform: none;
   background: var(--f-hover);
 }
-html[data-flat] .tile:focus-visible .face { box-shadow: 0 0 0 2px var(--accent); }
-html[data-flat] body .tile.add .face { background: transparent; box-shadow: inset 0 0 0 1.5px var(--f-sep); color: var(--f-secondary); }
-html[data-flat] body.has-image .tile.add .face { background: var(--f-surface); box-shadow: 0 0 0 1px var(--f-sep); }
-html[data-flat] body .tile.add:hover .face { background: var(--f-hover); }
-html[data-flat] .tile .actions { transform: none; transition: opacity var(--f-ease); }
-html[data-flat] body .tile .actions button { background: var(--f-surface); color: var(--f-label); box-shadow: 0 0 0 1px var(--f-sep); }
-html[data-flat] body .tile .actions button:hover { background: var(--f-hover); }
-html[data-flat] .tile .pin-dot { box-shadow: 0 0 0 2px var(--f-ground); }
+html:root .tile:focus-visible .face { box-shadow: 0 0 0 2px var(--accent); }
+html:root body .tile.add .face { background: transparent; box-shadow: inset 0 0 0 1.5px var(--f-sep); color: var(--f-secondary); }
+html:root body.has-image .tile.add .face { background: var(--f-surface); box-shadow: 0 0 0 1px var(--f-sep); }
+html:root .tile .actions { transform: none; }
+html:root body .tile .actions button { background: var(--f-surface); color: var(--f-label); box-shadow: 0 0 0 1px var(--f-sep); }
+html:root .tile .pin-dot { box-shadow: 0 0 0 2px var(--f-ground); }
 
 /* The gear panel's controls. */
-html[data-flat] .switch { background: var(--f-off); box-shadow: none; transition: background-color var(--f-ease); }
-html[data-flat] .switch::after {
+html:root .switch { background: var(--f-off); box-shadow: none; }
+html:root .switch::after {
   top: 2px;
   left: 2px;
   width: 22px;
   height: 22px;
   background: #fff;
   box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 1px 1px rgba(0, 0, 0, 0.12);
-  transition: left var(--f-ease);
 }
-html[data-flat] .switch:active::after { width: 22px; }
-html[data-flat] .switch:checked { background: var(--accent); }
-html[data-flat] .switch:checked::after, html[data-flat] .switch:checked:active::after { left: 20px; }
-html[data-flat] .switch:focus-visible { box-shadow: var(--focus-ring); }
-html[data-flat] input[type="range"]::-webkit-slider-runnable-track {
+html:root .switch:checked { background: var(--accent); }
+html:root .switch:checked::after { left: 20px; }
+html:root .switch:focus-visible { box-shadow: var(--focus-ring); }
+html:root input[type="range"]::-webkit-slider-runnable-track {
   background: linear-gradient(to right, var(--accent) 0 var(--p, 0%), var(--f-off) var(--p, 0%) 100%);
   box-shadow: none;
 }
-html[data-flat] input[type="range"]::-webkit-slider-thumb {
+html:root input[type="range"]::-webkit-slider-thumb {
   box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.15), 0 1px 1px rgba(0, 0, 0, 0.15);
-  transition: none;
 }
-html[data-flat] input[type="range"]:active::-webkit-slider-thumb { transform: none; }
-html[data-flat] input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: var(--focus-ring); }
-html[data-flat] .segments { background: var(--f-inset); box-shadow: 0 0 0 1px var(--f-sep); }
-html[data-flat] .segments button[aria-checked="true"] { background: var(--f-raised); color: var(--accent); box-shadow: 0 0 0 1px var(--f-sep); }
-html[data-flat] .bg-swatch { transition: none; box-shadow: inset 0 0 0 1px var(--f-sep); }
-html[data-flat] .bg-swatch:hover { transform: none; }
-html[data-flat] .bg-swatch.add { box-shadow: none; }
-html[data-flat] .bg-remove { transform: none; transition: opacity var(--f-ease); background: var(--f-surface); box-shadow: 0 0 0 1px var(--f-sep); }
-html[data-flat] .bg-remove:hover { background: #d0362b; }
-html[data-flat] .row.path input, html[data-flat] .field input { box-shadow: inset 0 0 0 1px var(--f-sep); }
-html[data-flat] .row.path input:focus, html[data-flat] .field input:focus { box-shadow: inset 0 0 0 2px var(--accent); }
-
-html[data-flat][data-calm] *, html[data-flat][data-calm] *::before, html[data-flat][data-calm] *::after {
-  animation: none !important;
-  transition: none !important;
-}
+html:root input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: var(--focus-ring); }
+html:root .segments { background: var(--f-inset); box-shadow: 0 0 0 1px var(--f-sep); }
+html:root .segments button[aria-checked="true"] { background: var(--f-raised); color: var(--accent); box-shadow: 0 0 0 1px var(--f-sep); }
+html:root .bg-swatch { box-shadow: inset 0 0 0 1px var(--f-sep); }
+html:root .bg-swatch.add { box-shadow: none; }
+html:root .bg-remove { transform: none; background: var(--f-surface); box-shadow: 0 0 0 1px var(--f-sep); }
+html:root .row.path input, html:root .field input { box-shadow: inset 0 0 0 1px var(--f-sep); }
+html:root .row.path input:focus, html:root .field input:focus { box-shadow: inset 0 0 0 2px var(--accent); }

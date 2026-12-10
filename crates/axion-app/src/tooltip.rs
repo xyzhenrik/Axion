@@ -1,16 +1,15 @@
-//! Tooltips: a small glass capsule under a button that says what it does (and its keyboard
+//! Tooltips: a small capsule under a button that says what it does (and its keyboard
 //! shortcut) once the pointer has rested on it for `ui.tooltip_delay_ms`.
 //!
 //! Buttons opt in through [`axion_ui::Widget::tooltip`]; this module only watches the hovered
-//! button ([`Dwell`]), draws the capsule and springs it in and out (`axion-physics`, no easing
-//! curves). It goes away at once when the pointer leaves, on a click, scroll or key press,
-//! and never shows while a menu, popover or drag is active (the caller passes `blocked`).
+//! button ([`Dwell`]) and draws the capsule. It goes away at once when the pointer leaves, on a
+//! click, scroll or key press, and never shows while a menu, popover or drag is active (the
+//! caller passes `blocked`).
 
 use axion_compositor::Rect as Frame;
 use axion_config::{Config, Keymap};
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 const HEIGHT: f32 = 30.0;
@@ -20,10 +19,6 @@ const GAP: f32 = 8.0;
 const GAP_BELOW_ANCHOR: f32 = 8.0;
 /// Kept free at the window's edges.
 const WINDOW_MARGIN: f32 = 8.0;
-/// The capsule grows from this scale to full size as it appears.
-const MIN_SCALE: f32 = 0.82;
-/// Below this opacity (and heading away) the capsule is taken out of the layout.
-const HIDDEN_BELOW: f32 = 0.01;
 
 /// Decides when a tooltip for the hovered item should be visible: after the pointer rested on
 /// the same item for the delay, until the item changes or the tooltip is cancelled.
@@ -65,8 +60,6 @@ pub struct Tooltip {
     plate: NodeId,
     label: NodeId,
     shortcut: NodeId,
-    /// 0: hidden, 1: shown; overshoots a little while it springs in.
-    presence: Animated<f32>,
     dwell: Dwell<NodeId>,
     /// The button the capsule belongs to, while shown.
     anchor: Option<(NodeId, Frame)>,
@@ -81,7 +74,9 @@ impl Tooltip {
     pub fn build(ui: &mut Ui, parent: NodeId) -> Self {
         let plate = ui.add(
             parent,
-            Widget::container().with_background(Background::Glass(GlassLevel::Regular)).with_radius(CAPSULE),
+            Widget::container()
+                .with_background(Background::Surface(SurfaceLevel::Regular))
+                .with_radius(CAPSULE),
             Style {
                 position: Position::Absolute,
                 size: Size { width: auto(), height: length(HEIGHT) },
@@ -104,16 +99,7 @@ impl Tooltip {
         }
         ui.set_visible(plate, false);
         ui.set_opacity(plate, 0.0);
-        Self {
-            plate,
-            label,
-            shortcut,
-            presence: Animated::new(0.0, Spring::SNAPPY),
-            dwell: Dwell::new(),
-            anchor: None,
-            placed: None,
-            page: false,
-        }
+        Self { plate, label, shortcut, dwell: Dwell::new(), anchor: None, placed: None, page: false }
     }
 
     /// A click, scroll or key press: the tooltip goes away at once.
@@ -147,28 +133,22 @@ impl Tooltip {
         ui.set_text(self.shortcut, "");
         ui.set_visible(self.shortcut, false);
         ui.set_visible(self.plate, true);
-        if !self.page {
-            self.presence.snap(0.0);
-        }
         self.page = true;
         self.placed = None;
         self.anchor = Some((self.plate, Frame::new(pointer.x, pointer.y, 0.0, offset)));
-        self.presence.target = 1.0;
     }
 
     fn hide_now(&mut self, ui: &mut Ui) {
         self.page = false;
         self.anchor = None;
-        self.presence.snap(0.0);
         ui.set_opacity(self.plate, 0.0);
-        ui.set_visual_frame(self.plate, None);
         ui.set_visible(self.plate, false);
         self.placed = None;
     }
 
-    /// Follows the pointer and springs the capsule; call every frame. `window` is the
+    /// Follows the pointer and places the capsule; call every frame. `window` is the
     /// window's logical size, `blocked` whether a menu, popover or drag is active.
-    pub fn animate(
+    pub fn update(
         &mut self,
         ui: &mut Ui,
         config: &Config,
@@ -191,7 +171,6 @@ impl Tooltip {
                 if let Some((_, frame, _)) = ui.hovered_tooltip() {
                     self.anchor = Some((node, frame));
                 }
-                self.presence.target = 1.0;
             }
             None if self.anchor.is_some() && !self.page => self.hide_now(ui),
             None => {}
@@ -199,13 +178,6 @@ impl Tooltip {
         if self.anchor.is_none() {
             return;
         }
-        // Flat mode: the same quick fade and slight scale, without the spring's overshoot.
-        self.presence.spring = if config.glass.is_flat() {
-            crate::drip::spring(config, config.motion.snappy)
-        } else {
-            Spring::SNAPPY
-        };
-        self.presence.step(dt);
         self.place(ui, window);
     }
 
@@ -216,7 +188,6 @@ impl Tooltip {
         ui.set_text(self.shortcut, keys.as_deref().unwrap_or(""));
         ui.set_visible(self.shortcut, keys.is_some());
         ui.set_visible(self.plate, true);
-        self.presence.snap(0.0);
         self.placed = None;
     }
 
@@ -239,17 +210,8 @@ impl Tooltip {
             style.inset = Rect { left: length(left), right: auto(), top: length(top), bottom: auto() };
             ui.set_style(self.plate, style);
         }
-        let t = self.presence.value;
-        ui.set_opacity(self.plate, t.clamp(0.0, 1.0));
-        // Grows out of its edge facing the button.
-        let scale = MIN_SCALE + (1.0 - MIN_SCALE) * t.max(0.0);
-        let (w, h) = (size.x * scale, size.y * scale);
-        let x = left + (size.x - w) / 2.0;
-        let y = if top < anchor.origin.y { top + size.y - h } else { top };
-        ui.set_visual_frame(self.plate, Some(Frame::new(x, y, w, h)));
-        if t < HIDDEN_BELOW && self.presence.target == 0.0 {
-            self.hide_now(ui);
-        }
+        // Shown once it has been measured (a first frame has no size yet).
+        ui.set_opacity(self.plate, if size.x > 0.0 { 1.0 } else { 0.0 });
     }
 }
 

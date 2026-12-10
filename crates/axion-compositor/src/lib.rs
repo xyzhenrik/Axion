@@ -309,7 +309,6 @@ struct ImageUniform {
     viewport: [f32; 2],
     radius: f32,
     opacity: f32,
-
 }
 
 struct Targets {
@@ -521,10 +520,7 @@ impl Compositor {
         self.queue.write_buffer(
             &self.viewport_buffer,
             0,
-            bytemuck::bytes_of(&ViewportUniform {
-                size: viewport.to_array(),
-                _pad: [0.0; 2],
-            }),
+            bytemuck::bytes_of(&ViewportUniform { size: viewport.to_array(), _pad: [0.0; 2] }),
         );
         self.text_viewport.update(&self.queue, Resolution { width: size.0, height: size.1 });
 
@@ -677,8 +673,7 @@ impl Compositor {
                 pass.draw(0..4, 0..1);
             }
         }
-        if let Err(error) =
-            self.text_batches[batch].render(&self.text_atlas, &self.text_viewport, &mut pass)
+        if let Err(error) = self.text_batches[batch].render(&self.text_atlas, &self.text_viewport, &mut pass)
         {
             tracing::warn!(%error, "drawing text failed");
         }

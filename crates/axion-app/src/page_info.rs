@@ -1,14 +1,14 @@
-//! The page info popover: drips out of the lock in the address field and tells how the page was
+//! The page info popover: opens below the lock in the address field and tells how the page was
 //! loaded (secure connection, certificate error, insecure content), what the certificate says,
-//! and which permissions the site has been given or refused. Glass popover (see [`Popover`]);
-//! flat mode makes it a plain card.
+//! and which permissions the site has been given or refused. A popover (see [`Popover`]);
+//!
 
 use axion_compositor::{Icon, Rect as Frame};
-use axion_config::{Color, Config};
+use axion_config::Color;
 use axion_engine::{CertSummary, MixedContent, SecurityInfo};
 use axion_i18n::tr;
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 use crate::interstitial::date_text;
@@ -25,7 +25,7 @@ const PADDING: f32 = 6.0;
 const INSET: f32 = 16.0;
 const GAP: f32 = 10.0;
 const GAP_BELOW_ANCHOR: f32 = 14.0;
-/// Fixed row heights, so the drip knows its target size before layout.
+/// Fixed row heights, so its target size is known before layout.
 const HEADER: f32 = 44.0;
 const NOTE: f32 = 36.0;
 const LINE: f32 = 38.0;
@@ -115,7 +115,7 @@ pub struct PageInfoPopover {
 }
 
 impl PageInfoPopover {
-    /// `parent` is the toolbar, so the popover's glass merges with it.
+    /// `parent` is the toolbar.
     pub fn build(ui: &mut Ui, parent: NodeId) -> Self {
         let popover = Popover::build(
             ui,
@@ -146,23 +146,15 @@ impl PageInfoPopover {
         }
     }
 
-    pub fn toggle_details(&mut self, ui: &mut Ui, config: &Config, anchor: Frame, window_width: f32) {
+    pub fn toggle_details(&mut self, ui: &mut Ui, anchor: Frame, window_width: f32) {
         self.details = !self.details;
         if let Some((info, mixed_note)) = self.last.clone() {
-            self.open(ui, config, anchor, window_width, &info, mixed_note);
+            self.open(ui, anchor, window_width, &info, mixed_note);
         }
     }
 
     /// Opens below `anchor` (the lock), or refreshes the content if already open.
-    pub fn open(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        anchor: Frame,
-        window_width: f32,
-        info: &PageInfo,
-        mixed_note: bool,
-    ) {
+    pub fn open(&mut self, ui: &mut Ui, anchor: Frame, window_width: f32, info: &PageInfo, mixed_note: bool) {
         if self.last.as_ref().is_none_or(|(old, _)| old.host != info.host) {
             self.details = false;
         }
@@ -170,7 +162,7 @@ impl PageInfoPopover {
         self.last = Some((info.clone(), mixed_note));
         let left = (anchor.origin.x - PADDING - 8.0).clamp(8.0, (window_width - WIDTH - 8.0).max(8.0));
         let target = Frame::new(left, anchor.origin.y + anchor.size.y + GAP_BELOW_ANCHOR, WIDTH, height);
-        self.popover.open(ui, config, anchor, target);
+        self.popover.open(ui, target);
     }
 
     /// Fills the panel; returns its height.
@@ -215,7 +207,7 @@ impl PageInfoPopover {
                 Widget::container()
                     .with_action(DETAILS)
                     .with_radius(CAPSULE)
-                    .with_background(Background::Glass(GlassLevel::Thin)),
+                    .with_background(Background::Surface(SurfaceLevel::Thin)),
                 Style {
                     size: Size { width: percent(1.0), height: length(BUTTON) },
                     flex_shrink: 0.0,
@@ -299,22 +291,17 @@ impl PageInfoPopover {
         let footer = ui.add(self.plate, Widget::container(), fixed_row(FOOTER, 8.0));
         add(ui, FOOTER, &mut rows);
         if !info.permissions.is_empty() {
-            glass_button(ui, footer, RESET, tr("Reset"), None);
+            capsule_button(ui, footer, RESET, tr("Reset"), None);
         }
         let spacer = ui.add(footer, Widget::container(), Style { flex_grow: 1.0, ..Default::default() });
         let _ = spacer;
-        glass_button(ui, footer, SETTINGS, tr("Site Settings"), Some(Icon::ChevronRight));
+        capsule_button(ui, footer, SETTINGS, tr("Site Settings"), Some(Icon::ChevronRight));
 
         height + GAP * rows.saturating_sub(1) as f32
     }
 
-    pub fn close(&mut self, ui: &mut Ui, config: &Config) {
-        self.popover.close(ui, config);
-    }
-
-    /// Advances the drip; call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        self.popover.animate(ui, dt);
+    pub fn close(&mut self, ui: &mut Ui) {
+        self.popover.close(ui);
     }
 
     pub fn contains(&self, ui: &Ui, p: Vec2) -> bool {
@@ -440,13 +427,13 @@ fn label(ui: &mut Ui, parent: NodeId, text: &str, style: TextStyle, secondary: b
     l
 }
 
-fn glass_button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, trailing: Option<Icon>) {
+fn capsule_button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, trailing: Option<Icon>) {
     let button = ui.add(
         parent,
         Widget::container()
             .with_action(action)
             .with_radius(CAPSULE)
-            .with_background(Background::Glass(GlassLevel::Thin)),
+            .with_background(Background::Surface(SurfaceLevel::Thin)),
         Style {
             size: Size { width: auto(), height: length(FOOTER) },
             padding: Rect {

@@ -1,13 +1,11 @@
-//! A dropdown list: a glass popover that drips out of a picker button (the interface language,
-//! the language pages are translated into) and holds a scrollable list with the current choice
-//! ticked and a search field on top. Up / Down move the highlight, Enter chooses it, Escape
-//! closes the list, typing filters it; the list opens scrolled to the current choice.
+//! A dropdown list: a popover below a picker button (the interface language, the language pages
+//! are translated into) that holds a scrollable list with the current choice ticked and a search
+//! field on top. Up / Down move the highlight, Enter chooses it, Escape closes the list, typing
+//! filters it; the list opens scrolled to the current choice.
 //!
-//! It is built on [`Popover`] in a plane of its own above Settings, never joined to the sheet
-//! under it (`unjoined`: the sheet is another glass plane, a bridge between the two would only
-//! show as a smear). Rows carry the action ids their owner gives them, so a click arrives as an
-//! ordinary `UiEvent::Clicked` for the owner's own action; [`Dropdown::owns`] lets the browser
-//! close the list when one of its rows was clicked.
+//! It is built on [`Popover`] in a plane of its own above Settings. Rows carry the action ids their
+//! owner gives them, so a click arrives as an ordinary `UiEvent::Clicked` for the owner's own
+//! action; [`Dropdown::owns`] lets the browser close the list when one of its rows was clicked.
 
 use axion_compositor::{Icon, Rect as Frame};
 use axion_config::Config;
@@ -172,8 +170,7 @@ impl Dropdown {
                 gap: Size { width: length(0.0), height: length(FIELD_GAP) },
                 ..Default::default()
             },
-        )
-        .unjoined();
+        );
         let card = popover.root();
         let field_box = ui.add(
             card,
@@ -251,9 +248,9 @@ impl Dropdown {
         self.popover.is_open()
     }
 
-    /// The node that joins the list to its anchor (it follows the list in the root's planes).
-    pub fn bridge(&self) -> axion_ui::taffy::NodeId {
-        self.popover.bridge()
+    /// The list's card.
+    pub fn node(&self) -> axion_ui::taffy::NodeId {
+        self.popover.root()
     }
 
     /// Whether the next lists are centred on their button (else they start at its left edge).
@@ -271,7 +268,7 @@ impl Dropdown {
     pub fn lower_below(&self, ui: &mut Ui, above: axion_ui::taffy::NodeId) {
         let root = ui.root();
         let mut planes = ui.children(root);
-        let own = [self.popover.root(), self.popover.bridge()];
+        let own = [self.popover.root()];
         planes.retain(|n| !own.contains(n));
         let at = planes.iter().position(|&n| n == above).unwrap_or(planes.len());
         planes.splice(at..at, own);
@@ -353,13 +350,13 @@ impl Dropdown {
         self.scroll = scroll_to_centre(self.highlighted, self.shown.len(), self.view_height());
         self.apply_scroll(ui);
         let target = self.target();
-        self.popover.open(ui, config, anchor, target);
+        self.popover.open(ui, target);
         if self.searchable { ui.focus(self.field) } else { Vec::new() }
     }
 
-    pub fn close(&mut self, ui: &mut Ui, config: &Config) {
+    pub fn close(&mut self, ui: &mut Ui) {
         if self.popover.is_open() {
-            self.popover.close(ui, config);
+            self.popover.close(ui);
             let _ = ui.blur();
         }
     }
@@ -562,8 +559,8 @@ impl Dropdown {
         self.shown.get(self.highlighted).map(|&i| &self.items[i]).filter(|i| i.selectable()).map(|i| i.action)
     }
 
-    /// Follows the search field, the popover's drip and the window; call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
+    /// Follows the search field and the type-ahead timeout; call every frame.
+    pub fn update(&mut self, ui: &mut Ui, dt: f32) {
         self.typed_idle += dt;
         if self.typed_idle > self.type_ahead_secs {
             self.typed.clear();
@@ -575,7 +572,6 @@ impl Dropdown {
                 self.refilter(ui);
             }
         }
-        self.popover.animate(ui, dt);
     }
 
     fn refilter(&mut self, ui: &mut Ui) {
@@ -687,7 +683,7 @@ mod tests {
         assert_eq!(dropdown.chosen(), Some(ActionId(1203)));
         assert!(dropdown.is_typing());
         // The typed text is forgotten after the configured time.
-        dropdown.animate(&mut ui, config.ui.select_type_ahead_ms as f32 / 1000.0 + 0.1);
+        dropdown.update(&mut ui, config.ui.select_type_ahead_ms as f32 / 1000.0 + 0.1);
         assert!(!dropdown.is_typing());
         // Wider than a short button: as wide as the minimum.
         assert!(dropdown.target().size.x >= config.ui.select_min_width);
@@ -737,14 +733,14 @@ mod tests {
         let anchor = Frame::new(400.0, 200.0, 200.0, 36.0);
         let _ = dropdown.open(&mut ui, &config, anchor, Vec2::new(1200.0, 800.0), items(58, 0));
         ui.set_field_text(dropdown.field, "language 4");
-        dropdown.animate(&mut ui, 0.016);
+        dropdown.update(&mut ui, 0.016);
         // Every label with a 4: 4, 14, 24, 34, 40 to 49, 54.
         assert_eq!(dropdown.shown.len(), 15);
         assert_eq!(dropdown.chosen(), Some(ActionId(1104)));
         ui.set_field_text(dropdown.field, "zzz");
-        dropdown.animate(&mut ui, 0.016);
+        dropdown.update(&mut ui, 0.016);
         assert_eq!(dropdown.chosen(), None);
-        dropdown.close(&mut ui, &config);
+        dropdown.close(&mut ui);
         assert!(!dropdown.is_open());
     }
 }

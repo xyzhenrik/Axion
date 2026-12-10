@@ -827,7 +827,7 @@ pub struct Layout {
     pub traffic_light_margin: f32,
     /// Tabs in their own row under the address bar, or in one compact row with it.
     pub tab_bar: TabBarStyle,
-    /// Separate tab bar: the row of tabs slides away while exactly one tab is open and there are
+    /// Separate tab bar: the row of tabs is hidden while exactly one tab is open and there are
     /// no tab groups or pinned tabs (like Safari); it comes back with the second tab.
     pub hide_single_tab_bar: bool,
     /// A home button (opens `general.homepage`) next to back and forward.
@@ -2525,7 +2525,7 @@ pub struct Media {
     /// (page fullscreen). Off: the speaker only shows while the tab plays sound or is muted.
     pub tab_media_menu: bool,
     /// Distance (logical px) from the window's top edge of the spot the `media_menu` overlay
-    /// drips out of while the address bar is hidden.
+    /// opens below while the address bar is hidden.
     pub menu_overlay_top: f32,
     /// Decode video on the GPU (VA-API). Needs `hardware.enabled`; shown in Settings › Media and
     /// Settings › Hardware (applies after a restart).

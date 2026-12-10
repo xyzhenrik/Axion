@@ -65,8 +65,8 @@ impl Browser {
             },
         };
         self.close_other_menus();
-        self.context_menus.close(&mut self.ui, &self.config);
-        let events = self.group_sheet.open(&mut self.ui, &self.config, purpose, &name, color);
+        self.context_menus.close(&mut self.ui);
+        let events = self.group_sheet.open(&mut self.ui, purpose, &name, color);
         self.handle_ui_events(events);
     }
 
@@ -112,7 +112,6 @@ impl Browser {
         let Some(group) = self.group(false).group(id).cloned() else { return };
         self.close_other_menus();
         self.context_tab = None;
-        self.context_row = None;
         self.context_group = Some(id);
         let plane = if in_sidebar {
             self.chrome.sidebar_node()
@@ -131,7 +130,6 @@ impl Browser {
             window,
             if in_sidebar { Placement::Over } else { Placement::BelowStart },
             tab_group_items(&group),
-            in_sidebar.then_some(node),
         );
     }
 
@@ -251,13 +249,13 @@ impl Browser {
             self.tab_search.close(&mut self.ui);
             return;
         }
-        self.menu.close(&mut self.ui, &self.config);
-        self.account_menu.close(&mut self.ui, &self.config);
-        self.context_menus.close(&mut self.ui, &self.config);
-        self.shields_popover.close(&mut self.ui, &self.config);
+        self.menu.close(&mut self.ui);
+        self.account_menu.close(&mut self.ui);
+        self.context_menus.close(&mut self.ui);
+        self.shields_popover.close(&mut self.ui);
         self.close_find();
         self.chrome.set_editing(&mut self.ui, false);
-        let events = self.tab_search.open(&mut self.ui, &self.config);
+        let events = self.tab_search.open(&mut self.ui);
         self.handle_ui_events(events);
         self.tab_search_query = None;
         self.refresh_tab_search();

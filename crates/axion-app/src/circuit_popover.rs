@@ -1,12 +1,11 @@
-//! The circuit popover: drips out of the circuit button in the address field of a page that
+//! The circuit popover: opens below the circuit button in the address field of a page that
 //! goes through Tor and lists the path of the site's circuit (This browser, guard, middle
 //! relay, exit relay, the site), like Tor Browser's circuit display, with two actions.
 
 use axion_compositor::{Icon, Rect as Frame};
-use axion_config::Config;
 use axion_i18n::tr;
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 use crate::popover::Popover;
@@ -93,14 +92,7 @@ impl CircuitPopover {
         self.popover.is_open()
     }
 
-    pub fn open(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        anchor: Frame,
-        window_width: f32,
-        view: &CircuitView,
-    ) {
+    pub fn open(&mut self, ui: &mut Ui, anchor: Frame, window_width: f32, view: &CircuitView) {
         self.fill(ui, view);
         let rows = view.rows.len() as f32;
         let status = if view.status.is_some() { NOTE + GAP } else { 0.0 };
@@ -112,20 +104,13 @@ impl CircuitPopover {
             + (rows + 4.0 + if view.status.is_some() { 1.0 } else { 0.0 }) * GAP;
         let left = (anchor.origin.x - PADDING - 8.0).clamp(8.0, (window_width - WIDTH - 8.0).max(8.0));
         let target = Frame::new(left, anchor.origin.y + anchor.size.y + GAP_BELOW_ANCHOR, WIDTH, height);
-        self.popover.open(ui, config, anchor, target);
+        self.popover.open(ui, target);
     }
 
     /// Refreshes an open popover; the content is rebuilt only when the view changed.
-    pub fn update(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        anchor: Frame,
-        window_width: f32,
-        view: &CircuitView,
-    ) {
+    pub fn update(&mut self, ui: &mut Ui, anchor: Frame, window_width: f32, view: &CircuitView) {
         if self.is_open() && self.shown.as_ref() != Some(view) {
-            self.open(ui, config, anchor, window_width, view);
+            self.open(ui, anchor, window_width, view);
         }
     }
 
@@ -160,7 +145,7 @@ impl CircuitPopover {
             Widget::container()
                 .with_action(id)
                 .with_radius(CAPSULE)
-                .with_background(Background::Glass(GlassLevel::Thin)),
+                .with_background(Background::Surface(SurfaceLevel::Thin)),
             Style {
                 size: Size { width: auto(), height: length(BUTTON) },
                 flex_shrink: 0.0,
@@ -231,7 +216,7 @@ impl CircuitPopover {
                     node,
                     Widget::container()
                         .with_radius(CAPSULE)
-                        .with_background(Background::Glass(GlassLevel::Thin)),
+                        .with_background(Background::Surface(SurfaceLevel::Thin)),
                     Style {
                         size: Size { width: length(BADGE_WIDTH), height: length(BADGE_HEIGHT) },
                         flex_shrink: 0.0,
@@ -263,13 +248,9 @@ impl CircuitPopover {
         }
     }
 
-    pub fn close(&mut self, ui: &mut Ui, config: &Config) {
+    pub fn close(&mut self, ui: &mut Ui) {
         self.shown = None;
-        self.popover.close(ui, config);
-    }
-
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        self.popover.animate(ui, dt);
+        self.popover.close(ui);
     }
 
     pub fn action(&self, id: ActionId) -> Option<CircuitAction> {

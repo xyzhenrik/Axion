@@ -149,7 +149,7 @@ impl Browser {
     /// Opens or closes the chip's popover.
     pub(super) fn toggle_network_popover(&mut self) {
         if self.network_popover.is_open() {
-            self.network_popover.close(&mut self.ui, &self.config);
+            self.network_popover.close(&mut self.ui);
             return;
         }
         if self.config.network.connections.is_empty() {
@@ -158,11 +158,11 @@ impl Browser {
             return;
         }
         let Some(info) = self.network_info() else { return };
-        self.shields_popover.close(&mut self.ui, &self.config);
+        self.shields_popover.close(&mut self.ui);
         let anchor = self.chrome.network_button_frame(&self.ui);
         let anchor = if anchor.size.x > 0.0 { anchor } else { self.chrome.address_frame(&self.ui) };
         let width = self.logical_size().x;
-        self.network_popover.open(&mut self.ui, &self.config, anchor, width, &info);
+        self.network_popover.open(&mut self.ui, anchor, width, &info);
     }
 
     pub(super) fn refresh_network_popover(&mut self) {
@@ -172,13 +172,13 @@ impl Browser {
         let Some(info) = self.network_info() else { return };
         let anchor = self.chrome.network_button_frame(&self.ui);
         let width = self.logical_size().x;
-        self.network_popover.update(&mut self.ui, &self.config, anchor, width, &info);
+        self.network_popover.update(&mut self.ui, anchor, width, &info);
     }
 
     pub(super) fn network_popover_action(&mut self, action: PopoverAction) {
         match action {
             PopoverAction::OpenSettings => {
-                self.network_popover.close(&mut self.ui, &self.config);
+                self.network_popover.close(&mut self.ui);
                 self.settings.set_category(Category::Network);
                 if self.settings.is_open() {
                     self.refresh_settings();
@@ -190,11 +190,11 @@ impl Browser {
                 let Some((url, private)) = self.network_page() else { return };
                 let route = self.net.route_of(&self.config, &url, private);
                 let Some((id, _)) = self.session_offers(&route).into_iter().nth(i) else { return };
-                self.network_popover.close(&mut self.ui, &self.config);
+                self.network_popover.close(&mut self.ui);
                 self.set_session_route(Some(Target::Connection(id)));
             }
             PopoverAction::SessionOff => {
-                self.network_popover.close(&mut self.ui, &self.config);
+                self.network_popover.close(&mut self.ui);
                 self.set_session_route(None);
             }
             PopoverAction::Choose(i) => {
@@ -215,7 +215,7 @@ impl Browser {
                     return;
                 }
                 self.set_site_route(&site, target);
-                self.network_popover.close(&mut self.ui, &self.config);
+                self.network_popover.close(&mut self.ui);
             }
         }
     }

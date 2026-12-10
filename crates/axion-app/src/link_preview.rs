@@ -1,4 +1,4 @@
-//! The link bubble: a small glass pill in a bottom corner of the page that says where the link
+//! The link bubble: a small pill in a bottom corner of the page that says where the link
 //! under the pointer (or the keyboard focus) leads, like Chrome's and Safari's status bar.
 //!
 //! The engine reports the address ([`axion_engine::EngineEvent::LinkHover`]); this module
@@ -16,9 +16,8 @@
 use axion_compositor::Rect as Frame;
 use axion_config::Config;
 use axion_engine::ViewId;
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{Background, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{Background, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 const RADIUS: f32 = 16.0;
@@ -29,10 +28,6 @@ const MIN_INSET: f32 = 8.0;
 /// Rough advance of one character (logical px at text scale 1); a little generous so a
 /// shortened address always fits its bubble.
 const CHAR_WIDTH: f32 = 7.4;
-/// The bubble grows from this scale to full size as it appears.
-const MIN_SCALE: f32 = 0.9;
-/// Below this opacity (and heading away) the bubble is taken out of the layout.
-const HIDDEN_BELOW: f32 = 0.01;
 /// The least of a path worth showing next to the host before the rest is dropped to "…".
 const MIN_REST: usize = 6;
 /// Addresses longer than this are cut in the middle before anything else (data: URLs).
@@ -355,13 +350,7 @@ pub struct LinkPreview {
     shown: Option<Wanted>,
     laid_out: Option<(Lines, bool)>,
     visibility: Visibility,
-    /// 0: hidden, 1: shown.
-    presence: Animated<f32>,
-    /// The bubble's left edge as drawn (logical px): slides between the corners.
-    slide: Animated<f32>,
     side: Side,
-    /// The slide has a position (it snaps to the first one instead of flying in).
-    slide_ready: bool,
     /// Where the layout puts the bubble now (to relayout only when it moved).
     placed: Option<Vec2>,
 }
@@ -372,9 +361,9 @@ impl LinkPreview {
         let plate = ui.add(
             parent,
             Widget::container()
-                .with_background(Background::Glass(GlassLevel::Regular))
-                // Tinted as densely as thick glass: legible on a white page too.
-                .with_glass_density(GlassLevel::Thick)
+                .with_background(Background::Surface(SurfaceLevel::Regular))
+                // Solid: legible on a white page too.
+                .with_density(SurfaceLevel::Thick)
                 .with_radius(RADIUS),
             Style {
                 position: Position::Absolute,
@@ -433,10 +422,7 @@ impl LinkPreview {
             shown: None,
             laid_out: None,
             visibility: Visibility::default(),
-            presence: Animated::new(0.0, Spring::SNAPPY),
-            slide: Animated::new(0.0, Spring::SNAPPY),
             side: Side::Left,
-            slide_ready: false,
             placed: None,
         }
     }
@@ -460,18 +446,15 @@ impl LinkPreview {
         self.shown = None;
         self.laid_out = None;
         self.placed = None;
-        self.slide_ready = false;
-        self.presence.snap(0.0);
         ui.set_opacity(self.plate, 0.0);
-        ui.set_visual_frame(self.plate, None);
         ui.set_visible(self.plate, false);
     }
 
-    /// Runs the timers and springs the bubble; call every frame. `page` is the page card,
+    /// Runs the timers and places the bubble; call every frame. `page` is the page card,
     /// `pointer` where the pointer is, `active` the shown tab, `blocked` whether a menu,
     /// popover or sheet has the pointer.
     #[allow(clippy::too_many_arguments)]
-    pub fn animate(
+    pub fn update(
         &mut self,
         ui: &mut Ui,
         config: &Config,
@@ -501,7 +484,7 @@ impl LinkPreview {
             && visible
             && self.shown.as_ref() != Some(w)
         {
-            // A new address (the pointer moved to another link): in place, no new fade.
+            // A new address (the pointer moved to another link): in place.
             if self.shown.is_some() {
                 self.visibility.restart_expansion();
             }
@@ -513,17 +496,11 @@ impl LinkPreview {
         }
         if visible && !was_visible {
             ui.set_visible(self.plate, true);
-            self.presence.snap(0.0);
             self.placed = None;
-            self.slide_ready = false;
         }
-        self.presence.target = if visible { 1.0 } else { 0.0 };
-        self.presence.spring = crate::drip::spring(config, config.motion.snappy);
-        self.slide.spring = crate::drip::spring(config, config.motion.smooth);
-        self.presence.step(dt);
         self.fill(ui, config, page);
-        self.place(ui, config, page, pointer, visible && !was_visible, dt);
-        if self.presence.value < HIDDEN_BELOW && !visible {
+        self.place(ui, config, page, pointer);
+        if !visible {
             self.hide_now(ui);
         }
     }
@@ -533,7 +510,7 @@ impl LinkPreview {
         let Some(shown) = self.shown.clone() else { return };
         let expanded = self.is_expanded(config);
         let scale = config.appearance.text_scale.max(0.5);
-        let inset = config.effective_layout().page_margin.max(MIN_INSET);
+        let inset = config.layout.page_margin.max(MIN_INSET);
         let chars = |width: f32| ((width - 2.0 * PADDING_X) / (CHAR_WIDTH * scale)).floor().max(4.0) as usize;
         let short = chars(page.size.x * config.link_preview.max_width_fraction.clamp(0.1, 1.0));
         let full = chars(page.size.x - 2.0 * inset);
@@ -565,23 +542,15 @@ impl LinkPreview {
         self.placed = None;
     }
 
-    /// Puts the bubble in a bottom corner of the page and draws it at its animated place.
-    fn place(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        page: Frame,
-        pointer: Option<Vec2>,
-        first: bool,
-        dt: f32,
-    ) {
+    /// Puts the bubble in a bottom corner of the page.
+    fn place(&mut self, ui: &mut Ui, config: &Config, page: Frame, pointer: Option<Vec2>) {
         let size = ui.frame(self.plate).size;
         if size.x < 1.0 {
             // Not laid out yet.
             ui.set_opacity(self.plate, 0.0);
             return;
         }
-        let inset = config.effective_layout().page_margin.max(MIN_INSET);
+        let inset = config.layout.page_margin.max(MIN_INSET);
         let occupied = ui.claimed_areas(&[self.plate]);
         let side = choose_side(
             self.side,
@@ -592,31 +561,15 @@ impl LinkPreview {
             config.link_preview.pointer_clearance.max(0.0),
             &occupied,
         );
-        let target = frame_at(side, page, size, inset);
+        let at = frame_at(side, page, size, inset).origin;
         self.side = side;
-        if first || !self.slide_ready {
-            self.slide.snap(target.origin.x);
-            self.slide_ready = true;
-        }
-        self.slide.target = target.origin.x;
-        self.slide.step(dt);
-        let at = target.origin;
         if self.placed != Some(at) {
             self.placed = Some(at);
             let mut style = ui.style(self.plate);
             style.inset = Rect { left: length(at.x), right: auto(), top: length(at.y), bottom: auto() };
             ui.set_style(self.plate, style);
         }
-        let t = self.presence.value;
-        ui.set_opacity(self.plate, t.clamp(0.0, 1.0));
-        // Grows out of its corner; Reduce Motion only fades.
-        let grow = if config.glass.reduce_motion { 1.0 } else { MIN_SCALE + (1.0 - MIN_SCALE) * t.max(0.0) };
-        let (w, h) = (size.x * grow, size.y * grow);
-        let anchor_x = match side {
-            Side::Left => self.slide.value,
-            Side::Right => self.slide.value + size.x - w,
-        };
-        ui.set_visual_frame(self.plate, Some(Frame::new(anchor_x, at.y + size.y - h, w, h)));
+        ui.set_opacity(self.plate, 1.0);
     }
 }
 

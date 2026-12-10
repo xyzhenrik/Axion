@@ -14,9 +14,8 @@ use axion_compositor::{Icon, IconWeight, Rect as Frame};
 use axion_config::{Color, Config};
 use axion_i18n::{tr, tr_fmt};
 use axion_media::format_time;
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Align, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Align, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 use crate::favicons::{Favicons, favicon_or};
@@ -146,7 +145,7 @@ const SELECT_CIRCLE: f32 = 24.0;
 /// Average width of a character of the row titles (14 px type), for wrapping them.
 const CHAR_WIDTH: f32 = 7.4;
 const TOP_BUTTON: f32 = 42.0;
-/// Wide enough that the glass circles stay separate drops.
+/// Wide enough that the circles stay separate drops.
 const TOP_GAP: f32 = 18.0;
 const SEARCH_WIDTH: f32 = 280.0;
 const VIDEO_RADIUS: f32 = 20.0;
@@ -157,12 +156,9 @@ const CONTROL_BIG: f32 = 68.0;
 const BOTTOM_BUTTON: f32 = 42.0;
 /// The volume capsule beside the speed button (at most; it shrinks in a narrow player).
 const VOLUME_WIDTH: f32 = 184.0;
-/// Space between the speed button and the volume capsule (glass only connects when a merge group says so;
-/// kept from before so the layout is unchanged).
+/// Space between the speed button and the volume capsule.
 const VOLUME_GAP: f32 = 24.0;
 const SCRUB_SETTLE: Duration = Duration::from_millis(600);
-const SEARCH_SPRING: (f32, f32) = (0.3, 0.8);
-const SEARCH_SETTLED: f32 = 0.5;
 
 fn row(gap: f32) -> Style {
     Style {
@@ -196,8 +192,8 @@ fn secondary(ui: &mut Ui, label: NodeId) -> NodeId {
     label
 }
 
-/// A glass circle with an icon.
-fn glass_circle(
+/// A circle with an icon.
+fn circle_button(
     ui: &mut Ui,
     parent: NodeId,
     action: PageAction,
@@ -211,7 +207,7 @@ fn glass_circle(
         Widget::container()
             .with_action(action.id())
             .with_radius(CAPSULE)
-            .with_background(Background::Glass(GlassLevel::Thin))
+            .with_background(Background::Surface(SurfaceLevel::Thin))
             .with_tooltip(tip, None),
         Style { size: square(side), flex_shrink: 0.0, justify_content: JustifyContent::CENTER, ..row(0.0) },
     );
@@ -219,7 +215,7 @@ fn glass_circle(
     (node, glyph)
 }
 
-/// A bare icon button (no glass), for the transport row.
+/// A bare icon button (no background), for the transport row.
 fn plain_button(
     ui: &mut Ui,
     parent: NodeId,
@@ -238,12 +234,12 @@ fn plain_button(
     (node, glyph)
 }
 
-/// A glass capsule with a text, for the edit bar.
+/// A capsule with a text, for the edit bar.
 fn capsule(ui: &mut Ui, parent: NodeId, action: PageAction, icon: Icon, text: &str, danger: bool) -> NodeId {
     let background = if danger {
-        Background::TintedGlass(GlassLevel::Thin, Paint::Fixed(DANGER))
+        Background::Tinted(SurfaceLevel::Thin, Paint::Fixed(DANGER))
     } else {
-        Background::Glass(GlassLevel::Thin)
+        Background::Surface(SurfaceLevel::Thin)
     };
     let node = ui.add(
         parent,
@@ -264,7 +260,7 @@ fn capsule(ui: &mut Ui, parent: NodeId, action: PageAction, icon: Icon, text: &s
     node
 }
 
-/// Space between the failure state's buttons (more than the glass merge distance).
+/// Space between the failure state's buttons (more than the merge distance).
 const FAILURE_BUTTON_GAP: f32 = 40.0;
 /// How far the ring sits above the middle while a note's text is under it.
 const RING_LIFT: f32 = 76.0;
@@ -350,7 +346,6 @@ pub struct PlaylistPage {
     list_empty: bool,
     search_box: NodeId,
     search_field: NodeId,
-    search_width: Animated<f32>,
     search_open: bool,
     video_box: NodeId,
     video: NodeId,
@@ -398,7 +393,7 @@ impl PlaylistPage {
             ui.root(),
             Widget::container()
                 .with_background(Background::Fill(Paint::Ground, 1.0))
-                .with_radius(config.effective_layout().page_corner_radius)
+                .with_radius(config.layout.page_corner_radius)
                 .with_clip(),
             Style { position: Position::Absolute, flex_direction: FlexDirection::Row, ..Default::default() },
         );
@@ -424,7 +419,7 @@ impl PlaylistPage {
             Widget::container()
                 .with_action(PageAction::PlayAll.id())
                 .with_radius(CAPSULE)
-                .with_background(Background::TintedGlass(GlassLevel::Thin, Paint::Accent))
+                .with_background(Background::Tinted(SurfaceLevel::Thin, Paint::Accent))
                 .with_tooltip(tr("Play All"), None),
             Style {
                 size: square(PLAY_ALL),
@@ -457,7 +452,7 @@ impl PlaylistPage {
             Widget::container()
                 .with_action(PageAction::Sort.id())
                 .with_radius(CAPSULE)
-                .with_background(Background::Glass(GlassLevel::Thin))
+                .with_background(Background::Surface(SurfaceLevel::Thin))
                 .with_tooltip(tr("Sort"), None),
             Style {
                 size: square(34.0),
@@ -542,7 +537,7 @@ impl PlaylistPage {
                 ..row(TOP_GAP)
             },
         );
-        glass_circle(
+        circle_button(
             ui,
             top,
             PageAction::PictureInPicture,
@@ -554,7 +549,7 @@ impl PlaylistPage {
         let search_box = ui.add(
             top,
             Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thin))
+                .with_background(Background::Surface(SurfaceLevel::Thin))
                 .with_radius(CAPSULE)
                 .with_action(PageAction::Search.id())
                 .with_tooltip(tr("Search Videos"), None)
@@ -581,7 +576,7 @@ impl PlaylistPage {
                 ..Default::default()
             },
         );
-        glass_circle(ui, top, PageAction::Close, Icon::Close, TOP_BUTTON, 18.0, tr("Close Playlist"));
+        circle_button(ui, top, PageAction::Close, Icon::Close, TOP_BUTTON, 18.0, tr("Close Playlist"));
 
         let video_box = ui.add(
             player_col,
@@ -617,8 +612,7 @@ impl PlaylistPage {
         if let Some(w) = ui.widget_mut(video_note) {
             w.set_paint(Paint::Fixed(Color::rgb(0x8E8E93)));
         }
-        // The failure's two buttons side by side, wide apart: glass this close would flow into
-        // one shape (and make a dark bridge between them).
+        // The failure's two buttons side by side.
         let failure_buttons = ui.add(
             note_box,
             Widget::container(),
@@ -702,7 +696,7 @@ impl PlaylistPage {
             26.0,
             tr("Previous"),
         );
-        let (_, play_icon) = glass_circle(
+        let (_, play_icon) = circle_button(
             ui,
             transport,
             PageAction::PlayPause,
@@ -771,7 +765,7 @@ impl PlaylistPage {
             Widget::container()
                 .with_action(PageAction::Speed.id())
                 .with_radius(CAPSULE)
-                .with_background(Background::Glass(GlassLevel::Thin))
+                .with_background(Background::Surface(SurfaceLevel::Thin))
                 .with_tooltip(tr("Playback Speed"), None),
             Style {
                 size: Size { width: length(BOTTOM_BUTTON + 14.0), height: length(BOTTOM_BUTTON) },
@@ -782,13 +776,10 @@ impl PlaylistPage {
         );
         let speed_label = ui.add_label(speed, "1×", TextStyle::BodyEmphasis, Style::default());
         ui.set_label_align(speed_label, Align::Center);
-        // The volume: a glass capsule with the speaker (mute) and a slider, right of the speed.
+        // The volume: a capsule with the speaker (mute) and a slider, right of the speed.
         let volume_capsule = ui.add(
             left_slot,
-            Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thin))
-                .with_button_tint()
-                .with_radius(CAPSULE),
+            Widget::container().with_background(Background::Surface(SurfaceLevel::Thin)).with_radius(CAPSULE),
             Style {
                 // As wide as VOLUME_WIDTH where there is room, narrower (down to the speaker
                 // and a short slider) where the window is narrow: never over the sleep button.
@@ -827,7 +818,7 @@ impl PlaylistPage {
                 ..Default::default()
             },
         );
-        let (_, sleep_icon) = glass_circle(
+        let (_, sleep_icon) = circle_button(
             ui,
             middle_slot,
             PageAction::Sleep,
@@ -836,7 +827,7 @@ impl PlaylistPage {
             20.0,
             tr("Sleep Timer"),
         );
-        glass_circle(
+        circle_button(
             ui,
             right_slot,
             PageAction::Fullscreen,
@@ -867,10 +858,6 @@ impl PlaylistPage {
             list_empty: true,
             search_box,
             search_field,
-            search_width: Animated::new(
-                TOP_BUTTON,
-                Spring::new(SEARCH_SPRING.0 * config.motion.speed, config.glass.damping(SEARCH_SPRING.1)),
-            ),
             search_open: false,
             video_box,
             video,
@@ -945,7 +932,6 @@ impl PlaylistPage {
         self.scroll = 0.0;
         self.place(ui, config, rect, toggle_inset);
         ui.set_visible(self.root, true);
-        self.apply_search_spring(config);
     }
 
     /// Hides the page while something else (the fullscreen player) covers the window, or
@@ -954,9 +940,9 @@ impl PlaylistPage {
         ui.set_visible(self.root, self.open && !hidden);
     }
 
-    pub fn close(&mut self, ui: &mut Ui, config: &Config) {
+    pub fn close(&mut self, ui: &mut Ui) {
         self.open = false;
-        self.menu.close(ui, config);
+        self.menu.close(ui);
         ui.set_visible(self.root, false);
         self.set_search(ui, false);
         ui.set_field_text(self.search_field, "");
@@ -972,7 +958,7 @@ impl PlaylistPage {
         style.size = Size { width: length(rect.size.x), height: length(rect.size.y) };
         ui.set_style(self.root, style);
         if let Some(w) = ui.widget_mut(self.root) {
-            w.radius = config.effective_layout().page_corner_radius;
+            w.radius = config.layout.page_corner_radius;
         }
         let list_width = LIST_WIDTH.min((rect.size.x * LIST_SHARE).max(LIST_MIN));
         let mut col = ui.style(self.list_col);
@@ -988,20 +974,17 @@ impl PlaylistPage {
         ui.set_style(self.player_col, player);
     }
 
-    fn apply_search_spring(&mut self, config: &Config) {
-        self.search_width.spring =
-            Spring::new(SEARCH_SPRING.0 * config.motion.speed, config.glass.damping(SEARCH_SPRING.1));
-    }
-
     /// The width of the list column (logical px).
     fn list_width(&self) -> f32 {
         LIST_WIDTH.min((self.rect.size.x * LIST_SHARE).max(LIST_MIN))
     }
 
-    /// Opens or closes the search field in the top bar (it grows out of the button).
+    /// Opens or closes the search field in the top bar.
     pub fn set_search(&mut self, ui: &mut Ui, open: bool) -> Vec<axion_ui::UiEvent> {
         self.search_open = open;
-        self.search_width.target = if open { SEARCH_WIDTH } else { TOP_BUTTON };
+        let mut style = ui.style(self.search_box);
+        style.size.width = length(if open { SEARCH_WIDTH } else { TOP_BUTTON });
+        ui.set_style(self.search_box, style);
         if open {
             ui.focus(self.search_field)
         } else {
@@ -1082,9 +1065,9 @@ impl PlaylistPage {
                     .with_action(PageAction::RowSelect(i).id())
                     .with_radius(CAPSULE)
                     .with_background(if m.selected {
-                        Background::TintedGlass(GlassLevel::Thin, Paint::Accent)
+                        Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
                     } else {
-                        Background::Glass(GlassLevel::Thin)
+                        Background::Surface(SurfaceLevel::Thin)
                     }),
                 Style {
                     size: square(SELECT_CIRCLE),
@@ -1103,7 +1086,7 @@ impl PlaylistPage {
                 );
             }
         }
-        // The thumbnail, or the site's icon on a neutral glass tile.
+        // The thumbnail, or the site's icon on a neutral tile.
         let thumb = ui.add(
             row_node,
             Widget::container()
@@ -1135,7 +1118,7 @@ impl PlaylistPage {
                 let tile = ui.add(
                     thumb,
                     Widget::container()
-                        .with_background(Background::Glass(GlassLevel::Thin))
+                        .with_background(Background::Surface(SurfaceLevel::Thin))
                         .with_radius(14.0),
                     Style {
                         size: square(46.0),
@@ -1280,12 +1263,6 @@ impl PlaylistPage {
         self.rows.get(i).map(|r| ui.frame(r.row))
     }
 
-    /// Placement and covered nodes for the menu of row `i`: it grows out of the row and covers
-    /// it (the row's content fades out), like a tab row's context menu.
-    pub fn row_menu_at(&self, ui: &Ui, i: usize) -> (Placement, Vec<NodeId>) {
-        (Placement::Over, self.rows.get(i).map(|r| ui.children(r.row)).unwrap_or_default())
-    }
-
     pub fn frame_of(&self, ui: &Ui, action: PageAction) -> Frame {
         let node = match action {
             PageAction::Speed => ui.parent(self.speed_label),
@@ -1339,9 +1316,6 @@ impl PlaylistPage {
     }
 
     /// Menus (rows, list, speed, sleep timer) opening from `anchor`.
-    ///
-    /// `cover`: the nodes the menu grows over (the button it flows out of, the controls
-    /// next to it); they fade out as the menu grows.
     pub fn open_menu(
         &mut self,
         ui: &mut Ui,
@@ -1349,45 +1323,20 @@ impl PlaylistPage {
         anchor: Frame,
         window: Vec2,
         items: Vec<MenuItem>,
-        (placement, cover): (Placement, Vec<NodeId>),
+        placement: Placement,
     ) {
         self.menu.set_placement(placement);
-        self.menu.set_covered_nodes(ui, cover);
-        if matches!(placement, Placement::AboveStart | Placement::AboveCentered) {
-            let candidates = self.control_glass(ui);
-            self.menu.set_covered_if_under(candidates);
-        }
         self.menu.open(ui, config, anchor, window, items);
     }
 
-    /// The player's controls (the transport row, speed, volume, sleep, fullscreen): content on glass
-    /// lies in the menu's own layer, so where a menu lies on one the control has to fade out.
-    fn control_glass(&self, ui: &Ui) -> Vec<NodeId> {
-        // The transport row (shuffle, previous, play, next, repeat) …
-        let mut nodes: Vec<NodeId> = ui
-            .parent(self.play_icon)
-            .and_then(|play| ui.parent(play))
-            .map(|row| ui.children(row))
-            .unwrap_or_default();
-        // … and the bottom row's controls.
-        // sleep icon -> sleep button -> its slot -> the bottom row, whose slots hold the rest.
-        let bottom = ui.parent(self.sleep_icon).and_then(|b| ui.parent(b)).and_then(|s| ui.parent(s));
-        for slot in bottom.map(|b| ui.children(b)).unwrap_or_default() {
-            nodes.extend(ui.children(slot));
-        }
-        nodes
-    }
-
-    /// Placement and covered node for the menu of a button of the player.
-    pub fn menu_at(&self, action: PageAction) -> (Placement, Vec<NodeId>) {
+    /// Placement of the menu of a button of the player.
+    pub fn menu_at(&self, action: PageAction) -> Placement {
         match action {
-            // Above the button, clear of the controls beside it (the volume capsule next to the
-            // speed button): a menu over the bottom row would lie on top of them.
-            PageAction::Speed => (Placement::AboveStart, Vec::new()),
-            PageAction::Sleep => (Placement::AboveCentered, Vec::new()),
-            // The sort button, which the menu grows out of.
-            PageAction::Sort => (Placement::Over, vec![self.sort_button]),
-            _ => (Placement::BelowStart, Vec::new()),
+            // Above the button, clear of the controls beside it.
+            PageAction::Speed => Placement::AboveStart,
+            PageAction::Sleep => Placement::AboveCentered,
+            PageAction::Sort => Placement::Over,
+            _ => Placement::BelowStart,
         }
     }
 
@@ -1493,12 +1442,12 @@ impl PlaylistPage {
     }
 
     /// Advances the search field's growth and the menu.
-    pub fn animate(&mut self, ui: &mut Ui, config: &Config, dt: f32) {
+    pub fn update(&mut self, ui: &mut Ui, config: &Config, dt: f32) {
         if !self.open {
             return;
         }
         // The volume pill takes the room its side of the row has (the speed button and the gaps
-        // before and after it excluded: glass closer than that to the sleep button flows into it), never more than VOLUME_WIDTH or less than its minimum:
+        // before and after it excluded), never more than VOLUME_WIDTH or less than its minimum:
         // in a narrow window it must not reach the sleep button.
         let row_width = ui.frame(self.bottom).size.x;
         if row_width > 1.0 {
@@ -1513,21 +1462,7 @@ impl PlaylistPage {
         }
         let loading = self.loading;
         self.spinner.update(ui, config, loading, dt);
-        if config.glass.reduce_motion {
-            self.search_width.snap(self.search_width.target);
-        } else {
-            self.search_width.step(dt);
-        }
-        if !self.search_width.is_settled(SEARCH_SETTLED)
-            || ui.style(self.search_box).size.width != length(self.search_width.target)
-        {
-            let w = self.search_width.value.max(TOP_BUTTON);
-            let mut style = ui.style(self.search_box);
-            style.size.width = length(w);
-            ui.set_style(self.search_box, style);
-        }
-        self.menu.track_hover(ui, config);
-        self.menu.animate(ui, dt);
+        self.menu.track_hover(ui);
     }
 }
 
@@ -1590,15 +1525,14 @@ mod tests {
     #[test]
     fn loading_ring_is_centred_over_the_video_area() {
         for (w, h) in [(1440.0, 900.0), (900.0, 700.0), (1100.0, 500.0)] {
-            let mut config = Config::default();
-            config.glass.reduce_motion = true;
+            let config = Config::default();
             let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
             ui.set_viewport(Vec2::new(w, h), 1.0);
             let mut page = PlaylistPage::build(&mut ui, &config);
             let rect = Frame { origin: Vec2::new(50.0, 20.0), size: Vec2::new(w - 100.0, h - 40.0) };
             page.open(&mut ui, &config, rect, 0.0);
             page.loading = true;
-            page.animate(&mut ui, &config, 0.016);
+            page.update(&mut ui, &config, 0.016);
             ui.layout();
             let video = page.video_frame(&ui);
             let ring = page.spinner_frame(&ui);

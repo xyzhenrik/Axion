@@ -1,4 +1,4 @@
-//! Axion — a Liquid Glass web browser.
+//! Axion — a web browser.
 //!
 //! ```bash
 //! axion --check-update   # asks the configured update source once, prints the answer and exits
@@ -31,7 +31,6 @@ mod doc_pip;
 mod downloads;
 mod downloads_popover;
 mod dragimage;
-mod drip;
 mod dropdown;
 mod engine_icons;
 mod extension_popup;
@@ -64,7 +63,6 @@ mod locale;
 mod lockscreen;
 mod media_view;
 mod menu;
-mod morph;
 mod mpris;
 mod network;
 mod network_popover;

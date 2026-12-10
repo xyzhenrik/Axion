@@ -19,7 +19,7 @@ impl Browser {
     }
 
     /// The sidebar's History or Downloads row (or a shortcut): the sheet, or the sidebar list when
-    /// sheets are off. The sheet flows out of the row that was clicked (`sheet_origin`).
+    /// sheets are off.
     pub(super) fn show_list(&mut self, kind: SheetKind) {
         if !self.config.general.list_sheets {
             let panel = if kind == SheetKind::History { Panel::History } else { Panel::Downloads };
@@ -46,18 +46,16 @@ impl Browser {
         if self.passwords.is_open() {
             self.close_passwords();
         }
-        self.menu.close(&mut self.ui, &self.config);
-        self.shields_popover.close(&mut self.ui, &self.config);
-        self.downloads_popover.close(&mut self.ui, &self.config);
+        self.menu.close(&mut self.ui);
+        self.shields_popover.close(&mut self.ui);
+        self.downloads_popover.close(&mut self.ui);
         self.history_confirm = false;
         let window = self.logical_size();
-        let fallback = self.address_origin();
-        let origin = self.sheet_origin.take().unwrap_or(fallback);
         let config = self.config.clone();
         let ui = &mut self.ui;
         match kind {
-            SheetKind::History => self.history_sheet.open(ui, &config, window, origin, fallback),
-            SheetKind::Downloads => self.downloads_sheet.open(ui, &config, window, origin, fallback),
+            SheetKind::History => self.history_sheet.open(ui, &config, window),
+            SheetKind::Downloads => self.downloads_sheet.open(ui, &config, window),
         }
         self.refresh_sheet(kind, false);
         if kind == SheetKind::History {
@@ -71,19 +69,17 @@ impl Browser {
     }
 
     pub(super) fn close_list_sheet(&mut self, kind: SheetKind) {
-        let fallback = self.address_origin();
-        let config = self.config.clone();
         let ui = &mut self.ui;
         match kind {
-            SheetKind::History => self.history_sheet.close(ui, &config, fallback),
-            SheetKind::Downloads => self.downloads_sheet.close(ui, &config, fallback),
+            SheetKind::History => self.history_sheet.close(ui),
+            SheetKind::Downloads => self.downloads_sheet.close(ui),
         }
         let _ = self.ui.blur();
-        self.context_menus.close(&mut self.ui, &self.config);
+        self.context_menus.close(&mut self.ui);
     }
 
     /// Fills the open sheet: History asks the worker thread (the answer arrives in
-    /// `animate_list_sheets`), Downloads is read from the store and the running downloads.
+    /// `update_list_sheets`), Downloads is read from the store and the running downloads.
     pub(super) fn refresh_sheet(&mut self, kind: SheetKind, keep_scroll: bool) {
         if !self.sheet(kind).is_open() {
             return;
@@ -194,7 +190,7 @@ impl Browser {
         self.delete_sheet_plan(kind);
     }
 
-    /// The small glass confirmation "Delete N entries?" with a red Delete.
+    /// The small confirmation "Delete N entries?" with a red Delete.
     fn confirm_sheet_delete(&mut self, kind: SheetKind, count: usize) {
         self.restart.alert_open = false;
         self.gpu_confirm = false;
@@ -209,7 +205,6 @@ impl Browser {
         };
         self.update_alert.show(
             &mut self.ui,
-            &self.config,
             AlertView {
                 icon: Some(Icon::Trash),
                 title,
@@ -372,11 +367,11 @@ impl Browser {
     }
 
     /// Every frame: the sheets' flow, the history search, what the worker read, icons that arrived.
-    pub(super) fn animate_list_sheets(&mut self, dt: f32) {
+    pub(super) fn update_list_sheets(&mut self) {
         let pointer = self.pointer;
         let favicons = &self.favicons;
-        let query = self.history_sheet.animate(&mut self.ui, dt, pointer, favicons);
-        self.downloads_sheet.animate(&mut self.ui, dt, pointer, favicons);
+        let query = self.history_sheet.update(&mut self.ui, pointer, favicons);
+        self.downloads_sheet.update(&mut self.ui, pointer, favicons);
         if query.is_some() {
             self.history_confirm = false;
             self.refresh_sheet(SheetKind::History, false);
@@ -403,13 +398,6 @@ impl Browser {
                 sheet.resize(&mut self.ui, size);
             }
         }
-    }
-
-    /// The sheet comes out of the sidebar row `node` (the sidebar is too big an origin).
-    pub(super) fn sheet_from_row(&mut self, node: axion_ui::taffy::NodeId) {
-        let row = self.ui.frame(node);
-        self.sheet_origin =
-            Some(Origin { plane: self.chrome.sidebar_node(), point: row.center(), control: row });
     }
 
     // ---- capture and test aids (never in normal use) ----
@@ -574,7 +562,7 @@ impl Browser {
         self.pointer_moved(p);
         // A real pointer rests a frame or more before it clicks: the sheet reveals the checkbox
         // under it in that time.
-        self.animate_list_sheets(0.0);
+        self.update_list_sheets();
         self.ui.layout();
         self.mouse_button(ElementState::Pressed, button);
         self.mouse_button(ElementState::Released, button);

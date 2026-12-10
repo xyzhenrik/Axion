@@ -157,7 +157,7 @@ impl Browser {
         facts
     }
 
-    /// Opens the menu of `target` dripping out of `at` (logical px).
+    /// Opens the menu of `target` opening at `at` (logical px).
     pub(super) fn open_registry_menu(&mut self, target: MenuTarget, at: Vec2) {
         let mut facts = self.menu_facts(&target);
         if let MenuTarget::Field(node) = &target {
@@ -181,7 +181,6 @@ impl Browser {
         let keeps_focus = matches!(target, MenuTarget::Field(_));
         self.close_other_menus();
         self.context_tab = None;
-        self.context_row = None;
         self.page_context = None;
         self.tooltip.cancel(&mut self.ui);
         let window = self.logical_size();
@@ -246,7 +245,6 @@ impl Browser {
         let items = crate::context_menu::tab_items(info, &choices, &self.keymap);
         self.close_other_menus();
         self.context_tab = Some((view, private));
-        self.context_row = None;
         self.menu_target = None;
         let window = self.logical_size();
         let width = crate::page_menu::menu_width(&items, window);

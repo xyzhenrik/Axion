@@ -3,7 +3,7 @@
 //! see `crate::volume_popover`). It is what makes those reachable where Axion's own player
 //! does not take over (trusted sites such as YouTube keep their player, also in fullscreen):
 //! the speaker shows on any tab whose player offers one of them, and the `media_menu` key opens
-//! the same popover as a glass overlay while the address bar is hidden. The slider sets the
+//! the same popover as a overlay while the address bar is hidden. The slider sets the
 //! volume of every media element of the page through the media bridge; the speaker inside
 //! mutes the tab; the rows send the same bridge commands the fullscreen player's menus do.
 
@@ -58,7 +58,7 @@ impl Browser {
             return;
         }
         if self.volume_popover.is_open() {
-            self.volume_popover.close(&mut self.ui, &self.config);
+            self.volume_popover.close(&mut self.ui);
             return;
         }
         let Some(state) = self.tab_media_state(None) else { return };
@@ -66,23 +66,23 @@ impl Browser {
         let anchor = self.chrome.audio_button_frame(&self.ui);
         let anchor = if anchor.size.x > 0.0 { anchor } else { self.chrome.address_frame(&self.ui) };
         let width = self.logical_size().x;
-        self.volume_popover.open(&mut self.ui, &self.config, anchor, width, &state);
+        self.volume_popover.open(&mut self.ui, anchor, width, &state);
     }
 
     fn close_other_popovers(&mut self) {
-        self.shields_popover.close(&mut self.ui, &self.config);
-        self.network_popover.close(&mut self.ui, &self.config);
-        self.circuit_popover.close(&mut self.ui, &self.config);
-        self.reading.close_popovers(&mut self.ui, &self.config);
+        self.shields_popover.close(&mut self.ui);
+        self.network_popover.close(&mut self.ui);
+        self.circuit_popover.close(&mut self.ui);
+        self.reading.close_popovers(&mut self.ui);
     }
 
     /// The `media_menu` key: the media popover. From the speaker while the address bar shows;
-    /// otherwise (a page in fullscreen) as a glass overlay at the top of the window.
+    /// otherwise (a page in fullscreen) as a overlay at the top of the window.
     pub(super) fn open_media_menu(&mut self) {
         self.open_media_menu_in(false);
     }
 
-    /// [`Self::open_media_menu`]; `overlay` forces the glass overlay (a capture aid).
+    /// [`Self::open_media_menu`]; `overlay` forces the overlay (a capture aid).
     pub(super) fn open_media_menu_in(&mut self, overlay: bool) {
         if !self.config.media.tab_media_menu || self.tabs.active().is_none() {
             return;
@@ -93,7 +93,7 @@ impl Browser {
             return;
         }
         if self.media_menu.is_open() {
-            self.media_menu.close(&mut self.ui, &self.config);
+            self.media_menu.close(&mut self.ui);
             return;
         }
         let Some(state) = self.tab_media_state(None) else { return };
@@ -101,12 +101,12 @@ impl Browser {
         let width = self.logical_size().x;
         let at = self.config.media.menu_overlay_top;
         let anchor = Frame::new(width / 2.0 - 24.0, at, 48.0, 8.0);
-        self.media_menu.open(&mut self.ui, &self.config, anchor, width, &state);
+        self.media_menu.open(&mut self.ui, anchor, width, &state);
     }
 
     pub(super) fn close_media_popovers(&mut self) {
-        self.volume_popover.close(&mut self.ui, &self.config);
-        self.media_menu.close(&mut self.ui, &self.config);
+        self.volume_popover.close(&mut self.ui);
+        self.media_menu.close(&mut self.ui);
     }
 
     /// Mutes or unmutes the active tab (the speaker without the slider).
@@ -170,7 +170,7 @@ impl Browser {
             let popover = if overlay { &mut self.media_menu } else { &mut self.volume_popover };
             match state {
                 Some(state) => popover.show(&mut self.ui, &state),
-                None => popover.close(&mut self.ui, &self.config),
+                None => popover.close(&mut self.ui),
             }
         }
     }

@@ -117,17 +117,16 @@ impl Browser {
     }
 
     fn finish_address_edit(&mut self) {
-        self.suggestions.hide(&mut self.ui, &self.config);
+        self.suggestions.hide(&mut self.ui);
         self.chrome.set_editing(&mut self.ui, false);
     }
 
-    /// How the pages look now (accent, flat mode, language).
+    /// How the pages look now (accent, language).
     fn sync_internal_theme(&mut self) {
         let current = axion_i18n::language();
         let language = axion_i18n::LANGUAGES.iter().find(|i| i.language == current).map_or("en", |i| i.code);
         self.internal.hub.set_theme(Theme {
             accent: self.config.appearance.accent.to_string(),
-            flat: self.config.glass.is_flat(),
             language: language.to_owned(),
         });
     }

@@ -1,14 +1,13 @@
 //! Context menus: right-clicking a tab (separate tab bar, compact capsule, sidebar row) or a
-//! bookmark of the bookmarks bar opens a glass [`Menu`] that flows out of it. Each menu lives
-//! in the plane of what was clicked, so its glass merges with the glass there (see
-//! [`crate::popover`]); only one is open at a time. Rows that don't apply are left out, and
-//! shortcuts are shown from the keymap.
+//! bookmark of the bookmarks bar opens a [`Menu`] beside it. Each menu lives in the plane of what
+//! was clicked; only one is open at a time. Rows that don't apply are left out, and shortcuts are
+//! shown from the keymap.
 
 use axion_compositor::{Icon, Rect as Frame};
-use axion_config::{Action, Color, Config, Keymap};
+use axion_config::{Action, Config, Keymap};
 use axion_i18n::tr;
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, Paint, Ui, Widget};
+use axion_ui::{ActionId, Ui};
 use glam::Vec2;
 
 use crate::menu::{MAX_ITEMS, Menu, MenuAction, MenuClick, MenuItem, Placement};
@@ -289,15 +288,7 @@ pub fn bookmark_items(index: usize) -> Vec<MenuItem> {
     ]
 }
 
-/// How far into the tab (or bookmark) it flows out of a context menu's bridge reaches, as a
-/// share of its height: tabs are thin and an inactive one has hardly any glass of its own, so
-/// a deeper bridge would cut across its label.
-const BRIDGE_INTO_JOIN: f32 = 0.3;
-
-/// The dim reaches about 98 % in `dim_ms` (an exponential ease-out: time constant `dim_ms / 4`).
-const DIM_SETTLE: f32 = 4.0;
-
-/// One glass menu per plane things can be right-clicked in.
+/// One menu per plane things can be right-clicked in.
 pub struct ContextMenus {
     menus: Vec<(NodeId, Menu)>,
     /// The page's own menu.
@@ -305,13 +296,6 @@ pub struct ContextMenus {
     /// The registry's menu (the last of `menus`): in a plane of its own above everything, so it
     /// opens over sheets and players (see `context_registry`).
     overlay: usize,
-    /// The row the open menu flows out of, whose content is faded out (see [`Self::cover_row`]).
-    covered: Option<NodeId>,
-    /// The black dim behind an open context menu (`glass.popup_dim`, no blur): under every plane,
-    /// so the page dims and the chrome (with the element the menu belongs to) stays lifted above it.
-    dim: NodeId,
-    /// How far the dim has faded in (0-1).
-    dim_amount: f32,
 }
 
 impl ContextMenus {
@@ -325,33 +309,14 @@ impl ContextMenus {
             .enumerate()
             .map(|(k, &plane)| {
                 let base = CONTEXT_MENU_BASE + (k * MAX_ITEMS) as u32;
-                let mut menu = Menu::build(ui, plane, base, Placement::BelowStart);
-                menu.set_bridge_into_join(BRIDGE_INTO_JOIN);
+                let menu = Menu::build(ui, plane, base, Placement::BelowStart);
                 (plane, menu)
             })
             .collect();
-        let dim = ui.add(
-            root,
-            Widget::container()
-                .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), 1.0))
-                .without_feedback(),
-            Style {
-                position: Position::Absolute,
-                inset: Rect { left: length(0.0), top: length(0.0), right: length(0.0), bottom: length(0.0) },
-                ..Default::default()
-            },
-        );
-        ui.set_passthrough(dim, true);
-        ui.set_visible(dim, false);
-        // First child of the root: painted over the page, under every plane.
-        let mut order = ui.children(root);
-        order.retain(|&n| n != dim);
-        order.insert(0, dim);
-        ui.set_children(root, &order);
-        Self { page: menus.len() - 2, overlay: menus.len() - 1, menus, covered: None, dim, dim_amount: 0.0 }
+        Self { page: menus.len() - 2, overlay: menus.len() - 1, menus }
     }
 
-    /// Opens the registry's menu, dripping out of `anchor` (a point or a control, logical px) above
+    /// Opens the registry's menu, opening at `anchor` (a point or a control, logical px) above
     /// everything else.
     #[allow(clippy::too_many_arguments)]
     pub fn open_overlay(
@@ -366,21 +331,19 @@ impl ContextMenus {
     ) {
         for (k, (_, menu)) in self.menus.iter_mut().enumerate() {
             if k != self.overlay {
-                menu.close(ui, config);
+                menu.close(ui);
             }
         }
-        self.covered = None;
         let menu = &mut self.menus[self.overlay].1;
         menu.set_placement(Placement::Over);
         menu.set_min_width(width);
         menu.set_keeps_focus(keeps_focus);
-        menu.set_covered_nodes(ui, Vec::new());
         menu.open(ui, config, anchor, window, items);
         // Above the planes made after it (the media player's, the sheets').
         menu.raise(ui);
     }
 
-    /// Opens the page's menu, dripping out of `anchor` (a point in the page).
+    /// Opens the page's menu, opening at `anchor` (a point in the page).
     pub fn open_page(
         &mut self,
         ui: &mut Ui,
@@ -392,14 +355,12 @@ impl ContextMenus {
     ) {
         for (k, (_, menu)) in self.menus.iter_mut().enumerate() {
             if k != self.page {
-                menu.close(ui, config);
+                menu.close(ui);
             }
         }
-        self.covered = None;
         let menu = &mut self.menus[self.page].1;
         menu.set_placement(Placement::Over);
         menu.set_min_width(width);
-        menu.set_covered_nodes(ui, Vec::new());
         menu.open(ui, config, anchor, window, items);
     }
 
@@ -419,37 +380,19 @@ impl ContextMenus {
         window: Vec2,
         placement: Placement,
         items: Vec<MenuItem>,
-        hide: Option<NodeId>,
     ) {
         // The first menu of the plane (the page's menu shares the toolbar's plane).
         let target = self.menus.iter().position(|(p, _)| *p == plane);
         for (k, (_, menu)) in self.menus.iter_mut().enumerate() {
             if Some(k) != target {
-                menu.close(ui, config);
+                menu.close(ui);
             }
         }
         if let Some((_, menu)) = target.and_then(|k| self.menus.get_mut(k)) {
             menu.set_placement(placement);
-            // The row it flows out of keeps its glass, but its content gives way to the menu.
-            menu.set_covered_nodes(ui, hide.map(|row| ui.children(row)).unwrap_or_default());
-            self.covered = hide;
             menu.open(ui, config, anchor, window, items);
         } else {
             tracing::warn!("no context menu for this plane");
-        }
-    }
-
-    /// Fades out the content of `row`, the row the open menu flows out of. The chrome rebuilds
-    /// its tab rows whenever a title or icon changes, so the browser calls this every frame
-    /// with the row's current node; it does nothing unless that changed.
-    pub fn cover_row(&mut self, ui: &mut Ui, row: Option<NodeId>) {
-        if self.covered == row {
-            return;
-        }
-        self.covered = row;
-        let nodes = row.map(|row| ui.children(row)).unwrap_or_default();
-        if let Some((_, menu)) = self.menus.iter_mut().find(|(_, m)| m.is_open()) {
-            menu.set_covered_nodes(ui, nodes);
         }
     }
 
@@ -457,10 +400,10 @@ impl ContextMenus {
         self.menus.iter().any(|(_, m)| m.is_open())
     }
 
-    pub fn close(&mut self, ui: &mut Ui, config: &Config) {
+    pub fn close(&mut self, ui: &mut Ui) {
         for (_, menu) in &mut self.menus {
             if menu.is_open() {
-                menu.close(ui, config);
+                menu.close(ui);
             }
         }
     }
@@ -470,9 +413,9 @@ impl ContextMenus {
     }
 
     /// A click on one of the open menu's rows (see [`Menu::click`]).
-    pub fn click(&mut self, ui: &mut Ui, config: &Config, id: ActionId) -> Option<MenuClick> {
+    pub fn click(&mut self, ui: &mut Ui, id: ActionId) -> Option<MenuClick> {
         let (_, menu) = self.menus.iter_mut().find(|(_, m)| m.owns(id))?;
-        menu.click(ui, config, id)
+        menu.click(ui, id)
     }
 
     /// Whether `p` (logical px) is inside an open menu.
@@ -480,27 +423,11 @@ impl ContextMenus {
         self.menus.iter().any(|(_, m)| m.is_open() && m.contains(ui, p))
     }
 
-    /// Advances the drips and submenus; call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, config: &Config, dt: f32) {
+    /// Opens and closes submenus under the pointer; call every frame.
+    pub fn update(&mut self, ui: &mut Ui) {
         for (_, menu) in &mut self.menus {
-            menu.track_hover(ui, config);
-            menu.animate(ui, dt);
+            menu.track_hover(ui);
         }
-        // The dim eases to full while a menu is open and back out after it (ease-out, `dim_ms`).
-        let target = if self.is_open() { 1.0 } else { 0.0 };
-        let ms = config.motion.feel.dim_ms;
-        let k = if config.glass.reduce_motion || ms <= 0.0 {
-            1.0
-        } else {
-            1.0 - (-dt * 1000.0 * DIM_SETTLE / ms).exp()
-        };
-        self.dim_amount += (target - self.dim_amount) * k;
-        if (target - self.dim_amount).abs() < 0.002 {
-            self.dim_amount = target;
-        }
-        let dim = config.glass.popup_dim.clamp(0.0, 1.0) * self.dim_amount;
-        ui.set_opacity(self.dim, dim);
-        ui.set_visible(self.dim, dim > 0.001);
     }
 }
 

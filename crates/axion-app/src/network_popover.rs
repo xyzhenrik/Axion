@@ -1,13 +1,12 @@
-//! The network popover: drips out of the chip in the address field and shows the route of the
+//! The network popover: opens below the chip in the address field and shows the route of the
 //! current site. Its primary action is "Use <connection> for this session" (every tab through
 //! one connection until it is switched off); below it a choice per site (the default, direct,
 //! or a connection).
 
 use axion_compositor::{Icon, Rect as Frame};
-use axion_config::Config;
 use axion_i18n::{tr, tr_fmt};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 use crate::network::ChipState;
@@ -97,31 +96,17 @@ impl NetworkPopover {
         self.popover.is_open()
     }
 
-    pub fn open(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        anchor: Frame,
-        window_width: f32,
-        info: &NetworkInfo,
-    ) {
+    pub fn open(&mut self, ui: &mut Ui, anchor: Frame, window_width: f32, info: &NetworkInfo) {
         let height = self.fill(ui, info);
         let left = (anchor.origin.x - PADDING - 8.0).clamp(8.0, (window_width - WIDTH - 8.0).max(8.0));
         let target = Frame::new(left, anchor.origin.y + anchor.size.y + GAP_BELOW_ANCHOR, WIDTH, height);
-        self.popover.open(ui, config, anchor, target);
+        self.popover.open(ui, target);
     }
 
     /// Refreshes the content of an open popover.
-    pub fn update(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        anchor: Frame,
-        window_width: f32,
-        info: &NetworkInfo,
-    ) {
+    pub fn update(&mut self, ui: &mut Ui, anchor: Frame, window_width: f32, info: &NetworkInfo) {
         if self.is_open() {
-            self.open(ui, config, anchor, window_width, info);
+            self.open(ui, anchor, window_width, info);
         }
     }
 
@@ -201,7 +186,7 @@ impl NetworkPopover {
                     Widget::container()
                         .with_action(ActionId(CHOICE_BASE + i as u32))
                         .with_radius(CAPSULE)
-                        .with_background(Background::Glass(GlassLevel::Thin)),
+                        .with_background(Background::Surface(SurfaceLevel::Thin)),
                     Style {
                         size: Size { width: auto(), height: length(CHOICE) },
                         flex_shrink: 0.0,
@@ -251,7 +236,7 @@ impl NetworkPopover {
             Widget::container()
                 .with_action(SETTINGS)
                 .with_radius(CAPSULE)
-                .with_background(Background::Glass(GlassLevel::Thin)),
+                .with_background(Background::Surface(SurfaceLevel::Thin)),
             Style {
                 size: Size { width: auto(), height: length(FOOTER) },
                 padding: Rect {
@@ -268,12 +253,8 @@ impl NetworkPopover {
         content_height(&heights)
     }
 
-    pub fn close(&mut self, ui: &mut Ui, config: &Config) {
-        self.popover.close(ui, config);
-    }
-
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        self.popover.animate(ui, dt);
+    pub fn close(&mut self, ui: &mut Ui) {
+        self.popover.close(ui);
     }
 
     pub fn action(&self, id: ActionId) -> Option<PopoverAction> {
@@ -307,13 +288,12 @@ fn content_height(rows: &[f32]) -> f32 {
     2.0 * (PADDING + INSET) + rows.iter().sum::<f32>() + gaps
 }
 
-/// A full-width glass button: the primary one is tinted with the accent, the others are plain
-/// glass (never a fill behind the glass).
+/// A full-width button: the primary one is tinted with the accent, the others are plain.
 fn session_button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, primary: bool) {
     let background = if primary {
-        Background::TintedGlass(GlassLevel::Thin, Paint::Accent)
+        Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
     } else {
-        Background::Glass(GlassLevel::Thin)
+        Background::Surface(SurfaceLevel::Thin)
     };
     let button = ui.add(
         parent,

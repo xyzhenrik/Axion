@@ -17,7 +17,7 @@ pub(super) struct PageContext {
 }
 
 impl Browser {
-    /// The page was right-clicked: opens the glass menu dripping out of the pointer.
+    /// The page was right-clicked: opens the menu opening at the pointer.
     pub(super) fn show_page_menu(&mut self, view: ViewId, params: ContextMenuParams) {
         if Some(view) != self.active_view() || self.is_locked() || self.playlist_open() {
             return;
@@ -65,7 +65,6 @@ impl Browser {
         }
         self.close_other_menus();
         self.context_tab = None;
-        self.context_row = None;
         self.tooltip.cancel(&mut self.ui);
         self.page_context = Some(PageContext { view, params, player });
         let window = self.logical_size();
@@ -78,7 +77,7 @@ impl Browser {
     pub(super) fn sync_page_menu(&mut self) {
         if self.context_menus.page_open() && self.page_context.as_ref().map(|c| c.view) != self.active_view()
         {
-            self.context_menus.close(&mut self.ui, &self.config);
+            self.context_menus.close(&mut self.ui);
         }
     }
 

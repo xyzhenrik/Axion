@@ -282,7 +282,7 @@
     const a = el("a", "tile");
     a.href = site.url;
     a.title = site.title ? `${site.title} - ${site.host}` : site.host;
-    const face = el("span", "face glass");
+    const face = el("span", "face surface");
     const icon = el("span", "icon");
     siteIcon(icon, site.host, site.title);
     face.appendChild(icon);
@@ -314,7 +314,7 @@
   function addTile() {
     const b = el("button", "tile add");
     b.type = "button";
-    const face = el("span", "face glass");
+    const face = el("span", "face surface");
     face.appendChild(svg(ICON.plus, 26));
     b.append(face, el("span", "name", t("Add Site")));
     b.addEventListener("click", () => openEditor(null));
@@ -718,12 +718,6 @@
           if (backdrop.style.backgroundImage !== url) backdrop.style.backgroundImage = url;
         }
       }
-      if (kind !== "image" && !b.live) {
-        const text = b.liveSetting ? t("Reduce Motion is on, so the wallpaper shows a still frame.") : "";
-        setNote(text);
-        // Said when the user picks it, not on every new tab (Reduce Motion is a choice).
-        if (text && shownSelected !== undefined && shownSelected !== b.selected) showHint(text);
-      }
       shownSelected = b.selected;
       // While a slider is held, its live preview wins over the saved look.
       if (!lookHeld) {
@@ -839,11 +833,6 @@
     }
     document.body.classList.toggle("chrome-ground", !!(g && g.enabled));
     document.body.classList.toggle("private", state.private);
-    document.body.classList.toggle("flat", !!state.flat);
-    // Flat style (`glass.style = "flat"`): the served HTML already carries the flag for the
-    // first paint; this keeps it live when the setting changes under an open page.
-    document.documentElement.toggleAttribute("data-flat", !!state.flat);
-    document.documentElement.toggleAttribute("data-calm", !!state.reduceMotion);
     if (state.private) {
       // The window around the page takes the page's theme colour: black, like the page.
       document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {

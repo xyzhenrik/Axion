@@ -1,13 +1,12 @@
-//! The Add to Playlist popover: drips out of the Playlist button in the address field and
+//! The Add to Playlist popover: opens below the Playlist button in the address field and
 //! offers the videos of the page (usually one) with "Add" and, when the video is a plain
 //! file, "Add and Download". For a video already saved it offers "Open Playlist" and
 //! "Remove".
 
 use axion_compositor::{Icon, Rect as Frame};
-use axion_config::Config;
 use axion_i18n::tr;
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 use crate::popover::Popover;
@@ -53,7 +52,7 @@ pub struct PlaylistPopover {
 }
 
 impl PlaylistPopover {
-    /// `parent` is the toolbar, so the popover's glass merges with it.
+    /// `parent` is the toolbar.
     pub fn build(ui: &mut Ui, parent: NodeId) -> Self {
         let popover = Popover::build(
             ui,
@@ -76,14 +75,7 @@ impl PlaylistPopover {
     }
 
     /// Opens below `anchor` (the Playlist button), or refreshes the content if already open.
-    pub fn open(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        anchor: Frame,
-        window_width: f32,
-        videos: &[VideoInfo],
-    ) {
+    pub fn open(&mut self, ui: &mut Ui, anchor: Frame, window_width: f32, videos: &[VideoInfo]) {
         let videos = &videos[..videos.len().min(MAX_VIDEOS)];
         self.fill(ui, videos);
         let mut height = 2.0 * (PADDING + INSET) + HEADER;
@@ -95,7 +87,7 @@ impl PlaylistPopover {
         }
         let left = (anchor.origin.x - PADDING - 8.0).clamp(8.0, (window_width - WIDTH - 8.0).max(8.0));
         let target = Frame::new(left, anchor.origin.y + anchor.size.y + GAP_BELOW_ANCHOR, WIDTH, height);
-        self.popover.open(ui, config, anchor, target);
+        self.popover.open(ui, target);
     }
 
     fn fill(&mut self, ui: &mut Ui, videos: &[VideoInfo]) {
@@ -184,12 +176,8 @@ impl PlaylistPopover {
         }
     }
 
-    pub fn close(&mut self, ui: &mut Ui, config: &Config) {
-        self.popover.close(ui, config);
-    }
-
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        self.popover.animate(ui, dt);
+    pub fn close(&mut self, ui: &mut Ui) {
+        self.popover.close(ui);
     }
 
     pub fn contains(&self, ui: &Ui, p: Vec2) -> bool {
@@ -227,9 +215,9 @@ impl PopoverAction {
 /// A capsule button; `primary` is the accent one.
 fn button(ui: &mut Ui, parent: NodeId, id: ActionId, icon: Icon, text: &str, primary: bool) {
     let (background, paint) = if primary {
-        (Background::TintedGlass(GlassLevel::Thin, Paint::Accent), Paint::OnAccent)
+        (Background::Tinted(SurfaceLevel::Thin, Paint::Accent), Paint::OnAccent)
     } else {
-        (Background::Glass(GlassLevel::Thin), Paint::Label)
+        (Background::Surface(SurfaceLevel::Thin), Paint::Label)
     };
     let node = ui.add(
         parent,

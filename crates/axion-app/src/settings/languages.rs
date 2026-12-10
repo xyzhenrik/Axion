@@ -185,7 +185,7 @@ impl SettingsSheet {
         for (i, tag) in l.accept.iter().enumerate() {
             let row_node = self.row_with_height(ui, &language_label(tag), 44.0);
             if i > 0 {
-                glass_pill(ui, row_node, tr("Move Up"), SettingsAction::Prefs(PrefAction::LanguageUp(i)));
+                action_pill(ui, row_node, tr("Move Up"), SettingsAction::Prefs(PrefAction::LanguageUp(i)));
             }
             self.remove_button(ui, row_node, PrefAction::RemoveLanguage(i));
         }
@@ -201,7 +201,7 @@ impl SettingsSheet {
             pill_button(ui, row_node, tr("Add"), SettingsAction::Prefs(PrefAction::AddLanguageTyped), false);
             let pills = self.button_row(ui);
             for i in free.into_iter().take(14) {
-                glass_pill(ui, pills, LANGUAGES[i].1, SettingsAction::Prefs(PrefAction::AddLanguage(i)));
+                action_pill(ui, pills, LANGUAGES[i].1, SettingsAction::Prefs(PrefAction::AddLanguage(i)));
             }
         }
         self.pref_status(ui);
@@ -221,7 +221,7 @@ impl SettingsSheet {
                 if on {
                     pill_button(ui, pills, label, action, false);
                 } else {
-                    glass_pill(ui, pills, label, action);
+                    action_pill(ui, pills, label, action);
                 }
             }
             self.note(

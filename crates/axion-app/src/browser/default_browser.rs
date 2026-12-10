@@ -142,7 +142,7 @@ impl Browser {
 
     /// The toast's first button.
     pub(super) fn toast_primary(&mut self) {
-        self.toast.dismiss(&mut self.ui, &self.config);
+        self.toast.dismiss(&mut self.ui);
         match self.toast_kind {
             ToastKind::Update => self.open_about(false),
             ToastKind::DefaultBrowser => self.make_default_browser(),
@@ -151,7 +151,7 @@ impl Browser {
 
     /// The toast's second button ("Don't ask again"): the hint is switched off for good.
     pub(super) fn toast_secondary(&mut self) {
-        self.toast.dismiss(&mut self.ui, &self.config);
+        self.toast.dismiss(&mut self.ui);
         if self.toast_kind == ToastKind::DefaultBrowser {
             self.config.general.default_browser_hint = false;
             self.config_dirty_since.get_or_insert_with(Instant::now);

@@ -1,4 +1,4 @@
-//! The glass sheet pages' dialogs appear in: JavaScript alert / confirm / prompt, "Leave site?",
+//! The sheet pages' dialogs appear in: JavaScript alert / confirm / prompt, "Leave site?",
 //! HTTP logins, the certificate error interstitial and the client certificate picker. One card
 //! over the dimmed window whose content is rebuilt for every dialog (see [`SheetView`]); what
 //! each dialog says comes from `crate::browser::dialogs`, the pure rules (queueing, flood
@@ -7,13 +7,11 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use axion_compositor::{Icon, Rect as Frame};
+use axion_compositor::Icon;
 use axion_config::{Color, Config};
 use axion_engine::{DialogId, ViewId};
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, UiEvent, Widget};
-use glam::Vec2;
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, UiEvent, Widget};
 
 /// Action ids of the sheet (see `action_ids::RANGES`): the backdrop, up to [`MAX_BUTTONS`]
 /// buttons, the toggle row, and up to [`MAX_CHOICES`] list rows.
@@ -28,7 +26,6 @@ pub const MAX_CHOICES: usize = 16;
 const WIDTH: f32 = 420.0;
 const WIDE: f32 = 500.0;
 const RADIUS: f32 = 24.0;
-const START_SCALE: f32 = 0.88;
 const BACKDROP_DIM: f32 = 0.231;
 const BADGE: f32 = 52.0;
 const ICON_SIZE: f32 = 28.0;
@@ -42,7 +39,7 @@ const WARNING: Color = Color::rgb(0xD0362B);
 pub enum Tone {
     Accent,
     Plain,
-    /// Red glass.
+    /// Red.
     Destructive,
 }
 
@@ -108,7 +105,6 @@ pub struct DialogSheet {
     root: NodeId,
     card: NodeId,
     open: bool,
-    appear: Animated<f32>,
     view: SheetView,
     fields: Vec<NodeId>,
     toggle_check: Option<NodeId>,
@@ -136,7 +132,6 @@ impl DialogSheet {
             ui.root(),
             Widget::container()
                 .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), BACKDROP_DIM))
-                .without_feedback()
                 .with_action(BACKDROP),
             Style {
                 position: Position::Absolute,
@@ -148,10 +143,7 @@ impl DialogSheet {
         );
         let card = ui.add(
             root,
-            Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thick))
-                .as_popup()
-                .with_radius(RADIUS),
+            Widget::container().with_background(Background::Surface(SurfaceLevel::Thick)).with_radius(RADIUS),
             Style {
                 size: Size { width: length(WIDTH), height: auto() },
                 max_size: Size { width: percent(0.94), height: percent(0.94) },
@@ -172,7 +164,6 @@ impl DialogSheet {
             root,
             card,
             open: false,
-            appear: Animated::new(0.0, Spring::SNAPPY),
             view: SheetView::default(),
             fields: Vec::new(),
             toggle_check: None,
@@ -232,20 +223,10 @@ impl DialogSheet {
         self.toggled = view.toggle.as_ref().is_some_and(|(_, on)| *on);
         self.view = view;
         self.rebuild(ui);
-        if let Some(config) = config
+        if let Some(_config) = config
             && !self.open
         {
             self.open = true;
-            self.appear.spring = if config.glass.reduce_motion {
-                Spring::new(0.15, 1.0)
-            } else {
-                Spring::new(
-                    config.motion.snappy.response * config.motion.speed,
-                    config.glass.damping(config.motion.snappy.damping),
-                )
-            };
-            self.appear.snap(0.0);
-            self.appear.target = 1.0;
             ui.set_visible(self.root, true);
         }
         match self.fields.first() {
@@ -256,7 +237,7 @@ impl DialogSheet {
 
     pub fn close(&mut self, ui: &mut Ui) {
         self.open = false;
-        self.appear.target = 0.0;
+        ui.set_visible(self.root, false);
         let _ = ui.blur();
     }
 
@@ -350,9 +331,9 @@ impl DialogSheet {
         for (i, choice) in view.choices.iter().enumerate().take(MAX_CHOICES) {
             let selected = view.selected == Some(i);
             let background = if selected {
-                Background::TintedGlass(GlassLevel::Thin, Paint::Accent)
+                Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
             } else {
-                Background::Glass(GlassLevel::Thin)
+                Background::Surface(SurfaceLevel::Thin)
             };
             let row = ui.add(
                 card,
@@ -398,7 +379,7 @@ impl DialogSheet {
             );
             let boxed = ui.add(
                 row,
-                Widget::container().with_background(Background::Glass(GlassLevel::Thin)).with_radius(7.0),
+                Widget::container().with_background(Background::Surface(SurfaceLevel::Thin)).with_radius(7.0),
                 Style {
                     size: Size { width: length(22.0), height: length(22.0) },
                     flex_shrink: 0.0,
@@ -433,35 +414,14 @@ impl DialogSheet {
             }
         }
     }
-
-    /// Advances the appear / disappear animation. Call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        if !ui.is_visible(self.root) {
-            return;
-        }
-        self.appear.step(dt);
-        let k = self.appear.value.clamp(0.0, 1.2);
-        if !self.open && k < 0.01 {
-            ui.set_visible(self.root, false);
-            return;
-        }
-        ui.set_opacity(self.root, k.min(1.0));
-        let frame = ui.frame(self.card);
-        if frame.size.x > 0.0 {
-            let scale = START_SCALE + (1.0 - START_SCALE) * k;
-            let size = frame.size * scale;
-            let origin = frame.origin + (frame.size - size) / 2.0;
-            ui.set_visual_frame(self.card, Some(Frame { origin, size: size.max(Vec2::ONE) }));
-        }
-    }
 }
 
-/// A full-glass capsule button: tinted for the primary action, red for a destructive one.
+/// A full-capsule button: tinted for the primary action, red for a destructive one.
 fn button(ui: &mut Ui, parent: NodeId, action: ActionId, spec: &ButtonSpec) {
     let background = match spec.tone {
-        Tone::Accent => Background::TintedGlass(GlassLevel::Thin, Paint::Accent),
-        Tone::Plain => Background::Glass(GlassLevel::Thin),
-        Tone::Destructive => Background::TintedGlass(GlassLevel::Thin, Paint::Fixed(WARNING)),
+        Tone::Accent => Background::Tinted(SurfaceLevel::Thin, Paint::Accent),
+        Tone::Plain => Background::Surface(SurfaceLevel::Thin),
+        Tone::Destructive => Background::Tinted(SurfaceLevel::Thin, Paint::Fixed(WARNING)),
     };
     let node = ui.add(
         parent,

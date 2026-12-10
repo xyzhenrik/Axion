@@ -1,5 +1,5 @@
 //! Private browsing while locked (Safari, iPadOS 26): the page area shows a grey lock,
-//! “Private Browsing” is locked and a blue Unlock button. Unlock brings up a glass alert
+//! “Private Browsing” is locked and a blue Unlock button. Unlock brings up a alert
 //! card (scaling up and fading in) that asks for the account password — where Safari asks for
 //! Touch ID.
 //!
@@ -9,11 +9,10 @@
 //! the normal tabs (a tab dragged into the private ones).
 
 use axion_compositor::{Icon, Rect as Frame};
-use axion_config::{Color, Config};
+use axion_config::Color;
 use axion_i18n::{tr, tr_fmt};
-use axion_physics::{Animated, Spring};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, GlassLevel, Paint, TextStyle, Ui, UiEvent, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, UiEvent, Widget};
 use glam::Vec2;
 
 const SHOW_ALERT: ActionId = ActionId(9000);
@@ -21,8 +20,6 @@ const UNLOCK: ActionId = ActionId(9001);
 const CANCEL: ActionId = ActionId(9002);
 const ALERT_WIDTH: f32 = 320.0;
 const ALERT_RADIUS: f32 = 22.0;
-/// The alert grows from this size as it appears.
-const ALERT_START_SCALE: f32 = 0.88;
 const ERROR: Color = Color::rgb(0xD0362B);
 
 pub struct LockScreen {
@@ -36,14 +33,13 @@ pub struct LockScreen {
     /// The cover is up (private tabs shown and locked).
     visible: bool,
     alert_open: bool,
-    appear: Animated<f32>,
 }
 
 fn capsule_button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, primary: bool) -> NodeId {
     let background = if primary {
-        Background::TintedGlass(GlassLevel::Thin, Paint::Accent)
+        Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
     } else {
-        Background::Glass(GlassLevel::Thin)
+        Background::Surface(SurfaceLevel::Thin)
     };
     let button = ui.add(
         parent,
@@ -106,7 +102,7 @@ impl LockScreen {
             Widget::container()
                 .with_action(SHOW_ALERT)
                 .with_radius(CAPSULE)
-                .with_background(Background::TintedGlass(GlassLevel::Thin, Paint::Accent)),
+                .with_background(Background::Tinted(SurfaceLevel::Thin, Paint::Accent)),
             Style {
                 size: Size { width: auto(), height: length(34.0) },
                 padding: Rect {
@@ -138,7 +134,7 @@ impl LockScreen {
         let alert = ui.add(
             alert_layer,
             Widget::container()
-                .with_background(Background::Glass(GlassLevel::Thick))
+                .with_background(Background::Surface(SurfaceLevel::Thick))
                 .with_radius(ALERT_RADIUS),
             Style {
                 size: Size { width: length(ALERT_WIDTH), height: auto() },
@@ -202,17 +198,7 @@ impl LockScreen {
         ui.claim_space(alert);
         ui.set_visible(alert_layer, false);
         ui.set_visible(root, false);
-        Self {
-            root,
-            alert_layer,
-            alert,
-            field,
-            text,
-            error,
-            visible: false,
-            alert_open: false,
-            appear: Animated::new(0.0, Spring::SNAPPY),
-        }
+        Self { root, alert_layer, alert, field, text, error, visible: false, alert_open: false }
     }
 
     /// The cover and the alert plane, for the window to put the cover above the chrome and
@@ -269,15 +255,15 @@ impl LockScreen {
     }
 
     /// The alert alone, centred in `page` (unlocking from the normal tabs).
-    pub fn show_alert_over(&mut self, ui: &mut Ui, config: &Config, page: Frame) -> Vec<UiEvent> {
+    pub fn show_alert_over(&mut self, ui: &mut Ui, page: Frame) -> Vec<UiEvent> {
         place(ui, self.alert_layer, page);
-        self.open_alert(ui, config)
+        self.open_alert(ui)
     }
 
     /// A click on the locked view's buttons. Returns the events of focusing the password field.
-    pub fn action(&mut self, ui: &mut Ui, config: &Config, action: ActionId) -> Vec<UiEvent> {
+    pub fn action(&mut self, ui: &mut Ui, action: ActionId) -> Vec<UiEvent> {
         match action {
-            SHOW_ALERT => self.open_alert(ui, config),
+            SHOW_ALERT => self.open_alert(ui),
             CANCEL => {
                 self.close_alert(ui);
                 Vec::new()
@@ -295,17 +281,8 @@ impl LockScreen {
         self.alert_open && ui.frame(self.alert).contains(p)
     }
 
-    fn open_alert(&mut self, ui: &mut Ui, config: &Config) -> Vec<UiEvent> {
+    fn open_alert(&mut self, ui: &mut Ui) -> Vec<UiEvent> {
         self.alert_open = true;
-        self.appear.spring = if config.glass.reduce_motion {
-            Spring::new(0.15, 1.0)
-        } else {
-            Spring::new(
-                config.motion.snappy.response * config.motion.speed,
-                config.glass.damping(config.motion.snappy.damping),
-            )
-        };
-        self.appear.target = 1.0;
         ui.set_visible(self.alert_layer, true);
         ui.set_visible(self.error, false);
         ui.focus(self.field)
@@ -314,7 +291,7 @@ impl LockScreen {
     pub fn close_alert(&mut self, ui: &mut Ui) {
         self.alert_open = false;
         self.set_revealed(ui, false);
-        self.appear.target = 0.0;
+        ui.set_visible(self.alert_layer, false);
         ui.set_field_text(self.field, "");
         ui.set_visible(self.error, false);
         if !self.visible {
@@ -326,31 +303,9 @@ impl LockScreen {
     fn hide_alert(&mut self, ui: &mut Ui) {
         self.alert_open = false;
         self.set_revealed(ui, false);
-        self.appear.snap(0.0);
         ui.set_visible(self.alert_layer, false);
         ui.set_visible(self.error, false);
         ui.set_field_text(self.field, "");
-    }
-
-    /// Advances the alert's appear / disappear animation. Call every frame.
-    pub fn animate(&mut self, ui: &mut Ui, dt: f32) {
-        if !ui.is_visible(self.alert_layer) {
-            return;
-        }
-        self.appear.step(dt);
-        let k = self.appear.value.clamp(0.0, 1.2);
-        if !self.alert_open && k < 0.01 {
-            ui.set_visible(self.alert_layer, false);
-            return;
-        }
-        ui.set_opacity(self.alert_layer, k.min(1.0));
-        let frame = ui.frame(self.alert);
-        if frame.size.x > 0.0 {
-            let scale = ALERT_START_SCALE + (1.0 - ALERT_START_SCALE) * k;
-            let size = frame.size * scale;
-            let origin = frame.origin + (frame.size - size) / 2.0;
-            ui.set_visual_frame(self.alert, Some(Frame { origin, size: size.max(Vec2::ONE) }));
-        }
     }
 
     /// The password typed so far.

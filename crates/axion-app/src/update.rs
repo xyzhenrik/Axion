@@ -2,7 +2,7 @@
 //!
 //! Checks and installs run on background threads and report through a channel that
 //! [`Updater::poll`] drains every frame, so nothing here blocks the UI. Settings › About
-//! shows [`AboutInfo`]; the confirmation of an install is an [`AlertView`] in the glass alert
+//! shows [`AboutInfo`]; the confirmation of an install is an [`AlertView`] in the alert
 //! and its progress, result and failure are the page's [`RunInfo`] (the sheet closes as soon
 //! as the update starts). The source is `updates.manifest_url`, else
 //! `updates.repository`, else the default repository; everything stays inert while all are

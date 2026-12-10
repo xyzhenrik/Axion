@@ -25,8 +25,6 @@ struct Inputs {
     name: String,
     private: bool,
     accent: axion_config::Color,
-    reduce_motion: bool,
-    flat: bool,
     language: u32,
     icons: u64,
     backgrounds: u64,
@@ -75,7 +73,7 @@ impl StartUi {
     pub fn build(ui: &mut Ui, config: &Config, device: wgpu::Device, queue: wgpu::Queue) -> Self {
         let page = StartPage::build(ui, config);
         // The page lies under the chrome's planes (the sidebar, the toolbar), like a web page:
-        // the chrome's glass refracts it.
+
         let root = ui.root();
         let mut planes = ui.children(root);
         let own = page.planes();
@@ -169,7 +167,7 @@ impl Browser {
         }
         self.update_start_clock();
         let pointer = self.pointer.filter(|_| !self.start_sheet_open());
-        self.start_ui.page.animate(&mut self.ui, &self.config, dt, pointer);
+        self.start_ui.page.update(&mut self.ui, pointer);
         self.update_wallpaper(dt);
         // The panel's thumbnails arrive from the thumbnail thread.
         let home = &self.home;
@@ -208,7 +206,7 @@ impl Browser {
     /// Closes the page unless a handoff to a site is still waiting for its frame.
     fn finish_handoff(&mut self) {
         let Some(h) = &self.start_ui.handoff else {
-            self.start_ui.page.close(&mut self.ui, &self.config);
+            self.start_ui.page.close(&mut self.ui);
             return;
         };
         let arrived = self.engine.frame(h.view).is_some_and(|f| f.serial > h.serial);
@@ -217,7 +215,7 @@ impl Browser {
         let gone = Some(h.view) != self.active_view();
         if arrived || waited || gone {
             self.start_ui.handoff = None;
-            self.start_ui.page.close(&mut self.ui, &self.config);
+            self.start_ui.page.close(&mut self.ui);
         }
     }
 
@@ -245,8 +243,6 @@ impl Browser {
             name,
             private,
             accent: self.config.appearance.accent,
-            reduce_motion: self.config.glass.reduce_motion,
-            flat: self.config.glass.is_flat(),
             language: axion_i18n::generation(),
             icons: self.home.icons_version(),
             backgrounds: self.home.backgrounds_generation(),
@@ -385,21 +381,19 @@ impl Browser {
         });
         self.start_ui.wallpaper.set_playing(play);
         self.start_ui.wallpaper.advance(Duration::from_secs_f32(dt.clamp(0.0, 0.25)));
-        let spring = crate::drip::spring(&self.config, self.config.motion.smooth);
-        self.start_ui.wallpaper.animate(dt, self.config.glass.reduce_motion, spring);
         let shown = self.start_ui.wallpaper.view().is_some();
         self.start_ui.page.set_wallpaper(&mut self.ui, shown);
     }
 
     /// What the compositor draws under the page's plane: the wallpaper (cover-fitted, with the
     /// page card's corners) and its dim. `None` without a wallpaper (the page's own ground shows).
-    pub(super) fn start_wallpaper_layers(&self) -> Option<(wgpu::TextureView, (u32, u32), f32, f32)> {
+    pub(super) fn start_wallpaper_layers(&self) -> Option<(wgpu::TextureView, (u32, u32), f32)> {
         if !self.start_ui.page.is_open() {
             return None;
         }
         let (view, size) = self.start_ui.wallpaper.view()?;
         let dim = self.start_ui.page.model().map_or(0.0, |m| m.background.dim);
-        Some((view.clone(), size, self.start_ui.wallpaper.opacity(), dim))
+        Some((view.clone(), size, dim))
     }
 
     /// The wallpaper as the overview's card for a start tab (the web view behind it is hidden).
@@ -427,21 +421,21 @@ impl Browser {
         let site = |i: usize| page.site(i).cloned();
         match action {
             StartAction::Gear => {
-                self.start_ui.page.menu().close(&mut self.ui, &self.config);
+                self.start_ui.page.menu().close(&mut self.ui);
                 self.start_ui.page.toggle_panel(&mut self.ui, &self.config);
             }
             StartAction::Engine => {
                 if self.start_ui.page.menu().is_open() {
-                    self.start_ui.page.menu().close(&mut self.ui, &self.config);
+                    self.start_ui.page.menu().close(&mut self.ui);
                 } else {
-                    self.start_ui.page.close_panel(&mut self.ui, &self.config);
+                    self.start_ui.page.close_panel(&mut self.ui);
                     self.start_ui.page.open_engine_menu(&mut self.ui, &self.config);
                 }
             }
             StartAction::Format(format) => self.start_command(HomeCommand::ClockFormat(format)),
             StartAction::Restore => self.start_command(HomeCommand::Site(SiteEdit::Restore)),
             StartAction::MoreSettings => {
-                self.start_ui.page.close_panel(&mut self.ui, &self.config);
+                self.start_ui.page.close_panel(&mut self.ui);
                 self.start_command(HomeCommand::OpenSettings);
             }
             StartAction::ChooseBackground => self.start_command(HomeCommand::ChooseBackground),
@@ -466,7 +460,7 @@ impl Browser {
                 }
             }
             StartAction::AddSite => {
-                self.start_ui.page.close_panel(&mut self.ui, &self.config);
+                self.start_ui.page.close_panel(&mut self.ui);
                 self.start_ui.page.open_editor(&mut self.ui, None);
             }
             StartAction::Tile(i) => {
@@ -490,7 +484,7 @@ impl Browser {
             }
             StartAction::TileEdit(i) => {
                 if let Some(site) = site(i) {
-                    self.start_ui.page.close_panel(&mut self.ui, &self.config);
+                    self.start_ui.page.close_panel(&mut self.ui);
                     self.start_ui.page.open_editor(&mut self.ui, Some(&site));
                 }
             }
@@ -532,9 +526,9 @@ impl Browser {
                     return true;
                 }
                 if self.start_ui.page.menu().owns(*action) {
-                    let click = self.start_ui.page.menu().click(&mut self.ui, &self.config, *action);
+                    let click = self.start_ui.page.menu().click(&mut self.ui, *action);
                     if let Some(click) = click {
-                        self.start_ui.page.menu().close(&mut self.ui, &self.config);
+                        self.start_ui.page.menu().close(&mut self.ui);
                         if let MenuAction::StartEngine(i) = click.action {
                             self.start_command(HomeCommand::Engine(i));
                         }
@@ -582,9 +576,9 @@ impl Browser {
         if page.editor_open() {
             page.close_editor(&mut self.ui);
         } else if page.menu().is_open() {
-            page.menu().close(&mut self.ui, &self.config);
+            page.menu().close(&mut self.ui);
         } else if page.panel_open() {
-            page.close_panel(&mut self.ui, &self.config);
+            page.close_panel(&mut self.ui);
         } else if page.focus() != Focus::None {
             page.set_focus(&mut self.ui, Focus::None);
         } else {
@@ -600,11 +594,11 @@ impl Browser {
         }
         let page = &mut self.start_ui.page;
         if page.menu().is_open() && !page.menu().contains(&self.ui, p) {
-            page.menu().close(&mut self.ui, &self.config);
+            page.menu().close(&mut self.ui);
             return true;
         }
         if page.panel_open() && !page.panel_contains(&self.ui, p) && !page.gear_frame(&self.ui).contains(p) {
-            page.close_panel(&mut self.ui, &self.config);
+            page.close_panel(&mut self.ui);
             return true;
         }
         false

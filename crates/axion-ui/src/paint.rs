@@ -288,7 +288,7 @@ impl Ui {
             _ => return,
         };
         // A panel that carries text (a popover) is as solid as its density says.
-        let level = if level == Level::Highlight { level } else { widget.density.unwrap_or(level) };
+        let level = if level == SurfaceLevel::Highlight { level } else { widget.density.unwrap_or(level) };
         let s = self.scale;
         let paint = match (tint, widget.role) {
             (Some(tint), _) => theme.tinted_surface(tint),

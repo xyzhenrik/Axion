@@ -39,7 +39,7 @@ fn row(ui: &mut Ui) -> (NodeId, NodeId, NodeId) {
     let root = ui.root();
     let bar = ui.add(
         root,
-        Widget::container().with_background(Background::Surface(Level::Thin)).with_radius(CAPSULE),
+        Widget::container().with_background(Background::Surface(SurfaceLevel::Thin)).with_radius(CAPSULE),
         Style {
             size: Size { width: length(400.0), height: length(56.0) },
             padding: taffy::Rect {
@@ -534,7 +534,6 @@ fn a_switch_with_an_action_has_no_highlight_plate() {
     ui.handle(UiInput::PointerDown);
     assert!(quad_count(&ui) <= rest, "pressed adds no fill");
 }
-
 
 #[test]
 fn hover_and_press_change_nothing_on_screen() {

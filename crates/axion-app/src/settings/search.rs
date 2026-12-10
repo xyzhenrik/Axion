@@ -179,7 +179,7 @@ pub const INDEX: &[Entry] = &[
     ),
     control(
         C::General,
-        S::HomeGlassGround,
+        S::HomeNeutralGround,
         &[
             "start page",
             "background",
@@ -204,22 +204,6 @@ pub const INDEX: &[Entry] = &[
             "live",
             "hintergrund",
             "animiert",
-            "startseite",
-        ],
-    ),
-    control(
-        C::General,
-        S::HomeLiveIgnoreReduceMotion,
-        &[
-            "start page",
-            "wallpaper",
-            "live",
-            "animated",
-            "reduce motion",
-            "animation",
-            "bewegung",
-            "bewegung reduzieren",
-            "hintergrund",
             "startseite",
         ],
     ),
@@ -287,23 +271,6 @@ pub const INDEX: &[Entry] = &[
     ),
     page(
         C::Appearance,
-        tr_mark("Glass"),
-        &[
-            "flat",
-            "no glass",
-            "liquid glass",
-            "solid",
-            "performance",
-            "weak gpu",
-            "fast",
-            "transparency",
-            "glas",
-            "flach",
-            "leistung",
-        ],
-    ),
-    page(
-        C::Appearance,
         tr_mark("Accent colour"),
         &["color", "accent", "highlight", "akzentfarbe", "farbe", "tint"],
     ),
@@ -342,16 +309,6 @@ pub const INDEX: &[Entry] = &[
     ),
     control(C::Appearance, S::FloatSidebar, &["sidebar", "overlay", "floating", "seitenleiste", "schweben"]),
     control(C::Appearance, S::PageCorner, &["rounded", "radius", "corners", "ecken", "abrunden"]),
-    control(C::LiquidGlass, S::ReduceTransparency, &["accessibility", "opaque", "transparenz", "glass off"]),
-    control(C::LiquidGlass, S::ReduceMotion, &["animation", "accessibility", "bewegung", "springs"]),
-    control(C::LiquidGlass, S::Refraction, &["distortion", "lens", "brechung", "liquid glass"]),
-    control(C::LiquidGlass, S::Blur, &["frosted", "unschärfe", "weichzeichnen", "milky"]),
-    control(C::LiquidGlass, S::Dispersion, &["rainbow", "chromatic", "prism", "farbsaum"]),
-    control(
-        C::LiquidGlass,
-        S::BridgeFillet,
-        &["blob", "connect", "drops", "verschmelzen", "goo", "merge", "bridge"],
-    ),
     page(
         C::Keyboard,
         tr_mark("Keyboard shortcuts"),
@@ -421,7 +378,6 @@ pub const INDEX: &[Entry] = &[
     ),
     control(C::Tabs, S::TintFromPage, &["color", "page colour", "tint", "farbe"]),
     control(C::Tabs, S::OpenInBackground, &["new tab", "links", "hintergrund", "middle click"]),
-    control(C::Tabs, S::CloseAnimation, &["close", "animation", "schließen", "animieren", "shrink"]),
     control(C::Tabs, S::KeepTabWidths, &["close", "width", "breite", "schließen", "pointer"]),
     control(C::Tabs, S::DragOutLinks, &["drag", "tab", "link", "paste", "ziehen", "text field"]),
     control(C::Tabs, S::DragOutImage, &["drag", "tab", "preview", "image", "card", "ziehen", "vorschau"]),
@@ -961,6 +917,6 @@ mod tests {
     #[test]
     fn title_hits_rank_before_alias_hits() {
         let hits = titles("blur");
-        assert_eq!(hits.first(), Some(&"Blur"));
+        assert_eq!(hits.first(), Some(&"Blur background image"));
     }
 }

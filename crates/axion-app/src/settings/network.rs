@@ -574,13 +574,13 @@ impl SettingsSheet {
                 w.set_paint(Paint::Secondary);
             }
             let up = status.is_up() || matches!(status, ConnectionStatus::Connecting);
-            glass_pill(
+            action_pill(
                 ui,
                 row_node,
                 if up { tr("Disconnect") } else { tr("Connect") },
                 SettingsAction::Network(NetAction::Toggle(i)),
             );
-            glass_pill(ui, row_node, tr("Edit"), SettingsAction::Network(NetAction::Edit(i)));
+            action_pill(ui, row_node, tr("Edit"), SettingsAction::Network(NetAction::Edit(i)));
             let confirming = self.net.confirm_remove == Some(i);
             destructive_button(
                 ui,
@@ -602,9 +602,9 @@ impl SettingsSheet {
             );
         }
         let row_node = self.button_row(ui);
-        glass_pill(ui, row_node, tr("Add Proxy…"), SettingsAction::Network(NetAction::AddProxy));
-        glass_pill(ui, row_node, tr("Add WireGuard…"), SettingsAction::Network(NetAction::AddWireGuard));
-        glass_pill(ui, row_node, tr("Add Tor…"), SettingsAction::Network(NetAction::AddTor));
+        action_pill(ui, row_node, tr("Add Proxy…"), SettingsAction::Network(NetAction::AddProxy));
+        action_pill(ui, row_node, tr("Add WireGuard…"), SettingsAction::Network(NetAction::AddWireGuard));
+        action_pill(ui, row_node, tr("Add Tor…"), SettingsAction::Network(NetAction::AddTor));
 
         if self.net.editor.is_some() {
             self.network_form(ui);
@@ -653,7 +653,7 @@ impl SettingsSheet {
         self.section(ui, tr("Site rules"));
         for (i, rule) in network.site_rules.iter().enumerate().take(MAX_RULES) {
             let row_node = self.row_with_height(ui, &rule.host, 44.0);
-            glass_pill(
+            action_pill(
                 ui,
                 row_node,
                 &crate::network::target_label(network, &rule.connection),
@@ -664,7 +664,7 @@ impl SettingsSheet {
                 Widget::container()
                     .with_action(SettingsAction::Network(NetAction::RemoveRule(i)).id())
                     .with_radius(CAPSULE)
-                    .with_background(Background::Glass(GlassLevel::Thin)),
+                    .with_background(Background::Surface(SurfaceLevel::Thin)),
                 Style {
                     size: Size { width: length(28.0), height: length(28.0) },
                     flex_shrink: 0.0,
@@ -677,7 +677,7 @@ impl SettingsSheet {
         let row_node = self.row(ui, tr("Add a site"));
         self.net.rule_host = Some(text_field(ui, row_node, "example.com", 200.0, false));
         let target = target_at(conns, self.net.new_rule_target);
-        glass_pill(
+        action_pill(
             ui,
             row_node,
             &crate::network::target_label(network, &target),
@@ -711,7 +711,7 @@ impl SettingsSheet {
         let field = text_field(ui, row_node, "https://", 260.0, false);
         ui.set_field_text(field, &network.check_ip_url);
         self.net.check_url = Some(field);
-        glass_pill(ui, row_node, tr("Save"), SettingsAction::Network(NetAction::SaveCheckUrl));
+        action_pill(ui, row_node, tr("Save"), SettingsAction::Network(NetAction::SaveCheckUrl));
         if !network.check_ip_url.is_empty() {
             let row_node = self.row(ui, tr("Open it in a tab, through this tab's route"));
             pill_button(ui, row_node, tr("Check My IP"), SettingsAction::Network(NetAction::CheckIp), false);
@@ -780,8 +780,13 @@ impl SettingsSheet {
             }
             FormKind::WireGuard => {
                 let row_node = self.row(ui, tr("Config file (.conf)"));
-                glass_pill(ui, row_node, tr("Import .conf…"), SettingsAction::Network(NetAction::ImportConf));
-                glass_pill(
+                action_pill(
+                    ui,
+                    row_node,
+                    tr("Import .conf…"),
+                    SettingsAction::Network(NetAction::ImportConf),
+                );
+                action_pill(
                     ui,
                     row_node,
                     tr("Paste from Clipboard"),
@@ -791,7 +796,7 @@ impl SettingsSheet {
                 let path = text_field(ui, row_node, "~/wg0.conf", 220.0, false);
                 ui.set_field_text(path, &e.path);
                 e.fields.path = Some(path);
-                glass_pill(ui, row_node, tr("Load"), SettingsAction::Network(NetAction::LoadConfPath));
+                action_pill(ui, row_node, tr("Load"), SettingsAction::Network(NetAction::LoadConfPath));
                 if let Some(wg) = &e.wg {
                     let endpoint = wg
                         .peers
@@ -823,7 +828,7 @@ impl SettingsSheet {
             }
             FormKind::Tor => {
                 let row_node = self.row(ui, tr("Use bridges"));
-                glass_pill(
+                action_pill(
                     ui,
                     row_node,
                     if e.use_bridges { tr("On") } else { tr("Off") },
@@ -865,7 +870,7 @@ impl SettingsSheet {
             }
         }
         let row_node = self.button_row(ui);
-        glass_pill(ui, row_node, tr("Cancel"), SettingsAction::Network(NetAction::Cancel));
+        action_pill(ui, row_node, tr("Cancel"), SettingsAction::Network(NetAction::Cancel));
         primary_button(ui, row_node, tr("Save"), SettingsAction::Network(NetAction::Save));
         self.net.editor = Some(e);
     }
