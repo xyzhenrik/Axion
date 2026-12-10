@@ -1,0 +1,250 @@
+// Liquid Glass composite: one instanced quad per container. The container's members are
+// smooth-unioned into one distance field; per pixel, in order (plan §4.2 step 4):
+//   refraction (sharp backdrop in the edge band, blurred toward the interior)
+//   -> desaturate -> mix to the neutral floor -> tint (prominence)
+//   -> rim / specular (fixed key light) -> press glow -> contrast border -> lensing ramp
+//   outside the shape: the Golden Gate dark hairline.
+// Colour work happens in OKLab (the blur is stored as OKLab). Output is premultiplied.
+//
+// The flat interior of each member (past the edge band) depends only on the blurred backdrop, so
+// `fs_interior` computes it once at half resolution and the composite just fetches it there.
+
+@group(0) @binding(4) var samp: sampler;
+@group(0) @binding(5) var sharp: texture_2d<f32>;
+@group(0) @binding(6) var blurred: texture_2d<f32>;
+@group(0) @binding(7) var interior: texture_2d<f32>;
+
+// Snell refraction through the squircle bevel h(t) = (1 - (1 - t)^4)^(1/4).
+const ETA: f32 = 1.5;
+// refract_offset at the very edge (slope -> infinity): normalises the displacement so the outer
+// edge moves by exactly `refraction` x band.
+const EDGE_OFFSET: f32 = 1.1180340;
+// Tinted glass: the tint's lightness follows the glass's own lightness around this value.
+const TINT_FOLLOW_AT: f32 = 0.8;
+const TINT_FOLLOW: f32 = 0.2;
+// The fast interior starts this far (px) past the widest edge band.
+const DEEP_MARGIN: f32 = 2.0;
+
+struct Varyings {
+    @builtin(position) pos: vec4f,
+    @location(0) @interpolate(flat) container: u32,
+};
+
+@vertex
+fn vs_glass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> Varyings {
+    let b = containers[ii].quad;
+    let corner = vec2f(f32(vi & 1u), f32((vi >> 1u) & 1u));
+    let px = mix(b.xy, b.zw, corner);
+    var out: Varyings;
+    out.pos = vec4f(px.x / globals.frame.x * 2.0 - 1.0, 1.0 - px.y / globals.frame.y * 2.0, 0.0, 1.0);
+    out.container = ii;
+    return out;
+}
+
+// The same quads, drawn into the half-resolution interior texture (viewport = its valid part).
+@vertex
+fn vs_interior(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> Varyings {
+    let b = containers[ii].quad;
+    let corner = vec2f(f32(vi & 1u), f32((vi >> 1u) & 1u));
+    let half_px = (mix(b.xy, b.zw, corner) - globals.frame.zw) * globals.blur.x;
+    let ndc = half_px / globals.valid.zw;
+    var out: Varyings;
+    out.pos = vec4f(ndc.x * 2.0 - 1.0, 1.0 - ndc.y * 2.0, 0.0, 1.0);
+    out.container = ii;
+    return out;
+}
+
+fn bevel_slope(t: f32) -> f32 {
+    let u = 1.0 - t;
+    let u3 = u * u * u;
+    return u3 * pow(max(1.0 - u3 * u, 1e-5), -0.75);
+}
+
+// Lateral travel (in units of glass thickness) of a vertical ray through a surface tilted by
+// atan(slope). atan rather than asin(slope / sqrt(1 + slope²)): the ratio rounds above 1 at the
+// very edge and made asin NaN.
+fn refract_offset(slope: f32, eta: f32) -> f32 {
+    let theta = atan(slope);
+    return tan(theta - asin(clamp(sin(theta) / eta, -1.0, 1.0)));
+}
+
+// The sharp backdrop at frame position q (px), clamped to the captured region. Linear RGB.
+fn sharp_at(q: vec2f) -> vec3f {
+    let local = clamp(q - globals.frame.zw, vec2f(0.5), globals.valid.xy - vec2f(0.5));
+    return textureSampleLevel(sharp, samp, local / globals.tex.xy, 0.0).rgb;
+}
+
+// The blurred backdrop at q, in OKLab.
+fn frost_at(q: vec2f) -> vec3f {
+    let local = clamp((q - globals.frame.zw) * globals.blur.x, vec2f(0.5), globals.valid.zw - vec2f(0.5));
+    return textureSampleLevel(blurred, samp, local / globals.tex.zw, 0.0).rgb;
+}
+
+fn coverage(d: f32) -> f32 {
+    return clamp(0.5 - d, 0.0, 1.0);
+}
+
+// The material (spec §1.2) for a backdrop colour `lab` (OKLab), `crisp` = 1 at the very edge,
+// 0 from the end of the edge band inward.
+fn material(lab_in: vec3f, crisp: f32, size: f32, tint: vec4f, clear: f32, face: f32) -> vec3f {
+    var lab = lab_in;
+    if clear < 0.5 {
+        // Regular: neutral rule. Desaturate, then mix toward the cool-neutral floor; large glass
+        // is more opaque (spec §1.1). In the edge band the lightness (never the hue) of the
+        // refracted backdrop shows through more: a luminance-only reveal of the lensing.
+        let sat = mix(globals.face_misc.y, globals.face_misc.x, face);
+        let floor = mix(globals.dark_face, globals.light_face, face);
+        let weight = floor.w + (1.0 - floor.w) * globals.light.w * size;
+        let under_l = lab.x;
+        lab = vec3f(lab.x, lab.yz * sat);
+        lab = mix(lab, floor.xyz, weight);
+        lab.x = mix(lab.x, under_l, globals.blur.w * crisp * weight);
+        // Dark glass: any hue left at low lightness reads as brown, so chroma fades out there.
+        let keep = mix(globals.shadow_l.w, 1.0, smoothstep(0.3, 0.65, lab.x));
+        lab = vec3f(lab.x, lab.yz * mix(keep, 1.0, face));
+    } else {
+        // Clear: highly translucent, hue kept but never boosted; dimmed over bright content and
+        // lifted a little over dark (Control Center: brighter, hue kept).
+        let dim = globals.optics2.w * smoothstep(0.55, 0.9, lab.x);
+        lab = vec3f(lab.x + 0.12 * (1.0 - lab.x), lab.yz * 0.8);
+        lab = vec3f(lab.x * (1.0 - dim), lab.yz * (1.0 - dim));
+    }
+    // Tinted glass: the tint's hue, lightness following the glass (never a solid fill).
+    let prom = clamp(tint.w, 0.0, 1.0);
+    if prom > 0.0 {
+        let l = clamp(tint.x + (lab.x - TINT_FOLLOW_AT) * TINT_FOLLOW, 0.2, 0.95);
+        lab = mix(lab, vec3f(l, tint.yz), prom);
+    }
+    return lab;
+}
+
+// Press glow: light from within at the press point, spreading over the container.
+fn glow_at(p: vec2f, c: Container) -> f32 {
+    var glow = 0.0;
+    for (var i = 0u; i < c.info.y; i++) {
+        let s = shapes[c.info.x + i];
+        if s.press.z > 0.0 {
+            let r = max(s.press.w, 1.0);
+            let dp = p - s.press.xy;
+            glow += s.press.z * (exp(-dot(dp, dp) / (r * r)) + 0.12);
+        }
+    }
+    return globals.light.z * clamp(glow, 0.0, 1.5);
+}
+
+// The flat interior of a member at frame position p, as linear RGB (before the lensing ramp).
+fn interior_color(p: vec2f, c: Container, s: Shape) -> vec3f {
+    var lab = material(frost_at(p), 0.0, s.corner.z, s.tint, s.misc.x, c.geo.y);
+    lab.x += glow_at(p, c) * (1.0 - lab.x);
+    return clamp(oklab_to_linear(lab), vec3f(0.0), vec3f(1.0));
+}
+
+@fragment
+fn fs_interior(v: Varyings) -> @location(0) vec4f {
+    // Back from the half-resolution texel to frame px.
+    let p = v.pos.xy / globals.blur.x + globals.frame.zw;
+    let c = containers[v.container];
+    // A little wider than the composite's fast region, so its bilinear taps all land here.
+    let deep = deep_member(p, c, max(globals.optics.x, globals.optics.y) + DEEP_MARGIN, 3.0 / globals.blur.x);
+    if deep < 0 {
+        discard;
+    }
+    return vec4f(interior_color(p, c, shapes[u32(deep)]), 1.0);
+}
+
+@fragment
+fn fs_glass(v: Varyings) -> @location(0) vec4f {
+    let p = v.pos.xy;
+    let c = containers[v.container];
+    let face = c.geo.y;
+
+    // Deep inside one member (past the band and its corners) the glass is the precomputed
+    // half-resolution interior: most of a large panel's pixels.
+    var deep = -1;
+    if globals.blur.z > 0.5 {
+        deep = deep_member(p, c, max(globals.optics.x, globals.optics.y) + DEEP_MARGIN, 0.0);
+    }
+    if deep >= 0 {
+        let local = clamp((p - globals.frame.zw) * globals.blur.x, vec2f(0.5), globals.valid.zw - vec2f(0.5));
+        var rgb = textureSampleLevel(interior, samp, local / globals.tex.zw, 0.0).rgb;
+        let lensing = clamp(shapes[u32(deep)].corner.w, 0.0, 1.0);
+        if lensing < 1.0 {
+            rgb = mix(sharp_at(p), rgb, lensing);
+        }
+        return vec4f(rgb, 1.0);
+    }
+
+    let f = field(p, c);
+    let glen = length(f.dg.yz);
+    let d = f.dg.x / max(glen, 0.4);
+    let n = f.dg.yz / max(glen, 1e-3);
+    // Where the normal is ill-defined (the saddle of a neck) light fades instead of flashing.
+    let contour = smoothstep(0.08, 0.45, glen);
+    let cov = coverage(d);
+    let lensing = clamp(f.lensing, 0.0, 1.0);
+
+    // Outside: Golden Gate's dark hairline just beyond the edge.
+    var edge_a = 0.0;
+    if cov < 1.0 {
+        let w = max(globals.edge.z, 1.0);
+        let ring = clamp(coverage(d - w) - cov, 0.0, 1.0);
+        edge_a = mix(globals.edge.y, globals.edge.x, face) * ring * lensing * (1.0 - f.clear * 0.5);
+    }
+    if cov <= 0.0 {
+        return vec4f(0.0, 0.0, 0.0, edge_a);
+    }
+
+    // Refraction: the edge band bends the backdrop beyond the edge into the rim (spec §1.2: the
+    // wallpaper is lensed into the rim band); the centre stays calm and only frosted.
+    let band = max(min(mix(globals.optics.x, globals.optics.y, f.size), 0.6 * f.half), 1.0);
+    let t = clamp(-d / band, 0.0, 1.0);
+    let crisp = 1.0 - t;
+    var col: vec3f;
+    if t < 1.0 {
+        let reach = globals.optics.z * band * lensing / EDGE_OFFSET;
+        let q = p + n * (reach * refract_offset(bevel_slope(t), ETA));
+        var sharp_c: vec3f;
+        let disp = globals.optics2.x * crisp * lensing;
+        if disp > 0.01 {
+            sharp_c = vec3f(sharp_at(q + n * disp).r, sharp_at(q).g, sharp_at(q - n * disp).b);
+        } else {
+            sharp_c = sharp_at(q);
+        }
+        col = mix(frost_at(q), oklab(sharp_c), globals.optics.w * crisp);
+    } else {
+        col = frost_at(p);
+    }
+    var lab = material(col, crisp, f.size, f.tint, f.clear, face);
+
+    // Rim and specular: a crisp ~1 pt line inside the edge, brightest facing the key light,
+    // weaker on the opposite side; a broad soft specular across the lit band.
+    if t < 1.0 {
+        let facing = dot(n, globals.light.xy);
+        let lit = 0.3 + 0.7 * pow(max(facing, 0.0), 2.0);
+        let back = 0.3 + 0.25 * pow(max(-facing, 0.0), 2.0);
+        let dir = select(back, lit, facing > 0.0);
+        let rim_w = max(globals.optics2.y, 1.0);
+        // A crisp line about `rim_w` wide: flat across its width, then a quick falloff.
+        let rim = (1.0 - smoothstep(0.35 * rim_w, rim_w, -d)) * dir * mix(1.0, contour, 0.7);
+        let rim_lift = mix(globals.face_misc.w, globals.face_misc.z, face) * rim;
+        let spec = globals.optics2.z * pow(max(facing, 0.0), 3.0) * crisp * crisp * contour;
+        let lift = clamp(rim_lift + spec, 0.0, 1.0);
+        lab = vec3f(lab.x + (1.0 - lab.x) * lift, lab.yz * (1.0 - min(lift * 2.0, 0.8)));
+    }
+
+    lab.x += glow_at(p, c) * (1.0 - lab.x);
+
+    // Increase Contrast / Show Borders: a contrasting line just inside the edge.
+    if globals.edge.w > 0.0 && t < 1.0 {
+        let border = 1.0 - smoothstep(globals.edge.w - 0.5, globals.edge.w + 0.5, -d);
+        lab = mix(lab, vec3f(select(0.92, 0.15, face > 0.5), 0.0, 0.0), border * 0.75);
+    }
+
+    var rgb = clamp(oklab_to_linear(lab), vec3f(0.0), vec3f(1.0));
+    // Fade in/out ramps the lensing and material, not the opacity: at 0 the glass is exactly the
+    // untouched backdrop.
+    if lensing < 1.0 {
+        rgb = mix(sharp_at(p), rgb, lensing);
+    }
+    return vec4f(rgb * cov, cov + edge_a * (1.0 - cov));
+}
