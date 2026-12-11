@@ -41,7 +41,7 @@ use crate::favicons::{FETCH_SIZE, Favicons};
 use crate::filedrop::{DropOutcome, FileDrop};
 use crate::find::{FindAction, FindBar};
 use crate::frame_rate::{self, RefreshWatch};
-use crate::group_sheet::{GroupSheet, GroupSheetAction};
+use crate::group_sheet::GroupSheet;
 use crate::home::{HomeAction, HomePage, REFRESH_SCRIPT, is_home_url};
 use crate::import::Importer;
 use crate::input::{self, ClickCounter};
@@ -1045,7 +1045,7 @@ impl Browser {
         let playlist_ui = playlist::PlaylistUi::build(&mut ui, &config, device.clone(), queue.clone());
         let start_ui = start::StartUi::build(&mut ui, &config, device.clone(), queue.clone());
         let add_account = AddAccountSheet::build(&mut ui);
-        let group_sheet = GroupSheet::build(&mut ui);
+        let group_sheet = GroupSheet::default();
         let dialogs = dialogs::DialogsUi::build(https_state.clone(), options.waker.clone());
         let onboarding = Onboarding::build(&mut ui);
         // Above Settings (and the other sheets), below the alert.
@@ -4219,17 +4219,6 @@ impl Browser {
                     let outcome = self.settings.action(&mut self.ui, action, &mut self.config, &self.keymap);
                     self.settings_outcome(outcome);
                 }
-                UiEvent::Submitted { node, .. } if node == self.group_sheet.field() => {
-                    self.group_sheet_action(GroupSheetAction::Save);
-                }
-                UiEvent::Clicked { action, .. } if self.group_sheet.action(action).is_some() => {
-                    let Some(action) = self.group_sheet.action(action) else { continue };
-                    let on_sheet = self.pointer.is_some_and(|p| self.group_sheet.contains(&self.ui, p));
-                    if action == GroupSheetAction::Cancel && on_sheet {
-                        continue;
-                    }
-                    self.group_sheet_action(action);
-                }
                 UiEvent::Submitted { node, .. } if node == self.add_account.field() => {
                     self.add_account_action(SheetAction::Create);
                 }
@@ -6931,10 +6920,6 @@ impl Browser {
         }
         if pressed && self.add_account.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
             self.add_account.close(&mut self.ui);
-            return false;
-        }
-        if pressed && self.group_sheet.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.group_sheet.close(&mut self.ui);
             return false;
         }
         if pressed

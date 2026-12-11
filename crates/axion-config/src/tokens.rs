@@ -714,6 +714,7 @@ tokens! {
         list_glyph: f32 = 16.0,
         /// The tab group sheet's colour dots.
         color_dot: f32 = 20.0,
+        color_check: f32 = 12.0,
         /// The command palette.
         palette_width: f32 = 560.0,
         palette_rows: u32 = 9,

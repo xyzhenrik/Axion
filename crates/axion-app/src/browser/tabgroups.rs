@@ -127,19 +127,19 @@ impl Browser {
         };
         self.close_other_menus();
         self.context_menus.close();
-        let events = self.group_sheet.open(&mut self.ui, purpose, &name, color);
-        self.handle_ui_events(events);
+        self.group_sheet.open(purpose, &name, color);
+        self.kit.invalidate();
     }
 
     pub(super) fn group_sheet_action(&mut self, action: GroupSheetAction) {
         match action {
-            GroupSheetAction::Color(color) => self.group_sheet.set_color(&mut self.ui, color),
-            GroupSheetAction::Cancel => self.group_sheet.close(&mut self.ui),
+            GroupSheetAction::Color(color) => self.group_sheet.set_color(color),
+            GroupSheetAction::Cancel => self.group_sheet.close(),
             GroupSheetAction::Save => {
                 let Some(purpose) = self.group_sheet.purpose() else { return };
-                let name = self.group_sheet.name(&self.ui);
+                let name = self.group_sheet.name();
                 let color = self.group_sheet.color();
-                self.group_sheet.close(&mut self.ui);
+                self.group_sheet.close();
                 match purpose {
                     // A new group with this tab: the group comes up with the tab in it.
                     GroupSheetPurpose::New(Some(view)) => {
