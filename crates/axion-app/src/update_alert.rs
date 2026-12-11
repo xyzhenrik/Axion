@@ -344,15 +344,11 @@ impl UpdateAlert {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::overview::OverviewAction;
 
     #[test]
     fn the_alerts_actions_are_not_claimed_by_an_earlier_handler() {
-        for id in [BACKDROP, PRIMARY, SECONDARY] {
-            assert!(OverviewAction::from_id(id).is_none(), "{id:?} belongs to the tab overview");
-        }
         // Other fixed ranges of sheets and bars (see their modules): 9000s lock screen,
-        // 9650s accounts, 9200-9210 overview and toast, 9300s print, 9400s screenshot,
+        // 9650s accounts, 9210s toast, 9300s print, 9400s screenshot,
         // 9500 player, 9700 pip.
         for id in [BACKDROP, PRIMARY, SECONDARY] {
             assert!(!(9000..9250).contains(&id.0) && !(9300..).contains(&id.0), "{id:?}");

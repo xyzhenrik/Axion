@@ -53,7 +53,7 @@
 //! - **Frames.** The kit builds only when input arrived, an animation runs, a timer is due, the
 //!   theme changed or a `State` changed; an unchanged kit adds no frames.
 
-mod overview;
+pub(crate) mod overview;
 mod sidebar;
 pub(crate) mod tab_bar;
 pub(crate) mod toolbar;
@@ -81,8 +81,12 @@ pub(crate) enum Msg {
     Toolbar(toolbar::Msg),
     TabBar(tab_bar::Msg),
     Sidebar(sidebar::Msg),
-    #[expect(dead_code, reason = "the overview moves to the kit in E4")]
     Overview(overview::Msg),
+}
+
+/// A plain Escape.
+fn escape() -> Chord {
+    Chord { modifiers: Default::default(), key: axion_config::Key::Named("Escape".into()) }
 }
 
 /// The window, as every area may need it.
@@ -131,7 +135,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     toolbar::view(ui, &mut view.toolbar, &view.tab_bar, &view.window);
     tab_bar::view(ui, &view.tab_bar, &view.window);
     sidebar::view(ui, &view.sidebar, &view.window);
-    overview::view(ui, &view.overview, &view.window);
+    overview::view(ui, &mut view.overview, &view.window);
 }
 
 /// A row placed at `slot` (pt), its children centred vertically: the root of an area that
@@ -247,6 +251,7 @@ impl Browser {
             self.kit.window_focused(active);
         }
         self.kit_capture_pointer();
+        self.sync_overview_images();
         for _ in 0..SETTLE_PASSES {
             let mut view = View::gather(self);
             if self.kit_view.as_ref() != Some(&view) {
@@ -256,12 +261,16 @@ impl Browser {
             let (messages, keys) =
                 self.kit.frame(self.logical_size(), self.scale(), |ui| build(ui, &mut view));
             let text = view.toolbar.address.text.clone();
+            let query = view.overview.query.clone();
             self.kit_view = Some(view);
             let typed = text != self.toolbar_ui.address;
             self.address_changed(text);
+            let searched = self.overview_query_changed(query);
+            // The zoom back into the page ends the overview; its field and scroll settle.
+            let zoomed = self.overview_after_kit();
             // The sidebar's spring moves the old layout (laid out again inside).
             let slid = self.sidebar_after_kit();
-            let handled = !messages.is_empty() || !keys.is_empty() || typed;
+            let handled = !messages.is_empty() || !keys.is_empty() || typed || searched || zoomed;
             for msg in messages {
                 self.kit_message(msg);
             }
@@ -294,6 +303,9 @@ impl Browser {
     fn kit_keys(&mut self, keys: Vec<Chord>) {
         for chord in keys {
             if self.address_key_pressed(&chord) {
+                continue;
+            }
+            if chord == escape() && self.overview_escape() {
                 continue;
             }
             if let Some(action) = self.keymap.action_for(&chord) {

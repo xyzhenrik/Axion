@@ -12,11 +12,9 @@ use axion_ui::{ActionId, Ui, UiEvent, UiInput, Widget};
 use glam::Vec2;
 
 use crate::chrome::Chrome;
-use crate::favicons::Favicons;
 use crate::menu::{Menu, MenuAction, MenuItem, PAGE_MENU_BASE, Placement};
 use crate::palette::CommandPalette;
 use crate::popover::Popover;
-use crate::tab_search::{ResultKind, SearchResult, TabSearch};
 
 const WINDOW: Vec2 = Vec2::new(1400.0, 900.0);
 
@@ -25,7 +23,6 @@ struct Rig {
     config: Config,
     ui: Ui,
     chrome: Chrome,
-    favicons: Favicons,
 }
 
 impl Rig {
@@ -34,9 +31,7 @@ impl Rig {
         let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
         let chrome = Chrome::build(&mut ui, &config);
         ui.set_viewport(WINDOW, 1.0);
-        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
-        let favicons = Favicons::new(device, queue, None);
-        let mut rig = Self { config, ui, chrome, favicons };
+        let mut rig = Self { config, ui, chrome };
         rig.settle(|_| {});
         rig
     }
@@ -139,37 +134,6 @@ fn a_palette_row_is_clicked() {
     }
 }
 
-/// The tab search's results click with the search field focused, and the search field keeps
-/// working as the backdrop-click test (a press on the backdrop is a different action).
-#[test]
-fn a_tab_search_row_is_clicked() {
-    let mut rig = Rig::new();
-    let mut search = TabSearch::build(&mut rig.ui);
-    let results = (0..4)
-        .map(|i| SearchResult {
-            kind: ResultKind::History,
-            title: format!("Page {i}"),
-            url: format!("https://page{i}.example/"),
-            group: None,
-        })
-        .collect();
-    search.open(&mut rig.ui);
-    search.set_results(&mut rig.ui, results, &rig.favicons);
-    rig.settle(|_| {});
-    assert!(search.is_open());
-    for row in [0usize, 3] {
-        let at = rig
-            .ui
-            .children(rig.ui.root())
-            .into_iter()
-            .find_map(|n| find_row(&rig.ui, n, row))
-            .unwrap_or_else(|| panic!("no row {row}"));
-        let events = click(&mut rig.ui, at, |_, _| {});
-        let rows: Vec<Option<usize>> = clicked(&events).into_iter().map(TabSearch::row_of).collect();
-        assert_eq!(rows, [Some(row)], "tab search row {row}");
-    }
-}
-
 /// A text field in the window (as the old UI's fields are), for focus tests.
 fn text_field(ui: &mut Ui) -> NodeId {
     let root = ui.root();
@@ -184,14 +148,6 @@ fn text_field(ui: &mut Ui) -> NodeId {
             ..Default::default()
         },
     )
-}
-
-fn find_row(ui: &Ui, node: NodeId, row: usize) -> Option<Vec2> {
-    if ui.is_visible(node) && ui.widget(node).and_then(|w| w.action).and_then(TabSearch::row_of) == Some(row)
-    {
-        return Some(ui.frame(node).center());
-    }
-    ui.children(node).into_iter().find_map(|c| find_row(ui, c, row))
 }
 
 /// The page menu's rows click, also while the address field is being edited.
