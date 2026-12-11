@@ -181,15 +181,21 @@ pub fn script(ui: &mut Ui<Msg>, state: &mut State, frame: usize) {
                 ui.push_input(InputEvent::PointerMoved([r.x + 12.0 + 50.0 * t, r.y + 0.5 * r.h]));
             }
         }
-        ("select", 21) => ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false }),
+        ("select", 21) => {
+            ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false })
+        }
         ("ime", 6) => {
             if let Some(r) = rect(ui, "page/fields/name") {
                 press(ui, r.center(), true);
             }
         }
-        ("ime", 7) => ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false }),
+        ("ime", 7) => {
+            ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false })
+        }
         ("ime", 8) => ui.push_input(InputEvent::Text("Tokyo ".into())),
-        ("ime", 10) => ui.push_input(InputEvent::Preedit { text: "とうきょう".into(), cursor: Some((9, 9)) }),
+        ("ime", 10) => {
+            ui.push_input(InputEvent::Preedit { text: "とうきょう".into(), cursor: Some((9, 9)) })
+        }
         ("secure" | "undo", 6) => {
             let path = if state.variant == "secure" { "page/fields/password" } else { "page/fields/filled" };
             if let Some(r) = rect(ui, path) {

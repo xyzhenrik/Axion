@@ -243,9 +243,10 @@ impl<M> Widget<M> for AddressField<'_, M> {
         let was = editor::was_editing(ui, node);
         let panel_key = key.child(&"suggestions");
         let holding = ui.input.press.is_some()
-            && ui.pointer().zip(ui.rect_of(panel_key)).is_some_and(|(p, r)| {
-                p[0] >= r.x && p[1] >= r.y && p[0] < r.right() && p[1] < r.bottom()
-            });
+            && ui
+                .pointer()
+                .zip(ui.rect_of(panel_key))
+                .is_some_and(|(p, r)| p[0] >= r.x && p[1] >= r.y && p[0] < r.right() && p[1] < r.bottom());
 
         if focused && !was && *self.text != url {
             // Editing starts with the page's address (all selected by the editor).
@@ -257,7 +258,9 @@ impl<M> Widget<M> for AddressField<'_, M> {
         let mut editing = focused;
         if focused {
             let edited = !self.text.is_empty() && *self.text != url;
-            ui.with_parent(node, |ui| glyph(ui, "magnifier", Icon::MagnifyingGlass, cell_w, ColorRole::SecondaryLabel));
+            ui.with_parent(node, |ui| {
+                glyph(ui, "magnifier", Icon::MagnifyingGlass, cell_w, ColorRole::SecondaryLabel)
+            });
             let area = editor::text_area(ui, node);
             let right = if edited { 0.5 * (height - tokens.search.clear_size) } else { addr.padding_x };
             editor::padding_x(ui, node, 0.0, right);
@@ -321,11 +324,21 @@ impl<M> Widget<M> for AddressField<'_, M> {
         {
             let rect = response.rect;
             let at = [rect.x, rect.bottom() + addr.suggestions_gap];
+            let dark = ui.theme().theme.scheme == axion_config::Scheme::Dark;
+            let flat = !ui.theme().liquid();
+            let border = tokens.border_width;
             ui.with_parent(node, |ui| {
                 let panel = ui.add_node(&"suggestions");
+                let mut spec = GlassSpec::new(Level::FLOATING.index() as u8);
+                // Flat: a surface that stands off the window in both schemes, with a border.
+                spec.flat = if dark { ColorRole::Fill3 } else { ColorRole::ContentBackground };
+                if flat {
+                    let color = ColorRole::Separator.into();
+                    ui.paint(panel, PaintOp::Stroke { color, width: border, inset: 0.5 * border });
+                }
                 let n = ui.node_mut(panel);
                 n.floating = Some(at);
-                n.glass = Some(GlassSpec::new(Level::FLOATING.index() as u8));
+                n.glass = Some(spec);
                 n.corner = Corner::Radius(addr.suggestions_radius);
                 // Takes the clicks that miss a row, so they never reach the field.
                 n.sense |= Sense::CLICK;
@@ -343,7 +356,11 @@ impl<M> AddressField<'_, M> {
     /// The idle look: buttons, and the domain (or the placeholder) centred on the field.
     fn idle(&mut self, ui: &mut Ui<M>, node: NodeId, url: &str, cell_w: f32, response: &Response) {
         let loading = self.progress.is_some();
-        let reload = if loading { (Icon::X, self.on_stop.take()) } else { (Icon::ArrowClockwise, self.on_reload.take()) };
+        let reload = if loading {
+            (Icon::X, self.on_stop.take())
+        } else {
+            (Icon::ArrowClockwise, self.on_reload.take())
+        };
         let mut left = 0;
         let mut right = 0;
         ui.with_parent(node, |ui| {
@@ -377,11 +394,7 @@ impl<M> AddressField<'_, M> {
         let addr_pad = ui.theme().theme.controls.text_field.address.padding_x;
         let side = side.max(addr_pad);
         let host = display_host(url).to_owned();
-        let label_w = if url.is_empty() {
-            0.0
-        } else {
-            editor::text_width(ui, &host, TextRole::Body)
-        };
+        let label_w = if url.is_empty() { 0.0 } else { editor::text_width(ui, &host, TextRole::Body) };
         let overflow = response.rect.w > 0.0 && label_w > response.rect.w - 2.0 * side;
         let (placeholder, not_secure) = (self.placeholder, self.not_secure);
         ui.with_parent(node, |ui| {
@@ -423,7 +436,8 @@ impl<M> AddressField<'_, M> {
                     if let Some(range) = not_secure {
                         let n = ui.add_node(&"warning");
                         let s = ui.style_mut(n);
-                        s.size = taffy::Size { width: Dimension::length(body), height: Dimension::length(body) };
+                        s.size =
+                            taffy::Size { width: Dimension::length(body), height: Dimension::length(body) };
                         s.flex_shrink = 0.0;
                         ui.paint(
                             n,
@@ -450,7 +464,13 @@ impl<M> AddressField<'_, M> {
 /// A one-line label of `range` that never shrinks.
 fn label<M>(ui: &mut Ui<M>, key: &'static str, range: (u32, u32), color: ColorRole) {
     let n = ui.add_node(&key);
-    let widget = crate::response::Label { text: range, role: TextRole::Body, color, emphasized: false, align: TextAlign::Start };
+    let widget = crate::response::Label {
+        text: range,
+        role: TextRole::Body,
+        color,
+        emphasized: false,
+        align: TextAlign::Start,
+    };
     ui.style_mut(n).flex_shrink = 0.0;
     drop(Builder::new(ui, n, widget));
 }

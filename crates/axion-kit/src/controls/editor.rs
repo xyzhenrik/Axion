@@ -270,8 +270,8 @@ impl History {
     /// Records `before` (the editor before a change of `kind` at `now`), unless it continues a
     /// run of the same kind within `pause` seconds. Keeps at most `limit` steps.
     pub fn record(&mut self, before: &Editor, kind: EditKind, now: f32, pause: f32, limit: usize) {
-        let continues = kind != EditKind::Other
-            && self.last.is_some_and(|(last, at)| last == kind && now - at <= pause);
+        let continues =
+            kind != EditKind::Other && self.last.is_some_and(|(last, at)| last == kind && now - at <= pause);
         if !continues {
             self.undo.push(before.clone());
             if self.undo.len() > limit {
@@ -408,7 +408,8 @@ impl EditKeys {
         if !chord.modifiers.shift {
             return None;
         }
-        let plain = Chord { modifiers: Modifiers { shift: false, ..chord.modifiers }, key: chord.key.clone() };
+        let plain =
+            Chord { modifiers: Modifiers { shift: false, ..chord.modifiers }, key: chord.key.clone() };
         lists[7..].iter().find(|(list, _)| list.contains(&plain)).map(|(_, action)| (*action, true))
     }
 }
@@ -478,7 +479,8 @@ pub fn preedit_of(key: KeyId) -> Option<Preedit> {
 
 /// The caret and selection anchor of the field `key` while it is edited.
 pub fn selection_of(key: KeyId) -> Option<(usize, Option<usize>)> {
-    SESSIONS.with(|s| s.borrow().iter().find(|x| x.key == key).map(|x| (x.editor.cursor(), x.editor.anchor())))
+    SESSIONS
+        .with(|s| s.borrow().iter().find(|x| x.key == key).map(|x| (x.editor.cursor(), x.editor.anchor())))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -551,8 +553,12 @@ pub(crate) fn field<M>(
     let state = ui.node_state(field);
     let was = state.slots[EDITING] > 0.0;
     state.slots[EDITING] = f32::from(u8::from(focused));
-    let mut out =
-        FieldEvents { focused, focus_gained: focused && !was, focus_lost: !focused && was, ..Default::default() };
+    let mut out = FieldEvents {
+        focused,
+        focus_gained: focused && !was,
+        focus_lost: !focused && was,
+        ..Default::default()
+    };
     if response.hovered {
         ui.set_cursor(CursorShape::Text);
     }
@@ -572,7 +578,8 @@ pub(crate) fn field<M>(
 
     let now = ui.time();
     let tokens = ui.theme().theme.controls.text_field.clone();
-    let mut s = take_session(key).unwrap_or_else(|| Session { key, editor: Editor::new(text), ..Session::default() });
+    let mut s =
+        take_session(key).unwrap_or_else(|| Session { key, editor: Editor::new(text), ..Session::default() });
     if s.editor.text() != text.as_str() {
         // The app changed the text: start over at the end.
         s.editor.set_text(text);
@@ -631,7 +638,13 @@ pub(crate) fn field<M>(
             if s.preedit.is_none() && s.editor.selection().is_some() {
                 let prev = s.editor.clone();
                 s.editor.delete_selection();
-                s.history.record(&prev, EditKind::Other, now, tokens.undo_group_pause, tokens.undo_limit as usize);
+                s.history.record(
+                    &prev,
+                    EditKind::Other,
+                    now,
+                    tokens.undo_group_pause,
+                    tokens.undo_limit as usize,
+                );
             }
             s.preedit = Some(Preedit { text: t.clone(), cursor: *c });
         }
@@ -740,6 +753,11 @@ pub(crate) fn field<M>(
         s.history.record(&prev, EditKind::Typing, now, tokens.undo_group_pause, tokens.undo_limit as usize);
     }
 
+    if s.editor.selection().is_none() {
+        // A selection that shrank to nothing is none (the next Shift motion starts afresh).
+        let cursor = s.editor.cursor();
+        s.editor.move_to(cursor, false);
+    }
     if s.editor.text() != text.as_str() {
         text.clear();
         text.push_str(s.editor.text());
@@ -837,7 +855,8 @@ struct Shown {
 impl Shown {
     /// Maps a byte index of the field's `original` text to one of the shown text.
     fn map(&self, original: &str, i: usize) -> usize {
-        let i = if self.bullet > 0 { original[..i.min(original.len())].chars().count() * self.bullet } else { i };
+        let i =
+            if self.bullet > 0 { original[..i.min(original.len())].chars().count() * self.bullet } else { i };
         match self.inserted {
             Some((at, len)) if i >= at => i + len,
             _ => i,
@@ -887,7 +906,11 @@ fn index_at_x<M>(ui: &mut Ui<M>, text: &str, cfg: &FieldConfig, x: f32) -> usize
     let bullet = cfg.bullet.to_string();
     let width = |ui: &mut Ui<M>, n: usize| -> f32 {
         let i = bounds[n];
-        if cfg.secure { text_width(ui, &bullet.repeat(n), cfg.role) } else { text_width(ui, &text[..i], cfg.role) }
+        if cfg.secure {
+            text_width(ui, &bullet.repeat(n), cfg.role)
+        } else {
+            text_width(ui, &text[..i], cfg.role)
+        }
     };
     // The first boundary at or past x, then the nearer of it and the one before.
     let (mut lo, mut hi) = (0, bounds.len() - 1);
@@ -923,7 +946,14 @@ struct Editing {
 
 /// Fills `area` with the selection, the text (or the placeholder), the composition underline
 /// and the caret.
-fn paint<M>(ui: &mut Ui<M>, area: NodeId, cfg: &FieldConfig, shown: &Shown, edit: Option<Editing>, text_w: f32) {
+fn paint<M>(
+    ui: &mut Ui<M>,
+    area: NodeId,
+    cfg: &FieldConfig,
+    shown: &Shown,
+    edit: Option<Editing>,
+    text_w: f32,
+) {
     let style = ui.theme().text_style(cfg.role);
     let tokens = ui.theme().theme.controls.text_field.clone();
     let dark = ui.theme().theme.scheme == axion_config::Scheme::Dark;

@@ -32,7 +32,11 @@ pub struct TextField<'a, M> {
 
 impl<M> Ui<M> {
     /// A text field editing `text`.
-    pub fn text_field<'a>(&mut self, key: impl IntoKey, text: &'a mut String) -> Builder<'_, M, TextField<'a, M>> {
+    pub fn text_field<'a>(
+        &mut self,
+        key: impl IntoKey,
+        text: &'a mut String,
+    ) -> Builder<'_, M, TextField<'a, M>> {
         field(self, key, text, false)
     }
 
@@ -56,8 +60,14 @@ fn field<'u, 'a, M>(
     let n = ui.node_mut(node);
     n.sense |= Sense::TEXT | Sense::DRAG;
     n.role = Role::TextInput;
-    let widget =
-        TextField { text, secure, placeholder: None, size: ControlSize::Medium, on_submit: None, on_change: None };
+    let widget = TextField {
+        text,
+        secure,
+        placeholder: None,
+        size: ControlSize::Medium,
+        on_submit: None,
+        on_change: None,
+    };
     Builder::new(ui, node, widget)
 }
 

@@ -94,7 +94,8 @@ impl<M> Widget<M> for SearchField<'_, M> {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
         let tokens = ui.theme().theme.controls.text_field.clone();
         let search = tokens.search.clone();
-        let height = if self.toolbar { ui.theme().layout.capsule_height } else { field_metrics(ui, self.size).0 };
+        let height =
+            if self.toolbar { ui.theme().layout.capsule_height } else { field_metrics(ui, self.size).0 };
         let style = ui.style_mut(node);
         style.flex_direction = FlexDirection::Row;
         style.align_items = AlignItems::CENTER;
@@ -120,7 +121,8 @@ impl<M> Widget<M> for SearchField<'_, M> {
         ui.with_parent(node, |ui| {
             let n = ui.add_node(&"magnifier");
             let s = ui.style_mut(n);
-            s.size = taffy::Size { width: Dimension::length(icon_size), height: Dimension::length(icon_size) };
+            s.size =
+                taffy::Size { width: Dimension::length(icon_size), height: Dimension::length(icon_size) };
             s.flex_shrink = 0.0;
             s.margin.right = taffy::LengthPercentageAuto::length(search.icon_gap);
             ui.paint(
@@ -190,7 +192,12 @@ pub(crate) fn clear_button<M>(ui: &mut Ui<M>, field: NodeId, search: &axion_conf
         ui.paint(n, PaintOp::Fill { color: fill, inset: 0.0 });
         ui.paint(
             n,
-            PaintOp::Icon { icon: Icon::X, weight: Weight::Bold, size: glyph, color: ColorRole::ContentBackground.into() },
+            PaintOp::Icon {
+                icon: Icon::X,
+                weight: Weight::Bold,
+                size: glyph,
+                color: ColorRole::ContentBackground.into(),
+            },
         );
         events.clicks > 0
     })
