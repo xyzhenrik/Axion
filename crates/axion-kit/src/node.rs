@@ -2,7 +2,7 @@
 //! paint ops and text they refer to. Everything is cleared (not freed) before each build, so a
 //! steady-state rebuild allocates nothing.
 
-use axion_glass::{Rect, Variant};
+use axion_glass::{Arrow, Rect, Variant};
 use axion_icons::{Icon, Weight};
 
 use crate::draw::Level;
@@ -241,6 +241,9 @@ pub(crate) struct Node {
     pub content_offset: [f32; 2],
     /// Glass bounce on click.
     pub bounce: bool,
+    /// A popover's arrow (pt; its `x` is the tip's offset from the node's left edge): part of
+    /// the surface's outline, glass or the Flat card alike.
+    pub arrow: Option<Arrow>,
     /// Absolute layout rect in pt (after layout).
     pub rect: Rect,
 }
@@ -275,6 +278,7 @@ impl Node {
             floating: None,
             content_offset: [0.0, 0.0],
             bounce: false,
+            arrow: None,
             rect: Rect::default(),
         }
     }

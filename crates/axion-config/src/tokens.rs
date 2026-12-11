@@ -500,6 +500,16 @@ tokens! {
         radius: f32 = 16.0,
         padding: f32 = 14.0,
         min_width: f32 = 220.0,
+        /// The arrow at the edge facing the anchor (Safari's popovers): width along the edge
+        /// and height past it.
+        arrow_width: f32 = 20.0,
+        arrow_height: f32 = 10.0,
+        /// Rounding of the arrow's tip and the fillet where it meets the edge.
+        arrow_tip_radius: f32 = 2.5,
+        arrow_base_radius: f32 = 4.0,
+        /// Space between the anchor and the arrow's tip (arrowless popovers keep
+        /// `layout.capsule_gap`).
+        arrow_gap: f32 = 2.0,
     }
 }
 

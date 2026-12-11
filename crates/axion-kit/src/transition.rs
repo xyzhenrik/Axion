@@ -5,7 +5,7 @@
 //! animates out and is dropped. Reduce Motion turns every transition into a cross-fade.
 
 use axion_anim::MotionToken;
-use axion_glass::{GlassContainer, GlassShape, Rect};
+use axion_glass::{Arrow, GlassContainer, GlassShape, Rect};
 
 use crate::draw::{DrawList, Prim};
 use crate::key::KeyId;
@@ -147,6 +147,14 @@ pub(crate) fn scale_rect(r: Rect, k: f32, cx: f32, cy: f32) -> Rect {
     Rect::new(cx + (r.x - cx) * k, cy + (r.y - cy) * k, r.w * k, r.h * k)
 }
 
+/// Scales an arrow (px) about `cx` like [`scale_rect`].
+pub(crate) fn scale_arrow(a: Arrow, k: f32, cx: f32) -> Arrow {
+    if k == 1.0 {
+        return a;
+    }
+    Arrow { x: cx + (a.x - cx) * k, ..a.scaled(k) }
+}
+
 /// Multiplies a colour's alpha.
 pub(crate) fn fade(mut c: [f32; 4], alpha: f32) -> [f32; 4] {
     c[3] *= alpha;
@@ -184,6 +192,13 @@ pub(crate) fn transform_prim(prim: Prim, alpha: f32, k: f32, cx: f32, cy: f32) -
             radius: radius * k,
             offset_y: offset_y * k,
             blur: blur * k,
+            color: fade(color, alpha),
+        },
+        Prim::Callout { rect, radius, arrow, paint, color } => Prim::Callout {
+            rect: s(rect),
+            radius: radius * k,
+            arrow: scale_arrow(arrow, k, cx),
+            paint: paint.scaled(k),
             color: fade(color, alpha),
         },
         Prim::PushClip { rect, radius } => Prim::PushClip { rect: s(rect), radius: radius * k },

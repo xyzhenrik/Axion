@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use crate::color::oklab_srgb;
 use crate::flip::{FlipState, LumaStats};
 use crate::params::GlassParams;
-use crate::shape::{ContainerId, Face, GlassScene, Rect, Variant, continuous_corner};
+use crate::shape::{ContainerId, Face, GlassScene, Rect, ShapeKind, Variant, continuous_corner};
 use crate::timer::GpuTimer;
 
 /// At most this many shapes merge in one container (the shader's union loop).
@@ -111,6 +111,7 @@ struct GpuShape {
     tint: [f32; 4],
     press: [f32; 4],
     misc: [f32; 4],
+    arrow: [f32; 4],
 }
 
 #[repr(C)]
@@ -578,15 +579,27 @@ impl Renderer {
                     [p.point[0], p.point[1], p.strength.clamp(0.0, 1.0), params.press_reach * min_half]
                 });
                 let [cx, cy] = outline.center();
+                let arrow = shape
+                    .arrow
+                    .filter(|a| a.is_visible() && matches!(shape.kind, ShapeKind::RoundedRect { .. }));
+                let (arrow_geo, arrow_radii) = arrow.map_or(([0.0; 4], [0.0; 2]), |a| a.gpu(outline));
                 packed.shapes.push(GpuShape {
                     center_half: [cx, cy, half[0], half[1]],
                     corner: [extent, exponent, size, lensing],
                     tint,
                     press,
-                    misc: [if shape.variant == Variant::Clear { 1.0 } else { 0.0 }, min_half, 0.0, 0.0],
+                    misc: [
+                        if shape.variant == Variant::Clear { 1.0 } else { 0.0 },
+                        min_half,
+                        arrow_radii[0],
+                        arrow_radii[1],
+                    ],
+                    arrow: arrow_geo,
                 });
-                union = union.union(&outline);
-                single = Some((outline, extent));
+                let covered = arrow.map_or(outline, |a| outline.union(&a.bounds(outline)));
+                union = union.union(&covered);
+                // An arrow pokes out of the rectangle: no ring-shaped copy for it.
+                single = if arrow.is_some() { None } else { Some((outline, extent)) };
                 size_max = size_max.max(size);
                 lensing_max = lensing_max.max(lensing);
             }
@@ -1140,7 +1153,7 @@ mod tests {
     #[test]
     fn gpu_structs_are_vec4_aligned() {
         assert_eq!(std::mem::size_of::<GpuGlobals>() % 16, 0);
-        assert_eq!(std::mem::size_of::<GpuShape>(), 80);
+        assert_eq!(std::mem::size_of::<GpuShape>(), 96);
         assert_eq!(std::mem::size_of::<GpuContainer>(), 80);
     }
 }
