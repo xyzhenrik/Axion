@@ -937,6 +937,56 @@ tokens! {
 }
 
 tokens! {
+    /// The Passwords window (Apple's Passwords app): a rounded sidebar column of category tiles,
+    /// the list of items and the details of the selected one.
+    PasswordsWindow {
+        /// The window's size when it opens, and the smallest it can be made.
+        width: f32 = 1040.0,
+        height: f32 = 680.0,
+        min_width: f32 = 760.0,
+        min_height: f32 = 460.0,
+        /// The sidebar column: its width, its distance to the window's edges and its corners.
+        sidebar_width: f32 = 248.0,
+        sidebar_inset: f32 = 8.0,
+        sidebar_radius: f32 = 16.0,
+        /// The row of the window buttons and the toolbars.
+        toolbar_height: f32 = 52.0,
+        /// The middle column (the list of items).
+        list_width: f32 = 300.0,
+        /// The list's header: room at its sides, above and below.
+        header_padding: f32 = 16.0,
+        /// A list row: its height, its site icon (and that icon's corner radius as a share of
+        /// it), the gap between icon and text, its room at the sides and its corners.
+        row_height: f32 = 52.0,
+        row_icon: f32 = 30.0,
+        icon_radius_share: f32 = 0.24,
+        row_gap: f32 = 10.0,
+        row_padding: f32 = 10.0,
+        row_radius: f32 = 8.0,
+        /// The category tiles: their height, the gap between them, the glyph circle, the corner
+        /// radius and the room inside.
+        tile_height: f32 = 66.0,
+        tile_gap: f32 = 8.0,
+        tile_icon: f32 = 26.0,
+        tile_radius: f32 = 12.0,
+        tile_padding: f32 = 8.0,
+        /// The tiles' fill (the label colour at this opacity) when not selected.
+        tile_fill: f32 = 0.06,
+        /// The details: the big site icon, the content's widest extent, the room around it and
+        /// between its cards.
+        detail_icon: f32 = 64.0,
+        detail_max_width: f32 = 560.0,
+        detail_padding: f32 = 24.0,
+        detail_gap: f32 = 16.0,
+        /// The lock screen's field and its glyph.
+        unlock_width: f32 = 260.0,
+        unlock_icon: f32 = 48.0,
+        /// Width of the value column of an edited row (its text field).
+        field_width: f32 = 300.0,
+    }
+}
+
+tokens! {
     /// How pointer input is read: what counts as a long press, a double click or a drag.
     Interaction {
         /// Seconds a press is held to count as a long press.
@@ -981,6 +1031,7 @@ tokens! {
         overview: Overview = Overview::default(),
         interaction: Interaction = Interaction::default(),
         settings: SettingsWindow = SettingsWindow::default(),
+        passwords: PasswordsWindow = PasswordsWindow::default(),
     }
 }
 
