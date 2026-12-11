@@ -20,5 +20,8 @@ tiny-skia = "0.12"
 tracing.workspace = true
 wgpu.workspace = true
 
+[dev-dependencies]
+toml = "1"
+
 [lints]
 workspace = true

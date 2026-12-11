@@ -65,17 +65,21 @@ tokens! {
         /// The one user-facing glass control, from clear (0) to tinted (1).
         amount: f32 = 0.5,
         /// Saturation the blurred backdrop is reduced to before tinting (no warm cast).
-        backdrop_saturation_light: f32 = 0.5,
+        backdrop_saturation_light: f32 = 0.4,
         backdrop_saturation_dark: f32 = 0.35,
+        /// Share of its chroma dark glass keeps at low lightness (any hue there reads as brown).
+        dark_low_chroma: f32 = 0.4,
         /// Neutral grey the backdrop is mixed towards.
         floor_light: Color = Color::rgb(0xF6F6F8),
         floor_dark: Color = Color::rgb(0x1E1E20),
         floor_weight_light: [f32; 3] = [0.35, 0.65, 0.92],
         floor_weight_dark: [f32; 3] = [0.30, 0.55, 0.88],
-        /// Added to the floor weight of menus (large glass, more opaque).
-        menu_floor_extra: f32 = 0.15,
+        /// Large glass (menus, sidebars) is more opaque: share of the remaining way to the floor.
+        large_opacity: f32 = 0.4,
+        /// Shorter side from which glass counts as large (band, shadow, opacity).
+        large_size: f32 = 120.0,
         /// Blur of regular glass (Gaussian sigma).
-        blur_sigma: f32 = 12.0,
+        blur_sigma: f32 = 10.0,
         /// Blur of clear glass (over media).
         clear_blur_sigma: f32 = 3.0,
         blur_scale: [f32; 3] = [0.7, 1.0, 1.3],
@@ -87,36 +91,48 @@ tokens! {
         /// Width of the refracting edge band of large panes and of small controls.
         band_large: f32 = 7.0,
         band_small: f32 = 4.0,
+        /// How much of the backdrop's lightness (never its hue) shows in the edge band.
+        band_reveal: f32 = 0.5,
+        /// Share of the sharp backdrop in the edge band (0 = all frosted).
+        edge_clarity: f32 = 0.75,
         /// Displacement at the outer edge as a share of the band width.
         refraction_strength: f32 = 0.5,
+        /// Index of refraction of the glass.
         ior: f32 = 1.5,
         /// Exponent of the squircle lens height profile.
         profile_exponent: f32 = 4.0,
-        /// Superellipse exponent of continuous corners.
-        corner_exponent: f32 = 5.0,
+        /// Smoothing of continuous corners (0 = circular, Apple about 0.6).
+        corner_smoothing: f32 = 0.6,
         /// Chromatic dispersion at the very edge (px); 0 is off.
         dispersion: f32 = 0.0,
         rim_width: f32 = 1.0,
-        /// Brightness added by the rim over the interior.
-        rim_brightness: f32 = 0.19,
+        /// Lightness the lit rim adds, on light and on dark glass.
+        rim_light: f32 = 0.35,
+        rim_dark: f32 = 0.22,
+        /// Broad highlight on the lit side of the edge band.
+        specular: f32 = 0.06,
         /// Direction of the fixed key light (degrees).
         light_angle: f32 = -50.0,
         /// The dark outer hairline outside the rim.
-        edge_width: f32 = 1.0,
+        edge_width: f32 = 0.5,
         edge_opacity_light: f32 = 0.12,
         edge_opacity_dark: f32 = 0.35,
-        shadow_large: Shadow = Shadow::new(4.0, 18.0, 0.18),
+        shadow_large: Shadow = Shadow::new(2.0, 16.0, 0.18),
         shadow_small: Shadow = Shadow::new(1.5, 8.0, 0.12),
-        /// Shadow strength factor over busy backdrops.
-        shadow_busy_scale: f32 = 1.4,
+        /// Extra shadow strength over busy backdrops.
+        shadow_busy_gain: f32 = 0.4,
         /// Shapes of one container merge within this distance.
         container_spacing: f32 = 10.0,
-        /// The light that appears inside pressed glass.
-        press_glow_opacity: f32 = 0.18,
-        press_glow_radius: f32 = 48.0,
-        /// Backdrop luminance at which small glass flips between light and dark.
-        flip_luminance: f32 = 0.5,
-        flip_hysteresis: f32 = 0.08,
+        /// The light that appears inside pressed glass: lightness lift, and its reach as a
+        /// multiple of the pressed shape's shorter half side.
+        press_glow_opacity: f32 = 0.25,
+        press_glow_reach: f32 = 1.6,
+        /// Width of the border of Increase Contrast and Show Borders.
+        contrast_border_width: f32 = 1.0,
+        /// Backdrop lightness (OKLab) below which small glass turns dark, and above which it
+        /// turns light again.
+        flip_dark_below: f32 = 0.45,
+        flip_light_above: f32 = 0.6,
     }
 }
 

@@ -3,18 +3,26 @@
 //! ```text
 //! cargo run -p axion-kit --example gallery -- --page NAME [--dark] [--flat]
 //!     [--reduce-transparency] [--increase-contrast] [--scale 2] [--size 900x600]
-//!     [--dump] [--capture out.png] [--bench N]
+//!     [--variant NAME] [--dump] [--capture out.png] [--bench N]
+//!     [--capture-sequence DIR [--frames N]]
 //! cargo run -p axion-kit --example gallery -- --list
 //! ```
 //!
 //! `--capture` renders headless with `axion-compositor`'s kit compositor (pick the GPU with
 //! `AXION_GPU=high|low|<adapter name>`). `--bench N` then draws N more frames, each with every
-//! glass backdrop recaptured, and prints p50/p99 GPU times.
+//! glass backdrop recaptured, and prints p50/p99 GPU times. `--capture-sequence DIR` writes the
+//! first `--frames` frames (120 Hz) as `DIR/frame-NNNN.png`, to measure animations.
 //!
-//! Adding a page (Phase C): put `pub fn page(ui: &mut Ui<Msg>, state: &mut State)` in its own
-//! file next to this one, add `mod that_file;` and one line to [`PAGES`].
+//! Every control package has its page file (`page`, `script` and its own `PageState`).
 
+mod buttons;
+mod choice;
+mod containers;
+mod floating;
+mod legibility;
 mod render;
+mod text;
+mod values;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -37,14 +45,36 @@ pub enum Msg {
 
 /// State the pages bind to (`&mut` bindings write here).
 #[derive(Debug, Default)]
+#[allow(dead_code)]
 pub struct State {
     pub clicks: u32,
+    /// `--variant`: which state a page should show (an open menu, a hovered button).
+    pub variant: String,
+    pub buttons: buttons::PageState,
+    pub values: values::PageState,
+    pub choice: choice::PageState,
+    pub text: text::PageState,
+    pub floating: floating::PageState,
+    pub containers: containers::PageState,
 }
 
-type Page = fn(&mut Ui<Msg>, &mut State);
+type Build = fn(&mut Ui<Msg>, &mut State);
+type Script = fn(&mut Ui<Msg>, &mut State, usize);
 
-/// Name and builder of every page.
-const PAGES: &[(&str, Page)] = &[("empty", empty), ("render", render::page)];
+fn no_script(_ui: &mut Ui<Msg>, _state: &mut State, _frame: usize) {}
+
+/// Name, builder and script of every page.
+const PAGES: &[(&str, Build, Script)] = &[
+    ("empty", empty, no_script),
+    ("render", render::page, no_script),
+    ("legibility", legibility::page, legibility::script),
+    ("buttons", buttons::page, buttons::script),
+    ("values", values::page, values::script),
+    ("choice", choice::page, choice::script),
+    ("text", text::page, text::script),
+    ("floating", floating::page, floating::script),
+    ("containers", containers::page, containers::script),
+];
 
 /// The shell: a toolbar row of chrome glass over a plain content area.
 fn empty(ui: &mut Ui<Msg>, _state: &mut State) {
@@ -89,6 +119,9 @@ struct Args {
     capture: Option<PathBuf>,
     bench: usize,
     list: bool,
+    variant: String,
+    sequence: Option<PathBuf>,
+    frames: usize,
 }
 
 fn parse() -> Result<Args, String> {
@@ -104,6 +137,9 @@ fn parse() -> Result<Args, String> {
         capture: None,
         bench: 0,
         list: false,
+        variant: String::new(),
+        sequence: None,
+        frames: 90,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -129,6 +165,9 @@ fn parse() -> Result<Args, String> {
             "--capture" => args.capture = Some(value("--capture")?.into()),
             "--bench" => args.bench = value("--bench")?.parse().map_err(|e| format!("--bench: {e}"))?,
             "--list" => args.list = true,
+            "--variant" => args.variant = value("--variant")?,
+            "--capture-sequence" => args.sequence = Some(value("--capture-sequence")?.into()),
+            "--frames" => args.frames = value("--frames")?.parse().map_err(|e| format!("--frames: {e}"))?,
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -164,26 +203,91 @@ fn percentiles(values: &mut [f64]) -> (f64, f64) {
     (at(0.5), at(0.99))
 }
 
-/// Renders the list headless and writes a PNG; then checks that an unchanged list draws no
-/// frame, and benches when asked.
-fn capture(ui: &Ui<Msg>, text: &SharedText, out: &std::path::Path, bench: usize) -> Result<(), String> {
-    let gpu = HeadlessGpu::new().ok_or("no GPU adapter")?;
-    eprintln!("gallery: rendering on {}", gpu.name());
-    let mut compositor = KitCompositor::new(&gpu.device, &gpu.queue);
+fn save(compositor: &KitCompositor, out: &std::path::Path) -> Result<(), String> {
+    let (w, h, rgba) = compositor.read_back().ok_or("reading the frame back failed")?;
+    let picture = image::RgbaImage::from_raw(w, h, rgba).ok_or("bad frame size")?;
+    picture.save(out).map_err(|e| format!("writing {}: {e}", out.display()))
+}
+
+fn draw(compositor: &mut KitCompositor, ui: &Ui<Msg>, text: &SharedText) {
     let list = ui.draw_list();
     let params = glass_params(ui.theme(), list.scale);
     let frame = KitFrame { list, pages: &[], pages_changed: false, glass: Some(&params) };
-    compositor.render(frame, &mut text.borrow_mut()).ok_or("the first frame drew nothing")?;
-    // Small glass flips light/dark once its backdrop probe is back.
-    for _ in 0..8 {
-        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
-        if compositor.poll() {
-            compositor.render(frame, &mut text.borrow_mut());
+    compositor.render(frame, &mut text.borrow_mut());
+}
+
+/// A page being run: the `Ui`, its state and the clock.
+struct Run {
+    ui: Ui<Msg>,
+    state: State,
+    page: Build,
+    script: Script,
+    viewport: [f32; 2],
+    scale: f32,
+    frame: usize,
+}
+
+impl Run {
+    fn time(&self) -> f32 {
+        self.frame as f32 / 120.0
+    }
+
+    /// One 120 Hz frame.
+    fn step(&mut self) {
+        (self.script)(&mut self.ui, &mut self.state, self.frame);
+        let info = FrameInfo { viewport: self.viewport, scale: self.scale, time: self.time() };
+        let (page, state) = (self.page, &mut self.state);
+        self.ui.frame(info, |ui| page(ui, state));
+        for msg in self.ui.drain_messages() {
+            let Msg::Clicked(_) = msg;
+            self.state.clicks += 1;
+        }
+        self.frame += 1;
+    }
+
+    /// Takes the faces small glass flipped to, and rebuilds when one changed.
+    fn follow_glass(&mut self, compositor: &mut KitCompositor, gpu: &HeadlessGpu, text: &SharedText) {
+        for _ in 0..8 {
+            let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            if compositor.poll() {
+                if self.ui.sync_glass_faces(|key| compositor.glass_face(key.0)) {
+                    self.step();
+                }
+                draw(compositor, &self.ui, text);
+            }
         }
     }
-    let (w, h, rgba) = compositor.read_back().ok_or("reading the frame back failed")?;
-    let picture = image::RgbaImage::from_raw(w, h, rgba).ok_or("bad frame size")?;
-    picture.save(out).map_err(|e| format!("writing {}: {e}", out.display()))?;
+}
+
+fn sequence(run: &mut Run, text: &SharedText, dir: &std::path::Path, frames: usize) -> Result<(), String> {
+    let gpu = HeadlessGpu::new().ok_or("no GPU adapter")?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut compositor = KitCompositor::new(&gpu.device, &gpu.queue);
+    for n in 0..frames {
+        run.step();
+        draw(&mut compositor, &run.ui, text);
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        if compositor.poll() {
+            run.ui.sync_glass_faces(|key| compositor.glass_face(key.0));
+        }
+        save(&compositor, &dir.join(format!("frame-{n:04}.png")))?;
+    }
+    println!("wrote {frames} frames to {}", dir.display());
+    Ok(())
+}
+
+/// Renders the page headless and writes a PNG; then checks that an unchanged list draws no
+/// frame, and benches when asked.
+fn capture(run: &mut Run, text: &SharedText, out: &std::path::Path, bench: usize) -> Result<(), String> {
+    let gpu = HeadlessGpu::new().ok_or("no GPU adapter")?;
+    eprintln!("gallery: rendering on {}", gpu.name());
+    let mut compositor = KitCompositor::new(&gpu.device, &gpu.queue);
+    draw(&mut compositor, &run.ui, text);
+    run.follow_glass(&mut compositor, &gpu, text);
+    save(&compositor, out)?;
+    let list = run.ui.draw_list();
+    let params = glass_params(run.ui.theme(), list.scale);
+    let frame = KitFrame { list, pages: &[], pages_changed: false, glass: Some(&params) };
 
     // Idle: the same list again must not draw.
     let before = compositor.frames_rendered();
@@ -243,12 +347,12 @@ fn main() -> ExitCode {
         }
     };
     if args.list {
-        for (name, _) in PAGES {
+        for (name, ..) in PAGES {
             println!("{name}");
         }
         return ExitCode::SUCCESS;
     }
-    let Some(&(_, page)) = PAGES.iter().find(|(name, _)| *name == args.page) else {
+    let Some(&(_, page, script)) = PAGES.iter().find(|(name, ..)| *name == args.page) else {
         eprintln!("gallery: no page {:?} (try --list)", args.page);
         return ExitCode::from(2);
     };
@@ -264,31 +368,32 @@ fn main() -> ExitCode {
     text.borrow_mut().set_theme(&theme);
     let mut ui: Ui<Msg> = Ui::new(theme);
     ui.set_text_measure(Box::new(text.clone()));
-    let mut state = State::default();
+    let state = State { variant: args.variant.clone(), ..State::default() };
+    let mut run = Run { ui, state, page, script, viewport: args.size, scale: args.scale, frame: 0 };
 
-    // Build until everything has settled (entrance animations), at 120 Hz.
-    let mut time = 0.0;
-    let mut frames = 0;
+    if let Some(dir) = &args.sequence {
+        return match sequence(&mut run, &text, dir, args.frames) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("gallery: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
+    // Build until everything has settled (entrance animations); scripts get 30 frames at least.
     loop {
-        let info = FrameInfo { viewport: args.size, scale: args.scale, time };
-        ui.frame(info, |ui| page(ui, &mut state));
-        for msg in ui.drain_messages() {
-            let Msg::Clicked(_) = msg;
-            state.clicks += 1;
-        }
-        frames += 1;
-        time += 1.0 / 120.0;
-        if !ui.wants_frame(time) || frames >= 600 {
+        run.step();
+        if run.frame >= 600 || (run.frame >= 30 && !run.ui.wants_frame(run.time())) {
             break;
         }
     }
 
-    let list = ui.draw_list();
     if args.dump {
-        dump(list);
+        dump(run.ui.draw_list());
     }
     if let Some(out) = &args.capture {
-        if let Err(e) = capture(&ui, &text, out, args.bench) {
+        if let Err(e) = capture(&mut run, &text, out, args.bench) {
             eprintln!("gallery: {e}");
             return ExitCode::FAILURE;
         }

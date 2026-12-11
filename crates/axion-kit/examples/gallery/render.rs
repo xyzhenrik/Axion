@@ -76,7 +76,7 @@ pub fn page(ui: &mut Ui<Msg>, _state: &mut State) {
             ui.row("backdrop", |ui| {
                 for (i, color) in STRIPES.iter().enumerate() {
                     let stripe = ui.element(("stripe", i as u64)).width(56.0).height(96.0).node();
-                    ui.paint(stripe, PaintOp::Fill { color: *color, inset: 0.0 });
+                    ui.paint(stripe, PaintOp::Fill { color: (*color).into(), inset: 0.0 });
                 }
             })
             .corner(Corner::Radius(12.0))
@@ -95,8 +95,11 @@ pub fn page(ui: &mut Ui<Msg>, _state: &mut State) {
                     .align(Align::Center)
                     .vertical()
                     .node();
-                ui.paint(card, PaintOp::Shadow { offset_y: 4.0, blur: 18.0, color: [0.0, 0.0, 0.0, 0.25] });
-                let fill = ui.theme().color(ColorRole::WindowBackground);
+                ui.paint(
+                    card,
+                    PaintOp::Shadow { offset_y: 4.0, blur: 18.0, color: [0.0, 0.0, 0.0, 0.25].into() },
+                );
+                let fill = ColorRole::WindowBackground.into();
                 ui.paint(card, PaintOp::Fill { color: fill, inset: 0.0 });
 
                 ui.element("clipped")

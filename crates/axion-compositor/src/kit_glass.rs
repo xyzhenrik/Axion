@@ -1,10 +1,8 @@
 //! Glass parameters for the kit compositor from the kit theme: `[glass]` config tokens mapped
 //! onto `axion-glass`'s tokens, with the appearance, the Liquid Glass amount and accessibility.
 //!
-//! Only keys with the same meaning and the same default as the renderer's tuned token are
-//! mapped. Where the `[glass]` default and the renderer's tuned value still differ (backdrop
-//! saturation, blur σ, rim, dark edge width, large shadow, press glow, flip thresholds), the
-//! renderer's value is used until the two are reconciled.
+//! Every `[glass]` optics key reaches the renderer; the defaults of the two are the same.
+//! (`style`, `amount` and `container_spacing` are used by the theme and the kit.)
 
 use axion_config::{Color, Scheme};
 use axion_glass::{Accessibility, Appearance, GlassParams, GlassTokens, ShadowTokens};
@@ -14,14 +12,24 @@ fn rgb(c: Color) -> [u8; 3] {
     [c.r, c.g, c.b]
 }
 
+fn shadow(s: axion_config::Shadow) -> ShadowTokens {
+    // A CSS-style blur radius is two σ.
+    ShadowTokens { offset_y: s.offset_y, sigma: 0.5 * s.blur, opacity: s.opacity }
+}
+
 /// `axion-glass` tokens from the `[glass]` config section.
 pub fn glass_tokens(glass: &axion_config::Glass) -> GlassTokens {
-    let base = GlassTokens::default();
     GlassTokens {
         floor_light: rgb(glass.floor_light),
         floor_dark: rgb(glass.floor_dark),
         floor_weight_light: glass.floor_weight_light,
         floor_weight_dark: glass.floor_weight_dark,
+        large_opacity: glass.large_opacity,
+        band_reveal: glass.band_reveal,
+        backdrop_saturation_light: glass.backdrop_saturation_light,
+        backdrop_saturation_dark: glass.backdrop_saturation_dark,
+        dark_low_chroma: glass.dark_low_chroma,
+        blur_sigma: glass.blur_sigma,
         blur_scale: glass.blur_scale,
         clear_blur_sigma: glass.clear_blur_sigma,
         clear_dim: glass.clear_dim,
@@ -29,19 +37,29 @@ pub fn glass_tokens(glass: &axion_config::Glass) -> GlassTokens {
         band_large: glass.band_large,
         refraction: glass.refraction_strength,
         refraction_scale: glass.refraction_scale,
+        edge_clarity: glass.edge_clarity,
+        ior: glass.ior,
+        profile_exponent: glass.profile_exponent,
         dispersion: glass.dispersion,
+        rim_light: glass.rim_light,
+        rim_dark: glass.rim_dark,
         rim_width: glass.rim_width,
+        specular: glass.specular,
         key_light_deg: glass.light_angle,
         dark_edge_light: glass.edge_opacity_light,
         dark_edge_dark: glass.edge_opacity_dark,
+        dark_edge_width: glass.edge_width,
+        shadow_small: shadow(glass.shadow_small),
+        shadow_large: shadow(glass.shadow_large),
+        shadow_busy_gain: glass.shadow_busy_gain,
+        large_size: glass.large_size,
+        press_glow: glass.press_glow_opacity,
+        press_reach: glass.press_glow_reach,
+        border_width: glass.contrast_border_width,
         reduce_transparency_blur: glass.reduce_transparency_blur_scale,
-        shadow_small: ShadowTokens {
-            offset_y: glass.shadow_small.offset_y,
-            // A CSS-style blur radius is two σ.
-            sigma: 0.5 * glass.shadow_small.blur,
-            opacity: glass.shadow_small.opacity,
-        },
-        ..base
+        flip_dark_below: glass.flip_dark_below,
+        flip_light_above: glass.flip_light_above,
+        corner_smoothing: glass.corner_smoothing,
     }
 }
 
@@ -65,10 +83,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_match_the_renderer_where_mapped() {
-        let tokens = glass_tokens(&Config::default().glass);
-        let base = GlassTokens::default();
-        assert_eq!(tokens, base, "a mapped [glass] default differs from the renderer's token");
+    fn config_defaults_are_the_renderers() {
+        assert_eq!(glass_tokens(&Config::default().glass), GlassTokens::default());
+    }
+
+    /// Changing any optics key changes the renderer's tokens.
+    #[test]
+    fn every_optics_key_drives_the_renderer() {
+        let defaults = toml::Value::try_from(Config::default().glass).expect("serializes");
+        let base = glass_tokens(&Config::default().glass);
+        let elsewhere = ["style", "amount", "container_spacing"];
+        fn change(value: &mut toml::Value) {
+            match value {
+                toml::Value::Float(f) => *f += 0.25,
+                toml::Value::Integer(i) => *i += 1,
+                toml::Value::String(s) => *s = "#102030".into(),
+                toml::Value::Array(a) => a.iter_mut().for_each(change),
+                toml::Value::Table(t) => t.iter_mut().for_each(|(_, v)| change(v)),
+                other => panic!("unexpected value {other:?}"),
+            }
+        }
+        let table = defaults.as_table().expect("a table");
+        for key in table.keys().filter(|k| !elsewhere.contains(&k.as_str())) {
+            let mut changed = table.clone();
+            change(changed.get_mut(key).expect("key"));
+            let glass: axion_config::Glass = toml::Value::Table(changed).try_into().expect(key);
+            assert_ne!(glass_tokens(&glass), base, "glass.{key} does not reach the renderer");
+        }
     }
 
     #[test]

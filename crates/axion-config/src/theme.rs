@@ -362,7 +362,7 @@ impl Theme {
             amount,
             floor: if dark { optics.floor_dark } else { optics.floor_light },
             floor_weight,
-            menu_floor_weight: (floor_weight + optics.menu_floor_extra).min(1.0),
+            menu_floor_weight: (floor_weight + (1.0 - floor_weight) * optics.large_opacity).min(1.0),
             backdrop_saturation: if dark {
                 optics.backdrop_saturation_dark
             } else {
@@ -413,7 +413,7 @@ mod tests {
             let l = resolve(&config, Scheme::Light, amount, &none).glass;
             let d = resolve(&config, Scheme::Dark, amount, &none).glass;
             assert!(near(l.floor_weight, light) && near(d.floor_weight, dark), "{amount}");
-            assert!(near(l.blur_sigma, 12.0 * blur) && near(l.refraction_scale, refraction), "{amount}");
+            assert!(near(l.blur_sigma, 10.0 * blur) && near(l.refraction_scale, refraction), "{amount}");
         }
         assert!(near(resolve(&config, Scheme::Light, 7.0, &none).glass.amount, 1.0));
         assert!(near(resolve(&config, Scheme::Light, f32::NAN, &none).glass.amount, 0.5));
@@ -424,7 +424,7 @@ mod tests {
         let config = Config::default();
         let reduced = Accessibility { reduce_transparency: true, ..Default::default() };
         let t = resolve(&config, Scheme::Light, 0.0, &reduced);
-        assert!(near(t.glass.amount, 1.0) && near(t.glass.blur_sigma, 12.0 * 1.3 * 1.5));
+        assert!(near(t.glass.amount, 1.0) && near(t.glass.blur_sigma, 10.0 * 1.3 * 1.5));
         assert!(t.border.is_none());
         let contrast = Accessibility { increase_contrast: true, ..Default::default() };
         let t = resolve(&config, Scheme::Dark, 0.0, &contrast);
@@ -503,7 +503,7 @@ mod tests {
             // §3.6 menus, §3.7 popovers, §3.8 sheets and alerts, §3.9 tooltips
             "controls.menu.font_size controls.menu.row_height controls.menu.highlight_height",
             "controls.menu.highlight_inset controls.menu.highlight_radius controls.menu.separator_width",
-            "controls.menu.separator_margin glass.menu_floor_extra controls.popover.radius",
+            "controls.menu.separator_margin glass.large_opacity controls.popover.radius",
             "controls.popover.padding controls.popover.min_width controls.sheet.radius controls.sheet.inset",
             "controls.alert.width controls.alert.radius controls.alert.text_inset",
             "controls.alert.button_inset controls.alert.button_height controls.alert.button_gap",

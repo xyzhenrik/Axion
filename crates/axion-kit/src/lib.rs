@@ -22,6 +22,7 @@
 //!   `axion-compositor`'s `kit` module draws the list.
 
 pub mod atlas;
+pub mod controls;
 pub mod draw;
 mod focus;
 pub mod icons;
@@ -47,7 +48,7 @@ pub use icons::IconCache;
 pub use input::{Drag, Events, InputEvent, PointerButton};
 pub use key::{IntoKey, KeyHasher, KeyId};
 pub use layout::{EstimateMeasure, TextMeasure};
-pub use node::{Corner, GlassSpec, NodeId, PaintOp, Role, Sense, TextAlign};
+pub use node::{Corner, GlassSpec, Ink, NodeId, PaintOp, Role, Sense, TextAlign};
 pub use response::{
     Align, Builder, Container, Element, IconSize, IconWidget, Justify, Label, Response, Widget,
 };
@@ -55,7 +56,7 @@ pub use store::{StateStore, WidgetState};
 pub use text::{PlacedText, SharedText, TextBuffers, TextEngine, TextHandle};
 pub use theme::{ColorRole, ControlSize, KitTheme, TextRole, Tuning, motion_table, rgba};
 pub use transition::Transition;
-pub use ui::{FrameInfo, Ui, Violation};
+pub use ui::{Clipboard, CursorShape, FrameInfo, Ui, Violation};
 
 /// Builder methods that take raw numbers on purpose (layout in pt). Everything else takes
 /// tokens; the lint below enforces that in `axion-app`.

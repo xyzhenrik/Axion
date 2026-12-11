@@ -1,0 +1,1 @@
+//! Checkboxes. (WP-C2)

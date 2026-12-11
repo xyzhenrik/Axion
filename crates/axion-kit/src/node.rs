@@ -33,6 +33,9 @@ impl Sense {
     pub const DRAG: Sense = Sense(1 | 2 | 8);
     /// Gets scroll-wheel and touchpad scrolling.
     pub const SCROLL: Sense = Sense(1 | 16);
+    /// A text input: focusable and clickable, and the activate keys (Space, Enter) reach it as
+    /// keys instead of clicking it.
+    pub const TEXT: Sense = Sense(1 | 2 | 4 | 32);
 
     pub const fn contains(self, other: Sense) -> bool {
         self.0 & other.0 == other.0
@@ -85,14 +88,48 @@ impl Corner {
     }
 }
 
+/// A paint colour. A [`ColorRole`] is resolved when the draw list is made, against the surface
+/// it lands on: content on small glass that flipped light or dark takes the colours of that face
+/// (see [`crate::Ui::sync_glass_faces`]). A raw colour is drawn as given.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ink {
+    /// A theme colour with its alpha multiplied by the factor.
+    Role(ColorRole, f32),
+    /// Straight sRGB.
+    Rgba([f32; 4]),
+}
+
+impl Ink {
+    /// The ink at `opacity` times its own alpha.
+    pub fn opacity(self, opacity: f32) -> Ink {
+        match self {
+            Ink::Role(role, a) => Ink::Role(role, a * opacity),
+            Ink::Rgba([r, g, b, a]) => Ink::Rgba([r, g, b, a * opacity]),
+        }
+    }
+}
+
+impl From<ColorRole> for Ink {
+    fn from(role: ColorRole) -> Self {
+        Ink::Role(role, 1.0)
+    }
+}
+
+impl From<[f32; 4]> for Ink {
+    fn from(color: [f32; 4]) -> Self {
+        Ink::Rgba(color)
+    }
+}
+
 /// A node drawn as glass.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlassSpec {
     /// The glass level (1: toolbar and other chrome; 2: popovers, menus, sheets).
     pub level: u8,
     pub variant: Variant,
-    /// Accent tint (straight sRGB) and prominence.
-    pub tint: Option<([f32; 3], f32)>,
+    /// Tint (its alpha is ignored) and prominence. Flat mode mixes the fill toward it by the
+    /// prominence.
+    pub tint: Option<(Ink, f32)>,
     /// The solid fill used instead in Flat mode.
     pub flat: ColorRole,
 }
@@ -113,22 +150,22 @@ pub enum TextAlign {
     End,
 }
 
-/// One thing a node draws, relative to its box. Colours are straight sRGB; the node's opacity
+/// One thing a node draws, relative to its box. Colours are [`Ink`]s; the node's opacity
 /// is applied when the [`crate::DrawList`] is made.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PaintOp {
     /// Fills the node's outline, shrunk by `inset` (pt).
-    Fill { color: [f32; 4], inset: f32 },
+    Fill { color: Ink, inset: f32 },
     /// Strokes the outline (centred on it after shrinking by `inset`).
-    Stroke { color: [f32; 4], width: f32, inset: f32 },
+    Stroke { color: Ink, width: f32, inset: f32 },
     /// The node's text (see [`crate::Ui::label`]): a range of the arena's text.
-    Text { start: u32, end: u32, role: TextRole, emphasized: bool, color: [f32; 4], align: TextAlign },
+    Text { start: u32, end: u32, role: TextRole, emphasized: bool, color: Ink, align: TextAlign },
     /// An icon centred in the node, `size` pt square.
-    Icon { icon: Icon, weight: Weight, size: f32, color: [f32; 4] },
+    Icon { icon: Icon, weight: Weight, size: f32, color: Ink },
     /// An image registered with the compositor (favicons, thumbnails), filling the outline.
     Image { id: u64, opacity: f32 },
     /// A soft shadow under the outline.
-    Shadow { offset_y: f32, blur: f32, color: [f32; 4] },
+    Shadow { offset_y: f32, blur: f32, color: Ink },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -196,6 +233,8 @@ pub(crate) struct Node {
     pub animate_layout: bool,
     pub transition: Transition,
     pub dismissable: bool,
+    /// A press outside this dismissable layer dismisses it.
+    pub light_dismiss: bool,
     /// Laid out on its own at this window position (pt) instead of in its parent.
     pub floating: Option<[f32; 2]>,
     /// Children are shifted by this (scroll views).
@@ -232,6 +271,7 @@ impl Node {
             animate_layout: false,
             transition: Transition::None,
             dismissable: false,
+            light_dismiss: false,
             floating: None,
             content_offset: [0.0, 0.0],
             bounce: false,

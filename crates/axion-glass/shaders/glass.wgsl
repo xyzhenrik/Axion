@@ -14,11 +14,8 @@
 @group(0) @binding(6) var blurred: texture_2d<f32>;
 @group(0) @binding(7) var interior: texture_2d<f32>;
 
-// Snell refraction through the squircle bevel h(t) = (1 - (1 - t)^4)^(1/4).
-const ETA: f32 = 1.5;
-// refract_offset at the very edge (slope -> infinity): normalises the displacement so the outer
-// edge moves by exactly `refraction` x band.
-const EDGE_OFFSET: f32 = 1.1180340;
+// Snell refraction through the squircle bevel h(t) = (1 - (1 - t)^n)^(1/n), with the index of
+// refraction and n from `globals.lens`.
 // Tinted glass: the tint's lightness follows the glass's own lightness around this value.
 const TINT_FOLLOW_AT: f32 = 0.8;
 const TINT_FOLLOW: f32 = 0.2;
@@ -55,9 +52,9 @@ fn vs_interior(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
 }
 
 fn bevel_slope(t: f32) -> f32 {
-    let u = 1.0 - t;
-    let u3 = u * u * u;
-    return u3 * pow(max(1.0 - u3 * u, 1e-5), -0.75);
+    let n = globals.lens.y;
+    let u = max(1.0 - t, 1e-5);
+    return pow(u, n - 1.0) * pow(max(1.0 - pow(u, n), 1e-5), 1.0 / n - 1.0);
 }
 
 // Lateral travel (in units of glass thickness) of a vertical ray through a surface tilted by
@@ -201,8 +198,11 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
     let crisp = 1.0 - t;
     var col: vec3f;
     if t < 1.0 {
-        let reach = globals.optics.z * band * lensing / EDGE_OFFSET;
-        let q = p + n * (reach * refract_offset(bevel_slope(t), ETA));
+        // refract_offset at the very edge (slope -> infinity) is sqrt(eta² - 1): normalised, so
+        // the outer edge moves by exactly `refraction` x band.
+        let eta = globals.lens.x;
+        let reach = globals.optics.z * band * lensing / sqrt(eta * eta - 1.0);
+        let q = p + n * (reach * refract_offset(bevel_slope(t), eta));
         var sharp_c: vec3f;
         let disp = globals.optics2.x * crisp * lensing;
         if disp > 0.01 {

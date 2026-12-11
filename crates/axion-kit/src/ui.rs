@@ -10,10 +10,10 @@ use axion_glass::Rect;
 
 use axion_icons::{Icon, Weight};
 
-use crate::draw::{DrawList, Emitter};
+use crate::draw::{DrawList, Emitter, Level};
 use crate::focus::{FocusEntry, KitKeys};
 use crate::input::{Events, InputEvent, InputState};
-use crate::key::{AutoKey, IntoKey, KeyId};
+use crate::key::{AutoKey, IntoKey, KeyId, KeyMap};
 use crate::layout::{EstimateMeasure, LayoutEngine, TextMeasure};
 use crate::node::{Arena, NIL, Node, NodeId, PaintOp};
 use crate::response::{Builder, Container, Element, IconSize, IconWidget, Label};
@@ -42,6 +42,40 @@ pub enum Violation {
     DuplicateKey(KeyId),
 }
 
+/// The pointer shape the widget under the pointer asks for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CursorShape {
+    #[default]
+    Default,
+    /// A link.
+    Pointer,
+    /// An I-beam over text.
+    Text,
+    Grab,
+    Grabbing,
+    ResizeColumn,
+    ResizeRow,
+}
+
+/// The system clipboard, as the app provides it ([`Ui::set_clipboard`]). Without one the kit
+/// keeps what was copied to itself.
+pub trait Clipboard {
+    fn read(&mut self) -> Option<String>;
+    fn write(&mut self, text: &str);
+}
+
+#[derive(Default)]
+struct LocalClipboard(Option<String>);
+
+impl Clipboard for LocalClipboard {
+    fn read(&mut self) -> Option<String> {
+        self.0.clone()
+    }
+    fn write(&mut self, text: &str) {
+        self.0 = Some(text.to_owned());
+    }
+}
+
 /// The builder context; `M` is the screen's message type.
 pub struct Ui<M = ()> {
     pub(crate) theme: KitTheme,
@@ -68,6 +102,11 @@ pub struct Ui<M = ()> {
     strict: bool,
     deferred: Vec<(u32, crate::draw::Ctx)>,
     scratch_keys: Vec<KeyId>,
+    /// Light (true) or dark face of small glass containers, from the compositor's probe.
+    faces: KeyMap<bool>,
+    cursor: CursorShape,
+    ime_area: Option<Rect>,
+    clipboard: Box<dyn Clipboard>,
 }
 
 impl<M> Ui<M> {
@@ -97,6 +136,10 @@ impl<M> Ui<M> {
             strict: cfg!(debug_assertions),
             deferred: Vec::new(),
             scratch_keys: Vec::new(),
+            faces: KeyMap::default(),
+            cursor: CursorShape::Default,
+            ime_area: None,
+            clipboard: Box::new(LocalClipboard::default()),
         }
     }
 
@@ -112,6 +155,7 @@ impl<M> Ui<M> {
     pub fn set_theme(&mut self, theme: KitTheme) {
         self.tuning = theme.tuning;
         self.theme = theme;
+        self.faces.clear();
         self.invalidated = true;
     }
 
@@ -131,6 +175,28 @@ impl<M> Ui<M> {
     pub fn set_text_measure(&mut self, measure: Box<dyn TextMeasure>) {
         self.measure = measure;
         self.invalidated = true;
+    }
+
+    pub fn set_clipboard(&mut self, clipboard: Box<dyn Clipboard>) {
+        self.clipboard = clipboard;
+    }
+
+    /// Takes over the faces small glass is drawn with, so content on it contrasts: call it after
+    /// the compositor reports new probe results, with
+    /// `|key| compositor.glass_face(key.0)`. Returns true when one changed (then run a frame).
+    pub fn sync_glass_faces(&mut self, mut face_of: impl FnMut(KeyId) -> Option<bool>) -> bool {
+        let keys = &self.draw.layer(Level::CHROME).container_keys;
+        self.faces.retain(|key, _| keys.contains(key));
+        let mut changed = false;
+        for &key in keys {
+            if let Some(light) = face_of(key)
+                && self.faces.insert(key, light) != Some(light)
+            {
+                changed = true;
+            }
+        }
+        self.invalidated |= changed;
+        changed
     }
 
     /// Whether kit rule violations panic (default: in debug builds).
@@ -193,6 +259,8 @@ impl<M> Ui<M> {
         }
 
         // 3. Build.
+        self.cursor = CursorShape::Default;
+        self.ime_area = None;
         self.arena.clear();
         self.parents.clear();
         self.violations.clear();
@@ -228,6 +296,7 @@ impl<M> Ui<M> {
             viewport: info.viewport,
             violations: &mut self.violations,
             deferred: &mut self.deferred,
+            faces: &self.faces,
         };
         emitter.run();
         self.draw.frame = self.epoch;
@@ -273,6 +342,52 @@ impl<M> Ui<M> {
     /// Marks bound state as changed (bindings call this when they write).
     pub fn mark_changed(&mut self) {
         self.changed = true;
+    }
+
+    /// A widget used this key: keep it from the app's keymap.
+    pub fn consume_key(&mut self, chord: &Chord) {
+        self.input.unhandled.retain(|c| c != chord);
+    }
+
+    /// Asks for a pointer shape (call while building the hovered or dragged widget).
+    pub fn set_cursor(&mut self, cursor: CursorShape) {
+        self.cursor = cursor;
+    }
+
+    /// The pointer shape of the last frame, for the window.
+    pub fn cursor(&self) -> CursorShape {
+        self.cursor
+    }
+
+    /// Where the text caret is (pt): the focused text input sets it, the app places the IME
+    /// there and allows IME only while it is set.
+    pub fn set_ime_area(&mut self, area: Rect) {
+        self.ime_area = Some(area);
+    }
+
+    pub fn ime_area(&self) -> Option<Rect> {
+        self.ime_area
+    }
+
+    pub fn clipboard_text(&mut self) -> Option<String> {
+        self.clipboard.read()
+    }
+
+    pub fn set_clipboard_text(&mut self, text: &str) {
+        self.clipboard.write(text);
+    }
+
+    /// The size (pt) of `text` as a label of `role` would measure it (caret positions,
+    /// intrinsic widths).
+    pub fn measure_text(
+        &mut self,
+        text: &str,
+        role: TextRole,
+        emphasized: bool,
+        max_width: Option<f32>,
+    ) -> [f32; 2] {
+        let style = self.theme.text_style(role);
+        self.measure.measure(text, style, emphasized, max_width)
     }
 
     /// Keys no widget used (route them through the app's keymap).
@@ -610,7 +725,7 @@ impl<M> Ui<M> {
         layers.clear();
         for node in &self.arena.nodes {
             if node.dismissable {
-                layers.push(node.key);
+                layers.push((node.key, node.light_dismiss));
             }
             if !node.enabled || !node.sense.contains(crate::node::Sense::FOCUS) {
                 continue;
@@ -628,7 +743,8 @@ impl<M> Ui<M> {
             chain.push(FocusEntry {
                 key: node.key,
                 layer,
-                clickable: node.sense.contains(crate::node::Sense::CLICK),
+                clickable: node.sense.contains(crate::node::Sense::CLICK)
+                    && !node.sense.contains(crate::node::Sense::TEXT),
             });
         }
         if let Some(focus) = self.input.focus
@@ -750,7 +866,7 @@ mod tests {
     use axion_config::{Config, Scheme};
 
     use super::*;
-    use crate::draw::{Level, Prim};
+    use crate::draw::Prim;
     use crate::input::{Drag, PointerButton};
     use crate::node::Sense;
 
@@ -1258,5 +1374,134 @@ mod tests {
         ui.frame(info(0.15), screen);
         let w = ui.draw_list().layer(Level::CHROME).glass.shapes[0].rect.w;
         assert!(w > 80.0, "{w}");
+    }
+
+    fn glass_label(ui: &mut Ui<Msg>) {
+        ui.glass_container("bar", |ui| {
+            ui.element("a").width(80.0).height(36.0).capsule().glass(Level::CHROME).children(|ui| {
+                ui.label("A");
+            });
+            ui.element("go")
+                .width(80.0)
+                .height(36.0)
+                .capsule()
+                .glass(Level::CHROME)
+                .glass_tint(ColorRole::Accent)
+                .children(|ui| {
+                    ui.label("Go").color(ColorRole::OnAccent);
+                });
+        });
+        ui.label("outside");
+    }
+
+    fn text_colors(list: &DrawList) -> Vec<(String, [f32; 4])> {
+        list.prims()
+            .filter_map(|p| match p {
+                Prim::Text { text, color, .. } => Some((list.text(*text).to_owned(), *color)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn content_on_flipped_glass_takes_that_faces_colours() {
+        let config = Config::default();
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, Scheme::Dark));
+        let light = KitTheme::from_config(&config, Scheme::Light);
+        let dark_label = ui.theme().color(ColorRole::Label);
+        let on_accent = ui.theme().color(ColorRole::OnAccent);
+        let colour = |ui: &Ui<Msg>, name: &str| {
+            text_colors(ui.draw_list()).into_iter().find(|(t, _)| t == name).map(|(_, c)| c)
+        };
+        ui.frame(info(0.0), glass_label);
+        assert_eq!(colour(&ui, "A"), Some(dark_label), "before the probe: the appearance");
+
+        // The glass turned light (bright content under it).
+        assert!(ui.sync_glass_faces(|k| (k == key("bar")).then_some(true)));
+        assert!(ui.wants_frame(0.1));
+        ui.frame(info(0.1), glass_label);
+        assert_eq!(colour(&ui, "A"), Some(light.color(ColorRole::Label)));
+        assert_eq!(colour(&ui, "Go"), Some(on_accent), "on-accent never flips");
+        assert_eq!(colour(&ui, "outside"), Some(dark_label), "off the glass: the appearance");
+        assert!(ui.draw_list().layer(Level::CHROME).changed);
+        assert!(!ui.sync_glass_faces(|_| Some(true)), "unchanged");
+        // A missing probe result keeps the face; turning back restores the colours.
+        assert!(!ui.sync_glass_faces(|_| None));
+        assert!(ui.sync_glass_faces(|_| Some(false)));
+        ui.frame(info(0.2), glass_label);
+        assert_eq!(colour(&ui, "A"), Some(dark_label));
+    }
+
+    #[test]
+    fn flat_mode_keeps_the_tint_of_prominent_glass() {
+        let mut config = Config::default();
+        config.glass.style = axion_config::GlassStyle::Flat;
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, Scheme::Light));
+        ui.frame(info(0.0), glass_label);
+        let accent = ui.theme().color(ColorRole::Accent);
+        let plain = ui.theme().color(ColorRole::Fill2);
+        let fills: Vec<[f32; 4]> = ui
+            .draw_list()
+            .prims()
+            .filter_map(|p| match p {
+                Prim::Rect { color, .. } => Some(*color),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fills.len(), 2);
+        // Opaque: the translucent fill role over the window background.
+        let window = ui.theme().color(ColorRole::WindowBackground);
+        for i in 0..3 {
+            let want = window[i] + (plain[i] - window[i]) * plain[3];
+            assert!((fills[0][i] - want).abs() < 1e-5, "{:?}", fills[0]);
+        }
+        assert!((fills[0][3] - 1.0).abs() < 1e-5);
+        for (got, want) in fills[1].iter().zip([accent[0], accent[1], accent[2], 1.0]) {
+            assert!((got - want).abs() < 1e-5, "{:?}", fills[1]);
+        }
+    }
+
+    #[test]
+    fn a_press_outside_a_light_dismiss_layer_closes_it_and_does_nothing_else() {
+        fn screen(ui: &mut Ui<Msg>) {
+            ui.element("under").width(100.0).height(40.0).on_click(Msg::A);
+            ui.column("menu", |ui| {
+                ui.element("item").width(100.0).height(20.0).on_click(Msg::B);
+            })
+            .at([200.0, 0.0])
+            .light_dismiss()
+            .on_dismiss(Msg::Close);
+        }
+        let mut ui = ui();
+        ui.frame(info(0.0), screen);
+        click_at(&mut ui, [250.0, 10.0]);
+        ui.frame(info(0.1), screen);
+        assert_eq!(messages(&mut ui), [Msg::B], "inside");
+        click_at(&mut ui, [50.0, 10.0]);
+        ui.frame(info(0.2), screen);
+        assert_eq!(messages(&mut ui), [Msg::Close], "outside: closed, the button not clicked");
+    }
+
+    #[test]
+    fn text_inputs_get_space_and_enter_as_keys() {
+        let mut ui = ui();
+        let mut seen = Vec::new();
+        let mut run = |ui: &mut Ui<Msg>, time: f32| {
+            ui.frame(info(time), |ui| {
+                let r = ui.element("field").width(100.0).height(20.0).sense(Sense::TEXT).response();
+                seen.extend(r.events.keys.iter().cloned());
+                assert!(!r.clicked() || !r.events.activated);
+                for k in &r.events.keys {
+                    ui.consume_key(k);
+                }
+            });
+        };
+        run(&mut ui, 0.0);
+        ui.push_input(InputEvent::Key { chord: chord("Tab"), pressed: true });
+        run(&mut ui, 0.1);
+        ui.push_input(InputEvent::Key { chord: chord("Enter"), pressed: true });
+        run(&mut ui, 0.2);
+        assert_eq!(seen, [chord("Enter")]);
+        assert_eq!(ui.drain_unhandled_keys().count(), 0, "consumed");
     }
 }

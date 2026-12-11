@@ -81,7 +81,8 @@ ui.button("groups").icon(Icon::CaretDown).menu(|m| {
 });
 ```
 
-`button`, `toggle`, `slider` and `menu` are the controls from Phase C of the plan. The core
+`button`, `toggle`, `slider` and `menu` are the controls from Phase C of the plan
+(`src/controls/`, shared helpers in `controls/common.rs`). The core
 they are built on is here already, and you can use it directly:
 
 ```rust
@@ -119,5 +120,8 @@ ui.row("toolbar", |ui| {
   the compositor share: `ui.set_text_measure(Box::new(text.clone()))` with a `SharedText`.
 - **Drawing** is `axion_compositor::kit::KitCompositor::render`: it draws only when something
   changed, and only the area that changed. An idle window draws nothing.
+- **Colours on glass:** small glass turns light or dark with what is behind it. Paint with a
+  `ColorRole` and the content follows; the app calls
+  `ui.sync_glass_faces(|key| compositor.glass_face(key.0))` after `compositor.poll()` said yes.
 - **Try it:** `cargo run -p axion-kit --example gallery -- --page render --capture out.png`
   (`--dark`, `--flat`, `--reduce-transparency`, `--bench 200`; `AXION_GPU=low` for the iGPU).

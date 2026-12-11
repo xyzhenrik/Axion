@@ -1,0 +1,1 @@
+//! Sliders. (WP-C2)

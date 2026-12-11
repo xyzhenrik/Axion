@@ -28,6 +28,8 @@ pub enum InputEvent {
     },
     /// Scroll distance in pt (positive y scrolls content up, like a touchpad swipe up).
     Scroll([f32; 2]),
+    /// The fingers left the touchpad (rubber bands spring back).
+    ScrollEnd,
     /// A key with the modifiers held (the same chords as `axion-config`'s keymap).
     Key {
         chord: Chord,
@@ -35,6 +37,12 @@ pub enum InputEvent {
     },
     /// Typed text (after the keyboard layout and IME).
     Text(String),
+    /// The IME's text in progress and the selection inside it (byte offsets); an empty text
+    /// ends the composition.
+    Preedit {
+        text: String,
+        cursor: Option<(usize, usize)>,
+    },
     Modifiers(Modifiers),
     /// The window became active or inactive.
     WindowFocused(bool),
@@ -67,6 +75,10 @@ pub struct Events {
     pub dismissed: bool,
     pub drag: Option<Drag>,
     pub scroll: [f32; 2],
+    /// A touchpad scroll gesture ended.
+    pub scroll_end: bool,
+    /// The IME composition changed (see [`InputEvent::Preedit`]).
+    pub preedit: Option<(String, Option<(usize, usize)>)>,
     /// Keys pressed while the widget had focus (not the ones the kit used itself).
     pub keys: Vec<Chord>,
     pub text: String,
@@ -89,6 +101,8 @@ pub(crate) struct Hit {
     pub parent: u32,
     /// Layer index: higher layers win.
     pub rank: u8,
+    /// The innermost dismissable layer this lies in (itself included), or [`KeyId::NONE`].
+    pub scope: KeyId,
 }
 
 impl Hit {
@@ -124,8 +138,9 @@ pub(crate) struct InputState {
     /// From the previous frame.
     pub hits: Vec<Hit>,
     pub focus_chain: Vec<FocusEntry>,
-    /// Dismissable layers in build order (the last is on top).
-    pub layers: Vec<KeyId>,
+    /// Dismissable layers in build order (the last is on top), and whether a press outside
+    /// dismisses it.
+    pub layers: Vec<(KeyId, bool)>,
     pub pending: Vec<(KeyId, Events)>,
     /// Hovered keys, innermost first.
     pub hover_chain: Vec<KeyId>,
@@ -223,6 +238,12 @@ impl InputState {
                         self.events_mut(focus).text.push_str(&text);
                     }
                 }
+                InputEvent::Preedit { text, cursor } => {
+                    if let Some(focus) = self.focus {
+                        self.events_mut(focus).preedit = Some((text, cursor));
+                    }
+                }
+                InputEvent::ScrollEnd => self.scroll_end(),
                 InputEvent::Modifiers(m) => self.modifiers = m,
                 InputEvent::WindowFocused(active) => {
                     self.window_active = active;
@@ -273,7 +294,14 @@ impl InputState {
     fn button_down(&mut self, button: PointerButton, now: f32) {
         let Some(p) = self.pointer else { return };
         self.focus_visible = false;
-        let Some(i) = self.hit_at(p) else {
+        let target = self.hit_at(p);
+        if let Some(&(layer, true)) = self.layers.last()
+            && target.is_none_or(|i| self.hits[i].scope != layer)
+        {
+            self.events_mut(layer).dismissed = true;
+            return;
+        }
+        let Some(i) = target else {
             self.set_focus(None);
             return;
         };
@@ -349,13 +377,29 @@ impl InputState {
         }
     }
 
+    fn scroll_end(&mut self) {
+        let Some(p) = self.pointer else { return };
+        let Some(mut i) = self.hit_at(p) else { return };
+        loop {
+            let hit = self.hits[i];
+            if hit.sense.contains(Sense::SCROLL) {
+                self.events_mut(hit.key).scroll_end = true;
+                return;
+            }
+            match hit.parent {
+                NIL => return,
+                parent => i = parent as usize,
+            }
+        }
+    }
+
     fn key(&mut self, chord: Chord, keys: &KitKeys) {
         if KitKeys::matches(&keys.next, &chord) {
             self.step_focus(true);
         } else if KitKeys::matches(&keys.previous, &chord) {
             self.step_focus(false);
         } else if KitKeys::matches(&keys.dismiss, &chord) {
-            if let Some(&layer) = self.layers.last() {
+            if let Some(&(layer, _)) = self.layers.last() {
                 self.events_mut(layer).dismissed = true;
             } else if self.focus.is_some() {
                 self.set_focus(None);
@@ -392,7 +436,7 @@ impl InputState {
 
     /// Tab / Shift-Tab: moves focus within the topmost dismissable layer (or the whole window).
     fn step_focus(&mut self, forward: bool) {
-        let trap = self.layers.last().copied();
+        let trap = self.layers.last().map(|&(key, _)| key);
         let in_scope = |f: &FocusEntry| trap.is_none_or(|t| f.layer == t);
         let count = self.focus_chain.iter().filter(|f| in_scope(f)).count();
         if count == 0 {

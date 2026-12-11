@@ -70,6 +70,9 @@ pub struct GlassTokens {
     pub refraction_scale: [f32; 3],
     /// How much of the sharp backdrop shows in the edge band (0 = all frosted).
     pub edge_clarity: f32,
+    /// Index of refraction and exponent of the squircle bevel profile.
+    pub ior: f32,
+    pub profile_exponent: f32,
     /// Chromatic dispersion at the very edge, px at scale 1 (0 = off).
     pub dispersion: f32,
     /// Bright rim: lift in OKLab lightness facing the light, and its width.
@@ -129,6 +132,8 @@ impl Default for GlassTokens {
             refraction: 0.5,
             refraction_scale: [1.0, 1.0, 0.6],
             edge_clarity: 0.75,
+            ior: 1.5,
+            profile_exponent: 4.0,
             dispersion: 0.0,
             rim_light: 0.35,
             rim_dark: 0.22,
@@ -186,6 +191,8 @@ pub struct GlassParams {
     /// Edge displacement as a fraction of the band.
     pub refraction: f32,
     pub edge_clarity: f32,
+    pub ior: f32,
+    pub profile_exponent: f32,
     pub dispersion: f32,
     pub rim_width: f32,
     pub specular: f32,
@@ -275,6 +282,9 @@ impl GlassParams {
             band_large: tokens.band_large * scale,
             refraction,
             edge_clarity: if reduce { 0.0 } else { tokens.edge_clarity },
+            // Below these the bevel has no refraction or no shape.
+            ior: tokens.ior.max(1.01),
+            profile_exponent: tokens.profile_exponent.max(1.5),
             dispersion: tokens.dispersion * scale,
             rim_width: tokens.rim_width * scale,
             specular: tokens.specular,

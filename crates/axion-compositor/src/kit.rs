@@ -1037,11 +1037,6 @@ impl KitCompositor {
                 && !layer.glass.is_empty()
             {
                 let index = (id.0 as usize).saturating_sub(1).min(self.pending.len() - 1);
-                if let Some(renderer) = self.glass.renderer() {
-                    for c in layer.glass.containers.iter().filter(|c| c.face == Face::Auto) {
-                        self.flips.push((c.id, renderer.flip(c.id)));
-                    }
-                }
                 if !self.glass_drawn[index] {
                     // Outside this frame's area: last frame's glass stays.
                     continue;
@@ -1084,6 +1079,12 @@ impl KitCompositor {
         }
         if let Some(timer) = &self.timer {
             timer.resolve(&mut encoder);
+        }
+        // The faces this frame was drawn with, for `poll` to compare. Collected after drawing:
+        // the first Liquid frame is what builds the renderer.
+        if liquid && let Some(renderer) = self.glass.renderer() {
+            let auto = layers.iter().flat_map(|l| &l.glass.containers).filter(|c| c.face == Face::Auto);
+            self.flips.extend(auto.map(|c| (c.id, renderer.flip(c.id))));
         }
         self.queue.submit([encoder.finish()]);
         self.glass.after_submit(&self.device);

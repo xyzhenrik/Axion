@@ -100,6 +100,7 @@ struct GpuGlobals {
     shadow_s: [f32; 4],
     shadow_l: [f32; 4],
     blur: [f32; 4],
+    lens: [f32; 4],
 }
 
 #[repr(C)]
@@ -788,6 +789,7 @@ impl Renderer {
                 params.dark_low_chroma,
             ],
             blur: [0.5, 0.5, if params.fast_interior { 1.0 } else { 0.0 }, params.band_reveal],
+            lens: [params.ior, params.profile_exponent, 0.0, 0.0],
         };
         queue.write_buffer(&slot.globals, 0, bytemuck::bytes_of(&globals));
         slot.shapes.write(device, queue, bytemuck::cast_slice(&packed.shapes));

@@ -23,8 +23,8 @@ use axion_glass::{Face, GlassContainer, GlassScene, GlassShape, LevelId, Rect, S
 use axion_icons::{Icon, Weight};
 
 use crate::input::Hit;
-use crate::key::KeyId;
-use crate::node::{Arena, Corner, NIL, PaintOp, TextAlign};
+use crate::key::{KeyId, KeyMap};
+use crate::node::{Arena, Corner, Ink, NIL, PaintOp, TextAlign};
 use crate::store::StateStore;
 use crate::theme::{ColorRole, KitTheme, TextRole, Tuning};
 use crate::transition::{GhostItem, Look, Transition, fade, scale_rect, transform_prim};
@@ -407,6 +407,10 @@ pub(crate) struct Ctx {
     clip: Rect,
     /// Translation of animate_layout ancestors (pt).
     delta: [f32; 2],
+    /// The face (light: true) of the glass this lies on; None: the appearance.
+    face: Option<bool>,
+    /// Innermost dismissable layer around.
+    scope: KeyId,
 }
 
 pub(crate) struct Emitter<'a> {
@@ -422,6 +426,8 @@ pub(crate) struct Emitter<'a> {
     pub viewport: [f32; 2],
     pub violations: &'a mut Vec<Violation>,
     pub deferred: &'a mut Vec<(u32, Ctx)>,
+    /// Faces of small glass containers.
+    pub faces: &'a KeyMap<bool>,
 }
 
 fn px(r: Rect, s: f32) -> Rect {
@@ -458,6 +464,8 @@ impl Emitter<'_> {
             hit_parent: NIL,
             clip: window,
             delta: [0.0, 0.0],
+            face: None,
+            scope: KeyId::NONE,
         };
         self.deferred.clear();
         self.node(0, root);
@@ -550,6 +558,16 @@ impl Emitter<'_> {
             ctx.owner
         };
 
+        // What is drawn on glass contrasts with the face that glass shows.
+        let (container_key, spacing) =
+            if ctx.container != KeyId::NONE { (ctx.container, ctx.spacing) } else { (key, 0.0) };
+        let face = match glass_level {
+            0 => ctx.face,
+            1 if self.theme.liquid() => self.faces.get(&container_key).copied(),
+            _ => None,
+        };
+        let scope = if node.dismissable { key } else { ctx.scope };
+
         let mut hit_parent = ctx.hit_parent;
         if node.enabled && node.sense.hits() {
             self.hits.push(Hit {
@@ -559,6 +577,7 @@ impl Emitter<'_> {
                 sense: node.sense,
                 parent: ctx.hit_parent,
                 rank: layer as u8,
+                scope,
             });
             hit_parent = (self.hits.len() - 1) as u32;
         }
@@ -572,12 +591,10 @@ impl Emitter<'_> {
             && let Some(glass) = node.glass
         {
             if self.theme.liquid() {
-                let (container_key, spacing) =
-                    if ctx.container != KeyId::NONE { (ctx.container, ctx.spacing) } else { (key, 0.0) };
-                let face = if glass_level == 1 { Face::Auto } else { Face::Appearance };
+                let glass_face = if glass_level == 1 { Face::Auto } else { Face::Appearance };
                 let l = self.draw.layer_mut(layer);
                 let container = l.container(container_key, || {
-                    GlassContainer::new(container_key.0, spacing * s).face(face)
+                    GlassContainer::new(container_key.0, spacing * s).face(glass_face)
                 });
                 let kind = match node.corner {
                     Corner::Square => ShapeKind::RoundedRect { radius: 0.0 },
@@ -587,15 +604,23 @@ impl Emitter<'_> {
                 };
                 let mut shape =
                     GlassShape::new(rect_px, kind, container).variant(glass.variant).lensing(shape_alpha);
-                if let Some((color, prominence)) = glass.tint {
-                    shape = shape.tint(color, prominence);
+                if let Some((ink, prominence)) = glass.tint {
+                    let [r, g, b, _] = self.theme.ink(ink, face);
+                    shape = shape.tint([r, g, b], prominence);
                 }
                 if press > 0.0 {
                     shape = shape.press([press_point[0] * s, press_point[1] * s], press);
                 }
                 l.push_glass(shape, owner);
             } else {
-                let color = fade(self.theme.color(glass.flat), shape_alpha);
+                // Opaque, so content on it stays readable over anything: a translucent fill
+                // role is composited over the window background.
+                let fill = self.theme.color(glass.flat);
+                let mut color = tinted_fill(self.theme.color(ColorRole::WindowBackground), fill, fill[3]);
+                if let Some((ink, prominence)) = glass.tint {
+                    color = tinted_fill(color, self.theme.ink(ink, None), prominence);
+                }
+                let color = fade(color, shape_alpha);
                 self.draw
                     .layer_mut(layer)
                     .push(Prim::Rect { rect: rect_px, radius: radius * s, color }, owner);
@@ -608,6 +633,8 @@ impl Emitter<'_> {
         }
 
         // What the node draws on it.
+        let theme = self.theme;
+        let paint = |ink: Ink, alpha: f32| fade(theme.ink(ink, face), alpha);
         for op in arena.ops(index) {
             let prim = match op {
                 PaintOp::Fill { color, inset } => {
@@ -615,7 +642,7 @@ impl Emitter<'_> {
                     Prim::Rect {
                         rect: px(r, s),
                         radius: node.corner.radius(r.w, r.h) * s,
-                        color: fade(color, content_alpha),
+                        color: paint(color, content_alpha),
                     }
                 }
                 PaintOp::Stroke { color, width, inset } => {
@@ -624,7 +651,7 @@ impl Emitter<'_> {
                         rect: px(r, s),
                         radius: node.corner.radius(r.w, r.h) * s,
                         width: width * xf.k * s,
-                        color: fade(color, content_alpha),
+                        color: paint(color, content_alpha),
                     }
                 }
                 PaintOp::Text { start, end, role, emphasized, color, align } => {
@@ -637,7 +664,7 @@ impl Emitter<'_> {
                         emphasized,
                         size: style.size * xf.k * s,
                         line_height: style.leading * xf.k * s,
-                        color: fade(color, content_alpha),
+                        color: paint(color, content_alpha),
                         align,
                     }
                 }
@@ -645,7 +672,7 @@ impl Emitter<'_> {
                     let side = size * xf.k;
                     let [cx, cy] = visual.center();
                     let r = Rect::new(cx - 0.5 * side, cy - 0.5 * side, side, side);
-                    Prim::Icon { rect: px(r, s), icon, weight, color: fade(color, content_alpha) }
+                    Prim::Icon { rect: px(r, s), icon, weight, color: paint(color, content_alpha) }
                 }
                 PaintOp::Image { id, opacity } => {
                     Prim::Image { rect: rect_px, radius: radius * s, id, opacity: opacity * content_alpha }
@@ -655,7 +682,7 @@ impl Emitter<'_> {
                     radius: radius * s,
                     offset_y: offset_y * xf.k * s,
                     blur: blur * xf.k * s,
-                    color: fade(color, content_alpha),
+                    color: paint(color, content_alpha),
                 },
             };
             self.draw.layer_mut(layer).push(prim, owner);
@@ -693,6 +720,8 @@ impl Emitter<'_> {
             hit_parent,
             clip,
             delta,
+            face,
+            scope,
         };
         if node.clip {
             for l in layer..LAYER_COUNT - 1 {
@@ -709,6 +738,7 @@ impl Emitter<'_> {
                     hit_parent: NIL,
                     clip: window,
                     delta: [0.0, 0.0],
+                    face: None,
                     ..child
                 };
                 self.deferred.push((c, float));
@@ -764,6 +794,18 @@ impl Emitter<'_> {
             }
         }
     }
+}
+
+/// `fill` mixed toward the opaque `tint` by `prominence` (premultiplied, so a translucent fill
+/// does not darken the tint): the Flat-mode stand-ins of glass.
+fn tinted_fill(fill: [f32; 4], tint: [f32; 4], prominence: f32) -> [f32; 4] {
+    let p = prominence.clamp(0.0, 1.0);
+    let alpha = fill[3] * (1.0 - p) + p;
+    if alpha <= 0.0 {
+        return fill;
+    }
+    let mix = |f: f32, t: f32| (f * fill[3] * (1.0 - p) + t * p) / alpha;
+    [mix(fill[0], tint[0]), mix(fill[1], tint[1]), mix(fill[2], tint[2]), alpha]
 }
 
 #[cfg(test)]

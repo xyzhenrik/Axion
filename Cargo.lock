@@ -686,6 +686,7 @@ dependencies = [
  "kurbo",
  "pollster",
  "tiny-skia 0.12.0",
+ "toml 1.1.8+spec-1.1.0",
  "tracing",
  "wgpu",
 ]

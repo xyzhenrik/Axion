@@ -92,7 +92,7 @@ pub struct Label {
 
 impl<M> Widget<M> for Label {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
-        let color = ui.theme().color(self.color);
+        let color = self.color.into();
         let text = ui.arena.text(self.text.0, self.text.1);
         let mut hash = crate::key::KeyHasher::default_hasher();
         hash.bytes(text.as_bytes());
@@ -147,7 +147,7 @@ impl<M> Widget<M> for IconWidget {
             IconSize::Body => theme.text_style(TextRole::Body).size,
             IconSize::Toolbar => theme.theme.controls.toolbar.glyph_size,
         };
-        let color = theme.color(self.color);
+        let color = self.color.into();
         let style = ui.style_mut(node);
         if style.size.width == Dimension::auto() {
             style.size.width = Dimension::length(size);
@@ -364,6 +364,16 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
         self
     }
 
+    /// Makes this a dismissable layer that a press outside it also dismisses (menus,
+    /// popovers; not sheets or alerts). The press that dismisses it does nothing else.
+    pub fn light_dismiss(self) -> Self {
+        let node = self.ui.node_mut(self.node);
+        node.dismissable = true;
+        node.light_dismiss = true;
+        node.sense |= Sense::HOVER;
+        self
+    }
+
     /// Bounces (`motion.bounce_click`) when clicked: glass controls.
     pub fn bounce(self) -> Self {
         self.ui.node_mut(self.node).bounce = true;
@@ -424,11 +434,11 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
         self
     }
 
-    /// Tints the glass with a colour (prominent buttons: the accent).
+    /// Tints the glass with a colour (prominent buttons: the accent). Call after
+    /// [`Builder::glass`]. Flat mode fills with the tint instead.
     pub fn glass_tint(self, color: ColorRole) -> Self {
-        let [r, g, b, _] = self.ui.theme().color(color);
         if let Some(glass) = &mut self.ui.node_mut(self.node).glass {
-            glass.tint = Some(([r, g, b], 1.0));
+            glass.tint = Some((color.into(), 1.0));
         }
         self
     }
@@ -449,7 +459,7 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
 
     /// Fills the outline.
     pub fn fill(self, color: ColorRole) -> Self {
-        let color = self.ui.theme().color(color);
+        let color = color.into();
         let node = self.node;
         self.ui.paint(node, PaintOp::Fill { color, inset: 0.0 });
         self

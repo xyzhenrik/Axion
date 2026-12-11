@@ -3,7 +3,11 @@
 //! ([`ControlSize`], [`TextRole`], [`ColorRole`]).
 
 use axion_anim::{Motion as AnimMotion, MotionTable, ReduceMotion};
-use axion_config::{Color, Config, FadeToken, Motion, Scheme, SizeToken, SpringToken, TextStyle, Theme};
+use axion_config::{
+    Color, Config, FadeToken, Layout, Motion, Scheme, SizeToken, SpringToken, SystemColors, TextStyle, Theme,
+};
+
+use crate::node::Ink;
 
 /// The five control sizes of spec §3.1 (mini to medium are rounded rectangles, large and extra
 /// large capsules).
@@ -105,6 +109,10 @@ pub struct KitTheme {
     pub destructive: Color,
     /// Interaction timings (`controls.interaction`); [`crate::Ui`] takes them with the theme.
     pub tuning: Tuning,
+    /// Window chrome geometry (`[layout]`: toolbar, capsules, sidebar, window buttons).
+    pub layout: Layout,
+    /// The colours of the other scheme: content on glass that flipped against the appearance.
+    pub flipped: SystemColors,
 }
 
 impl KitTheme {
@@ -124,6 +132,11 @@ impl KitTheme {
         }
         kit.destructive = config.appearance.destructive;
         kit.tuning = Tuning::from_config(config);
+        kit.layout = config.layout.clone();
+        kit.flipped = match scheme {
+            Scheme::Light => config.theme.dark,
+            Scheme::Dark => config.theme.light,
+        };
         kit
     }
 
@@ -131,7 +144,9 @@ impl KitTheme {
     pub fn new(theme: Theme) -> Self {
         let motion = motion_table(&theme.motion, theme.reduce_motion);
         let destructive = theme.colors.hues.red;
-        Self { theme, motion, text_scale: 1.0, destructive, tuning: Tuning::default() }
+        let flipped = theme.colors;
+        let layout = Layout::default();
+        Self { theme, motion, text_scale: 1.0, destructive, tuning: Tuning::default(), layout, flipped }
     }
 
     /// Whether glass is drawn as glass (false: Flat mode, no glass layers at all).
@@ -180,7 +195,18 @@ impl KitTheme {
 
     /// Straight sRGB in 0–1.
     pub fn color(&self, role: ColorRole) -> [f32; 4] {
-        let c = &self.theme.colors;
+        self.color_on(role, None)
+    }
+
+    /// The colour on a surface showing the light (`Some(true)`) or dark face; `None` follows
+    /// the appearance. Accent, on-accent and destructive stay.
+    pub fn color_on(&self, role: ColorRole, face: Option<bool>) -> [f32; 4] {
+        let appearance_light = self.theme.scheme == Scheme::Light;
+        let c = if face.is_some_and(|light| light != appearance_light) {
+            &self.flipped
+        } else {
+            &self.theme.colors
+        };
         rgba(match role {
             ColorRole::Label => c.label,
             ColorRole::SecondaryLabel => c.secondary_label,
@@ -196,9 +222,22 @@ impl KitTheme {
             ColorRole::GroupedBox => c.grouped_box,
             ColorRole::SidebarBackground => c.sidebar_background,
             ColorRole::Accent => self.theme.accent,
-            ColorRole::OnAccent => c.on_accent,
+            ColorRole::OnAccent => self.theme.colors.on_accent,
             ColorRole::Destructive => self.destructive,
         })
+    }
+}
+
+impl KitTheme {
+    /// Resolves a paint colour for a surface face (see [`KitTheme::color_on`]).
+    pub fn ink(&self, ink: Ink, face: Option<bool>) -> [f32; 4] {
+        match ink {
+            Ink::Rgba(color) => color,
+            Ink::Role(role, opacity) => {
+                let [r, g, b, a] = self.color_on(role, face);
+                [r, g, b, a * opacity]
+            }
+        }
     }
 }
 
