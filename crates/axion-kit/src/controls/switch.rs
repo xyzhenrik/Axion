@@ -1,1 +1,265 @@
-//! Switches. (WP-C2)
+//! Switches (spec §3.3), plus the knob that switches and sliders share.
+//!
+//! ```ignore
+//! ui.switch("wifi", &mut settings.wifi);
+//! ui.switch("dark", &mut dark).control_size(ControlSize::Mini).on_change(Msg::Theme);
+//! ```
+//!
+//! The track is a capsule: `quaternaryLabel` off, the accent on (grey in an inactive window),
+//! cross-faded with a smoothstep of the knob position. The knob is a white horizontal capsule.
+//! Pressed, it turns into clear glass and swells (`controls.switch.press_scale_x/_y`,
+//! `motion.knob_lift`), showing the track refracted through it; dragging moves it with the
+//! pointer at that fixed size (the glass never stretches with speed). On release it settles with
+//! `motion.toggle`. A click, Space or Enter toggles; Left and Right turn it off and on. Flat
+//! mode keeps the white knob (it still swells); Reduce Motion turns only the material.
+
+use axion_anim::MotionToken;
+use axion_config::{Chord, Key, Shadow, SwitchSize};
+use taffy::{Dimension, LengthPercentageAuto, Position};
+
+use crate::controls::common::interaction;
+use crate::draw::MAX_GLASS_LEVEL;
+use crate::key::{IntoKey, KeyId};
+use crate::node::{Corner, GlassSpec, Ink, NIL, NodeId, PaintOp, Role, Sense};
+use crate::response::{Builder, Response, Widget};
+use crate::theme::{ColorRole, ControlSize, rgba};
+use crate::ui::Ui;
+
+/// A switch bound to a `bool` (see [`Ui::switch`]).
+pub struct Switch<'a, M> {
+    value: &'a mut bool,
+    size: ControlSize,
+    on_change: Option<M>,
+}
+
+impl<M> Ui<M> {
+    /// A switch that flips `value`. Regular size; `.control_size(..)` picks mini (mini and
+    /// small) or large (large and extra large).
+    pub fn switch<'a>(&mut self, key: impl IntoKey, value: &'a mut bool) -> Builder<'_, M, Switch<'a, M>> {
+        let node = self.add_node(&key);
+        let n = self.node_mut(node);
+        n.sense |= Sense::DRAG | Sense::FOCUS;
+        n.role = Role::Toggle;
+        n.corner = Corner::Capsule;
+        Builder::new(self, node, Switch { value, size: ControlSize::Medium, on_change: None })
+    }
+}
+
+impl<M> Builder<'_, M, Switch<'_, M>> {
+    /// Mini (mini, small), regular (medium) or large (large, extra large).
+    pub fn control_size(mut self, size: ControlSize) -> Self {
+        self.widget_mut().size = size;
+        self
+    }
+
+    /// Pushes `msg` when the user flips the switch.
+    pub fn on_change(mut self, msg: M) -> Self {
+        self.widget_mut().on_change = Some(msg);
+        self
+    }
+}
+
+fn track_size(tokens: &axion_config::Switch, size: ControlSize) -> SwitchSize {
+    match size {
+        ControlSize::Mini | ControlSize::Small => tokens.mini,
+        ControlSize::Medium => tokens.regular,
+        ControlSize::Large | ControlSize::ExtraLarge => tokens.large,
+    }
+}
+
+impl<M> Widget<M> for Switch<'_, M> {
+    fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
+        let tokens = ui.theme().theme.controls.switch.clone();
+        let size = track_size(&tokens, self.size);
+        let style = ui.style_mut(node);
+        style.size.width = Dimension::length(size.width);
+        style.size.height = Dimension::length(size.height);
+        style.flex_shrink = 0.0;
+        // The containing block of the knob.
+        style.position = Position::Relative;
+        let margin = size.margin();
+        let travel = (size.width - size.knob_width - 2.0 * margin).max(f32::EPSILON);
+
+        let key = response.key;
+        let held = held(ui, key);
+        let state = ui.node_state(node);
+        if state.is_new() {
+            state.value.set(f32::from(u8::from(*self.value)));
+        }
+        if !held {
+            state.slots[DRAGGING] = 0.0;
+        }
+        let mut on = *self.value;
+        let events = &response.events;
+        if events.pressed {
+            state.slots[DRAG_FROM] = state.value.value();
+        }
+        if let Some(drag) = events.drag
+            && drag.active
+        {
+            let pos = (state.slots[DRAG_FROM] + (drag.pos[0] - drag.start[0]) / travel).clamp(0.0, 1.0);
+            state.value.set(pos);
+            state.slots[DRAGGING] = 1.0;
+            if drag.released {
+                // Past `drag_tracking` of the way towards the other side flips it.
+                on = if on { pos > 1.0 - tokens.drag_tracking } else { pos >= tokens.drag_tracking };
+                state.slots[DRAGGING] = 0.0;
+            }
+        }
+        let dragging = state.slots[DRAGGING] > 0.0;
+        if response.clicked() {
+            on = !on;
+        }
+        for chord in &events.keys {
+            match plain_key(chord) {
+                Some("Left") => on = false,
+                Some("Right") => on = true,
+                _ => continue,
+            }
+            ui.consume_key(chord);
+        }
+        if on != *self.value {
+            *self.value = on;
+            ui.mark_changed();
+            ui.invalidate();
+            if let Some(msg) = self.on_change.take() {
+                ui.send(msg);
+            }
+        }
+        let toggle = ui.theme().motion.resolve(MotionToken::Toggle);
+        let state = ui.node_state(node);
+        if !dragging {
+            state.value.animate_to(f32::from(u8::from(on)), toggle);
+        }
+        let pos = state.value.value();
+        let lift = ui
+            .with_parent(node, |ui| ui.animated("lift", if held { 1.0 } else { 0.0 }, MotionToken::KnobLift));
+        let look = interaction(ui, node);
+
+        // Track: off, then the on colour cross-faded in, then the pressed overlay.
+        let t = pos.clamp(0.0, 1.0);
+        let smooth = t * t * (3.0 - 2.0 * t);
+        let on_color = if ui.window_active() { ColorRole::Accent } else { ColorRole::TertiaryLabel };
+        ui.paint(node, PaintOp::Fill { color: ColorRole::QuaternaryLabel.into(), inset: 0.0 });
+        if smooth > 0.0 {
+            ui.paint(node, PaintOp::Fill { color: Ink::from(on_color).opacity(smooth), inset: 0.0 });
+        }
+        let press = look.press.clamp(0.0, 1.0);
+        if press > 0.0 {
+            ui.paint(
+                node,
+                PaintOp::Fill { color: Ink::from(ColorRole::QuaternaryLabel).opacity(press), inset: 0.0 },
+            );
+        }
+
+        let motion = &ui.theme().motion;
+        let scale_x = 1.0 + (motion.scale(tokens.press_scale_x) - 1.0) * lift;
+        let scale_y = 1.0 + (motion.scale(tokens.press_scale_y) - 1.0) * lift;
+        let (w, h) = (size.knob_width * scale_x, size.knob_height * scale_y);
+        let cx = margin + pos * travel + 0.5 * size.knob_width;
+        let knob = Knob {
+            left: LengthPercentageAuto::length(cx - 0.5 * w),
+            margin_left: 0.0,
+            top: 0.5 * (size.height - h),
+            size: [w, h],
+            corner: Corner::Capsule,
+            lift,
+            darken: 0.0,
+            shadows: [tokens.contact_shadow, tokens.ambient_shadow],
+        };
+        knob.build(ui, node);
+    }
+}
+
+// Slots of the switch's and the slider's widget state.
+/// The knob position when the press began.
+pub(crate) const DRAG_FROM: usize = 0;
+/// 1 while a drag moves the knob.
+pub(crate) const DRAGGING: usize = 1;
+
+/// Whether the primary button is held on `key` (inside it or not).
+pub(crate) fn held<M>(ui: &Ui<M>, key: KeyId) -> bool {
+    ui.input.press.is_some_and(|p| p.key == key)
+}
+
+/// The name of a named key pressed without modifiers (`Left`, `Home`, …).
+pub(crate) fn plain_key(chord: &Chord) -> Option<&str> {
+    match &chord.key {
+        Key::Named(name) if chord.modifiers == axion_config::Modifiers::default() => Some(name),
+        _ => None,
+    }
+}
+
+/// The glass level a knob inside `node` can use: one above every glass around it, if any is
+/// left (a knob is never glass inside glass of its level).
+pub(crate) fn knob_level<M>(ui: &Ui<M>, node: NodeId) -> Option<u8> {
+    let mut above = 0;
+    let mut index = node.0;
+    while index != NIL {
+        let n = ui.arena.node(index);
+        if let Some(glass) = n.glass {
+            above = above.max(glass.level);
+        }
+        index = n.parent;
+    }
+    (above < MAX_GLASS_LEVEL).then_some(above + 1)
+}
+
+/// A knob: a white capsule with its shadows, which turns into clear glass by `lift`.
+pub(crate) struct Knob {
+    /// Left edge inside the parent (absolute position), plus a margin (pt).
+    pub left: LengthPercentageAuto,
+    pub margin_left: f32,
+    pub top: f32,
+    pub size: [f32; 2],
+    pub corner: Corner,
+    /// 0 = white knob, 1 = glass (may overshoot).
+    pub lift: f32,
+    /// Black over the white knob (pressed in Flat mode).
+    pub darken: f32,
+    pub shadows: [Shadow; 2],
+}
+
+impl Knob {
+    /// Adds the knob (key `knob`) and, while lifted, its glass (key `knob-glass`) under `parent`.
+    pub fn build<M>(self, ui: &mut Ui<M>, parent: NodeId) {
+        let level = knob_level(ui, parent).filter(|_| ui.theme().liquid());
+        let glass = level.map_or(0.0, |_| self.lift.clamp(0.0, 1.0));
+        let knob_color = rgba(ui.theme().theme.colors.switch_knob);
+        ui.with_parent(parent, |ui| {
+            let knob = self.place(ui, &"knob");
+            ui.node_mut(knob).opacity = 1.0 - glass;
+            for shadow in self.shadows.into_iter().filter(|s| s.opacity > 0.0) {
+                let color = Ink::Rgba([0.0, 0.0, 0.0, shadow.opacity]);
+                ui.paint(knob, PaintOp::Shadow { offset_y: shadow.offset_y, blur: shadow.blur, color });
+            }
+            ui.paint(knob, PaintOp::Fill { color: Ink::Rgba(knob_color), inset: 0.0 });
+            if self.darken > 0.0 {
+                ui.paint(knob, PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, self.darken]), inset: 0.0 });
+            }
+            if let Some(level) = level
+                && glass > 0.0
+            {
+                let lens = self.place(ui, &"knob-glass");
+                let mut spec = GlassSpec::new(level);
+                spec.variant = axion_glass::Variant::Clear;
+                let n = ui.node_mut(lens);
+                n.glass = Some(spec);
+                n.opacity = glass;
+            }
+        });
+    }
+
+    fn place<M>(&self, ui: &mut Ui<M>, key: &impl IntoKey) -> NodeId {
+        let node = ui.add_node(key);
+        ui.node_mut(node).corner = self.corner;
+        let style = ui.style_mut(node);
+        style.position = Position::Absolute;
+        style.inset.left = self.left;
+        style.inset.top = LengthPercentageAuto::length(self.top);
+        style.margin.left = LengthPercentageAuto::length(self.margin_left);
+        style.size.width = Dimension::length(self.size[0]);
+        style.size.height = Dimension::length(self.size[1]);
+        node
+    }
+}

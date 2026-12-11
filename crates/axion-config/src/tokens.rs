@@ -333,6 +333,60 @@ tokens! {
         press_scale: f32 = 1.15,
         /// Diameter of a tick as a share of the track height.
         tick_share: f32 = 0.25,
+        /// An arrow key moves a slider without a step or ticks by this share of its range.
+        key_step_share: f32 = 0.05,
+    }
+}
+
+tokens! {
+    /// Check boxes and radio buttons.
+    Checkbox {
+        size: f32 = 14.0,
+        radius: f32 = 4.0,
+        /// The outline of an unchecked box.
+        border_width: f32 = 0.5,
+        /// Gap between the box and its label.
+        label_gap: f32 = 6.0,
+        /// The check mark as a share of the box.
+        glyph_share: f32 = 0.8,
+        /// The radio dot as a share of the button.
+        dot_share: f32 = 0.4,
+        /// Label colour over a pressed box.
+        press_fill: f32 = 0.10,
+        shadow: Shadow = Shadow::new(0.5, 1.0, 0.12),
+    }
+}
+
+tokens! {
+    /// Steppers (the up/down arrow pair).
+    Stepper {
+        width: f32 = 15.0,
+        height: f32 = 22.0,
+        radius: f32 = 5.0,
+        glyph_size: f32 = 9.0,
+        /// A held arrow starts repeating after this many seconds, then every `repeat_interval`.
+        repeat_delay: f32 = 0.4,
+        repeat_interval: f32 = 0.08,
+        press_fill: f32 = 0.12,
+    }
+}
+
+tokens! {
+    /// Progress bars and spinners.
+    Progress {
+        bar_height: f32 = 6.0,
+        /// The moving piece of an indeterminate bar, as a share of the bar.
+        indeterminate_share: f32 = 0.3,
+        /// Seconds the indeterminate piece takes to cross the bar.
+        indeterminate_period: f32 = 1.4,
+        spinner_size: f32 = 16.0,
+        spinner_dots: u32 = 8,
+        /// Dot diameter as a share of the spinner.
+        spinner_dot_share: f32 = 0.2,
+        /// Seconds per turn.
+        spinner_period: f32 = 0.9,
+        /// Opacity of the dimmest dot.
+        spinner_min_opacity: f32 = 0.2,
     }
 }
 
@@ -487,6 +541,9 @@ tokens! {
         focus_ring: FocusRing = FocusRing::default(),
         switch: Switch = Switch::default(),
         slider: Slider = Slider::default(),
+        checkbox: Checkbox = Checkbox::default(),
+        stepper: Stepper = Stepper::default(),
+        progress: Progress = Progress::default(),
         segmented: Segmented = Segmented::default(),
         menu: Menu = Menu::default(),
         popover: Popover = Popover::default(),
