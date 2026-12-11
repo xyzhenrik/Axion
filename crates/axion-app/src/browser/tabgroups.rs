@@ -69,6 +69,16 @@ impl Browser {
             return;
         }
         let previous = self.active_view();
+        // Safari: the group that comes up unfolds, the one that was shown folds.
+        let left = self.tabs.current_set();
+        if left != set
+            && let Some(g) = left.and_then(|id| self.tabs.group_mut(id))
+        {
+            g.collapsed = true;
+        }
+        if let Some(g) = set.and_then(|id| self.tabs.group_mut(id)) {
+            g.collapsed = false;
+        }
         if self.tabs.current_set() != set {
             if let Some(index) = view.and_then(|v| self.tabs.set_tabs(set).iter().position(|t| t.view == v)) {
                 self.tabs.select_in_set(set, index);

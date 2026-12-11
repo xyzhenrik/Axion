@@ -599,6 +599,8 @@ tokens! {
         padding_top: f32 = 9.0,
         /// The browser sidebar (Safari): how far a set's tabs are indented under its row.
         child_indent: f32 = 10.0,
+        /// The faint accent wash behind the shown tab group's row (opacity of the accent).
+        current_wash: f32 = 0.12,
         /// The tabs' site icons.
         favicon_size: f32 = 18.0,
         /// The account row at the sidebar's bottom, and its avatar.

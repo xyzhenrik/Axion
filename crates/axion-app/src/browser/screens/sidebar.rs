@@ -5,8 +5,11 @@
 //!   Tab Group and the sidebar toggle at the right end.
 //! - **Body** (`KitSlot::SidebarBody`, gone while a list panel fills it): the tab sets, like
 //!   Safari's: "N Tabs" (the tabs outside every group) and, under "Tab Groups", each group
-//!   (decision 4: a set of its own). The shown set's tabs are listed under its row, indented;
-//!   a click on another set's row shows that set. Under "Saved": Bookmarks, Reading List,
+//!   (decision 4: a set of its own), with the plain tab-group glyph. The shown group's row is
+//!   in the accent colour on a faint accent wash. A group's tabs are listed under its row,
+//!   indented, while it is unfolded (the shown group is, by default; a chevron on hover folds
+//!   and unfolds it, remembered per group in the session); a click on another set's row shows
+//!   that set and unfolds it. Under "Saved": Bookmarks, Reading List,
 //!   History, Playlist, Downloads and Passwords (decision 5). Private browsing has its own
 //!   window; a window that still holds private tabs lists them as one more set.
 //! - **Account** (`KitSlot::SidebarAccount`): avatar and name; opens the account menu.
@@ -44,6 +47,10 @@ pub(crate) enum Msg {
     /// Shows the window's private tabs (or the normal ones again).
     TogglePrivate,
     SelectTab(ViewId),
+    /// A tab of a set that is not shown: shows the set with that tab selected.
+    SelectTabIn(Option<u32>, ViewId),
+    /// Folds or unfolds a group's tabs.
+    ToggleFold(u32),
     CloseTab(ViewId),
     MuteTab(ViewId),
     /// A right click on a tab's row (its rectangle, logical px).
@@ -64,11 +71,19 @@ pub(crate) struct SetRow {
     pub color: Option<Color>,
     pub count: usize,
     pub current: bool,
+    /// The set's tabs are listed under its row.
+    pub expanded: bool,
+    /// Its tabs (listed while `expanded`).
+    pub tabs: Vec<TabRow>,
 }
 
 /// A tab's row (the shown set's tabs).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TabRow {
+    /// The set the tab is in.
+    pub set: Option<u32>,
+    /// The tab is of the shown set (it can be closed and muted from here).
+    pub live: bool,
     pub view: ViewId,
     pub title: String,
     /// The site icon's image id (see [`register_images`]).
@@ -137,43 +152,50 @@ pub(crate) fn state(b: &Browser) -> State {
     s.private_locked = private_locked;
     let normal = b.group(false);
     let private = b.group(true);
+    let playlist = b.chrome.playlist_page_shown();
     if !b.private_window {
         let shown = normal.current_set().filter(|_| !private_shown);
         let count = |set: Option<u32>| normal.set_tabs(set).len();
+        let rows = |set: Option<u32>, current: bool| {
+            let tabs = normal.set_tabs(set);
+            let selected = normal.set_active_index(set);
+            tabs.iter()
+                .enumerate()
+                .map(|(i, t)| tab_row_of(b, t, set, current, current && i == selected && !playlist))
+                .collect::<Vec<_>>()
+        };
+        let none_current = !private_shown && shown.is_none();
         s.sets.push(SetRow {
             id: None,
             name: tr_n("{n} Tab", "{n} Tabs", count(None)),
             color: None,
             count: count(None),
-            current: !private_shown && shown.is_none(),
+            current: none_current,
+            expanded: none_current,
+            tabs: if none_current { rows(None, true) } else { Vec::new() },
         });
         for g in normal.groups() {
+            let current = shown == Some(g.id);
+            let expanded = !g.collapsed;
             s.sets.push(SetRow {
                 id: Some(g.id),
                 name: crate::chrome::group_title(g),
                 color: Some(g.color.color()),
                 count: count(Some(g.id)),
-                current: shown == Some(g.id),
+                current,
+                expanded,
+                tabs: if expanded { rows(Some(g.id), current) } else { Vec::new() },
             });
         }
         s.private_set = (!private.is_empty() || private_shown).then_some(private.len());
     }
     let shown_tabs = if private_shown { private } else { normal };
-    let playlist = b.chrome.playlist_page_shown();
     if !(private_shown && private_locked) {
         s.tabs = shown_tabs
             .all()
             .iter()
             .enumerate()
-            .map(|(i, t)| TabRow {
-                view: t.view,
-                title: t.label(),
-                icon: b.favicons.get(&t.url).map(|(view, _)| image_id(&view)),
-                active: i == shown_tabs.active_index() && !playlist,
-                pinned: t.pinned,
-                playing: t.playing_media,
-                muted: t.muted,
-            })
+            .map(|(i, t)| tab_row_of(b, t, None, true, i == shown_tabs.active_index() && !playlist))
             .collect();
     }
     s.audio_indicator = b.config.tabs.show_audio_indicator;
@@ -190,6 +212,21 @@ pub(crate) fn state(b: &Browser) -> State {
     };
     s.account = account_row(b.chrome.account_look());
     s
+}
+
+/// One tab's row; `live`: of the shown set, `active`: its selected tab.
+fn tab_row_of(b: &Browser, t: &crate::tabs::Tab, set: Option<u32>, live: bool, active: bool) -> TabRow {
+    TabRow {
+        set,
+        live,
+        view: t.view,
+        title: t.label(),
+        icon: b.favicons.get(&t.url).map(|(view, _)| image_id(&view)),
+        active,
+        pinned: t.pinned,
+        playing: t.playing_media,
+        muted: t.muted,
+    }
 }
 
 fn account_row(look: &AccountLook) -> AccountRow {
@@ -262,7 +299,7 @@ fn header_row(ui: &mut Ui<ScreenMsg>, s: &State, header: Frame, window: &WindowV
         }
         ui.spacer();
         if !s.private_window {
-            ui.toolbar_button("new-group", Icon::Plus)
+            ui.toolbar_button("new-group", Icon::NewTabGroup)
                 .tooltip(tr("New Tab Group"))
                 .on_click(ScreenMsg::Sidebar(Msg::NewGroup));
         }
@@ -282,28 +319,30 @@ fn header_row(ui: &mut Ui<ScreenMsg>, s: &State, header: Frame, window: &WindowV
 fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
     let hues = ui.theme().theme.colors.hues;
     let label = ui.theme().theme.colors.secondary_label;
-    let accent = ui.theme().theme.accent;
     let width = s.body.map_or(0.0, |b| b.size.x);
-    let tabs = |ui: &mut Ui<ScreenMsg>| {
-        for tab in &s.tabs {
+    let tabs = |ui: &mut Ui<ScreenMsg>, rows: &[TabRow]| {
+        for tab in rows {
             tab_row(ui, tab, s.audio_indicator, width);
         }
     };
     if s.private_window {
         ui.sidebar_section("private", |ui| {
-            let count = s.tabs.len();
             let name = tr("Private Browsing");
-            set_row(ui, ("private", 0), Lead::Glyph(Icon::Hand, hues.purple), name, Some(count), true);
-            tabs(ui);
+            let spec = SetSpec::new(name)
+                .lead(Lead::Glyph(Icon::Hand, hues.purple))
+                .count(Some(s.tabs.len()))
+                .current(true);
+            set_row(ui, ("private", 0), spec);
+            tabs(ui, &s.tabs);
         });
     } else {
         ui.sidebar_section("tabs", |ui| {
             if let Some(set) = s.sets.first() {
-                let lead = Lead::Glyph(Icon::TabOverview, accent);
-                let r = set_row(ui, ("set", 0), lead, &set.name, None, set.current);
+                let spec = SetSpec::new(&set.name).lead(Lead::Tinted(Icon::TabOverview)).current(set.current);
+                let r = set_row(ui, ("set", 0), spec);
                 set_clicks(ui, r, None);
-                if set.current {
-                    tabs(ui);
+                if set.expanded {
+                    tabs(ui, &set.tabs);
                 }
             }
         });
@@ -311,29 +350,29 @@ fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
         if !groups.is_empty() || s.private_set.is_some() {
             ui.sidebar_section("groups", |ui| {
                 for set in groups {
-                    let color = set.color.unwrap_or(accent);
                     let key = ("set", u64::from(set.id.unwrap_or(0)) + 1);
-                    let r = set_row(
-                        ui,
-                        key,
-                        Lead::Glyph(Icon::TabGroup, color),
-                        &set.name,
-                        Some(set.count),
-                        set.current,
-                    );
+                    let spec = SetSpec::new(&set.name)
+                        .lead(Lead::Tinted(Icon::TabGroup))
+                        .current(set.current)
+                        .fold(set.id.map(|id| (id, set.expanded)));
+                    let r = set_row(ui, key, spec);
                     set_clicks(ui, r, set.id);
-                    if set.current {
-                        tabs(ui);
+                    if set.expanded {
+                        tabs(ui, &set.tabs);
                     }
                 }
                 if let Some(count) = s.private_set {
-                    let lead = Lead::Glyph(Icon::Hand, hues.purple);
-                    let r = set_row(ui, ("private", 0), lead, tr("Private"), Some(count), s.private_shown);
+                    let name = tr("Private");
+                    let spec = SetSpec::new(name)
+                        .lead(Lead::Glyph(Icon::Hand, hues.purple))
+                        .count(Some(count))
+                        .current(s.private_shown);
+                    let r = set_row(ui, ("private", 0), spec);
                     if r.clicked() {
                         ui.send(ScreenMsg::Sidebar(Msg::TogglePrivate));
                     }
                     if s.private_shown {
-                        tabs(ui);
+                        tabs(ui, &s.tabs);
                     }
                 }
             })
@@ -382,32 +421,76 @@ fn frame(r: axion_kit::Rect) -> Frame {
 enum Lead<'a> {
     /// A glyph in a colour (Golden Gate's coloured sidebar icons).
     Glyph(Icon, Color),
+    /// A glyph in the label colour (accent on the shown row), like Safari's group rows.
+    Tinted(Icon),
     /// A site icon (a globe until it is known).
     Site(Option<u64>),
     /// The account's avatar.
     Avatar(&'a AccountRow),
 }
 
-/// A set's row: its glyph, name (semibold while shown) and its tab count.
-fn set_row(
-    ui: &mut Ui<ScreenMsg>,
-    key: (&'static str, u64),
-    lead: Lead,
-    name: &str,
+/// What a set's row shows.
+struct SetSpec<'a> {
+    lead: Lead<'a>,
+    name: &'a str,
     count: Option<usize>,
+    /// The shown set: accent glyph and text on a faint accent wash.
     current: bool,
-) -> axion_kit::Response {
-    let badge = count.map(|n| n.to_string());
+    /// A group's id and whether it is unfolded: a chevron on hover folds or unfolds it.
+    fold: Option<(u32, bool)>,
+}
+
+impl<'a> SetSpec<'a> {
+    fn new(name: &'a str) -> Self {
+        Self { lead: Lead::Tinted(Icon::TabGroup), name, count: None, current: false, fold: None }
+    }
+
+    fn lead(mut self, lead: Lead<'a>) -> Self {
+        self.lead = lead;
+        self
+    }
+
+    fn count(mut self, count: Option<usize>) -> Self {
+        self.count = count;
+        self
+    }
+
+    fn current(mut self, current: bool) -> Self {
+        self.current = current;
+        self
+    }
+
+    fn fold(mut self, fold: Option<(u32, bool)>) -> Self {
+        self.fold = fold;
+        self
+    }
+}
+
+/// A set's row: its glyph, name (accent while shown) and its tab count or fold chevron.
+fn set_row(ui: &mut Ui<ScreenMsg>, key: (&'static str, u64), set: SetSpec<'_>) -> axion_kit::Response {
+    let id = ui.parent_key().child(&key);
+    let hovered = ui.state(id).is_some_and(|st| st.is_hovered());
     let spec = RowSpec {
-        lead,
-        label: name,
+        lead: set.lead,
+        label: set.name,
         indent: 0.0,
         selected: false,
-        emphasized: current,
-        badge,
+        emphasized: set.current,
+        badge: set.count.map(|n| n.to_string()),
         tooltip: false,
+        accent: set.current,
     };
-    row(ui, key, spec)
+    let fold = set.fold.filter(|_| hovered);
+    row_with(ui, key, spec, None, |ui| {
+        if let Some((group, open)) = fold {
+            let (icon, tip) = if open {
+                (Icon::ChevronDown, tr("Hide Tabs"))
+            } else {
+                (Icon::ChevronRight, tr("Show Tabs"))
+            };
+            glyph_button(ui, "fold", icon, tip, Msg::ToggleFold(group));
+        }
+    })
 }
 
 /// A Saved row.
@@ -422,7 +505,11 @@ fn item_row(
     emphasized: bool,
 ) -> axion_kit::Response {
     let emphasized = emphasized || selected;
-    row(ui, key, RowSpec { lead, label, indent, selected, emphasized, badge: None, tooltip: false })
+    row(
+        ui,
+        key,
+        RowSpec { lead, label, indent, selected, emphasized, badge: None, tooltip: false, accent: false },
+    )
 }
 
 /// A tab of the shown set: indented under its set's row, the active one selected (grey, Safari),
@@ -430,7 +517,7 @@ fn item_row(
 /// or is muted; the whole title in a tooltip when the row (`width` pt) cuts it.
 fn tab_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, audio: bool, width: f32) {
     let tokens = ui.theme().theme.controls.sidebar.clone();
-    let speaker = audio && (tab.playing || tab.muted);
+    let speaker = audio && (tab.playing || tab.muted) && tab.live;
     let trailing_icons = usize::from(tab.pinned) + usize::from(speaker);
     let room = width
         - 2.0 * (tokens.selection_inset + tokens.item_padding)
@@ -449,6 +536,7 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, audio: bool, width: f32) {
         emphasized: tab.active,
         badge: None,
         tooltip: cut,
+        accent: false,
     };
     let trailing = |ui: &mut Ui<ScreenMsg>| {
         if tab.pinned {
@@ -460,11 +548,13 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, audio: bool, width: f32) {
             glyph_button(ui, "speaker", icon, tip, Msg::MuteTab(view));
         }
     };
-    let r = row_with(ui, key, spec, hovered.then_some(Msg::CloseTab(view)), trailing);
+    let close = (hovered && tab.live).then_some(Msg::CloseTab(view));
+    let r = row_with(ui, key, spec, close, trailing);
     if r.clicked() {
-        ui.send(ScreenMsg::Sidebar(Msg::SelectTab(view)));
+        let msg = if tab.live { Msg::SelectTab(view) } else { Msg::SelectTabIn(tab.set, view) };
+        ui.send(ScreenMsg::Sidebar(msg));
     }
-    if r.context_click().is_some() {
+    if tab.live && r.context_click().is_some() {
         ui.send(ScreenMsg::Sidebar(Msg::TabMenu(view, frame(r.rect))));
     }
 }
@@ -481,6 +571,8 @@ struct RowSpec<'a> {
     badge: Option<String>,
     /// The whole label in a tooltip (tab titles the row cuts).
     tooltip: bool,
+    /// The shown set's row: accent glyph and text, a faint accent wash.
+    accent: bool,
 }
 
 fn row(ui: &mut Ui<ScreenMsg>, key: (&'static str, u64), spec: RowSpec<'_>) -> axion_kit::Response {
@@ -504,7 +596,13 @@ fn row_with(
     let pressed = ui.state(id).map_or(0.0, |st| st.press());
     let height = tokens.medium.height.max(tokens.selection_height);
     let line = ui.theme().text_style(TextRole::Chrome).leading;
-    let fill = if spec.selected { Some(Ink::Rgba(rgba(colors.sidebar_selection))) } else { None };
+    let fill = if spec.selected {
+        Some(Ink::Rgba(rgba(colors.sidebar_selection)))
+    } else if spec.accent {
+        Some(Ink::from(ColorRole::Accent).opacity(tokens.current_wash))
+    } else {
+        None
+    };
     let press = pressed.clamp(0.0, 1.0).max(if spec.selected { 0.0 } else { hover })
         * ui.theme().theme.controls.toolbar.hover_fill;
     let side = tokens.icon_tile_size;
@@ -521,6 +619,10 @@ fn row_with(
                         glyph_button(ui, "close", Icon::X, tr("Close Tab"), msg);
                     }
                     (None, Lead::Glyph(icon, color)) => glyph(ui, "icon", icon, Some(color)),
+                    (None, Lead::Tinted(icon)) => {
+                        let ink = Ink::from(if spec.accent { ColorRole::Accent } else { ColorRole::Label });
+                        glyph_ink(ui, "icon", icon, ink);
+                    }
                     (None, Lead::Site(Some(image))) => {
                         let size = tokens.favicon_size;
                         let radius = ui.theme().theme.controls.tab_bar.favicon_radius;
@@ -540,6 +642,7 @@ fn row_with(
                 // One line: a long title is cut at the row's end (the kit wraps text).
                 ui.row("text", |ui| {
                     let label = ui.label(&label).text_role(TextRole::Chrome);
+                    let label = if spec.accent { label.color(ColorRole::Accent) } else { label };
                     drop(if spec.emphasized { label.emphasized() } else { label });
                 })
                 .grow(1.0)
@@ -584,12 +687,17 @@ fn row_with(
 
 /// A glyph in the row's icon column (`color`: Golden Gate's coloured icons, else secondary).
 fn glyph(ui: &mut Ui<ScreenMsg>, key: &'static str, icon: Icon, color: Option<Color>) {
-    let tokens = ui.theme().theme.controls.sidebar.clone();
-    let side = tokens.icon_tile_size;
     let color = match color {
         Some(c) => Ink::Rgba(rgba(c)),
         None => Ink::from(ColorRole::SecondaryLabel),
     };
+    glyph_ink(ui, key, icon, color);
+}
+
+/// A glyph in the row's icon column in `color`.
+fn glyph_ink(ui: &mut Ui<ScreenMsg>, key: &'static str, icon: Icon, color: Ink) {
+    let tokens = ui.theme().theme.controls.sidebar.clone();
+    let side = tokens.icon_tile_size;
     let mut b = ui.element(key).width(side).height(side).shrink(0.0);
     let node = b.node();
     b.ui().paint(
@@ -630,6 +738,7 @@ fn account(ui: &mut Ui<ScreenMsg>, a: &AccountRow) {
         emphasized: true,
         badge: None,
         tooltip: false,
+        accent: false,
     };
     let r = row_with(ui, ("row", 0), spec, None, |ui| glyph(ui, "chevron", Icon::CaretUpDown, None));
     if r.clicked() {
@@ -694,7 +803,10 @@ pub(crate) fn register_images(b: &mut Browser) -> bool {
     let mut wanted: Vec<(u64, wgpu::TextureView)> = Vec::new();
     let (private_shown, _, _) = b.chrome.private_state();
     let tabs = b.group(private_shown);
-    for t in tabs.all() {
+    let normal = b.group(false);
+    let sets = std::iter::once(None).chain(normal.groups().iter().map(|g| Some(g.id)));
+    let others = sets.filter(|_| !private_shown && !b.private_window).flat_map(|set| normal.set_tabs(set));
+    for t in tabs.all().iter().chain(others) {
         if let Some((view, _)) = b.favicons.get(&t.url) {
             wanted.push((image_id(&view), view));
         }
@@ -728,6 +840,13 @@ impl Browser {
             Msg::TogglePrivate if self.is_locked() => self.show_unlock_alert(),
             Msg::TogglePrivate => self.toggle_private_mode(),
             Msg::SelectTab(view) => self.show_view(view),
+            Msg::SelectTabIn(set, view) => self.show_tab_set_with(set, Some(view)),
+            Msg::ToggleFold(id) => {
+                if let Some(g) = self.group_mut(false).group_mut(id) {
+                    g.collapsed = !g.collapsed;
+                    self.tabs_changed = true;
+                }
+            }
             Msg::CloseTab(view) => self.close_tab_in(self.private_mode, view),
             Msg::MuteTab(view) => {
                 if let Some(muted) = self.tabs.all().iter().find(|t| t.view == view).map(|t| !t.muted) {

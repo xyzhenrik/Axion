@@ -100,7 +100,7 @@ pub struct TabGroup {
     pub id: u32,
     pub name: String,
     pub color: GroupColor,
-    /// Folded away in the old tab lists (kept in the session as it was).
+    /// Folded in the sidebar: the group's row without its tabs (kept in the session).
     pub collapsed: bool,
 }
 
@@ -460,14 +460,10 @@ impl Tabs {
         self.groups.last().map_or(GroupColor::Blue, |g| g.color.next())
     }
 
-    /// Whether the tab at `index` is shown in the lists: not folded away in a collapsed group
-    /// (the active tab always is).
+    /// Whether the tab at `index` is shown in the tab bar (every tab of the shown set is: a
+    /// group's fold is the sidebar's).
     pub fn is_shown(&self, index: usize) -> bool {
-        let Some(tab) = self.tabs.get(index) else { return false };
-        match tab.group.and_then(|id| self.group(id)) {
-            Some(g) if g.collapsed => index == self.active,
-            _ => true,
-        }
+        index < self.tabs.len()
     }
 
     /// Moves the shown tab at `index` into the set `group` (a group, or `None` for the tabs
@@ -720,6 +716,18 @@ mod tests {
             t.insert(Tab::new(ViewId(i), &format!("https://t{i}.example")), true);
         }
         t
+    }
+
+    /// A group's fold belongs to the sidebar: the tab bar still shows every tab of the set.
+    #[test]
+    fn a_folded_group_keeps_its_tabs_in_the_tab_bar() {
+        let mut t = Tabs::default();
+        let id = t.create_group("Work", GroupColor::Green);
+        t.switch_set(Some(id));
+        t.insert(Tab::new(ViewId(1), "https://a.example"), true);
+        t.insert(Tab::new(ViewId(2), "https://b.example"), true);
+        t.group_mut(id).expect("group").collapsed = true;
+        assert!(t.is_shown(0) && t.is_shown(1) && !t.is_shown(2));
     }
 
     #[test]
