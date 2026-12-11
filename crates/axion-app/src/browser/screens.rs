@@ -59,6 +59,7 @@
 
 pub(crate) mod account;
 pub(crate) mod alerts;
+pub(crate) mod circuit;
 pub(crate) mod dialogs;
 pub(crate) mod downloads;
 pub(crate) mod group;
@@ -103,6 +104,7 @@ pub(crate) enum Msg {
     Downloads(downloads::Msg),
     Overview(overview::Msg),
     Menu(menus::Msg),
+    Circuit(circuit::Msg),
     Palette(palette::Msg),
     Account(account::Msg),
     Alert(alerts::Msg),
@@ -143,6 +145,7 @@ pub(crate) struct View {
     pub popovers: popovers::State,
     pub downloads: downloads::State,
     pub menus: menus::State,
+    pub circuit: circuit::State,
     pub palette: palette::State,
     pub account: account::State,
     pub alert: alerts::State,
@@ -173,6 +176,7 @@ impl View {
             popovers: popovers::state(b),
             downloads: downloads::state(b),
             menus: menus::state(b),
+            circuit: circuit::state(b),
             palette: palette::state(b),
             account: account::state(b),
             alert: alerts::state(b),
@@ -213,6 +217,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     alerts::view(ui, &view.alert, &view.window);
     account::view(ui, &mut view.account, &view.window);
     palette::view(ui, &mut view.palette, &view.window);
+    circuit::view(ui, &view.circuit, &view.window);
     // Last: menus open over everything, sheets included.
     menus::view(ui, &view.menus, &view.window);
 }
@@ -385,6 +390,7 @@ impl Browser {
             Msg::Popover(m) => self.popover_message(m),
             Msg::Downloads(m) => self.downloads_message(m),
             Msg::Menu(m) => self.menus_message(m),
+            Msg::Circuit(m) => self.circuit_message(m),
             Msg::Palette(m) => self.palette_message(m),
             Msg::Account(m) => self.account_message(m),
             Msg::Alert(m) => self.alert_message(m),
@@ -831,6 +837,7 @@ mod tests {
                 popovers: popovers::State::default(),
                 downloads: downloads::State::default(),
                 menus: menus::State::default(),
+                circuit: circuit::State::default(),
                 palette: palette::State::default(),
                 account: account::State::default(),
                 alert: alerts::State::default(),

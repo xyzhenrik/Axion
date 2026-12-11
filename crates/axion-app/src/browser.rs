@@ -29,7 +29,6 @@ use winit::window::{Fullscreen, Window};
 use crate::accounts::{AddAccountSheet, Relaunch, SheetAction};
 use crate::avatars::{Avatars, PhotoChooser, PhotoFor};
 use crate::chrome::{Chrome, ChromeAction, NowPlaying, PanelItem, Surface, TabItem};
-use crate::circuit_popover::CircuitPopover;
 use crate::click_probe;
 use crate::desktop::DesktopTheme;
 use crate::doc_pip::{DocPipOutcome, DocPipWindow};
@@ -309,7 +308,8 @@ pub struct Browser {
     /// The privacy network: connections, routes, the kill switch (see `crate::network`).
     net: crate::network::NetworkState,
     /// The Tor circuit of the page, from the circuit button.
-    circuit_popover: CircuitPopover,
+    /// The Tor circuit popover is open (`browser/screens/circuit.rs`).
+    circuit_open: bool,
     circuit_refreshed: Instant,
     /// What the address field's network chip shows now.
     chip_shown: Option<crate::network::ChipState>,
@@ -988,7 +988,6 @@ impl Browser {
             chrome.restore_panels(&mut ui, &saved_window);
         }
         let suggestions = SuggestionList::default();
-        let circuit_popover = CircuitPopover::build(&mut ui, chrome.bar_node());
         let reading = reading::ReadingUi::build(&profile, &config);
         // The popup's card first: the extensions list is drawn above it.
         let ext_popup_card = ExtensionPopupCard::build(&mut ui, chrome.bar_node());
@@ -1103,7 +1102,7 @@ impl Browser {
             shields,
             popovers: screens::popovers::PopoverUi::default(),
             net,
-            circuit_popover,
+            circuit_open: false,
             circuit_refreshed: Instant::now(),
             chip_shown: None,
             conf_chooser: crate::network::ConfChooser::default(),
@@ -4144,11 +4143,6 @@ impl Browser {
                 UiEvent::Clicked { action, .. } if self.toast.owns_secondary(action) => {
                     self.toast_secondary()
                 }
-                UiEvent::Clicked { action, .. } if self.circuit_popover.action(action).is_some() => {
-                    if let Some(action) = self.circuit_popover.action(action) {
-                        self.circuit_popover_action(action);
-                    }
-                }
                 UiEvent::Clicked { action, .. } => match ChromeAction::from_id(action) {
                     // Locked private browsing: nothing about the page, nothing new in it.
                     Some(action) if self.is_locked() && !chrome_allowed_while_locked(action) => {}
@@ -5210,7 +5204,7 @@ impl Browser {
             || self.select_list.is_open()
             || self.context_menus.is_open()
             || self.popover_open(PopoverKind::Shields)
-            || self.circuit_popover.is_open()
+            || self.circuit_open
             || self.any_popover_open()
             || self.downloads_ui.popover
             || self.popover_open(PopoverKind::Extensions)
@@ -6603,14 +6597,6 @@ impl Browser {
         {
             return;
         }
-        if pressed
-            && self.circuit_popover.is_open()
-            && !self.circuit_popover.contains(&self.ui, p)
-            && !self.toolbar_frame("circuit").contains(p)
-        {
-            self.circuit_popover.close(&mut self.ui);
-            return;
-        }
         if pressed && self.start_press(p) {
             return;
         }
@@ -6798,11 +6784,6 @@ impl Browser {
         // Esc closes the kit's open popover (while the keyboard is the page's or nobody's).
         if pressed && self.any_popover_open() && input::key(event) == Some(Key::Named("Escape".into())) {
             self.close_popovers();
-            return false;
-        }
-        if pressed && self.circuit_popover.is_open() && input::key(event) == Some(Key::Named("Escape".into()))
-        {
-            self.circuit_popover.close(&mut self.ui);
             return false;
         }
         if pressed

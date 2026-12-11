@@ -5,7 +5,7 @@
 //! it. (The address suggestions are kit rows: `browser::screens::toolbar`'s tests.)
 
 use axion_compositor::Rect as Frame;
-use axion_config::{Config, Keymap};
+use axion_config::Config;
 use axion_ui::taffy::NodeId;
 use axion_ui::taffy::prelude::*;
 use axion_ui::{ActionId, Ui, UiEvent, UiInput, Widget};
@@ -13,7 +13,6 @@ use glam::Vec2;
 
 use crate::chrome::Chrome;
 
-use crate::palette::CommandPalette;
 use crate::popover::Popover;
 
 const WINDOW: Vec2 = Vec2::new(1400.0, 900.0);
@@ -87,11 +86,6 @@ fn node_with_action(ui: &Ui, action: ActionId) -> Option<NodeId> {
     find(ui, ui.root(), action)
 }
 
-fn centre_of(ui: &Ui, action: ActionId) -> Vec2 {
-    let node = node_with_action(ui, action).unwrap_or_else(|| panic!("no node with action {}", action.0));
-    ui.frame(node).center()
-}
-
 /// A popover built inside the bar it opens below (the page menu, Shields, the palette, the
 /// suggestions) that reaches up into the bar's rows is not free toolbar space.
 #[test]
@@ -113,25 +107,6 @@ fn a_popover_over_the_bar_is_not_a_drag_region() {
         !rig.chrome.is_drag_region(&rig.ui, &rig.config, inside),
         "the popover's padding moves the window"
     );
-}
-
-/// The command palette's rows click while the palette's own field has the focus.
-#[test]
-fn a_palette_row_is_clicked() {
-    let mut rig = Rig::new();
-    let mut palette = CommandPalette::build(&mut rig.ui, rig.chrome.bar_node());
-    let anchor = Frame::new(400.0, 8.0, 600.0, 36.0);
-    let page_top = rig.page_top();
-    palette.open(&mut rig.ui, &rig.config, &Keymap::default(), anchor, WINDOW.x, page_top);
-    rig.ui.focus(palette.field());
-    rig.settle(|ui| palette.update(ui));
-    for row in [0, 2] {
-        let id = ActionId(6500 + row);
-        let at = centre_of(&rig.ui, id);
-        let events = click(&mut rig.ui, at, |_, _| {});
-        assert_eq!(clicked(&events), [id], "palette row {row}");
-        assert_eq!(CommandPalette::row_action(id), Some(row as usize));
-    }
 }
 
 /// A text field in the window (as the old UI's fields are), for focus tests.
