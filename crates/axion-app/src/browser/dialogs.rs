@@ -689,7 +689,7 @@ impl Browser {
         }
         let Some((view, url)) = self.tabs.active().map(|t| (t.view, t.url.clone())) else { return };
         self.shields_popover.close(&mut self.ui);
-        self.downloads_popover.close(&mut self.ui);
+        self.close_downloads_popover();
         self.extensions_popover.close(&mut self.ui);
         self.menu.close(&mut self.ui);
         let security: Option<SecurityInfo> = self.engine.security_info(view);

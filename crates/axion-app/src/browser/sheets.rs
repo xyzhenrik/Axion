@@ -48,7 +48,7 @@ impl Browser {
         }
         self.menu.close(&mut self.ui);
         self.shields_popover.close(&mut self.ui);
-        self.downloads_popover.close(&mut self.ui);
+        self.close_downloads_popover();
         self.history_confirm = false;
         let window = self.logical_size();
         let config = self.config.clone();

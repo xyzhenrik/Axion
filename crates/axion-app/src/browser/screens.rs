@@ -14,6 +14,7 @@
 //! | separate tab bar, and the compact bar's tabs (`tab_bar::compact`) | `tab_bar.rs` | E2 |
 //! | sidebar (header, tab sets, Saved, account row; slides with `motion.layout`) | `sidebar.rs` | E3 |
 //! | tab overview | `overview.rs` | E4 |
+//! | downloads popover and sheet | `downloads.rs` | E5 |
 //!
 //! An area file has four parts:
 //!
@@ -53,6 +54,7 @@
 //! - **Frames.** The kit builds only when input arrived, an animation runs, a timer is due, the
 //!   theme changed or a `State` changed; an unchanged kit adds no frames.
 
+pub(crate) mod downloads;
 mod overview;
 mod sidebar;
 pub(crate) mod tab_bar;
@@ -81,6 +83,7 @@ pub(crate) enum Msg {
     Toolbar(toolbar::Msg),
     TabBar(tab_bar::Msg),
     Sidebar(sidebar::Msg),
+    Downloads(downloads::Msg),
     #[expect(dead_code, reason = "the overview moves to the kit in E4")]
     Overview(overview::Msg),
 }
@@ -104,6 +107,7 @@ pub(crate) struct View {
     pub tab_bar: tab_bar::State,
     pub sidebar: sidebar::State,
     pub overview: overview::State,
+    pub downloads: downloads::State,
     /// `Favicons::generation`: the site icons the screens show changed.
     pub icons: u64,
 }
@@ -120,6 +124,7 @@ impl View {
             tab_bar: tab_bar::state(b),
             sidebar: sidebar::state(b),
             overview: overview::state(b),
+            downloads: downloads::state(b),
             icons: b.favicons.generation(),
         }
     }
@@ -132,6 +137,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     tab_bar::view(ui, &view.tab_bar, &view.window);
     sidebar::view(ui, &view.sidebar, &view.window);
     overview::view(ui, &view.overview, &view.window);
+    downloads::view(ui, &view.downloads, &view.window);
 }
 
 /// A row placed at `slot` (pt), its children centred vertically: the root of an area that
@@ -286,6 +292,7 @@ impl Browser {
             Msg::TabBar(m) => self.tab_bar_message(m),
             Msg::Sidebar(m) => self.sidebar_message(m),
             Msg::Overview(m) => self.overview_message(m),
+            Msg::Downloads(m) => self.downloads_message(m),
         }
     }
 

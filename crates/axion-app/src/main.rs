@@ -29,7 +29,6 @@ mod desktop_integration;
 mod dialogs;
 mod doc_pip;
 mod downloads;
-mod downloads_popover;
 mod dragimage;
 mod dropdown;
 mod engine_icons;

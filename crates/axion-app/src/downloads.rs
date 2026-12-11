@@ -1,6 +1,7 @@
 //! Downloads (Safari's Downloads list): running downloads from the engine, finished ones from
-//! the store, shown in the sidebar panel grouped by day; the toolbar's progress indicator;
-//! opening files and their folder; the download folder; and clearing browsing data.
+//! the store, as [`Entry`]s for the toolbar's popover and the Downloads sheet (both drawn in
+//! `browser/screens/downloads.rs`); the toolbar's progress indicator; opening files, their
+//! folder, moving them to the trash; the download folder; and clearing browsing data.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,7 +19,6 @@ use zbus::zvariant::{OwnedValue, Value};
 
 use axion_i18n::{tr, tr_fmt};
 
-use crate::chrome::PanelItem;
 use crate::history::{day_label, local_date};
 use crate::url::display_host;
 
@@ -38,82 +38,113 @@ const SAFE_EXTENSIONS: [&str; 22] = [
     "m4a", "ogg", "opus", "flac", "wav", "pdf", "txt", "md",
 ];
 
-/// A row of the Downloads panel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Row {
-    /// A running (or paused) download, by engine id.
+/// Which download an entry is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EntryId {
+    /// Running or paused, by engine id.
     Running(u32),
-    /// A finished one, by store id.
+    /// Ended (finished, failed or cancelled), by store id.
     Stored(i64),
 }
 
-/// What a row's button or menu command does.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Effect {
-    Engine(u32, DownloadAction),
-    Show(PathBuf),
-    Open(PathBuf),
-    None,
-}
-
-/// Where a row's download stands, for its context menu.
+/// Where a download stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RowState {
+pub enum Status {
     Running,
     Paused,
-    /// Finished; whether the file is still where it was saved.
-    Finished {
-        file_exists: bool,
-    },
-    /// Cancelled or failed.
+    /// Finished, and the file is still where it was saved.
+    Done,
+    /// Finished, but the file was moved or deleted since.
+    Missing,
     Failed,
+    Cancelled,
 }
 
-/// What a context menu knows about a download row.
-#[derive(Clone, Debug)]
-pub struct RowFacts {
-    pub state: RowState,
-    pub url: String,
-}
-
-/// What a context menu does with a download row.
+/// What a file holds, by its name and type: the glyph its row shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RowCommand {
-    Open,
-    ShowInFolder,
-    Pause,
-    Resume,
-    Cancel,
-    /// Takes a finished download off the list (the file stays).
-    Remove,
+pub enum FileKind {
+    Text,
+    Image,
+    Video,
+    Audio,
+    Archive,
+    Other,
 }
 
-/// A row's trailing buttons.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RowButton {
-    Pause,
-    Resume,
-    Cancel,
-    ShowInFolder,
-}
+impl FileKind {
+    pub fn of(name: &str, mime: &str) -> Self {
+        let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+        let by_mime = |prefix: &str| mime.starts_with(prefix);
+        match ext.as_str() {
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "bmp" | "heic" | "svg" | "tif" | "tiff"
+            | "ico" => Self::Image,
+            "mp4" | "webm" | "mkv" | "mov" | "m4v" | "avi" => Self::Video,
+            "mp3" | "m4a" | "ogg" | "opus" | "flac" | "wav" | "aac" => Self::Audio,
+            "zip" | "gz" | "tgz" | "xz" | "bz2" | "zst" | "7z" | "rar" | "tar" | "deb" | "rpm" | "iso"
+            | "dmg" | "crx" | "xpi" => Self::Archive,
+            "pdf" | "txt" | "md" | "doc" | "docx" | "odt" | "rtf" | "csv" | "epub" | "html" | "json" => {
+                Self::Text
+            }
+            _ if by_mime("image/") => Self::Image,
+            _ if by_mime("video/") => Self::Video,
+            _ if by_mime("audio/") => Self::Audio,
+            _ if by_mime("text/") || mime == "application/pdf" => Self::Text,
+            _ => Self::Other,
+        }
+    }
 
-impl RowButton {
-    fn icon(self) -> Icon {
+    pub fn icon(self) -> Icon {
         match self {
-            RowButton::Pause => Icon::Pause,
-            RowButton::Resume => Icon::Play,
-            RowButton::Cancel => Icon::Stop,
-            RowButton::ShowInFolder => Icon::Folder,
+            Self::Text => Icon::FileText,
+            Self::Image => Icon::FileImage,
+            Self::Video => Icon::FileVideo,
+            Self::Audio => Icon::FileAudio,
+            Self::Archive => Icon::FileArchive,
+            Self::Other => Icon::File,
         }
     }
 }
 
-/// Results of background work (folder chooser, cache measurement), picked up by `poll`.
+/// One download as the popover and the Downloads sheet list it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub id: EntryId,
+    pub name: String,
+    /// Where it came from.
+    pub url: String,
+    pub host: String,
+    /// Where it is (or goes); empty until decided.
+    pub path: PathBuf,
+    pub kind: FileKind,
+    pub status: Status,
+    /// The status line: "7.9 of 40.0 MB — 2 s left", "Done, 12.3 MB", "Failed".
+    pub detail: String,
+    /// 0-1 while running with a known size.
+    pub progress: Option<f32>,
+    /// The day it ended ("Today"), on the first entry of each day (running ones count as today).
+    pub day: Option<String>,
+}
+
+impl Entry {
+    /// Running or paused.
+    pub fn active(&self) -> bool {
+        matches!(self.status, Status::Running | Status::Paused)
+    }
+
+    /// The file is there to open, show, drag out or delete.
+    pub fn has_file(&self) -> bool {
+        self.status == Status::Done
+    }
+}
+
+/// Results of background work (folder chooser, cache measurement, trash), picked up by `poll`.
 #[derive(Default)]
 struct Jobs {
     cache_size: Option<u64>,
     folder: Option<PathBuf>,
     playlist_folder: Option<PathBuf>,
+    /// Store ids of files sent to the trash, and whether that worked.
+    trashed: Vec<(i64, bool)>,
 }
 
 /// What background work finished.
@@ -122,15 +153,8 @@ pub enum Event {
     FolderChosen(PathBuf),
     /// The folder chosen for the Playlist's downloads.
     PlaylistFolderChosen(PathBuf),
-}
-
-/// Where download rows are shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum List {
-    /// The sidebar's Downloads panel (everything, by day).
-    Panel,
-    /// The toolbar button's popover (the latest few).
-    Popover,
+    /// A finished download's file went to the trash (`ok`), or could not.
+    Trashed { id: i64, ok: bool },
 }
 
 pub struct Downloads {
@@ -138,24 +162,15 @@ pub struct Downloads {
     running: Vec<DownloadInfo>,
     /// A download started in this session (the toolbar button shows from then on).
     any_this_session: bool,
-    /// Each list's rows and their buttons, by row index.
-    rows: [Vec<(Row, Vec<RowButton>)>; 2],
-    /// Finished downloads of the shown lists, by store id.
-    stored: HashMap<i64, StoredDownload>,
+    /// Bumped whenever the list may have changed.
+    generation: u64,
     jobs: Arc<Mutex<Jobs>>,
     profile: PathBuf,
 }
 
 impl Downloads {
     pub fn new(profile: PathBuf) -> Self {
-        Self {
-            running: Vec::new(),
-            any_this_session: false,
-            rows: [Vec::new(), Vec::new()],
-            stored: HashMap::new(),
-            jobs: Arc::default(),
-            profile,
-        }
+        Self { running: Vec::new(), any_this_session: false, generation: 0, jobs: Arc::default(), profile }
     }
 
     /// Where the engine saves downloads.
@@ -179,6 +194,7 @@ impl Downloads {
             let path = info.url.split(['?', '#']).next().unwrap_or_default();
             info.file_name = path.rsplit('/').find(|s| !s.is_empty()).unwrap_or("download").to_owned();
         }
+        self.generation += 1;
         let known = self.running.iter().position(|d| d.id == info.id);
         if !info.state.is_finished() {
             match known {
@@ -245,27 +261,25 @@ impl Downloads {
         (true, Some(received as f32 / total.max(1) as f32))
     }
 
-    /// The rows of `list`: running downloads first, then finished ones, newest first, each
-    /// day under its heading; at most `limit`.
-    pub fn items(
-        &mut self,
-        list: List,
-        store: Option<&Store>,
-        config: &Config,
-        now: i64,
-        limit: usize,
-    ) -> Vec<PanelItem> {
+    /// Changes whenever a download did (the lists read the store again then).
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Something else changed the list (an entry removed): the lists read it again.
+    pub fn touch(&mut self) {
+        self.generation += 1;
+    }
+
+    /// The list: running downloads first, then ended ones, newest first, the first of each day
+    /// with its heading; at most `limit` (and `downloads.list_limit` ended ones).
+    pub fn entries(&self, store: Option<&Store>, config: &Config, now: i64, limit: usize) -> Vec<Entry> {
         let tz = TimeZone::system();
         let today = local_date(now, &tz);
         let stored_limit =
             (config.downloads.list_limit as usize).min(limit.saturating_sub(self.running.len()));
         let stored = store.and_then(|s| s.downloads(stored_limit).ok()).unwrap_or_default();
-        let rows = &mut self.rows[list as usize];
-        rows.clear();
-        if list == List::Panel {
-            self.stored.clear();
-        }
-        let mut items = Vec::new();
+        let mut entries = Vec::new();
         let mut current: Option<Option<Date>> = None;
         let mut section = |day: Option<Date>| {
             let heading = (current != Some(day))
@@ -274,203 +288,76 @@ impl Downloads {
             heading
         };
         for d in self.running.iter().rev().take(limit) {
-            let buttons = if d.state == DownloadState::Paused {
-                vec![RowButton::Resume, RowButton::Cancel]
-            } else {
-                vec![RowButton::Pause, RowButton::Cancel]
-            };
-            items.push(PanelItem {
-                title: d.file_name.clone(),
+            entries.push(Entry {
+                id: EntryId::Running(d.id),
+                name: d.file_name.clone(),
                 url: d.url.clone(),
+                host: display_host(&d.url),
+                path: d.path.clone(),
+                kind: FileKind::of(&d.file_name, &d.mime_type),
+                status: if d.state == DownloadState::Paused { Status::Paused } else { Status::Running },
                 detail: running_detail(d),
-                section: section(today),
-                deletable: false,
-                icon: Some(Icon::Download),
-                site_icon: config.downloads.show_site_icons,
                 progress: (d.total_bytes > 0).then(|| d.received_bytes as f32 / d.total_bytes as f32),
-                buttons: buttons.iter().map(|b| b.icon()).collect(),
+                day: section(today),
             });
-            rows.push((Row::Running(d.id), buttons));
         }
         for d in stored {
-            let path = Path::new(&d.path);
-            let exists = path.exists();
-            let buttons =
-                if d.state == "complete" && exists { vec![RowButton::ShowInFolder] } else { Vec::new() };
-            let host = display_host(&d.url);
-            let detail = match d.state.as_str() {
-                "complete" if exists => format!("{} · {host}", human_size(d.size)),
-                "complete" => tr_fmt!("Moved or deleted · {host}", host = host),
-                "cancelled" => tr_fmt!("Cancelled · {host}", host = host),
-                _ => tr_fmt!("Failed · {host}", host = host),
+            let path = PathBuf::from(&d.path);
+            let status = match d.state.as_str() {
+                "complete" if path.exists() => Status::Done,
+                "complete" => Status::Missing,
+                "cancelled" => Status::Cancelled,
+                _ => Status::Failed,
             };
-            items.push(PanelItem {
-                title: d.file_name.clone(),
-                url: d.url.clone(),
+            let detail = match status {
+                Status::Done => tr_fmt!("Done, {size}", size = human_size(d.size)),
+                Status::Missing => tr("Moved or deleted").to_owned(),
+                Status::Cancelled => tr("Cancelled").to_owned(),
+                _ => tr("Failed").to_owned(),
+            };
+            entries.push(Entry {
+                id: EntryId::Stored(d.id),
+                host: display_host(&d.url),
+                kind: FileKind::of(&d.file_name, &d.mime_type),
+                name: d.file_name,
+                url: d.url,
+                path,
+                status,
                 detail,
-                section: section(local_date(d.finished, &tz)),
-                deletable: true,
-                icon: Some(Icon::File),
-                site_icon: config.downloads.show_site_icons,
                 progress: None,
-                buttons: buttons.iter().map(|b| b.icon()).collect(),
+                day: section(local_date(d.finished, &tz)),
             });
-            rows.push((Row::Stored(d.id), buttons));
-            self.stored.insert(d.id, d);
         }
-        items
+        entries
     }
 
-    /// Whether the list has finished entries ("Clear List" only shows then).
-    pub fn has_finished(&self) -> bool {
-        self.rows[List::Panel as usize].iter().any(|(row, _)| matches!(row, Row::Stored(_)))
-    }
-
-    /// A click on a row: opens a finished file.
-    pub fn open_row(&self, list: List, index: usize) {
-        if let Some((Row::Stored(id), _)) = self.rows[list as usize].get(index)
-            && let Some(d) = self.stored.get(id)
-            && d.state == "complete"
-        {
-            let path = Path::new(&d.path);
-            if path.exists() {
-                open_path(path);
-            }
-        }
-    }
-
-    /// The file of row `index`, if it is a finished download that is still there.
-    pub fn row_file(&self, list: List, index: usize) -> Option<PathBuf> {
-        let (Row::Stored(id), _) = self.rows[list as usize].get(index)? else { return None };
-        let d = self.stored.get(id).filter(|d| d.state == "complete")?;
-        let path = PathBuf::from(&d.path);
-        path.exists().then_some(path)
-    }
-
-    /// A row's `k`th button.
-    pub fn row_button(&self, list: List, index: usize, k: usize, engine: &mut impl Engine) {
-        self.row_button_with(list, index, k, &mut |id, action| engine.download_action(id, action));
-    }
-
-    /// Like [`Self::row_button`], handing a running download's pause/resume/cancel to `control`.
-    pub fn row_button_with(
-        &self,
-        list: List,
-        index: usize,
-        k: usize,
-        control: &mut dyn FnMut(u32, DownloadAction),
-    ) {
-        let effect = self.button_effect(list, index, k);
-        self.apply(effect, control);
-    }
-
-    /// What a row's `k`th button does.
-    fn button_effect(&self, list: List, index: usize, k: usize) -> Effect {
-        let Some((row, buttons)) = self.rows[list as usize].get(index) else { return Effect::None };
-        let Some(&button) = buttons.get(k) else { return Effect::None };
-        match (*row, button) {
-            (Row::Running(id), RowButton::Pause) => Effect::Engine(id, DownloadAction::Pause),
-            (Row::Running(id), RowButton::Resume) => Effect::Engine(id, DownloadAction::Resume),
-            (Row::Running(id), RowButton::Cancel) => Effect::Engine(id, DownloadAction::Cancel),
-            (Row::Stored(id), RowButton::ShowInFolder) => {
-                self.stored.get(&id).map_or(Effect::None, |d| Effect::Show(PathBuf::from(&d.path)))
-            }
-            _ => Effect::None,
-        }
-    }
-
-    fn apply(&self, effect: Effect, engine: &mut dyn FnMut(u32, DownloadAction)) {
-        match effect {
-            Effect::Engine(id, action) => engine(id, action),
-            Effect::Show(path) => show_in_folder(&path),
-            Effect::Open(path) => open_path(&path),
-            Effect::None => {}
-        }
-    }
-
-    /// What a context menu needs to know about a row.
-    pub fn row_facts(&self, list: List, index: usize) -> Option<RowFacts> {
-        let (row, _) = self.rows[list as usize].get(index)?;
-        Some(match *row {
-            Row::Running(id) => {
-                let d = self.running.iter().find(|d| d.id == id)?;
-                RowFacts {
-                    state: if d.state == DownloadState::Paused {
-                        RowState::Paused
-                    } else {
-                        RowState::Running
-                    },
-                    url: d.url.clone(),
-                }
-            }
-            Row::Stored(id) => {
-                let d = self.stored.get(&id)?;
-                let state = match d.state.as_str() {
-                    "complete" => RowState::Finished { file_exists: Path::new(&d.path).exists() },
-                    _ => RowState::Failed,
-                };
-                RowFacts { state, url: d.url.clone() }
-            }
-        })
-    }
-
-    /// Runs a context menu's command on a row.
-    pub fn row_command(
-        &self,
-        list: List,
-        index: usize,
-        command: RowCommand,
-        store: Option<&Store>,
-        engine: &mut impl Engine,
-    ) {
-        let Some((row, buttons)) = self.rows[list as usize].get(index) else { return };
-        let button_effect = |wanted: RowButton| {
-            buttons
-                .iter()
-                .position(|b| *b == wanted)
-                .map_or(Effect::None, |k| self.button_effect(list, index, k))
-        };
-        let effect = match (command, *row) {
-            (RowCommand::Open, Row::Stored(id)) => self
-                .stored
-                .get(&id)
-                .filter(|d| d.state == "complete" && Path::new(&d.path).exists())
-                .map_or(Effect::None, |d| Effect::Open(PathBuf::from(&d.path))),
-            (RowCommand::ShowInFolder, _) => button_effect(RowButton::ShowInFolder),
-            (RowCommand::Pause, _) => button_effect(RowButton::Pause),
-            (RowCommand::Resume, _) => button_effect(RowButton::Resume),
-            (RowCommand::Cancel, _) => button_effect(RowButton::Cancel),
-            (RowCommand::Remove, Row::Stored(id)) => {
-                if let Some(store) = store
-                    && let Err(e) = store.remove_download(id)
-                {
-                    tracing::error!("removing a download from the list failed: {e}");
-                }
-                Effect::None
-            }
-            _ => Effect::None,
-        };
-        self.apply(effect, &mut |id, action| engine.download_action(id, action));
-    }
-
-    /// A row's ×: removes a finished download from the list (the file stays).
-    pub fn remove_row(&self, index: usize, store: Option<&Store>) {
-        if let (Some((Row::Stored(id), _)), Some(store)) = (self.rows[List::Panel as usize].get(index), store)
-            && let Err(e) = store.remove_download(*id)
+    /// Takes an ended download off the list (the file stays).
+    pub fn remove(&mut self, id: i64, store: Option<&Store>) {
+        if let Some(store) = store
+            && let Err(e) = store.remove_download(id)
         {
             tracing::error!("removing a download from the list failed: {e}");
         }
+        self.touch();
     }
 
-    /// The database id of row `index` of the panel list when it is a finished download that can
-    /// leave the list (a running one cannot).
-    pub fn stored_id(&self, index: usize) -> Option<i64> {
-        match self.rows[List::Panel as usize].get(index) {
-            Some((Row::Stored(id), _)) => Some(*id),
-            _ => None,
-        }
+    /// Moves a finished download's file to the desktop's trash on a background thread; the
+    /// outcome arrives as [`Event::Trashed`] (the entry leaves the list once it is gone).
+    pub fn trash(&self, id: i64, path: PathBuf) {
+        let jobs = Arc::clone(&self.jobs);
+        spawn("trash-download", move || {
+            let result = move_to_trash(&path);
+            match &result {
+                Ok(()) => tracing::info!(path = %path.display(), "download moved to the trash"),
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), "moving a download to the trash failed: {e}")
+                }
+            }
+            if let Ok(mut jobs) = jobs.lock() {
+                jobs.trashed.push((id, result.is_ok()));
+            }
+        });
     }
-
     /// "Clear List": every finished download (running ones stay).
     pub fn clear_list(store: Option<&Store>) {
         if let Some(store) = store
@@ -555,6 +442,7 @@ impl Downloads {
         if let Some(folder) = jobs.playlist_folder.take() {
             events.push(Event::PlaylistFolderChosen(folder));
         }
+        events.extend(jobs.trashed.drain(..).map(|(id, ok)| Event::Trashed { id, ok }));
         events
     }
 }
@@ -643,7 +531,8 @@ pub fn display_path(path: &Path) -> String {
     format!("…/{}", tail.into_iter().rev().collect::<Vec<_>>().join("/"))
 }
 
-/// "7.9 of 40.0 MB · 1.0 MB/s" (the sidebar is narrow: the unit once where both share it).
+/// "7.9 of 40.0 MB — 2 s left" (the unit once where both share it); "3.1 MB · 1.0 MB/s" while
+/// the size is unknown.
 fn running_detail(d: &DownloadInfo) -> String {
     let amount = if d.total_bytes > 0 {
         let (received, total) = (human_size(d.received_bytes), human_size(d.total_bytes));
@@ -657,10 +546,129 @@ fn running_detail(d: &DownloadInfo) -> String {
         human_size(d.received_bytes)
     };
     match d.state {
-        DownloadState::Paused => tr_fmt!("Paused · {amount}", amount = amount),
+        DownloadState::Paused => tr_fmt!("Paused — {amount}", amount = amount),
+        _ if d.speed > 0 && d.total_bytes > 0 => {
+            let left = (d.total_bytes - d.received_bytes).max(0) / d.speed;
+            format!("{amount} — {}", time_left(left))
+        }
         _ if d.speed > 0 => format!("{amount} · {}/s", human_size(d.speed)),
         _ => amount,
     }
+}
+
+/// "2 s left", "4 min left", "2 h left" (rounded up, so it never says 0 while running).
+fn time_left(seconds: i64) -> String {
+    let s = seconds.max(1);
+    match s {
+        s if s < 60 => tr_fmt!("{n} s left", n = s),
+        s if s < 3600 => tr_fmt!("{n} min left", n = (s + 59) / 60),
+        s => tr_fmt!("{n} h left", n = (s + 3599) / 3600),
+    }
+}
+
+/// Moves `path` to the desktop's trash: the trash portal (it lets the file manager do it, on
+/// any file system), else the user's own trash folder (XDG trash spec) when it is on the same
+/// file system. Never deletes the file outright. With `AXION_OPENER_LOG` set (test runs) the
+/// request is only logged there.
+fn move_to_trash(path: &Path) -> Result<(), String> {
+    if !path.is_file() {
+        return Err("the file is gone".into());
+    }
+    #[cfg(test)]
+    {
+        TRASHED.with_borrow_mut(|t| t.push(path.to_path_buf()));
+        Ok(())
+    }
+    #[cfg(not(test))]
+    {
+        if let Some(log) = std::env::var_os("AXION_OPENER_LOG") {
+            use std::io::Write;
+            return std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&log)
+                .and_then(|mut f| f.write_all(format!("trash {}\n", path.display()).as_bytes()))
+                .map_err(|e| e.to_string());
+        }
+        match trash_portal(path) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                tracing::debug!("trash portal unavailable ({e}); using the trash folder");
+                trash_folder(path)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What tests sent to the trash.
+    pub(crate) static TRASHED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `org.freedesktop.portal.Trash.TrashFile`: 1 when the file went to the trash.
+#[cfg(not(test))]
+fn trash_portal(path: &Path) -> Result<(), String> {
+    use std::os::fd::AsFd;
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let connection = Connection::session().map_err(|e| e.to_string())?;
+    let reply = connection
+        .call_method(
+            Some(PORTAL),
+            PORTAL_PATH,
+            Some("org.freedesktop.portal.Trash"),
+            "TrashFile",
+            &(zbus::zvariant::Fd::from(file.as_fd()),),
+        )
+        .map_err(|e| e.to_string())?;
+    match reply.body().deserialize::<u32>() {
+        Ok(1) => Ok(()),
+        Ok(n) => Err(format!("the portal answered {n}")),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The XDG trash in `$XDG_DATA_HOME/Trash`: the file moves into `files/` (renamed if the name is
+/// taken) and `info/` records where it came from. A rename only: a file on another file system
+/// stays where it is.
+#[cfg(not(test))]
+fn trash_folder(path: &Path) -> Result<(), String> {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .ok_or("no home folder")?;
+    let trash = data.join("Trash");
+    let (files, info) = (trash.join("files"), trash.join("info"));
+    std::fs::create_dir_all(&files).and_then(|()| std::fs::create_dir_all(&info)).map_err(|e| e.to_string())?;
+    let name = path.file_name().ok_or("no file name")?.to_string_lossy().into_owned();
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_owned(), format!(".{e}")),
+        _ => (name.clone(), String::new()),
+    };
+    let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
+    let date = jiff::Zoned::now().strftime("%Y-%m-%dT%H:%M:%S").to_string();
+    let record = format!("[Trash Info]\nPath={}\nDeletionDate={date}\n", &file_uri(&absolute)["file://".len()..]);
+    for n in 0..1000 {
+        let candidate = if n == 0 { name.clone() } else { format!("{stem} {n}{ext}") };
+        let info_path = info.join(format!("{candidate}.trashinfo"));
+        // Claiming the info file first is how the spec avoids two trashers taking one name.
+        let claimed = std::fs::OpenOptions::new().write(true).create_new(true).open(&info_path);
+        let mut claimed = match claimed {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        use std::io::Write;
+        claimed.write_all(record.as_bytes()).map_err(|e| e.to_string())?;
+        return match std::fs::rename(path, files.join(&candidate)) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                let _ = std::fs::remove_file(&info_path);
+                Err(e.to_string())
+            }
+        };
+    }
+    Err("the trash has no free name".into())
 }
 
 /// 1536 → "1.5 KB", 3 145 728 → "3.0 MB".
@@ -1057,12 +1065,86 @@ mod tests {
             };
             store.add_download(&d).unwrap();
         }
+        let downloads = Downloads::new(PathBuf::new());
+        let entries = downloads.entries(Some(&store), &Config::default(), now, usize::MAX);
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["a.zip", "b.zip", "c.zip"]);
+        assert!(entries[0].day.is_some() && entries[1].day.is_none() && entries[2].day.is_some());
+        assert_eq!(entries[0].status, Status::Missing);
+        assert_eq!(entries[0].detail, "Moved or deleted");
+        assert_eq!(entries[0].kind, FileKind::Archive);
+        // At most `limit`.
+        assert_eq!(downloads.entries(Some(&store), &Config::default(), now, 2).len(), 2);
+    }
+
+    #[test]
+    fn running_downloads_come_first_with_their_progress() {
+        let store = Store::in_memory().unwrap();
         let mut downloads = Downloads::new(PathBuf::new());
-        let items = downloads.items(List::Panel, Some(&store), &Config::default(), now, usize::MAX);
-        let titles: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
-        assert_eq!(titles, ["a.zip", "b.zip", "c.zip"]);
-        assert!(items[0].section.is_some() && items[1].section.is_none() && items[2].section.is_some());
-        assert!(items[0].detail.starts_with("Moved or deleted"));
-        assert!(downloads.has_finished());
+        let config = Config::default();
+        let info = |id, state| DownloadInfo {
+            id,
+            url: "https://example.com/film.mp4".into(),
+            original_url: String::new(),
+            path: PathBuf::from("/tmp/film.mp4"),
+            file_name: "film.mp4".into(),
+            mime_type: "video/mp4".into(),
+            received_bytes: 25 * 1024 * 1024,
+            total_bytes: 100 * 1024 * 1024,
+            speed: 5 * 1024 * 1024,
+            state,
+        };
+        let before = downloads.generation();
+        downloads.update(info(7, DownloadState::InProgress), Some(&store), &config, 1_000, false);
+        assert!(downloads.generation() > before, "a change is seen by the lists");
+        let entries = downloads.entries(Some(&store), &config, 1_000, 6);
+        assert_eq!(entries[0].id, EntryId::Running(7));
+        assert_eq!(entries[0].status, Status::Running);
+        assert_eq!(entries[0].kind, FileKind::Video);
+        assert_eq!(entries[0].progress, Some(0.25));
+        assert_eq!(entries[0].detail, "25.0 of 100.0 MB — 15 s left");
+        downloads.update(info(7, DownloadState::Paused), Some(&store), &config, 1_000, false);
+        let entries = downloads.entries(Some(&store), &config, 1_000, 6);
+        assert_eq!(entries[0].status, Status::Paused);
+        assert!(entries[0].detail.starts_with("Paused"));
+    }
+
+    #[test]
+    fn time_left_rounds_up() {
+        assert_eq!(time_left(0), "1 s left");
+        assert_eq!(time_left(59), "59 s left");
+        assert_eq!(time_left(61), "2 min left");
+        assert_eq!(time_left(3601), "2 h left");
+    }
+
+    #[test]
+    fn file_kinds() {
+        assert_eq!(FileKind::of("a.PDF", ""), FileKind::Text);
+        assert_eq!(FileKind::of("photo.jpeg", ""), FileKind::Image);
+        assert_eq!(FileKind::of("download", "image/png"), FileKind::Image);
+        assert_eq!(FileKind::of("song.flac", ""), FileKind::Audio);
+        assert_eq!(FileKind::of("src.tar.gz", ""), FileKind::Archive);
+        assert_eq!(FileKind::of("setup.bin", "application/octet-stream"), FileKind::Other);
+    }
+
+    #[test]
+    fn trashing_reports_back_and_never_touches_a_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("report.pdf");
+        std::fs::write(&file, b"x").unwrap();
+        let mut downloads = Downloads::new(PathBuf::new());
+        assert!(move_to_trash(&dir.path().join("gone.pdf")).is_err());
+        TRASHED.with_borrow_mut(Vec::clear);
+        // The worker thread records in its own thread-local; the outcome comes back by `poll`.
+        downloads.trash(4, file.clone());
+        let mut events = Vec::new();
+        for _ in 0..200 {
+            events = downloads.poll();
+            if !events.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(matches!(events.as_slice(), [Event::Trashed { id: 4, ok: true }]));
     }
 }

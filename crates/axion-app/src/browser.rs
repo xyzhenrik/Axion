@@ -35,7 +35,6 @@ use crate::context_menu::ContextMenus;
 use crate::desktop::DesktopTheme;
 use crate::doc_pip::{DocPipOutcome, DocPipWindow};
 use crate::downloads::{self, Downloads, List};
-use crate::downloads_popover::{DownloadsAction, DownloadsPopover};
 use crate::dropdown::Dropdown;
 use crate::extension_popup::ExtensionPopupCard;
 use crate::extensions::Extensions;
@@ -333,7 +332,7 @@ pub struct Browser {
     chip_shown: Option<crate::network::ChipState>,
     /// The file chooser for WireGuard configs.
     conf_chooser: crate::network::ConfChooser,
-    downloads_popover: DownloadsPopover,
+    downloads_ui: screens::downloads::DownloadsUi,
     /// Chrome extensions: the installed list, and the popover of the toolbar's puzzle piece.
     extensions: Extensions,
     extensions_popover: ExtensionsPopover,
@@ -1030,7 +1029,6 @@ impl Browser {
             crate::action_ids::VOLUME_POPOVER + crate::volume_popover::SPAN,
         );
         let reading = reading::ReadingUi::build(&mut ui, chrome.bar_node(), &profile, &config);
-        let downloads_popover = DownloadsPopover::build(&mut ui, chrome.bar_node());
         // The popup's card first: the extensions list is drawn above it.
         let ext_popup_card = ExtensionPopupCard::build(&mut ui, chrome.bar_node());
         let extensions_popover = ExtensionsPopover::build(&mut ui, chrome.bar_node());
@@ -1174,7 +1172,7 @@ impl Browser {
             chip_shown: None,
             conf_chooser: crate::network::ConfChooser::default(),
             reading,
-            downloads_popover,
+            downloads_ui: Default::default(),
             extensions,
             extensions_popover,
             ext_popup: None,
@@ -2092,7 +2090,7 @@ impl Browser {
         }
         self.menu.close(&mut self.ui);
         self.shields_popover.close(&mut self.ui);
-        self.downloads_popover.close(&mut self.ui);
+        self.close_downloads_popover();
         self.extensions_popover.close(&mut self.ui);
         // The actions below the list must fit in the menu.
         let shown = MAX_ITEMS - 3;
@@ -4193,7 +4191,7 @@ impl Browser {
         self.account_menu.close(&mut self.ui);
         self.shields_popover.close(&mut self.ui);
         self.reading.close_popovers(&mut self.ui);
-        self.downloads_popover.close(&mut self.ui);
+        self.close_downloads_popover();
         self.extensions_popover.close(&mut self.ui);
         self.permissions.capture.close(&mut self.ui);
         self.end_address_editing();
@@ -4747,19 +4745,6 @@ impl Browser {
                             self.menu.close(&mut self.ui);
                         }
                         self.menu_action(action);
-                    }
-                }
-                UiEvent::Clicked { action, .. } if self.downloads_popover.action(action).is_some() => {
-                    match self.downloads_popover.action(action) {
-                        Some(DownloadsAction::Open(i)) => self.downloads.open_row(List::Popover, i),
-                        Some(DownloadsAction::Button(i, k)) => {
-                            self.downloads.row_button(List::Popover, i, k, &mut self.engine);
-                        }
-                        Some(DownloadsAction::ShowAll) => {
-                            self.downloads_popover.close(&mut self.ui);
-                            self.show_all_downloads();
-                        }
-                        None => {}
                     }
                 }
                 UiEvent::Clicked { action, .. }
@@ -5827,19 +5812,10 @@ impl Browser {
     }
 
     /// Downloads: the toolbar indicator, the open list, and background results (cache size,
-    /// chosen folder).
-    fn downloads_pump(&mut self, changed: bool) {
+    /// chosen folder, files sent to the trash).
+    fn downloads_pump(&mut self, _changed: bool) {
         let (shown, progress) = self.downloads.indicator();
         self.toolbar_ui.downloads = shown.then_some(progress);
-        if changed && self.panel.is_some_and(|(p, _)| p == Panel::Downloads) {
-            self.show_panel_with(Panel::Downloads, true);
-        }
-        if changed && self.downloads_popover.is_open() {
-            self.open_downloads_popover();
-        }
-        if changed {
-            self.refresh_sheet(crate::list_sheet::SheetKind::Downloads, true);
-        }
         for event in self.downloads.poll() {
             match event {
                 downloads::Event::CacheSize(size) => self.settings.set_cache_size(Some(size)),
@@ -5851,9 +5827,15 @@ impl Browser {
                     self.config.playlist.directory = downloads::short_path(&folder);
                     self.settings_outcome(Outcome::Changed);
                 }
+                downloads::Event::Trashed { id, ok } => {
+                    self.download_trashed(id, ok);
+                    continue;
+                }
             }
             self.refresh_settings();
         }
+        // The open popover or sheet follows (it reads the list only when it changed).
+        self.refresh_download_rows();
     }
 
     /// Copies the active page's address and says so in a toast out of the share button.
@@ -5902,7 +5884,7 @@ impl Browser {
             || self.volume_popover.is_open()
             || self.media_menu.is_open()
             || self.reading.popovers_open()
-            || self.downloads_popover.is_open()
+            || self.downloads_ui.popover
             || self.extensions_popover.is_open()
             || self.ext_popup_open()
             || self.permissions.prompt.is_open()
@@ -5934,7 +5916,7 @@ impl Browser {
             return;
         }
         self.shields_popover.close(&mut self.ui);
-        self.downloads_popover.close(&mut self.ui);
+        self.close_downloads_popover();
         self.menu.close(&mut self.ui);
         self.extensions_confirm_remove = false;
         if self.extensions_details.as_ref().is_some_and(|id| self.extensions.get(id).is_none()) {
@@ -6111,7 +6093,7 @@ impl Browser {
             Event::StoreReady => {
                 // The question comes up under the extensions button, whatever else was open.
                 self.shields_popover.close(&mut self.ui);
-                self.downloads_popover.close(&mut self.ui);
+                self.close_downloads_popover();
                 self.menu.close(&mut self.ui);
                 self.extensions_confirm_remove = false;
                 self.open_extensions_popover();
@@ -6156,7 +6138,7 @@ impl Browser {
                     self.extensions_details = Some(id);
                     self.extensions_confirm_remove = false;
                     self.shields_popover.close(&mut self.ui);
-                    self.downloads_popover.close(&mut self.ui);
+                    self.close_downloads_popover();
                     self.menu.close(&mut self.ui);
                     self.open_extensions_popover();
                 }
@@ -6187,38 +6169,6 @@ impl Browser {
         for view in views {
             self.web_store_configure(view);
         }
-    }
-
-    fn toggle_downloads_popover(&mut self) {
-        if self.downloads_popover.is_open() {
-            self.downloads_popover.close(&mut self.ui);
-        } else {
-            self.shields_popover.close(&mut self.ui);
-            self.extensions_popover.close(&mut self.ui);
-            self.menu.close(&mut self.ui);
-            self.open_downloads_popover();
-        }
-    }
-
-    /// Opens the downloads popover, or refreshes it.
-    fn open_downloads_popover(&mut self) {
-        let limit = crate::downloads_popover::ROWS;
-        let items = self.downloads.items(List::Popover, self.store.as_ref(), &self.config, unix_now(), limit);
-        let anchor = self.toolbar_frame("downloads");
-        let width = self.logical_size().x;
-        self.downloads_popover.open(&mut self.ui, anchor, width, &items, &self.favicons);
-    }
-
-    /// The full Downloads list in the sidebar (opening the sidebar if needed).
-    fn show_all_downloads(&mut self) {
-        if self.config.general.list_sheets {
-            self.show_list(crate::list_sheet::SheetKind::Downloads);
-            return;
-        }
-        if !self.chrome.sidebar_open() {
-            self.run(Action::ToggleSidebar);
-        }
-        self.show_panel(Panel::Downloads);
     }
 
     // ---- updates ----
@@ -7417,11 +7367,11 @@ impl Browser {
             return;
         }
         if pressed
-            && self.downloads_popover.is_open()
+            && self.downloads_ui.popover
             && !self.downloads_popover.contains(&self.ui, p)
             && !self.toolbar_frame("downloads").contains(p)
         {
-            self.downloads_popover.close(&mut self.ui);
+            self.close_downloads_popover();
             return;
         }
         if pressed && self.permissions_press(p) {
@@ -7791,10 +7741,10 @@ impl Browser {
             return false;
         }
         if pressed
-            && self.downloads_popover.is_open()
+            && self.downloads_ui.popover
             && input::key(event) == Some(Key::Named("Escape".into()))
         {
-            self.downloads_popover.close(&mut self.ui);
+            self.close_downloads_popover();
             return false;
         }
         if pressed && input::key(event) == Some(Key::Named("Escape".into())) && self.permissions_escape() {
