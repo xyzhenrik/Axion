@@ -4960,8 +4960,9 @@ mod tests {
         let (kit, toolbar, header) = bar(&config, false, false);
         assert!(kit.lights && kit.sidebar_toggle && !kit.sidebar_lights, "sidebar closed");
         assert!(toolbar && !header);
-        let (kit, ..) = bar(&config, false, true);
+        let (kit, toolbar, header) = bar(&config, false, true);
         assert!(!kit.lights && !kit.sidebar_lights, "fullscreen");
+        assert!(!toolbar && !header, "page fullscreen: no bar, no kit in it");
         config.window.decorations = WindowDecorations::System;
         let (kit, ..) = bar(&config, false, false);
         assert!(!kit.lights && !kit.sidebar_lights, "the desktop's frame");
