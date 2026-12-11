@@ -591,9 +591,6 @@ fn row_with(
 ) -> axion_kit::Response {
     let tokens = ui.theme().theme.controls.sidebar.clone();
     let colors = ui.theme().theme.colors;
-    let id = ui.parent_key().child(&key);
-    let hover = ui.state(id).map_or(0.0, |st| st.hover());
-    let pressed = ui.state(id).map_or(0.0, |st| st.press());
     let height = tokens.medium.height.max(tokens.selection_height);
     let line = ui.theme().text_style(TextRole::Chrome).leading;
     let fill = if spec.selected {
@@ -603,8 +600,6 @@ fn row_with(
     } else {
         None
     };
-    let press = pressed.clamp(0.0, 1.0).max(if spec.selected { 0.0 } else { hover })
-        * ui.theme().theme.controls.toolbar.hover_fill;
     let side = tokens.icon_tile_size;
     let label = spec.label.to_owned();
     let tooltip = spec.tooltip.then(|| label.clone());
@@ -659,11 +654,10 @@ fn row_with(
             if let Some(color) = fill {
                 cell.ui().paint(node, PaintOp::Fill { color, inset: 0.0 });
             }
-            if press > 0.0 {
-                cell.ui().paint(
-                    node,
-                    PaintOp::Fill { color: Ink::from(ColorRole::Label).opacity(press), inset: 0.0 },
-                );
+            // Hover: the shine (not on the selection, which has its own fill); the cell takes
+            // the hover so the light stays inside its rounded shape.
+            if !spec.selected {
+                cell = cell.sense(Sense::HOVER).shine(axion_kit::Shine::Own);
             }
             cell.grow(1.0)
                 .shrink(1.0)

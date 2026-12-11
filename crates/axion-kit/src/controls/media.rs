@@ -15,8 +15,8 @@
 //!
 //! - Clear glass never adapts: content on it is drawn on a dark face (white glyphs), and Flat
 //!   mode puts a dark veil (`controls.media.flat_opacity`) under it instead of an opaque fill.
-//! - Hover and press are the glass's single light wash (`controls.toolbar.hover_fill`); a click
-//!   bounces the circle.
+//! - Hover is the glass's shine around the pointer (`controls.hover_shine`); pressing adds
+//!   nothing; a click bounces the circle if `controls.buttons.click_bounce` is on.
 //! - The track is white over a dim rest (`track_rest_opacity`); it grows by
 //!   `track_hover_scale` while hovered or held. A press jumps to the pointer, a drag follows
 //!   it; arrow keys step by `controls.slider.key_step_share`, Home and End go to the ends.

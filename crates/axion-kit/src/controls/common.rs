@@ -3,7 +3,10 @@
 //! - **Hover, press, focus:** [`interaction`] reads the springs of a node (in `Widget::finish`).
 //! - **Focus ring:** drawn by the kit for any `.focusable()` (or `.on_click`) node with keyboard
 //!   focus. Never draw one yourself.
-//! - **Click bounce:** `.bounce()` on the builder. **Press glow:** the glass does it.
+//! - **Hover:** the shine ([`shine`]): a soft light under the pointer, on the glass or (off
+//!   glass, Flat mode) a radial highlight in the label colour. No filled wash, nothing extra
+//!   while pressed.
+//! - **Click bounce:** `.bounce()` on the builder (off unless `controls.buttons.click_bounce`).
 //! - **Disabled:** `.enabled(false)` dims and takes the input away.
 //! - **Text colour on glass:** paint with a [`ColorRole`] ([`Ink`]), never with
 //!   `theme.color(role)`: the role is resolved against the face of the glass it lands on, which
@@ -15,7 +18,7 @@
 use axion_glass::Rect;
 use taffy::{AlignItems, JustifyContent};
 
-use crate::node::{Ink, NodeId, PaintOp};
+use crate::node::{Ink, NodeId, Shine};
 use crate::theme::ColorRole;
 use crate::ui::Ui;
 
@@ -56,21 +59,10 @@ pub fn center<M>(ui: &mut Ui<M>, node: NodeId) {
     style.justify_content = JustifyContent::CENTER;
 }
 
-/// Hover (and, in Flat mode, press) feedback of an untinted glass button, through the glass tint
-/// (`controls.toolbar.hover_fill`, the same for hover and press): never a fill behind glass.
-/// Call after `.glass(..)`.
-pub fn glass_feedback<M>(ui: &mut Ui<M>, node: NodeId, state: Interaction) {
-    let theme = ui.theme();
-    let mut level = state.hover;
-    if !theme.liquid() {
-        level = level.max(state.press.clamp(0.0, 1.0));
-    }
-    let amount = theme.theme.controls.toolbar.hover_fill * level;
-    if amount > 0.0
-        && let Some(glass) = &mut ui.node_mut(node).glass
-    {
-        glass.tint = Some((ColorRole::Label.into(), amount));
-    }
+/// The hover feedback of an untinted glass button: the glass lights up around the pointer
+/// (`controls.hover_shine`; the flat highlight in Flat mode). Call after `.glass(..)`.
+pub fn glass_feedback<M>(ui: &mut Ui<M>, node: NodeId, _state: Interaction) {
+    shine(ui, node, Shine::Own);
 }
 
 /// The colour of a prominent (accent or destructive) surface: lighter while hovered (and pressed) (`controls.buttons`).
@@ -89,17 +81,14 @@ pub fn prominent_glass<M>(ui: &mut Ui<M>, node: NodeId, role: ColorRole, state: 
     if let Some(glass) = &mut ui.node_mut(node).glass {
         glass.tint = Some((color, 1.0));
     }
+    shine(ui, node, Shine::Own);
 }
 
-/// The hover and press wash of cells and rows that are *not* glass themselves (toolbar cells in
-/// a glass group, list rows): the label colour at `press_alpha`. Hovering shows exactly the
-/// pressed wash (it fades in with the hover, the press spring takes over without a jump).
-pub fn wash<M>(ui: &mut Ui<M>, node: NodeId, state: Interaction, hover_alpha: f32) {
-    let alpha = hover_alpha * state.hover.max(state.press.clamp(0.0, 1.0));
-    if alpha > 0.0 {
-        let color = Ink::from(ColorRole::Label).opacity(alpha);
-        ui.paint(node, PaintOp::Fill { color, inset: 0.0 });
-    }
+/// Gives `node` the hover shine (see [`Shine`]): the glass it is (`Own`) or lies on
+/// (`Container`) lights up around the pointer, else a soft highlight in the label colour
+/// clipped to its shape. The kit fades it with `controls.hover_shine`; a press keeps it as it is.
+pub fn shine<M>(ui: &mut Ui<M>, node: NodeId, mode: Shine) {
+    ui.node_mut(node).shine = Some(mode);
 }
 
 /// Linear mix of two straight sRGB colours.

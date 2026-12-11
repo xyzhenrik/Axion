@@ -20,7 +20,7 @@
 //!   offered), the **domain centred on the field** (no scheme, no `www.`), Translate (when
 //!   offered) and Reload at the right. Without a URL: a magnifier and the placeholder, centred.
 //!   `.not_secure(label)` puts a warning and the label before the domain.
-//! - **Hover:** the glass tints a little more (`controls.toolbar.hover_fill`, as for a pressed button).
+//! - **Hover:** the glass lights up around the pointer (`controls.hover_shine`).
 //! - **Loading:** a thin accent line along the bottom grows with the progress; Stop replaces
 //!   Reload.
 //! - **Focus** (a click, Tab, or `ui.set_focus`): the full URL, left aligned after a magnifier,
