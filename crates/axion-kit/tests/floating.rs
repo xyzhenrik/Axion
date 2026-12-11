@@ -1,0 +1,498 @@
+//! Floating controls (WP-C5): the popover morph timed on rendered frames against spec §2.2,
+//! the Reduce Motion cross-fade, sheets, alerts, tooltips and the toast. The GPU test passes
+//! (skipped) without a GPU adapter.
+
+use axion_compositor::headless::HeadlessGpu;
+use axion_compositor::kit::{KitCompositor, KitFrame};
+use axion_compositor::kit_glass::glass_params;
+use axion_config::{Config, Scheme};
+use axion_kit::controls::toast::ToastMessage;
+use axion_kit::{
+    ColorRole, FrameInfo, InputEvent, KeyId, KitTheme, Level, PaintOp, PointerButton, Prim, Rect, Response,
+    Sense, SharedText, TextEngine, Ui,
+};
+
+const SCALE: f32 = 2.0;
+const VIEW: [f32; 2] = [600.0, 400.0];
+const DT: f32 = 1.0 / 120.0;
+/// The backdrop under the popover: glass over it is much lighter.
+const BLUE: [f32; 4] = [0.0, 0.25, 0.9, 1.0];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Msg {
+    Canvas,
+    Primary,
+    Cancel,
+    Show,
+}
+
+#[derive(Default)]
+struct World {
+    popover: bool,
+    sheet: bool,
+    alert: bool,
+    toast: Option<ToastMessage<Msg>>,
+}
+
+fn key(path: &str) -> KeyId {
+    Ui::<Msg>::key_for(path)
+}
+
+/// Two glass buttons in a toolbar row over a blue canvas, and every floating control.
+fn screen(ui: &mut Ui<Msg>, w: &mut World) {
+    let mut anchor = Response::default();
+    ui.row("bar", |ui| {
+        anchor = ui
+            .element("anchor")
+            .width(36.0)
+            .height(36.0)
+            .circle()
+            .glass(Level::CHROME)
+            .sense(Sense::CLICK)
+            .tooltip("Downloads")
+            .response();
+        ui.element("other").width(36.0).height(36.0).circle().glass(Level::CHROME).tooltip("Share");
+    })
+    .padding(8.0)
+    .gap(8.0);
+    let canvas = ui.element("canvas").grow(1.0).on_click(Msg::Canvas).node();
+    ui.paint(canvas, PaintOp::Fill { color: BLUE.into(), inset: 0.0 });
+    if anchor.clicked() {
+        w.popover = true;
+    }
+    ui.popover("pop", &mut w.popover, &anchor, |ui| {
+        ui.element("body").width(260.0).height(180.0).children(|ui| {
+            // Black content: what fades in.
+            let n = ui.element("ink").width(60.0).height(60.0).node();
+            ui.paint(n, PaintOp::Fill { color: [0.0, 0.0, 0.0, 1.0].into(), inset: 0.0 });
+        });
+    });
+    ui.sheet("sheet", &mut w.sheet, |ui| {
+        ui.element("body").width(300.0).height(120.0);
+    });
+    ui.alert("alert", &mut w.alert, |a| {
+        a.title("Delete?");
+        a.message("It cannot be undone.");
+        a.button("Delete").on_click(Msg::Primary);
+        a.button("Cancel").cancel().on_click(Msg::Cancel);
+    });
+    ui.toast("toast", &mut w.toast);
+}
+
+struct Run {
+    ui: Ui<Msg>,
+    world: World,
+    t: f32,
+    sent: Vec<Msg>,
+}
+
+impl Run {
+    fn new(config: &Config) -> Self {
+        let theme = KitTheme::from_config(config, Scheme::Light);
+        let mut run = Run { ui: Ui::new(theme), world: World::default(), t: 0.0, sent: Vec::new() };
+        run.frames(2);
+        run
+    }
+
+    fn frames(&mut self, n: usize) {
+        for _ in 0..n {
+            self.frame();
+        }
+    }
+
+    fn frame(&mut self) {
+        let world = &mut self.world;
+        self.ui.frame(FrameInfo { viewport: VIEW, scale: SCALE, time: self.t }, |ui| screen(ui, world));
+        self.sent.extend(self.ui.drain_messages());
+        self.t += DT;
+    }
+
+    fn rect(&self, path: &str) -> Rect {
+        self.ui.rect_of(key(path)).unwrap_or_default()
+    }
+
+    fn move_to(&mut self, p: [f32; 2]) {
+        self.ui.push_input(InputEvent::PointerMoved(p));
+    }
+
+    fn click(&mut self, p: [f32; 2]) {
+        self.move_to(p);
+        self.ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+        self.ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
+    }
+
+    fn key(&mut self, name: &str) {
+        self.ui.push_input(InputEvent::Key { chord: name.parse().expect("chord"), pressed: true });
+    }
+
+    fn tooltip(&self, owner: &str) -> Option<String> {
+        self.ui.state(key(owner).child(&"#tooltip"))?;
+        let list = self.ui.draw_list();
+        list.layer(Level::Overlay).prims.iter().find_map(|p| match p {
+            Prim::Text { text, .. } => Some(list.text(*text).to_owned()),
+            _ => None,
+        })
+    }
+
+    fn alive(&self, path: &str) -> bool {
+        self.ui.state(key(path)).is_some()
+    }
+
+    /// The floating glass (pt) and its lensing.
+    fn floating_glass(&self) -> Vec<(Rect, f32)> {
+        let list = self.ui.draw_list();
+        let s = list.scale;
+        list.layer(Level::FLOATING)
+            .glass
+            .shapes
+            .iter()
+            .map(|g| (Rect::new(g.rect.x / s, g.rect.y / s, g.rect.w / s, g.rect.h / s), g.lensing))
+            .collect()
+    }
+}
+
+#[test]
+fn tooltips_wait_then_move_on_at_once() {
+    let mut run = Run::new(&Config::default());
+    let delay = run.ui.theme().theme.motion.tooltip.delay;
+    let a = run.rect("bar/anchor").center();
+    run.move_to(a);
+    let start = run.t;
+    run.frames(1);
+    while run.t < start + delay - 0.05 {
+        run.frames(1);
+    }
+    assert_eq!(run.tooltip("bar/anchor"), None, "not before the delay");
+    assert!(run.ui.next_wake().is_some(), "a timer brings it");
+    run.frames(12);
+    assert_eq!(run.tooltip("bar/anchor").as_deref(), Some("Downloads"));
+    let tip = run.rect("bar/anchor/#tooltip");
+    let offset = run.ui.theme().theme.controls.tooltip.offset_y;
+    assert_eq!(tip.y, a[1] + offset, "below the pointer");
+    assert!(run.ui.draw_list().layer(Level::Overlay).glass.shapes.is_empty(), "not glass");
+
+    // Moving on to the next button: at once.
+    let b = run.rect("bar/other").center();
+    run.move_to(b);
+    run.frames(2);
+    assert!(run.alive("bar/other/#tooltip"), "the next one shows at once");
+
+    // Away, then back after a while: the delay again.
+    run.move_to([300.0, 300.0]);
+    run.frames(120);
+    run.move_to(a);
+    run.frames(10);
+    assert!(!run.alive("bar/anchor/#tooltip"), "cold again");
+
+    // A click hides it until the pointer leaves (the popover it opened grows over it).
+    run.frames(120);
+    assert!(run.alive("bar/anchor/#tooltip"));
+    run.click(a);
+    run.frames(60);
+    assert!(!run.alive("bar/anchor/#tooltip"), "gone after the click");
+    run.key("Escape");
+    run.frames(200);
+    assert!(!run.alive("bar/anchor/#tooltip"), "and stays gone while the pointer rests there");
+}
+
+#[test]
+fn popovers_open_under_their_anchor_and_are_not_draggable() {
+    let mut run = Run::new(&Config::default());
+    run.click(run.rect("bar/anchor").center());
+    run.frames(90);
+    let anchor = run.rect("bar/anchor");
+    let pop = run.rect("pop");
+    let p = run.ui.theme().theme.controls.popover.clone();
+    assert_eq!(pop.w, 260.0 + 2.0 * p.padding);
+    assert_eq!(pop.y, anchor.bottom() + run.ui.theme().layout.capsule_gap, "under the anchor");
+    assert_eq!(pop.x, run.ui.theme().layout.margin, "centred, kept inside the window");
+    let glass = run.floating_glass();
+    assert_eq!(glass.len(), 1);
+    let r = glass[0].0;
+    let near = |a: f32, b: f32| (a - b).abs() < 0.1;
+    assert!(
+        near(r.x, pop.x) && near(r.y, pop.y) && near(r.w, pop.w) && near(r.h, pop.h),
+        "settled on its rect"
+    );
+    // Dragging it does nothing.
+    let grab = [pop.x + 4.0, pop.y + 4.0];
+    run.move_to(grab);
+    run.ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+    run.frames(1);
+    for i in 1..20 {
+        run.move_to([grab[0] + 6.0 * i as f32, grab[1] + 4.0 * i as f32]);
+        run.frames(1);
+    }
+    run.ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
+    run.frames(30);
+    let moved = run.rect("pop");
+    assert_eq!((moved.x, moved.y), (pop.x, pop.y), "panels are not draggable");
+    assert!(run.world.popover);
+    // A click outside closes it, and does nothing else.
+    run.click([500.0, 300.0]);
+    run.frames(60);
+    assert!(!run.world.popover);
+    assert!(run.sent.is_empty(), "{:?}", run.sent);
+}
+
+#[test]
+fn reduce_motion_cross_fades_the_popover_in_place() {
+    let mut config = Config::default();
+    config.preferences.accessibility.reduce_motion = true;
+    let mut run = Run::new(&config);
+    run.click(run.rect("bar/anchor").center());
+    run.frames(1);
+    let fade = run.ui.theme().theme.motion.reduce_cross_fade;
+    let mut seen = Vec::new();
+    for _ in 0..((fade / DT) as usize + 4) {
+        run.frames(1);
+        let pop = run.rect("pop");
+        if let Some(&(rect, lensing)) = run.floating_glass().first() {
+            assert_eq!(rect, pop, "no morph: the panel stays in place");
+            seen.push(lensing);
+        }
+    }
+    assert!(seen.windows(2).all(|w| w[1] >= w[0]), "fades in: {seen:?}");
+    assert!(seen.first().is_some_and(|&l| l < 0.3), "starts faint: {seen:?}");
+    assert_eq!(seen.last().copied(), Some(1.0), "done within the cross-fade");
+    // It is a linear fade of `motion.reduce_cross_fade`.
+    let mid = (0.5 * fade / DT).round() as usize;
+    assert!((seen[mid - 1] - 0.5).abs() < 0.1, "half way at half time: {seen:?}");
+}
+
+#[test]
+fn sheets_dim_the_window_and_drop_from_the_top() {
+    let mut run = Run::new(&Config::default());
+    run.world.sheet = true;
+    run.frames(3);
+    let early = run.rect("sheet");
+    run.frames(90);
+    let s = run.ui.theme().theme.controls.sheet.clone();
+    let sheet = run.rect("sheet");
+    assert!(early.y < sheet.y, "drops in from above: {early:?} → {sheet:?}");
+    assert_eq!(sheet.y, s.inset, "rests {} below the window's top", s.inset);
+    assert_eq!(sheet.center()[0], 0.5 * VIEW[0], "centred");
+    // The window behind dims to black at `motion.sheet_dim`, under the sheet's glass.
+    let dim = run.ui.theme().theme.motion.sheet_dim;
+    let shade = run.ui.draw_list().layer(Level::CHROME).prims.iter().any(|p| {
+        matches!(p, Prim::Rect { rect, color, .. }
+            if rect.w == VIEW[0] * SCALE && rect.h == VIEW[1] * SCALE && color[..3] == [0.0; 3]
+                && (color[3] - dim).abs() < 1e-4)
+    });
+    assert!(shade, "dimmed");
+    // Clicks do not reach the window; Esc closes it and it goes back up.
+    run.click([300.0, 350.0]);
+    run.frames(2);
+    assert!(run.sent.is_empty(), "{:?}", run.sent);
+    assert!(run.world.sheet, "not light-dismissed");
+    run.key("Escape");
+    run.frames(3);
+    assert!(!run.world.sheet);
+    let leaving = run.rect("sheet");
+    assert!(leaving.y < sheet.y, "goes back up");
+    run.frames(90);
+    assert!(!run.alive("sheet"));
+    run.click([300.0, 350.0]);
+    run.frames(2);
+    assert_eq!(run.sent, [Msg::Canvas], "the window takes clicks again");
+}
+
+#[test]
+fn alerts_stack_full_width_buttons_with_the_primary_on_top() {
+    let mut run = Run::new(&Config::default());
+    run.world.alert = true;
+    run.frames(60);
+    let a = run.ui.theme().theme.controls.alert.clone();
+    let panel = run.rect("alert");
+    assert_eq!(panel.w, a.width);
+    let first = run.rect("alert/buttons/button-0");
+    let second = run.rect("alert/buttons/button-1");
+    assert_eq!(first.h, a.button_height);
+    assert_eq!(first.w, a.width - 2.0 * a.button_inset, "full width");
+    assert_eq!(first.x - panel.x, a.button_inset);
+    assert_eq!(second.y - first.bottom(), a.button_gap, "stacked");
+    assert_eq!(panel.bottom() - second.bottom(), a.button_inset);
+    // The primary one is the accent.
+    let accent = run.ui.theme().color(ColorRole::Accent);
+    let filled = run.ui.draw_list().prims().any(|p| {
+        matches!(p, Prim::Rect { rect, color, .. }
+            if (rect.y - first.y * SCALE).abs() < 0.5 && color[..3] == accent[..3])
+    });
+    assert!(filled, "accent primary button");
+    // Return chooses it and closes the alert.
+    run.key("Enter");
+    run.frames(2);
+    assert_eq!(run.sent, [Msg::Primary]);
+    assert!(!run.world.alert);
+    // Esc chooses Cancel.
+    run.frames(60);
+    run.world.alert = true;
+    run.frames(30);
+    run.key("Escape");
+    run.frames(2);
+    assert_eq!(run.sent, [Msg::Primary, Msg::Cancel]);
+    assert!(!run.world.alert);
+}
+
+#[test]
+fn toasts_leave_on_their_own_unless_the_pointer_rests_on_them() {
+    let mut run = Run::new(&Config::default());
+    let t = run.ui.theme().theme.controls.toast.clone();
+    run.world.toast = Some(ToastMessage::new("Download finished").action("Show", Msg::Show));
+    run.frames(30);
+    let toast = run.rect("toast");
+    assert_eq!(toast.bottom(), VIEW[1] - t.margin);
+    assert_eq!(toast.center()[0], 0.5 * VIEW[0]);
+    // Resting on it holds it.
+    run.move_to(toast.center());
+    run.frames((t.duration / DT) as usize + 30);
+    assert!(run.world.toast.is_some(), "paused while hovered");
+    run.move_to([10.0, 300.0]);
+    run.frames((t.duration / DT) as usize);
+    assert!(run.world.toast.is_none(), "gone after its time");
+    // The action sends its message and closes it.
+    run.world.toast = Some(ToastMessage::new("Download finished").action("Show", Msg::Show));
+    run.frames(30);
+    run.click(run.rect("toast/action").center());
+    run.frames(2);
+    assert_eq!(run.sent, [Msg::Show]);
+    assert!(run.world.toast.is_none());
+}
+
+// ---------------------------------------------------------------------------------------------
+// The morph on rendered frames.
+
+/// Renders a run's frames headless.
+struct Camera {
+    gpu: HeadlessGpu,
+    compositor: KitCompositor,
+    text: SharedText,
+}
+
+impl Camera {
+    fn new(run: &mut Run) -> Option<Self> {
+        let gpu = HeadlessGpu::new()?;
+        let text = SharedText::new(TextEngine::bundled());
+        text.borrow_mut().set_theme(run.ui.theme());
+        run.ui.set_text_measure(Box::new(text.clone()));
+        let compositor = KitCompositor::new(&gpu.device, &gpu.queue);
+        Some(Self { gpu, compositor, text })
+    }
+
+    /// The last frame as (width, rgba).
+    fn shoot(&mut self, ui: &Ui<Msg>) -> (u32, Vec<u8>) {
+        let params = glass_params(ui.theme(), SCALE);
+        let frame = KitFrame { list: ui.draw_list(), pages: &[], pages_changed: false, glass: Some(&params) };
+        self.compositor.invalidate();
+        self.compositor.render(frame, &mut self.text.borrow_mut());
+        let _ = self.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        let _ = self.compositor.poll();
+        let (w, _, rgba) = self.compositor.read_back().expect("read back");
+        (w, rgba)
+    }
+}
+
+fn px(w: u32, rgba: &[u8], x: f32, y: f32) -> [f32; 3] {
+    let (x, y) = ((x * SCALE) as u32, (y * SCALE) as u32);
+    let i = (4 * (y * w + x)) as usize;
+    [rgba[i] as f32, rgba[i + 1] as f32, rgba[i + 2] as f32]
+}
+
+/// What one frame shows: the panel's bottom edge (pt; scanning up the column `x` from the
+/// window's bottom to `top`, the first pixel much redder than the blue backdrop is glass), and
+/// the content's grey value at `ink`.
+fn sample(w: u32, rgba: &[u8], x: f32, top: f32, ink: [f32; 2]) -> (Option<f32>, f32) {
+    let backdrop = 255.0 * BLUE[0];
+    let rows = ((VIEW[1] - top) * SCALE) as u32;
+    let edge = (0..rows)
+        .map(|i| VIEW[1] - (i as f32 + 0.5) / SCALE)
+        .find(|&y| px(w, rgba, x, y)[0] > backdrop + 60.0);
+    let c = px(w, rgba, ink[0], ink[1]);
+    (edge, (c[0] + c[1] + c[2]) / 3.0)
+}
+
+/// Spec §2.2 (WWDC25 219 at 30 fps): the blob detaches at +0.07 s, has grown into the outline
+/// by +0.27 s, the content is legible at ≈ +0.40 s and nothing changes after ≈ +0.50…0.55 s;
+/// closing takes ≈ 0.40 s. Each is measured here on rendered frames at 120 Hz.
+#[test]
+fn morph_timing_matches_the_measured_menu_morph() {
+    let mut run = Run::new(&Config::default());
+    let Some(mut camera) = Camera::new(&mut run) else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    // Where the popover ends up (a first open, settled), then closed again.
+    run.click(run.rect("bar/anchor").center());
+    run.frames(120);
+    let pop = run.rect("pop");
+    let ink = run.rect("pop/body/ink").center();
+    let anchor = run.rect("bar/anchor");
+    run.key("Escape");
+    run.frames(120);
+    assert!(!run.alive("pop"));
+    let column = pop.center()[0];
+    // Below the toolbar row: the blue canvas.
+    let top = run.rect("bar").bottom() + 1.0;
+
+    // Open: frame i shows the state i/120 s after the click.
+    run.click(anchor.center());
+    let mut open = Vec::new();
+    for _ in 0..96 {
+        run.frame();
+        let merged = run.ui.draw_list().layer(Level::CHROME).glass.shapes.len() > 2;
+        let (w, rgba) = camera.shoot(&run.ui);
+        let (edge, ink_value) = sample(w, &rgba, column, top, ink);
+        open.push((edge, ink_value, merged));
+    }
+    let time = |i: usize| i as f32 * DT;
+    let (final_edge, final_ink, _) = open[open.len() - 1];
+    let final_edge = final_edge.expect("the open panel");
+    let blank = open[0].1;
+    let start = anchor.bottom();
+    let extent = |e: Option<f32>| e.map_or(0.0, |e| (e - start) / (final_edge - start));
+    // The blob leaves the anchor's container (smooth union) and is a panel of its own.
+    let joined = open.iter().position(|o| o.2).expect("starts merged with the anchor");
+    let detach = open.iter().skip(joined).position(|o| !o.2).map(|i| time(joined + i)).expect("detaches");
+    let outline = open.iter().position(|o| extent(o.0) >= 0.9).map(time).expect("grows");
+    let ink_near = |v: f32, share: f32| (v - final_ink).abs() <= share * (blank - final_ink).abs();
+    let legible = open.iter().position(|o| ink_near(o.1, 0.05)).map(time).expect("legible");
+    let settled = open
+        .iter()
+        .rposition(|o| o.0.is_none_or(|e| (e - final_edge).abs() > 0.5) || !ink_near(o.1, 0.01))
+        .map_or(0.0, |i| time(i + 1));
+
+    // Close: the blob drips back into the anchor. Closed when what is left of it below the
+    // anchor is within 1 % of the way (how the spec fitted `motion.morph_close`). Its glass is
+    // faint against the light toolbar near the end, so this reads the frames' glass shapes.
+    run.key("Escape");
+    let mut close = Vec::new();
+    for _ in 0..96 {
+        run.frame();
+        let list = run.ui.draw_list();
+        let reach = list
+            .layers()
+            .iter()
+            .flat_map(|l| l.glass.shapes.iter())
+            .map(|g| (g.rect.y + g.rect.h) / list.scale - anchor.bottom())
+            .fold(0.0f32, f32::max);
+        close.push(reach);
+    }
+    let way = close[0];
+    let closed = close.iter().position(|&e| e <= 0.01 * way).map(time).expect("closes");
+
+    eprintln!(
+        "morph: detach {detach:.3} s, outline {outline:.3} s, legible {legible:.3} s, settled {settled:.3} s, \
+         closed {closed:.3} s"
+    );
+    let within = |value: f32, spec: f32, what: &str| {
+        assert!((value - spec).abs() <= 0.1 * spec + 0.5 * DT, "{what}: {value:.3} s, spec {spec} s ± 10 %");
+    };
+    within(detach, 0.07, "the blob detaches");
+    within(outline, 0.27, "the blob has grown into the outline");
+    within(legible, 0.40, "the content is legible");
+    assert!(
+        (0.9 * 0.50..=1.1 * 0.55).contains(&settled),
+        "settled at {settled:.3} s, spec 0.50…0.55 s ± 10 %"
+    );
+    within(closed, 0.40, "closed");
+}

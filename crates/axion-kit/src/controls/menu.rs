@@ -56,23 +56,6 @@ use crate::theme::{ColorRole, KitTheme, TextRole};
 use crate::transition::Transition;
 use crate::ui::Ui;
 
-// Horizontal metrics of a row in `em` (= `controls.menu.font_size`), so they follow the font.
-/// Space between the highlight's left edge and the checkmark.
-const LEAD_EM: f32 = 0.4;
-/// The checkmark column: the checkmark ([`CHECK_GLYPH_EM`]) and the space after it.
-const CHECK_EM: f32 = 1.1;
-const CHECK_GLYPH_EM: f32 = 0.75;
-/// Space between the last content and the highlight's right edge.
-const TRAIL_EM: f32 = 0.75;
-/// Least space between a title and its shortcut.
-const SHORTCUT_GAP_EM: f32 = 2.0;
-/// The submenu chevron.
-const CHEVRON_EM: f32 = 0.75;
-/// Narrowest menu.
-const MIN_WIDTH_EM: f32 = 8.0;
-/// Type-select starts a new search after this pause (seconds).
-const TYPE_SELECT_PAUSE: f32 = 1.0;
-
 // Slots of a menu panel's state.
 const HIGHLIGHT: usize = 0;
 /// 0: no submenu shown; 1: shown (pointer); 2: opened from the keyboard.
@@ -114,6 +97,8 @@ pub struct MenuMetrics {
     pub min_width: f32,
     /// Seconds of each half of the activation blink.
     pub blink: f32,
+    /// Type-select starts a new search after this pause (seconds).
+    pub type_select_pause: f32,
 }
 
 impl MenuMetrics {
@@ -128,16 +113,17 @@ impl MenuMetrics {
             highlight_radius: m.highlight_radius,
             radius: m.radius(),
             pad_y: (m.highlight_inset - gap).max(0.0),
-            lead: LEAD_EM * em,
-            check: CHECK_EM * em,
-            check_glyph: CHECK_GLYPH_EM * em,
-            trail: TRAIL_EM * em,
-            shortcut_gap: SHORTCUT_GAP_EM * em,
-            chevron: CHEVRON_EM * em,
+            lead: m.lead_em * em,
+            check: m.check_em * em,
+            check_glyph: m.check_glyph_em * em,
+            trail: m.trail_em * em,
+            shortcut_gap: m.shortcut_gap_em * em,
+            chevron: m.chevron_em * em,
             separator: 2.0 * m.separator_margin + m.separator_width,
             separator_width: m.separator_width,
-            min_width: MIN_WIDTH_EM * em,
+            min_width: m.min_width_em * em,
             blink: m.blink,
+            type_select_pause: m.type_select_pause,
         }
     }
 
@@ -241,7 +227,7 @@ struct Summary {
 }
 
 /// A key with a suffix (`menu#open`), for the kit's own state next to a user key.
-struct Tagged<'k, K: ?Sized>(&'k K, &'static str);
+pub(crate) struct Tagged<'k, K: ?Sized>(pub &'k K, pub &'static str);
 
 impl<K: IntoKey + ?Sized> IntoKey for Tagged<'_, K> {
     fn hash_key(&self, h: &mut KeyHasher) {
@@ -347,7 +333,7 @@ impl<M> Ui<M> {
     }
 
     /// A value-only state next to `key` that survives while it is asked for every frame.
-    fn holder(&mut self, key: &impl IntoKey) -> KeyId {
+    pub(crate) fn holder(&mut self, key: &impl IntoKey) -> KeyId {
         let tagged = Tagged(key, "open");
         let id = self.parent_key().child(&tagged);
         let _ = self.animated(tagged, 0.0, crate::MotionToken::Layout);
@@ -356,7 +342,7 @@ impl<M> Ui<M> {
 }
 
 /// The highest glass level or layer around the node children are added to now.
-fn ambient_level<M>(ui: &Ui<M>) -> u8 {
+pub(crate) fn ambient_level<M>(ui: &Ui<M>) -> u8 {
     let mut i = ui.parents.last().copied().unwrap_or(0);
     let mut level = 0u8;
     while i != NIL {
@@ -373,7 +359,7 @@ fn ambient_level<M>(ui: &Ui<M>) -> u8 {
 }
 
 /// Whether `key` was built as glass in this frame.
-fn is_glass<M>(ui: &Ui<M>, key: KeyId) -> bool {
+pub(crate) fn is_glass<M>(ui: &Ui<M>, key: KeyId) -> bool {
     ui.arena.nodes.iter().any(|n| n.key == key && n.glass.is_some())
 }
 
@@ -757,8 +743,8 @@ fn keyboard<M>(ui: &mut Ui<M>, root: &Summary, sink: KeyId, events: &Events) {
     let Some(&active) = levels.last() else { return };
     let parent = levels.len().checked_sub(2).map(|i| levels[i]);
     let now = ui.time();
-    let typing =
-        ui.state(sink).is_some_and(|s| s.slots[TS_LEN] > 0.0 && now - s.slots[TS_TIME] < TYPE_SELECT_PAUSE);
+    let pause = root_pause(ui);
+    let typing = ui.state(sink).is_some_and(|s| s.slots[TS_LEN] > 0.0 && now - s.slots[TS_TIME] < pause);
     let mut highlight = active.highlight;
     let mut sub = active.sub;
     let mut kb_activate = -1;
@@ -814,7 +800,7 @@ fn keyboard<M>(ui: &mut Ui<M>, root: &Summary, sink: KeyId, events: &Events) {
     let typed: Vec<char> = events.text.chars().filter(|c| !c.is_control()).collect();
     if !typed.is_empty() {
         let [mut matched, mut len, last, _] = ui.state(sink).map_or([-1.0, 0.0, 0.0, 0.0], |s| s.slots);
-        if now - last >= TYPE_SELECT_PAUSE {
+        if now - last >= pause {
             len = 0.0;
         }
         for c in typed {
@@ -853,6 +839,11 @@ fn keyboard<M>(ui: &mut Ui<M>, root: &Summary, sink: KeyId, events: &Events) {
         s.slots[SUB] = value;
     }
     ui.invalidate();
+}
+
+/// `controls.menu.type_select_pause`.
+fn root_pause<M>(ui: &Ui<M>) -> f32 {
+    ui.theme().theme.controls.menu.type_select_pause
 }
 
 /// A chord in macOS menu notation: modifiers as ⌃⌥⇧⌘, then the key (`⌃⇧T`, `⌘↩`).
