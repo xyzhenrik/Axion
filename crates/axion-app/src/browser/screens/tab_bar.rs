@@ -1,26 +1,775 @@
-//! The tab bar on the kit (E2, spec §4.3): empty until E2 moves the Separate and Compact tab
-//! bars here. See `super` for how an area is written; the old tab row still draws meanwhile.
+//! The tab bars on the kit (E2; design spec §4.3, safari-chrome §4–5).
+//!
+//! - **Separate** (the default): a strip under the toolbar (`Chrome::kit_slot(KitSlot::TabBar)`,
+//!   hidden with a lone tab): one recessed track across the whole width; the tabs share it
+//!   equally; the selected tab is a raised pill, the others sit on the track with a hairline
+//!   between neighbours. Favicon and title are centred as a group.
+//! - **Compact**: the tabs sit in the toolbar row ([`compact`], built by the toolbar), the
+//!   selected one *is* the address field and is wider (`layout.tab_width`, growing to
+//!   `layout.compact_address_width` while edited).
+//!
+//! Both: the close button appears at a tab's left on hover (Alt-click closes the others),
+//! a speaker at its right while it plays; pinned tabs are favicon squares at the left. Below
+//! `layout.tab_min_width` tabs show their icon only (unless `layout.always_show_tab_titles`);
+//! below `layout.tab_icon_width` the row scrolls sideways (wheel or touchpad). Tabs drag to
+//! reorder with the others sliding aside (no stretch); a drop among the pinned tabs pins, out
+//! of them unpins; dragged out of the window the tab becomes a system drag (another window or
+//! a new one, `Browser::drag_tab_out`).
 
-use axion_kit::Ui;
+use axion_compositor::Rect as Frame;
+use axion_config::{Config, TabBarStyle};
+use axion_engine::ViewId;
+use axion_i18n::tr;
+use axion_kit::controls::common::interaction;
+use axion_kit::{ColorRole, Corner, Icon, Ink, PaintOp, Response, Sense, Ui};
+use axion_ui::taffy;
 
+use super::toolbar::{self, Address};
 use super::{Browser, Msg as ScreenMsg, WindowView};
+use crate::chrome::{KitSlot, SidebarRow};
+use crate::tabdrag::{Target, bar_target};
 
 /// The tab bar's own messages.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Msg {}
+pub(crate) enum Msg {
+    Select(ViewId),
+    /// The close button; `width`: the tabs' width then (held while the pointer stays).
+    Close(ViewId, f32),
+    /// Alt-click on a close button.
+    CloseOthers(ViewId),
+    Mute(ViewId),
+    /// A right click: the tab's menu under its frame.
+    Menu(ViewId, Frame),
+    ToggleGroup(u32),
+    GroupMenu(u32, Frame),
+    /// A tab is dragged: how far from where it was pressed, and where it would drop.
+    Drag { view: ViewId, dx: f32, target: (usize, Option<u32>), released: bool },
+    /// The pointer left the strip: closed tabs' widths are free again.
+    ReleaseHold,
+}
+
+/// One tab as shown.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Tab {
+    pub view: ViewId,
+    pub index: usize,
+    pub title: String,
+    pub favicon: Option<u64>,
+    pub active: bool,
+    pub pinned: bool,
+    /// Plays sound (`Some(muted)`), when the indicator is wanted.
+    pub audio: Option<bool>,
+    /// Records (microphone, camera, screen): the indicator's colour.
+    pub recording: Option<[f32; 4]>,
+    pub group: Option<u32>,
+    pub group_color: Option<[f32; 4]>,
+}
+
+/// A tab group's chip before its first tab (`tabs.group_chips_in_bar`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Chip {
+    pub id: u32,
+    pub name: String,
+    pub color: [f32; 4],
+    /// Index (in [`State::tabs`]) of the first tab after it.
+    pub before: usize,
+}
+
+/// A drag in progress.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Dragging {
+    pub view: ViewId,
+    pub dx: f32,
+}
+
+/// The tab bar's widths (pt), from `[layout]` and `controls.tab_bar`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Metrics {
+    pub min: f32,
+    pub icon: f32,
+    pub pinned: f32,
+    pub always_titles: bool,
+    pub compact_active: f32,
+    pub compact_editing: f32,
+    pub compact_max: f32,
+}
 
 /// What the tab bar shows.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct State {}
-
-pub(crate) fn state(_b: &Browser) -> State {
-    State {}
+pub(crate) struct State {
+    /// The separate strip's slot (pt), while it is shown.
+    pub slot: Option<Frame>,
+    pub tabs: Vec<Tab>,
+    pub chips: Vec<Chip>,
+    pub private: bool,
+    /// A narrow window: the compact bar shows the selected tab only.
+    pub narrow: bool,
+    pub editing: bool,
+    pub drag: Option<Dragging>,
+    /// Closed with the pointer on the tabs: they keep this width until it leaves.
+    pub hold: Option<f32>,
+    pub metrics: Metrics,
 }
 
-pub(crate) fn view(_ui: &mut Ui<ScreenMsg>, _s: &State, _window: &WindowView) {}
+pub(crate) fn state(b: &Browser) -> State {
+    let config = &b.config;
+    let bar = b.chrome.kit_bar();
+    let separate = config.layout.tab_bar == TabBarStyle::Separate;
+    let slot = if separate { b.chrome.kit_slot(&b.ui, KitSlot::TabBar) } else { None };
+    if bar.bare {
+        return State::default();
+    }
+    let tabs = &b.tabs;
+    let audio = config.tabs.show_audio_indicator;
+    let chips = config.tabs.group_chips_in_bar && !b.private_mode;
+    let mut out = State {
+        slot,
+        private: b.private_mode,
+        narrow: bar.narrow,
+        editing: b.address_editing(),
+        drag: b.toolbar_ui_drag(),
+        hold: b.tab_hold,
+        metrics: metrics(config),
+        ..State::default()
+    };
+    let mut last_group = None;
+    for (i, tab) in tabs.all().iter().enumerate() {
+        let group = tab.group.and_then(|id| tabs.group(id));
+        if tab.group != last_group {
+            last_group = tab.group;
+            if chips && let Some(g) = group {
+                out.chips.push(Chip {
+                    id: g.id,
+                    name: crate::chrome::group_title(g),
+                    color: g.color.color().to_f32(),
+                    before: out.tabs.len(),
+                });
+            }
+        }
+        if chips && !tabs.is_shown(i) {
+            continue;
+        }
+        out.tabs.push(Tab {
+            view: tab.view,
+            index: i,
+            title: tab.label(),
+            favicon: b.kit_favicon(&tab.url),
+            active: i == tabs.active_index(),
+            pinned: tab.pinned,
+            audio: (audio && (tab.playing_media || tab.muted)).then_some(tab.muted),
+            recording: crate::permission_prompt::capture_icon(tab.capture).map(|(_, c)| c.to_f32()),
+            group: tab.group,
+            group_color: group.map(|g| g.color.color().to_f32()),
+        });
+    }
+    out
+}
+
+fn metrics(config: &Config) -> Metrics {
+    let l = &config.layout;
+    Metrics {
+        min: l.tab_min_width,
+        icon: l.tab_icon_width.min(l.tab_min_width),
+        pinned: l.pinned_tab_width,
+        always_titles: l.always_show_tab_titles,
+        compact_active: l.tab_width,
+        compact_editing: l.compact_address_width,
+        compact_max: if l.compact_tab_max_width > 0.0 { l.compact_tab_max_width } else { f32::INFINITY },
+    }
+}
+
+/// How the tabs share a row `room` wide.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Widths {
+    /// Each unpinned tab (the compact selected one aside).
+    pub tab: f32,
+    pub pinned: f32,
+    /// Titles are shown.
+    pub titles: bool,
+    /// The row's whole width (more than `room` when it scrolls).
+    pub total: f32,
+}
+
+/// Separate: `flexible` tabs and `pinned` pinned ones share `room`; a held width caps them.
+pub(crate) fn separate_widths(
+    m: &Metrics,
+    room: f32,
+    flexible: usize,
+    pinned: usize,
+    pinned_side: f32,
+    hold: Option<f32>,
+) -> Widths {
+    let pinned_w = if m.pinned > 0.0 { m.pinned } else { pinned_side };
+    let rest = (room - pinned as f32 * pinned_w).max(0.0);
+    let mut tab = if flexible == 0 { 0.0 } else { rest / flexible as f32 };
+    if let Some(h) = hold {
+        tab = crate::tabclose::held_width(tab, Some(h));
+    }
+    let floor = if m.always_titles { m.min } else { m.icon };
+    let tab = tab.max(floor);
+    let titles = m.always_titles || tab >= m.min;
+    let total = pinned as f32 * pinned_w + flexible as f32 * tab;
+    Widths { tab, pinned: pinned_w, titles, total }
+}
+
+/// Compact: the selected tab is `active` wide; the `others` share the rest up to their
+/// maximum. Returns (selected width, others' widths, how many others fit).
+pub(crate) fn compact_widths(m: &Metrics, room: f32, others: usize, editing: bool) -> (f32, f32, usize) {
+    let wanted = if editing { m.compact_editing } else { m.compact_active };
+    if others == 0 {
+        return (room.min(wanted.max(room)), 0.0, 0);
+    }
+    let floor = if m.always_titles { m.min } else { m.icon };
+    // The selected tab leaves the others at least one icon each, as far as it can.
+    let active = wanted.min(room - floor * others as f32).max(wanted.min(room * 0.6)).min(room);
+    let rest = (room - active).max(0.0);
+    let each = (rest / others as f32).min(m.compact_max);
+    if each >= floor {
+        return (active, each, others);
+    }
+    let fit = (rest / floor).floor() as usize;
+    (active, floor, fit.min(others))
+}
+
+pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
+    let Some(slot) = s.slot else { return };
+    let t = ui.theme().theme.controls.tab_bar.clone();
+    let track_h = t.track_height.min(slot.size.y);
+    let pill_h = track_h - 2.0 * t.pill_inset;
+    let room = (slot.size.x - 2.0 * t.track_inset_x - 2.0 * t.pill_inset).max(0.0);
+    let chips_w = s.chips.len() as f32 * chip_width(ui, s);
+    let pinned = s.tabs.iter().filter(|t| t.pinned).count();
+    let w = separate_widths(&s.metrics, room - chips_w, s.tabs.len() - pinned, pinned, pill_h, s.hold);
+    super::area(ui, "tabbar", slot, Some(slot.size.x), |ui| {
+        ui.element("lead").width(t.track_inset_x).height(0.0);
+        let track_key = Ui::<ScreenMsg>::key_for("tabbar/track");
+        let offset = ui.state(track_key).map_or(0.0, |st| st.slots[0]);
+        let max_offset = (w.total + chips_w - room).max(0.0);
+        let offset = offset.clamp(0.0, max_offset);
+        let mut track = ui.element("track").height(track_h).grow(1.0).corner(Corner::Capsule).sense(Sense::SCROLL);
+        let node = track.node();
+        let fill = Ink::Role(ColorRole::Label, t.track_fill);
+        track.ui().paint(node, PaintOp::Fill { color: fill, inset: 0.0 });
+        let track = track.clip().children(|ui| {
+                ui.element("pad").width(t.pill_inset).height(0.0);
+                ui.row("tabs", |ui| tab_row(ui, s, w, pill_h, offset, slot))
+                    .height(pill_h)
+                    .scroll_offset([offset, 0.0])
+                    .animate_layout();
+            });
+        let track = track.response();
+        // Wheel and touchpad scroll the row sideways (a vertical wheel too).
+        let delta = track.events.scroll[0] + track.events.scroll[1] * t.wheel_factor;
+        if delta != 0.0 && max_offset > 0.0 {
+            let next = (offset + delta).clamp(0.0, max_offset);
+            if let Some(st) = ui.state_mut(track_key) {
+                st.slots[0] = next;
+            }
+            ui.invalidate();
+        }
+        // The selected tab comes into view when it changes.
+        let active = s.tabs.iter().position(|t| t.active).map_or(-1.0, |i| i as f32);
+        if let Some(st) = ui.state_mut(track_key)
+            && st.slots[1] != active + 1.0
+        {
+            st.slots[1] = active + 1.0;
+            if let Some(x) = tab_x(s, w, chips_w, active as usize) {
+                let tab_w = if s.tabs[active as usize].pinned { w.pinned } else { w.tab };
+                let shown = st.slots[0].clamp(x + tab_w - room, x).clamp(0.0, max_offset);
+                if shown != st.slots[0] {
+                    st.slots[0] = shown;
+                    ui.invalidate();
+                }
+            }
+        }
+        if s.hold.is_some() && !track.hovered {
+            ui.send(ScreenMsg::TabBar(Msg::ReleaseHold));
+        }
+        ui.element("trail").width(t.track_inset_x).height(0.0);
+    });
+}
+
+/// Where tab `i` starts in the row (pt, before scrolling).
+fn tab_x(s: &State, w: Widths, chips_w: f32, i: usize) -> Option<f32> {
+    if i >= s.tabs.len() {
+        return None;
+    }
+    let chip = if s.chips.is_empty() { 0.0 } else { chips_w / s.chips.len() as f32 };
+    let mut x = 0.0;
+    for (k, tab) in s.tabs.iter().enumerate() {
+        x += chip * s.chips.iter().filter(|c| c.before == k).count() as f32;
+        if k == i {
+            return Some(x);
+        }
+        x += if tab.pinned { w.pinned } else { w.tab };
+    }
+    None
+}
+
+fn chip_width(ui: &Ui<ScreenMsg>, s: &State) -> f32 {
+    if s.chips.is_empty() { 0.0 } else { ui.theme().layout.toolbar_cell_width * 2.5 }
+}
+
+/// The separate strip's tabs (and chips), with the dragged one floating at the pointer.
+fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, pill_h: f32, offset: f32, slot: Frame) {
+    let chip_w = chip_width(ui, s);
+    let chips_w = chip_w * s.chips.len() as f32;
+    let dragging = s.drag.and_then(|d| s.tabs.iter().position(|t| t.view == d.view).map(|i| (i, d)));
+    // Where the dragged tab would drop, and the row with a gap there.
+    let mut target = None;
+    if let Some((i, d)) = dragging {
+        let x0 = tab_x(s, w, chips_w, i).unwrap_or(0.0);
+        let tab_w = if s.tabs[i].pinned { w.pinned } else { w.tab };
+        let centre = x0 + d.dx + tab_w / 2.0;
+        let rows = rows_of(s, w, chips_w);
+        target = Some(bar_target(&rows, d.view, s.tabs[i].group, centre));
+    }
+    let gap_at = target.map(|(index, _)| index);
+    let mut shown = 0;
+    let neighbours_quiet = quiet_neighbours(ui, s, "tabbar/track/tabs");
+    for (k, tab) in s.tabs.iter().enumerate() {
+        for chip in s.chips.iter().filter(|c| c.before == k) {
+            group_chip(ui, chip, chip_w, pill_h);
+        }
+        if dragging.is_some_and(|(i, _)| i == k) {
+            continue;
+        }
+        if let Some((i, _)) = dragging.filter(|_| gap_at == Some(shown)) {
+            let gap_w = if s.tabs[i].pinned { w.pinned } else { w.tab };
+            ui.element("drop-gap").width(gap_w).height(pill_h);
+        }
+        let width = if tab.pinned { w.pinned } else { w.tab };
+        let separator = k > 0 && neighbours_quiet.get(k).copied().unwrap_or(false);
+        tab_widget(ui, s, tab, width, pill_h, w.titles, separator, None, target);
+        shown += 1;
+    }
+    if let Some((i, d)) = dragging {
+        if gap_at.is_some_and(|g| g >= shown) {
+            let gap_w = if s.tabs[i].pinned { w.pinned } else { w.tab };
+            ui.element("drop-gap").width(gap_w).height(pill_h);
+        }
+        // The dragged tab floats over the others at the pointer, its own size (no stretch).
+        let x0 = tab_x(s, w, chips_w, i).unwrap_or(0.0);
+        let inset = ui.theme().theme.controls.tab_bar.track_inset_x + ui.theme().theme.controls.tab_bar.pill_inset;
+        let room = slot.size.x - 2.0 * inset;
+        let width = if s.tabs[i].pinned { w.pinned } else { w.tab };
+        let x = (slot.origin.x + inset + x0 + d.dx - offset).clamp(slot.origin.x, slot.origin.x + inset + room);
+        let y = slot.origin.y + (slot.size.y - pill_h) / 2.0;
+        tab_widget(ui, s, &s.tabs[i], width, pill_h, w.titles, false, Some([x, y]), target);
+    }
+}
+
+/// The tabs' rows for [`bar_target`] (positions in the row, before scrolling).
+fn rows_of(s: &State, w: Widths, chips_w: f32) -> Vec<SidebarRow> {
+    s.tabs
+        .iter()
+        .enumerate()
+        .map(|(k, t)| {
+            let x = tab_x(s, w, chips_w, k).unwrap_or(0.0);
+            let width = if t.pinned { w.pinned } else { w.tab };
+            SidebarRow { view: t.view, frame: Frame::new(x, 0.0, width, 1.0), index: t.index, group: t.group }
+        })
+        .collect()
+}
+
+/// For each tab, whether the hairline before it shows: neither it nor the one before is
+/// selected or hovered.
+fn quiet_neighbours(ui: &Ui<ScreenMsg>, s: &State, row: &str) -> Vec<bool> {
+    let hovered = |t: &Tab| {
+        let path = format!("{row}/tab-{}", t.view.0);
+        ui.state(Ui::<ScreenMsg>::key_for(&path)).is_some_and(|st| st.is_hovered())
+    };
+    let loud: Vec<bool> = s.tabs.iter().map(|t| t.active || hovered(t)).collect();
+    (0..s.tabs.len()).map(|k| k > 0 && !loud[k] && !loud[k - 1]).collect()
+}
+
+/// A tab group's chip: its colour and name; a click folds the group.
+fn group_chip(ui: &mut Ui<ScreenMsg>, chip: &Chip, width: f32, height: f32) {
+    let r = ui
+        .row(("chip", chip.id), |ui| {
+            let dot = ui.element("dot").width(8.0).height(8.0).circle().node();
+            ui.paint(dot, PaintOp::Fill { color: Ink::Rgba(chip.color), inset: 0.0 });
+            ui.label(&chip.name).text_role(axion_kit::TextRole::Footnote).shrink(1.0);
+        })
+        .width(width)
+        .height(height)
+        .gap(6.0)
+        .padding_x(8.0)
+        .sense(Sense::CLICK)
+        .capsule()
+        .response();
+    if r.clicked() {
+        ui.send(ScreenMsg::TabBar(Msg::ToggleGroup(chip.id)));
+    }
+    if r.context_click().is_some() {
+        ui.send(ScreenMsg::TabBar(Msg::GroupMenu(chip.id, frame(&r))));
+    }
+}
+
+fn frame(r: &Response) -> Frame {
+    Frame::new(r.rect.x, r.rect.y, r.rect.w, r.rect.h)
+}
+
+/// One tab: pill when selected, hover fill, close at the left on hover, favicon and title
+/// centred, speaker at the right; `at`: floating there (dragged).
+#[allow(clippy::too_many_arguments)]
+fn tab_widget(
+    ui: &mut Ui<ScreenMsg>,
+    s: &State,
+    tab: &Tab,
+    width: f32,
+    height: f32,
+    titles: bool,
+    separator: bool,
+    at: Option<[f32; 2]>,
+    target: Option<(usize, Option<u32>)>,
+) {
+    let t = ui.theme().theme.controls.tab_bar.clone();
+    let hover_fill = ui.theme().theme.controls.rows.tab_hover_fill;
+    let dark = ui.theme().theme.scheme == axion_config::Scheme::Dark;
+    let mut b = ui
+        .element(("tab", tab.view.0))
+        .width(width)
+        .height(height)
+        .sense(Sense::DRAG)
+        .corner(Corner::Capsule)
+        .horizontal()
+        .align(axion_kit::Align::Center)
+        .justify(axion_kit::Justify::Center);
+    if let Some(at) = at {
+        b = b.at(at);
+    }
+    let node = b.node();
+    let look = interaction(b.ui(), node);
+    let ui_ref = b.ui();
+    if tab.active {
+        let pill = if dark { ColorRole::Fill1 } else { ColorRole::ContentBackground };
+        let shadow = t.pill_shadow;
+        ui_ref.paint(
+            node,
+            PaintOp::Shadow {
+                offset_y: shadow.offset_y,
+                blur: shadow.blur,
+                color: Ink::Rgba([0.0, 0.0, 0.0, shadow.opacity]),
+            },
+        );
+        ui_ref.paint(node, PaintOp::Fill { color: pill.into(), inset: 0.0 });
+    } else if look.hover > 0.0 || at.is_some() {
+        let a = if at.is_some() { 2.0 * hover_fill } else { hover_fill * look.hover };
+        ui_ref.paint(node, PaintOp::Fill { color: Ink::Role(ColorRole::Label, a), inset: 0.0 });
+    }
+    let closable = look.hovered && !tab.pinned && at.is_none() && titles;
+    let b = b.children(|ui| {
+        if separator {
+            let sep = ui.add_node(&"separator");
+            let st = ui.style_mut(sep);
+            st.position = taffy::Position::Absolute;
+            st.inset.left = taffy::LengthPercentageAuto::length(-0.5 * t.separator_width);
+            st.inset.top = taffy::LengthPercentageAuto::length(0.5 * (height - t.separator_height));
+            st.size = taffy::Size {
+                width: taffy::Dimension::length(t.separator_width),
+                height: taffy::Dimension::length(t.separator_height),
+            };
+            ui.paint(sep, PaintOp::Fill { color: Ink::Role(ColorRole::Label, t.separator_opacity), inset: 0.0 });
+        }
+        if closable {
+            close_button(ui, tab, width, &t);
+        }
+        if let Some(id) = tab.favicon {
+            let n = ui
+                .element("favicon")
+                .width(t.favicon_size)
+                .height(t.favicon_size)
+                .corner(Corner::Radius(t.favicon_radius))
+                .node();
+            ui.paint(n, PaintOp::Image { id, opacity: 1.0 });
+        } else {
+            ui.icon(Icon::Globe).color(ColorRole::SecondaryLabel);
+        }
+        if titles && !tab.pinned {
+            ui.element("gap").width(t.favicon_gap).height(0.0);
+            ui.label(&tab.title).text_role(axion_kit::TextRole::Subheadline).shrink(1.0);
+        }
+        if let Some(color) = tab.recording.filter(|_| !tab.pinned) {
+            ui.element("rec-gap").width(t.favicon_gap).height(0.0);
+            let dot = ui.element("recording").width(0.5 * t.favicon_size).height(0.5 * t.favicon_size).circle().node();
+            ui.paint(dot, PaintOp::Fill { color: Ink::Rgba(color), inset: 0.0 });
+        }
+        if let Some(muted) = tab.audio.filter(|_| titles && !tab.pinned) {
+            speaker(ui, tab, muted, &t);
+        }
+        if let Some(color) = tab.group_color {
+            let marker = ui.element("group").capsule().node();
+            let st = ui.style_mut(marker);
+            st.position = taffy::Position::Absolute;
+            let mw = width * t.group_marker_share;
+            st.inset.left = taffy::LengthPercentageAuto::length(0.5 * (width - mw));
+            st.inset.bottom = taffy::LengthPercentageAuto::length(0.0);
+            st.size = taffy::Size {
+                width: taffy::Dimension::length(mw),
+                height: taffy::Dimension::length(t.group_marker_height),
+            };
+            ui.paint(marker, PaintOp::Fill { color: Ink::Rgba(color), inset: 0.0 });
+        }
+    });
+    let b = if titles && !tab.pinned { b.padding_x(t.padding_x + t.close_size) } else { b };
+    let b = if tab.pinned { b.tooltip(&tab.title) } else { b };
+    let r = b.response();
+    tab_events(ui, s, tab, &r, width, target);
+}
+
+/// What a tab's press, drag, clicks and right click do.
+fn tab_events(
+    ui: &mut Ui<ScreenMsg>,
+    s: &State,
+    tab: &Tab,
+    r: &Response,
+    width: f32,
+    target: Option<(usize, Option<u32>)>,
+) {
+    if let Some(d) = r.drag().filter(|d| d.active) {
+        let dx = d.pos[0] - d.start[0];
+        let target = target.unwrap_or((tab.index, tab.group));
+        ui.send(ScreenMsg::TabBar(Msg::Drag { view: tab.view, dx, target, released: d.released }));
+    } else if r.clicked() && !tab.active {
+        ui.send(ScreenMsg::TabBar(Msg::Select(tab.view)));
+    }
+    if r.middle_click().is_some() {
+        ui.send(ScreenMsg::TabBar(Msg::Close(tab.view, width)));
+    }
+    if r.context_click().is_some() {
+        ui.send(ScreenMsg::TabBar(Msg::Menu(tab.view, frame(r))));
+    }
+    let _ = s;
+}
+
+/// The hover close button at a tab's left edge.
+fn close_button(ui: &mut Ui<ScreenMsg>, tab: &Tab, width: f32, t: &axion_config::TabBar) {
+    let mut b = ui.element("close").width(t.close_size).height(t.close_size).circle().sense(Sense::CLICK);
+    let node = b.node();
+    let look = interaction(b.ui(), node);
+    {
+        let ui = b.ui();
+        let st = ui.style_mut(node);
+        st.position = taffy::Position::Absolute;
+        st.inset.left = taffy::LengthPercentageAuto::length(t.padding_x);
+        st.inset.top = taffy::LengthPercentageAuto::auto();
+        if look.hover > 0.0 {
+            let a = 0.1 * look.hover;
+            ui.paint(node, PaintOp::Fill { color: Ink::Role(ColorRole::Label, a), inset: 0.0 });
+        }
+        ui.paint(
+            node,
+            PaintOp::Icon {
+                icon: Icon::X,
+                weight: axion_kit::Weight::Bold,
+                size: t.close_glyph,
+                color: ColorRole::SecondaryLabel.into(),
+            },
+        );
+    }
+    let r = b.tooltip(tr("Close Tab")).response();
+    if r.clicked() {
+        let others = ui.modifiers().alt;
+        ui.send(ScreenMsg::TabBar(if others { Msg::CloseOthers(tab.view) } else { Msg::Close(tab.view, width) }));
+    }
+}
+
+/// The speaker at a playing tab's right edge: a click mutes or unmutes.
+fn speaker(ui: &mut Ui<ScreenMsg>, tab: &Tab, muted: bool, t: &axion_config::TabBar) {
+    let icon = if muted { Icon::SpeakerX } else { Icon::SpeakerHigh };
+    let mut b = ui.element("speaker").width(t.close_size).height(t.close_size).circle().sense(Sense::CLICK);
+    let node = b.node();
+    {
+        let ui = b.ui();
+        let st = ui.style_mut(node);
+        st.position = taffy::Position::Absolute;
+        st.inset.right = taffy::LengthPercentageAuto::length(t.padding_x);
+        let color = if muted { ColorRole::SecondaryLabel } else { ColorRole::Accent };
+        ui.paint(
+            node,
+            PaintOp::Icon { icon, weight: axion_kit::Weight::Regular, size: t.speaker_size, color: color.into() },
+        );
+    }
+    let r = b.tooltip(if muted { tr("Unmute Tab") } else { tr("Mute Tab") }).response();
+    if r.clicked() {
+        ui.send(ScreenMsg::TabBar(Msg::Mute(tab.view)));
+    }
+}
+
+/// The compact bar's tabs in the toolbar row, `width` wide: the selected tab is the address
+/// field (`toolbar::address`), the others share the rest (a window of them around the selected
+/// one when they don't all fit). Children of the toolbar's content row, so the field keeps
+/// its key.
+pub(crate) fn compact(ui: &mut Ui<ScreenMsg>, s: &State, address: &mut Address, width: f32) {
+    let t = ui.theme().theme.controls.tab_bar.clone();
+    let height = ui.theme().layout.capsule_height - 2.0 * t.pill_inset;
+    let active = s.tabs.iter().position(|t| t.active);
+    let Some(active) = active.filter(|_| !s.narrow) else {
+        toolbar::address(ui, address, width, s.tabs.iter().find(|t| t.active).and_then(|t| t.favicon));
+        return;
+    };
+    let others = s.tabs.len() - 1;
+    let (active_w, each, fit) = compact_widths(&s.metrics, width - t.compact_gap * others as f32, others, s.editing);
+    let titles = s.metrics.always_titles || each >= s.metrics.min;
+    // The window of tabs shown around the selected one.
+    let before_all = active;
+    let after_all = others - before_all;
+    let half = fit / 2;
+    let before = before_all.min(half.max(fit.saturating_sub(after_all)));
+    let after = (fit - before).min(after_all);
+    let first = active - before;
+    let last = active + after;
+    // The recessed track behind them.
+    let capsule = ui.theme().layout.capsule_height;
+    let track = ui.element("tabs-track").capsule().node();
+    {
+        let st = ui.style_mut(track);
+        st.position = taffy::Position::Absolute;
+        st.size = taffy::Size {
+            width: taffy::Dimension::length(width),
+            height: taffy::Dimension::length(capsule),
+        };
+    }
+    ui.paint(track, PaintOp::Fill { color: Ink::Role(ColorRole::Label, t.track_fill), inset: 0.0 });
+    let quiet_before = quiet_neighbours(ui, s, "toolbar/content/tabs-before");
+    let quiet_after = quiet_neighbours(ui, s, "toolbar/content/tabs-after");
+    ui.row("tabs-before", |ui| {
+        for k in first..active {
+            let tab = &s.tabs[k];
+            let w = if tab.pinned { height } else { each };
+            tab_widget(ui, s, tab, w, height, titles, k > first && quiet_before[k], None, None);
+        }
+    })
+    .gap(t.compact_gap)
+    .animate_layout();
+    if before > 0 {
+        ui.element("before-gap").width(t.compact_gap).height(0.0);
+    }
+    toolbar::address(ui, address, active_w, s.tabs[active].favicon);
+    if after > 0 {
+        ui.element("after-gap").width(t.compact_gap).height(0.0);
+    }
+    ui.row("tabs-after", |ui| {
+        for k in active + 1..=last {
+            let tab = &s.tabs[k];
+            let w = if tab.pinned { height } else { each };
+            tab_widget(ui, s, tab, w, height, titles, k > active + 1 && quiet_after[k], None, None);
+        }
+    })
+    .gap(t.compact_gap)
+    .animate_layout();
+}
 
 impl Browser {
     pub(super) fn tab_bar_message(&mut self, msg: Msg) {
-        match msg {}
+        if self.is_locked() {
+            return;
+        }
+        match msg {
+            Msg::Select(view) => {
+                if let Some(i) = self.tabs.index_of(view) {
+                    self.select_tab(i);
+                }
+            }
+            Msg::Close(view, width) => {
+                if self.config.tabs.keep_width_while_closing && self.tabs.len() > 2 {
+                    self.tab_hold = Some(width);
+                }
+                if let Some(i) = self.tabs.index_of(view) {
+                    self.note_closed_tab(i);
+                    self.close_tab(i);
+                }
+            }
+            Msg::CloseOthers(view) => {
+                let others: Vec<ViewId> =
+                    self.tabs.all().iter().filter(|t| t.view != view && !t.pinned).map(|t| t.view).collect();
+                for other in others {
+                    self.close_tab_in(self.private_mode, other);
+                }
+            }
+            Msg::Mute(view) => {
+                if let Some(i) = self.tabs.index_of(view) {
+                    self.toggle_tab_mute_at(false, i);
+                }
+            }
+            Msg::Menu(view, anchor) => self.open_tab_menu_at(view, self.private_mode, anchor),
+            Msg::ToggleGroup(id) => {
+                self.toggle_tab_group(id);
+                if self.overview.is_open() {
+                    self.rebuild_overview();
+                }
+            }
+            Msg::GroupMenu(id, anchor) => self.open_tab_group_menu_at(id, anchor),
+            Msg::Drag { view, dx, target, released } => self.bar_drag(view, dx, target, released),
+            Msg::ReleaseHold => {
+                self.tab_hold = None;
+            }
+        }
+    }
+
+    /// A tab of the bar is dragged (or let go).
+    fn bar_drag(&mut self, view: ViewId, dx: f32, target: (usize, Option<u32>), released: bool) {
+        self.tab_hold = None;
+        if self.bar_drag_out == Some(view) {
+            // It left the window as a system drag: the release is not a drop.
+            if released {
+                self.bar_drag_out = None;
+            }
+            return;
+        }
+        if !released {
+            if self.bar_drag.is_none() {
+                tracing::debug!(?view, "tab drag started (bar)");
+            }
+            self.bar_drag = Some(Dragging { view, dx });
+            return;
+        }
+        self.bar_drag = None;
+        let private = self.private_mode;
+        let Some(from) = self.tabs.index_of(view) else { return };
+        let (index, tab_group) = target;
+        let pinned = self.tabs.pinned_count();
+        let was_pinned = self.tabs.all()[from].pinned;
+        // Dropped among the pinned tabs it pins; a pinned tab dropped past them unpins.
+        let pin = !was_pinned && index < pinned;
+        let unpin = was_pinned && index >= pinned;
+        if pin || unpin {
+            if let Some(at) = self.tabs.set_pinned(from, pin) {
+                self.tabs.move_tab(at, index);
+            }
+            tracing::info!(pinned = pin, "tab pinned by dragging");
+            self.tabs_changed = true;
+            return;
+        }
+        self.tab_dropped(view, private, Some(Target { private, index, tab_group, on_header: false }));
+    }
+
+    /// The bar's dragged tab, for the view.
+    pub(crate) fn toolbar_ui_drag(&self) -> Option<Dragging> {
+        self.bar_drag
+    }
+
+    /// The bar's tabs where the kit laid them out (pt): drop places for tabs handed over from
+    /// another window.
+    pub(crate) fn bar_tab_rows(&self) -> Vec<SidebarRow> {
+        let compact = self.config.layout.tab_bar == TabBarStyle::Compact;
+        self.tabs
+            .all()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, tab)| {
+                let path = if compact && i == self.tabs.active_index() {
+                    toolbar::ADDRESS.to_owned()
+                } else if compact {
+                    let side = if i < self.tabs.active_index() { "tabs-before" } else { "tabs-after" };
+                    format!("toolbar/content/{side}/tab-{}", tab.view.0)
+                } else {
+                    format!("tabbar/track/tabs/tab-{}", tab.view.0)
+                };
+                let frame = self.kit_frame_of(&path)?;
+                Some(SidebarRow { view: tab.view, frame, index: i, group: tab.group })
+            })
+            .collect()
     }
 }

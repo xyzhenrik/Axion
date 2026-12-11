@@ -239,11 +239,8 @@ impl Browser {
     /// The chip of the active tab's address field.
     pub(super) fn update_network_chip(&mut self) {
         let chip = self.active_network_chip();
-        self.chrome.set_network_chip(
-            &mut self.ui,
-            chip.as_ref().map(|c| c.state),
-            chip.as_ref().is_some_and(|c| c.session),
-        );
+        let session = chip.as_ref().is_some_and(|c| c.session);
+        self.toolbar_ui.network = chip.as_ref().map(|c| (c.state, session));
         self.chip_shown = chip.map(|c| c.state);
         self.update_circuit_button();
     }

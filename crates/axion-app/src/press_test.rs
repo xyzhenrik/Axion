@@ -1,11 +1,8 @@
-//! Pointer tests for the lists that float over the page (address suggestions, command palette,
-//! tab search, menus): a real press, move and release at a row's pixels through `Ui::handle`
-//! must end in `UiEvent::Clicked` with that row's action, however the browser reacts to the
-//! events in between (the address field losing focus, an answer replacing the rows) and whatever
-//! window-frame region (move / resize) lies under it.
-//!
-//! The browser's own reaction to the press is mirrored by the `between` closures: a lost focus
-//! closes the suggestion card (`Browser::handle_ui_events`, `FocusChanged { node: None }`).
+//! Pointer tests for the lists that float over the page (command palette, tab search, menus): a
+//! real press, move and release at a row's pixels through `Ui::handle` must end in
+//! `UiEvent::Clicked` with that row's action, however the browser reacts to the events in
+//! between (a field losing focus) and whatever window-frame region (move / resize) lies under
+//! it. (The address suggestions are kit rows: `browser::screens::toolbar`'s tests.)
 
 use axion_compositor::Rect as Frame;
 use axion_config::{Config, Keymap};
@@ -19,9 +16,7 @@ use crate::favicons::Favicons;
 use crate::menu::{Menu, MenuAction, MenuItem, PAGE_MENU_BASE, Placement};
 use crate::palette::CommandPalette;
 use crate::popover::Popover;
-use crate::suggestions::{Kind, Suggestion, SuggestionList};
 use crate::tab_search::{ResultKind, SearchResult, TabSearch};
-use crate::window_frame::{resize_enabled, resize_hit};
 
 const WINDOW: Vec2 = Vec2::new(1400.0, 900.0);
 
@@ -102,132 +97,6 @@ fn centre_of(ui: &Ui, action: ActionId) -> Vec2 {
     ui.frame(node).center()
 }
 
-fn sug(kind: Kind, title: &str, url: &str) -> Suggestion {
-    Suggestion { kind, title: title.into(), url: url.into() }
-}
-
-fn three() -> Vec<Suggestion> {
-    vec![
-        sug(Kind::Search, "Search for sda", "https://search.example/?q=sda"),
-        sug(Kind::History, "SDA one", "https://one.example/"),
-        sug(Kind::Bookmark, "SDA two", "https://two.example/"),
-    ]
-}
-
-/// What `Browser::handle_ui_events` does with the events of a press on the suggestion card.
-fn browser_reacts(list: &mut SuggestionList, ui: &mut Ui, events: &[UiEvent]) {
-    if focus_lost(events) {
-        list.hide(ui);
-    }
-}
-
-/// An address field being edited with `items` shown in the card below it, everything settled.
-fn suggestions_rig(items: Vec<Suggestion>) -> (Rig, SuggestionList) {
-    let mut rig = Rig::new();
-    let mut list = SuggestionList::build(&mut rig.ui, rig.chrome.bar_node());
-    rig.ui.set_field_text(rig.chrome.address_field, "sda");
-    rig.ui.focus(rig.chrome.address_field);
-    let anchor = rig.chrome.address_frame(&rig.ui);
-    list.update(&mut rig.ui, "sda", anchor, &rig.favicons, || items);
-    assert!(list.is_visible());
-    rig.settle(|_| {});
-    (rig, list)
-}
-
-/// The bug: a press on a row blurred the address field, the browser closed the card on the lost
-/// focus and cleared its rows, and the release found no row to click. Pressing a row keeps the
-/// focus, and the click reaches the row for every row of the card.
-#[test]
-fn a_suggestion_row_is_clicked_by_a_real_press_and_release() {
-    for row in 0..3 {
-        let (mut rig, mut list) = suggestions_rig(three());
-        let field = rig.chrome.address_field;
-        let at = list.row_center(&rig.ui, row).expect("row");
-        let _config = rig.config.clone();
-        let mut pressed_events = Vec::new();
-        let events = click(&mut rig.ui, at, |ui, events| {
-            pressed_events = events.to_vec();
-            browser_reacts(&mut list, ui, events);
-        });
-        assert!(!focus_lost(&pressed_events), "row {row}: the press leaves the focus where it is");
-        assert_eq!(rig.ui.focused(), Some(field), "row {row}");
-        assert_eq!(clicked(&events), [ActionId(5000 + row as u32)], "row {row}");
-        assert_eq!(
-            SuggestionList::row_action(ActionId(5000 + row as u32)).and_then(|i| list.get(i)),
-            three().get(row),
-            "the click finds the row's suggestion"
-        );
-    }
-}
-
-/// An answer of the worker replaces the rows between press and release: the click still lands,
-/// on the row that was pressed, and the new rows appear once the pointer is let go.
-#[test]
-fn a_worker_answer_between_press_and_release_does_not_cancel_the_click() {
-    let (mut rig, mut list) = suggestions_rig(three());
-    let at = list.row_center(&rig.ui, 1).expect("row");
-    let anchor = rig.chrome.address_frame(&rig.ui);
-    let _config = rig.config.clone();
-    let answer = vec![
-        sug(Kind::Search, "Search for sda", "https://search.example/?q=sda"),
-        sug(Kind::History, "Other", "https://other.example/"),
-    ];
-    let events = click(&mut rig.ui, at, |ui, events| {
-        browser_reacts(&mut list, ui, events);
-        list.set_items(ui, "sda", answer.clone(), anchor, &rig.favicons);
-        ui.layout();
-    });
-    assert_eq!(clicked(&events), [ActionId(5001)]);
-    assert_eq!(
-        list.get(1).map(|s| s.url.as_str()),
-        Some("https://one.example/"),
-        "the pressed row's meaning held"
-    );
-    // Let go: the answer is applied.
-    list.flush_pending(&mut rig.ui, anchor, &rig.favicons);
-    assert_eq!(list.get(1).map(|s| s.url.as_str()), Some("https://other.example/"));
-    assert!(list.get(2).is_none());
-}
-
-/// A card that stays open while the field is not focused (the focus left some other way) still
-/// takes clicks on its rows.
-#[test]
-fn a_blurred_field_does_not_stop_a_press_on_an_open_card() {
-    let (mut rig, list) = suggestions_rig(three());
-    rig.ui.blur();
-    let at = list.row_center(&rig.ui, 2).expect("row");
-    let events = click(&mut rig.ui, at, |_, _| {});
-    assert_eq!(clicked(&events), [ActionId(5002)]);
-}
-
-/// The window's move and resize regions never take a press on the suggestion card: not on a row
-/// and not on the card's padding, and the card stays clear of the resize border.
-#[test]
-fn window_frame_regions_never_claim_the_suggestion_card() {
-    let (rig, list) = suggestions_rig(three());
-    let card = list.card(&rig.ui);
-    let enabled = resize_enabled(&rig.config, false, false);
-    assert!(enabled);
-    let border = rig.config.window.resize_border_px;
-    let mut checked = 0;
-    for ix in 0..=20 {
-        for iy in 0..=10 {
-            let p = card.origin + Vec2::new(card.size.x * ix as f32 / 20.0, card.size.y * iy as f32 / 10.0);
-            // The corners are rounded: only points on the card count.
-            if !rig.ui.hit(p).is_some_and(|n| list.holds(&rig.ui, n))
-                || p.x >= card.origin.x + card.size.x
-                || p.y >= card.origin.y + card.size.y
-            {
-                continue;
-            }
-            checked += 1;
-            assert!(!rig.chrome.is_drag_region(&rig.ui, &rig.config, p), "{p:?} moves the window");
-            assert!(resize_hit(p, WINDOW, border, enabled).is_none(), "{p:?} resizes the window");
-        }
-    }
-    assert!(checked > 100, "{checked} points checked");
-}
-
 /// A popover built inside the bar it opens below (the page menu, Shields, the palette, the
 /// suggestions) that reaches up into the bar's rows is not free toolbar space.
 #[test]
@@ -256,7 +125,7 @@ fn a_popover_over_the_bar_is_not_a_drag_region() {
 fn a_palette_row_is_clicked() {
     let mut rig = Rig::new();
     let mut palette = CommandPalette::build(&mut rig.ui, rig.chrome.bar_node());
-    let anchor = rig.chrome.address_frame(&rig.ui);
+    let anchor = Frame::new(400.0, 8.0, 600.0, 36.0);
     let page_top = rig.page_top();
     palette.open(&mut rig.ui, &rig.config, &Keymap::default(), anchor, WINDOW.x, page_top);
     rig.ui.focus(palette.field());
@@ -301,6 +170,22 @@ fn a_tab_search_row_is_clicked() {
     }
 }
 
+/// A text field in the window (as the old UI's fields are), for focus tests.
+fn text_field(ui: &mut Ui) -> NodeId {
+    let root = ui.root();
+    ui.add_text_field(
+        root,
+        "",
+        axion_ui::TextStyle::Body,
+        Style {
+            position: Position::Absolute,
+            inset: Rect { left: length(500.0), top: length(10.0), right: auto(), bottom: auto() },
+            size: Size { width: length(300.0), height: length(30.0) },
+            ..Default::default()
+        },
+    )
+}
+
 fn find_row(ui: &Ui, node: NodeId, row: usize) -> Option<Vec2> {
     if ui.is_visible(node) && ui.widget(node).and_then(|w| w.action).and_then(TabSearch::row_of) == Some(row)
     {
@@ -322,7 +207,8 @@ fn a_menu_row_is_clicked_with_or_without_a_focused_field() {
         let anchor = Frame::new(1200.0, 20.0, 40.0, 40.0);
         menu.open(&mut rig.ui, &rig.config, anchor, WINDOW, items);
         if editing {
-            rig.ui.focus(rig.chrome.address_field);
+            let field = text_field(&mut rig.ui);
+            rig.ui.focus(field);
         }
         rig.settle(|_| {});
         let id = ActionId(PAGE_MENU_BASE + 1);
@@ -336,7 +222,7 @@ fn a_menu_row_is_clicked_with_or_without_a_focused_field() {
 #[test]
 fn only_rows_that_ask_keep_the_focus() {
     let mut rig = Rig::new();
-    let field = rig.chrome.address_field;
+    let field = text_field(&mut rig.ui);
     rig.ui.focus(field);
     let button = rig.ui.add(
         rig.ui.root(),

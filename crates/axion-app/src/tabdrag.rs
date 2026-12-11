@@ -1,6 +1,7 @@
 //! Dragging tabs: in the sidebar's lists (also from the normal tabs into the private ones and
-//! back) and in the toolbar's tabs. A press on a tab becomes a drag once the pointer moved
-//! `tabs.drag_threshold`; shorter moves stay clicks.
+//! back). A press on a tab becomes a drag once the pointer moved `tabs.drag_threshold`;
+//! shorter moves stay clicks. The tab bar's tabs are kit widgets that drag themselves
+//! (`browser::screens::tab_bar`); [`bar_target`] is their drop place.
 //!
 //! While dragging, a copy of the tab (icon and title) follows the pointer, and its own row
 //! stays as an empty slot at the place it would drop.
@@ -14,7 +15,7 @@ use glam::Vec2;
 
 #[cfg(test)]
 use crate::chrome::SidebarHeader;
-use crate::chrome::{Chrome, SidebarLayout, SidebarRow, Surface, TabItem};
+use crate::chrome::{Chrome, SidebarLayout, SidebarRow, TabItem};
 use crate::favicons::{Favicons, favicon_node};
 use crate::tabs::Tab;
 
@@ -53,9 +54,7 @@ struct Active {
     pointer: Vec2,
     target: Option<Target>,
     sidebar: SidebarLayout,
-    /// The bar's tabs when the drag started.
-    bar: Vec<SidebarRow>,
-    /// The sidebar's or bar's frame, for drops near it.
+    /// The sidebar's frame, for drops near it.
     area: Frame,
 }
 
@@ -216,15 +215,7 @@ impl TabDrag {
             return false;
         }
         let frame = ui.frame(item.node);
-        let area = match item.surface {
-            Surface::Sidebar => ui.frame(chrome.sidebar_node()),
-            Surface::Bar => ui.parent(item.node).map(|n| ui.frame(n)).unwrap_or(frame),
-        };
-        let bar = chrome
-            .tab_items(Surface::Bar)
-            .iter()
-            .map(|i| SidebarRow { view: i.view, frame: ui.frame(i.node), index: i.index, group: i.group })
-            .collect();
+        let area = ui.frame(chrome.sidebar_node());
         self.active = Some(Active {
             item,
             grab: pending.start - frame.origin,
@@ -232,7 +223,6 @@ impl TabDrag {
             pointer: p,
             target: None,
             sidebar: chrome.sidebar_layout(ui),
-            bar,
             area,
         });
         // The copy: the tab's icon and title.
@@ -266,14 +256,7 @@ impl TabDrag {
             size: active.area.size + Vec2::splat(2.0 * DROP_MARGIN),
         }
         .contains(active.pointer);
-        active.target = near.then(|| match active.item.surface {
-            Surface::Sidebar => sidebar_target(&active.sidebar, active.item.view, centre.y),
-            Surface::Bar => {
-                let (index, tab_group) =
-                    bar_target(&active.bar, active.item.view, active.item.group, centre.x);
-                Target { private: active.item.private, index, tab_group, on_header: false }
-            }
-        });
+        active.target = near.then(|| sidebar_target(&active.sidebar, active.item.view, centre.y));
         // Between the groups the index counts the target group's own rows only.
         let preview =
             active.target.map(|t| (t.private, t.index, t.on_header.then_some(t.tab_group).flatten()));

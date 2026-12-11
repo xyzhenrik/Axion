@@ -39,7 +39,7 @@ impl Browser {
     /// Shows or hides the circuit button for the active page.
     pub(super) fn update_circuit_button(&mut self) {
         let shown = self.config.network.show_chip && self.circuit_target().is_some();
-        self.chrome.set_circuit_button(&mut self.ui, shown);
+        self.toolbar_ui.circuit = shown;
         if !shown && self.circuit_popover.is_open() {
             self.circuit_popover.close(&mut self.ui);
         }
@@ -103,8 +103,8 @@ impl Browser {
         self.shields_popover.close(&mut self.ui);
         self.network_popover.close(&mut self.ui);
         self.reading.close_popovers(&mut self.ui);
-        let anchor = self.chrome.circuit_button_frame(&self.ui);
-        let anchor = if anchor.size.x > 0.0 { anchor } else { self.chrome.address_frame(&self.ui) };
+        let anchor = self.toolbar_frame("circuit");
+        let anchor = if anchor.size.x > 0.0 { anchor } else { self.address_frame() };
         let width = self.logical_size().x;
         self.circuit_refreshed = Instant::now();
         self.circuit_popover.open(&mut self.ui, anchor, width, &view);
@@ -119,7 +119,7 @@ impl Browser {
             self.circuit_popover.close(&mut self.ui);
             return;
         };
-        let anchor = self.chrome.circuit_button_frame(&self.ui);
+        let anchor = self.toolbar_frame("circuit");
         let width = self.logical_size().x;
         self.circuit_popover.update(&mut self.ui, anchor, width, &view);
     }

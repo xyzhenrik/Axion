@@ -74,19 +74,6 @@ impl Browser {
             self.open_tab_menu(item);
             return true;
         }
-        // The separate tab bar's address field stands for the current tab (in the compact bar the
-        // address is the tab's own segment, handled above). While it is being edited a right
-        // click is the field's.
-        if button == Button::Right
-            && !self.is_locked()
-            && self.config.tabs.address_context_menu
-            && self.chrome.address_slot_contains(&self.ui, node)
-            && self.ui.focused() != Some(self.chrome.address_field)
-            && let Some(active) = self.group(self.private_mode).active().map(|t| t.view)
-        {
-            self.open_address_menu(active);
-            return true;
-        }
         if button == Button::Right
             && !self.is_locked()
             && let Some((id, header)) = self.chrome.tab_group_at(&self.ui, node)
@@ -165,7 +152,31 @@ impl Browser {
         self.close_other_menus();
         self.context_tab = Some((view, private));
         let plane = self.chrome.bar_node();
-        let anchor = self.chrome.address_frame(&self.ui);
+        let anchor = self.address_frame();
+        let window = self.logical_size();
+        self.context_menus.open(
+            &mut self.ui,
+            &self.config,
+            plane,
+            anchor,
+            window,
+            Placement::BelowCentered,
+            items,
+        );
+    }
+
+    /// Opens a tab bar tab's context menu below `anchor` (its frame, logical px).
+    pub(super) fn open_tab_menu_at(&mut self, view: ViewId, private: bool, anchor: axion_compositor::Rect) {
+        let Some((info, tab_group)) = self.tab_menu_info(private, view) else { return };
+        let choices = self.group_choices(tab_group);
+        let items = tab_items(info, &choices, &self.keymap);
+        self.close_other_menus();
+        self.context_tab = Some((view, private));
+        let plane = if self.config.layout.tab_bar == axion_config::TabBarStyle::Separate {
+            self.chrome.tab_strip_node()
+        } else {
+            self.chrome.bar_node()
+        };
         let window = self.logical_size();
         self.context_menus.open(
             &mut self.ui,

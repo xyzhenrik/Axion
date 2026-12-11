@@ -240,7 +240,7 @@ impl Browser {
         self.playlist_ui.candidates = candidates;
         if Some(state) != self.playlist_ui.button {
             self.playlist_ui.button = Some(state);
-            self.chrome.set_playlist_button(&mut self.ui, state);
+            self.toolbar_ui.playlist = state;
             if self.playlist_ui.popover.is_open() {
                 if state.is_none() {
                     self.playlist_ui.popover.close(&mut self.ui);
@@ -300,7 +300,7 @@ impl Browser {
         if infos.is_empty() {
             return;
         }
-        let anchor = self.chrome.playlist_button_frame(&self.ui);
+        let anchor = self.toolbar_frame("playlist");
         let width = self.logical_size().x;
         self.playlist_ui.popover.open(&mut self.ui, anchor, width, &infos);
     }
@@ -788,7 +788,7 @@ impl Browser {
             self.engine.set_hidden(view, true);
             self.playlist_ui.resting = Some(view);
         }
-        self.chrome.set_editing(&mut self.ui, false);
+        self.end_address_editing();
         self.playlist.dirty = true;
         self.playlist_ui.button = None;
         // The topmost video starts, unless one plays already (kept, e.g. from Picture in
@@ -839,7 +839,7 @@ impl Browser {
 
     /// Keeps clear of the toolbar's sidebar button while the sidebar is closed.
     fn playlist_toggle_inset(&self) -> f32 {
-        if self.chrome.sidebar_open() { 0.0 } else { self.chrome.sidebar_button_room() }
+        if self.chrome.sidebar_open() { 0.0 } else { self.sidebar_button_room() }
     }
 
     /// The page follows the window and the sliding sidebar.

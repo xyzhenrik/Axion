@@ -159,8 +159,8 @@ impl Browser {
         }
         let Some(info) = self.network_info() else { return };
         self.shields_popover.close(&mut self.ui);
-        let anchor = self.chrome.network_button_frame(&self.ui);
-        let anchor = if anchor.size.x > 0.0 { anchor } else { self.chrome.address_frame(&self.ui) };
+        let anchor = self.toolbar_frame("network");
+        let anchor = if anchor.size.x > 0.0 { anchor } else { self.address_frame() };
         let width = self.logical_size().x;
         self.network_popover.open(&mut self.ui, anchor, width, &info);
     }
@@ -170,7 +170,7 @@ impl Browser {
             return;
         }
         let Some(info) = self.network_info() else { return };
-        let anchor = self.chrome.network_button_frame(&self.ui);
+        let anchor = self.toolbar_frame("network");
         let width = self.logical_size().x;
         self.network_popover.update(&mut self.ui, anchor, width, &info);
     }

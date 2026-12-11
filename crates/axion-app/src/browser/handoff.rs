@@ -326,7 +326,7 @@ impl Browser {
         if replace_blank {
             self.close_blank_start_tab(view, record.private);
         }
-        self.chrome.release_tab_widths(&self.ui, None, true);
+        self.tab_hold = None;
         self.tabs_changed = true;
         self.last_adopted = Some(view);
         tracing::info!(?view, url = %first, history = record.history.len(), "tab hand-off: tab adopted");
@@ -376,17 +376,7 @@ impl Browser {
         if sidebar.contains(p) && sidebar.size.x > 1.0 {
             return Some(sidebar_target(&self.chrome.sidebar_layout(&self.ui), nobody, p.y));
         }
-        let items: Vec<_> = self
-            .chrome
-            .tab_items(Surface::Bar)
-            .iter()
-            .map(|i| crate::chrome::SidebarRow {
-                view: i.view,
-                frame: self.ui.frame(i.node),
-                index: i.index,
-                group: i.group,
-            })
-            .collect();
+        let items = self.bar_tab_rows();
         let (top, bottom) = items.iter().fold((f32::MAX, f32::MIN), |(t, b), r| {
             (t.min(r.frame.origin.y), b.max(r.frame.origin.y + r.frame.size.y))
         });

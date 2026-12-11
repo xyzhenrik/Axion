@@ -199,6 +199,9 @@ pub struct Favicons {
     last_used: RefCell<HashMap<Key, u64>>,
     uses: std::cell::Cell<u64>,
     max_in_memory: usize,
+    /// Counts changes of what is shown (an icon arrived, the scheme or contrast changed), so
+    /// views that copied icons (the kit's images) know to take them again.
+    generation: u64,
 }
 
 impl Favicons {
@@ -225,6 +228,7 @@ impl Favicons {
             last_used: RefCell::default(),
             uses: std::cell::Cell::new(0),
             max_in_memory: usize::MAX,
+            generation: 0,
         };
         this.app_icon = image::load_from_memory_with_format(APP_ICON_PNG, image::ImageFormat::Png)
             .inspect_err(|e| tracing::warn!("app icon as site icon: {e}"))
@@ -293,6 +297,7 @@ impl Favicons {
         self.scheme = scheme;
         if changed {
             self.shown.borrow_mut().clear();
+            self.generation += 1;
         }
         changed
     }
@@ -303,8 +308,14 @@ impl Favicons {
         self.contrast = mode;
         if changed {
             self.shown.borrow_mut().clear();
+            self.generation += 1;
         }
         changed
+    }
+
+    /// Changes whenever an icon may be drawn differently than before (see `generation`).
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Whether the chrome the icons are shown on is dark.
@@ -622,6 +633,7 @@ impl Favicons {
             return;
         }
         let scheme = self.scheme_fetching(&host, url).unwrap_or(self.scheme);
+        self.generation += 1;
         let icon = self.upload(width, height, rgba);
         let key = (host.clone(), scheme);
         let raw = Arc::new(Raw { width, height, rgba: rgba.to_vec() });

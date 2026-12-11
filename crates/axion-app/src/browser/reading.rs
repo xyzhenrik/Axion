@@ -401,7 +401,7 @@ impl Browser {
         let site = self.reader_site();
         let (stored, per_site) = self.reader_look(site.as_deref());
         let look = self.reading.pages.get(&view).and_then(|t| t.look).unwrap_or(stored);
-        let anchor = self.chrome.page_menu_frame(&self.ui);
+        let anchor = self.toolbar_frame("page-menu");
         let width = self.logical_size().x;
         self.reading.reader_popover.open(&mut self.ui, &self.config, anchor, width, &look, per_site);
     }
@@ -508,7 +508,7 @@ impl Browser {
             tools.offered.opened();
         }
         let Some(content) = self.translate_content(view) else { return };
-        let anchor = self.chrome.translate_button_frame(&self.ui);
+        let anchor = self.toolbar_frame("translate");
         let width = self.logical_size().x;
         self.reading.translate_popover.open(&mut self.ui, anchor, width, &content);
     }
@@ -674,7 +674,7 @@ impl Browser {
         let button_placed = self.reading.shown_translate == Some(translate_state);
         if Some(translate_state) != self.reading.shown_translate {
             self.reading.shown_translate = Some(translate_state);
-            self.chrome.set_translate_button(&mut self.ui, translate_state);
+            self.toolbar_ui.translate = translate_state;
             if translate_state.is_none() {
                 self.reading.translate_popover.close(&mut self.ui);
             }
@@ -699,7 +699,7 @@ impl Browser {
             if self.reading.translate_popover.is_open()
                 && let Some(content) = self.translate_content(view)
             {
-                let anchor = self.chrome.translate_button_frame(&self.ui);
+                let anchor = self.toolbar_frame("translate");
                 let width = self.logical_size().x;
                 self.reading.translate_popover.update(&mut self.ui, anchor, width, &content);
             }
@@ -711,7 +711,7 @@ impl Browser {
             || self.shields_popover.is_open()
             || self.menu.is_open()
             || self.playlist_ui.popover.is_open()
-            || self.ui.focused() == Some(self.chrome.address_field)
+            || self.address_editing()
     }
 
     fn update_translation(&mut self, active: Option<ViewId>) {

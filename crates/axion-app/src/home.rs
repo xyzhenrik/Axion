@@ -43,8 +43,6 @@ use crate::url::{is_address, resolve_input};
 /// The start page's address.
 #[allow(dead_code, reason = "the one place other code names the start page by")]
 pub const HOME_URL: &str = START_PAGE_URL;
-/// What the address bar shows on the start page instead of its address.
-pub const ADDRESS_PLACEHOLDER: &str = axion_i18n::tr_mark("Search or enter website");
 /// Its host under the `axion://` scheme.
 const HOST: &str = "home";
 

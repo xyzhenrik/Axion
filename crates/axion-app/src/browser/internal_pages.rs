@@ -117,8 +117,8 @@ impl Browser {
     }
 
     fn finish_address_edit(&mut self) {
-        self.suggestions.hide(&mut self.ui);
-        self.chrome.set_editing(&mut self.ui, false);
+        self.end_address_editing();
+        self.end_address_editing();
     }
 
     /// How the pages look now (accent, language).

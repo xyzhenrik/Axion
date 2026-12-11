@@ -114,9 +114,9 @@ impl Browser {
             && !self.restart.alert_open
             && !self.restart_pill_hidden();
         self.restart_pill.set_shown(&mut self.ui, wanted);
-        let mut anchor = self.chrome.share_frame(&self.ui);
+        let mut anchor = self.toolbar_frame("share");
         if anchor.size.x <= 0.0 {
-            anchor = self.chrome.address_frame(&self.ui);
+            anchor = self.address_frame();
         }
         let window = self.logical_size();
         self.restart_pill.update(&mut self.ui, anchor, window);

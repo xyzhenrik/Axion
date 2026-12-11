@@ -107,8 +107,18 @@ impl Browser {
         }
     }
 
-    /// Opens the context menu of a tab group's header (sidebar) or chip (bar), flowing out of it.
+    /// Opens the context menu of a tab group's header (sidebar), flowing out of it.
     pub(super) fn open_tab_group_menu(&mut self, id: u32, node: axion_ui::taffy::NodeId, in_sidebar: bool) {
+        let anchor = self.ui.frame(node);
+        self.open_group_menu_in(id, anchor, in_sidebar);
+    }
+
+    /// Opens the context menu of a tab group's chip in the tab bar, below `anchor`.
+    pub(super) fn open_tab_group_menu_at(&mut self, id: u32, anchor: axion_compositor::Rect) {
+        self.open_group_menu_in(id, anchor, false);
+    }
+
+    fn open_group_menu_in(&mut self, id: u32, anchor: axion_compositor::Rect, in_sidebar: bool) {
         let Some(group) = self.group(false).group(id).cloned() else { return };
         self.close_other_menus();
         self.context_tab = None;
@@ -120,7 +130,6 @@ impl Browser {
         } else {
             self.chrome.bar_node()
         };
-        let anchor = self.ui.frame(node);
         let window = self.logical_size();
         self.context_menus.open(
             &mut self.ui,
@@ -254,7 +263,7 @@ impl Browser {
         self.context_menus.close(&mut self.ui);
         self.shields_popover.close(&mut self.ui);
         self.close_find();
-        self.chrome.set_editing(&mut self.ui, false);
+        self.end_address_editing();
         let events = self.tab_search.open(&mut self.ui);
         self.handle_ui_events(events);
         self.tab_search_query = None;

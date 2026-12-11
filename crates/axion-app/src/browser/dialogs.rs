@@ -659,7 +659,7 @@ impl Browser {
     fn sync_lock(&mut self) {
         let Some((view, url, loading)) = self.tabs.active().map(|t| (t.view, t.url.clone(), t.loading))
         else {
-            self.chrome.set_page_info(&mut self.ui, None);
+            self.toolbar_ui.page_info = None;
             return;
         };
         let key = (Some(view), url.clone(), loading);
@@ -679,7 +679,7 @@ impl Browser {
             .filter(|_| !unconfirmed);
         // Start and empty pages have no lock.
         let look = look.filter(|_| url.starts_with("http://") || url.starts_with("https://"));
-        self.chrome.set_page_info(&mut self.ui, look);
+        self.toolbar_ui.page_info = look;
     }
 
     pub(super) fn toggle_page_info(&mut self) {
@@ -718,8 +718,8 @@ impl Browser {
             cert: security.and_then(|s| s.cert),
             permissions,
         };
-        let anchor = self.chrome.page_info_frame(&self.ui);
-        let anchor = if anchor.size.x > 0.0 { anchor } else { self.chrome.address_frame(&self.ui) };
+        let anchor = self.address_frame();
+        let anchor = if anchor.size.x > 0.0 { anchor } else { self.address_frame() };
         let width = self.logical_size().x;
         self.dialogs.info.open(&mut self.ui, anchor, width, &info, self.config.security.mixed_content_note);
     }
@@ -727,7 +727,7 @@ impl Browser {
     pub(super) fn page_info_action(&mut self, action: PageInfoAction) {
         match action {
             PageInfoAction::ToggleCertificate => {
-                let anchor = self.chrome.page_info_frame(&self.ui);
+                let anchor = self.address_frame();
                 let width = self.logical_size().x;
                 self.dialogs.info.toggle_details(&mut self.ui, anchor, width);
             }

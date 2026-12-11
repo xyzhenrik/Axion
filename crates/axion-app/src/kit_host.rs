@@ -407,6 +407,24 @@ impl<M> KitHost<M> {
     pub fn ui(&mut self) -> &mut Ui<M> {
         &mut self.ui
     }
+
+    /// The kit's builder state, to read (where widgets were laid out, what has the focus).
+    pub fn ui_ref(&self) -> &Ui<M> {
+        &self.ui
+    }
+
+    /// Gives the keyboard focus to the widget `key` (`None`: to nobody); the next frame builds.
+    pub fn set_focus(&mut self, key: Option<axion_kit::KeyId>) {
+        if self.ui.focused() != key {
+            self.ui.set_focus(key);
+            self.ui.invalidate();
+        }
+    }
+
+    /// Registers the texture behind the kit's `PaintOp::Image { id }` (favicons).
+    pub fn set_image(&mut self, id: u64, view: wgpu::TextureView) {
+        self.compositor.set_image(id, view, false);
+    }
 }
 
 fn scheme(dark: bool) -> Scheme {

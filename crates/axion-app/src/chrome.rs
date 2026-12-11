@@ -13,7 +13,7 @@ use axion_config::{Action, Color, Config, SidebarMode, TabBarStyle};
 use axion_i18n::{tr, tr_n};
 use axion_ui::taffy::prelude::*;
 use axion_ui::{
-    ActionId, Align, Background, CAPSULE, Paint, SurfaceLevel, SurfaceRole, TextStyle, Ui, UiEvent, Widget,
+    ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget,
 };
 use glam::Vec2;
 
@@ -34,28 +34,12 @@ const UPDATE_BADGE_OVERHANG: f32 = 3.0;
 /// The account button at the bottom of the sidebar, and its avatar.
 const ACCOUNT_HEIGHT: f32 = 48.0;
 const ACCOUNT_AVATAR: f32 = 30.0;
-/// The separate tab bar's row of tabs, and its gap to the toolbar.
-const TAB_STRIP_HEIGHT: f32 = 38.0;
-/// Tint of the capsule under the tabs that aren't open.
-const TAB_CAPSULE_TINT: f32 = 0.06;
 const TAB_STRIP_GAP: f32 = 8.0;
 /// The tab close button's dot at rest: the label colour at this opacity.
 const CLOSE_DOT_OPACITY: f32 = 0.85;
-/// The loading line's distance from the address field's ends.
-const PROGRESS_INSET: f32 = 16.0;
-const ADDRESS_FAVICON: f32 = 18.0;
-const DOWNLOAD_BAR_WIDTH: f32 = 18.0;
 const PANEL_PROGRESS_HEIGHT: f32 = 4.0;
 /// Extra height of a panel row with a progress bar.
 const PANEL_PROGRESS_ROOM: f32 = 12.0;
-/// Between two tabs (separate tab bar and compact capsule), and the strip's inner padding.
-const TAB_GAP: f32 = 4.0;
-const TAB_STRIP_PADDING: f32 = 4.0;
-const TAB_CAPSULE_PADDING: f32 = 5.0;
-/// The hairline between two tabs of the separate tab bar.
-const TAB_SEPARATOR_HEIGHT: f32 = 18.0;
-/// Its strength (label colour at this opacity, so it reads on light and dark chrome).
-const TAB_SEPARATOR_ALPHA: f32 = 0.22;
 /// The bookmarks bar under the toolbar (and the separate tab bar), its items and their gap.
 const BOOKMARKS_BAR_HEIGHT: f32 = 34.0;
 const BOOKMARK_ITEM_HEIGHT: f32 = 26.0;
@@ -68,30 +52,14 @@ const BOOKMARK_FAVICON: f32 = 16.0;
 const CAPTURE_DOT: f32 = 8.0;
 /// The speaker of a playing or muted tab, and a tab group's markers (logical px).
 const TAB_SPEAKER: f32 = 14.0;
-const GROUP_MARKER_HEIGHT: f32 = 3.0;
-/// The colour line's share of its tab's width.
-const GROUP_MARKER_SHARE: f32 = 0.7;
 const GROUP_BAR_WIDTH: f32 = 3.0;
 const GROUP_BAR_INSET: f32 = 4.0;
 const GROUP_BAR_MARGIN: f32 = 10.0;
 const GROUP_HEADER_HEIGHT: f32 = 34.0;
 const GROUP_DOT: f32 = 10.0;
-const GROUP_CHIP_HEIGHT: f32 = 24.0;
-const GROUP_CHIP_MAX_WIDTH: f32 = 140.0;
-
 /// What a click in the chrome means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChromeAction {
-    ToggleSidebar,
-    Back,
-    Forward,
-    ReloadOrStop,
-    Shield,
-    EditAddress,
-    PageMenu,
-    Share,
-    NewTab,
-    Overview,
     ToggleTabsSection,
     ToggleSavedSection,
     Private,
@@ -99,24 +67,10 @@ pub enum ChromeAction {
     ReadingList,
     History,
     ClosePanel,
-    /// The speaker in the address field: mutes or unmutes the active tab.
-    MuteTab,
-    /// The recording indicator in the address field: what the tab records, with Stop.
-    Capture,
-    /// The zoom in the address field: resets the page to its default zoom.
-    ZoomIndicator,
-    /// The lock in the address field: the page info popover.
-    PageInfo,
-    /// The network chip in the address field: the route of this site, with a switch.
-    Network,
-    /// The Tor circuit of the page.
-    Circuit,
     /// The Now Playing card: open its tab.
     NowPlaying,
     /// The bookmarks bar's chevron: the bookmarks that don't fit, as a menu.
     BookmarksOverflow,
-    /// The toolbar's home button: opens the homepage.
-    Home,
     /// A bookmark of the bookmarks bar (index into the bar's list).
     OpenBookmark(usize),
     NowPlayingToggle,
@@ -137,14 +91,6 @@ pub enum ChromeAction {
     Downloads,
     /// The sidebar's Playlist row: opens the Playlist page.
     Playlist,
-    /// The Playlist button in the address field: Add to Playlist (or what is saved).
-    PlaylistButton,
-    /// The Translate button in the address field.
-    Translate,
-    /// The toolbar's download button (opens the downloads popover).
-    DownloadsButton,
-    /// The toolbar's extensions button (opens the extensions popover).
-    ExtensionsButton,
     /// The `k`th trailing button of panel entry `i` (a download's pause, open …).
     PanelButton(usize, usize),
     /// Opens the Passwords sheet.
@@ -176,10 +122,9 @@ pub enum Section {
 /// Where tabs are shown, for dragging them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Surface {
-    /// The sidebar's lists (both groups: drops can move a tab to the other group).
+    /// The sidebar's lists (both groups: drops can move a tab to the other group). The tab
+    /// bar's tabs are on the kit (`browser::screens::tab_bar`), which drags them itself.
     Sidebar,
-    /// The toolbar's tab capsule or the separate tab bar's row (the shown group only).
-    Bar,
 }
 
 /// A tab as one of the chrome's draggable items.
@@ -230,9 +175,6 @@ impl Default for TabOptions {
     }
 }
 
-/// How far beyond the tabs' row the pointer still keeps closed tabs' widths held (logical px).
-const TAB_HOLD_MARGIN: f32 = 4.0;
-
 /// The sidebar's lists as laid out when a drag starts (logical px): a drop's place is decided
 /// against these, so the rows sliding aside don't move the targets.
 #[derive(Clone, Debug, Default)]
@@ -263,17 +205,7 @@ const TAB_GROUP_BASE: u32 = 100_000;
 pub const PANEL_BUTTONS: usize = 4;
 
 impl ChromeAction {
-    const SIMPLE: [ChromeAction; 40] = [
-        ChromeAction::ToggleSidebar,
-        ChromeAction::Back,
-        ChromeAction::Forward,
-        ChromeAction::ReloadOrStop,
-        ChromeAction::Shield,
-        ChromeAction::EditAddress,
-        ChromeAction::PageMenu,
-        ChromeAction::Share,
-        ChromeAction::NewTab,
-        ChromeAction::Overview,
+    const SIMPLE: [ChromeAction; 19] = [
         ChromeAction::ToggleTabsSection,
         ChromeAction::ToggleSavedSection,
         ChromeAction::Private,
@@ -285,25 +217,14 @@ impl ChromeAction {
         ChromeAction::NowPlayingToggle,
         ChromeAction::NowPlayingPrevious,
         ChromeAction::NowPlayingNext,
-        ChromeAction::MuteTab,
         ChromeAction::ClearPanel,
         ChromeAction::Downloads,
-        ChromeAction::DownloadsButton,
-        ChromeAction::ExtensionsButton,
         ChromeAction::Passwords,
         ChromeAction::Account,
         ChromeAction::CollapseTabs,
         ChromeAction::CollapsePrivate,
         ChromeAction::BookmarksOverflow,
-        ChromeAction::Home,
         ChromeAction::Playlist,
-        ChromeAction::PlaylistButton,
-        ChromeAction::Capture,
-        ChromeAction::Translate,
-        ChromeAction::ZoomIndicator,
-        ChromeAction::Network,
-        ChromeAction::Circuit,
-        ChromeAction::PageInfo,
     ];
 
     pub fn id(self) -> ActionId {
@@ -444,15 +365,7 @@ pub enum Mode {
 
 /// Gap between the toolbar groups (wide enough that they don't flow together at rest).
 const GROUP_GAP: f32 = 14.0;
-const BUTTON: f32 = 38.0;
-const SEGMENT_HEIGHT: f32 = 36.0;
-/// The toolbar's capsules (navigation, tabs, actions).
-const BAR_CAPSULE: f32 = 46.0;
 const ROW_HEIGHT: f32 = 42.0;
-/// The active tab's segment grows this much more than the others and never gets narrower
-/// than its minimum, so the address stays readable with many tabs.
-const ACTIVE_SEGMENT_GROW: f32 = 1.5;
-const ACTIVE_SEGMENT_MIN: f32 = 300.0;
 const PANEL_SEARCH_HEIGHT: f32 = 36.0;
 const PANEL_ROW_HEIGHT: f32 = 52.0;
 /// Extra distance the sidebar slides past the window edge, so its shadow leaves too.
@@ -470,8 +383,11 @@ const CHEVRON_BUTTON: f32 = 28.0;
 /// The places in the old chrome that kit screens fill (see `browser::screens`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KitSlot {
-    /// The toolbar's left end: window buttons, sidebar toggle, back and forward.
+    /// The toolbar row: window buttons, sidebar toggle, back and forward, the address field,
+    /// the buttons and (compact tab bar) the tabs.
     Toolbar,
+    /// The separate tab bar under the toolbar.
+    TabBar,
     /// The sidebar's header: window buttons and the sidebar toggle.
     SidebarHeader,
 }
@@ -484,12 +400,17 @@ pub struct KitBar {
     /// The toolbar's sidebar toggle (sidebar closed).
     pub sidebar_toggle: bool,
     pub back: bool,
-    /// Not in narrow windows.
     pub forward: bool,
     /// The window buttons in the sidebar's header (custom decorations, sidebar open).
     pub sidebar_lights: bool,
     /// The sidebar floats over the toolbar's left end (the toolbar's kit content stays away).
     pub sidebar_floating: bool,
+    /// Locked private browsing or the Playlist page: no address field, tabs or page buttons.
+    pub bare: bool,
+    /// The Playlist page is up: only the sidebar toggle remains.
+    pub playlist_page: bool,
+    /// A narrow window (`layout.narrow_below`): the compact bar shows only the selected tab.
+    pub narrow: bool,
 }
 
 pub struct Chrome {
@@ -497,10 +418,8 @@ pub struct Chrome {
     sidebar_header: NodeId,
     /// Room in the sidebar's header for the kit's window buttons and sidebar toggle.
     sidebar_slot: NodeId,
-    /// Room at the toolbar's left end for the kit's window buttons, sidebar toggle, back and
-    /// forward; as wide as the kit says ([`Chrome::set_kit_slot_width`]).
+    /// The toolbar row the kit fills (`browser::screens::toolbar`).
     toolbar_slot: NodeId,
-    toolbar_slot_width: f32,
     kit_bar: KitBar,
     /// Flat mode: the one surface the toolbar rows lie on (and its bottom rule).
     toolbar_band: NodeId,
@@ -539,8 +458,6 @@ pub struct Chrome {
     /// The tab groups' headers (sidebar) and chips (bar), as built by `sync_tabs`: group, node,
     /// index of its first tab, whether it is a sidebar header.
     group_nodes: Vec<(u32, NodeId, usize, bool)>,
-    /// The colour lines under the bar's grouped tabs and the tabs they belong to.
-    group_markers: Vec<(NodeId, NodeId)>,
     /// `appearance.destructive`.
     destructive: Color,
     /// Private tabs are the current group (listed under "Private" instead of "N Tabs").
@@ -583,13 +500,10 @@ pub struct Chrome {
     saved_list: NodeId,
 
     bar: NodeId,
-    new_tab: NodeId,
-    home_button: NodeId,
-    tab_capsule: NodeId,
-    /// Where the address segment goes with the separate tab bar.
-    address_slot: NodeId,
-    /// The separate tab bar's row of tabs.
+    /// The separate tab bar's slot (the kit draws its tabs, `browser::screens::tab_bar`).
     tab_strip: NodeId,
+    /// Its height (`controls.tab_bar.strip_height`).
+    strip_height: f32,
     tab_bar: TabBarStyle,
     /// Whether the separate tab row is shown (not a lone tab).
     strip_k: f32,
@@ -603,146 +517,19 @@ pub struct Chrome {
     presentation: bool,
     /// The bar's resting top inset (logical px), for the fullscreen transition.
     bar_top: f32,
-    /// `layout.address_max_width`: the widest the separate bar's address field gets.
-    address_max: f32,
     /// The separate tab row's and the bookmarks bar's resting top insets (logical px).
     strip_top: f32,
     bookmarks_top: f32,
     /// F11 fullscreen: the pointer at the window's top edge brings the bars back over the
     /// page for a while (`layout.fullscreen_reveal_chrome`) …
     revealed: bool,
-    /// The active tab's segment; persistent so typing survives tab-list rebuilds.
-    address: NodeId,
-    address_close: NodeId,
-    address_label: NodeId,
-    pub address_field: NodeId,
-    reload_icon: NodeId,
-    page_menu: NodeId,
-    /// The page menu button of the actions group: in the compact tab bar the open segment is
-    /// only as wide as the other tabs, so the menu lives here instead of in the segment.
-    page_menu_bar: NodeId,
-    shield: NodeId,
-    share: NodeId,
-    /// The extensions button (left of share) and whether it is wanted at all
-    /// (`extensions.enabled`).
-    extensions: NodeId,
-    extensions_shown: bool,
-    /// `layout.hidden_toolbar_buttons` as of the last layout.
-    hidden_buttons: Vec<String>,
-    shield_glyph: NodeId,
-    address_favicon: NodeId,
-    /// While typing a new address: `Some(url)` whose icon to show (`None` inside = globe).
-    address_icon_override: Option<Option<String>>,
-    audio_button: NodeId,
-    audio_icon: NodeId,
-    /// The recording indicator (microphone, camera, screen) and its glyph.
-    capture_button: NodeId,
-    capture_icon: NodeId,
-    /// The active tab records (the indicator wants to be shown).
-    capture_wanted: bool,
-    /// Whether the speaker / Playlist button want to be shown (the squeezed compact segment
-    /// may still hide them, see `apply_address_fit`).
-    audio_wanted: bool,
-    playlist_wanted: bool,
-    translate_wanted: bool,
-    /// The network chip's state (`None`: hidden).
-    network_wanted: Option<crate::network::ChipState>,
-    /// The network chip in the address field, and its glyph.
-    network_button: NodeId,
-    circuit_button: NodeId,
-    circuit_wanted: bool,
-    /// The lock in front of the address (page info), its glyph and whether the page has one.
-    page_info_button: NodeId,
-    page_info_icon: NodeId,
-    page_info_wanted: bool,
-    network_icon: NodeId,
-    /// "Session" next to the glyph while a session route is on (hidden otherwise).
-    network_label: NodeId,
-    /// The zoom indicator: its button and label, and the text it wants (`None`: hidden).
-    zoom_button: NodeId,
-    zoom_label: NodeId,
-    zoom_wanted: Option<String>,
-    /// The address is being edited (the compact segment expands).
-    editing: bool,
-    /// The Playlist button in the address field, and its glyph.
-    playlist_button: NodeId,
-    playlist_icon: NodeId,
-    /// The Translate button in the address field, and its glyph.
-    translate_button: NodeId,
-    translate_icon: NodeId,
-    /// The toolbar's right group (Share, New Tab, Overview …).
-    actions: NodeId,
     /// The Playlist page is up: the toolbar shows only the sidebar button.
     playlist_page: bool,
     /// The sidebar's Playlist row, which holds the selection highlight while the page is up.
     playlist_row: Option<NodeId>,
-    progress: NodeId,
-    /// Inactive tab segments, rebuilt by `sync_tabs`.
-    pills: Vec<NodeId>,
-    overview: NodeId,
-    tab_count: NodeId,
-    tab_count_label: NodeId,
-    /// The toolbar's download button, its progress bar and the bar's fill.
-    downloads: NodeId,
-    download_track: NodeId,
-    download_fill: NodeId,
-    /// What the download button last showed (visible, progress in %).
-    download_state: Option<(bool, Option<u8>)>,
-    tab_widths: TabWidths,
     bookmarks: BookmarkRow,
-    /// Toolbar parts that stay hidden while locked private browsing is shown (only the sidebar
-    /// button and the overview button remain).
-    lock_hidden: Vec<NodeId>,
-    /// The group of the toolbar's left buttons (empty while locked with the sidebar open).
-    nav: NodeId,
     /// The window size of the last `apply_layout`.
     window: Vec2,
-}
-
-/// Tab segment widths: every tab of the bar is equally wide (the preferred width, shrinking
-/// equally when they don't all fit).
-struct TabWidths {
-    /// Segments that follow the shared width (not the compact address segment), and whether
-    /// each is pinned (pinned tabs have their own, fixed width).
-    pills: Vec<(NodeId, bool)>,
-    width: f32,
-    /// The open segment's width in the compact bar (equal to `width` at rest; wider while the
-    /// address is edited).
-    address_width: f32,
-    /// Compact bar: the widest a segment gets (infinite = fill), and the editing width.
-    compact_max: f32,
-    editing_width: f32,
-    /// What the open segment last applied: its width and the parts it showed.
-    address_applied: f32,
-    address_fit: Option<(AddressFit, bool, bool)>,
-    /// The width was set once (for width holds).
-    ready: bool,
-    applied: f32,
-    preferred: f32,
-    /// Below this width the tabs show their favicon only.
-    min: f32,
-    /// The narrowest a tab gets (favicon only).
-    floor: f32,
-    /// Configured width of a pinned tab (0: a square as high as the row).
-    pinned: f32,
-    /// What hides when the tabs are icon-only: titles and close buttons of the unpinned tabs.
-    hideable: Vec<NodeId>,
-    /// The tabs currently show their titles.
-    labels_shown: bool,
-    /// The separate tab bar's tabs: (segment, the hairline before it, active).
-    separators: Vec<(NodeId, Option<NodeId>, bool)>,
-    /// Where the separate tab bar may lie (left edge, width; logical px): it is only as wide
-    /// as its tabs, centred in this span.
-    strip_area: (f32, f32),
-    /// The strip's applied left edge and width.
-    strip_applied: (f32, f32),
-    /// A tab was closed with the pointer in the bar: the width the tabs had then, which they
-    /// keep until the pointer leaves (`tabs.keep_width_while_closing`), and the separate
-    /// bar's width then.
-    hold: Option<f32>,
-    hold_strip: f32,
-    /// How much wider than its tabs the separate bar is held.
-    strip_extra: f32,
 }
 
 /// The bookmarks bar: favicons and titles on a capsule, what doesn't fit behind a
@@ -764,137 +551,6 @@ struct BookmarkRow {
     area: (f32, f32),
     /// The bar's applied left edge and width.
     applied: (f32, f32),
-}
-
-/// The width each of `count` equally wide tabs gets in `available` px (gaps between them
-/// included): `preferred`, or less when they don't fit, but never under `floor`.
-pub fn equal_tab_width(available: f32, count: usize, gap: f32, preferred: f32, floor: f32) -> f32 {
-    if count == 0 {
-        return preferred.max(floor);
-    }
-    let share = (available - gap * (count - 1) as f32) / count as f32;
-    share.min(preferred).max(floor)
-}
-
-/// The tabs' sizes in a row.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TabSizes {
-    /// The one width every unpinned tab gets.
-    pub flexible: f32,
-    /// The one width every pinned tab gets.
-    pub pinned: f32,
-}
-
-/// Margins `(left, right)` that make an item in the span `[left, right]` (the room between the
-/// toolbar's button groups) centred on `centre`: its width is `min(max, 2 x the shorter distance
-/// from the centre to the span's edges)`, so it shrinks symmetrically and never overlaps a
-/// group. With no room it collapses at the span's nearer edge.
-fn centred_margins(left: f32, right: f32, centre: f32, max: f32) -> (f32, f32) {
-    let room = (2.0 * (centre - left).min(right - centre)).max(0.0);
-    let width = room.min(max.max(0.0));
-    let ml = (centre - width / 2.0 - left).max(0.0);
-    let mr = (right - centre - width / 2.0).max(0.0);
-    (ml, mr)
-}
-
-/// Distributes `span` px (a row's inner width, minus the compact bar's address segment) over
-/// `pinned` pinned and `flexible` unpinned tabs `gap` apart. Pinned tabs keep `pinned_width`;
-/// every unpinned one gets the same width: `preferred`, shrinking together when the rest
-/// doesn't fit, down to `floor`. The active tab (the compact bar's address segment) is not
-/// part of `flexible`.
-pub fn distribute_tab_widths(
-    span: f32,
-    pinned: usize,
-    flexible: usize,
-    gap: f32,
-    preferred: f32,
-    floor: f32,
-    pinned_width: f32,
-) -> TabSizes {
-    let taken = pinned as f32 * (pinned_width + gap);
-    let flexible = equal_tab_width(span - taken, flexible, gap, preferred, floor);
-    TabSizes { flexible, pinned: pinned_width }
-}
-
-/// The compact bar's tab widths: every tab, the open one included, is equally wide at rest;
-/// while the address is edited the open one grows to `editing` and the others shrink equally.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CompactSizes {
-    /// The open tab's segment (it hosts the address).
-    pub active: f32,
-    /// Every other unpinned tab.
-    pub others: f32,
-    /// Every pinned tab.
-    pub pinned: f32,
-}
-
-/// Distributes `span` px over `pinned` pinned tabs, `others` unpinned ones and the open tab
-/// (`gap` apart). At rest all unpinned tabs share one width (`preferred` at most, `floor` at
-/// least). With `editing` (`Some(wanted width)`) the open tab takes `wanted` (never less than
-/// its resting width, never so much that the others fall under `floor`) and the others share
-/// what is left, equally.
-#[allow(clippy::too_many_arguments)] // The same inputs as `distribute_tab_widths`, plus the editing width.
-pub fn distribute_compact_widths(
-    span: f32,
-    pinned: usize,
-    others: usize,
-    gap: f32,
-    preferred: f32,
-    floor: f32,
-    pinned_width: f32,
-    editing: Option<f32>,
-) -> CompactSizes {
-    let rest = distribute_tab_widths(span, pinned, others + 1, gap, preferred, floor, pinned_width);
-    let at_rest = CompactSizes { active: rest.flexible, others: rest.flexible, pinned: pinned_width };
-    let Some(wanted) = editing else { return at_rest };
-    let room = span - pinned as f32 * (pinned_width + gap);
-    let k = others as f32;
-    let most = room - k * (floor + gap);
-    let active = wanted.min(most).max(rest.flexible);
-    if others == 0 {
-        return CompactSizes { active, ..at_rest };
-    }
-    let share = ((room - active - k * gap) / k).clamp(floor, rest.flexible.max(floor));
-    CompactSizes { active, others: share, pinned: pinned_width }
-}
-
-/// Which parts of the open segment fit at a given width (the compact bar's address field is
-/// only as wide as a tab). Dropped from the right: the close button first, then reload, then
-/// the shield, then the host text; the site's icon always stays.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AddressFit {
-    pub close: bool,
-    pub shield: bool,
-    pub reload: bool,
-    pub text: bool,
-    /// Room for the speaker and Playlist buttons too.
-    pub extras: bool,
-}
-
-impl AddressFit {
-    pub const ALL: Self = Self { close: true, shield: true, reload: true, text: true, extras: true };
-}
-
-/// Padding and gap of the open segment, and the smallest useful text width.
-const ADDRESS_PAD: f32 = 6.0;
-const ADDRESS_GAP: f32 = 4.0;
-const ADDRESS_TEXT_MIN: f32 = 56.0;
-/// Space the speaker and Playlist buttons need beside the rest.
-const ADDRESS_EXTRAS_ROOM: f32 = 60.0 + 2.0 * ADDRESS_GAP;
-
-pub fn address_fit(width: f32) -> AddressFit {
-    let mut used = 2.0 * ADDRESS_PAD + ADDRESS_FAVICON;
-    let mut fits = [false; 4];
-    for (slot, w) in fits.iter_mut().zip([ADDRESS_TEXT_MIN, 30.0, 34.0, 32.0]) {
-        let next = used + ADDRESS_GAP + w;
-        if next > width {
-            break;
-        }
-        used = next;
-        *slot = true;
-    }
-    let [text, shield, reload, close] = fits;
-    AddressFit { close, shield, reload, text, extras: close && used + ADDRESS_EXTRAS_ROOM <= width }
 }
 
 /// How many of the bookmarks bar's items (natural `widths`, `gap` apart) fit into `available`
@@ -1016,11 +672,6 @@ fn icon_button(
     (button, glyph)
 }
 
-/// Safari's ⓧ: a small filled circle with a cross, closing a tab.
-fn close_dot(ui: &mut Ui, parent: NodeId, action: ChromeAction, hit: f32) -> NodeId {
-    close_dot_sized(ui, parent, action, hit, 20.0)
-}
-
 fn close_dot_sized(ui: &mut Ui, parent: NodeId, action: ChromeAction, hit: f32, dot: f32) -> NodeId {
     let button = ui.add(
         parent,
@@ -1075,23 +726,6 @@ fn group_row(
     let glyph = Widget::icon(Icon::ChevronDown, 16.0).with_paint(Paint::Secondary);
     let (chevron, chevron_icon) = icon_button(ui, row_node, collapse, glyph, CHEVRON_BUTTON);
     (label, chevron, chevron_icon, lock)
-}
-
-/// A capsule grouping toolbar buttons: one element, so pressing any of its buttons
-/// presses the whole capsule (see `Widget::press_whole`).
-fn button_group(ui: &mut Ui, parent: NodeId) -> NodeId {
-    ui.add(
-        parent,
-        Widget::container()
-            .with_background(Background::Surface(SurfaceLevel::Thin))
-            .with_role(SurfaceRole::Bare)
-            .with_radius(CAPSULE),
-        Style {
-            size: Size { width: auto(), height: length(BAR_CAPSULE) },
-            padding: padding(4.0, 4.0, 0.0, 0.0),
-            ..row(2.0)
-        },
-    )
 }
 
 /// A sidebar row: accent icon, label, optional trailing glyph. Returns (label, trailing).
@@ -1432,289 +1066,44 @@ impl Chrome {
         );
 
         // ---- toolbar ----
+        // The kit draws the whole toolbar row (`browser::screens::toolbar`) and the separate tab
+        // bar (`browser::screens::tab_bar`) into these slots; they stay planes for the popovers
+        // that open below them.
         let bar = ui.add(
             root,
             Widget::container(),
             Style {
                 position: Position::Absolute,
                 size: Size { width: auto(), height: length(layout.bar_height) },
-                ..row(GROUP_GAP)
+                ..row(0.0)
             },
         );
-        // The kit draws the window buttons, the sidebar toggle, back and forward here.
         let toolbar_slot = ui.add(
             bar,
             Widget::container(),
             Style {
-                flex_shrink: 0.0,
-                size: Size { width: length(0.0), height: length(layout.bar_height) },
-                ..row(0.0)
-            },
-        );
-        let nav = button_group(ui, bar);
-        let (home_button, _) =
-            icon_button(ui, nav, ChromeAction::Home, Widget::icon(Icon::Home, 20.0), BUTTON);
-        tip(ui, home_button, tr("Home"), None);
-
-        // Separate tab bar: the address segment sits here, centred between the groups.
-        let address_slot = ui.add(
-            bar,
-            Widget::container(),
-            Style {
                 flex_grow: 1.0,
-                flex_shrink: 1.0,
                 flex_basis: length(0.0),
                 min_size: Size { width: length(0.0), height: auto() },
-                justify_content: JustifyContent::CENTER,
+                size: Size { width: auto(), height: length(layout.bar_height) },
                 ..row(0.0)
             },
         );
-        ui.set_visible(address_slot, false);
-        // The other tabs sit on a plain tinted capsule; only the open tab (the address) is raised,
-        // lying on top of them.
-        let tab_capsule = ui.add(
-            bar,
-            Widget::container()
-                .with_background(Background::Fill(Paint::Label, TAB_CAPSULE_TINT))
-                .with_radius(CAPSULE),
-            Style {
-                flex_grow: 1.0,
-                flex_shrink: 1.0,
-                // Its width is the room between the groups, whatever the tabs in it want.
-                flex_basis: length(0.0),
-                min_size: Size { width: length(160.0), height: auto() },
-                size: Size { width: auto(), height: length(BAR_CAPSULE) },
-                padding: padding(TAB_CAPSULE_PADDING, TAB_CAPSULE_PADDING, 0.0, 0.0),
-                ..row(TAB_GAP)
-            },
-        );
-        let address = ui.add(
-            tab_capsule,
-            Widget::container()
-                .with_background(Background::Surface(SurfaceLevel::Thin))
-                .with_radius(CAPSULE)
-                .with_action(ChromeAction::EditAddress.id()),
-            Style {
-                flex_grow: ACTIVE_SEGMENT_GROW,
-                flex_shrink: 1.0,
-                flex_basis: length(0.0),
-                min_size: Size { width: length(ACTIVE_SEGMENT_MIN), height: auto() },
-                size: Size { width: auto(), height: length(SEGMENT_HEIGHT) },
-                padding: padding(6.0, 6.0, 0.0, 0.0),
-                ..row(4.0)
-            },
-        );
-        let address_close = close_dot(ui, address, ChromeAction::CloseTab(0), 32.0);
-        let shield_glyph = Widget::icon(Icon::Shield, 18.0).with_paint(Paint::Shield);
-        let (shield, shield_glyph) = icon_button(ui, address, ChromeAction::Shield, shield_glyph, 30.0);
-        tip(ui, shield, tr("Shields"), None);
-        // How the page was loaded (lock, warning): opens the page info popover.
-        let (page_info_button, page_info_icon) = icon_button(
-            ui,
-            address,
-            ChromeAction::PageInfo,
-            Widget::icon(Icon::Lock, 16.0).with_paint(Paint::Secondary),
-            28.0,
-        );
-        tip(ui, page_info_button, tr("Site Information"), None);
-        ui.set_visible(page_info_button, false);
-        // The site's icon, like on the other tabs' segments.
-        let address_favicon = ui.add(
-            address,
-            Widget::container(),
-            Style { size: square(ADDRESS_FAVICON), flex_shrink: 0.0, ..Default::default() },
-        );
-        // While the tab plays sound (Safari: a blue speaker in the address field).
-        let (audio_button, audio_icon) = icon_button(
-            ui,
-            address,
-            ChromeAction::MuteTab,
-            Widget::icon(Icon::Volume, 18.0).with_paint(Paint::Accent),
-            30.0,
-        );
-        tip(ui, audio_button, tr("Tab Volume"), None);
-        ui.set_visible(audio_button, false);
-        // While the tab records the microphone, camera or screen (coloured like the desktop's
-        // own indicators); a click lists what it records, with Stop.
-        let (capture_button, capture_icon) =
-            icon_button(ui, address, ChromeAction::Capture, Widget::icon(Icon::Microphone, 18.0), 30.0);
-        tip(ui, capture_button, tr("Recording: Stop…"), None);
-        ui.set_visible(capture_button, false);
-        // Pages with a video: save it for later (Playlist).
-        let (playlist_button, playlist_icon) = icon_button(
-            ui,
-            address,
-            ChromeAction::PlaylistButton,
-            Widget::icon(Icon::PlaylistAdd, 18.0),
-            30.0,
-        );
-        tip(ui, playlist_button, tr("Add to Playlist"), Some(Action::PlaylistAdd));
-        ui.set_visible(playlist_button, false);
-        // Pages in another language: Translate. (Reader view lives in the page menu.)
-        let (translate_button, translate_icon) =
-            icon_button(ui, address, ChromeAction::Translate, Widget::icon(Icon::Translate, 18.0), 30.0);
-        tip(ui, translate_button, tr("Translate"), None);
-        ui.set_visible(translate_button, false);
-        // Pages that go through Tor: their circuit (Tor Browser's circuit display).
-        let (circuit_button, _circuit_icon) =
-            icon_button(ui, address, ChromeAction::Circuit, Widget::icon(Icon::Route, 18.0), 30.0);
-        tip(ui, circuit_button, tr("Tor circuit for this site"), None);
-        ui.set_visible(circuit_button, false);
-        // The network connection (proxy, VPN, Tor) the page goes through; hidden for direct.
-        let network_button = ui.add(
-            address,
-            Widget::container().with_action(ChromeAction::Network.id()).with_radius(CAPSULE),
-            Style {
-                size: Size { width: auto(), height: length(30.0) },
-                padding: padding(6.0, 6.0, 0.0, 0.0),
-                flex_shrink: 0.0,
-                justify_content: JustifyContent::CENTER,
-                ..row(4.0)
-            },
-        );
-        let network_icon = ui.add(network_button, Widget::icon(Icon::Network, 18.0), Style::default());
-        // The session route is visible right in the address field, next to the glyph.
-        let network_label =
-            ui.add_label(network_button, tr("Session"), TextStyle::Footnote, Style::default());
-        if let Some(w) = ui.widget_mut(network_label) {
-            w.set_paint(Paint::Accent);
-        }
-        ui.set_visible(network_label, false);
-        tip(ui, network_button, tr("Network connection"), Some(Action::ToggleNetwork));
-        ui.set_visible(network_button, false);
-        // A page that is not at its default zoom: the zoom, and a click resets it.
-        let zoom_button = ui.add(
-            address,
-            Widget::container().with_action(ChromeAction::ZoomIndicator.id()).with_radius(CAPSULE),
-            Style {
-                size: Size { width: auto(), height: length(30.0) },
-                padding: padding(8.0, 8.0, 0.0, 0.0),
-                flex_shrink: 0.0,
-                justify_content: JustifyContent::CENTER,
-                ..row(0.0)
-            },
-        );
-        let zoom_label = ui.add_label(zoom_button, "", TextStyle::Footnote, Style::default());
-        if let Some(w) = ui.widget_mut(zoom_label) {
-            w.set_paint(Paint::Accent);
-        }
-        tip(ui, zoom_button, tr("Reset Zoom"), Some(Action::ZoomReset));
-        ui.set_visible(zoom_button, false);
-        let address_label = ui.add_label(address, "", TextStyle::BodyEmphasis, shrinking_label());
-        ui.set_label_align(address_label, Align::Start);
-        let address_field = ui.add_text_field(
-            address,
-            tr(crate::home::ADDRESS_PLACEHOLDER),
-            TextStyle::Body,
-            Style { size: Size { width: auto(), height: length(22.0) }, ..shrinking_label() },
-        );
-        ui.set_visible(address_field, false);
-        let (reload_button, reload_icon) =
-            icon_button(ui, address, ChromeAction::ReloadOrStop, Widget::icon(Icon::Reload, 19.0), 34.0);
-        tip(ui, reload_button, tr("Reload"), Some(Action::Reload));
-        let (page_menu, _) =
-            icon_button(ui, address, ChromeAction::PageMenu, Widget::icon(Icon::Menu, 20.0), 34.0);
-        tip(ui, page_menu, tr("Page Menu"), None);
-        let progress = ui.add(
-            address,
-            Widget::progress(Paint::Accent),
-            Style {
-                position: Position::Absolute,
-                inset: Rect {
-                    left: length(PROGRESS_INSET),
-                    right: length(PROGRESS_INSET),
-                    top: auto(),
-                    bottom: length(0.0),
-                },
-                size: Size { width: auto(), height: length(3.0) },
-                ..Default::default()
-            },
-        );
-
-        let actions = button_group(ui, bar);
-        // Compact tab bar: the page menu moves out of the (narrow) open segment to here.
-        let (page_menu_bar, _) =
-            icon_button(ui, actions, ChromeAction::PageMenu, Widget::icon(Icon::Menu, 20.0), BUTTON);
-        tip(ui, page_menu_bar, tr("Page Menu"), None);
-        ui.set_visible(page_menu_bar, false);
         // Separate tab bar: the row of tabs under the toolbar.
         let tab_strip = ui.add(
             root,
-            Widget::container()
-                .with_background(Background::Fill(Paint::Label, TAB_CAPSULE_TINT))
-                .with_radius(CAPSULE),
+            Widget::container(),
             Style {
                 position: Position::Absolute,
-                size: Size { width: auto(), height: length(TAB_STRIP_HEIGHT) },
-                padding: padding(TAB_STRIP_PADDING, TAB_STRIP_PADDING, 0.0, 0.0),
-                // Equal-width tabs sit in the middle of the strip until they fill it.
-                justify_content: JustifyContent::CENTER,
-                ..row(TAB_GAP)
+                size: Size { width: auto(), height: length(config.controls.tab_bar.strip_height) },
+                ..row(0.0)
             },
         );
         ui.set_visible(tab_strip, false);
         let bookmarks = BookmarkRow::build(ui, root);
-        // While downloads run (Safari): an arrow over a thin progress bar; opens the list.
-        let downloads = ui.add(
-            actions,
-            Widget::container()
-                .with_action(ChromeAction::DownloadsButton.id())
-                .with_radius(CAPSULE)
-                .with_tooltip(tr("Downloads"), None),
-            Style {
-                size: square(BUTTON),
-                justify_content: JustifyContent::CENTER,
-                align_items: AlignItems::CENTER,
-                ..column(2.0)
-            },
-        );
-        ui.add(downloads, Widget::icon(Icon::Download, 19.0), Style::default());
-        let download_track = ui.add(
-            downloads,
-            Widget::container().with_background(Background::Fill(Paint::Label, 0.15)).with_radius(CAPSULE),
-            Style { size: Size { width: length(DOWNLOAD_BAR_WIDTH), height: length(3.0) }, ..row(0.0) },
-        );
-        let download_fill = ui.add(
-            download_track,
-            Widget::container().with_background(Background::Fill(Paint::Accent, 1.0)).with_radius(CAPSULE),
-            Style { size: Size { width: percent(0.0), height: percent(1.0) }, ..Default::default() },
-        );
-        ui.set_visible(downloads, false);
-        let (extensions_button, _) = icon_button(
-            ui,
-            actions,
-            ChromeAction::ExtensionsButton,
-            Widget::icon(Icon::Extensions, 21.0),
-            BUTTON,
-        );
-        tip(ui, extensions_button, tr("Extensions"), None);
-        let (share_button, _) =
-            icon_button(ui, actions, ChromeAction::Share, Widget::icon(Icon::Share, 21.0), BUTTON);
-        tip(ui, share_button, tr("Copy Link"), None);
-        let (new_tab_button, _) =
-            icon_button(ui, actions, ChromeAction::NewTab, Widget::icon(Icon::Plus, 22.0), BUTTON);
-        tip(ui, new_tab_button, tr("New Tab"), Some(Action::NewTab));
-        let (overview, _) =
-            icon_button(ui, actions, ChromeAction::Overview, Widget::icon(Icon::Overview, 20.0), BUTTON);
-        tip(ui, overview, tr("Show Tab Overview"), Some(Action::TabOverview));
-        // Narrow windows: the overview button shows the tab count instead.
-        let tab_count = ui.add(
-            actions,
-            Widget::container()
-                .with_action(ChromeAction::Overview.id())
-                .with_radius(CAPSULE)
-                .with_tooltip(tr("Show Tab Overview"), Some(Action::TabOverview)),
-            Style { size: square(BUTTON), justify_content: JustifyContent::CENTER, ..row(0.0) },
-        );
-        let count_box = ui.add(
-            tab_count,
-            Widget::container().with_background(Background::Fill(Paint::Label, 0.10)).with_radius(7.0),
-            Style { size: square(22.0), justify_content: JustifyContent::CENTER, ..row(0.0) },
-        );
-        let tab_count_label = ui.add_label(count_box, "1", TextStyle::Caption, Style::default());
 
         // The tab row is drawn before the toolbar, so the toolbar's popovers (page menu,
-        // suggestions, Shields) lie above it.
+        // Shields) lie above it.
         let mut planes = ui.children(root);
         if let (Some(strip_at), Some(bar_at)) =
             (planes.iter().position(|&n| n == tab_strip), planes.iter().position(|&n| n == bar))
@@ -1736,7 +1125,6 @@ impl Chrome {
             sidebar_header: header,
             sidebar_slot,
             toolbar_slot,
-            toolbar_slot_width: 0.0,
             kit_bar: KitBar::default(),
             toolbar_band,
             account,
@@ -1757,16 +1145,6 @@ impl Chrome {
             slide: 0.0,
             private_row: ui.parent(private_label).unwrap_or(sidebar),
             private_lock: private_lock.unwrap_or(sidebar),
-            lock_hidden: vec![
-                tab_capsule,
-                address_slot,
-                home_button,
-                share_button,
-                extensions_button,
-                new_tab_button,
-                downloads,
-            ],
-            nav,
             window: Vec2::new(1280.0, 800.0),
             private_chevron,
             private_chevron_icon,
@@ -1774,7 +1152,6 @@ impl Chrome {
             items: Vec::new(),
             tab_options: TabOptions::default(),
             group_nodes: Vec::new(),
-            group_markers: Vec::new(),
             destructive: config.appearance.destructive,
             private_mode: false,
             normal_count: 0,
@@ -1803,11 +1180,8 @@ impl Chrome {
             saved_chevron,
             saved_list,
             bar,
-            new_tab: new_tab_button,
-            home_button,
-            tab_capsule,
-            address_slot,
             tab_strip,
+            strip_height: config.controls.tab_bar.strip_height,
             tab_bar: TabBarStyle::Compact,
             strip_k: 1.0,
             layout_changed: false,
@@ -1815,98 +1189,15 @@ impl Chrome {
             hide_lone_tab: layout.hide_single_tab_bar,
             presentation: false,
             bar_top: 0.0,
-            address_max: layout.address_max_width,
             strip_top: 0.0,
             bookmarks_top: 0.0,
             revealed: false,
-            address,
-            address_close,
-            address_label,
-            address_field,
-            reload_icon,
-            page_menu,
-            page_menu_bar,
-            shield,
-            share: share_button,
-            extensions: extensions_button,
-            extensions_shown: true,
-            hidden_buttons: Vec::new(),
-            shield_glyph,
-            address_favicon,
-            address_icon_override: None,
-            audio_button,
-            audio_icon,
-            capture_button,
-            capture_icon,
-            capture_wanted: false,
-            audio_wanted: false,
-            playlist_wanted: false,
-            translate_wanted: false,
-            network_wanted: None,
-            network_button,
-            circuit_button,
-            circuit_wanted: false,
-            page_info_button,
-            page_info_icon,
-            page_info_wanted: false,
-            network_icon,
-            network_label,
-            zoom_button,
-            zoom_label,
-            zoom_wanted: None,
-            editing: false,
-            playlist_button,
-            playlist_icon,
-            translate_button,
-            translate_icon,
-            actions,
             playlist_page: false,
             playlist_row,
-            progress,
-            pills: Vec::new(),
-            overview,
-            tab_count,
-            tab_count_label,
-            downloads,
-            download_track,
-            download_fill,
-            download_state: None,
-            tab_widths: TabWidths {
-                pills: Vec::new(),
-                width: layout.tab_width,
-                address_width: layout.tab_width,
-                compact_max: f32::INFINITY,
-                editing_width: layout.compact_address_width,
-                address_applied: -1.0,
-                address_fit: None,
-                ready: false,
-                applied: -1.0,
-                preferred: layout.tab_width,
-                min: layout.tab_min_width,
-                floor: layout.tab_icon_width,
-                pinned: layout.pinned_tab_width,
-                hideable: Vec::new(),
-                labels_shown: true,
-                separators: Vec::new(),
-                strip_area: (0.0, 0.0),
-                strip_applied: (-1.0, -1.0),
-                hold: None,
-                hold_strip: 0.0,
-                strip_extra: 0.0,
-            },
             bookmarks,
         };
         chrome.apply_layout(ui, config, Vec2::new(1440.0, 900.0));
         chrome
-    }
-
-    /// The compact bar shows every tab, the open one with the address included, equally wide.
-    /// Narrow windows and the locked view show the address alone instead.
-    fn tiled(&self) -> bool {
-        self.tab_bar == TabBarStyle::Compact
-            && self.mode != Mode::Narrow
-            && !self.locked
-            && !self.playlist_page
     }
 
     fn sidebar_docked(&self, config: &Config) -> bool {
@@ -2239,22 +1530,6 @@ impl Chrome {
         }
     }
 
-    /// Shows the toolbar's download button with `progress` (0–1) on its bar, or hides it.
-    /// `None` progress (size unknown) hides the bar.
-    pub fn set_download_indicator(&mut self, ui: &mut Ui, shown: bool, progress: Option<f32>) {
-        // Called every frame: only touch the tree on change (in 1 % steps).
-        let state = (shown, progress.map(|p| (p.clamp(0.0, 1.0) * 100.0).round() as u8));
-        if self.download_state == Some(state) {
-            return;
-        }
-        self.download_state = Some(state);
-        ui.set_visible(self.downloads, shown && !self.locked && !self.is_hidden("downloads"));
-        ui.set_visible(self.download_track, progress.is_some());
-        let mut style = ui.style(self.download_fill);
-        style.size.width = percent(progress.unwrap_or(0.0).clamp(0.0, 1.0));
-        ui.set_style(self.download_fill, style);
-    }
-
     /// Shows or hides the panel's search row. Hiding it also empties the field.
     pub fn set_panel_searchable(&mut self, ui: &mut Ui, searchable: bool) {
         ui.set_visible(self.panel_search, searchable);
@@ -2356,12 +1631,6 @@ impl Chrome {
         // The address bar and the toolbar's page buttons go (or come back).
         self.apply_layout(ui, config, self.window);
         self.update_tab_lists(ui);
-        for &pill in &self.pills {
-            ui.set_visible(pill, !locked && self.mode != Mode::Narrow);
-        }
-        if locked {
-            ui.set_text(self.address_label, tr("Private Browsing"));
-        }
     }
 
     /// Whole-page fullscreen (F11) on or off: the bars and the sidebar go and the page takes the
@@ -2446,8 +1715,8 @@ impl Chrome {
     }
 
     /// The room the separate tab row (with its gap) takes under the toolbar, `shown` of it.
-    fn strip_room(tab_bar: TabBarStyle, shown: f32) -> f32 {
-        if tab_bar == TabBarStyle::Separate { (TAB_STRIP_HEIGHT + TAB_STRIP_GAP) * shown } else { 0.0 }
+    fn strip_room(tab_bar: TabBarStyle, strip_height: f32, shown: f32) -> f32 {
+        if tab_bar == TabBarStyle::Separate { strip_height * shown } else { 0.0 }
     }
 
     /// F11 fullscreen has hidden the bars (and they aren't being revealed).
@@ -2487,86 +1756,12 @@ impl Chrome {
         }
     }
 
-    /// Centres the address field (separate bar) or the tab capsule holding it (compact bar) on
-    /// the toolbar's centre line, whatever the two button groups' widths: the item gets margins that leave
-    /// exactly the symmetrical room (see `centred_margins`). Reads the groups' frames of the last
-    /// layout, which do not depend on the item's own size, so it settles in one pass.
-    ///
-    /// The centre line is the toolbar's: the window's centre, or with a docked sidebar the centre
-    /// of the area beside it (the page card's centre line, as in Safari). It follows the
-    /// sidebar's slide, so there is no jump. Compact bar: the capsule of tabs (the address is
-    /// the open tab) is the symmetric item, so the tabs fill the room both groups leave.
-    fn centre_address(&self, ui: &mut Ui) {
-        let bar = ui.frame(self.bar);
-        if bar.size.x <= 0.0 {
-            return;
-        }
-        let mut left = bar.origin.x;
-        let mut right = bar.origin.x + bar.size.x;
-        for group in [self.toolbar_slot, self.nav] {
-            if ui.is_visible(group) {
-                let f = ui.frame(group);
-                left = left.max(f.origin.x + f.size.x + GROUP_GAP);
-            }
-        }
-        if ui.is_visible(self.actions) {
-            right = ui.frame(self.actions).origin.x - GROUP_GAP;
-        }
-        let separate = self.tab_bar == TabBarStyle::Separate;
-        let max = if separate { self.address_max } else { f32::INFINITY };
-        let (ml, mr) = centred_margins(left, right, bar.origin.x + bar.size.x / 2.0, max);
-        let node = if separate { self.address } else { self.tab_capsule };
-        let mut style = ui.style(node);
-        let (wl, wr) = (length(ml), length(mr));
-        if style.margin.left != wl || style.margin.right != wr {
-            style.margin.left = wl;
-            style.margin.right = wr;
-            ui.set_style(node, style);
-        }
-    }
-
-    /// Keeps the loading line inside the address field. Its insets alone resolved against the
-    /// field's unclamped width (the separate tab bar caps the field), so it ran past the end.
-    fn fit_progress(&self, ui: &mut Ui) {
-        let width = (ui.frame(self.address).size.x - 2.0 * PROGRESS_INSET).max(0.0);
-        let mut style = ui.style(self.progress);
-        let wanted = length(width);
-        if style.size.width != wanted {
-            style.size.width = wanted;
-            style.inset.right = auto();
-            ui.set_style(self.progress, style);
-        }
-    }
-
-    /// Sizes each grouped tab's colour line to the tab as laid out: insets and percentages of
-    /// an absolute child resolve against the tab's unsqueezed width.
-    fn fit_group_markers(&self, ui: &mut Ui) {
-        for &(marker, pill) in &self.group_markers {
-            let width = ui.frame(pill).size.x;
-            if width <= 1.0 {
-                continue;
-            }
-            let wanted = length(width * GROUP_MARKER_SHARE);
-            let mut style = ui.style(marker);
-            if style.size.width != wanted {
-                style.size.width = wanted;
-                style.inset.left = length(width * (1.0 - GROUP_MARKER_SHARE) / 2.0);
-                ui.set_style(marker, style);
-            }
-        }
-    }
-
     /// Keeps the parts that follow the layout in place (bars, folding groups, tab widths, the
     /// bookmarks bar's fit). Call every frame.
     pub fn update(&mut self, ui: &mut Ui) {
         self.place_bars(ui);
         self.apply_groups(ui);
-        self.apply_tab_widths(ui);
         self.fit_bookmarks(ui);
-        self.centre_address(ui);
-        self.fit_progress(ui);
-        self.fit_group_markers(ui);
-        self.update_separators(ui);
     }
 
     /// Positions the toolbar and sidebar for the window size (logical px).
@@ -2580,86 +1775,33 @@ impl Chrome {
         } else {
             Mode::Narrow
         };
-        self.address_max = l.address_max_width;
         self.docked = self.sidebar_docked(config);
         self.stack_sidebar(ui);
         let show_sidebar = self.sidebar_open() && !self.is_fullscreen();
         let m = l.margin;
 
-        // Docked, the toolbar starts where the (possibly sliding) sidebar ends.
-        let bar_left = if self.docked { self.docked_sidebar_width(config).max(0.0) + m } else { m };
+        // Docked, the toolbar starts where the (possibly sliding) sidebar ends. It spans the
+        // window's top edge to edge (the kit keeps its controls `margin` from the ends).
+        let bar_left = if self.docked { self.docked_sidebar_width(config).max(0.0) } else { 0.0 };
         let mut bar_style = ui.style(self.bar);
-        self.bar_top = m;
-        bar_style.inset = Rect { left: length(bar_left), right: length(m), top: length(m), bottom: auto() };
+        self.bar_top = 0.0;
+        bar_style.inset = Rect { left: length(bar_left), right: length(0.0), top: length(0.0), bottom: auto() };
         bar_style.display = if self.page_fullscreen { Display::None } else { Display::Flex };
         ui.set_style(self.bar, bar_style);
 
-        // Separate tab bar: the address alone in the toolbar, the tabs in a row below.
-        if self.tab_bar != l.tab_bar {
-            self.tab_widths.ready = false;
-        }
+        // Separate tab bar: the address alone in the toolbar, the tabs in a strip right below.
         self.tab_bar = l.tab_bar;
         self.hide_lone_tab = l.hide_single_tab_bar;
         self.destructive = config.appearance.destructive;
+        self.strip_height = config.controls.tab_bar.strip_height;
         self.aim_strip();
-        ui.set_visible(self.home_button, l.home_button);
-        self.hidden_buttons.clone_from(&config.layout.hidden_toolbar_buttons);
-        let separate = l.tab_bar == TabBarStyle::Separate;
-        ui.set_visible(self.tab_capsule, !separate);
-        ui.set_visible(self.address_slot, separate);
         let mut strip = ui.style(self.tab_strip);
-        // Left and width follow the tabs (see `apply_tab_widths`).
-        let area = (bar_left, (window.x - bar_left - m).max(0.0));
-        if area != self.tab_widths.strip_area {
-            self.tab_widths.strip_area = area;
-            self.tab_widths.strip_applied = (-1.0, -1.0);
-        }
-        self.strip_top = m + l.bar_height + TAB_STRIP_GAP;
-        strip.inset.top = length(self.strip_top);
-        strip.inset.bottom = auto();
-        strip.inset.right = auto();
+        self.strip_top = l.bar_height;
+        strip.inset =
+            Rect { left: length(bar_left), right: length(0.0), top: length(self.strip_top), bottom: auto() };
+        strip.size.height = length(self.strip_height);
         ui.set_style(self.tab_strip, strip);
-        self.layout_bookmarks_bar(ui, config, bar_left, window.x);
-        let widths = &mut self.tab_widths;
-        widths.preferred = l.tab_width;
-        widths.compact_max =
-            if l.compact_tab_max_width > 0.0 { l.compact_tab_max_width } else { f32::INFINITY };
-        widths.editing_width = l.compact_address_width;
-        widths.address_applied = -1.0;
-        widths.address_fit = None;
-        widths.min = l.tab_min_width;
-        widths.floor = l.tab_icon_width.min(l.tab_min_width);
-        widths.pinned = l.pinned_tab_width;
-        widths.applied = -1.0;
-        let widths_floor = l.tab_icon_width.min(l.tab_min_width);
-        let mut address = ui.style(self.address);
-        if separate {
-            // Not the tiled compact segment's fixed width (`apply_tab_widths`): it fills the
-            // room between the groups, up to its maximum.
-            address.flex_grow = 1.0;
-            address.flex_basis = length(0.0);
-            address.size.width = auto();
-            address.max_size = Size { width: auto(), height: auto() };
-            address.min_size = Size { width: length(0.0), height: auto() };
-            // On its own between the groups it is as tall as the buttons' capsules.
-            address.size.height = length(BAR_CAPSULE);
-        } else {
-            address.size.height = length(SEGMENT_HEIGHT);
-            address.max_size = Size { width: auto(), height: auto() };
-            if self.tiled() {
-                // As wide as every other tab (`apply_tab_widths` sets the width).
-                address.flex_grow = 0.0;
-                address.flex_basis = auto();
-                address.min_size = Size { width: length(widths_floor), height: auto() };
-            } else {
-                // Alone in the capsule (narrow window, locked): it takes the room.
-                address.flex_grow = ACTIVE_SEGMENT_GROW;
-                address.flex_basis = length(0.0);
-                address.size.width = auto();
-                address.min_size = Size { width: length(ACTIVE_SEGMENT_MIN), height: auto() };
-            }
-        }
-        ui.set_style(self.address, address);
+        self.layout_bookmarks_bar(ui, config, bar_left + m, window.x);
 
         let hidden_x = -(l.sidebar_width + SLIDE_OVERSHOOT);
         // A card at a margin from the window's edges (docked: the page margin).
@@ -2677,12 +1819,6 @@ impl Chrome {
             // A docked sidebar is a full-height panel (square), a floating one a card.
             w.radius = if self.docked { 0.0 } else { l.sidebar_corner_radius };
         }
-        // the address field is a field sunk into the toolbar (separate bar) or a pill
-        // raised from the tab capsule (compact).
-        if let Some(w) = ui.widget_mut(self.address) {
-            w.role = if separate { SurfaceRole::Field } else { SurfaceRole::Raised };
-        }
-
         // Locked private browsing and the Playlist page show no address bar, tab row or page
         // buttons: only the sidebar's button remains.
         let bare = self.locked || self.playlist_page;
@@ -2698,50 +1834,20 @@ impl Chrome {
         band_style.size =
             Size { width: length((window.x - band_left).max(0.0)), height: length(band_height) };
         ui.set_style(self.toolbar_band, band_style);
-        for group in [self.nav, self.actions] {
-            if let Some(w) = ui.widget_mut(group) {
-                w.role = if bare { SurfaceRole::Auto } else { SurfaceRole::Bare };
-            }
-        }
-        let narrow = self.mode == Mode::Narrow || bare;
         // With the sidebar open, its own header holds the toggle and the window buttons.
         let lights = crate::window_frame::lights_wanted(config, self.is_fullscreen());
         self.kit_bar = KitBar {
             lights: lights && !show_sidebar,
             sidebar_toggle: !show_sidebar,
             back: !bare,
-            forward: !bare && !narrow,
+            forward: !bare,
+            bare,
+            playlist_page: self.playlist_page,
+            narrow: self.mode == Mode::Narrow,
             sidebar_lights: lights && show_sidebar,
             sidebar_floating: show_sidebar && !self.docked,
         };
-        let bar = self.kit_bar;
-        ui.set_visible(self.toolbar_slot, bar.lights || bar.sidebar_toggle || bar.back);
-        for &pill in &self.pills {
-            ui.set_visible(pill, !narrow);
-        }
-        ui.set_visible(self.overview, !narrow);
-        // Compact bar: the page menu sits in the actions group, not in the (tab-wide) segment.
-        let bar_menu = !separate && !narrow;
-        ui.set_visible(self.page_menu_bar, bar_menu);
-        ui.set_visible(self.page_menu, !bar_menu);
-        ui.set_visible(self.tab_count, narrow);
-        // The home button is all that is left of the old navigation group.
-        ui.set_visible(self.nav, config.layout.home_button && !bare);
-        ui.set_visible(self.actions, !self.playlist_page);
-        if bare {
-            // Locked private browsing shows no address bar, tab row or page buttons.
-            for &node in &self.lock_hidden {
-                ui.set_visible(node, false);
-            }
-            ui.set_visible(self.downloads, false);
-        } else {
-            // Unlocked again (or never locked): the page buttons the lock hid come back.
-            ui.set_visible(self.share, !self.is_hidden("share"));
-            ui.set_visible(self.new_tab, !self.is_hidden("new_tab"));
-            ui.set_visible(self.extensions, self.extensions_shown && !self.is_hidden("extensions"));
-            let downloads = self.download_state.is_some_and(|(shown, _)| shown);
-            ui.set_visible(self.downloads, downloads && !self.is_hidden("downloads"));
-        }
+        ui.set_visible(self.toolbar_slot, true);
         // The bar, tab row and bookmarks bar: where F11 fullscreen has them now, and which
         // of them are shown at all (locked, fullscreen; see `bars_shown`).
         self.place_bars(ui);
@@ -2803,8 +1909,8 @@ impl Chrome {
         let l = &config.layout;
         // The page's left edge follows the sidebar as it slides.
         let left = sidebar + l.page_margin;
-        let strip = Self::strip_room(l.tab_bar, strip) + self.bookmarks_room();
-        let top = l.margin + l.bar_height + strip + l.margin / 2.0;
+        let strip = Self::strip_room(l.tab_bar, self.strip_height, strip) + self.bookmarks_room();
+        let top = l.bar_height + strip;
         let keep = 1.0 - away;
         let origin = Vec2::new(left, top) * keep;
         let size = window - origin - Vec2::splat(l.page_margin * keep);
@@ -2819,16 +1925,6 @@ impl Chrome {
     /// The toolbar node: popovers that should opens below the bar live in it.
     pub fn bar_node(&self) -> NodeId {
         self.bar
-    }
-
-    /// The active tab segment's frame (logical px), for attaching the suggestion list.
-    pub fn address_frame(&self, ui: &Ui) -> Frame {
-        ui.frame(self.address)
-    }
-
-    /// The page menu button's frame (logical px), for anchoring the menu.
-    pub fn page_menu_frame(&self, ui: &Ui) -> Frame {
-        ui.frame(if ui.is_visible(self.page_menu_bar) { self.page_menu_bar } else { self.page_menu })
     }
 
     /// Shows the current account on the account button.
@@ -2896,73 +1992,6 @@ impl Chrome {
         self.now_playing.seek_to(value)
     }
 
-    /// The toolbar's download button (logical px), for anchoring the downloads popover.
-    pub fn downloads_frame(&self, ui: &Ui) -> Frame {
-        ui.frame(self.downloads)
-    }
-
-    /// Whether the user hid the toolbar button `name` (`layout.hidden_toolbar_buttons`).
-    fn is_hidden(&self, name: &str) -> bool {
-        self.hidden_buttons.iter().any(|b| b == name)
-    }
-
-    /// The toolbar button under `node` (a node of the toolbar, or one of its children).
-    pub fn toolbar_button_at(&self, ui: &Ui, node: NodeId) -> Option<crate::context_registry::ToolbarButton> {
-        use crate::context_registry::ToolbarButton;
-        let buttons = [
-            (self.share, ToolbarButton::Share),
-            (self.new_tab, ToolbarButton::NewTab),
-            (self.extensions, ToolbarButton::Extensions),
-            (self.downloads, ToolbarButton::Downloads),
-            (self.home_button, ToolbarButton::Home),
-        ];
-        let mut at = Some(node);
-        while let Some(n) = at {
-            if let Some((_, button)) = buttons.iter().find(|(b, _)| *b == n) {
-                return Some(*button);
-            }
-            at = ui.parent(n);
-        }
-        None
-    }
-
-    /// Whether `node` lies in the toolbar (the bar), outside its address field.
-    pub fn in_bar(&self, ui: &Ui, node: NodeId) -> bool {
-        let mut at = Some(node);
-        while let Some(n) = at {
-            if n == self.address_slot || n == self.address_field {
-                return false;
-            }
-            if n == self.bar {
-                return true;
-            }
-            at = ui.parent(n);
-        }
-        false
-    }
-
-    /// Shows or hides the toolbar's extensions button (`extensions.enabled`).
-    pub fn set_extensions_button(&mut self, ui: &mut Ui, shown: bool) {
-        if self.extensions_shown != shown {
-            self.extensions_shown = shown;
-            ui.set_visible(self.extensions, shown && !self.locked && !self.is_hidden("extensions"));
-        }
-    }
-
-    /// The toolbar's extensions button (logical px), for anchoring its popover.
-    pub fn extensions_frame(&self, ui: &Ui) -> Frame {
-        ui.frame(self.extensions)
-    }
-
-    /// The toolbar's share button (logical px), where toasts for it appear.
-    pub fn share_frame(&self, ui: &Ui) -> Frame {
-        ui.frame(self.share)
-    }
-
-    pub fn shield_frame(&self, ui: &Ui) -> Frame {
-        ui.frame(self.shield)
-    }
-
     /// The address field's speaker: shown while the active tab plays sound or is muted.
     /// The Playlist page opens or closes: the toolbar, address and tab row give way (or come
     /// back).
@@ -2986,127 +2015,12 @@ impl Chrome {
         }
     }
 
-    /// The Playlist button of the address field: hidden (`None`), or add (`Some(false)`) /
-    /// already saved (`Some(true)`).
-    pub fn set_playlist_button(&mut self, ui: &mut Ui, state: Option<bool>) {
-        self.playlist_wanted = state.is_some();
-        let room = self.extras_fit() && !(self.capture_wanted && self.tab_widths.address_fit.is_some());
-        ui.set_visible(self.playlist_button, self.playlist_wanted && room);
-        if let Some(added) = state {
-            ui.set_icon(self.playlist_icon, if added { Icon::Playlist } else { Icon::PlaylistAdd });
-            if let Some(w) = ui.widget_mut(self.playlist_icon) {
-                w.set_paint(if added { Paint::Accent } else { Paint::Label });
-            }
-        }
-    }
-
-    /// The Translate button: hidden (`None`), or shown (`Some(active)`, lit while the page is
-    /// translated).
-    pub fn set_translate_button(&mut self, ui: &mut Ui, state: Option<bool>) {
-        self.translate_wanted = state.is_some();
-        ui.set_visible(self.translate_button, self.translate_wanted && self.extras_fit());
-        if let (Some(active), Some(w)) = (state, ui.widget_mut(self.translate_icon)) {
-            w.set_paint(if active { Paint::Accent } else { Paint::Label });
-        }
-    }
-
-    /// The network chip: hidden (`None`), or shown with the route's state (green: connected,
-    /// accent: connecting, red: down, grey: this site goes direct).
-    pub fn set_network_chip(&mut self, ui: &mut Ui, chip: Option<crate::network::ChipState>, session: bool) {
-        use crate::network::ChipState;
-        self.network_wanted = chip;
-        ui.set_visible(self.network_label, chip.is_some() && session);
-        ui.set_visible(self.network_button, chip.is_some() && self.extras_fit());
-        let Some(state) = chip else { return };
-        ui.set_icon(
-            self.network_icon,
-            match state {
-                ChipState::Down => Icon::WifiOff,
-                ChipState::Bypassed => Icon::GlobeLock,
-                ChipState::Up | ChipState::Connecting => Icon::Network,
-            },
-        );
-        if let Some(w) = ui.widget_mut(self.network_icon) {
-            w.set_paint(match state {
-                ChipState::Up => Paint::Shield,
-                ChipState::Connecting => Paint::Accent,
-                ChipState::Down => Paint::Fixed(Color::rgb(0xE2453A)),
-                ChipState::Bypassed => Paint::Secondary,
-            });
-        }
-    }
-
-    pub fn network_button_frame(&self, ui: &Ui) -> Frame {
-        ui.frame(self.network_button)
-    }
-
-    /// The circuit button: shown for pages that go through Tor.
-    pub fn set_circuit_button(&mut self, ui: &mut Ui, shown: bool) {
-        self.circuit_wanted = shown;
-        ui.set_visible(self.circuit_button, shown && self.extras_fit());
-    }
-
-    /// The lock of the page info popover: hidden (`None`), or shown with this glyph and colour
-    /// (`None` colour: the default secondary).
-    pub fn set_page_info(&mut self, ui: &mut Ui, look: Option<(Icon, Option<Color>)>) {
-        self.page_info_wanted = look.is_some() && !self.locked;
-        match self.tab_widths.address_fit {
-            Some((fit, _, _)) => ui.set_visible(self.page_info_button, self.page_info_wanted && fit.shield),
-            None => ui.set_visible(self.page_info_button, self.page_info_wanted),
-        }
-        if let Some((icon, color)) = look {
-            ui.set_icon(self.page_info_icon, icon);
-            if let Some(w) = ui.widget_mut(self.page_info_icon) {
-                w.set_paint(color.map_or(Paint::Secondary, Paint::Fixed));
-            }
-        }
-    }
-
-    pub fn page_info_frame(&self, ui: &Ui) -> Frame {
-        ui.frame(self.page_info_button)
-    }
-
-    pub fn circuit_button_frame(&self, ui: &Ui) -> Frame {
-        ui.frame(self.circuit_button)
-    }
-
-    /// The speaker in the address field (the tab volume popover's anchor).
-    pub fn audio_button_frame(&self, ui: &Ui) -> Frame {
-        ui.frame(self.audio_button)
-    }
-
-    pub fn translate_button_frame(&self, ui: &Ui) -> Frame {
-        ui.frame(self.translate_button)
-    }
-
-    /// Shows the page's zoom ("125%") in the address field, or hides it (`None`).
-    pub fn set_zoom_indicator(&mut self, ui: &mut Ui, text: Option<String>) {
-        if self.zoom_wanted == text {
-            return;
-        }
-        if let Some(text) = &text {
-            ui.set_text(self.zoom_label, text);
-        }
-        self.zoom_wanted = text;
-        ui.set_visible(self.zoom_button, self.zoom_wanted.is_some() && self.extras_fit());
-    }
-
-    /// The Playlist button (logical px), for anchoring its popover.
-    pub fn playlist_button_frame(&self, ui: &Ui) -> Frame {
-        ui.frame(self.playlist_button)
-    }
-
     /// The card the Playlist page fills: the whole window beside a docked sidebar, with the
     /// page card's margins.
     pub fn playlist_rect(&self, config: &Config, window: Vec2) -> Frame {
         let margin = config.layout.page_margin;
         let origin = Vec2::new(self.docked_sidebar_width(config).max(0.0) + margin, margin);
         Frame { origin, size: (window - origin - Vec2::splat(margin)).max(Vec2::ONE) }
-    }
-
-    /// The sidebar's button when the sidebar is closed: the Playlist page keeps clear of it.
-    pub fn sidebar_button_room(&self) -> f32 {
-        self.toolbar_slot_width + 2.0 * self.bar_top.max(8.0)
     }
 
     /// What the kit draws at the toolbar's left end and in the sidebar's header (see
@@ -3125,6 +2039,7 @@ impl Chrome {
     pub fn kit_slot(&self, ui: &Ui, slot: KitSlot) -> Option<Frame> {
         let node = match slot {
             KitSlot::Toolbar => self.toolbar_slot,
+            KitSlot::TabBar => self.tab_strip,
             KitSlot::SidebarHeader => self.sidebar_slot,
         };
         let mut at = Some(node);
@@ -3136,54 +2051,6 @@ impl Chrome {
         }
         let frame = ui.frame(node);
         (frame.size.y > 0.0).then_some(frame)
-    }
-
-    /// The kit's toolbar content is `width` wide (logical px): the slot makes that much room.
-    /// Returns whether it changed (the old UI needs laying out again).
-    pub fn set_kit_slot_width(&mut self, ui: &mut Ui, width: f32) -> bool {
-        if (width - self.toolbar_slot_width).abs() < 0.25 {
-            return false;
-        }
-        self.toolbar_slot_width = width;
-        let mut style = ui.style(self.toolbar_slot);
-        style.size.width = length(width);
-        ui.set_style(self.toolbar_slot, style);
-        true
-    }
-
-    pub fn set_audio(&mut self, ui: &mut Ui, playing: bool, muted: bool) {
-        self.audio_wanted = (playing || muted) && !self.locked;
-        ui.set_visible(self.audio_button, self.audio_wanted && self.extras_fit());
-        ui.set_icon(self.audio_icon, if muted { Icon::Muted } else { Icon::Volume });
-    }
-
-    /// The address field's recording indicator: shown while the active tab records. In a
-    /// squeezed segment it takes the shield's place (see `apply_address_fit`).
-    pub fn set_capture(&mut self, ui: &mut Ui, capture: crate::permissions::Capture) {
-        let shown = crate::permission_prompt::capture_icon(capture).filter(|_| !self.locked);
-        self.capture_wanted = shown.is_some();
-        match self.tab_widths.address_fit {
-            Some((fit, editing, tiled)) => self.apply_address_fit(ui, fit, editing, tiled),
-            None => ui.set_visible(self.capture_button, self.capture_wanted),
-        }
-        if let Some((icon, color)) = shown {
-            ui.set_icon(self.capture_icon, icon);
-            if let Some(w) = ui.widget_mut(self.capture_icon) {
-                w.set_paint(Paint::Fixed(color));
-            }
-        }
-    }
-
-    /// Where the recording indicator is (the capture popover's anchor).
-    pub fn capture_frame(&self, ui: &Ui) -> Frame {
-        ui.frame(self.capture_button)
-    }
-
-    /// Green while Shields protect the page, grey when they are off for its site.
-    pub fn set_shield_active(&self, ui: &mut Ui, active: bool) {
-        if let Some(w) = ui.widget_mut(self.shield_glyph) {
-            w.set_paint(if active { Paint::Shield } else { Paint::Secondary });
-        }
     }
 
     pub fn page_fullscreen(&self) -> bool {
@@ -3224,47 +2091,6 @@ impl Chrome {
     /// The items of `surface`, in order.
     pub fn tab_items(&self, surface: Surface) -> Vec<TabItem> {
         self.items.iter().copied().filter(|i| i.surface == surface).collect()
-    }
-
-    /// Closing with the pointer on the tabs: they keep their widths while it stays there.
-    pub fn hold_tab_widths(&mut self, ui: &Ui, pointer: Option<Vec2>) {
-        if self.tab_widths.hold.is_some() || !self.tab_widths.ready {
-            return;
-        }
-        let Some(area) = self.tab_hold_area(ui) else { return };
-        if pointer.is_some_and(|p| area.contains(p)) {
-            self.tab_widths.hold = Some(self.tab_widths.width);
-            self.tab_widths.hold_strip = self.tab_widths.strip_applied.1.max(0.0);
-        }
-    }
-
-    /// Whether the tabs keep their widths and the pointer has left the bar (or `force`): they
-    /// are free again. Returns whether they were held.
-    pub fn release_tab_widths(&mut self, ui: &Ui, pointer: Option<Vec2>, force: bool) -> bool {
-        if self.tab_widths.hold.is_none() {
-            return false;
-        }
-        let inside = self.tab_hold_area(ui).is_some_and(|a| pointer.is_some_and(|p| a.contains(p)));
-        if inside && !force {
-            return false;
-        }
-        self.tab_widths.hold = None;
-        true
-    }
-
-    pub fn tab_widths_held(&self) -> bool {
-        self.tab_widths.hold.is_some()
-    }
-
-    /// Where the pointer keeps closed tabs' widths held: the tabs' row, a little beyond.
-    fn tab_hold_area(&self, ui: &Ui) -> Option<Frame> {
-        let node = if self.tab_bar == TabBarStyle::Separate { self.tab_strip } else { self.tab_capsule };
-        if !ui.is_visible(node) {
-            return None;
-        }
-        let f = ui.frame(node);
-        let margin = TAB_HOLD_MARGIN;
-        Some(Frame { origin: f.origin - Vec2::splat(margin), size: f.size + Vec2::splat(2.0 * margin) })
     }
 
     /// The sidebar's lists as laid out now (see [`SidebarLayout`]).
@@ -3344,210 +2170,17 @@ impl Chrome {
                 order.insert(at.min(order.len()), source.node);
                 ui.set_children(into, &order);
             }
-            Surface::Bar => {
-                let Some(parent) = ui.parent(source.node) else { return };
-                let mut order: Vec<NodeId> =
-                    ui.children(parent).into_iter().filter(|&n| n != source.node).collect();
-                let items: Vec<TabItem> = self
-                    .items
-                    .iter()
-                    .copied()
-                    .filter(|i| i.surface == Surface::Bar && i.view != view)
-                    .collect();
-                let at = place(ui, &order, &items, true);
-                order.insert(at.min(order.len()), source.node);
-                ui.set_children(parent, &order);
-            }
         }
     }
 
     /// Rebuilds the tab segments and sidebar rows from the tab model. `other` is the group
     /// not shown (listed in the sidebar only).
     pub fn sync_tabs(&mut self, ui: &mut Ui, tabs: &Tabs, other: &Tabs, favicons: &Favicons) {
-        for pill in std::mem::take(&mut self.pills) {
-            ui.remove(pill);
-        }
         self.items.clear();
-        self.tab_widths.pills.clear();
-        self.tab_widths.hideable.clear();
-        self.tab_widths.labels_shown = true;
-        self.tab_widths.applied = -1.0;
-        self.tab_widths.address_fit = None;
-        self.tab_widths.separators.clear();
-        let narrow = self.mode == Mode::Narrow;
-        let separate = self.tab_bar == TabBarStyle::Separate;
         self.lone_tab = lone_tab(tabs);
         self.aim_strip();
-        let mut order = Vec::with_capacity(tabs.len());
         let private = self.private_mode;
-        ui.set_opacity(self.address, 1.0);
         self.group_nodes.clear();
-        self.group_markers.clear();
-        let chips = self.tab_options.group_chips;
-        let mut last_group: Option<u32> = None;
-        for (i, tab) in tabs.all().iter().enumerate() {
-            let active = i == tabs.active_index();
-            // A tab group's chip stands before its first tab.
-            if tab.group != last_group {
-                last_group = tab.group;
-                if chips
-                    && (separate || !narrow)
-                    && let Some(group) = tab.group.and_then(|id| tabs.group(id))
-                {
-                    let parent = if separate { self.tab_strip } else { self.tab_capsule };
-                    let count = tabs.group_range(group.id).map_or(0, |r| r.len());
-                    let chip = group_chip(ui, parent, group, count);
-                    self.group_nodes.push((group.id, chip, i, false));
-                    self.pills.push(chip);
-                    order.push(chip);
-                }
-            }
-            // Folded away in a collapsed group (the chip unfolds it).
-            if chips && !tabs.is_shown(i) {
-                continue;
-            }
-            if active && !separate {
-                // Compact: the persistent address segment sits at the active tab's position.
-                order.push(self.address);
-                if !self.locked && !narrow {
-                    let item = TabItem {
-                        node: self.address,
-                        view: tab.view,
-                        private,
-                        index: i,
-                        surface: Surface::Bar,
-                        group: tab.group,
-                    };
-                    self.items.push(item);
-                }
-                continue;
-            }
-            let parent = if separate { self.tab_strip } else { self.tab_capsule };
-            let background = if active { Background::Surface(SurfaceLevel::Thin) } else { Background::None };
-            let height = if separate { TAB_STRIP_HEIGHT - 2.0 * TAB_STRIP_PADDING } else { SEGMENT_HEIGHT };
-            // Every tab is equally wide (see `apply_tab_widths`); pinned ones are just their
-            // favicon.
-            let width = if tab.pinned { self.tab_widths.pinned_side(height) } else { self.tab_widths.width };
-            let pill = ui.add(
-                parent,
-                Widget::container()
-                    .with_action(ChromeAction::SelectTab(i).id())
-                    .with_radius(CAPSULE)
-                    .with_background(background),
-                Style {
-                    flex_grow: 0.0,
-                    flex_shrink: if tab.pinned { 0.0 } else { 1.0 },
-                    min_size: Size { width: length(self.tab_widths.floor.min(width)), height: auto() },
-                    size: Size { width: length(width), height: length(height) },
-                    padding: if tab.pinned {
-                        padding(0.0, 0.0, 0.0, 0.0)
-                    } else {
-                        padding(if active && separate { 6.0 } else { 14.0 }, 14.0, 0.0, 0.0)
-                    },
-                    justify_content: if separate || tab.pinned {
-                        JustifyContent::CENTER
-                    } else {
-                        JustifyContent::START
-                    },
-                    ..row(9.0)
-                },
-            );
-            if active && separate && !tab.pinned {
-                let close = close_dot(ui, pill, ChromeAction::CloseTab(i), 24.0);
-                self.tab_widths.hideable.push(close);
-            }
-            favicon_node(ui, pill, &tab.url, 16.0, favicons);
-            if !tab.pinned {
-                let style = if active { TextStyle::BodyEmphasis } else { TextStyle::Callout };
-                let label = ui.add_label(pill, &tab.label(), style, shrinking_label());
-                self.tab_widths.hideable.push(label);
-            }
-            // Pinned tabs are just their icon; a squeezed tab hides the dot with its title.
-            if !tab.pinned
-                && let Some(dot) = capture_dot(ui, pill, tab)
-            {
-                self.tab_widths.hideable.push(dot);
-            }
-            if !tab.pinned && self.tab_options.audio_indicator && (tab.playing_media || tab.muted) {
-                let speaker = audio_button(ui, pill, tab, ChromeAction::MuteTabAt(i));
-                self.tab_widths.hideable.push(speaker);
-            }
-            // The tab group's colour under the tab.
-            if let Some(group) = tab.group.and_then(|id| tabs.group(id)) {
-                let marker = ui.add(
-                    pill,
-                    Widget::container()
-                        .with_background(Background::Fill(Paint::Fixed(group.color.color()), 1.0))
-                        .with_radius(CAPSULE),
-                    Style {
-                        position: Position::Absolute,
-                        inset: Rect {
-                            left: length(0.0),
-                            right: auto(),
-                            top: length(height - GROUP_MARKER_HEIGHT - 1.0),
-                            bottom: auto(),
-                        },
-                        size: Size { width: length(0.0), height: length(GROUP_MARKER_HEIGHT) },
-                        ..Default::default()
-                    },
-                );
-                self.group_markers.push((marker, pill));
-            }
-            if separate {
-                // A hairline before every tab but the first (shown by `update_separators`).
-                let separator = (!order.is_empty()).then(|| {
-                    ui.add(
-                        pill,
-                        Widget::container()
-                            .with_background(Background::Fill(Paint::Label, TAB_SEPARATOR_ALPHA)),
-                        Style {
-                            position: Position::Absolute,
-                            inset: Rect {
-                                left: length(-TAB_GAP / 2.0 - 0.5),
-                                right: auto(),
-                                top: length((height - TAB_SEPARATOR_HEIGHT) / 2.0),
-                                bottom: auto(),
-                            },
-                            size: Size { width: length(1.0), height: length(TAB_SEPARATOR_HEIGHT) },
-                            ..Default::default()
-                        },
-                    )
-                });
-                self.tab_widths.separators.push((pill, separator, active));
-            }
-            self.tab_widths.pills.push((pill, tab.pinned));
-            ui.set_visible(pill, !narrow || separate);
-            self.pills.push(pill);
-            order.push(pill);
-            if !self.locked && (separate || !narrow) {
-                self.items.push(TabItem {
-                    node: pill,
-                    view: tab.view,
-                    private,
-                    index: i,
-                    surface: Surface::Bar,
-                    group: tab.group,
-                });
-            }
-        }
-        if separate {
-            ui.set_children(self.tab_capsule, &[]);
-            // The strip is also a plane for menus (tab context menus): they stay, after
-            // the tabs.
-            let menus = ui.children(self.tab_strip).into_iter().filter(|n| !order.contains(n));
-            let children: Vec<NodeId> = order.iter().copied().chain(menus).collect();
-            ui.set_children(self.tab_strip, &children);
-            ui.set_children(self.address_slot, &[self.address]);
-        } else {
-            ui.set_children(self.address_slot, &[]);
-            ui.set_children(self.tab_capsule, &order);
-        }
-        if let Some(w) = ui.widget_mut(self.address_close) {
-            w.action = Some(ChromeAction::CloseTab(tabs.active_index()).id());
-        }
-        ui.set_visible(self.address_close, !separate);
-        self.rebuild_address_favicon(ui, tabs.active().map(|t| t.url.as_str()), favicons);
-        ui.set_visible(self.address_favicon, !self.locked);
 
         // Sidebar: each group's tabs are listed under its row: the normal ones under "N Tabs",
         // the private ones under "Private". Rows of the other group switch to it.
@@ -3583,8 +2216,6 @@ impl Chrome {
             self.fill_sidebar_list(ui, self.sidebar_other, other, !private, true, false, favicons);
         }
         self.update_tab_lists(ui);
-        ui.set_text(self.tab_count_label, &count.to_string());
-        self.sync_active(ui, tabs);
     }
 
     /// Lists `tabs` under `list`: a header before each tab group, the rows of the tabs not
@@ -3660,73 +2291,6 @@ impl Chrome {
         None
     }
 
-    /// Updates the active segment (address, back/forward, reload/stop, progress).
-    pub fn sync_active(&mut self, ui: &mut Ui, tabs: &Tabs) {
-        let Some(tab) = tabs.active() else { return };
-        let home = crate::home::is_home_url(&tab.url);
-        let host = match () {
-            _ if self.locked => tr("Private Browsing").to_owned(),
-            _ if home => tr(crate::home::ADDRESS_PLACEHOLDER).to_owned(),
-            _ => display_host(&tab.url),
-        };
-        ui.set_text(self.address_label, &host);
-        // On the start page it reads like the field's placeholder: grey, the same words.
-        if let Some(w) = ui.widget_mut(self.address_label) {
-            w.set_paint(if home && !self.locked { Paint::Secondary } else { Paint::Label });
-        }
-        if ui.focused() != Some(self.address_field) {
-            // The start page's address stays out of the field (typing starts fresh).
-            ui.set_field_text(self.address_field, if home { "" } else { &tab.url });
-        }
-        if let Some(w) = ui.widget_mut(self.reload_icon) {
-            w.set_icon(if tab.loading { Icon::Stop } else { Icon::Reload });
-        }
-        if let Some(button) = ui.parent(self.reload_icon) {
-            let label = if tab.loading { tr("Stop Loading") } else { tr("Reload") };
-            tip(ui, button, label, (!tab.loading).then_some(Action::Reload));
-        }
-        ui.set_progress(self.progress, if tab.loading { tab.progress.max(0.08) as f32 } else { 1.0 });
-    }
-
-    fn rebuild_address_favicon(&mut self, ui: &mut Ui, current: Option<&str>, favicons: &Favicons) {
-        ui.clear_children(self.address_favicon);
-        let url = match &self.address_icon_override {
-            Some(Some(url)) => Some(url.as_str()),
-            Some(None) => Some(""),
-            None => current,
-        };
-        if let Some(url) = url {
-            favicon_node(ui, self.address_favicon, url, ADDRESS_FAVICON, favicons);
-        }
-    }
-
-    /// While typing a new address the favicon shows the typed/suggested site (`Some(Some(url))`,
-    /// the globe if uncached; `Some(None)` = globe), else (`None`) the current page's. Rebuilds
-    /// only on change.
-    pub fn set_address_icon_override(
-        &mut self,
-        ui: &mut Ui,
-        over: Option<Option<&str>>,
-        current: Option<&str>,
-        favicons: &Favicons,
-    ) {
-        let over = over.map(|o| o.map(str::to_owned));
-        if over == self.address_icon_override {
-            return;
-        }
-        self.address_icon_override = over;
-        self.rebuild_address_favicon(ui, current, favicons);
-    }
-
-    /// Switches the active segment between showing the host and editing the full URL.
-    pub fn set_editing(&mut self, ui: &mut Ui, editing: bool) -> Vec<UiEvent> {
-        self.editing = editing;
-        ui.set_visible(self.address_label, !editing);
-        ui.set_visible(self.address_field, editing);
-        // The compact segment grows to its editing width (see `apply_tab_widths`).
-        self.tab_widths.address_fit = None;
-        if editing { ui.focus(self.address_field) } else { ui.blur() }
-    }
 }
 
 /// One tab in a sidebar list: the active one is a thin capsule with a small close button
@@ -3873,41 +2437,6 @@ fn group_header_row(ui: &mut Ui, parent: NodeId, group: &crate::tabs::TabGroup, 
     row_node
 }
 
-/// A tab group's chip in the tab bar: its name on its colour. A click folds
-/// or unfolds the group.
-fn group_chip(ui: &mut Ui, parent: NodeId, group: &crate::tabs::TabGroup, count: usize) -> NodeId {
-    let color = group.color.color();
-    let chip = ui.add(
-        parent,
-        Widget::container()
-            .with_action(ChromeAction::ToggleTabGroup(group.id).id())
-            .with_radius(CAPSULE)
-            .with_background(Background::Tinted(SurfaceLevel::Thin, Paint::Fixed(color))),
-        Style {
-            size: Size { width: auto(), height: length(GROUP_CHIP_HEIGHT) },
-            max_size: Size { width: length(GROUP_CHIP_MAX_WIDTH), height: auto() },
-            padding: padding(10.0, 10.0, 0.0, 0.0),
-            ..row(4.0)
-        },
-    );
-    let text =
-        if group.collapsed { format!("{} \u{b7} {count}", group_title(group)) } else { group_title(group) };
-    let label = ui.add_label(
-        chip,
-        &text,
-        TextStyle::Footnote,
-        Style {
-            flex_shrink: 1.0,
-            min_size: Size { width: length(0.0), height: auto() },
-            ..Default::default()
-        },
-    );
-    if let Some(w) = ui.widget_mut(label) {
-        w.set_paint(Paint::OnColor(color));
-    }
-    chip
-}
-
 /// The recording indicator of a tab in the tab bar and the sidebar: a small dot after the
 /// title in the colour of what it records (screen, camera, microphone), nothing while it
 /// records nothing.
@@ -3995,205 +2524,7 @@ impl BookmarkRow {
     }
 }
 
-impl TabWidths {
-    /// A pinned tab's width: the configured one, or a square as high as the tab row.
-    fn pinned_side(&self, row_height: f32) -> f32 {
-        if self.pinned > 0.0 { self.pinned } else { row_height }
-    }
-}
-
 impl Chrome {
-    /// Sets the tabs' shared width to what fits now (all tabs equally wide: the
-    /// preferred width, or less when they don't fit), and gives it to every tab segment. In
-    /// the compact bar the open segment (the address) is one of them; while the address is
-    /// edited it is wider and the others shrink equally (see `distribute_compact_widths`).
-    fn apply_tab_widths(&mut self, ui: &mut Ui) {
-        let separate = self.tab_bar == TabBarStyle::Separate;
-        let tiled = self.tiled();
-        let editing = self.editing && tiled;
-        let (container, inner_padding, reserved) = if separate {
-            (self.tab_strip, TAB_STRIP_PADDING, 0.0)
-        } else if tiled {
-            (self.tab_capsule, TAB_CAPSULE_PADDING, 0.0)
-        } else {
-            // Alone with the address (narrow, locked): it keeps at least its minimum.
-            (self.tab_capsule, TAB_CAPSULE_PADDING, ACTIVE_SEGMENT_MIN + TAB_GAP)
-        };
-        // The separate strip shrinks to its tabs, so it measures its span, not itself.
-        let outer = if separate { self.tab_widths.strip_area.1 } else { ui.frame(container).size.x };
-        if outer <= 1.0 || !ui.is_visible(container) {
-            return;
-        }
-        let height = if separate { TAB_STRIP_HEIGHT - 2.0 * TAB_STRIP_PADDING } else { SEGMENT_HEIGHT };
-        let widths = &mut self.tab_widths;
-        let pinned = widths.pills.iter().filter(|(_, pinned)| *pinned).count();
-        let flexible = widths.pills.len() - pinned;
-        let span = outer - 2.0 * inner_padding - reserved;
-        let sizes = if tiled {
-            let s = distribute_compact_widths(
-                span,
-                pinned,
-                flexible,
-                TAB_GAP,
-                widths.compact_max,
-                widths.floor,
-                widths.pinned_side(height),
-                editing.then_some(widths.editing_width),
-            );
-            widths.address_width = s.active;
-            TabSizes { flexible: s.others, pinned: s.pinned }
-        } else {
-            let s = distribute_tab_widths(
-                span,
-                pinned,
-                flexible,
-                TAB_GAP,
-                widths.preferred,
-                widths.floor,
-                widths.pinned_side(height),
-            );
-            widths.address_width = s.flexible;
-            s
-        };
-        // Closing with the pointer in the bar: the tabs keep their widths until it leaves.
-        let target = crate::tabclose::held_width(sizes.flexible, widths.hold);
-        widths.width = target;
-        if tiled && !editing {
-            widths.address_width = crate::tabclose::held_width(widths.address_width, widths.hold);
-        }
-        widths.ready = true;
-        let width = widths.width.max(0.0);
-        if separate {
-            // As wide as its tabs (and their gaps), centred in its span.
-            let count = widths.pills.len();
-            let gaps = count.saturating_sub(1) as f32 * TAB_GAP;
-            let tabs = flexible as f32 * width + pinned as f32 * sizes.pinned + gaps;
-            let (left, span) = widths.strip_area;
-            let natural = (tabs + 2.0 * inner_padding).min(span);
-            let held = if widths.hold.is_some() { widths.hold_strip.min(span) } else { 0.0 };
-            widths.strip_extra = (held - natural).max(0.0);
-            let strip_width = (natural + widths.strip_extra.max(0.0)).min(span);
-            let placed = (left + (span - strip_width) / 2.0, strip_width);
-            if (placed.0 - widths.strip_applied.0).abs() > 0.05
-                || (placed.1 - widths.strip_applied.1).abs() > 0.05
-            {
-                widths.strip_applied = placed;
-                let mut style = ui.style(self.tab_strip);
-                style.inset.left = length(placed.0);
-                style.size.width = length(placed.1);
-                ui.set_style(self.tab_strip, style);
-            }
-        }
-        if tiled {
-            let address_width = widths.address_width.max(0.0);
-            if (address_width - widths.address_applied).abs() > 0.05 {
-                widths.address_applied = address_width;
-                tracing::debug!(
-                    active = address_width,
-                    others = widths.width,
-                    tabs = widths.pills.len() + 1,
-                    "compact tab widths"
-                );
-                let floor = widths.floor.min(address_width);
-                let mut style = ui.style(self.address);
-                style.size.width = length(address_width);
-                style.min_size.width = length(floor);
-                ui.set_style(self.address, style);
-            }
-        }
-        let wanted = if tiled {
-            let mut fit = address_fit(self.tab_widths.address_width);
-            fit.text |= editing;
-            fit
-        } else {
-            AddressFit::ALL
-        };
-        // Whether the field shows follows the editing state in every layout, not only in the
-        // tiled compact bar (`editing` above only widens the tiled segment): the separate bar's
-        // field was hidden again right after a click into it.
-        let shown_editing = self.editing;
-        if self.tab_widths.address_fit != Some((wanted, shown_editing, tiled)) {
-            self.apply_address_fit(ui, wanted, shown_editing, tiled);
-        }
-        let widths = &mut self.tab_widths;
-        // Narrower than `tab_min_width`: favicon only, centred.
-        let labels = width >= widths.min - 0.5;
-        if (width - widths.applied).abs() < 0.05 && labels == widths.labels_shown {
-            return;
-        }
-        widths.applied = width;
-        widths.labels_shown = labels;
-        let floor = widths.floor;
-        let pills = widths.pills.clone();
-        let hideable = widths.hideable.clone();
-        for &node in &hideable {
-            ui.set_visible(node, labels);
-        }
-        for (pill, pinned) in pills {
-            if pinned {
-                continue;
-            }
-            let mut style = ui.style(pill);
-            style.size.width = length(width);
-            style.min_size.width = length(floor.min(width));
-            if !labels {
-                style.padding = padding(0.0, 0.0, 0.0, 0.0);
-                style.justify_content = JustifyContent::CENTER;
-            } else if !separate {
-                style.padding = padding(14.0, 14.0, 0.0, 0.0);
-                style.justify_content = JustifyContent::START;
-            }
-            ui.set_style(pill, style);
-        }
-    }
-
-    /// Whether the speaker / Playlist buttons have room in the open segment.
-    fn extras_fit(&self) -> bool {
-        self.tab_widths.address_fit.is_none_or(|(fit, _, _)| fit.extras)
-    }
-
-    /// Shows the parts of the open segment that fit (see [`address_fit`]); when only the icon
-    /// does, it is centred.
-    fn apply_address_fit(&mut self, ui: &mut Ui, fit: AddressFit, editing: bool, tiled: bool) {
-        self.tab_widths.address_fit = Some((fit, editing, tiled));
-        let separate = self.tab_bar == TabBarStyle::Separate;
-        ui.set_visible(self.address_close, !separate && fit.close);
-        // Recording is shown even in a squeezed segment: the indicator takes the shield's
-        // place when the extras don't fit, and the Playlist button's room when they do.
-        let capture = self.capture_wanted && fit.shield;
-        ui.set_visible(self.shield, fit.shield && !(capture && !fit.extras));
-        ui.set_visible(self.capture_button, capture);
-        ui.set_visible(self.page_info_button, self.page_info_wanted && fit.shield);
-        if let Some(reload) = ui.parent(self.reload_icon) {
-            ui.set_visible(reload, fit.reload);
-        }
-        ui.set_visible(self.address_label, !editing && fit.text);
-        ui.set_visible(self.address_field, editing);
-        ui.set_visible(self.audio_button, self.audio_wanted && fit.extras);
-        ui.set_visible(self.playlist_button, self.playlist_wanted && fit.extras && !capture);
-        ui.set_visible(self.translate_button, self.translate_wanted && fit.extras && !capture);
-        ui.set_visible(self.network_button, self.network_wanted.is_some() && fit.extras && !capture);
-        ui.set_visible(self.circuit_button, self.circuit_wanted && fit.extras && !capture);
-        ui.set_visible(self.zoom_button, self.zoom_wanted.is_some() && fit.extras);
-        let icon_only = !fit.text;
-        let mut style = ui.style(self.address);
-        style.padding =
-            if icon_only { padding(0.0, 0.0, 0.0, 0.0) } else { padding(ADDRESS_PAD, ADDRESS_PAD, 0.0, 0.0) };
-        style.justify_content = if icon_only { JustifyContent::CENTER } else { JustifyContent::START };
-        ui.set_style(self.address, style);
-    }
-
-    /// Hairlines between the tabs of the separate bar, left out beside the active one.
-    fn update_separators(&mut self, ui: &mut Ui) {
-        let separators = &self.tab_widths.separators;
-        let lit = |i: usize| separators.get(i).is_some_and(|&(_, _, active)| active);
-        for (i, &(_, separator, _)) in separators.iter().enumerate() {
-            if let Some(separator) = separator {
-                ui.set_visible(separator, i > 0 && !lit(i) && !lit(i - 1));
-            }
-        }
-    }
-
     /// The tab item at `node` or one of its parents (a click on a tab's close or reload button
     /// is a click on the tab), if any.
     pub fn tab_at(&self, ui: &Ui, node: NodeId) -> Option<TabItem> {
@@ -4240,24 +2571,7 @@ impl Chrome {
     pub fn tab_plane(&self, item: &TabItem) -> NodeId {
         match item.surface {
             Surface::Sidebar => self.sidebar,
-            Surface::Bar if self.tab_bar == TabBarStyle::Separate => self.tab_strip,
-            Surface::Bar => self.bar,
         }
-    }
-
-    /// Whether `node` is the address field's slot of the separate tab bar (or inside it).
-    pub fn address_slot_contains(&self, ui: &Ui, node: NodeId) -> bool {
-        if self.tab_bar != TabBarStyle::Separate {
-            return false;
-        }
-        let mut at = Some(node);
-        while let Some(n) = at {
-            if n == self.address {
-                return true;
-            }
-            at = ui.parent(n);
-        }
-        false
     }
 
     /// The separate tab bar's row (a plane of its own).
@@ -4270,12 +2584,12 @@ impl Chrome {
     fn layout_bookmarks_bar(&mut self, ui: &mut Ui, config: &Config, left: f32, window_width: f32) {
         let l = &config.layout;
         let m = l.margin;
-        let strip = Self::strip_room(l.tab_bar, self.strip_k);
+        let strip = Self::strip_room(l.tab_bar, self.strip_height, self.strip_k);
         let bar = self.bookmarks.bar;
         let mut style = ui.style(bar);
         // Left and width follow the items (see `fit_bookmarks`); the top follows F11's
         // transition (`place_bars`).
-        self.bookmarks_top = m + l.bar_height + strip + TAB_STRIP_GAP;
+        self.bookmarks_top = l.bar_height + strip + TAB_STRIP_GAP;
         style.inset.top = length(self.bookmarks_top);
         style.inset.bottom = auto();
         style.inset.right = auto();

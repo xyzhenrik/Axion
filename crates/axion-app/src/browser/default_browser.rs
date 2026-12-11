@@ -124,9 +124,9 @@ impl Browser {
 
     /// Raises the hint toast (capture aid `--open=default-hint` shows it regardless of state).
     pub(super) fn show_default_browser_hint_now(&mut self) {
-        let mut anchor = self.chrome.share_frame(&self.ui);
+        let mut anchor = self.toolbar_frame("share");
         if anchor.size.x <= 0.0 {
-            anchor = self.chrome.address_frame(&self.ui);
+            anchor = self.address_frame();
         }
         let window = self.logical_size();
         self.toast_kind = ToastKind::DefaultBrowser;

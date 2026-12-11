@@ -393,7 +393,7 @@ impl Browser {
     fn open_capture_popover(&mut self) {
         let Some(tab) = self.tabs.active() else { return };
         let (view, capture, host) = (tab.view, tab.capture, display_host(&tab.url));
-        let anchor = self.chrome.capture_frame(&self.ui);
+        let anchor = self.toolbar_frame("capture");
         let width = self.logical_size().x;
         self.permissions.capture.open(&mut self.ui, anchor, width, (view, &host, capture));
     }

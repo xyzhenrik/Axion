@@ -81,7 +81,7 @@ use crate::screenshot::{Phase as ShotPhase, ShotTool};
 use crate::settings::{AccountInfo, Category, Outcome, Picker, SettingsAction, SettingsSheet};
 use crate::shields::ShieldsState;
 use crate::shields_popover::{PopoverAction, ShieldsInfo, ShieldsPopover};
-use crate::suggestions::{SuggestionList, suggest};
+use crate::suggestions::SuggestionList;
 use crate::tab_search::TabSearch;
 use crate::tabdrag::{TabDrag, Target};
 use crate::tabs::{Tab, Tabs};
@@ -293,6 +293,18 @@ pub struct Browser {
     kit_window_active: Option<bool>,
     /// Whether the window lets the IME in (a kit text input has the focus).
     kit_ime_allowed: bool,
+    /// The toolbar's state that is not layout: the address being edited, the indicators.
+    toolbar_ui: screens::ToolbarUi,
+    /// The address text as of the last kit frame (what was typed, for inline completion).
+    address_typed: String,
+    /// A tab of the kit tab bar being dragged, and one that left the window as a system drag.
+    bar_drag: Option<screens::Dragging>,
+    bar_drag_out: Option<ViewId>,
+    /// Closed with the pointer on the tab bar: the tabs keep this width until it leaves
+    /// (`tabs.keep_width_while_closing`).
+    tab_hold: Option<f32>,
+    /// The site icons registered with the kit, and the `Favicons` generation they are from.
+    kit_images: (u64, std::collections::HashSet<u64>),
     /// What the old layers under the kit were when last drawn (see `screens::UnderTracker`).
     under: screens::UnderTracker,
     engine: CefEngine,
@@ -998,7 +1010,7 @@ impl Browser {
         if config.window.restore_panels && options.capture.is_none() {
             chrome.restore_panels(&mut ui, &saved_window);
         }
-        let suggestions = SuggestionList::build(&mut ui, chrome.bar_node());
+        let suggestions = SuggestionList::default();
         let menu = Menu::build(&mut ui, chrome.bar_node(), PAGE_MENU_BASE, Placement::Below);
         // In the sidebar's plane, rising from the account button at its bottom.
         let account_menu = Menu::build(&mut ui, chrome.sidebar_node(), ACCOUNT_MENU_BASE, Placement::Above);
@@ -1127,6 +1139,12 @@ impl Browser {
             kit_view: None,
             kit_window_active: None,
             kit_ime_allowed: false,
+            toolbar_ui: screens::ToolbarUi { extensions: config.extensions.enabled, ..Default::default() },
+            address_typed: String::new(),
+            bar_drag: None,
+            bar_drag_out: None,
+            tab_hold: None,
+            kit_images: (u64::MAX, std::collections::HashSet::new()),
             under: Default::default(),
             engine,
             ui,
@@ -1433,7 +1451,7 @@ impl Browser {
     fn update_layout(&mut self) {
         self.resize_counters.layouts += 1;
         let size = self.logical_size();
-        self.chrome.set_extensions_button(&mut self.ui, self.config.extensions.enabled);
+        self.toolbar_ui.extensions = self.config.extensions.enabled;
         self.ui.set_viewport(size, self.scale());
         self.chrome.apply_layout(&mut self.ui, &self.config, size);
         let tabs = if self.is_locked() { &self.no_tabs } else { &self.tabs };
@@ -1515,7 +1533,7 @@ impl Browser {
             let previous = self.tabs.active().map(|t| t.view);
             self.tabs.insert(tab, true);
             self.on_active_changed(previous);
-            self.chrome.release_tab_widths(&self.ui, None, true);
+            self.tab_hold = None;
         } else {
             tab.needs_snapshot = true;
             self.parked.insert(tab, false);
@@ -1578,7 +1596,7 @@ impl Browser {
             self.on_active_changed(previous);
         }
         // A new tab: the tabs are not held at their widths any more.
-        self.chrome.release_tab_widths(&self.ui, None, true);
+        self.tab_hold = None;
         self.tabs_changed = true;
         Ok(())
     }
@@ -1589,12 +1607,6 @@ impl Browser {
             self.playlist.pending.remove(&view);
         }
         let previous = self.tabs.active().map(|t| t.view);
-        if let Some(tab) = self.tabs.all().get(index)
-            && self.config.tabs.keep_width_while_closing
-            && !tab.pinned
-        {
-            self.chrome.hold_tab_widths(&self.ui, self.pointer);
-        }
         let Some(tab) = self.tabs.remove(index) else { return };
         self.engine.close_view(tab.view);
         self.tabs_changed = true;
@@ -1678,7 +1690,7 @@ impl Browser {
             self.engine.resize(view, self.view_size());
             self.engine.set_focus(view, true);
         }
-        self.chrome.set_editing(&mut self.ui, false);
+        self.end_address_editing();
         self.tabs_changed = true;
     }
 
@@ -1689,7 +1701,7 @@ impl Browser {
             .active()
             .filter(|t| self.config.zoom.show_indicator && !SiteZoom::is_default(&self.config, t.zoom))
             .map(|t| zoom::label(t.zoom));
-        self.chrome.set_zoom_indicator(&mut self.ui, text);
+        self.toolbar_ui.zoom = text;
     }
 
     /// Zooms the page to `level` (Chromium zoom level) and remembers it on the tab.
@@ -3407,7 +3419,7 @@ impl Browser {
         self.private_mode = !self.private_mode;
         self.menu.close(&mut self.ui);
         self.shields_popover.close(&mut self.ui);
-        self.suggestions.hide(&mut self.ui);
+        self.end_address_editing();
         if self.tabs.is_empty() && self.overview.is_open() && !self.private_mode {
             // Normal tabs all closed in the overview: it makes one when it is left.
         } else if self.tabs.is_empty() {
@@ -3440,7 +3452,7 @@ impl Browser {
             if let Some(view) = self.active_view() {
                 self.engine.set_focus(view, false);
             }
-            self.chrome.set_editing(&mut self.ui, false);
+            self.end_address_editing();
             if !was_locked {
                 // Popovers about the page (Shields, the page menu, a fill offer) go with it.
                 self.close_popups();
@@ -3531,7 +3543,7 @@ impl Browser {
         if let Some(view) = self.active_view() {
             self.engine.set_focus(view, false);
         }
-        self.chrome.set_editing(&mut self.ui, false);
+        self.end_address_editing();
         let window = self.logical_size();
         let tabs = if self.is_locked() { &self.no_tabs } else { &self.tabs };
         let events = self.overview.open(&mut self.ui, tabs, &self.favicons, window);
@@ -3846,7 +3858,7 @@ impl Browser {
             MenuItem::new(Icon::Info, tr("Check for Updates…"), MenuAction::CheckForUpdates),
         );
         self.account_menu.close(&mut self.ui);
-        let anchor = self.chrome.page_menu_frame(&self.ui);
+        let anchor = self.toolbar_frame("page-menu");
         let window = self.logical_size();
         self.menu.open(&mut self.ui, &self.config, anchor, window, items);
     }
@@ -3857,8 +3869,8 @@ impl Browser {
         self.reading.close_popovers(&mut self.ui);
         self.menu.close(&mut self.ui);
         self.account_menu.close(&mut self.ui);
-        self.suggestions.hide(&mut self.ui);
-        let anchor = self.chrome.address_frame(&self.ui);
+        self.end_address_editing();
+        let anchor = self.address_frame();
         let width = self.logical_size().x;
         let top = self.page_rect().origin.y;
         self.palette.open(&mut self.ui, &self.config, &self.keymap, anchor, width, top);
@@ -3899,7 +3911,7 @@ impl Browser {
             return;
         }
         self.menu.close(&mut self.ui);
-        let anchor = self.chrome.address_frame(&self.ui);
+        let anchor = self.address_frame();
         let width = self.logical_size().x;
         let top = self.page_rect().origin.y;
         self.find.open(&mut self.ui, &self.config, anchor, width, top, view);
@@ -4151,7 +4163,7 @@ impl Browser {
         self.downloads_popover.close(&mut self.ui);
         self.extensions_popover.close(&mut self.ui);
         self.permissions.capture.close(&mut self.ui);
-        self.suggestions.hide(&mut self.ui);
+        self.end_address_editing();
         self.passwords.hide_prompt(None, false);
         if self.settings.is_open() {
             self.close_settings();
@@ -4178,29 +4190,29 @@ impl Browser {
     }
 
     /// A dragged tab was let go.
-    fn tab_dropped(&mut self, item: TabItem, target: Option<Target>) {
+    fn tab_dropped(&mut self, view: ViewId, private: bool, target: Option<Target>) {
         // Rows are rebuilt from the tabs either way (the drag only moved them for show).
         self.tabs_changed = true;
         let Some(target) = target else { return };
-        let Some(from) = self.group(item.private).index_of(item.view) else { return };
-        match crate::private::drop_into(item.private, target.private, self.private_locked()) {
+        let Some(from) = self.group(private).index_of(view) else { return };
+        match crate::private::drop_into(private, target.private, self.private_locked()) {
             TabDrop::Reorder => {
-                let tabs = self.group_mut(item.private);
-                let moved = if item.private || tabs.all()[from].pinned {
+                let tabs = self.group_mut(private);
+                let moved = if private || tabs.all()[from].pinned {
                     tabs.move_tab(from, target.index)
                 } else {
                     tabs.place(from, target.index, target.tab_group).is_some()
                 };
                 if moved {
-                    tracing::info!(from, to = target.index, private = item.private, "tab moved");
+                    tracing::info!(from, to = target.index, private, "tab moved");
                 }
             }
             TabDrop::Reopen => {
-                self.move_to_other_group(item.private, from, target.index);
+                self.move_to_other_group(private, from, target.index);
             }
             TabDrop::NeedsUnlock => {
                 // Into locked private tabs: once the password is entered.
-                self.pending_move = Some((item.view, target.index));
+                self.pending_move = Some((view, target.index));
                 self.show_unlock_alert();
             }
         }
@@ -4247,20 +4259,16 @@ impl Browser {
     fn update_tab_drag(&mut self) {
         self.connect_drag_out();
         self.tab_drag.update(&mut self.ui, &mut self.chrome);
-        // Tabs held at their widths after a close are free once the pointer leaves the bar (they
-        // slide to their widths), and at once when a drag starts.
-        if self.chrome.tab_widths_held() {
-            let force = crate::tabclose::release_hold_now(
+        // Tabs held at their widths after a close are free once the pointer leaves the bar (the
+        // tab bar says so), and at once when a drag starts or one tab is left.
+        if self.tab_hold.is_some()
+            && crate::tabclose::release_hold_now(
                 self.config.tabs.keep_width_while_closing,
-                self.tab_drag.is_dragging(),
+                self.tab_drag.is_dragging() || self.bar_drag.is_some(),
                 self.tabs.len(),
-            );
-            self.release_held_tabs(force);
-        }
-    }
-
-    fn release_held_tabs(&mut self, force: bool) {
-        if self.chrome.release_tab_widths(&self.ui, self.pointer, force) {
+            )
+        {
+            self.tab_hold = None;
             tracing::debug!("tab widths released");
         }
     }
@@ -4272,7 +4280,7 @@ impl Browser {
         }
         self.menu.close(&mut self.ui);
         let Some(info) = self.shields_info() else { return };
-        let anchor = self.chrome.shield_frame(&self.ui);
+        let anchor = self.toolbar_frame("shields");
         let width = self.logical_size().x;
         self.shields_popover.open(&mut self.ui, anchor, width, &info);
     }
@@ -4305,7 +4313,7 @@ impl Browser {
             return;
         }
         if let Some(info) = self.shields_info() {
-            let anchor = self.chrome.shield_frame(&self.ui);
+            let anchor = self.toolbar_frame("shields");
             let width = self.logical_size().x;
             self.shields_popover.update(&mut self.ui, anchor, width, &info);
         }
@@ -4387,26 +4395,6 @@ impl Browser {
         }
     }
 
-    fn edit_address(&mut self) {
-        // Already editing: the click places the caret or selects inside the field (it must not
-        // start over and select everything again).
-        if self.ui.focused() == Some(self.chrome.address_field) {
-            return;
-        }
-        if let Some(view) = self.active_view() {
-            self.engine.set_focus(view, false);
-        }
-        // Editing starts from the shown tab's address: the field keeps its text while focused,
-        // so a tab opened just now (new tab) would otherwise show the previous tab's.
-        if let Some(url) = self.tabs.active().map(|t| t.url.clone()) {
-            // On the start page the field starts empty, ready for typing.
-            let text = if is_home_url(&url) { "" } else { url.as_str() };
-            self.ui.set_field_text(self.chrome.address_field, text);
-        }
-        let events = self.chrome.set_editing(&mut self.ui, true);
-        self.handle_ui_events(events);
-    }
-
     fn navigate_from_address(&mut self, text: &str) {
         if self.open_chrome_url(text) {
             return;
@@ -4419,14 +4407,14 @@ impl Browser {
 
     fn navigate_to(&mut self, url: String) {
         self.close_playlist();
-        self.suggestions.hide(&mut self.ui);
+        self.end_address_editing();
         if let Some(tab) = self.tabs.active_mut() {
             tab.url.clone_from(&url);
             let view = tab.view;
             self.engine.navigate(view, &url);
             self.engine.set_focus(view, true);
         }
-        self.chrome.set_editing(&mut self.ui, false);
+        self.end_address_editing();
         self.tabs_changed = true;
     }
 
@@ -4791,42 +4779,9 @@ impl Browser {
                         self.network_popover_action(action);
                     }
                 }
-                UiEvent::Clicked { action, .. } if SuggestionList::row_action(action).is_some() => {
-                    let url = SuggestionList::row_action(action)
-                        .and_then(|i| self.suggestions.get(i))
-                        .map(|s| s.url.clone());
-                    if let Some(url) = url {
-                        self.navigate_to(url);
-                    }
-                }
                 UiEvent::Clicked { action, .. } => match ChromeAction::from_id(action) {
-                    Some(ChromeAction::ToggleSidebar) => self.run(Action::ToggleSidebar),
-                    Some(ChromeAction::Back) => self.run(Action::Back),
-                    Some(ChromeAction::Forward) => self.run(Action::Forward),
-                    Some(ChromeAction::Home) => {
-                        let home = self.config.general.effective_homepage().to_owned();
-                        self.navigate_to(home);
-                    }
-                    Some(ChromeAction::ReloadOrStop) => {
-                        if let Some(tab) = self.tabs.active() {
-                            let (view, loading) = (tab.view, tab.loading);
-                            if loading { self.engine.stop(view) } else { self.engine.reload(view, false) }
-                        }
-                    }
                     // Locked private browsing: nothing about the page, nothing new in it.
-                    Some(ChromeAction::NewTab) if self.is_locked() => self.show_unlock_alert(),
                     Some(action) if self.is_locked() && !chrome_allowed_while_locked(action) => {}
-                    Some(ChromeAction::EditAddress) => self.edit_address(),
-                    Some(ChromeAction::NewTab) => self.run(Action::NewTab),
-                    Some(ChromeAction::Overview) => self.run(Action::TabOverview),
-                    Some(ChromeAction::Shield) => self.toggle_shields_popover(),
-                    Some(ChromeAction::PageInfo) => self.toggle_page_info(),
-                    Some(ChromeAction::Network) => self.toggle_network_popover(),
-                    Some(ChromeAction::Circuit) => self.toggle_circuit_popover(),
-                    Some(ChromeAction::Share) => {
-                        // Until the share sheet exists: copy the address.
-                        self.copy_link();
-                    }
                     // In private browsing, the normal tabs' row switches back to them.
                     Some(ChromeAction::ToggleTabsSection) if self.private_mode => self.toggle_private_mode(),
                     Some(ChromeAction::ToggleTabsSection) | Some(ChromeAction::CollapseTabs) => {
@@ -4839,7 +4794,6 @@ impl Browser {
                     Some(ChromeAction::ToggleSavedSection) => {
                         self.chrome.toggle_section(&mut self.ui, Section::Saved)
                     }
-                    Some(ChromeAction::PageMenu) => self.open_page_menu(),
                     Some(ChromeAction::Bookmarks) => self.show_panel(Panel::Bookmarks),
                     Some(ChromeAction::History) => {
                         self.show_list(crate::list_sheet::SheetKind::History);
@@ -4868,11 +4822,6 @@ impl Browser {
                             self.open_playlist();
                         }
                     }
-                    Some(ChromeAction::PlaylistButton) => self.toggle_playlist_popover(),
-                    Some(ChromeAction::Translate) => self.translate_button_clicked(),
-                    Some(ChromeAction::ZoomIndicator) => self.run(Action::ZoomReset),
-                    Some(ChromeAction::DownloadsButton) => self.toggle_downloads_popover(),
-                    Some(ChromeAction::ExtensionsButton) => self.toggle_extensions_popover(),
                     Some(ChromeAction::PanelButton(i, k)) => {
                         self.downloads.row_button(List::Panel, i, k, &mut self.engine);
                         self.show_panel_with(Panel::Downloads, true);
@@ -4892,8 +4841,6 @@ impl Browser {
                     Some(ChromeAction::Private) if !self.private_mode => self.toggle_private_mode(),
                     Some(ChromeAction::Private) if self.is_locked() => self.show_unlock_alert(),
                     Some(ChromeAction::Private) => self.chrome.toggle_section(&mut self.ui, Section::Private),
-                    Some(ChromeAction::Capture) => self.toggle_capture_popover(),
-                    Some(ChromeAction::MuteTab) => self.audio_button_clicked(),
                     Some(ChromeAction::MuteTabAt(i)) => self.toggle_tab_mute_at(false, i),
                     Some(ChromeAction::MuteOtherTabAt(i)) => self.toggle_tab_mute_at(true, i),
                     Some(ChromeAction::ToggleTabGroup(id)) => {
@@ -4935,23 +4882,12 @@ impl Browser {
                     Some(ChromeAction::BookmarksOverflow) => self.toggle_bookmarks_overflow(),
                     None => {}
                 },
-                UiEvent::Submitted { node, text } if node == self.chrome.address_field => {
-                    let text = self.finish_completion(text);
-                    match self.suggestions.selected() {
-                        Some(s) => self.navigate_to(s.url.clone()),
-                        None => self.navigate_from_address(&text),
-                    }
-                }
                 UiEvent::Cancelled { .. } => {
-                    self.suggestions.hide(&mut self.ui);
-                    self.chrome.set_editing(&mut self.ui, false);
                     if let Some(view) = self.active_view() {
                         self.engine.set_focus(view, true);
                     }
                 }
                 UiEvent::FocusChanged { node: None } => {
-                    self.suggestions.hide(&mut self.ui);
-                    self.chrome.set_editing(&mut self.ui, false);
                     self.tabs_changed = true;
                 }
                 UiEvent::Copy(text) => {
@@ -5237,15 +5173,9 @@ impl Browser {
         while let Some((node, data)) = self.field_paste.poll() {
             let go = self.paste_and_go.take_if(|n| *n == node).is_some();
             if let Some(text) = data.text.filter(|_| self.ui.focused() == Some(node)) {
-                if go && node == self.chrome.address_field {
-                    // Paste and Go replaces the address and goes there, as Enter would.
-                    let text = text.trim().to_owned();
-                    if text.is_empty() {
-                        continue;
-                    }
-                    self.ui.set_field_text(node, &text);
-                    let text = self.finish_completion(text);
-                    self.navigate_from_address(&text);
+                if go {
+                    // Paste and Go: the old UI has no address field any more.
+                    self.ui.paste(&text);
                 } else {
                     self.ui.paste(&text);
                 }
@@ -5406,9 +5336,6 @@ impl Browser {
                 EngineEvent::LoadProgress { view, progress } => {
                     if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) {
                         tab.progress = progress;
-                        if Some(view) == self.active_view() && !self.is_locked() {
-                            self.chrome.sync_active(&mut self.ui, &self.tabs);
-                        }
                     }
                 }
                 EngineEvent::CursorChanged { view, cursor } => {
@@ -5874,7 +5801,7 @@ impl Browser {
     /// chosen folder).
     fn downloads_pump(&mut self, changed: bool) {
         let (shown, progress) = self.downloads.indicator();
-        self.chrome.set_download_indicator(&mut self.ui, shown, progress);
+        self.toolbar_ui.downloads = shown.then_some(progress);
         if changed && self.panel.is_some_and(|(p, _)| p == Panel::Downloads) {
             self.show_panel_with(Panel::Downloads, true);
         }
@@ -5915,9 +5842,9 @@ impl Browser {
     fn show_toast(&mut self, icon: Icon, text: &str) {
         // No button: nothing left over from an earlier toast may act or be dismissed.
         self.toast_kind = default_browser::ToastKind::default();
-        let mut anchor = self.chrome.share_frame(&self.ui);
+        let mut anchor = self.toolbar_frame("share");
         if anchor.size.x <= 0.0 {
-            anchor = self.chrome.address_frame(&self.ui);
+            anchor = self.address_frame();
         }
         let window = self.logical_size();
         self.toast.show(&mut self.ui, &self.config, anchor, window, icon, text);
@@ -5925,9 +5852,9 @@ impl Browser {
 
     /// A toast with a button, like [`Self::show_toast`].
     fn show_toast_with_action(&mut self, icon: Icon, text: &str, action: &str) {
-        let mut anchor = self.chrome.share_frame(&self.ui);
+        let mut anchor = self.toolbar_frame("share");
         if anchor.size.x <= 0.0 {
-            anchor = self.chrome.address_frame(&self.ui);
+            anchor = self.address_frame();
         }
         let window = self.logical_size();
         self.toast.show_with_action(&mut self.ui, &self.config, anchor, window, icon, text, Some(action));
@@ -6019,7 +5946,7 @@ impl Browser {
             checking: self.extensions.is_checking(),
             has_store_extensions: self.extensions.has_store_extensions(),
         };
-        let anchor = self.chrome.extensions_frame(&self.ui);
+        let anchor = self.toolbar_frame("extensions");
         let width = self.logical_size().x;
         self.extensions_popover.open(&mut self.ui, anchor, width, &content);
     }
@@ -6038,7 +5965,7 @@ impl Browser {
                 // The popup opens under the puzzle piece; without one the details show.
                 match nth(self, i).and_then(|id| self.extensions.get(&id).cloned()) {
                     Some(ext) if ext.has_popup() => {
-                        let anchor = self.chrome.extensions_frame(&self.ui);
+                        let anchor = self.toolbar_frame("extensions");
                         self.extension_clicked(&ext.id, anchor);
                         return;
                     }
@@ -6248,7 +6175,7 @@ impl Browser {
     fn open_downloads_popover(&mut self) {
         let limit = crate::downloads_popover::ROWS;
         let items = self.downloads.items(List::Popover, self.store.as_ref(), &self.config, unix_now(), limit);
-        let anchor = self.chrome.downloads_frame(&self.ui);
+        let anchor = self.toolbar_frame("downloads");
         let width = self.logical_size().x;
         self.downloads_popover.open(&mut self.ui, anchor, width, &items, &self.favicons);
     }
@@ -7431,7 +7358,7 @@ impl Browser {
         if pressed
             && self.extensions_popover.is_open()
             && !self.extensions_popover.contains(&self.ui, p)
-            && !self.chrome.extensions_frame(&self.ui).contains(p)
+            && !self.toolbar_frame("extensions").contains(p)
         {
             self.extensions_popover.close(&mut self.ui);
             return;
@@ -7439,7 +7366,7 @@ impl Browser {
         if pressed
             && self.downloads_popover.is_open()
             && !self.downloads_popover.contains(&self.ui, p)
-            && !self.chrome.downloads_frame(&self.ui).contains(p)
+            && !self.toolbar_frame("downloads").contains(p)
         {
             self.downloads_popover.close(&mut self.ui);
             return;
@@ -7454,7 +7381,7 @@ impl Browser {
         if pressed
             && self.dialogs.info.is_open()
             && !self.dialogs.info.contains(&self.ui, p)
-            && !self.chrome.page_info_frame(&self.ui).contains(p)
+            && !self.address_frame().contains(p)
         {
             self.dialogs.info.close(&mut self.ui);
         }
@@ -7465,7 +7392,7 @@ impl Browser {
         if pressed
             && self.volume_popover.is_open()
             && !self.volume_popover.contains(&self.ui, p)
-            && !self.chrome.audio_button_frame(&self.ui).contains(p)
+            && !self.toolbar_frame("audio").contains(p)
         {
             self.volume_popover.close(&mut self.ui);
             return;
@@ -7477,7 +7404,7 @@ impl Browser {
         if pressed
             && self.circuit_popover.is_open()
             && !self.circuit_popover.contains(&self.ui, p)
-            && !self.chrome.circuit_button_frame(&self.ui).contains(p)
+            && !self.toolbar_frame("circuit").contains(p)
         {
             self.circuit_popover.close(&mut self.ui);
             return;
@@ -7485,7 +7412,7 @@ impl Browser {
         if pressed
             && self.network_popover.is_open()
             && !self.network_popover.contains(&self.ui, p)
-            && !self.chrome.network_button_frame(&self.ui).contains(p)
+            && !self.toolbar_frame("network").contains(p)
         {
             self.network_popover.close(&mut self.ui);
             return;
@@ -7493,7 +7420,7 @@ impl Browser {
         if pressed
             && self.reading.popovers_open()
             && !self.reading.contains(&self.ui, p)
-            && !self.chrome.translate_button_frame(&self.ui).contains(p)
+            && !self.toolbar_frame("translate").contains(p)
         {
             self.reading.close_popovers(&mut self.ui);
             return;
@@ -7501,7 +7428,7 @@ impl Browser {
         if pressed
             && self.playlist_ui.popover.is_open()
             && !self.playlist_ui.popover.contains(&self.ui, p)
-            && !self.chrome.playlist_button_frame(&self.ui).contains(p)
+            && !self.toolbar_frame("playlist").contains(p)
         {
             self.playlist_ui.popover.close(&mut self.ui);
             return;
@@ -7542,7 +7469,7 @@ impl Browser {
                 // A press on a tab may become a drag of it (not while editing the address).
                 let item = self.ui.pressed_action().and_then(|n| self.chrome.tab_item(n));
                 if let Some(item) = item
-                    && self.ui.focused() != Some(self.chrome.address_field)
+                    && !self.address_editing()
                     && !self.is_locked()
                 {
                     self.tab_drag.press(item, p);
@@ -7557,7 +7484,7 @@ impl Browser {
                 // The UI's press was cancelled when the drag began: no click comes of this.
                 let _ = self.ui.handle(UiInput::PointerUp);
                 if let Some(dropped) = dropped {
-                    self.tab_dropped(dropped.item, dropped.target);
+                    self.tab_dropped(dropped.item.view, dropped.item.private, dropped.target);
                 }
                 return;
             } else {
@@ -7915,14 +7842,6 @@ impl Browser {
             return false;
         }
 
-        if pressed
-            && self.ui.focused() == Some(self.chrome.address_field)
-            && let Some(Key::Named(name)) = input::key(event)
-            && (name == "Up" || name == "Down")
-        {
-            self.suggestions.move_selection(&mut self.ui, if name == "Up" { -1 } else { 1 });
-            return false;
-        }
 
         if self.start_field_tab(event) || self.start_key(event) {
             return false;
@@ -7942,9 +7861,6 @@ impl Browser {
                 {
                     let (_, events) = self.ui.handle(UiInput::Text(text.to_string()));
                     self.handle_ui_events(events);
-                    if self.ui.focused() == Some(self.chrome.address_field) {
-                        self.autocomplete_address();
-                    }
                 }
             }
             return false;
@@ -8067,14 +7983,14 @@ impl Browser {
             // The speaker shows for sound, a muted tab, or a player with something to choose.
             let audio = self.tabs.active().map_or((false, false), |t| (t.playing_media, t.muted));
             let offers = self.tab_media_offers();
-            self.chrome.set_audio(&mut self.ui, audio.0 || offers, audio.1);
+            self.toolbar_ui.audio = (audio.0 || offers || audio.1).then_some(audio.1);
             if !(audio.0 || audio.1 || offers) {
                 self.volume_popover.close(&mut self.ui);
             }
             let capture = self.tabs.active().map(|t| t.capture).unwrap_or_default();
-            self.chrome.set_capture(&mut self.ui, capture);
+            self.toolbar_ui.capture = crate::permission_prompt::capture_icon(capture);
             let level = self.tabs.active().map(|t| self.shields.level(&t.url));
-            self.chrome.set_shield_active(&mut self.ui, level.is_some_and(|l| l != Level::Off));
+            self.toolbar_ui.shield_active = level.is_some_and(|l| l != Level::Off);
             self.update_network_chip();
             // A locked private tab's title stays out of the window title too.
             let title =
@@ -8092,7 +8008,7 @@ impl Browser {
             }
         }
         // Typing an address in F11 fullscreen (Ctrl+L): the bar comes to the field.
-        if self.ui.focused() == Some(self.chrome.address_field)
+        if self.address_editing()
             && !self.chrome.fullscreen_revealed()
             && self.fullscreen_reveal_wanted()
         {
@@ -8317,15 +8233,14 @@ impl Browser {
                 // Capture aid: type "type:TEXT" into the address bar like the keyboard does.
                 typed if typed.starts_with("type:") => {
                     self.edit_address();
-                    let (_, events) = self.ui.handle(UiInput::Text(typed["type:".len()..].to_owned()));
-                    self.handle_ui_events(events);
+                    self.set_address_text(&typed["type:".len()..]);
                     self.autocomplete_address();
                 }
                 // Capture aid: edit the address and right click it (its edit menu).
                 "address-edit-menu" => {
                     self.edit_address();
                     self.ui.layout();
-                    let c = self.chrome.address_frame(&self.ui).center();
+                    let c = self.address_frame().center();
                     self.context_click_for_test(&format!("{}x{}", c.x, c.y));
                 }
                 "bookmarks" => self.show_panel(Panel::Bookmarks),
@@ -9093,7 +9008,7 @@ impl Browser {
         }
         if let Some((_, text)) = self.address_at.take_if(|(at, _)| now >= *at) {
             self.edit_address();
-            self.ui.set_field_text(self.chrome.address_field, &text);
+            self.set_address_text(&text);
         }
         if self.wheel_frames > 0
             && let Some(view) = self.active_view()
@@ -9130,7 +9045,7 @@ impl Browser {
         self.refresh_volume_popover();
         self.ext_popup_tick();
         let width = self.logical_size().x;
-        let address = self.chrome.address_frame(&self.ui);
+        let address = self.address_frame();
         let top = self.page_rect().origin.y;
         self.find.follow(&mut self.ui, address, width, top);
         self.find.update(&mut self.ui, &mut self.engine);
@@ -9138,7 +9053,7 @@ impl Browser {
         self.palette.update(&mut self.ui);
         self.onboarding.update(&mut self.ui, &self.config);
 
-        let address = self.chrome.address_frame(&self.ui);
+        let address = self.address_frame();
         self.passwords.update(&mut self.ui, &self.config, address);
         self.update_list_sheets();
         self.update_permissions(address);
@@ -9496,39 +9411,6 @@ impl Browser {
         Ok(())
     }
 
-    /// Shows suggestions while the address field is being edited and differs from the page.
-    /// After a keystroke in the address bar: completes what was typed inline from history, the
-    /// completed part selected so the next keystroke replaces it (Backspace removes it).
-    fn autocomplete_address(&mut self) {
-        let field = self.chrome.address_field;
-        let typed = self.ui.field_text(field).unwrap_or_default().to_owned();
-        // Only while typing at the end of the text.
-        if self.ui.field_caret(field) != Some((typed.len(), None)) {
-            return;
-        }
-        if self.suggest_worker.is_some() {
-            // Looked up with the suggestions (`update_suggestions`), applied when it arrives.
-            self.completion_wanted = Some(typed);
-            return;
-        }
-        if let Some(completion) = self.store.as_ref().and_then(|s| s.autocomplete(&typed).ok().flatten()) {
-            self.apply_completion(&typed, &completion);
-        }
-    }
-
-    /// Puts the inline `completion` of `typed` into the address field, its added part selected,
-    /// if the field still holds exactly `typed` with the caret at its end.
-    fn apply_completion(&mut self, typed: &str, completion: &str) {
-        let field = self.chrome.address_field;
-        if self.ui.field_text(field) != Some(typed) || self.ui.field_caret(field) != Some((typed.len(), None))
-        {
-            return;
-        }
-        if completion.len() > typed.len() && completion.starts_with(typed) {
-            self.ui.set_field_text_selecting(field, completion, typed.len()..completion.len());
-        }
-    }
-
     /// Enter in the address field before the inline completion of `text` arrived: looked up at
     /// once, so what is opened doesn't depend on how fast the lookup was.
     fn finish_completion(&mut self, text: String) -> String {
@@ -9539,80 +9421,6 @@ impl Browser {
             Some(completion) if completion.len() > text.len() && completion.starts_with(&text) => completion,
             _ => text,
         }
-    }
-
-    /// What the user typed in the address bar, without an inline completion.
-    fn typed_address(&self) -> String {
-        let field = self.chrome.address_field;
-        let text = self.ui.field_text(field).unwrap_or_default();
-        match self.ui.field_caret(field) {
-            Some((_, Some(selection))) if selection.end == text.len() => text[..selection.start].to_owned(),
-            _ => text.to_owned(),
-        }
-    }
-
-    fn update_suggestions(&mut self) {
-        let editing = self.ui.focused() == Some(self.chrome.address_field) && !self.overview.is_open();
-        let text = self.typed_address();
-        let typed = editing && self.tabs.active().is_none_or(|t| t.url != text);
-        let answers = self.suggest_worker.as_ref().map(crate::suggest_worker::SuggestWorker::poll);
-        if !typed {
-            self.completion_wanted = None;
-            if self.suggestions.is_visible() {
-                self.suggestions.hide(&mut self.ui);
-            }
-            let current = self.tabs.active().map(|t| t.url.clone());
-            self.chrome.set_address_icon_override(&mut self.ui, None, current.as_deref(), &self.favicons);
-            return;
-        }
-        let anchor = self.chrome.address_frame(&self.ui);
-        let newest = self.suggest_generation;
-        self.suggestions.flush_pending(&mut self.ui, anchor, &self.favicons);
-        for answer in answers.unwrap_or_default().into_iter().filter(|a| a.generation == newest) {
-            let (ui, favicons) = (&mut self.ui, &self.favicons);
-            self.suggestions.set_items(ui, &answer.text, answer.items, anchor, favicons);
-            if let Some(completion) = answer.completion
-                && self.completion_wanted.as_deref() == Some(answer.text.as_str())
-            {
-                self.completion_wanted = None;
-                self.apply_completion(&answer.text, &completion);
-            }
-        }
-        let search_url = self.config.general.search_url.clone();
-        let mut asked = false;
-        if text != self.suggestions.query()
-            && let Some(worker) = &self.suggest_worker
-        {
-            self.suggest_generation += 1;
-            asked = worker.send(crate::suggest_worker::Request {
-                generation: self.suggest_generation,
-                text: text.clone(),
-                search_url: search_url.clone(),
-                now: unix_now(),
-                complete: self.completion_wanted.as_deref() == Some(text.as_str()),
-            });
-            if !asked {
-                // The worker is gone (it could not open the database): looked up here from now on.
-                self.suggest_worker = None;
-            }
-        }
-        let store = self.store.as_ref();
-        let previous = if asked { self.suggestions.items().to_vec() } else { Vec::new() };
-        self.suggestions.update(&mut self.ui, &text, anchor, &self.favicons, || {
-            if asked {
-                crate::suggestions::provisional(&text, &search_url, &previous)
-            } else {
-                suggest(&text, store, &search_url, unix_now())
-            }
-        });
-        self.suggestions.reposition(&mut self.ui, anchor);
-        let current = self.tabs.active().map(|t| t.url.clone());
-        self.chrome.set_address_icon_override(
-            &mut self.ui,
-            Some(self.suggestions.typing_icon_url()),
-            current.as_deref(),
-            &self.favicons,
-        );
     }
 
     /// Background tabs render until loaded and painted once, then get hidden (throttled).
@@ -10034,18 +9842,7 @@ fn keeps_playlist(action: Action) -> bool {
 fn chrome_allowed_while_locked(action: ChromeAction) -> bool {
     !matches!(
         action,
-        ChromeAction::Back
-            | ChromeAction::Forward
-            | ChromeAction::ReloadOrStop
-            | ChromeAction::Shield
-            | ChromeAction::EditAddress
-            | ChromeAction::PageMenu
-            | ChromeAction::Share
-            | ChromeAction::NewTab
-            | ChromeAction::MuteTab
-            | ChromeAction::MuteTabAt(_)
-            | ChromeAction::DownloadsButton
-            | ChromeAction::ExtensionsButton
+        ChromeAction::MuteTabAt(_)
             | ChromeAction::SelectTab(_)
             | ChromeAction::CloseTab(_)
             | ChromeAction::OpenBookmark(_)
@@ -10221,15 +10018,12 @@ mod tests {
         }
         // The way back to the normal tabs stays open.
         assert!(allowed_while_locked(Action::TabOverview) && allowed_while_locked(Action::ToggleSidebar));
-        for action in
-            [ChromeAction::EditAddress, ChromeAction::Shield, ChromeAction::Share, ChromeAction::SelectTab(0)]
-        {
+        for action in [ChromeAction::SelectTab(0), ChromeAction::CloseTab(0), ChromeAction::MuteTabAt(0)] {
             assert!(!chrome_allowed_while_locked(action), "{action:?}");
         }
         for action in [
             ChromeAction::SelectOtherTab(0),
             ChromeAction::ToggleTabsSection,
-            ChromeAction::Overview,
             ChromeAction::Private,
             ChromeAction::Account,
         ] {

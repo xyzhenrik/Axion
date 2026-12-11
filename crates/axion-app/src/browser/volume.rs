@@ -63,8 +63,8 @@ impl Browser {
         }
         let Some(state) = self.tab_media_state(None) else { return };
         self.close_other_popovers();
-        let anchor = self.chrome.audio_button_frame(&self.ui);
-        let anchor = if anchor.size.x > 0.0 { anchor } else { self.chrome.address_frame(&self.ui) };
+        let anchor = self.toolbar_frame("audio");
+        let anchor = if anchor.size.x > 0.0 { anchor } else { self.address_frame() };
         let width = self.logical_size().x;
         self.volume_popover.open(&mut self.ui, anchor, width, &state);
     }
@@ -87,7 +87,7 @@ impl Browser {
         if !self.config.media.tab_media_menu || self.tabs.active().is_none() {
             return;
         }
-        let speaker = self.chrome.audio_button_frame(&self.ui);
+        let speaker = self.toolbar_frame("audio");
         if !overlay && !self.chrome.is_fullscreen() && speaker.size.x > 0.0 {
             self.audio_button_clicked();
             return;

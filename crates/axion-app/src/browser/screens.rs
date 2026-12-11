@@ -10,8 +10,8 @@
 //!
 //! | Area | File | Package |
 //! |---|---|---|
-//! | toolbar (window buttons, sidebar toggle, back/forward, later the address field) | `toolbar.rs` | E1 |
-//! | tab bar | `tab_bar.rs` | E2 |
+//! | toolbar (window buttons, sidebar and tab group menu, back/forward, Shields, the address field and its suggestions, the buttons, the overflow menu; the compact tabs) | `toolbar.rs` | E1 |
+//! | separate tab bar, and the compact bar's tabs (`tab_bar::compact`) | `tab_bar.rs` | E2 |
 //! | sidebar (header today; sections later) | `sidebar.rs` | E3 |
 //! | tab overview | `overview.rs` | E4 |
 //!
@@ -55,8 +55,11 @@
 
 mod overview;
 mod sidebar;
-mod tab_bar;
-mod toolbar;
+pub(crate) mod tab_bar;
+pub(crate) mod toolbar;
+
+pub(crate) use tab_bar::Dragging;
+pub(crate) use toolbar::ToolbarUi;
 
 use axion_compositor::Rect as Frame;
 use axion_config::Action;
@@ -75,9 +78,7 @@ pub(crate) enum Msg {
     /// Runs a keymap action (`Browser::run`).
     Run(Action),
     // An area's own messages (its `Msg` has no variants until the area needs one).
-    #[expect(dead_code, reason = "the toolbar has no messages of its own yet (E1)")]
     Toolbar(toolbar::Msg),
-    #[expect(dead_code, reason = "the tab bar moves to the kit in E2")]
     TabBar(tab_bar::Msg),
     #[expect(dead_code, reason = "the sidebar has no messages of its own yet (E3)")]
     Sidebar(sidebar::Msg),
@@ -122,9 +123,10 @@ impl View {
     }
 }
 
-/// Builds every kit screen.
-fn build(ui: &mut Ui<Msg>, view: &View) {
-    toolbar::view(ui, &view.toolbar, &view.window);
+/// Builds every kit screen. The toolbar's address field edits `view.toolbar.address.text`
+/// (the browser takes it back after the frame).
+fn build(ui: &mut Ui<Msg>, view: &mut View) {
+    toolbar::view(ui, &mut view.toolbar, &view.tab_bar, &view.window);
     tab_bar::view(ui, &view.tab_bar, &view.window);
     sidebar::view(ui, &view.sidebar, &view.window);
     overview::view(ui, &view.overview, &view.window);
@@ -155,6 +157,16 @@ pub(crate) fn window_buttons(ui: &mut Ui<Msg>, window: &WindowView) {
         .on_close(Msg::Run(Action::CloseWindow))
         .on_minimize(Msg::Run(Action::MinimizeWindow))
         .on_zoom(Msg::Run(Action::ToggleMaximize));
+}
+
+/// The kit image id of a site's icon (one per site, as `Favicons` keeps them).
+fn favicon_image_id(url: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let site = if crate::favicons::is_internal(url) { "axion:" } else { url };
+    crate::url::display_host(site).hash(&mut h);
+    "favicon".hash(&mut h);
+    h.finish()
 }
 
 /// The kit's rectangle type from the compositor's (both physical px).
@@ -234,20 +246,23 @@ impl Browser {
         }
         self.kit_capture_pointer();
         for _ in 0..SETTLE_PASSES {
-            let view = View::gather(self);
+            let mut view = View::gather(self);
             if self.kit_view.as_ref() != Some(&view) {
                 self.kit.invalidate();
+                self.sync_kit_images(&view);
             }
-            let (messages, keys) = self.kit.frame(self.logical_size(), self.scale(), |ui| build(ui, &view));
+            let (messages, keys) =
+                self.kit.frame(self.logical_size(), self.scale(), |ui| build(ui, &mut view));
+            let text = view.toolbar.address.text.clone();
             self.kit_view = Some(view);
-            let width = toolbar::content_width(self.kit.ui());
-            let resized = self.chrome.set_kit_slot_width(&mut self.ui, width);
-            let handled = !messages.is_empty() || !keys.is_empty();
+            let typed = text != self.toolbar_ui.address;
+            self.address_changed(text);
+            let handled = !messages.is_empty() || !keys.is_empty() || typed;
             for msg in messages {
                 self.kit_message(msg);
             }
             self.kit_keys(keys);
-            if !resized && !handled {
+            if !handled {
                 break;
             }
             self.ui.layout();
@@ -269,9 +284,13 @@ impl Browser {
         }
     }
 
-    /// Keys no kit widget used go through the keymap, like keys anywhere else.
+    /// Keys no kit widget used go through the keymap, like keys anywhere else (↑/↓ in the
+    /// address field move its suggestions' highlight).
     fn kit_keys(&mut self, keys: Vec<Chord>) {
         for chord in keys {
+            if self.address_key_pressed(&chord) {
+                continue;
+            }
             if let Some(action) = self.keymap.action_for(&chord) {
                 if action == Action::Quit {
                     self.quit_at = Some(Instant::now());
@@ -367,6 +386,40 @@ impl Browser {
     /// The kit's cursor while it has the pointer.
     pub(super) fn kit_cursor(&self) -> Option<winit::window::CursorIcon> {
         self.kit.cursor()
+    }
+
+    /// The kit image of `url`'s site icon, when one is known (`sync_kit_images` registers it).
+    pub(super) fn kit_favicon(&self, url: &str) -> Option<u64> {
+        self.favicons.get(url).map(|_| favicon_image_id(url))
+    }
+
+    /// Registers the site icons `view` shows with the kit's compositor (again when the icons
+    /// changed).
+    fn sync_kit_images(&mut self, view: &View) {
+        let generation = self.favicons.generation();
+        if generation != self.kit_images.0 {
+            self.kit_images = (generation, std::collections::HashSet::new());
+        }
+        let urls: Vec<String> = view
+            .tab_bar
+            .tabs
+            .iter()
+            .filter(|t| t.favicon.is_some())
+            .filter_map(|t| find_tab(&self.tabs, &self.parked, t.view).map(|t| t.url.clone()))
+            .chain(view.toolbar.address.rows.iter().filter(|r| r.favicon.is_some()).map(|r| r.url.clone()))
+            .chain(self.tabs.active().map(|t| t.url.clone()))
+            .chain(self.toolbar_ui.icon_override.clone().flatten())
+            .collect();
+        for url in urls {
+            let id = favicon_image_id(&url);
+            if self.kit_images.1.contains(&id) {
+                continue;
+            }
+            if let Some((texture, _)) = self.favicons.get(&url) {
+                self.kit.set_image(id, texture);
+                self.kit_images.1.insert(id);
+            }
+        }
     }
 
     /// Capture aids (`lights-hover`, `lights-press-*`): the pointer rests on (or holds) a window
@@ -613,14 +666,10 @@ mod tests {
                 self.chrome.update(&mut self.ui);
                 self.chrome.apply_layout(&mut self.ui, &self.config, self.window);
                 self.ui.layout();
-                let view = self.view();
+                let mut view = self.view();
                 self.kit.invalidate();
-                let (messages, _) = self.kit.frame(self.window, self.scale, |ui| build(ui, &view));
+                let (messages, _) = self.kit.frame(self.window, self.scale, |ui| build(ui, &mut view));
                 out.extend(messages);
-                let width = toolbar::content_width(self.kit.ui());
-                if !self.chrome.set_kit_slot_width(&mut self.ui, width) {
-                    break;
-                }
             }
             out
         }
@@ -726,8 +775,8 @@ mod tests {
             rig.kit.pointer_left();
             let settle = Instant::now();
             while rig.kit.wants_frame() && settle.elapsed().as_secs_f32() < 3.0 {
-                let view = rig.view();
-                rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &view));
+                let mut view = rig.view();
+                rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &mut view));
                 std::thread::sleep(std::time::Duration::from_millis(8));
             }
             assert!(!rig.kit.wants_frame(), "the kit settles");

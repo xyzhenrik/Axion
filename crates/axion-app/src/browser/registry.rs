@@ -38,7 +38,7 @@ impl Browser {
         if let Some(target) = self.start_tile_target(p) {
             return Some(target);
         }
-        let hit = self.ui.hit(p)?;
+        self.ui.hit(p)?;
         let action_node = self.ui.hit_action(p);
         let action = action_node.and_then(|n| self.ui.widget(n)).and_then(|w| w.action);
         // The open extensions list: its rows.
@@ -64,18 +64,13 @@ impl Browser {
             Some(ChromeAction::Playlist) => Some(MenuTarget::Sidebar(SidebarEntry::Playlist)),
             Some(ChromeAction::Downloads) => Some(MenuTarget::Sidebar(SidebarEntry::Downloads)),
             Some(ChromeAction::Passwords) => Some(MenuTarget::Sidebar(SidebarEntry::Passwords)),
-            Some(ChromeAction::Network) => Some(MenuTarget::Network),
             Some(
                 ChromeAction::OpenPanelItem(i)
                 | ChromeAction::DeletePanelItem(i)
                 | ChromeAction::PanelButton(i, _),
             ) => self.panel_row_target(i),
-            _ => {
-                if let Some(button) = self.chrome.toolbar_button_at(&self.ui, hit) {
-                    return Some(MenuTarget::Toolbar(button));
-                }
-                (action.is_none() && self.chrome.in_bar(&self.ui, hit)).then_some(MenuTarget::ToolbarBar)
-            }
+            // The toolbar's buttons are kit widgets: they ask for their menus themselves.
+            _ => None,
         }
     }
 
@@ -130,7 +125,7 @@ impl Browser {
             }
             MenuTarget::Field(node) => {
                 let state = self.ui.field_edit_state(*node);
-                let address = *node == self.chrome.address_field;
+                let address = false;
                 facts.field = state.map(|s| context_registry::FieldFacts {
                     has_selection: s.has_selection,
                     empty: s.empty,

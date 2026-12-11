@@ -752,6 +752,7 @@ tokens! {
         separator_height: f32 = 16.0,
         separator_opacity: f32 = 0.18,
         favicon_size: f32 = 16.0,
+        favicon_radius: f32 = 3.5,
         favicon_gap: f32 = 5.0,
         /// Room at a tab's ends; the hover close button sits in the left one.
         padding_x: f32 = 6.0,
