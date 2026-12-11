@@ -7833,7 +7833,7 @@ impl Browser {
                 }
                 // Capture aids: the page menu with its zoom submenu open, a zoom step in it,
                 // and closing every popup at once (mid-animation with --lead / frame sequences).
-                "zoom-menu" => self.open_popover(PopoverKind::PageMenu),
+                "zoom-menu" | "page-menu" => self.open_popover(PopoverKind::PageMenu),
                 // Capture aid: pretends a setting waits for a restart (raises the restart notice).
                 "restart-pending" => self.restart_pending_for_test(),
                 "zoom-in" => self.menu_action(MenuAction::ZoomIn),

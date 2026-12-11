@@ -520,7 +520,7 @@ mod tests {
         }
         let panel = Ui::<ScreenMsg>::key_for("popovers/playlist");
         let anchor = Ui::<ScreenMsg>::key_for(ANCHOR);
-        assert_eq!(ui.state(panel).map(|s| s.transition), Some(Transition::MorphFrom(anchor)));
+        assert_eq!(ui.state(panel).map(|s| s.transition()), Some(Transition::MorphFrom(anchor)));
         let _ = ui.drain_messages().count();
         for pressed in [true, false] {
             ui.push_input(InputEvent::Key { chord: "Escape".parse().expect("chord"), pressed });
