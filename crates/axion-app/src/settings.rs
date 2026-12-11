@@ -100,7 +100,6 @@ pub const BACKGROUND_PREVIEW: Vec2 = Vec2::new(336.0, 210.0);
 
 /// A background as the picker shows it.
 #[derive(Clone)]
-#[allow(dead_code)] // The Settings panes E6b–d bring it back into use.
 pub struct BackgroundCard {
     /// Its file name in the backgrounds directory.
     pub name: String,
@@ -618,6 +617,8 @@ struct View {
     ui: Ui<Msg>,
     text: SharedText,
     compositor: KitCompositor,
+    /// The images handed to the compositor (start page backgrounds), by id.
+    images: HashMap<u64, wgpu::TextureView>,
     epoch: Instant,
     modifiers: Modifiers,
     /// The pointer (pt), while it is over the window.
@@ -838,6 +839,7 @@ impl SettingsWindow {
             ui,
             text,
             compositor: KitCompositor::new(device, queue),
+            images: HashMap::new(),
             epoch: Instant::now(),
             modifiers: Modifiers::default(),
             pointer: None,
@@ -986,6 +988,9 @@ impl SettingsWindow {
         }
         let mut outcomes = Vec::new();
         if wanted {
+            if v.built != data.version {
+                start_page::register_images(&mut v.compositor, &mut v.images, data);
+            }
             v.forced = false;
             v.built = data.version;
             v.last_frame = Some(now);

@@ -933,6 +933,12 @@ tokens! {
         value_width: f32 = 180.0,
         /// Width of text fields in a form row.
         field_width: f32 = 260.0,
+        /// Appearance › Liquid Glass: the live preview card (size, corner radius, the room
+        /// between its edge and the glass buttons).
+        glass_preview_width: f32 = 300.0,
+        glass_preview_height: f32 = 108.0,
+        glass_preview_radius: f32 = 10.0,
+        glass_preview_inset: f32 = 12.0,
     }
 }
 
