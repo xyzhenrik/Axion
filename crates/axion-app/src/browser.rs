@@ -995,7 +995,7 @@ impl Browser {
         let permissions = permissions::PermissionsUi::build(store.as_ref());
         let toast = Toast::build(&mut ui, chrome.bar_node());
         let find = FindBar::build(&mut ui, chrome.bar_node());
-        let palette = CommandPalette::build(&mut ui, chrome.bar_node());
+        let palette = CommandPalette::default();
         let lock_screen = LockScreen::default();
         let mut settings = SettingsWindow::new();
         settings.set_hardware(hardware_status.clone());
@@ -3568,23 +3568,17 @@ impl Browser {
         self.close_popovers();
         self.context_menus.close_for(crate::menu::MenuOwner::Account);
         self.end_address_editing();
-        let anchor = self.address_frame();
-        let width = self.logical_size().x;
-        let top = self.page_rect().origin.y;
-        self.palette.open(&mut self.ui, &self.config, &self.keymap, anchor, width, top);
-        let events = self.ui.focus(self.palette.field());
-        self.handle_ui_events(events);
+        self.palette.open(&self.config, &self.keymap);
+        self.kit_focus_after_build = Some(format!("{}/content/search", screens::palette::KEY));
+        self.kit.invalidate();
     }
 
     fn close_palette(&mut self) {
         if !self.palette.is_open() {
             return;
         }
-        self.palette.close(&mut self.ui);
-        if self.ui.focused() == Some(self.palette.field()) {
-            let events = self.ui.blur();
-            self.handle_ui_events(events);
-        }
+        self.palette.close();
+        self.kit.invalidate();
         if self.ui.focused().is_none()
             && let Some(view) = self.active_view()
         {
@@ -3592,9 +3586,9 @@ impl Browser {
         }
     }
 
-    /// Runs the palette's command at visible row `row` (the selected one for `None`).
-    fn run_palette_command(&mut self, row: Option<usize>) {
-        let Some(action) = self.palette.command_at(row).map(|c| c.action) else { return };
+    /// Runs the palette's command at `position` of its list (the selected one for `None`).
+    fn run_palette_command(&mut self, position: Option<usize>) {
+        let Some(action) = self.palette.command_at(position).map(|c| c.action) else { return };
         self.close_palette();
         self.run(action);
     }
@@ -4123,13 +4117,6 @@ impl Browser {
                         self.find_action(action);
                     }
                 }
-                UiEvent::Clicked { action, .. } if CommandPalette::row_action(action).is_some() => {
-                    self.run_palette_command(CommandPalette::row_action(action));
-                }
-                UiEvent::Submitted { node, .. } if node == self.palette.field() => {
-                    self.run_palette_command(None);
-                }
-                UiEvent::Cancelled { node } if node == self.palette.field() => self.close_palette(),
                 UiEvent::Submitted { node, .. } if node == self.find.field() => {
                     // Enter: the next match; Shift+Enter: the previous one. The field keeps
                     // the focus.
@@ -6616,10 +6603,6 @@ impl Browser {
         {
             return;
         }
-        if pressed && self.palette.is_open() && !self.palette.contains(&self.ui, p) {
-            self.close_palette();
-            return;
-        }
         if pressed
             && self.circuit_popover.is_open()
             && !self.circuit_popover.contains(&self.ui, p)
@@ -6747,10 +6730,6 @@ impl Browser {
         if pressed && self.passwords.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
             self.close_passwords();
             let _ = self.ui.blur();
-            return false;
-        }
-        if pressed && self.palette.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.close_palette();
             return false;
         }
         // Escape closes Find on Page wherever the focus is (the page after a click on it too).
@@ -6886,15 +6865,6 @@ impl Browser {
             } else {
                 self.overview_type(event);
             }
-            return false;
-        }
-
-        if pressed
-            && self.palette.is_open()
-            && let Some(Key::Named(name)) = input::key(event)
-            && (name == "Up" || name == "Down")
-        {
-            self.palette.move_selection(&mut self.ui, if name == "Up" { -1 } else { 1 });
             return false;
         }
 
@@ -8099,8 +8069,6 @@ impl Browser {
         let top = self.page_rect().origin.y;
         self.find.follow(&mut self.ui, address, width, top);
         self.find.update(&mut self.ui, &mut self.engine);
-        self.palette.follow(&mut self.ui, address, width, top);
-        self.palette.update(&mut self.ui);
         self.onboarding.update(&mut self.ui, &self.config);
 
         let address = self.address_frame();

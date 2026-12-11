@@ -715,9 +715,9 @@ tokens! {
         /// The tab group sheet's colour dots.
         color_dot: f32 = 20.0,
         color_check: f32 = 12.0,
-        /// The command palette.
-        palette_width: f32 = 560.0,
-        palette_rows: u32 = 9,
+        /// The command palette's content width and a row's height.
+        palette_width: f32 = 520.0,
+        palette_row_height: f32 = 28.0,
     }
 }
 

@@ -67,6 +67,7 @@ pub(crate) mod lock;
 pub(crate) mod menus;
 pub(crate) mod now_playing;
 pub(crate) mod overview;
+pub(crate) mod palette;
 pub(crate) mod permission;
 pub(crate) mod player;
 pub(crate) mod popovers;
@@ -102,6 +103,7 @@ pub(crate) enum Msg {
     Downloads(downloads::Msg),
     Overview(overview::Msg),
     Menu(menus::Msg),
+    Palette(palette::Msg),
     Account(account::Msg),
     Alert(alerts::Msg),
     Group(group::Msg),
@@ -141,6 +143,7 @@ pub(crate) struct View {
     pub popovers: popovers::State,
     pub downloads: downloads::State,
     pub menus: menus::State,
+    pub palette: palette::State,
     pub account: account::State,
     pub alert: alerts::State,
     pub group: group::State,
@@ -170,6 +173,7 @@ impl View {
             popovers: popovers::state(b),
             downloads: downloads::state(b),
             menus: menus::state(b),
+            palette: palette::state(b),
             account: account::state(b),
             alert: alerts::state(b),
             group: group::state(b),
@@ -208,6 +212,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     group::view(ui, &mut view.group, &view.window);
     alerts::view(ui, &view.alert, &view.window);
     account::view(ui, &mut view.account, &view.window);
+    palette::view(ui, &mut view.palette, &view.window);
     // Last: menus open over everything, sheets included.
     menus::view(ui, &view.menus, &view.window);
 }
@@ -342,6 +347,7 @@ impl Browser {
             self.history_after_kit(&view.history);
             self.group_after_kit(&view.group);
             self.account_after_kit(&view.account);
+            self.palette_after_kit(&view.palette);
             self.kit_view = Some(view);
             let typed = text != self.toolbar_ui.address;
             self.address_changed(text);
@@ -379,6 +385,7 @@ impl Browser {
             Msg::Popover(m) => self.popover_message(m),
             Msg::Downloads(m) => self.downloads_message(m),
             Msg::Menu(m) => self.menus_message(m),
+            Msg::Palette(m) => self.palette_message(m),
             Msg::Account(m) => self.account_message(m),
             Msg::Alert(m) => self.alert_message(m),
             Msg::Group(m) => self.group_message(m),
@@ -413,6 +420,15 @@ impl Browser {
                 continue;
             }
             if self.list_sheet_chord(&chord) {
+                continue;
+            }
+            if self.palette.is_open()
+                && chord.modifiers == Default::default()
+                && let axion_config::Key::Named(name) = &chord.key
+                && (name == "Up" || name == "Down")
+            {
+                self.palette.move_selection(if name == "Up" { -1 } else { 1 });
+                self.kit.invalidate();
                 continue;
             }
             if let Some(action) = self.keymap.action_for(&chord) {
@@ -815,6 +831,7 @@ mod tests {
                 popovers: popovers::State::default(),
                 downloads: downloads::State::default(),
                 menus: menus::State::default(),
+                palette: palette::State::default(),
                 account: account::State::default(),
                 alert: alerts::State::default(),
                 group: group::State::default(),
