@@ -569,7 +569,7 @@ pub enum TintMode {
     Dominant,
 }
 
-/// Weight of the chrome's icons (Phosphor's regular and bold outlines).
+/// Weight of the chrome's icons (the regular or the bold drawing).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ChromeIconWeight {

@@ -1,8 +1,8 @@
-//! Icon rasterizer. The icon set itself (Phosphor, MIT, see `THIRD_PARTY_LICENSES`) lives in
-//! `axion-icons`; here its filled outlines are drawn on demand at the exact pixel size into
-//! glyphon's atlas. Only the window buttons' own glyphs (not Phosphor) are stroked.
+//! Icon rasterizer. The icon set itself (our own artwork) lives in `axion-icons`; here its
+//! filled outlines are drawn on demand at the exact pixel size into glyphon's atlas. Only the
+//! window buttons' glyphs are stroked.
 
-use axion_icons::{CUSTOM_BOX, PHOSPHOR_BOX, Shape};
+use axion_icons::{CUSTOM_BOX, OUTLINE_BOX, Shape};
 use glyphon::{ContentType, RasterizeCustomGlyphRequest, RasterizedCustomGlyph};
 
 pub use axion_icons::{Icon, Weight as IconWeight};
@@ -128,7 +128,7 @@ pub(crate) fn rasterize(request: RasterizeCustomGlyphRequest) -> Option<Rasteriz
     };
     match icon.shape(weight) {
         Shape::Fill(glyph) => {
-            let path = skia_path(glyph.d, side as f64 / PHOSPHOR_BOX as f64)?;
+            let path = skia_path(glyph.d, side as f64 / OUTLINE_BOX as f64)?;
             let rule =
                 if glyph.even_odd { tiny_skia::FillRule::EvenOdd } else { tiny_skia::FillRule::Winding };
             pixmap.fill_path(&path, &paint, rule, transform, None);
@@ -309,7 +309,7 @@ mod tests {
             for weight in IconWeight::ALL {
                 // (box side, how far the drawing spills past the path, path data)
                 let (side, spill, d) = match icon.shape(weight) {
-                    Shape::Fill(p) => (PHOSPHOR_BOX, 0.0, p.d),
+                    Shape::Fill(p) => (OUTLINE_BOX, 0.0, p.d),
                     Shape::Stroke { d, width } => (CUSTOM_BOX, width / 2.0, d),
                     Shape::Solid { d, rounding } => (CUSTOM_BOX, rounding / 2.0, d),
                 };
