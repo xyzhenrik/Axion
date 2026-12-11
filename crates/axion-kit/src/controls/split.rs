@@ -1,11 +1,12 @@
 //! Split views: a leading pane (a sidebar), a hairline divider and the content. (WP-C6)
 //!
 //! ```ignore
-//! ui.split_view("settings", |ui| sidebar(ui, s), |ui| pane(ui, s))
+//! ui.split_view("settings", |ui| sidebar(ui, s))
+//!     .trailing(|ui| pane(ui, s))                 // the closures run one after the other
 //!     .collapsed(!s.sidebar_visible)              // slides with `motion.layout`
 //!     .grow(1.0);
-//! ui.split_view("browser", |ui| tabs(ui, s), |ui| page(ui, s))
-//!     .leading_width(s.sidebar_width)
+//! ui.split_view("browser", |ui| tabs(ui, s))
+//!     .trailing(|ui| page(ui, s))
 //!     .resizable(&mut s.sidebar_width, 180.0..=360.0);   // opt-in: drag the divider
 //! ```
 //!
@@ -38,18 +39,19 @@ pub struct SplitView<'a> {
     leading: NodeId,
     inner: NodeId,
     divider: NodeId,
+    trailing: NodeId,
     width: Option<f32>,
     collapsed: bool,
     resize: Option<(&'a mut f32, RangeInclusive<f32>)>,
 }
 
 impl<M> Ui<M> {
-    /// A split view of `leading` and `trailing`; see [`crate::controls::split`].
+    /// A split view with `leading` in the leading pane; `.trailing(..)` fills the other one.
+    /// See [`crate::controls::split`].
     pub fn split_view<'a>(
         &mut self,
         key: impl IntoKey,
         leading: impl FnOnce(&mut Ui<M>),
-        trailing: impl FnOnce(&mut Ui<M>),
     ) -> Builder<'_, M, SplitView<'a>> {
         let node = self.add_node(&key);
         let divider_width = self.theme().theme.controls.split.divider_width;
@@ -57,7 +59,7 @@ impl<M> Ui<M> {
         style.flex_direction = FlexDirection::Row;
         style.align_items = AlignItems::STRETCH;
         style.min_size.height = LengthPercentageAuto::length(0.0);
-        let (lead, inner, divider) = self.with_parent(node, |ui| {
+        let parts = self.with_parent(node, |ui| {
             let lead = ui.add_node(&"leading");
             ui.node_mut(lead).clip = true;
             let style = ui.style_mut(lead);
@@ -88,15 +90,22 @@ impl<M> Ui<M> {
             style.flex_shrink = 1.0;
             style.min_size.width = LengthPercentageAuto::length(0.0);
             style.min_size.height = LengthPercentageAuto::length(0.0);
-            ui.with_parent(content, trailing);
-            (lead, inner, divider)
+            (lead, inner, divider, content)
         });
-        let split = SplitView { leading: lead, inner, divider, width: None, collapsed: false, resize: None };
+        let (lead, inner, divider, trailing) = parts;
+        let split = SplitView { leading: lead, inner, divider, trailing, width: None, collapsed: false, resize: None };
         Builder::new(self, node, split)
     }
 }
 
 impl<'a, M> Builder<'_, M, SplitView<'a>> {
+    /// The content of the trailing pane (it takes the free width).
+    pub fn trailing(mut self, content: impl FnOnce(&mut Ui<M>)) -> Self {
+        let pane = self.widget_mut().trailing;
+        self.ui().with_parent(pane, content);
+        self
+    }
+
     /// The leading pane's width (pt); without it the pane is as wide as its content.
     pub fn leading_width(mut self, pt: f32) -> Self {
         self.widget_mut().width = Some(pt);
@@ -183,15 +192,12 @@ mod tests {
     use crate::{FrameInfo, InputEvent, KitTheme, PointerButton, Ui};
 
     fn screen(ui: &mut Ui<()>, width: &mut f32, collapsed: bool) {
-        ui.split_view(
-            "s",
-            |ui| {
-                ui.element("side").fill_height();
-            },
-            |ui| {
-                ui.element("main").grow(1.0);
-            },
-        )
+        ui.split_view("s", |ui| {
+            ui.element("side").fill_height();
+        })
+        .trailing(|ui| {
+            ui.element("main").grow(1.0);
+        })
         .resizable(width, 100.0..=200.0)
         .collapsed(collapsed)
         .width(600.0)

@@ -123,6 +123,8 @@ impl<M> Ui<M> {
             style.flex_direction = FlexDirection::Column;
             style.flex_grow = 1.0;
             style.flex_shrink = 1.0;
+            // Long titles wrap instead of pushing the controls out.
+            style.min_size.width = LengthPercentageAuto::length(0.0);
             let gap = LengthPercentage::length(tokens.label_gap);
             style.gap = taffy::Size { width: gap, height: gap };
             if !title.is_empty() {
