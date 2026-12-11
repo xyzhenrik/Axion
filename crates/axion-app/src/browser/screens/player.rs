@@ -18,16 +18,15 @@
 use axion_i18n::tr;
 use axion_kit::controls::media::MediaSize;
 use axion_kit::controls::menu::MenuPlacement;
-use axion_kit::{Align, ColorRole, Corner, Icon, Ink, Justify, KeyId, PaintOp, TextRole, Transition, Ui};
+use axion_kit::{Icon, Justify, KeyId, TextRole, Transition, Ui};
 use axion_media::format_time;
 
 use super::{Browser, Frame, Msg as ScreenMsg, WindowView};
+use crate::captions::CaptionStyle;
 use crate::player::{Control, MenuKind, MenuRow, Mode, Outcome, menu_rows, offers};
 
 /// The kit image id of the cover (one at a time).
 pub(crate) const COVER_IMAGE: u64 = 0xC0FE_2_0E9;
-/// Black, under the cover.
-const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
 /// What the player's controls send.
 #[derive(Clone, Debug, PartialEq)]
@@ -77,10 +76,10 @@ pub(crate) struct State {
     pub controls: Option<Controls>,
     /// The caption cue over the picture.
     pub cue: String,
-    /// The cover for sound without a picture shows (`COVER_IMAGE`).
-    pub cover: bool,
-    /// `media.caption_*`: font size, share of the width, margin above the bottom, box opacity.
-    pub caption_style: [f32; 4],
+    /// The cover for sound without a picture shows (`COVER_IMAGE`), this many pt square.
+    pub cover: Option<f32>,
+    /// How the captions look (`media.caption_*`), with the controls hidden.
+    pub captions: Option<CaptionStyle>,
     /// `media.progress_thickness` and `progress_hit_height`.
     pub progress: [f32; 2],
 }
@@ -129,13 +128,14 @@ pub(crate) fn state(b: &Browser) -> State {
         area: Some(model.area()),
         controls,
         cue: player.cue.clone(),
-        cover: model.cover().is_some(),
-        caption_style: [
-            media.caption_font_size,
-            media.caption_max_width.clamp(0.2, 1.0),
-            media.caption_bottom_margin,
-            media.caption_background_opacity.clamp(0.0, 1.0),
-        ],
+        cover: model.cover().map(|_| model.area().size.min_element() * media.cover_size.clamp(0.1, 1.0)),
+        captions: Some(CaptionStyle {
+            size: media.caption_font_size,
+            max_width: model.area().size.x * media.caption_max_width.clamp(0.2, 1.0),
+            bottom: media.caption_bottom_margin,
+            opacity: media.caption_background_opacity,
+            max_lines: media.caption_max_lines as usize,
+        }),
         progress: [
             media.progress_thickness.max(1.0),
             media.progress_hit_height.max(media.progress_thickness),
@@ -151,53 +151,22 @@ fn control(c: Control) -> ScreenMsg {
     ScreenMsg::Player(Msg::Control(c))
 }
 
-/// The text role closest to `size` pt.
-fn role_for(ui: &Ui<ScreenMsg>, size: f32) -> TextRole {
-    const ROLES: [TextRole; 7] = [
-        TextRole::LargeTitle,
-        TextRole::Title1,
-        TextRole::Title2,
-        TextRole::Title3,
-        TextRole::Body,
-        TextRole::Footnote,
-        TextRole::Caption1,
-    ];
-    ROLES
-        .into_iter()
-        .min_by(|a, b| {
-            let da = (ui.theme().text_style(*a).size - size).abs();
-            let db = (ui.theme().text_style(*b).size - size).abs();
-            da.total_cmp(&db)
-        })
-        .unwrap_or(TextRole::Body)
-}
-
 pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
     let Some(area) = s.area.filter(|_| s.on) else { return };
     let t = ui.theme().theme.controls.media.clone();
     let (x, y, w, h) = (area.origin.x, area.origin.y, area.size.x, area.size.y);
 
-    // Under the controls: the cover, then the captions.
-    if s.cover {
-        let side = area.size.min_element() * 0.5;
-        let ground = ui
-            .row("player-cover", |ui| {
-                let image =
-                    ui.element("image").width(side).height(side).corner(Corner::Radius(t.cover_radius));
-                let node = image.node();
-                drop(image);
-                ui.paint(node, PaintOp::Image { id: COVER_IMAGE, opacity: 1.0 });
-            })
-            .at([x, y])
-            .width(w)
-            .height(h)
-            .justify(Justify::Center);
-        let node = ground.node();
-        drop(ground);
-        ui.paint(node, PaintOp::Fill { color: Ink::Rgba(BLACK), inset: 0.0 });
+    // Under the controls: the cover, then the captions (lifted clear of the timeline while
+    // the controls show).
+    if let Some(side) = s.cover {
+        crate::captions::cover(ui, "player-cover", area, COVER_IMAGE, side);
     }
-    let lift = s.controls.as_ref().map_or(0.0, |_| t.margin + t.bar_height + t.small + 2.0 * t.gap);
-    captions(ui, s, area, lift);
+    if let Some(mut style) = s.captions {
+        if s.controls.is_some() {
+            style.bottom += t.margin + t.bar_height + t.small + 2.0 * t.gap;
+        }
+        crate::captions::caption_box(ui, "player-captions", &s.cue, area, style);
+    }
 
     let Some(c) = &s.controls else { return };
     let corner = t.corner;
@@ -376,45 +345,6 @@ fn held(ui: &mut Ui<ScreenMsg>, key: KeyId) {
     if now != was {
         send(ui, Msg::Held(now));
     }
-}
-
-/// The cue in a dark box over the bottom of the picture, `lift` pt higher while the controls
-/// show.
-fn captions(ui: &mut Ui<ScreenMsg>, s: &State, area: Frame, lift: f32) {
-    if s.cue.trim().is_empty() {
-        return;
-    }
-    let [size, share, bottom, opacity] = s.caption_style;
-    let t = ui.theme().theme.controls.media.clone();
-    let role = role_for(ui, size);
-    let width = area.size.x * share;
-    let leading = ui.theme().text_style(role).leading;
-    let lines = s.cue.lines().count().max(1) as f32;
-    let box_h = lines * leading + 2.0 * t.caption_padding;
-    let top = area.origin.y + area.size.y - bottom - lift - box_h;
-    ui.row("player-captions", |ui| {
-        let cue = ui
-            .column("cue", |ui| {
-                for (i, line) in s.cue.lines().enumerate() {
-                    ui.row(("line", i as u32), |ui| {
-                        ui.label(line).text_role(role).color(ColorRole::Label);
-                    })
-                    .justify(Justify::Center);
-                }
-            })
-            .padding_x(t.caption_padding)
-            .padding_y(t.caption_padding)
-            .max_width(width)
-            .over_media()
-            .corner(Corner::Radius(t.caption_radius))
-            .align(Align::Center);
-        let node = cue.node();
-        drop(cue);
-        ui.paint(node, PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, opacity]), inset: 0.0 });
-    })
-    .at([area.origin.x, top])
-    .width(area.size.x)
-    .justify(Justify::Center);
 }
 
 impl Browser {

@@ -2893,9 +2893,8 @@ impl Browser {
             let size = (frame.texture.width(), frame.texture.height());
             (frame.texture.create_view(&Default::default()), size)
         });
-        if let Some(pip) = &mut self.doc_pip {
-            pip.render(picture);
-        }
+        let outcomes = self.doc_pip.as_mut().map(|pip| pip.render(picture)).unwrap_or_default();
+        self.doc_pip_outcomes(outcomes);
     }
 
     /// Opens windows that need the event loop (the PiP windows).
@@ -2934,9 +2933,15 @@ impl Browser {
 
     pub fn pip_window_event(&mut self, event: WindowEvent) {
         let Some(pip) = &mut self.pip else { return };
-        let outcome = pip.window_event(event, &self.config);
+        let outcomes = pip.window_event(event, &self.config);
         self.sync_pip_size();
-        self.pip_outcome(outcome);
+        self.pip_outcomes(outcomes);
+    }
+
+    fn pip_outcomes(&mut self, outcomes: Vec<PipOutcome>) {
+        for outcome in outcomes {
+            self.pip_outcome(Some(outcome));
+        }
     }
 
     fn pip_outcome(&mut self, outcome: Option<PipOutcome>) {
@@ -3041,7 +3046,8 @@ impl Browser {
             pip.takeover = !shown;
             pip.cover = cover;
             pip.player = Some(player);
-            pip.render(picture, &self.config);
+            let outcomes = pip.render(picture, &self.config);
+            self.pip_outcomes(outcomes);
         }
         self.sync_pip_size();
     }
@@ -7913,15 +7919,15 @@ impl Browser {
                     let n: Vec<f32> = pointer.split(':').skip(1).filter_map(|v| v.parse().ok()).collect();
                     if let ([x, y], Some(pip)) = (&n[..], &mut self.pip) {
                         pip.synthetic = true;
-                        let outcome = pip.pointer_moved(Vec2::new(*x, *y), &self.config);
-                        self.pip_outcome(outcome);
+                        let outcomes = pip.pointer_moved(Vec2::new(*x, *y), &self.config);
+                        self.pip_outcomes(outcomes);
                     }
                 }
                 "pip-press" | "pip-release" => {
                     if let Some(pip) = &mut self.pip {
                         pip.synthetic = true;
-                        let outcome = pip.button(what == "pip-press", &self.config);
-                        self.pip_outcome(outcome);
+                        let outcomes = pip.button(what == "pip-press", &self.config);
+                        self.pip_outcomes(outcomes);
                     }
                 }
                 // Capture aid: start Picture in Picture for the page's main video.

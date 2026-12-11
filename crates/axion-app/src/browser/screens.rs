@@ -1080,8 +1080,14 @@ mod tests {
             area: Some(area),
             controls: shown.then_some(controls),
             cue: "A caption line under the picture".into(),
-            cover: false,
-            caption_style: [26.0, 0.8, 40.0, 0.6],
+            cover: None,
+            captions: Some(crate::captions::CaptionStyle {
+                size: 26.0,
+                max_width: area.size.x * 0.8,
+                bottom: 40.0,
+                opacity: 0.6,
+                max_lines: 3,
+            }),
             progress: [6.0, 28.0],
         };
     }
