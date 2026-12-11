@@ -31,7 +31,9 @@ use axion_anim::{Motion, MotionToken};
 use axion_icons::{Icon, Weight};
 use taffy::{AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercentage, LengthPercentageAuto};
 
-use crate::controls::common::{Interaction, glass_feedback, interaction, prominent_color, prominent_glass, wash};
+use crate::controls::common::{
+    Interaction, glass_feedback, interaction, prominent_color, prominent_glass, wash,
+};
 use crate::key::{IntoKey, KeyHasher};
 use crate::node::{Corner, Ink, Measure, NodeId, PaintOp, Role, Sense, TextAlign};
 use crate::response::{Builder, Label, Response, Widget};
@@ -195,7 +197,8 @@ impl<M> Widget<M> for Button {
         style.justify_content = JustifyContent::CENTER;
         style.flex_shrink = 0.0;
         style.size.height = Dimension::length(token.height);
-        style.gap = taffy::Size { width: LengthPercentage::length(gap), height: LengthPercentage::length(gap) };
+        style.gap =
+            taffy::Size { width: LengthPercentage::length(gap), height: LengthPercentage::length(gap) };
         if square {
             style.size.width = Dimension::length(token.height);
         } else {
@@ -251,7 +254,8 @@ impl<M> Widget<M> for Button {
             if let Some(icon) = icon {
                 let n = ui.add_auto_node("icon");
                 let s = ui.style_mut(n);
-                s.size = taffy::Size { width: Dimension::length(text.size), height: Dimension::length(text.size) };
+                s.size =
+                    taffy::Size { width: Dimension::length(text.size), height: Dimension::length(text.size) };
                 s.flex_shrink = 0.0;
                 ui.node_mut(n).role = Role::Image;
                 let weight = Weight::Regular;
@@ -280,7 +284,8 @@ pub(crate) fn bounce<M>(ui: &mut Ui<M>, node: NodeId) {
 
 fn is_return(chord: &axion_config::Chord) -> bool {
     let m = chord.modifiers;
-    !(m.ctrl || m.shift || m.alt || m.logo) && matches!(&chord.key, axion_config::Key::Named(n) if n == "Enter")
+    !(m.ctrl || m.shift || m.alt || m.logo)
+        && matches!(&chord.key, axion_config::Key::Named(n) if n == "Enter")
 }
 
 /// A text link (see [`Ui::link`]).
@@ -359,9 +364,11 @@ mod tests {
         let mut ui = ui(Scheme::Light);
         let screen = |ui: &mut Ui<Msg>| {
             ui.row("row", |ui| {
-                for (name, size) in
-                    [("mini", ControlSize::Mini), ("large", ControlSize::Large), ("xl", ControlSize::ExtraLarge)]
-                {
+                for (name, size) in [
+                    ("mini", ControlSize::Mini),
+                    ("large", ControlSize::Large),
+                    ("xl", ControlSize::ExtraLarge),
+                ] {
                     ui.button(name).label("Button").size(size);
                 }
                 ui.button("medium").label("Button");
@@ -440,7 +447,11 @@ mod tests {
         let mut ui = ui(Scheme::Light);
         let screen = |ui: &mut Ui<Msg>| {
             ui.row("r", |ui| {
-                ui.button("g").label("Glass").size(ControlSize::ExtraLarge).glass(Level::CHROME).on_click(Msg::Ok);
+                ui.button("g")
+                    .label("Glass")
+                    .size(ControlSize::ExtraLarge)
+                    .glass(Level::CHROME)
+                    .on_click(Msg::Ok);
             });
         };
         ui.frame(info(0.0), screen);

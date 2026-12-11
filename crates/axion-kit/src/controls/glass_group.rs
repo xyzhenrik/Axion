@@ -21,7 +21,9 @@
 //! `toolbar_cell_width`) and `controls.toolbar`.
 
 use axion_icons::{Icon, Weight};
-use taffy::{AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercentage, LengthPercentageAuto, Position};
+use taffy::{
+    AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercentage, LengthPercentageAuto, Position,
+};
 
 use crate::controls::button::bounce;
 use crate::controls::common::{interaction, prominent_glass, wash};
@@ -47,7 +49,11 @@ pub struct ToolbarButton {
 
 impl<M> Ui<M> {
     /// A glass capsule whose toolbar buttons share it.
-    pub fn glass_group(&mut self, key: impl IntoKey, cells: impl FnOnce(&mut Ui<M>)) -> Builder<'_, M, GlassGroup> {
+    pub fn glass_group(
+        &mut self,
+        key: impl IntoKey,
+        cells: impl FnOnce(&mut Ui<M>),
+    ) -> Builder<'_, M, GlassGroup> {
         let node = self.add_node(&key);
         let height = self.theme().layout.capsule_height;
         let n = self.node_mut(node);
@@ -128,7 +134,8 @@ impl<M> Widget<M> for GlassGroup {
                     style.position = Position::Absolute;
                     style.inset.left = LengthPercentageAuto::length(-0.5 * width);
                     style.inset.top = LengthPercentageAuto::length(inset);
-                    style.size = taffy::Size { width: Dimension::length(width), height: Dimension::length(height) };
+                    style.size =
+                        taffy::Size { width: Dimension::length(width), height: Dimension::length(height) };
                     let color = crate::node::Ink::from(ColorRole::Separator).opacity(1.0 - wash);
                     ui.paint(d, PaintOp::Fill { color, inset: 0.0 });
                 });
@@ -217,7 +224,13 @@ impl<M> Widget<M> for ToolbarButton {
             }
             if let Some(text) = label {
                 let n = ui.add_auto_node("label");
-                let widget = Label { text, role: TextRole::Body, color: ink, emphasized: false, align: TextAlign::Center };
+                let widget = Label {
+                    text,
+                    role: TextRole::Body,
+                    color: ink,
+                    emphasized: false,
+                    align: TextAlign::Center,
+                };
                 drop(Builder::new(ui, n, widget));
             }
         });

@@ -158,7 +158,8 @@ enum Which {
     Zoom,
 }
 
-const NAMES: [(&str, Which); 3] = [("close", Which::Close), ("minimize", Which::Minimize), ("zoom", Which::Zoom)];
+const NAMES: [(&str, Which); 3] =
+    [("close", Which::Close), ("minimize", Which::Minimize), ("zoom", Which::Zoom)];
 
 fn absolute<M>(ui: &mut Ui<M>, node: NodeId, inset: f32, side: f32) {
     let style = ui.style_mut(node);
@@ -174,8 +175,10 @@ impl<M> Widget<M> for WindowButtons<M> {
         let layout = &theme.layout;
         let tokens = theme.theme.controls.window_buttons.clone();
         let adwaita = self.look == WindowButtonStyle::Adwaita;
-        let diameter = if adwaita { theme.theme.controls.sizes.medium.height } else { layout.traffic_light_size };
-        let (gap, ring, glyph_share) = (layout.traffic_light_gap, layout.traffic_light_ring, layout.traffic_light_glyph);
+        let diameter =
+            if adwaita { theme.theme.controls.sizes.medium.height } else { layout.traffic_light_size };
+        let (gap, ring, glyph_share) =
+            (layout.traffic_light_gap, layout.traffic_light_ring, layout.traffic_light_glyph);
         let center = [layout.traffic_light_center_x, layout.traffic_light_center_y];
         let inactive = rgba(theme.theme.colors.window_button_inactive);
         let washes = (theme.theme.controls.toolbar.hover_fill, theme.theme.controls.toolbar.press_fill);
@@ -184,7 +187,8 @@ impl<M> Widget<M> for WindowButtons<M> {
         style.flex_direction = FlexDirection::Row;
         style.align_items = AlignItems::CENTER;
         style.flex_shrink = 0.0;
-        style.gap = taffy::Size { width: LengthPercentage::length(gap), height: LengthPercentage::length(gap) };
+        style.gap =
+            taffy::Size { width: LengthPercentage::length(gap), height: LengthPercentage::length(gap) };
         if self.pinned {
             let half = 0.5 * diameter;
             ui.node_mut(node).floating = Some([center[0] - half, center[1] - half]);
@@ -204,7 +208,8 @@ impl<M> Widget<M> for WindowButtons<M> {
             n.role = Role::Button;
             n.corner = Corner::Circle;
             let style = ui.style_mut(disc);
-            style.size = taffy::Size { width: Dimension::length(diameter), height: Dimension::length(diameter) };
+            style.size =
+                taffy::Size { width: Dimension::length(diameter), height: Dimension::length(diameter) };
             style.flex_shrink = 0.0;
             let state = interaction(ui, disc);
 
@@ -268,7 +273,10 @@ impl<M> Widget<M> for WindowButtons<M> {
                         absolute(ui, light, 0.0, face_side);
                         ui.node_mut(light).corner = Corner::Circle;
                         let color = Ink::Rgba(mix(base, white, depth));
-                        ui.paint(light, PaintOp::Shadow { offset_y: -0.5 * face_side, blur: face_side, color });
+                        ui.paint(
+                            light,
+                            PaintOp::Shadow { offset_y: -0.5 * face_side, blur: face_side, color },
+                        );
                     });
                 }
                 if group.hover > 0.0 {
@@ -304,7 +312,11 @@ mod tests {
     }
 
     fn lights(ui: &mut Ui<Msg>) {
-        ui.window_buttons("lights").on_close(Msg::Close).on_minimize(Msg::Minimize).on_zoom(Msg::Zoom).pinned();
+        ui.window_buttons("lights")
+            .on_close(Msg::Close)
+            .on_minimize(Msg::Minimize)
+            .on_zoom(Msg::Zoom)
+            .pinned();
     }
 
     fn key(path: &str) -> crate::KeyId {
