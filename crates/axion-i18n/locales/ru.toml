@@ -1228,9 +1228,6 @@
 "Search for “{query}”" = "Искать “{query}”"
 
 # crates/axion-app/src/tab_search.rs
-"No matching tabs or history." = "Нет подходящих вкладок или истории."
-"Open Tab" = "Открыть вкладку"
-"Recently Closed" = "Недавно закрытые"
 
 # crates/axion-app/src/tabs.rs
 "Blue" = "Синий"

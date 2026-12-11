@@ -747,9 +747,7 @@ impl Browser {
         }
         self.close_popups();
         self.close_popover(PopoverKind::Playlist);
-        if self.overview.is_open() {
-            self.close_overview(self.tabs.active_index());
-        }
+        self.close_overview_instantly();
         if self.settings.is_open() {
             self.close_settings();
         }

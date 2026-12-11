@@ -1,4 +1,4 @@
-//! The browser's side of tab groups (named, coloured runs of tabs), tab search and the tabs'
+//! The browser's side of tab groups (named, coloured runs of tabs) and the tabs'
 //! speakers: what their menus, sheets and clicks do. The model is in `crate::tabs`, the rows
 //! in `crate::chrome`.
 
@@ -7,7 +7,6 @@ use std::collections::HashSet;
 use super::*;
 use crate::context_menu::{GroupChoice, GroupCommand, tab_group_items};
 use crate::group_sheet::{GroupSheetAction, GroupSheetPurpose};
-use crate::tab_search::{ResultKind, SearchResult, search};
 use crate::tabs::GroupColor;
 
 /// The site-settings key of a muted site.
@@ -351,82 +350,6 @@ impl Browser {
                 tab.site_muted = false;
             }
             self.engine.set_audio_muted(view, false);
-        }
-    }
-
-    // ---- tab search ----
-
-    pub(super) fn toggle_tab_search(&mut self) {
-        if self.tab_search.is_open() {
-            self.tab_search.close(&mut self.ui);
-            return;
-        }
-        self.close_popovers();
-        self.account_menu.close(&mut self.ui);
-        self.context_menus.close(&mut self.ui);
-        self.close_find();
-        self.end_address_editing();
-        let events = self.tab_search.open(&mut self.ui);
-        self.handle_ui_events(events);
-        self.tab_search_query = None;
-        self.refresh_tab_search();
-    }
-
-    /// Searches again when the field changed. Call every frame.
-    pub(super) fn poll_tab_search(&mut self) {
-        if !self.tab_search.is_open() {
-            return;
-        }
-        let query = self.tab_search.query(&self.ui);
-        if self.tab_search_query.as_deref() != Some(query.as_str()) {
-            self.refresh_tab_search();
-        }
-    }
-
-    fn refresh_tab_search(&mut self) {
-        let query = self.tab_search.query(&self.ui);
-        // Private browsing searches its own tabs only: no history, no closed tabs of the
-        // normal ones.
-        let private = self.private_mode;
-        let closed: Vec<(String, String)> = if private {
-            Vec::new()
-        } else {
-            self.tabs.recently_closed().map(|(u, t)| (u.to_owned(), t.to_owned())).collect()
-        };
-        let store = if private { None } else { self.store.as_ref() };
-        let limit = self.config.tabs.tab_search_history_results as usize;
-        let results = search(&query, &[(&self.tabs, private)], &closed, store, limit, unix_now());
-        self.tab_search.set_results(&mut self.ui, results, &self.favicons);
-        self.tab_search_query = Some(query);
-    }
-
-    /// Opens a search result: switches to the tab, or opens the page in a new tab.
-    pub(super) fn open_search_result(&mut self, result: SearchResult) {
-        self.tab_search.close(&mut self.ui);
-        match result.kind {
-            ResultKind::Tab { view, private } => {
-                self.show_group(private);
-                self.show_view(view);
-            }
-            ResultKind::Closed | ResultKind::History => {
-                if result.kind == ResultKind::Closed {
-                    self.group_mut(false).forget_closed(&result.url);
-                }
-                if let Err(e) = self.open_tab(&result.url, true) {
-                    tracing::error!("opening a new tab failed: {e:#}");
-                }
-            }
-        }
-    }
-
-    /// The selected result was chosen (Enter), or row `row` clicked.
-    pub(super) fn choose_search_result(&mut self, row: Option<usize>) {
-        let result = match row {
-            Some(row) => self.tab_search.result(row).cloned(),
-            None => self.tab_search.selected().cloned(),
-        };
-        if let Some(result) = result {
-            self.open_search_result(result);
         }
     }
 

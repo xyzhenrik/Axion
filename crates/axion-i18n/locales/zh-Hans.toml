@@ -1228,9 +1228,6 @@
 "Search for “{query}”" = "搜索“{query}”"
 
 # crates/axion-app/src/tab_search.rs
-"No matching tabs or history." = "没有匹配的标签页或历史记录。"
-"Open Tab" = "打开标签页"
-"Recently Closed" = "最近关闭"
 
 # crates/axion-app/src/tabs.rs
 "Blue" = "蓝色"

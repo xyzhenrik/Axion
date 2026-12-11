@@ -14,6 +14,8 @@ const WIDTH: f32 = 260.0;
 /// The theme discs (pt) and the room for the ring around the chosen one.
 const DISC: f32 = 30.0;
 const RING: f32 = 3.0;
+/// The corner of a theme tile (disc and name) under the pointer.
+const TILE_RADIUS: f32 = 6.0;
 const FONTS: [(&str, ReaderFont); 3] = [
     (tr_mark("Serif"), ReaderFont::Serif),
     (tr_mark("Sans"), ReaderFont::Sans),
@@ -170,7 +172,7 @@ fn theme_disc(ui: &mut Ui<ScreenMsg>, i: u32, name: &str, theme: ReaderTheme, ch
         .gap(4.0)
         .align(Align::Center)
         .sense(Sense::CLICK)
-        .corner(Corner::Radius(6.0))
+        .corner(Corner::Radius(TILE_RADIUS))
         .response();
     if r.clicked() {
         ui.send(ScreenMsg::Popover(Msg::Reader(Action::Theme(theme))));

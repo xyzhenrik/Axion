@@ -53,7 +53,7 @@
 //! - **Frames.** The kit builds only when input arrived, an animation runs, a timer is due, the
 //!   theme changed or a `State` changed; an unchanged kit adds no frames.
 
-mod overview;
+pub(crate) mod overview;
 pub(crate) mod popovers;
 mod sidebar;
 pub(crate) mod tab_bar;
@@ -83,8 +83,12 @@ pub(crate) enum Msg {
     TabBar(tab_bar::Msg),
     Sidebar(sidebar::Msg),
     Popover(popovers::Msg),
-    #[expect(dead_code, reason = "the overview moves to the kit in E4")]
     Overview(overview::Msg),
+}
+
+/// A plain Escape.
+fn escape() -> Chord {
+    Chord { modifiers: Default::default(), key: axion_config::Key::Named("Escape".into()) }
 }
 
 /// The window, as every area may need it.
@@ -135,7 +139,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     toolbar::view(ui, &mut view.toolbar, &view.tab_bar, &view.window);
     tab_bar::view(ui, &view.tab_bar, &view.window);
     sidebar::view(ui, &view.sidebar, &view.window);
-    overview::view(ui, &view.overview, &view.window);
+    overview::view(ui, &mut view.overview, &view.window);
     // After the toolbar: the popovers grow out of its buttons.
     popovers::view(ui, &view.popovers, &view.window);
 }
@@ -253,6 +257,7 @@ impl Browser {
             self.kit.window_focused(active);
         }
         self.kit_capture_pointer();
+        self.sync_overview_images();
         for _ in 0..SETTLE_PASSES {
             let mut view = View::gather(self);
             if self.kit_view.as_ref() != Some(&view) {
@@ -262,12 +267,16 @@ impl Browser {
             let (messages, keys) =
                 self.kit.frame(self.logical_size(), self.scale(), |ui| build(ui, &mut view));
             let text = view.toolbar.address.text.clone();
+            let query = view.overview.query.clone();
             self.kit_view = Some(view);
             let typed = text != self.toolbar_ui.address;
             self.address_changed(text);
+            let searched = self.overview_query_changed(query);
+            // The zoom back into the page ends the overview; its field and scroll settle.
+            let zoomed = self.overview_after_kit();
             // The sidebar's spring moves the old layout (laid out again inside).
             let slid = self.sidebar_after_kit();
-            let handled = !messages.is_empty() || !keys.is_empty() || typed;
+            let handled = !messages.is_empty() || !keys.is_empty() || typed || searched || zoomed;
             for msg in messages {
                 self.kit_message(msg);
             }
@@ -301,6 +310,9 @@ impl Browser {
     fn kit_keys(&mut self, keys: Vec<Chord>) {
         for chord in keys {
             if self.address_key_pressed(&chord) {
+                continue;
+            }
+            if chord == escape() && self.overview_escape() {
                 continue;
             }
             if let Some(action) = self.keymap.action_for(&chord) {
@@ -574,6 +586,8 @@ mod tests {
         history: (bool, bool),
         /// An old popover above the kit, over the toolbar's left end (pt).
         popover: Option<Frame>,
+        /// The tab overview's state (shown when `shown`).
+        overview: overview::State,
     }
 
     impl Rig {
@@ -625,6 +639,7 @@ mod tests {
                 page_frames: 0,
                 history: (true, false),
                 popover: None,
+                overview: overview::State::default(),
             };
             rig.paint_page(0);
             Some(rig)
@@ -670,7 +685,7 @@ mod tests {
                 toolbar: toolbar::State::new(&self.chrome, &self.ui, &self.config, self.history),
                 tab_bar: tab_bar::State::default(),
                 sidebar: sidebar::State::new(&self.chrome, &self.ui, &self.config),
-                overview: overview::State::default(),
+                overview: self.overview.clone(),
                 popovers: popovers::State::default(),
                 icons: 0,
             }
@@ -808,6 +823,163 @@ mod tests {
             }
             assert_eq!(rig.kit.version(), version);
         }
+    }
+
+    /// An overview of `tabs` cards over the page's place: every third without a picture (the
+    /// placeholder), the fake page's frame as the others' thumbnails.
+    fn overview_rig(rig: &mut Rig, tabs: usize, dark_query: Option<&str>) {
+        const THUMB: u64 = 0x7E57;
+        rig.kit.set_image(THUMB, rig.page_view.clone(), false);
+        let area = rig.chrome.page_rect(&rig.config, rig.window);
+        let cards = (0..tabs)
+            .map(|i| overview::Card {
+                view: axion_engine::ViewId(i as u32 + 1),
+                title: format!("Tab {} — a page with a fairly long title", i + 1),
+                icon: None,
+                image: (i % 3 != 2).then_some(THUMB),
+                blank: i % 7 == 6,
+                active: i == 0,
+            })
+            .collect();
+        rig.overview = overview::State {
+            shown: true,
+            open: true,
+            area,
+            title: format!("{tabs} Tabs"),
+            color: None,
+            query: dark_query.unwrap_or_default().to_owned(),
+            cards,
+            others: Vec::new(),
+            focus: Some(axion_engine::ViewId(1)),
+            from_plus: false,
+            aspect: area.size.x / area.size.y,
+            middle_click_closes: true,
+        };
+    }
+
+    /// Runs the kit until its animations settle (at most 3 s).
+    fn settle(rig: &mut Rig) {
+        let start = Instant::now();
+        loop {
+            let mut view = rig.view();
+            rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &mut view));
+            if !rig.kit.wants_frame() || start.elapsed().as_secs_f32() > 3.0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    }
+
+    /// The overview fills the page's place with cards (3, 12 and 40 tabs, light and dark;
+    /// `AXION_KIT_HOST_CAPTURE=DIR` keeps the frames); a click on a card selects its tab, on
+    /// the "+" tile makes a new one.
+    #[test]
+    fn the_overview_shows_cards_and_selects_them() {
+        for dark in [false, true] {
+            for tabs in [3usize, 12, 40] {
+                let Some(mut rig) = Rig::new(dark, false, Vec2::new(1440.0, 900.0), 2.0) else {
+                    eprintln!("no GPU: skipped");
+                    return;
+                };
+                overview_rig(&mut rig, tabs, None);
+                rig.layout();
+                settle(&mut rig);
+                rig.layout();
+                rig.draw();
+                let scheme = if dark { "dark" } else { "light" };
+                rig.save(&format!("overview-{tabs}-{scheme}.png"));
+                // The ground is the window's colour, not the page's bands.
+                let area = rig.overview.area;
+                let [r, g, b, _] = rig.pixel(area.origin + Vec2::new(4.0, area.size.y - 4.0));
+                assert!(r.abs_diff(g) < 8 && g.abs_diff(b) < 8, "{scheme}: grey ground, got {r} {g} {b}");
+                let paths = rig.kit.ui().key_paths();
+                let card = paths
+                    .iter()
+                    .find(|p| p.ends_with("/card-1"))
+                    .unwrap_or_else(|| panic!("no card in {paths:?}"))
+                    .clone();
+                let at = rig.centre(&card);
+                rig.kit.pointer_moved(at, true);
+                assert!(rig.kit.button(axion_kit::PointerButton::Primary, true, at, true));
+                assert!(rig.kit.button(axion_kit::PointerButton::Primary, false, at, true));
+                let messages = rig.layout();
+                assert!(
+                    messages.contains(&Msg::Overview(overview::Msg::Select(axion_engine::ViewId(1)))),
+                    "{messages:?}"
+                );
+                if tabs == 3 {
+                    // Hovered: the close button shows at the strip's left.
+                    settle(&mut rig);
+                    rig.layout();
+                    rig.draw();
+                    rig.save(&format!("overview-hover-{scheme}.png"));
+                    let close = format!("{card}/strip/close");
+                    let at = rig.centre(&close);
+                    rig.kit.pointer_moved(at, true);
+                    assert!(rig.kit.button(axion_kit::PointerButton::Primary, true, at, true));
+                    assert!(rig.kit.button(axion_kit::PointerButton::Primary, false, at, true));
+                    let messages = rig.layout();
+                    let closed = Msg::Overview(overview::Msg::Close(axion_engine::ViewId(1)));
+                    assert!(messages.contains(&closed), "{messages:?}");
+                    let plus = paths
+                        .iter()
+                        .find(|p| p.starts_with("overview/") && p.ends_with("/new-tab"))
+                        .expect("a + tile")
+                        .clone();
+                    let at = rig.centre(&plus);
+                    rig.kit.pointer_moved(at, true);
+                    assert!(rig.kit.button(axion_kit::PointerButton::Primary, true, at, true));
+                    assert!(rig.kit.button(axion_kit::PointerButton::Primary, false, at, true));
+                    let messages = rig.layout();
+                    assert!(messages.contains(&Msg::Overview(overview::Msg::NewTab)), "{messages:?}");
+                }
+            }
+        }
+    }
+
+    /// The overview's zoom with 24 tabs (plan §8 scene 4): the page shrinking into its card and
+    /// growing back, frame after frame. `AXION_GPU=low cargo test -p axion-app --release
+    /// bench_overview_zoom -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a bench"]
+    fn bench_overview_zoom() {
+        let frames: u32 =
+            std::env::var("AXION_KIT_HOST_BENCH").ok().and_then(|n| n.parse().ok()).unwrap_or(240);
+        let Some(mut rig) = Rig::new(false, true, Vec2::new(1280.0, 720.0), 2.0) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        overview_rig(&mut rig, 24, None);
+        rig.overview.open = false;
+        rig.layout();
+        rig.draw();
+        let mut ms = Vec::with_capacity(frames as usize);
+        let mut zooming = 0;
+        for _ in 0..frames {
+            if !rig.kit.wants_frame() {
+                rig.overview.open = !rig.overview.open;
+                rig.kit.invalidate();
+            }
+            let _ = rig.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            let started = Instant::now();
+            let mut view = rig.view();
+            rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &mut view));
+            rig.draw();
+            let _ = rig.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            ms.push(started.elapsed().as_secs_f64() * 1e3);
+            zooming += usize::from(rig.kit.wants_frame());
+        }
+        ms.sort_by(f64::total_cmp);
+        println!(
+            "overview zoom, 24 tabs, at {}x{} px on {}: p50 {:.3} ms p99 {:.3} ms ({zooming} of {} frames \
+             mid-zoom; build + layout + compose + present, waited per frame)",
+            rig.output.width(),
+            rig.output.height(),
+            rig.gpu.name(),
+            ms[ms.len() / 2],
+            ms[(ms.len() - 1) * 99 / 100],
+            ms.len()
+        );
     }
 
     /// Times frames of a playing page: the old compositor alone (as before the kit) against the

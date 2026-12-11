@@ -1228,9 +1228,6 @@
 "Search for “{query}”" = "Rechercher “{query}”"
 
 # crates/axion-app/src/tab_search.rs
-"No matching tabs or history." = "Aucun onglet ni historique correspondant."
-"Open Tab" = "Ouvrir l’onglet"
-"Recently Closed" = "Fermés récemment"
 
 # crates/axion-app/src/tabs.rs
 "Blue" = "Bleu"

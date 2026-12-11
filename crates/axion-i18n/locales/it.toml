@@ -1228,9 +1228,6 @@
 "Search for “{query}”" = "Cerca “{query}”"
 
 # crates/axion-app/src/tab_search.rs
-"No matching tabs or history." = "Nessuna scheda o cronologia corrispondente."
-"Open Tab" = "Apri scheda"
-"Recently Closed" = "Chiuse di recente"
 
 # crates/axion-app/src/tabs.rs
 "Blue" = "Blu"

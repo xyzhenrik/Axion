@@ -54,7 +54,6 @@ use crate::menu::{ACCOUNT_MENU_BASE, MAX_ITEMS, Menu, MenuAction, MenuClick, Men
 use crate::mpris::{Mpris, MprisCommand, Track};
 use crate::now_playing::{Art, ArtStore, first_web_url};
 use crate::onboarding::Onboarding;
-use crate::overview::{Overview, OverviewAction};
 use crate::page_color::{PageTint, TintParams, lightness};
 use crate::palette::CommandPalette;
 use crate::passwords::{Outcome as PasswordsOutcome, Passwords};
@@ -76,7 +75,6 @@ use crate::screenshot::{Phase as ShotPhase, ShotTool};
 use crate::settings::{AccountInfo, Category, Outcome, Picker, SettingsAction, SettingsSheet};
 use crate::shields::ShieldsState;
 use crate::suggestions::SuggestionList;
-use crate::tab_search::TabSearch;
 use crate::tabdrag::{TabDrag, Target};
 use crate::tabs::{Tab, Tabs};
 use crate::toast::Toast;
@@ -307,7 +305,8 @@ pub struct Browser {
     engine: CefEngine,
     ui: Ui,
     chrome: Chrome,
-    overview: Overview,
+    /// The tab overview (`screens::overview`).
+    overview: screens::overview::Overview,
     suggestions: SuggestionList,
     shields: ShieldsState,
     /// The toolbar's popovers on the kit (`screens::popovers`): which one is open.
@@ -477,8 +476,6 @@ pub struct Browser {
     store: Option<axion_store::Store>,
     /// Sites' remembered page zoom (see `zoom`).
     site_zoom: SiteZoom,
-    /// Search text the overview's cards were last built for.
-    overview_query: String,
     last_frame: Instant,
     tabs: Tabs,
     /// The other tab group (normal tabs while in private mode, and vice versa).
@@ -489,13 +486,10 @@ pub struct Browser {
     account_id: String,
     account_menu: Menu,
     add_account: AddAccountSheet,
-    /// The sheet that names a tab group, and tab search (Ctrl+Shift+A).
+    /// The sheet that names a tab group.
     group_sheet: GroupSheet,
     /// Page dialogs, certificate errors, HTTPS-first and the page info popover.
     dialogs: dialogs::DialogsUi,
-    tab_search: TabSearch,
-    /// What tab search last searched for (`None`: not yet).
-    tab_search_query: Option<String>,
     /// Sites muted by "Mute Site" (hosts).
     muted_sites: std::collections::HashSet<String>,
     /// What the preference pages hand to the engine (sites' own choices, languages, fonts...).
@@ -540,8 +534,6 @@ pub struct Browser {
     /// The bookmarks bar's bookmarks (id, url, title), reloaded when `bookmarks_changed`.
     bar_bookmarks: Vec<(i64, String, String)>,
     bookmarks_changed: bool,
-    /// What the overview lists while private tabs are locked: nothing.
-    no_tabs: Tabs,
     config: Config,
     keymap: Keymap,
     paths: ConfigPaths,
@@ -1060,15 +1052,12 @@ impl Browser {
             Arc::new(crate::network::NetworkPages),
             reading.engine_pages(),
         ]))));
-        // Built after the chrome so it draws above it.
-        let overview = Overview::build(&mut ui);
         let playlist = crate::playlist::Playlist::new(&profile);
         let playlist_ui = playlist::PlaylistUi::build(&mut ui, &config, device.clone(), queue.clone());
         let start_ui = start::StartUi::build(&mut ui, &config, device.clone(), queue.clone());
         let add_account = AddAccountSheet::build(&mut ui);
         let group_sheet = GroupSheet::build(&mut ui);
         let dialogs = dialogs::DialogsUi::build(&mut ui, https_state.clone(), options.waker.clone());
-        let tab_search = TabSearch::build(&mut ui);
         let onboarding = Onboarding::build(&mut ui);
         // Above Settings (and the other sheets), below the alert.
         let dropdown = Dropdown::build(&mut ui);
@@ -1133,7 +1122,7 @@ impl Browser {
             engine,
             ui,
             chrome,
-            overview,
+            overview: Default::default(),
             suggestions,
             shields,
             popovers: screens::popovers::PopoverUi::default(),
@@ -1240,7 +1229,6 @@ impl Browser {
             favicons,
             downloads,
             importer: Importer::new(store_path, Some(profile.join("favicons"))),
-            overview_query: String::new(),
             last_frame: Instant::now(),
             window_tint: None,
             page_colors: PageTint::new(dark),
@@ -1257,8 +1245,6 @@ impl Browser {
             add_account,
             group_sheet,
             dialogs,
-            tab_search,
-            tab_search_query: None,
             muted_sites,
             site_prefs: Default::default(),
             context_group: None,
@@ -1283,7 +1269,6 @@ impl Browser {
             copy_image: None,
             bar_bookmarks: Vec::new(),
             bookmarks_changed: true,
-            no_tabs: Tabs::default(),
             config,
             keymap,
             paths,
@@ -1442,8 +1427,6 @@ impl Browser {
         self.toolbar_ui.extensions = self.config.extensions.enabled;
         self.ui.set_viewport(size, self.scale());
         self.chrome.apply_layout(&mut self.ui, &self.config, size);
-        let tabs = if self.is_locked() { &self.no_tabs } else { &self.tabs };
-        self.overview.resize(&mut self.ui, tabs, &self.favicons, size);
         self.update_lock();
         if self.settings.is_open() {
             self.settings.resize(&mut self.ui, size);
@@ -1823,14 +1806,9 @@ impl Browser {
                 }
             }
             Action::ToggleFullscreen => self.set_presentation(!self.chrome.presentation()),
-            Action::SearchTabs => self.toggle_tab_search(),
-            Action::TabOverview => {
-                if self.overview.is_open() {
-                    self.close_overview(self.tabs.active_index());
-                } else {
-                    self.open_overview();
-                }
-            }
+            // Safari's tab search is the overview's Search Tabs field.
+            Action::SearchTabs => self.open_overview(),
+            Action::TabOverview => self.toggle_overview(),
             Action::OpenSettings => {
                 if self.settings.is_open() {
                     self.close_settings();
@@ -2275,10 +2253,7 @@ impl Browser {
             return;
         }
         if self.private_mode {
-            if self.overview.is_open() {
-                let events = self.overview.close_instantly(&mut self.ui);
-                self.handle_ui_events(events);
-            }
+            self.close_overview_instantly();
             self.close_popups();
             self.tab_drag.cancel(&mut self.ui);
         }
@@ -3510,11 +3485,6 @@ impl Browser {
                 self.lock_screen.close_alert(&mut self.ui);
                 self.tabs_changed = true;
                 self.update_lock();
-                if self.overview.is_open() {
-                    // Unlocked inside the overview: the private tabs' cards replace the note.
-                    self.sync_overview_mode();
-                    self.rebuild_overview();
-                }
                 if let Some((view, index)) = self.pending_move.take()
                     && let Some(from) = self.group(false).index_of(view)
                 {
@@ -3530,117 +3500,6 @@ impl Browser {
                 self.lock_screen.show_error(&mut self.ui, &crate::passwords::describe(&e));
             }
         }
-    }
-
-    /// Rebuilds the overview's cards. It lists none while private tabs are shown and locked
-    /// (it still switches to the normal tabs).
-    fn rebuild_overview(&mut self) {
-        let tabs = if self.is_locked() { &self.no_tabs } else { &self.tabs };
-        self.overview.rebuild(&mut self.ui, tabs, &self.favicons);
-    }
-
-    fn open_overview(&mut self) {
-        self.close_playlist();
-        if let Some(view) = self.active_view() {
-            self.engine.set_focus(view, false);
-        }
-        self.end_address_editing();
-        let window = self.logical_size();
-        let tabs = if self.is_locked() { &self.no_tabs } else { &self.tabs };
-        let events = self.overview.open(&mut self.ui, tabs, &self.favicons, window);
-        self.overview_query.clear();
-        self.handle_ui_events(events);
-        self.sync_overview_mode();
-    }
-
-    /// Closes the overview into tab `index`, which becomes the active tab.
-    fn close_overview(&mut self, index: usize) {
-        if self.is_locked() {
-            // No page zooms out of it: the lock screen is there.
-            let events = self.overview.close_instantly(&mut self.ui);
-            self.handle_ui_events(events);
-            return;
-        }
-        let index = if self.tabs.is_empty() {
-            // The last tab was closed in the overview; leaving it asks for a new one.
-            let home = self.config.general.effective_homepage().to_owned();
-            if let Err(e) = self.open_tab(&home, true) {
-                tracing::error!("opening a new tab failed: {e:#}");
-            }
-            self.tabs.active_index()
-        } else {
-            index
-        };
-        self.select_tab(index);
-        let events = self.overview.close(&mut self.ui);
-        self.handle_ui_events(events);
-        if let Some(view) = self.active_view() {
-            self.engine.set_focus(view, true);
-        }
-    }
-
-    fn overview_action(&mut self, action: OverviewAction) {
-        match action {
-            OverviewAction::Select(i) => self.close_overview(i),
-            OverviewAction::Done => self.close_overview(self.tabs.active_index()),
-            OverviewAction::Close(i) if !self.is_locked() => {
-                self.note_closed_tab(i);
-                if self.tabs.len() == 1 && !self.private_mode {
-                    // The only tab: no new one until the overview is left.
-                    self.close_last_tab_quietly(i);
-                } else {
-                    self.close_tab(i);
-                }
-                // Closing the last private tab went back to the normal ones.
-                self.sync_overview_mode();
-                self.rebuild_overview();
-            }
-            OverviewAction::Close(_) => {}
-            OverviewAction::NewTab | OverviewAction::Unlock if self.is_locked() => self.show_unlock_alert(),
-            OverviewAction::Unlock => {}
-            OverviewAction::NewTab => {
-                let home = self.config.general.effective_homepage().to_owned();
-                if let Err(e) = self.open_tab(&home, true) {
-                    tracing::error!("opening a new tab failed: {e:#}");
-                }
-                self.rebuild_overview();
-                self.close_overview(self.tabs.active_index());
-            }
-            OverviewAction::ShowPrivate | OverviewAction::ShowNormal => {
-                let want_private = action == OverviewAction::ShowPrivate;
-                if want_private == self.private_mode {
-                    self.sync_overview_mode();
-                    return;
-                }
-                if want_private && self.private_locked() {
-                    // Locked private tabs must never be seen: leave the overview at once (no
-                    // zoom of a private page), then the lock screen takes over.
-                    let events = self.overview.close_instantly(&mut self.ui);
-                    self.handle_ui_events(events);
-                    self.toggle_private_mode();
-                    return;
-                }
-                self.toggle_private_mode();
-                // The other group's pages stay hidden behind the overview until one is picked.
-                if let Some(view) = self.active_view() {
-                    self.engine.set_focus(view, false);
-                }
-                self.sync_overview_mode();
-                self.rebuild_overview();
-            }
-            OverviewAction::ToggleSearch => {
-                let events = self.overview.toggle_search(&mut self.ui);
-                self.handle_ui_events(events);
-                self.rebuild_overview();
-            }
-        }
-    }
-
-    fn sync_overview_mode(&mut self) {
-        let normal = if self.private_mode { self.parked.len() } else { self.tabs.len() };
-        self.overview.set_mode(&mut self.ui, self.private_mode, normal);
-        let note = self.is_locked().then_some(tr("“Private Browsing” is locked"));
-        self.overview.set_note(&mut self.ui, note);
     }
 
     fn show_panel(&mut self, panel: Panel) {
@@ -4351,16 +4210,6 @@ impl Browser {
                 UiEvent::ValueChanged { node, value } if node == self.playlist_ui.page.volume() => {
                     self.playlist_set_volume(value);
                 }
-                UiEvent::Clicked { action, .. } if OverviewAction::from_id(action).is_some() => {
-                    if let Some(action) = OverviewAction::from_id(action) {
-                        self.overview_action(action);
-                    }
-                }
-                UiEvent::Submitted { node, .. } if node == self.overview.search_field() => {
-                    if let Some(i) = self.overview.first_match() {
-                        self.close_overview(i);
-                    }
-                }
                 UiEvent::Clicked { action, .. } if FindBar::action(action).is_some() => {
                     if let Some(action) = FindBar::action(action) {
                         self.find_action(action);
@@ -4395,17 +4244,6 @@ impl Browser {
                 UiEvent::Cancelled { node } if node == self.settings.search_field() => {
                     // Escape clears the settings search (and leaves the field).
                     self.ui.set_field_text(node, "");
-                }
-                UiEvent::Cancelled { node } if node == self.overview.search_field() => {
-                    // Escape in the search field closes the search, not the overview.
-                    self.overview_action(OverviewAction::ToggleSearch);
-                }
-                UiEvent::ValueChanged { node, value }
-                    if self.overview.segment_action(node, value).is_some() =>
-                {
-                    if let Some(action) = self.overview.segment_action(node, value) {
-                        self.overview_action(action);
-                    }
                 }
                 UiEvent::Clicked { action, .. } if self.restart_pill.owns(action) => {
                     self.reopen_restart_alert()
@@ -4503,18 +4341,6 @@ impl Browser {
                         continue;
                     }
                     self.group_sheet_action(action);
-                }
-                UiEvent::Submitted { node, .. } if node == self.tab_search.field() => {
-                    self.choose_search_result(None);
-                }
-                UiEvent::Clicked { action, .. }
-                    if TabSearch::is_backdrop(action) || TabSearch::row_of(action).is_some() =>
-                {
-                    if let Some(row) = TabSearch::row_of(action) {
-                        self.choose_search_result(Some(row));
-                    } else if !self.pointer.is_some_and(|p| self.tab_search.contains(&self.ui, p)) {
-                        self.tab_search.close(&mut self.ui);
-                    }
                 }
                 UiEvent::Submitted { node, .. } if node == self.add_account.field() => {
                     self.add_account_action(SheetAction::Create);
@@ -4648,12 +4474,7 @@ impl Browser {
                     Some(ChromeAction::Private) => {}
                     Some(ChromeAction::MuteTabAt(i)) => self.toggle_tab_mute_at(false, i),
                     Some(ChromeAction::MuteOtherTabAt(i)) => self.toggle_tab_mute_at(true, i),
-                    Some(ChromeAction::ToggleTabGroup(id)) => {
-                        self.toggle_tab_group(id);
-                        if self.overview.is_open() {
-                            self.rebuild_overview();
-                        }
-                    }
+                    Some(ChromeAction::ToggleTabGroup(id)) => self.toggle_tab_group(id),
                     Some(ChromeAction::NowPlaying) => {
                         tracing::info!("Now Playing card: shows its tab");
                         if let Some(view) = self.now_playing {
@@ -5273,9 +5094,6 @@ impl Browser {
                             self.home.icons_changed();
                         }
                         self.tabs_changed = true;
-                        if self.overview.is_open() {
-                            self.rebuild_overview();
-                        }
                     }
                 }
                 EngineEvent::Cookies { view, cookies } => self.handoff_cookies(view, cookies),
@@ -5691,7 +5509,6 @@ impl Browser {
             || self.add_account.is_open()
             || self.group_sheet.is_open()
             || self.dialogs.is_open()
-            || self.tab_search.is_open()
             || self.onboarding.is_open()
             || self.update_alert.is_open()
             || (self.updater.phase() == Phase::Running && self.settings.is_open())
@@ -6561,14 +6378,8 @@ impl Browser {
                 }
             }
             self.tabs_changed = true;
-            if self.overview.is_open() {
-                self.rebuild_overview();
-            }
         } else if contrast_changed {
             self.tabs_changed = true;
-            if self.overview.is_open() {
-                self.rebuild_overview();
-            }
         }
         self.update_lock();
         // Private browsing is always dark, like Safari's.
@@ -6708,8 +6519,6 @@ impl Browser {
                     // The extension popup scrolled.
                 } else if self.pointer.is_some_and(|p| self.start_wheel(p, delta)) {
                     // The start page's top sites flipped a page.
-                } else if self.overview.is_open() {
-                    self.overview.scroll_by(&mut self.ui, delta.y);
                 } else if self.history_sheet.is_open() {
                     self.history_sheet.scroll_by(&mut self.ui, &self.favicons, delta.y);
                 } else if self.downloads_sheet.is_open() {
@@ -7170,15 +6979,6 @@ impl Browser {
         if self.playlist_open() && !left_up && self.playlist_pointer(p, Some((button, pressed))) {
             return;
         }
-        if button == winit::event::MouseButton::Left
-            && pressed
-            && self.overview.is_searching(&self.ui)
-            && !self.overview.search_contains(&self.ui, p)
-            && self.ui.hit_action(p).is_none()
-        {
-            // A click elsewhere in the overview puts the search away.
-            self.overview_action(OverviewAction::ToggleSearch);
-        }
         if button == winit::event::MouseButton::Left {
             if pressed {
                 let (consumed, events) = self.ui.handle(UiInput::PointerDown);
@@ -7410,6 +7210,10 @@ impl Browser {
             self.account_menu.close(&mut self.ui);
             return false;
         }
+        // The overview: Escape clears its search, then leaves it.
+        if pressed && input::key(event) == Some(Key::Named("Escape".into())) && self.overview_escape() {
+            return false;
+        }
         if pressed && input::key(event) == Some(Key::Named("Escape".into())) {
             if self.print_dialog.is_open() {
                 self.close_print();
@@ -7433,18 +7237,6 @@ impl Browser {
         }
         if pressed && self.group_sheet.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
             self.group_sheet.close(&mut self.ui);
-            return false;
-        }
-        if pressed && self.tab_search.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.tab_search.close(&mut self.ui);
-            return false;
-        }
-        if pressed
-            && self.tab_search.is_open()
-            && let Some(Key::Named(name)) = input::key(event)
-            && (name == "Up" || name == "Down")
-        {
-            self.tab_search.move_selection(&mut self.ui, if name == "Up" { -1 } else { 1 });
             return false;
         }
         if pressed
@@ -7527,9 +7319,12 @@ impl Browser {
         }
 
         if self.overview.is_open() && self.ui.focused().is_none() {
-            // The overview owns the keyboard; Escape closes it, nothing reaches the page.
+            // The overview owns the keyboard: Escape leaves it, typing searches, nothing
+            // reaches the page.
             if pressed && input::key(event) == Some(Key::Named("Escape".into())) {
-                self.close_overview(self.tabs.active_index());
+                self.overview_escape();
+            } else {
+                self.overview_type(event);
             }
             return false;
         }
@@ -7823,14 +7618,6 @@ impl Browser {
                 aid if aid.starts_with("start-") && self.start_aid(aid) => {}
                 "back" => self.run(Action::Back),
                 "overview-open" => self.open_overview(),
-                card if card.starts_with("overview-close:") => {
-                    if let Ok(i) = card["overview-close:".len()..].parse::<usize>() {
-                        if !self.overview.is_open() {
-                            self.open_overview();
-                        }
-                        self.overview_action(OverviewAction::Close(i));
-                    }
-                }
                 // Capture aids: the page menu with its zoom submenu open, a zoom step in it,
                 // and closing every popup at once (mid-animation with --lead / frame sequences).
                 "zoom-menu" | "page-menu" => self.open_popover(PopoverKind::PageMenu),
@@ -8547,10 +8334,6 @@ impl Browser {
                     self.run(Action::OpenSettings);
                 }
                 "private" => self.toggle_private_mode(),
-                // Capture aid: switch the open overview to the private or normal tabs.
-                "overview-private" => self.overview_action(OverviewAction::ShowPrivate),
-                "overview-normal" => self.overview_action(OverviewAction::ShowNormal),
-                "overview-search" => self.overview_action(OverviewAction::ToggleSearch),
                 "passwords" => self.open_passwords(),
                 "passwords-settings" => {
                     self.settings.set_category(Category::Passwords);
@@ -8620,7 +8403,8 @@ impl Browser {
                 // Capture aids for tab groups and tab search: the search card (type into it with
                 // "ui-text:"), the sheet naming a new group for the active tab, and the menus of
                 // the first group's header and of sidebar tab N.
-                "tab-search" => self.toggle_tab_search(),
+                "tab-search" => self.open_overview(),
+                aid if self.overview_capture_aid(aid) => {}
                 "group-sheet" => {
                     if let Some(view) = self.active_view() {
                         self.open_group_sheet(crate::group_sheet::GroupSheetPurpose::New(Some(view)));
@@ -8767,7 +8551,6 @@ impl Browser {
         self.sync_page_menu();
         self.context_menus.update(&mut self.ui);
         self.dialogs_tick();
-        self.poll_tab_search();
         self.ext_popup_tick();
         let width = self.logical_size().x;
         let address = self.address_frame();
@@ -8792,35 +8575,6 @@ impl Browser {
             self.playlist_background_tick();
         }
         self.update_start_page(dt);
-        if self.overview.is_open() {
-            let query = self.ui.field_text(self.overview.search_field()).unwrap_or_default().to_owned();
-            if query != self.overview_query {
-                self.overview_query = query;
-                self.rebuild_overview();
-            }
-            // A start tab's web view is hidden behind the native page and has no picture of it:
-            // its card shows the wallpaper (or nothing, then the card's own look).
-            let native = self.config.home.native;
-            let home_views: std::collections::HashSet<ViewId> = self
-                .tabs
-                .all()
-                .iter()
-                .filter(|t| native && is_home_url(&t.url) && !start::wants_html(&t.url) && !t.private)
-                .map(|t| t.view)
-                .collect();
-            let card = self.start_card_picture();
-            let (engine, views) = (&self.engine, &mut self.overview_views);
-            self.overview.update(&mut self.ui, |view| {
-                if home_views.contains(&view) {
-                    return card.clone();
-                }
-                let frame = engine.frame(view)?;
-                let size = (frame.texture.width(), frame.texture.height());
-                Some((views.view(view, &frame.texture), size))
-            });
-        } else {
-            self.overview_views.clear();
-        }
         self.settings.poll_search(&mut self.ui, &self.config, &self.keymap);
         self.poll_panel_search();
         self.toast.update(&mut self.ui, &self.config, dt);
@@ -8875,8 +8629,11 @@ impl Browser {
         self.snapshot_background_tabs();
 
         // Locked private pages aren't drawn at all (the lock screen covers their place).
-        let frame =
-            self.display_view().filter(|_| !self.is_locked() && !native).and_then(|v| self.engine.frame(v));
+        // The overview covers the page's place (its zoom draws the page while it moves).
+        let frame = self
+            .display_view()
+            .filter(|_| !self.is_locked() && !native && !self.overview.is_open())
+            .and_then(|v| self.engine.frame(v));
         self.probe_page_frame(frame.as_ref());
         // The same view while the frame texture stays: an unchanged scene keeps its fingerprint.
         let page_view = frame.as_ref().map(|f| match &self.page_view {
@@ -9721,7 +9478,6 @@ mod tests {
             let id = ActionId(id);
             let claims = [
                 ChromeAction::from_id(id).is_some(),
-                OverviewAction::from_id(id).is_some(),
                 Passwords::owns_action(id),
                 crate::permission_prompt::PermissionPrompt::owns(id),
                 LockScreen::is_lock_action(id),

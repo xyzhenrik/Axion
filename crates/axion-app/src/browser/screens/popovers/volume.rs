@@ -86,7 +86,8 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, s: &State) {
                 if value != before {
                     send(ui, Msg::Volume(Action::Volume(value)));
                 }
-                ui.label(&percent(if s.muted { 0.0 } else { s.volume })).secondary().width(40.0);
+                let shown = if s.muted { 0.0 } else { s.volume };
+                ui.label(&percent(shown)).secondary().width(40.0);
             })
             .gap(8.0)
             .align(Align::Center);

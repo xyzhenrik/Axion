@@ -19,6 +19,7 @@ const WIDTH: f32 = 320.0;
 pub(crate) const ROWS: usize = 8;
 /// An extension's icon (pt).
 const ICON: f32 = 28.0;
+const ICON_RADIUS: f32 = 0.22 * ICON;
 /// Permission lines the details show before "and N more".
 const MAX_LINES: usize = 10;
 /// The install question shows more: the user decides on what they see there.
@@ -269,7 +270,7 @@ fn icon_of(ui: &mut Ui<ScreenMsg>, row: &Row) {
                 .width(ICON)
                 .height(ICON)
                 .shrink(0.0)
-                .corner(Corner::Radius(0.22 * ICON))
+                .corner(Corner::Radius(ICON_RADIUS))
                 .node();
             ui.paint(n, PaintOp::Image { id, opacity: if row.enabled { 1.0 } else { 0.5 } });
         }

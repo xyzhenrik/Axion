@@ -1228,9 +1228,6 @@
 "Search for “{query}”" = "“{query}” 검색"
 
 # crates/axion-app/src/tab_search.rs
-"No matching tabs or history." = "일치하는 탭이나 방문 기록이 없습니다."
-"Open Tab" = "탭 열기"
-"Recently Closed" = "최근에 닫은 항목"
 
 # crates/axion-app/src/tabs.rs
 "Blue" = "파란색"
