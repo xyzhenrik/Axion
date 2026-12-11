@@ -8,8 +8,9 @@
 //!   selected one *is* the address field and is wider (`layout.tab_width`, growing to
 //!   `layout.compact_address_width` while edited).
 //!
-//! Both: the close button appears at a tab's left on hover (Alt-click closes the others),
-//! a speaker at its right while it plays; pinned tabs are favicon squares at the left. Below
+//! Both: the close button appears at a tab's left on hover (Alt-click closes the others; in
+//! a tab too narrow to centre its title between the buttons' room, in the icon's place), a
+//! speaker at its right while it plays; pinned tabs are favicon squares at the left. Below
 //! `layout.tab_min_width` tabs show their icon only (unless `layout.always_show_tab_titles`);
 //! below `layout.tab_icon_width` the row scrolls sideways (wheel or touchpad). Tabs drag to
 //! reorder with the others sliding aside (no stretch); a drop among the pinned tabs pins, out
