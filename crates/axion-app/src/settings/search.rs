@@ -1,11 +1,26 @@
-//! Settings › Search: the default engine, the engine list and keywords, suggestions (docs/macos
-//! plan §6.2). E6c fills it in.
+//! Settings › Search (docs/macos plan §6.2): the search engine, keywords that search one
+//! engine from the address field (`@wiki rust`), the engine list (Axion's own and the user's,
+//! "Add…" as a sheet). The logic (checks, keyword lookup) is in `search_engines.rs`.
+//!
+//! Suggestions in the address field come from history and bookmarks only: nothing is sent to
+//! the engine before Return, so there is no suggestion switch to offer.
 
-use axion_i18n::tr_mark;
-use axion_kit::Icon;
+use axion_config::SearchEngine;
+use axion_i18n::{tr, tr_mark};
 use axion_kit::controls::picker::Hue;
+use axion_kit::{Align, Icon, Ui};
 
-use super::schema::{Pane, PaneId};
+use super::privacy::{draft_sheet, key_of, open_sheet, sheet_title};
+use super::schema::{Ctx, Pane, PaneId, bind, custom, section, switch};
+use super::search_engines::{BUILTIN_KEYWORDS, engine_problem, normalize_keyword, normalize_url};
+use super::{Msg, SEARCH_ENGINES};
+
+/// The Add sheet's open flag, its fields and the last problem shown.
+pub(super) const ADD_SHEET: &str = "search/add";
+const NAME: &str = "search/name";
+const KEYWORD: &str = "search/keyword";
+const URL: &str = "search/url";
+const PROBLEM: &str = "search/problem";
 
 pub fn pane() -> Pane {
     Pane::new(
@@ -14,6 +29,199 @@ pub fn pane() -> Pane {
         Icon::Search,
         Hue::Teal,
         tr_mark("The search engine, keywords and suggestions."),
-        vec![],
+        vec![
+            section(
+                "engine",
+                "",
+                vec![
+                    custom("general.search_url", tr_mark("Search engine"), engine)
+                        .help(tr_mark("Searches typed in the address field go here."))
+                        .words("duckduckgo google brave startpage ecosia suchmaschine default"),
+                ],
+            )
+            .note(tr_mark(
+                "Suggestions come from your history and bookmarks. Nothing you type is sent before you press Return.",
+            )),
+            section(
+                "keywords",
+                "",
+                vec![
+                    switch(tr_mark("Search with keywords"), bind!(preferences.search_engines.keywords))
+                        .help(tr_mark("Type a keyword before the words, like @google cats."))
+                        .words("keyword shortcut @ schlüsselwort kürzel"),
+                ],
+            ),
+            section(
+                "engines",
+                tr_mark("Search Engines"),
+                vec![custom("engine-list", "", engine_list).words("custom engine add wikipedia eigene")],
+            ),
+        ],
     )
+}
+
+/// The engines the popup offers: the built-in ones, then the user's (name, search address).
+fn choices(custom: &[SearchEngine]) -> Vec<(String, String)> {
+    let builtin = SEARCH_ENGINES.iter().map(|(name, url)| ((*name).to_owned(), (*url).to_owned()));
+    let own = custom.iter().filter_map(|e| Some((e.name.clone(), normalize_url(&e.url)?)));
+    builtin.chain(own).collect()
+}
+
+/// The search engine popup; an address set in config.toml that is none of the engines shows
+/// as its site's name until another one is picked.
+fn engine(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let mut list = choices(&ctx.config.preferences.search_engines.custom);
+    let url = ctx.config.general.search_url.clone();
+    let current = match list.iter().position(|(_, u)| *u == url) {
+        Some(i) => i,
+        None => {
+            let host = crate::url::display_host(&url);
+            list.push((if host.is_empty() { tr("Other").to_owned() } else { host }, url));
+            list.len() - 1
+        }
+    };
+    let names: Vec<&str> = list.iter().map(|(n, _)| n.as_str()).collect();
+    let mut i = current;
+    ui.popup("popup", &mut i, &names);
+    if i != current
+        && let Some((_, url)) = list.get(i)
+    {
+        ctx.config.general.search_url.clone_from(url);
+        ui.mark_changed();
+    }
+}
+
+/// Every engine with its keyword; the user's with Remove; then Add….
+fn engine_list(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    for (i, (name, _)) in SEARCH_ENGINES.iter().enumerate() {
+        ui.form_row(("builtin", i as u64), name, |ui| {
+            ui.label(BUILTIN_KEYWORDS.get(i).copied().unwrap_or_default()).secondary();
+        });
+    }
+    let mut remove = None;
+    for (i, e) in ctx.config.preferences.search_engines.custom.iter().enumerate() {
+        let key = key_of(&format!("{}\n{}", e.name, e.url));
+        ui.form_row(("custom", key), &e.name, |ui| {
+            ui.label(&e.keyword).secondary();
+            if ui.button("remove").label(tr("Remove")).clicked() {
+                remove = Some(i);
+            }
+        })
+        .subtitle(&e.url);
+    }
+    if let Some(i) = remove {
+        remove_engine(ctx.config, i);
+        ui.mark_changed();
+    }
+    let engines = &ctx.config.preferences.search_engines;
+    let full = engines.custom.len() >= engines.max_custom as usize;
+    ui.form_row("add", "", |ui| {
+        ui.spacer();
+        if ui.button("add").label(tr("Add…")).enabled(!full).clicked() {
+            open_sheet(ui, ctx, ADD_SHEET, String::new());
+        }
+        draft_sheet(ui, ctx, ADD_SHEET, add_sheet);
+    });
+}
+
+/// Removes the user's engine `i`; if it was the search engine, the default one takes over.
+fn remove_engine(config: &mut axion_config::Config, i: usize) {
+    let engines = &mut config.preferences.search_engines.custom;
+    if i >= engines.len() {
+        return;
+    }
+    let removed = engines.remove(i);
+    if normalize_url(&removed.url).is_some_and(|u| u == config.general.search_url) {
+        config.general.search_url = axion_config::General::default().search_url;
+    }
+}
+
+/// The engine typed into the sheet, cleaned up.
+fn typed_engine(ctx: &Ctx<'_>) -> SearchEngine {
+    let field = |key| ctx.drafts.get(key).map(|s: &String| s.trim().to_owned()).unwrap_or_default();
+    let keyword = field(KEYWORD);
+    let url = field(URL);
+    SearchEngine {
+        name: field(NAME),
+        keyword: normalize_keyword(&keyword).unwrap_or(keyword),
+        url: normalize_url(&url).unwrap_or(url),
+    }
+}
+
+/// The Add sheet: name, keyword and address, the problem if Add was refused.
+fn add_sheet(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) -> bool {
+    sheet_title(ui, tr("Add Search Engine"), tr("Use %s in the address where the search words go."));
+    let field_width = ui.theme().theme.controls.settings.field_width;
+    ui.form_section("fields", |ui| {
+        for (key, label, placeholder) in [
+            (NAME, tr("Name"), "Wikipedia"),
+            (KEYWORD, tr("Keyword"), "@wiki"),
+            (URL, tr("Address"), "https://en.wikipedia.org/w/index.php?search=%s"),
+        ] {
+            let text = ctx.drafts.entry(key).or_default();
+            ui.form_row(key, label, |ui| {
+                ui.text_field("field", text).placeholder(placeholder).width(field_width);
+            });
+        }
+    });
+    if let Some(problem) = ctx.drafts.get(PROBLEM).filter(|p| !p.is_empty()) {
+        ui.label(problem).secondary();
+    }
+    let mut close = false;
+    let mut add = false;
+    ui.row("buttons", |ui| {
+        ui.spacer();
+        close = ui.button("cancel").label(tr("Cancel")).clicked();
+        add = ui.button("add").label(tr("Add")).default_button().clicked();
+    })
+    .align(Align::Center);
+    if add {
+        let engine = typed_engine(ctx);
+        let engines = &ctx.config.preferences.search_engines;
+        match engine_problem(&engines.custom, engines.max_custom as usize, &engine) {
+            Some(problem) => {
+                ctx.drafts.insert(PROBLEM, problem.to_owned());
+                ui.invalidate();
+            }
+            None => {
+                ctx.config.preferences.search_engines.custom.push(engine);
+                ui.mark_changed();
+                close = true;
+            }
+        }
+    }
+    if close {
+        for key in [NAME, KEYWORD, URL, PROBLEM] {
+            ctx.drafts.remove(key);
+        }
+    }
+    close
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axion_config::Config;
+
+    fn wiki() -> SearchEngine {
+        SearchEngine { name: "Wiki".into(), keyword: "@wiki".into(), url: "https://w.org/?q=%s".into() }
+    }
+
+    #[test]
+    fn the_users_engines_can_be_the_search_engine() {
+        let list = choices(&[wiki()]);
+        assert_eq!(list.len(), SEARCH_ENGINES.len() + 1);
+        assert_eq!(list.last().map(|(_, u)| u.as_str()), Some("https://w.org/?q={}"));
+    }
+
+    #[test]
+    fn removing_the_search_engine_falls_back_to_the_default() {
+        let mut c = Config::default();
+        c.preferences.search_engines.custom = vec![wiki()];
+        c.general.search_url = "https://w.org/?q={}".into();
+        remove_engine(&mut c, 0);
+        assert!(c.preferences.search_engines.custom.is_empty());
+        assert_eq!(c.general.search_url, axion_config::General::default().search_url);
+        remove_engine(&mut c, 3);
+    }
 }

@@ -2485,9 +2485,6 @@ impl Browser {
         self.start_default_browser_check();
         self.push_network_state();
         self.settings.open();
-        if self.settings.pane() == PaneId::Privacy {
-            self.settings_outcome(Outcome::DataPage);
-        }
     }
 
     /// Closes the Settings window.
@@ -7708,6 +7705,13 @@ impl Browser {
                 pane if pane.starts_with("settings:") => {
                     if let Some(pane) = PaneId::from_key(&pane["settings:".len()..]) {
                         self.settings.select(pane);
+                        self.open_settings();
+                    }
+                }
+                // Capture aid: Settings with one of its sheets open ("settings-sheet:clear-data",
+                // see `SettingsWindow::open_sheet`).
+                sheet if sheet.starts_with("settings-sheet:") => {
+                    if self.settings.open_sheet(&sheet["settings-sheet:".len()..]) {
                         self.open_settings();
                     }
                 }

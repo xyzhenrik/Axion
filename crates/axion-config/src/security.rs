@@ -18,7 +18,8 @@ pub enum HttpsMode {
     Only,
 }
 
-/// Dialogs a page opens, HTTP logins, certificate errors, HTTPS-first, DNT and GPC.
+/// Dialogs a page opens, HTTP logins, certificate errors, HTTPS-first and GPC. ("Do Not Track"
+/// is gone: deprecated, and one more bit to fingerprint by; GPC says the same.)
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Security {
@@ -55,8 +56,6 @@ pub struct Security {
     pub https_fallback_s: u32,
     /// Sites that go to `http://` after a failed upgrade stay on it for this many minutes.
     pub https_fallback_minutes: u32,
-    /// Send `DNT: 1` ("Do Not Track").
-    pub send_dnt: bool,
     /// Send `Sec-GPC: 1` and set `navigator.globalPrivacyControl` ("Global Privacy Control").
     pub send_gpc: bool,
     /// The page info popover lists a page that loaded insecure content (mixed content) as
@@ -81,7 +80,6 @@ impl Default for Security {
             https_mode: HttpsMode::First,
             https_fallback_s: 6,
             https_fallback_minutes: 30,
-            send_dnt: false,
             send_gpc: true,
             mixed_content_note: true,
         }
@@ -94,9 +92,9 @@ mod tests {
 
     #[test]
     fn partial_toml_keeps_defaults() {
-        let s: Security = toml::from_str("https_mode = \"only\"\nsend_dnt = true").unwrap();
+        let s: Security = toml::from_str("https_mode = \"only\"\nsend_gpc = true").unwrap();
         assert_eq!(s.https_mode, HttpsMode::Only);
-        assert!(s.send_dnt && s.send_gpc && s.js_dialogs);
+        assert!(s.send_gpc && s.js_dialogs);
     }
 
     #[test]

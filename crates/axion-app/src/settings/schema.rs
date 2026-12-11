@@ -539,6 +539,20 @@ pub const CONFIG_ONLY: &[ConfigKey] = &[
     ),
     key("general.default_browser_hint", tr_mark("Suggest making Axion the default browser"), ""),
     key("general.single_instance", tr_mark("Open links in the running window"), ""),
+    key("shields.hide_ad_elements", tr_mark("Hide ad placeholders"), ""),
+    key(
+        "shields.block_redirects",
+        tr_mark("Block redirects to blocked sites"),
+        tr_mark("Redirects a page makes without a click."),
+    ),
+    key(
+        "shields.sign_in_hosts",
+        tr_mark("Sign-in services that keep their cookies"),
+        tr_mark("Third-party cookies stay allowed for them."),
+    ),
+    key("shields.update_interval_hours", tr_mark("Refresh filter lists every (hours)"), ""),
+    key("privacy.prompt_unlock_on_open", tr_mark("Ask for the password when private tabs open"), ""),
+    key("extensions.auto_update", tr_mark("Update extensions in the background"), ""),
 ];
 
 /// Every key of `config.toml` (`section.name`, nested tables too), from the defaults.

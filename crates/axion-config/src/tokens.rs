@@ -979,6 +979,10 @@ tokens! {
         value_width: f32 = 180.0,
         /// Width of text fields in a form row.
         field_width: f32 = 260.0,
+        /// A pane's sheets (Clear Browsing Data, a website's details): their content width and
+        /// the most a list in them grows before it scrolls.
+        sheet_width: f32 = 460.0,
+        sheet_list_height: f32 = 300.0,
     }
 }
 
