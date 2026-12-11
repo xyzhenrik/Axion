@@ -2,11 +2,7 @@
 //! Settings › Tabs & Memory), Secure DNS (a section of Settings › Privacy) and the reset of all
 //! of these preferences (Settings › General).
 
-use axion_config::{DNS_PROVIDERS, DnsMode, EnergySaver, SecureDns};
-
-use super::prefs::PrefAction;
-use super::site_settings::normalize_host;
-use super::*;
+use axion_config::{DnsMode, EnergySaver, SecureDns};
 
 /// Whether Energy Saver is working now. `on_battery` is `None` where the computer has no
 /// battery information (a desktop): "on battery" is then never true.
@@ -85,192 +81,6 @@ pub fn dns_prefs(dns: &SecureDns, routed: bool) -> Vec<(String, String)> {
     ]
 }
 
-impl SettingsSheet {
-    /// Memory Saver exceptions and Energy Saver, below the Tabs & Memory page.
-    pub(super) fn performance_section(&mut self, ui: &mut Ui, config: &Config) {
-        let p = &config.preferences.performance;
-        self.section(ui, tr("Memory Saver exceptions"));
-        if p.memory_saver_exceptions.is_empty() {
-            self.row(ui, tr("No exceptions"));
-        }
-        for (i, site) in p.memory_saver_exceptions.iter().enumerate() {
-            let row_node = self.row_with_height(ui, site, 40.0);
-            self.remove_button(ui, row_node, PrefAction::RemoveException(i));
-        }
-        if p.memory_saver_exceptions.len() < p.max_exceptions as usize {
-            let row_node = self.row(ui, tr("Never freeze or unload a site"));
-            self.prefs.fields.exception = Some(text_field(ui, row_node, "example.com", 200.0, false));
-            pill_button(ui, row_node, tr("Add"), SettingsAction::Prefs(PrefAction::AddException), false);
-        }
-        self.pref_status(ui);
-        self.note(
-            ui,
-            tr("Tabs of these sites (and their subdomains) stay as they are however long they sit in the background."),
-        );
-
-        self.section(ui, tr("Energy Saver"));
-        let row_node = self.row(ui, tr("Lower the frame rate of pages"));
-        let options = [
-            (tr("Off"), SettingsAction::Prefs(PrefAction::EnergySaver(0)).id()),
-            (tr("On battery"), SettingsAction::Prefs(PrefAction::EnergySaver(1)).id()),
-            (tr("Always"), SettingsAction::Prefs(PrefAction::EnergySaver(2)).id()),
-        ];
-        let current = match p.energy_saver {
-            EnergySaver::Off => 0,
-            EnergySaver::OnBattery => 1,
-            EnergySaver::Always => 2,
-        };
-        segmented(ui, row_node, &options, Some(current));
-        self.note(
-            ui,
-            &tr_fmt!(
-                "With Energy Saver on, pages draw at most {fps} frames a second. Videos you watch keep their own frame rate.",
-                fps = p.energy_saver_fps
-            ),
-        );
-    }
-
-    /// Secure DNS, in the Privacy page.
-    pub(super) fn secure_dns_section(&mut self, ui: &mut Ui, config: &Config) {
-        let dns = &config.preferences.secure_dns;
-        self.section(ui, tr("Secure DNS"));
-        let row_node = self.row(ui, tr("Look up sites with"));
-        let options = [
-            (tr("Automatic"), SettingsAction::Prefs(PrefAction::DnsMode(0)).id()),
-            (tr("Off"), SettingsAction::Prefs(PrefAction::DnsMode(1)).id()),
-            (tr("A provider"), SettingsAction::Prefs(PrefAction::DnsMode(2)).id()),
-        ];
-        let current = match dns.mode {
-            DnsMode::Automatic => 0,
-            DnsMode::Off => 1,
-            DnsMode::Custom => 2,
-        };
-        segmented(ui, row_node, &options, Some(current));
-        if dns.mode == DnsMode::Custom {
-            let pills = self.button_row(ui);
-            for (i, (name, template)) in DNS_PROVIDERS.iter().enumerate() {
-                let action = SettingsAction::Prefs(PrefAction::DnsProvider(i));
-                if dns.template == *template {
-                    pill_button(ui, pills, name, action, false);
-                } else {
-                    action_pill(ui, pills, name, action);
-                }
-            }
-            let row_node = self.row(ui, tr("Provider address"));
-            let field = text_field(ui, row_node, "https://", 300.0, false);
-            ui.set_field_text(field, &dns.template);
-            self.prefs.fields.dns_template = Some(field);
-            pill_button(ui, row_node, tr("Save"), SettingsAction::Prefs(PrefAction::SaveDnsTemplate), false);
-            self.pref_status(ui);
-            if !valid_template(&dns.template) {
-                self.warning_note(ui, tr("Pick a provider or enter an https:// address. Until then names are looked up automatically."));
-            }
-        }
-        let routed = config.network.default_connection != axion_net::Target::Direct;
-        if self.prefs.dns_unavailable {
-            self.warning_note(
-                ui,
-                tr("This Chromium build has no setting for Secure DNS yet, so the choice is kept but has no effect."),
-            );
-        }
-        if routed {
-            self.note(ui, tr("A connection routes this account's tabs, so names are looked up through it: Secure DNS stays off."));
-        } else {
-            self.note(
-                ui,
-                tr("Encrypts the lookup of site names so your network can't read it. Automatic uses it where your DNS server offers it."),
-            );
-        }
-    }
-
-    /// Reset, at the end of the General page.
-    pub(super) fn reset_section(&mut self, ui: &mut Ui) {
-        self.section(ui, tr("Reset"));
-        let row_node = self.row(ui, tr("Reset site settings, languages, fonts, startup and search"));
-        let confirming = self.prefs.confirm_reset_all;
-        destructive_button(
-            ui,
-            row_node,
-            if confirming { tr("Click Again to Reset") } else { tr("Reset Preferences…") },
-            SettingsAction::Prefs(PrefAction::ResetPreferences),
-            confirming,
-        );
-        self.note(
-            ui,
-            tr("Puts these pages back to their defaults and forgets what sites have of their own. Shields, appearance, passwords and your accounts are not touched."),
-        );
-    }
-
-    pub(super) fn performance_action(
-        &mut self,
-        ui: &mut Ui,
-        action: PrefAction,
-        config: &mut Config,
-    ) -> Outcome {
-        let p = &mut config.preferences;
-        match action {
-            PrefAction::EnergySaver(mode) => {
-                p.performance.energy_saver = match mode {
-                    0 => EnergySaver::Off,
-                    1 => EnergySaver::OnBattery,
-                    _ => EnergySaver::Always,
-                };
-                Outcome::Changed
-            }
-            PrefAction::AddException => {
-                let text = self.pref_text(ui, self.prefs.fields.exception);
-                let host = normalize_host(&text)
-                    .map(|h| h.rsplit_once(':').map_or(h.clone(), |(n, _)| n.to_owned()));
-                match host {
-                    Some(host) if !p.performance.memory_saver_exceptions.contains(&host) => {
-                        p.performance.memory_saver_exceptions.push(host);
-                        Outcome::Changed
-                    }
-                    Some(_) => Outcome::Nothing,
-                    None => {
-                        self.prefs.status =
-                            Some(tr("That is not a site name. Enter something like example.com.").to_owned());
-                        Outcome::Nothing
-                    }
-                }
-            }
-            PrefAction::RemoveException(i) => {
-                if i < p.performance.memory_saver_exceptions.len() {
-                    p.performance.memory_saver_exceptions.remove(i);
-                }
-                Outcome::Changed
-            }
-            PrefAction::DnsMode(mode) => {
-                p.secure_dns.mode = match mode {
-                    0 => DnsMode::Automatic,
-                    1 => DnsMode::Off,
-                    _ => DnsMode::Custom,
-                };
-                Outcome::Changed
-            }
-            PrefAction::DnsProvider(i) => match DNS_PROVIDERS.get(i) {
-                Some((_, template)) => {
-                    p.secure_dns.template = (*template).to_owned();
-                    Outcome::Changed
-                }
-                None => Outcome::Nothing,
-            },
-            PrefAction::SaveDnsTemplate => {
-                let text = self.pref_text(ui, self.prefs.fields.dns_template);
-                if valid_template(&text) {
-                    p.secure_dns.template = text;
-                    Outcome::Changed
-                } else {
-                    self.prefs.status =
-                        Some(tr("A resolver address starts with https:// and has no spaces.").to_owned());
-                    Outcome::Nothing
-                }
-            }
-            _ => Outcome::Nothing,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,7 +141,7 @@ mod tests {
 
     #[test]
     fn providers_are_usable() {
-        for (_, template) in DNS_PROVIDERS {
+        for (_, template) in axion_config::DNS_PROVIDERS {
             assert!(valid_template(template));
         }
         assert!(!valid_template("https://"));

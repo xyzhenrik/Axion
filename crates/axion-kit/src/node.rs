@@ -244,6 +244,9 @@ pub(crate) struct Node {
     /// A popover's arrow (pt; its `x` is the tip's offset from the node's left edge): part of
     /// the surface's outline, glass or the Flat card alike.
     pub arrow: Option<Arrow>,
+    /// What it and its children draw is on media (video): the dark face, whatever the
+    /// appearance (`Builder::over_media`).
+    pub over_media: bool,
     /// Absolute layout rect in pt (after layout).
     pub rect: Rect,
 }
@@ -279,6 +282,7 @@ impl Node {
             content_offset: [0.0, 0.0],
             bounce: false,
             arrow: None,
+            over_media: false,
             rect: Rect::default(),
         }
     }

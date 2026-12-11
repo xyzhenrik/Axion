@@ -1,152 +1,105 @@
-//! The captions Axion's own players draw over the video (fullscreen and Picture in Picture):
-//! the cue text the bridge reads from the enabled text track (or the site's caption overlay),
-//! in a bottom-centred dark box. Chromium's own cue rendering lives in the controls Axion hides,
-//! so it is not available there.
+//! What Axion's own players draw over the video besides their controls (the fullscreen player,
+//! Picture in Picture), on the kit:
+//!
+//! - **Captions:** the cue text the bridge reads from the enabled text track (or the site's
+//!   caption overlay), centred in a dark box over the bottom of the picture. Chromium's own cue
+//!   rendering lives in the controls Axion hides, so it is not available there.
+//! - **Cover:** sound without a picture shows the item's artwork in the middle of a black area.
 
-use axion_config::{Color, Config};
-use axion_ui::taffy::prelude::*;
-use axion_ui::{Align, Background, Paint, TextStyle, Ui, Widget};
+use axion_compositor::Rect as Frame;
+use axion_kit::{Align, ColorRole, Corner, Ink, Justify, PaintOp, TextRole, Ui};
 
-/// Caption lines shown at most (more cue lines than this are dropped from the top).
-const MAX_LINES: usize = 4;
-/// Line height relative to the font size.
-const LINE_RATIO: f32 = 1.3;
-/// Padding around the text, relative to the font size.
-const PAD_X: f32 = 0.5;
-const PAD_Y: f32 = 0.25;
-/// Corner radius, relative to the font size.
-const RADIUS: f32 = 0.35;
+/// Black, under the cover.
+const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+/// The text roles a caption size is matched to, largest first.
+const ROLES: [TextRole; 7] = [
+    TextRole::LargeTitle,
+    TextRole::Title1,
+    TextRole::Title2,
+    TextRole::Title3,
+    TextRole::Body,
+    TextRole::Footnote,
+    TextRole::Caption1,
+];
 
-pub struct CaptionBox {
-    /// Fills the picture; holds the box at its bottom centre. Takes no clicks.
-    layer: NodeId,
-    boxed: NodeId,
-    lines: [NodeId; MAX_LINES],
-    /// What is shown now (to touch the labels only on a change).
-    shown: String,
-    /// The font size and wrap width the labels were set up for.
-    set_up: Option<(f32, u32, f32)>,
+/// How the captions look in one player.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CaptionStyle {
+    /// Text size (pt): the closest text role is used.
+    pub size: f32,
+    /// The widest the box gets (pt).
+    pub max_width: f32,
+    /// The box's bottom above the picture's bottom (pt).
+    pub bottom: f32,
+    /// The box's black, 0-1.
+    pub opacity: f32,
+    /// `media.caption_max_lines`: the last lines of a longer cue.
+    pub max_lines: usize,
 }
 
-impl CaptionBox {
-    /// Builds the layer as a child of `parent` (an absolutely placed, picture-sized node, or the
-    /// UI root).
-    pub fn build(ui: &mut Ui, parent: NodeId) -> Self {
-        let layer = ui.add(
-            parent,
-            Widget::container(),
-            Style {
-                position: Position::Absolute,
-                flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::FLEX_END,
-                align_items: AlignItems::CENTER,
-                ..Default::default()
-            },
-        );
-        let boxed = ui.add(
-            layer,
-            Widget::container().with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), 0.75)),
-            Style {
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::CENTER,
-                flex_shrink: 1.0,
-                min_size: Size { width: length(0.0), height: auto() },
-                ..Default::default()
-            },
-        );
-        let lines = std::array::from_fn(|_| {
-            let label = ui.add_label(
-                boxed,
-                "",
-                TextStyle::Body,
-                Style { min_size: Size { width: length(0.0), height: auto() }, ..Default::default() },
-            );
-            ui.set_label_align(label, Align::Center);
-            if let Some(w) = ui.widget_mut(label) {
-                w.set_paint(Paint::Fixed(Color::rgb(0xffffff)));
-            }
-            ui.set_visible(label, false);
-            label
-        });
-        ui.set_visible(layer, false);
-        Self { layer, boxed, lines, shown: String::new(), set_up: None }
-    }
+/// The text role closest to `size` pt.
+fn role_for<M>(ui: &Ui<M>, size: f32) -> TextRole {
+    let gap = |role: TextRole| (ui.theme().text_style(role).size - size).abs();
+    ROLES.into_iter().min_by(|a, b| gap(*a).total_cmp(&gap(*b))).unwrap_or(TextRole::Body)
+}
 
-    pub fn layer(&self) -> NodeId {
-        self.layer
+/// The cue in a dark box over the bottom of `area` (pt), one row per line.
+pub fn caption_box<M>(ui: &mut Ui<M>, key: &'static str, cue: &str, area: Frame, style: CaptionStyle) {
+    let lines: Vec<&str> = cue.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if lines.is_empty() {
+        return;
     }
-
-    /// Hides the captions.
-    pub fn hide(&mut self, ui: &mut Ui) {
-        ui.set_visible(self.layer, false);
-    }
-
-    /// Shows `text` (cue lines separated by `\n`; empty hides) in a box at the bottom of the
-    /// layer, `bottom` logical px above its lower edge, at most `max_width` (logical px) wide,
-    /// with the font size `size`.
-    pub fn show(&mut self, ui: &mut Ui, config: &Config, text: &str, size: f32, max_width: f32, bottom: f32) {
-        let media = &config.media;
-        let text = text.trim();
-        if !media.captions || text.is_empty() || max_width < 40.0 {
-            ui.set_visible(self.layer, false);
-            return;
-        }
-        let size = size.max(6.0);
-        let line = size * LINE_RATIO;
-        let wrap = media.caption_max_lines.clamp(1, 6) as usize;
-        let max_width = max_width.max(40.0);
-        let opacity = media.caption_background_opacity.clamp(0.0, 1.0);
-        let key = (size, wrap as u32, max_width);
-        if self.set_up != Some(key) {
-            self.set_up = Some(key);
-            self.shown.clear();
-            for label in self.lines {
-                ui.set_label_size(label, size, line);
-                ui.set_label_lines(label, wrap);
-                let mut style = ui.style(label);
-                style.max_size = Size { width: length(max_width - 2.0 * PAD_X * size), height: auto() };
-                ui.set_style(label, style);
-            }
-            let mut style = ui.style(self.boxed);
-            style.padding = Rect {
-                left: length(PAD_X * size),
-                right: length(PAD_X * size),
-                top: length(PAD_Y * size),
-                bottom: length(PAD_Y * size),
-            };
-            style.max_size = Size { width: length(max_width), height: auto() };
-            ui.set_style(self.boxed, style);
-            if let Some(w) = ui.widget_mut(self.boxed) {
-                w.radius = RADIUS * size;
-            }
-        }
-        // Lines of this cue; a cue with more than fit loses its first ones.
-        let all: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-        let all = &all[all.len().saturating_sub(MAX_LINES)..];
-        let joined = all.join("\n");
-        if joined != self.shown {
-            self.shown = joined;
-            for (i, label) in self.lines.iter().enumerate() {
-                match all.get(i) {
-                    Some(l) => {
-                        ui.set_text(*label, l);
-                        ui.set_visible(*label, true);
-                    }
-                    None => ui.set_visible(*label, false),
+    let lines = &lines[lines.len().saturating_sub(style.max_lines.max(1))..];
+    let t = ui.theme().theme.controls.media.clone();
+    let role = role_for(ui, style.size);
+    let leading = ui.theme().text_style(role).leading;
+    let box_h = lines.len() as f32 * leading + 2.0 * t.caption_padding;
+    let top = area.origin.y + area.size.y - style.bottom - box_h;
+    ui.row(key, |ui| {
+        let cue = ui
+            .column("cue", |ui| {
+                for (i, line) in lines.iter().enumerate() {
+                    ui.row(("line", i as u32), |ui| {
+                        ui.label(line).text_role(role).color(ColorRole::Label);
+                    })
+                    .justify(Justify::Center);
                 }
-            }
-        }
-        if let Some(w) = ui.widget_mut(self.boxed) {
-            w.background = Background::Fill(Paint::Fixed(Color::rgb(0x000000)), opacity);
-        }
-        let mut layer = ui.style(self.layer);
-        let want = Rect { left: length(0.0), right: length(0.0), top: length(0.0), bottom: length(0.0) };
-        let padding =
-            Rect { left: length(0.0), right: length(0.0), top: length(0.0), bottom: length(bottom) };
-        if layer.padding != padding || layer.inset != want {
-            layer.padding = padding;
-            ui.set_style(self.layer, layer);
-        }
-        ui.set_visible(self.layer, true);
-    }
+            })
+            .padding_x(t.caption_padding)
+            .padding_y(t.caption_padding)
+            .max_width(style.max_width)
+            .over_media()
+            .corner(Corner::Radius(t.caption_radius))
+            .align(Align::Center)
+            .clip();
+        let node = cue.node();
+        drop(cue);
+        let black = Ink::Rgba([BLACK[0], BLACK[1], BLACK[2], style.opacity.clamp(0.0, 1.0)]);
+        ui.paint(node, PaintOp::Fill { color: black, inset: 0.0 });
+    })
+    .at([area.origin.x, top])
+    .width(area.size.x)
+    .justify(Justify::Center);
+}
+
+/// Black over `area` (pt) with the kit image `image` (the artwork, `aspect` wide per tall) in
+/// the middle, fitted into a square of `side` pt.
+pub fn cover<M>(ui: &mut Ui<M>, key: &'static str, area: Frame, image: u64, side: f32, aspect: f32) {
+    let radius = ui.theme().theme.controls.media.cover_radius;
+    let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { 1.0 };
+    let (w, h) = if aspect >= 1.0 { (side, side / aspect) } else { (side * aspect, side) };
+    let ground = ui
+        .row(key, |ui| {
+            let art = ui.element("art").width(w).height(h).corner(Corner::Radius(radius));
+            let node = art.node();
+            drop(art);
+            ui.paint(node, PaintOp::Image { id: image, opacity: 1.0 });
+        })
+        .at([area.origin.x, area.origin.y])
+        .width(area.size.x)
+        .height(area.size.y)
+        .justify(Justify::Center);
+    let node = ground.node();
+    drop(ground);
+    ui.paint(node, PaintOp::Fill { color: Ink::Rgba(BLACK), inset: 0.0 });
 }

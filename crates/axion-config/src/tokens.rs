@@ -686,6 +686,60 @@ tokens! {
 }
 
 tokens! {
+    /// Axion's own media controls over video (the fullscreen player, Picture in Picture, the
+    /// Playlist's player): clear glass circles and capsules, QuickTime-like. Sizes are those of
+    /// the fullscreen player; Picture in Picture scales them with its window.
+    MediaControls {
+        /// Between the controls and the picture's edges.
+        margin: f32 = 18.0,
+        /// The circles in the top corners (close, Picture in Picture, Playlist).
+        corner: f32 = 38.0,
+        /// The circles above the timeline (captions, speed, quality, audio).
+        small: f32 = 32.0,
+        /// Skip back and forward, and play/pause, in the middle.
+        skip: f32 = 56.0,
+        play: f32 = 82.0,
+        centre_gap: f32 = 46.0,
+        /// Between neighbouring circles (they never flow into each other).
+        gap: f32 = 16.0,
+        /// The glyph's share of its circle.
+        glyph_share: f32 = 0.5,
+        /// The volume capsule at the top right, and its track's thickness.
+        volume_width: f32 = 184.0,
+        volume_track: f32 = 4.0,
+        /// The timeline capsule along the bottom: height, side padding, gap between its parts.
+        bar_height: f32 = 40.0,
+        bar_padding: f32 = 16.0,
+        bar_gap: f32 = 10.0,
+        /// The heading capsule ("Title - Channel - Site"): side padding, and the least width
+        /// worth showing.
+        heading_padding: f32 = 16.0,
+        heading_min_width: f32 = 120.0,
+        /// The timeline's track grows by this factor while hovered or dragged.
+        track_hover_scale: f32 = 1.5,
+        /// The share of the track's colour where nothing has played yet.
+        track_rest_opacity: f32 = 0.3,
+        /// The flat stand-in for clear glass (Flat mode, Reduce Transparency): black at this.
+        flat_opacity: f32 = 0.55,
+        /// Corner radius of the cover shown for sound without a picture.
+        cover_radius: f32 = 18.0,
+        /// The caption box: padding around the text and corner radius.
+        caption_padding: f32 = 8.0,
+        caption_radius: f32 = 6.0,
+        /// The sidebar's Now Playing card (the artwork's size is `media.now_playing_artwork_size`):
+        /// padding, corner radius, the gap between its rows, the artwork's corner radius, the
+        /// timeline row's height, the transport buttons' size and the gap between them.
+        card_padding: f32 = 12.0,
+        card_radius: f32 = 18.0,
+        card_row_gap: f32 = 6.0,
+        card_art_radius: f32 = 10.0,
+        card_timeline: f32 = 18.0,
+        card_button: f32 = 40.0,
+        card_button_gap: f32 = 22.0,
+    }
+}
+
+tokens! {
     /// Scroll views: overlay scrollbars, the rubber band and the hard edge (spec §1.4).
     Scroll {
         scrollbar_width: f32 = 7.0,
@@ -793,43 +847,44 @@ tokens! {
 }
 
 tokens! {
-    /// The tab overview (Safari for Mac, safari-chrome §8): a grid of cards in the page's
-    /// place, the toolbar staying above it.
+    /// The tab overview (Safari's, iPad layout): a header with the set pill and the buttons, the
+    /// Search Tabs field, then a grid of full-bleed thumbnails in the page's place; the toolbar
+    /// stays above it.
     Overview {
         /// The grid's room at the area's sides (at least), and between cards.
         margin: f32 = 40.0,
         column_gap: f32 = 22.0,
-        row_gap: f32 = 22.0,
+        row_gap: f32 = 14.0,
         max_columns: u32 = 4,
         /// A card's width stays within these (the grid is centred).
         card_min_width: f32 = 220.0,
         card_max_width: f32 = 360.0,
-        card_radius: f32 = 9.0,
+        card_radius: f32 = 18.0,
         card_shadow: Shadow = Shadow::new(2.0, 10.0, 0.16),
         /// The thumbnail's width / height never goes outside these (it follows the page's).
         min_aspect: f32 = 1.0,
         max_aspect: f32 = 2.2,
-        /// The title strip on top of a card: favicon and title centred, the hover close button
-        /// at its left.
-        title_height: f32 = 28.0,
-        title_padding_x: f32 = 8.0,
+        /// The caption under a card (favicon and title centred): its height and the gap above.
+        title_height: f32 = 24.0,
+        title_gap: f32 = 6.0,
         favicon_size: f32 = 16.0,
         /// Corner radius of the 16 pt favicon; larger placeholder icons keep the same proportion.
         favicon_radius: f32 = 3.5,
         favicon_gap: f32 = 6.0,
-        close_size: f32 = 18.0,
-        close_glyph: f32 = 10.0,
-        /// The ring around the hovered card: width and label colour opacity.
-        hover_ring_width: f32 = 1.5,
-        hover_ring_opacity: f32 = 0.22,
+        /// The close button in a card's top-right corner: a small dark translucent circle.
+        close_size: f32 = 24.0,
+        close_glyph: f32 = 11.0,
+        close_inset: f32 = 8.0,
+        close_opacity: f32 = 0.55,
         /// A card without a picture yet (never shown, discarded): the site's icon this big on
         /// the page colour.
         placeholder_icon: f32 = 32.0,
-        /// The "+" tile at the end (a new tab).
-        plus_glyph: f32 = 28.0,
-        /// The row above the grid: its height, the "Search Tabs" field's width.
-        header_height: f32 = 52.0,
-        search_width: f32 = 240.0,
+        /// The header row (more button, set pill, new tab and done buttons): its height and the
+        /// gap between its buttons.
+        header_height: f32 = 56.0,
+        button_gap: f32 = 10.0,
+        /// The row of the Search Tabs field.
+        search_height: f32 = 44.0,
         /// The space under the last row.
         bottom_padding: f32 = 24.0,
     }
@@ -846,6 +901,39 @@ tokens! {
         glyph_stroke: f32 = 0.09,
         /// Gap between the two triangles of the zoom glyph, as a share of the diameter.
         zoom_gap: f32 = 0.12,
+    }
+}
+
+tokens! {
+    /// The Settings window (spec §5.1: System Settings): its size, sidebar, toolbar and pane
+    /// header.
+    SettingsWindow {
+        /// The window's size when it opens, and the smallest it can be made.
+        width: f32 = 860.0,
+        height: f32 = 640.0,
+        min_width: f32 = 640.0,
+        min_height: f32 = 420.0,
+        sidebar_width: f32 = 232.0,
+        /// The row of the window buttons and the pane's title bar.
+        toolbar_height: f32 = 52.0,
+        /// The sidebar's search field: its room at the sides and below.
+        search_inset: f32 = 10.0,
+        search_gap: f32 = 6.0,
+        /// The account row on top of the sidebar and its avatar.
+        account_height: f32 = 54.0,
+        avatar_size: f32 = 36.0,
+        /// The pane header: its icon tile (and the tile's corner radius), the gap beside it and
+        /// the room below it.
+        header_icon: f32 = 56.0,
+        header_icon_radius: f32 = 13.0,
+        header_gap: f32 = 14.0,
+        header_bottom: f32 = 6.0,
+        /// Search results shown at most (labelled settings and config keys).
+        max_results: u32 = 40,
+        /// Width of the value column of a config-only row.
+        value_width: f32 = 180.0,
+        /// Width of text fields in a form row.
+        field_width: f32 = 260.0,
     }
 }
 
@@ -885,6 +973,7 @@ tokens! {
         form: Form = Form::default(),
         list: List = List::default(),
         downloads: DownloadList = DownloadList::default(),
+        media: MediaControls = MediaControls::default(),
         scroll: Scroll = Scroll::default(),
         picker: Picker = Picker::default(),
         split: Split = Split::default(),
@@ -892,6 +981,7 @@ tokens! {
         tab_bar: TabBar = TabBar::default(),
         overview: Overview = Overview::default(),
         interaction: Interaction = Interaction::default(),
+        settings: SettingsWindow = SettingsWindow::default(),
     }
 }
 

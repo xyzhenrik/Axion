@@ -1,30 +1,21 @@
 //! The Now Playing card at the bottom of the sidebar: a compact music player. Artwork (what the
-//! page offers, else the site's icon on a neutral tile), title and site or artist, a progress bar
+//! page offers, else the site's icon on a neutral tile), title and site or artist, a timeline
 //! with elapsed and remaining time that seeks when dragged, and previous / play-pause / next. It
 //! shows while something plays; while the account menu is open it moves out of the menu's way.
 //! Clicking the artwork or title shows the tab.
+//!
+//! This is the card's model and its room in the old sidebar layout ([`NowPlayingCard`]); the
+//! kit draws it (`browser::screens::now_playing`).
 
-use axion_compositor::{Icon, Rect as Frame};
+use axion_compositor::Rect as Frame;
 use axion_config::Config;
-use axion_i18n::tr;
 use axion_ui::taffy::prelude::*;
-use axion_ui::{Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
-use glam::Vec2;
+use axion_ui::{Ui, Widget};
 
-use crate::chrome::ChromeAction;
 use crate::favicons::SiteIcon;
 
-const PADDING: f32 = 12.0;
-const ROW_GAP: f32 = 6.0;
-const RADIUS: f32 = 22.0;
-const ART_RADIUS: f32 = 11.0;
-const SLIDER_HEIGHT: f32 = 18.0;
-const BUTTON: f32 = 40.0;
-const BUTTON_GAP: f32 = 22.0;
 /// After a seek, reports still carry the old time for a moment.
 const SCRUB_SETTLE: std::time::Duration = std::time::Duration::from_millis(600);
-/// The site icon on the artwork tile, relative to the tile.
-const FAVICON_RATIO: f32 = 0.5;
 
 /// What the card shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +34,7 @@ pub struct NowPlaying {
 }
 
 /// The picture on the artwork tile.
+#[derive(Clone)]
 pub enum Art {
     /// The page's artwork, cover-fitted.
     Image(SiteIcon),
@@ -52,361 +44,150 @@ pub enum Art {
     None,
 }
 
+/// The card's state and its room in the old sidebar's footer.
 pub struct NowPlayingCard {
-    /// The lift applied now (logical px).
-    lift: std::cell::Cell<f32>,
+    /// The room the card takes in the footer (empty: the kit draws the card in it).
     holder: NodeId,
-    root: NodeId,
-    art: NodeId,
-    favicon: NodeId,
-    placeholder: NodeId,
-    title: NodeId,
-    subtitle: NodeId,
-    elapsed: NodeId,
-    remaining: NodeId,
-    scrubber: NodeId,
-    /// The three buttons: previous, play/pause, next (read by tests of the click path).
-    #[cfg_attr(not(test), allow(dead_code))]
-    buttons: [NodeId; 3],
-    next: NodeId,
-    play_icon: NodeId,
+    now: Option<NowPlaying>,
+    art: Option<Art>,
+    /// Bumped whenever the artwork changes (the kit registers the picture again).
+    art_generation: u64,
+    /// The lift applied now (logical px).
+    lift: f32,
     /// Gap to the account button below (config), logical px.
     gap: f32,
     art_side: f32,
-    texts: [String; 2],
-    scrubbed_at: Option<std::time::Instant>,
-    duration: f64,
+    /// The card's height (logical px).
+    height: f32,
+    /// The timeline was moved a moment ago, to this.
+    scrubbed: Option<(std::time::Instant, f32)>,
+    /// The timeline is held.
+    held: bool,
 }
 
-fn centered_row(gap: f32) -> Style {
-    Style {
-        flex_direction: FlexDirection::Row,
-        align_items: AlignItems::CENTER,
-        gap: Size { width: length(gap), height: length(0.0) },
-        flex_shrink: 0.0,
-        ..Default::default()
-    }
-}
-
-fn square(side: f32) -> Size<Dimension> {
-    Size { width: length(side), height: length(side) }
-}
-
-/// Height of the card for an artwork tile of `art` px.
-fn card_height(art: f32) -> f32 {
-    2.0 * PADDING + art + 2.0 * ROW_GAP + SLIDER_HEIGHT + BUTTON
-}
-
-/// The crop (uv) of a `size` picture that fills a square.
-pub(crate) fn square_crop(size: (u32, u32)) -> Frame {
-    let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
-    let visible = Vec2::new((h / w).min(1.0), (w / h).min(1.0));
-    Frame { origin: (Vec2::ONE - visible) / 2.0, size: visible }
-}
-
-fn time_label(ui: &mut Ui, parent: NodeId) -> NodeId {
-    let label = ui.add_label(
-        parent,
-        "0:00",
-        TextStyle::Caption,
-        Style {
-            flex_shrink: 0.0,
-            min_size: Size { width: length(34.0), height: auto() },
-            ..Default::default()
-        },
-    );
-    if let Some(w) = ui.widget_mut(label) {
-        w.set_paint(Paint::Secondary);
-    }
-    label
-}
-
-fn control(ui: &mut Ui, parent: NodeId, action: ChromeAction, icon: Icon, size: f32) -> (NodeId, NodeId) {
-    let button = ui.add(
-        parent,
-        Widget::container().with_action(action.id()).with_radius(CAPSULE),
-        Style { size: square(BUTTON), justify_content: JustifyContent::CENTER, ..centered_row(0.0) },
-    );
-    let glyph = ui.add(button, Widget::icon(icon, size).with_transport_weight(), Style::default());
-    (button, glyph)
-}
-
-/// A line of text that ends in an ellipsis when it doesn't fit.
-fn one_line(ui: &mut Ui, parent: NodeId, style: TextStyle, secondary: bool) -> NodeId {
-    let text = ui.add_label(
-        parent,
-        "",
-        style,
-        Style { min_size: Size { width: length(0.0), height: auto() }, ..Default::default() },
-    );
-    if secondary && let Some(w) = ui.widget_mut(text) {
-        w.set_paint(Paint::Secondary);
-    }
-    text
+/// The card's height for `config` (logical px).
+fn card_height(config: &Config) -> f32 {
+    let t = &config.controls.media;
+    let art = config.media.now_playing_artwork_size.clamp(24.0, 120.0);
+    2.0 * t.card_padding + art + 2.0 * t.card_row_gap + t.card_timeline + t.card_button
 }
 
 impl NowPlayingCard {
     pub fn build(ui: &mut Ui, footer: NodeId, config: &Config) -> Self {
-        let media = &config.media;
-        let art_side = media.now_playing_artwork_size.clamp(24.0, 120.0);
-        let gap = media.now_playing_gap.max(0.0);
-        let height = card_height(art_side);
-        // The holder takes the card's room in the footer ; the
-        // card itself floats in it, anchored above the account button.
         let holder = ui.add(
             footer,
             Widget::container(),
             Style {
                 flex_shrink: 0.0,
-                flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::END,
                 size: Size { width: auto(), height: length(0.0) },
                 ..Default::default()
             },
         );
-        let root = ui.add(
-            holder,
-            Widget::container()
-                .with_background(Background::Surface(SurfaceLevel::Regular))
-                .with_radius(RADIUS),
-            Style {
-                position: Position::Relative,
-                inset: Rect { left: auto(), right: auto(), top: auto(), bottom: length(0.0) },
-                margin: Rect { left: length(0.0), right: length(0.0), top: length(0.0), bottom: length(gap) },
-                flex_shrink: 0.0,
-                size: Size { width: auto(), height: length(height) },
-                padding: Rect {
-                    left: length(PADDING),
-                    right: length(PADDING),
-                    top: length(PADDING),
-                    bottom: length(PADDING),
-                },
-                flex_direction: FlexDirection::Column,
-                gap: Size { width: length(0.0), height: length(ROW_GAP) },
-                ..Default::default()
-            },
-        );
-        // Artwork and titles: one button that shows the tab.
-        let header = ui.add(
-            root,
-            Widget::container().with_action(ChromeAction::NowPlaying.id()).with_radius(ART_RADIUS + 2.0),
-            Style { size: Size { width: auto(), height: length(art_side) }, ..centered_row(12.0) },
-        );
-        let tile = ui.add(
-            header,
-            Widget::container().with_background(Background::Fill(Paint::Label, 0.1)).with_radius(ART_RADIUS),
-            Style {
-                size: square(art_side),
-                flex_shrink: 0.0,
-                justify_content: JustifyContent::CENTER,
-                ..centered_row(0.0)
-            },
-        );
-        let art = ui.add(
-            tile,
-            Widget::image().with_radius(ART_RADIUS),
-            Style { size: square(art_side), flex_shrink: 0.0, ..Default::default() },
-        );
-        let favicon_side = (art_side * FAVICON_RATIO).round();
-        let favicon = ui.add(
-            tile,
-            Widget::image().with_radius(favicon_side * 0.22),
-            Style { size: square(favicon_side), flex_shrink: 0.0, ..Default::default() },
-        );
-        let placeholder = ui.add(
-            tile,
-            Widget::icon(Icon::Media, favicon_side).with_paint(Paint::Accent),
-            Style { flex_shrink: 0.0, ..Default::default() },
-        );
-        ui.set_visible(art, false);
-        ui.set_visible(favicon, false);
-        let titles = ui.add(
-            header,
-            Widget::container(),
-            Style {
-                flex_grow: 1.0,
-                flex_shrink: 1.0,
-                min_size: Size { width: length(0.0), height: auto() },
-                flex_direction: FlexDirection::Column,
-                gap: Size { width: length(0.0), height: length(2.0) },
-                ..Default::default()
-            },
-        );
-        let title = one_line(ui, titles, TextStyle::Callout, false);
-        let subtitle = one_line(ui, titles, TextStyle::Footnote, true);
-
-        let progress = ui.add(
-            root,
-            Widget::container(),
-            Style { size: Size { width: auto(), height: length(SLIDER_HEIGHT) }, ..centered_row(8.0) },
-        );
-        let elapsed = time_label(ui, progress);
-        let scrubber = ui.add(
-            progress,
-            Widget::line_slider(0.0),
-            Style {
-                flex_grow: 1.0,
-                flex_shrink: 1.0,
-                min_size: Size { width: length(20.0), height: auto() },
-                size: Size { width: auto(), height: length(SLIDER_HEIGHT) },
-                ..Default::default()
-            },
-        );
-        let remaining = time_label(ui, progress);
-
-        let controls = ui.add(
-            root,
-            Widget::container(),
-            Style {
-                size: Size { width: auto(), height: length(BUTTON) },
-                justify_content: JustifyContent::CENTER,
-                ..centered_row(BUTTON_GAP)
-            },
-        );
-        let (previous, _) = control(ui, controls, ChromeAction::NowPlayingPrevious, Icon::Previous, 22.0);
-        let (toggle, play_icon) = control(ui, controls, ChromeAction::NowPlayingToggle, Icon::Pause, 28.0);
-        let (next, _) = control(ui, controls, ChromeAction::NowPlayingNext, Icon::Next, 22.0);
         ui.set_visible(holder, false);
         Self {
-            lift: std::cell::Cell::new(0.0),
             holder,
-            root,
-            art,
-            favicon,
-            placeholder,
-            title,
-            subtitle,
-            elapsed,
-            remaining,
-            scrubber,
-            buttons: [previous, toggle, next],
-            next,
-            play_icon,
-            gap,
-            art_side,
-            texts: [String::new(), String::new()],
-            scrubbed_at: None,
-            duration: 0.0,
+            now: None,
+            art: None,
+            art_generation: 0,
+            lift: 0.0,
+            gap: config.media.now_playing_gap.max(0.0),
+            art_side: config.media.now_playing_artwork_size.clamp(24.0, 120.0),
+            height: card_height(config),
+            scrubbed: None,
+            held: false,
         }
     }
 
-    /// The title line (for tests of the click path).
-    #[cfg(test)]
-    pub(crate) fn title_node(&self) -> NodeId {
-        self.title
+    /// What the card shows (`None`: it is away).
+    pub fn now(&self) -> Option<&NowPlaying> {
+        self.now.as_ref()
     }
 
-    /// The previous, play/pause and next buttons (for tests of the click path).
-    #[cfg(test)]
-    pub(crate) fn buttons(&self) -> [NodeId; 3] {
-        self.buttons
+    /// The artwork and its generation.
+    pub fn art(&self) -> (Option<&Art>, u64) {
+        (self.art.as_ref(), self.art_generation)
     }
 
-    pub fn scrubber(&self) -> NodeId {
-        self.scrubber
+    pub fn art_side(&self) -> f32 {
+        self.art_side
     }
 
-    /// The slider moved: the second to seek to.
+    /// What the timeline shows (0-1).
+    pub fn timeline(&self) -> f32 {
+        let Some(now) = &self.now else { return 0.0 };
+        if now.live {
+            return 1.0;
+        }
+        match self.scrubbed {
+            Some((at, value)) if self.held || at.elapsed() < SCRUB_SETTLE => value,
+            _ if now.duration > 0.0 => (now.time / now.duration).clamp(0.0, 1.0) as f32,
+            _ => 0.0,
+        }
+    }
+
+    /// The timeline moved: the second to seek to.
     pub fn seek_to(&mut self, value: f32) -> Option<f64> {
-        if self.duration <= 0.0 {
-            return None;
-        }
-        self.scrubbed_at = Some(std::time::Instant::now());
-        Some(f64::from(value) * self.duration)
+        let now = self.now.as_ref().filter(|n| !n.live && n.duration > 0.0)?;
+        self.scrubbed = Some((std::time::Instant::now(), value));
+        Some(f64::from(value) * now.duration)
+    }
+
+    pub fn set_held(&mut self, held: bool) {
+        self.held = held;
     }
 
     /// Shows what plays (`None` hides the card).
     pub fn set(&mut self, ui: &mut Ui, config: &Config, now: Option<&NowPlaying>) {
-        let media = &config.media;
-        let gap = media.now_playing_gap.max(0.0);
-        if gap != self.gap {
-            self.gap = gap;
-            let mut style = ui.style(self.root);
-            style.margin.bottom = length(gap);
-            ui.set_style(self.root, style);
-        }
+        self.gap = config.media.now_playing_gap.max(0.0);
+        self.art_side = config.media.now_playing_artwork_size.clamp(24.0, 120.0);
+        self.height = card_height(config);
         // The holder takes the card's room in the footer while something plays.
-        let room = if now.is_some() { card_height(self.art_side) + self.gap } else { 0.0 };
+        let room = if now.is_some() { self.height + self.gap } else { 0.0 };
         let mut style = ui.style(self.holder);
         if style.size.height != length(room) {
             style.size.height = length(room);
             ui.set_style(self.holder, style);
         }
         ui.set_visible(self.holder, now.is_some());
-        let Some(now) = now else { return };
-        for (node, i, text) in [(self.title, 0, &now.title), (self.subtitle, 1, &now.subtitle)] {
-            if self.texts[i] != *text {
-                self.texts[i].clone_from(text);
-                ui.set_text(node, text);
-            }
+        self.now = now.cloned();
+        if now.is_none() {
+            self.art = None;
         }
-        ui.set_icon(self.play_icon, if now.playing { Icon::Pause } else { Icon::Play });
-        self.duration = if now.live { 0.0 } else { now.duration };
-        let scrubbing = ui.dragging() == Some(self.scrubber)
-            || self.scrubbed_at.is_some_and(|t| t.elapsed() < SCRUB_SETTLE);
-        if self.duration > 0.0 {
-            if !scrubbing {
-                ui.set_value(self.scrubber, (now.time / self.duration).clamp(0.0, 1.0) as f32);
-                ui.set_text(self.elapsed, &axion_media::format_time(now.time));
-                ui.set_text(
-                    self.remaining,
-                    &format!("\u{2212}{}", axion_media::format_time(self.duration - now.time)),
-                );
-            }
-        } else {
-            // Live: the timeline is full (there is no end to measure against).
-            ui.set_value(self.scrubber, if now.live { 1.0 } else { 0.0 });
-            ui.set_text(self.elapsed, &axion_media::format_time(now.time));
-            ui.set_text(self.remaining, if now.live { tr("Live") } else { "\u{2212}:\u{2212}\u{2212}" });
-        }
-        let enabled = |ui: &mut Ui, node: NodeId, on: bool| {
-            if let Some(w) = ui.widget_mut(node) {
-                w.enabled = on;
-            }
-        };
-        enabled(ui, self.scrubber, self.duration > 0.0);
-        // Without a track handler, previous restarts the track and next has nowhere to go.
-        enabled(ui, self.next, now.can_next);
     }
 
     /// Puts the picture on the artwork tile.
-    pub fn set_art(&mut self, ui: &mut Ui, art: Art) {
-        let (image, favicon, placeholder) = match art {
-            Art::Image(icon) => {
-                ui.set_image_crop(self.art, Some(square_crop(icon.1)));
-                ui.set_image(self.art, Some(icon));
-                (true, false, false)
-            }
-            Art::Favicon(icon) => {
-                ui.set_image(self.favicon, Some(icon));
-                (false, true, false)
-            }
-            Art::None => (false, false, true),
+    pub fn set_art(&mut self, art: Art) {
+        let same = match (&self.art, &art) {
+            (Some(Art::Image(a)), Art::Image(b)) | (Some(Art::Favicon(a)), Art::Favicon(b)) => a.0 == b.0,
+            (Some(Art::None), Art::None) => true,
+            _ => false,
         };
-        ui.set_visible(self.art, image);
-        ui.set_visible(self.favicon, favicon);
-        ui.set_visible(self.placeholder, placeholder);
+        if !same {
+            self.art = Some(art);
+            self.art_generation += 1;
+        }
     }
 
     /// Where the card rests with no lift (logical px); `None` while it is away.
     pub fn rest_frame(&self, ui: &Ui) -> Option<Frame> {
-        if !ui.is_visible(self.root) {
+        if self.now.is_none() || !ui.is_visible(self.holder) {
             return None;
         }
-        let mut frame = ui.frame(self.root);
-        frame.origin.y += self.lift.get();
+        let mut frame = ui.frame(self.holder);
+        frame.size.y = self.height;
         (frame.size.x > 1.0).then_some(frame)
     }
 
+    /// Where the card is drawn now (lifted out of the account menu's way).
+    pub fn frame(&self, ui: &Ui) -> Option<Frame> {
+        let mut frame = self.rest_frame(ui)?;
+        frame.origin.y -= self.lift;
+        Some(frame)
+    }
+
     /// Lifts the card by `lift` px (the account menu is opening below it).
-    pub fn set_lift(&self, ui: &mut Ui, lift: f32) {
-        self.lift.set(lift.max(0.0));
-        let mut style = ui.style(self.root);
-        let bottom = length(lift.max(0.0));
-        if style.inset.bottom != bottom {
-            style.inset.bottom = bottom;
-            ui.set_style(self.root, style);
-        }
+    pub fn set_lift(&mut self, lift: f32) {
+        self.lift = lift.max(0.0);
     }
 }
 
@@ -453,7 +234,12 @@ impl ArtStore {
                 .ok()
                 .and_then(|mut r| r.body_mut().read_to_vec().ok())
                 .and_then(|bytes| image::load_from_memory(&bytes).ok())
-                .map(|i| i.thumbnail(ART_FETCH_SIDE, ART_FETCH_SIDE).to_rgba8());
+                .map(|i| {
+                    // Square, like the tile it fills.
+                    let side = i.width().min(i.height());
+                    let (x, y) = ((i.width() - side) / 2, (i.height() - side) / 2);
+                    i.crop_imm(x, y, side, side).thumbnail(ART_FETCH_SIDE, ART_FETCH_SIDE).to_rgba8()
+                });
             let _ = tx.send(Fetched { url, image });
         });
         match spawned {
@@ -495,15 +281,6 @@ pub fn first_web_url<'a>(candidates: &[&'a str]) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn square_crop_centres_the_longer_side() {
-        let wide = square_crop((200, 100));
-        assert_eq!((wide.origin, wide.size), (Vec2::new(0.25, 0.0), Vec2::new(0.5, 1.0)));
-        let tall = square_crop((100, 400));
-        assert_eq!((tall.origin, tall.size), (Vec2::new(0.0, 0.375), Vec2::new(1.0, 0.25)));
-        assert_eq!(square_crop((64, 64)).size, Vec2::ONE);
-    }
 
     #[test]
     fn artwork_must_be_a_web_address() {

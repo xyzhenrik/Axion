@@ -53,6 +53,9 @@ pub enum Picture {
     FrameSystem,
     /// An image registered with the compositor under this id, filling the card.
     Image(u64),
+    /// A window whose page shows this glyph in the accent colour: for choices without a
+    /// picture of their own (what opens at start, a mode).
+    Glyph(axion_icons::Icon),
 }
 
 /// Card size of a picture picker.
@@ -444,6 +447,8 @@ const LIGHT: f32 = 0.075;
 const LIGHT_PITCH: f32 = 0.11;
 /// Sidebar width as a share of the card width.
 const SIDEBAR: f32 = 0.24;
+/// A glyph picture's glyph, as a share of the card height.
+const GLYPH: f32 = 0.42;
 /// How much of the accent tints the desktop behind the window.
 const DESKTOP_TINT: f32 = 0.55;
 
@@ -493,6 +498,16 @@ fn draw_picture<M>(ui: &mut Ui<M>, picture: Picture, size: [f32; 2], radius: f32
         Picture::TabsCompact => window(ui, &"window", size, 0.0, &current, Chrome::CompactTabs),
         Picture::FrameAxion => window(ui, &"window", size, 0.0, &current, Chrome::Toolbar),
         Picture::FrameSystem => window(ui, &"window", size, 0.0, &current, Chrome::TitleBar),
+        Picture::Glyph(icon) => {
+            window(ui, &"window", size, 0.0, &current, Chrome::Page);
+            // Centred in the window's page, below its toolbar.
+            let top = (WINDOW_TOP + BAR) * h;
+            let left = WINDOW_LEFT * h;
+            let page = place(ui, &"glyph", [left, top, w - left, h - top], Corner::Square);
+            let color = Ink::from(ColorRole::Accent);
+            let weight = axion_icons::Weight::Regular;
+            ui.paint(page, PaintOp::Icon { icon, weight, size: GLYPH * h, color });
+        }
         Picture::Image(_) => {}
     }
 }
@@ -505,6 +520,8 @@ enum Chrome {
     CompactTabs,
     Toolbar,
     TitleBar,
+    /// A toolbar over an empty page (a glyph is drawn on it).
+    Page,
 }
 
 /// A miniature window in `colors`, shifted by `dx`, cut by the card's edge at the right and
@@ -557,7 +574,11 @@ fn window<M>(
                     );
                 }
             }
-            Chrome::Toolbar | Chrome::TitleBar | Chrome::SeparateTabs | Chrome::CompactTabs => {
+            Chrome::Toolbar
+            | Chrome::TitleBar
+            | Chrome::SeparateTabs
+            | Chrome::CompactTabs
+            | Chrome::Page => {
                 let mut top = 0.0;
                 if chrome == Chrome::TitleBar {
                     // The desktop's title bar with its buttons at the right.
@@ -620,7 +641,8 @@ fn window<M>(
                     top += 0.75 * bar;
                 }
                 fill(ui, &"bar-line", [0.0, top, ww, 0.04 * bar], Corner::Square, grey(0.12));
-                for (i, share) in [0.5, 0.35].into_iter().enumerate() {
+                let lines: &[f32] = if chrome == Chrome::Page { &[] } else { &[0.5, 0.35] };
+                for (i, &share) in lines.iter().enumerate() {
                     let line_top = top + bar * (0.5 + 0.6 * i as f32);
                     fill(
                         ui,

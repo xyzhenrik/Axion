@@ -12,6 +12,7 @@ pub mod editor;
 pub mod form;
 pub mod glass_group;
 pub mod list;
+pub mod media;
 pub mod menu;
 pub mod picker;
 pub mod popover;

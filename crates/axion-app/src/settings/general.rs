@@ -1,0 +1,258 @@
+//! Settings › General (docs/macos plan §6.2): what Axion opens with, the homepage, the default
+//! browser, the language, links from other apps and downloads. The reference pane: every kind
+//! of row is here once (pictures, text, popup, switch, custom rows, buttons).
+
+use axion_config::{ExternalInNewWindow, RemoveDownloads, UiLanguage};
+use axion_i18n::{tr, tr_mark};
+use axion_kit::controls::picker::{Hue, Picture};
+use axion_kit::{Icon, Ui};
+
+use super::schema::{Bind, Ctx, Pane, PaneId, bind, button, custom, pictures, popup, section, switch, text};
+use super::startup::clean_page;
+use super::{Msg, Outcome};
+
+pub fn pane() -> Pane {
+    Pane::new(
+        PaneId::General,
+        tr_mark("General"),
+        Icon::Gear,
+        Hue::Graphite,
+        tr_mark("What Axion opens with, the default browser, language and downloads."),
+        vec![
+            section(
+                "startup",
+                "",
+                vec![
+                    pictures(
+                        tr_mark("Axion opens with"),
+                        STARTUP,
+                        vec![
+                            (Startup::StartPage, tr_mark("Start Page"), Picture::Glyph(Icon::Home)),
+                            (Startup::LastSession, tr_mark("Last Session"), Picture::Glyph(Icon::History)),
+                            (Startup::Pages, tr_mark("Specific Pages"), Picture::Glyph(Icon::FileText)),
+                        ],
+                    )
+                    .words("startup start restore session"),
+                    custom("startup-pages", "", startup_pages).when(|c, _| c.preferences.startup.open_pages),
+                    text(tr_mark("Homepage"), HOMEPAGE)
+                        .placeholder(tr_mark("Start Page"))
+                        .help(tr_mark("New windows and the Home button open it."))
+                        .words("home page"),
+                ],
+            )
+            .note(tr_mark("Links opened from other apps always open as well.")),
+            section(
+                "browser",
+                "",
+                vec![
+                    custom("default-browser", tr_mark("Default browser"), default_browser)
+                        .when(|_, _| cfg!(target_os = "linux"))
+                        .words("standard"),
+                    custom("general.language", tr_mark("Language"), language)
+                        .help(tr_mark("Languages Axion has no translation for yet show English."))
+                        .words("sprache interface"),
+                    custom("language-restart", tr_mark("Restart to switch language."), language_restart)
+                        .when(|c, data| data.language_restart_due(c)),
+                    popup(
+                        tr_mark("Links from other apps"),
+                        bind!(links.external_in_new_window),
+                        vec![
+                            (
+                                ExternalInNewWindow::FullscreenOnly,
+                                tr_mark("In a Tab, a Window in Fullscreen"),
+                            ),
+                            (ExternalInNewWindow::Never, tr_mark("Always in a Tab")),
+                            (ExternalInNewWindow::Always, tr_mark("Always in a Window")),
+                        ],
+                    ),
+                ],
+            ),
+            section(
+                "downloads",
+                tr_mark("Downloads"),
+                vec![
+                    custom("downloads.directory", tr_mark("Save downloads to"), download_folder)
+                        .words("folder"),
+                    switch(tr_mark("Ask where to save each file"), bind!(downloads.ask_where_to_save)),
+                    popup(
+                        tr_mark("Remove download list items"),
+                        bind!(downloads.remove_list_items),
+                        vec![
+                            (RemoveDownloads::Manually, tr_mark("Manually")),
+                            (RemoveDownloads::AfterOneDay, tr_mark("After One Day")),
+                            (RemoveDownloads::OnQuit, tr_mark("When Axion Quits")),
+                        ],
+                    ),
+                ],
+            ),
+            section(
+                "tour",
+                "",
+                vec![button("welcome-tour", tr_mark("Welcome tour"), tr_mark("Show Welcome Tour"), || {
+                    Outcome::ShowWelcomeTour
+                })],
+            ),
+        ],
+    )
+}
+
+// ---- On startup: one choice made of two config keys ----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Startup {
+    StartPage,
+    LastSession,
+    Pages,
+}
+
+const STARTUP: Bind<Startup> = Bind {
+    key: "tabs.restore_session",
+    get: |c| {
+        if c.preferences.startup.open_pages {
+            Startup::Pages
+        } else if c.tabs.restore_session {
+            Startup::LastSession
+        } else {
+            Startup::StartPage
+        }
+    },
+    set: |c, v| {
+        c.preferences.startup.open_pages = v == Startup::Pages;
+        if v != Startup::Pages {
+            c.tabs.restore_session = v == Startup::LastSession;
+        }
+    },
+};
+
+/// The homepage field is empty while the start page is the homepage (its placeholder shows).
+const HOMEPAGE: Bind<String> = Bind {
+    key: "general.homepage",
+    get: |c| c.general.homepage_field_text().to_owned(),
+    set: |c, v| {
+        c.general.homepage = if v.trim().is_empty() { axion_config::START_PAGE_URL.to_owned() } else { v }
+    },
+};
+
+/// The text typed for a new startup page.
+const PAGE_DRAFT: &str = "startup-page";
+
+/// The pages "Specific Pages" opens: one row each with a remove button, then a field to add one.
+fn startup_pages(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let mut remove = None;
+    for (i, page) in ctx.config.preferences.startup.pages.iter().enumerate() {
+        ui.form_row(("page", i as u64), page, |ui| {
+            if ui.button("remove").label(tr("Remove")).clicked() {
+                remove = Some(i);
+            }
+        });
+    }
+    if let Some(i) = remove {
+        ctx.config.preferences.startup.pages.remove(i);
+        ui.mark_changed();
+    }
+    let startup = &ctx.config.preferences.startup;
+    if startup.pages.len() >= startup.max_pages as usize {
+        return;
+    }
+    let field_width = ui.theme().theme.controls.settings.field_width;
+    let draft = ctx.drafts.entry(PAGE_DRAFT).or_default();
+    let mut add = false;
+    ui.form_row("add", tr("Add a page"), |ui| {
+        ui.text_field("field", draft)
+            .placeholder("https://")
+            .width(field_width)
+            .on_submit(Msg::Submit(PAGE_DRAFT));
+        add = ui.button("add").label(tr("Add")).clicked();
+    });
+    // Return in the field adds too (the window says so in the next build).
+    if add || ctx.submitted == Some(PAGE_DRAFT) {
+        let text = ctx.drafts.remove(PAGE_DRAFT).unwrap_or_default();
+        let pages = &mut ctx.config.preferences.startup.pages;
+        match clean_page(text.trim()) {
+            Some(page) => {
+                if !pages.contains(&page) {
+                    pages.push(page);
+                    ui.mark_changed();
+                }
+            }
+            // Not an address: it stays in the field.
+            None => {
+                ctx.drafts.insert(PAGE_DRAFT, text);
+            }
+        }
+    }
+}
+
+// ---- Default browser, language ----
+
+fn default_browser(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let view = &ctx.data.default_browser;
+    let can_change = view.state.as_ref().is_some_and(crate::default_browser::State::can_change);
+    let status = view.status();
+    ui.label(&status).secondary().shrink(1.0);
+    if can_change && !view.busy {
+        ui.button("make-default").label(tr("Make Default")).on_click(Msg::Run(Outcome::MakeDefaultBrowser));
+    }
+}
+
+/// A language in its own name ("System default" for the system's).
+fn language_name(language: UiLanguage) -> &'static str {
+    crate::locale::native_name(language).unwrap_or_else(|| tr("System default"))
+}
+
+fn language(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let names: Vec<&str> = UiLanguage::ALL.iter().map(|&l| language_name(l)).collect();
+    let before = UiLanguage::ALL.iter().position(|&l| l == ctx.config.general.language).unwrap_or(0);
+    let mut i = before;
+    ui.popup("popup", &mut i, &names);
+    if i != before
+        && let Some(&language) = UiLanguage::ALL.get(i)
+    {
+        ctx.config.general.language = language;
+        ui.mark_changed();
+    }
+}
+
+fn language_restart(ui: &mut Ui<Msg>, _ctx: &mut Ctx<'_>) {
+    ui.button("later").label(tr("Later")).on_click(Msg::LanguageLater);
+    ui.button("restart")
+        .label(tr("Restart Axion"))
+        .default_button()
+        .on_click(Msg::Run(Outcome::RestartAxion));
+}
+
+// ---- Downloads ----
+
+fn download_folder(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let folder = &ctx.config.downloads.directory;
+    let shown = if folder.is_empty() { tr("Downloads") } else { folder.as_str() };
+    ui.label(shown).secondary().shrink(1.0);
+    ui.button("change").label(tr("Change…")).on_click(Msg::Run(Outcome::ChooseDownloadFolder));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axion_config::Config;
+
+    #[test]
+    fn startup_choice_maps_onto_two_keys() {
+        let mut c = Config::default();
+        (STARTUP.set)(&mut c, Startup::LastSession);
+        assert!(c.tabs.restore_session && !c.preferences.startup.open_pages);
+        (STARTUP.set)(&mut c, Startup::Pages);
+        assert!(c.preferences.startup.open_pages);
+        assert_eq!((STARTUP.get)(&c), Startup::Pages);
+        (STARTUP.set)(&mut c, Startup::StartPage);
+        assert!(!c.tabs.restore_session && !c.preferences.startup.open_pages);
+    }
+
+    #[test]
+    fn empty_homepage_is_the_start_page() {
+        let mut c = Config::default();
+        (HOMEPAGE.set)(&mut c, String::new());
+        assert_eq!((HOMEPAGE.get)(&c), "");
+        (HOMEPAGE.set)(&mut c, "https://example.com/".into());
+        assert_eq!((HOMEPAGE.get)(&c), "https://example.com/");
+    }
+}

@@ -20,7 +20,7 @@
 
 use axion_anim::MotionToken;
 use axion_glass::{
-    Arrow, Face, GlassContainer, GlassScene, GlassShape, LevelId, Morph, MorphFrame, Rect, ShapeKind,
+    Arrow, Face, GlassContainer, GlassScene, GlassShape, LevelId, Morph, MorphFrame, Rect, ShapeKind, Variant,
 };
 use axion_icons::{Icon, Weight};
 
@@ -614,8 +614,12 @@ impl Emitter<'_> {
         // What is drawn on glass contrasts with the face that glass shows.
         let (container_key, spacing) =
             if ctx.container != KeyId::NONE { (ctx.container, ctx.spacing) } else { (key, 0.0) };
+        // Clear glass lies only over media and never adapts (spec §1): its face is dark.
+        let clear = glass_level > 0 && node.glass.is_some_and(|g| g.variant == Variant::Clear);
         let face = match glass_level {
+            0 if node.over_media => Some(false),
             0 => ctx.face,
+            _ if clear => Some(false),
             1 if self.theme.liquid() => self.faces.get(&container_key).copied(),
             _ => None,
         };
@@ -673,7 +677,11 @@ impl Emitter<'_> {
                     }
                 }
                 state.glass_at = Some((glass_layer as u8, glass_container));
-                let glass_face = if glass_layer == 1 { Face::Auto } else { Face::Appearance };
+                let glass_face = match glass_layer {
+                    _ if clear => Face::Fixed(0.0),
+                    1 => Face::Auto,
+                    _ => Face::Appearance,
+                };
                 let l = self.draw.layer_mut(glass_layer);
                 let container = l.container(glass_container, || {
                     GlassContainer::new(glass_container.0, glass_spacing).face(glass_face)
@@ -694,9 +702,15 @@ impl Emitter<'_> {
                 // Opaque, so content on it stays readable over anything: a translucent fill
                 // role is composited over the window background.
                 let fill = self.theme.color(glass.flat);
-                let mut color = tinted_fill(self.theme.color(ColorRole::WindowBackground), fill, fill[3]);
+                let mut color = if clear {
+                    // Over media: a dark veil the picture shows through (`controls.media`).
+                    [0.0, 0.0, 0.0, self.theme.theme.controls.media.flat_opacity]
+                } else {
+                    tinted_fill(self.theme.color(ColorRole::WindowBackground), fill, fill[3])
+                };
                 if let Some((ink, prominence)) = glass.tint {
-                    color = tinted_fill(color, self.theme.ink(ink, None), prominence);
+                    let on = if clear { face } else { None };
+                    color = tinted_fill(color, self.theme.ink(ink, on), prominence);
                 }
                 let color = fade(color, shape_alpha);
                 let prim = match arrow_px {
