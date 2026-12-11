@@ -158,24 +158,12 @@ impl Browser {
         if items.is_empty() {
             return;
         }
-        let keeps_focus = matches!(target, MenuTarget::Field(_));
         self.close_other_menus();
         self.context_tab = None;
         self.page_context = None;
         self.tooltip.cancel(&mut self.ui);
-        let window = self.logical_size();
-        let width = crate::page_menu::menu_width(&items, window);
-        let anchor = crate::page_menu::anchor(at, window, width);
         self.menu_target = Some(target);
-        self.context_menus.open_overlay(
-            &mut self.ui,
-            &self.config,
-            anchor,
-            window,
-            width,
-            items,
-            keeps_focus,
-        );
+        self.context_menus.open(crate::menu::MenuAnchor::Point(at), items, crate::menu::MenuOwner::Chrome);
     }
 
     /// A right click at `p` on something the registry knows. Returns whether it opened a menu.
@@ -225,10 +213,7 @@ impl Browser {
         self.close_other_menus();
         self.context_tab = Some((view, private));
         self.menu_target = None;
-        let window = self.logical_size();
-        let width = crate::page_menu::menu_width(&items, window);
-        let anchor = crate::page_menu::anchor(at, window, width);
-        self.context_menus.open_overlay(&mut self.ui, &self.config, anchor, window, width, items, false);
+        self.context_menus.open(crate::menu::MenuAnchor::Point(at), items, crate::menu::MenuOwner::Chrome);
     }
 
     /// The new tab's address for a row's open commands.

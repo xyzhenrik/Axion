@@ -1701,11 +1701,6 @@ impl Chrome {
         (frame.size.y > 0.0).then_some(frame)
     }
 
-    /// The plane of the menus that rise from the sidebar's rows (they lie above the kit).
-    pub fn sidebar_menu_plane(&self) -> NodeId {
-        self.sidebar_menus
-    }
-
     /// Keeps the sidebar's menu plane above every anchor plane (after a restack).
     pub fn restack_sidebar_menus(&self, ui: &mut Ui) {
         let root = ui.root();
@@ -1961,18 +1956,6 @@ impl Chrome {
         false
     }
 
-    /// The plane a tab item lies in (its context menu opens below it there).
-    pub fn tab_plane(&self, item: &TabItem) -> NodeId {
-        match item.surface {
-            Surface::Sidebar => self.sidebar_menus,
-        }
-    }
-
-    /// The separate tab bar's row (a plane of its own).
-    pub fn tab_strip_node(&self) -> NodeId {
-        self.tab_strip
-    }
-
     // ---- bookmarks bar ----
 
     fn layout_bookmarks_bar(&mut self, ui: &mut Ui, config: &Config, left: f32, window_width: f32) {
@@ -2010,11 +1993,6 @@ impl Chrome {
         self.bookmarks.shown = shown;
         ui.set_visible(self.bookmarks.bar, bars_shown(self.bars_state()).bookmarks);
         true
-    }
-
-    /// The bookmarks bar's plane (its menus lie in it).
-    pub fn bookmarks_bar_node(&self) -> NodeId {
-        self.bookmarks.bar
     }
 
     /// Fills the bookmarks bar with `items` (url, title); rebuilt only when they (or their

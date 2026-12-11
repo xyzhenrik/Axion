@@ -6,14 +6,14 @@
 //! function of the parameters, so the rows per context are unit-tested; the browser runs the
 //! commands (see `browser/page_menu.rs`).
 
-use axion_compositor::{Icon, Rect as Frame};
+use axion_compositor::Icon;
 use axion_config::{Action, Keymap};
 use axion_engine::{ContextMedia, ContextMenuParams};
 use axion_i18n::{tr, tr_fmt};
 use axion_media::Player;
 use glam::Vec2;
 
-use crate::menu::{MenuAction, MenuItem, WIDTH, WINDOW_MARGIN};
+use crate::menu::{MenuAction, MenuItem};
 
 /// What a row of the page's context menu does. The menu's target (the link, the image, the
 /// selection) is kept by the browser for as long as the menu is open.
@@ -130,30 +130,6 @@ pub fn search_engine_name(search_url: &str) -> String {
         .unwrap_or_else(|| crate::url::display_host(search_url))
 }
 
-/// Pixels a character of a row's label takes (an overestimate, so no label is cut), and what
-/// a row has besides its label: its insets, icon, gap and the detail's room.
-const CHAR_WIDTH: f32 = 8.0;
-const ROW_CHROME: f32 = 72.0;
-
-/// How wide the menu for `items` is: the usual width, wider for a long label (the search row).
-pub fn menu_width(items: &[MenuItem], window: Vec2) -> f32 {
-    let longest = items
-        .iter()
-        .map(|i| i.label.chars().count() + i.detail.as_ref().map_or(0, |d| d.chars().count() + 2))
-        .max()
-        .unwrap_or(0);
-    let wanted = ROW_CHROME + longest as f32 * CHAR_WIDTH;
-    wanted.max(WIDTH).min((window.x - 2.0 * WINDOW_MARGIN).max(WIDTH))
-}
-
-/// Where the menu (`width` wide) opens for a click at `pos` (logical px in the window): a point
-/// the opens below. Near the window's right edge the menu opens to the left of the
-/// pointer instead (the menu itself also grows upward when it doesn't fit below).
-pub fn anchor(pos: Vec2, window: Vec2, width: f32) -> Frame {
-    let x = if pos.x + width + WINDOW_MARGIN > window.x { (pos.x - width).max(WINDOW_MARGIN) } else { pos.x };
-    Frame::new(x, pos.y, 1.0, 1.0)
-}
-
 /// The player under a click: the smallest one whose rectangle holds the point, else the one
 /// that plays `source_url`. `css` is the click in CSS pixels of the top frame's viewport.
 pub fn player_at<'a>(
@@ -171,15 +147,10 @@ pub fn player_at<'a>(
 
 /// The rows of the page's context menu for a click described by `params`.
 pub fn items(params: &ContextMenuParams, info: &PageMenuInfo, keymap: &Keymap) -> Vec<MenuItem> {
-    let shortcut = |action: Action| keymap.chords_for(action).first().map(ToString::to_string);
     let row =
         |icon: Icon, label: &str, command: PageCommand| MenuItem::new(icon, label, MenuAction::Page(command));
     let keyed = |icon: Icon, label: &str, command: PageCommand, action: Action| {
-        let item = row(icon, label, command);
-        match shortcut(action) {
-            Some(keys) => item.with_detail(keys),
-            None => item,
-        }
+        row(icon, label, command).with_shortcut(keymap.chords_for(action).first().cloned())
     };
 
     let mut groups: Vec<Vec<MenuItem>> = Vec::new();
@@ -463,10 +434,12 @@ mod tests {
     #[test]
     fn navigation_shows_shortcuts_from_the_keymap() {
         let items = items(&page(), &info(), &Keymap::default());
-        let detail = |label: &str| items.iter().find(|i| i.label == label).and_then(|i| i.detail.clone());
+        let detail = |label: &str| {
+            items.iter().find(|i| i.label == label).and_then(|i| i.shortcut.as_ref().map(ToString::to_string))
+        };
         assert_eq!(detail("Back").as_deref(), Some("Alt+Left"));
         assert_eq!(detail("Reload").as_deref(), Some("Ctrl+R"));
-        assert!(items.iter().find(|i| i.label == "Select All").is_some_and(|i| i.detail.is_none()));
+        assert!(items.iter().find(|i| i.label == "Select All").is_some_and(|i| i.shortcut.is_none()));
     }
 
     #[test]
@@ -613,27 +586,6 @@ mod tests {
     fn engine_names() {
         assert_eq!(search_engine_name("https://duckduckgo.com/?q={}"), "DuckDuckGo");
         assert_eq!(search_engine_name("https://search.example.org/find?q={}"), "search.example.org");
-    }
-
-    #[test]
-    fn menu_opens_left_of_the_pointer_near_the_right_edge() {
-        let window = Vec2::new(1000.0, 800.0);
-        assert_eq!(anchor(Vec2::new(100.0, 50.0), window, WIDTH).origin, Vec2::new(100.0, 50.0));
-        let near = anchor(Vec2::new(900.0, 50.0), window, WIDTH);
-        assert_eq!(near.origin.x, 900.0 - WIDTH);
-        assert!(near.origin.x + WIDTH <= window.x);
-    }
-
-    #[test]
-    fn long_search_row_widens_the_menu() {
-        let window = Vec2::new(1000.0, 800.0);
-        let plain = items(&page(), &info(), &Keymap::default());
-        assert_eq!(menu_width(&plain, window), WIDTH);
-        let params = ContextMenuParams { selection_text: "a rather long selected sentence".into(), ..page() };
-        let searching = items(&params, &info(), &Keymap::default());
-        assert!(menu_width(&searching, window) > WIDTH);
-        // Never wider than the window.
-        assert!(menu_width(&searching, Vec2::new(300.0, 800.0)) <= 300.0);
     }
 
     fn player(id: &str, x: f32, y: f32, w: f32, h: f32, src: &str) -> Player {

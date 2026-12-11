@@ -1,20 +1,14 @@
 //! Context menus: right-clicking a tab (separate tab bar, compact capsule, sidebar row) or a
-//! bookmark of the bookmarks bar opens a [`Menu`] beside it. Each menu lives in the plane of what
-//! was clicked; only one is open at a time. Rows that don't apply are left out, and shortcuts are
-//! shown from the keymap.
+//! bookmark of the bookmarks bar opens a kit menu beside it (`crate::menu::ContextMenus`, drawn by
+//! `browser/screens/menus.rs`); only one is open at a time. Rows that don't apply are left out,
+//! and shortcuts are shown from the keymap.
 
-use axion_compositor::{Icon, Rect as Frame};
-use axion_config::{Action, Config, Keymap};
+use axion_compositor::Icon;
+use axion_config::{Action, Keymap};
 use axion_i18n::tr;
-use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Ui};
-use glam::Vec2;
 
-use crate::menu::{MAX_ITEMS, Menu, MenuAction, MenuClick, MenuItem, Placement};
+use crate::menu::{MenuAction, MenuItem};
 use crate::tabs::GroupColor;
-
-/// The context menus' rows (one block of `MAX_ITEMS` per plane).
-pub const CONTEXT_MENU_BASE: u32 = 17_000;
 
 /// What a tab's context menu does with its tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,7 +52,6 @@ pub enum GroupCommand {
 pub struct GroupChoice {
     pub id: u32,
     pub name: String,
-    pub color: GroupColor,
     /// The tab is in it already.
     pub current: bool,
 }
@@ -106,11 +99,8 @@ fn command_row(
     command: TabCommand,
     action: Option<Action>,
 ) -> MenuItem {
-    let item = MenuItem::new(icon, label, MenuAction::Tab(command));
-    match action.and_then(|a| keymap.chords_for(a).first().map(ToString::to_string)) {
-        Some(keys) => item.with_detail(keys),
-        None => item,
-    }
+    MenuItem::new(icon, label, MenuAction::Tab(command))
+        .with_shortcut(action.and_then(|a| keymap.chords_for(a).first().cloned()))
 }
 
 /// "Close Tab": destructive, so red.
@@ -157,14 +147,8 @@ fn tab_rows(info: TabMenuInfo, groups: &[GroupChoice], keymap: &Keymap) -> Vec<M
                 .iter()
                 .map(|g| {
                     let name = if g.name.trim().is_empty() { tr("Untitled Group") } else { g.name.as_str() };
-                    MenuItem::account(
-                        String::new(),
-                        g.color.color(),
-                        None,
-                        name,
-                        g.current,
-                        MenuAction::Tab(TabCommand::MoveToGroup(g.id)),
-                    )
+                    MenuItem::new(Icon::TabGroup, name, MenuAction::Tab(TabCommand::MoveToGroup(g.id)))
+                        .checked(g.current)
                 })
                 .collect();
             items.push(
@@ -254,14 +238,8 @@ pub fn tab_group_items(group: &crate::tabs::TabGroup) -> Vec<MenuItem> {
     let colors = GroupColor::ALL
         .iter()
         .map(|&c| {
-            MenuItem::account(
-                String::new(),
-                c.color(),
-                None,
-                tr(c.label()),
-                c == group.color,
-                MenuAction::Group(GroupCommand::SetColor(c)),
-            )
+            MenuItem::new(Icon::TabGroup, tr(c.label()), MenuAction::Group(GroupCommand::SetColor(c)))
+                .checked(c == group.color)
         })
         .collect();
     vec![
@@ -286,149 +264,6 @@ pub fn bookmark_items(index: usize) -> Vec<MenuItem> {
             .separated()
             .destructive(),
     ]
-}
-
-/// One menu per plane things can be right-clicked in.
-pub struct ContextMenus {
-    menus: Vec<(NodeId, Menu)>,
-    /// The page's own menu.
-    page: usize,
-    /// The registry's menu (the last of `menus`): in a plane of its own above everything, so it
-    /// opens over sheets and players (see `context_registry`).
-    overlay: usize,
-}
-
-impl ContextMenus {
-    /// A menu in each of `planes` (the toolbar, the tab strip, the sidebar, the bookmarks bar),
-    /// and the page's menu in `page_plane` (drawn above the page).
-    pub fn build(ui: &mut Ui, planes: &[NodeId], page_plane: NodeId) -> Self {
-        let root = ui.root();
-        let menus: Vec<_> = planes
-            .iter()
-            .chain([&page_plane, &root])
-            .enumerate()
-            .map(|(k, &plane)| {
-                let base = CONTEXT_MENU_BASE + (k * MAX_ITEMS) as u32;
-                let menu = Menu::build(ui, plane, base, Placement::BelowStart);
-                (plane, menu)
-            })
-            .collect();
-        Self { page: menus.len() - 2, overlay: menus.len() - 1, menus }
-    }
-
-    /// Opens the registry's menu, opening at `anchor` (a point or a control, logical px) above
-    /// everything else.
-    #[allow(clippy::too_many_arguments)]
-    pub fn open_overlay(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        anchor: Frame,
-        window: Vec2,
-        width: f32,
-        items: Vec<MenuItem>,
-        keeps_focus: bool,
-    ) {
-        for (k, (_, menu)) in self.menus.iter_mut().enumerate() {
-            if k != self.overlay {
-                menu.close(ui);
-            }
-        }
-        let menu = &mut self.menus[self.overlay].1;
-        menu.set_placement(Placement::Over);
-        menu.set_min_width(width);
-        menu.set_keeps_focus(keeps_focus);
-        menu.open(ui, config, anchor, window, items);
-        // Above the planes made after it (the media player's, the sheets').
-        menu.raise(ui);
-    }
-
-    /// Opens the page's menu, opening at `anchor` (a point in the page).
-    pub fn open_page(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        anchor: Frame,
-        window: Vec2,
-        width: f32,
-        items: Vec<MenuItem>,
-    ) {
-        for (k, (_, menu)) in self.menus.iter_mut().enumerate() {
-            if k != self.page {
-                menu.close(ui);
-            }
-        }
-        let menu = &mut self.menus[self.page].1;
-        menu.set_placement(Placement::Over);
-        menu.set_min_width(width);
-        menu.open(ui, config, anchor, window, items);
-    }
-
-    /// Whether the page's menu is the one open.
-    pub fn page_open(&self) -> bool {
-        self.menus[self.page].1.is_open()
-    }
-
-    /// Opens the menu of `plane` next to `anchor` (logical px), closing any other.
-    #[allow(clippy::too_many_arguments)]
-    pub fn open(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        plane: NodeId,
-        anchor: Frame,
-        window: Vec2,
-        placement: Placement,
-        items: Vec<MenuItem>,
-    ) {
-        // The first menu of the plane (the page's menu shares the toolbar's plane).
-        let target = self.menus.iter().position(|(p, _)| *p == plane);
-        for (k, (_, menu)) in self.menus.iter_mut().enumerate() {
-            if Some(k) != target {
-                menu.close(ui);
-            }
-        }
-        if let Some((_, menu)) = target.and_then(|k| self.menus.get_mut(k)) {
-            menu.set_placement(placement);
-            menu.open(ui, config, anchor, window, items);
-        } else {
-            tracing::warn!("no context menu for this plane");
-        }
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.menus.iter().any(|(_, m)| m.is_open())
-    }
-
-    pub fn close(&mut self, ui: &mut Ui) {
-        for (_, menu) in &mut self.menus {
-            if menu.is_open() {
-                menu.close(ui);
-            }
-        }
-    }
-
-    pub fn owns(&self, id: ActionId) -> bool {
-        self.menus.iter().any(|(_, m)| m.owns(id))
-    }
-
-    /// A click on one of the open menu's rows (see [`Menu::click`]).
-    pub fn click(&mut self, ui: &mut Ui, id: ActionId) -> Option<MenuClick> {
-        let (_, menu) = self.menus.iter_mut().find(|(_, m)| m.owns(id))?;
-        menu.click(ui, id)
-    }
-
-    /// Whether `p` (logical px) is inside an open menu.
-    pub fn contains(&self, ui: &Ui, p: Vec2) -> bool {
-        self.menus.iter().any(|(_, m)| m.is_open() && m.contains(ui, p))
-    }
-
-    /// Opens and closes submenus under the pointer; call every frame.
-    pub fn update(&mut self, ui: &mut Ui) {
-        for (_, menu) in &mut self.menus {
-            menu.track_hover(ui);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -501,7 +336,7 @@ mod tests {
             assert!(address.iter().any(|l| l == label), "{label} missing in {address:?}");
         }
         let close =
-            |items: Vec<MenuItem>| items.into_iter().find(|i| i.label == "Close Tab").map(|i| i.detail);
+            |items: Vec<MenuItem>| items.into_iter().find(|i| i.label == "Close Tab").map(|i| i.shortcut);
         assert_eq!(close(address_items(info, &[], &keymap)), close(tab_items(info, &[], &keymap)));
         // Alone, there is nothing to close besides the tab itself.
         let alone: Vec<String> =
@@ -512,8 +347,11 @@ mod tests {
     #[test]
     fn shortcuts_come_from_the_keymap() {
         let items = tab_items(TabMenuInfo::default(), &[], &Keymap::default());
-        let close = items.iter().find(|i| i.label == "Close Tab").and_then(|i| i.detail.clone());
+        let close = items
+            .iter()
+            .find(|i| i.label == "Close Tab")
+            .and_then(|i| i.shortcut.as_ref().map(ToString::to_string));
         assert_eq!(close.as_deref(), Some("Alt+Q"));
-        assert!(items.iter().find(|i| i.label == "Duplicate").is_some_and(|i| i.detail.is_none()));
+        assert!(items.iter().find(|i| i.label == "Duplicate").is_some_and(|i| i.shortcut.is_none()));
     }
 }

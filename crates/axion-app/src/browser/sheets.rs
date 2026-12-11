@@ -66,7 +66,7 @@ impl Browser {
             SheetKind::History => self.history_sheet.close(ui),
         }
         let _ = self.ui.blur();
-        self.context_menus.close(&mut self.ui);
+        self.context_menus.close();
     }
 
     /// Fills the open sheet: History asks the worker thread (the answer arrives in

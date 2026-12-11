@@ -19,7 +19,6 @@ use axion_ui::{ActionId, Align, Background, CAPSULE, Paint, SurfaceLevel, TextSt
 use glam::Vec2;
 
 use crate::favicons::{Favicons, favicon_or};
-use crate::menu::{Menu, MenuItem, Placement};
 use crate::playlist::{Repeat, wrap_title};
 use crate::spinner::Spinner;
 
@@ -30,7 +29,6 @@ const ROW_BASE: u32 = BASE + 100;
 const ROW_KINDS: u32 = 8;
 /// The most rows the page lays out (further ones are reached through the search).
 pub const MAX_ROWS: usize = 1000;
-pub const MENU_BASE: u32 = ROW_BASE + ROW_KINDS * MAX_ROWS as u32 + 100;
 
 /// What a click on the page means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -383,7 +381,6 @@ pub struct PlaylistPage {
     rect: Frame,
     toggle_inset: f32,
     open: bool,
-    menu: Menu,
     shown_aspect: f32,
 }
 
@@ -837,10 +834,6 @@ impl PlaylistPage {
             tr("Fullscreen"),
         );
 
-        // The menu of the rows, the speeds and the sleep timer: after
-        // everything, so it lies above.
-        let menu = Menu::build(ui, root, MENU_BASE, Placement::BelowStart);
-
         ui.set_visible(root, false);
         Self {
             root,
@@ -890,7 +883,6 @@ impl PlaylistPage {
             rect: Frame::default(),
             toggle_inset: 0.0,
             open: false,
-            menu,
             shown_aspect: 0.0,
         }
     }
@@ -942,7 +934,6 @@ impl PlaylistPage {
 
     pub fn close(&mut self, ui: &mut Ui) {
         self.open = false;
-        self.menu.close(ui);
         ui.set_visible(self.root, false);
         self.set_search(ui, false);
         ui.set_field_text(self.search_field, "");
@@ -1315,35 +1306,6 @@ impl PlaylistPage {
         self.clamp_scroll(ui);
     }
 
-    /// Menus (rows, list, speed, sleep timer) opening from `anchor`.
-    pub fn open_menu(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        anchor: Frame,
-        window: Vec2,
-        items: Vec<MenuItem>,
-        placement: Placement,
-    ) {
-        self.menu.set_placement(placement);
-        self.menu.open(ui, config, anchor, window, items);
-    }
-
-    /// Placement of the menu of a button of the player.
-    pub fn menu_at(&self, action: PageAction) -> Placement {
-        match action {
-            // Above the button, clear of the controls beside it.
-            PageAction::Speed => Placement::AboveStart,
-            PageAction::Sleep => Placement::AboveCentered,
-            PageAction::Sort => Placement::Over,
-            _ => Placement::BelowStart,
-        }
-    }
-
-    pub fn menu(&mut self) -> &mut Menu {
-        &mut self.menu
-    }
-
     /// The player half: texts, buttons' states, the picture.
     pub fn set_player(&mut self, ui: &mut Ui, m: &PlayerModel<'_>) {
         self.loading = m.loading && !m.open_page;
@@ -1462,7 +1424,6 @@ impl PlaylistPage {
         }
         let loading = self.loading;
         self.spinner.update(ui, config, loading, dt);
-        self.menu.track_hover(ui);
     }
 }
 
@@ -1519,7 +1480,6 @@ mod tests {
         }
         assert_eq!(PageAction::from_id(ActionId(BASE - 1)), None);
         assert_eq!(PageAction::from_id(ActionId(ROW_BASE + 5)), None);
-        assert!(MENU_BASE > ROW_BASE + ROW_KINDS * (MAX_ROWS as u32 - 1) + 4);
     }
 
     #[test]

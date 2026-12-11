@@ -12,7 +12,7 @@ use axion_ui::{ActionId, Ui, UiEvent, UiInput, Widget};
 use glam::Vec2;
 
 use crate::chrome::Chrome;
-use crate::menu::{ACCOUNT_MENU_BASE, Menu, MenuAction, MenuItem, Placement};
+
 use crate::palette::CommandPalette;
 use crate::popover::Popover;
 
@@ -148,30 +148,6 @@ fn text_field(ui: &mut Ui) -> NodeId {
             ..Default::default()
         },
     )
-}
-
-/// The page menu's rows click, also while the address field is being edited.
-#[test]
-fn a_menu_row_is_clicked_with_or_without_a_focused_field() {
-    for editing in [false, true] {
-        let mut rig = Rig::new();
-        let mut menu = Menu::build(&mut rig.ui, rig.chrome.bar_node(), ACCOUNT_MENU_BASE, Placement::Below);
-        let items = vec![
-            MenuItem::new(axion_compositor::Icon::Reload, "One", MenuAction::Settings),
-            MenuItem::new(axion_compositor::Icon::Close, "Two", MenuAction::Settings),
-        ];
-        let anchor = Frame::new(1200.0, 20.0, 40.0, 40.0);
-        menu.open(&mut rig.ui, &rig.config, anchor, WINDOW, items);
-        if editing {
-            let field = text_field(&mut rig.ui);
-            rig.ui.focus(field);
-        }
-        rig.settle(|_| {});
-        let id = ActionId(ACCOUNT_MENU_BASE + 1);
-        let at = centre_of(&rig.ui, id);
-        let events = click(&mut rig.ui, at, |_, _| {});
-        assert_eq!(clicked(&events), [id], "editing: {editing}");
-    }
 }
 
 /// A widget built for a list row keeps the focus; ordinary buttons still take it away.

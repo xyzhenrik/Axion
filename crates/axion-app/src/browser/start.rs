@@ -405,7 +405,7 @@ impl Browser {
     // ---- commands ----
 
     /// Runs a command of the start page on the active tab (what the HTML page's messages do).
-    fn start_command(&mut self, command: HomeCommand) {
+    pub(super) fn start_command(&mut self, command: HomeCommand) {
         let Some(tab) = self.tabs.active() else { return };
         let (view, private) = (tab.view, tab.private);
         let mut scratch = self.config.clone();
@@ -421,15 +421,17 @@ impl Browser {
         let site = |i: usize| page.site(i).cloned();
         match action {
             StartAction::Gear => {
-                self.start_ui.page.menu().close(&mut self.ui);
+                self.context_menus.close_for(MenuOwner::StartPage);
                 self.start_ui.page.toggle_panel(&mut self.ui, &self.config);
             }
             StartAction::Engine => {
-                if self.start_ui.page.menu().is_open() {
-                    self.start_ui.page.menu().close(&mut self.ui);
+                if self.context_menus.is_open_for(MenuOwner::StartPage) {
+                    self.context_menus.close();
                 } else {
                     self.start_ui.page.close_panel(&mut self.ui);
-                    self.start_ui.page.open_engine_menu(&mut self.ui, &self.config);
+                    if let Some((anchor, items)) = self.start_ui.page.engine_menu(&self.ui) {
+                        self.context_menus.open(MenuAnchor::Below(anchor), items, MenuOwner::StartPage);
+                    }
                 }
             }
             StartAction::Format(format) => self.start_command(HomeCommand::ClockFormat(format)),
@@ -525,16 +527,6 @@ impl Browser {
                     self.start_action(action);
                     return true;
                 }
-                if self.start_ui.page.menu().owns(*action) {
-                    let click = self.start_ui.page.menu().click(&mut self.ui, *action);
-                    if let Some(click) = click {
-                        self.start_ui.page.menu().close(&mut self.ui);
-                        if let MenuAction::StartEngine(i) = click.action {
-                            self.start_command(HomeCommand::Engine(i));
-                        }
-                    }
-                    return true;
-                }
                 false
             }
             UiEvent::ValueChanged { node, value } => match self.start_ui.page.value_changed(*node, *value) {
@@ -575,8 +567,8 @@ impl Browser {
         let page = &mut self.start_ui.page;
         if page.editor_open() {
             page.close_editor(&mut self.ui);
-        } else if page.menu().is_open() {
-            page.menu().close(&mut self.ui);
+        } else if self.context_menus.is_open_for(MenuOwner::StartPage) {
+            self.context_menus.close();
         } else if page.panel_open() {
             page.close_panel(&mut self.ui);
         } else if page.focus() != Focus::None {
@@ -593,10 +585,6 @@ impl Browser {
             return false;
         }
         let page = &mut self.start_ui.page;
-        if page.menu().is_open() && !page.menu().contains(&self.ui, p) {
-            page.menu().close(&mut self.ui);
-            return true;
-        }
         if page.panel_open() && !page.panel_contains(&self.ui, p) && !page.gear_frame(&self.ui).contains(p) {
             page.close_panel(&mut self.ui);
             return true;

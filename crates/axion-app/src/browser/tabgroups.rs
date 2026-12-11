@@ -45,12 +45,7 @@ impl Browser {
         self.group(false)
             .groups()
             .iter()
-            .map(|g| GroupChoice {
-                id: g.id,
-                name: g.name.clone(),
-                color: g.color,
-                current: current == Some(g.id),
-            })
+            .map(|g| GroupChoice { id: g.id, name: g.name.clone(), current: current == Some(g.id) })
             .collect()
     }
 
@@ -131,7 +126,7 @@ impl Browser {
             },
         };
         self.close_other_menus();
-        self.context_menus.close(&mut self.ui);
+        self.context_menus.close();
         let events = self.group_sheet.open(&mut self.ui, purpose, &name, color);
         self.handle_ui_events(events);
     }
@@ -188,29 +183,14 @@ impl Browser {
         &mut self,
         id: u32,
         anchor: axion_compositor::Rect,
-        in_sidebar: bool,
+        _in_sidebar: bool,
     ) {
         let Some(group) = self.group(false).group(id).cloned() else { return };
         self.close_other_menus();
         self.context_tab = None;
         self.context_group = Some(id);
-        let plane = if in_sidebar {
-            self.chrome.sidebar_menu_plane()
-        } else if self.config.layout.tab_bar == axion_config::TabBarStyle::Separate {
-            self.chrome.tab_strip_node()
-        } else {
-            self.chrome.bar_node()
-        };
-        let window = self.logical_size();
-        self.context_menus.open(
-            &mut self.ui,
-            &self.config,
-            plane,
-            anchor,
-            window,
-            if in_sidebar { Placement::Over } else { Placement::BelowStart },
-            tab_group_items(&group),
-        );
+        let place = self.context_anchor(anchor);
+        self.context_menus.open(place, tab_group_items(&group), crate::menu::MenuOwner::Chrome);
     }
 
     pub(super) fn tab_group_command(&mut self, command: GroupCommand) {

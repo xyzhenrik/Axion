@@ -31,7 +31,6 @@ use crate::avatars::{Avatars, PhotoChooser, PhotoFor};
 use crate::chrome::{Chrome, ChromeAction, NowPlaying, PanelItem, Surface, TabItem};
 use crate::circuit_popover::CircuitPopover;
 use crate::click_probe;
-use crate::context_menu::ContextMenus;
 use crate::desktop::DesktopTheme;
 use crate::doc_pip::{DocPipOutcome, DocPipWindow};
 use crate::downloads::{self, Downloads};
@@ -49,7 +48,7 @@ use crate::input::{self, ClickCounter};
 use crate::lifecycle;
 use crate::link_preview::LinkPreview;
 use crate::lockscreen::LockScreen;
-use crate::menu::{ACCOUNT_MENU_BASE, MAX_ITEMS, Menu, MenuAction, MenuClick, MenuItem, Placement};
+use crate::menu::{ContextMenus, MenuAction, MenuAnchor, MenuItem, MenuOwner};
 use crate::mpris::{Mpris, MprisCommand, Track};
 use crate::now_playing::{Art, ArtStore, first_web_url};
 use crate::onboarding::Onboarding;
@@ -480,7 +479,6 @@ pub struct Browser {
     /// The accounts file and the account this window shows.
     accounts: Accounts,
     account_id: String,
-    account_menu: Menu,
     add_account: AddAccountSheet,
     /// The sheet that names a tab group.
     group_sheet: GroupSheet,
@@ -989,9 +987,6 @@ impl Browser {
             chrome.restore_panels(&mut ui, &saved_window);
         }
         let suggestions = SuggestionList::default();
-        // In the sidebar's menu plane (above the kit), rising from the account row at its bottom.
-        let account_menu =
-            Menu::build(&mut ui, chrome.sidebar_menu_plane(), ACCOUNT_MENU_BASE, Placement::Above);
         let circuit_popover = CircuitPopover::build(&mut ui, chrome.bar_node());
         let reading = reading::ReadingUi::build(&profile, &config);
         // The popup's card first: the extensions list is drawn above it.
@@ -1062,16 +1057,7 @@ impl Browser {
             .then(|| Instant::now() + Duration::from_secs(u64::from(config.updates.startup_delay_seconds)));
         // The dragged tab's lens above the chrome, and the lock screen's alert above all.
         let tab_drag = TabDrag::build(&mut ui);
-        let context_menus = ContextMenus::build(
-            &mut ui,
-            &[
-                chrome.bar_node(),
-                chrome.tab_strip_node(),
-                chrome.sidebar_menu_plane(),
-                chrome.bookmarks_bar_node(),
-            ],
-            chrome.bar_node(),
-        );
+        let context_menus = ContextMenus::default();
         let tooltip_parent = ui.root();
         let link_preview = LinkPreview::build(&mut ui, tooltip_parent);
         let tooltip = Tooltip::build(&mut ui, tooltip_parent);
@@ -1232,7 +1218,6 @@ impl Browser {
             private_mode: false,
             accounts,
             account_id,
-            account_menu,
             add_account,
             group_sheet,
             dialogs,
@@ -1806,7 +1791,7 @@ impl Browser {
                 } else {
                     self.close_popover(PopoverKind::PageMenu);
                     self.close_popover(PopoverKind::Shields);
-                    self.account_menu.close(&mut self.ui);
+                    self.context_menus.close_for(crate::menu::MenuOwner::Account);
                     self.settings.set_account(self.account_info());
                     self.sync_about();
                     self.settings.set_memory_used(self.memory.used());
@@ -2023,51 +2008,37 @@ impl Browser {
     }
 
     fn toggle_account_menu(&mut self) {
-        if self.account_menu.is_open() {
-            self.account_menu.close(&mut self.ui);
+        if self.context_menus.is_open_for(crate::menu::MenuOwner::Account) {
+            self.context_menus.close_for(crate::menu::MenuOwner::Account);
             return;
         }
         self.close_popover(PopoverKind::PageMenu);
         self.close_popover(PopoverKind::Shields);
         self.close_downloads_popover();
         self.close_popover(PopoverKind::Extensions);
-        // The actions below the list must fit in the menu.
-        let shown = MAX_ITEMS - 3;
         let mut items: Vec<MenuItem> = self
             .accounts
             .all()
             .iter()
-            .take(shown)
             .enumerate()
             .map(|(i, a)| {
-                let current = a.id == self.account_id;
-                MenuItem::account(
-                    a.initials(),
-                    a.color,
-                    self.picture_of(&a.id),
-                    &a.name,
-                    current,
-                    MenuAction::SwitchAccount(i),
-                )
+                MenuItem::new(Icon::Person, &a.name, MenuAction::SwitchAccount(i))
+                    .checked(a.id == self.account_id)
             })
             .collect();
         items.push(MenuItem::new(Icon::PersonAdd, tr("Add Account…"), MenuAction::AddAccount).separated());
         items.push(MenuItem::new(Icon::Settings, tr("Account Settings…"), MenuAction::AccountSettings));
         if self.passwords.has_password() {
-            let mut lock = MenuItem::new(Icon::Lock, tr("Lock"), MenuAction::LockAccount);
-            if let Some(chord) = self.keymap.chords_for(Action::Lock).first() {
-                lock = lock.with_detail(chord.to_string());
-            }
-            items.push(lock);
+            let chord = self.keymap.chords_for(Action::Lock).first().cloned();
+            items.push(MenuItem::new(Icon::Lock, tr("Lock"), MenuAction::LockAccount).with_shortcut(chord));
         }
+        // Above the account row at the sidebar's bottom (the menu flips up when there is no room).
         let anchor = self.chrome.account_frame(&self.ui);
-        let window = self.logical_size();
-        // The Now Playing card above it is lifted out of its way (`sync_now_playing_lift`).
-        self.account_menu.open(&mut self.ui, &self.config, anchor, window, items);
+        self.context_menus.open(MenuAnchor::Below(anchor), items, MenuOwner::Account);
     }
 
     fn open_add_account(&mut self) {
-        self.account_menu.close(&mut self.ui);
+        self.context_menus.close_for(crate::menu::MenuOwner::Account);
         if self.settings.is_open() {
             self.close_settings();
         }
@@ -2110,7 +2081,7 @@ impl Browser {
     }
 
     fn open_account_settings(&mut self) {
-        self.account_menu.close(&mut self.ui);
+        self.context_menus.close_for(crate::menu::MenuOwner::Account);
         self.settings.set_category(Category::Account);
         if self.settings.is_open() {
             self.settings.set_account(self.account_info());
@@ -2619,12 +2590,10 @@ impl Browser {
         });
     }
 
-    /// Keeps the Now Playing card clear of the account menu: as the menu grows upwards
-    /// from the account button the card is lifted by as much.
+    /// Keeps the Now Playing card clear of a toast pushed down below a popover into its place
+    /// (the account menu floats over it).
     fn sync_now_playing_lift(&mut self) {
-        let account = self.chrome.account_frame(&self.ui).origin.y;
-        let mut lift = self.account_menu.top().map_or(0.0, |top| account - top);
-        // And clear of a toast pushed down below a popover into its place.
+        let mut lift = 0.0f32;
         if let Some(toast) = self.toast.area()
             && let Some(card) = self.chrome.now_playing_rest_frame(&self.ui)
         {
@@ -3606,7 +3575,7 @@ impl Browser {
 
     fn open_palette(&mut self) {
         self.close_popovers();
-        self.account_menu.close(&mut self.ui);
+        self.context_menus.close_for(crate::menu::MenuOwner::Account);
         self.end_address_editing();
         let anchor = self.address_frame();
         let width = self.logical_size().x;
@@ -3788,8 +3757,7 @@ impl Browser {
             MenuAction::Playlist(command) => return self.playlist_command(command),
             MenuAction::Page(command) => return self.page_command(command),
             MenuAction::Context(verb) => return self.context_command(verb),
-            // The start page's engine menu is handled by the page (`start_event`).
-            MenuAction::StartEngine(_) => return,
+            MenuAction::StartEngine(i) => return self.start_command(crate::home::HomeCommand::Engine(i)),
             _ => {}
         }
         let Some(tab) = self.tabs.active() else { return };
@@ -3876,8 +3844,8 @@ impl Browser {
     /// `AXION_CAPTURE_FRAMES` it shows them on their way out).
     fn close_popups(&mut self) {
         self.close_popover(PopoverKind::PageMenu);
-        self.context_menus.close(&mut self.ui);
-        self.account_menu.close(&mut self.ui);
+        self.context_menus.close();
+        self.context_menus.close_for(crate::menu::MenuOwner::Account);
         self.close_popover(PopoverKind::Shields);
         self.close_popovers();
         self.close_downloads_popover();
@@ -4153,15 +4121,8 @@ impl Browser {
                         && crate::playlist_page::PageAction::from_id(action).is_some() =>
                 {
                     if let Some(action) = crate::playlist_page::PageAction::from_id(action) {
-                        self.playlist_ui.page.menu().close(&mut self.ui);
+                        self.context_menus.close_for(MenuOwner::Playlist);
                         self.playlist_action(action);
-                    }
-                }
-                UiEvent::Clicked { action, .. } if self.playlist_ui.page.menu().owns(action) => {
-                    let click = self.playlist_ui.page.menu().click(&mut self.ui, action);
-                    if let Some(MenuClick { action: MenuAction::Playlist(command), .. }) = click {
-                        self.playlist_ui.page.menu().close(&mut self.ui);
-                        self.playlist_command(command);
                     }
                 }
                 UiEvent::Cancelled { node } if node == self.playlist_ui.page.search_field() => {
@@ -4330,22 +4291,6 @@ impl Browser {
                 UiEvent::Clicked { action, .. } if self.toast.owns(action) => self.toast_primary(),
                 UiEvent::Clicked { action, .. } if self.toast.owns_secondary(action) => {
                     self.toast_secondary()
-                }
-                UiEvent::Clicked { action, .. } if self.account_menu.owns(action) => {
-                    if let Some(click) = self.account_menu.click(&mut self.ui, action) {
-                        if !click.keep_open {
-                            self.account_menu.close(&mut self.ui);
-                        }
-                        self.menu_action(click.action);
-                    }
-                }
-                UiEvent::Clicked { action, .. } if self.context_menus.owns(action) => {
-                    if let Some(click) = self.context_menus.click(&mut self.ui, action) {
-                        if !click.keep_open {
-                            self.context_menus.close(&mut self.ui);
-                        }
-                        self.menu_action(click.action);
-                    }
                 }
                 UiEvent::Clicked { action, .. }
                     if self.permissions.prompt.is_picker()
@@ -5426,7 +5371,7 @@ impl Browser {
     fn tooltips_blocked(&self) -> bool {
         self.tab_drag.is_dragging()
             || self.popover_open(PopoverKind::PageMenu)
-            || self.account_menu.is_open()
+            || self.context_menus.is_open_for(crate::menu::MenuOwner::Account)
             || self.dropdown.is_open()
             || self.select_list.is_open()
             || self.context_menus.is_open()
@@ -6402,7 +6347,7 @@ impl Browser {
                 }
                 if self.context_menus.page_open() {
                     // Scrolling the page puts its menu away.
-                    self.context_menus.close(&mut self.ui);
+                    self.context_menus.close();
                 }
                 let delta = match delta {
                     MouseScrollDelta::LineDelta(x, y) => Vec2::new(x, y) * LINE_SCROLL,
@@ -6799,18 +6744,7 @@ impl Browser {
             self.dropdown.close(&mut self.ui);
             return;
         }
-        if pressed && self.account_menu.is_open() && !self.account_menu.contains(&self.ui, p) {
-            self.account_menu.close(&mut self.ui);
-            return;
-        }
-        if pressed && self.context_menus.is_open() && !self.context_menus.contains(&self.ui, p) {
-            self.context_menus.close(&mut self.ui);
-            // A right click elsewhere opens that one's menu instead.
-            if button != winit::event::MouseButton::Right {
-                return;
-            }
-        }
-        // The kit's widgets (above the bars and the page, below the old popovers checked above).
+        // The kit's widgets (a press outside an open kit menu closes it: `KitHost::press_outside`) (above the bars and the page, below the old popovers checked above).
         if self.kit_button(button, pressed, p) {
             self.update_cursor();
             return;
@@ -6858,13 +6792,6 @@ impl Browser {
         }
         if pressed && button == winit::event::MouseButton::Middle && self.start_middle_click(p) {
             return;
-        }
-        if pressed && self.playlist_open() && self.playlist_ui.page.menu().is_open() {
-            // A click outside a Playlist menu only dismisses it.
-            if !self.playlist_ui.page.menu().contains(&self.ui, p) {
-                self.playlist_ui.page.menu().close(&mut self.ui);
-                return;
-            }
         }
         // A left button-up always reaches the UI: a slider/button held in the fullscreen player
         // is let go wherever the pointer is.
@@ -7084,7 +7011,7 @@ impl Browser {
             return false;
         }
         if pressed && self.context_menus.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.context_menus.close(&mut self.ui);
+            self.context_menus.close();
             return false;
         }
         if pressed
@@ -7092,10 +7019,6 @@ impl Browser {
             && input::key(event) == Some(Key::Named("Escape".into()))
         {
             self.close_popover(PopoverKind::PageMenu);
-            return false;
-        }
-        if pressed && self.account_menu.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.account_menu.close(&mut self.ui);
             return false;
         }
         // The overview: Escape clears its search, then leaves it.
@@ -7519,7 +7442,7 @@ impl Browser {
                 }
                 "close-popups" => self.close_popups(),
                 // Capture aid: closes the context menus only (a sheet under them stays open).
-                "context-close" => self.context_menus.close(&mut self.ui),
+                "context-close" => self.context_menus.close(),
                 "shields" => self.toggle_shields_popover(),
                 "page-info" => self.toggle_page_info(),
                 what if what.starts_with("dialog-") => self.open_dialog_for_test(what),
@@ -8434,10 +8357,8 @@ impl Browser {
             // The tab row came or went (a lone tab): the page's rectangle changed.
             self.update_layout();
         }
-        self.account_menu.track_hover(&mut self.ui);
         self.sync_now_playing_lift();
         self.sync_page_menu();
-        self.context_menus.update(&mut self.ui);
         self.dialogs_tick();
         self.ext_popup_tick();
         let width = self.logical_size().x;
@@ -9349,9 +9270,6 @@ struct NowPlayingInfo {
 
 #[cfg(test)]
 mod tests {
-    use crate::context_menu::CONTEXT_MENU_BASE;
-    use crate::menu::{ACCOUNT_MENU_BASE, MAX_ITEMS};
-
     use super::*;
     use axion_ui::ActionId;
 
@@ -9370,14 +9288,10 @@ mod tests {
                 LockScreen::is_lock_action(id),
                 SettingsAction::from_id(id).is_some(),
                 PlayerControl::from_id(id).is_some(),
-                (CONTEXT_MENU_BASE..CONTEXT_MENU_BASE + 6 * MAX_ITEMS as u32).contains(&id.0),
                 crate::eye::owns(id),
                 id.0 >= crate::action_ids::HISTORY_SHEET
                     && id.0 < crate::action_ids::HISTORY_SHEET + crate::list_sheet::SPAN,
-                (ACCOUNT_MENU_BASE..ACCOUNT_MENU_BASE + MAX_ITEMS as u32).contains(&id.0),
                 crate::playlist_page::PageAction::owns(id),
-                (crate::playlist_page::MENU_BASE..crate::playlist_page::MENU_BASE + 2 * MAX_ITEMS as u32)
-                    .contains(&id.0),
             ];
             assert!(
                 claims.iter().filter(|&&c| c).count() <= 1,

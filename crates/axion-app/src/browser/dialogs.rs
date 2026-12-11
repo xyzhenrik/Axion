@@ -501,7 +501,7 @@ impl Browser {
 
     fn close_popovers_for_sheet(&mut self) {
         self.close_popovers();
-        self.context_menus.close(&mut self.ui);
+        self.context_menus.close();
     }
 
     /// A click in the sheet.
