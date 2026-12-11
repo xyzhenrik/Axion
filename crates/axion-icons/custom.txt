@@ -137,6 +137,11 @@ rb line M8.7 12.2l2.3 2.3 4.4-4.6
 f fill M12 2.9c2.2 1.6 4.7 2.5 7.2 2.7v5.5c0 4.7-2.9 8.1-7.2 9.9-4.3-1.8-7.2-5.2-7.2-9.9V5.6C7.3 5.4 9.8 4.5 12 2.9z
 f cutline=1.9 M8.7 12.2l2.3 2.3 4.4-4.6
 
+# The shield with its left half filled (Shields are active on the page).
+@ShieldHalf
+rbf line M12 2.9c2.2 1.6 4.7 2.5 7.2 2.7v5.5c0 4.7-2.9 8.1-7.2 9.9-4.3-1.8-7.2-5.2-7.2-9.9V5.6C7.3 5.4 9.8 4.5 12 2.9z
+rbf fill M12 2.9C9.8 4.5 7.3 5.4 4.8 5.6v5.5c0 4.7 2.9 8.1 7.2 9.9z
+
 # Back, forward, disclosure.
 @ChevronLeft
 rbf line M15 4.8 7.9 12l7.1 7.2

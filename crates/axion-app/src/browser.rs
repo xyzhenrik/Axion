@@ -4011,10 +4011,15 @@ impl Browser {
     /// Counts a blocked request once per page (pages often retry the same URL).
     fn count_blocked(&mut self, view: ViewId, url: String) {
         let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) else { return };
-        if !tab.blocked_urls.insert(url) {
+        if !tab.blocked_urls.insert(url.clone()) {
             return;
         }
         tab.blocked += 1;
+        crate::shields::note_blocked_host(
+            &mut tab.blocked_hosts,
+            &url,
+            self.config.shields.page_list_max as usize,
+        );
         self.shields.count_blocked(self.store.as_ref());
         if Some(view) == self.active_view() && self.popover_open(PopoverKind::Shields) {
             self.kit.invalidate();
@@ -4822,6 +4827,7 @@ impl Browser {
                             // A new page: its count starts over.
                             tab.blocked = 0;
                             tab.blocked_urls.clear();
+                            tab.blocked_hosts.clear();
                             tab.media = None;
                             tab.playing_media = false;
                         }
@@ -7587,6 +7593,7 @@ impl Browser {
                 // Capture aids for Reader view and translation.
                 "reader" => self.toggle_reader(),
                 "reader-popover" => self.capture_reader_popover(),
+                "shields-seed" => self.capture_shields(),
                 "translate" => self.translate_page_action(),
                 "translate-auto" => self.capture_translate_auto(),
                 "translate-popover" => self.translate_button_clicked(),

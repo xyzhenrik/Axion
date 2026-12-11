@@ -882,7 +882,6 @@
 "Blocks third-party ads, trackers and ad popups." = "서드파티 광고, 트래커, 광고 팝업을 차단합니다."
 "Nothing is blocked on this site." = "이 사이트에서 차단된 항목이 없습니다."
 "Shields are down for this site" = "이 사이트에서 Shields가 꺼져 있습니다"
-"Shields are up" = "Shields가 켜져 있습니다"
 "{count} blocked in total" = "총 {count}개 차단됨"
 
 # crates/axion-app/src/suggestions.rs
@@ -1365,7 +1364,6 @@
 
 # crates/axion-app/src/browser/screens/popovers/shields.rs
 "Shields Settings…" = ""
-"trackers and ads blocked on this page" = ""
 "trackers and ads blocked · lists loading" = ""
 
 # crates/axion-app/src/browser/screens/sidebar.rs

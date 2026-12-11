@@ -882,7 +882,6 @@
 "Blocks third-party ads, trackers and ad popups." = "阻止第三方广告、跟踪器和广告弹窗。"
 "Nothing is blocked on this site." = "此网站未阻止任何内容。"
 "Shields are down for this site" = "此网站已关闭 Shields"
-"Shields are up" = "Shields 已开启"
 "{count} blocked in total" = "共阻止 {count} 项"
 
 # crates/axion-app/src/suggestions.rs
@@ -1365,7 +1364,6 @@
 
 # crates/axion-app/src/browser/screens/popovers/shields.rs
 "Shields Settings…" = ""
-"trackers and ads blocked on this page" = ""
 "trackers and ads blocked · lists loading" = ""
 
 # crates/axion-app/src/browser/screens/sidebar.rs
