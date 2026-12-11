@@ -58,6 +58,7 @@
 pub(crate) mod downloads;
 pub(crate) mod dialogs;
 pub(crate) mod menus;
+pub(crate) mod print;
 pub(crate) mod permission;
 pub(crate) mod overview;
 pub(crate) mod popovers;
@@ -92,6 +93,7 @@ pub(crate) enum Msg {
     Downloads(downloads::Msg),
     Overview(overview::Msg),
     Menu(menus::Msg),
+    Print(print::Msg),
     Dialog(dialogs::Msg),
     Permission(permission::Msg),
 }
@@ -123,6 +125,7 @@ pub(crate) struct View {
     pub popovers: popovers::State,
     pub downloads: downloads::State,
     pub menus: menus::State,
+    pub print: print::State,
     pub permission: permission::State,
     pub dialog: dialogs::State,
     /// `Favicons::generation`: the site icons the screens show changed.
@@ -144,6 +147,7 @@ impl View {
             popovers: popovers::state(b),
             downloads: downloads::state(b),
             menus: menus::state(b),
+            print: print::state(b),
             permission: permission::state(b),
             dialog: dialogs::state(b),
             icons: b.favicons.generation(),
@@ -163,6 +167,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     downloads::view(ui, &view.downloads, &view.window);
     dialogs::view(ui, &mut view.dialog, &view.window);
     permission::view(ui, &view.permission, &view.window);
+    print::view(ui, &view.print, &view.window);
     // Last: menus open over everything, sheets included.
     menus::view(ui, &view.menus, &view.window);
 }
@@ -328,6 +333,7 @@ impl Browser {
             Msg::Popover(m) => self.popover_message(m),
             Msg::Downloads(m) => self.downloads_message(m),
             Msg::Menu(m) => self.menus_message(m),
+            Msg::Print(m) => self.print_message(m),
             Msg::Permission(m) => self.permission_message(m),
             Msg::Dialog(m) => self.dialog_message(m),
         }
@@ -418,7 +424,7 @@ impl Browser {
     /// Whether a kit menu, sheet or alert is up: it has the keyboard (arrows, Return, Esc, type
     /// select), whatever had it before.
     pub(super) fn kit_modal(&self) -> bool {
-        self.context_menus.is_open() || self.dialogs.is_open()
+        self.context_menus.is_open() || self.dialogs.is_open() || self.print_dialog.is_open()
     }
 
     /// Input method events go to a focused kit text input.
@@ -726,6 +732,7 @@ mod tests {
                 popovers: popovers::State::default(),
                 downloads: downloads::State::default(),
                 menus: menus::State::default(),
+                print: print::State::default(),
                 permission: permission::State::default(),
                 dialog: dialogs::State::default(),
                 icons: 0,

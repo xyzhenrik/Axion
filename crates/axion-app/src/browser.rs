@@ -1051,7 +1051,7 @@ impl Browser {
         let dropdown = Dropdown::build(&mut ui);
         let restart_pill = RestartPill::build(&mut ui);
         let update_alert = UpdateAlert::build(&mut ui);
-        let print_dialog = PrintDialog::build(&mut ui);
+        let print_dialog = PrintDialog::default();
         let shot = ShotTool::build(&mut ui);
         let update_check_at = axion_update::auto_check_due(&config.updates, &axion_update::SystemClock)
             .then(|| Instant::now() + Duration::from_secs(u64::from(config.updates.startup_delay_seconds)));
@@ -4268,7 +4268,6 @@ impl Browser {
                     }
                     self.add_account_action(action);
                 }
-                UiEvent::Clicked { action, .. } if self.print_click(action) => {}
                 UiEvent::Clicked { action, .. } if self.shot_click(action) => {}
                 UiEvent::Clicked { action, .. } if self.update_alert.action(action).is_some() => {
                     let Some(action) = self.update_alert.action(action) else { continue };
@@ -6986,10 +6985,6 @@ impl Browser {
             return false;
         }
         if pressed && input::key(event) == Some(Key::Named("Escape".into())) {
-            if self.print_dialog.is_open() {
-                self.close_print();
-                return false;
-            }
             if self.shot.is_active() {
                 self.close_screenshot();
                 return false;
@@ -7307,11 +7302,10 @@ impl Browser {
                 // with its current choices, start the screenshot tool, a scripted selection,
                 // and the three captures.
                 "print" => self.run(Action::Print),
-                "print-save" => {
-                    self.print_click(crate::print_dialog::SAVE);
-                }
+                "print-save" => self.print_save(),
                 "print-landscape" => {
-                    self.print_click(crate::print_dialog::ORIENT_LANDSCAPE);
+                    self.config.print.landscape = true;
+                    self.kit.invalidate();
                 }
                 "screenshot" => self.run(Action::Screenshot),
                 "screenshot-select" => {
@@ -8351,7 +8345,6 @@ impl Browser {
         self.dropdown.update(&mut self.ui, dt);
         self.web_select_follow();
         self.update_restart_hint();
-        self.print_dialog.update(&mut self.ui, &self.config);
         let page = self.page_rect();
         self.shot.update(&mut self.ui, &self.config, page);
         self.poll_updates();
