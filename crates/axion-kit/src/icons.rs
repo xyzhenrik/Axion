@@ -1,10 +1,10 @@
-//! Icons as coverage masks in a [`MaskAtlas`]: Phosphor outlines and Axion's own glyphs from
-//! the `axion-icons` path tables, rasterised with tiny-skia at the exact pixel size they are
+//! Icons as coverage masks in a [`MaskAtlas`]: the outlines and window-button glyphs from the
+//! `axion-icons` path tables, rasterised with tiny-skia at the exact pixel size they are
 //! drawn at, once per (icon, weight, px size). A new display scale simply asks for new sizes.
 
 use std::collections::HashMap;
 
-use axion_icons::{CUSTOM_BOX, Icon, PHOSPHOR_BOX, Shape, Weight};
+use axion_icons::{CUSTOM_BOX, Icon, OUTLINE_BOX, Shape, Weight};
 
 use crate::atlas::{AtlasSlot, MaskAtlas};
 
@@ -123,7 +123,7 @@ pub fn rasterize(icon: Icon, weight: Weight, px: u32) -> Option<Vec<u8>> {
     let side = f64::from(px);
     match icon.shape(weight) {
         Shape::Fill(glyph) => {
-            let path = skia_path(glyph.d, side / f64::from(PHOSPHOR_BOX))?;
+            let path = skia_path(glyph.d, side / f64::from(OUTLINE_BOX))?;
             let rule =
                 if glyph.even_odd { tiny_skia::FillRule::EvenOdd } else { tiny_skia::FillRule::Winding };
             pixmap.fill_path(&path, &paint, rule, identity, None);

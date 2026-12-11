@@ -1,6 +1,6 @@
 [package]
 name = "axion-icons"
-description = "Axion's icon set: vendored Phosphor icons (MIT) and own glyphs as generated path tables, no rendering code"
+description = "Axion's icon set: our own glyphs as generated path tables, no rendering code"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
