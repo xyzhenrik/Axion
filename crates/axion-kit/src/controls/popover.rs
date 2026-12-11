@@ -97,6 +97,8 @@ fn run_popover<M>(
         n.light_dismiss = true;
         n.sense |= Sense::HOVER;
         n.role = Role::Dialog;
+        // The content shows only inside the growing shape.
+        n.clip = true;
     }
     let style = ui.style_mut(panel);
     style.flex_direction = FlexDirection::Column;

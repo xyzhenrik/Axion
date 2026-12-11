@@ -19,7 +19,9 @@
 //! arrived).
 
 use axion_anim::MotionToken;
-use axion_glass::{Face, GlassContainer, GlassScene, GlassShape, LevelId, Morph, Rect, ShapeKind};
+use axion_glass::{
+    Face, GlassContainer, GlassScene, GlassShape, LevelId, Morph, MorphFrame, Rect, ShapeKind,
+};
 use axion_icons::{Icon, Weight};
 
 use crate::input::Hit;
@@ -607,13 +609,11 @@ impl Emitter<'_> {
                 // A morph: a round blob that starts merged with its anchor (plan §4.3).
                 if moves && let Some(a) = anchor {
                     let rest = node.corner.radius(target.w, target.h) * s;
-                    let frame = morph_of(self.theme, s, px(a, s), rect_px, rest).frame(presence, false);
+                    let (frame, merged) = morph_frame(self.theme, s, px(a, s), rect_px, rest, presence);
                     kind =
                         ShapeKind::RoundedRect { radius: frame.radius.min(0.5 * rect_px.w.min(rect_px.h)) };
                     lensing = base * frame.lensing;
-                    if frame.spacing > 0.0
-                        && let Some((l, key)) = anchor_glass
-                    {
+                    if merged && let Some((l, key)) = anchor_glass {
                         (glass_layer, glass_container, glass_spacing) = (l as usize, key, frame.spacing);
                     }
                 }
@@ -793,6 +793,9 @@ impl Emitter<'_> {
                 }
                 _ => None,
             };
+            // A morph's content stays inside the shrinking shape.
+            let mut clip = None;
+            let mut clipped_layer: Option<usize> = None;
             for item in &ghost.items {
                 match item {
                     GhostItem::Glass { layer, shape, container } => {
@@ -806,12 +809,11 @@ impl Emitter<'_> {
                                     ShapeKind::RoundedRect { radius } => radius,
                                     _ => 0.5 * shape.rect.w.min(shape.rect.h),
                                 };
-                                let frame = morph_of(self.theme, s, a, shape.rect, rest).frame(p, false);
+                                let (frame, merged) = morph_frame(self.theme, s, a, shape.rect, rest, p);
                                 shape.rect = frame.rect;
                                 shape.kind = ShapeKind::RoundedRect { radius: frame.radius };
-                                if frame.spacing > 0.0
-                                    && let Some((l, key)) = anchor_glass
-                                {
+                                shape.lensing *= frame.lensing;
+                                if merged && let Some((l, key)) = anchor_glass {
                                     let face = if l == 1 { Face::Auto } else { Face::Appearance };
                                     target = (
                                         l as usize,
@@ -825,6 +827,13 @@ impl Emitter<'_> {
                                 shape.lensing *= look.shape_alpha;
                             }
                         }
+                        if clip.is_none() && anchor.is_some() {
+                            let radius = match shape.kind {
+                                ShapeKind::RoundedRect { radius } => radius,
+                                _ => 0.5 * shape.rect.w.min(shape.rect.h),
+                            };
+                            clip = Some(Prim::PushClip { rect: shape.rect, radius });
+                        }
                         let (index, key, copy) = target;
                         let l = self.draw.layer_mut(index);
                         shape.container = l.container(key, || copy);
@@ -833,28 +842,56 @@ impl Emitter<'_> {
                         l.push_glass(shape, owner);
                     }
                     GhostItem::Prim { layer, prim } => {
+                        let index = *layer as usize;
+                        if let Some(push) = clip
+                            && clipped_layer != Some(index)
+                        {
+                            if let Some(open) = clipped_layer {
+                                self.draw.layer_mut(open).push(Prim::PopClip, owner);
+                            }
+                            self.draw.layer_mut(index).push(push, owner);
+                            clipped_layer = Some(index);
+                        }
                         let mut prim = transform_prim(*prim, look.content_alpha, look.scale, cx, cy);
                         if let Prim::Text { text, .. } = &mut prim {
                             let slice = ghost.text.get(text.start as usize..text.end as usize).unwrap_or("");
                             *text = self.draw.push_text(slice);
                         }
-                        self.draw.layer_mut(*layer as usize).push(prim, owner);
+                        self.draw.layer_mut(index).push(prim, owner);
                     }
                 }
+            }
+            if let Some(open) = clipped_layer {
+                self.draw.layer_mut(open).push(Prim::PopClip, owner);
             }
         }
     }
 }
 
-/// The morph from `anchor` to `panel` (px) with the motion tokens; it merges with the anchor
-/// across `glass.container_spacing`.
-fn morph_of(theme: &KitTheme, scale: f32, anchor: Rect, panel: Rect, panel_radius: f32) -> Morph {
+/// The morph from `anchor` to `panel` (px) at `progress`, with the motion tokens; it merges
+/// with the anchor across `glass.container_spacing`.
+fn morph_frame(
+    theme: &KitTheme,
+    scale: f32,
+    anchor: Rect,
+    panel: Rect,
+    radius: f32,
+    progress: f32,
+) -> (MorphFrame, bool) {
     let motion = &theme.theme.motion;
     let spacing = theme.theme.glass.optics.container_spacing * scale;
-    let mut morph = Morph::new(anchor, 0.0, panel, panel_radius, spacing);
+    let mut morph = Morph::new(anchor, 0.0, panel, radius, spacing);
     morph.merge_until = motion.morph_merge_until;
     morph.content_from = motion.morph_content_from;
-    morph
+    let mut frame = morph.frame(progress, false);
+    // At the very start (and end) the blob lies on the anchor: the smooth union of two equal
+    // shapes would swell it and their shadows would add up, so the merge and the blob's glass
+    // ease in (`motion.morph_merge_ease`).
+    let t = (progress / (motion.morph_merge_ease * morph.merge_until).max(f32::EPSILON)).clamp(0.0, 1.0);
+    let ease_in = t * t * (3.0 - 2.0 * t);
+    frame.spacing *= ease_in;
+    frame.lensing *= ease_in;
+    (frame, progress < morph.merge_until)
 }
 
 /// `fill` mixed toward the opaque `tint` by `prominence` (premultiplied, so a translucent fill

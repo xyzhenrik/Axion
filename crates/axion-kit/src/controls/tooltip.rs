@@ -18,7 +18,7 @@ use axion_anim::MotionToken;
 use taffy::{FlexDirection, LengthPercentage};
 
 use crate::key::KeyId;
-use crate::node::{Corner, Ink, NodeId, PaintOp, Role};
+use crate::node::{Corner, Ink, NodeId, PaintOp, Role, Sense};
 use crate::response::{Builder, Label, Widget};
 use crate::theme::{ColorRole, KitTheme, TextRole};
 use crate::ui::Ui;
@@ -40,7 +40,9 @@ impl<M, W: Widget<M>> Builder<'_, M, W> {
     pub fn tooltip(mut self, text: &str) -> Self {
         let node = self.node();
         let key = self.id();
-        tooltip(self.ui(), node, key, text);
+        let ui = self.ui();
+        ui.node_mut(node).sense |= Sense::HOVER;
+        tooltip(ui, node, key, text);
         self
     }
 }
@@ -81,14 +83,22 @@ fn tooltip<M>(ui: &mut Ui<M>, owner: NodeId, key: KeyId, text: &str) {
 
     let own = key.child(&"#tooltip-state");
     let mut slots = ui.state(own).map_or([0.0; 4], |s| s.slots);
-    if !hovered {
+    // A press (or a click that came and went within one frame) hides it until the pointer
+    // leaves; so does a held button anywhere.
+    let clicked = ui.input.pending.iter().any(|(k, e)| *k == key && (e.pressed || e.clicks > 0));
+    // Leaving means the pointer left the widget's box (a panel growing over it does not count).
+    let inside = ui
+        .pointer()
+        .is_some_and(|p| p[0] >= rect.x && p[0] < rect.right() && p[1] >= rect.y && p[1] < rect.bottom());
+    if !inside {
         slots[PRESSED] = 0.0;
-    } else if pressed {
+    } else if pressed || clicked {
         slots[PRESSED] = 1.0;
     }
+    let holding = ui.input.press.is_some();
     let warm = now - last_shown <= timing.warm_window;
     let delay = if warm { timing.repeat_delay } else { timing.delay };
-    let wanted = hovered && slots[PRESSED] < 0.5;
+    let wanted = hovered && slots[PRESSED] < 0.5 && !holding;
     let due = wanted && since.is_some_and(|t0| now - t0 >= delay);
     if wanted
         && !due

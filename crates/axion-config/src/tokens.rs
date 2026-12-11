@@ -202,8 +202,12 @@ tokens! {
         tooltip: TooltipTiming = TooltipTiming::default(),
         bounce_click: SpringToken = SpringToken::new(0.30, 0.35),
         bounce_click_scale: f32 = 1.04,
-        /// A morphing panel stays merged with its anchor up to this progress.
-        morph_merge_until: f32 = 0.4,
+        /// A morphing panel stays merged with its anchor up to this progress: with
+        /// `morph_open` that is +0.07 s, when the blob detaches in spec §2.2.
+        morph_merge_until: f32 = 0.25,
+        /// The merge eases in over this share of `morph_merge_until` (two equal shapes in a
+        /// smooth union would swell the anchor at the very start and end).
+        morph_merge_ease: f32 = 0.1,
         /// Panel content starts fading in at this progress.
         morph_content_from: f32 = 0.35,
         /// Duration factor of springs under Reduce Motion.

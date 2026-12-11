@@ -79,6 +79,9 @@ impl<M> Ui<M> {
         let view = self.frame_info().viewport;
         let pos = [0.5 * (view[0] - width), view[1] - t.margin - t.height];
 
+        // A toast shown again while the last one was still leaving starts a new clock.
+        let panel_key = self.parent_key().child(&key);
+        let again = self.state(panel_key).is_some_and(|s| s.ghost.is_some());
         let panel = self.add_node(&key);
         self.set_transition(panel, Transition::Scale);
         {
@@ -100,7 +103,7 @@ impl<M> Ui<M> {
         // The clock (paused while the pointer rests on it).
         let hovered = interaction(self, panel).hovered;
         let state = self.node_state(panel);
-        if state.is_new() {
+        if state.is_new() || again {
             state.slots = [0.0, now, 0.0, 0.0];
         }
         if !hovered {
