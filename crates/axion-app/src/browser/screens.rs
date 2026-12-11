@@ -16,6 +16,8 @@
 //! | tab overview | `overview.rs` | E4 |
 //! | downloads popover and sheet | `downloads.rs` | E5 |
 //! | every context menu (page, tabs, registry, account, start page, Playlist) | `menus.rs` | E8 |
+//! | fullscreen media player (clear glass controls over the video, captions, cover) | `player.rs` | E9 |
+//! | the sidebar's Now Playing card (in the old sidebar's footer room) | `now_playing.rs` | E9 |
 //!
 //! An area file has four parts:
 //!
@@ -63,8 +65,10 @@ pub(crate) mod group;
 pub(crate) mod history;
 pub(crate) mod lock;
 pub(crate) mod menus;
+pub(crate) mod now_playing;
 pub(crate) mod overview;
 pub(crate) mod permission;
+pub(crate) mod player;
 pub(crate) mod popovers;
 pub(crate) mod print;
 mod sidebar;
@@ -106,6 +110,8 @@ pub(crate) enum Msg {
     Print(print::Msg),
     Dialog(dialogs::Msg),
     Permission(permission::Msg),
+    Player(player::Msg),
+    NowPlaying(now_playing::Msg),
 }
 
 /// A plain Escape.
@@ -143,6 +149,8 @@ pub(crate) struct View {
     pub print: print::State,
     pub permission: permission::State,
     pub dialog: dialogs::State,
+    pub player: player::State,
+    pub now_playing: now_playing::State,
     /// `Favicons::generation`: the site icons the screens show changed.
     pub icons: u64,
 }
@@ -170,6 +178,8 @@ impl View {
             print: print::state(b),
             permission: permission::state(b),
             dialog: dialogs::state(b),
+            player: player::state(b),
+            now_playing: now_playing::state(b),
             icons: b.favicons.generation(),
         }
     }
@@ -178,11 +188,14 @@ impl View {
 /// Builds every kit screen. The toolbar's address field edits `view.toolbar.address.text`
 /// (the browser takes it back after the frame).
 fn build(ui: &mut Ui<Msg>, view: &mut View) {
-    // First: the lock screen's cover lies under the bars and the sidebar.
+    // First: the lock screen's cover over a locked page, under the bars and the sidebar.
     lock::cover(ui, &view.lock, &view.window);
+    // Then the fullscreen player over the page, under everything else of the kit.
+    player::view(ui, &view.player, &view.window);
     toolbar::view(ui, &mut view.toolbar, &view.tab_bar, &view.window);
     tab_bar::view(ui, &view.tab_bar, &view.window);
     sidebar::view(ui, &view.sidebar, &view.window);
+    now_playing::view(ui, &view.now_playing, &view.window);
     overview::view(ui, &mut view.overview, &view.window);
     // After the toolbar: the popovers grow out of its buttons.
     popovers::view(ui, &view.popovers, &view.window);
@@ -312,6 +325,7 @@ impl Browser {
             self.kit.window_focused(active);
         }
         self.kit_capture_pointer();
+        self.sync_now_playing_art();
         self.sync_overview_images();
         for _ in 0..SETTLE_PASSES {
             let mut view = View::gather(self);
@@ -373,6 +387,8 @@ impl Browser {
             Msg::Print(m) => self.print_message(m),
             Msg::Permission(m) => self.permission_message(m),
             Msg::Dialog(m) => self.dialog_message(m),
+            Msg::Player(m) => self.player_message(m),
+            Msg::NowPlaying(m) => self.now_playing_message(m),
         }
     }
 
@@ -695,6 +711,8 @@ mod tests {
         popover: Option<Frame>,
         /// The tab overview's state (shown when `shown`).
         overview: overview::State,
+        /// The fullscreen player's state (shown when `on`).
+        player: player::State,
     }
 
     impl Rig {
@@ -747,6 +765,7 @@ mod tests {
                 history: (true, false),
                 popover: None,
                 overview: overview::State::default(),
+                player: player::State::default(),
             };
             rig.paint_page(0);
             Some(rig)
@@ -804,6 +823,8 @@ mod tests {
                 print: print::State::default(),
                 permission: permission::State::default(),
                 dialog: dialogs::State::default(),
+                player: self.player.clone(),
+                now_playing: now_playing::State::default(),
                 icons: 0,
             }
         }
@@ -1151,6 +1172,210 @@ mod tests {
             before.1,
             after.0,
             after.1
+        );
+    }
+
+    /// The fullscreen player over a video filling the window: its controls (`shown`), the
+    /// captions.
+    fn player_rig(rig: &mut Rig, shown: bool) {
+        let area = Frame::new(0.0, 0.0, rig.window.x, rig.window.y);
+        let controls = player::Controls {
+            playing: true,
+            loading: false,
+            silent: false,
+            volume: 0.6,
+            timeline: 0.35,
+            elapsed: "12:04".into(),
+            remaining: "−22:31".into(),
+            seekable: true,
+            heading: Some("Big Buck Bunny - Blender Foundation - example.com".into()),
+            offers: [false, true, true, true],
+            menu: None,
+            playlist: Some(false),
+            skip: "10".into(),
+        };
+        rig.player = player::State {
+            on: true,
+            area: Some(area),
+            controls: shown.then_some(controls),
+            cue: "A caption line under the picture".into(),
+            cover: None,
+            captions: Some(crate::captions::CaptionStyle {
+                size: 26.0,
+                max_width: area.size.x * 0.8,
+                bottom: 40.0,
+                opacity: 0.6,
+                max_lines: 3,
+            }),
+            progress: [6.0, 28.0],
+        };
+    }
+
+    /// The player's states, light and dark (`AXION_KIT_HOST_CAPTURE=DIR` keeps the frames): the
+    /// controls are clear glass with white glyphs in both; a click on play sends its control;
+    /// hidden controls build nothing more once they faded out.
+    #[test]
+    fn the_player_shows_its_controls_and_hides_them_for_free() {
+        use crate::player::{Control, MenuKind, MenuRow};
+        for dark in [false, true] {
+            let Some(mut rig) = Rig::new(dark, false, Vec2::new(1280.0, 720.0), 2.0) else {
+                eprintln!("no GPU: skipped");
+                return;
+            };
+            let scheme = if dark { "dark" } else { "light" };
+            player_rig(&mut rig, true);
+            rig.layout();
+            settle(&mut rig);
+            rig.layout();
+            rig.draw();
+            rig.save(&format!("player-{scheme}.png"));
+            // The play glyph is white on the clear circle in both schemes.
+            let play = rig.centre("player-centre/play");
+            let [r, g, b, _] = rig.pixel(play + Vec2::new(-4.0, 0.0));
+            assert!(r > 200 && g > 200 && b > 200, "{scheme}: white glyph, got {r} {g} {b}");
+            rig.kit.pointer_moved(play, true);
+            assert!(rig.kit.button(axion_kit::PointerButton::Primary, true, play, true));
+            assert!(rig.kit.button(axion_kit::PointerButton::Primary, false, play, true));
+            let messages = rig.layout();
+            assert!(
+                messages.contains(&Msg::Player(player::Msg::Control(Control::PlayPause))),
+                "{messages:?}"
+            );
+
+            // The speed menu open.
+            if let Some(c) = &mut rig.player.controls {
+                c.menu = Some((
+                    MenuKind::Speed,
+                    ["2×", "1.5×", "1.25×", "1×", "0.75×", "0.5×"]
+                        .iter()
+                        .map(|l| MenuRow {
+                            label: (*l).into(),
+                            checked: *l == "1×",
+                            action: axion_media::Action::Toggle,
+                        })
+                        .collect(),
+                ));
+            }
+            rig.kit.pointer_left();
+            rig.layout();
+            settle(&mut rig);
+            rig.layout();
+            rig.draw();
+            rig.save(&format!("player-menu-{scheme}.png"));
+
+            // Loading: the spinner takes the play button's place; the sound off.
+            if let Some(c) = &mut rig.player.controls {
+                c.menu = None;
+                c.loading = true;
+                c.silent = true;
+                c.volume = 0.0;
+            }
+            rig.layout();
+            settle(&mut rig);
+            rig.layout();
+            rig.draw();
+            rig.save(&format!("player-loading-{scheme}.png"));
+
+            // Hidden: the controls fade out, the captions stay and drop to the bottom.
+            player_rig(&mut rig, false);
+            rig.kit.invalidate();
+            settle(&mut rig);
+            rig.layout();
+            rig.draw();
+            rig.save(&format!("player-hidden-{scheme}.png"));
+            assert!(!rig.kit.wants_frame(), "{scheme}: the fade ended");
+            let version = rig.kit.version();
+            for n in 0..5 {
+                rig.paint_page(n);
+                let (messages, _) =
+                    rig.kit.frame(rig.window, rig.scale, |_| unreachable!("hidden controls build"));
+                assert!(messages.is_empty());
+                rig.draw();
+            }
+            assert_eq!(rig.kit.version(), version, "{scheme}: page frames cost the hidden player nothing");
+        }
+    }
+
+    /// Page frames of a playing video while the player's controls fade in and out (the done
+    /// criterion of E9: no frame over a video frame's budget while they animate).
+    /// `AXION_GPU=low cargo test -p axion-app --release bench_player_fades -- --ignored
+    /// --nocapture`.
+    #[test]
+    #[ignore = "a bench"]
+    fn bench_player_fades() {
+        let frames: u32 =
+            std::env::var("AXION_KIT_HOST_BENCH").ok().and_then(|n| n.parse().ok()).unwrap_or(360);
+        let Some(mut rig) = Rig::new(false, false, Vec2::new(1280.0, 720.0), 2.0) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        player_rig(&mut rig, true);
+        rig.layout();
+        rig.draw();
+        let wait = |rig: &Rig| {
+            let _ = rig.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        };
+        let (mut fading, mut hidden, mut shown) = (Vec::new(), Vec::new(), Vec::new());
+        let mut on = true;
+        let mut since = 0;
+        let mut toggles = 0;
+        for n in 0..frames {
+            // Toggle a few frames after the last fade ended.
+            if !rig.kit.wants_frame() {
+                since += 1;
+                if since > 20 {
+                    on = !on;
+                    toggles += 1;
+                    player_rig(&mut rig, on);
+                    rig.kit.invalidate();
+                    since = 0;
+                }
+            }
+            rig.paint_page(n);
+            wait(&rig);
+            let started = Instant::now();
+            let animating = rig.kit.wants_frame();
+            let mut view = rig.view();
+            rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &mut view));
+            rig.draw();
+            wait(&rig);
+            let ms = started.elapsed().as_secs_f64() * 1e3;
+            match (animating, on) {
+                (true, _) => fading.push(ms),
+                (false, true) => shown.push(ms),
+                (false, false) => hidden.push(ms),
+            }
+            // The kit's clock runs on wall time: pace at 60 Hz so the fades take their time.
+            let budget = std::time::Duration::from_micros(16_667);
+            std::thread::sleep(budget.saturating_sub(started.elapsed()));
+        }
+        let stats = |v: &mut Vec<f64>| {
+            if v.is_empty() {
+                return (0, 0.0, 0.0, 0.0);
+            }
+            v.sort_by(f64::total_cmp);
+            (v.len(), v[v.len() / 2], v[(v.len() - 1) * 99 / 100], v[v.len() - 1])
+        };
+        let (f, s, h) = (stats(&mut fading), stats(&mut shown), stats(&mut hidden));
+        println!(
+            "player page frames at {}x{} px on {}, {toggles} show/hide fades: fading {} frames p50 {:.3} \
+             p99 {:.3} max {:.3} ms; shown {} p50 {:.3} p99 {:.3} max {:.3}; hidden {} p50 {:.3} p99 \
+             {:.3} max {:.3} (build + compose + present, waited per frame)",
+            rig.output.width(),
+            rig.output.height(),
+            rig.gpu.name(),
+            f.0,
+            f.1,
+            f.2,
+            f.3,
+            s.0,
+            s.1,
+            s.2,
+            s.3,
+            h.0,
+            h.1,
+            h.2,
+            h.3
         );
     }
 }

@@ -248,7 +248,7 @@ impl Browser {
         });
         if Some(player_state) != self.playlist_ui.player_button {
             self.playlist_ui.player_button = Some(player_state);
-            self.player.set_playlist_button(&mut self.ui, player_state);
+            self.player.set_playlist_button(player_state);
         }
     }
 
@@ -748,9 +748,6 @@ impl Browser {
         self.close_popups();
         self.close_popover(PopoverKind::Playlist);
         self.close_overview_instantly();
-        if self.settings.is_open() {
-            self.close_settings();
-        }
         self.close_find();
         self.playlist.reload(self.store.as_ref(), &self.config);
         self.playlist.editing = false;

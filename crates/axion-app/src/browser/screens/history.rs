@@ -210,7 +210,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, window: &WindowView) {
                     ui.button("delete")
                         .label(tr("Delete"))
                         .destructive()
-                        .enabled(selected > 0)
+                        .enabled(selected != usize::MIN)
                         .on_click(send(Msg::Click(Click::DeleteSelected)));
                 } else {
                     ui.spacer();

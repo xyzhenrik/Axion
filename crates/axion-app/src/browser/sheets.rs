@@ -34,9 +34,6 @@ impl Browser {
             return;
         }
         self.downloads_ui.sheet = false;
-        if self.settings.is_open() {
-            self.close_settings();
-        }
         if self.passwords.is_open() {
             self.close_passwords();
         }

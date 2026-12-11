@@ -722,6 +722,60 @@ tokens! {
 }
 
 tokens! {
+    /// Axion's own media controls over video (the fullscreen player, Picture in Picture, the
+    /// Playlist's player): clear glass circles and capsules, QuickTime-like. Sizes are those of
+    /// the fullscreen player; Picture in Picture scales them with its window.
+    MediaControls {
+        /// Between the controls and the picture's edges.
+        margin: f32 = 18.0,
+        /// The circles in the top corners (close, Picture in Picture, Playlist).
+        corner: f32 = 38.0,
+        /// The circles above the timeline (captions, speed, quality, audio).
+        small: f32 = 32.0,
+        /// Skip back and forward, and play/pause, in the middle.
+        skip: f32 = 56.0,
+        play: f32 = 82.0,
+        centre_gap: f32 = 46.0,
+        /// Between neighbouring circles (they never flow into each other).
+        gap: f32 = 16.0,
+        /// The glyph's share of its circle.
+        glyph_share: f32 = 0.5,
+        /// The volume capsule at the top right, and its track's thickness.
+        volume_width: f32 = 184.0,
+        volume_track: f32 = 4.0,
+        /// The timeline capsule along the bottom: height, side padding, gap between its parts.
+        bar_height: f32 = 40.0,
+        bar_padding: f32 = 16.0,
+        bar_gap: f32 = 10.0,
+        /// The heading capsule ("Title - Channel - Site"): side padding, and the least width
+        /// worth showing.
+        heading_padding: f32 = 16.0,
+        heading_min_width: f32 = 120.0,
+        /// The timeline's track grows by this factor while hovered or dragged.
+        track_hover_scale: f32 = 1.5,
+        /// The share of the track's colour where nothing has played yet.
+        track_rest_opacity: f32 = 0.3,
+        /// The flat stand-in for clear glass (Flat mode, Reduce Transparency): black at this.
+        flat_opacity: f32 = 0.55,
+        /// Corner radius of the cover shown for sound without a picture.
+        cover_radius: f32 = 18.0,
+        /// The caption box: padding around the text and corner radius.
+        caption_padding: f32 = 8.0,
+        caption_radius: f32 = 6.0,
+        /// The sidebar's Now Playing card (the artwork's size is `media.now_playing_artwork_size`):
+        /// padding, corner radius, the gap between its rows, the artwork's corner radius, the
+        /// timeline row's height, the transport buttons' size and the gap between them.
+        card_padding: f32 = 12.0,
+        card_radius: f32 = 18.0,
+        card_row_gap: f32 = 6.0,
+        card_art_radius: f32 = 10.0,
+        card_timeline: f32 = 18.0,
+        card_button: f32 = 40.0,
+        card_button_gap: f32 = 22.0,
+    }
+}
+
+tokens! {
     /// Scroll views: overlay scrollbars, the rubber band and the hard edge (spec §1.4).
     Scroll {
         scrollbar_width: f32 = 7.0,
@@ -886,6 +940,39 @@ tokens! {
 }
 
 tokens! {
+    /// The Settings window (spec §5.1: System Settings): its size, sidebar, toolbar and pane
+    /// header.
+    SettingsWindow {
+        /// The window's size when it opens, and the smallest it can be made.
+        width: f32 = 860.0,
+        height: f32 = 640.0,
+        min_width: f32 = 640.0,
+        min_height: f32 = 420.0,
+        sidebar_width: f32 = 232.0,
+        /// The row of the window buttons and the pane's title bar.
+        toolbar_height: f32 = 52.0,
+        /// The sidebar's search field: its room at the sides and below.
+        search_inset: f32 = 10.0,
+        search_gap: f32 = 6.0,
+        /// The account row on top of the sidebar and its avatar.
+        account_height: f32 = 54.0,
+        avatar_size: f32 = 36.0,
+        /// The pane header: its icon tile (and the tile's corner radius), the gap beside it and
+        /// the room below it.
+        header_icon: f32 = 56.0,
+        header_icon_radius: f32 = 13.0,
+        header_gap: f32 = 14.0,
+        header_bottom: f32 = 6.0,
+        /// Search results shown at most (labelled settings and config keys).
+        max_results: u32 = 40,
+        /// Width of the value column of a config-only row.
+        value_width: f32 = 180.0,
+        /// Width of text fields in a form row.
+        field_width: f32 = 260.0,
+    }
+}
+
+tokens! {
     /// How pointer input is read: what counts as a long press, a double click or a drag.
     Interaction {
         /// Seconds a press is held to count as a long press.
@@ -922,6 +1009,7 @@ tokens! {
         list: List = List::default(),
         downloads: DownloadList = DownloadList::default(),
         dialogs: Dialogs = Dialogs::default(),
+        media: MediaControls = MediaControls::default(),
         scroll: Scroll = Scroll::default(),
         picker: Picker = Picker::default(),
         split: Split = Split::default(),
@@ -929,6 +1017,7 @@ tokens! {
         tab_bar: TabBar = TabBar::default(),
         overview: Overview = Overview::default(),
         interaction: Interaction = Interaction::default(),
+        settings: SettingsWindow = SettingsWindow::default(),
     }
 }
 

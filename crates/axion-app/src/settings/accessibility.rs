@@ -4,9 +4,6 @@
 
 use axion_config::Preferences;
 
-use super::prefs::PrefToggle;
-use super::*;
-
 /// The Chromium switches the preference pages add to the command line: the preferred
 /// languages (`Accept-Language` and `navigator.languages`; the preference of the running
 /// profile is not read again by this Chromium), dark pages and caret browsing.
@@ -28,19 +25,6 @@ pub fn startup_switches(preferences: &Preferences) -> Vec<(String, Option<String
         switches.push(("enable-caret-browsing".to_owned(), None));
     }
     switches
-}
-
-impl SettingsSheet {
-    /// The "Web content" section of the Appearance page.
-    pub(super) fn accessibility_section(&mut self, ui: &mut Ui, config: &Config) {
-        self.section(ui, tr("Web content"));
-        self.pref_toggle(ui, config, PrefToggle::ForceDark);
-        self.pref_toggle(ui, config, PrefToggle::CaretBrowsing);
-        self.note(
-            ui,
-            tr("Dark mode turns light pages dark (pictures stay as they are); it can make some pages look odd. Caret browsing puts a text cursor on pages so you can select with the keyboard. Both apply after a restart."),
-        );
-    }
 }
 
 #[cfg(test)]

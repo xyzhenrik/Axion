@@ -61,16 +61,13 @@ use crate::platform::clipboard::ClipboardReader;
 use crate::platform::dragout::{DragOut, Payload, TabPayload};
 use crate::platform::notify::Message;
 use crate::platform::pointer::PointerProbe;
-use crate::player::{
-    Context as PlayerContext, Control as PlayerControl, Mode as PlayerMode, Outcome as PlayerOutcome,
-    PlayerOverlay,
-};
+use crate::player::{Context as PlayerContext, Control as PlayerControl, Mode as PlayerMode, PlayerModel};
 use crate::print_dialog::PrintDialog;
 use crate::private::{PrivateLock, TabDrop};
 use crate::resize_bench::{self, FrameTimes, Recorder, ResizeBench, ResizeCounters};
 use crate::restart_pill::RestartPill;
 use crate::screenshot::{Phase as ShotPhase, ShotTool};
-use crate::settings::{AccountInfo, Category, Outcome, Picker, SettingsAction, SettingsSheet};
+use crate::settings::{AccountInfo, Category, Outcome, PaneId, SettingsWindow};
 use crate::shields::ShieldsState;
 use crate::suggestions::SuggestionList;
 use crate::tabdrag::{TabDrag, Target};
@@ -395,7 +392,11 @@ pub struct Browser {
     /// Reads of the clipboard that pages asked for (`navigator.clipboard.readText()`), by page
     /// and request id.
     page_reads: ClipboardReader<(ViewId, String)>,
-    player: PlayerOverlay,
+    player: PlayerModel,
+    /// The cover the kit's player was given (`screens::player::COVER_IMAGE`).
+    player_cover_shown: Option<wgpu::TextureView>,
+    /// The Now Playing artwork generation the kit was given (`screens::now_playing::ART_IMAGE`).
+    now_art_registered: u64,
     /// Reader view and page translation: buttons, popovers, backends.
     reading: reading::ReadingUi,
     /// The Playlist: its videos, and its page, popover and thumbnails.
@@ -434,7 +435,7 @@ pub struct Browser {
     lifecycle_checked: Instant,
     session_dirty: bool,
     session_changed: Instant,
-    settings: SettingsSheet,
+    settings: SettingsWindow,
     passwords: Passwords,
     /// History and Downloads as sheets (`general.list_sheets`).
     history_sheet: crate::list_sheet::ListSheet,
@@ -982,8 +983,6 @@ impl Browser {
         let mut ui = Ui::new(Theme::new(&config, dark), scale);
         let compositor = Compositor::new(&device, &queue, format, &mut ui.fonts());
         let queue = queue.clone();
-        // Under the chrome, so menus and popovers cover the video controls.
-        let player = PlayerOverlay::build(&mut ui);
         let mut chrome = Chrome::build(&mut ui, &config);
         if config.window.restore_panels && options.capture.is_none() {
             chrome.restore_panels(&mut ui, &saved_window);
@@ -998,7 +997,7 @@ impl Browser {
         let find = FindBar::build(&mut ui, chrome.bar_node());
         let palette = CommandPalette::build(&mut ui, chrome.bar_node());
         let lock_screen = LockScreen::default();
-        let mut settings = SettingsSheet::build(&mut ui);
+        let mut settings = SettingsWindow::new();
         settings.set_hardware(hardware_status.clone());
         // The vault's second key factor: this device's key (TPM-sealed or a private file in
         // the user's data directory, never in the profile).
@@ -1153,7 +1152,9 @@ impl Browser {
             field_paste: ClipboardReader::default(),
             paste_and_go: None,
             page_reads: ClipboardReader::default(),
-            player,
+            player: PlayerModel::default(),
+            player_cover_shown: None,
+            now_art_registered: 0,
             playlist,
             playlist_ui,
             start_ui,
@@ -1403,9 +1404,6 @@ impl Browser {
         self.ui.set_viewport(size, self.scale());
         self.chrome.apply_layout(&mut self.ui, &self.config, size);
         self.update_lock();
-        if self.settings.is_open() {
-            self.settings.resize(&mut self.ui, size);
-        }
         self.onboarding.resize(&mut self.ui, &self.config, size);
         let view_size = self.view_size();
         let shown = self.display_view();
@@ -1783,30 +1781,7 @@ impl Browser {
             // Safari's tab search is the overview's Search Tabs field.
             Action::SearchTabs => self.open_overview(),
             Action::TabOverview => self.toggle_overview(),
-            Action::OpenSettings => {
-                if self.settings.is_open() {
-                    self.close_settings();
-                } else {
-                    self.close_popover(PopoverKind::PageMenu);
-                    self.close_popover(PopoverKind::Shields);
-                    self.context_menus.close_for(crate::menu::MenuOwner::Account);
-                    self.settings.set_account(self.account_info());
-                    self.sync_about();
-                    self.settings.set_memory_used(self.memory.used());
-                    self.settings.set_site_permissions(self.permissions.model.remembered());
-                    self.settings.set_default_browser(self.default_browser_view());
-                    self.start_default_browser_check();
-                    let window = self.logical_size();
-                    self.push_network_state();
-                    self.settings.open(&mut self.ui, &self.config, &self.keymap, window);
-                    if self.settings.category() == Category::Data {
-                        self.settings_outcome(Outcome::DataPage);
-                    }
-                    // Typing right away searches the settings.
-                    let events = self.ui.focus(self.settings.search_field());
-                    self.handle_ui_events(events);
-                }
-            }
+            Action::OpenSettings => self.open_settings(),
             Action::PinTab => {
                 if let Some(tab) = self.tabs.active() {
                     let command = if tab.pinned {
@@ -2032,9 +2007,6 @@ impl Browser {
 
     fn open_add_account(&mut self) {
         self.context_menus.close_for(crate::menu::MenuOwner::Account);
-        if self.settings.is_open() {
-            self.close_settings();
-        }
         if let Some(view) = self.active_view() {
             self.engine.set_focus(view, false);
         }
@@ -2077,7 +2049,8 @@ impl Browser {
         self.context_menus.close_for(crate::menu::MenuOwner::Account);
         self.settings.set_category(Category::Account);
         if self.settings.is_open() {
-            self.settings.set_account(self.account_info());
+            let account = self.account_info();
+            self.settings.set_account(account);
             self.refresh_settings();
         } else {
             self.run(Action::OpenSettings);
@@ -2483,24 +2456,10 @@ impl Browser {
     }
 
     fn open_passwords(&mut self) {
-        if self.settings.is_open() {
-            self.close_settings();
-        }
         self.close_popover(PopoverKind::Shields);
         let window = self.logical_size();
         let outcome = self.passwords.open(&mut self.ui, &self.config, window);
         self.passwords_outcome(outcome);
-    }
-
-    /// A language dropdown of Settings opens below its button.
-    fn open_picker(&mut self, picker: Picker) {
-        let Some(anchor) = self.settings.picker_frame(&self.ui, picker) else { return };
-        let items = self.settings.picker_items(&self.config, picker);
-        let window = self.logical_size();
-        self.place_dropdown(false);
-        self.dropdown.set_centred(false);
-        let events = self.dropdown.open(&mut self.ui, &self.config, anchor, window, items);
-        self.handle_ui_events(events);
     }
 
     /// The dropdown lies over the welcome tour (`over_tour`) or just under the alert, over Settings.
@@ -2511,18 +2470,30 @@ impl Browser {
         }
     }
 
-    /// Enter in a dropdown: the highlighted choice, as if its row was clicked.
-    fn dropdown_choose(&mut self, id: axion_ui::ActionId) {
-        self.dropdown.close(&mut self.ui);
-        let Some(action) = SettingsAction::from_id(id) else { return };
-        let outcome = self.settings.action(&mut self.ui, action, &mut self.config, &self.keymap);
-        self.settings_outcome(outcome);
+    /// Opens the Settings window (or brings it to the front) with what it shows brought up
+    /// to date.
+    fn open_settings(&mut self) {
+        self.close_popover(PopoverKind::PageMenu);
+        self.close_popover(PopoverKind::Shields);
+        self.context_menus.close_for(crate::menu::MenuOwner::Account);
+        let account = self.account_info();
+        self.settings.set_account(account);
+        self.sync_about();
+        self.settings.set_memory_used(self.memory.used());
+        self.settings.set_site_permissions(self.permissions.model.remembered());
+        let view = self.default_browser_view();
+        self.settings.set_default_browser(view);
+        self.start_default_browser_check();
+        self.push_network_state();
+        self.settings.open();
+        if self.settings.pane() == PaneId::Privacy {
+            self.settings_outcome(Outcome::DataPage);
+        }
     }
 
-    /// Closes Settings: it drains back into where it came from.
+    /// Closes the Settings window.
     fn close_settings(&mut self) {
-        self.dropdown.close(&mut self.ui);
-        self.settings.close(&mut self.ui);
+        self.settings.close();
     }
 
     /// Closes Passwords: it drains back into where it came from.
@@ -2592,7 +2563,7 @@ impl Browser {
         {
             lift = lift.max(crate::toast::lift_over(card, toast, self.config.toast.clearance.max(0.0)));
         }
-        self.chrome.set_now_playing_lift(&mut self.ui, lift);
+        self.chrome.set_now_playing_lift(lift);
     }
 
     fn now_playing_command(&mut self, action: axion_media::Action) {
@@ -2668,7 +2639,7 @@ impl Browser {
                 (None, Some(icon)) => Art::Favicon(icon),
                 (None, None) => Art::None,
             };
-            self.chrome.set_now_playing_art(&mut self.ui, art);
+            self.chrome.set_now_playing_art(art);
         }
         if let Some(mpris) = &mut self.mpris {
             let track = info.filter(|i| !i.private).map(|i| Track {
@@ -2857,13 +2828,26 @@ impl Browser {
             let size = (frame.texture.width(), frame.texture.height());
             (frame.texture.create_view(&Default::default()), size)
         });
-        if let Some(pip) = &mut self.doc_pip {
-            pip.render(picture);
-        }
+        let outcomes = self.doc_pip.as_mut().map(|pip| pip.render(picture)).unwrap_or_default();
+        self.doc_pip_outcomes(outcomes);
     }
 
-    /// Opens windows that need the event loop (the PiP windows).
+    /// Opens windows that need the event loop (Settings, the PiP windows) and draws the
+    /// Settings window when it changed.
     pub fn sync_windows(&mut self, event_loop: &ActiveEventLoop) {
+        if self.settings.needs_window() {
+            // Test runs: no focus, no window on the user's desktop (it still draws, for captures).
+            let quiet = self.capture.is_some() || std::env::var_os("AXION_NO_FOCUS").is_some();
+            let gpu = (&self.instance, &self.adapter, &self.device, &self.queue);
+            let dark = is_dark(&self.config, &self.window, self.desktop_theme.dark());
+            if let Err(e) = self.settings.create(event_loop, gpu, &self.config, dark, &self.window, quiet) {
+                tracing::error!("Settings failed to open: {e:#}");
+                self.settings.close();
+            }
+        }
+        for outcome in self.settings.tick(&mut self.config, &self.keymap) {
+            self.settings_outcome(outcome);
+        }
         if let Some(pip) = self.doc_pip.as_mut().filter(|p| p.needs_window()) {
             match pip.open(event_loop, &self.instance, &self.adapter, &self.config) {
                 Ok(()) => {
@@ -2896,11 +2880,28 @@ impl Browser {
         self.window.id() == id
     }
 
+    pub fn is_settings_window(&self, id: winit::window::WindowId) -> bool {
+        self.settings.id() == Some(id)
+    }
+
+    pub fn settings_window_event(&mut self, event: WindowEvent) {
+        if matches!(event, WindowEvent::ThemeChanged(_)) && self.config.appearance.theme == ThemeMode::Auto {
+            self.apply_theme();
+        }
+        self.settings.window_event(event, &self.config);
+    }
+
     pub fn pip_window_event(&mut self, event: WindowEvent) {
         let Some(pip) = &mut self.pip else { return };
-        let outcome = pip.window_event(event, &self.config);
+        let outcomes = pip.window_event(event, &self.config);
         self.sync_pip_size();
-        self.pip_outcome(outcome);
+        self.pip_outcomes(outcomes);
+    }
+
+    fn pip_outcomes(&mut self, outcomes: Vec<PipOutcome>) {
+        for outcome in outcomes {
+            self.pip_outcome(Some(outcome));
+        }
     }
 
     fn pip_outcome(&mut self, outcome: Option<PipOutcome>) {
@@ -3005,7 +3006,8 @@ impl Browser {
             pip.takeover = !shown;
             pip.cover = cover;
             pip.player = Some(player);
-            pip.render(picture, &self.config);
+            let outcomes = pip.render(picture, &self.config);
+            self.pip_outcomes(outcomes);
         }
         self.sync_pip_size();
     }
@@ -3061,7 +3063,7 @@ impl Browser {
         }
     }
 
-    fn update_player(&mut self, dt: f32) {
+    fn update_player(&mut self) {
         self.retry_site_click();
         self.verify_pause();
         self.update_pip();
@@ -3098,7 +3100,8 @@ impl Browser {
             page_title: &page_title,
             page_url: &page_url,
         };
-        self.player.update(&mut self.ui, &self.config, &cx, dt);
+        self.player.update(&self.config, cx);
+        self.sync_player_cover();
         // The pointer hides with fullscreen controls that hid, and is back when they return
         // or the fullscreen ends: update it on that change, not only on the next pointer event.
         let pointer_hidden = self.player.mode() == PlayerMode::Fullscreen && !self.player.is_shown();
@@ -3841,9 +3844,6 @@ impl Browser {
         self.permissions.capture.close();
         self.end_address_editing();
         self.passwords.hide_prompt(None, false);
-        if self.settings.is_open() {
-            self.close_settings();
-        }
         if self.passwords.is_open() {
             self.close_passwords();
         }
@@ -4149,75 +4149,8 @@ impl Browser {
                         self.navigate_to(url);
                     }
                 }
-                UiEvent::Cancelled { node } if node == self.settings.search_field() => {
-                    // Escape clears the settings search (and leaves the field).
-                    self.ui.set_field_text(node, "");
-                }
                 UiEvent::Clicked { action, .. } if self.restart_pill.owns(action) => {
                     self.reopen_restart_alert()
-                }
-                UiEvent::Clicked { action, .. } if SettingsAction::from_id(action).is_some() => {
-                    if self.dropdown.owns(action) {
-                        // A row of a language dropdown: the list closes, the choice runs as the pill's did.
-                        self.dropdown.close(&mut self.ui);
-                    }
-                    let Some(action) = SettingsAction::from_id(action) else { continue };
-                    // The backdrop's "close" also fires for clicks on the sheet's background.
-                    let on_sheet = self.pointer.is_some_and(|p| self.settings.contains(&self.ui, p));
-                    if action == SettingsAction::Close && on_sheet {
-                        continue;
-                    }
-                    let outcome = self.settings.action(&mut self.ui, action, &mut self.config, &self.keymap);
-                    self.settings_outcome(outcome);
-                }
-                UiEvent::ValueChanged { node, value } if node == self.chrome.now_playing_scrubber() => {
-                    if let Some(to) = self.chrome.now_playing_seek(value) {
-                        self.now_playing_command(axion_media::Action::Seek(to));
-                    }
-                }
-                UiEvent::ValueChanged { node, value } if node == self.player.scrubber() => {
-                    if let Some((view, command)) = self.player.seek_command(value) {
-                        self.media_command(view, &command);
-                    }
-                }
-                UiEvent::Clicked { action, .. } if PlayerControl::from_id(action).is_some() => {
-                    let Some(control) = PlayerControl::from_id(action) else { continue };
-                    self.player_control(control);
-                }
-                UiEvent::ValueChanged { node, value } if node == self.player.volume() => {
-                    if let Some((view, commands)) = self.player.volume_command(value) {
-                        for command in commands {
-                            self.media_command(view, &command);
-                        }
-                    }
-                }
-                UiEvent::ValueChanged { node, value } => {
-                    let outcome = self.settings.value_changed(&mut self.ui, node, value, &mut self.config);
-                    self.settings_outcome(outcome);
-                }
-                UiEvent::Submitted { node, .. } if Some(node) == self.settings.password_field() => {
-                    let action = SettingsAction::SetPassword;
-                    let outcome = self.settings.action(&mut self.ui, action, &mut self.config, &self.keymap);
-                    self.settings_outcome(outcome);
-                }
-                UiEvent::Submitted { node, .. } if Some(node) == self.settings.trusted_site_field() => {
-                    let action = SettingsAction::AddTrustedSite;
-                    let outcome = self.settings.action(&mut self.ui, action, &mut self.config, &self.keymap);
-                    self.settings_outcome(outcome);
-                }
-                UiEvent::Submitted { node, text } if Some(node) == self.settings.homepage_field() => {
-                    self.config.general.set_homepage(&text);
-                    self.settings_outcome(Outcome::Changed);
-                }
-                UiEvent::Submitted { node, .. } if Some(node) == self.settings.account_name_field() => {
-                    let action = SettingsAction::SaveAccountName;
-                    let outcome = self.settings.action(&mut self.ui, action, &mut self.config, &self.keymap);
-                    self.settings_outcome(outcome);
-                }
-                UiEvent::Submitted { node, .. } if Some(node) == self.settings.repository_field() => {
-                    let action = SettingsAction::SaveRepository;
-                    let outcome = self.settings.action(&mut self.ui, action, &mut self.config, &self.keymap);
-                    self.settings_outcome(outcome);
                 }
                 UiEvent::Clicked { action, .. } if self.shot_click(action) => {}
                 UiEvent::Clicked { action, .. } if self.toast.owns(action) => self.toast_primary(),
@@ -5009,15 +4942,11 @@ impl Browser {
     fn settings_outcome(&mut self, outcome: Outcome) {
         let _op = crate::stall::op("settings apply");
         match outcome {
-            Outcome::Nothing => {}
-            Outcome::OpenPicker(picker) => self.open_picker(picker),
             Outcome::Changed => {
                 // Apply at once; write to disk a moment later (sliders send many changes).
                 self.config_dirty_since.get_or_insert(Instant::now());
                 self.restart_check();
-                if self.settings.take_rebuild() {
-                    self.refresh_settings();
-                }
+                self.settings.invalidate();
                 self.engine.set_download_options(Downloads::options(&self.config));
                 self.apply_shields_config();
                 self.apply_network_config();
@@ -5029,7 +4958,7 @@ impl Browser {
                     self.playlist.reload(self.store.as_ref(), &self.config);
                 }
             }
-            Outcome::Close => self.close_settings(),
+            Outcome::OpenConfigFile => self.open_config_file(),
             Outcome::ShowWelcomeTour => self.open_onboarding(0),
             Outcome::MakeDefaultBrowser => self.make_default_browser(),
             Outcome::CheckForUpdates => {
@@ -5102,7 +5031,8 @@ impl Browser {
                     }
                 };
                 self.settings.set_account_status(Some(status));
-                self.settings.set_account(self.account_info());
+                let account = self.account_info();
+                self.settings.set_account(account);
                 self.update_lock();
                 self.refresh_settings();
             }
@@ -5138,12 +5068,12 @@ impl Browser {
             Outcome::ImportPasswords(path) => {
                 let status = self.passwords.import_csv(&path);
                 self.settings.set_passwords_status(status);
-                self.settings.show(&mut self.ui, &self.config, &self.keymap);
+                self.settings.invalidate();
             }
             Outcome::ExportPasswords { path, password } => {
                 let status = self.passwords.export(&path, &password);
                 self.settings.set_passwords_status(status);
-                self.settings.show(&mut self.ui, &self.config, &self.keymap);
+                self.settings.invalidate();
             }
             Outcome::RestorePasswords { path, password } => {
                 let (status, now_has_password) =
@@ -5152,11 +5082,12 @@ impl Browser {
                     // The export's password became the account password, entered just now.
                     self.lock.unlock();
                     self.account_unlocked = true;
-                    self.settings.set_account(self.account_info());
+                    let account = self.account_info();
+                    self.settings.set_account(account);
                     self.update_lock();
                 }
                 self.settings.set_passwords_status(status);
-                self.settings.show(&mut self.ui, &self.config, &self.keymap);
+                self.settings.invalidate();
             }
             Outcome::ClearHistory => {
                 if let Some(store) = &self.store
@@ -5192,9 +5123,6 @@ impl Browser {
             Outcome::AddBackground(path) => {
                 if self.home.add_background(&path, &mut self.config) {
                     self.settings.set_background_status(None);
-                    if let Some(field) = self.settings.background_path_field() {
-                        self.ui.set_field_text(field, "");
-                    }
                     self.settings_outcome(Outcome::Changed);
                 } else {
                     let status =
@@ -5306,7 +5234,6 @@ impl Browser {
             || self.find.is_open()
             || self.palette.is_open()
             || self.overview.is_open()
-            || self.settings.is_open()
             || self.passwords.is_open()
             || self.any_list_sheet_open()
             || self.add_account.is_open()
@@ -5314,7 +5241,6 @@ impl Browser {
             || self.dialogs.is_open()
             || self.onboarding.is_open()
             || self.update_alert.is_open()
-            || (self.updater.phase() == Phase::Running && self.settings.is_open())
             || self.print_dialog.is_open()
             || self.shot.is_active()
             || self.lock_screen.is_alert_open()
@@ -5542,7 +5468,7 @@ impl Browser {
             self.about_icon = crate::app_icon::image(self.app_icon).map(|icon| self.avatars.upload(&icon));
         }
         let info = self.updater.about(&self.config, self.about_icon.clone());
-        self.settings.set_about(&mut self.ui, info);
+        self.settings.set_about(info);
         self.update_phase = self.updater.phase();
         let badge = self.updater.should_badge(&self.config);
         self.chrome.set_update_badge(&mut self.ui, badge);
@@ -5551,8 +5477,8 @@ impl Browser {
     /// Like [`Self::sync_about`], and redraws the About page if it is showing.
     fn refresh_about(&mut self) {
         self.sync_about();
-        if self.settings.is_open() && self.settings.category() == Category::About {
-            self.settings.show(&mut self.ui, &self.config, &self.keymap);
+        if self.settings.is_open() && self.settings.pane() == PaneId::About {
+            self.settings.invalidate();
         }
     }
 
@@ -5618,7 +5544,9 @@ impl Browser {
     /// While an update runs: the page's step, last output line and bar are changed in place a
     /// few times a second (rebuilding the page for every line would be wasteful).
     fn tick_update_progress(&mut self) {
-        if self.updater.phase() != Phase::Running || !self.settings.shows_run() {
+        if self.updater.phase() != Phase::Running
+            || !(self.settings.is_open() && self.settings.pane() == PaneId::About)
+        {
             return;
         }
         let interval = Duration::from_millis(u64::from(self.config.updates.progress_interval_ms.max(50)));
@@ -5628,7 +5556,7 @@ impl Browser {
         self.update_progress_at = Instant::now();
         self.update_progress_tick = self.update_progress_tick.wrapping_add(1);
         if let Some(run) = self.updater.run_info() {
-            self.settings.update_run(&mut self.ui, &run, self.update_progress_tick);
+            self.settings.update_run(&run, self.update_progress_tick);
         }
     }
 
@@ -5660,9 +5588,6 @@ impl Browser {
     /// The available release's page in a new tab.
     fn open_release_page(&mut self) {
         let Some(url) = self.updater.release_page() else { return };
-        if self.settings.is_open() {
-            self.close_settings();
-        }
         if let Err(e) = self.open_tab(&url, true) {
             tracing::error!("opening the release page failed: {e:#}");
         }
@@ -5689,6 +5614,20 @@ impl Browser {
         }
         let account = self.account_id.clone();
         self.relaunch_into(&account);
+    }
+
+    /// Settings' "Open in Config File": `config.toml` (written now, so it exists and holds the
+    /// latest changes) in the desktop's editor. Saved edits come back by live reload.
+    fn open_config_file(&mut self) {
+        self.config_dirty_since = None;
+        match axion_config::save_config(&self.paths, &self.config) {
+            Ok(()) => self.last_saved_config = std::fs::read_to_string(&self.paths.config).ok(),
+            Err(e) => {
+                tracing::error!("saving settings failed: {e}");
+                return;
+            }
+        }
+        crate::downloads::open_path(&self.paths.config);
     }
 
     /// "Shared GPU memory" on AMD graphics asks first: it has crashed the driver there.
@@ -5776,16 +5715,11 @@ impl Browser {
         tracing::info!("relaunching into the updated Axion");
     }
 
-    /// A point inside the release notes box (capture aid), if the page has one.
-    fn settings_notes_point(&self) -> Option<Vec2> {
-        self.settings.notes_point(&self.ui)
-    }
-
     /// Rebuilds the open settings page (after data it shows arrived).
     fn refresh_settings(&mut self) {
         if self.settings.is_open() {
             self.push_network_state();
-            self.settings.show(&mut self.ui, &self.config, &self.keymap);
+            self.settings.invalidate();
         }
     }
 
@@ -5865,6 +5799,7 @@ impl Browser {
                 Ok(config) => {
                     tracing::info!("settings reloaded");
                     self.config = config;
+                    self.settings.invalidate();
                     self.restart_check();
                     self.engine.set_download_options(Downloads::options(&self.config));
                     self.apply_shields_config();
@@ -6016,7 +5951,7 @@ impl Browser {
         // Asks for a new preview when the blur or the selection changed.
         let preview = self.home.background_preview(&self.config, self.logical_size().x);
         if arrived.preview {
-            self.settings.set_background_preview(&mut self.ui, preview);
+            self.settings.set_background_preview(preview);
         }
     }
 
@@ -6025,7 +5960,7 @@ impl Browser {
         self.backgrounds_listed = Some(self.home.backgrounds_generation());
         self.settings.set_backgrounds(self.home.background_cards());
         let preview = self.home.background_preview(&self.config, self.logical_size().x);
-        self.settings.set_background_preview(&mut self.ui, preview);
+        self.settings.set_background_preview(preview);
         self.refresh_settings();
     }
 
@@ -6153,6 +6088,9 @@ impl Browser {
         // Private browsing is always dark, like Safari's.
         self.ui.set_theme(Theme::new(&self.config, self.dark || self.private_mode));
         self.kit.set_theme(&self.config, self.dark || self.private_mode);
+        // Settings follows the chosen appearance (not a page's colour, nor private browsing).
+        let settings_dark = is_dark(&self.config, &self.window, self.desktop_theme.dark());
+        self.settings.set_theme(&self.config, settings_dark);
         self.sync_app_icon();
     }
 
@@ -6289,10 +6227,6 @@ impl Browser {
                     // The start page's top sites flipped a page.
                 } else if self.passwords.is_open() {
                     self.passwords.scroll_by(&mut self.ui, delta.y);
-                } else if self.settings.is_open() {
-                    if !self.settings.scroll_notes(&mut self.ui, delta.y, self.pointer) {
-                        self.settings.scroll_by(&mut self.ui, delta.y);
-                    }
                 } else if self.playlist_open()
                     && self.pointer.is_some_and(|p| self.playlist_ui.page.list_contains(&self.ui, p))
                 {
@@ -6373,7 +6307,9 @@ impl Browser {
         }
         // Fullscreen controls that hid come back before the pointer reaches them, so a
         // press right after the move already hits them.
-        self.player.reveal(&mut self.ui);
+        if self.player.reveal() {
+            self.kit_frame();
+        }
         self.fullscreen_reveal_pointer(p);
         // The kit's widgets lie above the bars and the page, below the old popovers.
         let over_kit = self.kit_pointer_moved(p);
@@ -6793,9 +6729,7 @@ impl Browser {
                     return false;
                 }
                 Some(Key::Named(name)) if name == "Enter" => {
-                    if let Some(id) = self.dropdown.chosen() {
-                        self.dropdown_choose(id);
-                    }
+                    self.dropdown.close(&mut self.ui);
                     return false;
                 }
                 _ => {}
@@ -6825,16 +6759,7 @@ impl Browser {
             return false;
         }
         if pressed
-            && self.settings.is_open()
-            && self.ui.focused().is_none()
-            && input::key(event) == Some(Key::Named("Escape".into()))
-        {
-            self.close_settings();
-            return false;
-        }
-        if pressed
             && self.playlist_open()
-            && !self.settings.is_open()
             && self.ui.focused().is_none()
             && input::key(event) == Some(Key::Named("Escape".into()))
             && self.playlist_escape()
@@ -7407,11 +7332,6 @@ impl Browser {
                     let (_, events) = self.ui.handle(UiInput::PointerUp);
                     self.handle_ui_events(events);
                 }
-                "about-notes-scroll" => {
-                    let point = self.settings_notes_point();
-                    let scrolled = self.settings.scroll_notes(&mut self.ui, -60.0, point);
-                    tracing::info!(scrolled, "release notes scrolled");
-                }
                 // Capture aids for the Playlist: its page, the Add popover, adding the page's
                 // video, playing row N, a search, a row's menu, edit mode, the player's menus.
                 "playlist" => self.open_playlist(),
@@ -7564,10 +7484,10 @@ impl Browser {
                         self.scroll_sidebar_by(dy);
                     }
                 }
-                // Capture aid: search the open settings for "settings-search:TEXT".
+                // Capture aid: search Settings for "settings-search:TEXT".
                 query if query.starts_with("settings-search:") => {
-                    let field = self.settings.search_field();
-                    self.ui.set_field_text(field, &query["settings-search:".len()..]);
+                    self.settings.search_for(&query["settings-search:".len()..]);
+                    self.open_settings();
                 }
                 // Capture aid: pick tab N of the other group in the sidebar.
                 other if other.starts_with("other-tab:") => {
@@ -7680,15 +7600,15 @@ impl Browser {
                     let n: Vec<f32> = pointer.split(':').skip(1).filter_map(|v| v.parse().ok()).collect();
                     if let ([x, y], Some(pip)) = (&n[..], &mut self.pip) {
                         pip.synthetic = true;
-                        let outcome = pip.pointer_moved(Vec2::new(*x, *y), &self.config);
-                        self.pip_outcome(outcome);
+                        let outcomes = pip.pointer_moved(Vec2::new(*x, *y), &self.config);
+                        self.pip_outcomes(outcomes);
                     }
                 }
                 "pip-press" | "pip-release" => {
                     if let Some(pip) = &mut self.pip {
                         pip.synthetic = true;
-                        let outcome = pip.button(what == "pip-press", &self.config);
-                        self.pip_outcome(outcome);
+                        let outcomes = pip.button(what == "pip-press", &self.config);
+                        self.pip_outcomes(outcomes);
                     }
                 }
                 // Capture aid: start Picture in Picture for the page's main video.
@@ -7864,18 +7784,13 @@ impl Browser {
                         tracing::warn!("i18n-overflow: {text:?} needs {wanted:.0} px, box is {width:.0} px");
                     }
                 }
-                // Capture aid: open Settings on page N (0 = Account … 10 = Passwords).
-                page if page.starts_with("settings-page:") => {
-                    if let Some(category) = page["settings-page:".len()..]
-                        .parse::<usize>()
-                        .ok()
-                        .and_then(|i| Category::ALL.get(i).copied())
-                    {
-                        self.settings.set_category(category);
-                        self.run(Action::OpenSettings);
+                // Capture aid: open Settings on a pane ("settings:tabs", see `PaneId::key`).
+                pane if pane.starts_with("settings:") => {
+                    if let Some(pane) = PaneId::from_key(&pane["settings:".len()..]) {
+                        self.settings.select(pane);
+                        self.open_settings();
                     }
                 }
-                "settings-scroll" => self.settings.scroll_by(&mut self.ui, -400.0),
                 // Capture aid: Settings › Site Settings on one site's details ("site-settings:example.com").
                 site if site.starts_with("site-settings:") => {
                     self.open_site_settings(&format!("https://{}/", &site["site-settings:".len()..]))
@@ -7903,7 +7818,7 @@ impl Browser {
                 "settings-close" => self.close_settings(),
                 "hardware-confirm" => self.confirm_gpu_frames(),
                 "player-speed" => {
-                    let _ = self.player.click(&mut self.ui, PlayerControl::Speed, &self.config);
+                    self.player_control(PlayerControl::Speed);
                 }
                 // Capture aid: scroll the page's main player into view.
                 "scroll-player" => {
@@ -7958,12 +7873,6 @@ impl Browser {
                 "keyboard-settings" => {
                     self.settings.set_category(Category::Keyboard);
                     self.run(Action::OpenSettings);
-                }
-                // Capture aid: filter the Keyboard page's list by "keys-search:TEXT".
-                query if query.starts_with("keys-search:") => {
-                    if let Some(field) = self.settings.key_search_field() {
-                        self.ui.set_field_text(field, &query["keys-search:".len()..]);
-                    }
                 }
                 "tabs-settings" => {
                     self.settings.set_category(Category::Tabs);
@@ -8200,7 +8109,7 @@ impl Browser {
         self.passwords.update(&mut self.ui, &self.config, address);
         self.update_list_sheets();
         self.update_permissions();
-        self.update_player(dt);
+        self.update_player();
         self.update_playlist_buttons();
         self.update_reading();
         self.update_zoom_indicator();
@@ -8210,7 +8119,6 @@ impl Browser {
             self.playlist_background_tick();
         }
         self.update_start_page(dt);
-        self.settings.poll_search(&mut self.ui, &self.config, &self.keymap);
         self.poll_panel_search();
         self.toast.update(&mut self.ui, &self.config, dt);
         self.dropdown.update(&mut self.ui, dt);
@@ -8406,6 +8314,10 @@ impl Browser {
                 // A kit timer (tooltip delay, long press) is due before the next idle check.
                 next = next.min(at.max(now));
             }
+            if let Some(at) = self.player.hide_at(&self.config) {
+                // The fullscreen player's controls hide then (a paused page sends no frames).
+                next = next.min(at.max(now));
+            }
             self.idle_redraw_at = Some(next);
             return Ok(());
         }
@@ -8507,6 +8419,12 @@ impl Browser {
             for (i, img) in std::mem::take(&mut self.captured_frames).into_iter().enumerate() {
                 let _ = img.save(path.with_file_name(format!("{stem}-{}.png", i + 1)));
             }
+            // The Settings window too ("shot.png" → "shot-settings.png").
+            if let Some((w, h, pixels)) = self.settings.read_back()
+                && let Some(img) = image::RgbaImage::from_raw(w, h, pixels)
+            {
+                let _ = img.save(path.with_file_name(format!("{stem}-settings.png")));
+            }
             // The PiP window too, next to it ("shot.png" → "shot-pip.png").
             if let Some((w, h, pixels)) =
                 self.pip.as_ref().filter(|p| p.is_active()).and_then(PipWindow::read_back)
@@ -8558,7 +8476,8 @@ impl Browser {
         if !self.passwords.has_password() {
             let _ =
                 self.passwords.set_up_password(&mut self.ui, &self.config, crate::passwords::TEST_PASSWORD);
-            self.settings.set_account(self.account_info());
+            let account = self.account_info();
+            self.settings.set_account(account);
             self.sync_account_lock();
         }
     }
@@ -8607,6 +8526,11 @@ impl Browser {
             (a, b) => a.or(b),
         };
         let pump = match (pump, self.undos.next_due()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        // The Settings window's next frame (an animation, a kit timer).
+        let pump = match (pump, self.settings.wake_at()) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
@@ -9108,8 +9032,6 @@ mod tests {
             let claims = [
                 ChromeAction::from_id(id).is_some(),
                 Passwords::owns_action(id),
-                SettingsAction::from_id(id).is_some(),
-                PlayerControl::from_id(id).is_some(),
                 crate::eye::owns(id),
                 crate::playlist_page::PageAction::owns(id),
             ];

@@ -18,8 +18,12 @@
 //! The size is remembered (`window.toml`, `window.restore_pip_size`): as an area, so the next
 //! video, of whatever shape, appears as big. A video of another aspect in the open window
 //! re-fits the window once, keeping its area, centred where it was and on screen.
-//! Dragging the video moves the window, its thin edge band resizes it (never the controls: they keep clear of it). Controls (close, back to
-//! the tab, ±10 s, play/pause, progress) show while the pointer is over it (Safari, iPadOS 26).
+//! Dragging the video moves the window, its thin edge band resizes it (never the controls: they
+//! keep clear of it). Controls show while the pointer is over it (Safari, iPadOS 26): clear glass
+//! circles for close, back to the tab, ±10 s and play/pause, the volume (a speaker that opens into
+//! a capsule with its slider) and the timeline capsule, all on the kit (`axion_kit` media
+//! controls, sized with the window). The picture is drawn by the compositor, the kit's controls
+//! over it ([`Painter`]).
 //!
 //! The picture is the video's tab's frame: cropped to the video while that tab is shown in the
 //! browser (to the picture itself, not its element's black bars), and — while another tab is
@@ -36,23 +40,22 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::captions::CaptionStyle;
+use crate::kit_host::{Damage, KitHost};
 use crate::player::volume_actions;
 use anyhow::{Context as _, Result};
-use axion_compositor::{Compositor, Icon, Rect as Frame, Scene};
+use axion_compositor::{Compositor, ImageDraw, Layer, Rect as Frame, Scene, glyphon};
 use axion_config::Config;
 use axion_engine::ViewId;
+use axion_kit::controls::media::MediaSize;
+use axion_kit::{Icon, KeyId, PointerButton, Transition, Ui as KitUi};
 use axion_media::{Action, Command, Player};
-use axion_ui::taffy::prelude::*;
-use axion_ui::{
-    ActionId, Align, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Theme, Ui, UiEvent, UiInput, Widget,
-};
 use glam::Vec2;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId, WindowLevel};
 
-const ACTION_BASE: u32 = 9700;
 /// After scrubbing, the player's reports still carry the old time for a moment; ignore them.
 const SCRUB_SETTLE: Duration = Duration::from_millis(600);
 
@@ -63,8 +66,6 @@ const SKIP: f32 = 40.0;
 const PLAY: f32 = 52.0;
 const BAR: f32 = 36.0;
 const CENTRE_GAP: f32 = 24.0;
-/// The glyph's share of its button.
-pub(crate) const ICON_RATIO: f32 = 0.5;
 /// The least space between two controls, and the space the controls keep to the resize band.
 const GAP_MIN: f32 = 12.0;
 /// The opened volume capsule (speaker + slider) is this many times as wide as it is tall.
@@ -83,25 +84,6 @@ pub enum PipControl {
     Mute,
 }
 
-const CONTROLS: [PipControl; 6] = [
-    PipControl::Close,
-    PipControl::BackToTab,
-    PipControl::SkipBack,
-    PipControl::PlayPause,
-    PipControl::SkipForward,
-    PipControl::Mute,
-];
-
-impl PipControl {
-    pub(crate) fn id(self) -> ActionId {
-        ActionId(ACTION_BASE + CONTROLS.iter().position(|&c| c == self).unwrap_or(0) as u32)
-    }
-
-    pub(crate) fn from_id(id: ActionId) -> Option<Self> {
-        CONTROLS.get(id.0.checked_sub(ACTION_BASE)? as usize).copied()
-    }
-}
-
 /// A source frame (texture and its size) and the part of it (0–1) showing the video.
 pub type Picture = ((wgpu::TextureView, (u32, u32)), Frame);
 
@@ -116,71 +98,243 @@ pub enum PipOutcome {
     BackToTab(ViewId),
 }
 
-/// A control: a circle with its glyph (and the seconds inside the skip buttons). Placed
-/// and sized by [`layout`] afterwards.
-pub(crate) struct Button {
-    pub(crate) node: NodeId,
-    pub(crate) glyph: NodeId,
-    label: Option<NodeId>,
+/// What the PiP window's controls send.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PipMsg {
+    Control(PipControl),
+    /// The timeline moved (0-1).
+    Seek(f32),
+    /// The volume slider moved (0-1).
+    Volume(f32),
+    /// A track was pressed or let go.
+    Held(bool),
 }
 
-pub(crate) fn circle(
-    ui: &mut Ui,
-    parent: NodeId,
-    control: PipControl,
-    icon: Icon,
-    text: Option<&str>,
-) -> Button {
-    let side = TOP_BUTTON;
-    let node = ui.add(
-        parent,
-        Widget::container()
-            .with_action(control.id())
-            .with_radius(CAPSULE)
-            .with_background(Background::Surface(SurfaceLevel::Thick))
-            .with_density(crate::player::CONTROL_DENSITY),
-        Style {
-            position: Position::Absolute,
-            size: Size { width: length(side), height: length(side) },
-            flex_shrink: 0.0,
-            justify_content: JustifyContent::CENTER,
-            align_items: AlignItems::CENTER,
-            ..Default::default()
-        },
-    );
-    let glyph_side = side * ICON_RATIO;
-    let glyph = ui.add(
-        node,
-        Widget::icon(icon, glyph_side).with_paint(Paint::Label).with_transport_weight(),
-        Style::default(),
-    );
-    let mut label_node = None;
-    if let Some(text) = text {
-        let label = ui.add_label(
-            node,
-            text,
-            TextStyle::Caption,
-            Style {
-                size: Size { width: length(glyph_side), height: length(glyph_side) },
-                margin: Rect {
-                    left: length(-glyph_side),
-                    right: length(0.0),
-                    top: length(0.0),
-                    bottom: length(0.0),
-                },
-                flex_shrink: 0.0,
-                ..Default::default()
-            },
-        );
-        ui.set_label_align(label, Align::Center);
-        label_node = Some(label);
+/// Draws a PiP window: the picture by the compositor, the kit's controls over it (the same order
+/// as the browser window, see `crate::kit_host`).
+pub(crate) struct Painter<M> {
+    pub(crate) kit: KitHost<M>,
+    compositor: Option<(Compositor, wgpu::TextureFormat)>,
+    /// The compositor's text (it draws none here: only the bundled face is loaded).
+    fonts: glyphon::FontSystem,
+}
+
+impl<M> Painter<M> {
+    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, config: &Config) -> Self {
+        // Over video the controls are the dark face whatever the appearance.
+        let kit = KitHost::new(device, queue, config, true);
+        // The bundled face only: the compositor needs a default font, not the system's.
+        let mut db = glyphon::fontdb::Database::new();
+        db.load_font_source(glyphon::fontdb::Source::Binary(std::sync::Arc::new(axion_kit::text::INTER)));
+        let fonts = glyphon::FontSystem::new_with_locale_and_db("en-US".into(), db);
+        Self { kit, compositor: None, fonts }
     }
-    Button { node, glyph, label: label_node }
+
+    pub(crate) fn set_theme(&mut self, config: &Config) {
+        self.kit.set_theme(config, true);
+        self.kit.invalidate();
+    }
+
+    /// Makes the compositor for a surface of `format`.
+    pub(crate) fn ensure(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) {
+        if self.compositor.as_ref().is_none_or(|(_, f)| *f != format) {
+            self.compositor = Some((Compositor::new(device, queue, format, &mut self.fonts), format));
+            self.kit.invalidate();
+        }
+    }
+
+    /// Runs a kit frame (when one is wanted) for `output`; returns the messages it sent.
+    pub(crate) fn frame(&mut self, output: &Output, build: impl FnOnce(&mut KitUi<M>)) -> Vec<M> {
+        self.kit.frame(output.logical_size(), output.scale(), build).0
+    }
+
+    /// Draws `picture` (physical px, with its part of the texture) on `clear`, the controls over
+    /// it, and presents.
+    pub(crate) fn present(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        output: &Output,
+        picture: Option<ImageDraw<'_>>,
+        clear: [f32; 4],
+    ) {
+        let Some((compositor, _)) = &mut self.compositor else { return };
+        let frame = match output.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                frame
+            }
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                output.surface.configure(device, &output.config);
+                return;
+            }
+            _ => return,
+        };
+        let target = frame.texture.create_view(&Default::default());
+        let size = (output.config.width, output.config.height);
+        let layers = picture.map(Layer::Image).into_iter().collect();
+        compositor.render_offscreen(&Scene { clear, layers }, &mut self.fonts, size);
+        let Some((base, base_view)) = compositor.target().map(|(t, v)| (t.clone(), v.clone())) else {
+            return;
+        };
+        // The picture changes with every frame: all glass over it captures again.
+        let whole = axion_kit::Rect::new(0.0, 0.0, size.0 as f32, size.1 as f32);
+        self.kit.compose(&base, Damage::default().page(whole));
+        compositor.present(&base, &base_view, &target);
+        queue.present(frame);
+    }
+
+    pub(crate) fn read_back(&self) -> Option<(u32, u32, Vec<u8>)> {
+        self.compositor.as_ref()?.0.read_back()
+    }
+
+    /// The window lost the focus or the pointer: nothing stays held or hovered.
+    pub(crate) fn release(&mut self) {
+        self.kit.window_focused(false);
+        self.kit.pointer_left();
+    }
+}
+
+/// Whether a track is held now; sends `held(now)` when that changed (one message per change,
+/// remembered on the widget's own state).
+pub(crate) fn report_held<M>(ui: &mut KitUi<M>, key: KeyId, held: impl Fn(bool) -> M) {
+    let now = ui.state(key).is_some_and(|s| s.is_pressed());
+    let Some(state) = ui.state_mut(key) else { return };
+    let was = state.slots[3] > 0.5;
+    state.slots[3] = if now { 1.0 } else { 0.0 };
+    if now != was {
+        ui.send(held(now));
+    }
+}
+
+/// What the PiP controls show (gathered for each kit frame; the kit builds when it changes).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct PipView {
+    /// The window (logical px).
+    size: Vec2,
+    layout: Option<Layout>,
+    /// The controls show (the pointer is over the window, or the video is paused).
+    controls: bool,
+    playing: bool,
+    silent: bool,
+    volume: f32,
+    timeline: f32,
+    seekable: bool,
+    volume_open: bool,
+    loading: bool,
+    skip: String,
+    cue: String,
+    captions: Option<CaptionStyle>,
+    /// The cover's square (pt) and aspect, while sound without a picture shows it.
+    cover: Option<(f32, f32)>,
+}
+
+/// The kit image id of PiP's cover.
+const COVER_IMAGE: u64 = 0xC0FE_0919;
+
+/// The PiP controls (see the module docs).
+fn build(ui: &mut KitUi<PipMsg>, v: &PipView) {
+    let whole = Frame::new(0.0, 0.0, v.size.x, v.size.y);
+    if let Some((side, aspect)) = v.cover {
+        crate::captions::cover(ui, "cover", whole, COVER_IMAGE, side, aspect);
+    }
+    if let Some(style) = v.captions {
+        crate::captions::caption_box(ui, "captions", &v.cue, whole, style);
+    }
+    let Some(l) = v.layout else { return };
+    let send = |c: PipControl| PipMsg::Control(c);
+    let at = |r: Frame| [r.origin.x, r.origin.y];
+    if v.loading {
+        // Also while the controls are hidden: the only sign that something happens.
+        let r = l.buttons[3];
+        ui.media_capsule("loading", |ui| {
+            ui.spinner("spinner");
+        })
+        .at(at(r))
+        .width(r.size.x)
+        .height(r.size.y)
+        .justify(axion_kit::Justify::Center);
+    }
+    if !v.controls {
+        return;
+    }
+    let circles = [
+        (PipControl::Close, Icon::Close, "close"),
+        (PipControl::BackToTab, Icon::PictureInPicture, "back"),
+        (PipControl::SkipBack, Icon::SkipBack, "skip-back"),
+        (PipControl::PlayPause, if v.playing { Icon::Pause } else { Icon::Play }, "play"),
+        (PipControl::SkipForward, Icon::SkipForward, "skip-forward"),
+    ];
+    for (i, (control, icon, key)) in circles.into_iter().enumerate() {
+        if control == PipControl::PlayPause && v.loading {
+            continue;
+        }
+        let r = l.buttons[i];
+        let skip = matches!(control, PipControl::SkipBack | PipControl::SkipForward);
+        let transport = skip || control == PipControl::PlayPause;
+        ui.row(key, |ui| {
+            let b = ui.media_button("button", icon, MediaSize::Custom(r.size.x)).on_click(send(control));
+            match (transport, skip) {
+                (true, true) => drop(b.transport().badge(&v.skip)),
+                (true, false) => drop(b.transport()),
+                _ => drop(b),
+            }
+        })
+        .at(at(r))
+        .transition(Transition::Fade);
+    }
+    // The volume: the speaker, opening into a capsule with the slider.
+    let side = l.volume.size.y;
+    let speaker = if v.silent { Icon::Muted } else { Icon::Volume };
+    if v.volume_open {
+        let r = l.volume_open;
+        ui.media_capsule("volume", |ui| {
+            ui.button("mute").icon(speaker).borderless().on_click(send(PipControl::Mute));
+            let mut value = v.volume;
+            let before = value;
+            let slider = ui.media_slider("slider", &mut value).height(side);
+            let key = slider.id();
+            drop(slider);
+            report_held(ui, key, PipMsg::Held);
+            if value != before {
+                ui.send(PipMsg::Volume(value));
+            }
+        })
+        .at(at(r))
+        .width(r.size.x)
+        .height(side)
+        .padding_x(side * 0.1)
+        .transition(Transition::Fade);
+    } else {
+        ui.row("volume", |ui| {
+            ui.media_button("speaker", speaker, MediaSize::Custom(side)).on_click(send(PipControl::Mute));
+        })
+        .at(at(l.volume))
+        .transition(Transition::Fade);
+    }
+    // The timeline.
+    let bar = l.bar;
+    ui.media_capsule("bar", |ui| {
+        let mut value = v.timeline;
+        let before = value;
+        let slider = ui.media_slider("timeline", &mut value).height(bar.size.y);
+        let key = slider.id();
+        let slider = slider.enabled(v.seekable);
+        drop(slider);
+        report_held(ui, key, PipMsg::Held);
+        if value != before {
+            ui.send(PipMsg::Seek(value));
+        }
+    })
+    .at(at(bar))
+    .width(bar.size.x)
+    .height(bar.size.y)
+    .padding_x(bar.size.y * 0.45)
+    .transition(Transition::Fade);
 }
 
 /// Where the controls go in a window of `size` (logical px): all in the same order as
 /// [`CONTROLS`], plus the progress bar.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Layout {
     buttons: [Frame; 5],
     bar: Frame,
@@ -440,49 +594,29 @@ pub struct PipWindow {
     output: Option<Output>,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    /// Made with the first window, for its surface's format.
-    compositor: Option<(Compositor, wgpu::TextureFormat)>,
-    ui: Ui,
-    picture: NodeId,
-    /// Black ground and the cover picture over `picture` while the video is only sound.
-    cover_ground: NodeId,
-    cover_image: NodeId,
-    /// The video's captions, drawn by us over the picture.
-    caption_box: crate::captions::CaptionBox,
-    /// The cover to show then (set by the browser each frame).
+    /// The picture and the kit's controls over it.
+    painter: Painter<PipMsg>,
+    /// The cover to show while the video is only sound (set by the browser each frame).
     pub cover: Option<crate::favicons::SiteIcon>,
-    controls: NodeId,
-    buttons: [Button; 5],
-    play_icon: NodeId,
-    /// The loading ring over the middle of the picture (always shown while loading, also when
-    /// the controls are hidden).
-    spinner: crate::spinner::Spinner,
-    bar: NodeId,
-    progress: NodeId,
-    /// The volume: a capsule with the speaker (mute) and a slider that opens when the pointer
-    /// is over it and closes when it leaves.
-    volume_capsule: NodeId,
-    volume_button: NodeId,
-    volume_icon: NodeId,
-    volume_slider: NodeId,
-    /// 0 closed, 1 open.
+    /// The cover the kit was given.
+    cover_shown: Option<wgpu::TextureView>,
+    /// The volume capsule is open.
     volume_open: bool,
-    /// The volume slider was moved a moment ago.
-    volume_set_at: Option<Instant>,
-    /// The window size and control sizing the controls were last laid out for.
-    laid_out: Option<(Vec2, Sizing)>,
+    /// The volume slider was moved a moment ago, to this.
+    volume_set: Option<(Instant, f32)>,
     sizing: Sizing,
     /// The narrowest window (logical px).
     min_width: f32,
     /// `media.pip_lock_aspect`.
     lock_aspect: bool,
-    /// The controls' places, for hit-testing (valid once laid out).
+    /// The controls' places, for the edge band (valid once the window is open).
     layout: Option<Layout>,
-    /// The progress bar is being scrubbed, or was a moment ago.
-    scrubbed_at: Option<Instant>,
+    /// The timeline was scrubbed a moment ago, to this.
+    scrubbed: Option<(Instant, f32)>,
+    /// A track is held.
+    held: bool,
     /// Presses and window-manager calls are simulated (capture aids): no real grab.
     pub synthetic: bool,
-    controls_shown: bool,
     hovered: bool,
     /// The pointer (logical px), for resizing at the edges.
     pointer: Option<Vec2>,
@@ -514,176 +648,35 @@ pub struct PipWindow {
     requests: u32,
     /// Swapchain reconfigurations since the window opened (diagnostics).
     reconfigures: u32,
-    last_frame: Instant,
     /// The PiP'd video, while PiP is on.
     pub view: Option<ViewId>,
     pub player: Option<Player>,
     /// The bridge has been asked to let the video cover its (hidden) tab.
     pub takeover: bool,
+    /// What the controls showed last (the kit builds when it changes).
+    last_view: Option<PipView>,
 }
 
 impl PipWindow {
     /// PiP's controls, without a window yet: [`PipWindow::show`] starts PiP, and
     /// [`PipWindow::open`] (from the event loop) then opens the window.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, config: &Config) -> Self {
-        let mut ui = Ui::new(Theme::new(config, true), 1.0);
-        let root = ui.root();
-        let picture = ui.add(
-            root,
-            Widget::image(),
-            Style {
-                position: Position::Absolute,
-                size: Size { width: percent(1.0), height: percent(1.0) },
-                ..Default::default()
-            },
-        );
-        let cover_ground = ui.add(
-            root,
-            Widget::container()
-                .with_background(Background::Fill(Paint::Fixed(axion_config::Color::rgb(0x000000)), 1.0)),
-            Style {
-                position: Position::Absolute,
-                size: Size { width: percent(1.0), height: percent(1.0) },
-                justify_content: JustifyContent::CENTER,
-                align_items: AlignItems::CENTER,
-                ..Default::default()
-            },
-        );
-        let cover_image =
-            ui.add(cover_ground, Widget::image().with_radius(crate::player::COVER_RADIUS), Style::default());
-        ui.set_visible(cover_ground, false);
-        let caption_box = crate::captions::CaptionBox::build(&mut ui, root);
-        let mut layer_style = ui.style(caption_box.layer());
-        layer_style.size = Size { width: percent(1.0), height: percent(1.0) };
-        ui.set_style(caption_box.layer(), layer_style);
-        let controls = ui.add(
-            root,
-            Widget::container().with_background(if config.media.controls_scrim > 0.0 {
-                Background::Fill(
-                    Paint::Fixed(axion_config::Color::rgb(0x000000)),
-                    config.media.controls_scrim.clamp(0.0, 1.0),
-                )
-            } else {
-                Background::None
-            }),
-            Style {
-                position: Position::Absolute,
-                size: Size { width: percent(1.0), height: percent(1.0) },
-                ..Default::default()
-            },
-        );
-        let make = |ui: &mut Ui, control, icon, text| circle(ui, controls, control, icon, text);
-        let buttons = [
-            make(&mut ui, PipControl::Close, Icon::Close, None),
-            make(&mut ui, PipControl::BackToTab, Icon::PictureInPicture, None),
-            make(&mut ui, PipControl::SkipBack, Icon::SkipBack, Some("10")),
-            make(&mut ui, PipControl::PlayPause, Icon::Pause, None),
-            make(&mut ui, PipControl::SkipForward, Icon::SkipForward, Some("10")),
-        ];
-        let play_icon = buttons[3].glyph;
-        let ring_overlay = ui.add(
-            root,
-            Widget::container(),
-            Style {
-                position: Position::Absolute,
-                size: Size { width: percent(1.0), height: percent(1.0) },
-                justify_content: JustifyContent::CENTER,
-                align_items: AlignItems::CENTER,
-                ..Default::default()
-            },
-        );
-        let spinner = crate::spinner::Spinner::build(&mut ui, ring_overlay, SPINNER_SIDE);
-        // The progress bar: a capsule as tall as a button around the slider, so the
-        // whole capsule is the thing to grab (not a thin line).
-        let bar = ui.add(
-            controls,
-            Widget::container()
-                .with_background(Background::Surface(SurfaceLevel::Thick))
-                .with_density(crate::player::CONTROL_DENSITY)
-                .with_radius(CAPSULE),
-            Style {
-                position: Position::Absolute,
-                flex_direction: FlexDirection::Row,
-                padding: Rect {
-                    left: length(16.0),
-                    right: length(16.0),
-                    top: length(0.0),
-                    bottom: length(0.0),
-                },
-                ..Default::default()
-            },
-        );
-        let progress = ui.add(
-            bar,
-            Widget::line_slider(0.0).with_track(config.media.progress_thickness),
-            Style {
-                flex_grow: 1.0,
-                flex_shrink: 1.0,
-                min_size: Size { width: length(20.0), height: auto() },
-                ..Default::default()
-            },
-        );
-        // The volume: the speaker button, and the slider that opens beside it.
-        let volume_capsule = ui.add(
-            controls,
-            Widget::container()
-                .with_background(Background::Surface(SurfaceLevel::Thick))
-                .with_density(crate::player::CONTROL_DENSITY)
-                .with_radius(CAPSULE)
-                .with_clip(),
-            Style { position: Position::Absolute, ..Default::default() },
-        );
-        let volume_button = ui.add(
-            volume_capsule,
-            Widget::container().with_action(PipControl::Mute.id()).with_radius(CAPSULE),
-            Style {
-                position: Position::Absolute,
-                justify_content: JustifyContent::CENTER,
-                align_items: AlignItems::CENTER,
-                ..Default::default()
-            },
-        );
-        let volume_icon = ui.add(
-            volume_button,
-            Widget::icon(Icon::Volume, TOP_BUTTON * ICON_RATIO).with_paint(Paint::Label),
-            Style::default(),
-        );
-        let volume_slider = ui.add(
-            volume_capsule,
-            Widget::line_slider(1.0).with_track(config.media.progress_thickness),
-            Style { position: Position::Absolute, ..Default::default() },
-        );
         Self {
             output: None,
             device: device.clone(),
             queue: queue.clone(),
-            compositor: None,
-            ui,
-            picture,
-            cover_ground,
-            cover_image,
-            caption_box,
+            painter: Painter::new(device, queue, config),
             cover: None,
-            controls,
-            buttons,
-            play_icon,
-            spinner,
-            bar,
-            progress,
-            volume_capsule,
-            volume_button,
-            volume_icon,
-            volume_slider,
+            cover_shown: None,
             volume_open: false,
-            volume_set_at: None,
-            laid_out: None,
+            volume_set: None,
             sizing: Sizing::new(config),
             min_width: config.media.pip_min_width,
             lock_aspect: config.media.pip_lock_aspect,
             layout: None,
-            scrubbed_at: None,
+            scrubbed: None,
+            held: false,
             synthetic: false,
-            controls_shown: false,
             hovered: false,
             pointer: None,
             aspect: 16.0 / 9.0,
@@ -698,10 +691,10 @@ impl PipWindow {
             monitor_size: None,
             requests: 0,
             reconfigures: 0,
-            last_frame: Instant::now(),
             view: None,
             player: None,
             takeover: false,
+            last_view: None,
         }
     }
 
@@ -774,18 +767,12 @@ impl PipWindow {
             LogicalSize::new(size.x, size.y),
             LogicalSize::new(min.x, min.y),
         )?;
-        let format = output.config.format;
-        if self.compositor.as_ref().is_none_or(|(_, f)| *f != format) {
-            let compositor = Compositor::new(&self.device, &self.queue, format, &mut self.ui.fonts());
-            self.compositor = Some((compositor, format));
-        }
-        self.ui.set_viewport(output.logical_size(), output.scale());
+        self.painter.ensure(&self.device, &self.queue, output.config.format);
         self.settled = Some(output.window.inner_size());
         self.drag = None;
         self.refit = None;
         self.asked_at = None;
         self.hinted = None;
-        self.last_frame = Instant::now();
         self.output = Some(output);
         self.requests = 0;
         self.reconfigures = 0;
@@ -800,10 +787,9 @@ impl PipWindow {
         self.takeover = false;
         self.hovered = false;
         self.pointer = None;
-        self.ui.end_interaction();
-        self.ui.handle(UiInput::PointerLeave);
-        self.controls_shown = false;
+        self.painter.release();
         self.volume_open = false;
+        self.held = false;
         self.end_drag();
         self.refit = None;
         if let Some(output) = self.output.take() {
@@ -882,75 +868,20 @@ impl PipWindow {
         output.config.height = size.height;
         output.surface.configure(&self.device, &output.config);
         self.reconfigures += 1;
-        let scale = output.scale();
-        self.ui.set_viewport(Vec2::new(size.width as f32, size.height as f32) / scale, scale);
+        self.layout = Some(layout(output.logical_size(), self.sizing));
     }
 
     /// The last rendered frame (for `--capture`).
     pub fn read_back(&self) -> Option<(u32, u32, Vec<u8>)> {
-        self.compositor.as_ref()?.0.read_back()
+        self.painter.read_back()
     }
 
     pub fn set_theme(&mut self, config: &Config) {
-        self.ui.set_theme(Theme::new(config, true));
+        self.painter.set_theme(config);
         self.sizing = Sizing::new(config);
         self.min_width = config.media.pip_min_width;
         self.lock_aspect = config.media.pip_lock_aspect;
-        self.laid_out = None;
-    }
-
-    /// Places and sizes the controls for the window's size (when it or the sizing changed).
-    fn apply_layout(&mut self) {
-        let Some(output) = &self.output else { return };
-        let size = output.logical_size();
-        if self.laid_out == Some((size, self.sizing)) {
-            return;
-        }
-        self.laid_out = Some((size, self.sizing));
-        let l = layout(size, self.sizing);
-        self.layout = Some(l);
-        let place = |ui: &mut Ui, node: NodeId, r: Frame| {
-            let mut style = ui.style(node);
-            style.position = Position::Absolute;
-            style.inset =
-                Rect { left: length(r.origin.x), top: length(r.origin.y), right: auto(), bottom: auto() };
-            style.size = Size { width: length(r.size.x), height: length(r.size.y) };
-            ui.set_style(node, style);
-        };
-        for (button, rect) in self.buttons.iter().zip(l.buttons) {
-            place(&mut self.ui, button.node, rect);
-            let glyph = rect.size.x * ICON_RATIO;
-            self.ui.set_icon_size(button.glyph, glyph);
-            if let Some(label) = button.label {
-                let mut style = self.ui.style(label);
-                style.size = Size { width: length(glyph), height: length(glyph) };
-                style.margin.left = length(-glyph);
-                self.ui.set_style(label, style);
-            }
-        }
-        place(&mut self.ui, self.bar, l.bar);
-    }
-
-    /// Places the volume capsule: the speaker button, and the slider the capsule opens to.
-    fn place_volume(&mut self) {
-        let Some(l) = self.layout else { return };
-        let side = l.volume.size.x;
-        let width = if self.volume_open { l.volume_open.size.x } else { side };
-        let place = |ui: &mut Ui, node: NodeId, x: f32, y: f32, w: f32, h: f32| {
-            let mut style = ui.style(node);
-            style.position = Position::Absolute;
-            style.inset = Rect { left: length(x), top: length(y), right: auto(), bottom: auto() };
-            style.size = Size { width: length(w), height: length(h) };
-            if style != ui.style(node) {
-                ui.set_style(node, style);
-            }
-        };
-        place(&mut self.ui, self.volume_capsule, l.volume.origin.x, l.volume.origin.y, width, side);
-        place(&mut self.ui, self.volume_button, 0.0, 0.0, side, side);
-        // The slider keeps its size; the closed capsule clips it.
-        let slider = (l.volume_open.size.x - side - side * 0.4).max(1.0);
-        place(&mut self.ui, self.volume_slider, side, 0.0, slider, side);
-        self.ui.set_icon_size(self.volume_icon, side * ICON_RATIO);
+        self.layout = self.output.as_ref().map(|o| layout(o.logical_size(), self.sizing));
     }
 
     /// What a press at `p` (logical px) starts.
@@ -960,13 +891,13 @@ impl PipWindow {
         Some(press_at(&layout, size, self.sizing.border, p))
     }
 
-    /// Input for the PiP window. Dragging the edges resizes it, anywhere else but on a button
+    /// Input for the PiP window. Dragging the edges resizes it, anywhere else but on a control
     /// moves it.
-    pub fn window_event(&mut self, event: WindowEvent, config: &Config) -> Option<PipOutcome> {
+    pub fn window_event(&mut self, event: WindowEvent, config: &Config) -> Vec<PipOutcome> {
         match event {
             WindowEvent::CloseRequested => {
-                let (view, player) = (self.view?, self.player.clone()?);
-                return Some(PipOutcome::Close(view, player.id));
+                let (Some(view), Some(player)) = (self.view, self.player.clone()) else { return Vec::new() };
+                return vec![PipOutcome::Close(view, player.id)];
             }
             WindowEvent::Resized(size) => {
                 self.resized(size);
@@ -977,14 +908,16 @@ impl PipWindow {
             // The button-up may go to another window (or the window manager's move/resize
             // grab): nothing stays held.
             WindowEvent::Focused(false) => {
-                self.ui.end_interaction();
+                self.painter.kit.window_focused(false);
+                self.held = false;
             }
+            WindowEvent::Focused(true) => self.painter.kit.window_focused(true),
             WindowEvent::CursorLeft { .. } => {
-                // A slider being scrubbed keeps the pointer even outside the window.
-                if self.ui.dragging().is_none() {
+                // A track being scrubbed keeps the pointer even outside the window.
+                if !self.held {
                     self.hovered = false;
                     self.pointer = None;
-                    self.ui.handle(UiInput::PointerLeave);
+                    self.painter.kit.pointer_left();
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -992,7 +925,7 @@ impl PipWindow {
                 if self.drag.is_some_and(|d| d.moved && d.direction.is_some()) {
                     self.end_drag();
                 }
-                let scale = self.output.as_ref()?.scale();
+                let Some(scale) = self.output.as_ref().map(Output::scale) else { return Vec::new() };
                 return self.pointer_moved(Vec2::new(position.x as f32, position.y as f32) / scale, config);
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
@@ -1000,16 +933,17 @@ impl PipWindow {
             }
             _ => {}
         }
-        None
+        Vec::new()
     }
 
     /// The pointer moved to `p` (logical px): hover, the resize cursor, a scrub in progress.
-    pub fn pointer_moved(&mut self, p: Vec2, config: &Config) -> Option<PipOutcome> {
+    pub fn pointer_moved(&mut self, p: Vec2, config: &Config) -> Vec<PipOutcome> {
         self.hovered = true;
-        let output = self.output.as_ref()?;
+        let Some(output) = &self.output else { return Vec::new() };
         self.pointer = Some(p);
-        let (_, events) = self.ui.handle(UiInput::PointerMove(p));
-        let cursor = match self.press_at(p).filter(|_| self.ui.dragging().is_none()) {
+        let taken = self.painter.kit.takes_pointer(p, false);
+        self.painter.kit.pointer_moved(p, taken);
+        let cursor = match self.press_at(p).filter(|_| !self.held) {
             Some(Press::Resize(ResizeDirection::NorthWest | ResizeDirection::SouthEast)) => {
                 CursorIcon::NwseResize
             }
@@ -1021,15 +955,15 @@ impl PipWindow {
             _ => CursorIcon::Default,
         };
         output.window.set_cursor(cursor);
-        self.outcome_of(events, config)
+        self.run_kit(config)
     }
 
     /// The left button went down or up at the pointer.
-    pub fn button(&mut self, pressed: bool, config: &Config) -> Option<PipOutcome> {
+    pub fn button(&mut self, pressed: bool, config: &Config) -> Vec<PipOutcome> {
+        let Some(window) = self.output.as_ref().map(|o| o.window.clone()) else { return Vec::new() };
+        let Some(p) = self.pointer else { return Vec::new() };
         if pressed {
-            let window = self.output.as_ref()?.window.clone();
-            let press = self.pointer.and_then(|p| self.press_at(p)).unwrap_or(Press::Move);
-            if let Press::Resize(direction) = press {
+            if let Some(Press::Resize(direction)) = self.press_at(p) {
                 // The window manager resizes it (there is no frame of its own to grab).
                 // Only in the narrow edge band: the controls never reach it.
                 self.begin_drag(Some(direction));
@@ -1038,58 +972,126 @@ impl PipWindow {
                 {
                     tracing::debug!("PiP window resize: {e}");
                 }
-                return None;
+                return Vec::new();
             }
-            let (_, events) = self.ui.handle(UiInput::PointerDown);
-            // A button or the progress bar took the press: it never moves the window.
-            let on_control = self.ui.pressed_action().is_some() || self.ui.dragging().is_some();
-            if !on_control
-                && !self.synthetic
-                && let Err(e) = window.drag_window()
-            {
-                // Not on a control: the window follows the pointer (the window manager
-                // moves it, so it can go anywhere on the screen).
-                tracing::debug!("PiP window move: {e}");
+            let taken = self.painter.kit.takes_pointer(p, false);
+            // A control took the press: it never moves the window.
+            if !self.painter.kit.button(PointerButton::Primary, true, p, taken) {
+                if !self.synthetic
+                    && let Err(e) = window.drag_window()
+                {
+                    // Not on a control: the window follows the pointer (the window manager
+                    // moves it, so it can go anywhere on the screen).
+                    tracing::debug!("PiP window move: {e}");
+                }
+                return Vec::new();
             }
-            return self.outcome_of(events, config);
+            return self.run_kit(config);
         }
-        let (_, events) = self.ui.handle(UiInput::PointerUp);
-        self.outcome_of(events, config)
+        self.painter.kit.button(PointerButton::Primary, false, p, false);
+        self.run_kit(config)
     }
 
-    /// What the browser should do after these UI events: a click on a control, or the
-    /// progress bar seeking (live while it is dragged).
-    fn outcome_of(&mut self, events: Vec<UiEvent>, config: &Config) -> Option<PipOutcome> {
-        let mut seek = None;
-        let mut volume = None;
-        for event in events {
-            match event {
-                UiEvent::Clicked { action, .. } => {
-                    if let Some(control) = PipControl::from_id(action) {
-                        return self.click(control, config);
+    /// What the controls show now.
+    fn view_state(&self, config: &Config) -> PipView {
+        let Some(output) = &self.output else { return PipView::default() };
+        let size = output.logical_size();
+        let media = &config.media;
+        let player = self.player.as_ref();
+        let paused = player.is_some_and(|p| !p.is_playing());
+        let controls = self.hovered || paused || self.held;
+        let settling =
+            |t: Option<(Instant, f32)>| t.filter(|(at, _)| self.held || at.elapsed() < SCRUB_SETTLE);
+        let timeline = match (player, settling(self.scrubbed)) {
+            (Some(p), _) if p.live => 1.0,
+            (_, Some((_, at))) => at,
+            (Some(p), None) if p.duration > 0.0 => (p.time / p.duration).clamp(0.0, 1.0) as f32,
+            _ => 0.0,
+        };
+        let volume = match (player, settling(self.volume_set)) {
+            (_, Some((_, v))) => v,
+            (Some(p), None) if p.muted => 0.0,
+            (Some(p), None) => p.volume as f32,
+            _ => 0.0,
+        };
+        // Captions: the text size follows the window's width; above the timeline while the
+        // controls show.
+        let text = (size.x * media.caption_pip_size_ratio).max(media.caption_pip_min_size);
+        let base = media.caption_bottom_margin * text / media.caption_font_size.max(1.0) * 0.6;
+        let lift = self.layout.map_or(0.0, |l| (size.y - l.bar.origin.y).max(0.0));
+        let captions = CaptionStyle {
+            size: text,
+            max_width: size.x * media.caption_max_width.clamp(0.2, 1.0),
+            bottom: base + if controls { lift } else { 0.0 },
+            opacity: media.caption_background_opacity,
+            max_lines: media.caption_max_lines as usize,
+        };
+        let audio_only = player.is_some_and(Player::audio_only);
+        PipView {
+            size,
+            layout: self.layout,
+            controls,
+            playing: player.is_some_and(Player::is_playing),
+            silent: player.is_some_and(|p| p.muted || p.volume <= 0.0),
+            volume: if controls { volume } else { 0.0 },
+            timeline: if controls { timeline } else { 0.0 },
+            seekable: player.is_some_and(|p| !p.live && p.duration > 0.0),
+            volume_open: controls && self.volume_open,
+            loading: player.is_some_and(|p| p.loading && !p.paused) && media.loading_indicator,
+            skip: format!("{}", media.skip_seconds.round() as i64),
+            cue: player.map(|p| p.cue.clone()).unwrap_or_default(),
+            captions: Some(captions),
+            cover: self.cover.as_ref().filter(|_| audio_only && self.cover_shown.is_some()).map(
+                |(_, (w, h))| {
+                    (size.min_element() * media.cover_size.clamp(0.1, 1.0), *w as f32 / (*h).max(1) as f32)
+                },
+            ),
+        }
+    }
+
+    /// Runs a kit frame when one is wanted; returns what its messages ask of the browser.
+    fn run_kit(&mut self, config: &Config) -> Vec<PipOutcome> {
+        // The volume opens while the pointer is on it (or drags its slider) and closes when it
+        // leaves.
+        let on_volume = self.pointer.zip(self.layout).is_some_and(|(p, l)| {
+            let area = if self.volume_open { l.volume_open } else { l.volume };
+            area.contains(p)
+        });
+        self.volume_open = self.hovered && (on_volume || (self.held && self.volume_open));
+        let view = self.view_state(config);
+        if self.painter.kit.ui_ref().frame_info().viewport != [view.size.x, view.size.y] {
+            self.painter.kit.invalidate();
+        }
+        if self.last_view.as_ref() != Some(&view) {
+            self.painter.kit.invalidate();
+        }
+        let Some(output) = &self.output else { return Vec::new() };
+        let messages = self.painter.frame(output, |ui| build(ui, &view));
+        self.last_view = Some(view);
+        let mut out = Vec::new();
+        for msg in messages {
+            match msg {
+                PipMsg::Control(control) => out.extend(self.click(control, config)),
+                PipMsg::Held(held) => self.held = held,
+                PipMsg::Seek(value) => {
+                    let (Some(view), Some(player)) = (self.view, self.player.as_ref()) else { continue };
+                    if player.duration <= 0.0 || player.live {
+                        continue;
                     }
+                    self.scrubbed = Some((Instant::now(), value));
+                    let action = Action::Seek(f64::from(value) * player.duration);
+                    out.push(PipOutcome::Command(view, Command::new(&player.id, action)));
                 }
-                UiEvent::ValueChanged { node, value } if node == self.progress => seek = Some(value),
-                UiEvent::ValueChanged { node, value } if node == self.volume_slider => volume = Some(value),
-                _ => {}
+                PipMsg::Volume(value) => {
+                    let (Some(view), Some(player)) = (self.view, self.player.as_ref()) else { continue };
+                    self.volume_set = Some((Instant::now(), value));
+                    let commands =
+                        volume_actions(player, value).into_iter().map(|a| Command::new(&player.id, a));
+                    out.push(PipOutcome::Commands(view, commands.collect()));
+                }
             }
         }
-        if let Some(value) = volume {
-            let (view, player) = (self.view?, self.player.clone()?);
-            self.volume_set_at = Some(Instant::now());
-            let commands = volume_actions(&player, value).into_iter().map(|a| Command::new(&player.id, a));
-            return Some(PipOutcome::Commands(view, commands.collect()));
-        }
-        let value = seek?;
-        let (view, player) = (self.view?, self.player.clone()?);
-        if player.duration <= 0.0 {
-            return None;
-        }
-        self.scrubbed_at = Some(Instant::now());
-        Some(PipOutcome::Command(
-            view,
-            Command::new(&player.id, Action::Seek(f64::from(value) * player.duration)),
-        ))
+        out
     }
 
     pub fn click(&mut self, control: PipControl, config: &Config) -> Option<PipOutcome> {
@@ -1107,14 +1109,11 @@ impl PipWindow {
     }
 
     /// Draws the newest picture: `picture` is the source frame and the part of it showing the
-    /// video (0–1).
-    pub fn render(&mut self, picture: Option<Picture>, config: &Config) {
+    /// video (0–1). Returns what the controls asked for since the last frame.
+    pub fn render(&mut self, picture: Option<Picture>, config: &Config) -> Vec<PipOutcome> {
         if !self.is_active() || self.output.is_none() {
-            return;
+            return Vec::new();
         }
-        let now = Instant::now();
-        let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
-        self.last_frame = now;
         if let Some(player) = &self.player {
             let aspect = player.aspect().max(0.2);
             // The video's size became known, or it changed (another rendition): the window
@@ -1136,105 +1135,35 @@ impl PipWindow {
         }
         self.update_hints(config);
         self.step_refit();
-        let Some(output) = &self.output else { return };
-        let target_size = Vec2::new(output.config.width as f32, output.config.height as f32);
+        if self.layout.is_none() {
+            self.layout = self.output.as_ref().map(|o| layout(o.logical_size(), self.sizing));
+        }
         // Sound without a picture: the cover (artwork) on black.
         let art = self.cover.clone().filter(|_| self.player.as_ref().is_some_and(Player::audio_only));
-        self.ui.set_visible(self.cover_ground, art.is_some());
-        if let Some(art) = art {
-            let side = output.logical_size().min_element() * config.media.cover_size.clamp(0.1, 1.0);
-            let mut style = self.ui.style(self.cover_image);
-            style.size = Size { width: length(side), height: length(side) };
-            if style != self.ui.style(self.cover_image) {
-                self.ui.set_style(self.cover_image, style);
+        let art_view = art.as_ref().map(|(view, _)| view.clone());
+        if art_view != self.cover_shown {
+            match &art_view {
+                Some(view) => self.painter.kit.set_image(COVER_IMAGE, view.clone(), false),
+                None => self.painter.kit.remove_image(COVER_IMAGE),
             }
-            self.ui.set_image_crop(self.cover_image, Some(crate::now_playing::square_crop(art.1)));
-            self.ui.set_image(self.cover_image, Some(art));
+            self.cover_shown = art_view;
+            self.painter.kit.invalidate();
         }
-        if let Some((image, uv)) = picture {
-            let (w, h) = image.1;
+        let out = self.run_kit(config);
+        let Some(output) = &self.output else { return out };
+        let target = Vec2::new(output.config.width as f32, output.config.height as f32);
+        let picture_draw = picture.as_ref().map(|((view, (w, h)), uv)| {
             // The video covers the window: while the window's aspect differs (during a resize,
             // or where the window manager keeps another size) a sliver is cropped, never
             // black bars.
-            let uv = cover(uv, Vec2::new(w as f32, h as f32), target_size.x / target_size.y.max(1.0));
-            self.ui.set_image(self.picture, Some(image));
-            self.ui.set_image_crop(self.picture, Some(uv));
-        }
-        if let Some(player) = &self.player {
-            self.ui.set_icon(self.play_icon, if player.is_playing() { Icon::Pause } else { Icon::Play });
-            // Not while the user scrubs (or a moment after): the reports still carry the old time.
-            let scrubbing = self.ui.dragging() == Some(self.progress)
-                || self.scrubbed_at.is_some_and(|t| t.elapsed() < SCRUB_SETTLE);
-            if player.live {
-                // A live stream has no end to measure against: the timeline is always full.
-                self.ui.set_value(self.progress, 1.0);
-            } else if !scrubbing && player.duration > 0.0 {
-                self.ui.set_value(self.progress, (player.time / player.duration) as f32);
-            }
-        }
-        if let Some(player) = &self.player {
-            let silent = player.muted || player.volume <= 0.0;
-            self.ui.set_icon(self.volume_icon, if silent { Icon::Muted } else { Icon::Volume });
-            let adjusting = self.ui.dragging() == Some(self.volume_slider)
-                || self.volume_set_at.is_some_and(|t| t.elapsed() < SCRUB_SETTLE);
-            if !adjusting {
-                self.ui.set_value(self.volume_slider, if player.muted { 0.0 } else { player.volume as f32 });
-            }
-        }
-        // The volume opens while the pointer is on it (or drags its slider), and closes when it
-        // leaves.
-        let on_volume = self.pointer.zip(self.layout).is_some_and(|(p, l)| {
-            let area = if self.volume_open { l.volume_open } else { l.volume };
-            area.contains(p)
+            let uv = cover(*uv, Vec2::new(*w as f32, *h as f32), target.x / target.y.max(1.0));
+            let mut draw = ImageDraw::new(view, Frame::new(0.0, 0.0, target.x, target.y));
+            draw.uv = uv;
+            draw
         });
-        let dragging = self.ui.dragging() == Some(self.volume_slider);
-        self.volume_open = self.hovered && (on_volume || dragging);
-        let paused = self.player.as_ref().is_some_and(|p| !p.is_playing());
-        self.controls_shown = self.hovered || paused;
-        self.ui.set_visible(self.controls, self.controls_shown);
-        self.show_captions(config);
-        let loading = self.player.as_ref().is_some_and(|p| p.loading && !p.paused);
-        self.spinner.update(&mut self.ui, config, loading, dt);
-        self.apply_layout();
-        self.place_volume();
-        self.ui.layout();
-
-        let Some(output) = &self.output else { return };
-        let Some((compositor, _)) = &mut self.compositor else { return };
-        let frame = match output.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                frame
-            }
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                output.surface.configure(&self.device, &output.config);
-                return;
-            }
-            _ => return,
-        };
-        let target = frame.texture.create_view(&Default::default());
-        let mut layers = Vec::new();
-        self.ui.paint(&mut layers);
         // Black only until the first picture arrives.
-        let scene = Scene { clear: [0.0, 0.0, 0.0, 1.0], layers };
-        let size = (output.config.width, output.config.height);
-        compositor.render(&scene, &mut self.ui.fonts(), &target, size);
-        drop(scene);
-        self.queue.present(frame);
-    }
-
-    /// The video's caption cue over the bottom of the picture, above the progress bar while the
-    /// controls show. The text size follows the window's width.
-    fn show_captions(&mut self, config: &Config) {
-        let Some(output) = &self.output else { return };
-        let window = output.logical_size();
-        let media = &config.media;
-        let size = (window.x * media.caption_pip_size_ratio).max(media.caption_pip_min_size);
-        let base = media.caption_bottom_margin * size / media.caption_font_size.max(1.0) * 0.6;
-        let lift = self.layout.map_or(0.0, |l| (window.y - l.bar.origin.y).max(0.0));
-        let bottom = base + if self.controls_shown { lift } else { 0.0 };
-        let cue = self.player.as_ref().map(|p| p.cue.clone()).unwrap_or_default();
-        let width = window.x * media.caption_max_width.clamp(0.2, 1.0);
-        self.caption_box.show(&mut self.ui, config, &cue, size, width, bottom);
+        self.painter.present(&self.device, &self.queue, output, picture_draw, [0.0, 0.0, 0.0, 1.0]);
+        out
     }
 
     /// The smallest window (logical px) of the video's aspect: at least `media.pip_min_width`
@@ -1462,9 +1391,6 @@ fn monitor_logical(h: &winit::monitor::MonitorHandle) -> Vec2 {
 fn needs_request(size: PhysicalSize<u32>, wanted: PhysicalSize<u32>) -> bool {
     wanted.width.abs_diff(size.width).max(wanted.height.abs_diff(size.height)) > 1
 }
-
-/// Side (logical px) of the loading ring's disc.
-const SPINNER_SIDE: f32 = 52.0;
 
 /// Aspects closer than this (relative) count as the same.
 const ASPECT_TOLERANCE: f32 = 0.005;
@@ -1897,12 +1823,5 @@ mod tests {
             Press::Resize(ResizeDirection::SouthEast)
         );
         assert_eq!(press_at(&l, size, z.border, Vec2::new(240.0, 80.0)), Press::Move);
-    }
-
-    #[test]
-    fn control_ids_round_trip() {
-        for c in CONTROLS {
-            assert_eq!(PipControl::from_id(c.id()), Some(c));
-        }
     }
 }

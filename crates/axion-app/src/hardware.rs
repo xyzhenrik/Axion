@@ -9,6 +9,7 @@
 use axion_config::{Config, GpuChoice, Hardware, PageFrames};
 
 pub const NVIDIA_VENDOR_ID: u32 = 0x10DE;
+#[allow(dead_code)] // The Settings panes E6b–d bring it back into use.
 pub const AMD_VENDOR_ID: u32 = 0x1002;
 
 /// The environment variables that win over the settings (`AXION_GPU`, `AXION_OSR`).
@@ -168,11 +169,13 @@ pub fn chromium_switches(hardware: &Hardware) -> Vec<Switch> {
 }
 
 /// AMD's open driver (RADV), where shared GPU memory can crash the driver.
+#[allow(dead_code)] // The Settings panes E6b–d bring it back into use.
 pub fn is_amd(vendor: u32) -> bool {
     vendor == AMD_VENDOR_ID
 }
 
 /// Picking "Shared GPU memory" on AMD needs a confirmation first.
+#[allow(dead_code)] // The Settings panes E6b–d bring it back into use.
 pub fn needs_gpu_frames_confirmation(vendor: u32, choice: PageFrames) -> bool {
     is_amd(vendor) && choice == PageFrames::Gpu
 }
