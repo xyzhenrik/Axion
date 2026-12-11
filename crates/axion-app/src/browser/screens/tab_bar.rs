@@ -126,7 +126,8 @@ pub(crate) fn state(b: &Browser) -> State {
     }
     let tabs = &b.tabs;
     let audio = config.tabs.show_audio_indicator;
-    let chips = config.tabs.group_chips_in_bar && !b.private_mode;
+    // Tab groups are tab sets (Safari): the bar shows one set, so no chips or colour markers.
+    let chips = false;
     let mut out = State {
         slot,
         private: b.private_mode,
@@ -164,7 +165,7 @@ pub(crate) fn state(b: &Browser) -> State {
             audio: (audio && (tab.playing_media || tab.muted)).then_some(tab.muted),
             recording: crate::permission_prompt::capture_icon(tab.capture).map(|(_, c)| c.to_f32()),
             group: tab.group,
-            group_color: group.map(|g| g.color.color().to_f32()),
+            group_color: None,
         });
     }
     out
@@ -613,7 +614,7 @@ fn close_button(ui: &mut Ui<ScreenMsg>, tab: &Tab, width: f32, height: f32, t: &
 
 /// The speaker at a playing tab's right edge: a click mutes or unmutes.
 fn speaker(ui: &mut Ui<ScreenMsg>, tab: &Tab, muted: bool, height: f32, t: &axion_config::TabBar) {
-    let icon = if muted { Icon::SpeakerX } else { Icon::SpeakerHigh };
+    let icon = if muted { Icon::Muted } else { Icon::Volume };
     let mut b = ui.element("speaker").width(t.close_size).height(t.close_size).circle().sense(Sense::CLICK);
     let node = b.node();
     {
@@ -742,7 +743,7 @@ impl Browser {
                     self.rebuild_overview();
                 }
             }
-            Msg::GroupMenu(id, anchor) => self.open_tab_group_menu_at(id, anchor),
+            Msg::GroupMenu(id, anchor) => self.open_tab_group_menu_at(id, anchor, false),
             Msg::Drag { view, dx, target, released } => self.bar_drag(view, dx, target, released),
             Msg::ReleaseHold => {
                 self.tab_hold = None;

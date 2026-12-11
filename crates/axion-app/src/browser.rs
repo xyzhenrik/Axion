@@ -28,7 +28,7 @@ use winit::window::{Fullscreen, Window};
 
 use crate::accounts::{AddAccountSheet, Relaunch, SheetAction};
 use crate::avatars::{Avatars, PhotoChooser, PhotoFor};
-use crate::chrome::{Chrome, ChromeAction, NowPlaying, PanelItem, Section, Surface, TabItem};
+use crate::chrome::{Chrome, ChromeAction, NowPlaying, PanelItem, Surface, TabItem};
 use crate::circuit_popover::CircuitPopover;
 use crate::click_probe;
 use crate::context_menu::ContextMenus;
@@ -225,7 +225,6 @@ const SESSION_SAVE_DELAY: Duration = Duration::from_secs(2);
 /// How many of the saved session's tabs are pinned (they come first), in the profile's meta.
 /// A page whose renderer ends is reloaded at most this often.
 const RENDERER_RELOAD_GAP: Duration = Duration::from_secs(10);
-const SESSION_PINNED_KEY: &str = "session_pinned_tabs";
 /// Most bookmarks a sidebar search lists.
 const PANEL_SEARCH_LIMIT: usize = 1000;
 /// The History panel's clear button, and what it says while asking to confirm.
@@ -307,6 +306,8 @@ pub struct Browser {
     tab_hold: Option<f32>,
     /// The site icons registered with the kit, and the `Favicons` generation they are from.
     kit_images: (u64, std::collections::HashSet<u64>),
+    /// The images the kit's sidebar has registered (site icons, the account picture).
+    sidebar_images: std::collections::HashSet<u64>,
     /// What the old layers under the kit were when last drawn (see `screens::UnderTracker`).
     under: screens::UnderTracker,
     engine: CefEngine,
@@ -1014,8 +1015,9 @@ impl Browser {
         }
         let suggestions = SuggestionList::default();
         let menu = Menu::build(&mut ui, chrome.bar_node(), PAGE_MENU_BASE, Placement::Below);
-        // In the sidebar's plane, rising from the account button at its bottom.
-        let account_menu = Menu::build(&mut ui, chrome.sidebar_node(), ACCOUNT_MENU_BASE, Placement::Above);
+        // In the sidebar's menu plane (above the kit), rising from the account row at its bottom.
+        let account_menu =
+            Menu::build(&mut ui, chrome.sidebar_menu_plane(), ACCOUNT_MENU_BASE, Placement::Above);
         let shields_popover = ShieldsPopover::build(&mut ui, chrome.bar_node());
         let network_popover = NetworkPopover::build(&mut ui, chrome.bar_node());
         let circuit_popover = CircuitPopover::build(&mut ui, chrome.bar_node());
@@ -1107,7 +1109,12 @@ impl Browser {
         let tab_drag = TabDrag::build(&mut ui);
         let context_menus = ContextMenus::build(
             &mut ui,
-            &[chrome.bar_node(), chrome.tab_strip_node(), chrome.sidebar_node(), chrome.bookmarks_bar_node()],
+            &[
+                chrome.bar_node(),
+                chrome.tab_strip_node(),
+                chrome.sidebar_menu_plane(),
+                chrome.bookmarks_bar_node(),
+            ],
             chrome.bar_node(),
         );
         let tooltip_parent = ui.root();
@@ -1148,6 +1155,7 @@ impl Browser {
             bar_drag_out: None,
             tab_hold: None,
             kit_images: (u64::MAX, std::collections::HashSet::new()),
+            sidebar_images: Default::default(),
             under: Default::default(),
             engine,
             ui,
@@ -1410,6 +1418,15 @@ impl Browser {
             browser.set_presentation(true);
         }
         let mut urls = options.urls;
+        // A private window (New Private Window) starts in private browsing with its pages
+        // (else the homepage); one adopting a dragged tab switches when it takes the tab.
+        if browser.private_window && browser.adopt_pending.is_none() {
+            browser.toggle_private_mode();
+            for url in urls.iter().rev() {
+                browser.open_tab(url, true)?;
+            }
+            return Ok(browser);
+        }
         let plan = crate::settings::startup_plan(&browser.config);
         if urls.is_empty()
             && browser.window_profile.is_none()
@@ -1781,6 +1798,8 @@ impl Browser {
             Action::NewWindow => {
                 self.open_new_window(&[], None);
             }
+            // Private browsing has windows of its own (decision 5 of docs/macos).
+            Action::NewPrivateWindow => self.open_private_window(),
             Action::CloseTab => {
                 self.note_closed_tab(self.tabs.active_index());
                 self.close_tab(self.tabs.active_index());
@@ -2227,6 +2246,17 @@ impl Browser {
     /// Opens a new Axion window (a process of its own, see `crate::instance`) showing `urls`
     /// (the homepage without any).
     fn open_new_window(&mut self, urls: &[String], token: Option<&str>) -> Option<u32> {
+        self.open_window_with(urls, token, &[])
+    }
+
+    /// Opens a private window (`--private-window`): it shows private tabs only and closes
+    /// with the last of them.
+    fn open_private_window(&mut self) {
+        self.open_window_with(&[], None, &["--private-window"]);
+    }
+
+    /// [`Self::open_new_window`] with `extra` switches for the new process.
+    fn open_window_with(&mut self, urls: &[String], token: Option<&str>, extra: &[&str]) -> Option<u32> {
         // A window that fills the screen (fullscreen, maximized, tiled to the monitor) must not
         // hand that size on: the new one is an ordinary window of the default size.
         let inner = self.window.inner_size();
@@ -2239,7 +2269,8 @@ impl Browser {
             let s = inner.to_logical::<f64>(self.window.scale_factor());
             (s.width, s.height)
         });
-        let args = crate::instance::new_window_args(&self.account_id, size, urls);
+        let mut args = crate::instance::new_window_args(&self.account_id, size, urls);
+        args.splice(1..1, extra.iter().map(|s| (*s).to_owned()));
         match crate::instance::spawn_window(&args, token) {
             Ok(pid) => Some(pid),
             Err(e) => {
@@ -2630,6 +2661,10 @@ impl Browser {
         if !self.tabs.all().iter().any(|t| t.view == view) && self.parked.all().iter().any(|t| t.view == view)
         {
             self.toggle_private_mode();
+        }
+        // A tab of another tab set: that set comes up.
+        if let Some((set, _)) = self.group(false).stashed_by_view(view) {
+            self.show_tab_set_with(set, Some(view));
         }
         if let Some(i) = self.tabs.all().iter().position(|t| t.view == view) {
             self.select_tab(i);
@@ -3186,38 +3221,48 @@ impl Browser {
     /// they are shown. Returns false if there was nothing to restore.
     fn restore_session(&mut self) -> bool {
         let Some((saved, active)) = self.store.as_ref().and_then(|s| s.session().ok()) else { return false };
-        let pinned: usize = self
-            .store
-            .as_ref()
-            .and_then(|s| s.meta(SESSION_PINNED_KEY).ok().flatten())
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
         if saved.is_empty() {
             return false;
         }
         let size = self.view_size();
         let saved_groups = self.store.as_ref().and_then(|s| s.session_groups().ok()).unwrap_or_default();
-        // Restored tabs keep their saved groups (a tab next to a grouped one does not join it).
-        self.tabs.inherit_group = false;
+        // Each group is a tab set of its own; the window shows the set of the active tab.
+        self.restore_groups(saved_groups);
+        let known: Vec<u32> = self.tabs.groups().iter().map(|g| g.id).collect();
+        let set_of = |t: &axion_store::SessionTab| t.group.filter(|g| known.contains(g));
+        let shown = saved.get(active).and_then(set_of);
+        self.tabs.switch_set(shown);
+        // A set that saved no selected tab (an older session) selects its most recent one.
+        let mut selected: std::collections::HashMap<Option<u32>, usize> = Default::default();
+        for (i, t) in saved.iter().enumerate() {
+            let set = set_of(t);
+            let better = match selected.get(&set) {
+                None => true,
+                Some(&j) => !saved[j].set_active && (t.set_active || t.last_viewed > saved[j].last_viewed),
+            };
+            if better {
+                selected.insert(set, i);
+            }
+        }
+        selected.insert(shown, active);
         // Tabs not looked at for longer than the setting allows don't come back.
         let max_age = i64::from(self.config.tabs.close_after_days) * DAY_SECONDS;
         let now = unix_now();
         let mut kept: usize = 0;
-        let mut active_kept = 0;
         for (i, saved_tab) in saved.iter().enumerate() {
             let (url, title) = (&saved_tab.url, &saved_tab.title);
             if max_age > 0
                 && i != active
-                && i >= pinned
+                && !saved_tab.pinned
                 && saved_tab.last_viewed > 0
                 && now - saved_tab.last_viewed > max_age
             {
                 continue;
             }
-            if i == active {
-                active_kept = kept;
+            let set = set_of(saved_tab);
+            if set == shown {
+                kept += 1;
             }
-            kept += 1;
             let view = if i == active {
                 match self.engine.create_view(url, size, false) {
                     Ok(view) => view,
@@ -3231,8 +3276,7 @@ impl Browser {
             };
             let mut tab = Tab::new(view, url);
             tab.title.clone_from(title);
-            tab.pinned = i < pinned;
-            tab.group = saved_tab.group.filter(|_| i >= pinned);
+            tab.pinned = saved_tab.pinned;
             if saved_tab.last_viewed > 0 {
                 tab.last_viewed = saved_tab.last_viewed;
             }
@@ -3240,14 +3284,11 @@ impl Browser {
                 tab.lifecycle = Lifecycle::Discarded;
                 tab.loading = false;
             }
-            self.tabs.insert(tab, true);
+            self.tabs.push_to_set(set, tab, selected.get(&set) == Some(&i));
         }
-        self.tabs.inherit_group = self.config.tabs.new_tab_joins_group;
-        self.restore_groups(saved_groups);
         if kept == 0 {
             return false;
         }
-        self.tabs.select(active_kept.min(kept - 1));
         self.on_active_changed(None);
         tracing::info!(tabs = kept, "session restored");
         true
@@ -3264,24 +3305,11 @@ impl Browser {
         }
         self.session_dirty = false;
         let normal = if self.private_mode { &self.parked } else { &self.tabs };
-        let tabs: Vec<axion_store::SessionTab> = normal
-            .all()
-            .iter()
-            .map(|t| axion_store::SessionTab {
-                url: t.url.clone(),
-                title: t.title.clone(),
-                last_viewed: t.last_viewed,
-                group: t.group,
-            })
-            .collect();
+        let (tabs, active) = Self::session_tabs(normal);
         let groups = Self::session_groups(normal);
-        let active = normal.active_index();
-        let pinned = normal.pinned_count().to_string();
         if let Some(store) = &mut self.store
-            && let Err(e) = store
-                .save_session(&tabs, active)
-                .and_then(|()| store.save_session_groups(&groups))
-                .and_then(|()| store.set_meta(SESSION_PINNED_KEY, Some(&pinned)))
+            && let Err(e) =
+                store.save_session(&tabs, active).and_then(|()| store.save_session_groups(&groups))
         {
             tracing::warn!("saving the session failed: {e}");
         }
@@ -3346,11 +3374,11 @@ impl Browser {
         self.lifecycle_checked = now;
         let pip_view = self.pip_view();
         let doc_pip_opener = self.doc_pip.as_ref().map(|d| d.opener);
+        // Tabs of tab sets that are not shown too (they still hold memory).
         let infos: Vec<TabInfo<ViewId>> = self
             .tabs
-            .all()
-            .iter()
-            .chain(self.parked.all())
+            .every()
+            .chain(self.parked.every())
             .map(|t| TabInfo {
                 key: t.view,
                 lifecycle: t.lifecycle,
@@ -3490,6 +3518,7 @@ impl Browser {
             planes.insert(at, sidebar);
             planes.insert(at, page);
             self.ui.set_children(root, &planes);
+            self.chrome.restack_sidebar_menus(&mut self.ui);
             return;
         }
         let at = if locked {
@@ -3499,6 +3528,7 @@ impl Browser {
         };
         planes.insert(at.unwrap_or(0).min(planes.len()), sidebar);
         self.ui.set_children(root, &planes);
+        self.chrome.restack_sidebar_menus(&mut self.ui);
     }
 
     /// The lock screen's password: unlocks the account (private tabs and Passwords).
@@ -4785,18 +4815,15 @@ impl Browser {
                 UiEvent::Clicked { action, .. } => match ChromeAction::from_id(action) {
                     // Locked private browsing: nothing about the page, nothing new in it.
                     Some(action) if self.is_locked() && !chrome_allowed_while_locked(action) => {}
-                    // In private browsing, the normal tabs' row switches back to them.
-                    Some(ChromeAction::ToggleTabsSection) if self.private_mode => self.toggle_private_mode(),
-                    Some(ChromeAction::ToggleTabsSection) | Some(ChromeAction::CollapseTabs) => {
-                        self.chrome.toggle_section(&mut self.ui, Section::Tabs)
-                    }
-                    Some(ChromeAction::CollapsePrivate) => {
-                        self.chrome.toggle_section(&mut self.ui, Section::Private)
-                    }
+                    // The tabs outside every group come up (from private browsing too).
+                    Some(ChromeAction::ToggleTabsSection) => self.show_tab_set(None),
+                    // The old sidebar's folding sections (the kit's sidebar has none).
+                    Some(
+                        ChromeAction::CollapseTabs
+                        | ChromeAction::CollapsePrivate
+                        | ChromeAction::ToggleSavedSection,
+                    ) => {}
                     Some(ChromeAction::ToggleGroup(i)) => self.chrome.toggle_group(i),
-                    Some(ChromeAction::ToggleSavedSection) => {
-                        self.chrome.toggle_section(&mut self.ui, Section::Saved)
-                    }
                     Some(ChromeAction::Bookmarks) => self.show_panel(Panel::Bookmarks),
                     Some(ChromeAction::History) => {
                         self.show_list(crate::list_sheet::SheetKind::History);
@@ -4839,11 +4866,10 @@ impl Browser {
                             self.navigate_to(url);
                         }
                     }
-                    // "Private" switches to the private tabs; there, it folds their list (or,
-                    // locked, asks for the password).
+                    // "Private" switches to the private tabs (locked, it asks for the password).
                     Some(ChromeAction::Private) if !self.private_mode => self.toggle_private_mode(),
                     Some(ChromeAction::Private) if self.is_locked() => self.show_unlock_alert(),
-                    Some(ChromeAction::Private) => self.chrome.toggle_section(&mut self.ui, Section::Private),
+                    Some(ChromeAction::Private) => {}
                     Some(ChromeAction::MuteTabAt(i)) => self.toggle_tab_mute_at(false, i),
                     Some(ChromeAction::MuteOtherTabAt(i)) => self.toggle_tab_mute_at(true, i),
                     Some(ChromeAction::ToggleTabGroup(id)) => {
@@ -6488,11 +6514,8 @@ impl Browser {
             }
         }
         if !capturing {
-            let (sidebar, tabs, saved, private) = self.chrome.panel_state();
-            now.sidebar_open = Some(sidebar);
-            now.tabs_section_open = Some(tabs);
-            now.saved_section_open = Some(saved);
-            now.private_section_open = Some(private);
+            // (The sections' folding of the old sidebar is kept as it was saved.)
+            now.sidebar_open = Some(self.chrome.panel_state());
         }
         if now != self.window_state {
             self.window_state = now;
@@ -6982,8 +7005,6 @@ impl Browser {
                     // The page below the Playlist rests.
                 } else if self.pointer.is_some_and(|p| self.chrome.panel_contains(&self.ui, p)) {
                     self.chrome.scroll_panel(&mut self.ui, delta.y);
-                } else if self.pointer.is_some_and(|p| self.chrome.sections_contains(&self.ui, p)) {
-                    self.chrome.scroll_sections(&mut self.ui, delta.y);
                 } else if let (Some(p), Some(view)) = (self.pointer, self.active_view())
                     && !self.ui.covers(p)
                     && self.page_rect().contains(p)
@@ -8465,7 +8486,7 @@ impl Browser {
                 // Capture aid: scroll the sidebar by "scroll-sidebar:DY" (negative: down).
                 scroll if scroll.starts_with("scroll-sidebar:") => {
                     if let Ok(dy) = scroll["scroll-sidebar:".len()..].parse::<f32>() {
-                        self.chrome.scroll_sections(&mut self.ui, dy);
+                        self.scroll_sidebar_by(dy);
                     }
                 }
                 // Capture aid: search the open settings for "settings-search:TEXT".
@@ -8954,8 +8975,29 @@ impl Browser {
                 "tab-search" => self.toggle_tab_search(),
                 "group-sheet" => {
                     if let Some(view) = self.active_view() {
-                        self.open_group_sheet(crate::group_sheet::GroupSheetPurpose::New(view));
+                        self.open_group_sheet(crate::group_sheet::GroupSheetPurpose::New(Some(view)));
                     }
+                }
+                // Capture aids for tab sets: "group:NAME:COLOUR:N" moves the shown set's last N
+                // tabs into a new group (not shown), "show-set:I" shows the Ith group's tabs
+                // ("show-set:0": the tabs outside every group).
+                group if group.starts_with("group:") => {
+                    let mut parts = group["group:".len()..].split(':');
+                    let name = parts.next().unwrap_or_default().to_owned();
+                    let color = parts.next().and_then(crate::tabs::GroupColor::from_key);
+                    let count: usize = parts.next().and_then(|n| n.parse().ok()).unwrap_or(1);
+                    let color = color.unwrap_or_else(|| self.tabs.next_group_color());
+                    let id = self.tabs.create_group(&name, color);
+                    for _ in 0..count.min(self.tabs.len().saturating_sub(1)) {
+                        let last = self.tabs.len() - 1;
+                        self.move_tab_to_set(last, Some(id));
+                    }
+                    self.tabs_changed = true;
+                }
+                set if set.starts_with("show-set:") => {
+                    let i: usize = set["show-set:".len()..].parse().unwrap_or(0);
+                    let id = i.checked_sub(1).and_then(|i| self.tabs.groups().get(i)).map(|g| g.id);
+                    self.show_tab_set(id);
                 }
                 "group-menu" => {
                     if let Some((id, node, sidebar)) = self.chrome.first_group_header() {
@@ -9158,8 +9200,6 @@ impl Browser {
             self.update_now_playing();
         }
         self.sync_password_icons();
-        // Keeps the sidebar's scroll in range when its content got shorter (tabs closed).
-        self.chrome.scroll_sections(&mut self.ui, 0.0);
         self.update_suggestions();
         // The lock screen covers the page wherever it is now (the sidebar slides it).
         if self.lock_shown.is_some_and(|shown| shown != self.page_rect()) {
@@ -9894,12 +9934,26 @@ fn shareable_url(url: &str) -> bool {
     ["http://", "https://", "file://", "ftp://"].iter().any(|scheme| lower.starts_with(scheme))
 }
 
+/// A tab of either group, shown or in a tab set that is not shown.
 fn find_tab<'a>(tabs: &'a Tabs, parked: &'a Tabs, view: ViewId) -> Option<&'a Tab> {
-    tabs.all().iter().chain(parked.all()).find(|t| t.view == view)
+    tabs.all()
+        .iter()
+        .chain(parked.all())
+        .chain(tabs.stashed())
+        .chain(parked.stashed())
+        .find(|t| t.view == view)
 }
 
 fn tab_mut<'a>(tabs: &'a mut Tabs, parked: &'a mut Tabs, view: ViewId) -> Option<&'a mut Tab> {
-    if tabs.all().iter().any(|t| t.view == view) { tabs.by_view_mut(view) } else { parked.by_view_mut(view) }
+    if tabs.all().iter().any(|t| t.view == view) {
+        tabs.by_view_mut(view)
+    } else if parked.all().iter().any(|t| t.view == view) {
+        parked.by_view_mut(view)
+    } else if tabs.stashed().any(|t| t.view == view) {
+        tabs.stashed_by_view_mut(view)
+    } else {
+        parked.stashed_by_view_mut(view)
+    }
 }
 
 /// How the media bridge treats page players: Axion's player only in fullscreen, trusted sites

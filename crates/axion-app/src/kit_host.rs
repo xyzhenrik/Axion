@@ -421,9 +421,14 @@ impl<M> KitHost<M> {
         }
     }
 
-    /// Registers the texture behind the kit's `PaintOp::Image { id }` (favicons).
-    pub fn set_image(&mut self, id: u64, view: wgpu::TextureView) {
-        self.compositor.set_image(id, view, false);
+    /// Registers the texture screens draw with `PaintOp::Image { id }` (site icons, pictures);
+    /// `srgb_view`: the view's format decodes sRGB.
+    pub fn set_image(&mut self, id: u64, view: wgpu::TextureView, srgb_view: bool) {
+        self.compositor.set_image(id, view, srgb_view);
+    }
+
+    pub fn remove_image(&mut self, id: u64) {
+        self.compositor.remove_image(id);
     }
 }
 

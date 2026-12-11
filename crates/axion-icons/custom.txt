@@ -1,4 +1,5 @@
-# Axion's own glyphs. Two kinds of entry; every shape here is original artwork, drawn for Axion.
+# Axion's icon set. Every shape here is original artwork, drawn for Axion; nothing is traced or
+# copied from another icon set. Two kinds of entry:
 #
 # 1. Window-button glyphs: `Name kind param path-data`, drawn by the compositor in a 24-unit
 #    box laid out at half the button's diameter (`layout.traffic_light_glyph` = 0.5), so one unit
@@ -13,9 +14,8 @@
 #               gap of 0.09 D between the hypotenuses
 #    restore    the same triangles turned so the right angles point at the centre
 #
-# 2. Hero glyphs: the icons where the browser's feel matters most. `@Name` starts a glyph (all
-#    window-button lines come before the first one); each following line is `weights op shape`
-#    in a 24-unit box.
+# 2. Icons. `@Name` starts a glyph (all window-button lines come before the first one); each
+#    following line is `weights op shape` in a 24-unit box.
 #      weights   which weights the line belongs to: any of r (regular), b (bold), f (fill).
 #                A glyph without a single `f` line uses its bold drawing as fill.
 #      op        line       stroked with the weight's width, round caps and joins
@@ -24,17 +24,22 @@
 #                cut        outline knocked out of what is filled
 #                cutline=W  stroke knocked out of what is filled
 #      shape     SVG path data, `rect X Y W H R` (rounded rectangle) or `circle X Y R`
-#    The generator turns strokes into outlines in Phosphor's 256-unit box, so heroes are drawn
-#    exactly like Phosphor icons. Knockouts must lie inside once-filled ink, must not overlap
-#    each other, and stroked ones must not bend tighter than half their width.
-#    Metrics: stroke 1.7 / 2.35 units (Phosphor: 1.5 / 2.25), squares about 18 units across,
-#    circles about 19, upright shapes about 19.5 tall.
+#    The generator turns strokes into outlines in a 256-unit box. Knockouts must lie inside ink
+#    that is filled exactly once (a `fill` plus a `line` of the same outline is ink twice within
+#    half a stroke of the edge), must not overlap each other, and stroked ones must not bend
+#    tighter than half their width.
+#    Metrics: stroke 1.7 / 2.35 units (fill weight 1.9), round caps and joins; squares about 18
+#    units across, circles about 19, upright shapes about 19.5 tall, all centred on (12, 12)
+#    by eye. Fill drawings are the outline filled; inner detail is knocked out of it.
 
 ZoomArrows solid 4.4 M3.4 3.4h10.98L3.4 14.38zM20.6 20.6H9.62l10.98-10.98z
 RestoreArrows solid 2.6 M10.02 10.02H2.12l7.9-7.9zM13.98 13.98h7.9l-7.9 7.9z
 WindowClose stroke 4.2 M3.3 3.3 20.7 20.7M20.7 3.3 3.3 20.7
 WindowMinimize stroke 4.4 M2.3 12h19.4
 WindowPlus stroke 4.2 M2.4 12h19.2M12 2.4v19.2
+
+# ---------------------------------------------------------------------------------------------
+# Toolbar
 
 # Sidebar: a window with a narrow left pane; selected (fill) shades the pane.
 @Sidebar
@@ -66,15 +71,13 @@ rb line M8.5 12.9l3.5 3.5 3.5-3.5
 f fill circle 12 12 10
 f cut M11 7.5c0-1.33 2-1.33 2 0v6.2l2-2c.94-.94 2.35.47 1.41 1.41l-3.7 3.7c-.39.39-1.03.39-1.42 0l-3.7-3.7c-.94-.94.47-2.35 1.41-1.41l2 2z
 
-# Reader: a page of text.
-@Reader
-rb line rect 4.7 3 14.6 18 3.4
-rb line=1.5 M8.4 8.2h7.2M8.4 12h7.2M8.4 15.8h4.4
-f fill rect 3.9 2.2 16.2 19.6 4.1
-f cutline=1.6 M8.4 8.2h7.2
-f cutline=1.6 M8.4 12h7.2
-f cutline=1.6 M8.4 15.8h4.4
-
+# Download into a tray (saving a file).
+@DownloadSimple
+rb line M8.6 9.3H7.8c-1.4 0-2.5 1.1-2.5 2.5v6.7c0 1.4 1.1 2.5 2.5 2.5h8.4c1.4 0 2.5-1.1 2.5-2.5v-6.7c0-1.4-1.1-2.5-2.5-2.5h-.8
+rb line M12 3v11.2
+rb line M8.4 10.8l3.6 3.6 3.6-3.6
+f fill rect 4.35 8.35 15.3 13.6 3.45
+f cut M11.05 10.6a.95.95 0 0 1 1.9 0v4.71l.98-.98a.95.95 0 0 1 1.34 1.34l-2.6 2.6a.95.95 0 0 1-1.34 0l-2.6-2.6a.95.95 0 0 1 1.34-1.34l.98.98z
 # Page menu (left end of the address field): a page above two lines of text.
 @PageMenu
 rb line rect 4.6 3.8 14.8 9.8 2.6
@@ -85,6 +88,10 @@ f fill rect 3.65 2.85 16.7 11.7 3.4
 # Close and stop: smaller than the other toolbar glyphs, it sits inside tabs and fields.
 @TabClose
 rb line M7 7l10 10M17 7 7 17
+
+# A full-size cross (clearing a field, stopping a load).
+@X
+rb line M5.4 5.4l13.2 13.2M18.6 5.4 5.4 18.6
 
 # Picture in picture: a screen with a small floating video in its corner.
 @PictureInPicture
@@ -98,6 +105,12 @@ f fill rect 11.8 11.4 7 5.6 1.4
 @Reload
 rbf line M17.6 8.2A7.4 7.4 0 1 1 12 5.6h1.2
 rbf line M11 2.6 14 5.6l-3 3
+
+# History: the reload ring turned back, with clock hands.
+@History
+rb line M6.4 8.2A7.4 7.4 0 1 0 12 5.6h-1.2
+rb line M13 2.6 10 5.6l3 3
+rb line M12 10.4v2.9l2 1.3
 
 # Liquid Glass slider, left end: a clear pane with a glint.
 @GlassClear
@@ -116,6 +129,13 @@ b cutline=1.9 M7.4 11.2c0-2.2 1.6-3.8 3.8-3.8
 rbf line M12 2.9c2.2 1.6 4.7 2.5 7.2 2.7v5.5c0 4.7-2.9 8.1-7.2 9.9-4.3-1.8-7.2-5.2-7.2-9.9V5.6C7.3 5.4 9.8 4.5 12 2.9z
 f fill M12 2.9c2.2 1.6 4.7 2.5 7.2 2.7v5.5c0 4.7-2.9 8.1-7.2 9.9-4.3-1.8-7.2-5.2-7.2-9.9V5.6C7.3 5.4 9.8 4.5 12 2.9z
 
+# The shield with a tick (protection on).
+@ShieldCheck
+rbf line M12 2.9c2.2 1.6 4.7 2.5 7.2 2.7v5.5c0 4.7-2.9 8.1-7.2 9.9-4.3-1.8-7.2-5.2-7.2-9.9V5.6C7.3 5.4 9.8 4.5 12 2.9z
+rb line M8.7 12.2l2.3 2.3 4.4-4.6
+f fill M12 2.9c2.2 1.6 4.7 2.5 7.2 2.7v5.5c0 4.7-2.9 8.1-7.2 9.9-4.3-1.8-7.2-5.2-7.2-9.9V5.6C7.3 5.4 9.8 4.5 12 2.9z
+f cutline=1.9 M8.7 12.2l2.3 2.3 4.4-4.6
+
 # Back, forward, disclosure.
 @ChevronLeft
 rbf line M15 4.8 7.9 12l7.1 7.2
@@ -123,12 +143,470 @@ rbf line M15 4.8 7.9 12l7.1 7.2
 rbf line M9 4.8l7.1 7.2L9 19.2
 @ChevronDown
 rbf line M5 8.7l7 6.8 7-6.8
+@ChevronUp
+rbf line M5 15.3l7-6.8 7 6.8
+
+# A pop-up button's double chevron.
+@ChevronUpDown
+rbf line M8 9.4l4-3.9 4 3.9M8 14.6l4 3.9 4-3.9
 
 # New tab.
 @Plus
 rbf line M12 4.3v15.4M4.3 12h15.4
 
+@Minus
+rbf line M4.3 12h15.4
+
+@Check
+rbf line M4.8 12.7l4.5 4.6L19.3 6.9
+
 # Search.
 @Search
 rbf line circle 10.5 10.5 6.9
 rbf line M15.6 15.6l4.8 4.8
+
+# Zoom in: the search lens with a plus.
+@ZoomIn
+rb line circle 10.5 10.5 6.9
+rbf line M15.6 15.6l4.8 4.8
+rb line M10.5 7.6v5.8M7.6 10.5h5.8
+f fill circle 10.5 10.5 7.85
+f cut M9.6 7.6A0.9 0.9 0 0 1 11.4 7.6L11.4 9.6L13.4 9.6A0.9 0.9 0 0 1 13.4 11.4L11.4 11.4L11.4 13.4A0.9 0.9 0 0 1 9.6 13.4L9.6 11.4L7.6 11.4A0.9 0.9 0 0 1 7.6 9.6L9.6 9.6Z
+
+# Three dots (more).
+@More
+rf fill circle 5.2 12 1.65
+rf fill circle 12 12 1.65
+rf fill circle 18.8 12 1.65
+b fill circle 5.2 12 2
+b fill circle 12 12 2
+b fill circle 18.8 12 2
+
+# Three lines (menu, list view).
+@List
+rbf line M4 6.5h16M4 12h16M4 17.5h16
+
+# Sort: an arrow up beside an arrow down.
+@Sort
+rbf line M8 19.2V4.8M4.6 8.2 8 4.8l3.4 3.4
+rbf line M16 4.8v14.4M12.6 15.8l3.4 3.4 3.4-3.4
+
+# Fullscreen: two arrows pulling out to the corners.
+@Fullscreen
+rbf line M14 3.8h6.2V10M20.2 3.8l-6 6
+rbf line M10 20.2H3.8V14M3.8 20.2l6-6
+
+# Spinner: three quarters of a ring (the app turns it).
+@LoaderCircle
+rbf line M12 3.2A8.8 8.8 0 1 1 3.2 12
+
+# ---------------------------------------------------------------------------------------------
+# Media
+
+@Play
+rb line M7.6 5.3v13.4c0 1 1.1 1.6 1.9 1.1l10-6.7c.8-.5.8-1.7 0-2.2l-10-6.7c-.8-.5-1.9.1-1.9 1.1z
+f fill M7.6 5.3v13.4c0 1 1.1 1.6 1.9 1.1l10-6.7c.8-.5.8-1.7 0-2.2l-10-6.7c-.8-.5-1.9.1-1.9 1.1z
+f line M7.6 5.3v13.4c0 1 1.1 1.6 1.9 1.1l10-6.7c.8-.5.8-1.7 0-2.2l-10-6.7c-.8-.5-1.9.1-1.9 1.1z
+
+@Pause
+r line M8.4 5v14M15.6 5v14
+b line M8.4 5v14M15.6 5v14
+f fill rect 6.3 4.1 4.2 15.8 1.6
+f fill rect 13.5 4.1 4.2 15.8 1.6
+
+# Previous and next track: a triangle against a bar.
+@Previous
+rb line M17.6 6.5v11c0 .9-1 1.4-1.7.9l-7.7-5.5c-.6-.4-.6-1.4 0-1.8l7.7-5.5c.7-.5 1.7 0 1.7.9z
+rb line M5.6 5.6v12.8
+f fill M17.6 6.5v11c0 .9-1 1.4-1.7.9l-7.7-5.5c-.6-.4-.6-1.4 0-1.8l7.7-5.5c.7-.5 1.7 0 1.7.9z
+f line M17.6 6.5v11c0 .9-1 1.4-1.7.9l-7.7-5.5c-.6-.4-.6-1.4 0-1.8l7.7-5.5c.7-.5 1.7 0 1.7.9z
+f line=2.6 M5.6 5.6v12.8
+@Next
+rb line M6.4 6.5v11c0 .9 1 1.4 1.7.9l7.7-5.5c.6-.4.6-1.4 0-1.8L8.1 5.6c-.7-.5-1.7 0-1.7.9z
+rb line M18.4 5.6v12.8
+f fill M6.4 6.5v11c0 .9 1 1.4 1.7.9l7.7-5.5c.6-.4.6-1.4 0-1.8L8.1 5.6c-.7-.5-1.7 0-1.7.9z
+f line M6.4 6.5v11c0 .9 1 1.4 1.7.9l7.7-5.5c.6-.4.6-1.4 0-1.8L8.1 5.6c-.7-.5-1.7 0-1.7.9z
+f line=2.6 M18.4 5.6v12.8
+
+# Skip back and forward: an open ring around the player's "10".
+@SkipBack
+rbf line M5.45 8.4A8 8 0 1 0 12 5h-1.2
+rbf line M13 2 10 5l3 3
+@SkipForward
+rbf line M18.55 8.4A8 8 0 1 1 12 5h1.2
+rbf line M11 2l3 3-3 3
+
+# Two beamed notes (media).
+@Media
+rb line M9 17.6V6.3l11-2.4v11.4
+rb line circle 6.6 17.6 2.4
+rb line circle 17.6 15.3 2.4
+f line M9 17.6V6.3l11-2.4v11.4
+f fill circle 6.6 17.6 3.35
+f fill circle 17.6 15.3 3.35
+
+# A list with a note (playlist).
+@Playlist
+rb line M3.6 6h12.4M3.6 10.6h12.4M3.6 15.2h6.2
+rb line circle 15.9 18.2 2.3
+rb line M18.2 18.2V9.6l2.4.8
+f line M3.6 6h12.4M3.6 10.6h12.4M3.6 15.2h6.2
+f fill circle 15.9 18.2 3.25
+f line M18.2 18.2V9.6l2.4.8
+
+# A list with a plus (add to playlist).
+@PlaylistAdd
+rbf line M3.6 6h12.4M3.6 10.6h12.4M3.6 15.2h6.6
+rbf line M17.6 12.8v7.6M13.8 16.6h7.6
+
+@Repeat
+rbf line M4.4 11.6v-1.3c0-2 1.6-3.6 3.6-3.6h11.4
+rbf line M16.6 3.8l2.9 2.9-2.9 2.9
+rbf line M19.6 12.4v1.3c0 2-1.6 3.6-3.6 3.6H4.6
+rbf line M7.4 14.4l-2.9 2.9 2.9 2.9
+
+@Shuffle
+rbf line M3.5 7h2.4c1.9 0 3 .9 4.1 2.5l3.9 5c1.1 1.6 2.2 2.5 4.1 2.5h2.4
+rbf line M3.5 17h2.4c1.9 0 3-.9 4.1-2.5l3.9-5C15 7.9 16.1 7 18 7h2.4
+rbf line M17.7 4.2l2.8 2.8-2.8 2.8M17.7 14.2l2.8 2.8-2.8 2.8
+
+# Speed: a dial with a needle.
+@Gauge
+rb line M4.38 17.9A8.8 8.8 0 1 1 19.62 17.9
+rb line M12 13.5l3.6-3.6
+rb fill circle 12 13.5 1.7
+f fill M4.38 17.9A8.8 8.8 0 1 1 19.62 17.9z
+f line M4.38 17.9A8.8 8.8 0 1 1 19.62 17.9z
+f cut M11.3 12.7l3.6-3.6c.9-.9 2.3.5 1.4 1.4l-3.6 3.6c-.9.9-2.3-.5-1.4-1.4z
+
+# Captions: a frame with two letter-like arcs.
+@Captions
+rb line rect 2.8 5 18.4 14 3.4
+rb line=1.5 M10.4 10.4a2.2 2.2 0 1 0 0 3.2M16.2 10.4a2.2 2.2 0 1 0 0 3.2
+f fill rect 1.85 4.05 20.3 15.9 4.35
+f cutline=1.6 M10.4 10.4a2.2 2.2 0 1 0 0 3.2
+f cutline=1.6 M16.2 10.4a2.2 2.2 0 1 0 0 3.2
+
+# Speaker, with sound waves (volume) or a cross (muted).
+@Volume
+rb line M4.4 9h2.8l4.3-3.8c.7-.6 1.7-.1 1.7.8v12c0 .9-1 1.4-1.7.8L7.2 15H4.4c-.7 0-1.3-.6-1.3-1.3v-3.4C3.1 9.6 3.7 9 4.4 9z
+rbf line M16.3 8.8c.9.9 1.4 2 1.4 3.2s-.5 2.3-1.4 3.2
+rbf line M19 6.1c1.5 1.6 2.4 3.6 2.4 5.9s-.9 4.3-2.4 5.9
+f fill M4.4 9h2.8l4.3-3.8c.7-.6 1.7-.1 1.7.8v12c0 .9-1 1.4-1.7.8L7.2 15H4.4c-.7 0-1.3-.6-1.3-1.3v-3.4C3.1 9.6 3.7 9 4.4 9z
+f line M4.4 9h2.8l4.3-3.8c.7-.6 1.7-.1 1.7.8v12c0 .9-1 1.4-1.7.8L7.2 15H4.4c-.7 0-1.3-.6-1.3-1.3v-3.4C3.1 9.6 3.7 9 4.4 9z
+@Muted
+rb line M4.4 9h2.8l4.3-3.8c.7-.6 1.7-.1 1.7.8v12c0 .9-1 1.4-1.7.8L7.2 15H4.4c-.7 0-1.3-.6-1.3-1.3v-3.4C3.1 9.6 3.7 9 4.4 9z
+rbf line M16.4 9.4l5 5.2M21.4 9.4l-5 5.2
+f fill M4.4 9h2.8l4.3-3.8c.7-.6 1.7-.1 1.7.8v12c0 .9-1 1.4-1.7.8L7.2 15H4.4c-.7 0-1.3-.6-1.3-1.3v-3.4C3.1 9.6 3.7 9 4.4 9z
+f line M4.4 9h2.8l4.3-3.8c.7-.6 1.7-.1 1.7.8v12c0 .9-1 1.4-1.7.8L7.2 15H4.4c-.7 0-1.3-.6-1.3-1.3v-3.4C3.1 9.6 3.7 9 4.4 9z
+
+@Microphone
+rb line rect 8.6 2.8 6.8 11.6 3.4
+rbf line M5.4 11.6a6.6 6.6 0 0 0 13.2 0
+rbf line M12 18.2v3
+f fill rect 7.65 1.85 8.7 13.5 4.35
+
+@Camera
+rb line M3 9c0-1.4 1.1-2.5 2.5-2.5h2.2l1.4-2.1c.3-.5.8-.7 1.3-.7h3.2c.5 0 1 .2 1.3.7l1.4 2.1h2.2C19.9 6.5 21 7.6 21 9v8.5c0 1.4-1.1 2.5-2.5 2.5h-13C4.1 20 3 18.9 3 17.5z
+rb line circle 12 13 3.6
+f fill M3 9c0-1.4 1.1-2.5 2.5-2.5h2.2l1.4-2.1c.3-.5.8-.7 1.3-.7h3.2c.5 0 1 .2 1.3.7l1.4 2.1h2.2C19.9 6.5 21 7.6 21 9v8.5c0 1.4-1.1 2.5-2.5 2.5h-13C4.1 20 3 18.9 3 17.5z
+f line M3 9c0-1.4 1.1-2.5 2.5-2.5h2.2l1.4-2.1c.3-.5.8-.7 1.3-.7h3.2c.5 0 1 .2 1.3.7l1.4 2.1h2.2C19.9 6.5 21 7.6 21 9v8.5c0 1.4-1.1 2.5-2.5 2.5h-13C4.1 20 3 18.9 3 17.5z
+f cut circle 12 13 4.6
+f fill circle 12 13 2.9
+
+# Screen: a display on a stand.
+@Screen
+rb line rect 2.6 3.8 18.8 12.8 2.6
+rbf line M8.6 20.4h6.8M12 16.6v3.8
+f fill rect 1.65 2.85 20.7 14.7 3.55
+
+# ---------------------------------------------------------------------------------------------
+# Content
+
+@Bookmark
+rb line M6.4 5.2c0-1.2 1-2.2 2.2-2.2h6.8c1.2 0 2.2 1 2.2 2.2v15c0 .8-.9 1.2-1.5.7L12 17.4l-4.1 3.5c-.6.5-1.5.1-1.5-.7z
+f fill M6.4 5.2c0-1.2 1-2.2 2.2-2.2h6.8c1.2 0 2.2 1 2.2 2.2v15c0 .8-.9 1.2-1.5.7L12 17.4l-4.1 3.5c-.6.5-1.5.1-1.5-.7z
+f line M6.4 5.2c0-1.2 1-2.2 2.2-2.2h6.8c1.2 0 2.2 1 2.2 2.2v15c0 .8-.9 1.2-1.5.7L12 17.4l-4.1 3.5c-.6.5-1.5.1-1.5-.7z
+
+# An open book (reader view).
+@Book
+rb line M12 6.6C10.2 5.1 7.7 4.5 3.6 4.7v13.8c4.1-.2 6.6.4 8.4 1.8
+rb line M12 6.6c1.8-1.5 4.3-2.1 8.4-1.9v13.8c-4.1-.2-6.6.4-8.4 1.8
+rb line M12 6.6v13.7
+f fill M12 6.6C10.2 5.1 7.7 4.5 3.6 4.7v13.8c4.1-.2 6.6.4 8.4 1.8 1.8-1.4 4.3-2 8.4-1.8V4.7c-4.1-.2-6.6.4-8.4 1.9z
+f line M12 6.6C10.2 5.1 7.7 4.5 3.6 4.7v13.8c4.1-.2 6.6.4 8.4 1.8 1.8-1.4 4.3-2 8.4-1.8V4.7c-4.1-.2-6.6.4-8.4 1.9z
+f cutline=1.2 M12 8.2v10.4
+
+# A document with a folded corner.
+@File
+rb line M13.6 3H7.5C6.1 3 5 4.1 5 5.5v13C5 19.9 6.1 21 7.5 21h9c1.4 0 2.5-1.1 2.5-2.5V8.4z
+rb line M13.6 3v3.4c0 1.1.9 2 2 2H19
+f fill M12.7 2.05H7.5C5.6 2.05 4.05 3.6 4.05 5.5v13c0 1.9 1.55 3.45 3.45 3.45h9c1.9 0 3.45-1.55 3.45-3.45V9.35h-3.85c-1.9 0-3.4-1.5-3.4-3.4z
+f fill M14.55 2.4v3.6c0 .9.6 1.5 1.5 1.5h3.6z
+
+# A note: a sheet with its corner turned up, two lines of text.
+@Note
+rb line M7.4 3.4h9.2c1.5 0 2.6 1.1 2.6 2.6v9.2l-5.4 5.4H7.4c-1.5 0-2.6-1.1-2.6-2.6V6c0-1.5 1.1-2.6 2.6-2.6z
+rb line M19.2 15.2h-3.4c-1.2 0-2.2 1-2.2 2.2v3.2
+rb line=1.5 M8.4 8.4h7.2M8.4 11.8h4.4
+f fill M7.4 2.45h9.2c2 0 3.55 1.55 3.55 3.55v8.25h-4.35c-1.9 0-3.4 1.5-3.4 3.4v4.4H7.4c-2 0-3.55-1.55-3.55-3.55V6c0-2 1.55-3.55 3.55-3.55z
+f fill M14.6 21.3v-3.9c0-.9.5-1.4 1.4-1.4h3.9z
+f cutline=1.6 M8.4 8.4h7.2
+f cutline=1.6 M8.4 11.8h4.4
+
+@Clipboard
+rb line M8.6 4.6H7.6C6.2 4.6 5 5.8 5 7.2v11.6c0 1.4 1.2 2.6 2.6 2.6h8.8c1.4 0 2.6-1.2 2.6-2.6V7.2c0-1.4-1.2-2.6-2.6-2.6h-1
+rb line rect 8.6 2.8 6.8 3.6 1.3
+f fill M7.7 3.65h-.1c-1.95 0-3.55 1.6-3.55 3.55v11.6c0 1.95 1.6 3.55 3.55 3.55h8.8c1.95 0 3.55-1.6 3.55-3.55V7.2c0-1.95-1.6-3.55-3.55-3.55h-.1v1.9c0 1.3-.9 2.2-2.2 2.2H9.9c-1.3 0-2.2-.9-2.2-2.2z
+f fill rect 8.6 1.9 6.8 4.4 1.4
+
+# Copy: one page laid over another.
+@Copy
+rb line M15.4 6.6v-1c0-1.4-1.2-2.6-2.6-2.6H6.6C5.2 3 4 4.2 4 5.6v9.2c0 1.4 1.2 2.6 2.6 2.6h2
+rb line rect 8.6 6.6 11.4 14.4 2.6
+f line M15.4 6.6v-1c0-1.4-1.2-2.6-2.6-2.6H6.6C5.2 3 4 4.2 4 5.6v9.2c0 1.4 1.2 2.6 2.6 2.6h2
+f fill rect 7.65 5.65 13.3 16.3 3.55
+
+@Folder
+rb line M3 7c0-1.4 1.1-2.5 2.5-2.5h3.4c.7 0 1.3.3 1.8.8l1.5 1.7h6.3c1.4 0 2.5 1.1 2.5 2.5v8c0 1.4-1.1 2.5-2.5 2.5h-13C4.1 20 3 18.9 3 17.5z
+rb line M3 10h18
+f fill M3 7c0-1.4 1.1-2.5 2.5-2.5h3.4c.7 0 1.3.3 1.8.8l1.5 1.7h6.3c1.4 0 2.5 1.1 2.5 2.5v8c0 1.4-1.1 2.5-2.5 2.5h-13C4.1 20 3 18.9 3 17.5z
+f line M3 7c0-1.4 1.1-2.5 2.5-2.5h3.4c.7 0 1.3.3 1.8.8l1.5 1.7h6.3c1.4 0 2.5 1.1 2.5 2.5v8c0 1.4-1.1 2.5-2.5 2.5h-13C4.1 20 3 18.9 3 17.5z
+
+# New tab group: a folder with a plus.
+@NewTabGroup
+rb line M3 7c0-1.4 1.1-2.5 2.5-2.5h3.4c.7 0 1.3.3 1.8.8l1.5 1.7h6.3c1.4 0 2.5 1.1 2.5 2.5v8c0 1.4-1.1 2.5-2.5 2.5h-13C4.1 20 3 18.9 3 17.5z
+rb line M12 11.6v5.6M9.2 14.4h5.6
+f fill M3 7c0-1.4 1.1-2.5 2.5-2.5h3.4c.7 0 1.3.3 1.8.8l1.5 1.7h6.3c1.4 0 2.5 1.1 2.5 2.5v8c0 1.4-1.1 2.5-2.5 2.5h-13C4.1 20 3 18.9 3 17.5z
+f line M3 7c0-1.4 1.1-2.5 2.5-2.5h3.4c.7 0 1.3.3 1.8.8l1.5 1.7h6.3c1.4 0 2.5 1.1 2.5 2.5v8c0 1.4-1.1 2.5-2.5 2.5h-13C4.1 20 3 18.9 3 17.5z
+f cut M11.1 11.8A0.9 0.9 0 0 1 12.9 11.8L12.9 13.5L14.6 13.5A0.9 0.9 0 0 1 14.6 15.3L12.9 15.3L12.9 17A0.9 0.9 0 0 1 11.1 17L11.1 15.3L9.4 15.3A0.9 0.9 0 0 1 9.4 13.5L11.1 13.5Z
+
+# Tab group: a card in front of two stacked edges.
+@TabGroup
+rb line rect 3.4 9 17.2 11.8 2.8
+rbf line M5.6 6h12.8M7.8 3.2h8.4
+f fill rect 2.45 8.05 19.1 13.7 3.75
+
+# Four tiles (grid view).
+@SquaresFour
+rb line rect 3.6 3.6 7 7 2
+rb line rect 13.4 3.6 7 7 2
+rb line rect 3.6 13.4 7 7 2
+rb line rect 13.4 13.4 7 7 2
+f fill rect 2.65 2.65 8.9 8.9 2.95
+f fill rect 12.45 2.65 8.9 8.9 2.95
+f fill rect 2.65 12.45 8.9 8.9 2.95
+f fill rect 12.45 12.45 8.9 8.9 2.95
+
+# Text size: a large and a small letter A.
+@TextSize
+rbf line M2.4 19.5 7.6 5.5l5.2 14M4.1 15h7
+rbf line M15 19.5l3.3-8.5 3.3 8.5M16 17h4.6
+
+# Translate: a card with a stroke character behind a card with an A.
+@Translate
+rb line M10.2 13.2H5.2c-1.3 0-2.4-1.1-2.4-2.4V5.2c0-1.3 1.1-2.4 2.4-2.4h6.4c1.3 0 2.4 1.1 2.4 2.4v5
+rb line rect 10.2 10.2 11 11 2.4
+rb line=1.4 M5.6 6.2h6M10 6.2c-.5 2.2-2 3.8-4.2 4.6M7.2 8.2c.8 1 1.7 1.8 2.8 2.4
+rb line=1.5 M13.4 18.6l2.3-5.4 2.3 5.4M14.3 16.7h2.8
+
+@Code
+rbf line M8 7l-5 5 5 5M16 7l5 5-5 5
+rbf line M13.6 4.8l-3.2 14.4
+
+# ---------------------------------------------------------------------------------------------
+# People, places, security
+
+@Person
+rb line circle 12 7.8 3.9
+rb line M4.4 20.6c.6-3.9 3.7-6.4 7.6-6.4s7 2.5 7.6 6.4
+f fill circle 12 7.8 4.85
+f fill M4.4 20.6c.6-3.9 3.7-6.4 7.6-6.4s7 2.5 7.6 6.4z
+f line M4.4 20.6c.6-3.9 3.7-6.4 7.6-6.4s7 2.5 7.6 6.4z
+
+@PersonAdd
+rb line circle 9.4 7.8 3.7
+rb line M2.4 20.6c.6-3.8 3.4-6.3 7-6.3s6.4 2.5 7 6.3
+rbf line M19.2 8.4v6M16.2 11.4h6
+f fill circle 9.4 7.8 4.65
+f fill M2.4 20.6c.6-3.8 3.4-6.3 7-6.3s6.4 2.5 7 6.3z
+f line M2.4 20.6c.6-3.8 3.4-6.3 7-6.3s6.4 2.5 7 6.3z
+
+# Private: a raised open hand.
+@Hand
+rbf line M8.2 12.4V6.3c0-.8.6-1.4 1.4-1.4S11 5.5 11 6.3V11
+rbf line M11 11V4.6c0-.8.6-1.4 1.4-1.4s1.4.6 1.4 1.4V11
+rbf line M13.8 11V5.6c0-.8.6-1.4 1.4-1.4s1.4.6 1.4 1.4V11.6
+rbf line M16.6 11.6V8.4c0-.8.6-1.4 1.4-1.4s1.4.6 1.4 1.4v5.2c0 4.3-2.9 7.6-6.9 7.6-2.6 0-4.3-1.1-5.7-3.1l-2.6-3.8c-.5-.7-.3-1.6.4-2.1.7-.4 1.6-.3 2.1.4l1.6 2.2V12.4
+
+@Home
+rb line M2.8 11.4l8.3-7.1c.5-.4 1.3-.4 1.8 0l8.3 7.1
+rb line M5 9.8v9.2c0 .8.7 1.5 1.5 1.5h3.2v-4.6c0-.7.6-1.3 1.3-1.3h2c.7 0 1.3.6 1.3 1.3v4.6h3.2c.8 0 1.5-.7 1.5-1.5V9.8
+f fill M5 9.6l6.1-5.3c.5-.4 1.3-.4 1.8 0L19 9.6V19c0 .8-.7 1.5-1.5 1.5h-3.2v-4.6c0-.7-.6-1.3-1.3-1.3h-2c-.7 0-1.3.6-1.3 1.3v4.6H6.5C5.7 20.5 5 19.8 5 19z
+f line M5 9.6l6.1-5.3c.5-.4 1.3-.4 1.8 0L19 9.6V19c0 .8-.7 1.5-1.5 1.5h-3.2v-4.6c0-.7-.6-1.3-1.3-1.3h-2c-.7 0-1.3.6-1.3 1.3v4.6H6.5C5.7 20.5 5 19.8 5 19z
+f line M2.8 11.4l8.3-7.1c.5-.4 1.3-.4 1.8 0l8.3 7.1
+
+@Location
+rb line M12 21.2c-3.3-3.4-7-7.4-7-11.7a7 7 0 0 1 14 0c0 4.3-3.7 8.3-7 11.7z
+rb line circle 12 9.5 2.5
+f fill M12 21.2c-3.3-3.4-7-7.4-7-11.7a7 7 0 0 1 14 0c0 4.3-3.7 8.3-7 11.7z
+f line M12 21.2c-3.3-3.4-7-7.4-7-11.7a7 7 0 0 1 14 0c0 4.3-3.7 8.3-7 11.7z
+f cut circle 12 9.5 2.7
+
+@Pin
+rb line M9.6 3.6v5.1c0 .6-.2 1.2-.6 1.7l-2.1 2.8c-.6.8 0 2 1 2h8.2c1 0 1.6-1.2 1-2L15 10.4c-.4-.5-.6-1.1-.6-1.7V3.6
+rbf line M8.4 3.4h7.2M12 15.2v5.6
+f fill M9.6 3.6v5.1c0 .6-.2 1.2-.6 1.7l-2.1 2.8c-.6.8 0 2 1 2h8.2c1 0 1.6-1.2 1-2L15 10.4c-.4-.5-.6-1.1-.6-1.7V3.6z
+f line M9.6 3.6v5.1c0 .6-.2 1.2-.6 1.7l-2.1 2.8c-.6.8 0 2 1 2h8.2c1 0 1.6-1.2 1-2L15 10.4c-.4-.5-.6-1.1-.6-1.7V3.6z
+
+@Lock
+rb line rect 4.8 10.4 14.4 10.8 2.8
+rbf line M8 10.4V7.4a4 4 0 0 1 8 0v3
+f fill rect 3.85 9.45 16.3 12.7 3.75
+@LockOpen
+rb line rect 3.2 10.4 13.6 10.8 2.8
+rbf line M13.2 10.4V7.4a3.6 3.6 0 0 1 7.2 0v1.2
+f fill rect 2.25 9.45 15.5 12.7 3.75
+
+@Key
+rb line circle 8.2 8.2 5.2
+rbf line M11.9 11.9l8.5 8.5M17.9 17.9l2.5-2.5M14.9 14.9l2-2
+f fill circle 8.2 8.2 6.15
+f cut circle 6.9 6.9 1.6
+
+# Card: a payment card with a stripe.
+@Card
+rb line rect 2.6 5 18.8 14 2.8
+rb line M2.6 9.6h18.8
+rb line M6.2 15.2h3.6
+f fill rect 1.65 4.05 20.7 15.9 3.75
+f cut rect 1.65 8.4 20.7 2.4 0
+f cutline=1.6 M6.2 15.4h3.6
+
+# Connection bypassed: a globe with a small lock.
+@GlobeLock
+rbf line M11.32 17.48A7.6 7.6 0 1 1 17.48 11.32
+rbf line M10 2.4c-2 1.9-3 4.5-3 7.6s1 5.7 3 7.6M10 2.4c2 1.9 3 4.5 3 7.6M2.4 10h15.2
+rb line rect 14.6 16.4 7 5 1.4
+rbf line M16.4 16.4v-1.1a1.7 1.7 0 0 1 3.4 0v1.1
+f fill rect 13.65 15.45 8.9 6.9 2.35
+
+@Globe
+rbf line circle 12 12 9.1
+rbf line M12 2.9c-2.5 2.4-3.8 5.4-3.8 9.1s1.3 6.7 3.8 9.1M12 2.9c2.5 2.4 3.8 5.4 3.8 9.1s-1.3 6.7-3.8 9.1
+rbf line M2.9 12h18.2
+
+@Network
+rb line circle 17.6 5.6 2.5
+rb line circle 6.4 12 2.5
+rb line circle 17.6 18.4 2.5
+rbf line M15.4 6.9l-6.8 3.8M8.6 13.3l6.8 3.8
+f fill circle 17.6 5.6 3.45
+f fill circle 6.4 12 3.45
+f fill circle 17.6 18.4 3.45
+
+# Route: two points joined by a winding path.
+@Route
+rb line circle 5.8 5.6 2.4
+rb line circle 18.2 18.4 2.4
+rbf line M8.2 5.6h7.2a3.2 3.2 0 0 1 0 6.4H8.6a3.2 3.2 0 0 0 0 6.4h7.2
+f fill circle 5.8 5.6 3.35
+f fill circle 18.2 18.4 3.35
+
+@Bell
+rb line M12 3.4c-3.3 0-5.7 2.6-5.7 6v3.3c0 1.1-.5 2.1-1.3 2.9l-.6.6c-.5.5-.1 1.4.6 1.4h14c.7 0 1.1-.9.6-1.4l-.6-.6c-.8-.8-1.3-1.8-1.3-2.9V9.4c0-3.4-2.4-6-5.7-6z
+rbf line M9.8 20.4c.5.8 1.3 1.2 2.2 1.2s1.7-.4 2.2-1.2
+f fill M12 3.4c-3.3 0-5.7 2.6-5.7 6v3.3c0 1.1-.5 2.1-1.3 2.9l-.6.6c-.5.5-.1 1.4.6 1.4h14c.7 0 1.1-.9.6-1.4l-.6-.6c-.8-.8-1.3-1.8-1.3-2.9V9.4c0-3.4-2.4-6-5.7-6z
+f line M12 3.4c-3.3 0-5.7 2.6-5.7 6v3.3c0 1.1-.5 2.1-1.3 2.9l-.6.6c-.5.5-.1 1.4.6 1.4h14c.7 0 1.1-.9.6-1.4l-.6-.6c-.8-.8-1.3-1.8-1.3-2.9V9.4c0-3.4-2.4-6-5.7-6z
+
+@Eye
+rb line M2.6 12C4.6 8 8 5.6 12 5.6s7.4 2.4 9.4 6.4c-2 4-5.4 6.4-9.4 6.4S4.6 16 2.6 12z
+rb line circle 12 12 3.1
+f fill M2.6 12C4.6 8 8 5.6 12 5.6s7.4 2.4 9.4 6.4c-2 4-5.4 6.4-9.4 6.4S4.6 16 2.6 12z
+f line M2.6 12C4.6 8 8 5.6 12 5.6s7.4 2.4 9.4 6.4c-2 4-5.4 6.4-9.4 6.4S4.6 16 2.6 12z
+f cut circle 12 12 4
+f fill circle 12 12 2.3
+
+# Hidden: a closed eye with lashes.
+@EyeOff
+rbf line M3.2 9.6c2.2 3.2 5.2 4.9 8.8 4.9s6.6-1.7 8.8-4.9
+rbf line M12 14.5v3.1M7.4 13.4l-1.5 2.6M16.6 13.4l1.5 2.6M4.6 11.4l-2 1.9M19.4 11.4l2 1.9
+
+@Glasses
+rb line circle 6.7 14 3.9
+rb line circle 17.3 14 3.9
+rbf line M10.6 13.4c.9-.7 1.9-.7 2.8 0
+rbf line M2.8 13.6 4.5 7.6c.3-1.1 1.1-1.8 2.2-1.8M21.2 13.6l-1.7-6c-.3-1.1-1.1-1.8-2.2-1.8
+f fill circle 6.7 14 4.85
+f fill circle 17.3 14 4.85
+
+@Moon
+rb line M20.2 14.6A8.6 8.6 0 0 1 9.4 3.8a8.6 8.6 0 1 0 10.8 10.8z
+f fill M20.2 14.6A8.6 8.6 0 0 1 9.4 3.8a8.6 8.6 0 1 0 10.8 10.8z
+f line M20.2 14.6A8.6 8.6 0 0 1 9.4 3.8a8.6 8.6 0 1 0 10.8 10.8z
+
+@Info
+rb line circle 12 12 9.05
+rb fill circle 12 7.7 1.2
+rb line M12 11v6.4
+f fill circle 12 12 10
+f cut circle 12 7.7 1.25
+f cutline=1.9 M12 11v6.4
+
+@Warning
+rb line M10.3 4.4c.8-1.3 2.6-1.3 3.4 0l7.6 13.3c.8 1.3-.2 3-1.7 3H4.4c-1.5 0-2.5-1.7-1.7-3z
+rb line M12 9.4v4.6
+rb fill circle 12 17.1 1.15
+f fill M10.3 4.4c.8-1.3 2.6-1.3 3.4 0l7.6 13.3c.8 1.3-.2 3-1.7 3H4.4c-1.5 0-2.5-1.7-1.7-3z
+f line M10.3 4.4c.8-1.3 2.6-1.3 3.4 0l7.6 13.3c.8 1.3-.2 3-1.7 3H4.4c-1.5 0-2.5-1.7-1.7-3z
+f cutline=1.9 M12 9.4v4.6
+f cut circle 12 17.1 1.2
+
+@Trash
+rbf line M3.8 6.2h16.4
+rbf line M9 6.2V4.6c0-.8.6-1.4 1.4-1.4h3.2c.8 0 1.4.6 1.4 1.4v1.6
+rb line M5.7 6.2l.9 12.6c.1 1.3 1.1 2.2 2.4 2.2h6c1.3 0 2.3-.9 2.4-2.2l.9-12.6
+rb line M10 10.2v6.6M14 10.2v6.6
+f fill M5.7 6.2l.9 12.6c.1 1.3 1.1 2.2 2.4 2.2h6c1.3 0 2.3-.9 2.4-2.2l.9-12.6z
+f line M5.7 6.2l.9 12.6c.1 1.3 1.1 2.2 2.4 2.2h6c1.3 0 2.3-.9 2.4-2.2l.9-12.6z
+f cutline=1.6 M10 10.2v6.6
+f cutline=1.6 M14 10.2v6.6
+
+@Pencil
+rb line M15.4 4.6a2 2 0 0 1 2.8 0l1.2 1.2a2 2 0 0 1 0 2.8L8.6 19.4 4 20l.6-4.6z
+rb line M13.4 6.6l4 4
+f fill M15.4 4.6a2 2 0 0 1 2.8 0l1.2 1.2a2 2 0 0 1 0 2.8L8.6 19.4 4 20l.6-4.6z
+f line M15.4 4.6a2 2 0 0 1 2.8 0l1.2 1.2a2 2 0 0 1 0 2.8L8.6 19.4 4 20l.6-4.6z
+f cutline=1.2 M13.4 6.6l4 4
+
+# Extensions: a puzzle piece.
+@Extensions
+rb line M3.2 8.2c0-.8.7-1.5 1.5-1.5h3.9v-.4a2.4 2.4 0 1 1 4.6 0v.4h3.5c.8 0 1.5.7 1.5 1.5v3.5h.4a2.4 2.4 0 1 1 0 4.6h-.4v3.5c0 .8-.7 1.5-1.5 1.5H4.7c-.8 0-1.5-.7-1.5-1.5z
+f fill M3.2 8.2c0-.8.7-1.5 1.5-1.5h3.9v-.4a2.4 2.4 0 1 1 4.6 0v.4h3.5c.8 0 1.5.7 1.5 1.5v3.5h.4a2.4 2.4 0 1 1 0 4.6h-.4v3.5c0 .8-.7 1.5-1.5 1.5H4.7c-.8 0-1.5-.7-1.5-1.5z
+f line M3.2 8.2c0-.8.7-1.5 1.5-1.5h3.9v-.4a2.4 2.4 0 1 1 4.6 0v.4h3.5c.8 0 1.5.7 1.5 1.5v3.5h.4a2.4 2.4 0 1 1 0 4.6h-.4v3.5c0 .8-.7 1.5-1.5 1.5H4.7c-.8 0-1.5-.7-1.5-1.5z
+
+# Settings: three sliders with knobs.
+@Settings
+rb line M3.6 6h9.3M17.1 6h3.3M3.6 12h2.3M10.1 12h10.3M3.6 18h7.3M15.1 18h5.3
+rb line circle 15 6 2.1
+rb line circle 8 12 2.1
+rb line circle 13 18 2.1
+f line M3.6 6h16.8M3.6 12h16.8M3.6 18h16.8
+f fill circle 15 6 3.2
+f fill circle 8 12 3.2
+f fill circle 13 18 3.2
+
+@Gear
+rb line M9.48 5.55Q10.31 5.21 10.45 4.32L10.55 3.68Q10.69 2.79 11.59 2.79L12.41 2.79Q13.31 2.79 13.45 3.68L13.55 4.32Q13.69 5.21 14.52 5.55L14.78 5.66Q15.61 6 16.34 5.47L16.86 5.09Q17.58 4.56 18.22 5.2L18.8 5.78Q19.44 6.42 18.91 7.14L18.53 7.66Q18 8.39 18.34 9.22L18.45 9.48Q18.79 10.31 19.68 10.45L20.32 10.55Q21.21 10.69 21.21 11.59L21.21 12.41Q21.21 13.31 20.32 13.45L19.68 13.55Q18.79 13.69 18.45 14.52L18.34 14.78Q18 15.61 18.53 16.34L18.91 16.86Q19.44 17.58 18.8 18.22L18.22 18.8Q17.58 19.44 16.86 18.91L16.34 18.53Q15.61 18 14.78 18.34L14.52 18.45Q13.69 18.79 13.55 19.68L13.45 20.32Q13.31 21.21 12.41 21.21L11.59 21.21Q10.69 21.21 10.55 20.32L10.45 19.68Q10.31 18.79 9.48 18.45L9.22 18.34Q8.39 18 7.66 18.53L7.14 18.91Q6.42 19.44 5.78 18.8L5.2 18.22Q4.56 17.58 5.09 16.86L5.47 16.34Q6 15.61 5.66 14.78L5.55 14.52Q5.21 13.69 4.32 13.55L3.68 13.45Q2.79 13.31 2.79 12.41L2.79 11.59Q2.79 10.69 3.68 10.55L4.32 10.45Q5.21 10.31 5.55 9.48L5.66 9.22Q6 8.39 5.47 7.66L5.09 7.14Q4.56 6.42 5.2 5.78L5.78 5.2Q6.42 4.56 7.14 5.09L7.66 5.47Q8.39 6 9.22 5.66Z
+rb line circle 12 12 3.2
+f fill M9.48 5.55Q10.31 5.21 10.45 4.32L10.55 3.68Q10.69 2.79 11.59 2.79L12.41 2.79Q13.31 2.79 13.45 3.68L13.55 4.32Q13.69 5.21 14.52 5.55L14.78 5.66Q15.61 6 16.34 5.47L16.86 5.09Q17.58 4.56 18.22 5.2L18.8 5.78Q19.44 6.42 18.91 7.14L18.53 7.66Q18 8.39 18.34 9.22L18.45 9.48Q18.79 10.31 19.68 10.45L20.32 10.55Q21.21 10.69 21.21 11.59L21.21 12.41Q21.21 13.31 20.32 13.45L19.68 13.55Q18.79 13.69 18.45 14.52L18.34 14.78Q18 15.61 18.53 16.34L18.91 16.86Q19.44 17.58 18.8 18.22L18.22 18.8Q17.58 19.44 16.86 18.91L16.34 18.53Q15.61 18 14.78 18.34L14.52 18.45Q13.69 18.79 13.55 19.68L13.45 20.32Q13.31 21.21 12.41 21.21L11.59 21.21Q10.69 21.21 10.55 20.32L10.45 19.68Q10.31 18.79 9.48 18.45L9.22 18.34Q8.39 18 7.66 18.53L7.14 18.91Q6.42 19.44 5.78 18.8L5.2 18.22Q4.56 17.58 5.09 16.86L5.47 16.34Q6 15.61 5.66 14.78L5.55 14.52Q5.21 13.69 4.32 13.55L3.68 13.45Q2.79 13.31 2.79 12.41L2.79 11.59Q2.79 10.69 3.68 10.55L4.32 10.45Q5.21 10.31 5.55 9.48L5.66 9.22Q6 8.39 5.47 7.66L5.09 7.14Q4.56 6.42 5.2 5.78L5.78 5.2Q6.42 4.56 7.14 5.09L7.66 5.47Q8.39 6 9.22 5.66Z
+f line M9.48 5.55Q10.31 5.21 10.45 4.32L10.55 3.68Q10.69 2.79 11.59 2.79L12.41 2.79Q13.31 2.79 13.45 3.68L13.55 4.32Q13.69 5.21 14.52 5.55L14.78 5.66Q15.61 6 16.34 5.47L16.86 5.09Q17.58 4.56 18.22 5.2L18.8 5.78Q19.44 6.42 18.91 7.14L18.53 7.66Q18 8.39 18.34 9.22L18.45 9.48Q18.79 10.31 19.68 10.45L20.32 10.55Q21.21 10.69 21.21 11.59L21.21 12.41Q21.21 13.31 20.32 13.45L19.68 13.55Q18.79 13.69 18.45 14.52L18.34 14.78Q18 15.61 18.53 16.34L18.91 16.86Q19.44 17.58 18.8 18.22L18.22 18.8Q17.58 19.44 16.86 18.91L16.34 18.53Q15.61 18 14.78 18.34L14.52 18.45Q13.69 18.79 13.55 19.68L13.45 20.32Q13.31 21.21 12.41 21.21L11.59 21.21Q10.69 21.21 10.55 20.32L10.45 19.68Q10.31 18.79 9.48 18.45L9.22 18.34Q8.39 18 7.66 18.53L7.14 18.91Q6.42 19.44 5.78 18.8L5.2 18.22Q4.56 17.58 5.09 16.86L5.47 16.34Q6 15.61 5.66 14.78L5.55 14.52Q5.21 13.69 4.32 13.55L3.68 13.45Q2.79 13.31 2.79 12.41L2.79 11.59Q2.79 10.69 3.68 10.55L4.32 10.45Q5.21 10.31 5.55 9.48L5.66 9.22Q6 8.39 5.47 7.66L5.09 7.14Q4.56 6.42 5.2 5.78L5.78 5.2Q6.42 4.56 7.14 5.09L7.66 5.47Q8.39 6 9.22 5.66Z
+f cut circle 12 12 3.2
+
+# Wi-Fi off: the waves broken by a slash.
+@WifiOff
+rbf line M9.1 14.7A4.1 4.1 0 0 1 12.93 13.61
+rbf line M6.41 12.01A7.9 7.9 0 0 1 9.91 9.98M12.85 9.75A7.9 7.9 0 0 1 17.59 12.01
+rbf line M3.73 9.33A11.7 11.7 0 0 1 7.32 6.88M9.82 6.11A11.7 11.7 0 0 1 20.27 9.33
+rbf fill circle 12 17.6 1.4
+rbf line M4.6 3.6l14 16.8

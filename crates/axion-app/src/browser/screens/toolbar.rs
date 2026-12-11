@@ -55,10 +55,10 @@ pub(crate) enum Msg {
     Network,
     Circuit,
     ZoomReset,
-    /// The tab group menu's "New Tab Group with This Tab".
-    NewTabGroup,
-    /// The tab group menu: shows this group's tabs (unfolds it, selects its first tab).
-    ShowTabGroup(u32),
+    /// The tab group menu's "New Tab Group" (`true`: with the shown tab).
+    NewTabGroup(bool),
+    /// The tab group menu: shows this tab set (`None`: the tabs outside every group).
+    ShowTabSet(Option<u32>),
     /// A right click on a toolbar button at this point ("Hide Button").
     ButtonMenu(ToolbarButton, [f32; 2]),
     /// A right click on the network indicator.
@@ -167,6 +167,8 @@ pub(crate) struct State {
     /// The tab group menu.
     pub tab_count: usize,
     pub groups: Vec<Group>,
+    /// The tab set shown (`None`: the tabs outside every group).
+    pub current_set: Option<u32>,
     pub can_group: bool,
     pub metrics: Metrics,
 }
@@ -196,7 +198,8 @@ pub(crate) fn state(b: &Browser) -> State {
     s.shield_active = t.shield_active;
     s.extensions = t.extensions && !hidden(&b.config, ToolbarButton::Extensions);
     s.downloads = t.downloads.filter(|_| !hidden(&b.config, ToolbarButton::Downloads));
-    s.tab_count = b.tabs.len();
+    s.tab_count = b.tabs.set_tabs(None).len();
+    s.current_set = b.tabs.current_set();
     s.groups = if b.private_mode {
         Vec::new()
     } else {
@@ -508,16 +511,22 @@ fn sidebar_group(ui: &mut Ui<ScreenMsg>, s: &State) {
     });
     let Some(chevron) = chevron else { return };
     ui.menu_for("group-menu", &chevron, |m| {
+        // Safari: the tabs outside every group, the groups (tab sets), then new ones.
         let label = tr_n("{n} Tab", "{n} Tabs", s.tab_count);
-        m.item(&label).checked(true);
+        m.item(&label).checked(s.current_set.is_none()).on_click(ScreenMsg::Toolbar(Msg::ShowTabSet(None)));
         for g in &s.groups {
-            m.item(&g.name).on_click(ScreenMsg::Toolbar(Msg::ShowTabGroup(g.id)));
+            m.item(&g.name)
+                .checked(s.current_set == Some(g.id))
+                .on_click(ScreenMsg::Toolbar(Msg::ShowTabSet(Some(g.id))));
         }
         m.separator();
+        m.item(tr("New Tab Group")).on_click(ScreenMsg::Toolbar(Msg::NewTabGroup(false)));
         m.item(tr("New Tab Group with This Tab"))
             .enabled(s.can_group)
-            .on_click(ScreenMsg::Toolbar(Msg::NewTabGroup));
+            .on_click(ScreenMsg::Toolbar(Msg::NewTabGroup(true)));
+        m.separator();
         m.item(tr("New Window")).on_click(ScreenMsg::Run(Action::NewWindow));
+        m.item(tr("New private window")).on_click(ScreenMsg::Run(Action::NewPrivateWindow));
     });
 }
 
@@ -646,7 +655,7 @@ impl Indicators {
         use crate::network::ChipState;
         let mut n = 0;
         if let Some(zoom) = &self.zoom {
-            ui.toolbar_button("zoom", Icon::MagnifyingGlassPlus)
+            ui.toolbar_button("zoom", Icon::ZoomIn)
                 .label(zoom)
                 .tooltip(tr("Reset Zoom"))
                 .on_click(ScreenMsg::Toolbar(Msg::ZoomReset));
@@ -694,7 +703,7 @@ impl Indicators {
             n += 1;
         }
         if let Some(muted) = self.audio {
-            let icon = if muted { Icon::SpeakerX } else { Icon::SpeakerHigh };
+            let icon = if muted { Icon::Muted } else { Icon::Volume };
             let ink = if muted { ColorRole::SecondaryLabel } else { ColorRole::Accent };
             ui.toolbar_button("audio", icon)
                 .ink(ink)
@@ -801,20 +810,11 @@ impl Browser {
             Msg::Network => self.toggle_network_popover(),
             Msg::Circuit => self.toggle_circuit_popover(),
             Msg::ZoomReset => self.run(Action::ZoomReset),
-            Msg::NewTabGroup => {
-                if let Some(view) = self.active_view() {
-                    self.open_group_sheet(crate::group_sheet::GroupSheetPurpose::New(view));
-                }
+            Msg::NewTabGroup(with_tab) => {
+                let view = if with_tab { self.active_view() } else { None };
+                self.open_group_sheet(crate::group_sheet::GroupSheetPurpose::New(view));
             }
-            Msg::ShowTabGroup(id) => {
-                if let Some(group) = self.tabs.group_mut(id) {
-                    group.collapsed = false;
-                }
-                if let Some(first) = self.tabs.group_range(id).map(|r| r.start) {
-                    self.select_tab(first);
-                }
-                self.tabs_changed = true;
-            }
+            Msg::ShowTabSet(set) => self.show_tab_set(set),
             Msg::ButtonMenu(button, p) => {
                 self.open_registry_menu(MenuTarget::Toolbar(button), Vec2::new(p[0], p[1]));
             }

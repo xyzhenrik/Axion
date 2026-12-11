@@ -12,7 +12,7 @@
 //! |---|---|---|
 //! | toolbar (window buttons, sidebar and tab group menu, back/forward, Shields, the address field and its suggestions, the buttons, the overflow menu; the compact tabs) | `toolbar.rs` | E1 |
 //! | separate tab bar, and the compact bar's tabs (`tab_bar::compact`) | `tab_bar.rs` | E2 |
-//! | sidebar (header today; sections later) | `sidebar.rs` | E3 |
+//! | sidebar (header, tab sets, Saved, account row; slides with `motion.layout`) | `sidebar.rs` | E3 |
 //! | tab overview | `overview.rs` | E4 |
 //!
 //! An area file has four parts:
@@ -80,7 +80,6 @@ pub(crate) enum Msg {
     // An area's own messages (its `Msg` has no variants until the area needs one).
     Toolbar(toolbar::Msg),
     TabBar(tab_bar::Msg),
-    #[expect(dead_code, reason = "the sidebar has no messages of its own yet (E3)")]
     Sidebar(sidebar::Msg),
     #[expect(dead_code, reason = "the overview moves to the kit in E4")]
     Overview(overview::Msg),
@@ -260,13 +259,15 @@ impl Browser {
             self.kit_view = Some(view);
             let typed = text != self.toolbar_ui.address;
             self.address_changed(text);
+            // The sidebar's spring moves the old layout (laid out again inside).
+            let slid = self.sidebar_after_kit();
             let handled = !messages.is_empty() || !keys.is_empty() || typed;
             for msg in messages {
                 self.kit_message(msg);
             }
             self.kit_keys(keys);
             self.address_focus();
-            if !handled {
+            if !handled && !slid {
                 break;
             }
             self.ui.layout();
@@ -420,7 +421,7 @@ impl Browser {
                 continue;
             }
             if let Some((texture, _)) = self.favicons.get(&url) {
-                self.kit.set_image(id, texture);
+                self.kit.set_image(id, texture, false);
                 self.kit_images.1.insert(id);
             }
         }

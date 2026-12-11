@@ -1,32 +1,32 @@
 //! Renders every glyph to a PNG for judging stroke weight and optical size by eye. The sheet goes
 //! to `$AXION_ICON_SHEET` or Cargo's temporary directory; it is never committed.
 //!
-//! Top: our own glyphs, one per row in the order of `HEROES`: regular, bold and fill large on the
-//! 24-unit grid, the three at 18 px and at 36 px, then the regular next to a Phosphor neighbour.
+//! Top: the toolbar glyphs, one per row in the order of `HEROES`: regular, bold and fill large on the
+//! 24-unit grid, the three at 18 px and at 36 px, then the regular next to a neighbour.
 //! Middle: the window buttons (large, then the group at 28 px and 14 px). Bottom: every icon,
 //! one block per weight.
 
-use axion_icons::{CUSTOM_BOX, Icon, PHOSPHOR_BOX, Shape, Weight};
+use axion_icons::{CUSTOM_BOX, Icon, OUTLINE_BOX, Shape, Weight};
 use kurbo::{BezPath, PathEl};
 use tiny_skia::{Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
-/// Our own toolbar glyphs, each with a Phosphor icon it has to sit next to.
+/// The toolbar glyphs, each with an icon it has to sit next to.
 const HEROES: [(Icon, Icon); 17] = [
-    (Icon::Sidebar, Icon::SidebarSimple),
-    (Icon::ChevronLeft, Icon::CaretLeft),
-    (Icon::ChevronRight, Icon::CaretRight),
-    (Icon::ChevronDown, Icon::CaretDown),
+    (Icon::Sidebar, Icon::SquaresFour),
+    (Icon::ChevronLeft, Icon::ChevronUp),
+    (Icon::ChevronRight, Icon::ChevronUpDown),
+    (Icon::ChevronDown, Icon::Check),
     (Icon::PageMenu, Icon::List),
-    (Icon::Reader, Icon::File),
-    (Icon::Reload, Icon::ArrowClockwise),
+    (Icon::Book, Icon::File),
+    (Icon::Reload, Icon::History),
     (Icon::TabClose, Icon::X),
-    (Icon::Search, Icon::MagnifyingGlass),
+    (Icon::Search, Icon::ZoomIn),
     (Icon::Shield, Icon::ShieldCheck),
     (Icon::DownloadCircle, Icon::Globe),
-    (Icon::Share, Icon::Export),
+    (Icon::Share, Icon::DownloadSimple),
     (Icon::Plus, Icon::Minus),
     (Icon::TabOverview, Icon::Copy),
-    (Icon::PictureInPicture, Icon::Monitor),
+    (Icon::PictureInPicture, Icon::Screen),
     (Icon::GlassClear, Icon::Note),
     (Icon::GlassTinted, Icon::Gear),
 ];
@@ -68,7 +68,7 @@ fn draw(sheet: &mut Pixmap, icon: Icon, weight: Weight, [x, y, side]: [f32; 3], 
     match icon.shape(weight) {
         Shape::Fill(g) => {
             let rule = if g.even_odd { FillRule::EvenOdd } else { FillRule::Winding };
-            sheet.fill_path(&skia_path(g.d), paint, rule, at(PHOSPHOR_BOX), None);
+            sheet.fill_path(&skia_path(g.d), paint, rule, at(OUTLINE_BOX), None);
         }
         Shape::Stroke { d, width } => {
             sheet.stroke_path(&skia_path(d), paint, &stroke(width), at(CUSTOM_BOX), None);

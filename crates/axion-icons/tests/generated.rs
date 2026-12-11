@@ -1,4 +1,4 @@
-//! The checked-in `src/generated.rs` must be what the generator writes from the vendored SVGs.
+//! The checked-in `src/generated.rs` must be what the generator writes from custom.txt.
 
 use axion_icons::{Icon, Shape, Weight};
 
@@ -18,7 +18,7 @@ fn every_icon_has_a_drawing_in_every_weight() {
             match icon.shape(weight) {
                 Shape::Fill(p) => assert!(p.d.starts_with('M'), "{icon:?} {weight:?}"),
                 Shape::Stroke { d, .. } | Shape::Solid { d, .. } => {
-                    assert!(!icon.is_phosphor() && d.starts_with('M'), "{icon:?}");
+                    assert!(d.starts_with('M'), "{icon:?}");
                 }
             }
         }

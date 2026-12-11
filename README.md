@@ -442,7 +442,7 @@ the [Chromium Embedded Framework](https://bitbucket.org/chromiumembedded/cef) an
 [taffy](https://github.com/DioxusLabs/taffy), [glyphon](https://github.com/grovesNL/glyphon),
 Brave's [adblock-rust](https://github.com/brave/adblock-rust),
 [rusqlite](https://github.com/rusqlite/rusqlite) and SQLite, [hls.js](https://github.com/video-dev/hls.js)
-(Apache-2.0), the [Phosphor](https://phosphoricons.com) icons (MIT, see [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES))
+(Apache-2.0)
 and the wider Rust ecosystem.
 
 Axion's design is inspired by Apple's Safari, but it contains **no Apple assets, code or

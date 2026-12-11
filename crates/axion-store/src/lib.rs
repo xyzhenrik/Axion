@@ -117,6 +117,18 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE extensions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 1;",
     // 16: … and so is the column
     "ALTER TABLE extensions DROP COLUMN pinned;",
+    // 17: tab groups become tab sets of their own (Safari): each set remembers its selected
+    // tab, groups get a place in the sidebar's list, and pinned tabs are marked per tab (they
+    // were the first `session_pinned_tabs` tabs, a count the app kept in `meta`). Nothing is
+    // dropped: tabs keep their group, the active tab stays the active one.
+    "ALTER TABLE session_tabs ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE session_tabs ADD COLUMN set_active INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE session_groups ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+    UPDATE session_groups SET position = id;
+    UPDATE session_tabs SET pinned = 1 WHERE position <
+        COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'session_pinned_tabs'), 0);
+    UPDATE session_tabs SET set_active = active;
+    DELETE FROM meta WHERE key = 'session_pinned_tabs';",
 ];
 
 /// An installed Chrome extension (its manifest is read from `dir`).
@@ -278,8 +290,13 @@ pub struct SessionTab {
     pub title: String,
     /// Unix seconds.
     pub last_viewed: i64,
-    /// The tab group it belongs to (`SessionGroup::id`).
+    /// The tab group (a tab set of its own) it belongs to (`SessionGroup::id`); `None`: the
+    /// tabs outside every group.
     pub group: Option<u32>,
+    pub pinned: bool,
+    /// The selected tab of its set (each set remembers one; the window shows the set of the
+    /// session's active tab).
+    pub set_active: bool,
 }
 
 /// A saved tab group of the session.
@@ -289,7 +306,10 @@ pub struct SessionGroup {
     pub name: String,
     /// The colour's stable key (`blue`, `green`, …).
     pub color: String,
+    /// Folded in the old tab lists (kept so it reads back unchanged).
     pub collapsed: bool,
+    /// Its place in the sidebar's list of groups (ascending).
+    pub position: i64,
 }
 
 /// Seconds per day, for the recency buckets.
@@ -934,8 +954,9 @@ impl Store {
         tx.execute("DELETE FROM session_tabs", [])?;
         {
             let mut insert = tx.prepare(
-                "INSERT INTO session_tabs (position, url, title, active, last_viewed, group_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO session_tabs
+                 (position, url, title, active, last_viewed, group_id, pinned, set_active)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )?;
             for (i, tab) in tabs.iter().enumerate() {
                 insert.execute(params![
@@ -944,7 +965,9 @@ impl Store {
                     tab.title,
                     i == active,
                     tab.last_viewed,
-                    tab.group
+                    tab.group,
+                    tab.pinned,
+                    tab.set_active
                 ])?;
             }
         }
@@ -955,11 +978,19 @@ impl Store {
     /// The saved session's tabs and the active one's index.
     pub fn session(&self) -> Result<(Vec<SessionTab>, usize)> {
         let mut stmt = self.conn.prepare(
-            "SELECT url, title, active, last_viewed, group_id FROM session_tabs ORDER BY position",
+            "SELECT url, title, active, last_viewed, group_id, pinned, set_active
+             FROM session_tabs ORDER BY position",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok((
-                SessionTab { url: r.get(0)?, title: r.get(1)?, last_viewed: r.get(3)?, group: r.get(4)? },
+                SessionTab {
+                    url: r.get(0)?,
+                    title: r.get(1)?,
+                    last_viewed: r.get(3)?,
+                    group: r.get(4)?,
+                    pinned: r.get(5)?,
+                    set_active: r.get(6)?,
+                },
                 r.get::<_, bool>(2)?,
             ))
         })?;
@@ -980,22 +1011,31 @@ impl Store {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM session_groups", [])?;
         {
-            let mut insert = tx
-                .prepare("INSERT INTO session_groups (id, name, color, collapsed) VALUES (?1, ?2, ?3, ?4)")?;
+            let mut insert = tx.prepare(
+                "INSERT INTO session_groups (id, name, color, collapsed, position)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
             for g in groups {
-                insert.execute(params![g.id, g.name, g.color, g.collapsed])?;
+                insert.execute(params![g.id, g.name, g.color, g.collapsed, g.position])?;
             }
         }
         tx.commit()?;
         Ok(())
     }
 
-    /// The saved tab groups.
+    /// The saved tab groups, in their sidebar order.
     pub fn session_groups(&self) -> Result<Vec<SessionGroup>> {
-        let mut stmt =
-            self.conn.prepare("SELECT id, name, color, collapsed FROM session_groups ORDER BY id")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, color, collapsed, position FROM session_groups ORDER BY position, id",
+        )?;
         let rows = stmt.query_map([], |r| {
-            Ok(SessionGroup { id: r.get(0)?, name: r.get(1)?, color: r.get(2)?, collapsed: r.get(3)? })
+            Ok(SessionGroup {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                color: r.get(2)?,
+                collapsed: r.get(3)?,
+                position: r.get(4)?,
+            })
         })?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
@@ -1557,6 +1597,8 @@ mod tests {
             title: title.into(),
             last_viewed: 7,
             group: None,
+            pinned: url.ends_with("a/"),
+            set_active: url.ends_with("b/"),
         };
         let tabs = vec![tab("https://a/", "A"), tab("https://b/", "B")];
         s.save_session(&tabs, 1).unwrap();
@@ -1570,13 +1612,20 @@ mod tests {
         let mut s = store();
         assert!(s.session_groups().unwrap().is_empty());
         let groups = vec![
-            SessionGroup { id: 2, name: "Work".into(), color: "green".into(), collapsed: true },
-            SessionGroup { id: 5, name: String::new(), color: "pink".into(), collapsed: false },
+            SessionGroup { id: 5, name: String::new(), color: "pink".into(), collapsed: false, position: 0 },
+            SessionGroup { id: 2, name: "Work".into(), color: "green".into(), collapsed: true, position: 1 },
         ];
         s.save_session_groups(&groups).unwrap();
+        // In their sidebar order, not by id.
         assert_eq!(s.session_groups().unwrap(), groups);
-        let mut tab =
-            SessionTab { url: "https://a/".into(), title: "A".into(), last_viewed: 1, group: Some(2) };
+        let mut tab = SessionTab {
+            url: "https://a/".into(),
+            title: "A".into(),
+            last_viewed: 1,
+            group: Some(2),
+            pinned: false,
+            set_active: true,
+        };
         s.save_session(std::slice::from_ref(&tab), 0).unwrap();
         assert_eq!(s.session().unwrap().0[0].group, Some(2));
         tab.group = None;
@@ -1584,6 +1633,68 @@ mod tests {
         assert_eq!(s.session().unwrap().0[0].group, None);
         s.save_session_groups(&[]).unwrap();
         assert!(s.session_groups().unwrap().is_empty());
+    }
+
+    /// A profile from before tab sets (schema 16: groups were runs of tabs, pinned tabs a count
+    /// in `meta`) keeps every tab, group and pin when it is opened.
+    #[test]
+    fn tab_groups_migrate_to_tab_sets_without_loss() {
+        let conn = Connection::open_in_memory().unwrap();
+        for migration in &MIGRATIONS[..16] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 16).unwrap();
+        conn.execute_batch(
+            "INSERT INTO meta (key, value) VALUES ('session_pinned_tabs', '1');
+             INSERT INTO session_groups (id, name, color, collapsed) VALUES
+                (3, 'Trip', 'orange', 1), (1, 'Work', 'green', 0);
+             INSERT INTO session_tabs (position, url, title, active, last_viewed, group_id) VALUES
+                (0, 'https://pinned/', 'Pinned', 0, 10, NULL),
+                (1, 'https://loose/', 'Loose', 0, 11, NULL),
+                (2, 'https://work-a/', 'Work A', 0, 12, 1),
+                (3, 'https://work-b/', 'Work B', 1, 13, 1),
+                (4, 'https://trip/', 'Trip', 0, 14, 3);",
+        )
+        .unwrap();
+        let s = Store::init(conn).unwrap();
+        let (tabs, active) = s.session().unwrap();
+        let urls: Vec<&str> = tabs.iter().map(|t| t.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            ["https://pinned/", "https://loose/", "https://work-a/", "https://work-b/", "https://trip/"]
+        );
+        assert_eq!(active, 3);
+        let groups: Vec<Option<u32>> = tabs.iter().map(|t| t.group).collect();
+        assert_eq!(groups, [None, None, Some(1), Some(1), Some(3)]);
+        let pinned: Vec<bool> = tabs.iter().map(|t| t.pinned).collect();
+        assert_eq!(pinned, [true, false, false, false, false]);
+        // The active tab is its set's selected one; the other sets have none saved yet.
+        let set_active: Vec<bool> = tabs.iter().map(|t| t.set_active).collect();
+        assert_eq!(set_active, [false, false, false, true, false]);
+        assert_eq!(tabs[4].title, "Trip");
+        assert_eq!(tabs[2].last_viewed, 12);
+        let groups = s.session_groups().unwrap();
+        assert_eq!(
+            groups,
+            [
+                SessionGroup {
+                    id: 1,
+                    name: "Work".into(),
+                    color: "green".into(),
+                    collapsed: false,
+                    position: 1
+                },
+                SessionGroup {
+                    id: 3,
+                    name: "Trip".into(),
+                    color: "orange".into(),
+                    collapsed: true,
+                    position: 3
+                },
+            ]
+        );
+        // The count moved into the tabs.
+        assert_eq!(s.meta("session_pinned_tabs").unwrap(), None);
     }
 
     #[test]

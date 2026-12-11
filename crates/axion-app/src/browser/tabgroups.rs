@@ -55,6 +55,73 @@ impl Browser {
             .collect()
     }
 
+    /// Shows another tab set (Safari's tab groups, decision 4): `None` the tabs outside every
+    /// group, else a group's. Private browsing ends first (sets are the normal tabs').
+    pub(super) fn show_tab_set(&mut self, set: Option<u32>) {
+        self.show_tab_set_with(set, None);
+    }
+
+    /// [`Self::show_tab_set`], selecting `view` of the set if given.
+    pub(super) fn show_tab_set_with(&mut self, set: Option<u32>, view: Option<ViewId>) {
+        if self.private_mode && !self.private_window {
+            self.toggle_private_mode();
+        }
+        if self.private_mode {
+            return;
+        }
+        let previous = self.active_view();
+        if self.tabs.current_set() != set {
+            if let Some(index) = view.and_then(|v| self.tabs.set_tabs(set).iter().position(|t| t.view == v)) {
+                self.tabs.select_in_set(set, index);
+            }
+            if !self.tabs.switch_set(set) {
+                return;
+            }
+            tracing::info!(?set, "tab set shown");
+            if self.tabs.is_empty() {
+                // An empty group shows a fresh tab, like Safari.
+                if let Some(view) = previous {
+                    self.engine.set_focus(view, false);
+                    self.engine.set_hidden(view, true);
+                    self.mark_hidden(view);
+                }
+                let home = self.config.general.effective_homepage().to_owned();
+                if let Err(e) = self.open_tab(&home, true) {
+                    tracing::error!("opening a tab failed: {e:#}");
+                }
+            } else {
+                self.on_active_changed(previous);
+            }
+        } else if let Some(index) = view.and_then(|v| self.tabs.index_of(v)) {
+            self.select_tab(index);
+        }
+        self.tabs_changed = true;
+    }
+
+    /// The shown tab at `index` goes into another set (`None`: out of its group). The shown
+    /// set gets a fresh tab if that was its last.
+    pub(super) fn move_tab_to_set(&mut self, index: usize, set: Option<u32>) {
+        let Some(view) = self.tabs.all().get(index).map(|t| t.view) else { return };
+        let was_active = self.active_view() == Some(view);
+        if !self.tabs.set_tab_group(index, set) {
+            return;
+        }
+        if was_active {
+            self.engine.set_focus(view, false);
+            self.engine.set_hidden(view, true);
+            self.mark_hidden(view);
+        }
+        if self.tabs.is_empty() {
+            let home = self.config.general.effective_homepage().to_owned();
+            if let Err(e) = self.open_tab(&home, true) {
+                tracing::error!("opening a tab failed: {e:#}");
+            }
+        } else if was_active {
+            self.on_active_changed(None);
+        }
+        self.tabs_changed = true;
+    }
+
     /// Opens the sheet that names a tab group.
     pub(super) fn open_group_sheet(&mut self, purpose: GroupSheetPurpose) {
         let (name, color) = match purpose {
@@ -79,16 +146,23 @@ impl Browser {
                 let name = self.group_sheet.name(&self.ui);
                 let color = self.group_sheet.color();
                 self.group_sheet.close(&mut self.ui);
-                let tabs = self.group_mut(false);
                 match purpose {
-                    GroupSheetPurpose::New(view) => {
-                        if let Some(index) = tabs.index_of(view) {
-                            let id = tabs.create_group(&name, color);
-                            tabs.set_tab_group(index, Some(id));
+                    // A new group with this tab: the group comes up with the tab in it.
+                    GroupSheetPurpose::New(Some(view)) => {
+                        let id = self.group_mut(false).create_group(&name, color);
+                        if let Some(index) = self.group(false).index_of(view) {
+                            let active = self.active_view() == Some(view);
+                            self.group_mut(false).set_tab_group(index, Some(id));
+                            self.show_tab_set_with(Some(id), active.then_some(view));
                         }
                     }
+                    // A new empty group (the sidebar's button): it comes up with a fresh tab.
+                    GroupSheetPurpose::New(None) => {
+                        let id = self.group_mut(false).create_group(&name, color);
+                        self.show_tab_set(Some(id));
+                    }
                     GroupSheetPurpose::Edit(id) => {
-                        if let Some(group) = tabs.group_mut(id) {
+                        if let Some(group) = self.group_mut(false).group_mut(id) {
                             group.name = name;
                             group.color = color;
                         }
@@ -99,32 +173,30 @@ impl Browser {
         }
     }
 
-    /// Folds a tab group's tabs away, or brings them back.
+    /// A tab group's header or chip was clicked: its tabs come up (they are a set of their own).
     pub(super) fn toggle_tab_group(&mut self, id: u32) {
-        if let Some(group) = self.group_mut(false).group_mut(id) {
-            group.collapsed = !group.collapsed;
-            self.tabs_changed = true;
-        }
+        self.show_tab_set(Some(id));
     }
 
     /// Opens the context menu of a tab group's header (sidebar), flowing out of it.
     pub(super) fn open_tab_group_menu(&mut self, id: u32, node: axion_ui::taffy::NodeId, in_sidebar: bool) {
         let anchor = self.ui.frame(node);
-        self.open_group_menu_in(id, anchor, in_sidebar);
+        self.open_tab_group_menu_at(id, anchor, in_sidebar);
     }
 
-    /// Opens the context menu of a tab group's chip in the tab bar, below `anchor`.
-    pub(super) fn open_tab_group_menu_at(&mut self, id: u32, anchor: axion_compositor::Rect) {
-        self.open_group_menu_in(id, anchor, false);
-    }
-
-    fn open_group_menu_in(&mut self, id: u32, anchor: axion_compositor::Rect, in_sidebar: bool) {
+    /// [`Self::open_tab_group_menu`] at `anchor` (logical px; the kit's sidebar rows).
+    pub(super) fn open_tab_group_menu_at(
+        &mut self,
+        id: u32,
+        anchor: axion_compositor::Rect,
+        in_sidebar: bool,
+    ) {
         let Some(group) = self.group(false).group(id).cloned() else { return };
         self.close_other_menus();
         self.context_tab = None;
         self.context_group = Some(id);
         let plane = if in_sidebar {
-            self.chrome.sidebar_node()
+            self.chrome.sidebar_menu_plane()
         } else if self.config.layout.tab_bar == axion_config::TabBarStyle::Separate {
             self.chrome.tab_strip_node()
         } else {
@@ -146,15 +218,13 @@ impl Browser {
         let Some(id) = self.context_group.take() else { return };
         match command {
             GroupCommand::NewTab => {
-                let Some(end) = self.group(false).group_range(id).map(|r| r.end) else { return };
-                self.show_group(false);
-                let home = self.config.general.effective_homepage().to_owned();
-                self.open_tab_at(&home, end, true);
-                // Even with "new tabs join the group they open from" off, this one does.
-                let view = self.active_view();
-                if let Some(index) = view.and_then(|v| self.tabs.index_of(v)) {
-                    self.tabs.set_tab_group(index, Some(id));
+                self.show_tab_set(Some(id));
+                if self.tabs.current_set() != Some(id) {
+                    return;
                 }
+                let home = self.config.general.effective_homepage().to_owned();
+                let end = self.tabs.len();
+                self.open_tab_at(&home, end, true);
                 self.edit_address();
             }
             GroupCommand::Rename => self.open_group_sheet(GroupSheetPurpose::Edit(id)),
@@ -163,11 +233,44 @@ impl Browser {
                     group.color = color;
                 }
             }
-            GroupCommand::Ungroup => self.group_mut(false).ungroup(id),
-            GroupCommand::Close => {
-                for view in self.group(false).group_views(id) {
-                    self.close_tab_in(false, view);
+            // The group goes; its tabs join the tabs outside every group.
+            GroupCommand::Ungroup => {
+                let shown = self.group(false).current_set() == Some(id);
+                let previous = self.active_view();
+                self.group_mut(false).ungroup(id);
+                if shown && !self.private_mode {
+                    self.on_active_changed(previous.filter(|&v| self.active_view() != Some(v)));
                 }
+            }
+            // The group and its tabs go.
+            GroupCommand::Close => self.delete_tab_group(id),
+        }
+        self.tabs_changed = true;
+    }
+
+    /// Deletes a group and closes its tabs; the window shows the tabs outside every group if
+    /// it showed this one.
+    pub(super) fn delete_tab_group(&mut self, id: u32) {
+        let shown = self.group(false).current_set() == Some(id) && !self.private_mode;
+        let tabs = self.group_mut(false).remove_group(id);
+        for tab in tabs {
+            if self.pip_view() == Some(tab.view) {
+                self.end_pip(tab.view, None, false);
+            }
+            if self.now_playing == Some(tab.view) {
+                self.now_playing = None;
+            }
+            self.engine.close_view(tab.view);
+        }
+        if shown {
+            if self.tabs.is_empty() {
+                let home = self.config.general.effective_homepage().to_owned();
+                if let Err(e) = self.open_tab(&home, true) {
+                    tracing::error!("opening a tab failed: {e:#}");
+                }
+            } else {
+                // The deleted set's tab went with its view: nothing to hide.
+                self.on_active_changed(None);
             }
         }
         self.tabs_changed = true;
@@ -303,10 +406,8 @@ impl Browser {
         self.tab_search.close(&mut self.ui);
         match result.kind {
             ResultKind::Tab { view, private } => {
-                if let Some(index) = self.group(private).index_of(view) {
-                    self.show_group(private);
-                    self.select_tab(index);
-                }
+                self.show_group(private);
+                self.show_view(view);
             }
             ResultKind::Closed | ResultKind::History => {
                 if result.kind == ResultKind::Closed {
@@ -332,37 +433,95 @@ impl Browser {
 
     // ---- session ----
 
-    /// The saved groups for the session.
+    /// The saved groups for the session, in the sidebar's order.
     pub(super) fn session_groups(tabs: &Tabs) -> Vec<axion_store::SessionGroup> {
         tabs.groups()
             .iter()
-            .map(|g| axion_store::SessionGroup {
+            .enumerate()
+            .map(|(i, g)| axion_store::SessionGroup {
                 id: g.id,
                 name: g.name.clone(),
                 color: g.color.key().to_owned(),
                 collapsed: g.collapsed,
+                position: i as i64,
             })
             .collect()
     }
 
-    /// Brings back the saved groups that still have tabs.
-    pub(super) fn restore_groups(&mut self, saved: Vec<axion_store::SessionGroup>) {
-        for g in saved {
-            if self.tabs.all().iter().any(|t| t.group == Some(g.id)) {
-                self.tabs.restore_group(crate::tabs::TabGroup {
-                    id: g.id,
-                    name: g.name,
-                    color: GroupColor::from_key(&g.color).unwrap_or(GroupColor::Blue),
-                    collapsed: g.collapsed,
+    /// The saved tabs of every set (the tabs outside every group first, then each group's)
+    /// and the index of the shown set's selected tab.
+    pub(super) fn session_tabs(tabs: &Tabs) -> (Vec<axion_store::SessionTab>, usize) {
+        let shown = tabs.current_set();
+        let sets = std::iter::once(None).chain(tabs.groups().iter().map(|g| Some(g.id)));
+        let mut out = Vec::new();
+        let mut active = 0;
+        for set in sets {
+            let selected = tabs.set_active_index(set);
+            for (i, t) in tabs.set_tabs(set).iter().enumerate() {
+                if set == shown && i == selected {
+                    active = out.len();
+                }
+                out.push(axion_store::SessionTab {
+                    url: t.url.clone(),
+                    title: t.title.clone(),
+                    last_viewed: t.last_viewed,
+                    group: set,
+                    pinned: t.pinned,
+                    set_active: i == selected,
                 });
             }
         }
-        // Tabs of a group that was not saved (or dropped) are ungrouped.
-        let known: Vec<u32> = self.tabs.groups().iter().map(|g| g.id).collect();
-        for tab in self.tabs.all_mut() {
-            if tab.group.is_some_and(|g| !known.contains(&g)) {
-                tab.group = None;
-            }
+        (out, active)
+    }
+
+    /// Brings back the saved groups (all of them: a group lives on without tabs).
+    pub(super) fn restore_groups(&mut self, saved: Vec<axion_store::SessionGroup>) {
+        for g in saved {
+            self.tabs.restore_group(crate::tabs::TabGroup {
+                id: g.id,
+                name: g.name,
+                color: GroupColor::from_key(&g.color).unwrap_or(GroupColor::Blue),
+                collapsed: g.collapsed,
+            });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tabs::Tab;
+
+    /// Every tab set goes into the session with its group, pins and selected tab; the active
+    /// tab is the shown set's.
+    #[test]
+    fn the_session_keeps_every_tab_set() {
+        let mut tabs = Tabs::default();
+        let mut pinned = Tab::new(ViewId(1), "https://pinned.example");
+        pinned.pinned = true;
+        tabs.insert(pinned, true);
+        tabs.insert(Tab::new(ViewId(2), "https://loose.example"), true);
+        let work = tabs.create_group("Work", GroupColor::Green);
+        let trip = tabs.create_group("Trip", GroupColor::Orange);
+        tabs.push_to_set(Some(work), Tab::new(ViewId(3), "https://a.example"), false);
+        tabs.push_to_set(Some(work), Tab::new(ViewId(4), "https://b.example"), true);
+        tabs.switch_set(Some(trip));
+        tabs.insert(Tab::new(ViewId(5), "https://trip.example"), true);
+        let (saved, active) = Browser::session_tabs(&tabs);
+        let rows: Vec<(&str, Option<u32>, bool, bool)> =
+            saved.iter().map(|t| (t.url.as_str(), t.group, t.pinned, t.set_active)).collect();
+        assert_eq!(
+            rows,
+            [
+                ("https://pinned.example", None, true, false),
+                ("https://loose.example", None, false, true),
+                ("https://a.example", Some(work), false, false),
+                ("https://b.example", Some(work), false, true),
+                ("https://trip.example", Some(trip), false, true),
+            ]
+        );
+        assert_eq!(active, 4, "the shown set's selected tab");
+        let groups = Browser::session_groups(&tabs);
+        assert_eq!(groups.iter().map(|g| (g.id, g.position)).collect::<Vec<_>>(), [(work, 0), (trip, 1)]);
     }
 }
