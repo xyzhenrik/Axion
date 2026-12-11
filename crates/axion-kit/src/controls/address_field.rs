@@ -390,7 +390,7 @@ impl<M> AddressField<'_, M> {
                 left += 1;
             }
             if !url.is_empty() {
-                cell(ui, "page-menu", Icon::Note, self.on_page_menu.take());
+                cell(ui, "page-menu", Icon::PageMenu, self.on_page_menu.take());
                 left += 1;
             }
             if self.distractions_hidden {

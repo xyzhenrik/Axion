@@ -188,7 +188,7 @@ impl Category {
             Category::Account => Icon::Person,
             Category::General => Icon::Settings,
             Category::Appearance => Icon::Sidebar,
-            Category::Tabs => Icon::TabGroup,
+            Category::Tabs => Icon::TabOverview,
             Category::Media => Icon::Media,
             Category::Reading => Icon::TextSize,
             Category::Keyboard => Icon::Menu,
