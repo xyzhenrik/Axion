@@ -798,6 +798,8 @@ tokens! {
         title_height: f32 = 28.0,
         title_padding_x: f32 = 8.0,
         favicon_size: f32 = 16.0,
+        /// Corner radius of the 16 pt favicon; larger placeholder icons keep the same proportion.
+        favicon_radius: f32 = 3.5,
         favicon_gap: f32 = 6.0,
         close_size: f32 = 18.0,
         close_glyph: f32 = 10.0,

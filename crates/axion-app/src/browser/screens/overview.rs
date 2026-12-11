@@ -406,7 +406,7 @@ fn card(
                         .width(t.favicon_size)
                         .height(t.favicon_size)
                         .shrink(0.0)
-                        .corner(Corner::Radius(t.favicon_size * 0.2));
+                        .corner(Corner::Radius(t.favicon_radius));
                     let n = img.node();
                     img.ui().paint(n, PaintOp::Image { id: icon, opacity: 1.0 });
                 }
@@ -477,10 +477,11 @@ fn card(
 /// A card without a picture: the site's icon (or a globe) in the middle of the page colour.
 fn placeholder(ui: &mut Ui<ScreenMsg>, thumb: axion_kit::NodeId, c: &Card, t: &axion_config::Overview) {
     let size = t.placeholder_icon;
+    let icon_radius = size * t.favicon_radius / t.favicon_size;
     ui.with_parent(thumb, |ui| {
         ui.row("placeholder", |ui| match c.icon {
             Some(id) => {
-                let mut img = ui.element("icon").width(size).height(size).corner(Corner::Radius(size * 0.2));
+                let mut img = ui.element("icon").width(size).height(size).corner(Corner::Radius(icon_radius));
                 let n = img.node();
                 img.ui().paint(n, PaintOp::Image { id, opacity: 1.0 });
             }
@@ -600,12 +601,13 @@ fn ghost_card(
     let image =
         s.cards.iter().chain(s.others.iter().flat_map(|o| &o.cards)).find(|c| Some(c.view) == s.focus);
     let image = if s.from_plus { None } else { image.and_then(|c| c.image) };
+    let ghost_radius = t.card_radius * k.min(1.0);
     ui.column("overview-ghost", |ui| {
         let mut b = ui
             .element("page")
             .width(rect.size.x)
             .height(rect.size.y)
-            .corner(Corner::Radius(t.card_radius * k.min(1.0)));
+            .corner(Corner::Radius(ghost_radius));
         let n = b.node();
         let ui = b.ui();
         // Placed inside the overview (`at` would float above its clip, in window pt).
