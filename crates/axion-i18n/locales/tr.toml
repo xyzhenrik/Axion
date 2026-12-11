@@ -188,7 +188,6 @@
 "Mute Tab" = "Sekmeyi Sessize Al"
 "Network connection" = "Ağ bağlantısı"
 "New Tab" = "Yeni Sekme"
-"Page Menu" = "Sayfa Menüsü"
 "Passwords" = "Parolalar"
 "Playlist" = "Playlist"
 "Private" = "Özel"
@@ -201,7 +200,6 @@
 "Shields" = "Shields"
 "Show Sidebar" = "Kenar Çubuğunu Göster"
 "Show Tab Overview" = "Sekme Genel Bakışını Göster"
-"Stop Loading" = "Yüklemeyi Durdur"
 "Tabs" = "Sekmeler"
 "Today" = "Bugün"
 "Tor circuit for this site" = "Bu site için Tor devresi"
@@ -1392,7 +1390,6 @@
 "Using {name} for this session" = "Bu oturum için {name} kullanılıyor"
 
 # crates/axion-app/src/chrome.rs
-"Session" = "Oturum"
 
 # crates/axion-app/src/context_registry.rs
 "Add Page to Playlist" = "Sayfayı Playlist'e Ekle"
@@ -1520,7 +1517,6 @@
 "{host} says" = ""
 
 # crates/axion-app/src/chrome.rs
-"Site Information" = ""
 
 # crates/axion-app/src/filechooser.rs
 "Choose File" = ""

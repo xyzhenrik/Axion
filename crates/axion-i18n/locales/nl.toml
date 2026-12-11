@@ -188,7 +188,6 @@
 "Mute Tab" = "Tabblad dempen"
 "Network connection" = "Netwerkverbinding"
 "New Tab" = "Nieuw tabblad"
-"Page Menu" = "Paginamenu"
 "Passwords" = "Wachtwoorden"
 "Playlist" = "Afspeellijst"
 "Private" = "Privé"
@@ -201,7 +200,6 @@
 "Shields" = "Shields"
 "Show Sidebar" = "Zijbalk tonen"
 "Show Tab Overview" = "Tabbladoverzicht tonen"
-"Stop Loading" = "Laden stoppen"
 "Tabs" = "Tabbladen"
 "Today" = "Vandaag"
 "Tor circuit for this site" = "Tor-circuit voor deze site"
@@ -1392,7 +1390,6 @@
 "Using {name} for this session" = "{name} gebruiken voor deze sessie"
 
 # crates/axion-app/src/chrome.rs
-"Session" = "Sessie"
 
 # crates/axion-app/src/context_registry.rs
 "Add Page to Playlist" = "Pagina toevoegen aan afspeellijst"
@@ -1520,7 +1517,6 @@
 "{host} says" = ""
 
 # crates/axion-app/src/chrome.rs
-"Site Information" = ""
 
 # crates/axion-app/src/filechooser.rs
 "Choose File" = ""

@@ -656,7 +656,7 @@ impl Indicators {
                 ChipState::Connecting => (Icon::Network, ColorRole::Accent.into()),
                 ChipState::Up => (Icon::Network, Ink::Rgba(shield_green())),
             };
-            let r = ui.toolbar_button("network", icon).ink(ink).tooltip(tr("Network")).response();
+            let r = ui.toolbar_button("network", icon).ink(ink).tooltip(tr("Network connection")).response();
             if r.clicked() {
                 ui.send(ScreenMsg::Toolbar(Msg::Network));
             }
@@ -667,7 +667,7 @@ impl Indicators {
         }
         if self.circuit {
             ui.toolbar_button("circuit", Icon::Route)
-                .tooltip(tr("Tor Circuit"))
+                .tooltip(tr("Tor circuit for this site"))
                 .on_click(ScreenMsg::Toolbar(Msg::Circuit));
             n += 1;
         }
@@ -686,7 +686,7 @@ impl Indicators {
         if let Some((icon, color)) = self.capture {
             ui.toolbar_button("capture", icon)
                 .ink(Ink::Rgba(color))
-                .tooltip(tr("Recording"))
+                .tooltip(tr("Recording: Stop…"))
                 .on_click(ScreenMsg::Toolbar(Msg::Capture));
             n += 1;
         }

@@ -188,7 +188,6 @@
 "Mute Tab" = "将标签页静音"
 "Network connection" = "网络连接"
 "New Tab" = "新建标签页"
-"Page Menu" = "页面菜单"
 "Passwords" = "密码"
 "Playlist" = "播放列表"
 "Private" = "隐私"
@@ -201,7 +200,6 @@
 "Shields" = "Shields"
 "Show Sidebar" = "显示边栏"
 "Show Tab Overview" = "显示标签页概览"
-"Stop Loading" = "停止加载"
 "Tabs" = "标签页"
 "Today" = "今天"
 "Tor circuit for this site" = "此网站的 Tor 线路"
@@ -1392,7 +1390,6 @@
 "Using {name} for this session" = "本次会话使用 {name}"
 
 # crates/axion-app/src/chrome.rs
-"Session" = "会话"
 
 # crates/axion-app/src/context_registry.rs
 "Add Page to Playlist" = "将页面添加到播放列表"
@@ -1520,7 +1517,6 @@
 "{host} says" = ""
 
 # crates/axion-app/src/chrome.rs
-"Site Information" = ""
 
 # crates/axion-app/src/filechooser.rs
 "Choose File" = ""

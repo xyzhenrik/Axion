@@ -137,6 +137,7 @@ impl<M> Widget<M> for SearchField<'_, M> {
         });
         let area = editor::text_area(ui, node);
         let cfg = FieldConfig {
+            vertical_to_app: false,
             secure: false,
             role: field_text_role(self.size),
             select_all_on_click: false,

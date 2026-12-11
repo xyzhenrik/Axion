@@ -188,7 +188,6 @@
 "Mute Tab" = "タブをミュート"
 "Network connection" = "ネットワーク接続"
 "New Tab" = "新規タブ"
-"Page Menu" = "ページメニュー"
 "Passwords" = "パスワード"
 "Playlist" = "プレイリスト"
 "Private" = "プライベート"
@@ -201,7 +200,6 @@
 "Shields" = "Shields"
 "Show Sidebar" = "サイドバーを表示"
 "Show Tab Overview" = "タブ一覧を表示"
-"Stop Loading" = "読み込みを停止"
 "Tabs" = "タブ"
 "Today" = "今日"
 "Tor circuit for this site" = "このサイトの Tor 回線"
@@ -1392,7 +1390,6 @@
 "Using {name} for this session" = "このセッションでは {name} を使用中"
 
 # crates/axion-app/src/chrome.rs
-"Session" = "セッション"
 
 # crates/axion-app/src/context_registry.rs
 "Add Page to Playlist" = "ページをプレイリストに追加"
@@ -1520,7 +1517,6 @@
 "{host} says" = ""
 
 # crates/axion-app/src/chrome.rs
-"Site Information" = ""
 
 # crates/axion-app/src/filechooser.rs
 "Choose File" = ""

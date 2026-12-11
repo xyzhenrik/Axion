@@ -512,6 +512,8 @@ pub(crate) struct FieldConfig {
     pub idle_align: TextAlign,
     /// What a secure field shows per character (`controls.text_field.secure_bullet`).
     pub bullet: char,
+    /// Plain Up and Down are not the field's (they move the app's suggestions).
+    pub vertical_to_app: bool,
 }
 
 /// What happened in a field this build.
@@ -663,12 +665,18 @@ pub(crate) fn field<M>(
 
     let keys = EDIT_KEYS.with(|k| k.borrow().clone());
     for chord in &events.keys {
+        // The address field leaves plain Up and Down to the app (its suggestions list).
+        let plain = chord.modifiers == axion_config::Modifiers::default();
+        if cfg.vertical_to_app
+            && plain
+            && matches!(&chord.key, axion_config::Key::Named(n) if n == "Up" || n == "Down")
+        {
+            continue;
+        }
         let Some((action, select)) = keys.action(chord) else {
             // Typed characters reach the field as text: keep them from the app's shortcuts.
-            // Up and Down are left to the app (a suggestions list under the field).
             let m = chord.modifiers;
-            let vertical = matches!(&chord.key, axion_config::Key::Named(n) if n == "Up" || n == "Down");
-            if !(m.ctrl || m.alt || m.logo || vertical) {
+            if !(m.ctrl || m.alt || m.logo) {
                 ui.consume_key(chord);
             }
             continue;
@@ -1236,6 +1244,7 @@ mod tests {
     #[test]
     fn secure_text_shows_bullets_and_maps_the_caret() {
         let cfg = FieldConfig {
+            vertical_to_app: false,
             secure: true,
             role: TextRole::Body,
             select_all_on_click: false,

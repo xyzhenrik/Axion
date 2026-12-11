@@ -188,7 +188,6 @@
 "Mute Tab" = "Silenciar pestaña"
 "Network connection" = "Conexión de red"
 "New Tab" = "Nueva pestaña"
-"Page Menu" = "Menú de la página"
 "Passwords" = "Contraseñas"
 "Playlist" = "Playlist"
 "Private" = "Privada"
@@ -201,7 +200,6 @@
 "Shields" = "Shields"
 "Show Sidebar" = "Mostrar barra lateral"
 "Show Tab Overview" = "Mostrar vista general de pestañas"
-"Stop Loading" = "Detener carga"
 "Tabs" = "Pestañas"
 "Today" = "Hoy"
 "Tor circuit for this site" = "Circuito Tor para este sitio"
@@ -1392,7 +1390,6 @@
 "Using {name} for this session" = "Usando {name} en esta sesión"
 
 # crates/axion-app/src/chrome.rs
-"Session" = "Sesión"
 
 # crates/axion-app/src/context_registry.rs
 "Add Page to Playlist" = "Añadir página a la playlist"
@@ -1520,7 +1517,6 @@
 "{host} says" = ""
 
 # crates/axion-app/src/chrome.rs
-"Site Information" = ""
 
 # crates/axion-app/src/filechooser.rs
 "Choose File" = ""

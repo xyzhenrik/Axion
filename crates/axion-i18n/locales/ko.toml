@@ -188,7 +188,6 @@
 "Mute Tab" = "탭 음소거"
 "Network connection" = "네트워크 연결"
 "New Tab" = "새 탭"
-"Page Menu" = "페이지 메뉴"
 "Passwords" = "암호"
 "Playlist" = "재생목록"
 "Private" = "프라이빗"
@@ -201,7 +200,6 @@
 "Shields" = "Shields"
 "Show Sidebar" = "사이드바 보기"
 "Show Tab Overview" = "탭 개요 보기"
-"Stop Loading" = "로딩 중지"
 "Tabs" = "탭"
 "Today" = "오늘"
 "Tor circuit for this site" = "이 사이트의 Tor 회로"
@@ -1392,7 +1390,6 @@
 "Using {name} for this session" = "이 세션에 {name} 사용 중"
 
 # crates/axion-app/src/chrome.rs
-"Session" = "세션"
 
 # crates/axion-app/src/context_registry.rs
 "Add Page to Playlist" = "페이지를 재생목록에 추가"
@@ -1520,7 +1517,6 @@
 "{host} says" = ""
 
 # crates/axion-app/src/chrome.rs
-"Site Information" = ""
 
 # crates/axion-app/src/filechooser.rs
 "Choose File" = ""

@@ -510,7 +510,7 @@ fn tab_widget(
                 .clip()
                 .horizontal()
                 .align(axion_kit::Align::Center)
-                .children(|ui| drop(ui.label(&tab.title).shrink(0.0)));
+                .children(|ui| title(ui, &tab.title));
         }
         if let Some(color) = tab.recording.filter(|_| !tab.pinned) {
             ui.element("rec-gap").width(t.favicon_gap).height(0.0);
@@ -568,6 +568,11 @@ fn tab_events(
         ui.send(ScreenMsg::TabBar(Msg::Menu(tab.view, frame(r))));
     }
     let _ = s;
+}
+
+/// A tab's title at its natural width (its box clips it).
+fn title(ui: &mut Ui<ScreenMsg>, text: &str) {
+    ui.label(text).shrink(0.0);
 }
 
 /// The hover close button at a tab's left edge.
@@ -674,8 +679,7 @@ pub(crate) fn compact(ui: &mut Ui<ScreenMsg>, s: &State, address: &mut Address, 
     let quiet_before = quiet_neighbours(ui, s, "toolbar/content/tabs-before");
     let quiet_after = quiet_neighbours(ui, s, "toolbar/content/tabs-after");
     ui.row("tabs-before", |ui| {
-        for k in first..active {
-            let tab = &s.tabs[k];
+        for (k, tab) in s.tabs.iter().enumerate().take(active).skip(first) {
             let w = if tab.pinned { height } else { each };
             tab_widget(ui, s, tab, w, height, titles, k > first && quiet_before[k], None, None);
         }
@@ -690,8 +694,7 @@ pub(crate) fn compact(ui: &mut Ui<ScreenMsg>, s: &State, address: &mut Address, 
         ui.element("after-gap").width(t.compact_gap).height(0.0);
     }
     ui.row("tabs-after", |ui| {
-        for k in active + 1..=last {
-            let tab = &s.tabs[k];
+        for (k, tab) in s.tabs.iter().enumerate().take(last + 1).skip(active + 1) {
             let w = if tab.pinned { height } else { each };
             tab_widget(ui, s, tab, w, height, titles, k > active + 1 && quiet_after[k], None, None);
         }

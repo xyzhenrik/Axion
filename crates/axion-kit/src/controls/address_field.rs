@@ -285,6 +285,7 @@ impl<M> Widget<M> for AddressField<'_, M> {
             let right = if edited { 0.5 * (height - tokens.search.clear_size) } else { addr.padding_x };
             editor::padding_x(ui, node, 0.0, right);
             let cfg = FieldConfig {
+                vertical_to_app: true,
                 secure: false,
                 role: TextRole::Body,
                 select_all_on_click: true,

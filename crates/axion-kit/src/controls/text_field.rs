@@ -146,6 +146,7 @@ impl<M> Widget<M> for TextField<'_, M> {
 
         let area = editor::text_area(ui, node);
         let cfg = FieldConfig {
+            vertical_to_app: false,
             secure: self.secure,
             role: field_text_role(self.size),
             select_all_on_click: false,

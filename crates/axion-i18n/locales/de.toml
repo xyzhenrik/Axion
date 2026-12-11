@@ -86,7 +86,6 @@
 "New Tab" = "Neuer Tab"
 "New Window" = "Neues Fenster"
 "New window" = "Neues Fenster"
-"Page Menu" = "Seitenmenü"
 "Passwords" = "Passwörter"
 "Playlist" = "Playlist"
 "Private" = "Privat"
@@ -97,7 +96,6 @@
 "Shields" = "Shields"
 "Show Sidebar" = "Seitenleiste einblenden"
 "Show Tab Overview" = "Tab-Übersicht einblenden"
-"Stop Loading" = "Laden abbrechen"
 "Tabs" = "Tabs"
 "Today" = "Heute"
 "{n} Tab" = "{n} Tab"
@@ -1350,7 +1348,6 @@
 "fetching the list of relays" = "lade die Knotenliste"
 "loading relays" = "lade Knoten"
 "{country} ({role})" = "{country} ({role})"
-"Session" = "Sitzung"
 "Use {name} for this session" = "Sitzung über {name}"
 "Stop using {name} for this session" = "Sitzung nicht mehr über {name}"
 "Session route: every tab goes through {name} until you switch it off. Site routes are set aside meanwhile." = "Sitzungsroute: Jeder Tab läuft über {name}, bis du sie ausschaltest. Routen pro Seite ruhen in der Zwischenzeit."
@@ -1536,7 +1533,6 @@
 # crates/axion-app/src/chrome.rs
 
 # Player menus, tab volume
-"Tab Volume" = "Tab-Lautstärke"
 "Quality" = "Qualität"
 "Audio" = "Ton"
 
@@ -1573,7 +1569,6 @@
 "{host} says" = "{host} meldet"
 
 # crates/axion-app/src/chrome.rs
-"Site Information" = "Website-Informationen"
 
 # crates/axion-app/src/filechooser.rs
 "Choose File" = "Datei wählen"
@@ -1876,3 +1871,8 @@
 "Tab closed" = "Tab geschlossen"
 "You have {seconds} seconds to undo this." = "Du hast {seconds} Sekunden, um das zu widerrufen."
 "{count} tabs closed" = "{count} Tabs geschlossen"
+"More Toolbar Items" = "Weitere Symbolleistenobjekte"
+"New Tab Group with This Tab" = "Neue Tabgruppe mit diesem Tab"
+"Not Secure" = "Nicht sicher"
+"Search or enter website name" = "Website-Namen suchen oder eingeben"
+"Tab Groups" = "Tabgruppen"

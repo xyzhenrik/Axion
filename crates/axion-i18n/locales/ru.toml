@@ -188,7 +188,6 @@
 "Mute Tab" = "Отключить звук вкладки"
 "Network connection" = "Сетевое подключение"
 "New Tab" = "Новая вкладка"
-"Page Menu" = "Меню страницы"
 "Passwords" = "Пароли"
 "Playlist" = "Плейлист"
 "Private" = "Приватная"
@@ -201,7 +200,6 @@
 "Shields" = "Shields"
 "Show Sidebar" = "Показать боковую панель"
 "Show Tab Overview" = "Показать обзор вкладок"
-"Stop Loading" = "Остановить загрузку"
 "Tabs" = "Вкладки"
 "Today" = "Сегодня"
 "Tor circuit for this site" = "Цепочка Tor для этого сайта"
@@ -1392,7 +1390,6 @@
 "Using {name} for this session" = "Используется {name} для этого сеанса"
 
 # crates/axion-app/src/chrome.rs
-"Session" = "Сеанс"
 
 # crates/axion-app/src/context_registry.rs
 "Add Page to Playlist" = "Добавить страницу в плейлист"
@@ -1520,7 +1517,6 @@
 "{host} says" = ""
 
 # crates/axion-app/src/chrome.rs
-"Site Information" = ""
 
 # crates/axion-app/src/filechooser.rs
 "Choose File" = ""
