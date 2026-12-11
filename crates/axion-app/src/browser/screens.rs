@@ -58,6 +58,7 @@
 pub(crate) mod downloads;
 pub(crate) mod dialogs;
 pub(crate) mod menus;
+pub(crate) mod permission;
 pub(crate) mod overview;
 pub(crate) mod popovers;
 mod sidebar;
@@ -92,6 +93,7 @@ pub(crate) enum Msg {
     Overview(overview::Msg),
     Menu(menus::Msg),
     Dialog(dialogs::Msg),
+    Permission(permission::Msg),
 }
 
 /// A plain Escape.
@@ -121,6 +123,7 @@ pub(crate) struct View {
     pub popovers: popovers::State,
     pub downloads: downloads::State,
     pub menus: menus::State,
+    pub permission: permission::State,
     pub dialog: dialogs::State,
     /// `Favicons::generation`: the site icons the screens show changed.
     pub icons: u64,
@@ -141,6 +144,7 @@ impl View {
             popovers: popovers::state(b),
             downloads: downloads::state(b),
             menus: menus::state(b),
+            permission: permission::state(b),
             dialog: dialogs::state(b),
             icons: b.favicons.generation(),
         }
@@ -158,6 +162,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     popovers::view(ui, &view.popovers, &view.window);
     downloads::view(ui, &view.downloads, &view.window);
     dialogs::view(ui, &mut view.dialog, &view.window);
+    permission::view(ui, &view.permission, &view.window);
     // Last: menus open over everything, sheets included.
     menus::view(ui, &view.menus, &view.window);
 }
@@ -323,6 +328,7 @@ impl Browser {
             Msg::Popover(m) => self.popover_message(m),
             Msg::Downloads(m) => self.downloads_message(m),
             Msg::Menu(m) => self.menus_message(m),
+            Msg::Permission(m) => self.permission_message(m),
             Msg::Dialog(m) => self.dialog_message(m),
         }
     }
@@ -466,6 +472,9 @@ impl Browser {
             .collect();
         if view.popovers.open.is_some() {
             popovers::register_images(self);
+        }
+        if view.permission.prompt.as_ref().is_some_and(|p| p.picker.is_some()) {
+            permission::register_images(self);
         }
         for url in urls {
             let id = favicon_image_id(&url);
@@ -717,6 +726,7 @@ mod tests {
                 popovers: popovers::State::default(),
                 downloads: downloads::State::default(),
                 menus: menus::State::default(),
+                permission: permission::State::default(),
                 dialog: dialogs::State::default(),
                 icons: 0,
             }

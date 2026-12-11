@@ -991,7 +991,7 @@ impl Browser {
         let reading = reading::ReadingUi::build(&profile, &config);
         // The popup's card first: the extensions list is drawn above it.
         let ext_popup_card = ExtensionPopupCard::build(&mut ui, chrome.bar_node());
-        let permissions = permissions::PermissionsUi::build(&mut ui, chrome.bar_node(), store.as_ref());
+        let permissions = permissions::PermissionsUi::build(store.as_ref());
         let toast = Toast::build(&mut ui, chrome.bar_node());
         let find = FindBar::build(&mut ui, chrome.bar_node());
         let palette = CommandPalette::build(&mut ui, chrome.bar_node());
@@ -3850,7 +3850,7 @@ impl Browser {
         self.close_popovers();
         self.close_downloads_popover();
         self.close_popover(PopoverKind::Extensions);
-        self.permissions.capture.close(&mut self.ui);
+        self.permissions.capture.close();
         self.end_address_editing();
         self.passwords.hide_prompt(None, false);
         if self.settings.is_open() {
@@ -4281,19 +4281,6 @@ impl Browser {
                 UiEvent::Clicked { action, .. } if self.toast.owns(action) => self.toast_primary(),
                 UiEvent::Clicked { action, .. } if self.toast.owns_secondary(action) => {
                     self.toast_secondary()
-                }
-                UiEvent::Clicked { action, .. }
-                    if self.permissions.prompt.is_picker()
-                        && self.permissions.prompt.picker_click(&mut self.ui, action) => {}
-                UiEvent::Clicked { action, .. } if self.permissions.prompt.action(action).is_some() => {
-                    if let Some(choice) = self.permissions.prompt.action(action) {
-                        self.answer_permission_prompt(choice);
-                    }
-                }
-                UiEvent::Clicked { action, .. } if self.permissions.capture.action(action).is_some() => {
-                    if let Some(action) = self.permissions.capture.action(action) {
-                        self.capture_action(action);
-                    }
                 }
                 UiEvent::Clicked { action, .. } if self.circuit_popover.action(action).is_some() => {
                     if let Some(action) = self.circuit_popover.action(action) {
@@ -6762,9 +6749,6 @@ impl Browser {
         {
             return;
         }
-        if pressed && self.permissions_press(p) {
-            return;
-        }
         if pressed && self.palette.is_open() && !self.palette.contains(&self.ui, p) {
             self.close_palette();
             return;
@@ -8349,7 +8333,7 @@ impl Browser {
         let address = self.address_frame();
         self.passwords.update(&mut self.ui, &self.config, address);
         self.update_list_sheets();
-        self.update_permissions(address);
+        self.update_permissions();
         self.update_player(dt);
         self.update_playlist_buttons();
         self.update_reading();

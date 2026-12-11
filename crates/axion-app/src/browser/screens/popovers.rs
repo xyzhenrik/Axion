@@ -161,7 +161,7 @@ pub(crate) enum Msg {
 
 /// The toolbar paths a button named `name` may have (in a capsule, in the address field,
 /// alone), in the order they are looked up.
-fn button_paths(name: &str) -> [String; 4] {
+pub(crate) fn button_paths(name: &str) -> [String; 4] {
     [
         format!("toolbar/content/{name}"),
         format!("toolbar/content/actions/{name}"),
