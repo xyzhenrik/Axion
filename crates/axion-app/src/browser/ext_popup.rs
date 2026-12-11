@@ -112,10 +112,8 @@ impl Browser {
             return;
         }
         // The popups of other overlays give way.
-        self.extensions_popover.close(&mut self.ui);
-        self.shields_popover.close(&mut self.ui);
         self.close_downloads_popover();
-        self.menu.close(&mut self.ui);
+        self.close_popovers();
         // The page starts as large as a popup may get (so what depends on the window lays out
         // fully); it is measured and shrunk to its content from there.
         let config = &self.config.extensions;
@@ -181,6 +179,7 @@ impl Browser {
     pub(super) fn ext_popup_tick(&mut self) {
         let window = self.logical_size();
         let gap = ExtensionPopupCard::gap(&self.config);
+        let list = self.popover_frame(super::screens::popovers::Kind::Extensions);
         let Some(popup) = self.ext_popup.as_mut() else { return };
         let config = &self.config.extensions;
         // A tab switch leaves the popup behind.
@@ -209,7 +208,6 @@ impl Browser {
         let Some(size) = popup.size else { return };
         // Beside the extensions list when that is open, never under it.
         let natural = ExtensionPopupCard::natural(popup.anchor, window, size, gap);
-        let list = self.extensions_popover.target_frame();
         let placed = crate::extension_popup::place_clear(natural, list, window);
         self.ext_popup_card.follow(&mut self.ui, placed);
         self.engine.request_frame(popup.view);
@@ -437,7 +435,9 @@ impl Browser {
         self.ext_popup.as_ref().is_some_and(|popup| {
             popup.anchor.contains(p)
                 || self.ext_popup_card.contains(&self.ui, p)
-                || self.extensions_popover.contains(&self.ui, p)
+                || self
+                    .popover_frame(super::screens::popovers::Kind::Extensions)
+                    .is_some_and(|f| f.contains(p))
         })
     }
 

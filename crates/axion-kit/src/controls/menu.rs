@@ -358,9 +358,20 @@ pub(crate) fn ambient_level<M>(ui: &Ui<M>) -> u8 {
     level
 }
 
-/// Whether `key` was built as glass in this frame.
+/// Whether `key` was built as glass, or on glass (a cell of a glass group, a button in the
+/// address field), in this frame: a panel opened from it grows out of it.
 pub(crate) fn is_glass<M>(ui: &Ui<M>, key: KeyId) -> bool {
-    ui.arena.nodes.iter().any(|n| n.key == key && n.glass.is_some())
+    let Some(mut i) = ui.arena.nodes.iter().position(|n| n.key == key) else { return false };
+    loop {
+        let n = ui.arena.node(i as u32);
+        if n.glass.is_some() {
+            return true;
+        }
+        if n.parent == NIL {
+            return false;
+        }
+        i = n.parent as usize;
+    }
 }
 
 /// The row key `index` of the panel `panel`.

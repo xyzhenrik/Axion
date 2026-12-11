@@ -556,9 +556,7 @@ impl Browser {
             self.show_all_downloads();
             return;
         }
-        self.shields_popover.close(&mut self.ui);
-        self.extensions_popover.close(&mut self.ui);
-        self.menu.close(&mut self.ui);
+        self.close_popovers();
         self.downloads_ui.popover = true;
         self.refresh_download_rows();
         tracing::debug!(rows = self.downloads_ui.rows().len(), "downloads popover opened");

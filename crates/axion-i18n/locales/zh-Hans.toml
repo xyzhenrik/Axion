@@ -34,7 +34,6 @@
 "Downloads" = "下载"
 "Find on Page" = "在页面中查找"
 "Getting the extension…" = "正在获取扩展…"
-"Hide Reader View" = "隐藏阅读器视图"
 "Installed {name}. Relaunch to use it." = "已安装 {name}。重新启动以使用。"
 "Later" = "稍后"
 "Lock" = "锁定"
@@ -54,7 +53,6 @@
 "Screenshot…" = "截图…"
 "Settings" = "设置"
 "Show Playlist" = "显示播放列表"
-"Show Reader View" = "显示阅读器视图"
 "That file can't be used as a background." = "该文件无法用作背景。"
 "That picture couldn't be read." = "无法读取该图片。"
 "The current password is wrong." = "当前密码不正确。"
@@ -1220,17 +1218,12 @@
 "Nothing is blocked on this site." = "此网站未阻止任何内容。"
 "Shields are down for this site" = "此网站已关闭 Shields"
 "Shields are up" = "Shields 已开启"
-"blocked on this page" = "此页面已阻止"
-"blocked · lists loading" = "已阻止 · 正在加载列表"
 "{count} blocked in total" = "共阻止 {count} 项"
 
 # crates/axion-app/src/suggestions.rs
 "Search for “{query}”" = "搜索“{query}”"
 
 # crates/axion-app/src/tab_search.rs
-"No matching tabs or history." = "没有匹配的标签页或历史记录。"
-"Open Tab" = "打开标签页"
-"Recently Closed" = "最近关闭"
 
 # crates/axion-app/src/tabs.rs
 "Blue" = "蓝色"
@@ -1806,3 +1799,63 @@
 "Shared process" = ""
 "Utility" = ""
 "Utility process" = ""
+
+# crates/axion-app/src/browser/notices.rs
+"Clearing browsing data" = ""
+"Download complete" = ""
+"Removing website data" = ""
+"Tab closed" = ""
+"You have {seconds} seconds to undo this." = ""
+"{count} tabs closed" = ""
+
+# crates/axion-app/src/browser/screens/popovers/page_info.rs
+"Site Settings…" = ""
+
+# crates/axion-app/src/browser/screens/popovers/page_menu.rs
+"Actual Size" = ""
+"Find on Page…" = ""
+"Hide Reader" = ""
+"New Window" = ""
+"Settings…" = ""
+"Show Original…" = ""
+"Show Reader" = ""
+"Translate…" = ""
+"Website Info…" = ""
+"Zoom In" = ""
+"Zoom Out" = ""
+
+# crates/axion-app/src/browser/screens/popovers/shields.rs
+"Shields Settings…" = ""
+"trackers and ads blocked on this page" = ""
+"trackers and ads blocked · lists loading" = ""
+
+# crates/axion-app/src/browser/screens/sidebar.rs
+"Tab Groups" = ""
+
+# crates/axion-app/src/browser/screens/toolbar.rs
+"More Toolbar Items" = ""
+"New Tab Group with This Tab" = ""
+"New private window" = ""
+"Not Secure" = ""
+"Paste and Go" = ""
+"Search or enter website name" = ""
+
+# crates/axion-app/src/context_registry.rs
+"Copy URL" = ""
+
+# crates/axion-app/src/overview.rs
+"No Results" = ""
+
+# crates/axion-app/src/player.rs
+"Audio" = ""
+"Quality" = ""
+"Speed" = ""
+
+# crates/axion-app/src/settings.rs
+"Always a tab" = ""
+"Always a window" = ""
+"Links from other apps" = ""
+"Links open as tabs. While the main window is fullscreen they open in one extra window, and later links join its tabs." = ""
+"Media options" = ""
+"New window" = ""
+"Tab, window if fullscreen" = ""

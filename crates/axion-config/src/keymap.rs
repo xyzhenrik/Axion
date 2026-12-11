@@ -453,7 +453,7 @@ fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
     bind(Action::Back, &["Alt+Left", "Ctrl+["]);
     bind(Action::Forward, &["Alt+Right", "Ctrl+]"]);
     bind(Action::ToggleSidebar, &["Ctrl+Shift+L"]);
-    bind(Action::TabOverview, &["Alt+O", "F9"]);
+    bind(Action::TabOverview, &["Alt+O", "F9", "Ctrl+Shift+\\"]);
     bind(Action::SearchTabs, &["Ctrl+Shift+A"]);
     bind(Action::BookmarkPage, &["Ctrl+D"]);
     bind(Action::ShowBookmarks, &["Ctrl+B"]);

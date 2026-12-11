@@ -37,14 +37,6 @@ impl Browser {
         self.ui.hit(p)?;
         let action_node = self.ui.hit_action(p);
         let action = action_node.and_then(|n| self.ui.widget(n)).and_then(|w| w.action);
-        // The open extensions list: its rows.
-        if self.extensions_popover.is_open()
-            && let Some(
-                ExtensionsAction::Activate(i) | ExtensionsAction::Details(i) | ExtensionsAction::Toggle(i),
-            ) = action.and_then(|a| self.extensions_popover.action(a))
-        {
-            return Some(MenuTarget::Extension(i));
-        }
         // The media player: its controls, or the video behind them while it is fullscreen.
         let on_control = action.is_some_and(|a| PlayerControl::from_id(a).is_some());
         let fullscreen_video = self.player.mode() == PlayerMode::Fullscreen
@@ -224,9 +216,8 @@ impl Browser {
         false
     }
 
-    /// The tab overview's card `index`: the tab's menu (as in the tab strip) over the overview.
-    pub(super) fn open_card_menu(&mut self, index: usize, at: Vec2) {
-        let Some(view) = self.tabs.all().get(index).map(|t| t.view) else { return };
+    /// The tab overview's card of `view`: the tab's menu (as in the tab strip) over the overview.
+    pub(super) fn open_card_menu(&mut self, view: ViewId, at: Vec2) {
         let private = self.private_mode;
         let Some((info, tab_group)) = self.tab_menu_info(private, view) else { return };
         let choices = self.group_choices(tab_group);

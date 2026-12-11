@@ -3,7 +3,7 @@
 //! Web Store (download, signature check and unpack in the background, then a confirmation with
 //! the permissions), background update checks for those, switching on and off and removing. Chromium loads extensions at start (`--load-extension`, see `axion-engine`), so
 //! every change takes effect after a restart; [`Extensions::needs_restart`] says when one is
-//! pending. The popover is in `extensions_popover.rs`.
+//! pending. The popover is in `browser/screens/popovers/extensions.rs`.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};

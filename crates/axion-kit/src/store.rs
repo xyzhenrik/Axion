@@ -95,6 +95,11 @@ impl WidgetState {
         self.focus.value()
     }
 
+    /// How it enters and leaves (a popover's morph names its anchor).
+    pub fn transition(&self) -> Transition {
+        self.transition
+    }
+
     /// Presence, 0–1 (enter/exit transitions; 1 for widgets without one).
     pub fn presence(&self) -> f32 {
         self.presence.value()

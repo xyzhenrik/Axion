@@ -119,7 +119,7 @@ impl Browser {
             return;
         }
         let title = tab.label();
-        self.menu.close(&mut self.ui);
+        self.close_popovers();
         self.close_find();
         self.snap.pdf_view = Some(view);
         self.print_dialog.show(&mut self.ui, &title);
@@ -208,7 +208,7 @@ impl Browser {
         if self.shot.is_active() {
             return self.close_screenshot();
         }
-        self.menu.close(&mut self.ui);
+        self.close_popovers();
         self.close_find();
         let page = self.page_rect();
         self.shot.start(&mut self.ui, page);

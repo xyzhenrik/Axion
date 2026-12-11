@@ -40,8 +40,7 @@ impl Browser {
         if self.passwords.is_open() {
             self.close_passwords();
         }
-        self.menu.close(&mut self.ui);
-        self.shields_popover.close(&mut self.ui);
+        self.close_popovers();
         self.close_downloads_popover();
         self.history_confirm = false;
         let window = self.logical_size();

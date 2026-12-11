@@ -431,6 +431,13 @@ impl<M> Ui<M> {
         self.input.hit_at(p).map(|i| self.input.hits[i].key)
     }
 
+    /// Whether the topmost dismissable layer (a popover, a menu) closes on a press outside it:
+    /// a host routes presses outside the kit here ([`InputEvent::PointerButton`] at a point
+    /// with no kit widget) so that they close it.
+    pub fn light_dismiss_open(&self) -> bool {
+        self.input.layers.last().is_some_and(|&(_, light)| light)
+    }
+
     /// Whether a pointer button is held on a kit widget (the kit keeps the pointer until it is
     /// released, wherever it goes).
     pub fn is_pressing(&self) -> bool {

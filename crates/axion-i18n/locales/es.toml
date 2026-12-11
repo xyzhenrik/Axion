@@ -34,7 +34,6 @@
 "Downloads" = "Descargas"
 "Find on Page" = "Buscar en la página"
 "Getting the extension…" = "Obteniendo la extensión…"
-"Hide Reader View" = "Ocultar vista de lector"
 "Installed {name}. Relaunch to use it." = "{name} instalada. Reinicia para usarla."
 "Later" = "Más tarde"
 "Lock" = "Bloquear"
@@ -54,7 +53,6 @@
 "Screenshot…" = "Captura de pantalla…"
 "Settings" = "Ajustes"
 "Show Playlist" = "Mostrar playlist"
-"Show Reader View" = "Mostrar vista de lector"
 "That file can't be used as a background." = "Ese archivo no se puede usar como fondo."
 "That picture couldn't be read." = "No se pudo leer esa imagen."
 "The current password is wrong." = "La contraseña actual es incorrecta."
@@ -1220,17 +1218,12 @@
 "Nothing is blocked on this site." = "No se bloquea nada en este sitio."
 "Shields are down for this site" = "Shields está desactivado para este sitio"
 "Shields are up" = "Shields está activado"
-"blocked on this page" = "bloqueados en esta página"
-"blocked · lists loading" = "bloqueados · cargando listas"
 "{count} blocked in total" = "{count} bloqueados en total"
 
 # crates/axion-app/src/suggestions.rs
 "Search for “{query}”" = "Buscar “{query}”"
 
 # crates/axion-app/src/tab_search.rs
-"No matching tabs or history." = "No hay pestañas ni historial coincidentes."
-"Open Tab" = "Abrir pestaña"
-"Recently Closed" = "Cerradas recientemente"
 
 # crates/axion-app/src/tabs.rs
 "Blue" = "Azul"
@@ -1806,3 +1799,63 @@
 "Shared process" = ""
 "Utility" = ""
 "Utility process" = ""
+
+# crates/axion-app/src/browser/notices.rs
+"Clearing browsing data" = ""
+"Download complete" = ""
+"Removing website data" = ""
+"Tab closed" = ""
+"You have {seconds} seconds to undo this." = ""
+"{count} tabs closed" = ""
+
+# crates/axion-app/src/browser/screens/popovers/page_info.rs
+"Site Settings…" = ""
+
+# crates/axion-app/src/browser/screens/popovers/page_menu.rs
+"Actual Size" = ""
+"Find on Page…" = ""
+"Hide Reader" = ""
+"New Window" = ""
+"Settings…" = ""
+"Show Original…" = ""
+"Show Reader" = ""
+"Translate…" = ""
+"Website Info…" = ""
+"Zoom In" = ""
+"Zoom Out" = ""
+
+# crates/axion-app/src/browser/screens/popovers/shields.rs
+"Shields Settings…" = ""
+"trackers and ads blocked on this page" = ""
+"trackers and ads blocked · lists loading" = ""
+
+# crates/axion-app/src/browser/screens/sidebar.rs
+"Tab Groups" = ""
+
+# crates/axion-app/src/browser/screens/toolbar.rs
+"More Toolbar Items" = ""
+"New Tab Group with This Tab" = ""
+"New private window" = ""
+"Not Secure" = ""
+"Paste and Go" = ""
+"Search or enter website name" = ""
+
+# crates/axion-app/src/context_registry.rs
+"Copy URL" = ""
+
+# crates/axion-app/src/overview.rs
+"No Results" = ""
+
+# crates/axion-app/src/player.rs
+"Audio" = ""
+"Quality" = ""
+"Speed" = ""
+
+# crates/axion-app/src/settings.rs
+"Always a tab" = ""
+"Always a window" = ""
+"Links from other apps" = ""
+"Links open as tabs. While the main window is fullscreen they open in one extra window, and later links join its tabs." = ""
+"Media options" = ""
+"New window" = ""
+"Tab, window if fullscreen" = ""
