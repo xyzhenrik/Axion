@@ -603,11 +603,8 @@ fn ghost_card(
     let image = if s.from_plus { None } else { image.and_then(|c| c.image) };
     let ghost_radius = t.card_radius * k.min(1.0);
     ui.column("overview-ghost", |ui| {
-        let mut b = ui
-            .element("page")
-            .width(rect.size.x)
-            .height(rect.size.y)
-            .corner(Corner::Radius(ghost_radius));
+        let mut b =
+            ui.element("page").width(rect.size.x).height(rect.size.y).corner(Corner::Radius(ghost_radius));
         let n = b.node();
         let ui = b.ui();
         // Placed inside the overview (`at` would float above its clip, in window pt).
