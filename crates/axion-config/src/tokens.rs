@@ -268,10 +268,65 @@ tokens! {
 }
 
 tokens! {
-    /// Text fields inside panels.
+    /// Text and secure fields inside panels; `search` and `address` hold what the search and
+    /// address fields add.
     TextField {
         height: f32 = 24.0,
         radius: f32 = 5.0,
+        /// Text inset from the left and right edges.
+        padding_x: f32 = 7.0,
+        /// Width of a field the layout gives no width.
+        default_width: f32 = 200.0,
+        border_width: f32 = 1.0,
+        /// The insertion point (accent, as since macOS 14).
+        caret_width: f32 = 2.0,
+        /// Seconds of one blink of the insertion point (on, then off); 0 keeps it steady.
+        caret_blink_period: f32 = 1.0,
+        /// Seconds the insertion point stays solid after typing or moving it.
+        caret_blink_delay: f32 = 0.5,
+        /// The selection: the accent at this opacity.
+        selection_opacity_light: f32 = 0.3,
+        selection_opacity_dark: f32 = 0.45,
+        /// Underline of the text an input method is composing.
+        preedit_underline: f32 = 1.0,
+        /// Undo steps a field keeps while it is edited.
+        undo_limit: u32 = 100,
+        /// Typing after a pause this long (s) starts a new undo step.
+        undo_group_pause: f32 = 1.0,
+        /// What a secure field shows for each character.
+        secure_bullet: char = '\u{2022}',
+        search: SearchField = SearchField::default(),
+        address: AddressField = AddressField::default(),
+    }
+}
+
+tokens! {
+    /// Search fields: a capsule with a magnifier and a clear button.
+    SearchField {
+        /// Inset of the magnifier and the clear button from the ends.
+        padding_x: f32 = 6.0,
+        /// Gap between the magnifier and the text.
+        icon_gap: f32 = 4.0,
+        icon_size: f32 = 13.0,
+        /// Diameter of the clear button (a filled circle with a cross).
+        clear_size: f32 = 14.0,
+        /// Share of the clear button the cross takes.
+        clear_glyph_share: f32 = 0.6,
+    }
+}
+
+tokens! {
+    /// The address (Smart Search) field: a capsule of `layout.capsule_height`, its buttons
+    /// `layout.toolbar_cell_width` wide. Its hover is `controls.buttons.glass_hover_tint`.
+    AddressField {
+        /// Text inset where no button is.
+        padding_x: f32 = 14.0,
+        /// The loading progress line along the bottom.
+        progress_height: f32 = 2.0,
+        progress_inset: f32 = 14.0,
+        /// The suggestions panel: gap under the field and corner radius.
+        suggestions_gap: f32 = 6.0,
+        suggestions_radius: f32 = 14.0,
     }
 }
 
