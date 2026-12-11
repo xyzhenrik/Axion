@@ -882,7 +882,6 @@
 "Blocks third-party ads, trackers and ad popups." = "Blocca pubblicità, tracker e popup pubblicitari di terze parti."
 "Nothing is blocked on this site." = "Su questo sito non viene bloccato nulla."
 "Shields are down for this site" = "Shields è disattivato per questo sito"
-"Shields are up" = "Shields è attivo"
 "{count} blocked in total" = "{count} bloccati in totale"
 
 # crates/axion-app/src/suggestions.rs
@@ -1365,7 +1364,6 @@
 
 # crates/axion-app/src/browser/screens/popovers/shields.rs
 "Shields Settings…" = ""
-"trackers and ads blocked on this page" = ""
 "trackers and ads blocked · lists loading" = ""
 
 # crates/axion-app/src/browser/screens/sidebar.rs

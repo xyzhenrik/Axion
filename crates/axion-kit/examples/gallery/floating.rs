@@ -1,7 +1,9 @@
 //! Gallery page `floating` (WP-C5): popovers, sheets, alerts, tooltips and the toast.
 //!
-//! Variants (`--variant`): `popover` (the downloads popover grown out of its glass button),
-//! `sheet`, `alert`, `toast`, `tooltip` (the pointer resting on a toolbar button), `open`
+//! Variants (`--variant`): `popover` (the downloads popover grown out of its glass button, its
+//! arrow pointing at it), `popover-edge` (the Shields popover of the rightmost button: pushed
+//! inside the window, the arrow still on the button), `popover-flip` (from a button at the
+//! bottom: it opens above, the arrow on its bottom edge), `sheet`, `alert`, `toast`, `tooltip` (the pointer resting on a toolbar button), `open`
 //! (`--capture-sequence`: the popover morphing open at frame 10 and closing with Esc at frame
 //! 100). A `-reduced` suffix turns Reduce Motion on (`open-reduced`: the cross-fade).
 
@@ -67,6 +69,8 @@ pub fn page(ui: &mut Ui<Msg>, state: &mut State) {
     }
     let s = &mut state.floating;
     ui.row("toolbar", |ui| {
+        glass_button(ui, "sidebar", Icon::Sidebar, "Show Sidebar");
+        ui.spacer();
         let downloads = glass_button(ui, "downloads", Icon::DownloadCircle, "Show Downloads");
         ui.popover_for("downloads-popover", &downloads, |ui| {
             ui.row("header", |ui| {
@@ -87,8 +91,13 @@ pub fn page(ui: &mut Ui<Msg>, state: &mut State) {
             }
         });
         ui.spacer();
-        glass_button(ui, "shields", Icon::ShieldCheck, "Shields: 12 trackers blocked on this page");
         glass_button(ui, "share", Icon::Share, "Share");
+        let shields =
+            glass_button(ui, "shields", Icon::ShieldCheck, "Shields: 12 trackers blocked on this page");
+        ui.popover_for("shields-popover", &shields, |ui| {
+            ui.label("Shields are up").text_role(TextRole::Headline);
+            ui.label("12 trackers blocked on this page").secondary();
+        });
     })
     .padding(8.0)
     .gap(8.0);
@@ -125,6 +134,17 @@ pub fn page(ui: &mut Ui<Msg>, state: &mut State) {
     .grow(1.0)
     .padding(8.0)
     .align(Align::Stretch);
+
+    ui.row("status", |ui| {
+        ui.spacer();
+        let info = glass_button(ui, "info", Icon::Gauge, "Page Info");
+        ui.popover_for("info-popover", &info, |ui| {
+            ui.label("Page Info").text_role(TextRole::Headline);
+            ui.label("Opens above its button when there is no room below.").secondary().max_width(240.0);
+        });
+        ui.spacer();
+    })
+    .padding(8.0);
 
     let history = &mut s.history;
     let sheet_open = &mut s.sheet;
@@ -198,6 +218,8 @@ pub fn script(ui: &mut Ui<Msg>, state: &mut State, frame: usize) {
     }
     match (base, frame) {
         ("popover", 2) | ("open", 10) => click(ui, rect(ui, "toolbar/downloads").center()),
+        ("popover-edge", 2) => click(ui, rect(ui, "toolbar/shields").center()),
+        ("popover-flip", 2) => click(ui, rect(ui, "status/info").center()),
         ("open", 100) => key(ui, "Escape"),
         ("sheet", 2) => click(ui, rect(ui, "body/buttons/sheet").center()),
         ("alert", 2) => click(ui, rect(ui, "body/buttons/alert").center()),

@@ -1,16 +1,17 @@
-//! The tab overview on the kit (E4; design spec §4.5, safari-chrome §8): Safari for Mac, not
-//! the iPad.
+//! The tab overview on the kit (E4; Safari's iPad layout is the reference).
 //!
 //! - **Where:** the page's place (below the bars, beside a docked sidebar); the toolbar, the
 //!   tab bar and the sidebar stay. The ground is the window's flat colour.
-//! - **What:** the shown tab set's tabs (decision 4: a tab group is a set of its own; private
-//!   tabs shown are their own set). A row above the grid names the set at the left and has the
-//!   **Search Tabs** field at the right; it has the keyboard while the overview is open, so
+//! - **Header:** a "more" button at the left (the set's menu), the set pill in the middle
+//!   ("Private | N Tabs": a segmented glass capsule, the shown set selected; the other segment
+//!   switches the set), the **+** (new tab) and the accent **Done** button at the right. Under
+//!   it a full-width **Search Tabs** field; it has the keyboard while the overview is open, so
 //!   typing filters at once. A search also lists the matching tabs of the other sets, each set
 //!   under its name (a click there shows that set).
-//! - **Cards:** a title strip on top (favicon and title centred, the close button at its left
-//!   while the card is hovered), the thumbnail below. A middle click closes the tab (as in the
-//!   tab bar), a right click opens its menu. The last cell is a **+** tile: a new tab.
+//! - **Cards:** the thumbnail alone (full bleed, large corner radius), a small dark close
+//!   button in its top-right corner (always visible) and the favicon and title centred below.
+//!   A middle click closes the tab (as in the tab bar), a right click opens its menu. The
+//!   current tab is not framed.
 //! - **Thumbnails:** the tab's last frame, scaled to the card (the card has the page's shape).
 //!   A tab without a frame (never shown yet, discarded, a blank page) shows Safari's
 //!   placeholder: the page colour with the site's icon in the middle, nothing for a blank page.
@@ -32,8 +33,8 @@ use axion_i18n::{tr, tr_n};
 use axion_kit::controls::common::interaction;
 use axion_kit::controls::scroll::scroll_offset_of;
 use axion_kit::{
-    Align, ColorRole, ControlSize, Corner, Icon, Ink, Justify, KeyId, MotionToken, PaintOp, Sense, TextRole,
-    Ui, Weight, rgba,
+    Align, ColorRole, ControlSize, Corner, Icon, Ink, Justify, KeyId, Level, MotionToken, PaintOp, Sense,
+    TextRole, Ui, Weight, rgba,
 };
 use glam::Vec2;
 
@@ -45,7 +46,7 @@ const ZOOM: &str = "overview-zoom";
 const ROOT: &str = "overview";
 const GRID: &str = "overview/grid";
 const CONTENT: &str = "overview/grid/viewport/content";
-const SEARCH: &str = "overview/header/search";
+const SEARCH: &str = "overview/search-row/search";
 /// Below this the zoom counts as back in the page.
 const SETTLED: f32 = 0.002;
 
@@ -57,8 +58,14 @@ pub(crate) enum Msg {
     Close(ViewId),
     /// A right click on a card (where, pt).
     Menu(ViewId, Vec2),
-    /// The "+" tile.
+    /// The header's "+" button.
     NewTab,
+    /// The Done button: leave into the shown tab.
+    Done,
+    /// A segment of the set pill: show the private (true) or the normal tabs.
+    ShowPrivate(bool),
+    /// The "more" button (where, pt): the shown set's menu.
+    More(Vec2),
     /// Return in the search field: the first match.
     Submit,
 }
@@ -94,16 +101,19 @@ pub(crate) struct State {
     pub open: bool,
     /// The page's place (pt).
     pub area: Frame,
-    /// The shown set's name (and colour, for a group).
+    /// The normal tabs' segment of the set pill ("8 Tabs", or the group's name).
     pub title: String,
-    pub color: Option<Color>,
+    /// The private tabs are shown (their segment is selected); in a private window the pill
+    /// has that segment only.
+    pub private: bool,
+    pub private_window: bool,
     /// The search text (the field edits it; the browser takes it back after the frame).
     pub query: String,
     pub cards: Vec<Card>,
     pub others: Vec<Section>,
     /// The tab the page zooms out of and into.
     pub focus: Option<ViewId>,
-    /// Leaving into a new tab: the page grows out of the "+" tile.
+    /// Leaving into a new tab: the page grows out of the "+" button.
     pub from_plus: bool,
     /// The cards' shape (the page's width / height).
     pub aspect: f32,
@@ -176,18 +186,19 @@ pub(crate) fn state(b: &Browser) -> State {
         query.is_empty()
             || matches(&query, &[&t.label().to_lowercase(), &t.url.to_lowercase(), &set_name.to_lowercase()])
     };
+    // The pill's normal segment names the normal tabs' set, shown or parked.
     let tabs = &b.tabs;
     let shown = tabs.current_set();
-    let (title, color) = if b.private_window {
-        (tr("Private Browsing").to_owned(), None)
-    } else if b.private_mode {
-        (tr("Private").to_owned(), None)
+    let normal = if b.private_mode { &b.parked } else { tabs };
+    let title = if b.private_window {
+        tr("Private").to_owned()
     } else {
-        match shown.and_then(|id| tabs.group(id)) {
-            Some(g) => (crate::chrome::group_title(g), Some(g.color.color())),
-            None => (tr_n("{n} Tab", "{n} Tabs", tabs.len()), None),
+        match normal.current_set().and_then(|id| normal.group(id)) {
+            Some(g) => crate::chrome::group_title(g),
+            None => tr_n("{n} Tab", "{n} Tabs", normal.len()),
         }
     };
+    let color = shown.and_then(|id| tabs.group(id)).filter(|_| !b.private_mode).map(|g| g.color.color());
     let set_name = if color.is_some() { title.as_str() } else { "" };
     let cards = tabs
         .all()
@@ -220,7 +231,8 @@ pub(crate) fn state(b: &Browser) -> State {
         open: true,
         area: page,
         title,
-        color,
+        private: b.private_mode,
+        private_window: b.private_window,
         query: o.query.clone(),
         cards,
         others,
@@ -267,6 +279,9 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
     let t = ui.theme().theme.controls.overview.clone();
     let g = grid(s.area.size.x, s.aspect, &t);
     let area = s.area;
+    let button = ControlSize::Large;
+    // The two buttons at the right fix the width of both side zones: the pill is centred.
+    let zone = 2.0 * ui.theme().size(button).height + t.button_gap;
     // The tab the page zooms out of / into: its thumbnail's key (laid out last frame).
     let mut focus_thumb: Option<KeyId> = None;
     let mut plus_key: Option<KeyId> = None;
@@ -274,52 +289,74 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
     let mut root = ui
         .column(ROOT, |ui| {
             ui.row("header", |ui| {
-                ui.row("title", |ui| {
-                    if let Some(c) = s.color {
-                        let mut dot = ui.element("dot").width(10.0).height(10.0).circle().shrink(0.0);
-                        let n = dot.node();
-                        dot.ui().paint(n, PaintOp::Fill { color: Ink::Rgba(rgba(c)), inset: 0.0 });
+                ui.row("left", |ui| {
+                    let more = ui
+                        .button("more")
+                        .icon(Icon::More)
+                        .size(button)
+                        .glass(Level::CHROME)
+                        .tooltip(tr("Tab Set Options"));
+                    let id = more.id();
+                    if more.clicked() {
+                        let at = ui.rect_of(id).map_or(Vec2::ZERO, |r| Vec2::new(r.x, r.y + r.h));
+                        ui.send(ScreenMsg::Overview(Msg::More(at)));
                     }
-                    ui.label(&s.title).text_role(TextRole::Title3).emphasized();
                 })
-                .gap(t.favicon_gap)
-                .align(Align::Center)
-                .grow(1.0)
+                .width(zone)
                 .shrink(1.0)
                 .min_width(0.0)
-                .clip();
-                ui.search_field("search", &mut s.query)
-                    .placeholder(tr("Search Tabs"))
-                    .control_size(ControlSize::Medium)
-                    .on_submit(ScreenMsg::Overview(Msg::Submit))
-                    .width(t.search_width)
-                    .shrink(1.0);
+                .align(Align::Center);
+                set_pill(ui, s);
+                ui.row("right", |ui| {
+                    let plus = ui
+                        .button("new-tab")
+                        .icon(Icon::Plus)
+                        .size(button)
+                        .glass(Level::CHROME)
+                        .tooltip(tr("New Tab"))
+                        .on_click(ScreenMsg::Overview(Msg::NewTab));
+                    plus_key = Some(plus.id());
+                    drop(plus);
+                    ui.button("done")
+                        .icon(Icon::Check)
+                        .size(button)
+                        .glass(Level::CHROME)
+                        .prominent()
+                        .tooltip(tr("Done"))
+                        .on_click(ScreenMsg::Overview(Msg::Done));
+                })
+                .width(zone)
+                .shrink(1.0)
+                .min_width(0.0)
+                .gap(t.button_gap)
+                .align(Align::Center)
+                .justify(Justify::End);
             })
             .height(t.header_height)
             .padding_x(g.side)
-            .gap(t.column_gap)
+            .gap(t.button_gap)
+            .align(Align::Center)
+            .justify(Justify::SpaceBetween);
+            ui.row("search-row", |ui| {
+                ui.search_field("search", &mut s.query)
+                    .placeholder(tr("Search Tabs"))
+                    .control_size(button)
+                    .on_submit(ScreenMsg::Overview(Msg::Submit))
+                    .fill_width();
+            })
+            .height(t.search_height)
+            .padding_x(g.side)
             .align(Align::Center);
             let searching = !s.query.trim().is_empty();
             ui.scroll_view("grid", |ui| {
                 ui.column("cards", |ui| {
-                    let mut cells: Vec<Option<&Card>> = s.cards.iter().map(Some).collect();
-                    if !searching {
-                        // The "+" tile at the end.
-                        cells.push(None);
-                    }
                     let hide = if ghost { s.focus } else { None };
-                    for (row, chunk) in cells.chunks(g.columns).enumerate() {
+                    for (row, chunk) in s.cards.chunks(g.columns).enumerate() {
                         ui.row(("row", row as u64), |ui| {
-                            for cell in chunk {
-                                match cell {
-                                    Some(c) => {
-                                        let thumb =
-                                            card(ui, c, &g, &t, s.middle_click_closes, hide == Some(c.view));
-                                        if s.focus == Some(c.view) {
-                                            focus_thumb = Some(thumb);
-                                        }
-                                    }
-                                    None => plus_key = Some(plus_tile(ui, &g, &t)),
+                            for c in chunk {
+                                let thumb = card(ui, c, &g, &t, s.middle_click_closes, hide == Some(c.view));
+                                if s.focus == Some(c.view) {
+                                    focus_thumb = Some(thumb);
                                 }
                             }
                         })
@@ -376,8 +413,21 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
     }
 }
 
-/// A card: the title strip (favicon and title centred, the close button at its left while
-/// hovered) over the thumbnail. Returns the thumbnail's key. `hidden`: the zoom draws its
+/// The set pill: a segmented glass capsule "Private | N Tabs" with the shown set selected (a
+/// private window has its one segment only).
+fn set_pill(ui: &mut Ui<ScreenMsg>, s: &State) {
+    let private = tr("Private");
+    let labels: Vec<&str> = if s.private_window { vec![private] } else { vec![private, s.title.as_str()] };
+    let current = if s.private_window || s.private { 0 } else { 1 };
+    let mut chosen = current;
+    ui.segmented("sets", &mut chosen, &labels).toolbar();
+    if chosen != current {
+        ui.send(ScreenMsg::Overview(Msg::ShowPrivate(chosen == 0)));
+    }
+}
+
+/// A card: the thumbnail (full bleed, the close button in its top-right corner) over the
+/// favicon and title centred. Returns the thumbnail's key. `hidden`: the zoom draws its
 /// picture.
 fn card(
     ui: &mut Ui<ScreenMsg>,
@@ -388,18 +438,40 @@ fn card(
     hidden: bool,
 ) -> KeyId {
     let key = ("card", c.view.0 as u64);
-    let id = ui.parent_key().child(&key);
-    let hovered = ui.state(id).is_some_and(|st| st.is_hovered());
-    let hover = ui.state(id).map_or(0.0, |st| st.hover());
     let line = ui.theme().text_style(TextRole::Callout).leading;
     let view = c.view;
-    let mut thumb_key = id;
-    let mut b = ui
+    let mut thumb_key = ui.parent_key().child(&key);
+    let b = ui
         .column(key, |ui| {
-            ui.row("strip", |ui| {
-                if hovered {
-                    close_button(ui, c.view, t);
-                }
+            let mut thumb = ui
+                .element("thumb")
+                .width(g.card_width)
+                .height(g.thumb_height)
+                .shrink(0.0)
+                .corner(Corner::Radius(t.card_radius))
+                .clip();
+            thumb_key = thumb.id();
+            let n = thumb.node();
+            let ui = thumb.ui();
+            let s = t.card_shadow;
+            ui.paint(
+                n,
+                PaintOp::Shadow {
+                    offset_y: s.offset_y,
+                    blur: s.blur,
+                    color: Ink::Rgba([0.0, 0.0, 0.0, s.opacity]),
+                },
+            );
+            ui.paint(n, PaintOp::Fill { color: ColorRole::ContentBackground.into(), inset: 0.0 });
+            match c.image {
+                Some(id) if !hidden => ui.paint(n, PaintOp::Image { id, opacity: 1.0 }),
+                _ if hidden || c.blank => {}
+                _ => placeholder(ui, n, c, t),
+            }
+            if !hidden {
+                ui.with_parent(n, |ui| close_button(ui, view, g.card_width, t));
+            }
+            ui.row("caption", |ui| {
                 if let Some(icon) = c.icon {
                     let mut img = ui
                         .element("icon")
@@ -411,8 +483,7 @@ fn card(
                     img.ui().paint(n, PaintOp::Image { id: icon, opacity: 1.0 });
                 }
                 ui.row("text", |ui| {
-                    let label = ui.label(&c.title).text_role(TextRole::Callout);
-                    drop(if c.active { label.emphasized() } else { label });
+                    ui.label(&c.title).text_role(TextRole::Callout);
                 })
                 .shrink(1.0)
                 .min_width(0.0)
@@ -420,48 +491,15 @@ fn card(
                 .clip();
             })
             .height(t.title_height)
-            .padding_x(t.title_padding_x + t.close_size)
             .gap(t.favicon_gap)
             .align(Align::Center)
             .justify(Justify::Center);
-            let mut thumb = ui.element("thumb").width(g.card_width).height(g.thumb_height).shrink(0.0);
-            thumb_key = thumb.id();
-            let n = thumb.node();
-            let ui = thumb.ui();
-            ui.paint(n, PaintOp::Fill { color: ColorRole::ContentBackground.into(), inset: 0.0 });
-            match c.image {
-                Some(id) if !hidden => ui.paint(n, PaintOp::Image { id, opacity: 1.0 }),
-                _ if hidden || c.blank => {}
-                _ => placeholder(ui, n, c, t),
-            }
         })
         .width(g.card_width)
         .shrink(0.0)
-        .corner(Corner::Radius(t.card_radius))
-        .clip()
+        .gap(t.title_gap)
         .sense(Sense::CLICK);
-    let n = b.node();
-    {
-        let ui = b.ui();
-        let s = t.card_shadow;
-        ui.paint(
-            n,
-            PaintOp::Shadow {
-                offset_y: s.offset_y,
-                blur: s.blur,
-                color: Ink::Rgba([0.0, 0.0, 0.0, s.opacity]),
-            },
-        );
-        ui.paint(n, PaintOp::Fill { color: ColorRole::GroupedBox.into(), inset: 0.0 });
-    }
     let r = b.response();
-    if hover > 0.0 {
-        let ring = Ink::Role(ColorRole::Label, t.hover_ring_opacity * hover);
-        ui.paint(
-            n,
-            PaintOp::Stroke { color: ring, width: t.hover_ring_width, inset: 0.5 * t.hover_ring_width },
-        );
-    }
     if r.clicked() {
         ui.send(ScreenMsg::Overview(Msg::Select(view)));
     }
@@ -506,8 +544,9 @@ fn placeholder(ui: &mut Ui<ScreenMsg>, thumb: axion_kit::NodeId, c: &Card, t: &a
     });
 }
 
-/// The close button at the left of a hovered card's strip.
-fn close_button(ui: &mut Ui<ScreenMsg>, view: ViewId, t: &axion_config::Overview) {
+/// The close button in a card's top-right corner: a small dark translucent circle, always
+/// there (as on the iPad).
+fn close_button(ui: &mut Ui<ScreenMsg>, view: ViewId, card_width: f32, t: &axion_config::Overview) {
     let mut b = ui.element("close").width(t.close_size).height(t.close_size).circle().sense(Sense::CLICK);
     let node = b.node();
     let look = interaction(b.ui(), node);
@@ -515,58 +554,22 @@ fn close_button(ui: &mut Ui<ScreenMsg>, view: ViewId, t: &axion_config::Overview
         let ui = b.ui();
         let st = ui.style_mut(node);
         st.position = axion_ui::taffy::Position::Absolute;
-        st.inset.left = axion_ui::taffy::LengthPercentageAuto::length(t.title_padding_x);
-        st.inset.top = axion_ui::taffy::LengthPercentageAuto::length(0.5 * (t.title_height - t.close_size));
-        if look.hover > 0.0 {
-            ui.paint(
-                node,
-                PaintOp::Fill { color: Ink::Role(ColorRole::Label, 0.1 * look.hover), inset: 0.0 },
-            );
-        }
+        st.inset.left =
+            axion_ui::taffy::LengthPercentageAuto::length(card_width - t.close_size - t.close_inset);
+        st.inset.top = axion_ui::taffy::LengthPercentageAuto::length(t.close_inset);
+        let opacity = (t.close_opacity + 0.25 * look.hover + 0.15 * look.press.clamp(0.0, 1.0)).min(1.0);
+        ui.paint(node, PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, opacity]), inset: 0.0 });
         ui.paint(
             node,
             PaintOp::Icon {
                 icon: Icon::X,
                 weight: Weight::Bold,
                 size: t.close_glyph,
-                color: ColorRole::SecondaryLabel.into(),
+                color: Ink::Rgba([1.0, 1.0, 1.0, 0.92]),
             },
         );
     }
     b.tooltip(tr("Close Tab")).on_click(ScreenMsg::Overview(Msg::Close(view))).response();
-}
-
-/// The "+" tile at the grid's end: a new tab. Returns its key.
-fn plus_tile(ui: &mut Ui<ScreenMsg>, g: &Grid, t: &axion_config::Overview) -> KeyId {
-    let mut b = ui
-        .element("new-tab")
-        .width(g.card_width)
-        .height(t.title_height + g.thumb_height)
-        .shrink(0.0)
-        .corner(Corner::Radius(t.card_radius))
-        .sense(Sense::CLICK);
-    let key = b.id();
-    let node = b.node();
-    let look = interaction(b.ui(), node);
-    {
-        let ui = b.ui();
-        ui.paint(node, PaintOp::Fill { color: Ink::from(ColorRole::Fill3), inset: 0.0 });
-        if look.hover > 0.0 || look.press > 0.0 {
-            let a = 0.04 * look.hover + 0.06 * look.press.clamp(0.0, 1.0);
-            ui.paint(node, PaintOp::Fill { color: Ink::Role(ColorRole::Label, a), inset: 0.0 });
-        }
-        ui.paint(
-            node,
-            PaintOp::Icon {
-                icon: Icon::Plus,
-                weight: Weight::Regular,
-                size: t.plus_glyph,
-                color: ColorRole::SecondaryLabel.into(),
-            },
-        );
-    }
-    b.tooltip(tr("New Tab")).on_click(ScreenMsg::Overview(Msg::NewTab)).response();
-    key
 }
 
 /// The page on its way into (or out of) its card: its picture between the page's place
@@ -740,6 +743,24 @@ impl Browser {
                 }
             }
             Msg::Menu(view, at) => self.open_card_menu(view, at),
+            Msg::Done => {
+                let view = self.active_view();
+                self.close_overview_into(view);
+            }
+            Msg::ShowPrivate(private) => {
+                if private != self.private_mode && !self.private_window {
+                    self.show_group(private);
+                    if self.is_locked() {
+                        // Locked private tabs are never shown.
+                        self.close_overview_instantly();
+                    } else {
+                        self.overview.focus = self.active_view();
+                        self.overview.scroll_to_focus = true;
+                    }
+                    self.kit.invalidate();
+                }
+            }
+            Msg::More(at) => self.open_set_menu(at),
             Msg::NewTab => {
                 let home = self.config.general.effective_homepage().to_owned();
                 if let Err(e) = self.open_tab(&home, true) {
@@ -759,6 +780,31 @@ impl Browser {
                 }
             }
         }
+    }
+
+    /// The "more" button's menu: the shown set's commands (as the sidebar's set row has them),
+    /// opening at `at` (pt).
+    fn open_set_menu(&mut self, at: Vec2) {
+        use crate::context_menu::{TabMenuInfo, group_items};
+        let private = self.private_mode;
+        let group = self.group(private);
+        let Some(tab) = group.active() else { return };
+        let info = TabMenuInfo {
+            pinned: tab.pinned,
+            muted: tab.muted,
+            private,
+            others: group.all().iter().any(|t| !t.pinned && t.view != tab.view),
+            right: false,
+            can_reopen: group.has_closed(),
+            can_bookmark: self.store.is_some(),
+            ..Default::default()
+        };
+        let view = tab.view;
+        let items = group_items(info, &self.keymap);
+        self.close_other_menus();
+        self.context_tab = Some((view, private));
+        self.menu_target = None;
+        self.context_menus.open(crate::menu::MenuAnchor::Point(at), items, crate::menu::MenuOwner::Chrome);
     }
 
     /// The search text after a kit frame. Returns whether it changed.

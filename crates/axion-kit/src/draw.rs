@@ -20,7 +20,7 @@
 
 use axion_anim::MotionToken;
 use axion_glass::{
-    Face, GlassContainer, GlassScene, GlassShape, LevelId, Morph, MorphFrame, Rect, ShapeKind, Variant,
+    Arrow, Face, GlassContainer, GlassScene, GlassShape, LevelId, Morph, MorphFrame, Rect, ShapeKind, Variant,
 };
 use axion_icons::{Icon, Weight};
 
@@ -29,7 +29,7 @@ use crate::key::{KeyId, KeyMap};
 use crate::node::{Arena, Corner, Ink, NIL, PaintOp, TextAlign};
 use crate::store::StateStore;
 use crate::theme::{ColorRole, KitTheme, TextRole, Tuning};
-use crate::transition::{GhostItem, Look, Transition, fade, scale_rect, transform_prim};
+use crate::transition::{GhostItem, Look, Transition, fade, scale_arrow, scale_rect, transform_prim};
 use crate::ui::Violation;
 
 /// Highest glass level (1: chrome, 2: popovers/menus/sheets, 3: menus over popovers).
@@ -141,12 +141,49 @@ pub enum Prim {
         blur: f32,
         color: [f32; 4],
     },
+    /// A rounded rectangle with an arrow on its top or bottom edge (a popover's surface in
+    /// Flat mode): filled, stroked or as a soft shadow.
+    Callout {
+        rect: Rect,
+        radius: f32,
+        arrow: Arrow,
+        paint: CalloutPaint,
+        color: [f32; 4],
+    },
     /// Clips the following prims of this layer to a rounded rectangle (nested clips intersect).
     PushClip {
         rect: Rect,
         radius: f32,
     },
     PopClip,
+}
+
+/// How a [`Prim::Callout`] is painted.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CalloutPaint {
+    Fill,
+    /// An outline of this width (px), centred on the edge.
+    Stroke {
+        width: f32,
+    },
+    /// A soft shadow, moved down by `offset_y` (px).
+    Shadow {
+        offset_y: f32,
+        blur: f32,
+    },
+}
+
+impl CalloutPaint {
+    /// Scaled by `k`.
+    pub fn scaled(self, k: f32) -> Self {
+        match self {
+            CalloutPaint::Fill => CalloutPaint::Fill,
+            CalloutPaint::Stroke { width } => CalloutPaint::Stroke { width: width * k },
+            CalloutPaint::Shadow { offset_y, blur } => {
+                CalloutPaint::Shadow { offset_y: offset_y * k, blur: blur * k }
+            }
+        }
+    }
 }
 
 impl Prim {
@@ -162,6 +199,18 @@ impl Prim {
                 let mut r = rect.outset(blur);
                 r.y += offset_y;
                 r
+            }
+            Prim::Callout { rect, arrow, paint, .. } => {
+                let r = rect.union(&arrow.bounds(rect));
+                match paint {
+                    CalloutPaint::Fill => r,
+                    CalloutPaint::Stroke { width } => r.outset(0.5 * width),
+                    CalloutPaint::Shadow { offset_y, blur } => {
+                        let mut r = r.outset(blur);
+                        r.y += offset_y;
+                        r
+                    }
+                }
             }
             Prim::PushClip { .. } | Prim::PopClip => Rect::default(),
         }
@@ -593,6 +642,14 @@ impl Emitter<'_> {
         let s = self.scale;
         let radius = node.corner.radius(visual.w, visual.h);
         let rect_px = px(visual, s);
+        // A popover's arrow (px): its tip stays on the anchor's centre while the shape moves;
+        // during a morph it grows with the panel. It keeps to the straight part of the edge.
+        let arrow_px = node.arrow.filter(Arrow::is_visible).map(|a| {
+            let grow = if moves && anchor.is_some() { presence.clamp(0.0, 1.0) } else { 1.0 };
+            let x = xf.k * (target.x + a.x) + xf.t[0];
+            let rest = node.corner.radius(target.w, target.h) * xf.k;
+            Arrow { x: x * s, ..a.scaled(xf.k * grow * s) }.clamped(rect_px, rest * s)
+        });
 
         // The surface: glass, or its flat stand-in.
         if glass_level > 0
@@ -633,6 +690,9 @@ impl Emitter<'_> {
                 c.spacing = c.spacing.max(glass_spacing);
                 let mut shape =
                     GlassShape::new(rect_px, kind, container).variant(glass.variant).lensing(lensing);
+                if let Some(a) = arrow_px {
+                    shape = shape.arrow(a);
+                }
                 if let Some((ink, prominence)) = glass.tint {
                     let [r, g, b, _] = self.theme.ink(ink, face);
                     shape = shape.tint([r, g, b], prominence);
@@ -653,13 +713,30 @@ impl Emitter<'_> {
                     color = tinted_fill(color, self.theme.ink(ink, on), prominence);
                 }
                 let color = fade(color, shape_alpha);
-                self.draw
-                    .layer_mut(layer)
-                    .push(Prim::Rect { rect: rect_px, radius: radius * s, color }, owner);
+                let prim = match arrow_px {
+                    Some(arrow) => Prim::Callout {
+                        rect: rect_px,
+                        radius: radius * s,
+                        arrow,
+                        paint: CalloutPaint::Fill,
+                        color,
+                    },
+                    None => Prim::Rect { rect: rect_px, radius: radius * s, color },
+                };
+                self.draw.layer_mut(layer).push(prim, owner);
             }
             if let Some(border) = self.theme.theme.border {
                 let color = fade(crate::theme::rgba(border), shape_alpha);
-                let prim = Prim::Stroke { rect: rect_px, radius: radius * s, width: s, color };
+                let prim = match arrow_px {
+                    Some(arrow) => Prim::Callout {
+                        rect: rect_px,
+                        radius: radius * s,
+                        arrow,
+                        paint: CalloutPaint::Stroke { width: s },
+                        color,
+                    },
+                    None => Prim::Stroke { rect: rect_px, radius: radius * s, width: s, color },
+                };
                 self.draw.layer_mut(layer).push(prim, owner);
             }
         }
@@ -668,6 +745,30 @@ impl Emitter<'_> {
         let theme = self.theme;
         let paint = |ink: Ink, alpha: f32| fade(theme.ink(ink, face), alpha);
         for op in arena.ops(index) {
+            // The surface of a node with an arrow takes the arrow along (Flat popovers).
+            let callout = arrow_px.and_then(|arrow| match op {
+                PaintOp::Fill { color, inset: 0.0 } => Some((arrow, CalloutPaint::Fill, color)),
+                PaintOp::Stroke { color, width, inset: 0.0 } => {
+                    Some((arrow, CalloutPaint::Stroke { width: width * xf.k * s }, color))
+                }
+                PaintOp::Shadow { offset_y, blur, color } => Some((
+                    arrow,
+                    CalloutPaint::Shadow { offset_y: offset_y * xf.k * s, blur: blur * xf.k * s },
+                    color,
+                )),
+                _ => None,
+            });
+            if let Some((arrow, kind, color)) = callout {
+                let prim = Prim::Callout {
+                    rect: rect_px,
+                    radius: radius * s,
+                    arrow,
+                    paint: kind,
+                    color: paint(color, content_alpha),
+                };
+                self.draw.layer_mut(layer).push(prim, owner);
+                continue;
+            }
             let prim = match op {
                 PaintOp::Fill { color, inset } => {
                     let r = visual.outset(-inset * xf.k);
@@ -822,6 +923,9 @@ impl Emitter<'_> {
                                     _ => 0.5 * shape.rect.w.min(shape.rect.h),
                                 };
                                 let (frame, merged) = morph_frame(self.theme, s, a, shape.rect, rest, p);
+                                shape.arrow = shape
+                                    .arrow
+                                    .map(|a| a.scaled(p.clamp(0.0, 1.0)).clamped(frame.rect, rest));
                                 shape.rect = frame.rect;
                                 shape.kind = ShapeKind::RoundedRect { radius: frame.radius };
                                 shape.lensing *= frame.lensing;
@@ -836,6 +940,7 @@ impl Emitter<'_> {
                             }
                             None => {
                                 shape.rect = scale_rect(shape.rect, look.scale, cx, cy);
+                                shape.arrow = shape.arrow.map(|a| scale_arrow(a, look.scale, cx));
                                 shape.lensing *= look.shape_alpha;
                             }
                         }

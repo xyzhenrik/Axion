@@ -882,7 +882,6 @@
 "Blocks third-party ads, trackers and ad popups." = "Blokuje reklamy stron trzecich, trackery i wyskakujące reklamy."
 "Nothing is blocked on this site." = "Na tej witrynie nic nie jest blokowane."
 "Shields are down for this site" = "Shields są wyłączone dla tej witryny"
-"Shields are up" = "Shields są włączone"
 "{count} blocked in total" = "łącznie zablokowano: {count}"
 
 # crates/axion-app/src/suggestions.rs

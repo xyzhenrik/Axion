@@ -78,7 +78,8 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
         .width(d.wide_width)
         .gap(d.line_gap)
         .align(Align::Center);
-    });
+    })
+    .arrowless();
     if !open {
         ui.send(send(Msg::Action(FindAction::Close)));
     }

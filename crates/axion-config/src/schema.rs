@@ -2018,6 +2018,11 @@ pub struct Shields {
     pub lists: Vec<String>,
     /// Refresh the lists after this many hours.
     pub update_interval_hours: f32,
+    /// How many blocked hosts a page keeps for the Shields popover's "Trackers on This Webpage"
+    /// list (the count itself is not capped).
+    pub page_list_max: u32,
+    /// How many hosts the popover's list shows before it scrolls.
+    pub popover_list_rows: u32,
 }
 
 impl Default for Shields {
@@ -2048,6 +2053,8 @@ impl Default for Shields {
                     .into(),
             ],
             update_interval_hours: 96.0,
+            page_list_max: 64,
+            popover_list_rows: 7,
         }
     }
 }

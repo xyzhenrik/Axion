@@ -1024,7 +1024,8 @@ mod tests {
             open: true,
             area,
             title: format!("{tabs} Tabs"),
-            color: None,
+            private: false,
+            private_window: false,
             query: dark_query.unwrap_or_default().to_owned(),
             cards,
             others: Vec::new(),
@@ -1048,13 +1049,13 @@ mod tests {
         }
     }
 
-    /// The overview fills the page's place with cards (3, 12 and 40 tabs, light and dark;
+    /// The overview fills the page's place with cards (3, 8 and 40 tabs, light and dark;
     /// `AXION_KIT_HOST_CAPTURE=DIR` keeps the frames); a click on a card selects its tab, on
     /// the "+" tile makes a new one.
     #[test]
     fn the_overview_shows_cards_and_selects_them() {
         for dark in [false, true] {
-            for tabs in [3usize, 12, 40] {
+            for tabs in [3usize, 8, 40] {
                 let Some(mut rig) = Rig::new(dark, false, Vec2::new(1440.0, 900.0), 2.0) else {
                     eprintln!("no GPU: skipped");
                     return;
@@ -1086,12 +1087,12 @@ mod tests {
                     "{messages:?}"
                 );
                 if tabs == 3 {
-                    // Hovered: the close button shows at the strip's left.
+                    // The close button is always there, in the thumbnail's corner.
                     settle(&mut rig);
                     rig.layout();
                     rig.draw();
                     rig.save(&format!("overview-hover-{scheme}.png"));
-                    let close = format!("{card}/strip/close");
+                    let close = format!("{card}/thumb/close");
                     let at = rig.centre(&close);
                     rig.kit.pointer_moved(at, true);
                     assert!(rig.kit.button(axion_kit::PointerButton::Primary, true, at, true));
@@ -1102,7 +1103,7 @@ mod tests {
                     let plus = paths
                         .iter()
                         .find(|p| p.starts_with("overview/") && p.ends_with("/new-tab"))
-                        .expect("a + tile")
+                        .expect("a + button")
                         .clone();
                     let at = rig.centre(&plus);
                     rig.kit.pointer_moved(at, true);
@@ -1110,6 +1111,29 @@ mod tests {
                     assert!(rig.kit.button(axion_kit::PointerButton::Primary, false, at, true));
                     let messages = rig.layout();
                     assert!(messages.contains(&Msg::Overview(overview::Msg::NewTab)), "{messages:?}");
+                    let done = paths
+                        .iter()
+                        .find(|p| p.starts_with("overview/") && p.ends_with("/done"))
+                        .expect("a Done button")
+                        .clone();
+                    let at = rig.centre(&done);
+                    rig.kit.pointer_moved(at, true);
+                    assert!(rig.kit.button(axion_kit::PointerButton::Primary, true, at, true));
+                    assert!(rig.kit.button(axion_kit::PointerButton::Primary, false, at, true));
+                    let messages = rig.layout();
+                    assert!(messages.contains(&Msg::Overview(overview::Msg::Done)), "{messages:?}");
+                    // The pill's other segment switches to the private tabs.
+                    let pill = paths.iter().find(|p| p.ends_with("/sets")).expect("the set pill").clone();
+                    let mut at = rig.centre(&pill);
+                    at.x = rig.kit.ui().rect_of(Ui::<Msg>::key_for(&pill)).expect("pill").x + 12.0;
+                    rig.kit.pointer_moved(at, true);
+                    assert!(rig.kit.button(axion_kit::PointerButton::Primary, true, at, true));
+                    assert!(rig.kit.button(axion_kit::PointerButton::Primary, false, at, true));
+                    let messages = rig.layout();
+                    assert!(
+                        messages.contains(&Msg::Overview(overview::Msg::ShowPrivate(true))),
+                        "{messages:?}"
+                    );
                 }
             }
         }

@@ -511,6 +511,8 @@ mod tests {
             "controls.menu.highlight_inset controls.menu.highlight_radius controls.menu.separator_width",
             "controls.menu.separator_margin glass.large_opacity controls.popover.radius",
             "controls.popover.padding controls.popover.min_width controls.sheet.radius controls.sheet.inset",
+            "controls.popover.arrow_width controls.popover.arrow_height controls.popover.arrow_tip_radius",
+            "controls.popover.arrow_base_radius controls.popover.arrow_gap",
             "controls.alert.width controls.alert.radius controls.alert.text_inset",
             "controls.alert.button_inset controls.alert.button_height controls.alert.button_gap",
             "controls.alert.icon_size controls.tooltip.font_size controls.tooltip.padding_x",

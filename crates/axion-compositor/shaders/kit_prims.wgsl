@@ -24,8 +24,11 @@ struct Instance {
     @location(3) uv: vec4f,
     // Clip rectangle min, max (px).
     @location(4) clip: vec4f,
-    // Clip corner extent (px), exponent, unused, unused.
+    // Clip corner extent (px), exponent; arrow tip radius, arrow fillet (px).
     @location(5) clip_shape: vec4f,
+    // A popover's arrow: inner apex (px), tan of its half angle, signed depth to its base
+    // (0: none). See axion_glass::Arrow::gpu.
+    @location(6) arrow: vec4f,
 }
 
 struct VsOut {
@@ -37,6 +40,7 @@ struct VsOut {
     @location(4) uv: vec2f,
     @location(5) @interpolate(flat) clip: vec4f,
     @location(6) @interpolate(flat) clip_shape: vec4f,
+    @location(7) @interpolate(flat) arrow: vec4f,
 }
 
 @vertex
@@ -54,6 +58,12 @@ fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
     }
     var lo = inst.rect.xy - vec2f(pad);
     var hi = inst.rect.xy + inst.rect.zw + vec2f(pad);
+    if inst.arrow.w != 0.0 {
+        // The arrow's tip lies about its tip radius past the inner apex.
+        let reach = inst.clip_shape.z + pad;
+        lo.y = min(lo.y, inst.arrow.y - reach);
+        hi.y = max(hi.y, inst.arrow.y + reach);
+    }
     // Never cover more than the clip.
     lo = max(lo, inst.clip.xy);
     hi = max(min(hi, inst.clip.zw), lo);
@@ -68,6 +78,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
     out.uv = mix(inst.uv.xy, inst.uv.zw, t) / vec2f(textureDimensions(atlas));
     out.clip = inst.clip;
     out.clip_shape = inst.clip_shape;
+    out.arrow = inst.arrow;
     return out;
 }
 
@@ -92,6 +103,38 @@ fn sd_rrect(p: vec2f, half: vec2f, r_in: f32, n: f32) -> f32 {
     return g - r;
 }
 
+// Signed distance to the triangle a, b, c.
+fn sd_triangle(p: vec2f, a: vec2f, b: vec2f, c: vec2f) -> f32 {
+    let verts = array<vec2f, 3>(a, b, c);
+    let orient = sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+    var best = 1e9;
+    var inside = true;
+    for (var i = 0u; i < 3u; i++) {
+        let e0 = verts[i];
+        let e = verts[(i + 1u) % 3u] - e0;
+        let t = clamp(dot(p - e0, e) / max(dot(e, e), 1e-6), 0.0, 1.0);
+        best = min(best, length(p - e0 - e * t));
+        if orient * (e.x * (p.y - e0.y) - e.y * (p.x - e0.x)) < 0.0 {
+            inside = false;
+        }
+    }
+    return select(best, -best, inside);
+}
+
+// The rounded box joined with its arrow (the same outline as the glass's, common.wgsl).
+fn sd_callout(p: vec2f, box_d: f32, arrow: vec4f, tip_r: f32, k: f32) -> f32 {
+    let half = arrow.z * abs(arrow.w);
+    let base = arrow.y + arrow.w;
+    let t = sd_triangle(p, arrow.xy, vec2f(arrow.x - half, base), vec2f(arrow.x + half, base)) - tip_r;
+    if k <= 0.0 {
+        return min(box_d, t);
+    }
+    // Cubic smooth minimum, as the glass's smin_w.
+    let kc = 1.5 * k;
+    let h = max(kc - abs(box_d - t), 0.0) / kc;
+    return min(box_d, t) - 0.5 * h * h * h * kc / 3.0;
+}
+
 fn erf_approx(x: f32) -> f32 {
     let c = clamp(x, -4.0, 4.0);
     return tanh(c * (1.1283792 + 0.1003 * c * c));
@@ -104,7 +147,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     let kind = in.shape.z;
     var coverage = 1.0;
     if kind < 2.5 {
-        let d = sd_rrect(in.p - centre, half, in.shape.x, in.shape.y);
+        var d = sd_rrect(in.p - centre, half, in.shape.x, in.shape.y);
+        if in.arrow.w != 0.0 {
+            d = sd_callout(in.p, d, in.arrow, in.clip_shape.z, in.clip_shape.w);
+        }
         if kind < 0.5 {
             coverage = clamp(0.5 - d, 0.0, 1.0);
         } else if kind < 1.5 {
