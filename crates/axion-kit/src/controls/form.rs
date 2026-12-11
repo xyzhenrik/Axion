@@ -146,11 +146,11 @@ impl<M> Ui<M> {
     }
 
     /// A row with a switch (mini, as System Settings uses them) bound to `value`.
-    pub fn form_switch<'v>(
+    pub fn form_switch(
         &mut self,
         key: impl IntoKey,
         title: &str,
-        value: &'v mut bool,
+        value: &mut bool,
     ) -> Builder<'_, M, FormRow> {
         self.form_row(key, title, |ui| {
             ui.switch("switch", value).control_size(ControlSize::Mini);

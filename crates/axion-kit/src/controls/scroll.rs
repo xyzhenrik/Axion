@@ -248,8 +248,12 @@ impl<M> Widget<M> for ScrollView {
                 style.size.width = Dimension::length(tokens.scrollbar_width);
                 style.size.height = Dimension::length(length);
                 let look = interaction(ui, thumb);
-                let alpha = tokens.scrollbar_opacity * (1.0 + 0.5 * look.hover.max(look.press.clamp(0.0, 1.0)));
-                ui.paint(thumb, PaintOp::Fill { color: Ink::from(ColorRole::Label).opacity(alpha), inset: 0.0 });
+                let alpha =
+                    tokens.scrollbar_opacity * (1.0 + 0.5 * look.hover.max(look.press.clamp(0.0, 1.0)));
+                ui.paint(
+                    thumb,
+                    PaintOp::Fill { color: Ink::from(ColorRole::Label).opacity(alpha), inset: 0.0 },
+                );
             });
             if visible {
                 ui.request_wake(show_until);

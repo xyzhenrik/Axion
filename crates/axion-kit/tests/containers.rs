@@ -23,9 +23,11 @@ fn screen(ui: &mut Ui<()>) {
                 ui.form_row("b", "B", |_| {});
                 ui.form_row("c", "C", |_| {});
                 ui.form_row("p", "P", |ui| {
-                    ui.picture_picker("pick", &mut mode)
-                        .option(0, "One", Picture::WindowLight)
-                        .option(1, "Two", Picture::WindowDark);
+                    ui.picture_picker("pick", &mut mode).option(0, "One", Picture::WindowLight).option(
+                        1,
+                        "Two",
+                        Picture::WindowDark,
+                    );
                 })
                 .align_top();
             });

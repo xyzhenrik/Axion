@@ -64,7 +64,11 @@ pub struct SidebarItem {
 
 impl<M> Ui<M> {
     /// The sidebar pane; see [`crate::controls::sidebar`].
-    pub fn sidebar(&mut self, key: impl IntoKey, children: impl FnOnce(&mut Ui<M>)) -> Builder<'_, M, Sidebar> {
+    pub fn sidebar(
+        &mut self,
+        key: impl IntoKey,
+        children: impl FnOnce(&mut Ui<M>),
+    ) -> Builder<'_, M, Sidebar> {
         let node = self.add_node(&key);
         let width = self.theme().layout.sidebar_width;
         let top = self.theme().theme.controls.sidebar.padding_top;
@@ -106,7 +110,14 @@ impl<M> Ui<M> {
         let n = self.node_mut(node);
         n.sense |= Sense::CLICK | Sense::FOCUS;
         n.role = Role::Button;
-        let item = SidebarItem { label, icon: None, badge: None, selected: false, grey: false, size: SidebarSize::Medium };
+        let item = SidebarItem {
+            label,
+            icon: None,
+            badge: None,
+            selected: false,
+            grey: false,
+            size: SidebarSize::Medium,
+        };
         Builder::new(self, node, item)
     }
 }
@@ -195,7 +206,11 @@ impl<M> Widget<M> for SidebarItem {
         let look = interaction(ui, node);
         let accent = self.selected && !self.grey && ui.window_active();
         let fill = if self.selected {
-            Some(if accent { Ink::from(ColorRole::Accent) } else { Ink::Rgba(rgba(colors.sidebar_selection)) })
+            Some(if accent {
+                Ink::from(ColorRole::Accent)
+            } else {
+                Ink::Rgba(rgba(colors.sidebar_selection))
+            })
         } else if look.hover > 0.0 {
             Some(Ink::Rgba(rgba(colors.sidebar_hover)).opacity(look.hover))
         } else {
@@ -222,7 +237,10 @@ impl<M> Widget<M> for SidebarItem {
             }
             let press = look.press.clamp(0.0, 1.0) * tokens.press_fill;
             if press > 0.0 {
-                ui.paint(cell, PaintOp::Fill { color: Ink::from(ColorRole::Label).opacity(press), inset: 0.0 });
+                ui.paint(
+                    cell,
+                    PaintOp::Fill { color: Ink::from(ColorRole::Label).opacity(press), inset: 0.0 },
+                );
             }
             ui.with_parent(cell, |ui| {
                 if let Some((glyph, tile)) = icon {
@@ -243,7 +261,10 @@ impl<M> Widget<M> for SidebarItem {
                             };
                             ui.paint(n, PaintOp::Fill { color: Ink::Rgba(color), inset: 0.0 });
                             let white = Ink::Rgba(rgba(colors.on_accent));
-                            ui.paint(n, PaintOp::Icon { icon: glyph, weight: Weight::Fill, size, color: white });
+                            ui.paint(
+                                n,
+                                PaintOp::Icon { icon: glyph, weight: Weight::Fill, size, color: white },
+                            );
                         }
                         None => {
                             let color = if accent { ColorRole::OnAccent } else { ColorRole::Accent };
@@ -273,7 +294,13 @@ impl<M> Widget<M> for SidebarItem {
                     drop(Builder::new(
                         ui,
                         n,
-                        Label { text: badge, role, color, emphasized: false, align: crate::node::TextAlign::End },
+                        Label {
+                            text: badge,
+                            role,
+                            color,
+                            emphasized: false,
+                            align: crate::node::TextAlign::End,
+                        },
                     ));
                 }
             });

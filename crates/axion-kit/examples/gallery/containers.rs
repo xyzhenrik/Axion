@@ -167,8 +167,10 @@ fn sidebar(ui: &mut Ui<Msg>, s: &mut PageState) {
             for &(key, header, items) in SECTIONS {
                 let mut section = ui.sidebar_section(key, |ui| {
                     for &(key, label, icon, hue, badge) in items {
-                        let mut item =
-                            ui.sidebar_item(key, label).icon_tile(icon, Swatch::Hue(hue)).selected(s.pane == index);
+                        let mut item = ui
+                            .sidebar_item(key, label)
+                            .icon_tile(icon, Swatch::Hue(hue))
+                            .selected(s.pane == index);
                         if let Some(badge) = badge {
                             item = item.badge(badge);
                         }
@@ -259,10 +261,22 @@ fn pane(ui: &mut Ui<Msg>, s: &mut PageState) {
                             ui.label("Shields off").text_role(TextRole::Subheadline).secondary();
                         })
                         .hover_actions(|ui| {
-                            if ui.button("show").icon(Icon::MagnifyingGlass).borderless().size(ControlSize::Small).clicked() {
+                            if ui
+                                .button("show")
+                                .icon(Icon::MagnifyingGlass)
+                                .borderless()
+                                .size(ControlSize::Small)
+                                .clicked()
+                            {
                                 ui.send(Msg::Clicked("show"));
                             }
-                            if ui.button("delete").icon(Icon::Trash).borderless().size(ControlSize::Small).clicked() {
+                            if ui
+                                .button("delete")
+                                .icon(Icon::Trash)
+                                .borderless()
+                                .size(ControlSize::Small)
+                                .clicked()
+                            {
                                 remove = Some(i);
                             }
                         })
@@ -336,8 +350,8 @@ pub fn script(ui: &mut Ui<Msg>, state: &mut State, frame: usize) {
                 ui.push_input(InputEvent::Scroll([0.0, 120.0]));
             }
             // Keep the scrollbar on screen for the capture.
-            if frame > 3 && frame % 20 == 0 {
-                let nudge = if frame % 40 == 0 { 0.5 } else { -0.5 };
+            if frame > 3 && frame.is_multiple_of(20) {
+                let nudge = if frame.is_multiple_of(40) { 0.5 } else { -0.5 };
                 ui.push_input(InputEvent::Scroll([0.0, nudge]));
             }
         }
@@ -349,7 +363,7 @@ pub fn script(ui: &mut Ui<Msg>, state: &mut State, frame: usize) {
             }
             if (4..100).contains(&frame) {
                 ui.push_input(InputEvent::Scroll([0.0, -4.0]));
-            } else if frame >= 100 && frame % 10 == 0 {
+            } else if frame >= 100 && frame.is_multiple_of(10) {
                 ui.push_input(InputEvent::Scroll([0.0, -0.01]));
             }
         }
@@ -369,7 +383,10 @@ pub fn script(ui: &mut Ui<Msg>, state: &mut State, frame: usize) {
             if let Some(p) = center(ui, &rows("example.com")) {
                 if frame == 120 {
                     ui.push_input(InputEvent::PointerMoved(p));
-                    ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+                    ui.push_input(InputEvent::PointerButton {
+                        button: PointerButton::Primary,
+                        pressed: true,
+                    });
                 } else if (121..140).contains(&frame) {
                     ui.push_input(InputEvent::PointerMoved([p[0] + (frame - 120) as f32 * 2.0, p[1]]));
                 }

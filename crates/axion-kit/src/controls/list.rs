@@ -67,7 +67,11 @@ impl<M> Ui<M> {
     }
 
     /// A row of a list with `content` laid out left to right.
-    pub fn list_row(&mut self, key: impl IntoKey, content: impl FnOnce(&mut Ui<M>)) -> Builder<'_, M, ListRow<M>> {
+    pub fn list_row(
+        &mut self,
+        key: impl IntoKey,
+        content: impl FnOnce(&mut Ui<M>),
+    ) -> Builder<'_, M, ListRow<M>> {
         let node = self.add_node(&key);
         let tokens = self.theme().theme.controls.list.clone();
         let n = self.node_mut(node);

@@ -24,7 +24,9 @@
 //!   own colour and its name centred below it.
 
 use axion_config::{Color, Scheme, SystemColors};
-use taffy::{AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercentage, LengthPercentageAuto, Position};
+use taffy::{
+    AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercentage, LengthPercentageAuto, Position,
+};
 
 use crate::controls::common::interaction;
 use crate::key::IntoKey;
@@ -144,7 +146,11 @@ impl<M> Ui<M> {
         style.flex_shrink = 0.0;
         let gap = LengthPercentage::length(gap);
         style.gap = taffy::Size { width: gap, height: gap };
-        Builder::new(self, node, PicturePicker { value, size: PictureSize::Regular, on_change: None, count: 0 })
+        Builder::new(
+            self,
+            node,
+            PicturePicker { value, size: PictureSize::Regular, on_change: None, count: 0 },
+        )
     }
 
     /// Colour dots choosing a value; add them with `.dot(..)`.
@@ -193,7 +199,15 @@ fn place<M>(ui: &mut Ui<M>, key: &impl IntoKey, rect: [f32; 4], corner: Corner) 
 }
 
 /// A ring outside a `size` box with corner radius `radius`: `gap` away, `width` wide.
-fn ring<M>(ui: &mut Ui<M>, key: &impl IntoKey, size: [f32; 2], radius: Option<f32>, gap: f32, width: f32, ink: Ink) {
+fn ring<M>(
+    ui: &mut Ui<M>,
+    key: &impl IntoKey,
+    size: [f32; 2],
+    radius: Option<f32>,
+    gap: f32,
+    width: f32,
+    ink: Ink,
+) {
     let out = gap + width;
     let corner = match radius {
         Some(r) => Corner::Radius(r + out),
@@ -259,7 +273,10 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, PicturePicker<'a, T, M>> {
                         let press = look.press.clamp(0.0, 1.0) * tokens.press_fill;
                         if press > 0.0 {
                             let shade = place(ui, &"press", [0.0, 0.0, size[0], size[1]], Corner::Square);
-                            ui.paint(shade, PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, press]), inset: 0.0 });
+                            ui.paint(
+                                shade,
+                                PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, press]), inset: 0.0 },
+                            );
                         }
                     });
                     clicked
@@ -282,7 +299,15 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, PicturePicker<'a, T, M>> {
                         ring(ui, &"ring", size, Some(card.radius), tokens.ring_gap, card.ring_width, accent);
                     } else {
                         let hairline = Ink::from(ColorRole::Separator);
-                        ring(ui, &"ring", size, Some(card.radius), -tokens.hairline_width, tokens.hairline_width, hairline);
+                        ring(
+                            ui,
+                            &"ring",
+                            size,
+                            Some(card.radius),
+                            -tokens.hairline_width,
+                            tokens.hairline_width,
+                            hairline,
+                        );
                     }
                 });
             }
@@ -341,8 +366,16 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, AccentDots<'a, T, M>> {
                         let band = d / MULTICOLOR.len() as f32;
                         ui.with_parent(dot, |ui| {
                             for (i, hue) in MULTICOLOR.iter().enumerate() {
-                                let stripe = place(ui, &("band", i as u32), [band * i as f32, 0.0, band, d], Corner::Square);
-                                ui.paint(stripe, PaintOp::Fill { color: Ink::Rgba(rgba(hue.color(&colors))), inset: 0.0 });
+                                let stripe = place(
+                                    ui,
+                                    &("band", i as u32),
+                                    [band * i as f32, 0.0, band, d],
+                                    Corner::Square,
+                                );
+                                ui.paint(
+                                    stripe,
+                                    PaintOp::Fill { color: Ink::Rgba(rgba(hue.color(&colors))), inset: 0.0 },
+                                );
                             }
                         });
                     }
@@ -355,11 +388,17 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, AccentDots<'a, T, M>> {
                     // A faint rim keeps light dots apart from a light background.
                     let rim = place(ui, &"rim", [0.0, 0.0, d, d], Corner::Circle);
                     let width = tokens.hairline_width;
-                    ui.paint(rim, PaintOp::Stroke { color: ColorRole::Separator.into(), width, inset: 0.5 * width });
+                    ui.paint(
+                        rim,
+                        PaintOp::Stroke { color: ColorRole::Separator.into(), width, inset: 0.5 * width },
+                    );
                     let press = look.press.clamp(0.0, 1.0) * tokens.press_fill;
                     if press > 0.0 {
                         let shade = place(ui, &"press", [0.0, 0.0, d, d], Corner::Circle);
-                        ui.paint(shade, PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, press]), inset: 0.0 });
+                        ui.paint(
+                            shade,
+                            PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, press]), inset: 0.0 },
+                        );
                     }
                 });
                 (slot, clicked)
@@ -378,11 +417,21 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, AccentDots<'a, T, M>> {
             let left = 0.5 * (tokens.dot_pitch - d);
             self.ui().with_parent(slot, |ui| {
                 let holder = place(ui, &"ring-holder", [left, 0.0, d, d], Corner::Circle);
-                ui.with_parent(holder, |ui| ring(ui, &"ring", [d, d], None, tokens.ring_gap, tokens.dot_ring_width, ink));
+                ui.with_parent(holder, |ui| {
+                    ring(ui, &"ring", [d, d], None, tokens.ring_gap, tokens.dot_ring_width, ink)
+                });
                 let w = tokens.dot_label_width;
-                let name = place(ui, &"name", [0.5 * (tokens.dot_pitch - w), d + tokens.label_gap, w, caption.leading], Corner::Square);
+                let name = place(
+                    ui,
+                    &"name",
+                    [0.5 * (tokens.dot_pitch - w), d + tokens.label_gap, w, caption.leading],
+                    Corner::Square,
+                );
                 ui.with_parent(name, |ui| {
-                    ui.label(label).text_role(TextRole::Subheadline).align_text(TextAlign::Center).fill_width();
+                    ui.label(label)
+                        .text_role(TextRole::Subheadline)
+                        .align_text(TextAlign::Center)
+                        .fill_width();
                 });
             });
         }
@@ -479,7 +528,14 @@ enum Chrome {
 
 /// A miniature window in `colors`, shifted by `dx`, cut by the card's edge at the right and
 /// bottom.
-fn window<M>(ui: &mut Ui<M>, key: &impl IntoKey, [w, h]: [f32; 2], dx: f32, colors: &SystemColors, chrome: Chrome) {
+fn window<M>(
+    ui: &mut Ui<M>,
+    key: &impl IntoKey,
+    [w, h]: [f32; 2],
+    dx: f32,
+    colors: &SystemColors,
+    chrome: Chrome,
+) {
     let (x, y) = (WINDOW_LEFT * h + dx, WINDOW_TOP * h);
     let r = WINDOW_RADIUS * h;
     let win = fill(ui, key, [x, y, w + r, h + r], Corner::Radius(r), ink(colors.content_background));
@@ -499,13 +555,25 @@ fn window<M>(ui: &mut Ui<M>, key: &impl IntoKey, [w, h]: [f32; 2], dx: f32, colo
         };
         match chrome {
             Chrome::Sidebar => {
-                fill(ui, &"sidebar", [0.0, 0.0, SIDEBAR * w, wh], Corner::Square, ink(colors.sidebar_background));
+                fill(
+                    ui,
+                    &"sidebar",
+                    [0.0, 0.0, SIDEBAR * w, wh],
+                    Corner::Square,
+                    ink(colors.sidebar_background),
+                );
                 draw_lights(ui, 0.5 * bar, 0.5 * bar, lights);
                 // Two lines of text in the content.
                 let left = SIDEBAR * w + 0.5 * bar;
                 for (i, share) in [0.45, 0.3].into_iter().enumerate() {
                     let top = bar * (1.2 + 0.6 * i as f32);
-                    fill(ui, &("line", i as u32), [left, top, share * w, 0.18 * bar], Corner::Capsule, grey(0.18));
+                    fill(
+                        ui,
+                        &("line", i as u32),
+                        [left, top, share * w, 0.18 * bar],
+                        Corner::Capsule,
+                        grey(0.18),
+                    );
                 }
             }
             Chrome::Toolbar | Chrome::TitleBar | Chrome::SeparateTabs | Chrome::CompactTabs => {
@@ -518,7 +586,8 @@ fn window<M>(ui: &mut Ui<M>, key: &impl IntoKey, [w, h]: [f32; 2], dx: f32, colo
                     fill(ui, &"title-line", [0.0, bar, ww, 0.04 * bar], Corner::Square, grey(0.12));
                     top = bar;
                 }
-                let toolbar = fill(ui, &"toolbar", [0.0, top, ww, bar], Corner::Square, ink(colors.window_background));
+                let toolbar =
+                    fill(ui, &"toolbar", [0.0, top, ww, bar], Corner::Square, ink(colors.window_background));
                 let _ = toolbar;
                 if chrome != Chrome::TitleBar {
                     draw_lights(ui, 0.5 * bar, top + 0.5 * bar, lights);
@@ -531,7 +600,13 @@ fn window<M>(ui: &mut Ui<M>, key: &impl IntoKey, [w, h]: [f32; 2], dx: f32, colo
                         for i in 0..3u32 {
                             let left = field_left + tab * i as f32;
                             let color = if i == 0 { ink(colors.content_background) } else { grey(0.06) };
-                            fill(ui, &("tab", i), [left, top + 0.2 * bar, tab - 0.1 * bar, 0.6 * bar], Corner::Capsule, color);
+                            fill(
+                                ui,
+                                &("tab", i),
+                                [left, top + 0.2 * bar, tab - 0.1 * bar, 0.6 * bar],
+                                Corner::Capsule,
+                                color,
+                            );
                         }
                     }
                     _ => {
@@ -541,20 +616,38 @@ fn window<M>(ui: &mut Ui<M>, key: &impl IntoKey, [w, h]: [f32; 2], dx: f32, colo
                 }
                 top += bar;
                 if chrome == Chrome::SeparateTabs {
-                    let tabs = fill(ui, &"tabs", [0.0, top, ww, 0.75 * bar], Corner::Square, ink(colors.window_background));
+                    let tabs = fill(
+                        ui,
+                        &"tabs",
+                        [0.0, top, ww, 0.75 * bar],
+                        Corner::Square,
+                        ink(colors.window_background),
+                    );
                     let _ = tabs;
                     let tab = 0.3 * w;
                     for i in 0..3u32 {
                         let left = 0.25 * bar + tab * i as f32;
                         let color = if i == 0 { ink(colors.content_background) } else { grey(0.05) };
-                        fill(ui, &("tab", i), [left, top + 0.1 * bar, tab - 0.1 * bar, 0.55 * bar], Corner::Capsule, color);
+                        fill(
+                            ui,
+                            &("tab", i),
+                            [left, top + 0.1 * bar, tab - 0.1 * bar, 0.55 * bar],
+                            Corner::Capsule,
+                            color,
+                        );
                     }
                     top += 0.75 * bar;
                 }
                 fill(ui, &"bar-line", [0.0, top, ww, 0.04 * bar], Corner::Square, grey(0.12));
                 for (i, share) in [0.5, 0.35].into_iter().enumerate() {
                     let line_top = top + bar * (0.5 + 0.6 * i as f32);
-                    fill(ui, &("line", i as u32), [0.5 * bar, line_top, share * w, 0.18 * bar], Corner::Capsule, grey(0.18));
+                    fill(
+                        ui,
+                        &("line", i as u32),
+                        [0.5 * bar, line_top, share * w, 0.18 * bar],
+                        Corner::Capsule,
+                        grey(0.18),
+                    );
                 }
             }
         }
@@ -575,10 +668,16 @@ mod tests {
     }
 
     fn build(ui: &mut Ui<()>, mode: &mut Mode, dot: &mut u8) {
-        ui.picture_picker("p", mode)
-            .option(Mode::Light, "Light", Picture::WindowLight)
-            .option(Mode::Dark, "Dark", Picture::WindowDark);
-        ui.accent_dots("d", dot).dot(0, Swatch::Multicolor, "Multicolor").dot(1, Swatch::Hue(Hue::Blue), "Blue");
+        ui.picture_picker("p", mode).option(Mode::Light, "Light", Picture::WindowLight).option(
+            Mode::Dark,
+            "Dark",
+            Picture::WindowDark,
+        );
+        ui.accent_dots("d", dot).dot(0, Swatch::Multicolor, "Multicolor").dot(
+            1,
+            Swatch::Hue(Hue::Blue),
+            "Blue",
+        );
     }
 
     #[test]

@@ -93,7 +93,15 @@ impl<M> Ui<M> {
             (lead, inner, divider, content)
         });
         let (lead, inner, divider, trailing) = parts;
-        let split = SplitView { leading: lead, inner, divider, trailing, width: None, collapsed: false, resize: None };
+        let split = SplitView {
+            leading: lead,
+            inner,
+            divider,
+            trailing,
+            width: None,
+            collapsed: false,
+            resize: None,
+        };
         Builder::new(self, node, split)
     }
 }
@@ -144,7 +152,8 @@ impl<M> Widget<M> for SplitView<'_> {
                 style.position = Position::Absolute;
                 style.inset.top = LengthPercentageAuto::length(0.0);
                 style.inset.bottom = LengthPercentageAuto::length(0.0);
-                style.inset.left = LengthPercentageAuto::length(-0.5 * (tokens.handle_width - tokens.divider_width));
+                style.inset.left =
+                    LengthPercentageAuto::length(-0.5 * (tokens.handle_width - tokens.divider_width));
                 style.size.width = Dimension::length(tokens.handle_width);
                 let look = interaction(ui, handle);
                 let state = ui.node_state(handle);
@@ -211,7 +220,9 @@ mod tests {
         let mut t = 0.0;
         let mut frame = |ui: &mut Ui<()>, width: &mut f32, collapsed: bool| {
             t += 1.0 / 120.0;
-            ui.frame(FrameInfo { viewport: [600.0, 300.0], scale: 1.0, time: t }, |ui| screen(ui, width, collapsed));
+            ui.frame(FrameInfo { viewport: [600.0, 300.0], scale: 1.0, time: t }, |ui| {
+                screen(ui, width, collapsed)
+            });
         };
         frame(&mut ui, &mut width, false);
         frame(&mut ui, &mut width, false);
