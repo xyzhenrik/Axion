@@ -57,7 +57,7 @@ pub fn pane() -> Pane {
             ),
             section(
                 "memory",
-                tr_mark("Memory Saver"),
+                "",
                 vec![
                     pictures(
                         tr_mark("Memory Saver"),
