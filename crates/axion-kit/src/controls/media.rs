@@ -168,6 +168,8 @@ impl<M> Widget<M> for MediaButton {
         let style = ui.style_mut(node);
         style.size = taffy::Size { width: Dimension::length(side), height: Dimension::length(side) };
         style.flex_shrink = 0.0;
+        // The containing block of the badge.
+        style.position = Position::Relative;
         style.align_items = AlignItems::CENTER;
         style.justify_content = JustifyContent::CENTER;
         let state = interaction(ui, node);
@@ -179,19 +181,22 @@ impl<M> Widget<M> for MediaButton {
         ui.with_parent(node, |ui| {
             let n = ui.add_auto_node("glyph");
             let s = ui.style_mut(n);
-            s.position = Position::Absolute;
             s.size = taffy::Size { width: Dimension::length(glyph), height: Dimension::length(glyph) };
+            s.flex_shrink = 0.0;
             ui.node_mut(n).role = Role::Image;
             ui.paint(n, PaintOp::Icon { icon, weight, size: glyph, color: ColorRole::Label.into() });
             if let Some((start, end)) = badge {
                 let b = ui.add_auto_node("badge");
                 let s = ui.style_mut(b);
+                // Over the glyph: the whole circle, its text centred.
                 s.position = Position::Absolute;
-                s.size = taffy::Size { width: Dimension::length(glyph), height: Dimension::length(glyph) };
+                s.inset.left = LengthPercentageAuto::length(0.0);
+                s.inset.top = LengthPercentageAuto::length(0.0);
+                s.size = taffy::Size { width: Dimension::percent(1.0), height: Dimension::percent(1.0) };
                 s.align_items = AlignItems::CENTER;
+                s.justify_content = JustifyContent::CENTER;
                 ui.with_parent(b, |ui| {
                     let t = ui.add_auto_node("text");
-                    ui.style_mut(t).size.width = Dimension::percent(1.0);
                     let label = Label {
                         text: (start, end),
                         role: TextRole::Caption2,

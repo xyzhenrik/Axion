@@ -690,8 +690,9 @@ tokens! {
         gap: f32 = 16.0,
         /// The glyph's share of its circle.
         glyph_share: f32 = 0.5,
-        /// The volume capsule at the top right.
+        /// The volume capsule at the top right, and its track's thickness.
         volume_width: f32 = 184.0,
+        volume_track: f32 = 4.0,
         /// The timeline capsule along the bottom: height, side padding, gap between its parts.
         bar_height: f32 = 40.0,
         bar_padding: f32 = 16.0,

@@ -568,6 +568,7 @@ impl Emitter<'_> {
         // Clear glass lies only over media and never adapts (spec §1): its face is dark.
         let clear = glass_level > 0 && node.glass.is_some_and(|g| g.variant == Variant::Clear);
         let face = match glass_level {
+            0 if node.over_media => Some(false),
             0 => ctx.face,
             _ if clear => Some(false),
             1 if self.theme.liquid() => self.faces.get(&container_key).copied(),

@@ -116,7 +116,7 @@ impl DocPipWindow {
             Widget::container()
                 .with_radius(CAPSULE)
                 .with_background(Background::Surface(SurfaceLevel::Thick))
-                .with_density(crate::player::CONTROL_DENSITY),
+                .with_density(SurfaceLevel::Regular),
             Style { position: Position::Absolute, ..Default::default() },
         );
         ui.set_visible(controls, false);

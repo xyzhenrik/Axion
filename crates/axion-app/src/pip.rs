@@ -138,7 +138,7 @@ pub(crate) fn circle(
             .with_action(control.id())
             .with_radius(CAPSULE)
             .with_background(Background::Surface(SurfaceLevel::Thick))
-            .with_density(crate::player::CONTROL_DENSITY),
+            .with_density(SurfaceLevel::Regular),
         Style {
             position: Position::Absolute,
             size: Size { width: length(side), height: length(side) },
@@ -549,8 +549,7 @@ impl PipWindow {
                 ..Default::default()
             },
         );
-        let cover_image =
-            ui.add(cover_ground, Widget::image().with_radius(crate::player::COVER_RADIUS), Style::default());
+        let cover_image = ui.add(cover_ground, Widget::image().with_radius(18.0), Style::default());
         ui.set_visible(cover_ground, false);
         let caption_box = crate::captions::CaptionBox::build(&mut ui, root);
         let mut layer_style = ui.style(caption_box.layer());
@@ -599,7 +598,7 @@ impl PipWindow {
             controls,
             Widget::container()
                 .with_background(Background::Surface(SurfaceLevel::Thick))
-                .with_density(crate::player::CONTROL_DENSITY)
+                .with_density(SurfaceLevel::Regular)
                 .with_radius(CAPSULE),
             Style {
                 position: Position::Absolute,
@@ -628,7 +627,7 @@ impl PipWindow {
             controls,
             Widget::container()
                 .with_background(Background::Surface(SurfaceLevel::Thick))
-                .with_density(crate::player::CONTROL_DENSITY)
+                .with_density(SurfaceLevel::Regular)
                 .with_radius(CAPSULE)
                 .with_clip(),
             Style { position: Position::Absolute, ..Default::default() },

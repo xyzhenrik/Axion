@@ -62,10 +62,7 @@ use crate::platform::clipboard::ClipboardReader;
 use crate::platform::dragout::{DragOut, Payload, TabPayload};
 use crate::platform::notify::Message;
 use crate::platform::pointer::PointerProbe;
-use crate::player::{
-    Context as PlayerContext, Control as PlayerControl, Mode as PlayerMode, Outcome as PlayerOutcome,
-    PlayerOverlay,
-};
+use crate::player::{Context as PlayerContext, Control as PlayerControl, Mode as PlayerMode, PlayerModel};
 use crate::print_dialog::PrintDialog;
 use crate::private::{PrivateLock, TabDrop};
 use crate::resize_bench::{self, FrameTimes, Recorder, ResizeBench, ResizeCounters};
@@ -396,7 +393,9 @@ pub struct Browser {
     /// Reads of the clipboard that pages asked for (`navigator.clipboard.readText()`), by page
     /// and request id.
     page_reads: ClipboardReader<(ViewId, String)>,
-    player: PlayerOverlay,
+    player: PlayerModel,
+    /// The cover the kit's player was given (`screens::player::COVER_IMAGE`).
+    player_cover_shown: Option<wgpu::TextureView>,
     /// Reader view and page translation: buttons, popovers, backends.
     reading: reading::ReadingUi,
     /// The Playlist: its videos, and its page, popover and thumbnails.
@@ -982,8 +981,6 @@ impl Browser {
         let mut ui = Ui::new(Theme::new(&config, dark), scale);
         let compositor = Compositor::new(&device, &queue, format, &mut ui.fonts());
         let queue = queue.clone();
-        // Under the chrome, so menus and popovers cover the video controls.
-        let player = PlayerOverlay::build(&mut ui);
         let mut chrome = Chrome::build(&mut ui, &config);
         if config.window.restore_panels && options.capture.is_none() {
             chrome.restore_panels(&mut ui, &saved_window);
@@ -1169,7 +1166,8 @@ impl Browser {
             field_paste: ClipboardReader::default(),
             paste_and_go: None,
             page_reads: ClipboardReader::default(),
-            player,
+            player: PlayerModel::default(),
+            player_cover_shown: None,
             playlist,
             playlist_ui,
             start_ui,
@@ -3099,7 +3097,7 @@ impl Browser {
         }
     }
 
-    fn update_player(&mut self, dt: f32) {
+    fn update_player(&mut self) {
         self.retry_site_click();
         self.verify_pause();
         self.update_pip();
@@ -3136,7 +3134,8 @@ impl Browser {
             page_title: &page_title,
             page_url: &page_url,
         };
-        self.player.update(&mut self.ui, &self.config, &cx, dt);
+        self.player.update(&self.config, cx);
+        self.sync_player_cover();
         // The pointer hides with fullscreen controls that hid, and is back when they return
         // or the fullscreen ends: update it on that change, not only on the next pointer event.
         let pointer_hidden = self.player.mode() == PlayerMode::Fullscreen && !self.player.is_shown();
@@ -4229,22 +4228,6 @@ impl Browser {
                 UiEvent::ValueChanged { node, value } if node == self.chrome.now_playing_scrubber() => {
                     if let Some(to) = self.chrome.now_playing_seek(value) {
                         self.now_playing_command(axion_media::Action::Seek(to));
-                    }
-                }
-                UiEvent::ValueChanged { node, value } if node == self.player.scrubber() => {
-                    if let Some((view, command)) = self.player.seek_command(value) {
-                        self.media_command(view, &command);
-                    }
-                }
-                UiEvent::Clicked { action, .. } if PlayerControl::from_id(action).is_some() => {
-                    let Some(control) = PlayerControl::from_id(action) else { continue };
-                    self.player_control(control);
-                }
-                UiEvent::ValueChanged { node, value } if node == self.player.volume() => {
-                    if let Some((view, commands)) = self.player.volume_command(value) {
-                        for command in commands {
-                            self.media_command(view, &command);
-                        }
                     }
                 }
                 UiEvent::ValueChanged { node, value } => {
@@ -6514,7 +6497,9 @@ impl Browser {
         }
         // Fullscreen controls that hid come back before the pointer reaches them, so a
         // press right after the move already hits them.
-        self.player.reveal(&mut self.ui);
+        if self.player.reveal() {
+            self.kit_frame();
+        }
         self.fullscreen_reveal_pointer(p);
         // The kit's widgets lie above the bars and the page, below the old popovers.
         let over_kit = self.kit_pointer_moved(p);
@@ -8151,7 +8136,7 @@ impl Browser {
                 "settings-close" => self.close_settings(),
                 "hardware-confirm" => self.confirm_gpu_frames(),
                 "player-speed" => {
-                    let _ = self.player.click(&mut self.ui, PlayerControl::Speed, &self.config);
+                    self.player_control(PlayerControl::Speed);
                 }
                 // Capture aid: scroll the page's main player into view.
                 "scroll-player" => {
@@ -8453,7 +8438,7 @@ impl Browser {
         self.passwords.update(&mut self.ui, &self.config, address);
         self.update_list_sheets();
         self.update_permissions(address);
-        self.update_player(dt);
+        self.update_player();
         self.update_playlist_buttons();
         self.update_reading();
         self.update_zoom_indicator();
@@ -8659,6 +8644,10 @@ impl Browser {
             }
             if let Some(at) = self.kit.wake_at() {
                 // A kit timer (tooltip delay, long press) is due before the next idle check.
+                next = next.min(at.max(now));
+            }
+            if let Some(at) = self.player.hide_at(&self.config) {
+                // The fullscreen player's controls hide then (a paused page sends no frames).
                 next = next.min(at.max(now));
             }
             self.idle_redraw_at = Some(next);
@@ -9369,7 +9358,6 @@ mod tests {
                 crate::permission_prompt::PermissionPrompt::owns(id),
                 LockScreen::is_lock_action(id),
                 SettingsAction::from_id(id).is_some(),
-                PlayerControl::from_id(id).is_some(),
                 (CONTEXT_MENU_BASE..CONTEXT_MENU_BASE + 6 * MAX_ITEMS as u32).contains(&id.0),
                 crate::eye::owns(id),
                 id.0 >= crate::action_ids::HISTORY_SHEET
