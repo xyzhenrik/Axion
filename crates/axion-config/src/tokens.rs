@@ -672,6 +672,49 @@ tokens! {
 }
 
 tokens! {
+    /// Axion's own media controls over video (the fullscreen player, Picture in Picture, the
+    /// Playlist's player): clear glass circles and capsules, QuickTime-like. Sizes are those of
+    /// the fullscreen player; Picture in Picture scales them with its window.
+    MediaControls {
+        /// Between the controls and the picture's edges.
+        margin: f32 = 18.0,
+        /// The circles in the top corners (close, Picture in Picture, Playlist).
+        corner: f32 = 38.0,
+        /// The circles above the timeline (captions, speed, quality, audio).
+        small: f32 = 32.0,
+        /// Skip back and forward, and play/pause, in the middle.
+        skip: f32 = 56.0,
+        play: f32 = 82.0,
+        centre_gap: f32 = 46.0,
+        /// Between neighbouring circles (they never flow into each other).
+        gap: f32 = 16.0,
+        /// The glyph's share of its circle.
+        glyph_share: f32 = 0.5,
+        /// The volume capsule at the top right.
+        volume_width: f32 = 184.0,
+        /// The timeline capsule along the bottom: height, side padding, gap between its parts.
+        bar_height: f32 = 40.0,
+        bar_padding: f32 = 16.0,
+        bar_gap: f32 = 10.0,
+        /// The heading capsule ("Title - Channel - Site"): side padding, and the least width
+        /// worth showing.
+        heading_padding: f32 = 16.0,
+        heading_min_width: f32 = 120.0,
+        /// The timeline's track grows by this factor while hovered or dragged.
+        track_hover_scale: f32 = 1.5,
+        /// The share of the track's colour where nothing has played yet.
+        track_rest_opacity: f32 = 0.3,
+        /// The flat stand-in for clear glass (Flat mode, Reduce Transparency): black at this.
+        flat_opacity: f32 = 0.55,
+        /// Corner radius of the cover shown for sound without a picture.
+        cover_radius: f32 = 18.0,
+        /// The caption box: padding around the text and corner radius.
+        caption_padding: f32 = 8.0,
+        caption_radius: f32 = 6.0,
+    }
+}
+
+tokens! {
     /// Scroll views: overlay scrollbars, the rubber band and the hard edge (spec §1.4).
     Scroll {
         scrollbar_width: f32 = 7.0,
@@ -871,6 +914,7 @@ tokens! {
         form: Form = Form::default(),
         list: List = List::default(),
         downloads: DownloadList = DownloadList::default(),
+        media: MediaControls = MediaControls::default(),
         scroll: Scroll = Scroll::default(),
         picker: Picker = Picker::default(),
         split: Split = Split::default(),
