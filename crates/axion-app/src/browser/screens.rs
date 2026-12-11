@@ -15,6 +15,8 @@
 //! | sidebar (header, tab sets, Saved, account row; slides with `motion.layout`) | `sidebar.rs` | E3 |
 //! | tab overview | `overview.rs` | E4 |
 //! | downloads popover and sheet | `downloads.rs` | E5 |
+//! | fullscreen media player (clear glass controls over the video, captions, cover) | `player.rs` | E9 |
+//! | the sidebar's Now Playing card (in the old sidebar's footer room) | `now_playing.rs` | E9 |
 //!
 //! An area file has four parts:
 //!

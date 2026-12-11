@@ -1900,3 +1900,8 @@
 "Shields Settings…" = "Shields-Einstellungen…"
 "trackers and ads blocked on this page" = "Tracker und Werbung auf dieser Seite blockiert"
 "trackers and ads blocked · lists loading" = "Tracker und Werbung blockiert · Listen laden"
+
+# crates/axion-app/src/browser/screens/player.rs
+"In Playlist" = "In der Playlist"
+"Skip Back" = "Zurückspulen"
+"Skip Forward" = "Vorspulen"

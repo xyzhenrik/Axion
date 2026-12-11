@@ -26,7 +26,7 @@ use crate::captions::CaptionStyle;
 use crate::player::{Control, MenuKind, MenuRow, Mode, Outcome, menu_rows, offers};
 
 /// The kit image id of the cover (one at a time).
-pub(crate) const COVER_IMAGE: u64 = 0xC0FE_2_0E9;
+pub(crate) const COVER_IMAGE: u64 = 0xC0FE_20E9;
 
 /// What the player's controls send.
 #[derive(Clone, Debug, PartialEq)]
@@ -178,7 +178,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
     // Top left: close, Picture in Picture, Playlist.
     ui.row("player-top-left", |ui| {
         ui.media_button("close", Icon::Close, MediaSize::Corner)
-            .tooltip(tr("Exit Full Screen"))
+            .tooltip(tr("Exit Fullscreen"))
             .on_click(control(Control::Fullscreen));
         ui.media_button("pip", Icon::PictureInPicture, MediaSize::Corner)
             .tooltip(tr("Picture in Picture"))
@@ -314,14 +314,12 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
     }
 
     // Bottom: elapsed, the timeline, remaining.
+    let [thickness, grab] = s.progress;
     ui.media_capsule("player-bar", |ui| {
         ui.label(&c.elapsed).text_role(TextRole::Footnote).secondary();
         let mut value = c.timeline;
         let before = value;
-        let slider = ui
-            .media_slider("timeline", &mut value)
-            .track(s.progress[0])
-            .height(s.progress[1].min(t.bar_height));
+        let slider = ui.media_slider("timeline", &mut value).track(thickness).height(grab.min(t.bar_height));
         let key = slider.id();
         let slider = slider.enabled(c.seekable);
         drop(slider);

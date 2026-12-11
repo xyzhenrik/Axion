@@ -556,7 +556,7 @@ pub(crate) fn menu_rows(kind: MenuKind, player: &Player, config: &Config) -> Vec
             })
             .collect(),
     };
-    limit_rows(rows, config.media.menu_max_entries.clamp(2, MENU_SLOTS as usize))
+    limit_rows(rows, config.media.menu_max_entries.clamp(2, MENU_SLOTS))
 }
 
 /// Whether the page's player offers the function of `kind`: the same rule that shows or hides
