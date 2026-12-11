@@ -243,3 +243,144 @@ impl<M> Widget<M> for Popup<'_> {
         ui.node_state(node).slots = slots;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use axion_config::{Config, Scheme};
+
+    use crate::input::{InputEvent, PointerButton};
+    use crate::theme::KitTheme;
+    use crate::ui::FrameInfo;
+
+    use super::*;
+
+    const OPTIONS: &[&str] = &["Google", "DuckDuckGo", "Kagi", "Ecosia"];
+
+    struct Run {
+        ui: Ui<()>,
+        value: usize,
+        t: f32,
+    }
+
+    impl Run {
+        fn new() -> Self {
+            let ui = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+            let mut run = Run { ui, value: 1, t: 0.0 };
+            run.frames(1);
+            run
+        }
+
+        fn frames(&mut self, n: usize) {
+            for _ in 0..n {
+                let value = &mut self.value;
+                let info = FrameInfo { viewport: [800.0, 600.0], scale: 2.0, time: self.t };
+                self.ui.frame(info, |ui| {
+                    ui.column("form", |ui| {
+                        ui.popup("engine", value, OPTIONS);
+                    })
+                    .padding(200.0);
+                });
+                self.t += 1.0 / 120.0;
+            }
+        }
+
+        fn rect(&self, path: &str) -> axion_glass::Rect {
+            self.ui.rect_of(Ui::<()>::key_for(path)).unwrap_or_default()
+        }
+
+        fn press(&mut self, p: [f32; 2], down: bool) {
+            self.ui.push_input(InputEvent::PointerMoved(p));
+            self.ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: down });
+            self.frames(1);
+        }
+
+        fn key(&mut self, name: &str) {
+            let chord = name.parse().expect("chord");
+            self.ui.push_input(InputEvent::Key { chord, pressed: true });
+            self.frames(2);
+        }
+
+        fn open(&self) -> bool {
+            self.ui.state(Ui::<()>::key_for("form/engine/menu")).is_some_and(|s| s.ghost.is_none())
+        }
+    }
+
+    #[test]
+    fn the_chosen_option_opens_over_the_button() {
+        let mut run = Run::new();
+        let button = run.rect("form/engine");
+        run.press(button.center(), true);
+        run.press(button.center(), false);
+        run.frames(60);
+        assert!(run.open(), "a click opens it and leaves it open");
+        let row = run.rect("form/engine/menu/row-1");
+        assert_eq!(row.center()[1], button.center()[1], "DuckDuckGo lies over the button");
+        let title = run.rect("form/engine/menu/row-1/highlight/title");
+        let own = run.rect("form/engine/title");
+        assert_eq!(title.x, own.x, "titles line up");
+        let menu = run.rect("form/engine/menu");
+        assert!(menu.right() >= button.right(), "covers the button");
+        let highlight = run.ui.state(Ui::<()>::key_for("form/engine/menu")).map(|s| s.slots[0]);
+        assert_eq!(highlight, Some(1.0), "the chosen option is highlighted");
+        // Choosing another.
+        let kagi = run.rect("form/engine/menu/row-2").center();
+        run.press(kagi, true);
+        run.press(kagi, false);
+        assert_eq!(run.value, 2);
+        assert!(run.ui.take_changed());
+        run.frames(60);
+        assert!(!run.open());
+        assert_eq!(run.ui.focused(), Some(Ui::<()>::key_for("form/engine")), "focus back on the button");
+    }
+
+    #[test]
+    fn press_drag_release_picks_in_one_go() {
+        let mut run = Run::new();
+        let button = run.rect("form/engine");
+        run.press(button.center(), true);
+        run.frames(30);
+        let ecosia = run.rect("form/engine/menu/row-3").center();
+        run.ui.push_input(InputEvent::PointerMoved(ecosia));
+        run.frames(1);
+        run.press(ecosia, false);
+        assert_eq!(run.value, 3);
+    }
+
+    #[test]
+    fn the_keyboard_opens_chooses_and_type_selects() {
+        let mut run = Run::new();
+        run.key("Tab");
+        assert_eq!(run.ui.focused(), Some(Ui::<()>::key_for("form/engine")));
+        // Typing on the closed button picks without opening.
+        run.ui.push_input(InputEvent::Text("k".into()));
+        run.frames(2);
+        assert_eq!(run.value, 2);
+        assert!(!run.open());
+        run.t += 2.0;
+        run.key("Space");
+        run.frames(30);
+        assert!(run.open());
+        run.key("Down");
+        run.key("Enter");
+        run.frames(30);
+        assert_eq!(run.value, 3);
+        assert!(!run.open());
+        assert_eq!(run.ui.focused(), Some(Ui::<()>::key_for("form/engine")));
+        run.key("Down");
+        assert!(run.open(), "Down opens it too");
+        run.key("Escape");
+        run.frames(30);
+        assert!(!run.open());
+        assert_eq!(run.value, 3, "Esc changes nothing");
+    }
+
+    #[test]
+    fn it_is_as_wide_as_its_widest_option() {
+        let mut run = Run::new();
+        let before = run.rect("form/engine").w;
+        run.value = 2;
+        run.frames(2);
+        assert_eq!(run.rect("form/engine").w, before);
+        assert_eq!(run.rect("form/engine").h, 24.0, "medium size");
+    }
+}

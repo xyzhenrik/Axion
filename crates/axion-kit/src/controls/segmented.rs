@@ -366,3 +366,128 @@ fn dividers<M>(ui: &mut Ui<M>, g: &Geometry, at: f32) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use axion_config::{Config, Scheme};
+
+    use crate::draw::Prim;
+    use crate::input::{InputEvent, PointerButton};
+    use crate::theme::KitTheme;
+    use crate::ui::FrameInfo;
+
+    use super::*;
+
+    struct Run {
+        ui: Ui<()>,
+        value: usize,
+        t: f32,
+        toolbar: bool,
+    }
+
+    impl Run {
+        fn new(toolbar: bool) -> Self {
+            let ui = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+            let mut run = Run { ui, value: 0, t: 0.0, toolbar };
+            run.frames(1);
+            run
+        }
+
+        fn frames(&mut self, n: usize) {
+            for _ in 0..n {
+                let (value, toolbar) = (&mut self.value, self.toolbar);
+                let info = FrameInfo { viewport: [800.0, 600.0], scale: 2.0, time: self.t };
+                self.ui.frame(info, |ui| {
+                    let s = ui.segmented("view", value, &["Day", "Week", "Month"]);
+                    if toolbar {
+                        s.toolbar();
+                    }
+                });
+                self.t += 1.0 / 120.0;
+            }
+        }
+
+        fn rect(&self, path: &str) -> axion_glass::Rect {
+            self.ui.rect_of(Ui::<()>::key_for(path)).unwrap_or_default()
+        }
+
+        fn pointer(&mut self, p: [f32; 2], button: Option<bool>) {
+            self.ui.push_input(InputEvent::PointerMoved(p));
+            if let Some(pressed) = button {
+                self.ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed });
+            }
+            self.frames(1);
+        }
+    }
+
+    #[test]
+    fn segments_are_equal_and_the_selection_is_inset() {
+        let mut run = Run::new(false);
+        run.frames(1);
+        let track = run.rect("view");
+        assert_eq!(track.h, 24.0);
+        let segs: Vec<_> = (0..3).map(|i| run.rect(&format!("view/segment-{i}"))).collect();
+        assert!(segs.iter().all(|s| (s.w - segs[0].w).abs() < 1e-3));
+        let pill = run.rect("view/selection");
+        assert_eq!((pill.x - track.x, pill.y - track.y, pill.h), (2.0, 2.0, 20.0));
+        let pills: Vec<f32> = run
+            .ui
+            .draw_list()
+            .prims()
+            .filter_map(|p| match p {
+                Prim::Rect { rect, radius, .. } if (rect.h - 40.0).abs() < 1e-3 => Some(*radius),
+                _ => None,
+            })
+            .collect();
+        assert!(pills.contains(&8.0), "selection radius = track radius − inset: {pills:?}");
+    }
+
+    #[test]
+    fn a_click_selects_and_the_selection_slides() {
+        let mut run = Run::new(false);
+        run.frames(1);
+        let month = run.rect("view/segment-2").center();
+        run.pointer(month, Some(true));
+        run.pointer(month, Some(false));
+        assert_eq!(run.value, 2);
+        assert!(run.ui.take_changed());
+        let start = run.rect("view/selection").x;
+        run.frames(4);
+        let moving = run.rect("view/selection").x;
+        run.frames(120);
+        let end = run.rect("view/selection").x;
+        assert!(start < moving && moving < end, "{start} {moving} {end}");
+        assert_eq!(end, run.rect("view/segment-2").x);
+    }
+
+    #[test]
+    fn arrows_select_neighbours() {
+        let mut run = Run::new(false);
+        run.ui.push_input(InputEvent::Key { chord: "Tab".parse().expect("chord"), pressed: true });
+        run.frames(1);
+        for (key, want) in [("Right", 1), ("Right", 2), ("Right", 2), ("Left", 1)] {
+            run.ui.push_input(InputEvent::Key { chord: key.parse().expect("chord"), pressed: true });
+            run.frames(1);
+            assert_eq!(run.value, want, "{key}");
+        }
+        assert!(run.ui.drain_unhandled_keys().all(|c| c != "Left".parse().expect("chord")));
+    }
+
+    #[test]
+    fn the_selection_can_be_dragged_and_turns_to_glass_in_the_toolbar() {
+        let mut run = Run::new(true);
+        run.frames(1);
+        let day = run.rect("view/segment-0").center();
+        let year = run.rect("view/segment-2").center();
+        run.pointer(day, Some(true));
+        run.pointer([day[0] + 20.0, day[1]], None);
+        run.pointer([year[0] - 10.0, year[1]], None);
+        run.frames(20);
+        let lens = run.ui.draw_list().layer(Level::FLOATING).glass.shapes.len();
+        assert_eq!(lens, 1, "a glass lens while dragged");
+        run.pointer([year[0] - 10.0, year[1]], Some(false));
+        assert_eq!(run.value, 2);
+        run.frames(60);
+        assert_eq!(run.ui.draw_list().layer(Level::FLOATING).glass.shapes.len(), 0);
+    }
+}

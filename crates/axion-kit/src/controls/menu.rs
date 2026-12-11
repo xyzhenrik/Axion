@@ -1220,4 +1220,350 @@ mod tests {
         assert!(!starts_with("Bookmarks", "bx".chars()));
         assert!(!starts_with("B", "bo".chars()));
     }
+
+    use axion_config::{Config, Scheme};
+
+    use crate::draw::Prim;
+    use crate::input::{InputEvent, PointerButton};
+    use crate::ui::FrameInfo;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Msg {
+        Open,
+        Copy,
+        Paste,
+        Mail,
+    }
+
+    fn ui_with(config: &Config) -> Ui<Msg> {
+        Ui::new(KitTheme::from_config(config, Scheme::Light))
+    }
+
+    fn info(time: f32) -> FrameInfo {
+        FrameInfo { viewport: [800.0, 600.0], scale: 2.0, time }
+    }
+
+    struct World {
+        reader: bool,
+    }
+
+    fn screen(ui: &mut Ui<Msg>, w: &mut World) {
+        let target = ui.element("target").width(800.0).height(600.0).sense(Sense::CLICK).response();
+        ui.context_menu("menu", &target, |m| {
+            m.item("Open").shortcut("⌘O").on_click(Msg::Open);
+            m.item("Copy").on_click(Msg::Copy);
+            m.item("Cut").enabled(false);
+            m.separator();
+            m.item("Paste").on_click(Msg::Paste);
+            m.toggle("Reader", &mut w.reader);
+            m.submenu("Share", |m| {
+                m.item("Mail").on_click(Msg::Mail);
+                m.item("Notes");
+            });
+        });
+    }
+
+    /// A driver: frames at 120 Hz with the screen above.
+    struct Run {
+        ui: Ui<Msg>,
+        world: World,
+        t: f32,
+        sent: Vec<Msg>,
+    }
+
+    impl Run {
+        fn new(config: &Config) -> Self {
+            let mut run = Run { ui: ui_with(config), world: World { reader: false }, t: 0.0, sent: Vec::new() };
+            run.frames(1);
+            run
+        }
+
+        fn frames(&mut self, n: usize) {
+            for _ in 0..n {
+                let world = &mut self.world;
+                self.ui.frame(info(self.t), |ui| screen(ui, world));
+                self.sent.extend(self.ui.drain_messages());
+                self.t += 1.0 / 120.0;
+            }
+        }
+
+        fn input(&mut self, event: InputEvent) {
+            self.ui.push_input(event);
+        }
+
+        fn key(&mut self, name: &str) {
+            self.input(InputEvent::Key { chord: name.parse().expect("chord"), pressed: true });
+            self.frames(1);
+        }
+
+        fn click(&mut self, button: PointerButton, p: [f32; 2]) {
+            self.input(InputEvent::PointerMoved(p));
+            self.input(InputEvent::PointerButton { button, pressed: true });
+            self.input(InputEvent::PointerButton { button, pressed: false });
+            self.frames(1);
+        }
+
+        fn open_at(&mut self, p: [f32; 2]) {
+            self.click(PointerButton::Secondary, p);
+            // Fully faded in.
+            self.frames(60);
+        }
+
+        fn rect(&self, path: &str) -> Rect {
+            self.ui.rect_of(Ui::<Msg>::key_for(path)).unwrap_or_default()
+        }
+
+        fn highlight(&self) -> f32 {
+            self.ui.state(Ui::<Msg>::key_for("menu")).map_or(-2.0, |s| s.slots[HIGHLIGHT])
+        }
+
+        fn is_open(&self) -> bool {
+            self.ui.state(Ui::<Msg>::key_for("menu")).is_some_and(|s| s.ghost.is_none())
+        }
+
+        /// Accent rects in the draw list (physical px).
+        fn accent_rects(&self) -> Vec<(Rect, f32, f32)> {
+            let accent = self.ui.theme().color(ColorRole::Accent);
+            self.ui
+                .draw_list()
+                .prims()
+                .filter_map(|p| match p {
+                    Prim::Rect { rect, radius, color } if color[..3] == accent[..3] => {
+                        Some((*rect, *radius, color[3]))
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn menu_metrics_follow_the_spec() {
+        let mut run = Run::new(&Config::default());
+        run.open_at([40.0, 40.0]);
+        assert!(run.is_open());
+        let panel = run.rect("menu");
+        assert_eq!((panel.x, panel.y), (40.0, 40.0), "top left at the click");
+        let rows: Vec<Rect> = (0..4).map(|i| run.rect(&format!("menu/row-{i}"))).collect();
+        assert_eq!(rows[1].y - rows[0].y, 24.0, "row pitch");
+        assert_eq!(rows[0].h, 24.0);
+        let hl = run.rect("menu/row-0/highlight");
+        assert_eq!(hl.h, 22.0, "highlight height");
+        assert_eq!(hl.x - panel.x, 6.0, "highlight inset (left)");
+        assert_eq!(panel.right() - hl.right(), 6.0, "highlight inset (right)");
+        assert_eq!(hl.y - panel.y, 6.0, "highlight inset (top)");
+        let m = MenuMetrics::new(run.ui.theme());
+        assert_eq!(m.radius, m.highlight_radius + m.inset, "concentric");
+        // The separator row sits between Cut and Paste.
+        assert_eq!(rows[3].y - rows[2].y, 24.0 + m.separator);
+        let glass = &run.ui.draw_list().layer(Level::FLOATING).glass.shapes;
+        assert_eq!(glass.len(), 1);
+        assert_eq!(glass[0].kind, axion_glass::ShapeKind::RoundedRect { radius: m.radius * 2.0 });
+    }
+
+    #[test]
+    fn the_highlight_follows_the_pointer_without_a_fade() {
+        let mut run = Run::new(&Config::default());
+        run.open_at([40.0, 40.0]);
+        assert!(run.accent_rects().is_empty(), "nothing highlighted at first");
+        let row = run.rect("menu/row-1");
+        run.input(InputEvent::PointerMoved(row.center()));
+        run.frames(1);
+        let accent = run.accent_rects();
+        assert_eq!(accent.len(), 1);
+        let (rect, radius, alpha) = accent[0];
+        let full = run.ui.theme().color(ColorRole::Accent)[3];
+        assert_eq!(alpha, full, "the highlight is at full strength in the first frame");
+        assert_eq!(rect.h, 44.0);
+        assert_eq!(radius, 9.0);
+        // Moving to the next row moves it in one frame too.
+        run.input(InputEvent::PointerMoved(run.rect("menu/row-0").center()));
+        run.frames(1);
+        let accent = run.accent_rects();
+        assert_eq!(accent.len(), 1);
+        assert_eq!(accent[0].0.y, rect.y - 48.0);
+        // A disabled item never highlights.
+        run.input(InputEvent::PointerMoved(run.rect("menu/row-2").center()));
+        run.frames(1);
+        assert!(run.accent_rects().is_empty());
+    }
+
+    #[test]
+    fn choosing_blinks_then_closes_and_sends() {
+        let mut run = Run::new(&Config::default());
+        run.open_at([40.0, 40.0]);
+        let row = run.rect("menu/row-1").center();
+        run.click(PointerButton::Primary, row);
+        assert_eq!(run.sent, [Msg::Copy]);
+        run.frames(1);
+        // The blink: off, on, then the menu goes.
+        assert!(run.accent_rects().is_empty(), "blink off");
+        let blink = MenuMetrics::new(run.ui.theme()).blink;
+        let at = run.t;
+        while run.t < at + blink {
+            run.frames(1);
+        }
+        assert_eq!(run.accent_rects().len(), 1, "blink on");
+        assert!(run.is_open());
+        while run.t < at + 2.0 * blink + 0.02 {
+            run.frames(1);
+        }
+        assert!(!run.is_open(), "closed after the blink");
+        assert_eq!(run.sent, [Msg::Copy], "sent once");
+    }
+
+    #[test]
+    fn the_keyboard_drives_the_menu() {
+        let mut run = Run::new(&Config::default());
+        run.open_at([40.0, 40.0]);
+        run.key("Down");
+        run.frames(1);
+        assert_eq!(run.highlight(), 0.0);
+        run.key("Down");
+        run.key("Down");
+        run.frames(1);
+        assert_eq!(run.highlight(), 3.0, "the disabled item is skipped");
+        run.key("Up");
+        run.frames(1);
+        assert_eq!(run.highlight(), 1.0);
+        // Into the submenu and back.
+        run.key("End");
+        run.frames(1);
+        assert_eq!(run.highlight(), 5.0);
+        run.key("Right");
+        run.frames(2);
+        let sub = Ui::<Msg>::key_for("menu/row-5/submenu");
+        assert_eq!(run.ui.state(sub).map(|s| s.slots[HIGHLIGHT]), Some(0.0), "first item of the submenu");
+        run.key("Left");
+        run.frames(30);
+        assert!(run.ui.state(sub).is_none_or(|s| s.ghost.is_some()), "submenu closed");
+        run.key("Right");
+        run.frames(2);
+        run.key("Enter");
+        run.frames(2);
+        assert_eq!(run.sent, [Msg::Mail]);
+        assert!(run.ui.drain_unhandled_keys().next().is_none(), "the menu used its keys");
+    }
+
+    #[test]
+    fn typing_selects_the_first_matching_item() {
+        let mut run = Run::new(&Config::default());
+        run.open_at([40.0, 40.0]);
+        run.input(InputEvent::Text("p".into()));
+        run.frames(2);
+        assert_eq!(run.highlight(), 3.0, "Paste");
+        run.input(InputEvent::Text("c".into()));
+        run.frames(2);
+        assert_eq!(run.highlight(), 3.0, "\"pc\" matches nothing: stays");
+        run.t += 2.0;
+        run.input(InputEvent::Text("co".into()));
+        run.frames(2);
+        assert_eq!(run.highlight(), 1.0, "after a pause a new search: Copy");
+        run.t += 2.0;
+        run.input(InputEvent::Text("R".into()));
+        run.frames(2);
+        assert_eq!(run.highlight(), 4.0, "Reader");
+        // Space right after typing is part of the search; after a pause it chooses.
+        run.t += 2.0;
+        run.key("Space");
+        run.frames(2);
+        assert!(run.world.reader, "Space chose the toggle");
+    }
+
+    #[test]
+    fn submenus_open_on_hover_and_survive_the_way_there() {
+        let mut run = Run::new(&Config::default());
+        run.open_at([40.0, 40.0]);
+        let share = run.rect("menu/row-5");
+        run.input(InputEvent::PointerMoved(share.center()));
+        run.frames(2);
+        let sub = run.rect("menu/row-5/submenu");
+        assert!(sub.w > 0.0, "open");
+        assert_eq!(sub.x, run.rect("menu").right(), "beside the menu");
+        assert_eq!(sub.y + MenuMetrics::new(run.ui.theme()).pad_y, share.y, "first row level with the item");
+        // Heading right and a little down toward the submenu keeps it, even over another row.
+        let toward = [share.center()[0] + 60.0, share.bottom() + 2.0];
+        run.input(InputEvent::PointerMoved(toward));
+        run.frames(1);
+        assert_eq!(run.highlight(), 5.0, "still Share");
+        // Straight up onto another row: the submenu closes.
+        run.input(InputEvent::PointerMoved(run.rect("menu/row-0").center()));
+        run.frames(30);
+        assert_eq!(run.highlight(), 0.0);
+        let sub = Ui::<Msg>::key_for("menu/row-5/submenu");
+        assert!(run.ui.state(sub).is_none_or(|s| s.ghost.is_some()));
+    }
+
+    #[test]
+    fn esc_and_clicks_outside_close_it() {
+        let mut run = Run::new(&Config::default());
+        run.open_at([40.0, 40.0]);
+        run.key("Escape");
+        run.frames(30);
+        assert!(!run.is_open());
+        run.open_at([40.0, 40.0]);
+        run.click(PointerButton::Primary, [500.0, 500.0]);
+        run.frames(30);
+        assert!(!run.is_open());
+        assert!(run.sent.is_empty());
+    }
+
+    #[test]
+    fn menus_fade_unless_they_grow_out_of_glass() {
+        // A context menu fades.
+        let mut run = Run::new(&Config::default());
+        run.open_at([40.0, 40.0]);
+        let t = run.ui.state(Ui::<Msg>::key_for("menu")).map(|s| s.transition);
+        assert_eq!(t, Some(Transition::Fade));
+
+        // A pull-down from a glass button morphs; from a plain one (or in Flat mode) it fades.
+        let transition = |config: &Config, glass: bool| {
+            let mut ui = ui_with(config);
+            let build = |ui: &mut Ui<Msg>| {
+                let b = ui.element("button").width(36.0).height(36.0).capsule();
+                let b = if glass { b.glass(Level::CHROME) } else { b };
+                let r = b.on_click(Msg::Open).response();
+                ui.menu_for("pull", &r, |m| {
+                    m.item("A");
+                });
+            };
+            ui.frame(info(0.0), build);
+            ui.push_input(InputEvent::PointerMoved([10.0, 10.0]));
+            ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+            ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
+            ui.frame(info(0.1), build);
+            ui.frame(info(0.2), build);
+            ui.state(Ui::<Msg>::key_for("pull")).map(|s| s.transition)
+        };
+        let config = Config::default();
+        let anchor = Ui::<Msg>::key_for("button");
+        assert_eq!(transition(&config, true), Some(Transition::MorphFrom(anchor)));
+        assert_eq!(transition(&config, false), Some(Transition::Fade));
+        let mut flat = Config::default();
+        flat.glass.style = axion_config::GlassStyle::Flat;
+        assert_eq!(transition(&flat, true), Some(Transition::Fade));
+    }
+
+    #[test]
+    fn flat_menus_are_opaque_with_a_shadow() {
+        let mut config = Config::default();
+        config.glass.style = axion_config::GlassStyle::Flat;
+        let mut run = Run::new(&config);
+        run.open_at([40.0, 40.0]);
+        let list = run.ui.draw_list();
+        assert!(list.layers().iter().all(|l| l.glass.is_empty()));
+        let layer = &list.layer(Level::FLOATING).prims;
+        assert!(matches!(layer[0], Prim::Shadow { .. }));
+        let white = run.ui.theme().color(ColorRole::ContentBackground);
+        assert!(matches!(layer[1], Prim::Rect { color, .. } if color == white));
+    }
+
+    #[test]
+    fn menus_keep_inside_the_window() {
+        let mut run = Run::new(&Config::default());
+        run.open_at([790.0, 590.0]);
+        let panel = run.rect("menu");
+        assert!(panel.right() <= 800.0 && panel.bottom() <= 600.0, "{panel:?}");
+        assert_eq!(panel.right(), 790.0, "flipped to the left of the pointer");
+    }
 }
