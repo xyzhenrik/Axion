@@ -224,6 +224,10 @@ tokens! {
         footnote: TextStyle = TextStyle::new(10.0, 13.0, 400, 600),
         caption1: TextStyle = TextStyle::new(10.0, 13.0, 400, 500),
         caption2: TextStyle = TextStyle::new(10.0, 13.0, 500, 600),
+        /// The browser chrome's text: the address field, the tabs and the sidebar's rows. About
+        /// 15 % over `body` (the user found the macOS sizes too small; the toolbar, tab bar and
+        /// sidebar metrics are raised by the same share).
+        chrome: TextStyle = TextStyle::new(15.0, 19.0, 400, 600),
         min_size: f32 = 10.0,
         /// Letter spacing by size, as `[size, tracking]`, ascending.
         tracking: Vec<[f32; 2]> = vec![

@@ -14,7 +14,7 @@
 //! });
 //! ```
 //!
-//! - **Sidebar:** `layout.sidebar_width` wide (232), the sidebar background, full height. Put a
+//! - **Sidebar:** `layout.sidebar_width` wide (272), the sidebar background, full height. Put a
 //!   search field and a [`Ui::scroll_view`] in it as needed.
 //! - **Items:** one row per item (`controls.sidebar` small / medium / large; medium and large
 //!   rows are at least `selection_height` apart), the highlight inset `selection_inset` from the
@@ -125,7 +125,8 @@ impl<M> Ui<M> {
 impl<M> Widget<M> for Sidebar {}
 
 impl<M> Builder<'_, M, SidebarSection> {
-    /// The section's name above its items (11 semibold, secondary).
+    /// The section's name above its items (body size, semibold, secondary: 13 pt, a little over
+    /// macOS's 11 like the rest of the browser's sidebar).
     pub fn header(mut self, text: &str) -> Self {
         let header = self.widget_mut().header;
         let tokens = self.ui().theme().theme.controls.sidebar.clone();
@@ -136,7 +137,7 @@ impl<M> Builder<'_, M, SidebarSection> {
         style.min_size.height = LengthPercentageAuto::length(tokens.small.height);
         style.align_items = AlignItems::CENTER;
         self.ui().with_parent(header, |ui| {
-            ui.label(text).text_role(TextRole::Subheadline).emphasized().secondary();
+            ui.label(text).text_role(TextRole::Body).emphasized().secondary();
         });
         self
     }
@@ -330,17 +331,18 @@ mod tests {
     }
 
     #[test]
-    fn items_are_32_apart_and_click() {
+    fn items_are_a_selection_height_apart_and_click() {
         let mut ui: Ui<u32> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
         let info = FrameInfo { viewport: [400.0, 400.0], scale: 1.0, time: 0.0 };
         ui.frame(info, |ui| screen(ui, 0));
         ui.frame(info, |ui| screen(ui, 0));
         let rect = |ui: &Ui<u32>, p: &str| ui.rect_of(Ui::<u32>::key_for(p)).expect(p);
-        assert_eq!(rect(&ui, "side").w, 232.0);
+        // 272 wide, rows 38 apart: about 17 % over macOS's 232 and 32 (user decision).
+        assert_eq!(rect(&ui, "side").w, 272.0);
         let (a, b) = (rect(&ui, "side/a/item-0"), rect(&ui, "side/a/item-1"));
-        assert_eq!(b.y - a.y, 32.0);
+        assert_eq!(b.y - a.y, 38.0);
         let cell = rect(&ui, "side/a/item-0/cell");
-        assert_eq!((cell.x, cell.w, cell.h), (10.0, 212.0, 32.0));
+        assert_eq!((cell.x, cell.w, cell.h), (10.0, 252.0, 38.0));
         ui.push_input(InputEvent::PointerMoved(b.center()));
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
         ui.frame(FrameInfo { time: 0.01, ..info }, |ui| screen(ui, 0));

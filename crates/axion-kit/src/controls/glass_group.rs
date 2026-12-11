@@ -267,7 +267,7 @@ impl<M> Widget<M> for ToolbarButton {
                 let n = ui.add_auto_node("label");
                 let widget = Label {
                     text,
-                    role: TextRole::Body,
+                    role: TextRole::Chrome,
                     color: ink,
                     emphasized: false,
                     align: TextAlign::Center,
@@ -319,10 +319,13 @@ mod tests {
     fn a_group_is_one_capsule_of_cells() {
         let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
         ui.frame(info(0.0), toolbar);
+        // Read from the tokens: the toolbar's sizes are a user preference (raised over macOS's).
+        let (cell, h) = (ui.theme().layout.toolbar_cell_width, ui.theme().layout.capsule_height);
+        let inset = ui.theme().theme.controls.toolbar.divider_inset;
         let nav = ui.rect_of(key("bar/nav")).expect("nav");
-        assert_eq!((nav.w, nav.h), (72.0, 36.0), "two 36 cells, the divider takes no room");
+        assert_eq!((nav.w, nav.h), (2.0 * cell, h), "two cells, the divider takes no room");
         let share = ui.rect_of(key("bar/share")).expect("share");
-        assert_eq!((share.x, share.w, share.h), (80.0, 36.0, 36.0));
+        assert_eq!((share.x, share.w, share.h), (2.0 * cell + 8.0, cell, h));
         let glass = &ui.draw_list().layer(Level::CHROME).glass;
         assert_eq!(glass.shapes.len(), 2, "one per group and one for the lone button");
         let divider = ui
@@ -333,24 +336,25 @@ mod tests {
                 _ => None,
             })
             .expect("divider");
-        assert_eq!((divider.x, divider.y, divider.h), (35.5, 9.0, 18.0));
+        assert_eq!((divider.x, divider.y, divider.h), (cell - 0.5, inset, h - 2.0 * inset));
     }
 
     #[test]
     fn hover_washes_the_cell_and_press_lights_and_bounces_the_group() {
         let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
         ui.frame(info(0.0), toolbar);
-        ui.push_input(InputEvent::PointerMoved([54.0, 18.0]));
+        let (cell, h) = (ui.theme().layout.toolbar_cell_width, ui.theme().layout.capsule_height);
+        ui.push_input(InputEvent::PointerMoved([1.5 * cell, 0.5 * h]));
         ui.frame(info(0.1), toolbar);
         ui.frame(info(1.0), toolbar);
         let hover_fill = ui.theme().theme.controls.toolbar.hover_fill;
         let label = ui.theme().color(ColorRole::Label)[3];
         let wash = ui.draw_list().prims().find_map(|p| match p {
-            Prim::Rect { rect, color, .. } if rect.w == 36.0 => Some((*rect, color[3])),
+            Prim::Rect { rect, color, .. } if rect.w == cell => Some((*rect, color[3])),
             _ => None,
         });
         let (rect, alpha) = wash.expect("wash");
-        assert_eq!(rect.x, 36.0, "on the forward cell");
+        assert_eq!(rect.x, cell, "on the forward cell");
         assert!((alpha - hover_fill * label).abs() < 1e-3, "{alpha}");
 
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
@@ -358,12 +362,12 @@ mod tests {
         ui.frame(info(1.3), toolbar);
         let shape = ui.draw_list().layer(Level::CHROME).glass.shapes[0];
         let press = shape.press.expect("the group glows");
-        assert!(press.strength > 0.5 && press.point[0] > 36.0, "{press:?}");
+        assert!(press.strength > 0.5 && press.point[0] > cell, "{press:?}");
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
         ui.frame(info(1.35), toolbar);
         assert_eq!(ui.drain_messages().collect::<Vec<_>>(), [Msg::Forward]);
         ui.frame(info(1.4), toolbar);
         let w = ui.draw_list().layer(Level::CHROME).glass.shapes[0].rect.w;
-        assert!(w > 72.0, "the capsule bounces: {w}");
+        assert!(w > 2.0 * cell, "the capsule bounces: {w}");
     }
 }

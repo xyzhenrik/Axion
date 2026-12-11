@@ -262,12 +262,13 @@ tokens! {
 }
 
 tokens! {
-    /// Toolbar buttons (the capsule geometry is in `[layout]`).
+    /// Toolbar buttons (the capsule geometry is in `[layout]`). The toolbar, the tab bars and the
+    /// sidebar are about 15 % larger than macOS's measured sizes (user decision 2026-12-11).
     Toolbar {
-        glyph_size: f32 = 16.5,
+        glyph_size: f32 = 19.0,
         glyph_opacity: f32 = 0.85,
         divider_width: f32 = 1.0,
-        divider_inset: f32 = 9.0,
+        divider_inset: f32 = 10.5,
         /// Label colour over a hovered and a pressed cell.
         hover_fill: f32 = 0.07,
         press_fill: f32 = 0.13,
@@ -327,12 +328,12 @@ tokens! {
     /// `layout.toolbar_cell_width` wide. Its hover is `controls.buttons.glass_hover_tint`.
     AddressField {
         /// Text inset where no button is.
-        padding_x: f32 = 14.0,
+        padding_x: f32 = 16.0,
         /// The loading progress line along the bottom.
         progress_height: f32 = 2.0,
-        progress_inset: f32 = 14.0,
+        progress_inset: f32 = 16.0,
         /// The suggestions panel: gap under the field and corner radius.
-        suggestions_gap: f32 = 6.0,
+        suggestions_gap: f32 = 7.0,
         suggestions_radius: f32 = 14.0,
     }
 }
@@ -584,36 +585,39 @@ impl SidebarRow {
 }
 
 tokens! {
-    /// Sidebar rows (the width is `layout.sidebar_width`).
+    /// Sidebar rows (the width is `layout.sidebar_width`). `small` / `medium` / `large` are
+    /// macOS's; the browser sidebar's own metrics (selection, icons, account row) are about
+    /// 15 % larger than macOS's (user decision 2026-12-11), its text is `theme.text.chrome`.
     SidebarRows {
         small: SidebarRow = SidebarRow::new(11.0, 24.0),
         medium: SidebarRow = SidebarRow::new(13.0, 30.0),
         large: SidebarRow = SidebarRow::new(15.0, 32.0),
-        selection_height: f32 = 32.0,
-        selection_radius: f32 = 9.0,
+        selection_height: f32 = 38.0,
+        selection_radius: f32 = 10.0,
         selection_inset: f32 = 10.0,
-        header_size: f32 = 11.0,
-        header_gap: f32 = 14.0,
+        /// Section headers (the body size, semibold).
+        header_size: f32 = 13.0,
+        header_gap: f32 = 16.0,
         press_fill: f32 = 0.10,
         /// The coloured squircle behind an item's icon (System Settings).
-        icon_tile_size: f32 = 20.0,
-        icon_tile_radius: f32 = 5.0,
+        icon_tile_size: f32 = 23.0,
+        icon_tile_radius: f32 = 6.0,
         /// The glyph as a share of the tile.
         icon_glyph_share: f32 = 0.7,
         /// Gap between an item's icon and its text, and the text's inset in the selection.
-        icon_gap: f32 = 7.0,
-        item_padding: f32 = 8.0,
+        icon_gap: f32 = 8.0,
+        item_padding: f32 = 9.0,
         /// Space above the first section.
-        padding_top: f32 = 8.0,
+        padding_top: f32 = 9.0,
         /// The browser sidebar (Safari): how far a set's tabs are indented under its row.
-        child_indent: f32 = 18.0,
+        child_indent: f32 = 10.0,
         /// The tabs' site icons.
-        favicon_size: f32 = 16.0,
+        favicon_size: f32 = 18.0,
         /// The account row at the sidebar's bottom, and its avatar.
-        account_height: f32 = 52.0,
-        avatar_size: f32 = 24.0,
+        account_height: f32 = 60.0,
+        avatar_size: f32 = 28.0,
         /// The dot on the avatar while an update is available.
-        badge_size: f32 = 9.0,
+        badge_size: f32 = 10.0,
     }
 }
 
@@ -746,9 +750,9 @@ tokens! {
     TabBar {
         /// Separate: the strip's height under the toolbar, the recessed track in it and the
         /// track's inset from the strip's ends.
-        strip_height: f32 = 36.0,
-        track_height: f32 = 32.0,
-        track_inset_x: f32 = 8.0,
+        strip_height: f32 = 42.0,
+        track_height: f32 = 38.0,
+        track_inset_x: f32 = 9.0,
         /// The track's fill: the label colour at this opacity.
         track_fill: f32 = 0.07,
         /// The selected tab's raised pill: its inset from the track's edges, and its shadow.
@@ -758,16 +762,16 @@ tokens! {
         compact_gap: f32 = 2.0,
         /// The hairline between two tabs that are neither selected nor hovered.
         separator_width: f32 = 1.0,
-        separator_height: f32 = 16.0,
+        separator_height: f32 = 18.0,
         separator_opacity: f32 = 0.18,
-        favicon_size: f32 = 16.0,
-        favicon_radius: f32 = 3.5,
-        favicon_gap: f32 = 5.0,
+        favicon_size: f32 = 18.0,
+        favicon_radius: f32 = 4.0,
+        favicon_gap: f32 = 6.0,
         /// Room at a tab's ends; the hover close button sits in the left one.
-        padding_x: f32 = 6.0,
-        close_size: f32 = 18.0,
-        close_glyph: f32 = 10.0,
-        speaker_size: f32 = 14.0,
+        padding_x: f32 = 7.0,
+        close_size: f32 = 21.0,
+        close_glyph: f32 = 11.5,
+        speaker_size: f32 = 16.0,
         /// The tab group's colour line under a grouped tab.
         group_marker_height: f32 = 2.0,
         group_marker_share: f32 = 0.6,

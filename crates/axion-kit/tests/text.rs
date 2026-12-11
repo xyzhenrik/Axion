@@ -137,7 +137,7 @@ fn key(path: &str) -> axion_kit::KeyId {
 fn idle_address_shows_the_domain_centred_on_the_field() {
     let h = Harness::new(GlassStyle::Liquid, Scheme::Light);
     let field = h.rect("page/address");
-    assert_eq!(field.h, 36.0, "capsule height");
+    assert_eq!(field.h, h.ui.theme().layout.capsule_height, "capsule height");
     let domain = h.rect("page/address/centre/domain");
     let texts = h.texts_in(field);
     assert!(texts.iter().any(|(t, _)| t == "example.com"), "{texts:?}");

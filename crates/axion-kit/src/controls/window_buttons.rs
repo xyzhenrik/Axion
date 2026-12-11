@@ -340,7 +340,8 @@ mod tests {
         let c = |name: &str| ui.rect_of(key(&format!("lights/{name}"))).expect("rect");
         let (close, minimize, zoom) = (c("close"), c("minimize"), c("zoom"));
         assert_eq!((close.w, close.h), (14.0, 14.0));
-        assert_eq!(close.center(), [25.0, 26.0]);
+        // Centred on the toolbar row (`layout.traffic_light_center_y`, half of `bar_height`).
+        assert_eq!(close.center(), [25.0, 30.0]);
         assert_eq!(minimize.center()[0] - close.center()[0], 23.0);
         assert_eq!(zoom.center()[0] - minimize.center()[0], 23.0);
         assert!(icons(&ui).is_empty(), "no glyphs until hovered");
@@ -350,7 +351,7 @@ mod tests {
     fn hovering_the_group_shows_every_glyph_and_option_shows_plus() {
         let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
         ui.frame(info(0.0), lights);
-        ui.push_input(InputEvent::PointerMoved([25.0, 26.0]));
+        ui.push_input(InputEvent::PointerMoved([25.0, 30.0]));
         ui.frame(info(0.1), lights);
         ui.frame(info(1.0), lights);
         assert_eq!(icons(&ui), [Icon::WindowClose, Icon::WindowMinimize, Icon::ZoomArrows]);
@@ -370,7 +371,7 @@ mod tests {
             })
         };
         let rest = rim(&ui).expect("disc");
-        ui.push_input(InputEvent::PointerMoved([25.0, 26.0]));
+        ui.push_input(InputEvent::PointerMoved([25.0, 30.0]));
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
         ui.frame(info(0.1), lights);
         ui.frame(info(0.3), lights);
@@ -378,7 +379,7 @@ mod tests {
         assert!(pressed[0] < rest[0], "{rest:?} {pressed:?}");
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
         ui.frame(info(0.35), lights);
-        ui.push_input(InputEvent::PointerMoved([71.0, 26.0]));
+        ui.push_input(InputEvent::PointerMoved([71.0, 30.0]));
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
         ui.frame(info(0.4), lights);
