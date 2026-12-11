@@ -68,6 +68,7 @@ mod startup;
 mod tabs;
 
 pub use accessibility::startup_switches;
+pub use accounts::AccountEntry;
 pub use fonts::font_prefs;
 pub use import::{ImportRequest, ImportSource, ImportStatus, ImportView};
 pub use languages::spell_dictionaries;
@@ -150,6 +151,15 @@ impl Category {
             Category::About => PaneId::About,
         }
     }
+
+    /// The sub-page of the pane it lies on (see [`schema::Page`]).
+    pub fn page(self) -> Option<&'static str> {
+        match self {
+            Category::Network => Some(advanced::NETWORK),
+            Category::Hardware => Some(advanced::HARDWARE),
+            _ => None,
+        }
+    }
 }
 
 /// A handle on one setting, for the context menu's "Reset to Default".
@@ -192,6 +202,10 @@ pub enum Outcome {
     RemoveAccountPhoto,
     /// Delete the current account (confirmed) and switch to another one.
     DeleteAccount,
+    /// Open Axion in the account with this id.
+    SwitchAccount(String),
+    /// Make an account with this name and open it.
+    AddAccount(String),
     UpdateFilterLists,
     /// The browsing data part opened: measure the cache and list the sites with data.
     DataPage,
@@ -296,7 +310,6 @@ pub struct AccountInfo {
     /// The profile picture, if the account has one (else the initials show).
     pub picture: Option<Image>,
     /// How many accounts there are (the only one can't be deleted).
-    #[allow(dead_code)] // The Settings panes E6b–d bring it back into use.
     pub count: usize,
 }
 
@@ -322,6 +335,8 @@ impl Default for AccountInfo {
 pub struct SettingsData {
     version: u64,
     pub account: AccountInfo,
+    /// Every account on this computer (Account › Accounts).
+    pub accounts: Vec<AccountEntry>,
     /// The last result of setting the account password (an error, or that it worked).
     pub account_status: Option<String>,
     /// Why the last profile photo was refused.
@@ -347,6 +362,8 @@ pub struct SettingsData {
     pub vault_unlocked: bool,
     /// A WireGuard config read for the network form (or why it could not be).
     pub wireguard_import: Option<Result<(axion_net::WgConfig, Vec<String>), String>>,
+    /// How many connection sheets were saved: the open sheet closes when it changes.
+    pub network_saves: u64,
     /// The start page's backgrounds, the selected one's preview, the last adding problem.
     pub backgrounds: Vec<BackgroundCard>,
     pub background_preview: Option<(String, Image)>,
@@ -370,6 +387,13 @@ impl SettingsData {
     pub fn set_account(&mut self, account: AccountInfo) {
         self.account = account;
         self.touch();
+    }
+
+    pub fn set_accounts(&mut self, accounts: Vec<AccountEntry>) {
+        if self.accounts != accounts {
+            self.accounts = accounts;
+            self.touch();
+        }
     }
 
     pub fn set_account_status(&mut self, status: Option<String>) {
@@ -474,6 +498,7 @@ impl SettingsData {
     /// The network form was saved: it closes.
     pub fn close_network_form(&mut self) {
         self.wireguard_import = None;
+        self.network_saves += 1;
         self.touch();
     }
 
@@ -547,12 +572,16 @@ impl SettingsData {
 /// What the window's widgets send.
 pub enum Msg {
     Select(PaneId),
+    /// Open a sub-page of a pane.
+    Page(PaneId, &'static str),
     /// Hand this to the browser.
     Run(Outcome),
     /// The language restart row's "Later".
     LanguageLater,
     /// Return in the field of this draft (see [`schema::Ctx::submitted`]).
     Submit(&'static str),
+    /// A connection sheet opened: a WireGuard config read for an earlier one is forgotten.
+    ClearWireGuardImport,
     Back,
     Forward,
     CloseWindow,
@@ -560,11 +589,12 @@ pub enum Msg {
     ZoomWindow,
 }
 
-/// Which pane shows, what is being searched, and the window's history of panes.
+/// Which pane (and sub-page) shows, what is being searched, and the window's history of them.
 struct Shell {
     pane: PaneId,
+    page: Option<&'static str>,
     query: String,
-    history: Vec<PaneId>,
+    history: Vec<(PaneId, Option<&'static str>)>,
     /// Position in `history` (Back/Forward move it).
     at: usize,
     drafts: HashMap<&'static str, String>,
@@ -575,8 +605,9 @@ impl Shell {
     fn new() -> Self {
         Self {
             pane: PaneId::General,
+            page: None,
             query: String::new(),
-            history: vec![PaneId::General],
+            history: vec![(PaneId::General, None)],
             at: 0,
             drafts: HashMap::new(),
             submitted: None,
@@ -585,13 +616,19 @@ impl Shell {
 
     /// Shows `pane` (and ends a search), remembered for Back.
     fn select(&mut self, pane: PaneId) {
+        self.open(pane, None);
+    }
+
+    /// Shows `pane`'s sub-page `page` (`None`: the pane itself), remembered for Back.
+    fn open(&mut self, pane: PaneId, page: Option<&'static str>) {
         self.query.clear();
-        if pane == self.pane {
+        if (pane, page) == (self.pane, self.page) {
             return;
         }
         self.pane = pane;
+        self.page = page;
         self.history.truncate(self.at + 1);
-        self.history.push(pane);
+        self.history.push((pane, page));
         self.at = self.history.len() - 1;
     }
 
@@ -603,7 +640,7 @@ impl Shell {
     fn go(&mut self, step: isize) {
         let Some(at) = self.at.checked_add_signed(step).filter(|&a| a < self.history.len()) else { return };
         self.at = at;
-        self.pane = self.history[at];
+        (self.pane, self.page) = self.history[at];
         self.query.clear();
     }
 }
@@ -624,6 +661,8 @@ struct View {
     pointer: Option<Vec2>,
     /// The data version the last build showed.
     built: u64,
+    /// The data version whose pictures the compositor has.
+    pictures: u64,
     /// Build even if the kit does not ask (the config changed elsewhere, the theme).
     forced: bool,
     /// Present the frame again (the surface lost its content: a resize, an expose).
@@ -696,11 +735,16 @@ impl SettingsWindow {
 
     /// Opens at this place next (or now, when it is open).
     pub fn set_category(&mut self, category: Category) {
-        self.select(category.pane());
+        self.select_page(category.pane(), category.page());
     }
 
     pub fn select(&mut self, pane: PaneId) {
-        self.shell.select(pane);
+        self.select_page(pane, None);
+    }
+
+    /// Opens at a sub-page of `pane` (`None`: the pane itself).
+    pub fn select_page(&mut self, pane: PaneId, page: Option<&'static str>) {
+        self.shell.open(pane, page);
         self.invalidate();
     }
 
@@ -842,6 +886,7 @@ impl SettingsWindow {
             modifiers: Modifiers::default(),
             pointer: None,
             built: u64::MAX,
+            pictures: u64::MAX,
             forced: true,
             stale: true,
             last_frame: None,
@@ -1003,9 +1048,11 @@ impl SettingsWindow {
             for msg in messages {
                 match msg {
                     Msg::Select(pane) => shell.select(pane),
+                    Msg::Page(pane, page) => shell.open(pane, Some(page)),
                     Msg::Run(outcome) => outcomes.push(outcome),
                     Msg::LanguageLater => data.postpone_language(config),
                     Msg::Submit(draft) => shell.submitted = Some(draft),
+                    Msg::ClearWireGuardImport => data.wireguard_import = None,
                     Msg::Back => shell.go(-1),
                     Msg::Forward => shell.go(1),
                     Msg::CloseWindow => close = true,
@@ -1047,6 +1094,10 @@ impl SettingsWindow {
         // Idle: no GPU work at all.
         if !wanted && !v.stale {
             return outcomes;
+        }
+        if v.pictures != data.version {
+            v.pictures = data.version;
+            register_pictures(&mut v.compositor, data);
         }
         let list = v.ui.draw_list();
         let params = glass_params(v.ui.theme(), list.scale);
@@ -1153,6 +1204,27 @@ const GROUPS: [&[PaneId]; 3] = [
     &[PaneId::Advanced, PaneId::About],
 ];
 
+/// The ids panes draw pictures with (`PaintOp::Image`).
+pub const ACCOUNT_PHOTO_IMAGE: u64 = 1;
+pub const ABOUT_ICON_IMAGE: u64 = 2;
+
+/// Hands the compositor the pictures the panes show (the account photo, the app icon).
+fn register_pictures(compositor: &mut KitCompositor, data: &SettingsData) {
+    let pictures = [
+        (ACCOUNT_PHOTO_IMAGE, data.account.picture.as_ref()),
+        (ABOUT_ICON_IMAGE, data.about.as_ref().and_then(|a| a.icon.as_ref())),
+    ];
+    for (id, picture) in pictures {
+        match picture {
+            Some((view, _)) => {
+                let srgb = view.texture().format().is_srgb();
+                compositor.set_image(id, view.clone(), srgb);
+            }
+            None => compositor.remove_image(id),
+        }
+    }
+}
+
 fn screen(
     ui: &mut Ui<Msg>,
     shell: &mut Shell,
@@ -1223,7 +1295,12 @@ fn screen(
                 ui.toolbar_button("forward", Icon::ChevronRight).enabled(forward).on_click(Msg::Forward);
             })
             .dividers();
-            let title = if searching { tr("Search Results") } else { tr(pane.title) };
+            let page = shell.page.and_then(|key| pane.page(key));
+            let title = match page {
+                _ if searching => tr("Search Results"),
+                Some(page) => tr(page.title),
+                None => tr(pane.title),
+            };
             ui.label(title).emphasized();
         })
         .height(tokens.toolbar_height)
@@ -1238,7 +1315,8 @@ fn screen(
                 .grow(1.0)
                 .fill(ColorRole::ContentBackground);
         } else {
-            ui.scroll_view(("pane", shell.pane as u64), |ui| schema::draw_pane(ui, pane, &mut ctx))
+            let key = format!("pane-{}-{}", shell.pane.key(), shell.page.unwrap_or(""));
+            ui.scroll_view(key, |ui| schema::draw_pane(ui, pane, shell.page, &mut ctx))
                 .hard_edge()
                 .grow(1.0)
                 .fill(ColorRole::ContentBackground);
@@ -1313,6 +1391,39 @@ mod tests {
             assert!(item, "{id:?} has no sidebar item");
             assert!(paths.iter().any(|p| p.contains(&format!("pane/{}", id.key())) || p.contains("/header")));
         }
+    }
+
+    #[test]
+    fn every_sub_page_builds_and_opens_from_its_pane() {
+        let mut config = Config::default();
+        let data = SettingsData::default();
+        for pane in schema::all() {
+            for page in &pane.pages {
+                let mut shell = Shell::new();
+                shell.select(pane.id);
+                let mut ui = build(&mut shell, &mut config, &data);
+                click(&mut ui, &format!("/pages/box/{}", page.key), &mut shell, &mut config, &data);
+                for msg in ui.drain_messages() {
+                    if let Msg::Page(pane, page) = msg {
+                        shell.open(pane, Some(page));
+                    }
+                }
+                assert_eq!((shell.pane, shell.page), (pane.id, Some(page.key)));
+                let ui = build(&mut shell, &mut config, &data);
+                assert!(ui.violations().is_empty(), "{}: {:?}", page.key, ui.violations());
+                shell.go(-1);
+                assert_eq!(shell.page, None, "Back returns to the pane");
+            }
+        }
+    }
+
+    #[test]
+    fn network_and_hardware_open_their_sub_pages() {
+        let mut settings = SettingsWindow::new();
+        settings.set_category(Category::Network);
+        assert_eq!((settings.shell.pane, settings.shell.page), (PaneId::Advanced, Some(advanced::NETWORK)));
+        settings.set_category(Category::Hardware);
+        assert_eq!(settings.shell.page, Some(advanced::HARDWARE));
     }
 
     #[test]

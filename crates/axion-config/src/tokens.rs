@@ -979,6 +979,13 @@ tokens! {
         value_width: f32 = 180.0,
         /// Width of text fields in a form row.
         field_width: f32 = 260.0,
+        /// The state dot of a network connection's row.
+        status_dot: f32 = 10.0,
+        /// Account: the large avatar of the account's header, the small ones of the list.
+        profile_avatar: f32 = 64.0,
+        list_avatar: f32 = 28.0,
+        /// About: the app icon beside the version.
+        about_icon: f32 = 64.0,
     }
 }
 

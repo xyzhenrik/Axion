@@ -331,6 +331,24 @@ mod devtools_tests {
 }
 
 #[cfg(test)]
+mod memory_saver_tests {
+    use super::*;
+
+    #[test]
+    fn the_default_rules_are_the_balanced_preset() {
+        let tabs = Config::default().tabs;
+        assert_eq!(tabs.memory_saver, MemorySaver::Balanced);
+        let p = MemorySaver::Balanced.preset().unwrap();
+        assert_eq!(tabs.freeze_after_minutes, p.freeze_after_minutes);
+        assert_eq!(tabs.discard_after_minutes, p.discard_after_minutes);
+        assert_eq!(tabs.limit_memory, p.limit_memory);
+        assert!(MemorySaver::Custom.preset().is_none());
+        let config: Config = toml::from_str("[tabs]\nmemory_saver = \"maximum\"\n").unwrap();
+        assert_eq!(config.tabs.memory_saver, MemorySaver::Maximum);
+    }
+}
+
+#[cfg(test)]
 mod network_tests {
     use super::*;
     use axion_net::{Connection, ConnectionKind, ProxyConfig, SiteRule, Target};
@@ -2260,6 +2278,44 @@ pub enum ExternalProtocols {
     Block,
 }
 
+/// Memory Saver (Settings › Advanced › Performance): presets of the tab rules.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemorySaver {
+    /// Tabs are never frozen or unloaded.
+    Off,
+    #[default]
+    Balanced,
+    /// Tabs are frozen and unloaded soon.
+    Maximum,
+    /// The rules as set one by one.
+    Custom,
+}
+
+/// What a preset sets: freeze after, unload after (minutes, 0: never), limit memory.
+pub struct MemoryPreset {
+    pub freeze_after_minutes: f32,
+    pub discard_after_minutes: f32,
+    pub limit_memory: bool,
+}
+
+impl MemorySaver {
+    /// The rules of a preset (`None` for Custom).
+    pub fn preset(self) -> Option<MemoryPreset> {
+        let (freeze, discard, limit) = match self {
+            MemorySaver::Off => (0.0, 0.0, false),
+            MemorySaver::Balanced => (10.0, 120.0, true),
+            MemorySaver::Maximum => (2.0, 30.0, true),
+            MemorySaver::Custom => return None,
+        };
+        Some(MemoryPreset {
+            freeze_after_minutes: freeze,
+            discard_after_minutes: discard,
+            limit_memory: limit,
+        })
+    }
+}
+
 /// Tab lifecycle and memory.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -2274,6 +2330,10 @@ pub struct Tabs {
     /// and close itself. Off: every new window is an unrelated tab (such sign-ins never
     /// finish). Applies after a restart.
     pub popups_keep_opener: bool,
+    /// The Memory Saver choice of Settings: a preset of the four tab rules below, or `custom`
+    /// (they are set one by one). The rules are what applies; a preset whose values were
+    /// changed in this file shows as Custom.
+    pub memory_saver: MemorySaver,
     /// Freeze tabs (pause their scripts and timers) after this long in the background (0: never).
     pub freeze_after_minutes: f32,
     /// Unload tabs (keep only URL and a snapshot) after this long in the background (0: never).
@@ -2471,6 +2531,7 @@ impl Default for Tabs {
             .map(String::from)
             .to_vec(),
             popups_keep_opener: true,
+            memory_saver: MemorySaver::Balanced,
             freeze_after_minutes: 10.0,
             discard_after_minutes: 120.0,
             limit_memory: true,

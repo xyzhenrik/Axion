@@ -66,7 +66,7 @@ use crate::private::{PrivateLock, TabDrop};
 use crate::resize_bench::{self, FrameTimes, Recorder, ResizeBench, ResizeCounters};
 use crate::restart_pill::RestartPill;
 use crate::screenshot::{Phase as ShotPhase, ShotTool};
-use crate::settings::{AccountInfo, Category, Outcome, PaneId, SettingsWindow};
+use crate::settings::{AccountEntry, AccountInfo, Category, Outcome, PaneId, SettingsWindow};
 use crate::shields::ShieldsState;
 use crate::suggestions::SuggestionList;
 use crate::tabdrag::{TabDrag, Target};
@@ -1964,6 +1964,21 @@ impl Browser {
         }
     }
 
+    /// Every account, for Settings › Account.
+    fn account_entries(&self) -> Vec<AccountEntry> {
+        self.accounts
+            .all()
+            .iter()
+            .map(|a| AccountEntry {
+                id: a.id.clone(),
+                name: a.name.clone(),
+                initials: a.initials(),
+                color: a.color,
+                current: a.id == self.account_id,
+            })
+            .collect()
+    }
+
     /// Shows the current account wherever it appears (account button, lock screen, settings).
     fn show_account(&mut self) {
         let info = self.account_info();
@@ -1971,6 +1986,8 @@ impl Browser {
         self.lock_screen.set_account(&info.name);
         self.passwords.set_account_name(&info.name);
         self.settings.set_account(info);
+        let accounts = self.account_entries();
+        self.settings.set_accounts(accounts);
         self.onboarding_account_changed();
     }
 
@@ -2477,6 +2494,8 @@ impl Browser {
         self.context_menus.close_for(crate::menu::MenuOwner::Account);
         let account = self.account_info();
         self.settings.set_account(account);
+        let accounts = self.account_entries();
+        self.settings.set_accounts(accounts);
         self.sync_about();
         self.settings.set_memory_used(self.memory.used());
         self.settings.set_site_permissions(self.permissions.model.remembered());
@@ -5023,6 +5042,14 @@ impl Browser {
                     Err(e) => tracing::error!("deleting the account failed: {e}"),
                 }
             }
+            Outcome::SwitchAccount(id) => self.switch_account(&id),
+            Outcome::AddAccount(name) => match self.accounts.add(&name, unix_now()) {
+                Ok(id) => {
+                    tracing::info!(account = %id, "account added");
+                    self.switch_account(&id);
+                }
+                Err(e) => tracing::error!("adding the account failed: {e}"),
+            },
             Outcome::UpdateFilterLists => self.shields.update_lists(),
             Outcome::OpenPasswords => self.open_passwords(),
             Outcome::ImportPasswords(path) => {
@@ -7704,10 +7731,14 @@ impl Browser {
                         tracing::warn!("i18n-overflow: {text:?} needs {wanted:.0} px, box is {width:.0} px");
                     }
                 }
-                // Capture aid: open Settings on a pane ("settings:tabs", see `PaneId::key`).
+                // Capture aid: open Settings on a pane ("settings:tabs", see `PaneId::key`) or
+                // one of its sub-pages ("settings:advanced/network").
                 pane if pane.starts_with("settings:") => {
-                    if let Some(pane) = PaneId::from_key(&pane["settings:".len()..]) {
-                        self.settings.select(pane);
+                    let place = &pane["settings:".len()..];
+                    let (pane, page) = place.split_once('/').unwrap_or((place, ""));
+                    if let Some(pane) = PaneId::from_key(pane) {
+                        let page = crate::settings::schema::get(pane).page(page).map(|p| p.key);
+                        self.settings.select_page(pane, page);
                         self.open_settings();
                     }
                 }
