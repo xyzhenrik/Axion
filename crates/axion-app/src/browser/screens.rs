@@ -55,6 +55,7 @@
 //! - **Frames.** The kit builds only when input arrived, an animation runs, a timer is due, the
 //!   theme changed or a `State` changed; an unchanged kit adds no frames.
 
+pub(crate) mod account;
 pub(crate) mod alerts;
 pub(crate) mod dialogs;
 pub(crate) mod downloads;
@@ -97,6 +98,7 @@ pub(crate) enum Msg {
     Downloads(downloads::Msg),
     Overview(overview::Msg),
     Menu(menus::Msg),
+    Account(account::Msg),
     Alert(alerts::Msg),
     Group(group::Msg),
     History(history::Msg),
@@ -133,6 +135,7 @@ pub(crate) struct View {
     pub popovers: popovers::State,
     pub downloads: downloads::State,
     pub menus: menus::State,
+    pub account: account::State,
     pub alert: alerts::State,
     pub group: group::State,
     pub history: history::State,
@@ -159,6 +162,7 @@ impl View {
             popovers: popovers::state(b),
             downloads: downloads::state(b),
             menus: menus::state(b),
+            account: account::state(b),
             alert: alerts::state(b),
             group: group::state(b),
             history: history::state(b),
@@ -190,6 +194,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     history::view(ui, &mut view.history, &view.window);
     group::view(ui, &mut view.group, &view.window);
     alerts::view(ui, &view.alert, &view.window);
+    account::view(ui, &mut view.account, &view.window);
     // Last: menus open over everything, sheets included.
     menus::view(ui, &view.menus, &view.window);
 }
@@ -322,6 +327,7 @@ impl Browser {
             self.lock_after_kit(&view.lock);
             self.history_after_kit(&view.history);
             self.group_after_kit(&view.group);
+            self.account_after_kit(&view.account);
             self.kit_view = Some(view);
             let typed = text != self.toolbar_ui.address;
             self.address_changed(text);
@@ -359,6 +365,7 @@ impl Browser {
             Msg::Popover(m) => self.popover_message(m),
             Msg::Downloads(m) => self.downloads_message(m),
             Msg::Menu(m) => self.menus_message(m),
+            Msg::Account(m) => self.account_message(m),
             Msg::Alert(m) => self.alert_message(m),
             Msg::Group(m) => self.group_message(m),
             Msg::History(m) => self.history_message(m),
@@ -474,6 +481,7 @@ impl Browser {
             || self.history_sheet.is_open()
             || self.group_sheet.is_open()
             || self.update_alert.is_open()
+            || self.add_account.is_open()
     }
 
     /// Input method events go to a focused kit text input.
@@ -531,6 +539,9 @@ impl Browser {
             .collect();
         if view.popovers.open.is_some() {
             popovers::register_images(self);
+        }
+        if view.account.photo.is_some() {
+            account::register_images(self);
         }
         if view.permission.prompt.as_ref().is_some_and(|p| p.picker.is_some()) {
             permission::register_images(self);
@@ -785,6 +796,7 @@ mod tests {
                 popovers: popovers::State::default(),
                 downloads: downloads::State::default(),
                 menus: menus::State::default(),
+                account: account::State::default(),
                 alert: alerts::State::default(),
                 group: group::State::default(),
                 history: history::State::default(),

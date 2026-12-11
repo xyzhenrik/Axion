@@ -1044,7 +1044,7 @@ impl Browser {
         let playlist = crate::playlist::Playlist::new(&profile);
         let playlist_ui = playlist::PlaylistUi::build(&mut ui, &config, device.clone(), queue.clone());
         let start_ui = start::StartUi::build(&mut ui, &config, device.clone(), queue.clone());
-        let add_account = AddAccountSheet::build(&mut ui);
+        let add_account = AddAccountSheet::default();
         let group_sheet = GroupSheet::default();
         let dialogs = dialogs::DialogsUi::build(https_state.clone(), options.waker.clone());
         let onboarding = Onboarding::build(&mut ui);
@@ -2039,23 +2039,23 @@ impl Browser {
             self.engine.set_focus(view, false);
         }
         self.new_account_photo = None;
-        let events = self.add_account.open(&mut self.ui);
-        self.handle_ui_events(events);
+        self.add_account.open();
+        self.kit.invalidate();
     }
 
     fn add_account_action(&mut self, action: SheetAction) {
         match action {
             SheetAction::Cancel => {
                 self.new_account_photo = None;
-                self.add_account.close(&mut self.ui);
+                self.add_account.close();
             }
             SheetAction::ChoosePhoto => self.photo_chooser.choose(PhotoFor::NewAccount),
             SheetAction::RemovePhoto => {
                 self.new_account_photo = None;
-                self.add_account.set_photo(&mut self.ui, None);
+                self.add_account.set_photo(None);
             }
             SheetAction::Create => {
-                let Some(name) = self.add_account.name(&mut self.ui) else { return };
+                let Some(name) = self.add_account.name() else { return };
                 match self.accounts.add(&name, unix_now()) {
                     Ok(id) => {
                         tracing::info!(account = %id, "account added");
@@ -2064,7 +2064,7 @@ impl Browser {
                         {
                             tracing::warn!("saving the new account's picture failed: {e}");
                         }
-                        self.add_account.close(&mut self.ui);
+                        self.add_account.close();
                         self.switch_account(&id);
                     }
                     Err(e) => tracing::error!("adding the account failed: {e}"),
@@ -4219,17 +4219,6 @@ impl Browser {
                     let outcome = self.settings.action(&mut self.ui, action, &mut self.config, &self.keymap);
                     self.settings_outcome(outcome);
                 }
-                UiEvent::Submitted { node, .. } if node == self.add_account.field() => {
-                    self.add_account_action(SheetAction::Create);
-                }
-                UiEvent::Clicked { action, .. } if self.add_account.action(action).is_some() => {
-                    let Some(action) = self.add_account.action(action) else { continue };
-                    let on_sheet = self.pointer.is_some_and(|p| self.add_account.contains(&self.ui, p));
-                    if action == SheetAction::Cancel && on_sheet {
-                        continue;
-                    }
-                    self.add_account_action(action);
-                }
                 UiEvent::Clicked { action, .. } if self.shot_click(action) => {}
                 UiEvent::Clicked { action, .. } if self.toast.owns(action) => self.toast_primary(),
                 UiEvent::Clicked { action, .. } if self.toast.owns_secondary(action) => {
@@ -5952,7 +5941,7 @@ impl Browser {
                     _ => tr("That picture couldn't be read.").to_owned(),
                 };
                 match target {
-                    PhotoFor::NewAccount => self.add_account.show_error(&mut self.ui, &text),
+                    PhotoFor::NewAccount => self.add_account.show_error(&text),
                     PhotoFor::Current => {
                         self.settings.set_photo_status(Some(text.clone()));
                         self.refresh_settings();
@@ -5968,7 +5957,7 @@ impl Browser {
         match target {
             PhotoFor::NewAccount => {
                 let image = self.avatars.upload(&picture);
-                self.add_account.set_photo(&mut self.ui, Some(&image));
+                self.add_account.set_photo(Some(&image));
                 self.new_account_photo = Some(picture);
             }
             PhotoFor::Current => {
@@ -6890,10 +6879,6 @@ impl Browser {
                 self.close_screenshot();
                 return false;
             }
-        }
-        if pressed && self.add_account.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.add_account.close(&mut self.ui);
-            return false;
         }
         if pressed
             && self.popover_open(PopoverKind::Extensions)
@@ -8108,7 +8093,7 @@ impl Browser {
                 "add-account" => self.open_add_account(),
                 // Capture aid: type "add-account-name:NAME" into the open Add Account sheet.
                 name if name.starts_with("add-account-name:") => {
-                    self.add_account.set_name(&mut self.ui, &name["add-account-name:".len()..]);
+                    self.add_account.set_name(&name["add-account-name:".len()..]);
                 }
                 "add-account-create" => self.add_account_action(SheetAction::Create),
                 // Capture aids (throwaway profiles only): "account-avatar:PATH" sets the current
