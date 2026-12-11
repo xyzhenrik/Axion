@@ -166,6 +166,7 @@ pub enum AboutState {
 
 /// Everything Settings › About shows.
 #[derive(Clone)]
+#[allow(dead_code)] // The Settings panes E6b–d bring it back into use.
 pub struct AboutInfo {
     pub version: String,
     /// `git describe` of the build (empty outside a checkout).

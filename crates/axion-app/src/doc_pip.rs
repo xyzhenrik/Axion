@@ -5,19 +5,20 @@
 //! its own (the same kind of window as the video PiP, see `pip.rs`) instead of letting it
 //! become a tab. The page renders whatever it likes into it (its own controls included), so
 //! pointer input goes to the view and only a thin layer is ours, shown while the pointer
-//! is over the window: a grip to move it, close, and back to the tab that opened it. The
-//! window's edge band resizes it; its size is the view's size.
+//! is over the window: a grip to move it, close, and back to the tab that opened it (clear glass
+//! on the kit, like the video PiP's). The window's edge band resizes it; its size is the view's
+//! size.
 //!
 //! The opener's tab keeps playing while it floats: it counts as playing media, so it is never
 //! frozen or discarded (`Browser::tab_infos`).
 
-use crate::pip::{Button, Output, PipControl, TOP_BUTTON, circle, edge_at};
+use crate::pip::{Output, Painter, TOP_BUTTON, edge_at};
 use anyhow::Result;
-use axion_compositor::{Compositor, Icon, Scene};
+use axion_compositor::{ImageDraw, Rect as Frame};
 use axion_config::Config;
 use axion_engine::{InputEvent, Modifiers, MouseButton as PageButton, ViewId, ViewSize};
-use axion_ui::taffy::prelude::*;
-use axion_ui::{Background, CAPSULE, SurfaceLevel, Theme, Ui, UiEvent, UiInput, Widget};
+use axion_kit::controls::media::MediaSize;
+use axion_kit::{Icon, PointerButton, Transition, Ui as KitUi};
 use glam::Vec2;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -29,6 +30,44 @@ const GRIP: Vec2 = Vec2::new(56.0, 18.0);
 const MARGIN: f32 = 8.0;
 /// The window is never smaller than this (logical px).
 const MIN_SIZE: Vec2 = Vec2::new(160.0, 100.0);
+
+/// What the controls send.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DocMsg {
+    Close,
+    BackToTab,
+}
+
+/// What the controls show.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DocView {
+    size: Vec2,
+    shown: bool,
+    side: f32,
+}
+
+/// Close at the top left, back to the tab at the top right, the grip in the middle.
+fn build(ui: &mut KitUi<DocMsg>, v: DocView, rects: [(Vec2, Vec2); 3]) {
+    if !v.shown {
+        return;
+    }
+    let at = |p: Vec2| [p.x, p.y];
+    let buttons =
+        [(DocMsg::Close, Icon::Close, "close"), (DocMsg::BackToTab, Icon::PictureInPicture, "back")];
+    for ((msg, icon, key), (origin, _)) in buttons.into_iter().zip(rects) {
+        ui.row(key, |ui| {
+            ui.media_button("button", icon, MediaSize::Custom(v.side)).on_click(msg);
+        })
+        .at(at(origin))
+        .transition(Transition::Fade);
+    }
+    let (origin, extent) = rects[2];
+    ui.media_capsule("grip", |_| {})
+        .at(at(origin))
+        .width(extent.x)
+        .height(extent.y)
+        .transition(Transition::Fade);
+}
 
 /// What the browser should do after something happened in the window.
 pub enum DocPipOutcome {
@@ -46,13 +85,8 @@ pub struct DocPipWindow {
     output: Option<Output>,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    compositor: Option<(Compositor, wgpu::TextureFormat)>,
-    ui: Ui,
-    picture: NodeId,
-    controls: NodeId,
-    close: Button,
-    back: Button,
-    grip: NodeId,
+    /// The page's frame and the kit's controls over it.
+    painter: Painter<DocMsg>,
     /// The page's window (a popup view) and the tab that opened it.
     pub view: ViewId,
     pub opener: ViewId,
@@ -65,8 +99,11 @@ pub struct DocPipWindow {
     page_press: Option<PageButton>,
     /// The pointer was last on a control or the edge, not on the page.
     off_page: bool,
-    laid_out: Option<(Vec2, f32)>,
     side: f32,
+    /// The page's newest frame.
+    picture: Option<(wgpu::TextureView, (u32, u32))>,
+    /// What the controls showed last (the kit builds when it changes).
+    last_view: Option<DocView>,
     /// Presses and window-manager calls are simulated (capture aids): no real grab.
     pub synthetic: bool,
 }
@@ -89,48 +126,11 @@ impl DocPipWindow {
             if asked.y >= 1.0 { asked.y } else { default.y },
         )
         .max(MIN_SIZE);
-        let mut ui = Ui::new(Theme::new(config, true), 1.0);
-        let root = ui.root();
-        let picture = ui.add(
-            root,
-            Widget::image(),
-            Style {
-                position: Position::Absolute,
-                size: Size { width: percent(1.0), height: percent(1.0) },
-                ..Default::default()
-            },
-        );
-        let controls = ui.add(
-            root,
-            Widget::container(),
-            Style {
-                position: Position::Absolute,
-                size: Size { width: percent(1.0), height: percent(1.0) },
-                ..Default::default()
-            },
-        );
-        let close = circle(&mut ui, controls, PipControl::Close, Icon::Close, None);
-        let back = circle(&mut ui, controls, PipControl::BackToTab, Icon::PictureInPicture, None);
-        let grip = ui.add(
-            controls,
-            Widget::container()
-                .with_radius(CAPSULE)
-                .with_background(Background::Surface(SurfaceLevel::Thick))
-                .with_density(crate::player::CONTROL_DENSITY),
-            Style { position: Position::Absolute, ..Default::default() },
-        );
-        ui.set_visible(controls, false);
         Self {
             output: None,
             device: device.clone(),
             queue: queue.clone(),
-            compositor: None,
-            ui,
-            picture,
-            controls,
-            close,
-            back,
-            grip,
+            painter: Painter::new(device, queue, config),
             view,
             opener,
             initial,
@@ -139,8 +139,9 @@ impl DocPipWindow {
             modifiers: Modifiers::default(),
             page_press: None,
             off_page: false,
-            laid_out: None,
             side: TOP_BUTTON,
+            picture: None,
+            last_view: None,
             synthetic: false,
         }
     }
@@ -172,12 +173,7 @@ impl DocPipWindow {
             LogicalSize::new(self.initial.x, self.initial.y),
             LogicalSize::new(MIN_SIZE.x, MIN_SIZE.y),
         )?;
-        let format = output.config.format;
-        if self.compositor.as_ref().is_none_or(|(_, f)| *f != format) {
-            let compositor = Compositor::new(&self.device, &self.queue, format, &mut self.ui.fonts());
-            self.compositor = Some((compositor, format));
-        }
-        self.ui.set_viewport(output.logical_size(), output.scale());
+        self.painter.ensure(&self.device, &self.queue, output.config.format);
         self.side = (TOP_BUTTON * config.media.pip_control_scale).max(config.media.pip_min_target);
         self.output = Some(output);
         Ok(())
@@ -190,7 +186,7 @@ impl DocPipWindow {
     }
 
     pub fn set_theme(&mut self, config: &Config) {
-        self.ui.set_theme(Theme::new(config, true));
+        self.painter.set_theme(config);
     }
 
     fn rects(&self, size: Vec2) -> [(Vec2, Vec2); 3] {
@@ -242,13 +238,12 @@ impl DocPipWindow {
                 self.modifiers = crate::input::engine_modifiers(crate::input::modifiers(m.state()))
             }
             WindowEvent::CursorEntered { .. } => self.hovered = true,
-            WindowEvent::Focused(false) => {
-                self.ui.end_interaction();
-            }
+            WindowEvent::Focused(false) => self.painter.kit.window_focused(false),
+            WindowEvent::Focused(true) => self.painter.kit.window_focused(true),
             WindowEvent::CursorLeft { .. } => {
                 self.hovered = false;
                 self.pointer = None;
-                self.ui.handle(UiInput::PointerLeave);
+                self.painter.kit.pointer_left();
                 if !self.off_page {
                     out.push(DocPipOutcome::Input(
                         self.view,
@@ -261,8 +256,9 @@ impl DocPipWindow {
                 let p = Vec2::new(position.x as f32, position.y as f32) / scale;
                 self.hovered = true;
                 self.pointer = Some(p);
-                let (_, events) = self.ui.handle(UiInput::PointerMove(p));
-                self.collect(events, &mut out);
+                let taken = self.painter.kit.takes_pointer(p, false);
+                self.painter.kit.pointer_moved(p, taken);
+                self.run_kit(&mut out);
                 let size = self.output.as_ref().map_or(Vec2::ZERO, Output::logical_size);
                 let edge = edge_at(size, Self::edge_width(config), p);
                 let on_control = self.control_at(p).is_some();
@@ -336,8 +332,10 @@ impl DocPipWindow {
             _ => return,
         };
         if !pressed {
-            let (_, events) = self.ui.handle(UiInput::PointerUp);
-            self.collect(events, out);
+            if button == MouseButton::Left && self.painter.kit.button(PointerButton::Primary, false, p, false)
+            {
+                self.run_kit(out);
+            }
             if self.page_press == Some(page_button) {
                 self.page_press = None;
                 out.push(DocPipOutcome::Input(
@@ -373,8 +371,9 @@ impl DocPipWindow {
                     return;
                 }
                 Some(_) => {
-                    let (_, events) = self.ui.handle(UiInput::PointerDown);
-                    self.collect(events, out);
+                    let taken = self.painter.kit.takes_pointer(p, false);
+                    self.painter.kit.button(PointerButton::Primary, true, p, taken);
+                    self.run_kit(out);
                     return;
                 }
                 None => {}
@@ -393,16 +392,21 @@ impl DocPipWindow {
         ));
     }
 
-    /// Clicks on the controls.
-    fn collect(&mut self, events: Vec<UiEvent>, out: &mut Vec<DocPipOutcome>) {
-        for event in events {
-            if let UiEvent::Clicked { action, .. } = event {
-                match PipControl::from_id(action) {
-                    Some(PipControl::Close) => out.push(DocPipOutcome::Close),
-                    Some(PipControl::BackToTab) => out.push(DocPipOutcome::BackToTab),
-                    _ => {}
-                }
-            }
+    /// Runs a kit frame when one is wanted; clicks on the controls go to `out`.
+    fn run_kit(&mut self, out: &mut Vec<DocPipOutcome>) {
+        let Some(output) = &self.output else { return };
+        let size = output.logical_size();
+        let view = DocView { size, shown: self.hovered, side: self.side };
+        if self.last_view != Some(view) {
+            self.painter.kit.invalidate();
+            self.last_view = Some(view);
+        }
+        let rects = self.rects(size);
+        for msg in self.painter.frame(output, |ui| build(ui, view, rects)) {
+            out.push(match msg {
+                DocMsg::Close => DocPipOutcome::Close,
+                DocMsg::BackToTab => DocPipOutcome::BackToTab,
+            });
         }
     }
 
@@ -414,9 +418,6 @@ impl DocPipWindow {
         output.config.width = size.width;
         output.config.height = size.height;
         output.surface.configure(&self.device, &output.config);
-        let scale = output.scale();
-        self.ui.set_viewport(Vec2::new(size.width as f32, size.height as f32) / scale, scale);
-        self.laid_out = None;
     }
 
     /// Ends the window (it closes with the value being dropped).
@@ -428,61 +429,25 @@ impl DocPipWindow {
     }
 
     pub fn read_back(&self) -> Option<(u32, u32, Vec<u8>)> {
-        self.compositor.as_ref()?.0.read_back()
+        self.painter.read_back()
     }
 
-    fn apply_layout(&mut self) {
-        let Some(output) = &self.output else { return };
-        let size = output.logical_size();
-        if self.laid_out == Some((size, self.side)) {
-            return;
-        }
-        self.laid_out = Some((size, self.side));
-        let rects = self.rects(size);
-        let nodes = [self.close.node, self.back.node, self.grip];
-        for (node, (origin, extent)) in nodes.into_iter().zip(rects) {
-            let mut style = self.ui.style(node);
-            style.position = Position::Absolute;
-            style.inset =
-                Rect { left: length(origin.x), top: length(origin.y), right: auto(), bottom: auto() };
-            style.size = Size { width: length(extent.x), height: length(extent.y) };
-            self.ui.set_style(node, style);
-        }
-        for button in [&self.close, &self.back] {
-            self.ui.set_icon_size(button.glyph, self.side * crate::pip::ICON_RATIO);
-        }
-    }
-
-    /// Draws the page's newest frame and the over it.
-    pub fn render(&mut self, picture: Option<(wgpu::TextureView, (u32, u32))>) {
+    /// Draws the page's newest frame and the controls over it; returns what the controls asked
+    /// for.
+    pub fn render(&mut self, picture: Option<(wgpu::TextureView, (u32, u32))>) -> Vec<DocPipOutcome> {
+        let mut out = Vec::new();
         if self.output.is_none() {
-            return;
+            return out;
         }
         if picture.is_some() {
-            self.ui.set_image(self.picture, picture);
+            self.picture = picture;
         }
-        self.ui.set_visible(self.controls, self.hovered);
-        self.apply_layout();
-        self.ui.layout();
-        let Some(output) = self.output.as_ref() else { return };
-        let Some((compositor, _)) = &mut self.compositor else { return };
-        let frame = match output.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                frame
-            }
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                output.surface.configure(&self.device, &output.config);
-                return;
-            }
-            _ => return,
-        };
-        let target = frame.texture.create_view(&Default::default());
-        let mut layers = Vec::new();
-        self.ui.paint(&mut layers);
-        let scene = Scene { clear: [1.0, 1.0, 1.0, 1.0], layers };
-        let size = (output.config.width, output.config.height);
-        compositor.render(&scene, &mut self.ui.fonts(), &target, size);
-        drop(scene);
-        self.queue.present(frame);
+        self.run_kit(&mut out);
+        let Some(output) = &self.output else { return out };
+        let size = Vec2::new(output.config.width as f32, output.config.height as f32);
+        let draw =
+            self.picture.as_ref().map(|(view, _)| ImageDraw::new(view, Frame::new(0.0, 0.0, size.x, size.y)));
+        self.painter.present(&self.device, &self.queue, output, draw, [1.0, 1.0, 1.0, 1.0]);
+        out
     }
 }

@@ -650,7 +650,7 @@ impl PlaylistPage {
         let site = dim_label(ui, info, "", TextStyle::Footnote);
 
         // The thick progress bar's grab area is as tall as its row.
-        let hit = config.media.progress_hit_height.max(crate::player::MIN_HIT_HEIGHT);
+        let hit = config.media.progress_hit_height.max(24.0);
         let scrub = ui.add(
             player_col,
             Widget::container(),

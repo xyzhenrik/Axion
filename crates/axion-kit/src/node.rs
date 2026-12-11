@@ -241,6 +241,9 @@ pub(crate) struct Node {
     pub content_offset: [f32; 2],
     /// Glass bounce on click.
     pub bounce: bool,
+    /// What it and its children draw is on media (video): the dark face, whatever the
+    /// appearance (`Builder::over_media`).
+    pub over_media: bool,
     /// Absolute layout rect in pt (after layout).
     pub rect: Rect,
 }
@@ -275,6 +278,7 @@ impl Node {
             floating: None,
             content_offset: [0.0, 0.0],
             bounce: false,
+            over_media: false,
             rect: Rect::default(),
         }
     }
