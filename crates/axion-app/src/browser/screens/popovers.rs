@@ -105,6 +105,10 @@ pub(crate) struct PopoverUi {
     pub certificate: bool,
     /// What the page info popover was opened from (the page menu or Shields): its anchor.
     pub info_from: Kind,
+    /// The Shields popover's "Trackers on This Webpage" list is folded.
+    pub shields_list_folded: bool,
+    /// The Shields popover shows the (i) explanation.
+    pub shields_details: bool,
     /// The kit images registered for popovers (extension icons).
     pub images: std::collections::HashSet<u64>,
 }
@@ -193,9 +197,9 @@ pub(crate) fn state(b: &Browser) -> State {
     let overlay_top = b.config.media.menu_overlay_top;
     let Some(kind) = p.open else { return State { overlay_top, ..State::default() } };
     let content = match kind {
-        Kind::Shields => b
-            .shields_info()
-            .map(|info| Content::Shields(shields::State { info, connection: page_info::summary_of(b) })),
+        Kind::Shields => {
+            b.shields_info().map(|info| Content::Shields(b.shields_state(info, page_info::summary_of(b))))
+        }
         Kind::PageMenu => Some(Content::PageMenu(page_menu::state(b))),
         Kind::Reader => reader::state(b).map(Content::Reader),
         Kind::Translate => b.active_view().and_then(|v| b.translate_content(v)).map(Content::Translate),
@@ -389,6 +393,10 @@ impl Browser {
             self.popovers.volume_set = None;
             if kind == Kind::PageInfo {
                 self.popovers.certificate = false;
+            }
+            if kind == Kind::Shields {
+                self.popovers.shields_list_folded = false;
+                self.popovers.shields_details = false;
             }
         }
         // The old UI's page menus and the account menu give way.

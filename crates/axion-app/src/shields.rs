@@ -198,9 +198,41 @@ impl ShieldsState {
     }
 }
 
+/// The host of a blocked `url` (no port, lower case), `None` for a URL without one.
+pub fn blocked_host(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if host.starts_with('[') { host } else { host.split(':').next()? };
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+/// Notes a blocked `url` in a page's list of hosts: a known host counts up, a new one is
+/// added while the list has less than `max` entries (the page's count goes on regardless).
+pub fn note_blocked_host(hosts: &mut Vec<(String, u32)>, url: &str, max: usize) {
+    let Some(host) = blocked_host(url) else { return };
+    if let Some(entry) = hosts.iter_mut().find(|(h, _)| *h == host) {
+        entry.1 = entry.1.saturating_add(1);
+    } else if hosts.len() < max {
+        hosts.push((host, 1));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocked_hosts_are_listed_once_and_bounded() {
+        assert_eq!(blocked_host("https://Ads.Example.com:8443/x?y=1").as_deref(), Some("ads.example.com"));
+        assert_eq!(blocked_host("https://user:pw@t.example/").as_deref(), Some("t.example"));
+        assert_eq!(blocked_host("about:blank"), None);
+        let mut hosts = Vec::new();
+        for url in ["https://a.test/1", "https://b.test/", "https://a.test/2", "https://c.test/"] {
+            note_blocked_host(&mut hosts, url, 2);
+        }
+        assert_eq!(hosts, vec![("a.test".to_owned(), 2), ("b.test".to_owned(), 1)]);
+    }
 
     #[test]
     fn level_names_round_trip() {

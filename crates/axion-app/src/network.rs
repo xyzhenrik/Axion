@@ -603,6 +603,7 @@ pub fn target_label(network: &Network, target: &Target) -> String {
 }
 
 /// A connection's one-line description for lists: "SOCKS5 · proxy.example:1080".
+#[allow(dead_code)] // The Settings panes E6b–d bring it back into use.
 pub fn describe(c: &Connection) -> String {
     match &c.kind {
         ConnectionKind::Direct => tr("Direct").to_owned(),

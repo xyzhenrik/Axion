@@ -30,6 +30,7 @@ pub enum Group {
     Other,
 }
 
+#[allow(dead_code)] // The Settings panes E6b–d bring it back into use.
 impl Group {
     pub const ALL: [Group; 7] = [
         Group::Microphone,

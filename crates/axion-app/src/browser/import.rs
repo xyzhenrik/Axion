@@ -5,7 +5,7 @@
 use super::*;
 use crate::import::{self, Event, Finished};
 use crate::onboarding::ImportChoice;
-use crate::settings::{ImportAction, ImportRequest, ImportSource, ImportStatus};
+use crate::settings::{ImportRequest, ImportSource, ImportStatus};
 use axion_import::Wanted;
 
 impl Browser {
@@ -49,36 +49,38 @@ impl Browser {
             .collect()
     }
 
-    /// Capture aids (`--open=import:…`): clicks of the import group without a pointer.
+    /// Capture aids (`--open=import:…`): the import choices without a pointer.
     pub(super) fn import_capture(&mut self, what: &str) {
-        let action = match what.split_once(':') {
-            Some(("source", n)) => n.parse().ok().map(ImportAction::Source),
+        let import = &mut self.settings.import;
+        match what.split_once(':') {
+            Some(("source", n)) => {
+                if let Some(s) = n.parse::<usize>().ok().and_then(|i| import.selected.get_mut(i)) {
+                    *s = !*s;
+                }
+            }
             Some(("file", path)) => {
                 self.settings.set_import_status(None);
                 self.settings.set_import_busy(true);
                 self.importer.run_file(path.into(), &self.config);
-                self.refresh_settings();
-                return;
             }
             _ => match what {
-                "bookmarks" => Some(ImportAction::Bookmarks),
-                "history" => Some(ImportAction::History),
-                "icons" => Some(ImportAction::Icons),
-                "run" => Some(ImportAction::Run),
-                _ => None,
+                "bookmarks" => import.bookmarks = !import.bookmarks,
+                "history" => import.history = !import.history,
+                "icons" => import.icons = !import.icons,
+                "run" if import.can_run() => {
+                    let sources = (0..import.selected.len()).filter(|&i| import.selected[i]).collect();
+                    let request = ImportRequest::Run {
+                        sources,
+                        bookmarks: import.bookmarks,
+                        history: import.history,
+                        icons: import.icons,
+                    };
+                    self.import_request(request);
+                }
+                _ => tracing::warn!("--open=import:{what} is not a known step"),
             },
-        };
-        let Some(action) = action else {
-            tracing::warn!("--open=import:{what} is not a known step");
-            return;
-        };
-        let outcome = self.settings.action(
-            &mut self.ui,
-            SettingsAction::Import(action),
-            &mut self.config,
-            &self.keymap,
-        );
-        self.settings_outcome(outcome);
+        }
+        self.settings.invalidate();
     }
 
     /// The introduction's import step was left with these browsers checked.
