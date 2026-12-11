@@ -76,8 +76,9 @@ pub(crate) struct State {
     pub controls: Option<Controls>,
     /// The caption cue over the picture.
     pub cue: String,
-    /// The cover for sound without a picture shows (`COVER_IMAGE`), this many pt square.
-    pub cover: Option<f32>,
+    /// The cover for sound without a picture shows (`COVER_IMAGE`): fitted into a square of
+    /// this many pt, and its aspect.
+    pub cover: Option<(f32, f32)>,
     /// How the captions look (`media.caption_*`), with the controls hidden.
     pub captions: Option<CaptionStyle>,
     /// `media.progress_thickness` and `progress_hit_height`.
@@ -128,7 +129,10 @@ pub(crate) fn state(b: &Browser) -> State {
         area: Some(model.area()),
         controls,
         cue: player.cue.clone(),
-        cover: model.cover().map(|_| model.area().size.min_element() * media.cover_size.clamp(0.1, 1.0)),
+        cover: model.cover().map(|(_, (w, h))| {
+            let side = model.area().size.min_element() * media.cover_size.clamp(0.1, 1.0);
+            (side, *w as f32 / (*h).max(1) as f32)
+        }),
         captions: Some(CaptionStyle {
             size: media.caption_font_size,
             max_width: model.area().size.x * media.caption_max_width.clamp(0.2, 1.0),
@@ -158,8 +162,8 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
 
     // Under the controls: the cover, then the captions (lifted clear of the timeline while
     // the controls show).
-    if let Some(side) = s.cover {
-        crate::captions::cover(ui, "player-cover", area, COVER_IMAGE, side);
+    if let Some((side, aspect)) = s.cover {
+        crate::captions::cover(ui, "player-cover", area, COVER_IMAGE, side, aspect);
     }
     if let Some(mut style) = s.captions {
         if s.controls.is_some() {

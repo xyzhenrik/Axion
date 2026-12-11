@@ -396,6 +396,8 @@ pub struct Browser {
     player: PlayerModel,
     /// The cover the kit's player was given (`screens::player::COVER_IMAGE`).
     player_cover_shown: Option<wgpu::TextureView>,
+    /// The Now Playing artwork generation the kit was given (`screens::now_playing::ART_IMAGE`).
+    now_art_registered: u64,
     /// Reader view and page translation: buttons, popovers, backends.
     reading: reading::ReadingUi,
     /// The Playlist: its videos, and its page, popover and thumbnails.
@@ -1168,6 +1170,7 @@ impl Browser {
             page_reads: ClipboardReader::default(),
             player: PlayerModel::default(),
             player_cover_shown: None,
+            now_art_registered: 0,
             playlist,
             playlist_ui,
             start_ui,
@@ -2628,7 +2631,7 @@ impl Browser {
         {
             lift = lift.max(crate::toast::lift_over(card, toast, self.config.toast.clearance.max(0.0)));
         }
-        self.chrome.set_now_playing_lift(&mut self.ui, lift);
+        self.chrome.set_now_playing_lift(lift);
     }
 
     fn now_playing_command(&mut self, action: axion_media::Action) {
@@ -2704,7 +2707,7 @@ impl Browser {
                 (None, Some(icon)) => Art::Favicon(icon),
                 (None, None) => Art::None,
             };
-            self.chrome.set_now_playing_art(&mut self.ui, art);
+            self.chrome.set_now_playing_art(art);
         }
         if let Some(mpris) = &mut self.mpris {
             let track = info.filter(|i| !i.private).map(|i| Track {
@@ -4230,11 +4233,6 @@ impl Browser {
                     }
                     let outcome = self.settings.action(&mut self.ui, action, &mut self.config, &self.keymap);
                     self.settings_outcome(outcome);
-                }
-                UiEvent::ValueChanged { node, value } if node == self.chrome.now_playing_scrubber() => {
-                    if let Some(to) = self.chrome.now_playing_seek(value) {
-                        self.now_playing_command(axion_media::Action::Seek(to));
-                    }
                 }
                 UiEvent::ValueChanged { node, value } => {
                     let outcome = self.settings.value_changed(&mut self.ui, node, value, &mut self.config);

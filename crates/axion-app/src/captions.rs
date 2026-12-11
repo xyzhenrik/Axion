@@ -82,13 +82,15 @@ pub fn caption_box<M>(ui: &mut Ui<M>, key: &'static str, cue: &str, area: Frame,
     .justify(Justify::Center);
 }
 
-/// Black over `area` (pt) with the kit image `image` (the artwork), `side` pt square, in the
-/// middle.
-pub fn cover<M>(ui: &mut Ui<M>, key: &'static str, area: Frame, image: u64, side: f32) {
+/// Black over `area` (pt) with the kit image `image` (the artwork, `aspect` wide per tall) in
+/// the middle, fitted into a square of `side` pt.
+pub fn cover<M>(ui: &mut Ui<M>, key: &'static str, area: Frame, image: u64, side: f32, aspect: f32) {
     let radius = ui.theme().theme.controls.media.cover_radius;
+    let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { 1.0 };
+    let (w, h) = if aspect >= 1.0 { (side, side / aspect) } else { (side * aspect, side) };
     let ground = ui
         .row(key, |ui| {
-            let art = ui.element("art").width(side).height(side).corner(Corner::Radius(radius));
+            let art = ui.element("art").width(w).height(h).corner(Corner::Radius(radius));
             let node = art.node();
             drop(art);
             ui.paint(node, PaintOp::Image { id: image, opacity: 1.0 });

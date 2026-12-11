@@ -716,6 +716,16 @@ tokens! {
         /// The caption box: padding around the text and corner radius.
         caption_padding: f32 = 8.0,
         caption_radius: f32 = 6.0,
+        /// The sidebar's Now Playing card (the artwork's size is `media.now_playing_artwork_size`):
+        /// padding, corner radius, the gap between its rows, the artwork's corner radius, the
+        /// timeline row's height, the transport buttons' size and the gap between them.
+        card_padding: f32 = 12.0,
+        card_radius: f32 = 18.0,
+        card_row_gap: f32 = 6.0,
+        card_art_radius: f32 = 10.0,
+        card_timeline: f32 = 18.0,
+        card_button: f32 = 40.0,
+        card_button_gap: f32 = 22.0,
     }
 }
 

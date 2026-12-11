@@ -55,6 +55,7 @@
 //!   theme changed or a `State` changed; an unchanged kit adds no frames.
 
 pub(crate) mod downloads;
+pub(crate) mod now_playing;
 pub(crate) mod overview;
 pub(crate) mod player;
 pub(crate) mod popovers;
@@ -89,6 +90,7 @@ pub(crate) enum Msg {
     Downloads(downloads::Msg),
     Overview(overview::Msg),
     Player(player::Msg),
+    NowPlaying(now_playing::Msg),
 }
 
 /// A plain Escape.
@@ -118,6 +120,7 @@ pub(crate) struct View {
     pub popovers: popovers::State,
     pub downloads: downloads::State,
     pub player: player::State,
+    pub now_playing: now_playing::State,
     /// `Favicons::generation`: the site icons the screens show changed.
     pub icons: u64,
 }
@@ -137,6 +140,7 @@ impl View {
             popovers: popovers::state(b),
             downloads: downloads::state(b),
             player: player::state(b),
+            now_playing: now_playing::state(b),
             icons: b.favicons.generation(),
         }
     }
@@ -150,6 +154,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     toolbar::view(ui, &mut view.toolbar, &view.tab_bar, &view.window);
     tab_bar::view(ui, &view.tab_bar, &view.window);
     sidebar::view(ui, &view.sidebar, &view.window);
+    now_playing::view(ui, &view.now_playing, &view.window);
     overview::view(ui, &mut view.overview, &view.window);
     // After the toolbar: the popovers grow out of its buttons.
     popovers::view(ui, &view.popovers, &view.window);
@@ -269,6 +274,7 @@ impl Browser {
             self.kit.window_focused(active);
         }
         self.kit_capture_pointer();
+        self.sync_now_playing_art();
         self.sync_overview_images();
         for _ in 0..SETTLE_PASSES {
             let mut view = View::gather(self);
@@ -316,6 +322,7 @@ impl Browser {
             Msg::Popover(m) => self.popover_message(m),
             Msg::Downloads(m) => self.downloads_message(m),
             Msg::Player(m) => self.player_message(m),
+            Msg::NowPlaying(m) => self.now_playing_message(m),
         }
     }
 
@@ -706,6 +713,7 @@ mod tests {
                 popovers: popovers::State::default(),
                 downloads: downloads::State::default(),
                 player: self.player.clone(),
+                now_playing: now_playing::State::default(),
                 icons: 0,
             }
         }

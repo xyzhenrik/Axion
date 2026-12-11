@@ -22,7 +22,7 @@ use crate::tabs::Tabs;
 use crate::url::display_host;
 
 pub use crate::now_playing::NowPlaying;
-use crate::now_playing::{Art, NowPlayingCard};
+pub use crate::now_playing::{Art, NowPlayingCard};
 
 const TAB_STRIP_GAP: f32 = 8.0;
 const PANEL_PROGRESS_HEIGHT: f32 = 4.0;
@@ -1625,25 +1625,30 @@ impl Chrome {
     }
 
     /// The card's artwork (see [`Art`]).
-    pub fn set_now_playing_art(&mut self, ui: &mut Ui, art: Art) {
-        self.now_playing.set_art(ui, art);
+    pub fn set_now_playing_art(&mut self, art: Art) {
+        self.now_playing.set_art(art);
     }
 
-    /// Lifts the card out of the account menu's way (logical px).
+    /// The Now Playing card (the kit draws it).
+    pub fn now_playing(&self) -> &NowPlayingCard {
+        &self.now_playing
+    }
+
+    pub fn now_playing_mut(&mut self) -> &mut NowPlayingCard {
+        &mut self.now_playing
+    }
+
+    /// Where the card rests with no lift (logical px).
     pub fn now_playing_rest_frame(&self, ui: &Ui) -> Option<axion_compositor::Rect> {
         self.now_playing.rest_frame(ui)
     }
 
-    pub fn set_now_playing_lift(&self, ui: &mut Ui, lift: f32) {
-        self.now_playing.set_lift(ui, lift);
+    /// Lifts the card out of the account menu's way (logical px).
+    pub fn set_now_playing_lift(&mut self, lift: f32) {
+        self.now_playing.set_lift(lift);
     }
 
-    /// The Now Playing card's progress slider.
-    pub fn now_playing_scrubber(&self) -> NodeId {
-        self.now_playing.scrubber()
-    }
-
-    /// The progress slider moved: the second to seek to.
+    /// The timeline moved: the second to seek to.
     pub fn now_playing_seek(&mut self, value: f32) -> Option<f64> {
         self.now_playing.seek_to(value)
     }
@@ -2119,72 +2124,6 @@ mod tests {
         assert_eq!(bookmarks_that_fit(&widths, 2.0, 150.0, 26.0), 1);
         assert_eq!(bookmarks_that_fit(&widths, 2.0, 50.0, 26.0), 0);
         assert_eq!(bookmarks_that_fit(&[], 2.0, 50.0, 26.0), 0);
-    }
-
-    /// The Now Playing card's previous / play-pause / next buttons: a real press and release at the
-    /// centre of each (through the UI's hit-testing) must come out as exactly that button's action,
-    /// not be taken by the card's own "show the tab" area, and must not start a tab drag.
-    #[test]
-    fn now_playing_buttons_dispatch_their_own_actions() {
-        let config = Config::default();
-        let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
-        let mut chrome = Chrome::build(&mut ui, &config);
-        let window = Vec2::new(1400.0, 900.0);
-        ui.set_viewport(window, 1.0);
-        chrome.apply_layout(&mut ui, &config, window);
-        let card = NowPlaying {
-            title: "Song".into(),
-            subtitle: "example.com".into(),
-            playing: true,
-            time: 10.0,
-            duration: 200.0,
-            live: false,
-            can_prev: true,
-            can_next: true,
-        };
-        chrome.set_now_playing(&mut ui, &config, Some(&card));
-        chrome.update(&mut ui);
-        ui.layout();
-        let [previous, toggle, next] = chrome.now_playing.buttons();
-        let expected = [
-            (previous, ChromeAction::NowPlayingPrevious),
-            (toggle, ChromeAction::NowPlayingToggle),
-            (next, ChromeAction::NowPlayingNext),
-        ];
-        for (node, action) in expected {
-            let frame = ui.frame(node);
-            assert!(frame.size.x > 1.0 && frame.size.y > 1.0, "{action:?}: the button has a size");
-            let centre = frame.origin + frame.size / 2.0;
-            assert!(ui.is_visible(node), "{action:?}: visible");
-            let _ = ui.handle(UiInput::PointerMove(centre));
-            let (consumed, down) = ui.handle(UiInput::PointerDown);
-            assert!(down.is_empty(), "{action:?}: nothing fires on the press");
-            assert!(consumed, "{action:?}: the press is the UI's");
-            // The press is on a button, never on a tab (the browser starts a tab drag only then).
-            let pressed = ui.pressed_action().expect("the press holds a button");
-            assert_eq!(pressed, node, "{action:?}: the card's own click area did not take the press");
-            assert!(chrome.tab_item(pressed).is_none(), "{action:?}: not a tab");
-            let (_, up) = ui.handle(UiInput::PointerUp);
-            let clicked: Vec<_> = up
-                .iter()
-                .filter_map(|e| match e {
-                    UiEvent::Clicked { action, node: n } => Some((ChromeAction::from_id(*action), *n)),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(clicked, vec![(Some(action), node)], "{action:?}: exactly its own click");
-        }
-        // The card's header still shows the tab.
-        let header_click = {
-            let title = ui.frame(chrome.now_playing.title_node());
-            let _ = ui.handle(UiInput::PointerMove(title.origin + Vec2::new(4.0, title.size.y / 2.0)));
-            let _ = ui.handle(UiInput::PointerDown);
-            ui.handle(UiInput::PointerUp).1
-        };
-        assert!(header_click.iter().any(|e| matches!(
-            e,
-            UiEvent::Clicked { action, .. } if ChromeAction::from_id(*action) == Some(ChromeAction::NowPlaying)
-        )));
     }
 
     /// Regression: leaving the locked private view must bring the whole toolbar back (the kit

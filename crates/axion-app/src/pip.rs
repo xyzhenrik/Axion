@@ -222,8 +222,8 @@ struct PipView {
     skip: String,
     cue: String,
     captions: Option<CaptionStyle>,
-    /// The cover's side (pt), while sound without a picture shows it.
-    cover: Option<f32>,
+    /// The cover's square (pt) and aspect, while sound without a picture shows it.
+    cover: Option<(f32, f32)>,
 }
 
 /// The kit image id of PiP's cover.
@@ -232,8 +232,8 @@ const COVER_IMAGE: u64 = 0xC0FE_0919;
 /// The PiP controls (see the module docs).
 fn build(ui: &mut KitUi<PipMsg>, v: &PipView) {
     let whole = Frame::new(0.0, 0.0, v.size.x, v.size.y);
-    if let Some(side) = v.cover {
-        crate::captions::cover(ui, "cover", whole, COVER_IMAGE, side);
+    if let Some((side, aspect)) = v.cover {
+        crate::captions::cover(ui, "cover", whole, COVER_IMAGE, side, aspect);
     }
     if let Some(style) = v.captions {
         crate::captions::caption_box(ui, "captions", &v.cue, whole, style);
@@ -1039,8 +1039,11 @@ impl PipWindow {
             skip: format!("{}", media.skip_seconds.round() as i64),
             cue: player.map(|p| p.cue.clone()).unwrap_or_default(),
             captions: Some(captions),
-            cover: (audio_only && self.cover_shown.is_some())
-                .then(|| size.min_element() * media.cover_size.clamp(0.1, 1.0)),
+            cover: self.cover.as_ref().filter(|_| audio_only && self.cover_shown.is_some()).map(
+                |(_, (w, h))| {
+                    (size.min_element() * media.cover_size.clamp(0.1, 1.0), *w as f32 / (*h).max(1) as f32)
+                },
+            ),
         }
     }
 
