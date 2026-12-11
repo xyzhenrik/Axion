@@ -483,14 +483,9 @@ fn row_with(
     let pressed = ui.state(id).map_or(0.0, |st| st.press());
     let height = tokens.medium.height.max(tokens.selection_height);
     let line = ui.theme().text_style(TextRole::Body).leading;
-    let fill = if spec.selected {
-        Some(Ink::Rgba(rgba(colors.sidebar_selection)))
-    } else if hover > 0.0 {
-        Some(Ink::Rgba(rgba(colors.sidebar_hover)).opacity(hover))
-    } else {
-        None
-    };
-    let press = pressed.clamp(0.0, 1.0) * tokens.press_fill;
+    let fill = if spec.selected { Some(Ink::Rgba(rgba(colors.sidebar_selection))) } else { None };
+    let press = pressed.clamp(0.0, 1.0).max(if spec.selected { 0.0 } else { hover })
+        * ui.theme().theme.controls.toolbar.hover_fill;
     let side = tokens.icon_tile_size;
     let label = spec.label.to_owned();
     ui.row(key, |ui| {

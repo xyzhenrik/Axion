@@ -137,11 +137,6 @@ impl<M> Widget<M> for Stepper<'_, M> {
             for _ in 0..steps {
                 value = snap(value + delta);
             }
-            let press = look.press.clamp(0.0, 1.0);
-            if press > 0.0 {
-                let wash = Ink::from(ColorRole::Label).opacity(tokens.press_fill * press);
-                ui.paint(half, PaintOp::Fill { color: wash, inset: 0.0 });
-            }
             ui.paint(
                 half,
                 PaintOp::Icon {

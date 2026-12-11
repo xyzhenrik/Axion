@@ -267,17 +267,8 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, PicturePicker<'a, T, M>> {
                     style.size.height = Dimension::length(size[1]);
                     style.position = Position::Relative;
                     let clicked = chosen(ui, card_node);
-                    let look = interaction(ui, card_node);
                     ui.with_parent(card_node, |ui| {
                         draw_picture(ui, picture, size, card.radius);
-                        let press = look.press.clamp(0.0, 1.0) * tokens.press_fill;
-                        if press > 0.0 {
-                            let shade = place(ui, &"press", [0.0, 0.0, size[0], size[1]], Corner::Square);
-                            ui.paint(
-                                shade,
-                                PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, press]), inset: 0.0 },
-                            );
-                        }
                     });
                     clicked
                 })
@@ -360,7 +351,6 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, AccentDots<'a, T, M>> {
                 style.position = Position::Relative;
                 style.flex_shrink = 0.0;
                 let clicked = chosen(ui, dot);
-                let look = interaction(ui, dot);
                 match swatch {
                     Swatch::Multicolor => {
                         let band = d / MULTICOLOR.len() as f32;
@@ -392,14 +382,6 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, AccentDots<'a, T, M>> {
                         rim,
                         PaintOp::Stroke { color: ColorRole::Separator.into(), width, inset: 0.5 * width },
                     );
-                    let press = look.press.clamp(0.0, 1.0) * tokens.press_fill;
-                    if press > 0.0 {
-                        let shade = place(ui, &"press", [0.0, 0.0, d, d], Corner::Circle);
-                        ui.paint(
-                            shade,
-                            PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, press]), inset: 0.0 },
-                        );
-                    }
                 });
                 (slot, clicked)
             })

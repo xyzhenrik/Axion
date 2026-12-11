@@ -387,10 +387,6 @@ impl Xform {
     fn rect(self, r: Rect) -> Rect {
         Rect::new(self.k * r.x + self.t[0], self.k * r.y + self.t[1], self.k * r.w, self.k * r.h)
     }
-
-    fn point(self, p: [f32; 2]) -> [f32; 2] {
-        [self.k * p[0] + self.t[0], self.k * p[1] + self.t[1]]
-    }
 }
 
 /// What a node passes on to its children.
@@ -537,8 +533,6 @@ impl Emitter<'_> {
         let k = look.scale * bounce;
         let xf = ctx.xf.then_scale(k, shape.center());
         let visual = xf.rect(shape);
-        let press = state.press.value();
-        let press_point = xf.point(state.press_point);
         let focus_amount = state.focus.value();
 
         let base = ctx.opacity * node.opacity;
@@ -630,9 +624,6 @@ impl Emitter<'_> {
                 if let Some((ink, prominence)) = glass.tint {
                     let [r, g, b, _] = self.theme.ink(ink, face);
                     shape = shape.tint([r, g, b], prominence);
-                }
-                if press > 0.0 {
-                    shape = shape.press([press_point[0] * s, press_point[1] * s], press);
                 }
                 self.draw.layer_mut(glass_layer).push_glass(shape, owner);
             } else {
