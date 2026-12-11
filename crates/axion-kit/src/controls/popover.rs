@@ -167,7 +167,13 @@ pub(crate) fn size_or<M>(ui: &mut Ui<M>, key: KeyId, fallback: [f32; 2]) -> [f32
 
 /// A 0–1 value under `tag` next to `key` that follows `target` with `token`, starting from 0 the
 /// first time it is asked for (so a panel that is open from the start still enters).
-pub(crate) fn drive<M>(ui: &mut Ui<M>, key: &impl IntoKey, tag: &'static str, target: f32, token: MotionToken) -> f32 {
+pub(crate) fn drive<M>(
+    ui: &mut Ui<M>,
+    key: &impl IntoKey,
+    tag: &'static str,
+    target: f32,
+    token: MotionToken,
+) -> f32 {
     let tagged = Tagged(key, tag);
     let id = ui.parent_key().child(&tagged);
     let fresh = ui.state(id).is_none();

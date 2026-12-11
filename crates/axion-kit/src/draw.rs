@@ -608,7 +608,8 @@ impl Emitter<'_> {
                 if moves && let Some(a) = anchor {
                     let rest = node.corner.radius(target.w, target.h) * s;
                     let frame = morph_of(self.theme, s, px(a, s), rect_px, rest).frame(presence, false);
-                    kind = ShapeKind::RoundedRect { radius: frame.radius.min(0.5 * rect_px.w.min(rect_px.h)) };
+                    kind =
+                        ShapeKind::RoundedRect { radius: frame.radius.min(0.5 * rect_px.w.min(rect_px.h)) };
                     lensing = base * frame.lensing;
                     if frame.spacing > 0.0
                         && let Some((l, key)) = anchor_glass
@@ -812,7 +813,11 @@ impl Emitter<'_> {
                                     && let Some((l, key)) = anchor_glass
                                 {
                                     let face = if l == 1 { Face::Auto } else { Face::Appearance };
-                                    target = (l as usize, key, GlassContainer::new(key.0, frame.spacing).face(face));
+                                    target = (
+                                        l as usize,
+                                        key,
+                                        GlassContainer::new(key.0, frame.spacing).face(face),
+                                    );
                                 }
                             }
                             None => {

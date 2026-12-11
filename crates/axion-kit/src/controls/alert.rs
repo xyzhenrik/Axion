@@ -104,7 +104,10 @@ impl<M> Ui<M> {
                 top: LengthPercentage::length(inner),
                 bottom: LengthPercentage::length(0.0),
             };
-            style.gap = taffy::Size { width: LengthPercentage::length(0.0), height: LengthPercentage::length(a.text_gap) };
+            style.gap = taffy::Size {
+                width: LengthPercentage::length(0.0),
+                height: LengthPercentage::length(a.text_gap),
+            };
             let buttons = ui.add_node(&"buttons");
             let style = ui.style_mut(buttons);
             style.flex_direction = FlexDirection::Column;
@@ -130,7 +133,8 @@ impl<M> Ui<M> {
 fn take_return<M>(ui: &mut Ui<M>) -> bool {
     let i = ui.input.unhandled.iter().position(|c| {
         let m = c.modifiers;
-        !(m.ctrl || m.shift || m.alt || m.logo) && matches!(&c.key, axion_config::Key::Named(n) if n == "Enter")
+        !(m.ctrl || m.shift || m.alt || m.logo)
+            && matches!(&c.key, axion_config::Key::Named(n) if n == "Enter")
     });
     if let Some(i) = i {
         ui.input.unhandled.remove(i);
@@ -256,7 +260,8 @@ impl<M> Widget<M> for AlertButton<'_> {
         let text = self.text;
         ui.with_parent(node, |ui| {
             let n = ui.add_node(&"label");
-            let widget = Label { text, role: TextRole::Body, color: ink, emphasized: false, align: TextAlign::Center };
+            let widget =
+                Label { text, role: TextRole::Body, color: ink, emphasized: false, align: TextAlign::Center };
             drop(Builder::new(ui, n, widget));
         });
     }

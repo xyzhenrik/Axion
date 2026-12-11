@@ -61,9 +61,10 @@ fn tooltip<M>(ui: &mut Ui<M>, owner: NodeId, key: KeyId, text: &str) {
     let now = ui.time();
     let timing = ui.theme().theme.motion.tooltip.clone();
     let t = ui.theme().theme.controls.tooltip.clone();
-    let (hovered, pressed, since, rect) = ui
-        .state(key)
-        .map_or((false, false, None, Default::default()), |s| (s.is_hovered(), s.is_pressed(), s.hover_since(), s.rect()));
+    let (hovered, pressed, since, rect) =
+        ui.state(key).map_or((false, false, None, Default::default()), |s| {
+            (s.is_hovered(), s.is_pressed(), s.hover_since(), s.rect())
+        });
 
     // Shared across all tooltips: when one was last up.
     let root = NodeId(0);
@@ -165,7 +166,13 @@ fn tooltip<M>(ui: &mut Ui<M>, owner: NodeId, key: KeyId, text: &str) {
         let range = ui.push_text(text);
         ui.with_parent(tip, |ui| {
             let n = ui.add_node(&"text");
-            let label = Label { text: range, role, color: ColorRole::Label, emphasized: false, align: Default::default() };
+            let label = Label {
+                text: range,
+                role,
+                color: ColorRole::Label,
+                emphasized: false,
+                align: Default::default(),
+            };
             drop(Builder::new(ui, n, label));
         });
     });

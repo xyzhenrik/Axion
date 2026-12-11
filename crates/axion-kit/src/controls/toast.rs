@@ -67,10 +67,8 @@ impl<M> Ui<M> {
 
         // Its width from the text, so it is centred from the first frame.
         let text_w = self.measure_text(&message.text, TextRole::Body, false, None)[0];
-        let action_w = message
-            .action
-            .as_ref()
-            .map(|(label, _)| self.measure_text(label, TextRole::Body, true, None)[0]);
+        let action_w =
+            message.action.as_ref().map(|(label, _)| self.measure_text(label, TextRole::Body, true, None)[0]);
         let mut width = 2.0 * t.padding_x + text_w;
         if message.icon.is_some() {
             width += body + t.gap;
@@ -95,7 +93,8 @@ impl<M> Ui<M> {
         style.align_items = AlignItems::CENTER;
         style.padding.left = LengthPercentage::length(t.padding_x);
         style.padding.right = LengthPercentage::length(t.padding_x);
-        style.gap = taffy::Size { width: LengthPercentage::length(t.gap), height: LengthPercentage::length(0.0) };
+        style.gap =
+            taffy::Size { width: LengthPercentage::length(t.gap), height: LengthPercentage::length(0.0) };
         surface(self, panel, level, Corner::Capsule);
 
         // The clock (paused while the pointer rests on it).
@@ -121,10 +120,24 @@ impl<M> Ui<M> {
             if let Some(icon) = icon {
                 let n = ui.add_node(&"icon");
                 ui.style_mut(n).size = taffy::Size::from_lengths(body, body);
-                ui.paint(n, PaintOp::Icon { icon, weight: Weight::Regular, size: body, color: ColorRole::Label.into() });
+                ui.paint(
+                    n,
+                    PaintOp::Icon {
+                        icon,
+                        weight: Weight::Regular,
+                        size: body,
+                        color: ColorRole::Label.into(),
+                    },
+                );
             }
             let n = ui.add_node(&"text");
-            let label = Label { text, role: TextRole::Body, color: ColorRole::Label, emphasized: false, align: TextAlign::Start };
+            let label = Label {
+                text,
+                role: TextRole::Body,
+                color: ColorRole::Label,
+                emphasized: false,
+                align: TextAlign::Start,
+            };
             drop(Builder::new(ui, n, label));
             let label = action?;
             let range = ui.push_text(&label);
@@ -133,7 +146,8 @@ impl<M> Ui<M> {
             ui.node_mut(n).role = Role::Button;
             let state = interaction(ui, n);
             let color = if state.pressed { ColorRole::SecondaryLabel } else { ColorRole::Accent };
-            let label = Label { text: range, role: TextRole::Body, color, emphasized: true, align: TextAlign::Start };
+            let label =
+                Label { text: range, role: TextRole::Body, color, emphasized: true, align: TextAlign::Start };
             Some(Builder::new(ui, n, label).clicked())
         });
         if clicked == Some(true) {
