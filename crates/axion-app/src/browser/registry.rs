@@ -34,17 +34,16 @@ impl Browser {
         if let Some(target) = self.start_tile_target(p) {
             return Some(target);
         }
-        self.ui.hit(p)?;
-        let action_node = self.ui.hit_action(p);
-        let action = action_node.and_then(|n| self.ui.widget(n)).and_then(|w| w.action);
-        // The media player: its controls, or the video behind them while it is fullscreen.
-        let on_control = action.is_some_and(|a| PlayerControl::from_id(a).is_some());
+        // The media player: the video behind its controls while it is fullscreen.
         let fullscreen_video = self.player.mode() == PlayerMode::Fullscreen
             && self.player.is_shown()
             && self.page_rect().contains(p);
-        if (on_control || fullscreen_video) && self.player.target().is_some() {
+        if fullscreen_video && self.player.target().is_some() {
             return Some(MenuTarget::Player);
         }
+        self.ui.hit(p)?;
+        let action_node = self.ui.hit_action(p);
+        let action = action_node.and_then(|n| self.ui.widget(n)).and_then(|w| w.action);
         match action.and_then(ChromeAction::from_id) {
             Some(ChromeAction::Bookmarks) => Some(MenuTarget::Sidebar(SidebarEntry::Bookmarks)),
             Some(ChromeAction::ReadingList) => Some(MenuTarget::Sidebar(SidebarEntry::ReadingList)),
@@ -485,16 +484,6 @@ impl Browser {
             }
             Verb::RemoveTile => self.internal_message(view, "home", &message("removeSite")),
             _ => {}
-        }
-    }
-
-    /// A control of the media player, from its menu or its buttons.
-    pub(super) fn player_control(&mut self, control: PlayerControl) {
-        match self.player.click(&mut self.ui, control, &self.config) {
-            PlayerOutcome::Command(view, command) => self.media_command(view, &command),
-            PlayerOutcome::PictureInPicture(view, player) => self.start_pip(view, player),
-            PlayerOutcome::AddToPlaylist(view, player) => self.playlist_add_player(view, &player),
-            PlayerOutcome::Nothing => {}
         }
     }
 }

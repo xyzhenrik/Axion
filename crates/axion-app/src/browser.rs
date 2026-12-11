@@ -62,10 +62,7 @@ use crate::platform::clipboard::ClipboardReader;
 use crate::platform::dragout::{DragOut, Payload, TabPayload};
 use crate::platform::notify::Message;
 use crate::platform::pointer::PointerProbe;
-use crate::player::{
-    Context as PlayerContext, Control as PlayerControl, Mode as PlayerMode, Outcome as PlayerOutcome,
-    PlayerOverlay,
-};
+use crate::player::{Context as PlayerContext, Control as PlayerControl, Mode as PlayerMode, PlayerModel};
 use crate::print_dialog::PrintDialog;
 use crate::private::{PrivateLock, TabDrop};
 use crate::resize_bench::{self, FrameTimes, Recorder, ResizeBench, ResizeCounters};
@@ -396,7 +393,11 @@ pub struct Browser {
     /// Reads of the clipboard that pages asked for (`navigator.clipboard.readText()`), by page
     /// and request id.
     page_reads: ClipboardReader<(ViewId, String)>,
-    player: PlayerOverlay,
+    player: PlayerModel,
+    /// The cover the kit's player was given (`screens::player::COVER_IMAGE`).
+    player_cover_shown: Option<wgpu::TextureView>,
+    /// The Now Playing artwork generation the kit was given (`screens::now_playing::ART_IMAGE`).
+    now_art_registered: u64,
     /// Reader view and page translation: buttons, popovers, backends.
     reading: reading::ReadingUi,
     /// The Playlist: its videos, and its page, popover and thumbnails.
@@ -982,8 +983,6 @@ impl Browser {
         let mut ui = Ui::new(Theme::new(&config, dark), scale);
         let compositor = Compositor::new(&device, &queue, format, &mut ui.fonts());
         let queue = queue.clone();
-        // Under the chrome, so menus and popovers cover the video controls.
-        let player = PlayerOverlay::build(&mut ui);
         let mut chrome = Chrome::build(&mut ui, &config);
         if config.window.restore_panels && options.capture.is_none() {
             chrome.restore_panels(&mut ui, &saved_window);
@@ -1169,7 +1168,9 @@ impl Browser {
             field_paste: ClipboardReader::default(),
             paste_and_go: None,
             page_reads: ClipboardReader::default(),
-            player,
+            player: PlayerModel::default(),
+            player_cover_shown: None,
+            now_art_registered: 0,
             playlist,
             playlist_ui,
             start_ui,
@@ -2600,7 +2601,7 @@ impl Browser {
         {
             lift = lift.max(crate::toast::lift_over(card, toast, self.config.toast.clearance.max(0.0)));
         }
-        self.chrome.set_now_playing_lift(&mut self.ui, lift);
+        self.chrome.set_now_playing_lift(lift);
     }
 
     fn now_playing_command(&mut self, action: axion_media::Action) {
@@ -2676,7 +2677,7 @@ impl Browser {
                 (None, Some(icon)) => Art::Favicon(icon),
                 (None, None) => Art::None,
             };
-            self.chrome.set_now_playing_art(&mut self.ui, art);
+            self.chrome.set_now_playing_art(art);
         }
         if let Some(mpris) = &mut self.mpris {
             let track = info.filter(|i| !i.private).map(|i| Track {
@@ -2865,9 +2866,8 @@ impl Browser {
             let size = (frame.texture.width(), frame.texture.height());
             (frame.texture.create_view(&Default::default()), size)
         });
-        if let Some(pip) = &mut self.doc_pip {
-            pip.render(picture);
-        }
+        let outcomes = self.doc_pip.as_mut().map(|pip| pip.render(picture)).unwrap_or_default();
+        self.doc_pip_outcomes(outcomes);
     }
 
     /// Opens windows that need the event loop (Settings, the PiP windows) and draws the
@@ -2931,9 +2931,15 @@ impl Browser {
 
     pub fn pip_window_event(&mut self, event: WindowEvent) {
         let Some(pip) = &mut self.pip else { return };
-        let outcome = pip.window_event(event, &self.config);
+        let outcomes = pip.window_event(event, &self.config);
         self.sync_pip_size();
-        self.pip_outcome(outcome);
+        self.pip_outcomes(outcomes);
+    }
+
+    fn pip_outcomes(&mut self, outcomes: Vec<PipOutcome>) {
+        for outcome in outcomes {
+            self.pip_outcome(Some(outcome));
+        }
     }
 
     fn pip_outcome(&mut self, outcome: Option<PipOutcome>) {
@@ -3038,7 +3044,8 @@ impl Browser {
             pip.takeover = !shown;
             pip.cover = cover;
             pip.player = Some(player);
-            pip.render(picture, &self.config);
+            let outcomes = pip.render(picture, &self.config);
+            self.pip_outcomes(outcomes);
         }
         self.sync_pip_size();
     }
@@ -3094,7 +3101,7 @@ impl Browser {
         }
     }
 
-    fn update_player(&mut self, dt: f32) {
+    fn update_player(&mut self) {
         self.retry_site_click();
         self.verify_pause();
         self.update_pip();
@@ -3131,7 +3138,8 @@ impl Browser {
             page_title: &page_title,
             page_url: &page_url,
         };
-        self.player.update(&mut self.ui, &self.config, &cx, dt);
+        self.player.update(&self.config, cx);
+        self.sync_player_cover();
         // The pointer hides with fullscreen controls that hid, and is back when they return
         // or the fullscreen ends: update it on that change, not only on the next pointer event.
         let pointer_hidden = self.player.mode() == PlayerMode::Fullscreen && !self.player.is_shown();
@@ -4199,27 +4207,6 @@ impl Browser {
                 }
                 UiEvent::Clicked { action, .. } if self.restart_pill.owns(action) => {
                     self.reopen_restart_alert()
-                }
-                UiEvent::ValueChanged { node, value } if node == self.chrome.now_playing_scrubber() => {
-                    if let Some(to) = self.chrome.now_playing_seek(value) {
-                        self.now_playing_command(axion_media::Action::Seek(to));
-                    }
-                }
-                UiEvent::ValueChanged { node, value } if node == self.player.scrubber() => {
-                    if let Some((view, command)) = self.player.seek_command(value) {
-                        self.media_command(view, &command);
-                    }
-                }
-                UiEvent::Clicked { action, .. } if PlayerControl::from_id(action).is_some() => {
-                    let Some(control) = PlayerControl::from_id(action) else { continue };
-                    self.player_control(control);
-                }
-                UiEvent::ValueChanged { node, value } if node == self.player.volume() => {
-                    if let Some((view, commands)) = self.player.volume_command(value) {
-                        for command in commands {
-                            self.media_command(view, &command);
-                        }
-                    }
                 }
                 UiEvent::Clicked { action, .. } if LockScreen::is_unlock(action) => self.try_unlock(),
                 UiEvent::Clicked { action, .. } if LockScreen::is_lock_action(action) => {
@@ -6461,7 +6448,9 @@ impl Browser {
         }
         // Fullscreen controls that hid come back before the pointer reaches them, so a
         // press right after the move already hits them.
-        self.player.reveal(&mut self.ui);
+        if self.player.reveal() {
+            self.kit_frame();
+        }
         self.fullscreen_reveal_pointer(p);
         // The kit's widgets lie above the bars and the page, below the old popovers.
         let over_kit = self.kit_pointer_moved(p);
@@ -7859,15 +7848,15 @@ impl Browser {
                     let n: Vec<f32> = pointer.split(':').skip(1).filter_map(|v| v.parse().ok()).collect();
                     if let ([x, y], Some(pip)) = (&n[..], &mut self.pip) {
                         pip.synthetic = true;
-                        let outcome = pip.pointer_moved(Vec2::new(*x, *y), &self.config);
-                        self.pip_outcome(outcome);
+                        let outcomes = pip.pointer_moved(Vec2::new(*x, *y), &self.config);
+                        self.pip_outcomes(outcomes);
                     }
                 }
                 "pip-press" | "pip-release" => {
                     if let Some(pip) = &mut self.pip {
                         pip.synthetic = true;
-                        let outcome = pip.button(what == "pip-press", &self.config);
-                        self.pip_outcome(outcome);
+                        let outcomes = pip.button(what == "pip-press", &self.config);
+                        self.pip_outcomes(outcomes);
                     }
                 }
                 // Capture aid: start Picture in Picture for the page's main video.
@@ -8077,7 +8066,7 @@ impl Browser {
                 "settings-close" => self.close_settings(),
                 "hardware-confirm" => self.confirm_gpu_frames(),
                 "player-speed" => {
-                    let _ = self.player.click(&mut self.ui, PlayerControl::Speed, &self.config);
+                    self.player_control(PlayerControl::Speed);
                 }
                 // Capture aid: scroll the page's main player into view.
                 "scroll-player" => {
@@ -8373,7 +8362,7 @@ impl Browser {
         self.passwords.update(&mut self.ui, &self.config, address);
         self.update_list_sheets();
         self.update_permissions(address);
-        self.update_player(dt);
+        self.update_player();
         self.update_playlist_buttons();
         self.update_reading();
         self.update_zoom_indicator();
@@ -8578,6 +8567,10 @@ impl Browser {
             }
             if let Some(at) = self.kit.wake_at() {
                 // A kit timer (tooltip delay, long press) is due before the next idle check.
+                next = next.min(at.max(now));
+            }
+            if let Some(at) = self.player.hide_at(&self.config) {
+                // The fullscreen player's controls hide then (a paused page sends no frames).
                 next = next.min(at.max(now));
             }
             self.idle_redraw_at = Some(next);
@@ -9299,7 +9292,6 @@ mod tests {
                 Passwords::owns_action(id),
                 crate::permission_prompt::PermissionPrompt::owns(id),
                 LockScreen::is_lock_action(id),
-                PlayerControl::from_id(id).is_some(),
                 (CONTEXT_MENU_BASE..CONTEXT_MENU_BASE + 6 * MAX_ITEMS as u32).contains(&id.0),
                 crate::eye::owns(id),
                 id.0 >= crate::action_ids::HISTORY_SHEET

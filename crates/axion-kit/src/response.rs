@@ -431,6 +431,13 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
         self
     }
 
+    /// Content over media (captions on a video, a cover on black): it and its children take the
+    /// dark face's colours (light text), whatever the appearance.
+    pub fn over_media(self) -> Self {
+        self.ui.node_mut(self.node).over_media = true;
+        self
+    }
+
     /// Clear glass (only over media).
     pub fn clear_glass(self) -> Self {
         if let Some(g) = &mut self.ui.node_mut(self.node).glass {

@@ -1498,3 +1498,7 @@
 
 # crates/axion-app/src/settings/tabs.rs
 "How tabs look, open and close, and how they save memory." = "Wie Tabs aussehen, öffnen und schließen, und wie sie Speicher sparen."
+# crates/axion-app/src/browser/screens/player.rs
+"In Playlist" = "In der Playlist"
+"Skip Back" = "Zurückspulen"
+"Skip Forward" = "Vorspulen"

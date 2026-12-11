@@ -248,7 +248,7 @@ impl Browser {
         });
         if Some(player_state) != self.playlist_ui.player_button {
             self.playlist_ui.player_button = Some(player_state);
-            self.player.set_playlist_button(&mut self.ui, player_state);
+            self.player.set_playlist_button(player_state);
         }
     }
 
