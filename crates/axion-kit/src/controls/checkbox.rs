@@ -15,7 +15,7 @@ use axion_anim::MotionToken;
 use axion_icons::{Icon, Weight};
 use taffy::{AlignItems, Dimension, FlexDirection, LengthPercentage};
 
-use crate::controls::common::{center, interaction};
+use crate::controls::common::center;
 use crate::key::{IntoKey, KeyId};
 use crate::node::{Corner, Ink, NodeId, PaintOp, Role, Sense};
 use crate::response::{Builder, Response, Widget};
@@ -130,7 +130,6 @@ pub(crate) fn toggle_box<M>(
         style.flex_shrink = 0.0;
         center(ui, node);
 
-        let press = interaction(ui, row).press.max(interaction(ui, node).press).clamp(0.0, 1.0);
         let fade = amount.clamp(0.0, 1.0);
         let shadow = Ink::Rgba([0.0, 0.0, 0.0, tokens.shadow.opacity]);
         ui.paint(
@@ -149,10 +148,6 @@ pub(crate) fn toggle_box<M>(
         );
         if fade > 0.0 {
             ui.paint(node, PaintOp::Fill { color: Ink::from(on_color).opacity(fade), inset: 0.0 });
-        }
-        if press > 0.0 {
-            let wash = Ink::from(ColorRole::Label).opacity(tokens.press_fill * press);
-            ui.paint(node, PaintOp::Fill { color: wash, inset: 0.0 });
         }
         if fade > 0.0 {
             let mark = Ink::from(ColorRole::OnAccent).opacity(fade);

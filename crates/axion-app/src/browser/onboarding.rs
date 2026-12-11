@@ -53,10 +53,9 @@ impl Browser {
         if self.settings.is_open() {
             self.close_settings();
         }
-        self.menu.close(&mut self.ui);
+        self.close_popovers();
         self.account_menu.close(&mut self.ui);
-        self.shields_popover.close(&mut self.ui);
-        self.downloads_popover.close(&mut self.ui);
+        self.close_downloads_popover();
         if let Some(view) = self.active_view() {
             self.engine.set_focus(view, false);
         }

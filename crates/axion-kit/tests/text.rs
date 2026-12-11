@@ -162,7 +162,7 @@ fn hover_tints_the_capsule() {
     h.ui.push_input(InputEvent::PointerMoved(field.center()));
     h.frames(60);
     let t = tint(&h).expect("hover tint");
-    let want = h.ui.theme().theme.controls.buttons.glass_hover_tint;
+    let want = h.ui.theme().theme.controls.toolbar.hover_fill;
     assert!((t.prominence - want).abs() < 1e-3, "{t:?}");
 }
 

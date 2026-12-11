@@ -100,9 +100,7 @@ impl Browser {
             return;
         }
         let Some(view) = self.circuit_view() else { return };
-        self.shields_popover.close(&mut self.ui);
-        self.network_popover.close(&mut self.ui);
-        self.reading.close_popovers(&mut self.ui);
+        self.close_popovers();
         let anchor = self.toolbar_frame("circuit");
         let anchor = if anchor.size.x > 0.0 { anchor } else { self.address_frame() };
         let width = self.logical_size().x;

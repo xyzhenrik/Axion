@@ -15,9 +15,8 @@
 //! ui.toolbar_button("done", Icon::Check).label("Done").prominent().on_click(Msg::Done);
 //! ```
 //!
-//! Hovering a cell washes it with the label colour (`controls.toolbar.hover_fill`), pressing
-//! deepens the wash (`press_fill`) and lights the group's glass at the press point; a click
-//! bounces the whole capsule. Sizes come from `[layout]` (`capsule_height`,
+//! Hovering a cell washes it with the label colour (`controls.toolbar.hover_fill`); pressing keeps
+//! that wash (no glow, no darker fill); a click bounces the whole capsule. Sizes come from `[layout]` (`capsule_height`,
 //! `toolbar_cell_width`) and `controls.toolbar`.
 
 use axion_icons::{Icon, Weight};
@@ -168,10 +167,7 @@ impl<M> Widget<M> for ToolbarButton {
         let layout = &ui.theme().layout;
         let (height, cell) = (layout.capsule_height, layout.toolbar_cell_width);
         let glyph = ui.theme().theme.controls.toolbar.glyph_size;
-        let (hover_fill, press_fill) = {
-            let t = &ui.theme().theme.controls.toolbar;
-            (t.hover_fill, t.press_fill)
-        };
+        let press_fill = ui.theme().theme.controls.toolbar.hover_fill;
         // Text starts where a glyph would: the glyph's margin in its cell.
         let margin = 0.5 * (cell - glyph);
         let parent = ui.node(node).parent;
@@ -200,15 +196,7 @@ impl<M> Widget<M> for ToolbarButton {
         match group {
             Some(group) => {
                 // A cell: the wash; the group's glass lights up and bounces.
-                wash(ui, node, state, hover_fill, press_fill);
-                if state.pressed {
-                    let press_in = ui.motion(axion_anim::MotionToken::PressIn);
-                    let point = ui.node_state(node).press_point;
-                    let s = ui.node_state(group);
-                    s.press_point = point;
-                    s.press.animate_to(1.0, press_in);
-                    ui.mark_animating();
-                }
+                wash(ui, node, state, press_fill);
                 if response.clicked() {
                     bounce(ui, group);
                 }
@@ -220,7 +208,7 @@ impl<M> Widget<M> for ToolbarButton {
                 if prominent {
                     prominent_glass(ui, node, ColorRole::Accent, state);
                 } else {
-                    wash(ui, node, state, hover_fill, press_fill);
+                    wash(ui, node, state, press_fill);
                 }
                 if response.clicked() {
                     bounce(ui, node);
@@ -340,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn hover_washes_the_cell_and_press_lights_and_bounces_the_group() {
+    fn hover_washes_the_cell_and_press_keeps_it_and_bounces_the_group() {
         let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
         ui.frame(info(0.0), toolbar);
         let (cell, h) = (ui.theme().layout.toolbar_cell_width, ui.theme().layout.capsule_height);
@@ -361,8 +349,12 @@ mod tests {
         ui.frame(info(1.1), toolbar);
         ui.frame(info(1.3), toolbar);
         let shape = ui.draw_list().layer(Level::CHROME).glass.shapes[0];
-        let press = shape.press.expect("the group glows");
-        assert!(press.strength > 0.5 && press.point[0] > cell, "{press:?}");
+        assert!(shape.press.is_none(), "no press glow");
+        let again = ui.draw_list().prims().find_map(|p| match p {
+            Prim::Rect { rect, color, .. } if rect.w == cell => Some(color[3]),
+            _ => None,
+        });
+        assert!((again.expect("wash") - alpha).abs() < 1e-3, "pressed keeps the hover wash");
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
         ui.frame(info(1.35), toolbar);
         assert_eq!(ui.drain_messages().collect::<Vec<_>>(), [Msg::Forward]);

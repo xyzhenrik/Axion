@@ -123,10 +123,6 @@ tokens! {
         shadow_busy_gain: f32 = 0.4,
         /// Shapes of one container merge within this distance.
         container_spacing: f32 = 10.0,
-        /// The light that appears inside pressed glass: lightness lift, and its reach as a
-        /// multiple of the pressed shape's shorter half side.
-        press_glow_opacity: f32 = 0.25,
-        press_glow_reach: f32 = 1.6,
         /// Width of the border of Increase Contrast and Show Borders.
         contrast_border_width: f32 = 1.0,
         /// Backdrop lightness (OKLab) below which small glass turns dark, and above which it
@@ -252,11 +248,8 @@ tokens! {
 tokens! {
     /// Push and glass buttons.
     Buttons {
-        /// Extra tint of a hovered glass button.
-        glass_hover_tint: f32 = 0.04,
-        /// A hovered accent button gets this much lighter, a pressed one this much darker.
+        /// A hovered (or pressed) accent button gets this much lighter.
         prominent_hover_lighten: f32 = 0.06,
-        prominent_press_darken: f32 = 0.08,
         disabled_opacity: f32 = 0.5,
     }
 }
@@ -269,9 +262,9 @@ tokens! {
         glyph_opacity: f32 = 0.85,
         divider_width: f32 = 1.0,
         divider_inset: f32 = 10.5,
-        /// Label colour over a hovered and a pressed cell.
-        hover_fill: f32 = 0.07,
-        press_fill: f32 = 0.13,
+        /// The one hover wash of every button-like control and row (label colour over it);
+        /// a pressed control keeps showing it.
+        hover_fill: f32 = 0.13,
     }
 }
 
@@ -325,7 +318,7 @@ tokens! {
 
 tokens! {
     /// The address (Smart Search) field: a capsule of `layout.capsule_height`, its buttons
-    /// `layout.toolbar_cell_width` wide. Its hover is `controls.buttons.glass_hover_tint`.
+    /// `layout.toolbar_cell_width` wide. Its hover is `controls.toolbar.hover_fill`.
     AddressField {
         /// Text inset where no button is.
         padding_x: f32 = 16.0,
@@ -414,8 +407,6 @@ tokens! {
         glyph_share: f32 = 0.8,
         /// The radio dot as a share of the button.
         dot_share: f32 = 0.4,
-        /// Label colour over a pressed box.
-        press_fill: f32 = 0.10,
         shadow: Shadow = Shadow::new(0.5, 1.0, 0.12),
     }
 }
@@ -430,7 +421,6 @@ tokens! {
         /// A held arrow starts repeating after this many seconds, then every `repeat_interval`.
         repeat_delay: f32 = 0.4,
         repeat_interval: f32 = 0.08,
-        press_fill: f32 = 0.12,
     }
 }
 
@@ -460,7 +450,6 @@ tokens! {
         /// Gap between the track and the selection.
         inset: f32 = 2.0,
         font_size: f32 = 13.0,
-        hover_fill: f32 = 0.05,
         /// Swell of the lens while dragged.
         drag_scale: f32 = 1.08,
     }
@@ -598,7 +587,6 @@ tokens! {
         /// Section headers (the body size, semibold).
         header_size: f32 = 13.0,
         header_gap: f32 = 16.0,
-        press_fill: f32 = 0.10,
         /// The coloured squircle behind an item's icon (System Settings).
         icon_tile_size: f32 = 23.0,
         icon_tile_radius: f32 = 6.0,
@@ -658,9 +646,32 @@ tokens! {
         /// Between the parts of a row, and between its hover actions.
         content_gap: f32 = 8.0,
         action_gap: f32 = 2.0,
-        press_fill: f32 = 0.10,
         /// A row being dragged out (as a file or link) dims to this.
         drag_opacity: f32 = 0.5,
+    }
+}
+
+tokens! {
+    /// The downloads popover and the Downloads sheet (spec §4.6).
+    DownloadList {
+        /// The popover's width and how many downloads it lists (newest first).
+        popover_width: f32 = 340.0,
+        popover_rows: u32 = 6,
+        row_height: f32 = 52.0,
+        /// The file kind's glyph at a row's start.
+        icon_size: f32 = 32.0,
+        /// The accent capsule under a running download's name.
+        progress_height: f32 = 3.0,
+        /// Between the name, the progress capsule and the status line.
+        line_gap: f32 = 2.0,
+        /// The hover actions (plain glyph buttons) and their glyphs.
+        action_size: f32 = 24.0,
+        action_glyph: f32 = 14.0,
+        /// The sheet's size (at most the window less `controls.sheet.inset` around it).
+        sheet_width: f32 = 560.0,
+        sheet_height: f32 = 560.0,
+        /// The day headings of the sheet's list.
+        section_gap: f32 = 10.0,
     }
 }
 
@@ -718,7 +729,6 @@ tokens! {
         card_gap: f32 = 15.0,
         /// Between a card and its label.
         label_gap: f32 = 6.0,
-        press_fill: f32 = 0.10,
         dot_size: f32 = 24.0,
         dot_pitch: f32 = 36.0,
         dot_ring_width: f32 = 2.0,
@@ -733,14 +743,6 @@ tokens! {
         divider_width: f32 = 0.5,
         /// Width of the strip that resizes a resizable split.
         handle_width: f32 = 6.0,
-    }
-}
-
-tokens! {
-    /// Rows of lists and the tab bar.
-    Rows {
-        list_hover_fill: f32 = 0.05,
-        tab_hover_fill: f32 = 0.05,
     }
 }
 
@@ -781,10 +783,52 @@ tokens! {
 }
 
 tokens! {
+    /// The tab overview (Safari for Mac, safari-chrome §8): a grid of cards in the page's
+    /// place, the toolbar staying above it.
+    Overview {
+        /// The grid's room at the area's sides (at least), and between cards.
+        margin: f32 = 40.0,
+        column_gap: f32 = 22.0,
+        row_gap: f32 = 22.0,
+        max_columns: u32 = 4,
+        /// A card's width stays within these (the grid is centred).
+        card_min_width: f32 = 220.0,
+        card_max_width: f32 = 360.0,
+        card_radius: f32 = 9.0,
+        card_shadow: Shadow = Shadow::new(2.0, 10.0, 0.16),
+        /// The thumbnail's width / height never goes outside these (it follows the page's).
+        min_aspect: f32 = 1.0,
+        max_aspect: f32 = 2.2,
+        /// The title strip on top of a card: favicon and title centred, the hover close button
+        /// at its left.
+        title_height: f32 = 28.0,
+        title_padding_x: f32 = 8.0,
+        favicon_size: f32 = 16.0,
+        /// Corner radius of the 16 pt favicon; larger placeholder icons keep the same proportion.
+        favicon_radius: f32 = 3.5,
+        favicon_gap: f32 = 6.0,
+        close_size: f32 = 18.0,
+        close_glyph: f32 = 10.0,
+        /// The ring around the hovered card: width and label colour opacity.
+        hover_ring_width: f32 = 1.5,
+        hover_ring_opacity: f32 = 0.22,
+        /// A card without a picture yet (never shown, discarded): the site's icon this big on
+        /// the page colour.
+        placeholder_icon: f32 = 32.0,
+        /// The "+" tile at the end (a new tab).
+        plus_glyph: f32 = 28.0,
+        /// The row above the grid: its height, the "Search Tabs" field's width.
+        header_height: f32 = 52.0,
+        search_width: f32 = 240.0,
+        /// The space under the last row.
+        bottom_padding: f32 = 24.0,
+    }
+}
+
+tokens! {
     /// Axion's own window buttons (size and position are in `[layout]`, colours in `[window]`).
     WindowButtons {
         rim_darken: f32 = 0.2,
-        press_darken: f32 = 0.18,
         /// Vertical gradient: the top this much lighter, the bottom this much darker.
         depth: f32 = 0.06,
         /// Extent and stroke of the glyphs as shares of the diameter.
@@ -828,14 +872,15 @@ tokens! {
         tooltip: Tooltip = Tooltip::default(),
         toast: ToastBanner = ToastBanner::default(),
         sidebar: SidebarRows = SidebarRows::default(),
-        rows: Rows = Rows::default(),
         form: Form = Form::default(),
         list: List = List::default(),
+        downloads: DownloadList = DownloadList::default(),
         scroll: Scroll = Scroll::default(),
         picker: Picker = Picker::default(),
         split: Split = Split::default(),
         window_buttons: WindowButtons = WindowButtons::default(),
         tab_bar: TabBar = TabBar::default(),
+        overview: Overview = Overview::default(),
         interaction: Interaction = Interaction::default(),
     }
 }

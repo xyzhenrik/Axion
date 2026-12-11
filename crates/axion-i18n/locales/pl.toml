@@ -34,7 +34,6 @@
 "Downloads" = "Pobrane"
 "Find on Page" = "Znajdź na stronie"
 "Getting the extension…" = "Pobieranie rozszerzenia…"
-"Hide Reader View" = "Ukryj widok czytnika"
 "Installed {name}. Relaunch to use it." = "Zainstalowano {name}. Uruchom ponownie, aby go używać."
 "Later" = "Później"
 "Lock" = "Zablokuj"
@@ -54,7 +53,6 @@
 "Screenshot…" = "Zrzut ekranu…"
 "Settings" = "Ustawienia"
 "Show Playlist" = "Pokaż playlistę"
-"Show Reader View" = "Pokaż widok czytnika"
 "That file can't be used as a background." = "Tego pliku nie można użyć jako tła."
 "That picture couldn't be read." = "Nie udało się odczytać tego obrazu."
 "The current password is wrong." = "Obecne hasło jest nieprawidłowe."
@@ -240,15 +238,11 @@
 
 # crates/axion-app/src/downloads.rs
 "Bookmark files" = "Pliki zakładek"
-"Cancelled · {host}" = "Anulowano · {host}"
 "Download Folder" = "Folder pobranych"
 "Earlier" = "Wcześniej"
 "Extension packages" = "Pakiety rozszerzeń"
-"Failed · {host}" = "Niepowodzenie · {host}"
 "Images" = "Obrazy"
 "Images and videos" = "Obrazy i wideo"
-"Moved or deleted · {host}" = "Przeniesiono lub usunięto · {host}"
-"Paused · {amount}" = "Wstrzymano · {amount}"
 "Playlist Folder" = "Folder playlisty"
 "WireGuard configs" = "Konfiguracje WireGuard"
 "{n} bytes" = "{n} bajtów"
@@ -1224,17 +1218,12 @@
 "Nothing is blocked on this site." = "Na tej witrynie nic nie jest blokowane."
 "Shields are down for this site" = "Shields są wyłączone dla tej witryny"
 "Shields are up" = "Shields są włączone"
-"blocked on this page" = "zablokowano na tej stronie"
-"blocked · lists loading" = "zablokowano · ładowanie list"
 "{count} blocked in total" = "łącznie zablokowano: {count}"
 
 # crates/axion-app/src/suggestions.rs
 "Search for “{query}”" = "Szukaj “{query}”"
 
 # crates/axion-app/src/tab_search.rs
-"No matching tabs or history." = "Brak pasujących kart ani historii."
-"Open Tab" = "Otwórz kartę"
-"Recently Closed" = "Ostatnio zamknięte"
 
 # crates/axion-app/src/tabs.rs
 "Blue" = "Niebieski"
@@ -1395,7 +1384,6 @@
 "Add Page to Playlist" = "Dodaj stronę do playlisty"
 "Cancel Download" = "Anuluj pobieranie"
 "Captions" = "Napisy"
-"Copy Download Link" = "Kopiuj link pobierania"
 "Customize Toolbar…" = "Dostosuj pasek narzędzi…"
 "Delete from History" = "Usuń z historii"
 "Details…" = "Szczegóły…"
@@ -1472,8 +1460,6 @@
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "Usunąć wpisy historii: {count}?"
-"Remove {count} downloads from the list?" = "Usunąć z listy pobrania: {count}?"
-"The downloaded files stay on your computer." = "Pobrane pliki pozostaną na komputerze."
 "This cannot be undone." = "Tej operacji nie można cofnąć."
 
 # crates/axion-app/src/dropdown.rs

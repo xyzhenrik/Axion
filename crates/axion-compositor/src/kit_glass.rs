@@ -53,8 +53,9 @@ pub fn glass_tokens(glass: &axion_config::Glass) -> GlassTokens {
         shadow_large: shadow(glass.shadow_large),
         shadow_busy_gain: glass.shadow_busy_gain,
         large_size: glass.large_size,
-        press_glow: glass.press_glow_opacity,
-        press_reach: glass.press_glow_reach,
+        // Pressed glass shows no glow: the hover wash stays as it is.
+        press_glow: 0.0,
+        press_reach: 1.0,
         border_width: glass.contrast_border_width,
         reduce_transparency_blur: glass.reduce_transparency_blur_scale,
         flip_dark_below: glass.flip_dark_below,
@@ -84,7 +85,9 @@ mod tests {
 
     #[test]
     fn config_defaults_are_the_renderers() {
-        assert_eq!(glass_tokens(&Config::default().glass), GlassTokens::default());
+        // Pressed glass never glows (the hover wash stays), so the glow is off.
+        let want = GlassTokens { press_glow: 0.0, press_reach: 1.0, ..GlassTokens::default() };
+        assert_eq!(glass_tokens(&Config::default().glass), want);
     }
 
     /// Changing any optics key changes the renderer's tokens.

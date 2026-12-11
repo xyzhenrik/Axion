@@ -34,7 +34,6 @@
 "Downloads" = "ダウンロード"
 "Find on Page" = "ページ内を検索"
 "Getting the extension…" = "拡張機能を取得しています…"
-"Hide Reader View" = "リーダー表示をオフ"
 "Installed {name}. Relaunch to use it." = "{name} をインストールしました。使うには Axion を再起動してください。"
 "Later" = "あとで"
 "Lock" = "ロック"
@@ -54,7 +53,6 @@
 "Screenshot…" = "スクリーンショット…"
 "Settings" = "設定"
 "Show Playlist" = "プレイリストを表示"
-"Show Reader View" = "リーダー表示をオン"
 "That file can't be used as a background." = "そのファイルは背景には使用できません。"
 "That picture couldn't be read." = "その画像を読み込めませんでした。"
 "The current password is wrong." = "現在のパスワードが正しくありません。"
@@ -240,15 +238,11 @@
 
 # crates/axion-app/src/downloads.rs
 "Bookmark files" = "ブックマークファイル"
-"Cancelled · {host}" = "キャンセル済み · {host}"
 "Download Folder" = "ダウンロードフォルダ"
 "Earlier" = "それ以前"
 "Extension packages" = "拡張機能パッケージ"
-"Failed · {host}" = "失敗 · {host}"
 "Images" = "画像"
 "Images and videos" = "画像と動画"
-"Moved or deleted · {host}" = "移動または削除済み · {host}"
-"Paused · {amount}" = "一時停止中 · {amount}"
 "Playlist Folder" = "プレイリストフォルダ"
 "WireGuard configs" = "WireGuard 設定"
 "{n} bytes" = "{n} バイト"
@@ -1224,17 +1218,12 @@
 "Nothing is blocked on this site." = "このサイトではブロックされていません。"
 "Shields are down for this site" = "このサイトでは Shields がオフです"
 "Shields are up" = "Shields はオンです"
-"blocked on this page" = "このページでブロック"
-"blocked · lists loading" = "ブロック · リストを読み込み中"
 "{count} blocked in total" = "合計 {count} 件をブロック"
 
 # crates/axion-app/src/suggestions.rs
 "Search for “{query}”" = "“{query}”を検索"
 
 # crates/axion-app/src/tab_search.rs
-"No matching tabs or history." = "一致するタブや履歴はありません。"
-"Open Tab" = "タブを開く"
-"Recently Closed" = "最近閉じた項目"
 
 # crates/axion-app/src/tabs.rs
 "Blue" = "ブルー"
@@ -1395,7 +1384,6 @@
 "Add Page to Playlist" = "ページをプレイリストに追加"
 "Cancel Download" = "ダウンロードをキャンセル"
 "Captions" = "字幕"
-"Copy Download Link" = "ダウンロードのリンクをコピー"
 "Customize Toolbar…" = "ツールバーをカスタマイズ…"
 "Delete from History" = "履歴から削除"
 "Details…" = "詳細…"
@@ -1472,8 +1460,6 @@
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "履歴の項目を{count}件削除しますか？"
-"Remove {count} downloads from the list?" = "ダウンロード{count}件をリストから削除しますか？"
-"The downloaded files stay on your computer." = "ダウンロードしたファイルはコンピュータに残ります。"
 "This cannot be undone." = "この操作は取り消せません。"
 
 # crates/axion-app/src/dropdown.rs
@@ -1813,3 +1799,63 @@
 "Shared process" = ""
 "Utility" = ""
 "Utility process" = ""
+
+# crates/axion-app/src/browser/notices.rs
+"Clearing browsing data" = ""
+"Download complete" = ""
+"Removing website data" = ""
+"Tab closed" = ""
+"You have {seconds} seconds to undo this." = ""
+"{count} tabs closed" = ""
+
+# crates/axion-app/src/browser/screens/popovers/page_info.rs
+"Site Settings…" = ""
+
+# crates/axion-app/src/browser/screens/popovers/page_menu.rs
+"Actual Size" = ""
+"Find on Page…" = ""
+"Hide Reader" = ""
+"New Window" = ""
+"Settings…" = ""
+"Show Original…" = ""
+"Show Reader" = ""
+"Translate…" = ""
+"Website Info…" = ""
+"Zoom In" = ""
+"Zoom Out" = ""
+
+# crates/axion-app/src/browser/screens/popovers/shields.rs
+"Shields Settings…" = ""
+"trackers and ads blocked on this page" = ""
+"trackers and ads blocked · lists loading" = ""
+
+# crates/axion-app/src/browser/screens/sidebar.rs
+"Tab Groups" = ""
+
+# crates/axion-app/src/browser/screens/toolbar.rs
+"More Toolbar Items" = ""
+"New Tab Group with This Tab" = ""
+"New private window" = ""
+"Not Secure" = ""
+"Paste and Go" = ""
+"Search or enter website name" = ""
+
+# crates/axion-app/src/context_registry.rs
+"Copy URL" = ""
+
+# crates/axion-app/src/overview.rs
+"No Results" = ""
+
+# crates/axion-app/src/player.rs
+"Audio" = ""
+"Quality" = ""
+"Speed" = ""
+
+# crates/axion-app/src/settings.rs
+"Always a tab" = ""
+"Always a window" = ""
+"Links from other apps" = ""
+"Links open as tabs. While the main window is fullscreen they open in one extra window, and later links join its tabs." = ""
+"Media options" = ""
+"New window" = ""
+"Tab, window if fullscreen" = ""

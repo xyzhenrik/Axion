@@ -277,18 +277,6 @@ pub struct PanelItem {
     pub buttons: Vec<Icon>,
 }
 
-impl PanelItem {
-    /// The fields that decide a row's icon, for a copy with another `icon`.
-    pub fn clone_shallow(&self) -> PanelItem {
-        PanelItem {
-            url: self.url.clone(),
-            site_icon: self.site_icon,
-            icon: self.icon,
-            ..PanelItem::default()
-        }
-    }
-}
-
 /// The icon at the start of a panel row (sidebar list or sheet): the file's glyph, the site's
 /// favicon, or a favicon that falls back to the glyph. Returns whether it is the site's icon.
 pub fn panel_row_icon(ui: &mut Ui, parent: NodeId, item: &PanelItem, side: f32, favicons: &Favicons) -> bool {

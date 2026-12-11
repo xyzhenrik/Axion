@@ -34,12 +34,10 @@ use crate::click_probe;
 use crate::context_menu::ContextMenus;
 use crate::desktop::DesktopTheme;
 use crate::doc_pip::{DocPipOutcome, DocPipWindow};
-use crate::downloads::{self, Downloads, List};
-use crate::downloads_popover::{DownloadsAction, DownloadsPopover};
+use crate::downloads::{self, Downloads};
 use crate::dropdown::Dropdown;
 use crate::extension_popup::ExtensionPopupCard;
 use crate::extensions::Extensions;
-use crate::extensions_popover::{ExtensionsAction, ExtensionsPopover};
 use crate::favicons::{FETCH_SIZE, Favicons};
 use crate::filedrop::{DropOutcome, FileDrop};
 use crate::find::{FindAction, FindBar};
@@ -51,15 +49,10 @@ use crate::input::{self, ClickCounter};
 use crate::lifecycle;
 use crate::link_preview::LinkPreview;
 use crate::lockscreen::LockScreen;
-use crate::menu::{
-    ACCOUNT_MENU_BASE, MAX_ITEMS, Menu, MenuAction, MenuClick, MenuControl, MenuItem, PAGE_MENU_BASE,
-    Placement,
-};
+use crate::menu::{ACCOUNT_MENU_BASE, MAX_ITEMS, Menu, MenuAction, MenuClick, MenuItem, Placement};
 use crate::mpris::{Mpris, MprisCommand, Track};
-use crate::network_popover::NetworkPopover;
 use crate::now_playing::{Art, ArtStore, first_web_url};
 use crate::onboarding::Onboarding;
-use crate::overview::{Overview, OverviewAction};
 use crate::page_color::{PageTint, TintParams, lightness};
 use crate::palette::CommandPalette;
 use crate::passwords::{Outcome as PasswordsOutcome, Passwords};
@@ -80,9 +73,7 @@ use crate::restart_pill::RestartPill;
 use crate::screenshot::{Phase as ShotPhase, ShotTool};
 use crate::settings::{AccountInfo, Category, Outcome, Picker, SettingsAction, SettingsSheet};
 use crate::shields::ShieldsState;
-use crate::shields_popover::{PopoverAction, ShieldsInfo, ShieldsPopover};
 use crate::suggestions::SuggestionList;
-use crate::tab_search::TabSearch;
 use crate::tabdrag::{TabDrag, Target};
 use crate::tabs::{Tab, Tabs};
 use crate::toast::Toast;
@@ -92,9 +83,9 @@ use crate::update::{InstallMode, Notice, Phase, Updater};
 use crate::update_alert::{AlertAction, AlertView, Tone, UpdateAlert};
 use crate::url::display_host;
 use crate::url::resolve_input;
-use crate::volume_popover::VolumePopover;
 use crate::window_resize::{Debounce, ResizePacer};
 use crate::zoom::{self, SiteZoom};
+use screens::popovers::{ExtensionsAction, Kind as PopoverKind};
 
 mod capture;
 mod circuit;
@@ -313,30 +304,24 @@ pub struct Browser {
     engine: CefEngine,
     ui: Ui,
     chrome: Chrome,
-    overview: Overview,
+    /// The tab overview (`screens::overview`).
+    overview: screens::overview::Overview,
     suggestions: SuggestionList,
-    menu: Menu,
     shields: ShieldsState,
-    shields_popover: ShieldsPopover,
+    /// The toolbar's popovers on the kit (`screens::popovers`): which one is open.
+    popovers: screens::popovers::PopoverUi,
     /// The privacy network: connections, routes, the kill switch (see `crate::network`).
     net: crate::network::NetworkState,
-    network_popover: NetworkPopover,
     /// The Tor circuit of the page, from the circuit button.
     circuit_popover: CircuitPopover,
     circuit_refreshed: Instant,
-    /// The tab volume slider, from the speaker in the address field.
-    volume_popover: VolumePopover,
-    /// The same popover as a overlay over the window, for the `media_menu` key while the
-    /// address bar is hidden (page fullscreen).
-    media_menu: VolumePopover,
     /// What the address field's network chip shows now.
     chip_shown: Option<crate::network::ChipState>,
     /// The file chooser for WireGuard configs.
     conf_chooser: crate::network::ConfChooser,
-    downloads_popover: DownloadsPopover,
+    downloads_ui: screens::downloads::DownloadsUi,
     /// Chrome extensions: the installed list, and the popover of the toolbar's puzzle piece.
     extensions: Extensions,
-    extensions_popover: ExtensionsPopover,
     /// The open extension popup (its own off-screen view) and the card it is drawn in.
     ext_popup: Option<ext_popup::ExtPopup>,
     ext_popup_card: ExtensionPopupCard,
@@ -394,8 +379,6 @@ pub struct Browser {
     /// Starts drags of a tab's link into other apps (see `platform::dragout`); `None` before it
     /// was connected or where the display server does not allow it.
     drag_out: Option<DragOut>,
-    /// A held press on a finished download's row (the file, where): moving makes it a drag.
-    file_press: Option<(PathBuf, Vec2)>,
     /// How often connecting `drag_out` was tried, and when last.
     drag_out_tries: u8,
     drag_out_tried_at: Option<Instant>,
@@ -469,7 +452,6 @@ pub struct Browser {
     list_generation: u64,
     /// Whether the answer to the newest load keeps the scroll position.
     list_keep_scroll: bool,
-    downloads_sheet: crate::list_sheet::ListSheet,
     /// The History sheet's clear button was clicked once (the second click clears).
     history_confirm: bool,
     /// What the open registry menu is about (see `context_registry`).
@@ -490,8 +472,6 @@ pub struct Browser {
     store: Option<axion_store::Store>,
     /// Sites' remembered page zoom (see `zoom`).
     site_zoom: SiteZoom,
-    /// Search text the overview's cards were last built for.
-    overview_query: String,
     last_frame: Instant,
     tabs: Tabs,
     /// The other tab group (normal tabs while in private mode, and vice versa).
@@ -502,13 +482,10 @@ pub struct Browser {
     account_id: String,
     account_menu: Menu,
     add_account: AddAccountSheet,
-    /// The sheet that names a tab group, and tab search (Ctrl+Shift+A).
+    /// The sheet that names a tab group.
     group_sheet: GroupSheet,
     /// Page dialogs, certificate errors, HTTPS-first and the page info popover.
     dialogs: dialogs::DialogsUi,
-    tab_search: TabSearch,
-    /// What tab search last searched for (`None`: not yet).
-    tab_search_query: Option<String>,
     /// Sites muted by "Mute Site" (hosts).
     muted_sites: std::collections::HashSet<String>,
     /// What the preference pages hand to the engine (sites' own choices, languages, fonts...).
@@ -553,8 +530,6 @@ pub struct Browser {
     /// The bookmarks bar's bookmarks (id, url, title), reloaded when `bookmarks_changed`.
     bar_bookmarks: Vec<(i64, String, String)>,
     bookmarks_changed: bool,
-    /// What the overview lists while private tabs are locked: nothing.
-    no_tabs: Tabs,
     config: Config,
     keymap: Keymap,
     paths: ConfigPaths,
@@ -1014,26 +989,13 @@ impl Browser {
             chrome.restore_panels(&mut ui, &saved_window);
         }
         let suggestions = SuggestionList::default();
-        let menu = Menu::build(&mut ui, chrome.bar_node(), PAGE_MENU_BASE, Placement::Below);
         // In the sidebar's menu plane (above the kit), rising from the account row at its bottom.
         let account_menu =
             Menu::build(&mut ui, chrome.sidebar_menu_plane(), ACCOUNT_MENU_BASE, Placement::Above);
-        let shields_popover = ShieldsPopover::build(&mut ui, chrome.bar_node());
-        let network_popover = NetworkPopover::build(&mut ui, chrome.bar_node());
         let circuit_popover = CircuitPopover::build(&mut ui, chrome.bar_node());
-        let volume_popover =
-            VolumePopover::build(&mut ui, chrome.bar_node(), crate::action_ids::VOLUME_POPOVER);
-        let ui_root = ui.root();
-        let media_menu = VolumePopover::build(
-            &mut ui,
-            ui_root,
-            crate::action_ids::VOLUME_POPOVER + crate::volume_popover::SPAN,
-        );
-        let reading = reading::ReadingUi::build(&mut ui, chrome.bar_node(), &profile, &config);
-        let downloads_popover = DownloadsPopover::build(&mut ui, chrome.bar_node());
+        let reading = reading::ReadingUi::build(&profile, &config);
         // The popup's card first: the extensions list is drawn above it.
         let ext_popup_card = ExtensionPopupCard::build(&mut ui, chrome.bar_node());
-        let extensions_popover = ExtensionsPopover::build(&mut ui, chrome.bar_node());
         let permissions = permissions::PermissionsUi::build(&mut ui, chrome.bar_node(), store.as_ref());
         let toast = Toast::build(&mut ui, chrome.bar_node());
         let find = FindBar::build(&mut ui, chrome.bar_node());
@@ -1054,8 +1016,6 @@ impl Browser {
         let passwords = Passwords::build(&mut ui, chrome.bar_node(), &vault_path, device_key, &account_name);
         let history_sheet =
             crate::list_sheet::ListSheet::build(&mut ui, crate::list_sheet::SheetKind::History);
-        let downloads_sheet =
-            crate::list_sheet::ListSheet::build(&mut ui, crate::list_sheet::SheetKind::Downloads);
         let lock = PrivateLock::new();
         let mut favicons = Favicons::new(device.clone(), queue.clone(), Some(profile.join("favicons")));
         favicons.set_dark(dark);
@@ -1085,17 +1045,12 @@ impl Browser {
             Arc::new(crate::network::NetworkPages),
             reading.engine_pages(),
         ]))));
-        // Built after the chrome so it draws above it.
-        let overview = Overview::build(&mut ui);
         let playlist = crate::playlist::Playlist::new(&profile);
-        let playlist_ui =
-            playlist::PlaylistUi::build(&mut ui, &config, chrome.bar_node(), device.clone(), queue.clone());
+        let playlist_ui = playlist::PlaylistUi::build(&mut ui, &config, device.clone(), queue.clone());
         let start_ui = start::StartUi::build(&mut ui, &config, device.clone(), queue.clone());
         let add_account = AddAccountSheet::build(&mut ui);
         let group_sheet = GroupSheet::build(&mut ui);
-        let dialogs =
-            dialogs::DialogsUi::build(&mut ui, chrome.bar_node(), https_state.clone(), options.waker.clone());
-        let tab_search = TabSearch::build(&mut ui);
+        let dialogs = dialogs::DialogsUi::build(&mut ui, https_state.clone(), options.waker.clone());
         let onboarding = Onboarding::build(&mut ui);
         // Above Settings (and the other sheets), below the alert.
         let dropdown = Dropdown::build(&mut ui);
@@ -1160,23 +1115,18 @@ impl Browser {
             engine,
             ui,
             chrome,
-            overview,
+            overview: Default::default(),
             suggestions,
-            menu,
             shields,
-            shields_popover,
+            popovers: screens::popovers::PopoverUi::default(),
             net,
-            network_popover,
             circuit_popover,
-            volume_popover,
-            media_menu,
             circuit_refreshed: Instant::now(),
             chip_shown: None,
             conf_chooser: crate::network::ConfChooser::default(),
             reading,
-            downloads_popover,
+            downloads_ui: Default::default(),
             extensions,
-            extensions_popover,
             ext_popup: None,
             ext_popup_card,
             extensions_details: None,
@@ -1211,7 +1161,6 @@ impl Browser {
             palette,
             file_drop: FileDrop::default(),
             drag_out: None,
-            file_press: None,
             drag_out_tries: 0,
             drag_out_tried_at: None,
             pointer_probe: None,
@@ -1260,7 +1209,6 @@ impl Browser {
             completion_wanted: None,
             list_generation: 0,
             list_keep_scroll: false,
-            downloads_sheet,
             history_confirm: false,
             menu_target: None,
             config_dirty_since: migrated.then(Instant::now),
@@ -1272,7 +1220,6 @@ impl Browser {
             favicons,
             downloads,
             importer: Importer::new(store_path, Some(profile.join("favicons"))),
-            overview_query: String::new(),
             last_frame: Instant::now(),
             window_tint: None,
             page_colors: PageTint::new(dark),
@@ -1289,8 +1236,6 @@ impl Browser {
             add_account,
             group_sheet,
             dialogs,
-            tab_search,
-            tab_search_query: None,
             muted_sites,
             site_prefs: Default::default(),
             context_group: None,
@@ -1315,7 +1260,6 @@ impl Browser {
             copy_image: None,
             bar_bookmarks: Vec::new(),
             bookmarks_changed: true,
-            no_tabs: Tabs::default(),
             config,
             keymap,
             paths,
@@ -1474,8 +1418,6 @@ impl Browser {
         self.toolbar_ui.extensions = self.config.extensions.enabled;
         self.ui.set_viewport(size, self.scale());
         self.chrome.apply_layout(&mut self.ui, &self.config, size);
-        let tabs = if self.is_locked() { &self.no_tabs } else { &self.tabs };
-        self.overview.resize(&mut self.ui, tabs, &self.favicons, size);
         self.update_lock();
         if self.settings.is_open() {
             self.settings.resize(&mut self.ui, size);
@@ -1855,20 +1797,15 @@ impl Browser {
                 }
             }
             Action::ToggleFullscreen => self.set_presentation(!self.chrome.presentation()),
-            Action::SearchTabs => self.toggle_tab_search(),
-            Action::TabOverview => {
-                if self.overview.is_open() {
-                    self.close_overview(self.tabs.active_index());
-                } else {
-                    self.open_overview();
-                }
-            }
+            // Safari's tab search is the overview's Search Tabs field.
+            Action::SearchTabs => self.open_overview(),
+            Action::TabOverview => self.toggle_overview(),
             Action::OpenSettings => {
                 if self.settings.is_open() {
                     self.close_settings();
                 } else {
-                    self.menu.close(&mut self.ui);
-                    self.shields_popover.close(&mut self.ui);
+                    self.close_popover(PopoverKind::PageMenu);
+                    self.close_popover(PopoverKind::Shields);
                     self.account_menu.close(&mut self.ui);
                     self.settings.set_account(self.account_info());
                     self.sync_about();
@@ -2090,10 +2027,10 @@ impl Browser {
             self.account_menu.close(&mut self.ui);
             return;
         }
-        self.menu.close(&mut self.ui);
-        self.shields_popover.close(&mut self.ui);
-        self.downloads_popover.close(&mut self.ui);
-        self.extensions_popover.close(&mut self.ui);
+        self.close_popover(PopoverKind::PageMenu);
+        self.close_popover(PopoverKind::Shields);
+        self.close_downloads_popover();
+        self.close_popover(PopoverKind::Extensions);
         // The actions below the list must fit in the menu.
         let shown = MAX_ITEMS - 3;
         let mut items: Vec<MenuItem> = self
@@ -2307,10 +2244,7 @@ impl Browser {
             return;
         }
         if self.private_mode {
-            if self.overview.is_open() {
-                let events = self.overview.close_instantly(&mut self.ui);
-                self.handle_ui_events(events);
-            }
+            self.close_overview_instantly();
             self.close_popups();
             self.tab_drag.cancel(&mut self.ui);
         }
@@ -2588,7 +2522,7 @@ impl Browser {
         if self.settings.is_open() {
             self.close_settings();
         }
-        self.shields_popover.close(&mut self.ui);
+        self.close_popover(PopoverKind::Shields);
         let window = self.logical_size();
         let outcome = self.passwords.open(&mut self.ui, &self.config, window);
         self.passwords_outcome(outcome);
@@ -3448,8 +3382,8 @@ impl Browser {
         }
         std::mem::swap(&mut self.tabs, &mut self.parked);
         self.private_mode = !self.private_mode;
-        self.menu.close(&mut self.ui);
-        self.shields_popover.close(&mut self.ui);
+        self.close_popover(PopoverKind::PageMenu);
+        self.close_popover(PopoverKind::Shields);
         self.end_address_editing();
         if self.tabs.is_empty() && self.overview.is_open() && !self.private_mode {
             // Normal tabs all closed in the overview: it makes one when it is left.
@@ -3542,11 +3476,6 @@ impl Browser {
                 self.lock_screen.close_alert(&mut self.ui);
                 self.tabs_changed = true;
                 self.update_lock();
-                if self.overview.is_open() {
-                    // Unlocked inside the overview: the private tabs' cards replace the note.
-                    self.sync_overview_mode();
-                    self.rebuild_overview();
-                }
                 if let Some((view, index)) = self.pending_move.take()
                     && let Some(from) = self.group(false).index_of(view)
                 {
@@ -3564,117 +3493,6 @@ impl Browser {
         }
     }
 
-    /// Rebuilds the overview's cards. It lists none while private tabs are shown and locked
-    /// (it still switches to the normal tabs).
-    fn rebuild_overview(&mut self) {
-        let tabs = if self.is_locked() { &self.no_tabs } else { &self.tabs };
-        self.overview.rebuild(&mut self.ui, tabs, &self.favicons);
-    }
-
-    fn open_overview(&mut self) {
-        self.close_playlist();
-        if let Some(view) = self.active_view() {
-            self.engine.set_focus(view, false);
-        }
-        self.end_address_editing();
-        let window = self.logical_size();
-        let tabs = if self.is_locked() { &self.no_tabs } else { &self.tabs };
-        let events = self.overview.open(&mut self.ui, tabs, &self.favicons, window);
-        self.overview_query.clear();
-        self.handle_ui_events(events);
-        self.sync_overview_mode();
-    }
-
-    /// Closes the overview into tab `index`, which becomes the active tab.
-    fn close_overview(&mut self, index: usize) {
-        if self.is_locked() {
-            // No page zooms out of it: the lock screen is there.
-            let events = self.overview.close_instantly(&mut self.ui);
-            self.handle_ui_events(events);
-            return;
-        }
-        let index = if self.tabs.is_empty() {
-            // The last tab was closed in the overview; leaving it asks for a new one.
-            let home = self.config.general.effective_homepage().to_owned();
-            if let Err(e) = self.open_tab(&home, true) {
-                tracing::error!("opening a new tab failed: {e:#}");
-            }
-            self.tabs.active_index()
-        } else {
-            index
-        };
-        self.select_tab(index);
-        let events = self.overview.close(&mut self.ui);
-        self.handle_ui_events(events);
-        if let Some(view) = self.active_view() {
-            self.engine.set_focus(view, true);
-        }
-    }
-
-    fn overview_action(&mut self, action: OverviewAction) {
-        match action {
-            OverviewAction::Select(i) => self.close_overview(i),
-            OverviewAction::Done => self.close_overview(self.tabs.active_index()),
-            OverviewAction::Close(i) if !self.is_locked() => {
-                self.note_closed_tab(i);
-                if self.tabs.len() == 1 && !self.private_mode {
-                    // The only tab: no new one until the overview is left.
-                    self.close_last_tab_quietly(i);
-                } else {
-                    self.close_tab(i);
-                }
-                // Closing the last private tab went back to the normal ones.
-                self.sync_overview_mode();
-                self.rebuild_overview();
-            }
-            OverviewAction::Close(_) => {}
-            OverviewAction::NewTab | OverviewAction::Unlock if self.is_locked() => self.show_unlock_alert(),
-            OverviewAction::Unlock => {}
-            OverviewAction::NewTab => {
-                let home = self.config.general.effective_homepage().to_owned();
-                if let Err(e) = self.open_tab(&home, true) {
-                    tracing::error!("opening a new tab failed: {e:#}");
-                }
-                self.rebuild_overview();
-                self.close_overview(self.tabs.active_index());
-            }
-            OverviewAction::ShowPrivate | OverviewAction::ShowNormal => {
-                let want_private = action == OverviewAction::ShowPrivate;
-                if want_private == self.private_mode {
-                    self.sync_overview_mode();
-                    return;
-                }
-                if want_private && self.private_locked() {
-                    // Locked private tabs must never be seen: leave the overview at once (no
-                    // zoom of a private page), then the lock screen takes over.
-                    let events = self.overview.close_instantly(&mut self.ui);
-                    self.handle_ui_events(events);
-                    self.toggle_private_mode();
-                    return;
-                }
-                self.toggle_private_mode();
-                // The other group's pages stay hidden behind the overview until one is picked.
-                if let Some(view) = self.active_view() {
-                    self.engine.set_focus(view, false);
-                }
-                self.sync_overview_mode();
-                self.rebuild_overview();
-            }
-            OverviewAction::ToggleSearch => {
-                let events = self.overview.toggle_search(&mut self.ui);
-                self.handle_ui_events(events);
-                self.rebuild_overview();
-            }
-        }
-    }
-
-    fn sync_overview_mode(&mut self) {
-        let normal = if self.private_mode { self.parked.len() } else { self.tabs.len() };
-        self.overview.set_mode(&mut self.ui, self.private_mode, normal);
-        let note = self.is_locked().then_some(tr("“Private Browsing” is locked"));
-        self.overview.set_note(&mut self.ui, note);
-    }
-
     fn show_panel(&mut self, panel: Panel) {
         // A freshly opened list starts unfiltered.
         self.ui.set_field_text(self.chrome.panel_search_field(), "");
@@ -3685,9 +3503,6 @@ impl Browser {
     /// Re-filters the open sidebar list when its search field changed. Call every frame.
     fn poll_panel_search(&mut self) {
         let Some((panel, _)) = self.panel else { return };
-        if panel == Panel::Downloads {
-            return;
-        }
         let text = self.ui.field_text(self.chrome.panel_search_field()).unwrap_or_default();
         if text.trim() != self.panel_query {
             self.show_panel_with(panel, false);
@@ -3697,11 +3512,8 @@ impl Browser {
     /// Shows a sidebar panel; `keep_scroll` after a change in it (an entry deleted).
     fn show_panel_with(&mut self, panel: Panel, keep_scroll: bool) {
         let Some(store) = &self.store else { return };
-        let query = if panel == Panel::Downloads {
-            String::new()
-        } else {
-            self.ui.field_text(self.chrome.panel_search_field()).unwrap_or_default().trim().to_owned()
-        };
+        let query =
+            self.ui.field_text(self.chrome.panel_search_field()).unwrap_or_default().trim().to_owned();
         let bookmarks = if query.is_empty() {
             store.bookmarks()
         } else {
@@ -3739,25 +3551,20 @@ impl Browser {
             }
             // Reading list entries arrive with Phase 6.
             Panel::ReadingList => Vec::new(),
-            Panel::Downloads => {
-                self.downloads.items(List::Panel, Some(store), &self.config, unix_now(), usize::MAX)
-            }
         };
         let title = match panel {
             Panel::Bookmarks => tr("Bookmarks"),
             Panel::History => tr("History"),
             Panel::ReadingList => tr("Reading List"),
-            Panel::Downloads => tr("Downloads"),
         };
         self.panel_urls = items.iter().map(|i| i.url.clone()).collect();
         let clear = match panel {
             Panel::History => (!items.is_empty() && query.is_empty()).then_some(tr(CLEAR_HISTORY)),
-            Panel::Downloads => self.downloads.has_finished().then_some(tr("Clear List")),
             _ => None,
         };
         self.panel = Some((panel, false));
         self.panel_query = query.clone();
-        self.chrome.set_panel_searchable(&mut self.ui, panel != Panel::Downloads);
+        self.chrome.set_panel_searchable(&mut self.ui, true);
         self.chrome.set_panel_empty_text(if query.is_empty() {
             tr("Nothing here yet").into()
         } else {
@@ -3772,11 +3579,6 @@ impl Browser {
 
     /// The History panel's clear button: the first click asks, the second clears.
     fn clear_panel(&mut self) {
-        if let Some((Panel::Downloads, _)) = self.panel {
-            Downloads::clear_list(self.store.as_ref());
-            self.show_panel_with(Panel::Downloads, true);
-            return;
-        }
         let Some((Panel::History, confirming)) = self.panel else { return };
         if !confirming {
             self.panel = Some((Panel::History, true));
@@ -3793,11 +3595,6 @@ impl Browser {
 
     fn delete_panel_item(&mut self, index: usize) {
         let Some((panel, _)) = self.panel else { return };
-        if panel == Panel::Downloads {
-            self.downloads.remove_row(index, self.store.as_ref());
-            self.show_panel_with(panel, true);
-            return;
-        }
         let (Some(store), Some(url)) = (&self.store, self.panel_urls.get(index)) else { return };
         if let Err(e) = store.delete_history_url(url) {
             tracing::error!("deleting a history entry failed: {e}");
@@ -3805,102 +3602,10 @@ impl Browser {
         self.show_panel_with(panel, true);
     }
 
-    /// The first key of `action` as text (for a menu row's detail).
-    fn shortcut_label(&self, action: Action) -> String {
-        self.keymap.chords_for(action).first().map(ToString::to_string).unwrap_or_default()
-    }
-
-    fn open_page_menu(&mut self) {
-        if self.menu.is_open() {
-            self.menu.close(&mut self.ui);
-            return;
-        }
-        let Some(tab) = self.tabs.active() else { return };
-        let bookmarked = self.store.as_ref().and_then(|s| s.bookmark_for(&tab.url).ok().flatten()).is_some();
-        let zoom = zoom::label(tab.zoom);
-        let items = vec![
-            if bookmarked {
-                MenuItem::new(Icon::Bookmark, tr("Remove Bookmark"), MenuAction::RemoveBookmark)
-            } else {
-                MenuItem::new(Icon::Bookmark, tr("Add Bookmark"), MenuAction::AddBookmark)
-            },
-            MenuItem::new(Icon::Share, tr("Copy Link"), MenuAction::CopyLink),
-            MenuItem::new(Icon::Search, tr("Find on Page"), MenuAction::FindOnPage),
-            MenuItem::new(Icon::ZoomIn, tr("Zoom"), MenuAction::Zoom).with_detail(zoom.clone()).with_submenu(
-                vec![
-                    MenuItem::controls(vec![
-                        MenuControl::icon(Icon::Minus, MenuAction::ZoomOut),
-                        MenuControl::text(zoom, MenuAction::ZoomReset),
-                        MenuControl::icon(Icon::Plus, MenuAction::ZoomIn),
-                    ])
-                    .with_caption(tr("Zoom")),
-                ],
-            ),
-            MenuItem::new(Icon::File, tr("Print or Save as PDF…"), MenuAction::Print)
-                .with_detail(self.shortcut_label(Action::Print)),
-            MenuItem::new(Icon::Screen, tr("Screenshot…"), MenuAction::Screenshot)
-                .with_detail(self.shortcut_label(Action::Screenshot)),
-            MenuItem::new(Icon::Reload, tr("Reload Without Cache"), MenuAction::HardReload),
-            MenuItem::new(Icon::Settings, tr("Settings"), MenuAction::Settings),
-        ];
-        let mut items = items;
-        let new_window = MenuItem::new(Icon::Plus, tr("New Window"), MenuAction::NewWindow)
-            .with_detail(self.shortcut_label(Action::NewWindow));
-        items.insert(0, new_window);
-        // Reader view: right after Find on Page; its options follow while it is up.
-        let reader = self.reader_state();
-        let mut reader_rows = vec![
-            MenuItem::new(
-                Icon::Book,
-                if reader == Some(true) { tr("Hide Reader View") } else { tr("Show Reader View") },
-                MenuAction::Reader,
-            )
-            .with_detail(self.shortcut_label(Action::ToggleReader))
-            .enabled(reader.is_some()),
-        ];
-        if reader == Some(true) {
-            reader_rows.push(MenuItem::new(Icon::TextSize, tr("Reader Options…"), MenuAction::ReaderOptions));
-        }
-        let at = items.iter().position(|i| i.action == MenuAction::FindOnPage).map_or(0, |i| i + 1);
-        items.splice(at..at, reader_rows);
-        if !self.playlist_ui.candidates.is_empty() {
-            let add = MenuItem::new(
-                Icon::PlaylistAdd,
-                tr("Add to Playlist"),
-                MenuAction::Playlist(crate::playlist::Command::Add),
-            );
-            items.insert(2, add);
-        }
-        items.insert(
-            items.len() - 1,
-            MenuItem::new(
-                Icon::Playlist,
-                tr("Show Playlist"),
-                MenuAction::Playlist(crate::playlist::Command::Show),
-            ),
-        );
-        if self.config.devtools.enabled {
-            let mut tools = MenuItem::new(Icon::Code, tr("Developer Tools"), MenuAction::DevTools);
-            if let Some(keys) = self.keymap.chords_for(Action::DevTools).first() {
-                tools = tools.with_detail(keys.to_string());
-            }
-            items.insert(items.len() - 1, tools);
-        }
-        items.insert(
-            items.len() - 1,
-            MenuItem::new(Icon::Info, tr("Check for Updates…"), MenuAction::CheckForUpdates),
-        );
-        self.account_menu.close(&mut self.ui);
-        let anchor = self.toolbar_frame("page-menu");
-        let window = self.logical_size();
-        self.menu.open(&mut self.ui, &self.config, anchor, window, items);
-    }
-
     // ---- command palette ----
 
     fn open_palette(&mut self) {
-        self.reading.close_popovers(&mut self.ui);
-        self.menu.close(&mut self.ui);
+        self.close_popovers();
         self.account_menu.close(&mut self.ui);
         self.end_address_editing();
         let anchor = self.address_frame();
@@ -3943,7 +3648,7 @@ impl Browser {
         if self.overview.is_open() {
             return;
         }
-        self.menu.close(&mut self.ui);
+        self.close_popover(PopoverKind::PageMenu);
         let anchor = self.address_frame();
         let width = self.logical_size().x;
         let top = self.page_rect().origin.y;
@@ -4114,48 +3819,41 @@ impl Browser {
                     MenuAction::ZoomOut => Action::ZoomOut,
                     _ => Action::ZoomReset,
                 });
-                // The menu stays open: show the new level.
-                if let Some(zoom) = self.tabs.active().map(|t| zoom::label(t.zoom)) {
-                    self.menu.set_text(&mut self.ui, MenuAction::Zoom, &zoom);
-                    self.menu.set_text(&mut self.ui, MenuAction::ZoomReset, &zoom);
-                }
             }
-            MenuAction::Zoom => {}
             MenuAction::HardReload => self.run(Action::HardReload),
             MenuAction::DevTools => {
-                self.menu.close(&mut self.ui);
+                self.close_popover(PopoverKind::PageMenu);
                 self.run(Action::DevTools);
             }
             MenuAction::FindOnPage => {
-                self.menu.close(&mut self.ui);
+                self.close_popover(PopoverKind::PageMenu);
                 self.run(Action::Find);
             }
             MenuAction::Reader => {
-                self.menu.close(&mut self.ui);
+                self.close_popover(PopoverKind::PageMenu);
                 self.reader_menu_toggle();
             }
             MenuAction::ReaderOptions => {
-                self.menu.close(&mut self.ui);
                 self.close_popups();
-                self.open_reader_popover();
+                self.open_popover(PopoverKind::Reader);
             }
             MenuAction::NewWindow => {
-                self.menu.close(&mut self.ui);
+                self.close_popover(PopoverKind::PageMenu);
                 self.run(Action::NewWindow);
             }
             MenuAction::Print => {
-                self.menu.close(&mut self.ui);
+                self.close_popover(PopoverKind::PageMenu);
                 self.run(Action::Print);
             }
             MenuAction::Screenshot => {
-                self.menu.close(&mut self.ui);
+                self.close_popover(PopoverKind::PageMenu);
                 self.run(Action::Screenshot);
             }
             MenuAction::Settings => {
                 self.run(Action::OpenSettings);
             }
             MenuAction::CheckForUpdates => {
-                self.menu.close(&mut self.ui);
+                self.close_popover(PopoverKind::PageMenu);
                 self.open_about(true);
             }
             MenuAction::SwitchAccount(_)
@@ -4174,27 +3872,16 @@ impl Browser {
 
     // ---- shields ----
 
-    fn shields_info(&self) -> Option<ShieldsInfo> {
-        let tab = self.tabs.active()?;
-        Some(ShieldsInfo {
-            host: display_host(&tab.url),
-            level: self.shields.level(&tab.url),
-            blocked_here: tab.blocked,
-            blocked_total: self.shields.total(),
-            lists_loading: !self.shields.is_ready(),
-        })
-    }
-
     /// Capture aid: closes every menu, popover and sheet at once (with `--lead` or
     /// `AXION_CAPTURE_FRAMES` it shows them on their way out).
     fn close_popups(&mut self) {
-        self.menu.close(&mut self.ui);
+        self.close_popover(PopoverKind::PageMenu);
         self.context_menus.close(&mut self.ui);
         self.account_menu.close(&mut self.ui);
-        self.shields_popover.close(&mut self.ui);
-        self.reading.close_popovers(&mut self.ui);
-        self.downloads_popover.close(&mut self.ui);
-        self.extensions_popover.close(&mut self.ui);
+        self.close_popover(PopoverKind::Shields);
+        self.close_popovers();
+        self.close_downloads_popover();
+        self.close_popover(PopoverKind::Extensions);
         self.permissions.capture.close(&mut self.ui);
         self.end_address_editing();
         self.passwords.hide_prompt(None, false);
@@ -4204,11 +3891,10 @@ impl Browser {
         if self.passwords.is_open() {
             self.close_passwords();
         }
-        for kind in [crate::list_sheet::SheetKind::History, crate::list_sheet::SheetKind::Downloads] {
-            if self.sheet(kind).is_open() {
-                self.close_list_sheet(kind);
-            }
+        if self.history_sheet.is_open() {
+            self.close_list_sheet(crate::list_sheet::SheetKind::History);
         }
+        self.downloads_ui.sheet = false;
     }
 
     // ---- moving tabs ----
@@ -4307,15 +3993,9 @@ impl Browser {
     }
 
     fn toggle_shields_popover(&mut self) {
-        if self.shields_popover.is_open() {
-            self.shields_popover.close(&mut self.ui);
-            return;
+        if self.tabs.active().is_some() {
+            self.toggle_popover(PopoverKind::Shields);
         }
-        self.menu.close(&mut self.ui);
-        let Some(info) = self.shields_info() else { return };
-        let anchor = self.toolbar_frame("shields");
-        let width = self.logical_size().x;
-        self.shields_popover.open(&mut self.ui, anchor, width, &info);
     }
 
     /// Sets the active page's site level and reloads it, so the change shows at once.
@@ -4325,7 +4005,7 @@ impl Browser {
         self.shields.set_level(self.store.as_ref(), &url, level, &self.config);
         self.engine.reload(view, false);
         self.tabs_changed = true;
-        self.refresh_shields_popover();
+        self.kit.invalidate();
     }
 
     /// Counts a blocked request once per page (pages often retry the same URL).
@@ -4336,19 +4016,8 @@ impl Browser {
         }
         tab.blocked += 1;
         self.shields.count_blocked(self.store.as_ref());
-        if Some(view) == self.active_view() {
-            self.refresh_shields_popover();
-        }
-    }
-
-    fn refresh_shields_popover(&mut self) {
-        if !self.shields_popover.is_open() {
-            return;
-        }
-        if let Some(info) = self.shields_info() {
-            let anchor = self.toolbar_frame("shields");
-            let width = self.logical_size().x;
-            self.shields_popover.update(&mut self.ui, anchor, width, &info);
+        if Some(view) == self.active_view() && self.popover_open(PopoverKind::Shields) {
+            self.kit.invalidate();
         }
     }
 
@@ -4474,11 +4143,6 @@ impl Browser {
                         self.list_sheet_click(crate::list_sheet::SheetKind::History, click);
                     }
                 }
-                UiEvent::Clicked { action, .. } if self.downloads_sheet.owns_action(action) => {
-                    if let Some(click) = self.downloads_sheet.click(&self.ui, action, self.pointer) {
-                        self.list_sheet_click(crate::list_sheet::SheetKind::Downloads, click);
-                    }
-                }
                 event if self.passwords.wants(&event) => {
                     let (ui, config, clipboard) = (&mut self.ui, &mut self.config, &mut self.clipboard);
                     let outcome = self.passwords.event(ui, config, clipboard, self.pointer, event);
@@ -4500,21 +4164,6 @@ impl Browser {
                         self.playlist_command(command);
                     }
                 }
-                UiEvent::Clicked { action, .. } if self.reading.reader_action(action).is_some() => {
-                    if let Some(action) = self.reading.reader_action(action) {
-                        self.reader_popover_action(action);
-                    }
-                }
-                UiEvent::Clicked { action, .. } if self.reading.translate_action(action).is_some() => {
-                    if let Some(action) = self.reading.translate_action(action) {
-                        self.translate_popover_action(action);
-                    }
-                }
-                UiEvent::Clicked { action, .. } if self.playlist_ui.popover.action(action).is_some() => {
-                    if let Some(action) = self.playlist_ui.popover.action(action) {
-                        self.playlist_popover_action(action);
-                    }
-                }
                 UiEvent::Cancelled { node } if node == self.playlist_ui.page.search_field() => {
                     let events = self.playlist_ui.page.set_search(&mut self.ui, false);
                     self.handle_ui_events(events);
@@ -4524,16 +4173,6 @@ impl Browser {
                 }
                 UiEvent::ValueChanged { node, value } if node == self.playlist_ui.page.volume() => {
                     self.playlist_set_volume(value);
-                }
-                UiEvent::Clicked { action, .. } if OverviewAction::from_id(action).is_some() => {
-                    if let Some(action) = OverviewAction::from_id(action) {
-                        self.overview_action(action);
-                    }
-                }
-                UiEvent::Submitted { node, .. } if node == self.overview.search_field() => {
-                    if let Some(i) = self.overview.first_match() {
-                        self.close_overview(i);
-                    }
                 }
                 UiEvent::Clicked { action, .. } if FindBar::action(action).is_some() => {
                     if let Some(action) = FindBar::action(action) {
@@ -4560,7 +4199,7 @@ impl Browser {
                 }
                 UiEvent::Submitted { node, .. } if node == self.chrome.panel_search_field() => {
                     // Enter opens the first match.
-                    if self.panel.is_some_and(|(p, _)| p != Panel::Downloads)
+                    if self.panel.is_some()
                         && let Some(url) = self.panel_urls.first().cloned()
                     {
                         self.navigate_to(url);
@@ -4569,17 +4208,6 @@ impl Browser {
                 UiEvent::Cancelled { node } if node == self.settings.search_field() => {
                     // Escape clears the settings search (and leaves the field).
                     self.ui.set_field_text(node, "");
-                }
-                UiEvent::Cancelled { node } if node == self.overview.search_field() => {
-                    // Escape in the search field closes the search, not the overview.
-                    self.overview_action(OverviewAction::ToggleSearch);
-                }
-                UiEvent::ValueChanged { node, value }
-                    if self.overview.segment_action(node, value).is_some() =>
-                {
-                    if let Some(action) = self.overview.segment_action(node, value) {
-                        self.overview_action(action);
-                    }
                 }
                 UiEvent::Clicked { action, .. } if self.restart_pill.owns(action) => {
                     self.reopen_restart_alert()
@@ -4611,11 +4239,6 @@ impl Browser {
                 UiEvent::Clicked { action, .. } if PlayerControl::from_id(action).is_some() => {
                     let Some(control) = PlayerControl::from_id(action) else { continue };
                     self.player_control(control);
-                }
-                UiEvent::ValueChanged { node, value }
-                    if node == self.volume_popover.slider() || node == self.media_menu.slider() =>
-                {
-                    self.set_tab_volume(value);
                 }
                 UiEvent::ValueChanged { node, value } if node == self.player.volume() => {
                     if let Some((view, commands)) = self.player.volume_command(value) {
@@ -4672,11 +4295,6 @@ impl Browser {
                         self.dialog_clicked(action);
                     }
                 }
-                UiEvent::Clicked { action, .. } if self.dialogs.info.action(action).is_some() => {
-                    if let Some(action) = self.dialogs.info.action(action) {
-                        self.page_info_action(action);
-                    }
-                }
                 UiEvent::Submitted { node, .. } if node == self.group_sheet.field() => {
                     self.group_sheet_action(GroupSheetAction::Save);
                 }
@@ -4687,18 +4305,6 @@ impl Browser {
                         continue;
                     }
                     self.group_sheet_action(action);
-                }
-                UiEvent::Submitted { node, .. } if node == self.tab_search.field() => {
-                    self.choose_search_result(None);
-                }
-                UiEvent::Clicked { action, .. }
-                    if TabSearch::is_backdrop(action) || TabSearch::row_of(action).is_some() =>
-                {
-                    if let Some(row) = TabSearch::row_of(action) {
-                        self.choose_search_result(Some(row));
-                    } else if !self.pointer.is_some_and(|p| self.tab_search.contains(&self.ui, p)) {
-                        self.tab_search.close(&mut self.ui);
-                    }
                 }
                 UiEvent::Submitted { node, .. } if node == self.add_account.field() => {
                     self.add_account_action(SheetAction::Create);
@@ -4741,35 +4347,9 @@ impl Browser {
                         self.menu_action(click.action);
                     }
                 }
-                UiEvent::Clicked { action, .. } if self.menu.owns(action) => {
-                    if let Some(MenuClick { action, keep_open }) = self.menu.click(&mut self.ui, action) {
-                        if !keep_open {
-                            self.menu.close(&mut self.ui);
-                        }
-                        self.menu_action(action);
-                    }
-                }
-                UiEvent::Clicked { action, .. } if self.downloads_popover.action(action).is_some() => {
-                    match self.downloads_popover.action(action) {
-                        Some(DownloadsAction::Open(i)) => self.downloads.open_row(List::Popover, i),
-                        Some(DownloadsAction::Button(i, k)) => {
-                            self.downloads.row_button(List::Popover, i, k, &mut self.engine);
-                        }
-                        Some(DownloadsAction::ShowAll) => {
-                            self.downloads_popover.close(&mut self.ui);
-                            self.show_all_downloads();
-                        }
-                        None => {}
-                    }
-                }
                 UiEvent::Clicked { action, .. }
                     if self.permissions.prompt.is_picker()
                         && self.permissions.prompt.picker_click(&mut self.ui, action) => {}
-                UiEvent::Clicked { action, .. } if self.extensions_popover.action(action).is_some() => {
-                    if let Some(action) = self.extensions_popover.action(action) {
-                        self.extensions_action(action);
-                    }
-                }
                 UiEvent::Clicked { action, .. } if self.permissions.prompt.action(action).is_some() => {
                     if let Some(choice) = self.permissions.prompt.action(action) {
                         self.answer_permission_prompt(choice);
@@ -4780,36 +4360,9 @@ impl Browser {
                         self.capture_action(action);
                     }
                 }
-                UiEvent::Clicked { action, .. } if self.shields_popover.action(action).is_some() => {
-                    match self.shields_popover.action(action) {
-                        Some(PopoverAction::SetLevel(level)) => self.set_shields_level(level),
-                        Some(PopoverAction::OpenSettings) => {
-                            self.shields_popover.close(&mut self.ui);
-                            self.settings.set_category(Category::Shields);
-                            if !self.settings.is_open() {
-                                self.run(Action::OpenSettings);
-                            }
-                        }
-                        None => {}
-                    }
-                }
-                UiEvent::Clicked { action, .. }
-                    if self.volume_popover.action(action).is_some()
-                        || self.media_menu.action(action).is_some() =>
-                {
-                    let overlay = self.media_menu.action(action);
-                    if let Some(action) = self.volume_popover.action(action).or(overlay) {
-                        self.volume_popover_action(action, overlay.is_some());
-                    }
-                }
                 UiEvent::Clicked { action, .. } if self.circuit_popover.action(action).is_some() => {
                     if let Some(action) = self.circuit_popover.action(action) {
                         self.circuit_popover_action(action);
-                    }
-                }
-                UiEvent::Clicked { action, .. } if self.network_popover.action(action).is_some() => {
-                    if let Some(action) = self.network_popover.action(action) {
-                        self.network_popover_action(action);
                     }
                 }
                 UiEvent::Clicked { action, .. } => match ChromeAction::from_id(action) {
@@ -4842,9 +4395,7 @@ impl Browser {
                     }
                     Some(ChromeAction::ClearPanel) => self.clear_panel(),
                     Some(ChromeAction::DeletePanelItem(i)) => self.delete_panel_item(i),
-                    Some(ChromeAction::Downloads) => {
-                        self.show_list(crate::list_sheet::SheetKind::Downloads);
-                    }
+                    Some(ChromeAction::Downloads) => self.show_all_downloads(),
                     Some(ChromeAction::Playlist) => {
                         if self.playlist_open() {
                             self.close_playlist();
@@ -4852,15 +4403,8 @@ impl Browser {
                             self.open_playlist();
                         }
                     }
-                    Some(ChromeAction::PanelButton(i, k)) => {
-                        self.downloads.row_button(List::Panel, i, k, &mut self.engine);
-                        self.show_panel_with(Panel::Downloads, true);
-                    }
-                    Some(ChromeAction::OpenPanelItem(i))
-                        if self.panel.is_some_and(|(p, _)| p == Panel::Downloads) =>
-                    {
-                        self.downloads.open_row(List::Panel, i);
-                    }
+                    // Only the old Downloads panel had row buttons.
+                    Some(ChromeAction::PanelButton(..)) => {}
                     Some(ChromeAction::OpenPanelItem(i)) => {
                         if let Some(url) = self.panel_urls.get(i).cloned() {
                             self.navigate_to(url);
@@ -4872,12 +4416,7 @@ impl Browser {
                     Some(ChromeAction::Private) => {}
                     Some(ChromeAction::MuteTabAt(i)) => self.toggle_tab_mute_at(false, i),
                     Some(ChromeAction::MuteOtherTabAt(i)) => self.toggle_tab_mute_at(true, i),
-                    Some(ChromeAction::ToggleTabGroup(id)) => {
-                        self.toggle_tab_group(id);
-                        if self.overview.is_open() {
-                            self.rebuild_overview();
-                        }
-                    }
+                    Some(ChromeAction::ToggleTabGroup(id)) => self.toggle_tab_group(id),
                     Some(ChromeAction::NowPlaying) => {
                         tracing::info!("Now Playing card: shows its tab");
                         if let Some(view) = self.now_playing {
@@ -5497,9 +5036,6 @@ impl Browser {
                             self.home.icons_changed();
                         }
                         self.tabs_changed = true;
-                        if self.overview.is_open() {
-                            self.rebuild_overview();
-                        }
                     }
                 }
                 EngineEvent::Cookies { view, cookies } => self.handoff_cookies(view, cookies),
@@ -5827,19 +5363,10 @@ impl Browser {
     }
 
     /// Downloads: the toolbar indicator, the open list, and background results (cache size,
-    /// chosen folder).
-    fn downloads_pump(&mut self, changed: bool) {
+    /// chosen folder, files sent to the trash).
+    fn downloads_pump(&mut self, _changed: bool) {
         let (shown, progress) = self.downloads.indicator();
         self.toolbar_ui.downloads = shown.then_some(progress);
-        if changed && self.panel.is_some_and(|(p, _)| p == Panel::Downloads) {
-            self.show_panel_with(Panel::Downloads, true);
-        }
-        if changed && self.downloads_popover.is_open() {
-            self.open_downloads_popover();
-        }
-        if changed {
-            self.refresh_sheet(crate::list_sheet::SheetKind::Downloads, true);
-        }
         for event in self.downloads.poll() {
             match event {
                 downloads::Event::CacheSize(size) => self.settings.set_cache_size(Some(size)),
@@ -5851,9 +5378,15 @@ impl Browser {
                     self.config.playlist.directory = downloads::short_path(&folder);
                     self.settings_outcome(Outcome::Changed);
                 }
+                downloads::Event::Trashed { id, ok } => {
+                    self.download_trashed(id, ok);
+                    continue;
+                }
             }
             self.refresh_settings();
         }
+        // The open popover or sheet follows (it reads the list only when it changed).
+        self.refresh_download_rows();
     }
 
     /// Copies the active page's address and says so in a toast out of the share button.
@@ -5892,18 +5425,16 @@ impl Browser {
     /// Tooltips stay away while a menu, popover, sheet or drag is active.
     fn tooltips_blocked(&self) -> bool {
         self.tab_drag.is_dragging()
-            || self.menu.is_open()
+            || self.popover_open(PopoverKind::PageMenu)
             || self.account_menu.is_open()
             || self.dropdown.is_open()
             || self.select_list.is_open()
             || self.context_menus.is_open()
-            || self.shields_popover.is_open()
+            || self.popover_open(PopoverKind::Shields)
             || self.circuit_popover.is_open()
-            || self.volume_popover.is_open()
-            || self.media_menu.is_open()
-            || self.reading.popovers_open()
-            || self.downloads_popover.is_open()
-            || self.extensions_popover.is_open()
+            || self.any_popover_open()
+            || self.downloads_ui.popover
+            || self.popover_open(PopoverKind::Extensions)
             || self.ext_popup_open()
             || self.permissions.prompt.is_open()
             || self.permissions.capture.is_open()
@@ -5917,8 +5448,6 @@ impl Browser {
             || self.add_account.is_open()
             || self.group_sheet.is_open()
             || self.dialogs.is_open()
-            || self.dialogs.info.is_open()
-            || self.tab_search.is_open()
             || self.onboarding.is_open()
             || self.update_alert.is_open()
             || (self.updater.phase() == Phase::Running && self.settings.is_open())
@@ -5927,60 +5456,7 @@ impl Browser {
             || self.lock_screen.is_alert_open()
     }
 
-    /// Opens or closes the extensions popover (the toolbar's puzzle piece).
-    fn toggle_extensions_popover(&mut self) {
-        if self.extensions_popover.is_open() {
-            self.extensions_popover.close(&mut self.ui);
-            return;
-        }
-        self.shields_popover.close(&mut self.ui);
-        self.downloads_popover.close(&mut self.ui);
-        self.menu.close(&mut self.ui);
-        self.extensions_confirm_remove = false;
-        if self.extensions_details.as_ref().is_some_and(|id| self.extensions.get(id).is_none()) {
-            self.extensions_details = None;
-        }
-        self.open_extensions_popover();
-    }
-
-    /// Opens the extensions popover, or refreshes it.
-    fn open_extensions_popover(&mut self) {
-        let icons: Vec<_> = self
-            .extensions
-            .views()
-            .iter()
-            .map(|e| {
-                let path = e.icon.clone();
-                self.avatars.get(&format!("extension:{}", e.id), || path)
-            })
-            .collect();
-        let pending_icon = self.extensions.pending().and_then(|p| {
-            let path = p.view.icon.clone();
-            self.avatars.get(&format!("extension-pending:{}:{}", p.view.id, p.view.version), || path)
-        });
-        let content = crate::extensions_popover::Content {
-            extensions: self.extensions.views(),
-            icons: &icons,
-            needs_restart: self.extensions.needs_restart(),
-            installing: self.extensions.is_installing(),
-            details: self.extensions_details.as_deref(),
-            confirm_remove: self.extensions_confirm_remove,
-            pending: self.extensions.pending().map(|p| crate::extensions_popover::Pending {
-                extension: &p.view,
-                icon: pending_icon.as_ref(),
-                replaces: p.replaces.as_deref(),
-                update: p.update,
-                unsupported: p.unsupported(),
-            }),
-            checking: self.extensions.is_checking(),
-            has_store_extensions: self.extensions.has_store_extensions(),
-        };
-        let anchor = self.toolbar_frame("extensions");
-        let width = self.logical_size().x;
-        self.extensions_popover.open(&mut self.ui, anchor, width, &content);
-    }
-
-    fn extensions_action(&mut self, action: ExtensionsAction) {
+    pub(crate) fn extensions_action(&mut self, action: ExtensionsAction) {
         let current = self.extensions_details.clone();
         let nth = |this: &Self, i: usize| this.extensions.views().get(i).map(|e| e.id.clone());
         match action {
@@ -6029,7 +5505,7 @@ impl Browser {
                     page.as_ref().map(|p| crate::extensions::page_url(&e.id, p))
                 });
                 if let Some(url) = page {
-                    self.extensions_popover.close(&mut self.ui);
+                    self.close_popover(PopoverKind::Extensions);
                     if let Err(e) = self.open_tab(&url, true) {
                         tracing::warn!("opening the extension page failed: {e}");
                     }
@@ -6042,6 +5518,11 @@ impl Browser {
                 }
             }
             ExtensionsAction::CancelInstall => self.extensions.cancel_pending(),
+            ExtensionsAction::RowMenu(i, p) => {
+                let at = Vec2::new(p[0] as f32, p[1] as f32);
+                self.open_registry_menu(crate::context_registry::Target::Extension(i), at);
+                return;
+            }
             ExtensionsAction::CheckUpdates => {
                 let started = self.extensions.check_updates(
                     self.store.as_ref(),
@@ -6064,7 +5545,7 @@ impl Browser {
                 }
             }
         }
-        self.open_extensions_popover();
+        self.open_popover(PopoverKind::Extensions);
     }
 
     /// Results of extension installs and updates; keeps an open popover current.
@@ -6082,8 +5563,8 @@ impl Browser {
         for event in events {
             self.extension_event(event);
         }
-        if self.extensions_popover.is_open() {
-            self.open_extensions_popover();
+        if self.popover_open(PopoverKind::Extensions) {
+            self.open_popover(PopoverKind::Extensions);
         }
     }
 
@@ -6110,11 +5591,11 @@ impl Browser {
             }
             Event::StoreReady => {
                 // The question comes up under the extensions button, whatever else was open.
-                self.shields_popover.close(&mut self.ui);
-                self.downloads_popover.close(&mut self.ui);
-                self.menu.close(&mut self.ui);
+                self.close_popover(PopoverKind::Shields);
+                self.close_downloads_popover();
+                self.close_popover(PopoverKind::PageMenu);
                 self.extensions_confirm_remove = false;
-                self.open_extensions_popover();
+                self.open_popover(PopoverKind::Extensions);
             }
             Event::Updated(names) => {
                 let text = axion_i18n::tr_fmt!(
@@ -6155,10 +5636,10 @@ impl Browser {
                 if self.extensions.get(&id).is_some() {
                     self.extensions_details = Some(id);
                     self.extensions_confirm_remove = false;
-                    self.shields_popover.close(&mut self.ui);
-                    self.downloads_popover.close(&mut self.ui);
-                    self.menu.close(&mut self.ui);
-                    self.open_extensions_popover();
+                    self.close_popover(PopoverKind::Shields);
+                    self.close_downloads_popover();
+                    self.close_popover(PopoverKind::PageMenu);
+                    self.open_popover(PopoverKind::Extensions);
                 }
             }
         }
@@ -6187,38 +5668,6 @@ impl Browser {
         for view in views {
             self.web_store_configure(view);
         }
-    }
-
-    fn toggle_downloads_popover(&mut self) {
-        if self.downloads_popover.is_open() {
-            self.downloads_popover.close(&mut self.ui);
-        } else {
-            self.shields_popover.close(&mut self.ui);
-            self.extensions_popover.close(&mut self.ui);
-            self.menu.close(&mut self.ui);
-            self.open_downloads_popover();
-        }
-    }
-
-    /// Opens the downloads popover, or refreshes it.
-    fn open_downloads_popover(&mut self) {
-        let limit = crate::downloads_popover::ROWS;
-        let items = self.downloads.items(List::Popover, self.store.as_ref(), &self.config, unix_now(), limit);
-        let anchor = self.toolbar_frame("downloads");
-        let width = self.logical_size().x;
-        self.downloads_popover.open(&mut self.ui, anchor, width, &items, &self.favicons);
-    }
-
-    /// The full Downloads list in the sidebar (opening the sidebar if needed).
-    fn show_all_downloads(&mut self) {
-        if self.config.general.list_sheets {
-            self.show_list(crate::list_sheet::SheetKind::Downloads);
-            return;
-        }
-        if !self.chrome.sidebar_open() {
-            self.run(Action::ToggleSidebar);
-        }
-        self.show_panel(Panel::Downloads);
     }
 
     // ---- updates ----
@@ -6836,14 +6285,8 @@ impl Browser {
                 }
             }
             self.tabs_changed = true;
-            if self.overview.is_open() {
-                self.rebuild_overview();
-            }
         } else if contrast_changed {
             self.tabs_changed = true;
-            if self.overview.is_open() {
-                self.rebuild_overview();
-            }
         }
         self.update_lock();
         // Private browsing is always dark, like Safari's.
@@ -6983,12 +6426,8 @@ impl Browser {
                     // The extension popup scrolled.
                 } else if self.pointer.is_some_and(|p| self.start_wheel(p, delta)) {
                     // The start page's top sites flipped a page.
-                } else if self.overview.is_open() {
-                    self.overview.scroll_by(&mut self.ui, delta.y);
                 } else if self.history_sheet.is_open() {
                     self.history_sheet.scroll_by(&mut self.ui, &self.favicons, delta.y);
-                } else if self.downloads_sheet.is_open() {
-                    self.downloads_sheet.scroll_by(&mut self.ui, &self.favicons, delta.y);
                 } else if self.passwords.is_open() {
                     self.passwords.scroll_by(&mut self.ui, delta.y);
                 } else if self.settings.is_open() {
@@ -7052,9 +6491,6 @@ impl Browser {
             if p.x < -margin || p.y < -margin || p.x > window.x + margin || p.y > window.y + margin {
                 self.drag_tab_out();
             }
-            return;
-        }
-        if self.drag_file_out(p) {
             return;
         }
         // A tab bar tab dragged out of the window becomes a system drag.
@@ -7289,7 +6725,6 @@ impl Browser {
         let events = self.ui.end_interaction();
         self.pointer_captured_by_ui = false;
         self.tab_drag.release_press();
-        self.file_press = None;
         self.handle_ui_events(events);
     }
 
@@ -7341,7 +6776,7 @@ impl Browser {
             // A click outside only dismisses the extension popup (and the list beside it, which
             // has its own check below).
             self.close_extension_popup();
-            if !self.extensions_popover.is_open() {
+            if !self.popover_open(PopoverKind::Extensions) {
                 return;
             }
         }
@@ -7362,11 +6797,6 @@ impl Browser {
         if pressed && self.dropdown.is_open() && !self.dropdown.contains(&self.ui, p) {
             // A click outside only dismisses the dropdown list.
             self.dropdown.close(&mut self.ui);
-            return;
-        }
-        if pressed && self.menu.is_open() && !self.menu.contains(&self.ui, p) {
-            // A click outside only dismisses the menu.
-            self.menu.close(&mut self.ui);
             return;
         }
         if pressed && self.account_menu.is_open() && !self.account_menu.contains(&self.ui, p) {
@@ -7408,22 +6838,6 @@ impl Browser {
         {
             return;
         }
-        if pressed
-            && self.extensions_popover.is_open()
-            && !self.extensions_popover.contains(&self.ui, p)
-            && !self.toolbar_frame("extensions").contains(p)
-        {
-            self.extensions_popover.close(&mut self.ui);
-            return;
-        }
-        if pressed
-            && self.downloads_popover.is_open()
-            && !self.downloads_popover.contains(&self.ui, p)
-            && !self.toolbar_frame("downloads").contains(p)
-        {
-            self.downloads_popover.close(&mut self.ui);
-            return;
-        }
         if pressed && self.permissions_press(p) {
             return;
         }
@@ -7432,58 +6846,11 @@ impl Browser {
             return;
         }
         if pressed
-            && self.dialogs.info.is_open()
-            && !self.dialogs.info.contains(&self.ui, p)
-            && !self.address_frame().contains(p)
-        {
-            self.dialogs.info.close(&mut self.ui);
-        }
-        if pressed && self.shields_popover.is_open() && !self.shields_popover.contains(&self.ui, p) {
-            self.shields_popover.close(&mut self.ui);
-            return;
-        }
-        if pressed
-            && self.volume_popover.is_open()
-            && !self.volume_popover.contains(&self.ui, p)
-            && !self.toolbar_frame("audio").contains(p)
-        {
-            self.volume_popover.close(&mut self.ui);
-            return;
-        }
-        if pressed && self.media_menu.is_open() && !self.media_menu.contains(&self.ui, p) {
-            self.media_menu.close(&mut self.ui);
-            return;
-        }
-        if pressed
             && self.circuit_popover.is_open()
             && !self.circuit_popover.contains(&self.ui, p)
             && !self.toolbar_frame("circuit").contains(p)
         {
             self.circuit_popover.close(&mut self.ui);
-            return;
-        }
-        if pressed
-            && self.network_popover.is_open()
-            && !self.network_popover.contains(&self.ui, p)
-            && !self.toolbar_frame("network").contains(p)
-        {
-            self.network_popover.close(&mut self.ui);
-            return;
-        }
-        if pressed
-            && self.reading.popovers_open()
-            && !self.reading.contains(&self.ui, p)
-            && !self.toolbar_frame("translate").contains(p)
-        {
-            self.reading.close_popovers(&mut self.ui);
-            return;
-        }
-        if pressed
-            && self.playlist_ui.popover.is_open()
-            && !self.playlist_ui.popover.contains(&self.ui, p)
-            && !self.toolbar_frame("playlist").contains(p)
-        {
-            self.playlist_ui.popover.close(&mut self.ui);
             return;
         }
         if pressed && self.start_press(p) {
@@ -7505,15 +6872,6 @@ impl Browser {
         if self.playlist_open() && !left_up && self.playlist_pointer(p, Some((button, pressed))) {
             return;
         }
-        if button == winit::event::MouseButton::Left
-            && pressed
-            && self.overview.is_searching(&self.ui)
-            && !self.overview.search_contains(&self.ui, p)
-            && self.ui.hit_action(p).is_none()
-        {
-            // A click elsewhere in the overview puts the search away.
-            self.overview_action(OverviewAction::ToggleSearch);
-        }
         if button == winit::event::MouseButton::Left {
             if pressed {
                 let (consumed, events) = self.ui.handle(UiInput::PointerDown);
@@ -7527,7 +6885,6 @@ impl Browser {
                 {
                     self.tab_drag.press(item, p);
                 }
-                self.press_download_row(p);
                 if consumed {
                     return;
                 }
@@ -7542,7 +6899,6 @@ impl Browser {
                 return;
             } else {
                 self.tab_drag.release_press();
-                self.file_press = None;
                 let captured = std::mem::take(&mut self.pointer_captured_by_ui);
                 let (_, events) = self.ui.handle(UiInput::PointerUp);
                 self.handle_ui_events(events);
@@ -7605,10 +6961,6 @@ impl Browser {
                 _ => {}
             }
         }
-        if pressed && self.dialogs.info.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.dialogs.info.close(&mut self.ui);
-            return false;
-        }
         // The alert (restart notice, delete confirmation) lies above everything: Escape is its.
         if pressed
             && self.update_alert.is_dismissable()
@@ -7643,7 +6995,7 @@ impl Browser {
         // Escape closes what is on top first: the extensions list lies above the popup.
         if pressed
             && self.ext_popup_open()
-            && !self.extensions_popover.is_open()
+            && !self.popover_open(PopoverKind::Extensions)
             && input::key(event) == Some(Key::Named("Escape".into()))
         {
             self.close_extension_popup();
@@ -7654,15 +7006,12 @@ impl Browser {
             && !self.context_menus.is_open()
             && input::key(event) == Some(Key::Named("Escape".into()))
         {
-            for kind in [crate::list_sheet::SheetKind::History, crate::list_sheet::SheetKind::Downloads] {
-                if self.sheet(kind).is_open() {
-                    // Escape leaves selection mode first, then closes the sheet.
-                    if self.sheet(kind).is_selecting() {
-                        self.end_sheet_selection(kind);
-                    } else {
-                        self.close_list_sheet(kind);
-                    }
-                }
+            let kind = crate::list_sheet::SheetKind::History;
+            // Escape leaves selection mode first, then closes the sheet.
+            if self.sheet(kind).is_selecting() {
+                self.end_sheet_selection(kind);
+            } else {
+                self.close_list_sheet(kind);
             }
             return false;
         }
@@ -7738,12 +7087,19 @@ impl Browser {
             self.context_menus.close(&mut self.ui);
             return false;
         }
-        if pressed && self.menu.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.menu.close(&mut self.ui);
+        if pressed
+            && self.popover_open(PopoverKind::PageMenu)
+            && input::key(event) == Some(Key::Named("Escape".into()))
+        {
+            self.close_popover(PopoverKind::PageMenu);
             return false;
         }
         if pressed && self.account_menu.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
             self.account_menu.close(&mut self.ui);
+            return false;
+        }
+        // The overview: Escape clears its search, then leaves it.
+        if pressed && input::key(event) == Some(Key::Named("Escape".into())) && self.overview_escape() {
             return false;
         }
         if pressed && input::key(event) == Some(Key::Named("Escape".into())) {
@@ -7771,59 +7127,27 @@ impl Browser {
             self.group_sheet.close(&mut self.ui);
             return false;
         }
-        if pressed && self.tab_search.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.tab_search.close(&mut self.ui);
-            return false;
-        }
         if pressed
-            && self.tab_search.is_open()
-            && let Some(Key::Named(name)) = input::key(event)
-            && (name == "Up" || name == "Down")
-        {
-            self.tab_search.move_selection(&mut self.ui, if name == "Up" { -1 } else { 1 });
-            return false;
-        }
-        if pressed
-            && self.extensions_popover.is_open()
+            && self.popover_open(PopoverKind::Extensions)
             && input::key(event) == Some(Key::Named("Escape".into()))
         {
-            self.extensions_popover.close(&mut self.ui);
+            self.close_popover(PopoverKind::Extensions);
             return false;
         }
-        if pressed
-            && self.downloads_popover.is_open()
-            && input::key(event) == Some(Key::Named("Escape".into()))
-        {
-            self.downloads_popover.close(&mut self.ui);
+        if pressed && input::key(event) == Some(Key::Named("Escape".into())) && self.downloads_escape() {
             return false;
         }
         if pressed && input::key(event) == Some(Key::Named("Escape".into())) && self.permissions_escape() {
             return false;
         }
-        if pressed && self.shields_popover.is_open() && input::key(event) == Some(Key::Named("Escape".into()))
-        {
-            self.shields_popover.close(&mut self.ui);
-            return false;
-        }
-        if pressed
-            && (self.volume_popover.is_open() || self.media_menu.is_open())
-            && input::key(event) == Some(Key::Named("Escape".into()))
-        {
-            self.close_media_popovers();
+        // Esc closes the kit's open popover (while the keyboard is the page's or nobody's).
+        if pressed && self.any_popover_open() && input::key(event) == Some(Key::Named("Escape".into())) {
+            self.close_popovers();
             return false;
         }
         if pressed && self.circuit_popover.is_open() && input::key(event) == Some(Key::Named("Escape".into()))
         {
             self.circuit_popover.close(&mut self.ui);
-            return false;
-        }
-        if pressed && self.network_popover.is_open() && input::key(event) == Some(Key::Named("Escape".into()))
-        {
-            self.network_popover.close(&mut self.ui);
-            return false;
-        }
-        if pressed && self.reading.popovers_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.reading.close_popovers(&mut self.ui);
             return false;
         }
         if pressed
@@ -7879,9 +7203,12 @@ impl Browser {
         }
 
         if self.overview.is_open() && self.ui.focused().is_none() {
-            // The overview owns the keyboard; Escape closes it, nothing reaches the page.
+            // The overview owns the keyboard: Escape leaves it, typing searches, nothing
+            // reaches the page.
             if pressed && input::key(event) == Some(Key::Named("Escape".into())) {
-                self.close_overview(self.tabs.active_index());
+                self.overview_escape();
+            } else {
+                self.overview_type(event);
             }
             return false;
         }
@@ -8046,7 +7373,7 @@ impl Browser {
             let offers = self.tab_media_offers();
             self.toolbar_ui.audio = (audio.0 || offers || audio.1).then_some(audio.1);
             if !(audio.0 || audio.1 || offers) {
-                self.volume_popover.close(&mut self.ui);
+                self.close_popover(PopoverKind::Volume);
             }
             let capture = self.tabs.active().map(|t| t.capture).unwrap_or_default();
             self.toolbar_ui.capture = crate::permission_prompt::capture_icon(capture);
@@ -8175,17 +7502,9 @@ impl Browser {
                 aid if aid.starts_with("start-") && self.start_aid(aid) => {}
                 "back" => self.run(Action::Back),
                 "overview-open" => self.open_overview(),
-                card if card.starts_with("overview-close:") => {
-                    if let Ok(i) = card["overview-close:".len()..].parse::<usize>() {
-                        if !self.overview.is_open() {
-                            self.open_overview();
-                        }
-                        self.overview_action(OverviewAction::Close(i));
-                    }
-                }
                 // Capture aids: the page menu with its zoom submenu open, a zoom step in it,
                 // and closing every popup at once (mid-animation with --lead / frame sequences).
-                "zoom-menu" => self.menu.open_first_submenu(&mut self.ui),
+                "zoom-menu" | "page-menu" => self.open_popover(PopoverKind::PageMenu),
                 // Capture aid: pretends a setting waits for a restart (raises the restart notice).
                 "restart-pending" => self.restart_pending_for_test(),
                 "zoom-in" => self.menu_action(MenuAction::ZoomIn),
@@ -8212,9 +7531,8 @@ impl Browser {
                 // Test aid: load "navigate:URL" in the shown tab (after "private": a private one).
                 url if url.starts_with("navigate:") => self.navigate_to(url["navigate:".len()..].to_owned()),
                 "history" => self.show_list(crate::list_sheet::SheetKind::History),
-                "downloads" => self.show_list(crate::list_sheet::SheetKind::Downloads),
+                "downloads" | "downloads-panel" => self.show_all_downloads(),
                 "history-panel" => self.show_panel(Panel::History),
-                "downloads-panel" => self.show_panel(Panel::Downloads),
                 "seed-lists" if std::env::var_os("AXION_PROFILE_DIR").is_some() => self.seed_lists_for_test(),
                 // Test aids for the list sheets: "seed-history:N" adds N history rows over 90 days
                 // (needs AXION_PROFILE_DIR), "sheet-scroll:PX" scrolls the open sheet, "sheet-stats"
@@ -8250,6 +7568,11 @@ impl Browser {
                     self.click_action_for_test(&id["context-action:".len()..], true);
                 }
                 "downloads-popover" => self.toggle_downloads_popover(),
+                // Capture aids for the downloads list (`browser/screens/downloads.rs`).
+                n if n.starts_with("seed-downloads") && std::env::var_os("AXION_PROFILE_DIR").is_some() => {
+                    self.seed_downloads_for_test(n.strip_prefix("seed-downloads:").unwrap_or("0"));
+                }
+                "downloads-confirm" => self.confirm_first_download_for_test(),
                 // Capture aids: the extensions popover, and the details of the first extension.
                 "extensions-popover" => self.toggle_extensions_popover(),
                 // Test aids: the first extension's popup, a real pointer click or typing in it.
@@ -8899,10 +8222,6 @@ impl Browser {
                     self.run(Action::OpenSettings);
                 }
                 "private" => self.toggle_private_mode(),
-                // Capture aid: switch the open overview to the private or normal tabs.
-                "overview-private" => self.overview_action(OverviewAction::ShowPrivate),
-                "overview-normal" => self.overview_action(OverviewAction::ShowNormal),
-                "overview-search" => self.overview_action(OverviewAction::ToggleSearch),
                 "passwords" => self.open_passwords(),
                 "passwords-settings" => {
                     self.settings.set_category(Category::Passwords);
@@ -8972,7 +8291,8 @@ impl Browser {
                 // Capture aids for tab groups and tab search: the search card (type into it with
                 // "ui-text:"), the sheet naming a new group for the active tab, and the menus of
                 // the first group's header and of sidebar tab N.
-                "tab-search" => self.toggle_tab_search(),
+                "tab-search" => self.open_overview(),
+                aid if self.overview_capture_aid(aid) => {}
                 "group-sheet" => {
                     if let Some(view) = self.active_view() {
                         self.open_group_sheet(crate::group_sheet::GroupSheetPurpose::New(Some(view)));
@@ -9114,14 +8434,11 @@ impl Browser {
             // The tab row came or went (a lone tab): the page's rectangle changed.
             self.update_layout();
         }
-        self.menu.track_hover(&mut self.ui);
         self.account_menu.track_hover(&mut self.ui);
         self.sync_now_playing_lift();
         self.sync_page_menu();
         self.context_menus.update(&mut self.ui);
         self.dialogs_tick();
-        self.poll_tab_search();
-        self.refresh_volume_popover();
         self.ext_popup_tick();
         let width = self.logical_size().x;
         let address = self.address_frame();
@@ -9146,35 +8463,6 @@ impl Browser {
             self.playlist_background_tick();
         }
         self.update_start_page(dt);
-        if self.overview.is_open() {
-            let query = self.ui.field_text(self.overview.search_field()).unwrap_or_default().to_owned();
-            if query != self.overview_query {
-                self.overview_query = query;
-                self.rebuild_overview();
-            }
-            // A start tab's web view is hidden behind the native page and has no picture of it:
-            // its card shows the wallpaper (or nothing, then the card's own look).
-            let native = self.config.home.native;
-            let home_views: std::collections::HashSet<ViewId> = self
-                .tabs
-                .all()
-                .iter()
-                .filter(|t| native && is_home_url(&t.url) && !start::wants_html(&t.url) && !t.private)
-                .map(|t| t.view)
-                .collect();
-            let card = self.start_card_picture();
-            let (engine, views) = (&self.engine, &mut self.overview_views);
-            self.overview.update(&mut self.ui, |view| {
-                if home_views.contains(&view) {
-                    return card.clone();
-                }
-                let frame = engine.frame(view)?;
-                let size = (frame.texture.width(), frame.texture.height());
-                Some((views.view(view, &frame.texture), size))
-            });
-        } else {
-            self.overview_views.clear();
-        }
         self.settings.poll_search(&mut self.ui, &self.config, &self.keymap);
         self.poll_panel_search();
         self.toast.update(&mut self.ui, &self.config, dt);
@@ -9229,8 +8517,11 @@ impl Browser {
         self.snapshot_background_tabs();
 
         // Locked private pages aren't drawn at all (the lock screen covers their place).
-        let frame =
-            self.display_view().filter(|_| !self.is_locked() && !native).and_then(|v| self.engine.frame(v));
+        // The overview covers the page's place (its zoom draws the page while it moves).
+        let frame = self
+            .display_view()
+            .filter(|_| !self.is_locked() && !native && !self.overview.is_open())
+            .and_then(|v| self.engine.frame(v));
         self.probe_page_frame(frame.as_ref());
         // The same view while the frame texture stays: an unchanged scene keeps its fingerprint.
         let page_view = frame.as_ref().map(|f| match &self.page_view {
@@ -9718,7 +9009,6 @@ enum Panel {
     Bookmarks,
     History,
     ReadingList,
-    Downloads,
 }
 
 /// Signals that `--capture` finished (not an error for the user).
@@ -10060,7 +9350,7 @@ struct NowPlayingInfo {
 #[cfg(test)]
 mod tests {
     use crate::context_menu::CONTEXT_MENU_BASE;
-    use crate::menu::{ACCOUNT_MENU_BASE, MAX_ITEMS, PAGE_MENU_BASE};
+    use crate::menu::{ACCOUNT_MENU_BASE, MAX_ITEMS};
 
     use super::*;
     use axion_ui::ActionId;
@@ -10075,7 +9365,6 @@ mod tests {
             let id = ActionId(id);
             let claims = [
                 ChromeAction::from_id(id).is_some(),
-                OverviewAction::from_id(id).is_some(),
                 Passwords::owns_action(id),
                 crate::permission_prompt::PermissionPrompt::owns(id),
                 LockScreen::is_lock_action(id),
@@ -10085,9 +9374,7 @@ mod tests {
                 crate::eye::owns(id),
                 id.0 >= crate::action_ids::HISTORY_SHEET
                     && id.0 < crate::action_ids::HISTORY_SHEET + crate::list_sheet::SPAN,
-                id.0 >= crate::action_ids::DOWNLOADS_SHEET
-                    && id.0 < crate::action_ids::DOWNLOADS_SHEET + crate::list_sheet::SPAN,
-                (PAGE_MENU_BASE..ACCOUNT_MENU_BASE + MAX_ITEMS as u32).contains(&id.0),
+                (ACCOUNT_MENU_BASE..ACCOUNT_MENU_BASE + MAX_ITEMS as u32).contains(&id.0),
                 crate::playlist_page::PageAction::owns(id),
                 (crate::playlist_page::MENU_BASE..crate::playlist_page::MENU_BASE + 2 * MAX_ITEMS as u32)
                     .contains(&id.0),

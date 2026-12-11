@@ -13,8 +13,6 @@ use glam::Vec2;
 use crate::home::Image;
 use crate::popover::Popover;
 
-/// The page menu's rows.
-pub const PAGE_MENU_BASE: u32 = 6000;
 /// The account menu's rows (it holds fewer than `MAX_ITEMS`).
 pub const ACCOUNT_MENU_BASE: u32 = 6050;
 /// Clickable things a menu can have, its submenus' included (the next menu's ids start after).
@@ -51,8 +49,6 @@ pub enum MenuAction {
     AddBookmark,
     RemoveBookmark,
     CopyLink,
-    /// The zoom row: opens its submenu (never run itself; names its value for `set_text`).
-    Zoom,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -126,16 +122,6 @@ pub struct MenuControl {
     pub action: MenuAction,
 }
 
-impl MenuControl {
-    pub fn icon(icon: Icon, action: MenuAction) -> Self {
-        Self { icon: Some(icon), text: None, action }
-    }
-
-    pub fn text(text: String, action: MenuAction) -> Self {
-        Self { icon: None, text: Some(text), action }
-    }
-}
-
 pub struct MenuItem {
     pub icon: Option<Icon>,
     /// An account's avatar (initials and colour, or its picture) instead of an icon.
@@ -200,12 +186,6 @@ impl MenuItem {
         }
     }
 
-    /// A row of compact buttons.
-    pub fn controls(controls: Vec<MenuControl>) -> Self {
-        let action = controls.first().map_or(MenuAction::Settings, |c| c.action);
-        Self { icon: None, controls, ..Self::new(Icon::More, "", action) }
-    }
-
     pub fn with_detail(mut self, detail: String) -> Self {
         self.detail = Some(detail);
         self
@@ -213,11 +193,6 @@ impl MenuItem {
 
     pub fn with_submenu(mut self, items: Vec<MenuItem>) -> Self {
         self.submenu = items;
-        self
-    }
-
-    pub fn with_caption(mut self, caption: &str) -> Self {
-        self.caption = Some(caption.to_owned());
         self
     }
 
@@ -752,25 +727,9 @@ impl Menu {
         }
     }
 
-    /// Updates the text showing `action`'s value (a row's detail, a control's label).
-    pub fn set_text(&self, ui: &mut Ui, action: MenuAction, text: &str) {
-        for (a, node) in &self.labels {
-            if *a == action {
-                ui.set_text(*node, text);
-            }
-        }
-    }
-
     /// Whether a point (logical px) is inside the open menu or its submenu.
     pub fn contains(&self, ui: &Ui, p: Vec2) -> bool {
         self.popover.contains(ui, p) || self.sub.contains(ui, p)
-    }
-
-    /// Capture aid: opens the first submenu as if its row was hovered.
-    pub fn open_first_submenu(&mut self, ui: &mut Ui) {
-        if let Some(row) = self.rows.iter().position(|(_, items)| !items.is_empty()) {
-            self.open_submenu(ui, row);
-        }
     }
 }
 

@@ -2,25 +2,23 @@
 //! (JavaScript dialogs, "Leave site?", HTTP logins, certificate errors, client certificates,
 //! file choosers), HTTPS-first, the lock in the address field with its page info popover, and
 //! the DNT / GPC headers. The sheet is `crate::dialogs`, the HTTPS rules `crate::interstitial`,
-//! the popover `crate::page_info`.
+//! the popover `screens::popovers::page_info`.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use axion_engine::{
-    CertErrorKind, DialogAnswer, DialogId, DialogRequest, FileChooserRequest, JsDialogKind, SecurityInfo,
-};
+use axion_engine::{CertErrorKind, DialogAnswer, DialogId, DialogRequest, FileChooserRequest, JsDialogKind};
 use axion_i18n::tr_fmt;
 
+use super::screens::popovers::{Kind as PopoverKind, page_info};
 use super::*;
 use crate::dialogs::{
     ButtonSpec, ChoiceSpec, DialogQueue, DialogSheet, FieldSpec, FloodGuard, SheetAction, SheetView, Tone,
     cut_message, origin_host,
 };
 use crate::filechooser::{self, Chosen};
-use crate::interstitial::{HttpsState, certificate_texts, host_of};
-use crate::page_info::{self, Connection, PageInfo, PageInfoAction, PageInfoPopover};
+use crate::interstitial::{HttpsState, certificate_texts};
 
 /// Questions the browser asks itself (HTTPS-only's "no HTTPS" page) have ids of their own.
 const LOCAL_ID_BASE: u64 = 1 << 62;
@@ -44,7 +42,6 @@ pub(super) enum Pending {
 /// The dialogs state of the browser (a field of [`Browser`]).
 pub(super) struct DialogsUi {
     pub sheet: DialogSheet,
-    pub info: PageInfoPopover,
     pub https: HttpsState,
     queue: DialogQueue<Pending>,
     shown: Option<(ViewId, DialogId)>,
@@ -67,15 +64,9 @@ pub(super) struct DialogsUi {
 }
 
 impl DialogsUi {
-    pub fn build(
-        ui: &mut Ui,
-        bar: axion_ui::taffy::NodeId,
-        https: HttpsState,
-        waker: Option<axion_engine::cef::Waker>,
-    ) -> Self {
+    pub fn build(ui: &mut Ui, https: HttpsState, waker: Option<axion_engine::cef::Waker>) -> Self {
         Self {
             sheet: DialogSheet::build(ui),
-            info: PageInfoPopover::build(ui, bar),
             https,
             queue: DialogQueue::new(),
             shown: None,
@@ -250,7 +241,7 @@ pub(super) fn sheet_view(config: &Config, pending: &Pending, details: bool, sele
                     ));
                 }
                 if details {
-                    view.details = crate::page_info::certificate_lines(cert, "");
+                    view.details = page_info::certificate_lines(cert, "");
                     view.details.push((tr("Error").to_owned(), format!("net::ERR_CERT ({code})")));
                 }
                 view
@@ -509,9 +500,7 @@ impl Browser {
     }
 
     fn close_popovers_for_sheet(&mut self) {
-        self.dialogs.info.close(&mut self.ui);
-        self.shields_popover.close(&mut self.ui);
-        self.menu.close(&mut self.ui);
+        self.close_popovers();
         self.context_menus.close(&mut self.ui);
     }
 
@@ -682,73 +671,17 @@ impl Browser {
         self.toolbar_ui.page_info = look;
     }
 
+    /// Opens or closes page info (from the page menu's place).
     pub(super) fn toggle_page_info(&mut self) {
-        if self.dialogs.info.is_open() {
-            self.dialogs.info.close(&mut self.ui);
-            return;
+        if self.popover_open(PopoverKind::PageInfo) {
+        } else if self.tabs.active().is_some() {
+            self.open_page_info_from(PopoverKind::PageMenu);
         }
-        let Some((view, url)) = self.tabs.active().map(|t| (t.view, t.url.clone())) else { return };
-        self.shields_popover.close(&mut self.ui);
-        self.downloads_popover.close(&mut self.ui);
-        self.extensions_popover.close(&mut self.ui);
-        self.menu.close(&mut self.ui);
-        let security: Option<SecurityInfo> = self.engine.security_info(view);
-        let mut connection = page_info::connection_of(&url, security.as_ref());
-        let host = host_of(&url).unwrap_or_else(|| display_host(&url));
-        // A page the user clicked through a certificate error for is shown as such.
-        if connection == Connection::Secure
-            && self.dialogs.proceeded.get(&view).is_some_and(|hosts| hosts.contains(&host))
-        {
-            connection = Connection::CertError;
-        }
-        let origin = crate::permissions::origin_of(&url);
-        let permissions = self
-            .permissions
-            .model
-            .remembered()
-            .into_iter()
-            .filter(|(o, ..)| *o == origin)
-            .map(|(_, kind, allowed)| (axion_i18n::tr_dyn(crate::permissions::kind_name(kind)), allowed))
-            .collect();
-        let info = PageInfo {
-            host: display_host(&url),
-            connection,
-            mixed: security.as_ref().map(|s| s.mixed).unwrap_or_default(),
-            protocol: security.as_ref().map(|s| s.protocol.clone()).unwrap_or_default(),
-            cert: security.and_then(|s| s.cert),
-            permissions,
-        };
-        let anchor = self.address_frame();
-        let anchor = if anchor.size.x > 0.0 { anchor } else { self.address_frame() };
-        let width = self.logical_size().x;
-        self.dialogs.info.open(&mut self.ui, anchor, width, &info, self.config.security.mixed_content_note);
     }
 
-    pub(super) fn page_info_action(&mut self, action: PageInfoAction) {
-        match action {
-            PageInfoAction::ToggleCertificate => {
-                let anchor = self.address_frame();
-                let width = self.logical_size().x;
-                self.dialogs.info.toggle_details(&mut self.ui, anchor, width);
-            }
-            PageInfoAction::OpenSettings => {
-                self.dialogs.info.close(&mut self.ui);
-                self.settings.set_category(Category::Privacy);
-                if !self.settings.is_open() {
-                    self.run(Action::OpenSettings);
-                }
-            }
-            PageInfoAction::ResetPermissions => {
-                let Some(url) = self.tabs.active().map(|t| t.url.clone()) else { return };
-                let origin = crate::permissions::origin_of(&url);
-                let mine: Vec<_> =
-                    self.permissions.model.remembered().into_iter().filter(|(o, ..)| *o == origin).collect();
-                for (origin, kind, _) in mine {
-                    self.forget_site_permissions(Some((origin, kind)));
-                }
-                self.dialogs.info.close(&mut self.ui);
-            }
-        }
+    /// Whether the user clicked through a certificate error for `host` in `view`.
+    pub(in crate::browser) fn cert_proceeded(&self, view: ViewId, host: &str) -> bool {
+        self.dialogs.proceeded.get(&view).is_some_and(|hosts| hosts.iter().any(|h| h == host))
     }
 
     /// Test aid: `--open=dialog-*` raises the sheets without a page.

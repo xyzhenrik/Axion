@@ -22,7 +22,7 @@
 //! - **Rows** are at least `controls.list.row_height` tall (`.height(..)` for taller ones),
 //!   inset `row_inset` from the list's sides with radius `row_radius`; their content is a row
 //!   (`content_gap`) that takes the free width.
-//! - **Hover:** the label colour at `controls.rows.list_hover_fill`; pressed at `press_fill`.
+//! - **Hover and press:** the same wash, the label colour at `controls.toolbar.hover_fill`.
 //!   Hover actions are built only while the row is hovered or focused (so they are never
 //!   clicked unseen) and fade with `motion.hover`.
 //! - **Selection:** `.selected(true)` fills the row with the grey selection (`Fill2`).
@@ -146,7 +146,6 @@ impl<M> Builder<'_, M, ListRow<M>> {
 impl<M> Widget<M> for ListRow<M> {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
         let tokens = ui.theme().theme.controls.list.clone();
-        let hover_fill = ui.theme().theme.controls.rows.list_hover_fill;
         let look = interaction(ui, node);
 
         // Drag source: one message per gesture, the row dimmed while it lasts.
@@ -176,7 +175,7 @@ impl<M> Widget<M> for ListRow<M> {
         if self.selected {
             ui.paint(node, PaintOp::Fill { color: ColorRole::Fill2.into(), inset: 0.0 });
         }
-        wash(ui, node, look, hover_fill, tokens.press_fill);
+        wash(ui, node, look, ui.theme().theme.controls.toolbar.hover_fill);
     }
 }
 

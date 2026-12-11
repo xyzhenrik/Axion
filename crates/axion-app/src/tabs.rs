@@ -460,13 +460,6 @@ impl Tabs {
         self.groups.last().map_or(GroupColor::Blue, |g| g.color.next())
     }
 
-    /// The indices of a group's tabs.
-    pub fn group_range(&self, id: u32) -> Option<std::ops::Range<usize>> {
-        let start = self.tabs.iter().position(|t| t.group == Some(id))?;
-        let len = self.tabs[start..].iter().take_while(|t| t.group == Some(id)).count();
-        Some(start..start + len)
-    }
-
     /// Whether the tab at `index` is shown in the lists: not folded away in a collapsed group
     /// (the active tab always is).
     pub fn is_shown(&self, index: usize) -> bool {

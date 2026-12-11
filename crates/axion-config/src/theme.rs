@@ -495,7 +495,7 @@ mod tests {
             "layout.capsule_height layout.toolbar_cell_width layout.capsule_gap layout.bar_height",
             "layout.capsule_top controls.toolbar.glyph_size controls.toolbar.glyph_opacity",
             "controls.toolbar.divider_width controls.toolbar.divider_inset",
-            "controls.toolbar.hover_fill controls.toolbar.press_fill",
+            "controls.toolbar.hover_fill",
             // §3.3 switch, §3.4 slider, §3.5 segmented
             "controls.switch.mini controls.switch.regular controls.switch.large",
             "controls.switch.press_scale_x controls.switch.press_scale_y controls.switch.drag_tracking",
@@ -539,12 +539,10 @@ mod tests {
             "window.light_minimize window.light_zoom theme.light.window_button_inactive",
             "controls.window_buttons.rim_darken controls.window_buttons.glyph_extent",
             "controls.window_buttons.glyph_stroke controls.window_buttons.zoom_gap",
-            "controls.window_buttons.press_darken controls.window_buttons.depth",
+            "controls.window_buttons.depth",
             "layout.window_corner_radius window.resize_border_px",
             // §3.14 hover and press
-            "controls.buttons.glass_hover_tint controls.buttons.prominent_hover_lighten",
-            "controls.buttons.prominent_press_darken controls.segmented.hover_fill",
-            "controls.sidebar.press_fill controls.rows.list_hover_fill controls.rows.tab_hover_fill",
+            "controls.buttons.prominent_hover_lighten",
             "controls.menu.blink controls.focus_ring.width notifications.system glass.style glass.amount",
         ];
         for path in paths.iter().flat_map(|line| line.split_whitespace()) {

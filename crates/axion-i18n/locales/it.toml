@@ -34,7 +34,6 @@
 "Downloads" = "Download"
 "Find on Page" = "Trova nella pagina"
 "Getting the extension…" = "Recupero dell’estensione…"
-"Hide Reader View" = "Nascondi Vista Lettura"
 "Installed {name}. Relaunch to use it." = "{name} installato. Riavvia per usarlo."
 "Later" = "Più tardi"
 "Lock" = "Blocca"
@@ -54,7 +53,6 @@
 "Screenshot…" = "Screenshot…"
 "Settings" = "Impostazioni"
 "Show Playlist" = "Mostra Playlist"
-"Show Reader View" = "Mostra Vista Lettura"
 "That file can't be used as a background." = "Questo file non può essere usato come sfondo."
 "That picture couldn't be read." = "Impossibile leggere questa immagine."
 "The current password is wrong." = "La password attuale non è corretta."
@@ -240,15 +238,11 @@
 
 # crates/axion-app/src/downloads.rs
 "Bookmark files" = "File dei segnalibri"
-"Cancelled · {host}" = "Annullato · {host}"
 "Download Folder" = "Cartella dei download"
 "Earlier" = "In precedenza"
 "Extension packages" = "Pacchetti di estensioni"
-"Failed · {host}" = "Non riuscito · {host}"
 "Images" = "Immagini"
 "Images and videos" = "Immagini e video"
-"Moved or deleted · {host}" = "Spostato o eliminato · {host}"
-"Paused · {amount}" = "In pausa · {amount}"
 "Playlist Folder" = "Cartella Playlist"
 "WireGuard configs" = "Configurazioni WireGuard"
 "{n} bytes" = "{n} byte"
@@ -1224,17 +1218,12 @@
 "Nothing is blocked on this site." = "Su questo sito non viene bloccato nulla."
 "Shields are down for this site" = "Shields è disattivato per questo sito"
 "Shields are up" = "Shields è attivo"
-"blocked on this page" = "bloccati in questa pagina"
-"blocked · lists loading" = "bloccati · caricamento liste"
 "{count} blocked in total" = "{count} bloccati in totale"
 
 # crates/axion-app/src/suggestions.rs
 "Search for “{query}”" = "Cerca “{query}”"
 
 # crates/axion-app/src/tab_search.rs
-"No matching tabs or history." = "Nessuna scheda o cronologia corrispondente."
-"Open Tab" = "Apri scheda"
-"Recently Closed" = "Chiuse di recente"
 
 # crates/axion-app/src/tabs.rs
 "Blue" = "Blu"
@@ -1395,7 +1384,6 @@
 "Add Page to Playlist" = "Aggiungi pagina alla Playlist"
 "Cancel Download" = "Annulla download"
 "Captions" = "Sottotitoli"
-"Copy Download Link" = "Copia link del download"
 "Customize Toolbar…" = "Personalizza barra degli strumenti…"
 "Delete from History" = "Elimina dalla cronologia"
 "Details…" = "Dettagli…"
@@ -1472,8 +1460,6 @@
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "Eliminare {count} voci della cronologia?"
-"Remove {count} downloads from the list?" = "Rimuovere {count} download dall’elenco?"
-"The downloaded files stay on your computer." = "I file scaricati restano sul tuo computer."
 "This cannot be undone." = "L’operazione non può essere annullata."
 
 # crates/axion-app/src/dropdown.rs
@@ -1813,3 +1799,63 @@
 "Shared process" = ""
 "Utility" = ""
 "Utility process" = ""
+
+# crates/axion-app/src/browser/notices.rs
+"Clearing browsing data" = ""
+"Download complete" = ""
+"Removing website data" = ""
+"Tab closed" = ""
+"You have {seconds} seconds to undo this." = ""
+"{count} tabs closed" = ""
+
+# crates/axion-app/src/browser/screens/popovers/page_info.rs
+"Site Settings…" = ""
+
+# crates/axion-app/src/browser/screens/popovers/page_menu.rs
+"Actual Size" = ""
+"Find on Page…" = ""
+"Hide Reader" = ""
+"New Window" = ""
+"Settings…" = ""
+"Show Original…" = ""
+"Show Reader" = ""
+"Translate…" = ""
+"Website Info…" = ""
+"Zoom In" = ""
+"Zoom Out" = ""
+
+# crates/axion-app/src/browser/screens/popovers/shields.rs
+"Shields Settings…" = ""
+"trackers and ads blocked on this page" = ""
+"trackers and ads blocked · lists loading" = ""
+
+# crates/axion-app/src/browser/screens/sidebar.rs
+"Tab Groups" = ""
+
+# crates/axion-app/src/browser/screens/toolbar.rs
+"More Toolbar Items" = ""
+"New Tab Group with This Tab" = ""
+"New private window" = ""
+"Not Secure" = ""
+"Paste and Go" = ""
+"Search or enter website name" = ""
+
+# crates/axion-app/src/context_registry.rs
+"Copy URL" = ""
+
+# crates/axion-app/src/overview.rs
+"No Results" = ""
+
+# crates/axion-app/src/player.rs
+"Audio" = ""
+"Quality" = ""
+"Speed" = ""
+
+# crates/axion-app/src/settings.rs
+"Always a tab" = ""
+"Always a window" = ""
+"Links from other apps" = ""
+"Links open as tabs. While the main window is fullscreen they open in one extra window, and later links join its tabs." = ""
+"Media options" = ""
+"New window" = ""
+"Tab, window if fullscreen" = ""

@@ -12,12 +12,8 @@ use axion_ui::ActionId;
 
 /// The History sheet: [`crate::list_sheet::SPAN`] ids.
 pub const HISTORY_SHEET: u32 = 90_000;
-/// The Downloads sheet.
-pub const DOWNLOADS_SHEET: u32 = 94_000;
 /// The password eyes.
 pub const EYES: u32 = 52_000;
-/// The tab media popover and its overlay twin: [`crate::volume_popover::SPAN`] ids each.
-pub const VOLUME_POPOVER: u32 = 9_900;
 
 #[cfg(test)]
 /// One owner's block of ids: `[start, end)`.
@@ -39,28 +35,18 @@ pub const RANGES: &[Block] = &[
     block("chrome", 1, 40),
     block("chrome tab select", 1000, 2000),
     block("chrome tab close", 2000, 3000),
-    block("overview", 3000, 5000),
     block("suggestions", 5000, 6000),
-    block("page menu", 6000, 6050),
     block("account menu", 6050, 6100),
-    block("shields popover", 6100, 6200),
     block("downloads popover", 6200, 6300),
-    block("extensions popover", 6300, 6400),
     block("find", 6400, 6500),
     block("palette", 6500, 6600),
-    block("playlist popover", 6600, 6700),
     block("permission prompt", 6700, 6800),
-    block("reader popover", 6800, 6900),
-    block("translate popover", 6900, 6950),
-    block("network popover", 6950, 6970),
     block("circuit popover", 6970, 7000),
     block("chrome panel rows", 7000, 8000),
     block("settings", 8000, 9000),
     block("lock screen", 9000, 9010),
     block("settings import", 9020, 9040),
     block("settings reading", 9100, 9140),
-    block("page info", 9220, 9240),
-    block("overview header", 9200, 9210),
     block("update alert", 9250, 9260),
     block("toast", 9210, 9220),
     block("restart pill", 9260, 9270),
@@ -71,7 +57,6 @@ pub const RANGES: &[Block] = &[
     block("accounts", 9650, 9700),
     block("pip", 9700, 9800),
     block("settings network", 9800, 9900),
-    block("volume popover", VOLUME_POPOVER, VOLUME_POPOVER + 2 * crate::volume_popover::SPAN),
     block("settings preferences", 208_000, 245_000),
     block("chrome panel delete", 10_000, 11_000),
     block("chrome tab groups", 11_000, 12_000),
@@ -87,9 +72,7 @@ pub const RANGES: &[Block] = &[
     block("eyes", EYES, EYES + 256),
     block("chrome tab mute", 60_000, 62_000),
     block("group sheet", 70_000, 71_000),
-    block("tab search", 80_000, 81_000),
     block("history sheet", HISTORY_SHEET, HISTORY_SHEET + crate::list_sheet::SPAN),
-    block("downloads sheet", DOWNLOADS_SHEET, DOWNLOADS_SHEET + crate::list_sheet::SPAN),
     block("chrome tab group chips", 100_000, 200_000),
 ];
 

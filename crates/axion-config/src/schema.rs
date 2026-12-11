@@ -2283,10 +2283,8 @@ pub struct Tabs {
     pub show_audio_indicator: bool,
     /// "Mute Site" is remembered: new tabs of a muted site start muted.
     pub remember_site_mute: bool,
-    /// How many closed tabs the tab search (and Reopen Closed Tab) remembers.
+    /// How many closed tabs Reopen Closed Tab remembers.
     pub closed_tabs_remembered: u32,
-    /// How many history entries the tab search lists at most.
-    pub tab_search_history_results: u32,
     /// Close tabs not looked at for this many days (0: never).
     pub close_after_days: u32,
     /// How often memory use is measured and the tab rules are applied.
@@ -2468,7 +2466,6 @@ impl Default for Tabs {
             show_audio_indicator: true,
             remember_site_mute: true,
             closed_tabs_remembered: 25,
-            tab_search_history_results: 8,
             close_after_days: 0,
             check_interval_seconds: 5.0,
             drag_threshold: 6.0,

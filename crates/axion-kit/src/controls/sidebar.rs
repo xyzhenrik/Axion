@@ -22,7 +22,7 @@
 //!   (`icon_tile`) or accent glyphs (`icon`).
 //! - **Selection:** the accent with white, semibold text (System Settings), or the neutral grey
 //!   of `.grey_selection()` (Safari). In a window that is not in front the accent turns grey.
-//! - **Hover and press:** the sidebar hover fill; the label colour at `press_fill`.
+//! - **Hover and press:** the label colour at `controls.toolbar.hover_fill` for both.
 
 use axion_icons::{Icon, Weight};
 use taffy::{AlignItems, Dimension, FlexDirection, LengthPercentage, LengthPercentageAuto};
@@ -212,8 +212,6 @@ impl<M> Widget<M> for SidebarItem {
             } else {
                 Ink::Rgba(rgba(colors.sidebar_selection))
             })
-        } else if look.hover > 0.0 {
-            Some(Ink::Rgba(rgba(colors.sidebar_hover)).opacity(look.hover))
         } else {
             None
         };
@@ -236,7 +234,9 @@ impl<M> Widget<M> for SidebarItem {
             if let Some(color) = fill {
                 ui.paint(cell, PaintOp::Fill { color, inset: 0.0 });
             }
-            let press = look.press.clamp(0.0, 1.0) * tokens.press_fill;
+            // Hovering shows the pressed wash (not on the selection, which has its own fill).
+            let level = look.press.clamp(0.0, 1.0).max(if selected { 0.0 } else { look.hover });
+            let press = level * ui.theme().theme.controls.toolbar.hover_fill;
             if press > 0.0 {
                 ui.paint(
                     cell,

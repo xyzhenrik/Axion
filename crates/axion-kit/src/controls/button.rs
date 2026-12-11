@@ -222,10 +222,7 @@ impl<M> Widget<M> for Button {
         } else {
             ColorRole::Label
         };
-        let washes = {
-            let t = &ui.theme().theme.controls.toolbar;
-            (t.hover_fill, t.press_fill)
-        };
+        let press_wash = ui.theme().theme.controls.toolbar.hover_fill;
         if glass {
             // `.glass(..)` came after the builder read `.bounce()`: bounce here.
             ui.node_mut(node).bounce = true;
@@ -241,10 +238,10 @@ impl<M> Widget<M> for Button {
             let color = prominent_color(ui, accent, state);
             ui.paint(node, PaintOp::Fill { color, inset: 0.0 });
         } else if self.borderless {
-            wash(ui, node, state, washes.0, washes.1);
+            wash(ui, node, state, press_wash);
         } else {
             ui.paint(node, PaintOp::Fill { color: ColorRole::Fill2.into(), inset: 0.0 });
-            wash(ui, node, state, washes.0, washes.1);
+            wash(ui, node, state, press_wash);
         }
 
         // Content.
@@ -391,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn prominent_lightens_on_hover_and_darkens_on_press() {
+    fn prominent_lightens_on_hover_and_keeps_it_on_press() {
         let mut ui = ui(Scheme::Light);
         let screen = |ui: &mut Ui<Msg>| {
             ui.button("save").label("Save").prominent().on_click(Msg::Save);
@@ -407,7 +404,7 @@ mod tests {
         ui.frame(info(1.1), screen);
         ui.frame(info(1.4), screen);
         let pressed = fills(&ui)[0];
-        assert!(pressed[2] < rest[2], "{rest:?} {pressed:?}");
+        assert!((pressed[2] - hover[2]).abs() < 1e-2, "{hover:?} {pressed:?}");
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
         ui.frame(info(1.45), screen);
         assert_eq!(ui.drain_messages().collect::<Vec<_>>(), [Msg::Save]);
@@ -432,8 +429,7 @@ mod tests {
         ui.frame(info(1.1), screen);
         ui.frame(info(2.0), screen);
         let press = fills(&ui)[1][3];
-        let p = ui.theme().theme.controls.toolbar.press_fill;
-        assert!((press - p * label).abs() < 1e-2, "{press}");
+        assert!((press - hover).abs() < 1e-2, "press looks like hover: {hover} {press}");
     }
 
     #[test]
@@ -453,7 +449,7 @@ mod tests {
         ui.frame(info(0.1), screen);
         ui.frame(info(1.0), screen);
         let shape = ui.draw_list().layer(Level::CHROME).glass.shapes[0];
-        let tint = ui.theme().theme.controls.buttons.glass_hover_tint;
+        let tint = ui.theme().theme.controls.toolbar.hover_fill;
         let got = shape.tint.map_or(0.0, |t| t.prominence);
         assert!((got - tint).abs() < 1e-3, "{:?}", shape.tint);
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });

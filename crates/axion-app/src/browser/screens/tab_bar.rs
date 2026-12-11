@@ -435,7 +435,7 @@ fn tab_widget(
     target: Option<(usize, Option<u32>)>,
 ) {
     let t = ui.theme().theme.controls.tab_bar.clone();
-    let hover_fill = ui.theme().theme.controls.rows.tab_hover_fill;
+    let hover_fill = ui.theme().theme.controls.toolbar.hover_fill;
     let dark = ui.theme().theme.scheme == axion_config::Scheme::Dark;
     let mut b = ui
         .element(("tab", tab.view.0))
@@ -468,7 +468,7 @@ fn tab_widget(
         );
         ui_ref.paint(node, PaintOp::Fill { color: pill.into(), inset: 0.0 });
     } else if look.hover > 0.0 || at.is_some() {
-        let a = if at.is_some() { 2.0 * hover_fill } else { hover_fill * look.hover };
+        let a = if at.is_some() { hover_fill } else { hover_fill * look.hover };
         ui_ref.paint(node, PaintOp::Fill { color: Ink::Role(ColorRole::Label, a), inset: 0.0 });
     }
     let closable = look.hovered && !tab.pinned && at.is_none() && titles;
@@ -774,12 +774,7 @@ impl Browser {
                 }
             }
             Msg::Menu(view, anchor) => self.open_tab_menu_at(view, self.private_mode, anchor),
-            Msg::ToggleGroup(id) => {
-                self.toggle_tab_group(id);
-                if self.overview.is_open() {
-                    self.rebuild_overview();
-                }
-            }
+            Msg::ToggleGroup(id) => self.toggle_tab_group(id),
             Msg::GroupMenu(id, anchor) => self.open_tab_group_menu_at(id, anchor, false),
             Msg::Drag { view, dx, target, released } => self.bar_drag(view, dx, target, released),
             Msg::ReleaseHold => {

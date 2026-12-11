@@ -387,10 +387,6 @@ impl Xform {
     fn rect(self, r: Rect) -> Rect {
         Rect::new(self.k * r.x + self.t[0], self.k * r.y + self.t[1], self.k * r.w, self.k * r.h)
     }
-
-    fn point(self, p: [f32; 2]) -> [f32; 2] {
-        [self.k * p[0] + self.t[0], self.k * p[1] + self.t[1]]
-    }
 }
 
 /// What a node passes on to its children.
@@ -413,6 +409,9 @@ pub(crate) struct Ctx {
     face: Option<bool>,
     /// Innermost dismissable layer around.
     scope: KeyId,
+    /// The glass (layer, container) this lies on, if any: a morph out of a cell of a glass
+    /// group or field merges with that glass.
+    glass_at: Option<(u8, KeyId)>,
 }
 
 pub(crate) struct Emitter<'a> {
@@ -468,6 +467,7 @@ impl Emitter<'_> {
             delta: [0.0, 0.0],
             face: None,
             scope: KeyId::NONE,
+            glass_at: None,
         };
         self.deferred.clear();
         self.node(0, root);
@@ -498,7 +498,7 @@ impl Emitter<'_> {
         let Some(state) = self.store.get_mut(key) else { return };
 
         let presence = state.presence.value();
-        state.glass_at = None;
+        state.glass_at = ctx.glass_at;
         let look = Look::at(
             node.transition,
             presence,
@@ -537,8 +537,6 @@ impl Emitter<'_> {
         let k = look.scale * bounce;
         let xf = ctx.xf.then_scale(k, shape.center());
         let visual = xf.rect(shape);
-        let press = state.press.value();
-        let press_point = xf.point(state.press_point);
         let focus_amount = state.focus.value();
 
         let base = ctx.opacity * node.opacity;
@@ -630,9 +628,6 @@ impl Emitter<'_> {
                 if let Some((ink, prominence)) = glass.tint {
                     let [r, g, b, _] = self.theme.ink(ink, face);
                     shape = shape.tint([r, g, b], prominence);
-                }
-                if press > 0.0 {
-                    shape = shape.press([press_point[0] * s, press_point[1] * s], press);
                 }
                 self.draw.layer_mut(glass_layer).push_glass(shape, owner);
             } else {
@@ -727,6 +722,7 @@ impl Emitter<'_> {
         }
 
         // Children.
+        let glass_at = self.store.get(key).and_then(|s| s.glass_at);
         let clip = if node.clip { ctx.clip.intersect(&visual) } else { ctx.clip };
         let (container, spacing) = match node.container {
             Some(spacing) => (key, spacing),
@@ -745,6 +741,7 @@ impl Emitter<'_> {
             delta,
             face,
             scope,
+            glass_at,
         };
         if node.clip {
             for l in layer..LAYER_COUNT - 1 {
@@ -762,6 +759,7 @@ impl Emitter<'_> {
                     clip: window,
                     delta: [0.0, 0.0],
                     face: None,
+                    glass_at: None,
                     ..child
                 };
                 self.deferred.push((c, float));

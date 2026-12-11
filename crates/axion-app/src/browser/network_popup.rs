@@ -3,9 +3,11 @@
 use axion_net::Target;
 
 use super::network::rule_host;
+use super::screens::popovers::{
+    Kind as PopoverKind, MAX_SESSION, NetworkAction as PopoverAction, NetworkInfo,
+};
 use super::*;
 use crate::network::{self as net, ChipState};
-use crate::network_popover::{MAX_SESSION, NetworkInfo, PopoverAction};
 
 impl Browser {
     /// The page the chip is about: the active tab's address (behind the kill-switch page, the
@@ -16,7 +18,7 @@ impl Browser {
         Some((shown, tab.private))
     }
 
-    fn network_info(&self) -> Option<NetworkInfo> {
+    pub(in crate::browser) fn network_info(&self) -> Option<NetworkInfo> {
         let (url, private) = self.network_page()?;
         let site = rule_host(&url)?;
         let network = &self.config.network;
@@ -148,53 +150,40 @@ impl Browser {
 
     /// Opens or closes the chip's popover.
     pub(super) fn toggle_network_popover(&mut self) {
-        if self.network_popover.is_open() {
-            self.network_popover.close(&mut self.ui);
+        if self.popover_open(PopoverKind::Network) {
+            self.close_popover(PopoverKind::Network);
             return;
         }
         if self.config.network.connections.is_empty() {
-            self.settings.set_category(Category::Network);
-            self.run(Action::OpenSettings);
+            self.open_settings_at(Category::Network);
             return;
         }
-        let Some(info) = self.network_info() else { return };
-        self.shields_popover.close(&mut self.ui);
-        let anchor = self.toolbar_frame("network");
-        let anchor = if anchor.size.x > 0.0 { anchor } else { self.address_frame() };
-        let width = self.logical_size().x;
-        self.network_popover.open(&mut self.ui, anchor, width, &info);
+        if self.network_info().is_some() {
+            self.open_popover(PopoverKind::Network);
+        }
     }
 
     pub(super) fn refresh_network_popover(&mut self) {
-        if !self.network_popover.is_open() {
-            return;
+        if self.popover_open(PopoverKind::Network) {
+            self.kit.invalidate();
         }
-        let Some(info) = self.network_info() else { return };
-        let anchor = self.toolbar_frame("network");
-        let width = self.logical_size().x;
-        self.network_popover.update(&mut self.ui, anchor, width, &info);
     }
 
     pub(super) fn network_popover_action(&mut self, action: PopoverAction) {
         match action {
             PopoverAction::OpenSettings => {
-                self.network_popover.close(&mut self.ui);
-                self.settings.set_category(Category::Network);
-                if self.settings.is_open() {
-                    self.refresh_settings();
-                } else {
-                    self.run(Action::OpenSettings);
-                }
+                self.close_popover(PopoverKind::Network);
+                self.open_settings_at(Category::Network);
             }
             PopoverAction::SessionOn(i) => {
                 let Some((url, private)) = self.network_page() else { return };
                 let route = self.net.route_of(&self.config, &url, private);
                 let Some((id, _)) = self.session_offers(&route).into_iter().nth(i) else { return };
-                self.network_popover.close(&mut self.ui);
+                self.close_popover(PopoverKind::Network);
                 self.set_session_route(Some(Target::Connection(id)));
             }
             PopoverAction::SessionOff => {
-                self.network_popover.close(&mut self.ui);
+                self.close_popover(PopoverKind::Network);
                 self.set_session_route(None);
             }
             PopoverAction::Choose(i) => {
@@ -215,7 +204,7 @@ impl Browser {
                     return;
                 }
                 self.set_site_route(&site, target);
-                self.network_popover.close(&mut self.ui);
+                self.close_popover(PopoverKind::Network);
             }
         }
     }
