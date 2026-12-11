@@ -1,37 +1,14 @@
-//! Find on Page: a bar that opens below the address field (see [`Popover`]) with the
-//! search field, the match count ("3 of 17"), a case toggle, previous / next and close.
+//! Find on Page: a bar that opens below the address field with the search field, the match
+//! count ("3 of 17"), a case toggle, previous / next and Done.
 //!
 //! It searches as you type: every change of the field starts a new search in the engine
 //! (Chromium's own incremental find, which highlights all matches and scrolls to the first
 //! one), and the count arrives back as `EngineEvent::FindResult`. Like Safari it belongs to
 //! the page it was opened on: switching tabs or loading another page closes it.
 
-use axion_compositor::{Icon, Rect as Frame};
 use axion_config::Config;
 use axion_engine::{Engine, FindRequest, ViewId};
 use axion_i18n::tr;
-use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
-
-use crate::popover::Popover;
-
-const ACTION_BASE: u32 = 6400;
-const PREVIOUS: ActionId = ActionId(ACTION_BASE);
-const NEXT: ActionId = ActionId(ACTION_BASE + 1);
-const MATCH_CASE: ActionId = ActionId(ACTION_BASE + 2);
-const CLOSE: ActionId = ActionId(ACTION_BASE + 3);
-const WIDTH: f32 = 470.0;
-const HEIGHT: f32 = 48.0;
-const PADDING: f32 = 6.0;
-const INSET: f32 = 10.0;
-const GAP: f32 = 6.0;
-const BUTTON: f32 = 34.0;
-const COUNT_WIDTH: f32 = 82.0;
-const GAP_BELOW_ANCHOR: f32 = 26.0;
-/// The bar floats this far inside the page's top edge (below the tab strip and bookmarks).
-const PAGE_INSET: f32 = 10.0;
-/// Kept free at the window's edges.
-const WINDOW_MARGIN: f32 = 8.0;
 
 /// A click in the find bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,176 +19,84 @@ pub enum FindAction {
     Close,
 }
 
+/// The find bar's state; the kit draws it (`browser/screens/find.rs`).
+#[derive(Default)]
 pub struct FindBar {
-    popover: Popover,
-    field: NodeId,
-    count: NodeId,
-    case_button: NodeId,
+    open: bool,
     /// The page being searched (while open).
     view: Option<ViewId>,
+    /// What the field holds (the kit edits it).
+    text: String,
     /// What the engine was last asked to find.
     query: String,
     match_case: bool,
-    /// Where the bar was last sent (see `follow`).
-    target: Option<Frame>,
+    /// "3 of 17", "Not found" or nothing.
+    count: String,
     /// The first match of the current search was selected.
     selected_first: bool,
 }
 
 impl FindBar {
-    /// `parent` is the toolbar, so the bar opens below the address field's.
-    pub fn build(ui: &mut Ui, parent: NodeId) -> Self {
-        let popover = Popover::build(
-            ui,
-            parent,
-            HEIGHT / 2.0,
-            Style {
-                size: Size { width: length(WIDTH), height: length(HEIGHT) },
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::CENTER,
-                gap: Size { width: length(GAP), height: length(0.0) },
-                padding: Rect {
-                    left: length(PADDING + INSET),
-                    right: length(PADDING),
-                    top: length(0.0),
-                    bottom: length(0.0),
-                },
-                ..Default::default()
-            },
-        );
-        let plate = popover.root();
-        ui.add(
-            plate,
-            Widget::icon(Icon::Search, 17.0).with_paint(Paint::Secondary),
-            Style { flex_shrink: 0.0, ..Default::default() },
-        );
-        let field = ui.add_text_field(
-            plate,
-            tr("Find on Page"),
-            TextStyle::Body,
-            Style {
-                flex_grow: 1.0,
-                flex_shrink: 1.0,
-                min_size: Size { width: length(0.0), height: auto() },
-                size: Size { width: auto(), height: length(22.0) },
-                ..Default::default()
-            },
-        );
-        let count = ui.add_label(
-            plate,
-            "",
-            TextStyle::Footnote,
-            Style {
-                flex_shrink: 0.0,
-                min_size: Size { width: length(COUNT_WIDTH), height: auto() },
-                ..Default::default()
-            },
-        );
-        if let Some(w) = ui.widget_mut(count) {
-            w.set_paint(Paint::Secondary);
-        }
-        ui.set_label_align(count, axion_ui::Align::Center);
-        let case_button = button(ui, plate, MATCH_CASE);
-        ui.add_label(case_button, "Aa", TextStyle::Callout, Style::default());
-        let previous = button(ui, plate, PREVIOUS);
-        ui.add(previous, Widget::icon(Icon::ChevronUp, 17.0).with_paint(Paint::Accent), Style::default());
-        let next = button(ui, plate, NEXT);
-        ui.add(next, Widget::icon(Icon::ChevronDown, 17.0).with_paint(Paint::Accent), Style::default());
-        let close = button(ui, plate, CLOSE);
-        ui.add(close, Widget::icon(Icon::Close, 15.0).with_paint(Paint::Secondary), Style::default());
-        Self {
-            popover,
-            field,
-            count,
-            case_button,
-            view: None,
-            query: String::new(),
-            match_case: false,
-            target: None,
-            selected_first: false,
-        }
-    }
-
     pub fn is_open(&self) -> bool {
-        self.popover.is_open()
+        self.open
     }
 
     /// The page being searched, while the bar is open.
     pub fn view(&self) -> Option<ViewId> {
-        self.view.filter(|_| self.is_open())
+        self.view.filter(|_| self.open)
     }
 
-    pub fn field(&self) -> NodeId {
-        self.field
+    pub fn text(&self) -> &str {
+        &self.text
     }
 
-    pub fn action(id: ActionId) -> Option<FindAction> {
-        Some(match id {
-            PREVIOUS => FindAction::Previous,
-            NEXT => FindAction::Next,
-            MATCH_CASE => FindAction::ToggleMatchCase,
-            CLOSE => FindAction::Close,
-            _ => return None,
-        })
+    /// What the field holds now (searched in `update`).
+    pub fn set_text(&mut self, text: &str) {
+        if text != self.text {
+            text.clone_into(&mut self.text);
+        }
     }
 
-    /// Opens below `anchor` (the address field) to search `view`. The field keeps the last
-    /// search, which runs again on this page.
-    /// `page_top`: where the page starts (logical px); the bar floats just inside it, under
-    /// the tab strip and bookmarks bar.
-    pub fn open(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        anchor: Frame,
-        window_width: f32,
-        page_top: f32,
-        view: ViewId,
-    ) {
-        if self.view != Some(view) || !self.is_open() {
-            // Searched again (below) on the page it now belongs to.
+    pub fn count(&self) -> &str {
+        &self.count
+    }
+
+    pub fn match_case(&self) -> bool {
+        self.match_case
+    }
+
+    /// Opens to search `view`. The field keeps the last search, which runs again on this page.
+    pub fn open(&mut self, config: &Config, view: ViewId) {
+        if self.view != Some(view) || !self.open {
+            // Searched again (in `update`) on the page it now belongs to.
             self.query.clear();
-            ui.set_text(self.count, "");
+            self.count.clear();
         }
         self.view = Some(view);
         self.match_case = config.find.match_case;
-        self.show_match_case(ui);
-        let target = target(anchor, window_width, page_top);
-        self.target = Some(target);
-        self.popover.open(ui, target);
+        self.open = true;
     }
 
-    /// Glides along when the address field moved (the window or the bar changed); call every
-    /// frame.
-    pub fn follow(&mut self, ui: &mut Ui, anchor: Frame, window_width: f32, page_top: f32) {
-        let target = target(anchor, window_width, page_top);
-        if self.is_open() && self.target != Some(target) {
-            self.target = Some(target);
-            self.popover.retarget(ui, target);
-        }
-    }
-
-    /// Flows back into the address field and removes the highlights from the page.
-    pub fn close(&mut self, ui: &mut Ui, engine: &mut impl Engine) {
+    /// Closes and removes the highlights from the page.
+    pub fn close(&mut self, engine: &mut impl Engine) {
         if let Some(view) = self.view.take() {
             engine.stop_finding(view);
         }
         self.query.clear();
-        self.popover.close(ui);
+        self.open = false;
     }
 
     /// Searches when the field changed; call every frame.
-    pub fn update(&mut self, ui: &mut Ui, engine: &mut impl Engine) {
+    pub fn update(&mut self, engine: &mut impl Engine) {
         let Some(view) = self.view() else { return };
-        let text = ui.field_text(self.field).unwrap_or_default();
-        if text == self.query {
+        if self.text == self.query {
             return;
         }
-        self.query = text.to_owned();
+        self.query = self.text.clone();
         self.selected_first = false;
         if self.query.is_empty() {
             engine.stop_finding(view);
-            ui.set_text(self.count, "");
+            self.count.clear();
             return;
         }
         let request =
@@ -232,10 +117,9 @@ impl FindBar {
 
     /// Flips case-sensitive matching (remembered in `config.find.match_case`) and searches
     /// again.
-    pub fn toggle_match_case(&mut self, ui: &mut Ui, config: &mut Config) {
+    pub fn toggle_match_case(&mut self, config: &mut Config) {
         self.match_case = !self.match_case;
         config.find.match_case = self.match_case;
-        self.show_match_case(ui);
         // A new search with the new rule, on the next frame.
         self.query.clear();
     }
@@ -243,7 +127,6 @@ impl FindBar {
     /// The engine counted matches for the page.
     pub fn set_result(
         &mut self,
-        ui: &mut Ui,
         engine: &mut impl Engine,
         view: ViewId,
         (active, count, final_update): (u32, u32, bool),
@@ -257,81 +140,10 @@ impl FindBar {
             self.selected_first = true;
             self.step(engine, true);
         }
-        let text = match count {
+        self.count = match count {
             0 if final_update => tr("Not found").to_owned(),
             0 => return,
             _ => axion_i18n::tr_fmt!("{index} of {count}", index = active.max(1), count = count),
         };
-        ui.set_text(self.count, &text);
-    }
-
-    fn show_match_case(&self, ui: &mut Ui) {
-        if let Some(w) = ui.widget_mut(self.case_button) {
-            w.background = if self.match_case {
-                Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
-            } else {
-                Background::Surface(SurfaceLevel::Thin)
-            };
-        }
-    }
-}
-
-/// Below the address field, right-aligned with it, inside the window.
-fn target(anchor: Frame, window_width: f32, page_top: f32) -> Frame {
-    let right = anchor.origin.x + anchor.size.x;
-    let left =
-        (right - WIDTH).clamp(WINDOW_MARGIN, (window_width - WIDTH - WINDOW_MARGIN).max(WINDOW_MARGIN));
-    let top = (anchor.origin.y + anchor.size.y + GAP_BELOW_ANCHOR).max(page_top + PAGE_INSET);
-    Frame::new(left, top, WIDTH, HEIGHT)
-}
-
-fn button(ui: &mut Ui, parent: NodeId, action: ActionId) -> NodeId {
-    ui.add(
-        parent,
-        Widget::container()
-            .with_action(action)
-            .with_radius(CAPSULE)
-            .with_background(Background::Surface(SurfaceLevel::Thin)),
-        Style {
-            size: Size { width: length(BUTTON), height: length(BUTTON) },
-            flex_shrink: 0.0,
-            flex_direction: FlexDirection::Row,
-            justify_content: JustifyContent::CENTER,
-            align_items: AlignItems::CENTER,
-            ..Default::default()
-        },
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bar_stays_inside_the_window_below_the_field() {
-        let field = Frame::new(400.0, 16.0, 600.0, 36.0);
-        let t = target(field, 1440.0, 0.0);
-        assert_eq!(t.origin.x + t.size.x, 1000.0);
-        assert_eq!(t.origin.y, 16.0 + 36.0 + GAP_BELOW_ANCHOR);
-        // Under the tab strip and bookmarks bar when they push the page down.
-        assert_eq!(target(Frame::new(400.0, 16.0, 600.0, 36.0), 1440.0, 150.0).origin.y, 160.0);
-        // A narrow window: pushed in from the left edge.
-        let t = target(Frame::new(10.0, 16.0, 200.0, 36.0), 600.0, 0.0);
-        assert_eq!(t.origin.x, WINDOW_MARGIN);
-    }
-
-    #[test]
-    fn actions_round_trip() {
-        for action in [FindAction::Previous, FindAction::Next, FindAction::ToggleMatchCase, FindAction::Close]
-        {
-            let id = match action {
-                FindAction::Previous => PREVIOUS,
-                FindAction::Next => NEXT,
-                FindAction::ToggleMatchCase => MATCH_CASE,
-                FindAction::Close => CLOSE,
-            };
-            assert_eq!(FindBar::action(id), Some(action));
-        }
-        assert_eq!(FindBar::action(ActionId(ACTION_BASE + 4)), None);
     }
 }

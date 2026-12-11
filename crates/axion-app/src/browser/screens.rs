@@ -62,6 +62,7 @@ pub(crate) mod alerts;
 pub(crate) mod circuit;
 pub(crate) mod dialogs;
 pub(crate) mod downloads;
+pub(crate) mod find;
 pub(crate) mod group;
 pub(crate) mod history;
 pub(crate) mod lock;
@@ -104,6 +105,7 @@ pub(crate) enum Msg {
     Downloads(downloads::Msg),
     Overview(overview::Msg),
     Menu(menus::Msg),
+    Find(find::Msg),
     Circuit(circuit::Msg),
     Palette(palette::Msg),
     Account(account::Msg),
@@ -145,6 +147,7 @@ pub(crate) struct View {
     pub popovers: popovers::State,
     pub downloads: downloads::State,
     pub menus: menus::State,
+    pub find: find::State,
     pub circuit: circuit::State,
     pub palette: palette::State,
     pub account: account::State,
@@ -176,6 +179,7 @@ impl View {
             popovers: popovers::state(b),
             downloads: downloads::state(b),
             menus: menus::state(b),
+            find: find::state(b),
             circuit: circuit::state(b),
             palette: palette::state(b),
             account: account::state(b),
@@ -218,6 +222,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     account::view(ui, &mut view.account, &view.window);
     palette::view(ui, &mut view.palette, &view.window);
     circuit::view(ui, &view.circuit, &view.window);
+    find::view(ui, &mut view.find, &view.window);
     // Last: menus open over everything, sheets included.
     menus::view(ui, &view.menus, &view.window);
 }
@@ -353,6 +358,7 @@ impl Browser {
             self.group_after_kit(&view.group);
             self.account_after_kit(&view.account);
             self.palette_after_kit(&view.palette);
+            self.find_after_kit(&view.find);
             self.kit_view = Some(view);
             let typed = text != self.toolbar_ui.address;
             self.address_changed(text);
@@ -390,6 +396,7 @@ impl Browser {
             Msg::Popover(m) => self.popover_message(m),
             Msg::Downloads(m) => self.downloads_message(m),
             Msg::Menu(m) => self.menus_message(m),
+            Msg::Find(m) => self.find_message(m),
             Msg::Circuit(m) => self.circuit_message(m),
             Msg::Palette(m) => self.palette_message(m),
             Msg::Account(m) => self.account_message(m),
@@ -426,6 +433,14 @@ impl Browser {
                 continue;
             }
             if self.list_sheet_chord(&chord) {
+                continue;
+            }
+            if self.find.is_open()
+                && chord.modifiers == Default::default()
+                && let axion_config::Key::Named(name) = &chord.key
+                && (name == "Up" || name == "Down")
+            {
+                self.find.step(&mut self.engine, name == "Down");
                 continue;
             }
             if self.palette.is_open()
@@ -837,6 +852,7 @@ mod tests {
                 popovers: popovers::State::default(),
                 downloads: downloads::State::default(),
                 menus: menus::State::default(),
+                find: find::State::default(),
                 circuit: circuit::State::default(),
                 palette: palette::State::default(),
                 account: account::State::default(),

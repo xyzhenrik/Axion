@@ -993,7 +993,7 @@ impl Browser {
         let ext_popup_card = ExtensionPopupCard::build(&mut ui, chrome.bar_node());
         let permissions = permissions::PermissionsUi::build(store.as_ref());
         let toast = Toast::build(&mut ui, chrome.bar_node());
-        let find = FindBar::build(&mut ui, chrome.bar_node());
+        let find = FindBar::default();
         let palette = CommandPalette::default();
         let lock_screen = LockScreen::default();
         let mut settings = SettingsWindow::new();
@@ -3601,24 +3601,20 @@ impl Browser {
         if self.overview.is_open() {
             return;
         }
-        self.close_popover(PopoverKind::PageMenu);
-        let anchor = self.address_frame();
-        let width = self.logical_size().x;
-        let top = self.page_rect().origin.y;
-        self.find.open(&mut self.ui, &self.config, anchor, width, top, view);
-        let events = self.ui.focus(self.find.field());
-        self.handle_ui_events(events);
+        self.close_popovers();
+        self.find.open(&self.config, view);
+        self.find.update(&mut self.engine);
+        self.engine.set_focus(view, false);
+        self.kit_focus_after_build = Some(screens::find::FIELD.to_owned());
+        self.kit.invalidate();
     }
 
     fn close_find(&mut self) {
         if !self.find.is_open() {
             return;
         }
-        self.find.close(&mut self.ui, &mut self.engine);
-        if self.ui.focused() == Some(self.find.field()) {
-            let events = self.ui.blur();
-            self.handle_ui_events(events);
-        }
+        self.find.close(&mut self.engine);
+        self.kit.invalidate();
         // Typing goes back to the page.
         if self.ui.focused().is_none()
             && let Some(view) = self.active_view()
@@ -3633,26 +3629,14 @@ impl Browser {
                 self.find.step(&mut self.engine, action == FindAction::Next);
             }
             FindAction::ToggleMatchCase => {
-                self.find.toggle_match_case(&mut self.ui, &mut self.config);
+                self.find.toggle_match_case(&mut self.config);
+                self.find.update(&mut self.engine);
                 self.config_dirty_since.get_or_insert_with(Instant::now);
             }
             FindAction::Close => return self.close_find(),
         }
         // The buttons take the focus away from the field; typing goes on there.
-        self.refocus_find_field();
-    }
-
-    /// Puts the focus back into the find field, the caret at the end.
-    fn refocus_find_field(&mut self) {
-        let field = self.find.field();
-        if self.ui.focused() == Some(field) {
-            return;
-        }
-        let text = self.ui.field_text(field).unwrap_or_default().to_owned();
-        let events = self.ui.focus(field);
-        self.handle_ui_events(events);
-        let end = text.len();
-        self.ui.set_field_text_selecting(field, &text, end..end);
+        self.kit_focus_after_build = Some(screens::find::FIELD.to_owned());
     }
 
     // ---- files dragged in ----
@@ -4111,18 +4095,6 @@ impl Browser {
                 UiEvent::ValueChanged { node, value } if node == self.playlist_ui.page.volume() => {
                     self.playlist_set_volume(value);
                 }
-                UiEvent::Clicked { action, .. } if FindBar::action(action).is_some() => {
-                    if let Some(action) = FindBar::action(action) {
-                        self.find_action(action);
-                    }
-                }
-                UiEvent::Submitted { node, .. } if node == self.find.field() => {
-                    // Enter: the next match; Shift+Enter: the previous one. The field keeps
-                    // the focus.
-                    self.find.step(&mut self.engine, !self.modifiers.shift);
-                    self.refocus_find_field();
-                }
-                UiEvent::Cancelled { node } if node == self.find.field() => self.close_find(),
                 UiEvent::Cancelled { node } if node == self.chrome.panel_search_field() => {
                     // Escape clears the list's search.
                     self.ui.set_field_text(node, "");
@@ -4826,7 +4798,8 @@ impl Browser {
                     self.count_blocked(view, url);
                 }
                 EngineEvent::FindResult { view, active, count, final_update } => {
-                    self.find.set_result(&mut self.ui, &mut self.engine, view, (active, count, final_update));
+                    self.find.set_result(&mut self.engine, view, (active, count, final_update));
+                    self.kit.invalidate();
                 }
                 EngineEvent::MediaSniffed { view, url, mime, referer } => {
                     self.playlist_sniffed(view, url, mime, referer);
@@ -6849,15 +6822,6 @@ impl Browser {
             return false;
         }
 
-        if pressed
-            && self.ui.focused() == Some(self.find.field())
-            && let Some(Key::Named(name)) = input::key(event)
-            && (name == "Up" || name == "Down")
-        {
-            self.find.step(&mut self.engine, name == "Down");
-            return false;
-        }
-
         if self.start_field_tab(event) || self.start_key(event) {
             return false;
         }
@@ -7621,8 +7585,8 @@ impl Browser {
                 // next / previous match, the case toggle and closing it.
                 find if find.starts_with("find:") => {
                     self.open_find();
-                    let (_, events) = self.ui.handle(UiInput::Text(find["find:".len()..].to_owned()));
-                    self.handle_ui_events(events);
+                    self.find.set_text(&find["find:".len()..]);
+                    self.find.update(&mut self.engine);
                 }
                 "find-next" => self.find_action(FindAction::Next),
                 "find-previous" => self.find_action(FindAction::Previous),
@@ -8045,11 +8009,6 @@ impl Browser {
         self.sync_page_menu();
         self.dialogs_tick();
         self.ext_popup_tick();
-        let width = self.logical_size().x;
-        let address = self.address_frame();
-        let top = self.page_rect().origin.y;
-        self.find.follow(&mut self.ui, address, width, top);
-        self.find.update(&mut self.ui, &mut self.engine);
         self.onboarding.update(&mut self.ui, &self.config);
 
         let address = self.address_frame();
