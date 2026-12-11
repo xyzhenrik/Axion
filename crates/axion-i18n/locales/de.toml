@@ -15,6 +15,7 @@
 
 # crates/axion-app/src/avatars.rs
 "Profile Photo" = "Profilfoto"
+"Profile" = "Profil"
 
 # crates/axion-app/src/browser.rs
 "Account Settings…" = "Account-Einstellungen…"

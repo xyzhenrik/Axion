@@ -859,6 +859,15 @@ pub struct Layout {
     pub hide_single_tab_bar: bool,
     /// A home button (opens `general.homepage`) next to back and forward.
     pub home_button: bool,
+    /// The profile button after the sidebar capsule (Safari's profile menu: the account's
+    /// avatar, its name and a chevron; it opens the account menu). Off: it shows only while
+    /// more than one account exists.
+    pub show_profile_button: bool,
+    /// The profile button's avatar (pt).
+    pub profile_avatar_size: f32,
+    /// The widest the profile button's name gets (pt); longer names are cut. The name is the
+    /// first thing to go when the toolbar is narrow.
+    pub profile_name_max_width: f32,
     /// Toolbar buttons hidden from their right-click menu ("Hide Button"): any of `share`,
     /// `new_tab`, `extensions`, `downloads`. "Show Hidden Buttons" empties the list.
     pub hidden_toolbar_buttons: Vec<String>,
@@ -939,6 +948,9 @@ impl Default for Layout {
             tab_bar: TabBarStyle::Separate,
             hide_single_tab_bar: true,
             home_button: false,
+            show_profile_button: true,
+            profile_avatar_size: 26.0,
+            profile_name_max_width: 120.0,
             hidden_toolbar_buttons: Vec::new(),
             fullscreen_reveal_chrome: true,
             fullscreen_reveal_delay: 0.35,

@@ -221,7 +221,7 @@ impl State {
 }
 
 /// The id a texture is registered under with the kit's compositor (`Prim::Image`).
-fn image_id(view: &wgpu::TextureView) -> u64 {
+pub(crate) fn image_id(view: &wgpu::TextureView) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     view.hash(&mut h);
     h.finish()

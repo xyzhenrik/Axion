@@ -21,7 +21,7 @@ use axion_compositor::Rect as Frame;
 use axion_config::{Action, Color, Config, TabBarStyle};
 use axion_i18n::{tr, tr_n};
 use axion_kit::controls::editor;
-use axion_kit::{ColorRole, Icon, Ink, KeyId, Sense, TextRole, Ui};
+use axion_kit::{Align, ColorRole, Icon, Ink, KeyId, Level, PaintOp, Sense, TextRole, Ui, Weight, rgba};
 use glam::Vec2;
 
 use super::tab_bar;
@@ -67,6 +67,8 @@ pub(crate) enum Msg {
     AddressMenu,
     /// The edited field's "Paste and Go".
     PasteAndGo,
+    /// The profile button (or its "»" entry): the account menu.
+    Profile,
 }
 
 /// The browser's toolbar state that is not the chrome's layout (what the indicators show, the
@@ -135,6 +137,18 @@ pub(crate) struct Address {
     pub selected: Option<usize>,
 }
 
+/// The profile button's account (Safari's profile menu: avatar, name, chevron).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Profile {
+    pub name: String,
+    pub initials: String,
+    pub color: Color,
+    /// The profile picture's kit image id (the initials show without).
+    pub picture: Option<u64>,
+    /// The name's width (pt, cut at `layout.profile_name_max_width`), measured by [`view`].
+    pub name_w: f32,
+}
+
 /// A tab group in the chevron's menu.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Group {
@@ -171,6 +185,8 @@ pub(crate) struct State {
     pub current_set: Option<u32>,
     pub can_group: bool,
     pub metrics: Metrics,
+    /// The profile button, while it is shown.
+    pub profile: Option<Profile>,
 }
 
 /// The toolbar's geometry (pt), from `[layout]`.
@@ -188,6 +204,10 @@ pub(crate) struct Metrics {
     pub lights_margin: f32,
     pub address_max: f32,
     pub address_min: f32,
+    /// The profile button: avatar size, the widest the name gets, the capsule's height.
+    pub profile_avatar: f32,
+    pub profile_name_max: f32,
+    pub capsule_height: f32,
 }
 
 pub(crate) fn state(b: &Browser) -> State {
@@ -196,6 +216,17 @@ pub(crate) fn state(b: &Browser) -> State {
     let mut s = State::new(&b.chrome, &b.ui, &b.config, history);
     let t = &b.toolbar_ui;
     s.shield_active = t.shield_active;
+    let multiple = b.accounts.all().len() > 1;
+    if !s.bare && (b.config.layout.show_profile_button || multiple) {
+        let look = b.chrome.account_look();
+        s.profile = Some(Profile {
+            name: look.name.clone(),
+            initials: look.initials.clone(),
+            color: look.color,
+            picture: look.picture.as_ref().map(|(view, _)| super::sidebar::image_id(view)),
+            name_w: 0.0,
+        });
+    }
     s.extensions = t.extensions && !hidden(&b.config, ToolbarButton::Extensions);
     s.downloads = t.downloads.filter(|_| !hidden(&b.config, ToolbarButton::Downloads));
     s.tab_count = b.tabs.set_tabs(None).len();
@@ -277,6 +308,9 @@ impl State {
                 lights_margin: layout.traffic_light_margin,
                 address_max: layout.address_max_width,
                 address_min: layout.address_min_width,
+                profile_avatar: layout.profile_avatar_size,
+                profile_name_max: layout.profile_name_max_width,
+                capsule_height: layout.capsule_height,
             },
             ..Self::default()
         }
@@ -287,6 +321,10 @@ impl State {
 /// the order they go.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Overflow {
+    /// The profile button lost its name (the first thing to go).
+    pub profile_name: bool,
+    /// The profile button moved into the menu (the last).
+    pub profile: bool,
     pub extensions: bool,
     pub share: bool,
     pub new_tab: bool,
@@ -294,7 +332,7 @@ pub(crate) struct Overflow {
 
 impl Overflow {
     fn any(self) -> bool {
-        self.extensions || self.share || self.new_tab
+        self.profile || self.extensions || self.share || self.new_tab
     }
 }
 
@@ -315,11 +353,26 @@ pub(crate) struct Plan {
 }
 
 impl State {
-    fn left_width(&self) -> f32 {
+    /// The profile button's width (pt) with or without its name (the name's room is
+    /// `profile.name_w`, at most `profile_name_max`).
+    fn profile_width(&self, with_name: bool) -> f32 {
+        let (Some(p), m) = (&self.profile, &self.metrics) else { return 0.0 };
+        let pad = 0.5 * (m.capsule_height - m.profile_avatar).max(0.0);
+        let mut w = 2.0 * pad + m.profile_avatar + pad + 0.5 * m.profile_avatar;
+        if with_name && p.name_w > 0.0 {
+            w += pad + p.name_w.min(m.profile_name_max);
+        }
+        w
+    }
+
+    fn left_width(&self, overflow: Overflow) -> f32 {
         let m = &self.metrics;
         let mut x = if self.lights { m.lights_lead + m.lights_width + m.lights_margin } else { m.inset };
         if self.sidebar_toggle {
             x += 2.0 * m.cell + m.gap;
+        }
+        if self.profile.is_some() && !overflow.profile {
+            x += self.profile_width(!overflow.profile_name) + m.gap;
         }
         if self.back {
             let cells = 1 + usize::from(self.forward) + usize::from(self.home);
@@ -366,14 +419,17 @@ impl State {
     /// slot's left edge).
     pub(crate) fn plan(&self, width: f32, centre: f32) -> Plan {
         let m = &self.metrics;
-        let left = self.left_width();
         let mut overflow = Overflow::default();
+        // The profile's name goes first, then the right-hand buttons, the profile button last.
+        let name = Overflow { profile_name: true, ..overflow };
         let steps = [
-            Overflow { extensions: true, ..overflow },
-            Overflow { extensions: true, share: true, ..overflow },
-            Overflow { extensions: true, share: true, new_tab: true },
+            name,
+            Overflow { extensions: true, ..name },
+            Overflow { extensions: true, share: true, ..name },
+            Overflow { extensions: true, share: true, new_tab: true, ..name },
+            Overflow { profile: true, extensions: true, share: true, new_tab: true, profile_name: true },
         ];
-        let room = |o: Overflow| width - self.right_width(o) - left;
+        let room = |o: Overflow| width - self.right_width(o) - self.left_width(o);
         let wanted = if self.compact { 2.0 * m.address_min } else { m.address_min };
         for step in steps {
             if self.bare || room(overflow) >= wanted {
@@ -381,6 +437,7 @@ impl State {
             }
             overflow = step;
         }
+        let left = self.left_width(overflow);
         let right = width - self.right_width(overflow);
         let (field_x, field_w) = if self.compact {
             (left, (right - left).max(0.0))
@@ -408,6 +465,10 @@ pub(crate) fn centred(left: f32, right: f32, centre: f32, max: f32, min: f32) ->
 
 pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State, window: &WindowView) {
     let Some(slot) = s.slot else { return };
+    if let Some(p) = &mut s.profile {
+        let max = s.metrics.profile_name_max;
+        p.name_w = ui.measure_text(&p.name, TextRole::Chrome, false, None)[0].ceil().min(max);
+    }
     // The centre line: the window's, or beside a docked sidebar the content area's (Safari).
     let centre = slot.size.x / 2.0;
     let plan = s.plan(slot.size.x, centre);
@@ -428,6 +489,10 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
             if s.sidebar_toggle {
                 sidebar_group(ui, s);
                 ui.element("sidebar-gap").width(m.gap).height(0.0);
+            }
+            if let Some(p) = s.profile.as_ref().filter(|_| !plan.overflow.profile) {
+                profile_button(ui, p, &m, !plan.overflow.profile_name);
+                ui.element("profile-gap").width(m.gap).height(0.0);
             }
             if s.back {
                 ui.glass_group("nav", |ui| {
@@ -530,6 +595,65 @@ fn sidebar_group(ui: &mut Ui<ScreenMsg>, s: &State) {
     });
 }
 
+/// The profile button: a glass capsule [avatar, name, chevron] that opens the account menu
+/// (Safari's profile button). Without `with_name` only the avatar and the chevron show.
+fn profile_button(ui: &mut Ui<ScreenMsg>, p: &Profile, m: &Metrics, with_name: bool) {
+    let size = m.profile_avatar;
+    let pad = 0.5 * (m.capsule_height - size).max(0.0);
+    let name_w = if with_name && p.name_w > 0.0 { Some(p.name_w.min(m.profile_name_max)) } else { None };
+    ui.element("profile")
+        .horizontal()
+        .align(Align::Center)
+        .padding_x(pad)
+        .gap(pad)
+        .height(m.capsule_height)
+        .shrink(0.0)
+        .glass(Level::CHROME)
+        .capsule()
+        .bounce()
+        .sense(Sense::CLICK | Sense::FOCUS)
+        .tooltip(tr("Profile"))
+        .on_click(ScreenMsg::Toolbar(Msg::Profile))
+        .children(|ui| {
+            let mut avatar = ui.element("avatar").width(size).height(size).shrink(0.0).circle();
+            let node = avatar.node();
+            let ui = avatar.ui();
+            match p.picture {
+                Some(id) => ui.paint(node, PaintOp::Image { id, opacity: 1.0 }),
+                None => {
+                    ui.paint(node, PaintOp::Fill { color: Ink::Rgba(rgba(p.color)), inset: 0.0 });
+                    ui.with_parent(node, |ui| {
+                        ui.row("initials", |ui| {
+                            ui.label(&p.initials)
+                                .text_role(TextRole::Subheadline)
+                                .emphasized()
+                                .color(ColorRole::OnAccent);
+                        })
+                        .width(size)
+                        .height(size)
+                        .align(Align::Center)
+                        .justify(axion_kit::Justify::Center);
+                    });
+                }
+            }
+            if let Some(w) = name_w {
+                ui.label(&p.name).text_role(TextRole::Chrome).width(w).clip();
+            }
+            let side = 0.5 * size;
+            let mut chevron = ui.element("chevron").width(side).height(side).shrink(0.0);
+            let node = chevron.node();
+            chevron.ui().paint(
+                node,
+                PaintOp::Icon {
+                    icon: Icon::ChevronDown,
+                    weight: Weight::Bold,
+                    size: side,
+                    color: ColorRole::SecondaryLabel.into(),
+                },
+            );
+        });
+}
+
 /// [Downloads · Share · New Tab · Tab Overview] (locked: the overview only).
 fn right_capsule(ui: &mut Ui<ScreenMsg>, s: &State, overflow: Overflow) {
     if s.playlist_page {
@@ -568,6 +692,11 @@ fn overflow_menu(ui: &mut Ui<ScreenMsg>, s: &State, overflow: Overflow) {
     let r =
         ui.toolbar_button("overflow", Icon::ChevronDoubleRight).tooltip(tr("More Toolbar Items")).response();
     ui.menu_for("overflow-menu", &r, |m| {
+        if overflow.profile
+            && let Some(p) = &s.profile
+        {
+            m.item(&p.name).on_click(ScreenMsg::Toolbar(Msg::Profile));
+        }
         if overflow.extensions && s.extensions {
             m.item(tr("Extensions")).on_click(ScreenMsg::Toolbar(Msg::Extensions));
         }
@@ -826,6 +955,14 @@ impl Browser {
                 {
                     self.open_address_menu(active);
                 }
+            }
+            Msg::Profile => {
+                // The menu rises from the button, or from "»" while the button is in there.
+                let anchor = self
+                    .kit_frame_of("toolbar/content/profile")
+                    .unwrap_or_else(|| self.toolbar_frame("overflow"));
+                self.chrome.set_account_frame(anchor);
+                self.toggle_account_menu();
             }
             Msg::PasteAndGo => {
                 let text = self.clipboard.as_mut().and_then(|c| c.get_text().ok());
@@ -1147,9 +1284,46 @@ mod tests {
                 lights_margin: 14.0,
                 address_max: 640.0,
                 address_min: 200.0,
+                profile_avatar: 24.0,
+                profile_name_max: 100.0,
+                capsule_height: 36.0,
             },
             ..State::default()
         }
+    }
+
+    fn with_profile(name_w: f32) -> State {
+        State {
+            profile: Some(Profile {
+                name: "School".into(),
+                initials: "S".into(),
+                color: Color::rgb(0x34C759),
+                picture: None,
+                name_w,
+            }),
+            ..state(false)
+        }
+    }
+
+    #[test]
+    fn the_profile_button_takes_room_before_the_back_buttons() {
+        let plain = state(false).plan(1440.0, 720.0);
+        let s = with_profile(60.0);
+        let plan = s.plan(1440.0, 720.0);
+        // Padding 6 both sides, avatar 24, chevron 12, gaps 6, name 60, plus the capsule gap.
+        assert_eq!(plan.left - plain.left, 6.0 + 24.0 + 6.0 + 12.0 + 6.0 + 6.0 + 60.0 + 8.0);
+        assert_eq!(plan.overflow, Overflow::default());
+    }
+
+    #[test]
+    fn narrow_windows_drop_the_profile_name_first_and_its_button_last() {
+        let s = with_profile(60.0);
+        let first = |w: f32| s.plan(w, w / 2.0).overflow;
+        let narrow = (700..1440).rev().find(|w| first(*w as f32).profile_name).expect("the name goes");
+        let o = first(narrow as f32);
+        assert!(!o.extensions && !o.profile, "only the name went at {narrow}: {o:?}");
+        let tiny = s.plan(560.0, 280.0);
+        assert!(tiny.overflow.profile && tiny.overflow.new_tab, "{:?}", tiny.overflow);
     }
 
     #[test]
