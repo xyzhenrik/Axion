@@ -272,7 +272,7 @@ impl Browser {
 
     /// Shows the shown tab's oldest waiting request in the prompt, or closes it.
     pub(super) fn sync_permission_prompt(&mut self) {
-        let view = self.active_view().filter(|_| !self.is_locked() && !self.settings.is_open());
+        let view = self.active_view().filter(|_| !self.is_locked());
         let request = self.permissions.model.next_for(view).cloned();
         match request {
             Some(request) if self.permissions.prompt.shown() != Some((request.view, request.id)) => {

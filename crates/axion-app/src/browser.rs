@@ -2042,9 +2042,6 @@ impl Browser {
 
     fn open_add_account(&mut self) {
         self.account_menu.close(&mut self.ui);
-        if self.settings.is_open() {
-            self.close_settings();
-        }
         if let Some(view) = self.active_view() {
             self.engine.set_focus(view, false);
         }
@@ -2494,9 +2491,6 @@ impl Browser {
     }
 
     fn open_passwords(&mut self) {
-        if self.settings.is_open() {
-            self.close_settings();
-        }
         self.close_popover(PopoverKind::Shields);
         let window = self.logical_size();
         let outcome = self.passwords.open(&mut self.ui, &self.config, window);
@@ -3886,9 +3880,6 @@ impl Browser {
         self.permissions.capture.close(&mut self.ui);
         self.end_address_editing();
         self.passwords.hide_prompt(None, false);
-        if self.settings.is_open() {
-            self.close_settings();
-        }
         if self.passwords.is_open() {
             self.close_passwords();
         }
@@ -5392,7 +5383,6 @@ impl Browser {
             || self.find.is_open()
             || self.palette.is_open()
             || self.overview.is_open()
-            || self.settings.is_open()
             || self.passwords.is_open()
             || self.any_list_sheet_open()
             || self.add_account.is_open()
@@ -5400,7 +5390,6 @@ impl Browser {
             || self.dialogs.is_open()
             || self.onboarding.is_open()
             || self.update_alert.is_open()
-            || (self.updater.phase() == Phase::Running && self.settings.is_open())
             || self.print_dialog.is_open()
             || self.shot.is_active()
             || self.lock_screen.is_alert_open()
@@ -5748,9 +5737,6 @@ impl Browser {
     /// The available release's page in a new tab.
     fn open_release_page(&mut self) {
         let Some(url) = self.updater.release_page() else { return };
-        if self.settings.is_open() {
-            self.close_settings();
-        }
         if let Err(e) = self.open_tab(&url, true) {
             tracing::error!("opening the release page failed: {e:#}");
         }
@@ -6996,16 +6982,7 @@ impl Browser {
             return false;
         }
         if pressed
-            && self.settings.is_open()
-            && self.ui.focused().is_none()
-            && input::key(event) == Some(Key::Named("Escape".into()))
-        {
-            self.close_settings();
-            return false;
-        }
-        if pressed
             && self.playlist_open()
-            && !self.settings.is_open()
             && self.ui.focused().is_none()
             && input::key(event) == Some(Key::Named("Escape".into()))
             && self.playlist_escape()

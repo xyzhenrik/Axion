@@ -24,8 +24,8 @@ impl Browser {
             let url = sheet.item_url(i).unwrap_or_default().to_owned();
             return Some(MenuTarget::Row { list: ListKind::History, index: i, url });
         }
-        if self.settings.is_open() {
-            return self.settings.setting_at(&self.ui, p).map(MenuTarget::Setting);
+        if let Some(setting) = self.settings.setting_at(&self.ui, p) {
+            return Some(MenuTarget::Setting(setting));
         }
         if self.passwords.is_open() || self.overview.is_open() {
             return None;

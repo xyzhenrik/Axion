@@ -1255,6 +1255,42 @@ mod tests {
         ui
     }
 
+    /// Clicks the widget whose path ends with `suffix` (building a frame for the press and
+    /// one for the release).
+    fn click(ui: &mut Ui<Msg>, suffix: &str, shell: &mut Shell, config: &mut Config, data: &SettingsData) {
+        let path = ui.key_paths().into_iter().find(|p| p.ends_with(suffix));
+        let path = path.unwrap_or_else(|| panic!("no {suffix} in {:?}", ui.key_paths()));
+        let rect = ui.rect_of(Ui::<Msg>::key_for(&path)).expect("laid out");
+        let colors = WindowButtonColors::default();
+        let mut time = 0.1;
+        for pressed in [true, false] {
+            ui.push_input(InputEvent::PointerMoved(rect.center()));
+            ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed });
+            let info = FrameInfo { viewport: [860.0, 640.0], scale: 1.0, time };
+            ui.frame(info, |ui| screen(ui, shell, config, data, None, true, colors));
+            time += 0.1;
+        }
+    }
+
+    #[test]
+    fn a_sidebar_click_shows_the_pane_and_a_switch_writes_the_config() {
+        let mut config = Config::default();
+        let data = SettingsData::default();
+        let mut shell = Shell::new();
+        let mut ui = build(&mut shell, &mut config, &data);
+        click(&mut ui, "/items/viewport/content/group-0/tabs", &mut shell, &mut config, &data);
+        assert_eq!(shell.pane, PaneId::Tabs);
+        shell.select(PaneId::General);
+        let colors = WindowButtonColors::default();
+        let info = FrameInfo { viewport: [860.0, 640.0], scale: 1.0, time: 1.0 };
+        ui.frame(info, |ui| screen(ui, &mut shell, &mut config, &data, None, true, colors));
+        let before = config.downloads.ask_where_to_save;
+        let _ = ui.take_changed();
+        click(&mut ui, "downloads.ask_where_to_save/controls/switch", &mut shell, &mut config, &data);
+        assert_eq!(config.downloads.ask_where_to_save, !before);
+        assert!(ui.take_changed(), "a change makes the browser apply and save");
+    }
+
     #[test]
     fn every_pane_builds_and_is_reachable_from_the_sidebar() {
         let mut config = Config::default();

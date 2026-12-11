@@ -870,8 +870,9 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
         }),
         Control::Custom(draw) => {
             if label.is_empty() {
-                // Whole rows of its own.
-                ui.column(s.key, |ui| draw(ui, ctx)).fill_width();
+                // Whole rows of its own, right in the box (so separators run between them); their
+                // keys must not clash with the section's other rows.
+                draw(ui, ctx);
                 return;
             }
             ui.form_row(s.key, label, |ui| draw(ui, ctx))

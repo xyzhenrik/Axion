@@ -72,8 +72,7 @@ impl Browser {
 
     /// Something big is on screen (a sheet, the overview): the pill waits.
     fn restart_pill_hidden(&self) -> bool {
-        self.settings.is_open()
-            || self.passwords.is_open()
+        self.passwords.is_open()
             || self.any_list_sheet_open()
             || self.overview.is_open()
             || self.onboarding.is_open()
