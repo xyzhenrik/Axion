@@ -209,6 +209,7 @@ fn language(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
         && let Some(&language) = UiLanguage::ALL.get(i)
     {
         ctx.config.general.language = language;
+        ui.mark_changed();
     }
 }
 

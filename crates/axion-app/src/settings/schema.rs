@@ -783,16 +783,17 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
         Control::Switch(bind) => {
             let mut on = (bind.get)(ctx.config);
             let before = on;
-            let row = ui.form_switch(s.key, label, &mut on);
+            let mut row = ui.form_switch(s.key, label, &mut on);
             if on != before {
                 (bind.set)(ctx.config, on);
+                row.ui().mark_changed();
             }
             row
         }
         Control::Slider { bind, range, step, ticks, value } => {
             let mut v = (bind.get)(ctx.config);
             let before = v;
-            let row = ui.form_row(s.key, label, |ui| {
+            let mut row = ui.form_row(s.key, label, |ui| {
                 ui.label(&value(v)).secondary();
                 let mut slider = ui.slider("slider", &mut v, range.clone()).step(*step).width(field_width);
                 if *ticks > 0 {
@@ -802,6 +803,7 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
             });
             if v != before {
                 (bind.set)(ctx.config, v);
+                row.ui().mark_changed();
             }
             row
         }
@@ -810,18 +812,19 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
             // A value that is none of the options shows the first one until one is picked.
             let shown = choice.get(ctx.config).unwrap_or(0);
             let mut i = shown;
-            let row = ui.form_row(s.key, label, |ui| {
+            let mut row = ui.form_row(s.key, label, |ui| {
                 ui.popup("popup", &mut i, &labels);
             });
             if i != shown {
                 choice.set(ctx.config, i);
+                row.ui().mark_changed();
             }
             row
         }
         Control::Pictures(choice, size) => {
             let before = choice.get(ctx.config);
             let mut i = before.unwrap_or(usize::MAX);
-            let row = ui.form_row(s.key, label, |ui| {
+            let mut row = ui.form_row(s.key, label, |ui| {
                 let mut picker = ui.picture_picker("pictures", &mut i).picture_size(*size);
                 for (n, o) in choice.options.iter().enumerate() {
                     let picture = o.picture.unwrap_or(Picture::Glyph(Icon::Settings));
@@ -831,13 +834,14 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
             });
             if Some(i) != before && i != usize::MAX {
                 choice.set(ctx.config, i);
+                row.ui().mark_changed();
             }
             row.align_top()
         }
         Control::Dots(choice) => {
             let before = choice.get(ctx.config);
             let mut i = before.unwrap_or(usize::MAX);
-            let row = ui.form_row(s.key, label, |ui| {
+            let mut row = ui.form_row(s.key, label, |ui| {
                 let mut dots = ui.accent_dots("dots", &mut i);
                 for (n, o) in choice.options.iter().enumerate() {
                     let swatch = o.swatch.unwrap_or(Swatch::Hue(Hue::Graphite));
@@ -847,13 +851,14 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
             });
             if Some(i) != before && i != usize::MAX {
                 choice.set(ctx.config, i);
+                row.ui().mark_changed();
             }
             row.align_top()
         }
         Control::Text { bind, placeholder } => {
             let mut text = (bind.get)(ctx.config);
             let before = text.clone();
-            let row = ui.form_row(s.key, label, |ui| {
+            let mut row = ui.form_row(s.key, label, |ui| {
                 let mut field = ui.text_field("field", &mut text).width(field_width);
                 if !placeholder.is_empty() {
                     field = field.placeholder(tr(placeholder));
@@ -862,6 +867,7 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
             });
             if text != before {
                 (bind.set)(ctx.config, text);
+                row.ui().mark_changed();
             }
             row
         }

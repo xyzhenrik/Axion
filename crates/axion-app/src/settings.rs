@@ -595,6 +595,11 @@ impl Shell {
         self.at = self.history.len() - 1;
     }
 
+    /// Whether Back (-1) or Forward (1) leads somewhere.
+    fn can_go(&self, step: isize) -> bool {
+        self.at.checked_add_signed(step).is_some_and(|a| a < self.history.len())
+    }
+
     fn go(&mut self, step: isize) {
         let Some(at) = self.at.checked_add_signed(step).filter(|&a| a < self.history.len()) else { return };
         self.at = at;
@@ -1039,6 +1044,10 @@ impl SettingsWindow {
                 return outcomes;
             }
         }
+        // Idle: no GPU work at all.
+        if !wanted && !v.stale {
+            return outcomes;
+        }
         let list = v.ui.draw_list();
         let params = glass_params(v.ui.theme(), list.scale);
         let frame = KitFrame { list, pages: &[], pages_changed: false, glass: Some(&params) };
@@ -1207,12 +1216,11 @@ fn screen(
     })
     .trailing(|ui| {
         let pane = schema::get(shell.pane);
+        let (back, forward) = (shell.can_go(-1), shell.can_go(1));
         ui.row("toolbar", |ui| {
             ui.glass_group("nav", |ui| {
-                ui.toolbar_button("back", Icon::ChevronLeft).enabled(shell.at > 0).on_click(Msg::Back);
-                ui.toolbar_button("forward", Icon::ChevronRight)
-                    .enabled(shell.at + 1 < shell.history.len())
-                    .on_click(Msg::Forward);
+                ui.toolbar_button("back", Icon::ChevronLeft).enabled(back).on_click(Msg::Back);
+                ui.toolbar_button("forward", Icon::ChevronRight).enabled(forward).on_click(Msg::Forward);
             })
             .dividers();
             let title = if searching { tr("Search Results") } else { tr(pane.title) };
