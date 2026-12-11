@@ -86,9 +86,6 @@ impl<M> Widget<M> for Switch<'_, M> {
         if state.is_new() {
             state.value.set(f32::from(u8::from(*self.value)));
         }
-        if !held {
-            state.slots[DRAGGING] = 0.0;
-        }
         let mut on = *self.value;
         let events = &response.events;
         if events.pressed {
@@ -100,11 +97,12 @@ impl<M> Widget<M> for Switch<'_, M> {
             let pos = (state.slots[DRAG_FROM] + (drag.pos[0] - drag.start[0]) / travel).clamp(0.0, 1.0);
             state.value.set(pos);
             state.slots[DRAGGING] = 1.0;
-            if drag.released {
-                // Past `drag_tracking` of the way towards the other side flips it.
-                on = if on { pos > 1.0 - tokens.drag_tracking } else { pos >= tokens.drag_tracking };
-                state.slots[DRAGGING] = 0.0;
-            }
+        }
+        if state.slots[DRAGGING] > 0.0 && (events.released || !held) {
+            // Past `drag_tracking` of the way towards the other side flips it.
+            let pos = state.value.value();
+            on = if on { pos > 1.0 - tokens.drag_tracking } else { pos >= tokens.drag_tracking };
+            state.slots[DRAGGING] = 0.0;
         }
         let dragging = state.slots[DRAGGING] > 0.0;
         if response.clicked() {
@@ -225,7 +223,12 @@ impl Knob {
     pub fn build<M>(self, ui: &mut Ui<M>, parent: NodeId) {
         let level = knob_level(ui, parent).filter(|_| ui.theme().liquid());
         let glass = level.map_or(0.0, |_| self.lift.clamp(0.0, 1.0));
-        let knob_color = rgba(ui.theme().theme.colors.switch_knob);
+        // Opaque, so the track never shows through (the dark knob is white at 85 %): the knob
+        // colour over the window background.
+        let [r, g, b, a] = rgba(ui.theme().theme.colors.switch_knob);
+        let under = rgba(ui.theme().theme.colors.window_background);
+        let knob_color =
+            [r * a + under[0] * (1.0 - a), g * a + under[1] * (1.0 - a), b * a + under[2] * (1.0 - a), 1.0];
         ui.with_parent(parent, |ui| {
             let knob = self.place(ui, &"knob");
             ui.node_mut(knob).opacity = 1.0 - glass;
@@ -242,7 +245,7 @@ impl Knob {
             {
                 let lens = self.place(ui, &"knob-glass");
                 let mut spec = GlassSpec::new(level);
-                spec.variant = axion_glass::Variant::Clear;
+                spec.variant = axion_glass::Variant::Regular;
                 let n = ui.node_mut(lens);
                 n.glass = Some(spec);
                 n.opacity = glass;
