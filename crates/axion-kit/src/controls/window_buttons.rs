@@ -15,7 +15,7 @@
 //! - Discs of `layout.traffic_light_size` (14) at a pitch of size + `traffic_light_gap` (23).
 //! - Pointing anywhere at the group shows all three glyphs (×, −, the zoom arrows; the
 //!   arrows turn inwards in fullscreen). Holding Option (Alt) turns zoom into +.
-//! - Pressing darkens a disc (`controls.window_buttons.press_darken`). An inactive window shows
+//! - An inactive window shows
 //!   grey discs (`theme.*.window_button_inactive`) until the pointer is over them.
 //! - `.look(WindowButtonStyle::MacFlat)` drops Golden Gate's depth (Tahoe's flat discs);
 //!   `WindowButtonStyle::Adwaita` draws GNOME-like grey round buttons with the glyphs always shown.
@@ -181,7 +181,7 @@ impl<M> Widget<M> for WindowButtons<M> {
             (layout.traffic_light_gap, layout.traffic_light_ring, layout.traffic_light_glyph);
         let center = [layout.traffic_light_center_x, layout.traffic_light_center_y];
         let inactive = rgba(theme.theme.colors.window_button_inactive);
-        let washes = (theme.theme.controls.toolbar.hover_fill, theme.theme.controls.toolbar.press_fill);
+        let press_wash = theme.theme.controls.toolbar.hover_fill;
 
         let style = ui.style_mut(node);
         style.flex_direction = FlexDirection::Row;
@@ -234,7 +234,7 @@ impl<M> Widget<M> for WindowButtons<M> {
 
             if adwaita {
                 ui.paint(disc, PaintOp::Fill { color: ColorRole::Fill2.into(), inset: 0.0 });
-                wash(ui, disc, state, washes.0, washes.1);
+                wash(ui, disc, state, press_wash);
                 let color = Ink::from(ColorRole::Label);
                 ui.with_parent(disc, |ui| {
                     let g = ui.add_auto_node("glyph");
@@ -253,7 +253,6 @@ impl<M> Widget<M> for WindowButtons<M> {
             let base = mix(inactive, hue, lit);
             let black = [0.0, 0.0, 0.0, base[3]];
             let white = [1.0, 1.0, 1.0, base[3]];
-            let base = mix(base, black, tokens.press_darken * state.press.clamp(0.0, 1.0));
             let rim = mix(base, black, tokens.rim_darken);
             let depth = if self.look == WindowButtonStyle::Mac { tokens.depth } else { 0.0 };
             let face_side = (diameter - 2.0 * ring).max(0.0);
@@ -360,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    fn clicks_send_their_message_and_press_darkens() {
+    fn clicks_send_their_message() {
         let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
         ui.frame(info(0.0), lights);
         let rim = |ui: &Ui<Msg>| {
@@ -369,13 +368,11 @@ mod tests {
                 _ => None,
             })
         };
-        let rest = rim(&ui).expect("disc");
         ui.push_input(InputEvent::PointerMoved([25.0, 26.0]));
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
         ui.frame(info(0.1), lights);
         ui.frame(info(0.3), lights);
-        let pressed = rim(&ui).expect("disc");
-        assert!(pressed[0] < rest[0], "{rest:?} {pressed:?}");
+        assert!(rim(&ui).is_some(), "disc");
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
         ui.frame(info(0.35), lights);
         ui.push_input(InputEvent::PointerMoved([71.0, 26.0]));

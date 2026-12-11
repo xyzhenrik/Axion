@@ -254,7 +254,7 @@ impl<M> Widget<M> for AlertButton<'_> {
         } else {
             ui.paint(node, PaintOp::Fill { color: ColorRole::Fill2.into(), inset: 0.0 });
             let t = ui.theme().theme.controls.toolbar.clone();
-            wash(ui, node, state, t.hover_fill, t.press_fill);
+            wash(ui, node, state, t.hover_fill);
             if self.destructive { ColorRole::Destructive } else { ColorRole::Label }
         };
         let text = self.text;

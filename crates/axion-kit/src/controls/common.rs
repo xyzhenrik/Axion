@@ -57,13 +57,15 @@ pub fn center<M>(ui: &mut Ui<M>, node: NodeId) {
 }
 
 /// Hover (and, in Flat mode, press) feedback of an untinted glass button, through the glass tint
-/// (`controls.buttons.glass_hover_tint`): never a fill behind glass. Call after `.glass(..)`.
+/// (`controls.toolbar.hover_fill`, the same for hover and press): never a fill behind glass.
+/// Call after `.glass(..)`.
 pub fn glass_feedback<M>(ui: &mut Ui<M>, node: NodeId, state: Interaction) {
     let theme = ui.theme();
-    let mut amount = theme.theme.controls.buttons.glass_hover_tint * state.hover;
+    let mut level = state.hover;
     if !theme.liquid() {
-        amount += theme.theme.controls.toolbar.press_fill * state.press.clamp(0.0, 1.0);
+        level = level.max(state.press.clamp(0.0, 1.0));
     }
+    let amount = theme.theme.controls.toolbar.hover_fill * level;
     if amount > 0.0
         && let Some(glass) = &mut ui.node_mut(node).glass
     {
@@ -71,15 +73,13 @@ pub fn glass_feedback<M>(ui: &mut Ui<M>, node: NodeId, state: Interaction) {
     }
 }
 
-/// The colour of a prominent (accent or destructive) surface: lighter while hovered, darker
-/// while pressed (`controls.buttons`).
+/// The colour of a prominent (accent or destructive) surface: lighter while hovered (and pressed) (`controls.buttons`).
 pub fn prominent_color<M>(ui: &Ui<M>, role: ColorRole, state: Interaction) -> Ink {
     let theme = ui.theme();
     let buttons = &theme.theme.controls.buttons;
     let [r, g, b, a] = theme.color(role);
     let lighter = mix([r, g, b, a], [1.0, 1.0, 1.0, a], buttons.prominent_hover_lighten * state.hover);
-    let press = buttons.prominent_press_darken * state.press.clamp(0.0, 1.0);
-    Ink::Rgba(mix(lighter, [0.0, 0.0, 0.0, a], press))
+    Ink::Rgba(lighter)
 }
 
 /// Makes a glass node prominent: tinted with [`prominent_color`] (Flat mode fills with it). Put
@@ -92,10 +92,10 @@ pub fn prominent_glass<M>(ui: &mut Ui<M>, node: NodeId, role: ColorRole, state: 
 }
 
 /// The hover and press wash of cells and rows that are *not* glass themselves (toolbar cells in
-/// a glass group, list rows): the label colour at `hover_alpha` / `press_alpha`.
-pub fn wash<M>(ui: &mut Ui<M>, node: NodeId, state: Interaction, hover_alpha: f32, press_alpha: f32) {
-    let press = state.press.clamp(0.0, 1.0);
-    let alpha = hover_alpha * state.hover * (1.0 - press) + press_alpha * press;
+/// a glass group, list rows): the label colour at `press_alpha`. Hovering shows exactly the
+/// pressed wash (it fades in with the hover, the press spring takes over without a jump).
+pub fn wash<M>(ui: &mut Ui<M>, node: NodeId, state: Interaction, hover_alpha: f32) {
+    let alpha = hover_alpha * state.hover.max(state.press.clamp(0.0, 1.0));
     if alpha > 0.0 {
         let color = Ink::from(ColorRole::Label).opacity(alpha);
         ui.paint(node, PaintOp::Fill { color, inset: 0.0 });

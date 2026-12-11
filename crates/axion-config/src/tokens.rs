@@ -123,10 +123,6 @@ tokens! {
         shadow_busy_gain: f32 = 0.4,
         /// Shapes of one container merge within this distance.
         container_spacing: f32 = 10.0,
-        /// The light that appears inside pressed glass: lightness lift, and its reach as a
-        /// multiple of the pressed shape's shorter half side.
-        press_glow_opacity: f32 = 0.25,
-        press_glow_reach: f32 = 1.6,
         /// Width of the border of Increase Contrast and Show Borders.
         contrast_border_width: f32 = 1.0,
         /// Backdrop lightness (OKLab) below which small glass turns dark, and above which it
@@ -252,11 +248,8 @@ tokens! {
 tokens! {
     /// Push and glass buttons.
     Buttons {
-        /// Extra tint of a hovered glass button.
-        glass_hover_tint: f32 = 0.04,
-        /// A hovered accent button gets this much lighter, a pressed one this much darker.
+        /// A hovered (or pressed) accent button gets this much lighter.
         prominent_hover_lighten: f32 = 0.06,
-        prominent_press_darken: f32 = 0.08,
         disabled_opacity: f32 = 0.5,
     }
 }
@@ -268,9 +261,9 @@ tokens! {
         glyph_opacity: f32 = 0.85,
         divider_width: f32 = 1.0,
         divider_inset: f32 = 9.0,
-        /// Label colour over a hovered and a pressed cell.
-        hover_fill: f32 = 0.07,
-        press_fill: f32 = 0.13,
+        /// The one hover wash of every button-like control and row (label colour over it);
+        /// a pressed control keeps showing it.
+        hover_fill: f32 = 0.13,
     }
 }
 
@@ -324,7 +317,7 @@ tokens! {
 
 tokens! {
     /// The address (Smart Search) field: a capsule of `layout.capsule_height`, its buttons
-    /// `layout.toolbar_cell_width` wide. Its hover is `controls.buttons.glass_hover_tint`.
+    /// `layout.toolbar_cell_width` wide. Its hover is `controls.toolbar.hover_fill`.
     AddressField {
         /// Text inset where no button is.
         padding_x: f32 = 14.0,
@@ -413,8 +406,6 @@ tokens! {
         glyph_share: f32 = 0.8,
         /// The radio dot as a share of the button.
         dot_share: f32 = 0.4,
-        /// Label colour over a pressed box.
-        press_fill: f32 = 0.10,
         shadow: Shadow = Shadow::new(0.5, 1.0, 0.12),
     }
 }
@@ -429,7 +420,6 @@ tokens! {
         /// A held arrow starts repeating after this many seconds, then every `repeat_interval`.
         repeat_delay: f32 = 0.4,
         repeat_interval: f32 = 0.08,
-        press_fill: f32 = 0.12,
     }
 }
 
@@ -459,7 +449,6 @@ tokens! {
         /// Gap between the track and the selection.
         inset: f32 = 2.0,
         font_size: f32 = 13.0,
-        hover_fill: f32 = 0.05,
         /// Swell of the lens while dragged.
         drag_scale: f32 = 1.08,
     }
@@ -594,7 +583,6 @@ tokens! {
         selection_inset: f32 = 10.0,
         header_size: f32 = 11.0,
         header_gap: f32 = 14.0,
-        press_fill: f32 = 0.10,
         /// The coloured squircle behind an item's icon (System Settings).
         icon_tile_size: f32 = 20.0,
         icon_tile_radius: f32 = 5.0,
@@ -654,7 +642,6 @@ tokens! {
         /// Between the parts of a row, and between its hover actions.
         content_gap: f32 = 8.0,
         action_gap: f32 = 2.0,
-        press_fill: f32 = 0.10,
         /// A row being dragged out (as a file or link) dims to this.
         drag_opacity: f32 = 0.5,
     }
@@ -714,7 +701,6 @@ tokens! {
         card_gap: f32 = 15.0,
         /// Between a card and its label.
         label_gap: f32 = 6.0,
-        press_fill: f32 = 0.10,
         dot_size: f32 = 24.0,
         dot_pitch: f32 = 36.0,
         dot_ring_width: f32 = 2.0,
@@ -729,14 +715,6 @@ tokens! {
         divider_width: f32 = 0.5,
         /// Width of the strip that resizes a resizable split.
         handle_width: f32 = 6.0,
-    }
-}
-
-tokens! {
-    /// Rows of lists and the tab bar.
-    Rows {
-        list_hover_fill: f32 = 0.05,
-        tab_hover_fill: f32 = 0.05,
     }
 }
 
@@ -823,7 +801,6 @@ tokens! {
     /// Axion's own window buttons (size and position are in `[layout]`, colours in `[window]`).
     WindowButtons {
         rim_darken: f32 = 0.2,
-        press_darken: f32 = 0.18,
         /// Vertical gradient: the top this much lighter, the bottom this much darker.
         depth: f32 = 0.06,
         /// Extent and stroke of the glyphs as shares of the diameter.
@@ -867,7 +844,6 @@ tokens! {
         tooltip: Tooltip = Tooltip::default(),
         toast: ToastBanner = ToastBanner::default(),
         sidebar: SidebarRows = SidebarRows::default(),
-        rows: Rows = Rows::default(),
         form: Form = Form::default(),
         list: List = List::default(),
         scroll: Scroll = Scroll::default(),

@@ -81,7 +81,7 @@ impl<M> Widget<M> for Popup<'_> {
         let theme = ui.theme();
         let body = theme.text_style(TextRole::Body);
         let medium = theme.size(ControlSize::Medium);
-        let press_fill = theme.theme.controls.toolbar.press_fill;
+        let press_fill = theme.theme.controls.toolbar.hover_fill;
         let raised = rgba(theme.theme.colors.segment_selection);
         let contact = theme.theme.controls.switch.contact_shadow;
         let glyph = theme.text_style(TextRole::Footnote).size;
@@ -165,11 +165,10 @@ impl<M> Widget<M> for Popup<'_> {
             ui.paint(node, PaintOp::Shadow { offset_y: contact.offset_y, blur: contact.blur, color });
             ui.paint(node, PaintOp::Fill { color: Ink::Rgba(raised), inset: 0.0 });
             let mut pressed = state;
-            pressed.hover = 0.0;
             if open {
                 pressed.press = pressed.press.max(1.0);
             }
-            wash(ui, node, pressed, 0.0, press_fill);
+            wash(ui, node, pressed, press_fill);
         }
         let title = self.options[*self.value];
         let range = ui.push_text(title);

@@ -256,8 +256,8 @@ impl<M> Widget<M> for Segmented<'_> {
                 seg_state.hover *= away;
                 let pressed_here = state.pressed && g.index_at(rect.x, press_point[0]) == i && !dragging;
                 seg_state.press = if pressed_here { state.press * away } else { 0.0 };
-                let press_fill = ui.theme().theme.controls.toolbar.press_fill;
-                wash(ui, seg, seg_state, tokens.hover_fill, press_fill);
+                let press_fill = ui.theme().theme.controls.toolbar.hover_fill;
+                wash(ui, seg, seg_state, press_fill);
                 let selected = i == *self.value;
                 let (icon, label) = (self.icons.get(i).copied(), self.labels.get(i).copied());
                 ui.with_parent(seg, |ui| segment_content(ui, icon, label, icon_size, selected));
