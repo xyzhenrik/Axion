@@ -8,23 +8,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use axion_compositor::Icon;
-use axion_config::Color;
 use axion_i18n::tr;
-use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, UiEvent, Widget};
-use glam::Vec2;
-
-const CREATE: ActionId = ActionId(9650);
-const CANCEL: ActionId = ActionId(9651);
-const CHOOSE_PHOTO: ActionId = ActionId(9652);
-const REMOVE_PHOTO: ActionId = ActionId(9653);
-/// The picture preview at the top of the sheet.
-const PREVIEW: f32 = 64.0;
-const WIDTH: f32 = 340.0;
-const RADIUS: f32 = 22.0;
-const BACKDROP_DIM: f32 = 0.231;
-const ERROR: Color = Color::rgb(0xD0362B);
 
 /// A click in the sheet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,255 +19,71 @@ pub enum SheetAction {
     RemovePhoto,
 }
 
-/// A small sheet asking for the new account's name (a password can be set later).
+/// The sheet asking for the new account's name (a password can be set later): its state. The
+/// kit draws it (`browser/screens/account.rs`).
+#[derive(Default)]
 pub struct AddAccountSheet {
-    root: NodeId,
-    alert: NodeId,
-    field: NodeId,
-    error: NodeId,
-    /// The person icon in the preview, hidden while a picture shows.
-    icon: NodeId,
-    /// The chosen profile picture, over the preview.
-    picture: NodeId,
-    remove_photo: NodeId,
     open: bool,
-}
-
-fn capsule_button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, primary: bool) {
-    let background = if primary {
-        Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
-    } else {
-        Background::Surface(SurfaceLevel::Thin)
-    };
-    let button = ui.add(
-        parent,
-        Widget::container().with_action(action).with_radius(CAPSULE).with_background(background),
-        Style {
-            flex_grow: 1.0,
-            size: Size { width: auto(), height: length(40.0) },
-            justify_content: JustifyContent::CENTER,
-            align_items: AlignItems::CENTER,
-            ..Default::default()
-        },
-    );
-    let label = ui.add_label(button, text, TextStyle::BodyEmphasis, Style::default());
-    if primary && let Some(w) = ui.widget_mut(label) {
-        w.set_paint(Paint::OnAccent);
-    }
-}
-
-/// A thin-capsule button (the sheet's photo buttons).
-fn photo_button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str) -> NodeId {
-    let button = ui.add(
-        parent,
-        Widget::container()
-            .with_action(action)
-            .with_radius(CAPSULE)
-            .with_background(Background::Surface(SurfaceLevel::Thin)),
-        Style {
-            size: Size { width: auto(), height: length(34.0) },
-            padding: Rect { left: length(14.0), right: length(14.0), top: length(0.0), bottom: length(0.0) },
-            justify_content: JustifyContent::CENTER,
-            align_items: AlignItems::CENTER,
-            ..Default::default()
-        },
-    );
-    ui.add_label(button, text, TextStyle::Callout, Style::default());
-    button
-}
-
-fn secondary(ui: &mut Ui, parent: NodeId, text: &str) {
-    let label = ui.add_label(parent, text, TextStyle::Footnote, Style::default());
-    ui.set_label_lines(label, 3);
-    if let Some(w) = ui.widget_mut(label) {
-        w.set_paint(Paint::Secondary);
-    }
+    /// What the name field holds (the kit edits it).
+    name: String,
+    /// Why the last try failed (an empty name, a refused picture).
+    error: Option<String>,
+    /// The chosen profile picture.
+    photo: Option<crate::home::Image>,
 }
 
 impl AddAccountSheet {
-    pub fn build(ui: &mut Ui) -> Self {
-        // The dimmed window behind it; a click there cancels.
-        let root = ui.add(
-            ui.root(),
-            Widget::container()
-                .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), BACKDROP_DIM))
-                .with_action(CANCEL),
-            Style {
-                position: Position::Absolute,
-                inset: Rect { left: length(0.0), right: length(0.0), top: length(0.0), bottom: length(0.0) },
-                justify_content: JustifyContent::CENTER,
-                align_items: AlignItems::CENTER,
-                ..Default::default()
-            },
-        );
-        let alert = ui.add(
-            root,
-            Widget::container().with_background(Background::Surface(SurfaceLevel::Thick)).with_radius(RADIUS),
-            Style {
-                size: Size { width: length(WIDTH), height: auto() },
-                flex_direction: FlexDirection::Column,
-                gap: Size { width: length(0.0), height: length(8.0) },
-                padding: Rect {
-                    left: length(20.0),
-                    right: length(20.0),
-                    top: length(20.0),
-                    bottom: length(18.0),
-                },
-                ..Default::default()
-            },
-        );
-        let preview = ui.add(
-            alert,
-            Widget::container().with_background(Background::Fill(Paint::Accent, 0.16)).with_radius(CAPSULE),
-            Style {
-                size: Size { width: length(PREVIEW), height: length(PREVIEW) },
-                justify_content: JustifyContent::CENTER,
-                align_items: AlignItems::CENTER,
-                ..Default::default()
-            },
-        );
-        let icon =
-            ui.add(preview, Widget::icon(Icon::PersonAdd, 30.0).with_paint(Paint::Accent), Style::default());
-        let picture = ui.add(
-            preview,
-            Widget::image().with_radius(PREVIEW / 2.0),
-            Style {
-                position: Position::Absolute,
-                inset: Rect { left: length(0.0), right: auto(), top: length(0.0), bottom: auto() },
-                size: Size { width: length(PREVIEW), height: length(PREVIEW) },
-                ..Default::default()
-            },
-        );
-        ui.set_visible(picture, false);
-        ui.add_label(alert, tr("Add Account"), TextStyle::BodyEmphasis, Style::default());
-        secondary(ui, alert, tr("Its own tabs, history, passwords and settings."));
-        secondary(ui, alert, tr("A password can be set later in Account Settings."));
-        let photo_buttons = ui.add(
-            alert,
-            Widget::container(),
-            Style {
-                margin: Rect { left: length(0.0), right: length(0.0), top: length(4.0), bottom: length(0.0) },
-                gap: Size { width: length(14.0), height: length(0.0) },
-                ..Default::default()
-            },
-        );
-        photo_button(ui, photo_buttons, CHOOSE_PHOTO, tr("Choose Photo…"));
-        let remove_photo = photo_button(ui, photo_buttons, REMOVE_PHOTO, tr("Remove Photo"));
-        ui.set_visible(remove_photo, false);
-        let field_box = ui.add(
-            alert,
-            Widget::container().with_background(Background::Fill(Paint::Label, 0.07)).with_radius(12.0),
-            Style {
-                size: Size { width: percent(1.0), height: length(40.0) },
-                margin: Rect { left: length(0.0), right: length(0.0), top: length(6.0), bottom: length(0.0) },
-                padding: Rect {
-                    left: length(12.0),
-                    right: length(12.0),
-                    top: length(0.0),
-                    bottom: length(0.0),
-                },
-                align_items: AlignItems::CENTER,
-                ..Default::default()
-            },
-        );
-        let field = ui.add_text_field(
-            field_box,
-            tr("Name"),
-            TextStyle::Body,
-            Style {
-                flex_grow: 1.0,
-                size: Size { width: auto(), height: length(22.0) },
-                ..Default::default()
-            },
-        );
-        let error = ui.add_label(alert, tr("Enter a name."), TextStyle::Footnote, Style::default());
-        if let Some(w) = ui.widget_mut(error) {
-            w.set_paint(Paint::Fixed(ERROR));
-        }
-        ui.set_visible(error, false);
-        let buttons = ui.add(
-            alert,
-            Widget::container(),
-            Style {
-                margin: Rect { left: length(0.0), right: length(0.0), top: length(8.0), bottom: length(0.0) },
-                gap: Size { width: length(10.0), height: length(0.0) },
-                ..Default::default()
-            },
-        );
-        capsule_button(ui, buttons, CANCEL, tr("Cancel"), false);
-        capsule_button(ui, buttons, CREATE, tr("Add and Switch"), true);
-        ui.claim_space(alert);
-        ui.set_visible(root, false);
-        Self { root, alert, field, error, icon, picture, remove_photo, open: false }
-    }
-
     pub fn is_open(&self) -> bool {
         self.open
     }
 
-    pub fn field(&self) -> NodeId {
-        self.field
-    }
-
-    pub fn action(&self, id: ActionId) -> Option<SheetAction> {
-        match id {
-            CREATE => Some(SheetAction::Create),
-            CANCEL => Some(SheetAction::Cancel),
-            CHOOSE_PHOTO => Some(SheetAction::ChoosePhoto),
-            REMOVE_PHOTO => Some(SheetAction::RemovePhoto),
-            _ => None,
-        }
-    }
-
-    /// Whether `p` (logical px) is on the sheet itself (the backdrop's cancel also fires for
-    /// clicks on the sheet's background).
-    pub fn contains(&self, ui: &Ui, p: Vec2) -> bool {
-        ui.frame(self.alert).contains(p)
-    }
-
-    /// Opens with an empty name field focused; returns the focus events.
-    pub fn open(&mut self, ui: &mut Ui) -> Vec<UiEvent> {
+    /// Opens with an empty name.
+    pub fn open(&mut self) {
         self.open = true;
-        ui.set_field_text(self.field, "");
-        self.set_photo(ui, None);
-        ui.set_visible(self.error, false);
-        ui.set_visible(self.root, true);
-        ui.focus(self.field)
+        self.name.clear();
+        self.error = None;
+        self.photo = None;
     }
 
-    pub fn close(&mut self, ui: &mut Ui) {
+    pub fn close(&mut self) {
         self.open = false;
-        ui.set_visible(self.root, false);
-        let _ = ui.blur();
+        self.photo = None;
     }
 
-    /// The name typed, trimmed; shows an error while it is empty.
-    pub fn name(&self, ui: &mut Ui) -> Option<String> {
-        let name = ui.field_text(self.field).unwrap_or_default().trim().to_owned();
-        ui.set_text(self.error, tr("Enter a name."));
-        ui.set_visible(self.error, name.is_empty());
+    /// The name typed, trimmed; asks for one while it is empty.
+    pub fn name(&mut self) -> Option<String> {
+        let name = self.name.trim().to_owned();
+        self.error = name.is_empty().then(|| tr("Enter a name.").to_owned());
         (!name.is_empty()).then_some(name)
     }
 
-    /// Says why the chosen picture was refused.
-    pub fn show_error(&self, ui: &mut Ui, text: &str) {
-        ui.set_text(self.error, text);
-        ui.set_visible(self.error, true);
+    pub fn raw_name(&self) -> &str {
+        &self.name
     }
 
-    /// Shows the chosen profile picture (or none) in the preview.
-    pub fn set_photo(&self, ui: &mut Ui, photo: Option<&crate::home::Image>) {
-        ui.set_visible(self.picture, photo.is_some());
-        ui.set_visible(self.icon, photo.is_none());
-        ui.set_visible(self.remove_photo, photo.is_some());
-        if let Some(photo) = photo {
-            ui.set_image(self.picture, Some(photo.clone()));
+    /// What the field holds (from the kit; a capture aid types one).
+    pub fn set_name(&mut self, name: &str) {
+        if name != self.name {
+            name.clone_into(&mut self.name);
         }
     }
 
-    /// Capture aid: types a name.
-    pub fn set_name(&self, ui: &mut Ui, name: &str) {
-        ui.set_field_text(self.field, name);
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// Says why the chosen picture was refused.
+    pub fn show_error(&mut self, text: &str) {
+        self.error = Some(text.to_owned());
+    }
+
+    /// The chosen profile picture (or none).
+    pub fn set_photo(&mut self, photo: Option<&crate::home::Image>) {
+        self.photo = photo.cloned();
+    }
+
+    pub fn photo(&self) -> Option<&crate::home::Image> {
+        self.photo.as_ref()
     }
 }
 

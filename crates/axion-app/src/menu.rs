@@ -1,47 +1,12 @@
-//! A menu below its button (see [`Popover`]): the page menu (≡) below the address field in the
-//! toolbar, and the account menu above the account button at the bottom of the sidebar. One panel
-//! with the rows directly on it: icon and label, a value or checkmark at the end, grey section
-//! captions and hairline separators. A row can open a submenu: a second panel beside the menu,
-//! while the row stays highlighted. Clicking outside or pressing Escape closes it.
+//! Menus as data: the rows of a context menu or a button's menu ([`MenuItem`]), what choosing
+//! one does ([`MenuAction`]) and where the menu opens ([`MenuAnchor`]). The kit draws them
+//! (`browser/screens/menus.rs`, design spec §3.6): 24 pt rows, the accent highlight, section
+//! headers, separators, submenus and the keymap's shortcuts at the right. Golden Gate menus have
+//! no icons, so the rows' symbols are kept as data only.
 
 use axion_compositor::{Icon, Rect as Frame};
-use axion_config::{Color, Config};
-use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, Paint, TextStyle, Ui, Widget};
+use axion_config::Chord;
 use glam::Vec2;
-
-use crate::home::Image;
-use crate::popover::Popover;
-
-/// The account menu's rows (it holds fewer than `MAX_ITEMS`).
-pub const ACCOUNT_MENU_BASE: u32 = 6050;
-/// Clickable things a menu can have, its submenus' included (the next menu's ids start after).
-pub const MAX_ITEMS: usize = 50;
-pub const WIDTH: f32 = 280.0;
-/// Characters a row's label and its detail (shortcut, value) may take together at `WIDTH`.
-const MAX_LABEL_AND_DETAIL: usize = 24;
-const SUBMENU_WIDTH: f32 = 200.0;
-const ROW_HEIGHT: f32 = 44.0;
-const CAPTION_HEIGHT: f32 = 30.0;
-const SEPARATOR_HEIGHT: f32 = 9.0;
-const PADDING: f32 = 6.0;
-const ROW_INSET: f32 = 14.0;
-const ICON: f32 = 19.0;
-/// Corner radius of a site's icon in a row.
-const PICTURE_RADIUS: f32 = 4.5;
-const GAP_TO_ANCHOR: f32 = 14.0;
-/// A menu below its button reaches this far past the button's right edge.
-const BEYOND_ANCHOR: f32 = 12.0;
-/// Between a menu and its submenu (the bridge joins them across it).
-const SUBMENU_GAP: f32 = 12.0;
-/// Kept free at the window's edges.
-pub const WINDOW_MARGIN: f32 = 8.0;
-const RADIUS: f32 = 22.0;
-const AVATAR: f32 = 26.0;
-/// The row whose submenu is open stays highlighted (label colour at this opacity).
-const OPEN_ROW_HIGHLIGHT: f32 = 0.08;
-/// Rows that don't apply right now (a context menu's Back without history) are dimmed to this.
-const DISABLED_OPACITY: f32 = 0.38;
 
 /// What a menu entry does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,60 +56,37 @@ pub enum MenuAction {
     StartEngine(usize),
 }
 
-/// Where a menu opens relative to its button.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Placement {
-    /// Below, right-aligned (the page menu).
-    Below,
-    /// Above, as wide as the button (the account menu).
-    Above,
-    /// Below, left-aligned with the button (a tab's or a bookmark's context menu).
-    BelowStart,
-    /// Below, centred on the anchor's centre line, a gap clear of it (never joined): the context
-    /// menu of a long element (the address field, a tab), like iPadOS's. Flips above the
-    /// anchor when there is no room below.
-    BelowCentered,
-    /// Above the anchor.
-    Over,
-    /// Above the button, left-aligned with it, as wide as a menu, never over it: for a button in
-    /// a row of controls along the bottom (the Playlist's speed), so the menu leaves the controls
-    /// beside the button alone. Flips below the button when there is no room above, else is
-    /// pushed down as far as it must.
-    AboveStart,
-    /// Like `AboveStart`, centred on the anchor's centre line (the Playlist's sleep timer).
-    AboveCentered,
+/// Where a menu opens (logical px).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MenuAnchor {
+    /// Its top left at a point (a right click); it moves to stay inside the window.
+    Point(Vec2),
+    /// Below a control, left edges aligned; above it when there is no room below.
+    Below(Frame),
 }
 
-/// A compact button in a row of buttons (the zoom submenu's − 100% +).
-pub struct MenuControl {
-    pub icon: Option<Icon>,
-    pub text: Option<String>,
-    pub action: MenuAction,
-}
-
+/// One row of a menu.
+#[derive(Clone, Debug, PartialEq)]
 pub struct MenuItem {
+    /// The row's symbol (data only: Golden Gate menus draw none).
     pub icon: Option<Icon>,
-    /// An account's avatar (initials and colour, or its picture) instead of an icon.
-    pub avatar: Option<(String, Color, Option<Image>)>,
-    /// A picture (a site's icon) in place of `icon`, which stays as its fallback while there is none.
-    pub picture: Option<Image>,
     pub label: String,
-    /// Secondary text at the end of the row (e.g. the current zoom).
+    /// The keymap's shortcut for what the row does, at the row's right.
+    pub shortcut: Option<Chord>,
+    /// Secondary text at the right instead of a shortcut (a value: the current zoom).
     pub detail: Option<String>,
-    /// A checkmark at the end of the row (the current account).
+    /// A checkmark before the title (the current account, the current engine).
     pub checked: bool,
-    /// A hairline above the row.
+    /// A separator above the row.
     pub separated: bool,
-    /// The row does nothing (dimmed, no hover, not clickable).
+    /// The row does nothing now (dimmed, not choosable).
     pub disabled: bool,
-    /// A grey section caption above the row.
+    /// A section header above the row.
     pub caption: Option<String>,
-    /// Rows of a submenu that opens beside the menu (the row gets a chevron).
+    /// The rows of a submenu (the row gets a chevron and opens it).
     pub submenu: Vec<MenuItem>,
-    /// Instead of icon and label: a row of compact buttons. They keep the menu open.
-    pub controls: Vec<MenuControl>,
-    /// The row closes or deletes something: its icon and label are the destructive red
-    /// (`appearance.destructive`).
+    /// The row closes or deletes something (macOS draws it like any other row; kept so the
+    /// rules stay tested).
     pub destructive: bool,
     pub action: MenuAction,
 }
@@ -153,41 +95,22 @@ impl MenuItem {
     pub fn new(icon: Icon, label: &str, action: MenuAction) -> Self {
         Self {
             icon: Some(icon),
-            avatar: None,
-            picture: None,
             label: label.to_owned(),
+            shortcut: None,
             detail: None,
             checked: false,
             separated: false,
             disabled: false,
             caption: None,
             submenu: Vec::new(),
-            controls: Vec::new(),
             destructive: false,
             action,
         }
     }
 
-    /// A row for an account: its avatar and name.
-    pub fn account(
-        initials: String,
-        color: Color,
-        picture: Option<Image>,
-        name: &str,
-        checked: bool,
-        action: MenuAction,
-    ) -> Self {
-        Self {
-            icon: None,
-            avatar: Some((initials, color, picture)),
-            picture: None,
-            checked,
-            ..Self::new(Icon::Person, name, action)
-        }
-    }
-
-    pub fn with_detail(mut self, detail: String) -> Self {
-        self.detail = Some(detail);
+    /// The shortcut shown at the right.
+    pub fn with_shortcut(mut self, chord: Option<Chord>) -> Self {
+        self.shortcut = chord;
         self
     }
 
@@ -196,12 +119,17 @@ impl MenuItem {
         self
     }
 
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = checked;
+        self
+    }
+
     pub fn separated(mut self) -> Self {
         self.separated = true;
         self
     }
 
-    /// Marks the row as destructive (closing, deleting): red.
+    /// Marks the row as destructive (closing, deleting).
     pub fn destructive(mut self) -> Self {
         self.destructive = true;
         self
@@ -212,639 +140,110 @@ impl MenuItem {
         self.disabled = !enabled;
         self
     }
-
-    fn height(&self, first: bool) -> f32 {
-        let mut h = ROW_HEIGHT;
-        if self.separated && !first {
-            h += SEPARATOR_HEIGHT;
-        }
-        if self.caption.is_some() {
-            h += CAPTION_HEIGHT;
-        }
-        h
-    }
 }
 
-/// Where a menu of `width` x `height` goes for `placement` around `anchor`, kept inside
-/// `window` (all logical px).
-pub fn target_frame(
-    placement: Placement,
-    anchor: Frame,
-    window: Vec2,
-    width: f32,
-    height: f32,
-    standalone_gap: f32,
-) -> Frame {
-    let max_left = (window.x - width - WINDOW_MARGIN).max(WINDOW_MARGIN);
-    match placement {
-        Placement::Below => {
-            // A little past the button, so the bridge reaches as far as the address field does.
-            let right = anchor.origin.x + anchor.size.x + BEYOND_ANCHOR;
-            let left = (right - width).clamp(WINDOW_MARGIN, max_left);
-            Frame::new(left, anchor.origin.y + anchor.size.y + GAP_TO_ANCHOR, width, height)
-        }
-        Placement::BelowStart | Placement::BelowCentered => {
-            let left = if placement == Placement::BelowCentered {
-                anchor.origin.x + anchor.size.x / 2.0 - width / 2.0
-            } else {
-                anchor.origin.x
-            }
-            .clamp(WINDOW_MARGIN, max_left);
-            let below = anchor.origin.y + anchor.size.y + standalone_gap;
-            let above = anchor.origin.y - standalone_gap - height;
-            // Below the anchor; flips above it when it would run off the window's bottom
-            // and fits there; else it is pushed up as far as it must.
-            let top = if below + height + WINDOW_MARGIN <= window.y || above < WINDOW_MARGIN {
-                let max_top = (window.y - height - WINDOW_MARGIN).max(WINDOW_MARGIN);
-                below.min(max_top)
-            } else {
-                above
-            };
-            Frame::new(left, top, width, height)
-        }
-        Placement::Over => {
-            let left = anchor.origin.x.clamp(WINDOW_MARGIN, max_left);
-            let bottom_up = anchor.origin.y + anchor.size.y - height;
-            let top = if anchor.origin.y + height + WINDOW_MARGIN <= window.y || bottom_up < WINDOW_MARGIN {
-                anchor.origin.y.min((window.y - height - WINDOW_MARGIN).max(WINDOW_MARGIN))
-            } else {
-                bottom_up
-            };
-            Frame::new(left, top, width, height)
-        }
-        Placement::Above => {
-            let left = anchor.origin.x.clamp(WINDOW_MARGIN, max_left);
-            let top = (anchor.origin.y - GAP_TO_ANCHOR - height).max(WINDOW_MARGIN);
-            Frame::new(left, top, width, height)
-        }
-        Placement::AboveStart | Placement::AboveCentered => {
-            let left = if placement == Placement::AboveStart {
-                anchor.origin.x
-            } else {
-                anchor.origin.x + anchor.size.x / 2.0 - width / 2.0
-            }
-            .clamp(WINDOW_MARGIN, max_left);
-            let above = anchor.origin.y - standalone_gap - height;
-            let below = anchor.origin.y + anchor.size.y + standalone_gap;
-            let max_top = (window.y - height - WINDOW_MARGIN).max(WINDOW_MARGIN);
-            let top = if above >= WINDOW_MARGIN {
-                above
-            } else if below <= max_top {
-                below
-            } else {
-                // Neither side has room: as far from the anchor's row as the window allows.
-                max_top.min(above.max(WINDOW_MARGIN))
-            };
-            Frame::new(left, top, width, height)
-        }
-    }
+/// The one open menu of the window (context menus, the account menu, the start page's and the
+/// Playlist's menus): what it shows and where. The kit view is `browser/screens/menus.rs`.
+#[derive(Default)]
+pub struct ContextMenus {
+    open: Option<OpenMenu>,
+    serial: u64,
 }
 
-/// What a click in a menu means.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MenuClick {
-    pub action: MenuAction,
-    /// The menu stays open (a control in a row of buttons).
-    pub keep_open: bool,
+/// What kind of thing a menu belongs to (some close when their owner goes away).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MenuOwner {
+    #[default]
+    Chrome,
+    /// The page's own context menu.
+    Page,
+    /// The account menu.
+    Account,
+    /// The start page's engine menu.
+    StartPage,
+    /// The Playlist page's menus.
+    Playlist,
 }
 
-#[derive(Clone, Copy)]
-enum Slot {
-    Run(MenuClick),
-    /// Opens the submenu of the parent row with this index.
-    Submenu(usize),
+/// An open menu.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenMenu {
+    /// Counts menus: a new menu is a new kit widget (its highlight starts fresh).
+    pub serial: u64,
+    pub items: std::rc::Rc<Vec<MenuItem>>,
+    pub anchor: MenuAnchor,
+    pub owner: MenuOwner,
 }
 
-/// An open submenu.
-struct Open {
-    /// The parent row's index and node (highlighted while open).
-    row: usize,
-    node: NodeId,
-}
-
-pub struct Menu {
-    popover: Popover,
-    sub: Popover,
-    base: u32,
-    placement: Placement,
-    /// Clickable things, by `ActionId - base`.
-    slots: Vec<Slot>,
-    /// Parent rows: their node and submenu items.
-    rows: Vec<(NodeId, Vec<MenuItem>)>,
-    /// Labels updated in place (`set_text`), by the action they show.
-    labels: Vec<(MenuAction, NodeId)>,
-    /// Slots and labels of the parent menu (the submenu's follow).
-    parent_slots: usize,
-    parent_labels: usize,
-    open_sub: Option<Open>,
-    window: Vec2,
-    /// The ink of destructive rows (`appearance.destructive`).
-    destructive_color: Color,
-    /// The menu is at least this wide (logical px; for rows with long labels).
-    min_width: f32,
-    /// Clicking a row leaves the focused text field focused (a field's edit menu).
-    keeps_focus: bool,
-}
-
-impl Menu {
-    /// `parent` is the plane the menu merges with (the toolbar, the sidebar); row
-    /// actions are `base + index`.
-    pub fn build(ui: &mut Ui, parent: NodeId, base: u32, placement: Placement) -> Self {
-        let column = Style {
-            size: Size { width: length(WIDTH), height: auto() },
-            padding: uniform(PADDING),
-            flex_direction: FlexDirection::Column,
-            ..Default::default()
-        };
-        let popover = Popover::build(ui, parent, RADIUS, column.clone());
-        let sub = Popover::build(ui, parent, RADIUS, column);
-        Self {
-            popover,
-            sub,
-            base,
-            placement,
-            slots: Vec::new(),
-            rows: Vec::new(),
-            labels: Vec::new(),
-            parent_slots: 0,
-            parent_labels: 0,
-            open_sub: None,
-            window: Vec2::ZERO,
-            destructive_color: Color::rgb(0xD0362B),
-            min_width: 0.0,
-            keeps_focus: false,
+impl ContextMenus {
+    /// Opens a menu of `items` at `anchor` in place of any other.
+    pub fn open(&mut self, anchor: MenuAnchor, items: Vec<MenuItem>, owner: MenuOwner) {
+        if items.is_empty() {
+            self.open = None;
+            return;
         }
+        self.serial += 1;
+        self.open = Some(OpenMenu { serial: self.serial, items: std::rc::Rc::new(items), anchor, owner });
     }
 
-    /// Whether a click on a row keeps the focus (and selection) of the text field it came
-    /// from. Set before `open`.
-    pub fn set_keeps_focus(&mut self, keeps: bool) {
-        self.keeps_focus = keeps;
-    }
-
-    /// Draws the menu (and its submenu) above the planes made after it.
-    pub fn raise(&self, ui: &mut Ui) {
-        self.sub.raise(ui);
-        self.popover.raise(ui);
-    }
-
-    /// The least width of the next opened menu (0: the usual).
-    pub fn set_min_width(&mut self, width: f32) {
-        self.min_width = width;
-    }
-
-    /// Where the next `open` places the menu.
-    pub fn set_placement(&mut self, placement: Placement) {
-        self.placement = placement;
-    }
-
-    /// Open (or opening): clicks on rows count, outside clicks close it.
     pub fn is_open(&self) -> bool {
-        self.popover.is_open()
+        self.open.is_some()
     }
 
-    /// See [`Popover::top`].
-    pub fn top(&self) -> Option<f32> {
-        self.popover.top()
+    /// Whether the open menu belongs to `owner`.
+    pub fn is_open_for(&self, owner: MenuOwner) -> bool {
+        self.open.as_ref().is_some_and(|m| m.owner == owner)
     }
 
-    /// Opens next to `anchor` (logical px, see [`Placement`]), kept inside the window.
-    pub fn open(&mut self, ui: &mut Ui, config: &Config, anchor: Frame, window: Vec2, items: Vec<MenuItem>) {
-        self.close_submenu(ui);
-        let root = self.popover.root();
-        ui.clear_children(root);
-        self.slots.clear();
-        self.rows.clear();
-        self.labels.clear();
-        self.window = window;
-        self.destructive_color = config.appearance.destructive;
-        let mut height = 2.0 * PADDING;
-        for (i, mut item) in items.into_iter().enumerate() {
-            if self.slots.len() >= MAX_ITEMS {
-                break;
-            }
-            // A shortcut that would squeeze the label into an ellipsis is left out.
-            if item
-                .detail
-                .as_ref()
-                .is_some_and(|d| item.label.chars().count() + d.chars().count() > MAX_LABEL_AND_DETAIL)
-            {
-                item.detail = None;
-            }
-            height += item.height(i == 0);
-            let node = self.add_item(ui, root, i == 0, &item, Slot::Submenu(self.rows.len()));
-            self.rows.push((node, item.submenu));
-        }
-        self.parent_slots = self.slots.len();
-        self.parent_labels = self.labels.len();
-        let width = match self.placement {
-            Placement::Below | Placement::BelowStart | Placement::BelowCentered => WIDTH,
-            // As wide as the row it covers, so none of the row pokes out at the sides.
-            Placement::Over => anchor.size.x.max(WIDTH),
-            Placement::Above | Placement::AboveStart | Placement::AboveCentered => {
-                anchor.size.x.max(WIDTH * 0.75)
-            }
-        }
-        .max(self.min_width);
-        let target = target_frame(self.placement, anchor, window, width, height, GAP_TO_ANCHOR);
-        self.popover.open(ui, target);
+    /// Whether the page's own menu is the one open.
+    pub fn page_open(&self) -> bool {
+        self.is_open_for(MenuOwner::Page)
     }
 
-    /// Adds one entry (caption, separator, row) to `panel`; returns the row.
-    fn add_item(
-        &mut self,
-        ui: &mut Ui,
-        panel: NodeId,
-        first: bool,
-        item: &MenuItem,
-        submenu: Slot,
-    ) -> NodeId {
-        if let Some(caption) = &item.caption {
-            let line = ui.add(
-                panel,
-                Widget::container(),
-                Style {
-                    size: Size { width: auto(), height: length(CAPTION_HEIGHT) },
-                    flex_shrink: 0.0,
-                    align_items: AlignItems::END,
-                    padding: Rect {
-                        left: length(ROW_INSET),
-                        right: length(ROW_INSET),
-                        top: length(0.0),
-                        bottom: length(2.0),
-                    },
-                    ..Default::default()
-                },
-            );
-            let label = ui.add_label(line, caption, TextStyle::Footnote, Style::default());
-            if let Some(w) = ui.widget_mut(label) {
-                w.set_paint(Paint::Secondary);
-            }
-        }
-        if item.separated && !first {
-            separator(ui, panel);
-        }
-        if !item.controls.is_empty() {
-            return self.add_controls(ui, panel, &item.controls);
-        }
-        let slot = if item.submenu.is_empty() {
-            Slot::Run(MenuClick { action: item.action, keep_open: false })
-        } else {
-            submenu
-        };
-        let container = if item.disabled {
-            Widget::container().with_radius(CAPSULE)
-        } else {
-            let row = Widget::container().with_action(self.slot(slot)).with_radius(CAPSULE);
-            if self.keeps_focus { row.keeping_focus() } else { row }
-        };
-        let ink = item.destructive.then_some(Paint::Fixed(self.destructive_color));
-        let row = ui.add(
-            panel,
-            container,
-            Style {
-                size: Size { width: auto(), height: length(ROW_HEIGHT) },
-                flex_shrink: 0.0,
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::CENTER,
-                gap: Size { width: length(12.0), height: length(0.0) },
-                padding: Rect {
-                    left: length(ROW_INSET),
-                    right: length(ROW_INSET),
-                    top: length(0.0),
-                    bottom: length(0.0),
-                },
-                ..Default::default()
-            },
-        );
-        match (&item.avatar, item.icon) {
-            (Some((initials, color, picture)), _) => {
-                // Shifted left a little, so its centre lines up with the icons'.
-                let avatar = crate::settings::avatar(ui, row, initials, *color, AVATAR, picture.as_ref());
-                let mut style = ui.style(avatar);
-                style.margin =
-                    Rect { left: length(-3.5), right: length(-3.5), top: length(0.0), bottom: length(0.0) };
-                ui.set_style(avatar, style);
-            }
-            (None, _) if item.picture.is_some() => {
-                let node = ui.add(
-                    row,
-                    Widget::image().with_radius(PICTURE_RADIUS),
-                    Style { size: Size { width: length(ICON), height: length(ICON) }, ..Default::default() },
-                );
-                ui.set_image(node, item.picture.clone());
-            }
-            (None, Some(icon)) => {
-                let widget = Widget::icon(icon, ICON);
-                let widget = match ink {
-                    Some(paint) => widget.with_paint(paint),
-                    None => widget,
-                };
-                ui.add(row, widget, Style::default());
-            }
-            (None, None) => {}
-        }
-        let label = ui.add_label(
-            row,
-            &item.label,
-            TextStyle::Body,
-            Style {
-                flex_grow: 1.0,
-                flex_shrink: 1.0,
-                min_size: Size { width: length(0.0), height: auto() },
-                ..Default::default()
-            },
-        );
-        if let Some(ink) = ink
-            && let Some(w) = ui.widget_mut(label)
-        {
-            w.set_paint(ink);
-        }
-
-        if let Some(detail) = &item.detail {
-            let label = ui.add_label(row, detail, TextStyle::Body, Style::default());
-            if let Some(w) = ui.widget_mut(label) {
-                w.set_paint(Paint::Secondary);
-            }
-            self.labels.push((item.action, label));
-        }
-        if item.checked {
-            ui.add(row, Widget::icon(Icon::Check, 17.0).with_paint(Paint::Accent), Style::default());
-        }
-        if !item.submenu.is_empty() {
-            ui.add(
-                row,
-                Widget::icon(Icon::ChevronRight, 14.0).with_paint(Paint::Secondary),
-                Style::default(),
-            );
-        }
-        if item.disabled {
-            ui.set_opacity(row, DISABLED_OPACITY);
-        }
-        row
+    pub fn close(&mut self) {
+        self.open = None;
     }
 
-    /// A row of equally wide compact buttons.
-    fn add_controls(&mut self, ui: &mut Ui, panel: NodeId, controls: &[MenuControl]) -> NodeId {
-        let row = ui.add(
-            panel,
-            Widget::container(),
-            Style {
-                size: Size { width: auto(), height: length(ROW_HEIGHT) },
-                flex_shrink: 0.0,
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::CENTER,
-                gap: Size { width: length(2.0), height: length(0.0) },
-                ..Default::default()
-            },
-        );
-        for control in controls {
-            let id = self.slot(Slot::Run(MenuClick { action: control.action, keep_open: true }));
-            let button = ui.add(
-                row,
-                Widget::container().with_action(id).with_radius(CAPSULE),
-                Style {
-                    flex_grow: 1.0,
-                    flex_basis: length(0.0),
-                    size: Size { width: auto(), height: length(ROW_HEIGHT) },
-                    justify_content: JustifyContent::CENTER,
-                    align_items: AlignItems::CENTER,
-                    ..Default::default()
-                },
-            );
-            if let Some(icon) = control.icon {
-                ui.add(button, Widget::icon(icon, ICON), Style::default());
-            }
-            if let Some(text) = &control.text {
-                let label = ui.add_label(button, text, TextStyle::BodyEmphasis, Style::default());
-                self.labels.push((control.action, label));
-            }
-        }
-        row
-    }
-
-    fn slot(&mut self, slot: Slot) -> ActionId {
-        self.slots.push(slot);
-        ActionId(self.base + self.slots.len() as u32 - 1)
-    }
-
-    /// Opens the submenu of parent row `row` beside the menu (or keeps it open).
-    fn open_submenu(&mut self, ui: &mut Ui, row: usize) {
-        if self.open_sub.as_ref().is_some_and(|o| o.row == row) {
-            return;
-        }
-        self.close_submenu(ui);
-        let Some((node, items)) = self.rows.get_mut(row) else { return };
-        let node = *node;
-        let items = std::mem::take(items);
-        let panel = self.sub.root();
-        ui.clear_children(panel);
-        self.slots.truncate(self.parent_slots);
-        self.labels.truncate(self.parent_labels);
-        let mut height = 2.0 * PADDING;
-        for (i, item) in items.iter().enumerate() {
-            height += item.height(i == 0);
-            self.add_item(
-                ui,
-                panel,
-                i == 0,
-                item,
-                Slot::Run(MenuClick { action: item.action, keep_open: false }),
-            );
-        }
-        if let Some((_, slot)) = self.rows.get_mut(row) {
-            *slot = items;
-        }
-        let menu = ui.frame(self.popover.root());
-        let row_frame = ui.frame(node);
-        let fits_right =
-            menu.origin.x + menu.size.x + SUBMENU_GAP + SUBMENU_WIDTH + WINDOW_MARGIN <= self.window.x;
-        let left = if fits_right {
-            menu.origin.x + menu.size.x + SUBMENU_GAP
-        } else {
-            menu.origin.x - SUBMENU_GAP - SUBMENU_WIDTH
-        };
-        let max_top = (self.window.y - height - WINDOW_MARGIN).max(WINDOW_MARGIN);
-        let top = (row_frame.origin.y - PADDING).clamp(WINDOW_MARGIN, max_top);
-        let target = Frame::new(left.max(WINDOW_MARGIN), top, SUBMENU_WIDTH, height);
-        self.sub.open(ui, target);
-        if let Some(w) = ui.widget_mut(node) {
-            w.background = Background::Fill(Paint::Label, OPEN_ROW_HIGHLIGHT);
-        }
-        self.open_sub = Some(Open { row, node });
-    }
-
-    fn close_submenu(&mut self, ui: &mut Ui) {
-        if let Some(open) = self.open_sub.take() {
-            if let Some(w) = ui.widget_mut(open.node) {
-                w.background = Background::None;
-            }
-            self.slots.truncate(self.parent_slots);
-            self.labels.truncate(self.parent_labels);
-            self.sub.close(ui);
+    /// Closes the menu of `owner` if it is the open one.
+    pub fn close_for(&mut self, owner: MenuOwner) {
+        if self.is_open_for(owner) {
+            self.open = None;
         }
     }
 
-    /// Opens the submenu of the row under the pointer, or closes it when the pointer moved to
-    /// another row; call every frame.
-    pub fn track_hover(&mut self, ui: &mut Ui) {
-        if !self.popover.is_open() {
-            return;
-        }
-        let Some(hovered) = ui.hovered() else { return };
-        let Some(row) = self.rows.iter().position(|(n, _)| *n == hovered) else { return };
-        if self.rows[row].1.is_empty() {
-            self.close_submenu(ui);
-        } else {
-            self.open_submenu(ui, row);
+    /// The kit closed menu `serial` (a choice, Esc, a click outside).
+    pub fn closed(&mut self, serial: u64) {
+        if self.open.as_ref().is_some_and(|m| m.serial == serial) {
+            self.open = None;
         }
     }
 
-    pub fn close(&mut self, ui: &mut Ui) {
-        // The submenu flows back with the menu, into its button.
-        if self.open_sub.is_some() {
-            self.sub.close(ui);
-        }
-        self.close_submenu(ui);
-        self.slots.clear();
-        self.popover.close(ui);
+    pub fn shown(&self) -> Option<&OpenMenu> {
+        self.open.as_ref()
     }
-
-    /// Whether `id` is one of this menu's rows or controls.
-    pub fn owns(&self, id: ActionId) -> bool {
-        id.0.checked_sub(self.base).is_some_and(|i| (i as usize) < self.slots.len())
-    }
-
-    /// Handles a click on one of the menu's rows: opens a submenu (`None`) or says what to do.
-    pub fn click(&mut self, ui: &mut Ui, id: ActionId) -> Option<MenuClick> {
-        let index = id.0.checked_sub(self.base)? as usize;
-        match *self.slots.get(index)? {
-            Slot::Run(click) => Some(click),
-            Slot::Submenu(row) => {
-                self.open_submenu(ui, row);
-                None
-            }
-        }
-    }
-
-    /// Whether a point (logical px) is inside the open menu or its submenu.
-    pub fn contains(&self, ui: &Ui, p: Vec2) -> bool {
-        self.popover.contains(ui, p) || self.sub.contains(ui, p)
-    }
-}
-
-/// A hairline between groups of rows.
-fn separator(ui: &mut Ui, panel: NodeId) {
-    let line = ui.add(
-        panel,
-        Widget::container(),
-        Style {
-            size: Size { width: auto(), height: length(SEPARATOR_HEIGHT) },
-            padding: Rect {
-                left: length(ROW_INSET),
-                right: length(ROW_INSET),
-                top: length(SEPARATOR_HEIGHT / 2.0),
-                bottom: length(0.0),
-            },
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    );
-    ui.add(
-        line,
-        Widget::container().with_background(Background::Fill(Paint::Hairline, 1.0)),
-        Style { flex_grow: 1.0, size: Size { width: auto(), height: length(1.0) }, ..Default::default() },
-    );
-}
-
-fn uniform(v: f32) -> Rect<LengthPercentage> {
-    Rect { left: length(v), right: length(v), top: length(v), bottom: length(v) }
-}
-
-/// Positions an absolute child of `parent` at `target` (absolute logical px).
-pub fn place(ui: &mut Ui, node: NodeId, parent: NodeId, target: Frame) {
-    let origin = target.origin - ui.frame(parent).origin;
-    let mut style = ui.style(node);
-    style.inset = Rect { left: length(origin.x), right: auto(), top: length(origin.y), bottom: auto() };
-    style.size = Size { width: length(target.size.x), height: length(target.size.y) };
-    ui.set_style(node, style);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const WINDOW: Vec2 = Vec2::new(1000.0, 800.0);
-
-    /// A destructive row is red (icon and label); a normal row is not.
     #[test]
-    fn a_destructive_row_has_red_ink() {
-        let config = Config::default();
-        let red = config.appearance.destructive;
-        let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
-        ui.set_viewport(WINDOW, 1.0);
-        let root = ui.add(
-            ui.root(),
-            Widget::container(),
-            Style { size: Size { width: length(WINDOW.x), height: length(WINDOW.y) }, ..Default::default() },
-        );
-        let mut menu = Menu::build(&mut ui, root, 17_000, Placement::BelowStart);
-        let items = vec![
-            MenuItem::new(Icon::Reload, "Reload", MenuAction::Settings),
-            MenuItem::new(Icon::Close, "Close Tab", MenuAction::Settings).destructive(),
-        ];
-        menu.open(&mut ui, &config, Frame::new(300.0, 50.0, 200.0, 40.0), WINDOW, items);
-        ui.layout();
-        let rows = menu.rows.iter().map(|(n, _)| *n).collect::<Vec<_>>();
-        let ink = |ui: &Ui, row: NodeId| {
-            ui.children(row)
-                .into_iter()
-                .filter_map(|n| match &ui.widget(n)?.kind {
-                    axion_ui::WidgetKind::Label(label) => Some(label.paint),
-                    axion_ui::WidgetKind::Icon { paint, .. } => Some(*paint),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        };
-        assert!(ink(&ui, rows[1]).contains(&Paint::Fixed(red)));
-        assert!(!ink(&ui, rows[0]).contains(&Paint::Fixed(red)));
-    }
-
-    #[test]
-    fn a_menu_above_a_button_clears_it_and_the_controls_beside_it() {
-        // A speed button at the bottom with a volume capsule 24 px to its right.
-        let button = Frame::new(100.0, 700.0, 56.0, 42.0);
-        for placement in [Placement::AboveStart, Placement::AboveCentered] {
-            let t = target_frame(placement, button, WINDOW, 210.0, 270.0, 10.0);
-            assert!(t.origin.y + t.size.y <= button.origin.y, "{placement:?} lies on the button");
-            assert!(t.origin.x >= WINDOW_MARGIN && t.origin.x + t.size.x <= WINDOW.x - WINDOW_MARGIN);
-        }
-        let start = target_frame(Placement::AboveStart, button, WINDOW, 210.0, 270.0, 10.0);
-        assert_eq!(start.origin.x, button.origin.x);
-    }
-
-    #[test]
-    fn a_context_menu_is_centred_under_a_long_element_and_flips_above_at_the_bottom() {
-        // The address field: 480 px wide, near the top.
-        let field = Frame::new(300.0, 12.0, 480.0, 38.0);
-        let t = target_frame(Placement::BelowCentered, field, WINDOW, 210.0, 270.0, 19.0);
-        assert!((t.origin.x + t.size.x / 2.0 - (field.origin.x + field.size.x / 2.0)).abs() < 0.01);
-        assert_eq!(t.origin.y, field.origin.y + field.size.y + 19.0);
-        // A tab at the window's bottom edge: the menu flips above, still centred.
-        let low = Frame::new(300.0, WINDOW.y - 50.0, 200.0, 36.0);
-        let t = target_frame(Placement::BelowCentered, low, WINDOW, 210.0, 270.0, 19.0);
-        assert!(t.origin.y + t.size.y <= low.origin.y);
-        assert!((t.origin.x + t.size.x / 2.0 - (low.origin.x + low.size.x / 2.0)).abs() < 0.01);
-    }
-
-    #[test]
-    fn a_menu_above_a_button_flips_below_when_there_is_no_room_above() {
-        let button = Frame::new(100.0, 40.0, 56.0, 42.0);
-        let t = target_frame(Placement::AboveStart, button, WINDOW, 210.0, 270.0, 10.0);
-        assert!(t.origin.y >= button.origin.y + button.size.y);
-        // No room on either side: kept inside the window.
-        let anchor = Frame::new(100.0, 200.0, 56.0, 42.0);
-        let tall = target_frame(Placement::AboveStart, anchor, Vec2::new(1000.0, 300.0), 210.0, 270.0, 10.0);
-        assert!(tall.origin.y >= WINDOW_MARGIN);
+    fn one_menu_at_a_time_and_stale_closes_are_ignored() {
+        let mut menus = ContextMenus::default();
+        let item = || vec![MenuItem::new(Icon::Reload, "Reload", MenuAction::HardReload)];
+        menus.open(MenuAnchor::Point(Vec2::ZERO), item(), MenuOwner::Page);
+        let first = menus.shown().map(|m| m.serial).unwrap_or_default();
+        menus.open(MenuAnchor::Point(Vec2::ONE), item(), MenuOwner::Account);
+        assert!(menus.is_open_for(MenuOwner::Account) && !menus.page_open());
+        // The first menu's fade-out reports its close late: the new one stays.
+        menus.closed(first);
+        assert!(menus.is_open());
+        menus.close_for(MenuOwner::Page);
+        assert!(menus.is_open());
+        menus.close_for(MenuOwner::Account);
+        assert!(!menus.is_open());
+        // Nothing to show: nothing opens.
+        menus.open(MenuAnchor::Point(Vec2::ZERO), Vec::new(), MenuOwner::Chrome);
+        assert!(!menus.is_open());
     }
 }

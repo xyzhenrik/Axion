@@ -29,9 +29,7 @@ use winit::window::{Fullscreen, Window};
 use crate::accounts::{AddAccountSheet, Relaunch, SheetAction};
 use crate::avatars::{Avatars, PhotoChooser, PhotoFor};
 use crate::chrome::{Chrome, ChromeAction, NowPlaying, PanelItem, Surface, TabItem};
-use crate::circuit_popover::CircuitPopover;
 use crate::click_probe;
-use crate::context_menu::ContextMenus;
 use crate::desktop::DesktopTheme;
 use crate::doc_pip::{DocPipOutcome, DocPipWindow};
 use crate::downloads::{self, Downloads};
@@ -42,14 +40,14 @@ use crate::favicons::{FETCH_SIZE, Favicons};
 use crate::filedrop::{DropOutcome, FileDrop};
 use crate::find::{FindAction, FindBar};
 use crate::frame_rate::{self, RefreshWatch};
-use crate::group_sheet::{GroupSheet, GroupSheetAction};
+use crate::group_sheet::GroupSheet;
 use crate::home::{HomeAction, HomePage, REFRESH_SCRIPT, is_home_url};
 use crate::import::Importer;
 use crate::input::{self, ClickCounter};
 use crate::lifecycle;
 use crate::link_preview::LinkPreview;
 use crate::lockscreen::LockScreen;
-use crate::menu::{ACCOUNT_MENU_BASE, MAX_ITEMS, Menu, MenuAction, MenuClick, MenuItem, Placement};
+use crate::menu::{ContextMenus, MenuAction, MenuAnchor, MenuItem, MenuOwner};
 use crate::mpris::{Mpris, MprisCommand, Track};
 use crate::now_playing::{Art, ArtStore, first_web_url};
 use crate::onboarding::Onboarding;
@@ -310,7 +308,8 @@ pub struct Browser {
     /// The privacy network: connections, routes, the kill switch (see `crate::network`).
     net: crate::network::NetworkState,
     /// The Tor circuit of the page, from the circuit button.
-    circuit_popover: CircuitPopover,
+    /// The Tor circuit popover is open (`browser/screens/circuit.rs`).
+    circuit_open: bool,
     circuit_refreshed: Instant,
     /// What the address field's network chip shows now.
     chip_shown: Option<crate::network::ChipState>,
@@ -481,7 +480,6 @@ pub struct Browser {
     /// The accounts file and the account this window shows.
     accounts: Accounts,
     account_id: String,
-    account_menu: Menu,
     add_account: AddAccountSheet,
     /// The sheet that names a tab group.
     group_sheet: GroupSheet,
@@ -643,6 +641,8 @@ pub struct Browser {
     /// The shown scene's layer fingerprints (trace logging only).
     shown_layers: Vec<u64>,
     idle_redraw_at: Option<Instant>,
+    /// A kit widget (key path) that takes the keyboard once it is built (a sheet's search field).
+    kit_focus_after_build: Option<String>,
     /// Frames skipped as unchanged in a row (see `ui.idle_frames_before_slowing`).
     idle_skips: u32,
     /// Whether the pointer was hidden with the fullscreen player's controls at the last check.
@@ -988,18 +988,14 @@ impl Browser {
             chrome.restore_panels(&mut ui, &saved_window);
         }
         let suggestions = SuggestionList::default();
-        // In the sidebar's menu plane (above the kit), rising from the account row at its bottom.
-        let account_menu =
-            Menu::build(&mut ui, chrome.sidebar_menu_plane(), ACCOUNT_MENU_BASE, Placement::Above);
-        let circuit_popover = CircuitPopover::build(&mut ui, chrome.bar_node());
         let reading = reading::ReadingUi::build(&profile, &config);
         // The popup's card first: the extensions list is drawn above it.
         let ext_popup_card = ExtensionPopupCard::build(&mut ui, chrome.bar_node());
-        let permissions = permissions::PermissionsUi::build(&mut ui, chrome.bar_node(), store.as_ref());
+        let permissions = permissions::PermissionsUi::build(store.as_ref());
         let toast = Toast::build(&mut ui, chrome.bar_node());
-        let find = FindBar::build(&mut ui, chrome.bar_node());
-        let palette = CommandPalette::build(&mut ui, chrome.bar_node());
-        let lock_screen = LockScreen::build(&mut ui);
+        let find = FindBar::default();
+        let palette = CommandPalette::default();
+        let lock_screen = LockScreen::default();
         let mut settings = SettingsWindow::new();
         settings.set_hardware(hardware_status.clone());
         // The vault's second key factor: this device's key (TPM-sealed or a private file in
@@ -1013,8 +1009,7 @@ impl Browser {
                 }
             };
         let passwords = Passwords::build(&mut ui, chrome.bar_node(), &vault_path, device_key, &account_name);
-        let history_sheet =
-            crate::list_sheet::ListSheet::build(&mut ui, crate::list_sheet::SheetKind::History);
+        let history_sheet = crate::list_sheet::ListSheet::new();
         let lock = PrivateLock::new();
         let mut favicons = Favicons::new(device.clone(), queue.clone(), Some(profile.join("favicons")));
         favicons.set_dark(dark);
@@ -1047,39 +1042,27 @@ impl Browser {
         let playlist = crate::playlist::Playlist::new(&profile);
         let playlist_ui = playlist::PlaylistUi::build(&mut ui, &config, device.clone(), queue.clone());
         let start_ui = start::StartUi::build(&mut ui, &config, device.clone(), queue.clone());
-        let add_account = AddAccountSheet::build(&mut ui);
-        let group_sheet = GroupSheet::build(&mut ui);
-        let dialogs = dialogs::DialogsUi::build(&mut ui, https_state.clone(), options.waker.clone());
+        let add_account = AddAccountSheet::default();
+        let group_sheet = GroupSheet::default();
+        let dialogs = dialogs::DialogsUi::build(https_state.clone(), options.waker.clone());
         let onboarding = Onboarding::build(&mut ui);
         // Above Settings (and the other sheets), below the alert.
         let dropdown = Dropdown::build(&mut ui);
         let restart_pill = RestartPill::build(&mut ui);
-        let update_alert = UpdateAlert::build(&mut ui);
-        let print_dialog = PrintDialog::build(&mut ui);
+        let update_alert = UpdateAlert::default();
+        let print_dialog = PrintDialog::default();
         let shot = ShotTool::build(&mut ui);
         let update_check_at = axion_update::auto_check_due(&config.updates, &axion_update::SystemClock)
             .then(|| Instant::now() + Duration::from_secs(u64::from(config.updates.startup_delay_seconds)));
         // The dragged tab's lens above the chrome, and the lock screen's alert above all.
         let tab_drag = TabDrag::build(&mut ui);
-        let context_menus = ContextMenus::build(
-            &mut ui,
-            &[
-                chrome.bar_node(),
-                chrome.tab_strip_node(),
-                chrome.sidebar_menu_plane(),
-                chrome.bookmarks_bar_node(),
-            ],
-            chrome.bar_node(),
-        );
+        let context_menus = ContextMenus::default();
         let tooltip_parent = ui.root();
         let link_preview = LinkPreview::build(&mut ui, tooltip_parent);
         let tooltip = Tooltip::build(&mut ui, tooltip_parent);
         let select_list = Dropdown::build(&mut ui);
-        let (_, alert_plane) = lock_screen.planes();
         let root = ui.root();
         let mut planes = ui.children(root);
-        planes.retain(|&n| n != alert_plane);
-        planes.push(alert_plane);
         // The introduction covers everything, the lock screen's alert included.
         planes.push(onboarding.root());
         ui.set_children(root, &planes);
@@ -1119,7 +1102,7 @@ impl Browser {
             shields,
             popovers: screens::popovers::PopoverUi::default(),
             net,
-            circuit_popover,
+            circuit_open: false,
             circuit_refreshed: Instant::now(),
             chip_shown: None,
             conf_chooser: crate::network::ConfChooser::default(),
@@ -1233,7 +1216,6 @@ impl Browser {
             private_mode: false,
             accounts,
             account_id,
-            account_menu,
             add_account,
             group_sheet,
             dialogs,
@@ -1310,6 +1292,7 @@ impl Browser {
             overview_views: Default::default(),
             playlist_views: Default::default(),
             idle_redraw_at: None,
+            kit_focus_after_build: None,
             idle_skips: 0,
             player_pointer_hidden: false,
             frame_interval: frame_rate::display_interval(None),
@@ -1420,7 +1403,6 @@ impl Browser {
         self.ui.set_viewport(size, self.scale());
         self.chrome.apply_layout(&mut self.ui, &self.config, size);
         self.update_lock();
-        self.resize_list_sheets(size);
         self.onboarding.resize(&mut self.ui, &self.config, size);
         let view_size = self.view_size();
         let shown = self.display_view();
@@ -1955,13 +1937,8 @@ impl Browser {
     fn show_unlock_alert(&mut self) {
         // The overview covers the whole window (no sidebar beside it): the card centres there,
         // above the note's Unlock button.
-        let page = if self.overview.is_open() {
-            Rect { origin: Vec2::ZERO, size: self.logical_size() }
-        } else {
-            self.page_rect()
-        };
-        let events = self.lock_screen.show_alert_over(&mut self.ui, page);
-        self.handle_ui_events(events);
+        self.lock_screen.open_alert();
+        self.kit.invalidate();
     }
 
     // ---- accounts ----
@@ -1991,79 +1968,65 @@ impl Browser {
     fn show_account(&mut self) {
         let info = self.account_info();
         self.chrome.set_account(&mut self.ui, &info.name, &info.initials, info.color, info.picture.as_ref());
-        self.lock_screen.set_account(&mut self.ui, &info.name);
+        self.lock_screen.set_account(&info.name);
         self.passwords.set_account_name(&info.name);
         self.settings.set_account(info);
         self.onboarding_account_changed();
     }
 
     fn toggle_account_menu(&mut self) {
-        if self.account_menu.is_open() {
-            self.account_menu.close(&mut self.ui);
+        if self.context_menus.is_open_for(crate::menu::MenuOwner::Account) {
+            self.context_menus.close_for(crate::menu::MenuOwner::Account);
             return;
         }
         self.close_popover(PopoverKind::PageMenu);
         self.close_popover(PopoverKind::Shields);
         self.close_downloads_popover();
         self.close_popover(PopoverKind::Extensions);
-        // The actions below the list must fit in the menu.
-        let shown = MAX_ITEMS - 3;
         let mut items: Vec<MenuItem> = self
             .accounts
             .all()
             .iter()
-            .take(shown)
             .enumerate()
             .map(|(i, a)| {
-                let current = a.id == self.account_id;
-                MenuItem::account(
-                    a.initials(),
-                    a.color,
-                    self.picture_of(&a.id),
-                    &a.name,
-                    current,
-                    MenuAction::SwitchAccount(i),
-                )
+                MenuItem::new(Icon::Person, &a.name, MenuAction::SwitchAccount(i))
+                    .checked(a.id == self.account_id)
             })
             .collect();
         items.push(MenuItem::new(Icon::PersonAdd, tr("Add Account…"), MenuAction::AddAccount).separated());
         items.push(MenuItem::new(Icon::Settings, tr("Account Settings…"), MenuAction::AccountSettings));
         if self.passwords.has_password() {
-            let mut lock = MenuItem::new(Icon::Lock, tr("Lock"), MenuAction::LockAccount);
-            if let Some(chord) = self.keymap.chords_for(Action::Lock).first() {
-                lock = lock.with_detail(chord.to_string());
-            }
-            items.push(lock);
+            let chord = self.keymap.chords_for(Action::Lock).first().cloned();
+            items.push(MenuItem::new(Icon::Lock, tr("Lock"), MenuAction::LockAccount).with_shortcut(chord));
         }
+        // Above the account row at the sidebar's bottom (the menu flips up when there is no room).
         let anchor = self.chrome.account_frame(&self.ui);
-        let window = self.logical_size();
-        // The Now Playing card above it is lifted out of its way (`sync_now_playing_lift`).
-        self.account_menu.open(&mut self.ui, &self.config, anchor, window, items);
+        self.context_menus.open(MenuAnchor::Below(anchor), items, MenuOwner::Account);
     }
 
     fn open_add_account(&mut self) {
-        self.account_menu.close(&mut self.ui);
+        self.context_menus.close_for(crate::menu::MenuOwner::Account);
         if let Some(view) = self.active_view() {
             self.engine.set_focus(view, false);
         }
         self.new_account_photo = None;
-        let events = self.add_account.open(&mut self.ui);
-        self.handle_ui_events(events);
+        self.add_account.open();
+        self.kit.invalidate();
     }
 
     fn add_account_action(&mut self, action: SheetAction) {
         match action {
             SheetAction::Cancel => {
                 self.new_account_photo = None;
-                self.add_account.close(&mut self.ui);
+                self.add_account.close();
             }
             SheetAction::ChoosePhoto => self.photo_chooser.choose(PhotoFor::NewAccount),
             SheetAction::RemovePhoto => {
                 self.new_account_photo = None;
-                self.add_account.set_photo(&mut self.ui, None);
+                self.add_account.set_photo(None);
             }
             SheetAction::Create => {
-                let Some(name) = self.add_account.name(&mut self.ui) else { return };
+                let Some(name) = self.add_account.name() else { return };
                 match self.accounts.add(&name, unix_now()) {
                     Ok(id) => {
                         tracing::info!(account = %id, "account added");
@@ -2072,7 +2035,7 @@ impl Browser {
                         {
                             tracing::warn!("saving the new account's picture failed: {e}");
                         }
-                        self.add_account.close(&mut self.ui);
+                        self.add_account.close();
                         self.switch_account(&id);
                     }
                     Err(e) => tracing::error!("adding the account failed: {e}"),
@@ -2082,7 +2045,7 @@ impl Browser {
     }
 
     fn open_account_settings(&mut self) {
-        self.account_menu.close(&mut self.ui);
+        self.context_menus.close_for(crate::menu::MenuOwner::Account);
         self.settings.set_category(Category::Account);
         if self.settings.is_open() {
             let account = self.account_info();
@@ -2511,7 +2474,7 @@ impl Browser {
     fn open_settings(&mut self) {
         self.close_popover(PopoverKind::PageMenu);
         self.close_popover(PopoverKind::Shields);
-        self.account_menu.close(&mut self.ui);
+        self.context_menus.close_for(crate::menu::MenuOwner::Account);
         let account = self.account_info();
         self.settings.set_account(account);
         self.sync_about();
@@ -2590,12 +2553,10 @@ impl Browser {
         });
     }
 
-    /// Keeps the Now Playing card clear of the account menu: as the menu grows upwards
-    /// from the account button the card is lifted by as much.
+    /// Keeps the Now Playing card clear of a toast pushed down below a popover into its place
+    /// (the account menu floats over it).
     fn sync_now_playing_lift(&mut self) {
-        let account = self.chrome.account_frame(&self.ui).origin.y;
-        let mut lift = self.account_menu.top().map_or(0.0, |top| account - top);
-        // And clear of a toast pushed down below a popover into its place.
+        let mut lift = 0.0f32;
         if let Some(toast) = self.toast.area()
             && let Some(card) = self.chrome.now_playing_rest_frame(&self.ui)
         {
@@ -3426,8 +3387,8 @@ impl Browser {
                 self.close_popups();
             }
         }
-        let radius = self.config.layout.page_corner_radius;
-        self.lock_screen.show(&mut self.ui, page, radius);
+        self.lock_screen.show(page);
+        self.kit.invalidate();
         self.order_lock_planes(locked);
         self.tabs_changed = true;
         if locked && !was_locked && self.config.privacy.prompt_unlock_on_open && !self.overview.is_open() {
@@ -3441,7 +3402,6 @@ impl Browser {
     /// sidebar still switches to the normal tabs; otherwise the sidebar stays below the bar.
     fn order_lock_planes(&mut self, locked: bool) {
         let root = self.ui.root();
-        let (cover, _) = self.lock_screen.planes();
         let sidebar = self.chrome.sidebar_node();
         let mut planes = self.ui.children(root);
         let original = self.sidebar_before;
@@ -3458,11 +3418,7 @@ impl Browser {
             self.chrome.restack_sidebar_menus(&mut self.ui);
             return;
         }
-        let at = if locked {
-            planes.iter().position(|&n| n == cover).map(|i| i + 1)
-        } else {
-            original.and_then(|next| planes.iter().position(|&n| n == next))
-        };
+        let at = original.and_then(|next| planes.iter().position(|&n| n == next));
         planes.insert(at.unwrap_or(0).min(planes.len()), sidebar);
         self.ui.set_children(root, &planes);
         self.chrome.restack_sidebar_menus(&mut self.ui);
@@ -3470,13 +3426,13 @@ impl Browser {
 
     /// The lock screen's password: unlocks the account (private tabs and Passwords).
     fn try_unlock(&mut self) {
-        let password = zeroize::Zeroizing::new(self.lock_screen.password(&self.ui));
+        let password = zeroize::Zeroizing::new(self.lock_screen.password().to_owned());
         match self.passwords.unlock_with(&mut self.ui, &self.config, &password) {
             Ok(()) => {
                 self.lock.unlock();
                 self.account_unlocked = true;
                 // The alert may be up on its own (a tab dropped into the private ones).
-                self.lock_screen.close_alert(&mut self.ui);
+                self.lock_screen.close_alert();
                 self.tabs_changed = true;
                 self.update_lock();
                 if let Some((view, index)) = self.pending_move.take()
@@ -3488,10 +3444,10 @@ impl Browser {
                     self.engine.set_focus(view, true);
                 }
             }
-            Err(axion_vault::VaultError::WrongPassword) => self.lock_screen.wrong_password(&mut self.ui),
+            Err(axion_vault::VaultError::WrongPassword) => self.lock_screen.wrong_password(),
             Err(e) => {
                 tracing::error!("unlocking the account failed: {e}");
-                self.lock_screen.show_error(&mut self.ui, &crate::passwords::describe(&e));
+                self.lock_screen.show_error(&crate::passwords::describe(&e));
             }
         }
     }
@@ -3609,25 +3565,19 @@ impl Browser {
 
     fn open_palette(&mut self) {
         self.close_popovers();
-        self.account_menu.close(&mut self.ui);
+        self.context_menus.close_for(crate::menu::MenuOwner::Account);
         self.end_address_editing();
-        let anchor = self.address_frame();
-        let width = self.logical_size().x;
-        let top = self.page_rect().origin.y;
-        self.palette.open(&mut self.ui, &self.config, &self.keymap, anchor, width, top);
-        let events = self.ui.focus(self.palette.field());
-        self.handle_ui_events(events);
+        self.palette.open(&self.config, &self.keymap);
+        self.kit_focus_after_build = Some(format!("{}/content/search", screens::palette::KEY));
+        self.kit.invalidate();
     }
 
     fn close_palette(&mut self) {
         if !self.palette.is_open() {
             return;
         }
-        self.palette.close(&mut self.ui);
-        if self.ui.focused() == Some(self.palette.field()) {
-            let events = self.ui.blur();
-            self.handle_ui_events(events);
-        }
+        self.palette.close();
+        self.kit.invalidate();
         if self.ui.focused().is_none()
             && let Some(view) = self.active_view()
         {
@@ -3635,9 +3585,9 @@ impl Browser {
         }
     }
 
-    /// Runs the palette's command at visible row `row` (the selected one for `None`).
-    fn run_palette_command(&mut self, row: Option<usize>) {
-        let Some(action) = self.palette.command_at(row).map(|c| c.action) else { return };
+    /// Runs the palette's command at `position` of its list (the selected one for `None`).
+    fn run_palette_command(&mut self, position: Option<usize>) {
+        let Some(action) = self.palette.command_at(position).map(|c| c.action) else { return };
         self.close_palette();
         self.run(action);
     }
@@ -3651,24 +3601,20 @@ impl Browser {
         if self.overview.is_open() {
             return;
         }
-        self.close_popover(PopoverKind::PageMenu);
-        let anchor = self.address_frame();
-        let width = self.logical_size().x;
-        let top = self.page_rect().origin.y;
-        self.find.open(&mut self.ui, &self.config, anchor, width, top, view);
-        let events = self.ui.focus(self.find.field());
-        self.handle_ui_events(events);
+        self.close_popovers();
+        self.find.open(&self.config, view);
+        self.find.update(&mut self.engine);
+        self.engine.set_focus(view, false);
+        self.kit_focus_after_build = Some(screens::find::FIELD.to_owned());
+        self.kit.invalidate();
     }
 
     fn close_find(&mut self) {
         if !self.find.is_open() {
             return;
         }
-        self.find.close(&mut self.ui, &mut self.engine);
-        if self.ui.focused() == Some(self.find.field()) {
-            let events = self.ui.blur();
-            self.handle_ui_events(events);
-        }
+        self.find.close(&mut self.engine);
+        self.kit.invalidate();
         // Typing goes back to the page.
         if self.ui.focused().is_none()
             && let Some(view) = self.active_view()
@@ -3683,26 +3629,14 @@ impl Browser {
                 self.find.step(&mut self.engine, action == FindAction::Next);
             }
             FindAction::ToggleMatchCase => {
-                self.find.toggle_match_case(&mut self.ui, &mut self.config);
+                self.find.toggle_match_case(&mut self.config);
+                self.find.update(&mut self.engine);
                 self.config_dirty_since.get_or_insert_with(Instant::now);
             }
             FindAction::Close => return self.close_find(),
         }
         // The buttons take the focus away from the field; typing goes on there.
-        self.refocus_find_field();
-    }
-
-    /// Puts the focus back into the find field, the caret at the end.
-    fn refocus_find_field(&mut self) {
-        let field = self.find.field();
-        if self.ui.focused() == Some(field) {
-            return;
-        }
-        let text = self.ui.field_text(field).unwrap_or_default().to_owned();
-        let events = self.ui.focus(field);
-        self.handle_ui_events(events);
-        let end = text.len();
-        self.ui.set_field_text_selecting(field, &text, end..end);
+        self.kit_focus_after_build = Some(screens::find::FIELD.to_owned());
     }
 
     // ---- files dragged in ----
@@ -3791,8 +3725,7 @@ impl Browser {
             MenuAction::Playlist(command) => return self.playlist_command(command),
             MenuAction::Page(command) => return self.page_command(command),
             MenuAction::Context(verb) => return self.context_command(verb),
-            // The start page's engine menu is handled by the page (`start_event`).
-            MenuAction::StartEngine(_) => return,
+            MenuAction::StartEngine(i) => return self.start_command(crate::home::HomeCommand::Engine(i)),
             _ => {}
         }
         let Some(tab) = self.tabs.active() else { return };
@@ -3879,13 +3812,13 @@ impl Browser {
     /// `AXION_CAPTURE_FRAMES` it shows them on their way out).
     fn close_popups(&mut self) {
         self.close_popover(PopoverKind::PageMenu);
-        self.context_menus.close(&mut self.ui);
-        self.account_menu.close(&mut self.ui);
+        self.context_menus.close();
+        self.context_menus.close_for(crate::menu::MenuOwner::Account);
         self.close_popover(PopoverKind::Shields);
         self.close_popovers();
         self.close_downloads_popover();
         self.close_popover(PopoverKind::Extensions);
-        self.permissions.capture.close(&mut self.ui);
+        self.permissions.capture.close();
         self.end_address_editing();
         self.passwords.hide_prompt(None, false);
         if self.passwords.is_open() {
@@ -4143,11 +4076,6 @@ impl Browser {
                     self.onboarding_event(event);
                 }
                 event if self.start_event(&event) => {}
-                UiEvent::Clicked { action, .. } if self.history_sheet.owns_action(action) => {
-                    if let Some(click) = self.history_sheet.click(&self.ui, action, self.pointer) {
-                        self.list_sheet_click(crate::list_sheet::SheetKind::History, click);
-                    }
-                }
                 event if self.passwords.wants(&event) => {
                     let (ui, config, clipboard) = (&mut self.ui, &mut self.config, &mut self.clipboard);
                     let outcome = self.passwords.event(ui, config, clipboard, self.pointer, event);
@@ -4158,15 +4086,8 @@ impl Browser {
                         && crate::playlist_page::PageAction::from_id(action).is_some() =>
                 {
                     if let Some(action) = crate::playlist_page::PageAction::from_id(action) {
-                        self.playlist_ui.page.menu().close(&mut self.ui);
+                        self.context_menus.close_for(MenuOwner::Playlist);
                         self.playlist_action(action);
-                    }
-                }
-                UiEvent::Clicked { action, .. } if self.playlist_ui.page.menu().owns(action) => {
-                    let click = self.playlist_ui.page.menu().click(&mut self.ui, action);
-                    if let Some(MenuClick { action: MenuAction::Playlist(command), .. }) = click {
-                        self.playlist_ui.page.menu().close(&mut self.ui);
-                        self.playlist_command(command);
                     }
                 }
                 UiEvent::Cancelled { node } if node == self.playlist_ui.page.search_field() => {
@@ -4179,25 +4100,6 @@ impl Browser {
                 UiEvent::ValueChanged { node, value } if node == self.playlist_ui.page.volume() => {
                     self.playlist_set_volume(value);
                 }
-                UiEvent::Clicked { action, .. } if FindBar::action(action).is_some() => {
-                    if let Some(action) = FindBar::action(action) {
-                        self.find_action(action);
-                    }
-                }
-                UiEvent::Clicked { action, .. } if CommandPalette::row_action(action).is_some() => {
-                    self.run_palette_command(CommandPalette::row_action(action));
-                }
-                UiEvent::Submitted { node, .. } if node == self.palette.field() => {
-                    self.run_palette_command(None);
-                }
-                UiEvent::Cancelled { node } if node == self.palette.field() => self.close_palette(),
-                UiEvent::Submitted { node, .. } if node == self.find.field() => {
-                    // Enter: the next match; Shift+Enter: the previous one. The field keeps
-                    // the focus.
-                    self.find.step(&mut self.engine, !self.modifiers.shift);
-                    self.refocus_find_field();
-                }
-                UiEvent::Cancelled { node } if node == self.find.field() => self.close_find(),
                 UiEvent::Cancelled { node } if node == self.chrome.panel_search_field() => {
                     // Escape clears the list's search.
                     self.ui.set_field_text(node, "");
@@ -4213,95 +4115,10 @@ impl Browser {
                 UiEvent::Clicked { action, .. } if self.restart_pill.owns(action) => {
                     self.reopen_restart_alert()
                 }
-                UiEvent::Clicked { action, .. } if LockScreen::is_unlock(action) => self.try_unlock(),
-                UiEvent::Clicked { action, .. } if LockScreen::is_lock_action(action) => {
-                    if LockScreen::is_cancel(action) {
-                        // A tab waiting to move into the private ones stays where it is.
-                        self.pending_move = None;
-                    }
-                    let events = self.lock_screen.action(&mut self.ui, action);
-                    self.handle_ui_events(events);
-                }
-                UiEvent::Submitted { node, .. } if node == self.lock_screen.field() => self.try_unlock(),
-                UiEvent::Submitted { node, .. }
-                    if self.dialogs.is_open() && self.dialogs.owns_field(node) =>
-                {
-                    self.dialog_primary();
-                }
-                UiEvent::Clicked { action, .. } if self.dialogs.sheet.action(action).is_some() => {
-                    if let Some(action) = self.dialogs.sheet.action(action) {
-                        self.dialog_clicked(action);
-                    }
-                }
-                UiEvent::Submitted { node, .. } if node == self.group_sheet.field() => {
-                    self.group_sheet_action(GroupSheetAction::Save);
-                }
-                UiEvent::Clicked { action, .. } if self.group_sheet.action(action).is_some() => {
-                    let Some(action) = self.group_sheet.action(action) else { continue };
-                    let on_sheet = self.pointer.is_some_and(|p| self.group_sheet.contains(&self.ui, p));
-                    if action == GroupSheetAction::Cancel && on_sheet {
-                        continue;
-                    }
-                    self.group_sheet_action(action);
-                }
-                UiEvent::Submitted { node, .. } if node == self.add_account.field() => {
-                    self.add_account_action(SheetAction::Create);
-                }
-                UiEvent::Clicked { action, .. } if self.add_account.action(action).is_some() => {
-                    let Some(action) = self.add_account.action(action) else { continue };
-                    let on_sheet = self.pointer.is_some_and(|p| self.add_account.contains(&self.ui, p));
-                    if action == SheetAction::Cancel && on_sheet {
-                        continue;
-                    }
-                    self.add_account_action(action);
-                }
-                UiEvent::Clicked { action, .. } if self.print_click(action) => {}
                 UiEvent::Clicked { action, .. } if self.shot_click(action) => {}
-                UiEvent::Clicked { action, .. } if self.update_alert.action(action).is_some() => {
-                    let Some(action) = self.update_alert.action(action) else { continue };
-                    let on_alert = self.pointer.is_some_and(|p| self.update_alert.contains(&self.ui, p));
-                    if action == AlertAction::Backdrop && (on_alert || !self.update_alert.is_dismissable()) {
-                        continue;
-                    }
-                    self.update_alert_action(action);
-                }
                 UiEvent::Clicked { action, .. } if self.toast.owns(action) => self.toast_primary(),
                 UiEvent::Clicked { action, .. } if self.toast.owns_secondary(action) => {
                     self.toast_secondary()
-                }
-                UiEvent::Clicked { action, .. } if self.account_menu.owns(action) => {
-                    if let Some(click) = self.account_menu.click(&mut self.ui, action) {
-                        if !click.keep_open {
-                            self.account_menu.close(&mut self.ui);
-                        }
-                        self.menu_action(click.action);
-                    }
-                }
-                UiEvent::Clicked { action, .. } if self.context_menus.owns(action) => {
-                    if let Some(click) = self.context_menus.click(&mut self.ui, action) {
-                        if !click.keep_open {
-                            self.context_menus.close(&mut self.ui);
-                        }
-                        self.menu_action(click.action);
-                    }
-                }
-                UiEvent::Clicked { action, .. }
-                    if self.permissions.prompt.is_picker()
-                        && self.permissions.prompt.picker_click(&mut self.ui, action) => {}
-                UiEvent::Clicked { action, .. } if self.permissions.prompt.action(action).is_some() => {
-                    if let Some(choice) = self.permissions.prompt.action(action) {
-                        self.answer_permission_prompt(choice);
-                    }
-                }
-                UiEvent::Clicked { action, .. } if self.permissions.capture.action(action).is_some() => {
-                    if let Some(action) = self.permissions.capture.action(action) {
-                        self.capture_action(action);
-                    }
-                }
-                UiEvent::Clicked { action, .. } if self.circuit_popover.action(action).is_some() => {
-                    if let Some(action) = self.circuit_popover.action(action) {
-                        self.circuit_popover_action(action);
-                    }
                 }
                 UiEvent::Clicked { action, .. } => match ChromeAction::from_id(action) {
                     // Locked private browsing: nothing about the page, nothing new in it.
@@ -4987,7 +4804,8 @@ impl Browser {
                     self.count_blocked(view, url);
                 }
                 EngineEvent::FindResult { view, active, count, final_update } => {
-                    self.find.set_result(&mut self.ui, &mut self.engine, view, (active, count, final_update));
+                    self.find.set_result(&mut self.engine, view, (active, count, final_update));
+                    self.kit.invalidate();
                 }
                 EngineEvent::MediaSniffed { view, url, mime, referer } => {
                     self.playlist_sniffed(view, url, mime, referer);
@@ -5360,12 +5178,12 @@ impl Browser {
     fn tooltips_blocked(&self) -> bool {
         self.tab_drag.is_dragging()
             || self.popover_open(PopoverKind::PageMenu)
-            || self.account_menu.is_open()
+            || self.context_menus.is_open_for(crate::menu::MenuOwner::Account)
             || self.dropdown.is_open()
             || self.select_list.is_open()
             || self.context_menus.is_open()
             || self.popover_open(PopoverKind::Shields)
-            || self.circuit_popover.is_open()
+            || self.circuit_open
             || self.any_popover_open()
             || self.downloads_ui.popover
             || self.popover_open(PopoverKind::Extensions)
@@ -5707,7 +5525,7 @@ impl Browser {
         match self.updater.current_alert() {
             Some(view) => {
                 self.restart.alert_open = false;
-                self.update_alert.show(&mut self.ui, view);
+                self.update_alert.show(view);
             }
             // The restart notice and the confirmations are not the updater's to close.
             None if self.restart.alert_open || self.gpu_confirm || self.sheet_delete_confirm.is_some() => {}
@@ -5723,7 +5541,7 @@ impl Browser {
         }
         if let Some(view) = self.updater.prepare_install() {
             self.restart.alert_open = false;
-            self.update_alert.show(&mut self.ui, view);
+            self.update_alert.show(view);
         }
     }
 
@@ -5776,25 +5594,22 @@ impl Browser {
     fn confirm_gpu_frames(&mut self) {
         self.restart.alert_open = false;
         self.gpu_confirm = true;
-        self.update_alert.show(
-            &mut self.ui,
-            AlertView {
-                icon: Some(Icon::Info),
-                title: tr("Use shared GPU memory on AMD graphics?").to_owned(),
-                lines: vec![
-                    tr("On AMD graphics (RADV) this can crash the graphics driver and freeze the screen \
+        self.update_alert.show(AlertView {
+            icon: Some(Icon::Info),
+            title: tr("Use shared GPU memory on AMD graphics?").to_owned(),
+            lines: vec![
+                tr("On AMD graphics (RADV) this can crash the graphics driver and freeze the screen \
                         until it recovers. Pages may also turn black.")
-                    .to_owned(),
-                    tr("Only continue if you know that it works on this computer. It applies after \
+                .to_owned(),
+                tr("Only continue if you know that it works on this computer. It applies after \
                         restarting Axion.")
-                    .to_owned(),
-                ],
-                primary: Some((tr("Use Anyway").to_owned(), Tone::Plain)),
-                secondary: Some(tr("Cancel").to_owned()),
-                dismissable: true,
-                ..Default::default()
-            },
-        );
+                .to_owned(),
+            ],
+            primary: Some((tr("Use Anyway").to_owned(), Tone::Plain)),
+            secondary: Some(tr("Cancel").to_owned()),
+            dismissable: true,
+            ..Default::default()
+        });
     }
 
     fn update_alert_action(&mut self, action: AlertAction) {
@@ -6021,7 +5836,7 @@ impl Browser {
                     _ => tr("That picture couldn't be read.").to_owned(),
                 };
                 match target {
-                    PhotoFor::NewAccount => self.add_account.show_error(&mut self.ui, &text),
+                    PhotoFor::NewAccount => self.add_account.show_error(&text),
                     PhotoFor::Current => {
                         self.settings.set_photo_status(Some(text.clone()));
                         self.refresh_settings();
@@ -6037,7 +5852,7 @@ impl Browser {
         match target {
             PhotoFor::NewAccount => {
                 let image = self.avatars.upload(&picture);
-                self.add_account.set_photo(&mut self.ui, Some(&image));
+                self.add_account.set_photo(Some(&image));
                 self.new_account_photo = Some(picture);
             }
             PhotoFor::Current => {
@@ -6346,7 +6161,7 @@ impl Browser {
                 }
                 if self.context_menus.page_open() {
                     // Scrolling the page puts its menu away.
-                    self.context_menus.close(&mut self.ui);
+                    self.context_menus.close();
                 }
                 let delta = match delta {
                     MouseScrollDelta::LineDelta(x, y) => Vec2::new(x, y) * LINE_SCROLL,
@@ -6370,8 +6185,6 @@ impl Browser {
                     // The extension popup scrolled.
                 } else if self.pointer.is_some_and(|p| self.start_wheel(p, delta)) {
                     // The start page's top sites flipped a page.
-                } else if self.history_sheet.is_open() {
-                    self.history_sheet.scroll_by(&mut self.ui, &self.favicons, delta.y);
                 } else if self.passwords.is_open() {
                     self.passwords.scroll_by(&mut self.ui, delta.y);
                 } else if self.playlist_open()
@@ -6725,12 +6538,6 @@ impl Browser {
         if self.ext_popup_open() && self.ext_popup_button(p, button, pressed) {
             return;
         }
-        if pressed && self.lock_screen.is_alert_open() && !self.lock_screen.alert_contains(&self.ui, p) {
-            // A click outside the password card only dismisses it.
-            self.lock_screen.close_alert(&mut self.ui);
-            self.pending_move = None;
-            return;
-        }
         if pressed && self.select_list.is_open() && !self.select_list.contains(&self.ui, p) {
             // A click outside only dismisses the page's `<select>` list.
             self.close_web_select();
@@ -6741,18 +6548,7 @@ impl Browser {
             self.dropdown.close(&mut self.ui);
             return;
         }
-        if pressed && self.account_menu.is_open() && !self.account_menu.contains(&self.ui, p) {
-            self.account_menu.close(&mut self.ui);
-            return;
-        }
-        if pressed && self.context_menus.is_open() && !self.context_menus.contains(&self.ui, p) {
-            self.context_menus.close(&mut self.ui);
-            // A right click elsewhere opens that one's menu instead.
-            if button != winit::event::MouseButton::Right {
-                return;
-            }
-        }
-        // The kit's widgets (above the bars and the page, below the old popovers checked above).
+        // The kit's widgets (a press outside an open kit menu closes it: `KitHost::press_outside`) (above the bars and the page, below the old popovers checked above).
         if self.kit_button(button, pressed, p) {
             self.update_cursor();
             return;
@@ -6780,33 +6576,11 @@ impl Browser {
         {
             return;
         }
-        if pressed && self.permissions_press(p) {
-            return;
-        }
-        if pressed && self.palette.is_open() && !self.palette.contains(&self.ui, p) {
-            self.close_palette();
-            return;
-        }
-        if pressed
-            && self.circuit_popover.is_open()
-            && !self.circuit_popover.contains(&self.ui, p)
-            && !self.toolbar_frame("circuit").contains(p)
-        {
-            self.circuit_popover.close(&mut self.ui);
-            return;
-        }
         if pressed && self.start_press(p) {
             return;
         }
         if pressed && button == winit::event::MouseButton::Middle && self.start_middle_click(p) {
             return;
-        }
-        if pressed && self.playlist_open() && self.playlist_ui.page.menu().is_open() {
-            // A click outside a Playlist menu only dismisses it.
-            if !self.playlist_ui.page.menu().contains(&self.ui, p) {
-                self.playlist_ui.page.menu().close(&mut self.ui);
-                return;
-            }
         }
         // A left button-up always reaches the UI: a slider/button held in the fullscreen player
         // is let go wherever the pointer is.
@@ -6889,29 +6663,6 @@ impl Browser {
         if self.kit_keyboard(event) {
             return false;
         }
-        // A page's dialog lies above everything: Escape and Enter are its.
-        if pressed && self.dialogs.is_open() {
-            match input::key(event) {
-                Some(Key::Named(name)) if name == "Escape" => {
-                    self.dialog_escape();
-                    return false;
-                }
-                Some(Key::Named(name)) if name == "Enter" && self.ui.focused().is_none() => {
-                    self.dialog_primary();
-                    return false;
-                }
-                _ => {}
-            }
-        }
-        // The alert (restart notice, delete confirmation) lies above everything: Escape is its.
-        if pressed
-            && self.update_alert.is_dismissable()
-            && (self.restart.alert_open || self.sheet_delete_confirm.is_some())
-            && input::key(event) == Some(Key::Named("Escape".into()))
-        {
-            self.update_alert_action(AlertAction::Backdrop);
-            return false;
-        }
         if pressed && self.select_list.is_open() && self.web_select_key(event) {
             return false;
         }
@@ -6941,34 +6692,9 @@ impl Browser {
             self.close_extension_popup();
             return false;
         }
-        if pressed
-            && self.any_list_sheet_open()
-            && !self.context_menus.is_open()
-            && input::key(event) == Some(Key::Named("Escape".into()))
-        {
-            let kind = crate::list_sheet::SheetKind::History;
-            // Escape leaves selection mode first, then closes the sheet.
-            if self.sheet(kind).is_selecting() {
-                self.end_sheet_selection(kind);
-            } else {
-                self.close_list_sheet(kind);
-            }
-            return false;
-        }
-        if pressed
-            && self.any_list_sheet_open()
-            && !self.context_menus.is_open()
-            && self.list_sheet_key(event)
-        {
-            return false;
-        }
         if pressed && self.passwords.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
             self.close_passwords();
             let _ = self.ui.blur();
-            return false;
-        }
-        if pressed && self.palette.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.close_palette();
             return false;
         }
         // Escape closes Find on Page wherever the focus is (the page after a click on it too).
@@ -7007,55 +6733,18 @@ impl Browser {
             return false;
         }
         if pressed
-            && self.lock_screen.is_alert_open()
-            && input::key(event) == Some(Key::Named("Escape".into()))
-        {
-            self.lock_screen.close_alert(&mut self.ui);
-            self.pending_move = None;
-            return false;
-        }
-        if pressed && self.context_menus.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.context_menus.close(&mut self.ui);
-            return false;
-        }
-        if pressed
             && self.popover_open(PopoverKind::PageMenu)
             && input::key(event) == Some(Key::Named("Escape".into()))
         {
             self.close_popover(PopoverKind::PageMenu);
             return false;
         }
-        if pressed && self.account_menu.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.account_menu.close(&mut self.ui);
-            return false;
-        }
         // The overview: Escape clears its search, then leaves it.
         if pressed && input::key(event) == Some(Key::Named("Escape".into())) && self.overview_escape() {
             return false;
         }
-        if pressed && input::key(event) == Some(Key::Named("Escape".into())) {
-            if self.print_dialog.is_open() {
-                self.close_print();
-                return false;
-            }
-            if self.shot.is_active() {
-                self.close_screenshot();
-                return false;
-            }
-        }
-        if pressed
-            && self.update_alert.is_dismissable()
-            && input::key(event) == Some(Key::Named("Escape".into()))
-        {
-            self.update_alert_action(AlertAction::Backdrop);
-            return false;
-        }
-        if pressed && self.add_account.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.add_account.close(&mut self.ui);
-            return false;
-        }
-        if pressed && self.group_sheet.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.group_sheet.close(&mut self.ui);
+        if pressed && input::key(event) == Some(Key::Named("Escape".into())) && self.shot.is_active() {
+            self.close_screenshot();
             return false;
         }
         if pressed
@@ -7074,11 +6763,6 @@ impl Browser {
         // Esc closes the kit's open popover (while the keyboard is the page's or nobody's).
         if pressed && self.any_popover_open() && input::key(event) == Some(Key::Named("Escape".into())) {
             self.close_popovers();
-            return false;
-        }
-        if pressed && self.circuit_popover.is_open() && input::key(event) == Some(Key::Named("Escape".into()))
-        {
-            self.circuit_popover.close(&mut self.ui);
             return false;
         }
         if pressed
@@ -7141,24 +6825,6 @@ impl Browser {
             } else {
                 self.overview_type(event);
             }
-            return false;
-        }
-
-        if pressed
-            && self.palette.is_open()
-            && let Some(Key::Named(name)) = input::key(event)
-            && (name == "Up" || name == "Down")
-        {
-            self.palette.move_selection(&mut self.ui, if name == "Up" { -1 } else { 1 });
-            return false;
-        }
-
-        if pressed
-            && self.ui.focused() == Some(self.find.field())
-            && let Some(Key::Named(name)) = input::key(event)
-            && (name == "Up" || name == "Down")
-        {
-            self.find.step(&mut self.engine, name == "Down");
             return false;
         }
 
@@ -7355,11 +7021,10 @@ impl Browser {
                 // with its current choices, start the screenshot tool, a scripted selection,
                 // and the three captures.
                 "print" => self.run(Action::Print),
-                "print-save" => {
-                    self.print_click(crate::print_dialog::SAVE);
-                }
+                "print-save" => self.print_save(),
                 "print-landscape" => {
-                    self.print_click(crate::print_dialog::ORIENT_LANDSCAPE);
+                    self.config.print.landscape = true;
+                    self.kit.invalidate();
                 }
                 "screenshot" => self.run(Action::Screenshot),
                 "screenshot-select" => {
@@ -7450,7 +7115,7 @@ impl Browser {
                 }
                 "close-popups" => self.close_popups(),
                 // Capture aid: closes the context menus only (a sheet under them stays open).
-                "context-close" => self.context_menus.close(&mut self.ui),
+                "context-close" => self.context_menus.close(),
                 "shields" => self.toggle_shields_popover(),
                 "page-info" => self.toggle_page_info(),
                 what if what.starts_with("dialog-") => self.open_dialog_for_test(what),
@@ -7927,8 +7592,8 @@ impl Browser {
                 // next / previous match, the case toggle and closing it.
                 find if find.starts_with("find:") => {
                     self.open_find();
-                    let (_, events) = self.ui.handle(UiInput::Text(find["find:".len()..].to_owned()));
-                    self.handle_ui_events(events);
+                    self.find.set_text(&find["find:".len()..]);
+                    self.find.update(&mut self.engine);
                 }
                 "find-next" => self.find_action(FindAction::Next),
                 "find-previous" => self.find_action(FindAction::Previous),
@@ -8257,7 +7922,7 @@ impl Browser {
                 "add-account" => self.open_add_account(),
                 // Capture aid: type "add-account-name:NAME" into the open Add Account sheet.
                 name if name.starts_with("add-account-name:") => {
-                    self.add_account.set_name(&mut self.ui, &name["add-account-name:".len()..]);
+                    self.add_account.set_name(&name["add-account-name:".len()..]);
                 }
                 "add-account-create" => self.add_account_action(SheetAction::Create),
                 // Capture aids (throwaway profiles only): "account-avatar:PATH" sets the current
@@ -8297,7 +7962,7 @@ impl Browser {
                 // Capture aid (throwaway profiles only): unlock the lock screen with the test
                 // password, as if typed.
                 "unlock-private-test" if std::env::var_os("AXION_PROFILE_DIR").is_some() => {
-                    self.ui.set_field_text(self.lock_screen.field(), crate::passwords::TEST_PASSWORD);
+                    self.lock_screen.set_password(crate::passwords::TEST_PASSWORD);
                     self.try_unlock();
                 }
                 // Capture aid: switch to the account at index N of the list (relaunches).
@@ -8307,10 +7972,7 @@ impl Browser {
                         self.switch_account(&id);
                     }
                 }
-                "unlock-alert" => {
-                    let events = self.lock_screen.action(&mut self.ui, LockScreen::SHOW_ALERT);
-                    self.handle_ui_events(events);
-                }
+                "unlock-alert" => self.show_unlock_alert(),
                 "tour-language-dropdown" => {
                     if !self.onboarding.is_open() {
                         self.open_onboarding(0);
@@ -8350,25 +8012,16 @@ impl Browser {
             // The tab row came or went (a lone tab): the page's rectangle changed.
             self.update_layout();
         }
-        self.account_menu.track_hover(&mut self.ui);
         self.sync_now_playing_lift();
         self.sync_page_menu();
-        self.context_menus.update(&mut self.ui);
         self.dialogs_tick();
         self.ext_popup_tick();
-        let width = self.logical_size().x;
-        let address = self.address_frame();
-        let top = self.page_rect().origin.y;
-        self.find.follow(&mut self.ui, address, width, top);
-        self.find.update(&mut self.ui, &mut self.engine);
-        self.palette.follow(&mut self.ui, address, width, top);
-        self.palette.update(&mut self.ui);
         self.onboarding.update(&mut self.ui, &self.config);
 
         let address = self.address_frame();
         self.passwords.update(&mut self.ui, &self.config, address);
         self.update_list_sheets();
-        self.update_permissions(address);
+        self.update_permissions();
         self.update_player();
         self.update_playlist_buttons();
         self.update_reading();
@@ -8381,11 +8034,9 @@ impl Browser {
         self.update_start_page(dt);
         self.poll_panel_search();
         self.toast.update(&mut self.ui, &self.config, dt);
-        self.update_alert.update(&mut self.ui);
         self.dropdown.update(&mut self.ui, dt);
         self.web_select_follow();
         self.update_restart_hint();
-        self.print_dialog.update(&mut self.ui, &self.config);
         let page = self.page_rect();
         self.shot.update(&mut self.ui, &self.config, page);
         self.poll_updates();
@@ -9280,9 +8931,6 @@ struct NowPlayingInfo {
 
 #[cfg(test)]
 mod tests {
-    use crate::context_menu::CONTEXT_MENU_BASE;
-    use crate::menu::{ACCOUNT_MENU_BASE, MAX_ITEMS};
-
     use super::*;
     use axion_ui::ActionId;
 
@@ -9297,16 +8945,8 @@ mod tests {
             let claims = [
                 ChromeAction::from_id(id).is_some(),
                 Passwords::owns_action(id),
-                crate::permission_prompt::PermissionPrompt::owns(id),
-                LockScreen::is_lock_action(id),
-                (CONTEXT_MENU_BASE..CONTEXT_MENU_BASE + 6 * MAX_ITEMS as u32).contains(&id.0),
                 crate::eye::owns(id),
-                id.0 >= crate::action_ids::HISTORY_SHEET
-                    && id.0 < crate::action_ids::HISTORY_SHEET + crate::list_sheet::SPAN,
-                (ACCOUNT_MENU_BASE..ACCOUNT_MENU_BASE + MAX_ITEMS as u32).contains(&id.0),
                 crate::playlist_page::PageAction::owns(id),
-                (crate::playlist_page::MENU_BASE..crate::playlist_page::MENU_BASE + 2 * MAX_ITEMS as u32)
-                    .contains(&id.0),
             ];
             assert!(
                 claims.iter().filter(|&&c| c).count() <= 1,

@@ -1683,9 +1683,11 @@ impl Browser {
                         item
                     })
                     .collect();
-                let window = self.logical_size();
-                let at = self.playlist_ui.page.menu_at(PageAction::Sort);
-                self.playlist_ui.page.open_menu(&mut self.ui, &self.config, anchor, window, items, at);
+                self.context_menus.open(
+                    crate::menu::MenuAnchor::Below(anchor),
+                    items,
+                    crate::menu::MenuOwner::Playlist,
+                );
             }
             PageAction::Search => {
                 let open = !self.playlist_ui.page.search_open();
@@ -1751,9 +1753,11 @@ impl Browser {
                         item
                     })
                     .collect();
-                let window = self.logical_size();
-                let at = self.playlist_ui.page.menu_at(PageAction::Speed);
-                self.playlist_ui.page.open_menu(&mut self.ui, &self.config, anchor, window, items, at);
+                self.context_menus.open(
+                    crate::menu::MenuAnchor::Below(anchor),
+                    items,
+                    crate::menu::MenuOwner::Playlist,
+                );
             }
             PageAction::Sleep => {
                 let anchor = self.playlist_ui.page.frame_of(&self.ui, PageAction::Sleep);
@@ -1772,9 +1776,11 @@ impl Browser {
                     MenuItem::new(Icon::Media, tr("End of video"), MenuAction::Playlist(Command::SleepEnd));
                 end.checked = sleep == Sleep::EndOfVideo;
                 items.push(end);
-                let window = self.logical_size();
-                let at = self.playlist_ui.page.menu_at(PageAction::Sleep);
-                self.playlist_ui.page.open_menu(&mut self.ui, &self.config, anchor, window, items, at);
+                self.context_menus.open(
+                    crate::menu::MenuAnchor::Below(anchor),
+                    items,
+                    crate::menu::MenuOwner::Playlist,
+                );
             }
             PageAction::SelectAll => {
                 if self.playlist.selected.len() == ids.len() {
@@ -1885,9 +1891,7 @@ impl Browser {
                 .separated(),
         );
         items.push(MenuItem::new(Icon::Close, tr("Remove"), MenuAction::Playlist(Command::Remove(id))));
-        let window = self.logical_size();
-        let at = crate::menu::Placement::Over;
-        self.playlist_ui.page.open_menu(&mut self.ui, &self.config, row, window, items, at);
+        self.context_menus.open(crate::menu::MenuAnchor::Below(row), items, crate::menu::MenuOwner::Playlist);
     }
 
     /// A choice in one of the Playlist's menus.
@@ -2121,8 +2125,8 @@ impl Browser {
         }
         if self.playlist.fullscreen {
             self.playlist_set_fullscreen(false);
-        } else if self.playlist_ui.page.menu().is_open() {
-            self.playlist_ui.page.menu().close(&mut self.ui);
+        } else if self.context_menus.is_open_for(crate::menu::MenuOwner::Playlist) {
+            self.context_menus.close();
         } else if self.playlist_ui.page.search_open() {
             let events = self.playlist_ui.page.set_search(&mut self.ui, false);
             self.handle_ui_events(events);

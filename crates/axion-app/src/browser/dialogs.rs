@@ -14,8 +14,8 @@ use axion_i18n::tr_fmt;
 use super::screens::popovers::{Kind as PopoverKind, page_info};
 use super::*;
 use crate::dialogs::{
-    ButtonSpec, ChoiceSpec, DialogQueue, DialogSheet, FieldSpec, FloodGuard, SheetAction, SheetView, Tone,
-    cut_message, origin_host,
+    ButtonSpec, ChoiceSpec, DialogQueue, FieldSpec, FloodGuard, SheetAction, SheetView, Tone, cut_message,
+    origin_host,
 };
 use crate::filechooser::{self, Chosen};
 use crate::interstitial::{HttpsState, certificate_texts};
@@ -41,7 +41,12 @@ pub(super) enum Pending {
 
 /// The dialogs state of the browser (a field of [`Browser`]).
 pub(super) struct DialogsUi {
-    pub sheet: DialogSheet,
+    /// What the dialog shows now (`None`: no dialog).
+    pub view: Option<SheetView>,
+    /// What its text fields hold (the kit edits them).
+    pub fields: Vec<String>,
+    /// Its check row is ticked.
+    pub toggled: bool,
     pub https: HttpsState,
     queue: DialogQueue<Pending>,
     shown: Option<(ViewId, DialogId)>,
@@ -64,9 +69,11 @@ pub(super) struct DialogsUi {
 }
 
 impl DialogsUi {
-    pub fn build(ui: &mut Ui, https: HttpsState, waker: Option<axion_engine::cef::Waker>) -> Self {
+    pub fn build(https: HttpsState, waker: Option<axion_engine::cef::Waker>) -> Self {
         Self {
-            sheet: DialogSheet::build(ui),
+            view: None,
+            fields: Vec::new(),
+            toggled: false,
             https,
             queue: DialogQueue::new(),
             shown: None,
@@ -84,13 +91,8 @@ impl DialogsUi {
         }
     }
 
-    /// Whether a text field of the sheet is `node`.
-    pub fn owns_field(&self, node: axion_ui::taffy::NodeId) -> bool {
-        (0..self.sheet.view().fields.len()).any(|i| self.sheet.field(i) == Some(node))
-    }
-
     pub fn is_open(&self) -> bool {
-        self.sheet.is_open()
+        self.view.is_some()
     }
 }
 
@@ -474,7 +476,7 @@ impl Browser {
     pub(super) fn dialogs_sync_sheet(&mut self) {
         let active = self.active_view().filter(|_| !self.is_locked());
         let want = active.and_then(|v| self.dialogs.queue.first_of(v)).map(|(v, id, _)| (*v, *id));
-        if want == self.dialogs.shown && want.is_some() == self.dialogs.sheet.is_open() {
+        if want == self.dialogs.shown && want.is_some() == self.dialogs.is_open() {
             return;
         }
         self.dialogs.shown = want;
@@ -488,31 +490,32 @@ impl Browser {
                     sheet_view(&self.config, pending, self.dialogs.details, self.dialogs.selected);
                 // Anything else on top of the page makes way.
                 self.close_popovers_for_sheet();
-                let events = self.dialogs.sheet.show(&mut self.ui, &self.config, view_model);
-                self.handle_ui_events(events);
+                self.dialogs.fields = view_model.fields.iter().map(|f| f.text.clone()).collect();
+                self.dialogs.toggled = view_model.toggle.as_ref().is_some_and(|t| t.1);
+                self.dialogs.view = Some(view_model);
+                self.kit.invalidate();
                 self.engine.set_focus(view, false);
             }
             None => {
                 self.dialogs.details = false;
-                self.dialogs.sheet.close(&mut self.ui);
+                self.dialogs.view = None;
             }
         }
     }
 
     fn close_popovers_for_sheet(&mut self) {
         self.close_popovers();
-        self.context_menus.close(&mut self.ui);
+        self.context_menus.close();
     }
 
     /// A click in the sheet.
     pub(super) fn dialog_clicked(&mut self, action: SheetAction) {
         match action {
-            SheetAction::Backdrop => {}
-            SheetAction::Toggle => self.dialogs.sheet.flip_toggle(&mut self.ui),
             SheetAction::Choice(i) => {
                 self.dialogs.selected = i;
-                let events = self.dialogs.sheet.select(&mut self.ui, i);
-                self.handle_ui_events(events);
+                if let Some(view) = &mut self.dialogs.view {
+                    view.selected = Some(i);
+                }
             }
             SheetAction::Button(i) => self.dialog_button(i),
         }
@@ -555,10 +558,8 @@ impl Browser {
             self.dialogs_sync_sheet();
             return;
         }
-        let fields: Vec<String> = (0..self.dialogs.sheet.view().fields.len())
-            .map(|k| self.dialogs.sheet.field_text(&self.ui, k))
-            .collect();
-        let toggled = self.dialogs.sheet.toggled();
+        let fields = self.dialogs.fields.clone();
+        let toggled = self.dialogs.toggled;
         let selected = self.dialogs.selected;
         let Some(pending) = self.dialogs.queue.take(view, id) else { return };
         self.dialogs.shown = None;
@@ -702,8 +703,8 @@ impl Browser {
             && let Some((user, password)) = login.split_once(':')
         {
             for (i, text) in [user, password].into_iter().enumerate() {
-                if let Some(field) = self.dialogs.sheet.field(i) {
-                    self.ui.set_field_text(field, text);
+                if let Some(field) = self.dialogs.fields.get_mut(i) {
+                    *field = text.to_owned();
                 }
             }
             self.dialog_button(1);

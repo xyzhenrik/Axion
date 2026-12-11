@@ -140,19 +140,12 @@ pub enum Verb {
     FieldCopyPageUrl,
 }
 
-fn shortcut(keymap: &Keymap, action: Action) -> Option<String> {
-    keymap.chords_for(action).first().map(ToString::to_string)
-}
-
 fn row(icon: Icon, label: &str, verb: Verb) -> MenuItem {
     MenuItem::new(icon, label, MenuAction::Context(verb))
 }
 
 fn keyed(keymap: &Keymap, icon: Icon, label: &str, verb: Verb, action: Action) -> MenuItem {
-    match shortcut(keymap, action) {
-        Some(keys) => row(icon, label, verb).with_detail(keys),
-        None => row(icon, label, verb),
-    }
+    row(icon, label, verb).with_shortcut(keymap.chords_for(action).first().cloned())
 }
 
 /// What the providers need to know beyond the target.
@@ -628,7 +621,8 @@ mod tests {
     #[test]
     fn shortcuts_come_from_the_keymap() {
         let items = items(&Target::Sidebar(SidebarEntry::History), &Facts::default(), &Keymap::default());
-        assert_eq!(items[0].detail.as_deref(), Some("Ctrl+H"));
+        let keys = |i: &MenuItem| i.shortcut.as_ref().map(ToString::to_string);
+        assert_eq!(keys(&items[0]).as_deref(), Some("Ctrl+H"));
         let facts = Facts {
             player: Some(PlayerFacts { fullscreen: true, ..PlayerFacts::default() }),
             playback_speeds: vec![1.0, 2.0],
@@ -636,7 +630,7 @@ mod tests {
             ..Facts::default()
         };
         let player = super::items(&Target::Player, &facts, &Keymap::default());
-        assert_eq!(player.first().and_then(|i| i.detail.as_deref()), Some("Space"));
+        assert_eq!(player.first().and_then(keys).as_deref(), Some("Space"));
         assert_eq!(player.last().map(|i| i.label.as_str()), Some("Exit Fullscreen"));
         // The speeds are a submenu with the current one checked.
         let speeds = &player.iter().find(|i| i.label == "Playback Speed").map(|i| i.submenu.len());

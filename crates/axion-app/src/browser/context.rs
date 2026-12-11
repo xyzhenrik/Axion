@@ -81,9 +81,18 @@ impl Browser {
         button == Button::Right && self.registry_click(p)
     }
 
+    /// Where a right-clicked control's menu opens: at the pointer when it is on the control
+    /// (macOS), else below the control (`anchor`, logical px).
+    pub(super) fn context_anchor(&self, anchor: axion_compositor::Rect) -> crate::menu::MenuAnchor {
+        match self.pointer {
+            Some(p) if anchor.contains(p) => crate::menu::MenuAnchor::Point(p),
+            _ => crate::menu::MenuAnchor::Below(anchor),
+        }
+    }
+
     pub(super) fn close_other_menus(&mut self) {
         self.close_popovers();
-        self.account_menu.close(&mut self.ui);
+        self.context_menus.close_for(crate::menu::MenuOwner::Account);
     }
 
     /// What decides the rows of the menu of tab `view` (in the normal or private `private`
@@ -121,18 +130,8 @@ impl Browser {
         let items = address_items(info, &choices, &self.keymap);
         self.close_other_menus();
         self.context_tab = Some((view, private));
-        let plane = self.chrome.bar_node();
         let anchor = self.address_frame();
-        let window = self.logical_size();
-        self.context_menus.open(
-            &mut self.ui,
-            &self.config,
-            plane,
-            anchor,
-            window,
-            Placement::BelowCentered,
-            items,
-        );
+        self.context_menus.open(self.context_anchor(anchor), items, crate::menu::MenuOwner::Chrome);
     }
 
     /// Opens a tab bar tab's context menu below `anchor` (its frame, logical px).
@@ -142,21 +141,7 @@ impl Browser {
         let items = tab_items(info, &choices, &self.keymap);
         self.close_other_menus();
         self.context_tab = Some((view, private));
-        let plane = if self.config.layout.tab_bar == axion_config::TabBarStyle::Separate {
-            self.chrome.tab_strip_node()
-        } else {
-            self.chrome.bar_node()
-        };
-        let window = self.logical_size();
-        self.context_menus.open(
-            &mut self.ui,
-            &self.config,
-            plane,
-            anchor,
-            window,
-            Placement::BelowCentered,
-            items,
-        );
+        self.context_menus.open(self.context_anchor(anchor), items, crate::menu::MenuOwner::Chrome);
     }
 
     /// Opens a tab's context menu, flowing out of its segment or row.
@@ -166,20 +151,8 @@ impl Browser {
         let items = tab_items(info, &choices, &self.keymap);
         self.close_other_menus();
         self.context_tab = Some((item.view, item.private));
-        // A sidebar row's menu lies over it; in the top bar it opens below the tab.
-        let in_sidebar = item.surface == crate::chrome::Surface::Sidebar;
-        let plane = self.chrome.tab_plane(&item);
         let anchor = self.ui.frame(item.node);
-        let window = self.logical_size();
-        self.context_menus.open(
-            &mut self.ui,
-            &self.config,
-            plane,
-            anchor,
-            window,
-            if in_sidebar { Placement::Over } else { Placement::BelowCentered },
-            items,
-        );
+        self.context_menus.open(self.context_anchor(anchor), items, crate::menu::MenuOwner::Chrome);
     }
 
     /// Opens the menu of a tab's row in the kit's sidebar, over the row at `anchor` (logical px).
@@ -193,9 +166,7 @@ impl Browser {
         let items = tab_items(info, &choices, &self.keymap);
         self.close_other_menus();
         self.context_tab = Some((view, private));
-        let plane = self.chrome.sidebar_menu_plane();
-        let window = self.logical_size();
-        self.context_menus.open(&mut self.ui, &self.config, plane, anchor, window, Placement::Over, items);
+        self.context_menus.open(self.context_anchor(anchor), items, crate::menu::MenuOwner::Chrome);
     }
 
     /// Opens the menu of the sidebar's tab-set row ("N Tabs", "Private"), flowing out of the
@@ -217,33 +188,25 @@ impl Browser {
         let items = group_items(info, &self.keymap);
         self.close_other_menus();
         self.context_tab = Some((view, private));
-        let plane = self.chrome.sidebar_menu_plane();
-        let window = self.logical_size();
-        self.context_menus.open(&mut self.ui, &self.config, plane, anchor, window, Placement::Over, items);
+        self.context_menus.open(self.context_anchor(anchor), items, crate::menu::MenuOwner::Chrome);
     }
 
     /// Opens bookmark `i`'s context menu, flowing out of it in the bookmarks bar.
     fn open_bookmark_menu(&mut self, i: usize) {
         let Some(anchor) = self.chrome.bookmark_frame(&self.ui, i) else { return };
         self.close_other_menus();
-        let plane = self.chrome.bookmarks_bar_node();
-        let window = self.logical_size();
         let items = bookmark_items(i);
         self.context_menus.open(
-            &mut self.ui,
-            &self.config,
-            plane,
-            anchor,
-            window,
-            Placement::BelowStart,
+            crate::menu::MenuAnchor::Below(anchor),
             items,
+            crate::menu::MenuOwner::Chrome,
         );
     }
 
     /// The bookmarks bar's chevron: the bookmarks that don't fit, as a menu.
     pub(super) fn toggle_bookmarks_overflow(&mut self) {
         if self.context_menus.is_open() {
-            self.context_menus.close(&mut self.ui);
+            self.context_menus.close();
             return;
         }
         let items: Vec<MenuItem> = self
@@ -260,9 +223,11 @@ impl Browser {
         }
         self.close_other_menus();
         let anchor = self.chrome.bookmarks_more_frame(&self.ui);
-        let plane = self.chrome.bookmarks_bar_node();
-        let window = self.logical_size();
-        self.context_menus.open(&mut self.ui, &self.config, plane, anchor, window, Placement::Below, items);
+        self.context_menus.open(
+            crate::menu::MenuAnchor::Below(anchor),
+            items,
+            crate::menu::MenuOwner::Chrome,
+        );
     }
 
     pub(super) fn bookmark_command(&mut self, command: BookmarkCommand) {
