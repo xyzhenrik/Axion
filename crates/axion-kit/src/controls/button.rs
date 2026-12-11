@@ -35,7 +35,7 @@ use crate::controls::common::{
     Interaction, glass_feedback, interaction, prominent_color, prominent_glass, wash,
 };
 use crate::key::{IntoKey, KeyHasher};
-use crate::node::{Corner, Ink, Measure, NodeId, PaintOp, Role, Sense, TextAlign};
+use crate::node::{Corner, Measure, NodeId, PaintOp, Role, Sense, TextAlign};
 use crate::response::{Builder, Label, Response, Widget};
 use crate::theme::{ColorRole, ControlSize, TextRole};
 use crate::ui::{CursorShape, Ui};
@@ -175,7 +175,7 @@ impl<M> Widget<M> for Button {
         // Return clicks the default button.
         if self.default_button
             && response.enabled
-            && let Some(i) = ui.input.unhandled.iter().position(|c| is_return(c))
+            && let Some(i) = ui.input.unhandled.iter().position(is_return)
         {
             ui.input.unhandled.remove(i);
             response.events.clicks = response.events.clicks.saturating_add(1);
@@ -319,14 +319,8 @@ impl<M> Widget<M> for Link {
         let n = ui.node_mut(node);
         n.measure = Measure::Text { start, end, role: self.role, emphasized: false, hash };
         n.corner = Corner::Radius(0.0);
-        let op = PaintOp::Text {
-            start,
-            end,
-            role: self.role,
-            emphasized: false,
-            color: Ink::from(color),
-            align: TextAlign::Start,
-        };
+        let op =
+            PaintOp::Text { start, end, role: self.role, emphasized: false, color, align: TextAlign::Start };
         ui.paint(node, op);
     }
 }
