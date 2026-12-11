@@ -12,7 +12,6 @@ use crate::internal::{
     self, Page, Theme, about, bookmark_manager as bookmarks, extensions_page as extension_pages,
     flags as flag_pages, shortcuts, task_manager as tasks,
 };
-use crate::list_sheet::SheetKind;
 
 /// Run in an open page to make it pull its data again (carries none itself).
 const REFRESH_SCRIPT: &str = "window.axionPage && window.axionPage.refresh && window.axionPage.refresh()";
@@ -84,7 +83,7 @@ impl Browser {
             }
             Target::Downloads => {
                 self.finish_address_edit();
-                self.show_list(SheetKind::Downloads);
+                self.show_all_downloads();
             }
             Target::Settings(page) => {
                 self.finish_address_edit();

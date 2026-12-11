@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::context_registry::{self, Facts, ListKind, PlayerFacts, SidebarEntry, ToolbarButton, Verb};
-use crate::downloads::RowCommand;
 use crate::list_sheet::SheetKind;
 
 type MenuTarget = context_registry::Target;
@@ -19,14 +18,11 @@ impl Browser {
             return Some(MenuTarget::Field(field));
         }
         // Sheets lie over everything: their rows, or nothing.
-        for kind in [SheetKind::History, SheetKind::Downloads] {
-            let sheet = self.sheet(kind);
-            if sheet.is_open() {
-                let i = sheet.row_at(&self.ui, p)?;
-                let url = sheet.item_url(i).unwrap_or_default().to_owned();
-                let list = if kind == SheetKind::History { ListKind::History } else { ListKind::Downloads };
-                return Some(MenuTarget::Row { list, index: i, url });
-            }
+        let sheet = &self.history_sheet;
+        if sheet.is_open() {
+            let i = sheet.row_at(&self.ui, p)?;
+            let url = sheet.item_url(i).unwrap_or_default().to_owned();
+            return Some(MenuTarget::Row { list: ListKind::History, index: i, url });
         }
         if self.settings.is_open() {
             return self.settings.setting_at(&self.ui, p).map(MenuTarget::Setting);
@@ -80,7 +76,6 @@ impl Browser {
         let list = match panel {
             Panel::Bookmarks => ListKind::Bookmarks,
             Panel::History => ListKind::History,
-            Panel::Downloads => ListKind::Downloads,
             Panel::ReadingList => return None,
         };
         let url = self.panel_urls.get(index).cloned().unwrap_or_default();
@@ -92,8 +87,10 @@ impl Browser {
         let mut facts = Facts {
             private_ok: !self.private_locked(),
             has_store: self.store.is_some(),
-            downloads_finished: self.downloads.has_finished()
-                || self.store.as_ref().is_some_and(|s| s.downloads(1).is_ok_and(|d| !d.is_empty())),
+            downloads_finished: self
+                .store
+                .as_ref()
+                .is_some_and(|s| s.downloads(1).is_ok_and(|d| !d.is_empty())),
             has_password: self.passwords.has_password(),
             playlist_ok: self.store.is_some() && self.tabs.active().is_some_and(|t| !t.private),
             hidden_buttons: self.config.layout.hidden_toolbar_buttons.clone(),
@@ -104,7 +101,6 @@ impl Browser {
         match target {
             MenuTarget::Row { list, index, .. } => {
                 let kind = match list {
-                    ListKind::Downloads => Some(SheetKind::Downloads),
                     ListKind::History => Some(SheetKind::History),
                     ListKind::Bookmarks => None,
                 };
@@ -112,9 +108,6 @@ impl Browser {
                     facts.in_sheet = true;
                     facts.row_selected = sheet.is_selected(*index);
                     facts.selected_count = sheet.selected_count();
-                }
-                if *list == ListKind::Downloads {
-                    facts.download = self.downloads.row_facts(List::Panel, *index);
                 }
             }
             MenuTarget::Setting(setting) => {
@@ -358,7 +351,7 @@ impl Browser {
                     self.clear_panel();
                 }
             }
-            (SidebarEntry::Downloads, Verb::Open) => self.show_list(SheetKind::Downloads),
+            (SidebarEntry::Downloads, Verb::Open) => self.show_all_downloads(),
             (SidebarEntry::Downloads, Verb::ClearList) => {
                 Downloads::clear_list(self.store.as_ref());
                 self.refresh_lists();
@@ -384,17 +377,13 @@ impl Browser {
         // Selecting rows is the sheets' own business.
         let sheet_kind = match list {
             ListKind::History => Some(SheetKind::History),
-            ListKind::Downloads => Some(SheetKind::Downloads),
             ListKind::Bookmarks => None,
         }
         .filter(|&k| self.sheet(k).is_open());
         if let Some(kind) = sheet_kind {
             match verb {
                 Verb::Select => {
-                    let sheet = match kind {
-                        SheetKind::History => &mut self.history_sheet,
-                        SheetKind::Downloads => &mut self.downloads_sheet,
-                    };
+                    let sheet = &mut self.history_sheet;
                     // A toggle of this one row.
                     sheet.click_row(&mut self.ui, index, false);
                     return;
@@ -409,31 +398,6 @@ impl Browser {
                 }
                 _ => {}
             }
-        }
-        if list == ListKind::Downloads {
-            let command = match verb {
-                Verb::OpenFile => Some(RowCommand::Open),
-                Verb::ShowInFolder => Some(RowCommand::ShowInFolder),
-                Verb::Pause => Some(RowCommand::Pause),
-                Verb::Resume => Some(RowCommand::Resume),
-                Verb::Cancel => Some(RowCommand::Cancel),
-                Verb::RemoveFromList => Some(RowCommand::Remove),
-                _ => None,
-            };
-            if let Some(command) = command {
-                self.downloads.row_command(
-                    List::Panel,
-                    index,
-                    command,
-                    self.store.as_ref(),
-                    &mut self.engine,
-                );
-                self.refresh_lists();
-            } else if verb == Verb::CopyLink {
-                let source = self.downloads.row_facts(List::Panel, index).map(|f| f.url).unwrap_or_default();
-                self.copy_text(&source, tr("Link copied"));
-            }
-            return;
         }
         match verb {
             Verb::Open => {

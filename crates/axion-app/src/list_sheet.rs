@@ -1,4 +1,4 @@
-//! History and Downloads as sheets: the same big sheet as Settings and Passwords (it flows
+//! History as a sheet: the same big sheet as Settings and Passwords (it flows
 //! out of the sidebar row that opened it and drains back into it, over the dimmed window), with
 //! a title, an optional search field, the list of [`PanelItem`] rows grouped under day headings
 //! that fold, and the buttons of the rows (a download's pause, show in folder …).
@@ -75,14 +75,12 @@ const FOLDED_CHEVRON: f32 = -90.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SheetKind {
     History,
-    Downloads,
 }
 
 impl SheetKind {
     pub fn title(self) -> &'static str {
         match self {
             SheetKind::History => tr("History"),
-            SheetKind::Downloads => tr("Downloads"),
         }
     }
 
@@ -90,7 +88,6 @@ impl SheetKind {
     pub fn base(self) -> u32 {
         match self {
             SheetKind::History => crate::action_ids::HISTORY_SHEET,
-            SheetKind::Downloads => crate::action_ids::DOWNLOADS_SHEET,
         }
     }
 }
@@ -1526,7 +1523,6 @@ impl PanelItem {
 mod tests {
     use super::*;
     use axion_ui::{UiEvent, UiInput};
-    use std::path::Path;
 
     fn built(kind: SheetKind) -> (Ui, ListSheet) {
         let config = Config::default();
@@ -1635,7 +1631,7 @@ mod tests {
 
     #[test]
     fn click_ids_round_trip() {
-        let (mut ui, mut sheet) = built(SheetKind::Downloads);
+        let (mut ui, mut sheet) = built(SheetKind::History);
         let favicons = favicons();
         // Line 0 is the "Today" heading, line 1 the first row, line 2 the second.
         sheet.set_items(&mut ui, items(), None, "", &favicons, false);
@@ -1829,12 +1825,6 @@ mod tests {
     }
 
     #[test]
-    fn downloads_are_never_folded() {
-        let (_, sheet, _) = opened(SheetKind::Downloads, history(3, 4), &Config::default());
-        assert_eq!(sheet.lines.len(), 3 + 12);
-    }
-
-    #[test]
     fn range_select_skips_rows_of_folded_days() {
         let mut config = Config::default();
         config.history.collapse_older_days = false;
@@ -1916,18 +1906,6 @@ mod tests {
         assert_eq!(sheet.selected_count(), 0);
     }
 
-    /// Rows that cannot be deleted (a running download) are never selected by Select All.
-    #[test]
-    fn select_all_skips_rows_that_cannot_be_deleted() {
-        let (mut ui, mut sheet, _) = opened(SheetKind::Downloads, history(1, 5), &Config::default());
-        sheet.items[1].deletable = false;
-        sheet.undeletable = 1;
-        sheet.select_all(&mut ui);
-        assert_eq!(sheet.selected_count(), 4);
-        assert!(sheet.all_selected());
-        assert_eq!(sheet.selected_items(), [0, 2, 3, 4]);
-    }
-
     #[test]
     fn the_selection_survives_a_reload_by_address() {
         let mut config = Config::default();
@@ -1988,23 +1966,6 @@ mod tests {
         assert_eq!(clicked, [row]);
     }
 
-    /// The Downloads sheet's "Show in Folder" button, clicked through the real pointer path (move,
-    /// press, release over the laid-out button): exactly one click with the id the sheet decodes
-    /// as that row's first button, and no other owner of the id range claims it.
-    #[test]
-    fn a_row_button_is_clicked_through_pointer_dispatch() {
-        let (mut ui, sheet, _) = opened(SheetKind::Downloads, items(), &Config::default());
-        // Line 0 is "Today"; the first row is line 1.
-        let button = ActionId(sheet.base + ROWS_AT + ROW_KINDS + KIND_BUTTON);
-        let node = find_action(&ui, sheet.list, button).expect("the row has its button");
-        assert!(ui.frame(node).size.x > 1.0, "the button is laid out");
-        let clicked = click_node(&mut ui, node);
-        assert_eq!(clicked, [button]);
-        let centre = ui.frame(node).center();
-        assert_eq!(sheet.click(&ui, clicked[0], Some(centre)), Some(Click::Button(0, 0)));
-        assert_eq!(crate::action_ids::owners(clicked[0]), ["downloads sheet"]);
-    }
-
     #[test]
     fn the_backdrop_closes_only_from_outside_the_sheet() {
         let (ui, sheet, _) = opened(SheetKind::History, Vec::new(), &Config::default());
@@ -2012,39 +1973,6 @@ mod tests {
         let inside = ui.frame(sheet.sheet).center();
         assert_eq!(sheet.click(&ui, backdrop, Some(inside)), None);
         assert_eq!(sheet.click(&ui, backdrop, Some(Vec2::new(2.0, 2.0))), Some(Click::Close));
-    }
-
-    /// A download shows its source site's icon when the favicon store has one, else the file icon.
-    #[test]
-    fn a_download_row_shows_the_site_icon_when_there_is_one() {
-        let (mut ui, mut sheet) = built(SheetKind::Downloads);
-        let mut favicons = favicons();
-        sheet.set_items(&mut ui, items(), None, "", &favicons, false);
-        let found =
-            |s: &ListSheet| s.built.iter().filter(|b| b.icon_slot.is_some()).map(|b| b.icon_found).next();
-        assert_eq!(found(&sheet), Some(false), "no icon known: the file's glyph");
-        let rgba: Vec<u8> = (0..16 * 16).flat_map(|_| [0x20, 0x80, 0xF0, 0xFF]).collect();
-        favicons.insert("https://example.org/", "https://example.org/favicon.png", 16, 16, &rgba, false);
-        // The icon arrives while the sheet is open: its rows are rebuilt with it.
-        sheet.sync_icons(&mut ui, &favicons);
-        assert_eq!(found(&sheet), Some(true), "the site's icon replaces the glyph");
-        // With `downloads.show_site_icons` off the item says so and keeps the glyph.
-        let mut plain = items();
-        plain[0].site_icon = false;
-        sheet.set_items(&mut ui, plain, None, "", &favicons, false);
-        assert_eq!(found(&sheet), Some(false));
-    }
-
-    #[test]
-    fn rows_without_a_site_icon_keep_the_file_icon_and_rebuild_when_it_arrives() {
-        let (mut ui, mut sheet) = built(SheetKind::Downloads);
-        let favicons = favicons();
-        sheet.set_items(&mut ui, items(), None, "", &favicons, false);
-        assert!(sheet.built.iter().filter(|b| b.icon_slot.is_some()).all(|b| !b.icon_found));
-        // Nothing arrived: no rebuild (the rows' nodes stay).
-        let before = ui.children(sheet.list);
-        sheet.sync_icons(&mut ui, &favicons);
-        assert_eq!(ui.children(sheet.list), before);
     }
 
     /// Typing rests for the debounce time before the query is handed out.
@@ -2060,47 +1988,5 @@ mod tests {
         assert_eq!(sheet.update(&mut ui, None, &favicons).as_deref(), Some("rust"));
         assert_eq!(sheet.query(), "rust");
         assert!(!sheet.search_pending());
-    }
-
-    /// "Show in Folder" of a finished download, from the pointer click on its button in the sheet
-    /// to the request the desktop gets: every step is the real one (the Ui's press and release,
-    /// the sheet's decoding, the downloads list's effect), only the desktop itself is recorded.
-    #[test]
-    fn the_show_in_folder_button_reaches_the_file_manager() {
-        use crate::downloads::{self, Downloads, Launch, List};
-        use axion_store::{Store, StoredDownload};
-
-        let dir = tempfile::tempdir().expect("temp dir");
-        let file = dir.path().join("report.pdf");
-        std::fs::write(&file, b"%PDF").expect("file");
-        let store = Store::open(&dir.path().join("axion.db")).expect("store");
-        let record = |name: &str, path: &Path, state: &str| StoredDownload {
-            id: 0,
-            url: format!("https://example.org/{name}"),
-            path: path.to_string_lossy().into_owned(),
-            file_name: name.into(),
-            mime_type: String::new(),
-            size: 4,
-            state: state.into(),
-            finished: 1_000,
-        };
-        store.add_download(&record("report.pdf", &file, "complete")).expect("add");
-        let config = Config::default();
-        let mut downloads = Downloads::new(dir.path().to_path_buf());
-        let items = downloads.items(List::Panel, Some(&store), &config, 2_000, usize::MAX);
-        assert_eq!(items[0].buttons, [Icon::Folder], "a finished download has its folder button");
-
-        let (mut ui, sheet, _) = opened(SheetKind::Downloads, items, &config);
-        let button = ActionId(sheet.base + ROWS_AT + ROW_KINDS + KIND_BUTTON);
-        let node = find_action(&ui, sheet.list, button).expect("the row's button");
-        let centre = ui.frame(node).center();
-        let action = click_node(&mut ui, node).pop().expect("a click");
-        let Some(Click::Button(row, k)) = sheet.click(&ui, action, Some(centre)) else {
-            panic!("not a button")
-        };
-        downloads::LAUNCHED.with_borrow_mut(Vec::clear);
-        downloads.row_button_with(List::Panel, row, k, &mut |_, _| panic!("nothing runs in the engine"));
-        let launched = downloads::LAUNCHED.with_borrow(Clone::clone);
-        assert_eq!(launched, [Launch::Show(file.clone())]);
     }
 }

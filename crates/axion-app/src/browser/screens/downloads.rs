@@ -24,9 +24,7 @@ use std::rc::Rc;
 
 use axion_engine::{DownloadAction, Engine as _};
 use axion_i18n::tr;
-use axion_kit::{
-    Align, ColorRole, ControlSize, Corner, Icon, PaintOp, Response, TextRole, Ui, Weight,
-};
+use axion_kit::{Align, ColorRole, ControlSize, Corner, Icon, PaintOp, Response, TextRole, Ui, Weight};
 
 use super::{Browser, Msg as ScreenMsg, WindowView};
 use crate::downloads::{self, Downloads, Entry, EntryId, Status};
@@ -163,6 +161,7 @@ fn popover(ui: &mut Ui<ScreenMsg>, s: &State) {
     let t = ui.theme().theme.controls.downloads.clone();
     let padding = ui.theme().theme.controls.popover.padding;
     let count = t.popover_rows as usize;
+    let (pad, line) = (row_padding(ui), row_line(ui));
     ui.column("body", |ui| {
         ui.row("header", |ui| {
             ui.label(tr("Downloads")).emphasized();
@@ -172,8 +171,8 @@ fn popover(ui: &mut Ui<ScreenMsg>, s: &State) {
             }
         })
         .align(Align::Center)
-        .padding_x(row_padding(ui))
-        .min_height(row_line(ui));
+        .padding_x(pad)
+        .min_height(line);
         ui.list("list", |ui| {
             let rows = s.rows.entries();
             if rows.is_empty() {
@@ -187,8 +186,8 @@ fn popover(ui: &mut Ui<ScreenMsg>, s: &State) {
             ui.link("all", tr("Show All Downloads")).on_click(send(Msg::ShowAll));
             ui.spacer();
         })
-        .padding_x(row_padding(ui))
-        .min_height(row_line(ui));
+        .padding_x(pad)
+        .min_height(line);
     })
     .width(t.popover_width - 2.0 * padding)
     .gap(t.line_gap);
@@ -200,11 +199,12 @@ fn sheet(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
     let sh = ui.theme().theme.controls.sheet.clone();
     let width = t.sheet_width.min(window.size.x - 2.0 * (sh.inset + sh.padding)).max(0.0);
     let height = t.sheet_height.min(window.size.y - 2.0 * (sh.inset + sh.padding)).max(0.0);
+    let pad = row_padding(ui);
     ui.column("body", |ui| {
         ui.row("title", |ui| {
             ui.label(tr("Downloads")).text_role(TextRole::Headline);
         })
-        .padding_x(row_padding(ui));
+        .padding_x(pad);
         ui.scroll_view("scroll", |ui| {
             ui.list("list", |ui| {
                 let rows = s.rows.entries();
@@ -217,7 +217,7 @@ fn sheet(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
                         ui.row(key, |ui| {
                             ui.label(day).text_role(TextRole::Subheadline).emphasized().secondary();
                         })
-                        .padding_x(row_padding(ui))
+                        .padding_x(pad)
                         .padding_y(t.section_gap / 2.0);
                     }
                     entry_row(ui, e, s, true);
@@ -392,7 +392,7 @@ fn progress(ui: &mut Ui<ScreenMsg>, value: Option<f32>, height: f32) {
         Some(v) => (0.0, v.clamp(0.0, 1.0)),
         None => {
             let phase = (ui.time() / p.indeterminate_period.max(f32::EPSILON)).fract();
-            ui.mark_animating();
+            ui.invalidate();
             let share = p.indeterminate_share.clamp(0.0, 1.0);
             (phase * (1.0 + share) - share, share)
         }
@@ -404,7 +404,11 @@ fn progress(ui: &mut Ui<ScreenMsg>, value: Option<f32>, height: f32) {
     ui.row("progress", |ui| {
         if end > start {
             ui.element("lead").width(start).height(height);
-            ui.element("fill").width(end - start).height(height).corner(Corner::Capsule).fill(ColorRole::Accent);
+            ui.element("fill")
+                .width(end - start)
+                .height(height)
+                .corner(Corner::Capsule)
+                .fill(ColorRole::Accent);
         }
     })
     .height(height)
@@ -416,7 +420,7 @@ fn progress(ui: &mut Ui<ScreenMsg>, value: Option<f32>, height: f32) {
 
 /// The plain glyph buttons a hovered row shows.
 fn actions(ui: &mut Ui<ScreenMsg>, e: &Entry) {
-    let mut button = |ui: &mut Ui<ScreenMsg>, key: &'static str, icon: Icon, tip: &str, msg: Msg| {
+    let button = |ui: &mut Ui<ScreenMsg>, key: &'static str, icon: Icon, tip: &str, msg: Msg| {
         let t = ui.theme().theme.controls.downloads.clone();
         ui.button(key)
             .icon(icon)
@@ -604,11 +608,7 @@ impl Browser {
         if !d.is_open() {
             return;
         }
-        let limit = if d.sheet {
-            usize::MAX
-        } else {
-            self.config.controls.downloads.popover_rows as usize
-        };
+        let limit = if d.sheet { usize::MAX } else { self.config.controls.downloads.popover_rows as usize };
         let wanted = (self.downloads.generation(), limit);
         if d.read == Some(wanted) {
             return;
@@ -643,5 +643,132 @@ impl Browser {
             self.announce(message.slot(format!("axion-trash-{id}")));
         }
         self.refresh_download_rows();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axion_config::{Config, Scheme};
+    use axion_kit::{FrameInfo, InputEvent, KitTheme, PointerButton};
+    use glam::Vec2;
+
+    use super::*;
+    use crate::downloads::FileKind;
+
+    fn entry(id: EntryId, name: &str, status: Status) -> Entry {
+        Entry {
+            id,
+            name: name.into(),
+            url: format!("https://example.org/{name}"),
+            host: "example.org".into(),
+            path: PathBuf::from(format!("/tmp/{name}")),
+            kind: FileKind::of(name, ""),
+            status,
+            detail: "Done, 1.0 MB".into(),
+            progress: (status == Status::Running).then_some(0.4),
+            day: None,
+        }
+    }
+
+    fn state(confirm: Option<EntryId>) -> State {
+        let entries = vec![
+            entry(EntryId::Running(3), "film.mp4", Status::Running),
+            entry(EntryId::Stored(1), "report.pdf", Status::Done),
+            entry(EntryId::Stored(2), "broken.iso", Status::Failed),
+        ];
+        State {
+            popover: false,
+            sheet: true,
+            confirm,
+            rows: Rows { entries: Rc::new(entries), serial: 1 },
+            drag_out: true,
+        }
+    }
+
+    fn window() -> WindowView {
+        WindowView {
+            size: Vec2::new(1000.0, 800.0),
+            fullscreen: false,
+            button_colors: axion_kit::controls::window_buttons::WindowButtonColors::from_config(
+                &Config::default().window,
+            ),
+        }
+    }
+
+    fn run(ui: &mut Ui<ScreenMsg>, s: &State, t: &mut f32) -> Vec<ScreenMsg> {
+        let mut out = Vec::new();
+        // The sheet drops in: let it settle.
+        for _ in 0..90 {
+            *t += 1.0 / 60.0;
+            ui.frame(FrameInfo { viewport: [1000.0, 800.0], scale: 1.0, time: *t }, |ui| {
+                view(ui, s, &window())
+            });
+            out.extend(ui.drain_messages());
+        }
+        out
+    }
+
+    fn row_key(ui: &Ui<ScreenMsg>, suffix: &str) -> Option<String> {
+        ui.key_paths().into_iter().find(|p| p.ends_with(suffix))
+    }
+
+    #[test]
+    fn the_sheet_lists_every_download_with_hover_actions_by_state() {
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+        let mut t = 0.0;
+        let s = state(None);
+        run(&mut ui, &s, &mut t);
+        let done = row_key(&ui, "list/file-1").expect("the finished row");
+        assert!(row_key(&ui, "list/run-3").is_some() && row_key(&ui, "list/file-2").is_some());
+        assert!(row_key(&ui, "list/run-3/content/text/progress").is_some(), "a running row has its bar");
+        let rect = ui.rect_of(Ui::<ScreenMsg>::key_for(&done)).expect("laid out");
+        assert_eq!(rect.h, Config::default().controls.downloads.row_height);
+        ui.push_input(InputEvent::PointerMoved(rect.center()));
+        run(&mut ui, &s, &mut t);
+        for action in ["show", "open", "delete"] {
+            assert!(row_key(&ui, &format!("file-1/actions/{action}")).is_some(), "{action} on hover");
+        }
+        assert!(row_key(&ui, "file-2/actions/show").is_none());
+    }
+
+    #[test]
+    fn a_finished_row_drags_out_once_and_rows_ask_before_deleting() {
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+        let mut t = 0.0;
+        let s = state(None);
+        run(&mut ui, &s, &mut t);
+        let done = row_key(&ui, "list/file-1").expect("row");
+        let rect = ui.rect_of(Ui::<ScreenMsg>::key_for(&done)).expect("laid out");
+        let start = [rect.x + 50.0, rect.center()[1]];
+        ui.push_input(InputEvent::PointerMoved(start));
+        run(&mut ui, &s, &mut t);
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+        let mut sent = run(&mut ui, &s, &mut t);
+        for i in 1..=10 {
+            ui.push_input(InputEvent::PointerMoved([start[0] + 4.0 * i as f32, start[1]]));
+            sent.extend(run(&mut ui, &s, &mut t));
+        }
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
+        sent.extend(run(&mut ui, &s, &mut t));
+        let drags: Vec<_> =
+            sent.iter().filter(|m| matches!(m, ScreenMsg::Downloads(Msg::DragOut(_)))).collect();
+        assert_eq!(drags, [&ScreenMsg::Downloads(Msg::DragOut(EntryId::Stored(1)))]);
+
+        // The question replaces the hover actions in that row only.
+        let asking = state(Some(EntryId::Stored(1)));
+        run(&mut ui, &asking, &mut t);
+        assert!(row_key(&ui, "file-1/content/delete").is_some());
+        assert!(row_key(&ui, "file-1/content/keep").is_some());
+        assert!(row_key(&ui, "file-2/content/delete").is_none());
+    }
+
+    #[test]
+    fn long_names_are_cut_in_the_middle_keeping_the_extension() {
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+        let name = "a-very-long-file-name-for-a-quarterly-report-2026.pdf";
+        assert_eq!(middle_truncated(&mut ui, "short.pdf", 400.0), "short.pdf");
+        let cut = middle_truncated(&mut ui, name, 120.0);
+        assert!(cut.contains('…') && cut.ends_with("pdf") && cut.starts_with("a-"), "{cut}");
+        assert!(ui.measure_text(&cut, TextRole::Body, false, None)[0] <= 120.0);
     }
 }

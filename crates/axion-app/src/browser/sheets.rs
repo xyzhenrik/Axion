@@ -1,4 +1,4 @@
-//! The browser's side of the History and Downloads sheets (`list_sheet`): opening them out of the
+//! The browser's side of the History sheet (`list_sheet`): opening them out of the
 //! sidebar row, filling them with the same rows the sidebar lists have, and what a click in them
 //! does. With `general.list_sheets` off the sidebar lists are used as before.
 
@@ -9,21 +9,19 @@ impl Browser {
     pub(super) fn sheet(&self, kind: SheetKind) -> &ListSheet {
         match kind {
             SheetKind::History => &self.history_sheet,
-            SheetKind::Downloads => &self.downloads_sheet,
         }
     }
 
     /// A list sheet is open.
     pub(super) fn any_list_sheet_open(&self) -> bool {
-        self.history_sheet.is_open() || self.downloads_sheet.is_open()
+        self.history_sheet.is_open()
     }
 
     /// The sidebar's History or Downloads row (or a shortcut): the sheet, or the sidebar list when
     /// sheets are off.
     pub(super) fn show_list(&mut self, kind: SheetKind) {
         if !self.config.general.list_sheets {
-            let panel = if kind == SheetKind::History { Panel::History } else { Panel::Downloads };
-            self.show_panel(panel);
+            self.show_panel(Panel::History);
             return;
         }
         self.open_list_sheet(kind);
@@ -35,11 +33,7 @@ impl Browser {
             self.close_list_sheet(kind);
             return;
         }
-        for other in [SheetKind::History, SheetKind::Downloads] {
-            if other != kind && self.sheet(other).is_open() {
-                self.close_list_sheet(other);
-            }
-        }
+        self.downloads_ui.sheet = false;
         if self.settings.is_open() {
             self.close_settings();
         }
@@ -55,7 +49,6 @@ impl Browser {
         let ui = &mut self.ui;
         match kind {
             SheetKind::History => self.history_sheet.open(ui, &config, window),
-            SheetKind::Downloads => self.downloads_sheet.open(ui, &config, window),
         }
         self.refresh_sheet(kind, false);
         if kind == SheetKind::History {
@@ -72,7 +65,6 @@ impl Browser {
         let ui = &mut self.ui;
         match kind {
             SheetKind::History => self.history_sheet.close(ui),
-            SheetKind::Downloads => self.downloads_sheet.close(ui),
         }
         let _ = self.ui.blur();
         self.context_menus.close(&mut self.ui);
@@ -84,7 +76,9 @@ impl Browser {
         if !self.sheet(kind).is_open() {
             return;
         }
-        let Some(store) = &self.store else { return };
+        if self.store.is_none() {
+            return;
+        }
         let now = unix_now();
         match kind {
             SheetKind::History => {
@@ -97,19 +91,6 @@ impl Browser {
                     limit: self.config.history.sheet_max_entries as usize,
                     now,
                 });
-            }
-            SheetKind::Downloads => {
-                let items = self.downloads.items(List::Panel, Some(store), &self.config, now, usize::MAX);
-                let clear = self.downloads.has_finished().then(|| tr("Clear List"));
-                let favicons = &self.favicons;
-                self.downloads_sheet.set_items(
-                    &mut self.ui,
-                    items,
-                    clear,
-                    tr("Nothing downloaded yet"),
-                    favicons,
-                    keep_scroll,
-                );
             }
         }
     }
@@ -138,7 +119,8 @@ impl Browser {
     /// Refreshes whatever list shows history or downloads (the sheets, the sidebar panel).
     pub(super) fn refresh_lists(&mut self) {
         self.refresh_sheet(SheetKind::History, true);
-        self.refresh_sheet(SheetKind::Downloads, true);
+        self.downloads.touch();
+        self.refresh_download_rows();
         if let Some((panel, _)) = self.panel {
             self.show_panel_with(panel, true);
         }
@@ -162,16 +144,6 @@ impl Browser {
                 // A reload that was already on its way would bring the rows back.
                 self.list_generation += 1;
                 self.bookmarks_changed = true;
-            }
-            SheetKind::Downloads => {
-                let ids: Vec<i64> = rows.iter().filter_map(|&i| self.downloads.stored_id(i)).collect();
-                if let Some(store) = &self.store
-                    && let Err(e) = store.remove_downloads(&ids)
-                {
-                    tracing::error!("removing downloads from the list failed: {e}");
-                }
-                self.downloads_sheet.end_selection(&mut self.ui);
-                self.refresh_sheet(kind, true);
             }
         }
     }
@@ -197,11 +169,9 @@ impl Browser {
         self.sheet_delete_confirm = Some(kind);
         let title = match kind {
             SheetKind::History => tr_fmt!("Delete {count} history entries?", count = count),
-            SheetKind::Downloads => tr_fmt!("Remove {count} downloads from the list?", count = count),
         };
         let line = match kind {
             SheetKind::History => tr("This cannot be undone."),
-            SheetKind::Downloads => tr("The downloaded files stay on your computer."),
         };
         self.update_alert.show(
             &mut self.ui,
@@ -249,37 +219,27 @@ impl Browser {
                     // Entries beyond the loaded rows are gone too: read the list again.
                     self.refresh_sheet(kind, true);
                 }
-                // Every download is loaded: the rows are all there is.
-                SheetKind::Downloads => self.delete_sheet_rows(kind, &rows),
             },
         }
     }
 
     /// The Delete key and test aid: the open sheet's selection.
     pub(super) fn delete_sheet_selection(&mut self) {
-        for kind in [SheetKind::History, SheetKind::Downloads] {
-            if self.sheet(kind).is_open() {
-                self.delete_sheet_selection_of(kind);
-            }
+        if self.history_sheet.is_open() {
+            self.delete_sheet_selection_of(SheetKind::History);
         }
     }
 
     pub(super) fn end_sheet_selection(&mut self, kind: SheetKind) {
         match kind {
             SheetKind::History => self.history_sheet.end_selection(&mut self.ui),
-            SheetKind::Downloads => self.downloads_sheet.end_selection(&mut self.ui),
         }
     }
 
     /// Ctrl+A in the open sheet (test aid `sheet-select-all`).
     pub(super) fn sheet_select_all(&mut self) {
-        for kind in [SheetKind::History, SheetKind::Downloads] {
-            if self.sheet(kind).is_open() {
-                match kind {
-                    SheetKind::History => self.history_sheet.select_all(&mut self.ui),
-                    SheetKind::Downloads => self.downloads_sheet.select_all(&mut self.ui),
-                }
-            }
+        if self.history_sheet.is_open() {
+            self.history_sheet.select_all(&mut self.ui);
         }
     }
 
@@ -298,9 +258,7 @@ impl Browser {
                 true
             }
             Some(Key::Named(name)) if name == "Delete" => {
-                let any = [SheetKind::History, SheetKind::Downloads]
-                    .into_iter()
-                    .any(|k| self.sheet(k).is_open() && self.sheet(k).selected_count() > 0);
+                let any = self.history_sheet.is_open() && self.history_sheet.selected_count() > 0;
                 if any {
                     self.delete_sheet_selection();
                 }
@@ -314,10 +272,7 @@ impl Browser {
     pub(super) fn list_sheet_click(&mut self, kind: SheetKind, click: Click) {
         let (shift, ctrl) = (self.modifiers.shift, self.modifiers.ctrl);
         let favicons = &self.favicons;
-        let sheet = match kind {
-            SheetKind::History => &mut self.history_sheet,
-            SheetKind::Downloads => &mut self.downloads_sheet,
-        };
+        let sheet = &mut self.history_sheet;
         match click {
             Click::Close => self.close_list_sheet(kind),
             Click::Select => sheet.toggle_selecting(&mut self.ui),
@@ -332,10 +287,6 @@ impl Browser {
                 sheet.click_row(&mut self.ui, i, shift)
             }
             Click::Clear => match kind {
-                SheetKind::Downloads => {
-                    Downloads::clear_list(self.store.as_ref());
-                    self.refresh_sheet(kind, true);
-                }
                 // The first click asks, the second clears.
                 SheetKind::History if !self.history_confirm => {
                     self.history_confirm = true;
@@ -356,13 +307,10 @@ impl Browser {
                         self.navigate_to(url);
                     }
                 }
-                SheetKind::Downloads => self.downloads.open_row(List::Panel, i),
             },
             Click::Delete(i) => self.delete_sheet_rows(kind, &[i]),
-            Click::Button(i, k) => {
-                self.downloads.row_button(List::Panel, i, k, &mut self.engine);
-                self.refresh_sheet(kind, true);
-            }
+            // Only download rows had buttons.
+            Click::Button(..) => {}
         }
     }
 
@@ -371,7 +319,6 @@ impl Browser {
         let pointer = self.pointer;
         let favicons = &self.favicons;
         let query = self.history_sheet.update(&mut self.ui, pointer, favicons);
-        self.downloads_sheet.update(&mut self.ui, pointer, favicons);
         if query.is_some() {
             self.history_confirm = false;
             self.refresh_sheet(SheetKind::History, false);
@@ -383,20 +330,16 @@ impl Browser {
         }
         if self.config.downloads.show_site_icons || self.history_sheet.is_open() {
             let favicons = &self.favicons;
-            for sheet in [&mut self.history_sheet, &mut self.downloads_sheet] {
-                if sheet.is_open() {
-                    sheet.sync_icons(&mut self.ui, favicons);
-                }
+            if self.history_sheet.is_open() {
+                self.history_sheet.sync_icons(&mut self.ui, favicons);
             }
         }
     }
 
     /// The window changed size: the open sheets follow.
     pub(super) fn resize_list_sheets(&mut self, size: Vec2) {
-        for sheet in [&mut self.history_sheet, &mut self.downloads_sheet] {
-            if sheet.is_open() {
-                sheet.resize(&mut self.ui, size);
-            }
+        if self.history_sheet.is_open() {
+            self.history_sheet.resize(&mut self.ui, size);
         }
     }
 
@@ -456,6 +399,7 @@ impl Browser {
         // A blue square as example.org's icon.
         let rgba: Vec<u8> = (0..32 * 32).flat_map(|_| [0x2D, 0x7B, 0xF0, 0xFF]).collect();
         self.favicons.insert("https://example.org/", "https://example.org/favicon.png", 32, 32, &rgba, false);
+        self.downloads.mark_seen();
         self.refresh_lists();
         self.home.icons_changed();
         self.update_home();
@@ -487,14 +431,8 @@ impl Browser {
     /// Test aid (`sheet-scroll:PX`): scrolls the open list sheet down by PX.
     pub(super) fn sheet_scroll_for_test(&mut self, px: &str) {
         let Ok(px) = px.trim().parse::<f32>() else { return };
-        for kind in [SheetKind::History, SheetKind::Downloads] {
-            if self.sheet(kind).is_open() {
-                let sheet = match kind {
-                    SheetKind::History => &mut self.history_sheet,
-                    SheetKind::Downloads => &mut self.downloads_sheet,
-                };
-                sheet.scroll_by(&mut self.ui, &self.favicons, -px);
-            }
+        if self.history_sheet.is_open() {
+            self.history_sheet.scroll_by(&mut self.ui, &self.favicons, -px);
         }
     }
 

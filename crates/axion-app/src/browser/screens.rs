@@ -666,6 +666,7 @@ mod tests {
                 tab_bar: tab_bar::State::default(),
                 sidebar: sidebar::State::new(&self.chrome, &self.ui, &self.config),
                 overview: overview::State::default(),
+                downloads: downloads::State::default(),
                 icons: 0,
             }
         }

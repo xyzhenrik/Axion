@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use axion_compositor::Icon;
 use axion_config::{ClearRange, Config, RemoveDownloads};
-use axion_engine::{ClearData, DownloadAction, DownloadInfo, DownloadOptions, DownloadState, Engine};
+use axion_engine::{ClearData, DownloadInfo, DownloadOptions, DownloadState, Engine};
 use axion_store::{Store, StoredDownload};
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -73,7 +73,8 @@ pub enum FileKind {
 
 impl FileKind {
     pub fn of(name: &str, mime: &str) -> Self {
-        let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+        let ext =
+            Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
         let by_mime = |prefix: &str| mime.starts_with(prefix);
         match ext.as_str() {
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "bmp" | "heic" | "svg" | "tif" | "tiff"
@@ -154,7 +155,10 @@ pub enum Event {
     /// The folder chosen for the Playlist's downloads.
     PlaylistFolderChosen(PathBuf),
     /// A finished download's file went to the trash (`ok`), or could not.
-    Trashed { id: i64, ok: bool },
+    Trashed {
+        id: i64,
+        ok: bool,
+    },
 }
 
 pub struct Downloads {
@@ -269,6 +273,12 @@ impl Downloads {
     /// Something else changed the list (an entry removed): the lists read it again.
     pub fn touch(&mut self) {
         self.generation += 1;
+    }
+
+    /// Test aid: the toolbar button shows as if something was downloaded in this session.
+    pub fn mark_seen(&mut self) {
+        self.any_this_session = true;
+        self.touch();
     }
 
     /// The list: running downloads first, then ended ones, newest first, the first of each day
@@ -639,7 +649,9 @@ fn trash_folder(path: &Path) -> Result<(), String> {
         .ok_or("no home folder")?;
     let trash = data.join("Trash");
     let (files, info) = (trash.join("files"), trash.join("info"));
-    std::fs::create_dir_all(&files).and_then(|()| std::fs::create_dir_all(&info)).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&files)
+        .and_then(|()| std::fs::create_dir_all(&info))
+        .map_err(|e| e.to_string())?;
     let name = path.file_name().ok_or("no file name")?.to_string_lossy().into_owned();
     let (stem, ext) = match name.rsplit_once('.') {
         Some((s, e)) if !s.is_empty() => (s.to_owned(), format!(".{e}")),
@@ -647,7 +659,8 @@ fn trash_folder(path: &Path) -> Result<(), String> {
     };
     let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
     let date = jiff::Zoned::now().strftime("%Y-%m-%dT%H:%M:%S").to_string();
-    let record = format!("[Trash Info]\nPath={}\nDeletionDate={date}\n", &file_uri(&absolute)["file://".len()..]);
+    let record =
+        format!("[Trash Info]\nPath={}\nDeletionDate={date}\n", &file_uri(&absolute)["file://".len()..]);
     for n in 0..1000 {
         let candidate = if n == 0 { name.clone() } else { format!("{stem} {n}{ext}") };
         let info_path = info.join(format!("{candidate}.trashinfo"));
