@@ -2260,6 +2260,21 @@ pub enum ExternalProtocols {
     Block,
 }
 
+/// Memory Saver's cards (Settings › Tabs): presets of the tab rules.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemorySaver {
+    /// Tabs are never frozen or unloaded.
+    Off,
+    /// The default tab rules.
+    #[default]
+    Balanced,
+    /// Background tabs freeze and unload soon (`tabs.memory_saver_maximum`).
+    Maximum,
+    /// The tab rules as set one by one.
+    Custom,
+}
+
 /// Tab lifecycle and memory.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -2282,6 +2297,12 @@ pub struct Tabs {
     pub limit_memory: bool,
     /// Memory budget for the whole browser in MB; 0 means 40 % of the computer's memory.
     pub memory_budget_mb: u32,
+    /// The Memory Saver card chosen in Settings › Tabs. `off`, `balanced` and `maximum` write
+    /// their values into `freeze_after_minutes`, `discard_after_minutes` and `limit_memory`
+    /// (`balanced`: their defaults); `custom` leaves them as set.
+    pub memory_saver: MemorySaver,
+    /// The `maximum` card: freeze after, unload after (minutes in the background).
+    pub memory_saver_maximum: [f32; 2],
     /// Tabs playing audio are never frozen or unloaded.
     pub keep_media_awake: bool,
     /// Reopen the last session's tabs at start (they load when first shown).
@@ -2475,6 +2496,8 @@ impl Default for Tabs {
             discard_after_minutes: 120.0,
             limit_memory: true,
             memory_budget_mb: 0,
+            memory_saver: MemorySaver::Balanced,
+            memory_saver_maximum: [2.0, 30.0],
             keep_media_awake: true,
             restore_session: true,
             open_links_in_background: true,

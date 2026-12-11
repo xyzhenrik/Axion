@@ -1004,6 +1004,12 @@ tokens! {
         /// the most a list in them grows before it scrolls.
         sheet_width: f32 = 460.0,
         sheet_list_height: f32 = 300.0,
+        /// Appearance › Liquid Glass: the live preview card (size, corner radius, the room
+        /// between its edge and the glass buttons).
+        glass_preview_width: f32 = 300.0,
+        glass_preview_height: f32 = 108.0,
+        glass_preview_radius: f32 = 10.0,
+        glass_preview_inset: f32 = 12.0,
     }
 }
 
