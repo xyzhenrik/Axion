@@ -804,18 +804,15 @@ tokens! {
     /// The tab bars (Safari spec §4.3): the Separate strip under the toolbar and the Compact
     /// row's tabs. Widths are in `[layout]`.
     TabBar {
-        /// Separate: the strip's height under the toolbar, the recessed track in it and the
-        /// track's inset from the strip's ends.
+        /// Separate: the strip's height under the toolbar, a tab cell's height in it and the
+        /// strip's inset from the window's sides. The strip has no track: it is the plain window.
         strip_height: f32 = 42.0,
-        track_height: f32 = 38.0,
-        track_inset_x: f32 = 9.0,
-        /// The track's fill: the label colour at this opacity.
-        track_fill: f32 = 0.07,
-        /// The selected tab's raised pill: its inset from the track's edges, and its shadow.
-        pill_inset: f32 = 2.0,
-        pill_shadow: Shadow = Shadow::new(1.0, 3.0, 0.12),
-        /// Compact: the row's track (`layout.capsule_height` tall) and the gap between tabs.
-        compact_gap: f32 = 2.0,
+        tab_height: f32 = 34.0,
+        inset_x: f32 = 9.0,
+        /// The selected tab's glass pill: its inset from its cell's edges.
+        pill_inset: f32 = 3.0,
+        /// Compact: the gap between tabs (cells are `layout.capsule_height` tall).
+        compact_gap: f32 = 0.0,
         /// The hairline between two tabs that are neither selected nor hovered.
         separator_width: f32 = 1.0,
         separator_height: f32 = 18.0,
