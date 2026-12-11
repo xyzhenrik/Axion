@@ -1232,9 +1232,6 @@
 "Search for “{query}”" = "Szukaj “{query}”"
 
 # crates/axion-app/src/tab_search.rs
-"No matching tabs or history." = "Brak pasujących kart ani historii."
-"Open Tab" = "Otwórz kartę"
-"Recently Closed" = "Ostatnio zamknięte"
 
 # crates/axion-app/src/tabs.rs
 "Blue" = "Niebieski"
