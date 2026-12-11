@@ -8133,6 +8133,11 @@ impl Browser {
                     self.click_action_for_test(&id["context-action:".len()..], true);
                 }
                 "downloads-popover" => self.toggle_downloads_popover(),
+                // Capture aids for the downloads list (`browser/screens/downloads.rs`).
+                n if n.starts_with("seed-downloads") && std::env::var_os("AXION_PROFILE_DIR").is_some() => {
+                    self.seed_downloads_for_test(n.strip_prefix("seed-downloads:").unwrap_or("0"));
+                }
+                "downloads-confirm" => self.confirm_first_download_for_test(),
                 // Capture aids: the extensions popover, and the details of the first extension.
                 "extensions-popover" => self.toggle_extensions_popover(),
                 // Test aids: the first extension's popup, a real pointer click or typing in it.

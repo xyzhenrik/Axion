@@ -1872,11 +1872,11 @@
 "Search or enter website name" = "Website-Namen suchen oder eingeben"
 
 # crates/axion-app/src/browser/screens/downloads.rs
-"Clear" = "Löschen"
+"Clear" = "Leeren"
 "Copy Address" = "Adresse kopieren"
 "Could not move the file to the Trash" = "Die Datei konnte nicht in den Papierkorb gelegt werden"
 "Delete File" = "Datei löschen"
-"Move this file to the Trash?" = "Diese Datei in den Papierkorb legen?"
+"Move to Trash?" = "In den Papierkorb?"
 
 # crates/axion-app/src/downloads.rs
 "Cancelled" = "Abgebrochen"

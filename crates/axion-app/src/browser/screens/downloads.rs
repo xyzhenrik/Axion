@@ -279,7 +279,10 @@ fn entry_row(ui: &mut Ui<ScreenMsg>, e: &Entry, s: &State, wide: bool) {
     let key = key_of(e.id);
     let mut row = ui
         .list_row(key, |ui| {
-            file_glyph(ui, e);
+            // Asking leaves the question the room of the glyph.
+            if !asking {
+                file_glyph(ui, e);
+            }
             text(ui, e, asking, wide);
             if asking {
                 ui.button("keep").label(tr("Cancel")).size(ControlSize::Small).on_click(send(Msg::KeepFile));
@@ -351,18 +354,20 @@ fn text(ui: &mut Ui<ScreenMsg>, e: &Entry, asking: bool, wide: bool) {
         Some(w) => middle_truncated(ui, &e.name, w),
         None => e.name.clone(),
     };
-    let detail = if asking {
-        tr("Move this file to the Trash?").to_owned()
+    // Asking: the question on top, the name under it.
+    let (first, detail) = if asking {
+        (tr("Move to Trash?").to_owned(), name)
     } else if wide && !e.host.is_empty() {
-        format!("{} — {}", e.detail, e.host)
+        (name, format!("{} — {}", e.detail, e.host))
     } else {
-        e.detail.clone()
+        (name, e.detail.clone())
     };
     let line = ui.theme().text_style(TextRole::Body).leading;
     let small = ui.theme().text_style(TextRole::Subheadline).leading;
     ui.column("text", |ui| {
         ui.row("name", |ui| {
-            ui.label(&name);
+            let label = ui.label(&first);
+            drop(if asking { label.emphasized() } else { label });
         })
         .height(line)
         .min_width(0.0)
@@ -371,8 +376,7 @@ fn text(ui: &mut Ui<ScreenMsg>, e: &Entry, asking: bool, wide: bool) {
             progress(ui, e.progress, t.progress_height);
         }
         ui.row("detail", |ui| {
-            let label = ui.label(&detail).text_role(TextRole::Subheadline);
-            drop(if asking { label.color(ColorRole::Destructive) } else { label.secondary() });
+            ui.label(&detail).text_role(TextRole::Subheadline).secondary();
         })
         .height(small)
         .min_width(0.0)
@@ -557,6 +561,7 @@ impl Browser {
         self.menu.close(&mut self.ui);
         self.downloads_ui.popover = true;
         self.refresh_download_rows();
+        tracing::debug!(rows = self.downloads_ui.rows().len(), "downloads popover opened");
     }
 
     pub(in crate::browser) fn close_downloads_popover(&mut self) {
@@ -580,6 +585,7 @@ impl Browser {
         }
         self.downloads_ui.sheet = true;
         self.refresh_download_rows();
+        tracing::debug!(rows = self.downloads_ui.rows().len(), "downloads sheet opened");
         if let Some(view) = self.active_view() {
             self.engine.set_focus(view, false);
         }
@@ -643,6 +649,69 @@ impl Browser {
             self.announce(message.slot(format!("axion-trash-{id}")));
         }
         self.refresh_download_rows();
+    }
+
+    // ---- capture aids (never in normal use) ----
+
+    /// Capture aid (`--open=seed-downloads:N`, needs `AXION_PROFILE_DIR`): a running and a
+    /// paused download (made up: the engine knows nothing of them) and N more finished ones.
+    pub(in crate::browser) fn seed_downloads_for_test(&mut self, count: &str) {
+        use axion_engine::{DownloadInfo, DownloadState};
+        let now = super::unix_now();
+        let mb = 1024 * 1024;
+        let fake = |id, name: &str, received, total, speed, state| DownloadInfo {
+            id,
+            url: format!("https://downloads.example.com/{name}"),
+            original_url: String::new(),
+            path: PathBuf::from("/nonexistent").join(name),
+            file_name: name.into(),
+            mime_type: String::new(),
+            received_bytes: received,
+            total_bytes: total,
+            speed,
+            state,
+        };
+        let running = [
+            fake(
+                9001,
+                "ubuntu-26.04-desktop-amd64.iso",
+                1_400 * mb,
+                5_900 * mb,
+                38 * mb,
+                DownloadState::InProgress,
+            ),
+            fake(9002, "holiday-photos.zip", 12 * mb, 80 * mb, 0, DownloadState::Paused),
+            fake(9003, "stream-recording.webm", 3 * mb, -1, mb, DownloadState::InProgress),
+        ];
+        for info in running {
+            self.downloads.update(info, self.store.as_ref(), &self.config, now, false);
+        }
+        if let (Some(store), Ok(count)) = (&self.store, count.trim().parse::<i64>()) {
+            let names = ["notes.md", "song.flac", "clip.mp4", "slides.pdf", "logo.svg", "backup.tar.gz"];
+            for i in 0..count {
+                let name = format!("{i}-{}", names[i as usize % names.len()]);
+                let record = axion_store::StoredDownload {
+                    id: 0,
+                    url: format!("https://files.example.org/{name}"),
+                    path: format!("/nonexistent/{name}"),
+                    file_name: name,
+                    mime_type: String::new(),
+                    size: (i + 1) * 310_000,
+                    state: if i % 7 == 3 { "failed" } else { "complete" }.into(),
+                    finished: now - 3_000 * (i + 1),
+                };
+                if let Err(e) = store.add_download(&record) {
+                    tracing::warn!("seeding a download failed: {e}");
+                }
+            }
+        }
+        self.downloads.touch();
+        self.refresh_download_rows();
+    }
+
+    /// Capture aid (`--open=downloads-confirm`): the first finished row asks about deleting.
+    pub(in crate::browser) fn confirm_first_download_for_test(&mut self) {
+        self.downloads_ui.confirm = self.downloads_ui.rows().iter().find(|e| e.has_file()).map(|e| e.id);
     }
 }
 
