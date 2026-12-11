@@ -6799,11 +6799,9 @@ impl Browser {
         if pressed && input::key(event) == Some(Key::Named("Escape".into())) && self.overview_escape() {
             return false;
         }
-        if pressed && input::key(event) == Some(Key::Named("Escape".into())) {
-            if self.shot.is_active() {
-                self.close_screenshot();
-                return false;
-            }
+        if pressed && input::key(event) == Some(Key::Named("Escape".into())) && self.shot.is_active() {
+            self.close_screenshot();
+            return false;
         }
         if pressed
             && self.popover_open(PopoverKind::Extensions)

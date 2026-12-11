@@ -586,6 +586,27 @@ impl Dropdown {
     }
 }
 
+/// Between the list and its button (logical px).
+const GAP_TO_ANCHOR: f32 = 8.0;
+/// Kept free at the window's edges.
+const WINDOW_MARGIN: f32 = 8.0;
+
+/// Where a list of `width` x `height` goes below `anchor`, left-aligned with it: flipped above it
+/// when it would run off the window's bottom and fits there, else pushed up as far as it must.
+fn below_start(anchor: Frame, window: Vec2, width: f32, height: f32, gap: f32) -> Frame {
+    let max_left = (window.x - width - WINDOW_MARGIN).max(WINDOW_MARGIN);
+    let left = anchor.origin.x.clamp(WINDOW_MARGIN, max_left);
+    let below = anchor.origin.y + anchor.size.y + gap;
+    let above = anchor.origin.y - gap - height;
+    let top = if below + height + WINDOW_MARGIN <= window.y || above < WINDOW_MARGIN {
+        let max_top = (window.y - height - WINDOW_MARGIN).max(WINDOW_MARGIN);
+        below.min(max_top)
+    } else {
+        above
+    };
+    Frame::new(left, top, width, height)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -742,25 +763,4 @@ mod tests {
         dropdown.close(&mut ui);
         assert!(!dropdown.is_open());
     }
-}
-
-/// Between the list and its button (logical px).
-const GAP_TO_ANCHOR: f32 = 8.0;
-/// Kept free at the window's edges.
-const WINDOW_MARGIN: f32 = 8.0;
-
-/// Where a list of `width` x `height` goes below `anchor`, left-aligned with it: flipped above it
-/// when it would run off the window's bottom and fits there, else pushed up as far as it must.
-fn below_start(anchor: Frame, window: Vec2, width: f32, height: f32, gap: f32) -> Frame {
-    let max_left = (window.x - width - WINDOW_MARGIN).max(WINDOW_MARGIN);
-    let left = anchor.origin.x.clamp(WINDOW_MARGIN, max_left);
-    let below = anchor.origin.y + anchor.size.y + gap;
-    let above = anchor.origin.y - gap - height;
-    let top = if below + height + WINDOW_MARGIN <= window.y || above < WINDOW_MARGIN {
-        let max_top = (window.y - height - WINDOW_MARGIN).max(WINDOW_MARGIN);
-        below.min(max_top)
-    } else {
-        above
-    };
-    Frame::new(left, top, width, height)
 }

@@ -195,6 +195,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, window: &WindowView) {
             }
             ui.row("bar", |ui| {
                 if selecting {
+                    let any_selected = selected > 0;
                     let text = if selected == 0 {
                         tr("Select items").to_owned()
                     } else {
@@ -210,7 +211,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, window: &WindowView) {
                     ui.button("delete")
                         .label(tr("Delete"))
                         .destructive()
-                        .enabled(selected != usize::MIN)
+                        .enabled(any_selected)
                         .on_click(send(Msg::Click(Click::DeleteSelected)));
                 } else {
                     ui.spacer();
