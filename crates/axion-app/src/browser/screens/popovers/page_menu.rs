@@ -5,7 +5,8 @@
 
 use axion_config::{Action as KeyAction, Chord};
 use axion_i18n::tr;
-use axion_kit::controls::menu::MenuPlacement;
+use axion_kit::Builder;
+use axion_kit::controls::menu::{MenuItem, MenuPlacement};
 use axion_kit::{KeyId, Ui};
 
 use super::{Kind, Msg, ScreenMsg};
@@ -75,10 +76,7 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, key: &'static str, open: &mut bool, a
     let own = |a: Action| ScreenMsg::Popover(Msg::PageMenu(a));
     ui.menu(key, open, MenuPlacement::Below(anchor), |m| {
         let reader = if s.reader == Some(true) { tr("Hide Reader") } else { tr("Show Reader") };
-        let item = m.item(reader).enabled(s.reader.is_some()).on_click(menu(MenuAction::Reader));
-        if let Some(c) = chord(KeyAction::ToggleReader) {
-            drop(item.chord(&c));
-        }
+        shortcut(m.item(reader).enabled(s.reader.is_some()).on_click(menu(MenuAction::Reader)), chord(KeyAction::ToggleReader));
         if s.reader == Some(true) {
             m.item(tr("Reader Options…")).on_click(menu(MenuAction::ReaderOptions));
         }
@@ -88,24 +86,12 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, key: &'static str, open: &mut bool, a
         }
         m.separator();
         m.submenu(tr("Zoom"), |z| {
-            let item = z.item(tr("Zoom In")).on_click(menu(MenuAction::ZoomIn));
-            if let Some(c) = chord(KeyAction::ZoomIn) {
-                drop(item.chord(&c));
-            }
-            let item = z.item(tr("Actual Size")).on_click(menu(MenuAction::ZoomReset));
-            if let Some(c) = chord(KeyAction::ZoomReset) {
-                drop(item.chord(&c));
-            }
-            let item = z.item(tr("Zoom Out")).on_click(menu(MenuAction::ZoomOut));
-            if let Some(c) = chord(KeyAction::ZoomOut) {
-                drop(item.chord(&c));
-            }
+            shortcut(z.item(tr("Zoom In")).on_click(menu(MenuAction::ZoomIn)), chord(KeyAction::ZoomIn));
+            shortcut(z.item(tr("Actual Size")).on_click(menu(MenuAction::ZoomReset)), chord(KeyAction::ZoomReset));
+            shortcut(z.item(tr("Zoom Out")).on_click(menu(MenuAction::ZoomOut)), chord(KeyAction::ZoomOut));
         })
         .shortcut(&s.zoom);
-        let item = m.item(tr("Find on Page…")).on_click(menu(MenuAction::FindOnPage));
-        if let Some(c) = chord(KeyAction::Find) {
-            drop(item.chord(&c));
-        }
+        shortcut(m.item(tr("Find on Page…")).on_click(menu(MenuAction::FindOnPage)), chord(KeyAction::Find));
         m.separator();
         let (text, action) = if s.bookmarked {
             (tr("Remove Bookmark"), MenuAction::RemoveBookmark)
@@ -121,30 +107,25 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, key: &'static str, open: &mut bool, a
             m.item(tr("Website Info…")).on_click(own(Action::WebsiteInfo));
         }
         m.separator();
-        let item = m.item(tr("Print or Save as PDF…")).on_click(menu(MenuAction::Print));
-        if let Some(c) = chord(KeyAction::Print) {
-            drop(item.chord(&c));
-        }
-        let item = m.item(tr("Screenshot…")).on_click(menu(MenuAction::Screenshot));
-        if let Some(c) = chord(KeyAction::Screenshot) {
-            drop(item.chord(&c));
-        }
+        shortcut(m.item(tr("Print or Save as PDF…")).on_click(menu(MenuAction::Print)), chord(KeyAction::Print));
+        shortcut(m.item(tr("Screenshot…")).on_click(menu(MenuAction::Screenshot)), chord(KeyAction::Screenshot));
         m.item(tr("Reload Without Cache")).on_click(menu(MenuAction::HardReload));
         if s.devtools {
-            let item = m.item(tr("Developer Tools")).on_click(menu(MenuAction::DevTools));
-            if let Some(c) = chord(KeyAction::DevTools) {
-                drop(item.chord(&c));
-            }
+            shortcut(m.item(tr("Developer Tools")).on_click(menu(MenuAction::DevTools)), chord(KeyAction::DevTools));
         }
         m.separator();
         m.item(tr("Show Playlist")).on_click(menu(MenuAction::Playlist(crate::playlist::Command::Show)));
-        let item = m.item(tr("New Window")).on_click(menu(MenuAction::NewWindow));
-        if let Some(c) = chord(KeyAction::NewWindow) {
-            drop(item.chord(&c));
-        }
+        shortcut(m.item(tr("New Window")).on_click(menu(MenuAction::NewWindow)), chord(KeyAction::NewWindow));
         m.item(tr("Settings…")).on_click(menu(MenuAction::Settings));
         m.item(tr("Check for Updates…")).on_click(menu(MenuAction::CheckForUpdates));
     });
+}
+
+/// Shows `chord` (if the action has one) at the item's right.
+fn shortcut(item: Builder<'_, ScreenMsg, MenuItem<'_, ScreenMsg>>, chord: Option<Chord>) {
+    if let Some(c) = chord {
+        drop(item.chord(&c));
+    }
 }
 
 impl Browser {

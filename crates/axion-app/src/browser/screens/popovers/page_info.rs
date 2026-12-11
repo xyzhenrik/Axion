@@ -238,7 +238,7 @@ fn info_of(b: &Browser) -> Option<PageInfo> {
     let (view, url) = b.tabs.active().map(|t| (t.view, t.url.clone()))?;
     let security: Option<SecurityInfo> = b.engine.security_info(view);
     let mut connection = connection_of(&url, security.as_ref());
-    let host = crate::url::host_of(&url).unwrap_or_else(|| crate::url::display_host(&url));
+    let host = crate::interstitial::host_of(&url).unwrap_or_else(|| crate::url::display_host(&url));
     // A page the user clicked through a certificate error for is shown as such.
     if connection == Connection::Secure && b.cert_proceeded(view, &host) {
         connection = Connection::CertError;

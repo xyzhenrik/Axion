@@ -50,6 +50,8 @@ pub(crate) enum Action {
     CancelInstall,
     /// Look for newer versions of the Web Store extensions now.
     CheckUpdates,
+    /// A right click on row `i` at this point: its menu.
+    RowMenu(usize, [i32; 2]),
 }
 
 /// An extension as a row shows it.
@@ -407,7 +409,9 @@ fn extension_row(ui: &mut Ui<ScreenMsg>, i: usize, row: &Row) {
             }
         })
         .response();
-    if settings {
+    if let Some(p) = r.context_click() {
+        send(ui, Msg::Extensions(Action::RowMenu(i, [p[0].round() as i32, p[1].round() as i32])));
+    } else if settings {
         send(ui, Msg::Extensions(Action::Details(i)));
     } else if toggled {
         send(ui, Msg::Extensions(Action::Toggle(i)));

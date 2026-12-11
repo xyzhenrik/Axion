@@ -54,6 +54,7 @@
 //!   theme changed or a `State` changed; an unchanged kit adds no frames.
 
 mod overview;
+pub(crate) mod popovers;
 mod sidebar;
 pub(crate) mod tab_bar;
 pub(crate) mod toolbar;
@@ -81,6 +82,7 @@ pub(crate) enum Msg {
     Toolbar(toolbar::Msg),
     TabBar(tab_bar::Msg),
     Sidebar(sidebar::Msg),
+    Popover(popovers::Msg),
     #[expect(dead_code, reason = "the overview moves to the kit in E4")]
     Overview(overview::Msg),
 }
@@ -104,6 +106,7 @@ pub(crate) struct View {
     pub tab_bar: tab_bar::State,
     pub sidebar: sidebar::State,
     pub overview: overview::State,
+    pub popovers: popovers::State,
     /// `Favicons::generation`: the site icons the screens show changed.
     pub icons: u64,
 }
@@ -120,6 +123,7 @@ impl View {
             tab_bar: tab_bar::state(b),
             sidebar: sidebar::state(b),
             overview: overview::state(b),
+            popovers: popovers::state(b),
             icons: b.favicons.generation(),
         }
     }
@@ -132,6 +136,8 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     tab_bar::view(ui, &view.tab_bar, &view.window);
     sidebar::view(ui, &view.sidebar, &view.window);
     overview::view(ui, &view.overview, &view.window);
+    // After the toolbar: the popovers grow out of its buttons.
+    popovers::view(ui, &view.popovers, &view.window);
 }
 
 /// A row placed at `slot` (pt), its children centred vertically: the root of an area that
@@ -286,6 +292,7 @@ impl Browser {
             Msg::TabBar(m) => self.tab_bar_message(m),
             Msg::Sidebar(m) => self.sidebar_message(m),
             Msg::Overview(m) => self.overview_message(m),
+            Msg::Popover(m) => self.popover_message(m),
         }
     }
 
@@ -330,8 +337,10 @@ impl Browser {
         let Some(button) = pointer_button(button) else { return false };
         let taken = self.kit_takes_pointer(p);
         let took = self.kit.button(button, pressed, p, taken);
-        if pressed && !took {
-            self.kit.blur();
+        if pressed && !took && self.kit.press_outside(p) {
+            // It closed an open popover or menu of the kit, and does nothing else.
+            self.idle_redraw_at = None;
+            return true;
         }
         if took {
             self.idle_redraw_at = None;
@@ -415,6 +424,9 @@ impl Browser {
             .chain(self.tabs.active().map(|t| t.url.clone()))
             .chain(self.toolbar_ui.icon_override.clone().flatten())
             .collect();
+        if view.popovers.open.is_some() {
+            popovers::register_images(self);
+        }
         for url in urls {
             let id = favicon_image_id(&url);
             if self.kit_images.1.contains(&id) {

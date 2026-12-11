@@ -26,12 +26,11 @@ mod shields;
 mod translate;
 pub(crate) mod volume;
 
-pub(crate) use extensions::{Action as ExtensionsAction, ROWS as EXTENSION_ROWS};
+pub(crate) use extensions::Action as ExtensionsAction;
 pub(crate) use network::{Action as NetworkAction, MAX_SESSION, NetworkInfo};
-pub(crate) use page_info::{Action as PageInfoAction, Connection, PageInfo};
+pub(crate) use page_info::Action as PageInfoAction;
 pub(crate) use playlist::{Action as PlaylistAction, VideoInfo};
 pub(crate) use reader::Action as ReaderAction;
-pub(crate) use shields::ShieldsInfo;
 pub(crate) use translate::{Action as TranslateAction, Content as TranslateContent};
 pub(crate) use volume::{Action as VolumeAction, Entry as VolumeEntry, State as VolumeState};
 
@@ -106,6 +105,15 @@ pub(crate) struct PopoverUi {
     pub certificate: bool,
     /// What the page info popover was opened from (the page menu or Shields): its anchor.
     pub info_from: Kind,
+    /// The kit images registered for popovers (extension icons).
+    pub images: std::collections::HashSet<u64>,
+}
+
+/// Registers the images the open popover shows with the kit.
+pub(crate) fn register_images(b: &mut Browser) {
+    if b.popovers.open == Some(Kind::Extensions) {
+        extensions::register_images(b);
+    }
 }
 
 /// After the slider moved, the page's reports still carry the old volume for a moment.
@@ -419,6 +427,16 @@ impl Browser {
     pub(crate) fn open_page_info_from(&mut self, from: Kind) {
         self.popovers.info_from = from;
         self.open_popover(Kind::PageInfo);
+    }
+
+    /// Settings at `category` (opened if they are not).
+    pub(crate) fn open_settings_at(&mut self, category: crate::settings::Category) {
+        self.settings.set_category(category);
+        if self.settings.is_open() {
+            self.refresh_settings();
+        } else {
+            self.run(axion_config::Action::OpenSettings);
+        }
     }
 
     pub(super) fn popover_message(&mut self, msg: Msg) {

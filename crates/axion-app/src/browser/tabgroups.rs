@@ -361,10 +361,9 @@ impl Browser {
             self.tab_search.close(&mut self.ui);
             return;
         }
-        self.menu.close(&mut self.ui);
+        self.close_popovers();
         self.account_menu.close(&mut self.ui);
         self.context_menus.close(&mut self.ui);
-        self.shields_popover.close(&mut self.ui);
         self.close_find();
         self.end_address_editing();
         let events = self.tab_search.open(&mut self.ui);

@@ -106,7 +106,7 @@ impl Browser {
     }
 
     pub(super) fn close_other_menus(&mut self) {
-        self.menu.close(&mut self.ui);
+        self.close_popovers();
         self.account_menu.close(&mut self.ui);
     }
 

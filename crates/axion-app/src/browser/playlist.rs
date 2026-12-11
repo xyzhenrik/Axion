@@ -1,6 +1,6 @@
 //! The browser's side of Axion Playlist: the Add button and its popover, saving videos with
 //! their thumbnails, downloads, the Playlist page and its player, and the saved positions.
-//! The model is `playlist`, the page `playlist_page`, the popover `playlist_popover`.
+//! The model is `playlist`, the page `playlist_page`, the popover `screens::popovers::playlist`.
 
 use std::collections::HashMap;
 
@@ -19,7 +19,7 @@ use crate::playlist::{
     Source,
 };
 use crate::playlist_page::{PageAction, PlayerModel, PlaylistPage, RowModel, VideoPicture};
-use crate::playlist_popover::{PlaylistPopover, PopoverAction as AddAction, VideoInfo};
+use super::screens::popovers::{Kind as PopoverKind, PlaylistAction as AddAction, VideoInfo};
 
 type Thumb = (wgpu::TextureView, (u32, u32));
 
@@ -93,7 +93,6 @@ impl ThumbCache {
 /// The Playlist's UI state in the browser.
 pub(super) struct PlaylistUi {
     pub page: PlaylistPage,
-    pub popover: PlaylistPopover,
     thumbs: ThumbCache,
     /// The active tab's videos (what the Add button offers).
     pub candidates: Vec<Candidate>,
@@ -116,13 +115,11 @@ impl PlaylistUi {
     pub fn build(
         ui: &mut Ui,
         config: &Config,
-        bar: axion_ui::taffy::NodeId,
         device: wgpu::Device,
         queue: wgpu::Queue,
     ) -> Self {
         Self {
             page: PlaylistPage::build(ui, config),
-            popover: PlaylistPopover::build(ui, bar),
             thumbs: ThumbCache::new(device, queue),
             candidates: Vec::new(),
             button: None,
@@ -241,12 +238,8 @@ impl Browser {
         if Some(state) != self.playlist_ui.button {
             self.playlist_ui.button = Some(state);
             self.toolbar_ui.playlist = state;
-            if self.playlist_ui.popover.is_open() {
-                if state.is_none() {
-                    self.playlist_ui.popover.close(&mut self.ui);
-                } else {
-                    self.open_playlist_popover();
-                }
+            if state.is_none() {
+                self.close_popover(PopoverKind::Playlist);
             }
         }
         // The fullscreen player's own button: for the video it plays, never in private tabs.
@@ -264,7 +257,7 @@ impl Browser {
         }
     }
 
-    fn video_infos(&self) -> Vec<VideoInfo> {
+    pub(in crate::browser) fn video_infos(&self) -> Vec<VideoInfo> {
         self.playlist_ui
             .candidates
             .iter()
@@ -287,8 +280,8 @@ impl Browser {
     }
 
     pub(super) fn toggle_playlist_popover(&mut self) {
-        if self.playlist_ui.popover.is_open() {
-            self.playlist_ui.popover.close(&mut self.ui);
+        if self.popover_open(PopoverKind::Playlist) {
+            self.close_popover(PopoverKind::Playlist);
         } else {
             self.close_popups();
             self.open_playlist_popover();
@@ -296,13 +289,9 @@ impl Browser {
     }
 
     pub(super) fn open_playlist_popover(&mut self) {
-        let infos = self.video_infos();
-        if infos.is_empty() {
-            return;
+        if !self.playlist_ui.candidates.is_empty() {
+            self.open_popover(PopoverKind::Playlist);
         }
-        let anchor = self.toolbar_frame("playlist");
-        let width = self.logical_size().x;
-        self.playlist_ui.popover.open(&mut self.ui, anchor, width, &infos);
     }
 
     pub(super) fn playlist_popover_action(&mut self, action: AddAction) {
@@ -311,7 +300,7 @@ impl Browser {
                 if let (Some(c), Some(view)) =
                     (self.playlist_ui.candidates.get(video).cloned(), self.active_view())
                 {
-                    self.playlist_ui.popover.close(&mut self.ui);
+                    self.close_popover(PopoverKind::Playlist);
                     self.add_to_playlist(view, c, download);
                 }
             }
@@ -319,13 +308,13 @@ impl Browser {
                 if let Some(id) =
                     self.playlist_ui.candidates.get(video).and_then(|c| self.playlist.contains(c))
                 {
-                    self.playlist_ui.popover.close(&mut self.ui);
+                    self.close_popover(PopoverKind::Playlist);
                     self.remove_playlist_items(&[id]);
                     self.show_toast(Icon::Trash, tr("Removed from Playlist"));
                 }
             }
             AddAction::OpenPlaylist => {
-                self.playlist_ui.popover.close(&mut self.ui);
+                self.close_popover(PopoverKind::Playlist);
                 self.open_playlist();
             }
         }
@@ -762,7 +751,7 @@ impl Browser {
             return;
         }
         self.close_popups();
-        self.playlist_ui.popover.close(&mut self.ui);
+        self.close_popover(PopoverKind::Playlist);
         if self.overview.is_open() {
             self.close_overview(self.tabs.active_index());
         }
