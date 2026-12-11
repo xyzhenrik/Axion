@@ -156,7 +156,7 @@ fn add_sheet(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) -> bool {
         for (key, label, placeholder) in [
             (NAME, tr("Name"), "Wikipedia"),
             (KEYWORD, tr("Keyword"), "@wiki"),
-            (URL, tr("Address"), "https://en.wikipedia.org/w/index.php?search=%s"),
+            (URL, tr("Address"), "https://example.org/?q=%s"),
         ] {
             let text = ctx.drafts.entry(key).or_default();
             ui.form_row(key, label, |ui| {
