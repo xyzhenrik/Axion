@@ -45,6 +45,10 @@ pub struct ToolbarButton {
     icon: Option<Icon>,
     label: Option<(u32, u32)>,
     prominent: bool,
+    /// The glyph's colour instead of the label colour.
+    ink: Option<crate::node::Ink>,
+    /// A thin progress line under the glyph (0-1).
+    progress: Option<f32>,
 }
 
 impl<M> Ui<M> {
@@ -106,6 +110,19 @@ impl<M> Builder<'_, M, ToolbarButton> {
     /// Accent glass (a standalone button only: the primary action of the toolbar).
     pub fn prominent(mut self) -> Self {
         self.widget_mut().prominent = true;
+        self
+    }
+
+    /// Draws the glyph in `ink` (a state colour: Shields on, a recording indicator).
+    pub fn ink(mut self, ink: impl Into<crate::node::Ink>) -> Self {
+        self.widget_mut().ink = Some(ink.into());
+        self
+    }
+
+    /// A thin accent line under the glyph showing `progress` (0-1), like Safari's downloads
+    /// button while a download runs.
+    pub fn progress(mut self, progress: Option<f32>) -> Self {
+        self.widget_mut().progress = progress.map(|p| p.clamp(0.0, 1.0));
         self
     }
 }
@@ -212,7 +229,12 @@ impl<M> Widget<M> for ToolbarButton {
         }
 
         let ink = if prominent { ColorRole::OnAccent } else { ColorRole::Label };
-        let (icon, label) = (self.icon, self.label);
+        let glyph_ink = self.ink.unwrap_or_else(|| ink.into());
+        let (icon, label, progress) = (self.icon, self.label, self.progress);
+        let (bar_h, bar_inset) = {
+            let a = &ui.theme().theme.controls.text_field.address;
+            (a.progress_height, a.progress_inset)
+        };
         ui.with_parent(node, |ui| {
             if let Some(icon) = icon {
                 let n = ui.add_auto_node("icon");
@@ -220,7 +242,26 @@ impl<M> Widget<M> for ToolbarButton {
                 s.size = taffy::Size { width: Dimension::length(glyph), height: Dimension::length(glyph) };
                 s.flex_shrink = 0.0;
                 ui.node_mut(n).role = Role::Image;
-                ui.paint(n, PaintOp::Icon { icon, weight: Weight::Regular, size: glyph, color: ink.into() });
+                ui.paint(n, PaintOp::Icon { icon, weight: Weight::Regular, size: glyph, color: glyph_ink });
+            }
+            if let Some(p) = progress {
+                // Under the glyph, as wide as the glyph's margin leaves.
+                let track = ui.add_auto_node("progress");
+                ui.node_mut(track).corner = Corner::Capsule;
+                let s = ui.style_mut(track);
+                s.position = Position::Absolute;
+                s.inset.left = LengthPercentageAuto::length(margin);
+                s.inset.right = LengthPercentageAuto::length(margin);
+                s.inset.bottom = LengthPercentageAuto::length(0.5 * bar_inset);
+                s.size.height = Dimension::length(bar_h);
+                ui.paint(track, PaintOp::Fill { color: ColorRole::Fill1.into(), inset: 0.0 });
+                ui.with_parent(track, |ui| {
+                    let bar = ui.add_auto_node("bar");
+                    ui.node_mut(bar).corner = Corner::Capsule;
+                    let s = ui.style_mut(bar);
+                    s.size = taffy::Size { width: Dimension::percent(p), height: Dimension::percent(1.0) };
+                    ui.paint(bar, PaintOp::Fill { color: ColorRole::Accent.into(), inset: 0.0 });
+                });
             }
             if let Some(text) = label {
                 let n = ui.add_auto_node("label");

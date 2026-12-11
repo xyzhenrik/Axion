@@ -483,6 +483,17 @@ pub fn selection_of(key: KeyId) -> Option<(usize, Option<usize>)> {
         .with(|s| s.borrow().iter().find(|x| x.key == key).map(|x| (x.editor.cursor(), x.editor.anchor())))
 }
 
+/// Puts `text` into the field `key` with `selection` selected (the caret at its end), as
+/// the app's inline completion does; the app sets its bound `String` to the same text. Starts
+/// a session when the field has none yet.
+pub fn set_text_selecting(key: KeyId, text: &str, selection: Range<usize>) {
+    let mut s = take_session(key).unwrap_or_else(|| Session { key, ..Session::default() });
+    s.editor.set_text(text);
+    s.editor.set_selection(selection.start.min(text.len()), selection.end.min(text.len()));
+    s.preedit = None;
+    put_session(s);
+}
+
 // ---------------------------------------------------------------------------------------------
 // The field core
 
@@ -654,8 +665,10 @@ pub(crate) fn field<M>(
     for chord in &events.keys {
         let Some((action, select)) = keys.action(chord) else {
             // Typed characters reach the field as text: keep them from the app's shortcuts.
+            // Up and Down are left to the app (a suggestions list under the field).
             let m = chord.modifiers;
-            if !(m.ctrl || m.alt || m.logo) {
+            let vertical = matches!(&chord.key, axion_config::Key::Named(n) if n == "Up" || n == "Down");
+            if !(m.ctrl || m.alt || m.logo || vertical) {
                 ui.consume_key(chord);
             }
             continue;

@@ -71,6 +71,8 @@ pub struct Events {
     pub long_pressed: bool,
     /// Secondary click at this point.
     pub context_click: Option<[f32; 2]>,
+    /// Middle-button press at this point.
+    pub middle_click: Option<[f32; 2]>,
     /// Esc on the topmost dismissable layer.
     pub dismissed: bool,
     pub drag: Option<Drag>,
@@ -331,7 +333,7 @@ impl InputState {
                 self.set_focus(focusable.then_some(hit.key));
             }
             PointerButton::Secondary => self.events_mut(hit.key).context_click = Some(p),
-            PointerButton::Middle => {}
+            PointerButton::Middle => self.events_mut(hit.key).middle_click = Some(p),
         }
     }
 

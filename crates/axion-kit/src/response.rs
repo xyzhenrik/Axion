@@ -53,6 +53,11 @@ impl Response {
         self.events.context_click
     }
 
+    /// Middle click (closes a tab).
+    pub fn middle_click(&self) -> Option<[f32; 2]> {
+        self.events.middle_click
+    }
+
     /// Esc closed this layer.
     pub fn dismissed(&self) -> bool {
         self.events.dismissed

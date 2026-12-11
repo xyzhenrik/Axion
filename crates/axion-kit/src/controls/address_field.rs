@@ -48,6 +48,8 @@ use crate::ui::{CursorShape, Ui};
 
 /// Builds the suggestions panel's rows.
 type Suggestions<'a, M> = Box<dyn FnOnce(&mut Ui<M>) + 'a>;
+/// Builds extra cells at the right end (indicators); returns how many it built.
+type Trailing<'a, M> = Box<dyn FnOnce(&mut Ui<M>) -> usize + 'a>;
 
 /// The address field (see [`Ui::address_field`]).
 pub struct AddressField<'a, M> {
@@ -66,6 +68,8 @@ pub struct AddressField<'a, M> {
     on_reader: Option<M>,
     on_translate: Option<M>,
     suggestions: Option<Suggestions<'a, M>>,
+    trailing: Option<Trailing<'a, M>>,
+    favicon: Option<u64>,
 }
 
 impl<M> Ui<M> {
@@ -97,6 +101,8 @@ impl<M> Ui<M> {
             on_reader: None,
             on_translate: None,
             suggestions: None,
+            trailing: None,
+            favicon: None,
         };
         Builder::new(self, node, widget)
     }
@@ -176,6 +182,20 @@ impl<'a, M> Builder<'_, M, AddressField<'a, M>> {
 
     pub fn on_translate(mut self, msg: M) -> Self {
         self.widget_mut().on_translate = Some(msg);
+        self
+    }
+
+    /// Extra cells at the idle field's right end, before Translate and Reload (indicators such
+    /// as a speaker); `cells` returns how many it built, so the domain stays centred.
+    pub fn trailing(mut self, cells: impl FnOnce(&mut Ui<M>) -> usize + 'a) -> Self {
+        self.widget_mut().trailing = Some(Box::new(cells));
+        self
+    }
+
+    /// The site's icon before the idle domain (an image registered with the compositor), as
+    /// in Safari's compact tab bar.
+    pub fn favicon(mut self, image: Option<u64>) -> Self {
+        self.widget_mut().favicon = image;
         self
     }
 
@@ -379,6 +399,9 @@ impl<M> AddressField<'_, M> {
             // Free space between the buttons; the centre box below ignores it.
             let gap = ui.add_node(&"space");
             ui.style_mut(gap).flex_grow = 1.0;
+            if let Some(cells) = self.trailing.take() {
+                right += cells(ui);
+            }
             if self.translate {
                 cell(ui, "translate", Icon::Translate, self.on_translate.take());
                 right += 1;
@@ -396,7 +419,7 @@ impl<M> AddressField<'_, M> {
         let host = display_host(url).to_owned();
         let label_w = if url.is_empty() { 0.0 } else { editor::text_width(ui, &host, TextRole::Body) };
         let overflow = response.rect.w > 0.0 && label_w > response.rect.w - 2.0 * side;
-        let (placeholder, not_secure) = (self.placeholder, self.not_secure);
+        let (placeholder, not_secure, favicon) = (self.placeholder, self.not_secure, self.favicon);
         ui.with_parent(node, |ui| {
             let centre = ui.add_node(&"centre");
             ui.node_mut(centre).clip = true;
@@ -449,6 +472,15 @@ impl<M> AddressField<'_, M> {
                             },
                         );
                         label(ui, "not-secure", range, ColorRole::SecondaryLabel);
+                    }
+                    if let Some(id) = favicon {
+                        let n = ui.add_node(&"favicon");
+                        let s = ui.style_mut(n);
+                        s.size =
+                            taffy::Size { width: Dimension::length(body), height: Dimension::length(body) };
+                        s.flex_shrink = 0.0;
+                        ui.node_mut(n).corner = Corner::Radius(0.22 * body);
+                        ui.paint(n, PaintOp::Image { id, opacity: 1.0 });
                     }
                     let range = ui.push_text(&host);
                     label(ui, "domain", range, ColorRole::Label);
