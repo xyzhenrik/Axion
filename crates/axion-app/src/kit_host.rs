@@ -407,6 +407,16 @@ impl<M> KitHost<M> {
     pub fn ui(&mut self) -> &mut Ui<M> {
         &mut self.ui
     }
+
+    /// Registers the texture screens draw with `PaintOp::Image { id }` (site icons, pictures);
+    /// `srgb_view`: the view's format decodes sRGB.
+    pub fn set_image(&mut self, id: u64, view: wgpu::TextureView, srgb_view: bool) {
+        self.compositor.set_image(id, view, srgb_view);
+    }
+
+    pub fn remove_image(&mut self, id: u64) {
+        self.compositor.remove_image(id);
+    }
 }
 
 fn scheme(dark: bool) -> Scheme {

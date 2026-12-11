@@ -4809,6 +4809,7 @@ fn shortcut_source_name(action: KeyAction) -> &'static str {
     match action {
         NewTab => tr_mark("New tab"),
         NewWindow => tr_mark("New window"),
+        NewPrivateWindow => tr_mark("New private window"),
         CloseTab => tr_mark("Close tab"),
         ReopenClosedTab => tr_mark("Reopen closed tab"),
         SearchTabs => tr_mark("Search tabs"),

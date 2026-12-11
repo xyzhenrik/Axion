@@ -29,6 +29,8 @@ pub enum Action {
     NewTab,
     /// Open another Axion window.
     NewWindow,
+    /// Open a private window (private browsing lives in windows of its own).
+    NewPrivateWindow,
     CloseTab,
     ReopenClosedTab,
     NextTab,
@@ -145,6 +147,7 @@ const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::FocusAddressBar, "focus_address_bar"),
     (Action::NewTab, "new_tab"),
     (Action::NewWindow, "new_window"),
+    (Action::NewPrivateWindow, "new_private_window"),
     (Action::CloseTab, "close_tab"),
     (Action::ReopenClosedTab, "reopen_closed_tab"),
     (Action::NextTab, "next_tab"),
@@ -434,6 +437,7 @@ fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
     bind(Action::CommandPalette, &["Ctrl+K"]);
     bind(Action::NewTab, &["Alt+T"]);
     bind(Action::NewWindow, &["Ctrl+N"]);
+    bind(Action::NewPrivateWindow, &["Ctrl+Shift+N"]);
     bind(Action::CloseTab, &["Alt+Q"]);
     bind(Action::ReopenClosedTab, &["Alt+Shift+T"]);
     bind(Action::NextTab, &["Alt+Down", "Alt+PageDown", "Ctrl+Tab"]);

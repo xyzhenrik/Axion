@@ -113,13 +113,6 @@ impl Browser {
             self.open_card_menu(i, p);
             return true;
         }
-        if button == Button::Right
-            && !self.is_locked()
-            && let Some((private, header)) = self.chrome.group_header_at(&self.ui, node)
-        {
-            self.open_group_menu(private, header);
-            return true;
-        }
         // Everything else the registry has a menu for (sidebar rows, lists, toolbar buttons,
         // settings rows, the player, extensions, the network chip).
         button == Button::Right && self.registry_click(p)
@@ -146,13 +139,14 @@ impl Browser {
             right: tabs[index + 1..].iter().any(|t| !t.pinned),
             can_reopen: group.has_closed(),
             can_bookmark: self.store.is_some(),
-            can_group: !private && !tab.pinned,
-            in_group: tab.group.is_some(),
+            can_group: !private,
+            // The set shown is the tab's group (groups are tab sets of their own).
+            in_group: !private && group.current_set().is_some(),
             site_muted: host.as_ref().is_some_and(|h| self.muted_sites.contains(h))
                 || (tab.muted && tab.site_muted),
             has_site: host.is_some(),
         };
-        Some((info, tab.group))
+        Some((info, group.current_set().filter(|_| !private)))
     }
 
     /// Opens the current tab's menu from a right click on the address field (separate tab
@@ -201,9 +195,25 @@ impl Browser {
         );
     }
 
-    /// Opens the menu of a sidebar group header ("N Tabs", "Private"), flowing out of the row.
-    /// Its per-tab rows act on the group's active tab.
-    fn open_group_menu(&mut self, private: bool, header: axion_ui::taffy::NodeId) {
+    /// Opens the menu of a tab's row in the kit's sidebar, over the row at `anchor` (logical px).
+    pub(super) fn open_sidebar_tab_menu(&mut self, view: ViewId, anchor: axion_compositor::Rect) {
+        if self.is_locked() {
+            return;
+        }
+        let private = self.private_mode;
+        let Some((info, tab_group)) = self.tab_menu_info(private, view) else { return };
+        let choices = self.group_choices(tab_group);
+        let items = tab_items(info, &choices, &self.keymap);
+        self.close_other_menus();
+        self.context_tab = Some((view, private));
+        let plane = self.chrome.sidebar_menu_plane();
+        let window = self.logical_size();
+        self.context_menus.open(&mut self.ui, &self.config, plane, anchor, window, Placement::Over, items);
+    }
+
+    /// Opens the menu of the sidebar's tab-set row ("N Tabs", "Private"), flowing out of the
+    /// row at `anchor` (logical px). Its per-tab rows act on the set's active tab.
+    pub(super) fn open_group_menu(&mut self, private: bool, anchor: axion_compositor::Rect) {
         let group = self.group(private);
         let Some(tab) = group.active() else { return };
         let view = tab.view;
@@ -220,8 +230,7 @@ impl Browser {
         let items = group_items(info, &self.keymap);
         self.close_other_menus();
         self.context_tab = Some((view, private));
-        let plane = self.chrome.sidebar_node();
-        let anchor = self.ui.frame(header);
+        let plane = self.chrome.sidebar_menu_plane();
         let window = self.logical_size();
         self.context_menus.open(&mut self.ui, &self.config, plane, anchor, window, Placement::Over, items);
     }
@@ -328,6 +337,13 @@ impl Browser {
             if let Some(i) = self.tabs.index_of(view) {
                 self.note_closed_tab(i);
                 self.close_tab(i);
+            } else if self.tabs.take_stashed(view).is_some() {
+                // A tab of another tab set (its group is not shown).
+                if self.now_playing == Some(view) {
+                    self.now_playing = None;
+                }
+                self.engine.close_view(view);
+                self.tabs_changed = true;
             }
             return;
         }
@@ -369,15 +385,15 @@ impl Browser {
                 self.set_site_muted(&tab.url, command == TabCommand::MuteSite);
             }
             TabCommand::NewGroup => {
-                self.open_group_sheet(crate::group_sheet::GroupSheetPurpose::New(view));
+                self.open_group_sheet(crate::group_sheet::GroupSheetPurpose::New(Some(view)));
             }
             TabCommand::MoveToGroup(id) => {
-                self.group_mut(false).set_tab_group(index, Some(id));
-                self.tabs_changed = true;
+                self.show_group(false);
+                self.move_tab_to_set(index, Some(id));
             }
             TabCommand::RemoveFromGroup => {
-                self.group_mut(false).set_tab_group(index, None);
-                self.tabs_changed = true;
+                self.show_group(false);
+                self.move_tab_to_set(index, None);
             }
             TabCommand::Close => self.close_tab_in(private, view),
             TabCommand::CloseOthers => {

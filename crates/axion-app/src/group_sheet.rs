@@ -30,8 +30,8 @@ pub enum GroupSheetAction {
 /// What the sheet is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GroupSheetPurpose {
-    /// The tab (by view) goes into a new group.
-    New(axion_engine::ViewId),
+    /// A new group, with the tab (by view) in it, or empty (it comes up with a fresh tab).
+    New(Option<axion_engine::ViewId>),
     /// Renames (and recolours) this group.
     Edit(u32),
 }

@@ -92,15 +92,24 @@ impl GroupColor {
     }
 }
 
-/// A named, coloured run of neighbouring tabs. The tabs of a group are always next to each
-/// other (after the pinned tabs); the group has no place of its own.
+/// A named, coloured tab group: a tab set of its own, like Safari's (decision 4 of
+/// docs/macos). The window shows one set at a time, the tabs outside every group or one
+/// group's; a group lives on without tabs until it is deleted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabGroup {
     pub id: u32,
     pub name: String,
     pub color: GroupColor,
-    /// Its tabs are folded away in the lists (the active one stays shown).
+    /// Folded away in the old tab lists (kept in the session as it was).
     pub collapsed: bool,
+}
+
+/// The tabs of a set the window doesn't show (see [`Tabs::switch_set`]).
+#[derive(Debug, Default)]
+struct Stashed {
+    set: Option<u32>,
+    tabs: Vec<Tab>,
+    active: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -187,16 +196,24 @@ impl Tab {
     }
 }
 
+/// The window's tabs: the shown set's (everything but the `set` methods works on these), and
+/// the other tab sets' in the stash. Tabs never carry a group while they are in a set: the
+/// set they are in is their group.
 pub struct Tabs {
     tabs: Vec<Tab>,
     active: usize,
     /// Closed tabs (url, title), oldest first.
     closed: Vec<(String, String)>,
     closed_limit: usize,
+    /// The tab groups (sets), in the sidebar's order.
     groups: Vec<TabGroup>,
     next_group: u32,
     /// New tabs inserted next to a grouped tab join its group.
     pub inherit_group: bool,
+    /// The set shown: `None` the tabs outside every group, else a group's id.
+    set: Option<u32>,
+    /// The other sets' tabs.
+    stash: Vec<Stashed>,
 }
 
 impl Default for Tabs {
@@ -209,6 +226,8 @@ impl Default for Tabs {
             groups: Vec::new(),
             next_group: 1,
             inherit_group: true,
+            set: None,
+            stash: Vec::new(),
         }
     }
 }
@@ -299,7 +318,6 @@ impl Tabs {
         if index < self.active || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }
-        self.prune_groups();
         Some(tab)
     }
 
@@ -330,7 +348,6 @@ impl Tabs {
         if index < self.active || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }
-        self.prune_groups();
         Some(tab)
     }
 
@@ -372,7 +389,6 @@ impl Tabs {
         let at = self.pinned_count();
         self.tabs.insert(at, tab);
         self.active = active.and_then(|v| self.tabs.iter().position(|t| t.view == v)).unwrap_or(0);
-        self.prune_groups();
         Some(at)
     }
 
@@ -461,27 +477,160 @@ impl Tabs {
         }
     }
 
-    /// Moves the tab at `index` into group `group` (at the end of its run) or out of its
-    /// group (to right behind it). The active tab stays active. Returns the tab's new index.
-    pub fn set_tab_group(&mut self, index: usize, group: Option<u32>) -> Option<usize> {
-        let tab = self.tabs.get(index)?;
-        if tab.pinned || tab.group == group {
-            return Some(index);
+    /// Moves the shown tab at `index` into the set `group` (a group, or `None` for the tabs
+    /// outside every group), at its end. It leaves the shown tabs unless that is the shown
+    /// set. Returns whether it moved.
+    pub fn set_tab_group(&mut self, index: usize, group: Option<u32>) -> bool {
+        if index >= self.tabs.len() || group == self.set || group.is_some_and(|g| self.group(g).is_none()) {
+            return false;
         }
-        let active = self.tabs.get(self.active).map(|t| t.view);
-        let old = tab.group;
         let mut tab = self.tabs.remove(index);
-        tab.group = group;
-        let at = match group.or(old) {
-            // Its group has other tabs: behind them; otherwise it stays where it is.
-            Some(id) => self.group_range(id).map_or(index, |r| r.end),
-            None => index,
+        tab.pinned = false;
+        tab.group = None;
+        if index < self.active || self.active >= self.tabs.len() {
+            self.active = self.active.saturating_sub(1);
+        }
+        let stash = self.stash_of(group);
+        stash.tabs.push(tab);
+        true
+    }
+
+    // ---- tab sets ----
+
+    /// The set shown: `None` the tabs outside every group, else a group's id.
+    pub fn current_set(&self) -> Option<u32> {
+        self.set
+    }
+
+    /// The tabs of a set (the shown tabs for the shown set).
+    pub fn set_tabs(&self, set: Option<u32>) -> &[Tab] {
+        if set == self.set {
+            return &self.tabs;
+        }
+        self.stash.iter().find(|s| s.set == set).map_or(&[], |s| &s.tabs)
+    }
+
+    /// The index of a set's selected tab.
+    pub fn set_active_index(&self, set: Option<u32>) -> usize {
+        if set == self.set {
+            return self.active;
+        }
+        self.stash.iter().find(|s| s.set == set).map_or(0, |s| s.active)
+    }
+
+    /// Shows another set: the shown tabs go to the stash, the set's come out of it (none for a
+    /// set never shown or emptied). Returns whether the shown set changed.
+    pub fn switch_set(&mut self, set: Option<u32>) -> bool {
+        if set == self.set || set.is_some_and(|g| self.group(g).is_none()) {
+            return false;
+        }
+        let incoming = match self.stash.iter().position(|s| s.set == set) {
+            Some(i) => self.stash.remove(i),
+            None => Stashed { set, ..Stashed::default() },
         };
-        let at = at.clamp(self.pinned_count(), self.tabs.len());
-        self.tabs.insert(at, tab);
-        self.active = active.and_then(|v| self.tabs.iter().position(|t| t.view == v)).unwrap_or(0);
-        self.prune_groups();
-        Some(at)
+        let outgoing = Stashed {
+            set: self.set,
+            tabs: std::mem::replace(&mut self.tabs, incoming.tabs),
+            active: self.active,
+        };
+        if !outgoing.tabs.is_empty() {
+            self.stash.push(outgoing);
+        }
+        self.active = incoming.active.min(self.tabs.len().saturating_sub(1));
+        self.set = set;
+        true
+    }
+
+    /// Puts a tab into a set without showing it (restoring a session): at the end of the set,
+    /// as its selected tab if `select`. Tabs for the shown set go to the shown tabs.
+    pub fn push_to_set(&mut self, set: Option<u32>, mut tab: Tab, select: bool) {
+        tab.group = None;
+        let (tabs, active) = if set == self.set {
+            (&mut self.tabs, &mut self.active)
+        } else {
+            let stash = self.stash_of(set);
+            (&mut stash.tabs, &mut stash.active)
+        };
+        let pinned = tab.pinned;
+        let at = if pinned { tabs.iter().take_while(|t| t.pinned).count() } else { tabs.len() };
+        let selected = tabs.get(*active).map(|t| t.view);
+        tabs.insert(at, tab);
+        *active = if select {
+            at
+        } else {
+            selected.and_then(|v| tabs.iter().position(|t| t.view == v)).unwrap_or(0)
+        };
+    }
+
+    /// Every tab of the sets that are not shown.
+    pub fn stashed(&self) -> impl Iterator<Item = &Tab> {
+        self.stash.iter().flat_map(|s| s.tabs.iter())
+    }
+
+    pub fn stashed_mut(&mut self) -> impl Iterator<Item = &mut Tab> {
+        self.stash.iter_mut().flat_map(|s| s.tabs.iter_mut())
+    }
+
+    /// A tab of a set that is not shown, and its set.
+    pub fn stashed_by_view(&self, view: ViewId) -> Option<(Option<u32>, &Tab)> {
+        self.stash.iter().find_map(|s| s.tabs.iter().find(|t| t.view == view).map(|t| (s.set, t)))
+    }
+
+    pub fn stashed_by_view_mut(&mut self, view: ViewId) -> Option<&mut Tab> {
+        self.stashed_mut().find(|t| t.view == view)
+    }
+
+    /// Takes a tab out of a set that is not shown (it closed); `None` if it is not stashed.
+    pub fn take_stashed(&mut self, view: ViewId) -> Option<Tab> {
+        for s in &mut self.stash {
+            if let Some(i) = s.tabs.iter().position(|t| t.view == view) {
+                let tab = s.tabs.remove(i);
+                if i < s.active || s.active >= s.tabs.len() {
+                    s.active = s.active.saturating_sub(1);
+                }
+                return Some(tab);
+            }
+        }
+        None
+    }
+
+    /// Selects a stashed tab in its set (shown when the set is).
+    pub fn select_in_set(&mut self, set: Option<u32>, index: usize) {
+        if set == self.set {
+            self.select(index);
+        } else if let Some(s) = self.stash.iter_mut().find(|s| s.set == set)
+            && index < s.tabs.len()
+        {
+            s.active = index;
+        }
+    }
+
+    /// Deletes a group and returns its tabs (for the caller to close). The shown set becomes
+    /// the tabs outside every group if it was this one.
+    pub fn remove_group(&mut self, id: u32) -> Vec<Tab> {
+        if self.group(id).is_none() {
+            return Vec::new();
+        }
+        if self.set == Some(id) {
+            self.switch_set(None);
+        }
+        self.groups.retain(|g| g.id != id);
+        match self.stash.iter().position(|s| s.set == Some(id)) {
+            Some(i) => self.stash.remove(i).tabs,
+            None => Vec::new(),
+        }
+    }
+
+    /// The stash of a set that is not shown, made if it has none.
+    fn stash_of(&mut self, set: Option<u32>) -> &mut Stashed {
+        let i = match self.stash.iter().position(|s| s.set == set) {
+            Some(i) => i,
+            None => {
+                self.stash.push(Stashed { set, ..Stashed::default() });
+                self.stash.len() - 1
+            }
+        };
+        &mut self.stash[i]
     }
 
     /// A drop: puts the tab at `to` (an index among the other tabs, clamped) and into `group`.
@@ -498,27 +647,21 @@ impl Tabs {
         self.tabs.insert(at, tab);
         self.active = active.and_then(|v| self.tabs.iter().position(|t| t.view == v)).unwrap_or(0);
         self.gather_groups();
-        self.prune_groups();
         self.index_of(view)
     }
 
-    /// Dissolves a group: its tabs stay where they are.
+    /// Dissolves a group: its tabs join the tabs outside every group (at their end), which
+    /// are shown if the group was.
     pub fn ungroup(&mut self, id: u32) {
-        for tab in self.tabs.iter_mut().filter(|t| t.group == Some(id)) {
-            tab.group = None;
+        let shown = self.set == Some(id);
+        let tabs = self.remove_group(id);
+        for tab in tabs {
+            self.push_to_set(None, tab, false);
         }
-        self.groups.retain(|g| g.id != id);
-    }
-
-    /// The views of a group's tabs.
-    pub fn group_views(&self, id: u32) -> Vec<ViewId> {
-        self.tabs.iter().filter(|t| t.group == Some(id)).map(|t| t.view).collect()
-    }
-
-    /// Drops groups without tabs.
-    fn prune_groups(&mut self) {
-        let tabs = &self.tabs;
-        self.groups.retain(|g| tabs.iter().any(|t| t.group == Some(g.id)));
+        if shown {
+            // `remove_group` showed the ungrouped tabs already; keep their selection.
+            self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        }
     }
 
     /// Makes every group's tabs one run again (a tab moved into the middle of one): later
@@ -676,84 +819,88 @@ mod tests {
         t.all().iter().map(|t| t.view.0).collect()
     }
 
-    #[test]
-    fn groups_keep_their_tabs_together() {
-        let mut t = tabs(5);
-        t.select(0);
-        let g = t.create_group("Work", GroupColor::Green);
-        assert_eq!(t.set_tab_group(3, Some(g)), Some(3));
-        // Joining puts the tab behind the group's others.
-        assert_eq!(t.set_tab_group(0, Some(g)), Some(3));
-        assert_eq!(order(&t), [1, 2, 3, 0, 4]);
-        assert_eq!(t.active().map(|t| t.view), Some(ViewId(0)));
-        assert_eq!(t.group_range(g), Some(2..4));
-        // Leaving from the middle puts the tab behind the group.
-        assert_eq!(t.set_tab_group(2, None), Some(3));
-        assert_eq!(order(&t), [1, 2, 0, 3, 4]);
-        // The last tab leaving dissolves the group.
-        assert_eq!(t.set_tab_group(2, None), Some(2));
-        assert!(t.groups().is_empty());
-        assert!(t.all().iter().all(|t| t.group.is_none()));
+    fn views(tabs: &[Tab]) -> Vec<u32> {
+        tabs.iter().map(|t| t.view.0).collect()
     }
 
     #[test]
-    fn tabs_open_next_to_a_grouped_tab_join_it() {
-        let mut t = tabs(3);
-        let g = t.create_group("A", GroupColor::Red);
-        t.set_tab_group(1, Some(g));
-        t.select(1);
-        t.insert(Tab::new(ViewId(9), "https://n.example"), false);
-        assert_eq!(t.all()[2].group, Some(g));
-        t.inherit_group = false;
-        t.insert(Tab::new(ViewId(10), "https://m.example"), false);
-        assert_eq!(t.all()[2].group, None);
-        // Closing the last tab of a group removes the group.
-        t.inherit_group = true;
-        let views = t.group_views(g);
-        for v in views {
-            let i = t.index_of(v).unwrap();
-            t.remove(i);
-        }
-        assert!(t.groups().is_empty());
-    }
-
-    #[test]
-    fn dropping_gathers_split_groups() {
-        let mut t = tabs(5);
-        let g = t.create_group("A", GroupColor::Red);
-        t.set_tab_group(1, Some(g));
-        t.set_tab_group(2, Some(g));
-        // An ungrouped tab dropped in the middle of the group ends up behind it.
-        t.place(4, 2, None);
-        assert_eq!(t.group_range(g).map(|r| r.len()), Some(2));
-        // A drop with a group joins it.
-        let i = t.place(0, 1, Some(g)).unwrap();
-        assert_eq!(t.all()[i].group, Some(g));
-        assert_eq!(t.group_range(g).map(|r| r.len()), Some(3));
-    }
-
-    #[test]
-    fn collapsed_groups_show_only_the_active_tab() {
+    fn groups_are_tab_sets_of_their_own() {
         let mut t = tabs(4);
-        let g = t.create_group("A", GroupColor::Blue);
-        t.set_tab_group(1, Some(g));
-        t.set_tab_group(2, Some(g));
-        t.group_mut(g).unwrap().collapsed = true;
-        t.select(0);
-        assert!(t.is_shown(0) && !t.is_shown(1) && !t.is_shown(2) && t.is_shown(3));
-        t.select(2);
-        assert!(!t.is_shown(1) && t.is_shown(2));
-        t.ungroup(g);
-        assert!(t.is_shown(1));
+        t.select(1);
+        let g = t.create_group("Work", GroupColor::Green);
+        // A tab moved into a group leaves the shown tabs.
+        assert!(t.set_tab_group(3, Some(g)));
+        assert!(t.set_tab_group(2, Some(g)));
+        assert_eq!(order(&t), [0, 1]);
+        assert_eq!(t.active().map(|t| t.view), Some(ViewId(1)));
+        assert_eq!(views(t.set_tabs(Some(g))), [3, 2]);
+        assert_eq!(t.stashed().count(), 2);
+        assert!(t.all().iter().chain(t.stashed()).all(|t| t.group.is_none()));
+        // Showing the group: its tabs are the shown ones, the others wait in the stash.
+        assert!(t.switch_set(Some(g)));
+        assert_eq!(t.current_set(), Some(g));
+        assert_eq!(order(&t), [3, 2]);
+        t.select(1);
+        assert_eq!(views(t.set_tabs(None)), [0, 1]);
+        assert_eq!(t.set_active_index(None), 1);
+        // Back: each set kept its selected tab.
+        assert!(t.switch_set(None));
+        assert_eq!(t.active().map(|t| t.view), Some(ViewId(1)));
+        assert!(t.switch_set(Some(g)));
+        assert_eq!(t.active().map(|t| t.view), Some(ViewId(2)));
+        assert!(!t.switch_set(Some(g)));
+        assert!(!t.switch_set(Some(99)), "no such group");
     }
 
     #[test]
-    fn pinning_leaves_the_group() {
-        let mut t = tabs(3);
-        let g = t.create_group("A", GroupColor::Blue);
-        t.set_tab_group(1, Some(g));
-        t.set_pinned(1, true);
+    fn groups_live_on_without_tabs() {
+        let mut t = tabs(2);
+        let g = t.create_group("Empty", GroupColor::Red);
+        assert!(t.switch_set(Some(g)));
+        assert!(t.is_empty());
+        assert_eq!(t.groups().len(), 1);
+        t.insert(Tab::new(ViewId(7), "https://seven.example"), true);
+        t.remove(0);
+        assert!(t.is_empty());
+        assert_eq!(t.groups().len(), 1, "a group stays when its last tab closes");
+        // Pinning no longer takes a tab out of its group.
+        t.insert(Tab::new(ViewId(8), "https://eight.example"), true);
+        t.set_pinned(0, true);
+        assert_eq!(t.groups().len(), 1);
+    }
+
+    #[test]
+    fn deleting_and_dissolving_groups() {
+        let mut t = tabs(2);
+        let a = t.create_group("A", GroupColor::Blue);
+        let b = t.create_group("B", GroupColor::Pink);
+        t.push_to_set(Some(a), Tab::new(ViewId(10), "https://a.example"), true);
+        t.push_to_set(Some(b), Tab::new(ViewId(20), "https://b.example"), true);
+        t.push_to_set(Some(b), Tab::new(ViewId(21), "https://b2.example"), false);
+        assert_eq!(t.set_active_index(Some(b)), 0);
+        assert_eq!(t.stashed_by_view(ViewId(21)).map(|(s, _)| s), Some(Some(b)));
+        // Deleting the shown group shows the ungrouped tabs and hands back its tabs.
+        t.switch_set(Some(a));
+        assert_eq!(views(&t.remove_group(a)), [10]);
+        assert_eq!(t.current_set(), None);
+        assert_eq!(order(&t), [0, 1]);
+        // Dissolving keeps the tabs: they join the ungrouped ones.
+        t.ungroup(b);
+        assert_eq!(order(&t), [0, 1, 20, 21]);
         assert!(t.groups().is_empty());
+        assert_eq!(t.stashed().count(), 0);
+    }
+
+    #[test]
+    fn stashed_tabs_close() {
+        let mut t = tabs(1);
+        let a = t.create_group("A", GroupColor::Blue);
+        t.push_to_set(Some(a), Tab::new(ViewId(10), "https://a.example"), false);
+        t.push_to_set(Some(a), Tab::new(ViewId(11), "https://a2.example"), true);
+        assert_eq!(t.take_stashed(ViewId(10)).map(|t| t.view), Some(ViewId(10)));
+        assert_eq!(t.set_active_index(Some(a)), 0);
+        assert_eq!(views(t.set_tabs(Some(a))), [11]);
+        assert!(t.take_stashed(ViewId(0)).is_none(), "shown tabs are not stashed");
     }
 
     #[test]

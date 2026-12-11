@@ -12,7 +12,7 @@
 //! |---|---|---|
 //! | toolbar (window buttons, sidebar toggle, back/forward, later the address field) | `toolbar.rs` | E1 |
 //! | tab bar | `tab_bar.rs` | E2 |
-//! | sidebar (header today; sections later) | `sidebar.rs` | E3 |
+//! | sidebar (header, tab sets, Saved, account row; slides with `motion.layout`) | `sidebar.rs` | E3 |
 //! | tab overview | `overview.rs` | E4 |
 //!
 //! An area file has four parts:
@@ -79,7 +79,6 @@ pub(crate) enum Msg {
     Toolbar(toolbar::Msg),
     #[expect(dead_code, reason = "the tab bar moves to the kit in E2")]
     TabBar(tab_bar::Msg),
-    #[expect(dead_code, reason = "the sidebar has no messages of its own yet (E3)")]
     Sidebar(sidebar::Msg),
     #[expect(dead_code, reason = "the overview moves to the kit in E4")]
     Overview(overview::Msg),
@@ -242,12 +241,14 @@ impl Browser {
             self.kit_view = Some(view);
             let width = toolbar::content_width(self.kit.ui());
             let resized = self.chrome.set_kit_slot_width(&mut self.ui, width);
+            // The sidebar's spring moves the old layout (laid out again inside).
+            let slid = self.sidebar_after_kit();
             let handled = !messages.is_empty() || !keys.is_empty();
             for msg in messages {
                 self.kit_message(msg);
             }
             self.kit_keys(keys);
-            if !resized && !handled {
+            if !resized && !handled && !slid {
                 break;
             }
             self.ui.layout();

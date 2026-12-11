@@ -10,7 +10,7 @@
 
 use axion_compositor::{Icon, IconWeight, Rect as Frame};
 use axion_config::{Action, Color, Config, SidebarMode, TabBarStyle};
-use axion_i18n::{tr, tr_n};
+use axion_i18n::tr;
 use axion_ui::taffy::prelude::*;
 use axion_ui::{
     ActionId, Align, Background, CAPSULE, Paint, SurfaceLevel, SurfaceRole, TextStyle, Ui, UiEvent, Widget,
@@ -26,14 +26,6 @@ use crate::url::display_host;
 pub use crate::now_playing::NowPlaying;
 use crate::now_playing::{Art, NowPlayingCard};
 
-/// The dot on the account button that says an update is available (Apple's notification red).
-const UPDATE_BADGE: Color = Color::rgb(0xFF3B30);
-const UPDATE_BADGE_SIZE: f32 = 11.0;
-/// How far the dot sticks out of the avatar's top right corner.
-const UPDATE_BADGE_OVERHANG: f32 = 3.0;
-/// The account button at the bottom of the sidebar, and its avatar.
-const ACCOUNT_HEIGHT: f32 = 48.0;
-const ACCOUNT_AVATAR: f32 = 30.0;
 /// The separate tab bar's row of tabs, and its gap to the toolbar.
 const TAB_STRIP_HEIGHT: f32 = 38.0;
 /// Tint of the capsule under the tabs that aren't open.
@@ -71,11 +63,6 @@ const TAB_SPEAKER: f32 = 14.0;
 const GROUP_MARKER_HEIGHT: f32 = 3.0;
 /// The colour line's share of its tab's width.
 const GROUP_MARKER_SHARE: f32 = 0.7;
-const GROUP_BAR_WIDTH: f32 = 3.0;
-const GROUP_BAR_INSET: f32 = 4.0;
-const GROUP_BAR_MARGIN: f32 = 10.0;
-const GROUP_HEADER_HEIGHT: f32 = 34.0;
-const GROUP_DOT: f32 = 10.0;
 const GROUP_CHIP_HEIGHT: f32 = 24.0;
 const GROUP_CHIP_MAX_WIDTH: f32 = 140.0;
 
@@ -163,14 +150,6 @@ pub enum ChromeAction {
     MuteOtherTabAt(usize),
     /// A tab group's header or chip (by group id): folds or unfolds its tabs.
     ToggleTabGroup(u32),
-}
-
-/// The sidebar's sections that fold away.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Section {
-    Tabs,
-    Private,
-    Saved,
 }
 
 /// Where tabs are shown, for dragging them.
@@ -454,26 +433,47 @@ const ROW_HEIGHT: f32 = 42.0;
 const ACTIVE_SEGMENT_GROW: f32 = 1.5;
 const ACTIVE_SEGMENT_MIN: f32 = 300.0;
 const PANEL_SEARCH_HEIGHT: f32 = 36.0;
+/// Room between the sidebar's edges and its list panel or Now Playing card.
+const PANEL_PADDING: f32 = 14.0;
 const PANEL_ROW_HEIGHT: f32 = 52.0;
 /// Extra distance the sidebar slides past the window edge, so its shadow leaves too.
 const SLIDE_OVERSHOOT: f32 = 24.0;
-/// Indentation of tab rows under "N Tabs".
-const TAB_INDENT: f32 = 10.0;
-/// A tab row's close button: a small dot beside the favicon (its slot is kept on every row so
-/// titles line up).
-const ROW_CLOSE_SLOT: f32 = 20.0;
-const ROW_CLOSE_DOT: f32 = 16.0;
-const ROW_FAVICON: f32 = 20.0;
-/// The chevron buttons of "N Tabs" and "Private".
-const CHEVRON_BUTTON: f32 = 28.0;
 
 /// The places in the old chrome that kit screens fill (see `browser::screens`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KitSlot {
     /// The toolbar's left end: window buttons, sidebar toggle, back and forward.
     Toolbar,
-    /// The sidebar's header: window buttons and the sidebar toggle.
+    /// The sidebar's header: window buttons, New Tab Group and the sidebar toggle.
     SidebarHeader,
+    /// The sidebar's body: the tab sets, Saved (hidden while a list panel is open).
+    SidebarBody,
+    /// The account row at the sidebar's bottom.
+    SidebarAccount,
+}
+
+/// What the sidebar's account row shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccountLook {
+    pub name: String,
+    pub initials: String,
+    pub color: Color,
+    /// The profile picture (shown instead of the initials).
+    pub picture: Option<crate::home::Image>,
+    /// An update is available (a dot on the avatar).
+    pub update: bool,
+}
+
+impl Default for AccountLook {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            initials: String::new(),
+            color: Color::rgb(0x8E8E93),
+            picture: None,
+            update: false,
+        }
+    }
 }
 
 /// Which kit controls the chrome's layout wants shown (set by `Chrome::apply_layout`).
@@ -493,10 +493,21 @@ pub struct KitBar {
 }
 
 pub struct Chrome {
-    /// The sidebar's top row (the kit fills it: window buttons, sidebar toggle).
+    /// The sidebar's parts the kit fills (`browser::screens::sidebar`): its header (window
+    /// buttons, New Tab Group, the toggle), its body (the tab sets and Saved) and the account
+    /// row at its bottom.
     sidebar_header: NodeId,
-    /// Room in the sidebar's header for the kit's window buttons and sidebar toggle.
-    sidebar_slot: NodeId,
+    sidebar_body: NodeId,
+    account_slot: NodeId,
+    /// The plane of the menus that rise from the sidebar's rows (above the kit).
+    sidebar_menus: NodeId,
+    /// How far the sidebar is shown (0 hidden, 1 in place): the kit's `motion.layout` spring
+    /// (see [`Chrome::set_sidebar_reveal`]).
+    sidebar_reveal: f32,
+    /// What the account row shows (see [`Chrome::set_account`]).
+    account: AccountLook,
+    /// Where the kit laid out the account row (logical px), for the account menu.
+    account_frame: Frame,
     /// Room at the toolbar's left end for the kit's window buttons, sidebar toggle, back and
     /// forward; as wide as the kit says ([`Chrome::set_kit_slot_width`]).
     toolbar_slot: NodeId,
@@ -504,14 +515,6 @@ pub struct Chrome {
     kit_bar: KitBar,
     /// Flat mode: the one surface the toolbar rows lie on (and its bottom rule).
     toolbar_band: NodeId,
-    account: NodeId,
-    account_avatar: NodeId,
-    account_initials: NodeId,
-    /// The profile picture over the initials (hidden without one).
-    account_picture: NodeId,
-    /// A dot on the avatar while an update is available.
-    update_badge: NodeId,
-    account_name: NodeId,
     now_playing: NowPlayingCard,
     mode: Mode,
     docked: bool,
@@ -520,19 +523,10 @@ pub struct Chrome {
     /// Floating sidebar shown (narrower windows); closes when the page is used.
     overlay_open: bool,
     page_fullscreen: bool,
-    tabs_section_open: bool,
-    saved_section_open: bool,
 
     sidebar: NodeId,
-    /// Horizontal offset of the sidebar (0 = in place), animated.
-    /// The sidebar's left edge: its gap to the window, or out of sight.
+    /// The sidebar's left edge: its gap to the window, or out of sight (follows the reveal).
     slide: f32,
-    private_row: NodeId,
-    private_lock: NodeId,
-    /// The chevron of "Private", shown instead of the lock while private tabs are unlocked.
-    private_chevron: NodeId,
-    private_chevron_icon: NodeId,
-    private_section_open: bool,
     /// The tab rows of the sidebar and the bar, as built by `sync_tabs`.
     items: Vec<TabItem>,
     tab_options: TabOptions,
@@ -550,9 +544,8 @@ pub struct Chrome {
     locked: bool,
     /// Private tab titles are hidden (a lock is set and locked), in either mode.
     private_hidden: bool,
-    sections: NodeId,
-    sections_viewport: NodeId,
-    sections_scroll: f32,
+    /// A lock is set (the private tabs can be locked).
+    private_lock: bool,
     panel: NodeId,
     panel_title: NodeId,
     /// The panel header's clear button and its label ("Clear History…").
@@ -573,14 +566,8 @@ pub struct Chrome {
     panel_foldable: Option<bool>,
     /// Groups the user opened or folded in this panel session, by heading.
     panel_group_state: std::collections::HashMap<String, bool>,
-    tab_group_label: NodeId,
-    tab_group_chevron: NodeId,
-    /// The current group's tabs, under its row.
-    sidebar_tabs: NodeId,
-    /// The other group's tabs, under its row (normal tabs under "N Tabs" in private browsing).
-    sidebar_other: NodeId,
-    saved_chevron: NodeId,
-    saved_list: NodeId,
+    /// What the open panel lists (its title), for the kit's selection.
+    panel_title_text: String,
 
     bar: NodeId,
     new_tab: NodeId,
@@ -672,10 +659,9 @@ pub struct Chrome {
     translate_icon: NodeId,
     /// The toolbar's right group (Share, New Tab, Overview …).
     actions: NodeId,
-    /// The Playlist page is up: the toolbar shows only the sidebar button.
+    /// The Playlist page is up: the toolbar shows only the sidebar button (and the sidebar's
+    /// Playlist row holds the selection).
     playlist_page: bool,
-    /// The sidebar's Playlist row, which holds the selection highlight while the page is up.
-    playlist_row: Option<NodeId>,
     progress: NodeId,
     /// Inactive tab segments, rebuilt by `sync_tabs`.
     pills: Vec<NodeId>,
@@ -1040,43 +1026,6 @@ fn close_dot_sized(ui: &mut Ui, parent: NodeId, action: ChromeAction, hit: f32, 
     button
 }
 
-/// A group's row ("N Tabs", "Private"): accent icon and label, then a chevron button that
-/// folds its list, and (Private only) a lock shown instead while locked. Returns (label,
-/// chevron button, chevron icon, lock).
-fn group_row(
-    ui: &mut Ui,
-    parent: NodeId,
-    action: ChromeAction,
-    collapse: ChromeAction,
-    icon: Icon,
-    text: &str,
-    lock: bool,
-) -> (NodeId, NodeId, NodeId, Option<NodeId>) {
-    let row_node = ui.add(
-        parent,
-        Widget::container().with_action(action.id()).with_radius(CAPSULE),
-        Style {
-            size: Size { width: auto(), height: length(ROW_HEIGHT) },
-            padding: padding(10.0, 6.0, 0.0, 0.0),
-            ..row(12.0)
-        },
-    );
-    ui.add(row_node, Widget::icon(icon, 22.0).with_paint(Paint::Accent), Style::default());
-    let label = ui.add_label(row_node, text, TextStyle::Body, shrinking_label());
-    let lock = lock.then(|| {
-        let slot = ui.add(
-            row_node,
-            Widget::container(),
-            Style { size: square(CHEVRON_BUTTON), justify_content: JustifyContent::CENTER, ..row(0.0) },
-        );
-        ui.add(slot, Widget::icon(Icon::Lock, 16.0).with_paint(Paint::Secondary), Style::default());
-        slot
-    });
-    let glyph = Widget::icon(Icon::ChevronDown, 16.0).with_paint(Paint::Secondary);
-    let (chevron, chevron_icon) = icon_button(ui, row_node, collapse, glyph, CHEVRON_BUTTON);
-    (label, chevron, chevron_icon, lock)
-}
-
 /// A capsule grouping toolbar buttons: one element, so pressing any of its buttons
 /// presses the whole capsule (see `Widget::press_whole`).
 fn button_group(ui: &mut Ui, parent: NodeId) -> NodeId {
@@ -1092,31 +1041,6 @@ fn button_group(ui: &mut Ui, parent: NodeId) -> NodeId {
             ..row(2.0)
         },
     )
-}
-
-/// A sidebar row: accent icon, label, optional trailing glyph. Returns (label, trailing).
-fn sidebar_row(
-    ui: &mut Ui,
-    parent: NodeId,
-    action: ChromeAction,
-    icon: Icon,
-    text: &str,
-    trailing: Option<Icon>,
-) -> (NodeId, Option<NodeId>) {
-    let row_node = ui.add(
-        parent,
-        Widget::container().with_action(action.id()).with_radius(CAPSULE),
-        Style {
-            size: Size { width: auto(), height: length(ROW_HEIGHT) },
-            padding: padding(10.0, 12.0, 0.0, 0.0),
-            ..row(12.0)
-        },
-    );
-    ui.add(row_node, Widget::icon(icon, 22.0).with_paint(Paint::Accent), Style::default());
-    let label = ui.add_label(row_node, text, TextStyle::Body, shrinking_label());
-    let trailing = trailing
-        .map(|t| ui.add(row_node, Widget::icon(t, 16.0).with_paint(Paint::Secondary), Style::default()));
-    (label, trailing)
 }
 
 impl Chrome {
@@ -1143,139 +1067,47 @@ impl Chrome {
         ui.set_visible(toolbar_band, false);
 
         // ---- sidebar ----
+        // The kit draws the sidebar's header and rows (`browser::screens::sidebar`) on this
+        // plane. It keeps the sidebar's place (sliding with the kit's spring), its background
+        // and what still lives in the old UI: a list panel (bookmarks, reading list) in its
+        // body and the Now Playing card above the account row.
         let sidebar = ui.add(
             root,
-            Widget::container().with_background(Background::Surface(SurfaceLevel::Regular)),
+            Widget::container(),
             Style {
                 position: Position::Absolute,
                 flex_direction: FlexDirection::Column,
-                padding: padding(14.0, 14.0, 16.0, 16.0),
-                gap: Size { width: length(0.0), height: length(2.0) },
                 ..Default::default()
             },
         );
-        let header = ui.add(
+        let sidebar_header = ui.add(
             sidebar,
             Widget::container(),
             Style {
-                justify_content: JustifyContent::END,
                 size: Size { width: auto(), height: length(layout.bar_height) },
-                margin: Rect {
-                    left: length(0.0),
-                    right: length(0.0),
-                    top: length(0.0),
-                    bottom: length(14.0),
-                },
-                ..row(GROUP_GAP)
+                flex_shrink: 0.0,
+                ..row(0.0)
             },
         );
-        // The kit draws the window buttons and the sidebar toggle here.
-        let sidebar_slot = ui.add(
-            header,
-            Widget::container(),
-            Style { flex_grow: 1.0, size: Size { width: auto(), height: percent(1.0) }, ..row(0.0) },
-        );
-        // The normal sidebar content; a panel (bookmarks, history) replaces it when open. It
-        // scrolls in a clipped viewport, so the footer (account) stays pinned and rows slide
-        // away behind its edge.
-        let sections_viewport = ui.add(
+        let sidebar_body = ui.add(
             sidebar,
-            Widget::container().with_clip(),
+            Widget::container(),
             Style {
                 flex_grow: 1.0,
                 flex_basis: length(0.0),
                 min_size: Size { width: auto(), height: length(0.0) },
                 flex_direction: FlexDirection::Column,
-                overflow: axion_ui::taffy::Point {
-                    x: axion_ui::taffy::Overflow::Hidden,
-                    y: axion_ui::taffy::Overflow::Hidden,
-                },
                 ..Default::default()
             },
         );
-        let sections = ui.add(
-            sections_viewport,
-            Widget::container(),
-            Style { flex_shrink: 0.0, size: Size { width: percent(1.0), height: auto() }, ..column(2.0) },
-        );
-        let (tab_group_label, _, tab_group_chevron, _) = group_row(
-            ui,
-            sections,
-            ChromeAction::ToggleTabsSection,
-            ChromeAction::CollapseTabs,
-            Icon::TabGroup,
-            tr("Tabs"),
-            false,
-        );
-        let sidebar_tabs = ui.add(
-            sections,
-            Widget::container(),
-            Style {
-                flex_direction: FlexDirection::Column,
-                gap: Size { width: length(0.0), height: length(2.0) },
-                ..Default::default()
-            },
-        );
-        let sidebar_other = ui.add(sections, Widget::container(), ui.style(sidebar_tabs));
-        let (private_label, private_chevron, private_chevron_icon, private_lock) = group_row(
-            ui,
-            sections,
-            ChromeAction::Private,
-            ChromeAction::CollapsePrivate,
-            Icon::Hand,
-            tr("Private"),
-            true,
-        );
-        let saved_header = ui.add(
-            sections,
-            Widget::container().with_action(ChromeAction::ToggleSavedSection.id()).with_radius(CAPSULE),
-            Style {
-                size: Size { width: auto(), height: length(ROW_HEIGHT) },
-                margin: Rect {
-                    left: length(0.0),
-                    right: length(0.0),
-                    top: length(18.0),
-                    bottom: length(0.0),
-                },
-                padding: padding(10.0, 12.0, 0.0, 0.0),
-                ..row(8.0)
-            },
-        );
-        let saved_title = ui.add_label(saved_header, tr("Saved"), TextStyle::Title2, shrinking_label());
-        if let Some(w) = ui.widget_mut(saved_title) {
-            w.set_paint(Paint::Secondary);
-        }
-        let saved_chevron = ui.add(
-            saved_header,
-            Widget::icon(Icon::ChevronDown, 16.0).with_paint(Paint::Secondary),
-            Style::default(),
-        );
-        let saved_list = ui.add(
-            sections,
-            Widget::container(),
-            Style {
-                flex_direction: FlexDirection::Column,
-                gap: Size { width: length(0.0), height: length(2.0) },
-                ..Default::default()
-            },
-        );
-        sidebar_row(ui, saved_list, ChromeAction::Bookmarks, Icon::Book, tr("Bookmarks"), None);
-        sidebar_row(ui, saved_list, ChromeAction::ReadingList, Icon::Glasses, tr("Reading List"), None);
-        sidebar_row(ui, saved_list, ChromeAction::History, Icon::History, tr("History"), None);
-        let (playlist_label, _) =
-            sidebar_row(ui, saved_list, ChromeAction::Playlist, Icon::Playlist, tr("Playlist"), None);
-        let playlist_row = ui.parent(playlist_label);
-        sidebar_row(ui, saved_list, ChromeAction::Downloads, Icon::Download, tr("Downloads"), None);
-        sidebar_row(ui, saved_list, ChromeAction::Passwords, Icon::Key, tr("Passwords"), None);
-
-        // Fills the sidebar below its header, so the list scrolls inside it.
         let panel = ui.add(
-            sidebar,
+            sidebar_body,
             Widget::container(),
             Style {
                 flex_grow: 1.0,
                 flex_basis: length(0.0),
                 min_size: Size { width: auto(), height: length(0.0) },
+                padding: padding(PANEL_PADDING, PANEL_PADDING, 0.0, 0.0),
                 ..column(2.0)
             },
         );
@@ -1353,83 +1185,32 @@ impl Chrome {
             Style { flex_shrink: 0.0, size: Size { width: percent(1.0), height: auto() }, ..column(2.0) },
         );
         ui.set_visible(panel, false);
-
-        // Pinned to the bottom of the sidebar: Now Playing (while a tab plays media) above the
-        // account button.
+        // Now Playing (while a tab plays media), above the account row.
         let footer = ui.add(
             sidebar,
             Widget::container(),
             Style {
-                margin: Rect { left: length(0.0), right: length(0.0), top: auto(), bottom: length(0.0) },
                 flex_shrink: 0.0,
+                padding: padding(PANEL_PADDING, PANEL_PADDING, 0.0, 0.0),
                 ..column(0.0)
             },
         );
         let now_playing = NowPlayingCard::build(ui, footer, config);
-        // The account button (like Claude's app): avatar with initials, then the name, on a
-        // thin capsule lying on the sidebar. The account menu opens below it.
-        let account = ui.add(
-            footer,
-            Widget::container()
-                .with_background(Background::Surface(SurfaceLevel::Thin))
-                .with_action(ChromeAction::Account.id())
-                .with_radius(CAPSULE),
+        // The kit's account row.
+        let account_slot = ui.add(
+            sidebar,
+            Widget::container(),
             Style {
-                size: Size { width: auto(), height: length(ACCOUNT_HEIGHT) },
-                padding: padding(6.0, 12.0, 0.0, 0.0),
-                ..row(10.0)
-            },
-        );
-        let account_avatar = ui.add(
-            account,
-            Widget::container().with_background(Background::Fill(Paint::Accent, 1.0)).with_radius(CAPSULE),
-            Style {
-                size: square(ACCOUNT_AVATAR),
+                size: Size { width: auto(), height: length(config.controls.sidebar.account_height) },
                 flex_shrink: 0.0,
-                justify_content: JustifyContent::CENTER,
-                align_items: AlignItems::CENTER,
-                ..Default::default()
+                ..row(0.0)
             },
         );
-        let account_initials = ui.add_label(account_avatar, "", TextStyle::Callout, Style::default());
-        if let Some(w) = ui.widget_mut(account_initials) {
-            w.set_paint(Paint::Fixed(Color::rgb(0xFFFFFF)));
-        }
-        let account_picture = ui.add(
-            account_avatar,
-            Widget::image().with_radius(ACCOUNT_AVATAR / 2.0),
-            Style {
-                position: Position::Absolute,
-                inset: Rect { left: length(0.0), right: auto(), top: length(0.0), bottom: auto() },
-                size: square(ACCOUNT_AVATAR),
-                ..Default::default()
-            },
-        );
-        ui.set_visible(account_picture, false);
-        let update_badge = ui.add(
-            account_avatar,
-            Widget::container()
-                .with_background(Background::Fill(Paint::Fixed(UPDATE_BADGE), 1.0))
-                .with_radius(CAPSULE),
-            Style {
-                position: Position::Absolute,
-                inset: Rect {
-                    left: length(ACCOUNT_AVATAR - UPDATE_BADGE_SIZE + UPDATE_BADGE_OVERHANG),
-                    right: auto(),
-                    top: length(-UPDATE_BADGE_OVERHANG),
-                    bottom: auto(),
-                },
-                size: square(UPDATE_BADGE_SIZE),
-                ..Default::default()
-            },
-        );
-        ui.set_visible(update_badge, false);
-        let account_name = ui.add_label(account, "", TextStyle::BodyEmphasis, shrinking_label());
-        ui.add(
-            account,
-            Widget::icon(Icon::ChevronUpDown, 15.0).with_paint(Paint::Secondary),
-            Style::default(),
-        );
+        // Menus that rise from the sidebar's rows (the account menu, a row's context menu)
+        // lie above the kit, in a plane of their own (stacked after every anchor plane, see
+        // `restack_sidebar_menus`).
+        let sidebar_menus =
+            ui.add(root, Widget::container(), Style { position: Position::Absolute, ..Default::default() });
 
         // ---- toolbar ----
         let bar = ui.add(
@@ -1732,31 +1513,31 @@ impl Chrome {
             planes.insert(strip_at, bookmarks.bar);
             ui.set_children(root, &planes);
         }
+        // The sidebar's menus lie above every anchor plane (and so above the kit).
+        let mut planes = ui.children(root);
+        planes.retain(|&n| n != sidebar_menus);
+        planes.push(sidebar_menus);
+        ui.set_children(root, &planes);
         let mut chrome = Self {
-            sidebar_header: header,
-            sidebar_slot,
+            sidebar_header,
+            sidebar_body,
+            account_slot,
+            sidebar_menus,
+            sidebar_reveal: if layout.sidebar_visible { 1.0 } else { 0.0 },
+            account: AccountLook::default(),
+            account_frame: Frame::new(0.0, 0.0, 0.0, 0.0),
             toolbar_slot,
             toolbar_slot_width: 0.0,
             kit_bar: KitBar::default(),
             toolbar_band,
-            account,
-            account_avatar,
-            account_initials,
-            account_picture,
-            update_badge,
-            account_name,
             now_playing,
             mode: Mode::Wide,
             docked: true,
             docked_open: layout.sidebar_visible,
             overlay_open: false,
             page_fullscreen: false,
-            tabs_section_open: true,
-            saved_section_open: true,
             sidebar,
             slide: 0.0,
-            private_row: ui.parent(private_label).unwrap_or(sidebar),
-            private_lock: private_lock.unwrap_or(sidebar),
             lock_hidden: vec![
                 tab_capsule,
                 address_slot,
@@ -1768,9 +1549,6 @@ impl Chrome {
             ],
             nav,
             window: Vec2::new(1280.0, 800.0),
-            private_chevron,
-            private_chevron_icon,
-            private_section_open: true,
             items: Vec::new(),
             tab_options: TabOptions::default(),
             group_nodes: Vec::new(),
@@ -1780,9 +1558,7 @@ impl Chrome {
             normal_count: 0,
             locked: false,
             private_hidden: false,
-            sections,
-            sections_viewport,
-            sections_scroll: 0.0,
+            private_lock: false,
             panel,
             panel_title,
             panel_clear,
@@ -1796,12 +1572,7 @@ impl Chrome {
             panel_groups: Vec::new(),
             panel_foldable: None,
             panel_group_state: Default::default(),
-            tab_group_label,
-            tab_group_chevron,
-            sidebar_tabs,
-            sidebar_other,
-            saved_chevron,
-            saved_list,
+            panel_title_text: String::new(),
             bar,
             new_tab: new_tab_button,
             home_button,
@@ -1861,7 +1632,6 @@ impl Chrome {
             translate_icon,
             actions,
             playlist_page: false,
-            playlist_row,
             progress,
             pills: Vec::new(),
             overview,
@@ -1933,6 +1703,7 @@ impl Chrome {
         if order != ui.children(root) {
             ui.set_children(root, &order);
         }
+        self.restack_sidebar_menus(ui);
     }
 
     /// How much of a docked sidebar is in view right now (logical px; follows its slide).
@@ -1941,7 +1712,7 @@ impl Chrome {
             return 0.0;
         }
         let width = config.layout.sidebar_width;
-        // The docked card floats at the page margin from the window's edge: the page starts
+        // The docked sidebar sits at the page margin from the window's edge: the page starts
         // that same margin after its right edge.
         (width + self.slide).clamp(0.0, width + config.layout.page_margin)
     }
@@ -1950,24 +1721,16 @@ impl Chrome {
         if self.docked { self.docked_open } else { self.overlay_open }
     }
 
-    /// The panels worth remembering: the docked sidebar and its sections (tabs, saved, private).
-    pub fn panel_state(&self) -> (bool, bool, bool, bool) {
-        (self.docked_open, self.tabs_section_open, self.saved_section_open, self.private_section_open)
+    /// The panel worth remembering: whether the docked sidebar is open.
+    pub fn panel_state(&self) -> bool {
+        self.docked_open
     }
 
-    /// Restores [`Self::panel_state`] (before the first frame: no slide, sections folded as saved).
-    pub fn restore_panels(&mut self, ui: &mut Ui, saved: &axion_config::WindowState) {
+    /// Restores [`Self::panel_state`] (before the first frame: no slide).
+    pub fn restore_panels(&mut self, _ui: &mut Ui, saved: &axion_config::WindowState) {
         if let Some(open) = saved.sidebar_open {
             self.docked_open = open;
-        }
-        for (wanted, section, now) in [
-            (saved.tabs_section_open, Section::Tabs, self.tabs_section_open),
-            (saved.saved_section_open, Section::Saved, self.saved_section_open),
-            (saved.private_section_open, Section::Private, self.private_section_open),
-        ] {
-            if wanted.is_some_and(|w| w != now) {
-                self.toggle_section(ui, section);
-            }
+            self.sidebar_reveal = if open { 1.0 } else { 0.0 };
         }
     }
 
@@ -1986,29 +1749,6 @@ impl Chrome {
         was_open
     }
 
-    /// Collapses or expands a sidebar section ("N Tabs", "Private" or "Saved").
-    pub fn toggle_section(&mut self, ui: &mut Ui, section: Section) {
-        let (open, chevron) = match section {
-            Section::Tabs => {
-                self.tabs_section_open = !self.tabs_section_open;
-                (self.tabs_section_open, self.tab_group_chevron)
-            }
-            Section::Private => {
-                self.private_section_open = !self.private_section_open;
-                (self.private_section_open, self.private_chevron_icon)
-            }
-            Section::Saved => {
-                self.saved_section_open = !self.saved_section_open;
-                ui.set_visible(self.saved_list, self.saved_section_open);
-                (self.saved_section_open, self.saved_chevron)
-            }
-        };
-        self.update_tab_lists(ui);
-        if let Some(w) = ui.widget_mut(chevron) {
-            w.set_icon(if open { Icon::ChevronDown } else { Icon::ChevronRight });
-        }
-    }
-
     /// Shows a list (bookmarks, history) in place of the sidebar's sections. Rows send
     /// [`ChromeAction::OpenPanelItem`] with their index.
     /// `clear` is the label of the header's clear button (`None`: no button). `keep_scroll`
@@ -2023,6 +1763,7 @@ impl Chrome {
         keep_scroll: bool,
     ) {
         ui.set_text(self.panel_title, title);
+        title.clone_into(&mut self.panel_title_text);
         ui.set_visible(self.panel_clear, clear.is_some());
         self.set_panel_clear_label(ui, clear.unwrap_or_default());
         if !keep_scroll {
@@ -2189,7 +1930,6 @@ impl Chrome {
             ui.set_style(group.content, style);
             ui.set_visible(group.content, group.open);
         }
-        ui.set_visible(self.sections_viewport, false);
         ui.set_visible(self.panel, true);
     }
 
@@ -2285,31 +2025,6 @@ impl Chrome {
         self.is_panel_open(ui) && ui.frame(self.panel_viewport).contains(p)
     }
 
-    /// Whether `p` (logical px) is over the sidebar's scrolling sections.
-    pub fn sections_contains(&self, ui: &Ui, p: Vec2) -> bool {
-        ui.is_visible(self.sidebar)
-            && ui.is_visible(self.sections_viewport)
-            && ui.frame(self.sections_viewport).contains(p)
-    }
-
-    /// Scrolls the sidebar's sections by `dy` logical px (wheel: positive scrolls up).
-    pub fn scroll_sections(&mut self, ui: &mut Ui, dy: f32) {
-        let max = (ui.frame(self.sections).size.y - ui.frame(self.sections_viewport).size.y).max(0.0);
-        let scroll = (self.sections_scroll - dy).clamp(0.0, max);
-        if scroll == self.sections_scroll {
-            return;
-        }
-        self.sections_scroll = scroll;
-        let mut style = ui.style(self.sections);
-        style.margin = Rect {
-            left: length(0.0),
-            right: length(0.0),
-            top: length(-self.sections_scroll),
-            bottom: length(0.0),
-        };
-        ui.set_style(self.sections, style);
-    }
-
     /// Scrolls the panel's list by `dy` logical px (wheel: positive scrolls up).
     pub fn scroll_panel(&mut self, ui: &mut Ui, dy: f32) {
         let max = (ui.frame(self.panel_list).size.y - ui.frame(self.panel_viewport).size.y).max(0.0);
@@ -2327,27 +2042,20 @@ impl Chrome {
 
     pub fn close_panel(&mut self, ui: &mut Ui) {
         ui.set_visible(self.panel, false);
-        ui.set_visible(self.sections_viewport, true);
+        self.panel_title_text.clear();
     }
 
-    /// Marks private mode in the sidebar, and whether a password lock exists (lock icon).
-    /// The number of normal tabs, shown on "N Tabs" while private tabs are open.
+    /// The number of normal tabs while private tabs are shown (the narrow bar's count).
     pub fn set_normal_count(&mut self, count: usize) {
         self.normal_count = count;
     }
 
-    /// `hidden`: private tabs are locked away, so their titles are not listed and "Private"
-    /// shows a lock; unlocked (or without a lock) it has a chevron that folds the list.
-    pub fn set_private(&mut self, ui: &mut Ui, private: bool, has_lock: bool, hidden: bool) {
+    /// Private browsing is shown (`private`), a password lock exists, and private tab titles
+    /// are hidden (locked): the kit's sidebar reads it (`private_state`).
+    pub fn set_private(&mut self, _ui: &mut Ui, private: bool, has_lock: bool, hidden: bool) {
         self.private_mode = private;
         self.private_hidden = hidden;
-        self.update_tab_lists(ui);
-        if let Some(w) = ui.widget_mut(self.private_row) {
-            w.background = if private { Background::Fill(Paint::Label, 0.08) } else { Background::None };
-        }
-        let locked = has_lock && hidden;
-        ui.set_visible(self.private_lock, locked);
-        ui.set_visible(self.private_chevron, !locked);
+        self.private_lock = has_lock;
     }
 
     /// While private browsing is locked, tab titles and the address stay hidden.
@@ -2355,7 +2063,6 @@ impl Chrome {
         self.locked = locked;
         // The address bar and the toolbar's page buttons go (or come back).
         self.apply_layout(ui, config, self.window);
-        self.update_tab_lists(ui);
         for &pill in &self.pills {
             ui.set_visible(pill, !locked && self.mode != Mode::Narrow);
         }
@@ -2583,7 +2290,13 @@ impl Chrome {
         self.address_max = l.address_max_width;
         self.docked = self.sidebar_docked(config);
         self.stack_sidebar(ui);
-        let show_sidebar = self.sidebar_open() && !self.is_fullscreen();
+        let show_sidebar = self.sidebar_shown();
+        // The sidebar slides with the kit's spring (`set_sidebar_reveal`): docked it is flush
+        // with the window's edge, floating it is a card at the margin whose shadow leaves too.
+        let gap = if self.docked { l.page_margin } else { l.margin };
+        let hidden_x = if self.docked { gap - l.sidebar_width } else { -(l.sidebar_width + SLIDE_OVERSHOOT) };
+        let reveal = if self.is_fullscreen() { 0.0 } else { self.sidebar_reveal };
+        self.slide = hidden_x + (gap - hidden_x) * reveal;
         let m = l.margin;
 
         // Docked, the toolbar starts where the (possibly sliding) sidebar ends.
@@ -2661,19 +2374,13 @@ impl Chrome {
         }
         ui.set_style(self.address, address);
 
-        let hidden_x = -(l.sidebar_width + SLIDE_OVERSHOOT);
-        // A card at a margin from the window's edges (docked: the page margin).
-        let gap = if self.docked { l.page_margin } else { l.margin };
-        self.slide = if show_sidebar { gap } else { hidden_x };
         let mut side = ui.style(self.sidebar);
         side.size = Size { width: length(l.sidebar_width), height: auto() };
         side.inset = Rect { left: length(self.slide), right: auto(), top: length(gap), bottom: length(gap) };
-        side.display = if show_sidebar { Display::Flex } else { Display::None };
+        side.display = if reveal > 0.0 { Display::Flex } else { Display::None };
         ui.set_style(self.sidebar, side);
+        self.sync_sidebar_background(ui, config);
         if let Some(w) = ui.widget_mut(self.sidebar) {
-            // Docked it's a panel beside the page; floating it needs more separation.
-            w.background =
-                Background::Surface(if self.docked { SurfaceLevel::Regular } else { SurfaceLevel::Thick });
             // A docked sidebar is a full-height panel (square), a floating one a card.
             w.radius = if self.docked { 0.0 } else { l.sidebar_corner_radius };
         }
@@ -2831,38 +2538,35 @@ impl Chrome {
         ui.frame(if ui.is_visible(self.page_menu_bar) { self.page_menu_bar } else { self.page_menu })
     }
 
-    /// Shows the current account on the account button.
+    /// Shows the current account on the sidebar's account row (the kit's).
     pub fn set_account(
-        &self,
-        ui: &mut Ui,
+        &mut self,
+        _ui: &mut Ui,
         name: &str,
         initials: &str,
         color: Color,
         picture: Option<&crate::home::Image>,
     ) {
-        ui.set_text(self.account_name, name);
-        ui.set_text(self.account_initials, initials);
-        ui.set_visible(self.account_initials, picture.is_none());
-        ui.set_visible(self.account_picture, picture.is_some());
-        if let Some(picture) = picture {
-            ui.set_image(self.account_picture, Some(picture.clone()));
-        }
-        if let Some(w) = ui.widget_mut(self.account_avatar) {
-            w.background = Background::Fill(Paint::Fixed(color), 1.0);
-        }
+        self.account = AccountLook {
+            name: name.to_owned(),
+            initials: initials.to_owned(),
+            color,
+            picture: picture.cloned(),
+            update: self.account.update,
+        };
     }
 
-    /// Shows or hides the dot on the account button that says an update is available.
-    pub fn set_update_badge(&self, ui: &mut Ui, shown: bool) {
-        ui.set_visible(self.update_badge, shown);
+    /// Shows or hides the dot on the account row's avatar that says an update is available.
+    pub fn set_update_badge(&mut self, _ui: &mut Ui, shown: bool) {
+        self.account.update = shown;
     }
 
-    /// The account button (logical px), where the account menu rises from.
-    pub fn account_frame(&self, ui: &Ui) -> Frame {
-        ui.frame(self.account)
+    /// The account row (logical px), where the account menu rises from.
+    pub fn account_frame(&self, _ui: &Ui) -> Frame {
+        self.account_frame
     }
 
-    /// The sidebar, the plane the account menu belongs to.
+    /// The sidebar's plane (its place on screen; the kit draws its rows).
     pub fn sidebar_node(&self) -> NodeId {
         self.sidebar
     }
@@ -2971,19 +2675,7 @@ impl Chrome {
             return;
         }
         self.playlist_page = on;
-        self.mark_playlist_row(ui);
         self.apply_layout(ui, config, self.window);
-    }
-
-    /// The selection highlight (the thin capsule) sits on the Playlist row while its
-    /// page is up; the tab rows give theirs up (`sync_tabs`).
-    fn mark_playlist_row(&mut self, ui: &mut Ui) {
-        if let Some(row) = self.playlist_row
-            && let Some(w) = ui.widget_mut(row)
-        {
-            w.background =
-                if self.playlist_page { Background::Surface(SurfaceLevel::Thin) } else { Background::None };
-        }
     }
 
     /// The Playlist button of the address field: hidden (`None`), or add (`Some(false)`) /
@@ -3125,7 +2817,11 @@ impl Chrome {
     pub fn kit_slot(&self, ui: &Ui, slot: KitSlot) -> Option<Frame> {
         let node = match slot {
             KitSlot::Toolbar => self.toolbar_slot,
-            KitSlot::SidebarHeader => self.sidebar_slot,
+            KitSlot::SidebarHeader => self.sidebar_header,
+            // An open list panel fills the body instead.
+            KitSlot::SidebarBody if ui.is_visible(self.panel) => return None,
+            KitSlot::SidebarBody => self.sidebar_body,
+            KitSlot::SidebarAccount => self.account_slot,
         };
         let mut at = Some(node);
         while let Some(n) = at {
@@ -3149,6 +2845,83 @@ impl Chrome {
         style.size.width = length(width);
         ui.set_style(self.toolbar_slot, style);
         true
+    }
+
+    // ---- the sidebar (drawn by the kit, `browser::screens::sidebar`) ----
+
+    /// Whether the sidebar is wanted on screen now (its spring heads there): open and nothing
+    /// fullscreen.
+    pub fn sidebar_shown(&self) -> bool {
+        self.sidebar_open() && !self.is_fullscreen()
+    }
+
+    /// The kit's spring has the sidebar `reveal` of the way in (0 hidden, 1 in place): it
+    /// slides, and a docked one takes that much room from the page. Returns whether that
+    /// changed (the caller lays out again; pages follow as on a window resize).
+    pub fn set_sidebar_reveal(&mut self, reveal: f32) -> bool {
+        let reveal = reveal.clamp(0.0, 1.0);
+        if (reveal - self.sidebar_reveal).abs() < 1e-4 {
+            return false;
+        }
+        self.sidebar_reveal = reveal;
+        true
+    }
+
+    /// Golden Gate's sidebar background in the scheme the chrome is drawn in (the kit's rows
+    /// lie on it). Cheap; call whenever the scheme may have changed.
+    pub fn sync_sidebar_background(&self, ui: &mut Ui, config: &Config) {
+        let colors = if ui.theme().dark { &config.theme.dark } else { &config.theme.light };
+        let background = Background::Fill(Paint::Fixed(colors.sidebar_background), 1.0);
+        if let Some(w) = ui.widget_mut(self.sidebar)
+            && w.background != background
+        {
+            w.background = background;
+        }
+    }
+
+    /// The plane of the menus that rise from the sidebar's rows (they lie above the kit).
+    pub fn sidebar_menu_plane(&self) -> NodeId {
+        self.sidebar_menus
+    }
+
+    /// Keeps the sidebar's menu plane above every anchor plane (after a restack).
+    pub fn restack_sidebar_menus(&self, ui: &mut Ui) {
+        let root = ui.root();
+        let mut planes = ui.children(root);
+        let Some(from) = planes.iter().position(|&n| n == self.sidebar_menus) else { return };
+        let anchors = self.kit_anchor_planes();
+        let last = planes.iter().rposition(|n| anchors.contains(n)).unwrap_or(0);
+        if from > last {
+            return;
+        }
+        planes.remove(from);
+        planes.insert(last, self.sidebar_menus);
+        ui.set_children(root, &planes);
+    }
+
+    /// What the account row shows.
+    pub fn account_look(&self) -> &AccountLook {
+        &self.account
+    }
+
+    /// Where the kit laid out the account row (logical px), for the account menu.
+    pub fn set_account_frame(&mut self, frame: Frame) {
+        self.account_frame = frame;
+    }
+
+    /// The title of the open list panel (Bookmarks, Reading List …), if one is open.
+    pub fn open_panel_title(&self, ui: &Ui) -> Option<&str> {
+        self.is_panel_open(ui).then_some(self.panel_title_text.as_str())
+    }
+
+    /// The Playlist page is up (the sidebar's Playlist row is selected).
+    pub fn playlist_page_shown(&self) -> bool {
+        self.playlist_page
+    }
+
+    /// Private browsing's state for the sidebar: shown, a lock is set, titles hidden.
+    pub fn private_state(&self) -> (bool, bool, bool) {
+        (self.private_mode, self.private_lock, self.private_hidden || self.locked)
     }
 
     pub fn set_audio(&mut self, ui: &mut Ui, playing: bool, muted: bool) {
@@ -3192,27 +2965,6 @@ impl Chrome {
 
     pub fn set_page_fullscreen(&mut self, fullscreen: bool) {
         self.page_fullscreen = fullscreen;
-    }
-
-    /// The normal and the private tabs' lists.
-    fn group_lists(&self) -> (NodeId, NodeId) {
-        if self.private_mode {
-            (self.sidebar_other, self.sidebar_tabs)
-        } else {
-            (self.sidebar_tabs, self.sidebar_other)
-        }
-    }
-
-    fn private_list_open(&self) -> bool {
-        self.private_section_open && !self.private_hidden && !self.locked
-    }
-
-    /// Shows the normal tabs' list while "N Tabs" is expanded and the private one while
-    /// "Private" is expanded and unlocked.
-    fn update_tab_lists(&self, ui: &mut Ui) {
-        let (normal, private) = self.group_lists();
-        ui.set_visible(normal, self.tabs_section_open);
-        ui.set_visible(private, self.private_list_open());
     }
 
     /// The tab item `node` is (a sidebar row, a bar segment, or the address segment that is the
@@ -3267,28 +3019,11 @@ impl Chrome {
         Some(Frame { origin: f.origin - Vec2::splat(margin), size: f.size + Vec2::splat(2.0 * margin) })
     }
 
-    /// The sidebar's lists as laid out now (see [`SidebarLayout`]).
-    pub fn sidebar_layout(&self, ui: &Ui) -> SidebarLayout {
-        let rows = |private: bool| -> Vec<SidebarRow> {
-            self.items
-                .iter()
-                .filter(|i| i.surface == Surface::Sidebar && i.private == private)
-                .map(|i| SidebarRow { view: i.view, frame: ui.frame(i.node), index: i.index, group: i.group })
-                .collect()
-        };
-        SidebarLayout {
-            private_header: ui.frame(self.private_row),
-            normal: rows(false),
-            private: rows(true),
-            headers: self
-                .group_nodes
-                .iter()
-                .filter(|g| g.3)
-                .map(|&(group, node, first, _)| SidebarHeader { group, frame: ui.frame(node), first })
-                .collect(),
-            normal_open: self.tabs_section_open,
-            private_open: self.private_list_open(),
-        }
+    /// The sidebar's lists as laid out now (see [`SidebarLayout`]): none in the old UI any more
+    /// (the kit draws the sidebar's tab rows), so a tab dropped on the sidebar goes to the end
+    /// of the shown (normal) tabs.
+    pub fn sidebar_layout(&self, _ui: &Ui) -> SidebarLayout {
+        SidebarLayout { private_header: Frame::new(0.0, f32::MAX, 0.0, 0.0), ..SidebarLayout::default() }
     }
 
     /// While a tab is dragged: puts its row (or segment) at `target` (`(private, index)` among
@@ -3305,7 +3040,7 @@ impl Chrome {
             return;
         };
         ui.set_opacity(source.node, 0.0);
-        let Some((private, index, header)) = target else { return };
+        let Some((_, index, header)) = target else { return };
         // The place among the other tabs of the list it goes to: before the first shown tab
         // whose rank (its index among the others) reaches `index`, or right behind a header.
         let place = |ui: &Ui, order: &[NodeId], items: &[TabItem], same_list: bool| -> usize {
@@ -3323,27 +3058,8 @@ impl Chrome {
             before.and_then(|i| order.iter().position(|&n| n == i.node)).unwrap_or(order.len())
         };
         match surface {
-            Surface::Sidebar => {
-                let (normal, private_list) = self.group_lists();
-                let into = if private { private_list } else { normal };
-                let from = ui.parent(source.node).unwrap_or(into);
-                if from != into {
-                    let rest: Vec<NodeId> =
-                        ui.children(from).into_iter().filter(|&n| n != source.node).collect();
-                    ui.set_children(from, &rest);
-                }
-                let mut order: Vec<NodeId> =
-                    ui.children(into).into_iter().filter(|&n| n != source.node).collect();
-                let items: Vec<TabItem> = self
-                    .items
-                    .iter()
-                    .copied()
-                    .filter(|i| i.surface == Surface::Sidebar && i.private == private && i.view != view)
-                    .collect();
-                let at = place(ui, &order, &items, from == into);
-                order.insert(at.min(order.len()), source.node);
-                ui.set_children(into, &order);
-            }
+            // The sidebar's rows are the kit's: no old items to move.
+            Surface::Sidebar => {}
             Surface::Bar => {
                 let Some(parent) = ui.parent(source.node) else { return };
                 let mut order: Vec<NodeId> =
@@ -3361,9 +3077,9 @@ impl Chrome {
         }
     }
 
-    /// Rebuilds the tab segments and sidebar rows from the tab model. `other` is the group
-    /// not shown (listed in the sidebar only).
-    pub fn sync_tabs(&mut self, ui: &mut Ui, tabs: &Tabs, other: &Tabs, favicons: &Favicons) {
+    /// Rebuilds the tab segments from the tab model. `_other` is the group not shown (the
+    /// kit's sidebar lists it, see `browser::screens::sidebar`).
+    pub fn sync_tabs(&mut self, ui: &mut Ui, tabs: &Tabs, _other: &Tabs, favicons: &Favicons) {
         for pill in std::mem::take(&mut self.pills) {
             ui.remove(pill);
         }
@@ -3548,91 +3264,10 @@ impl Chrome {
         ui.set_visible(self.address_close, !separate);
         self.rebuild_address_favicon(ui, tabs.active().map(|t| t.url.as_str()), favicons);
         ui.set_visible(self.address_favicon, !self.locked);
-
-        // Sidebar: each group's tabs are listed under its row: the normal ones under "N Tabs",
-        // the private ones under "Private". Rows of the other group switch to it.
+        // (The sidebar's tab lists are the kit's: `browser::screens::sidebar`.)
         let count = if self.private_mode { self.normal_count } else { tabs.len() };
-        ui.set_text(self.tab_group_label, &tr_n("{n} Tab", "{n} Tabs", count));
-        if let Some(header) = ui.parent(self.tab_group_label) {
-            let (normal, private) = if self.private_mode {
-                (self.sidebar_other, self.sidebar_tabs)
-            } else {
-                (self.sidebar_tabs, self.sidebar_other)
-            };
-            let mut order: Vec<NodeId> =
-                ui.children(self.sections).into_iter().filter(|&n| n != normal && n != private).collect();
-            if let Some(at) = order.iter().position(|&n| n == header) {
-                order.insert(at + 1, normal);
-            }
-            if let Some(at) = order.iter().position(|&n| n == self.private_row) {
-                order.insert(at + 1, private);
-            }
-            ui.set_children(self.sections, &order);
-        }
-        ui.clear_children(self.sidebar_tabs);
-        // Locked private tabs aren't listed at all (not even hidden): nothing to drag or read.
-        let hide_current = private && (self.private_hidden || self.locked);
-        let hide_other = !private && self.private_hidden;
-        if !hide_current {
-            // While the Playlist page is up, the highlight is on its row instead.
-            let highlight = !self.playlist_page;
-            self.fill_sidebar_list(ui, self.sidebar_tabs, tabs, private, false, highlight, favicons);
-        }
-        ui.clear_children(self.sidebar_other);
-        if !hide_other {
-            self.fill_sidebar_list(ui, self.sidebar_other, other, !private, true, false, favicons);
-        }
-        self.update_tab_lists(ui);
         ui.set_text(self.tab_count_label, &count.to_string());
         self.sync_active(ui, tabs);
-    }
-
-    /// Lists `tabs` under `list`: a header before each tab group, the rows of the tabs not
-    /// folded away in a collapsed group. `other`: the list of the group not shown.
-    #[allow(clippy::too_many_arguments)]
-    fn fill_sidebar_list(
-        &mut self,
-        ui: &mut Ui,
-        list: NodeId,
-        tabs: &Tabs,
-        private: bool,
-        other: bool,
-        highlight_active: bool,
-        favicons: &Favicons,
-    ) {
-        let mut last_group: Option<u32> = None;
-        for (i, tab) in tabs.all().iter().enumerate() {
-            if tab.group != last_group {
-                last_group = tab.group;
-                if let Some(group) = tab.group.and_then(|id| tabs.group(id)) {
-                    let count = tabs.group_range(group.id).map_or(0, |r| r.len());
-                    let header = group_header_row(ui, list, group, count);
-                    self.group_nodes.push((group.id, header, i, true));
-                }
-            }
-            if !tabs.is_shown(i) {
-                continue;
-            }
-            let active = highlight_active && i == tabs.active_index();
-            let (select, mute) = if other {
-                (ChromeAction::SelectOtherTab(i), ChromeAction::MuteOtherTabAt(i))
-            } else {
-                (ChromeAction::SelectTab(i), ChromeAction::MuteTabAt(i))
-            };
-            let extras = RowExtras {
-                mute: self.tab_options.audio_indicator.then_some(mute),
-                group: tab.group.and_then(|id| tabs.group(id)).map(|g| g.color.color()),
-            };
-            let node = sidebar_tab_row(ui, list, tab, active, select, extras, favicons);
-            self.items.push(TabItem {
-                node,
-                view: tab.view,
-                private,
-                index: i,
-                surface: Surface::Sidebar,
-                group: tab.group,
-            });
-        }
     }
 
     /// Capture aid: the first tab group's header (the sidebar's, else the bar's chip): its id,
@@ -3729,90 +3364,6 @@ impl Chrome {
     }
 }
 
-/// One tab in a sidebar list: the active one is a thin capsule with a small close button
-/// beside its favicon; the others are plain.
-fn sidebar_tab_row(
-    ui: &mut Ui,
-    parent: NodeId,
-    tab: &Tab,
-    active: bool,
-    select: ChromeAction,
-    extras: RowExtras,
-    favicons: &Favicons,
-) -> NodeId {
-    let background = if active { Background::Surface(SurfaceLevel::Thin) } else { Background::None };
-    let row_node = ui.add(
-        parent,
-        Widget::container().with_action(select.id()).with_radius(CAPSULE).with_background(background),
-        Style {
-            size: Size { width: auto(), height: length(ROW_HEIGHT) },
-            padding: padding(TAB_INDENT, 12.0, 0.0, 0.0),
-            ..row(6.0)
-        },
-    );
-    match select {
-        ChromeAction::SelectTab(i) if active => {
-            close_dot_sized(ui, row_node, ChromeAction::CloseTab(i), ROW_CLOSE_SLOT, ROW_CLOSE_DOT);
-        }
-        _ => {
-            // The close button's room, so favicons and titles line up.
-            ui.add(
-                row_node,
-                Widget::container(),
-                Style { size: square(ROW_CLOSE_SLOT), flex_shrink: 0.0, ..row(0.0) },
-            );
-        }
-    }
-    favicon_node(ui, row_node, &tab.url, ROW_FAVICON, favicons);
-    let style = if active { TextStyle::BodyEmphasis } else { TextStyle::Body };
-    let label = ui.add_label(row_node, &tab.label(), style, shrinking_label());
-    let mut layout = ui.style(label);
-    layout.margin = Rect { left: length(6.0), right: length(0.0), top: length(0.0), bottom: length(0.0) };
-    ui.set_style(label, layout);
-    capture_dot(ui, row_node, tab);
-    if let Some(mute) = extras.mute
-        && (tab.playing_media || tab.muted)
-    {
-        audio_button(ui, row_node, tab, mute);
-    }
-    if tab.pinned {
-        ui.add(row_node, Widget::icon(Icon::Pin, 14.0).with_paint(Paint::Secondary), Style::default());
-    }
-    // A tab group's colour: a bar along the row's left edge.
-    if let Some(color) = extras.group {
-        ui.add(
-            row_node,
-            Widget::container()
-                .with_background(Background::Fill(Paint::Fixed(color), 1.0))
-                .with_radius(CAPSULE),
-            Style {
-                position: Position::Absolute,
-                inset: Rect {
-                    left: length(GROUP_BAR_INSET),
-                    right: auto(),
-                    top: length(GROUP_BAR_MARGIN),
-                    bottom: auto(),
-                },
-                size: Size {
-                    width: length(GROUP_BAR_WIDTH),
-                    height: length(ROW_HEIGHT - 2.0 * GROUP_BAR_MARGIN),
-                },
-                ..Default::default()
-            },
-        );
-    }
-    row_node
-}
-
-/// What a sidebar tab row shows besides the tab itself.
-#[derive(Clone, Copy)]
-struct RowExtras {
-    /// The speaker's action (`None`: no speaker).
-    mute: Option<ChromeAction>,
-    /// The colour of the tab's group.
-    group: Option<Color>,
-}
-
 /// The speaker of a tab that plays sound or is muted: a click mutes or unmutes it.
 fn audio_button(ui: &mut Ui, parent: NodeId, tab: &Tab, action: ChromeAction) -> NodeId {
     let button = ui.add(
@@ -3835,42 +3386,6 @@ fn audio_button(ui: &mut Ui, parent: NodeId, tab: &Tab, action: ChromeAction) ->
 /// A tab group's name as shown.
 pub fn group_title(group: &crate::tabs::TabGroup) -> String {
     if group.name.trim().is_empty() { tr("Untitled Group").to_owned() } else { group.name.clone() }
-}
-
-/// A tab group's header in the sidebar's list: a chevron, the group's colour, its name and tab
-/// count. A click folds or unfolds the group.
-fn group_header_row(ui: &mut Ui, parent: NodeId, group: &crate::tabs::TabGroup, count: usize) -> NodeId {
-    let row_node = ui.add(
-        parent,
-        Widget::container().with_action(ChromeAction::ToggleTabGroup(group.id).id()).with_radius(CAPSULE),
-        Style {
-            size: Size { width: auto(), height: length(GROUP_HEADER_HEIGHT) },
-            padding: padding(TAB_INDENT, 12.0, 0.0, 0.0),
-            ..row(8.0)
-        },
-    );
-    let chevron = if group.collapsed { Icon::ChevronRight } else { Icon::ChevronDown };
-    ui.add(
-        row_node,
-        Widget::icon(chevron, 12.0).with_icon_weight(IconWeight::Bold).with_paint(Paint::Secondary),
-        Style {
-            margin: Rect { left: length(4.0), right: length(0.0), top: length(0.0), bottom: length(0.0) },
-            ..Default::default()
-        },
-    );
-    ui.add(
-        row_node,
-        Widget::container()
-            .with_background(Background::Fill(Paint::Fixed(group.color.color()), 1.0))
-            .with_radius(CAPSULE),
-        Style { size: square(GROUP_DOT), flex_shrink: 0.0, ..Default::default() },
-    );
-    ui.add_label(row_node, &group_title(group), TextStyle::BodyEmphasis, shrinking_label());
-    let counter = ui.add_label(row_node, &count.to_string(), TextStyle::Footnote, Style::default());
-    if let Some(w) = ui.widget_mut(counter) {
-        w.set_paint(Paint::Secondary);
-    }
-    row_node
 }
 
 /// A tab group's chip in the tab bar: its name on its colour. A click folds
@@ -4207,23 +3722,6 @@ impl Chrome {
         None
     }
 
-    /// The sidebar group header ("N Tabs" or "Private") at `node` or one of its parents:
-    /// `Some(private)`, with the header's node.
-    pub fn group_header_at(&self, ui: &Ui, node: NodeId) -> Option<(bool, NodeId)> {
-        let normal = ui.parent(self.tab_group_label)?;
-        let mut at = Some(node);
-        while let Some(n) = at {
-            if n == normal {
-                return Some((false, n));
-            }
-            if n == self.private_row {
-                return Some((true, n));
-            }
-            at = ui.parent(n);
-        }
-        None
-    }
-
     /// Whether `node` is inside the sidebar (a tab group's header, not its chip in the bar).
     pub fn sidebar_contains(&self, ui: &Ui, node: NodeId) -> bool {
         let mut at = Some(node);
@@ -4239,7 +3737,7 @@ impl Chrome {
     /// The plane a tab item lies in (its context menu opens below it there).
     pub fn tab_plane(&self, item: &TabItem) -> NodeId {
         match item.surface {
-            Surface::Sidebar => self.sidebar,
+            Surface::Sidebar => self.sidebar_menus,
             Surface::Bar if self.tab_bar == TabBarStyle::Separate => self.tab_strip,
             Surface::Bar => self.bar,
         }
@@ -4928,6 +4426,8 @@ mod tests {
         let mut ui = Ui::new(axion_ui::Theme::new(config, false), 1.0);
         let mut chrome = Chrome::build(&mut ui, config);
         chrome.docked_open = open;
+        // The kit's spring at rest where it heads.
+        chrome.set_sidebar_reveal(if open { 1.0 } else { 0.0 });
         if fullscreen {
             chrome.set_page_fullscreen(true);
         }
@@ -4977,6 +4477,30 @@ mod tests {
         let slot = chrome.kit_slot(&ui, KitSlot::Toolbar).expect("toolbar slot");
         assert_eq!(slot.size.x, 150.0);
         assert!(ui.frame(chrome.nav).origin.x >= slot.origin.x + slot.size.x, "home after the slot");
+    }
+
+    /// The kit's spring slides the docked sidebar: the page and the toolbar follow its edge,
+    /// and the sidebar stays laid out until it is all the way out.
+    #[test]
+    fn the_page_follows_the_sliding_sidebar() {
+        let config = Config::default();
+        let window = Vec2::new(1400.0, 900.0);
+        let width = config.layout.sidebar_width;
+        let (mut ui, mut chrome) = laid_out_chrome(&config, true, false);
+        assert_eq!(chrome.page_rect(&config, window).origin.x, width);
+        chrome.toggle_sidebar();
+        assert!(!chrome.sidebar_shown());
+        for k in [0.5, 0.0] {
+            assert!(chrome.set_sidebar_reveal(k));
+            chrome.apply_layout(&mut ui, &config, window);
+            ui.layout();
+            let page = chrome.page_rect(&config, window);
+            assert!((page.origin.x - width * k).abs() < 0.01, "reveal {k}: page at {}", page.origin.x);
+            let sidebar = ui.frame(chrome.sidebar);
+            assert!((sidebar.origin.x + sidebar.size.x - width * k).abs() < 0.01 || k == 0.0);
+            assert_eq!(ui.style(chrome.sidebar).display == Display::None, k == 0.0);
+        }
+        assert!(!chrome.set_sidebar_reveal(0.0), "unchanged");
     }
 
     /// Free toolbar space moves the window; buttons, tabs and the address do not.
