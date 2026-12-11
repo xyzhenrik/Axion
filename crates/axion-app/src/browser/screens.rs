@@ -140,7 +140,8 @@ pub(crate) fn area(
     width: Option<f32>,
     children: impl FnOnce(&mut Ui<Msg>),
 ) {
-    let row = ui.row(key, children).at([slot.origin.x, slot.origin.y]).height(slot.size.y).align(Align::Center);
+    let row =
+        ui.row(key, children).at([slot.origin.x, slot.origin.y]).height(slot.size.y).align(Align::Center);
     if let Some(width) = width {
         row.width(width);
     }
@@ -213,7 +214,12 @@ fn layer_bounds(layer: &Layer<'_>) -> Option<Rect> {
 const SETTLE_PASSES: usize = 3;
 
 impl Browser {
-    pub(super) fn new_kit_host(device: &wgpu::Device, queue: &wgpu::Queue, config: &Config, dark: bool) -> KitHost<Msg> {
+    pub(super) fn new_kit_host(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        config: &Config,
+        dark: bool,
+    ) -> KitHost<Msg> {
         KitHost::new(device, queue, config, dark)
     }
 
@@ -232,8 +238,7 @@ impl Browser {
             if self.kit_view.as_ref() != Some(&view) {
                 self.kit.invalidate();
             }
-            let (messages, keys) =
-                self.kit.frame(self.logical_size(), self.scale(), |ui| build(ui, &view));
+            let (messages, keys) = self.kit.frame(self.logical_size(), self.scale(), |ui| build(ui, &view));
             self.kit_view = Some(view);
             let width = toolbar::content_width(self.kit.ui());
             let resized = self.chrome.set_kit_slot_width(&mut self.ui, width);
@@ -306,6 +311,12 @@ impl Browser {
         }
         if took {
             self.idle_redraw_at = None;
+            // A press on the kit takes the keyboard from the old UI's fields, as a press on an
+            // old button does.
+            if pressed && self.ui.focused().is_some() {
+                let events = self.ui.blur();
+                self.handle_ui_events(events);
+            }
         }
         took
     }
@@ -326,7 +337,7 @@ impl Browser {
             return false;
         }
         let Some(chord) = input::chord(event, self.modifiers) else { return false };
-        let text = (!self.modifiers.ctrl && !self.modifiers.logo).then(|| event.text.as_deref()).flatten();
+        let text = (!self.modifiers.ctrl && !self.modifiers.logo).then_some(event.text.as_deref()).flatten();
         self.kit.key(chord, event.state.is_pressed(), text);
         true
     }
@@ -401,8 +412,12 @@ impl UnderTracker {
     /// (which changes its content with every page frame, counted by `page_frames`).
     pub(crate) fn damage(&mut self, scene: &Scene<'_>, page: Rect, page_frames: u64) -> Damage {
         let prints = scene.layer_fingerprints();
-        let layers: Vec<(u64, Option<Rect>)> =
-            prints.iter().skip(1).zip(&scene.layers).map(|(&print, layer)| (print, layer_bounds(layer))).collect();
+        let layers: Vec<(u64, Option<Rect>)> = prints
+            .iter()
+            .skip(1)
+            .zip(&scene.layers)
+            .map(|(&print, layer)| (print, layer_bounds(layer)))
+            .collect();
         let clear = prints.first().copied().unwrap_or_default();
         let mut damage = Damage::default();
         if layers.len() != self.layers.len() || self.clear != clear {
@@ -496,7 +511,8 @@ mod tests {
             let gpu = HeadlessGpu::new()?;
             let mut config = Config::default();
             config.layout.sidebar_visible = sidebar;
-            config.appearance.theme = if dark { axion_config::ThemeMode::Dark } else { axion_config::ThemeMode::Light };
+            config.appearance.theme =
+                if dark { axion_config::ThemeMode::Dark } else { axion_config::ThemeMode::Light };
             let mut ui = axion_ui::Ui::new(axion_ui::Theme::new(&config, dark), scale);
             let chrome = Chrome::build(&mut ui, &config);
             let compositor = Compositor::new(&gpu.device, &gpu.queue, OUTPUT, &mut ui.fonts());
@@ -564,7 +580,11 @@ mod tests {
             self.gpu.queue.write_texture(
                 self.page.as_image_copy(),
                 &pixels,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * w), rows_per_image: Some(h) },
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * w),
+                    rows_per_image: Some(h),
+                },
                 wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
             );
             self.page_frames += 1;
@@ -714,7 +734,8 @@ mod tests {
             rig.draw();
             let version = rig.kit.version();
             for _ in 0..3 {
-                let (messages, keys) = rig.kit.frame(rig.window, rig.scale, |_| unreachable!("an idle kit builds"));
+                let (messages, keys) =
+                    rig.kit.frame(rig.window, rig.scale, |_| unreachable!("an idle kit builds"));
                 assert!(messages.is_empty() && keys.is_empty());
             }
             assert_eq!(rig.kit.version(), version);
@@ -727,7 +748,8 @@ mod tests {
     #[test]
     #[ignore = "a bench"]
     fn bench_page_frames() {
-        let frames: u32 = std::env::var("AXION_KIT_HOST_BENCH").ok().and_then(|n| n.parse().ok()).unwrap_or(120);
+        let frames: u32 =
+            std::env::var("AXION_KIT_HOST_BENCH").ok().and_then(|n| n.parse().ok()).unwrap_or(120);
         let Some(mut rig) = Rig::new(false, true, Vec2::new(1280.0, 720.0), 2.0) else {
             eprintln!("no GPU: skipped");
             return;

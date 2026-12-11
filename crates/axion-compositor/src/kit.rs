@@ -644,7 +644,10 @@ impl KitCompositor {
             }
             let page = self.page_damage;
             if !page.is_empty()
-                && list.layers().get(level).is_some_and(|l| l.glass.shapes.iter().any(|s| s.rect.intersects(&page)))
+                && list
+                    .layers()
+                    .get(level)
+                    .is_some_and(|l| l.glass.shapes.iter().any(|s| s.rect.intersects(&page)))
             {
                 pending.0.push(page);
             }

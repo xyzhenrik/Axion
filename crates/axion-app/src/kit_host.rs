@@ -65,7 +65,8 @@ pub struct Damage {
 }
 
 impl Damage {
-    pub const ALL: Damage = Damage { all: true, chrome: Rect::new(0.0, 0.0, 0.0, 0.0), page: Rect::new(0.0, 0.0, 0.0, 0.0) };
+    pub const ALL: Damage =
+        Damage { all: true, chrome: Rect::new(0.0, 0.0, 0.0, 0.0), page: Rect::new(0.0, 0.0, 0.0, 0.0) };
 
     /// Old chrome changed in `rect` too.
     pub fn chrome(mut self, rect: Rect) -> Self {
@@ -95,7 +96,8 @@ struct SystemClipboard(Option<arboard::Clipboard>);
 impl SystemClipboard {
     fn get(&mut self) -> Option<&mut arboard::Clipboard> {
         if self.0.is_none() {
-            self.0 = arboard::Clipboard::new().inspect_err(|e| tracing::debug!("kit: no clipboard: {e}")).ok();
+            self.0 =
+                arboard::Clipboard::new().inspect_err(|e| tracing::debug!("kit: no clipboard: {e}")).ok();
         }
         self.0.as_mut()
     }
@@ -333,7 +335,10 @@ impl<M> KitHost<M> {
     ) -> (Vec<M>, Vec<Chord>) {
         let time = self.now();
         let info = FrameInfo { viewport: [viewport.x, viewport.y], scale, time };
-        if !self.ui.wants_frame(time) && self.ui.frame_info().viewport == info.viewport && self.ui.frame_info().scale == scale {
+        if !self.ui.wants_frame(time)
+            && self.ui.frame_info().viewport == info.viewport
+            && self.ui.frame_info().scale == scale
+        {
             return (Vec::new(), Vec::new());
         }
         let list = self.ui.frame(info, build);

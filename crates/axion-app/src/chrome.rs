@@ -4949,7 +4949,8 @@ mod tests {
         let bar = |config: &Config, open: bool, fullscreen: bool| {
             let (ui, chrome) = laid_out_chrome(config, open, fullscreen);
             let kit = chrome.kit_bar();
-            let slots = (chrome.kit_slot(&ui, KitSlot::Toolbar), chrome.kit_slot(&ui, KitSlot::SidebarHeader));
+            let slots =
+                (chrome.kit_slot(&ui, KitSlot::Toolbar), chrome.kit_slot(&ui, KitSlot::SidebarHeader));
             (kit, slots.0.is_some(), slots.1.is_some())
         };
         let mut config = Config::default();

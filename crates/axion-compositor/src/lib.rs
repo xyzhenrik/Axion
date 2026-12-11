@@ -607,7 +607,12 @@ impl Compositor {
     /// (the window's surface view, of the format given to [`Compositor::new`]), cutting the
     /// window's corners ([`Compositor::set_window_shape`]). [`Compositor::read_back`] reads
     /// `texture`, the texture behind `source`, from then on.
-    pub fn present(&mut self, texture: &wgpu::Texture, source: &wgpu::TextureView, output: &wgpu::TextureView) {
+    pub fn present(
+        &mut self,
+        texture: &wgpu::Texture,
+        source: &wgpu::TextureView,
+        output: &wgpu::TextureView,
+    ) {
         let viewport = Vec2::new(texture.width() as f32, texture.height() as f32);
         let mut encoder =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("present") });

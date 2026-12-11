@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use axion_compositor::{Icon, Rect as Frame};
 use axion_config::{
     ACCENT_SWATCHES, Action as KeyAction, BookmarksBar, ChromeIconWeight, ClearRange, Color, Config,
-    ExternalInNewWindow, GpuChoice, Keymap, PageFrames, PermissionDefault, PlaylistSort,
-    ReaderFont, ReaderTheme, RemoveDownloads, ShieldLevel, TabBarStyle, ThemeMode, TintMode,
-    TranslationBackend, UiLanguage, WindowDecorations,
+    ExternalInNewWindow, GpuChoice, Keymap, PageFrames, PermissionDefault, PlaylistSort, ReaderFont,
+    ReaderTheme, RemoveDownloads, ShieldLevel, TabBarStyle, ThemeMode, TintMode, TranslationBackend,
+    UiLanguage, WindowDecorations,
 };
 use axion_i18n::{tr, tr_fmt, tr_mark, tr_n};
 use axion_ui::taffy::prelude::*;
