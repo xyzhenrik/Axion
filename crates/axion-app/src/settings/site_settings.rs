@@ -51,10 +51,6 @@ impl SiteKind {
         Self::ALL.iter().position(|k| *k == self).unwrap_or(0)
     }
 
-    pub fn from_index(i: usize) -> Option<Self> {
-        Self::ALL.get(i).copied()
-    }
-
     pub fn name(self) -> &'static str {
         match self {
             SiteKind::Javascript => tr("JavaScript"),
@@ -113,19 +109,6 @@ impl SiteKind {
             SiteKind::InsecureContent => site.insecure_content,
             SiteKind::Cookies => site.cookies,
             SiteKind::Sound => ContentChoice::Allow,
-        }
-    }
-
-    pub fn set_default(self, config: &mut Config, choice: ContentChoice) {
-        let site = &mut config.preferences.site;
-        match self {
-            SiteKind::Javascript => site.javascript = choice,
-            SiteKind::Images => site.images = choice,
-            SiteKind::Popups => site.popups = choice,
-            SiteKind::Autoplay => site.autoplay = choice,
-            SiteKind::InsecureContent => site.insecure_content = choice,
-            SiteKind::Cookies => site.cookies = choice,
-            SiteKind::Sound => {}
         }
     }
 }
@@ -505,7 +488,8 @@ fn detail_sheet(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) -> bool {
         let levels =
             [None, Some(ShieldLevel::Off), Some(ShieldLevel::Standard), Some(ShieldLevel::Aggressive)];
         let default = tr_fmt!("Default ({level})", level = shield_name(config.shields.default_level));
-        let labels: Vec<&str> = levels.iter().map(|l| l.map_or(default.as_str(), shield_name)).collect();
+        let labels: Vec<&str> =
+            levels.iter().map(|l| l.map_or(default.as_str(), |l| shield_name(l))).collect();
         let current = levels.iter().position(|l| *l == row.shield_level()).unwrap_or(0);
         let mut i = current;
         ui.form_row("shields", tr("Shields"), |ui| {
@@ -650,7 +634,7 @@ mod tests {
             }
         }
         for (i, kind) in SiteKind::ALL.into_iter().enumerate() {
-            assert_eq!(SiteKind::from_index(i), Some(kind));
+            assert_eq!(kind.index(), i);
         }
     }
 
