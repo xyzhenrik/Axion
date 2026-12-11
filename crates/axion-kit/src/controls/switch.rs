@@ -7,7 +7,7 @@
 //!
 //! The track is a capsule: `quaternaryLabel` off, the accent on (grey in an inactive window),
 //! cross-faded with a smoothstep of the knob position. The knob is a white horizontal capsule.
-//! Pressed, it turns into clear glass and swells (`controls.switch.press_scale_x/_y`,
+//! Pressed, it turns into glass (clear in Dark mode) and swells (`controls.switch.press_scale_x/_y`,
 //! `motion.knob_lift`), showing the track refracted through it; dragging moves it with the
 //! pointer at that fixed size (the glass never stretches with speed). On release it settles with
 //! `motion.toggle`. A click, Space or Enter toggles; Left and Right turn it off and on. Flat
@@ -203,7 +203,7 @@ pub(crate) fn knob_level<M>(ui: &Ui<M>, node: NodeId) -> Option<u8> {
     (above < MAX_GLASS_LEVEL).then_some(above + 1)
 }
 
-/// A knob: a white capsule with its shadows, which turns into clear glass by `lift`.
+/// A knob: a white capsule with its shadows, which turns into glass by `lift`.
 pub(crate) struct Knob {
     /// Left edge inside the parent (absolute position), plus a margin (pt).
     pub left: LengthPercentageAuto,
@@ -222,6 +222,7 @@ impl Knob {
     /// Adds the knob (key `knob`) and, while lifted, its glass (key `knob-glass`) under `parent`.
     pub fn build<M>(self, ui: &mut Ui<M>, parent: NodeId) {
         let level = knob_level(ui, parent).filter(|_| ui.theme().liquid());
+        let dark = ui.theme().theme.scheme == axion_config::Scheme::Dark;
         let glass = level.map_or(0.0, |_| self.lift.clamp(0.0, 1.0));
         // Opaque, so the track never shows through (the dark knob is white at 85 %): the knob
         // colour over the window background.
@@ -245,7 +246,9 @@ impl Knob {
             {
                 let lens = self.place(ui, &"knob-glass");
                 let mut spec = GlassSpec::new(level);
-                spec.variant = axion_glass::Variant::Regular;
+                // Clear glass shows the track through it; over a light window its dimming
+                // greys the knob, so light windows use the regular material.
+                spec.variant = if dark { axion_glass::Variant::Clear } else { axion_glass::Variant::Regular };
                 let n = ui.node_mut(lens);
                 n.glass = Some(spec);
                 n.opacity = glass;

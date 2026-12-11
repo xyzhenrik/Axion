@@ -8,7 +8,7 @@
 //!
 //! An 8 pt capsule track (`controls.slider.track_height`) with the accent fill from the minimum
 //! (or from [`Builder::neutral`]) to the knob; grey in an inactive window, none with
-//! [`Builder::unfilled`]. The knob is a white 24 × 16 lozenge. Pressed, it turns into clear
+//! [`Builder::unfilled`]. The knob is a white 24 × 16 lozenge. Pressed, it turns into
 //! glass and swells uniformly (`controls.slider.press_scale`), refracting the track; a drag moves
 //! it with the pointer at that size. A press on the track jumps the knob there; a press on the
 //! knob keeps the grab offset. Ticks are dots inside the track, their range inset by half the
