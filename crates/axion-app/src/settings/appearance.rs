@@ -205,6 +205,9 @@ const TINT_FROM_PAGE: Bind<bool> = Bind {
 
 // ---- Liquid Glass: the live preview and the slider (spec §1.6, §5.2) ----
 
+/// The slider's notches: clear, the default (middle) and tinted (spec §1.6).
+const NOTCHES: u32 = 3;
+
 /// The preview's backdrop: soft hue blobs (x, y, diameter as shares of the card's height).
 const BLOBS: [(Hue, f32, f32, f32); 5] = [
     (Hue::Orange, -0.15, -0.35, 1.1),
@@ -225,7 +228,7 @@ fn glass_amount(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
         preview(ui, &tokens);
         ui.row("amount", |ui| {
             ui.icon(Icon::GlassClear).color(ColorRole::SecondaryLabel);
-            drop(ui.slider("slider", &mut amount, 0.0..=1.0).ticks(3).enabled(!locked).grow(1.0));
+            drop(ui.slider("slider", &mut amount, 0.0..=1.0).ticks(NOTCHES).enabled(!locked).grow(1.0));
             ui.icon(Icon::GlassTinted).color(ColorRole::SecondaryLabel);
         })
         .gap(tokens.search_gap)
