@@ -240,15 +240,11 @@
 
 # crates/axion-app/src/downloads.rs
 "Bookmark files" = "Pliki zakładek"
-"Cancelled · {host}" = "Anulowano · {host}"
 "Download Folder" = "Folder pobranych"
 "Earlier" = "Wcześniej"
 "Extension packages" = "Pakiety rozszerzeń"
-"Failed · {host}" = "Niepowodzenie · {host}"
 "Images" = "Obrazy"
 "Images and videos" = "Obrazy i wideo"
-"Moved or deleted · {host}" = "Przeniesiono lub usunięto · {host}"
-"Paused · {amount}" = "Wstrzymano · {amount}"
 "Playlist Folder" = "Folder playlisty"
 "WireGuard configs" = "Konfiguracje WireGuard"
 "{n} bytes" = "{n} bajtów"
@@ -1395,7 +1391,6 @@
 "Add Page to Playlist" = "Dodaj stronę do playlisty"
 "Cancel Download" = "Anuluj pobieranie"
 "Captions" = "Napisy"
-"Copy Download Link" = "Kopiuj link pobierania"
 "Customize Toolbar…" = "Dostosuj pasek narzędzi…"
 "Delete from History" = "Usuń z historii"
 "Details…" = "Szczegóły…"
@@ -1472,8 +1467,6 @@
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "Usunąć wpisy historii: {count}?"
-"Remove {count} downloads from the list?" = "Usunąć z listy pobrania: {count}?"
-"The downloaded files stay on your computer." = "Pobrane pliki pozostaną na komputerze."
 "This cannot be undone." = "Tej operacji nie można cofnąć."
 
 # crates/axion-app/src/dropdown.rs

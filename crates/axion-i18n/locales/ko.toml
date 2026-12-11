@@ -240,15 +240,11 @@
 
 # crates/axion-app/src/downloads.rs
 "Bookmark files" = "북마크 파일"
-"Cancelled · {host}" = "취소됨 · {host}"
 "Download Folder" = "다운로드 폴더"
 "Earlier" = "이전"
 "Extension packages" = "확장 프로그램 패키지"
-"Failed · {host}" = "실패 · {host}"
 "Images" = "이미지"
 "Images and videos" = "이미지 및 동영상"
-"Moved or deleted · {host}" = "이동되었거나 삭제됨 · {host}"
-"Paused · {amount}" = "일시 정지됨 · {amount}"
 "Playlist Folder" = "재생목록 폴더"
 "WireGuard configs" = "WireGuard 구성"
 "{n} bytes" = "{n} 바이트"
@@ -1395,7 +1391,6 @@
 "Add Page to Playlist" = "페이지를 재생목록에 추가"
 "Cancel Download" = "다운로드 취소"
 "Captions" = "자막"
-"Copy Download Link" = "다운로드 링크 복사"
 "Customize Toolbar…" = "도구 막대 사용자화…"
 "Delete from History" = "방문 기록에서 삭제"
 "Details…" = "자세히…"
@@ -1472,8 +1467,6 @@
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "기록 {count}개를 삭제할까요?"
-"Remove {count} downloads from the list?" = "다운로드 {count}개를 목록에서 제거할까요?"
-"The downloaded files stay on your computer." = "다운로드한 파일은 컴퓨터에 그대로 남습니다."
 "This cannot be undone." = "이 작업은 되돌릴 수 없습니다."
 
 # crates/axion-app/src/dropdown.rs

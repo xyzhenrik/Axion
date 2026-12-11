@@ -240,15 +240,11 @@
 
 # crates/axion-app/src/downloads.rs
 "Bookmark files" = "Файлы закладок"
-"Cancelled · {host}" = "Отменено · {host}"
 "Download Folder" = "Папка загрузок"
 "Earlier" = "Ранее"
 "Extension packages" = "Пакеты расширений"
-"Failed · {host}" = "Ошибка · {host}"
 "Images" = "Изображения"
 "Images and videos" = "Изображения и видео"
-"Moved or deleted · {host}" = "Перемещено или удалено · {host}"
-"Paused · {amount}" = "Приостановлено · {amount}"
 "Playlist Folder" = "Папка плейлиста"
 "WireGuard configs" = "Конфигурации WireGuard"
 "{n} bytes" = "{n} байт"
@@ -1395,7 +1391,6 @@
 "Add Page to Playlist" = "Добавить страницу в плейлист"
 "Cancel Download" = "Отменить загрузку"
 "Captions" = "Субтитры"
-"Copy Download Link" = "Копировать ссылку загрузки"
 "Customize Toolbar…" = "Настроить панель инструментов…"
 "Delete from History" = "Удалить из истории"
 "Details…" = "Подробнее…"
@@ -1472,8 +1467,6 @@
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "Удалить записей истории: {count}?"
-"Remove {count} downloads from the list?" = "Убрать загрузок из списка: {count}?"
-"The downloaded files stay on your computer." = "Скачанные файлы останутся на компьютере."
 "This cannot be undone." = "Это действие нельзя отменить."
 
 # crates/axion-app/src/dropdown.rs

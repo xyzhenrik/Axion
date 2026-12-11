@@ -240,15 +240,11 @@
 
 # crates/axion-app/src/downloads.rs
 "Bookmark files" = "书签文件"
-"Cancelled · {host}" = "已取消 · {host}"
 "Download Folder" = "下载文件夹"
 "Earlier" = "更早"
 "Extension packages" = "扩展包"
-"Failed · {host}" = "失败 · {host}"
 "Images" = "图片"
 "Images and videos" = "图片和视频"
-"Moved or deleted · {host}" = "已移动或删除 · {host}"
-"Paused · {amount}" = "已暂停 · {amount}"
 "Playlist Folder" = "播放列表文件夹"
 "WireGuard configs" = "WireGuard 配置"
 "{n} bytes" = "{n} 字节"
@@ -1395,7 +1391,6 @@
 "Add Page to Playlist" = "将页面添加到播放列表"
 "Cancel Download" = "取消下载"
 "Captions" = "字幕"
-"Copy Download Link" = "复制下载链接"
 "Customize Toolbar…" = "自定义工具栏…"
 "Delete from History" = "从历史记录中删除"
 "Details…" = "详细信息…"
@@ -1472,8 +1467,6 @@
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "要删除 {count} 条历史记录吗？"
-"Remove {count} downloads from the list?" = "要从列表中移除 {count} 个下载吗？"
-"The downloaded files stay on your computer." = "已下载的文件会保留在你的电脑上。"
 "This cannot be undone." = "此操作无法撤销。"
 
 # crates/axion-app/src/dropdown.rs
