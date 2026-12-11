@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use axion_glass::{
     ContainerId, Dirty, Face, Glass, GlassParams, GpuTimer, LevelId, Rect, Style, Target, continuous_corner,
 };
-use axion_kit::{DrawList, IconCache, Level, MAX_GLASS_LEVEL, Prim, TextEngine, TextHandle};
+use axion_kit::{CalloutPaint, DrawList, IconCache, Level, MAX_GLASS_LEVEL, Prim, TextEngine, TextHandle};
 use bytemuck::{Pod, Zeroable};
 use glyphon::{
     Cache, ColorMode, Resolution, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
@@ -99,6 +99,8 @@ struct PrimInstance {
     uv: [f32; 4],
     clip: [f32; 4],
     clip_shape: [f32; 4],
+    /// A popover's arrow (see `axion_glass::Arrow::gpu`); its radii are `clip_shape.zw`.
+    arrow: [f32; 4],
 }
 
 #[repr(C)]
@@ -118,8 +120,9 @@ struct ImageUniform {
     clip_shape: [f32; 4],
 }
 
-const PRIM_ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
-    0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4
+const PRIM_ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
+    0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4,
+    6 => Float32x4
 ];
 
 const KIND_FILL: f32 = 0.0;
@@ -787,6 +790,7 @@ impl KitCompositor {
                 uv: [0.0; 4],
                 clip: corners(full),
                 clip_shape: [0.0, 2.0, 0.0, 0.0],
+                arrow: [0.0; 4],
             });
             0
         });
@@ -841,6 +845,30 @@ impl KitCompositor {
                         r.y += offset_y;
                         self.quad(r, radius, color, KIND_SHADOW, 0.5 * blur, clip)
                     }
+                    Prim::Callout { rect, radius, arrow, paint, color } => {
+                        let mut r = rect;
+                        let (kind, param) = match paint {
+                            CalloutPaint::Fill => (KIND_FILL, 0.0),
+                            CalloutPaint::Stroke { width } => (KIND_STROKE, width),
+                            CalloutPaint::Shadow { offset_y, blur } => {
+                                r.y += offset_y;
+                                (KIND_SHADOW, 0.5 * blur)
+                            }
+                        };
+                        self.quad(r, radius, color, kind, param, clip).map(|mut item| {
+                            if arrow.is_visible() {
+                                let (geo, radii) = arrow.gpu(r);
+                                let reach = item.bounds.x - r.x;
+                                item.bounds = item.bounds.union(&arrow.bounds(r).outset(-reach));
+                                if let Payload::Quad(q) = &mut item.payload {
+                                    q.arrow = geo;
+                                    q.clip_shape[2] = radii[0];
+                                    q.clip_shape[3] = radii[1];
+                                }
+                            }
+                            item
+                        })
+                    }
                     Prim::Icon { rect, icon, weight, color } => {
                         let px = IconCache::raster_px(rect.w.min(rect.h));
                         let Some(slot) = self.icons.get(icon, weight, px) else { continue };
@@ -859,6 +887,7 @@ impl KitCompositor {
                             ],
                             clip: corners(clip.rect),
                             clip_shape: [clip.corner[0], clip.corner[1], 0.0, 0.0],
+                            arrow: [0.0; 4],
                         };
                         Some(Item { stage: 0, kind: Kind::Quad, bounds: r, payload: Payload::Quad(quad) })
                     }
@@ -995,6 +1024,7 @@ impl KitCompositor {
                 uv: [0.0; 4],
                 clip: corners(clip.rect),
                 clip_shape: [clip.corner[0], clip.corner[1], 0.0, 0.0],
+                arrow: [0.0; 4],
             }),
         })
     }

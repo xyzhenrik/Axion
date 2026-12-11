@@ -238,17 +238,23 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
         match content {
             // Safari's page menu is a menu.
             Content::PageMenu(m) => page_menu::view(ui, kind.key(), &mut open, anchor.key, m),
-            _ => ui.popover(kind.key(), &mut open, &anchor, |ui| match content {
-                Content::Shields(c) => shields::view(ui, c),
-                Content::PageMenu(_) => {}
-                Content::Reader(c) => reader::view(ui, c),
-                Content::Translate(c) => translate::view(ui, c),
-                Content::Extensions(c) => extensions::view(ui, c),
-                Content::Network(c) => network::view(ui, c),
-                Content::Volume(c) => volume::view(ui, c),
-                Content::Playlist(c) => playlist::view(ui, c),
-                Content::PageInfo(c) => page_info::view(ui, c),
-            }),
+            _ => {
+                let popover = ui.popover(kind.key(), &mut open, &anchor, |ui| match content {
+                    Content::Shields(c) => shields::view(ui, c),
+                    Content::PageMenu(_) => {}
+                    Content::Reader(c) => reader::view(ui, c),
+                    Content::Translate(c) => translate::view(ui, c),
+                    Content::Extensions(c) => extensions::view(ui, c),
+                    Content::Network(c) => network::view(ui, c),
+                    Content::Volume(c) => volume::view(ui, c),
+                    Content::Playlist(c) => playlist::view(ui, c),
+                    Content::PageInfo(c) => page_info::view(ui, c),
+                });
+                // Hanging from the top of the window, it has no control to point at.
+                if *kind == Kind::MediaOverlay {
+                    popover.arrowless();
+                }
+            }
         }
         if !open {
             ui.send(ScreenMsg::Popover(Msg::Closed(*kind)));

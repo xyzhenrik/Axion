@@ -23,7 +23,8 @@ struct Shape {
     corner: vec4f,      // corner extent (px), exponent, size mix (0 small, 1 large), lensing
     tint: vec4f,        // tint OKLab L, a, b; prominence
     press: vec4f,       // press point (px), strength, reach (px)
-    misc: vec4f,        // clear variant (0/1), shorter half side (px), unused, unused
+    misc: vec4f,        // clear variant (0/1), shorter half side (px), arrow tip radius, arrow fillet (px)
+    arrow: vec4f,       // arrow's inner apex (px), tan of its half angle, signed depth to its base (0: none)
 };
 
 struct Container {
@@ -65,9 +66,57 @@ fn sdg_rrect(p: vec2f, half: vec2f, r: f32, n: f32, soft: f32) -> vec3f {
     return vec3f(g - r, sg * normalize(e));
 }
 
+// Signed distance and outward normal of the segment-bounded triangle a, b, c.
+fn sdg_triangle(p: vec2f, a: vec2f, b: vec2f, c: vec2f) -> vec3f {
+    var best = 1e9;
+    var closest = a;
+    let verts = array<vec2f, 3>(a, b, c);
+    var inside = true;
+    let orient = sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+    for (var i = 0u; i < 3u; i++) {
+        let e0 = verts[i];
+        let e1 = verts[(i + 1u) % 3u];
+        let e = e1 - e0;
+        let t = clamp(dot(p - e0, e) / max(dot(e, e), 1e-6), 0.0, 1.0);
+        let q = e0 + e * t;
+        let d = length(p - q);
+        if d < best {
+            best = d;
+            closest = q;
+        }
+        if orient * (e.x * (p.y - e0.y) - e.y * (p.x - e0.x)) < 0.0 {
+            inside = false;
+        }
+    }
+    let v = p - closest;
+    let l = max(length(v), 1e-5);
+    if inside {
+        return vec3f(-best, -v / l);
+    }
+    return vec3f(best, v / l);
+}
+
+// A popover's arrow: the inner triangle rounded by the tip radius.
+fn sdg_arrow(p: vec2f, s: Shape) -> vec3f {
+    let apex = s.arrow.xy;
+    let depth = s.arrow.w;
+    let half = s.arrow.z * abs(depth);
+    let base = apex.y + depth;
+    let t = sdg_triangle(p, apex, vec2f(apex.x - half, base), vec2f(apex.x + half, base));
+    return vec3f(t.x - s.misc.z, t.yz);
+}
+
 fn sdg_shape(p: vec2f, s: Shape) -> vec3f {
     let soft = max(s.misc.y * 0.35, 1.0);
-    return sdg_rrect(p - s.center_half.xy, s.center_half.zw, s.corner.x, s.corner.y, soft);
+    let body = sdg_rrect(p - s.center_half.xy, s.center_half.zw, s.corner.x, s.corner.y, soft);
+    if s.arrow.w == 0.0 {
+        return body;
+    }
+    // The arrow is part of the outline: a smooth union whose fillet joins it to the edge.
+    let tip = sdg_arrow(p, s);
+    let w = smin_w(body.x, tip.x, s.misc.w);
+    let g = mix(body.yz, tip.yz, w.y);
+    return vec3f(w.x, g / max(length(g), 1e-4));
 }
 
 // Cubic smooth minimum (Inigo Quilez): the blended distance and how much of `b` to carry along.

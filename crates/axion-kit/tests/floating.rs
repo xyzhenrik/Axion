@@ -5,11 +5,12 @@
 use axion_compositor::headless::HeadlessGpu;
 use axion_compositor::kit::{KitCompositor, KitFrame};
 use axion_compositor::kit_glass::glass_params;
+use axion_config::GlassStyle;
 use axion_config::{Config, Scheme};
 use axion_kit::controls::toast::ToastMessage;
 use axion_kit::{
-    ColorRole, FrameInfo, InputEvent, KeyId, KitTheme, Level, PaintOp, PointerButton, Prim, Rect, Response,
-    Sense, SharedText, TextEngine, Ui,
+    Arrow, ArrowEdge, CalloutPaint, ColorRole, FrameInfo, InputEvent, KeyId, KitTheme, Level, PaintOp,
+    PointerButton, Prim, Rect, Response, Sense, SharedText, TextEngine, Ui,
 };
 
 const SCALE: f32 = 2.0;
@@ -32,6 +33,10 @@ struct World {
     sheet: bool,
     alert: bool,
     toast: Option<ToastMessage<Msg>>,
+    /// Space before the anchor in its bar (pt).
+    lead: f32,
+    /// The bar at the window's bottom (the popover opens above).
+    bottom: bool,
 }
 
 fn key(path: &str) -> KeyId {
@@ -40,8 +45,17 @@ fn key(path: &str) -> KeyId {
 
 /// Two glass buttons in a toolbar row over a blue canvas, and every floating control.
 fn screen(ui: &mut Ui<Msg>, w: &mut World) {
+    let canvas = |ui: &mut Ui<Msg>| {
+        let canvas = ui.element("canvas").grow(1.0).on_click(Msg::Canvas).node();
+        ui.paint(canvas, PaintOp::Fill { color: BLUE.into(), inset: 0.0 });
+    };
+    if w.bottom {
+        canvas(ui);
+    }
     let mut anchor = Response::default();
+    let lead = w.lead;
     ui.row("bar", |ui| {
+        ui.element("lead").width(lead).height(36.0).shrink(0.0);
         anchor = ui
             .element("anchor")
             .width(36.0)
@@ -51,12 +65,14 @@ fn screen(ui: &mut Ui<Msg>, w: &mut World) {
             .sense(Sense::CLICK)
             .tooltip("Downloads")
             .response();
+        ui.element("space").width(8.0).height(36.0).shrink(0.0);
         ui.element("other").width(36.0).height(36.0).circle().glass(Level::CHROME).tooltip("Share");
     })
     .padding(8.0)
-    .gap(8.0);
-    let canvas = ui.element("canvas").grow(1.0).on_click(Msg::Canvas).node();
-    ui.paint(canvas, PaintOp::Fill { color: BLUE.into(), inset: 0.0 });
+    .gap(0.0);
+    if !w.bottom {
+        canvas(ui);
+    }
     if anchor.clicked() {
         w.popover = true;
     }
@@ -88,8 +104,12 @@ struct Run {
 
 impl Run {
     fn new(config: &Config) -> Self {
+        Self::with(config, World::default())
+    }
+
+    fn with(config: &Config, world: World) -> Self {
         let theme = KitTheme::from_config(config, Scheme::Light);
-        let mut run = Run { ui: Ui::new(theme), world: World::default(), t: 0.0, sent: Vec::new() };
+        let mut run = Run { ui: Ui::new(theme), world, t: 0.0, sent: Vec::new() };
         run.frames(2);
         run
     }
@@ -149,6 +169,21 @@ impl Run {
             .map(|g| (Rect::new(g.rect.x / s, g.rect.y / s, g.rect.w / s, g.rect.h / s), g.lensing))
             .collect()
     }
+
+    /// The arrow of the floating glass (pt), and the glass's rect (pt).
+    fn glass_arrow(&self) -> Option<(Arrow, Rect)> {
+        let list = self.ui.draw_list();
+        let s = list.scale;
+        let g = list.layer(Level::FLOATING).glass.shapes.first()?;
+        let r = Rect::new(g.rect.x / s, g.rect.y / s, g.rect.w / s, g.rect.h / s);
+        Some((g.arrow?.to_scale(1.0 / s), r))
+    }
+
+    /// Opens the popover and lets it settle.
+    fn open_popover(&mut self) {
+        self.click(self.rect("bar/anchor").center());
+        self.frames(120);
+    }
 }
 
 #[test]
@@ -204,7 +239,7 @@ fn popovers_open_under_their_anchor_and_are_not_draggable() {
     let pop = run.rect("pop");
     let p = run.ui.theme().theme.controls.popover.clone();
     assert_eq!(pop.w, 260.0 + 2.0 * p.padding);
-    assert_eq!(pop.y, anchor.bottom() + run.ui.theme().layout.capsule_gap, "under the anchor");
+    assert_eq!(pop.y, anchor.bottom() + p.arrow_gap + p.arrow_height, "under the anchor, room for the arrow");
     assert_eq!(pop.x, run.ui.theme().layout.margin, "centred, kept inside the window");
     let glass = run.floating_glass();
     assert_eq!(glass.len(), 1);
@@ -233,6 +268,106 @@ fn popovers_open_under_their_anchor_and_are_not_draggable() {
     run.frames(60);
     assert!(!run.world.popover);
     assert!(run.sent.is_empty(), "{:?}", run.sent);
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.01
+}
+
+#[test]
+fn the_arrow_points_at_the_anchor() {
+    let mut run = Run::with(&Config::default(), World { lead: 200.0, ..World::default() });
+    run.open_popover();
+    let p = run.ui.theme().theme.controls.popover.clone();
+    let anchor = run.rect("bar/anchor");
+    let pop = run.rect("pop");
+    let (arrow, glass) = run.glass_arrow().expect("an arrow");
+    assert_eq!(arrow.edge, ArrowEdge::Top);
+    assert!(
+        near(arrow.x, anchor.center()[0]),
+        "tip x {} on the anchor's centre {}",
+        arrow.x,
+        anchor.center()[0]
+    );
+    assert!(near(pop.center()[0], anchor.center()[0]), "centred under it");
+    let tip = arrow.tip(glass);
+    assert!(near(tip[1], anchor.bottom() + p.arrow_gap), "tip {} pt under the anchor", p.arrow_gap);
+    assert!(near(arrow.width, p.arrow_width) && near(arrow.height, p.arrow_height));
+    // On the straight part of the top edge.
+    let b = arrow.bounds(glass);
+    assert!(b.x >= glass.x + p.radius && b.right() <= glass.right() - p.radius, "{b:?} in {glass:?}");
+    assert!(near(b.bottom(), glass.y));
+}
+
+#[test]
+fn the_arrow_stays_on_the_edge_when_the_panel_is_pushed_inside() {
+    // The anchor near the right edge: the panel stops at the margin, the arrow still points.
+    let lead = VIEW[0] - 16.0 - 36.0 - 8.0 - 36.0 - 30.0;
+    let mut run = Run::with(&Config::default(), World { lead, ..World::default() });
+    run.open_popover();
+    let p = run.ui.theme().theme.controls.popover.clone();
+    let margin = run.ui.theme().layout.margin;
+    let anchor = run.rect("bar/anchor");
+    let pop = run.rect("pop");
+    assert!(near(pop.right(), VIEW[0] - margin), "kept inside: {pop:?}");
+    let (arrow, _) = run.glass_arrow().expect("an arrow");
+    assert!(near(arrow.x, anchor.center()[0]), "still points at the anchor");
+    // At the far left the corner wins: the tip is clamped to the straight edge.
+    let mut run = Run::new(&Config::default());
+    run.open_popover();
+    let anchor = run.rect("bar/anchor");
+    let (arrow, glass_left) = run.glass_arrow().expect("an arrow");
+    let inset = p.radius + p.arrow_base_radius + 0.5 * p.arrow_width;
+    assert!(anchor.center()[0] < glass_left.x + inset, "the test's anchor lies past the corner");
+    assert!(near(arrow.x, glass_left.x + inset), "clamped: {} vs {}", arrow.x, glass_left.x + inset);
+}
+
+#[test]
+fn the_arrow_flips_with_the_popover() {
+    let mut run = Run::with(&Config::default(), World { lead: 200.0, bottom: true, ..World::default() });
+    run.open_popover();
+    let p = run.ui.theme().theme.controls.popover.clone();
+    let anchor = run.rect("bar/anchor");
+    let pop = run.rect("pop");
+    assert!(near(pop.bottom(), anchor.y - p.arrow_gap - p.arrow_height), "above the anchor: {pop:?}");
+    let (arrow, glass) = run.glass_arrow().expect("an arrow");
+    assert_eq!(arrow.edge, ArrowEdge::Bottom);
+    assert!(near(arrow.x, anchor.center()[0]));
+    assert!(near(arrow.tip(glass)[1], anchor.y - p.arrow_gap));
+    assert!(near(arrow.bounds(glass).y, glass.bottom()));
+}
+
+#[test]
+fn flat_popovers_draw_the_arrow_with_the_card() {
+    let mut config = Config::default();
+    config.glass.style = GlassStyle::Flat;
+    let mut run = Run::with(&config, World { lead: 200.0, ..World::default() });
+    run.open_popover();
+    let anchor = run.rect("bar/anchor");
+    let list = run.ui.draw_list();
+    let mut paints = Vec::new();
+    for prim in list.prims() {
+        if let Prim::Callout { arrow, paint, .. } = prim {
+            assert!((arrow.x / SCALE - anchor.center()[0]).abs() < 0.01);
+            paints.push(std::mem::discriminant(paint));
+        }
+    }
+    for kind in [CalloutPaint::Shadow { offset_y: 0.0, blur: 0.0 }, CalloutPaint::Fill] {
+        assert!(paints.contains(&std::mem::discriminant(&kind)), "{kind:?} with the arrow");
+    }
+    assert!(list.layers().iter().all(|l| l.glass.shapes.is_empty()), "no glass in Flat mode");
+}
+
+#[test]
+fn sheets_and_alerts_have_no_arrow() {
+    let mut run = Run::new(&Config::default());
+    run.world.sheet = true;
+    run.frames(90);
+    run.world.alert = true;
+    run.frames(90);
+    let list = run.ui.draw_list();
+    assert!(list.layers().iter().flat_map(|l| l.glass.shapes.iter()).all(|g| g.arrow.is_none()));
+    assert!(!list.prims().any(|p| matches!(p, Prim::Callout { .. })));
 }
 
 #[test]
