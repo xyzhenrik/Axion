@@ -605,6 +605,15 @@ tokens! {
         item_padding: f32 = 8.0,
         /// Space above the first section.
         padding_top: f32 = 8.0,
+        /// The browser sidebar (Safari): how far a set's tabs are indented under its row.
+        child_indent: f32 = 18.0,
+        /// The tabs' site icons.
+        favicon_size: f32 = 16.0,
+        /// The account row at the sidebar's bottom, and its avatar.
+        account_height: f32 = 52.0,
+        avatar_size: f32 = 24.0,
+        /// The dot on the avatar while an update is available.
+        badge_size: f32 = 9.0,
     }
 }
 

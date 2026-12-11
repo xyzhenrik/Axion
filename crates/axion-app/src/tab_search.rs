@@ -87,9 +87,17 @@ pub fn search(
     let reserve = if typed && store.is_some() { history_limit.min(HISTORY_RESERVE) } else { 0 };
     let open_cap = MAX_ROWS.saturating_sub(reserve);
     for &(group, private) in tabs {
-        for tab in group.all() {
+        // Every tab set: the shown one first, then the tabs outside every group, then each
+        // group's (a result in another set switches to it).
+        let shown = group.current_set();
+        let sets = std::iter::once(shown)
+            .chain(std::iter::once(None).filter(|_| shown.is_some()))
+            .chain(group.groups().iter().map(|g| Some(g.id)).filter(|&s| s != shown));
+        let all: Vec<(&crate::tabs::Tab, Option<u32>)> =
+            sets.flat_map(|set| group.set_tabs(set).iter().map(move |t| (t, set))).collect();
+        for (tab, set) in all {
             let label = tab.label();
-            let group_name = tab.group.and_then(|id| group.group(id)).map(crate::chrome::group_title);
+            let group_name = set.and_then(|id| group.group(id)).map(crate::chrome::group_title);
             let (l, u) = (label.to_lowercase(), tab.url.to_lowercase());
             let g = group_name.as_deref().unwrap_or("").to_lowercase();
             if typed && !matches(&query, &[&l, &u, &g]) {
@@ -411,7 +419,8 @@ mod tests {
     fn matches_titles_addresses_and_group_names() {
         let mut t = tabs();
         let g = t.create_group("Reading", GroupColor::Green);
-        t.set_tab_group(2, Some(g));
+        // In a group not shown: still found, under the group's name.
+        assert!(t.set_tab_group(2, Some(g)));
         let find = |q: &str| search(q, &[(&t, false)], &[], None, 8, 0);
         assert_eq!(find("").len(), 3);
         assert_eq!(find("rust").len(), 1);
