@@ -1232,9 +1232,6 @@
 "Search for “{query}”" = "Zoeken naar “{query}”"
 
 # crates/axion-app/src/tab_search.rs
-"No matching tabs or history." = "Geen overeenkomende tabbladen of geschiedenis."
-"Open Tab" = "Tabblad openen"
-"Recently Closed" = "Recent gesloten"
 
 # crates/axion-app/src/tabs.rs
 "Blue" = "Blauw"

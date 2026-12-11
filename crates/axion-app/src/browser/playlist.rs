@@ -763,9 +763,7 @@ impl Browser {
         }
         self.close_popups();
         self.playlist_ui.popover.close(&mut self.ui);
-        if self.overview.is_open() {
-            self.close_overview(self.tabs.active_index());
-        }
+        self.close_overview_instantly();
         if self.settings.is_open() {
             self.close_settings();
         }

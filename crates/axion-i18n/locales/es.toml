@@ -1232,9 +1232,6 @@
 "Search for “{query}”" = "Buscar “{query}”"
 
 # crates/axion-app/src/tab_search.rs
-"No matching tabs or history." = "No hay pestañas ni historial coincidentes."
-"Open Tab" = "Abrir pestaña"
-"Recently Closed" = "Cerradas recientemente"
 
 # crates/axion-app/src/tabs.rs
 "Blue" = "Azul"

@@ -1232,9 +1232,6 @@
 "Search for “{query}”" = "“{query}”を検索"
 
 # crates/axion-app/src/tab_search.rs
-"No matching tabs or history." = "一致するタブや履歴はありません。"
-"Open Tab" = "タブを開く"
-"Recently Closed" = "最近閉じた項目"
 
 # crates/axion-app/src/tabs.rs
 "Blue" = "ブルー"

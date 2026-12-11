@@ -231,9 +231,8 @@ impl Browser {
         false
     }
 
-    /// The tab overview's card `index`: the tab's menu (as in the tab strip) over the overview.
-    pub(super) fn open_card_menu(&mut self, index: usize, at: Vec2) {
-        let Some(view) = self.tabs.all().get(index).map(|t| t.view) else { return };
+    /// The tab overview's card of `view`: the tab's menu (as in the tab strip) over the overview.
+    pub(super) fn open_card_menu(&mut self, view: ViewId, at: Vec2) {
         let private = self.private_mode;
         let Some((info, tab_group)) = self.tab_menu_info(private, view) else { return };
         let choices = self.group_choices(tab_group);

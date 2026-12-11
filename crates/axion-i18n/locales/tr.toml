@@ -1232,9 +1232,6 @@
 "Search for “{query}”" = "“{query}” için ara"
 
 # crates/axion-app/src/tab_search.rs
-"No matching tabs or history." = "Eşleşen sekme veya geçmiş yok."
-"Open Tab" = "Sekmeyi Aç"
-"Recently Closed" = "Son Kapatılanlar"
 
 # crates/axion-app/src/tabs.rs
 "Blue" = "Mavi"

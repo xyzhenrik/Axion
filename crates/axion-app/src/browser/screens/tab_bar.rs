@@ -737,12 +737,7 @@ impl Browser {
                 }
             }
             Msg::Menu(view, anchor) => self.open_tab_menu_at(view, self.private_mode, anchor),
-            Msg::ToggleGroup(id) => {
-                self.toggle_tab_group(id);
-                if self.overview.is_open() {
-                    self.rebuild_overview();
-                }
-            }
+            Msg::ToggleGroup(id) => self.toggle_tab_group(id),
             Msg::GroupMenu(id, anchor) => self.open_tab_group_menu_at(id, anchor, false),
             Msg::Drag { view, dx, target, released } => self.bar_drag(view, dx, target, released),
             Msg::ReleaseHold => {

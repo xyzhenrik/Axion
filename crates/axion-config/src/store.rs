@@ -70,6 +70,8 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("updates", "desktop_notification_when_focused"),
     // The window buttons are always at the left (docs/macos decision 6).
     ("window", "controls_side"),
+    // Tab search is the overview's Search Tabs field (open tabs only).
+    ("tabs", "tab_search_history_results"),
 ];
 
 /// Renamed keys, as `(section, old, new)`.
