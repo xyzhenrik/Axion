@@ -28,7 +28,6 @@ use taffy::{
     AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercentage, LengthPercentageAuto, Position,
 };
 
-use crate::controls::common::interaction;
 use crate::key::IntoKey;
 use crate::node::{Corner, Ink, NodeId, PaintOp, Role, Sense, TextAlign};
 use crate::response::{Builder, Widget};

@@ -85,7 +85,9 @@ mod tests {
 
     #[test]
     fn config_defaults_are_the_renderers() {
-        assert_eq!(glass_tokens(&Config::default().glass), GlassTokens::default());
+        // Pressed glass never glows (the hover wash stays), so the glow is off.
+        let want = GlassTokens { press_glow: 0.0, press_reach: 1.0, ..GlassTokens::default() };
+        assert_eq!(glass_tokens(&Config::default().glass), want);
     }
 
     /// Changing any optics key changes the renderer's tokens.
