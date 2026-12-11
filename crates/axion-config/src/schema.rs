@@ -914,7 +914,7 @@ impl Default for Layout {
             compact_address_width: 480.0,
             address_max_width: 640.0,
             address_min_width: 200.0,
-            tab_min_width: 100.0,
+            tab_min_width: 72.0,
             tab_icon_width: 36.0,
             always_show_tab_titles: false,
             pinned_tab_width: 0.0,
