@@ -485,6 +485,8 @@ mod tests {
             // §3.1 sizes
             "controls.sizes.mini controls.sizes.small controls.sizes.medium controls.sizes.large",
             "controls.sizes.extra_large.popup_radius controls.text_field.height controls.text_field.radius",
+            "controls.text_field.caret_width controls.text_field.selection_opacity_light",
+            "controls.text_field.search.clear_size controls.text_field.address.progress_height",
             // §3.2 toolbar
             "layout.capsule_height layout.toolbar_cell_width layout.capsule_gap layout.bar_height",
             "layout.capsule_top controls.toolbar.glyph_size controls.toolbar.glyph_opacity",
