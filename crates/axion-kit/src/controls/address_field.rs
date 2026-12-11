@@ -287,7 +287,7 @@ impl<M> Widget<M> for AddressField<'_, M> {
             let cfg = FieldConfig {
                 vertical_to_app: true,
                 secure: false,
-                role: TextRole::Body,
+                role: TextRole::Chrome,
                 select_all_on_click: true,
                 placeholder: self.placeholder,
                 placeholder_color: ColorRole::SecondaryLabel,
@@ -390,7 +390,7 @@ impl<M> AddressField<'_, M> {
                 left += 1;
             }
             if !url.is_empty() {
-                cell(ui, "page-menu", Icon::Note, self.on_page_menu.take());
+                cell(ui, "page-menu", Icon::PageMenu, self.on_page_menu.take());
                 left += 1;
             }
             if self.distractions_hidden {
@@ -418,7 +418,7 @@ impl<M> AddressField<'_, M> {
         let addr_pad = ui.theme().theme.controls.text_field.address.padding_x;
         let side = side.max(addr_pad);
         let host = display_host(url).to_owned();
-        let label_w = if url.is_empty() { 0.0 } else { editor::text_width(ui, &host, TextRole::Body) };
+        let label_w = if url.is_empty() { 0.0 } else { editor::text_width(ui, &host, TextRole::Chrome) };
         let overflow = response.rect.w > 0.0 && label_w > response.rect.w - 2.0 * side;
         let (placeholder, not_secure, favicon) = (self.placeholder, self.not_secure, self.favicon);
         ui.with_parent(node, |ui| {
@@ -438,7 +438,7 @@ impl<M> AddressField<'_, M> {
             let gap = taffy::LengthPercentage::length(ui.theme().theme.controls.text_field.search.icon_gap);
             ui.style_mut(centre).gap = taffy::Size { width: gap, height: gap };
             ui.with_parent(centre, |ui| {
-                let body = ui.theme().text_style(TextRole::Body).size;
+                let body = ui.theme().text_style(TextRole::Chrome).size;
                 if url.is_empty() {
                     let n = ui.add_node(&"magnifier");
                     let s = ui.style_mut(n);
@@ -499,7 +499,7 @@ fn label<M>(ui: &mut Ui<M>, key: &'static str, range: (u32, u32), color: ColorRo
     let n = ui.add_node(&key);
     let widget = crate::response::Label {
         text: range,
-        role: TextRole::Body,
+        role: TextRole::Chrome,
         color,
         emphasized: false,
         align: TextAlign::Start,

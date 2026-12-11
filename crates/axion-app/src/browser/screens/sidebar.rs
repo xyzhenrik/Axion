@@ -283,9 +283,10 @@ fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
     let hues = ui.theme().theme.colors.hues;
     let label = ui.theme().theme.colors.secondary_label;
     let accent = ui.theme().theme.accent;
+    let width = s.body.map_or(0.0, |b| b.size.x);
     let tabs = |ui: &mut Ui<ScreenMsg>| {
         for tab in &s.tabs {
-            tab_row(ui, tab, s.audio_indicator);
+            tab_row(ui, tab, s.audio_indicator, width);
         }
     };
     if s.private_window {
@@ -397,7 +398,16 @@ fn set_row(
     current: bool,
 ) -> axion_kit::Response {
     let badge = count.map(|n| n.to_string());
-    row(ui, key, RowSpec { lead, label: name, indent: 0.0, selected: false, emphasized: current, badge })
+    let spec = RowSpec {
+        lead,
+        label: name,
+        indent: 0.0,
+        selected: false,
+        emphasized: current,
+        badge,
+        tooltip: false,
+    };
+    row(ui, key, spec)
 }
 
 /// A Saved row.
@@ -411,14 +421,22 @@ fn item_row(
     selected: bool,
     emphasized: bool,
 ) -> axion_kit::Response {
-    row(ui, key, RowSpec { lead, label, indent, selected, emphasized: emphasized || selected, badge: None })
+    let emphasized = emphasized || selected;
+    row(ui, key, RowSpec { lead, label, indent, selected, emphasized, badge: None, tooltip: false })
 }
 
 /// A tab of the shown set: indented under its set's row, the active one selected (grey, Safari),
 /// a close button at the left on hover (in the site icon's place), a speaker while it plays
-/// or is muted.
-fn tab_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, audio: bool) {
+/// or is muted; the whole title in a tooltip when the row (`width` pt) cuts it.
+fn tab_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, audio: bool, width: f32) {
     let tokens = ui.theme().theme.controls.sidebar.clone();
+    let speaker = audio && (tab.playing || tab.muted);
+    let trailing_icons = usize::from(tab.pinned) + usize::from(speaker);
+    let room = width
+        - 2.0 * (tokens.selection_inset + tokens.item_padding)
+        - tokens.child_indent
+        - (1 + trailing_icons) as f32 * (tokens.icon_tile_size + tokens.icon_gap);
+    let cut = ui.measure_text(&tab.title, TextRole::Chrome, tab.active, None)[0] > room;
     let key = ("tab", tab.view.0 as u64);
     let id = ui.parent_key().child(&key);
     let hovered = ui.state(id).is_some_and(|st| st.is_hovered());
@@ -430,12 +448,13 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, audio: bool) {
         selected: tab.active,
         emphasized: tab.active,
         badge: None,
+        tooltip: cut,
     };
     let trailing = |ui: &mut Ui<ScreenMsg>| {
         if tab.pinned {
             glyph(ui, "pin", Icon::PushPin, None);
         }
-        if audio && (tab.playing || tab.muted) {
+        if speaker {
             let icon = if tab.muted { Icon::Muted } else { Icon::Volume };
             let tip = if tab.muted { tr("Unmute Tab") } else { tr("Mute Tab") };
             glyph_button(ui, "speaker", icon, tip, Msg::MuteTab(view));
@@ -460,13 +479,15 @@ struct RowSpec<'a> {
     selected: bool,
     emphasized: bool,
     badge: Option<String>,
+    /// The whole label in a tooltip (tab titles the row cuts).
+    tooltip: bool,
 }
 
 fn row(ui: &mut Ui<ScreenMsg>, key: (&'static str, u64), spec: RowSpec<'_>) -> axion_kit::Response {
     row_with(ui, key, spec, None, |_| {})
 }
 
-/// One sidebar row (spec §3.12): 32 pt, the highlight inset from the sidebar's sides, a hover
+/// One sidebar row (spec §3.12): `selection_height` tall, the highlight inset from the sidebar's sides, a hover
 /// fill, the grey selection, a glyph or site icon, the label (one line, clipped) and what
 /// `trailing` adds at the right. `close`: a close button over the lead (hovered tab rows).
 fn row_with(
@@ -482,75 +503,83 @@ fn row_with(
     let hover = ui.state(id).map_or(0.0, |st| st.hover());
     let pressed = ui.state(id).map_or(0.0, |st| st.press());
     let height = tokens.medium.height.max(tokens.selection_height);
-    let line = ui.theme().text_style(TextRole::Body).leading;
+    let line = ui.theme().text_style(TextRole::Chrome).leading;
     let fill = if spec.selected { Some(Ink::Rgba(rgba(colors.sidebar_selection))) } else { None };
     let press = pressed.clamp(0.0, 1.0).max(if spec.selected { 0.0 } else { hover })
         * ui.theme().theme.controls.toolbar.hover_fill;
     let side = tokens.icon_tile_size;
     let label = spec.label.to_owned();
-    ui.row(key, |ui| {
-        let mut cell = ui.row("cell", |ui| {
-            if spec.indent > 0.0 {
-                ui.element("indent").width(spec.indent).height(0.0).shrink(0.0);
-            }
-            match (close, spec.lead) {
-                (Some(msg), _) => {
-                    glyph_button(ui, "close", Icon::X, tr("Close Tab"), msg);
+    let tooltip = spec.tooltip.then(|| label.clone());
+    let row = ui
+        .row(key, |ui| {
+            let mut cell = ui.row("cell", |ui| {
+                if spec.indent > 0.0 {
+                    ui.element("indent").width(spec.indent).height(0.0).shrink(0.0);
                 }
-                (None, Lead::Glyph(icon, color)) => glyph(ui, "icon", icon, Some(color)),
-                (None, Lead::Site(Some(image))) => {
-                    let size = tokens.favicon_size;
-                    let radius = ui.theme().theme.controls.tab_bar.favicon_radius;
-                    let mut b = ui.element("icon").width(side).shrink(0.0).height(side).align(Align::Center);
-                    let node = b.node();
-                    b.ui().with_parent(node, |ui| {
-                        let mut img =
-                            ui.element("image").width(size).height(size).corner(Corner::Radius(radius));
-                        let n = img.node();
-                        img.ui().paint(n, PaintOp::Image { id: image, opacity: 1.0 });
-                    });
+                match (close, spec.lead) {
+                    (Some(msg), _) => {
+                        glyph_button(ui, "close", Icon::X, tr("Close Tab"), msg);
+                    }
+                    (None, Lead::Glyph(icon, color)) => glyph(ui, "icon", icon, Some(color)),
+                    (None, Lead::Site(Some(image))) => {
+                        let size = tokens.favicon_size;
+                        let radius = ui.theme().theme.controls.tab_bar.favicon_radius;
+                        let mut b =
+                            ui.element("icon").width(side).shrink(0.0).height(side).align(Align::Center);
+                        let node = b.node();
+                        b.ui().with_parent(node, |ui| {
+                            let mut img =
+                                ui.element("image").width(size).height(size).corner(Corner::Radius(radius));
+                            let n = img.node();
+                            img.ui().paint(n, PaintOp::Image { id: image, opacity: 1.0 });
+                        });
+                    }
+                    (None, Lead::Site(None)) => glyph(ui, "icon", Icon::Globe, None),
+                    (None, Lead::Avatar(a)) => avatar(ui, a),
                 }
-                (None, Lead::Site(None)) => glyph(ui, "icon", Icon::Globe, None),
-                (None, Lead::Avatar(a)) => avatar(ui, a),
+                // One line: a long title is cut at the row's end (the kit wraps text).
+                ui.row("text", |ui| {
+                    let label = ui.label(&label).text_role(TextRole::Chrome);
+                    drop(if spec.emphasized { label.emphasized() } else { label });
+                })
+                .grow(1.0)
+                .shrink(1.0)
+                .min_width(0.0)
+                .height(line)
+                .clip();
+                if let Some(badge) = &spec.badge {
+                    ui.label(badge).text_role(TextRole::Chrome).secondary();
+                }
+                trailing(ui);
+            });
+            let node = cell.node();
+            if let Some(color) = fill {
+                cell.ui().paint(node, PaintOp::Fill { color, inset: 0.0 });
             }
-            // One line: a long title is cut at the row's end (the kit wraps text).
-            ui.row("text", |ui| {
-                let label = ui.label(&label).text_role(TextRole::Body);
-                drop(if spec.emphasized { label.emphasized() } else { label });
-            })
-            .grow(1.0)
-            .shrink(1.0)
-            .min_width(0.0)
-            .height(line)
-            .clip();
-            if let Some(badge) = &spec.badge {
-                ui.label(badge).text_role(TextRole::Body).secondary();
+            if press > 0.0 {
+                cell.ui().paint(
+                    node,
+                    PaintOp::Fill { color: Ink::from(ColorRole::Label).opacity(press), inset: 0.0 },
+                );
             }
-            trailing(ui);
-        });
-        let node = cell.node();
-        if let Some(color) = fill {
-            cell.ui().paint(node, PaintOp::Fill { color, inset: 0.0 });
-        }
-        if press > 0.0 {
-            cell.ui()
-                .paint(node, PaintOp::Fill { color: Ink::from(ColorRole::Label).opacity(press), inset: 0.0 });
-        }
-        cell.grow(1.0)
-            .shrink(1.0)
-            .min_width(0.0)
-            .height(tokens.selection_height.min(height))
-            .padding_x(tokens.item_padding)
-            .gap(tokens.icon_gap)
-            .align(Align::Center)
-            .corner(Corner::Radius(tokens.selection_radius));
-    })
-    .height(height)
-    .min_width(0.0)
-    .padding_x(tokens.selection_inset)
-    .align(Align::Center)
-    .sense(Sense::CLICK)
-    .response()
+            cell.grow(1.0)
+                .shrink(1.0)
+                .min_width(0.0)
+                .height(tokens.selection_height.min(height))
+                .padding_x(tokens.item_padding)
+                .gap(tokens.icon_gap)
+                .align(Align::Center)
+                .corner(Corner::Radius(tokens.selection_radius));
+        })
+        .height(height)
+        .min_width(0.0)
+        .padding_x(tokens.selection_inset)
+        .align(Align::Center)
+        .sense(Sense::CLICK);
+    match tooltip {
+        Some(text) => row.tooltip(&text).response(),
+        None => row.response(),
+    }
 }
 
 /// A glyph in the row's icon column (`color`: Golden Gate's coloured icons, else secondary).
@@ -600,6 +629,7 @@ fn account(ui: &mut Ui<ScreenMsg>, a: &AccountRow) {
         selected: false,
         emphasized: true,
         badge: None,
+        tooltip: false,
     };
     let r = row_with(ui, ("row", 0), spec, None, |ui| glyph(ui, "chevron", Icon::CaretUpDown, None));
     if r.clicked() {
@@ -624,7 +654,7 @@ fn avatar(ui: &mut Ui<ScreenMsg>, a: &AccountRow) {
             ui.with_parent(node, |ui| {
                 ui.row("initials", |ui| {
                     ui.label(&a.initials)
-                        .text_role(TextRole::Caption1)
+                        .text_role(TextRole::Subheadline)
                         .emphasized()
                         .color(ColorRole::OnAccent);
                 })
