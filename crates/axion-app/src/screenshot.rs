@@ -10,7 +10,6 @@ use axion_ui::taffy::prelude::*;
 use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
-
 const MODE_BASE: u32 = 9400;
 /// The toolbar's buttons (for the capture aids of `--open`).
 pub(crate) const MODE_VISIBLE: ActionId = ActionId(9401);
@@ -575,7 +574,6 @@ fn button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, primary: bo
         w.set_paint(Paint::OnAccent);
     }
 }
-
 
 #[cfg(test)]
 mod tests {

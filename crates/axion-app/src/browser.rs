@@ -640,6 +640,8 @@ pub struct Browser {
     /// The shown scene's layer fingerprints (trace logging only).
     shown_layers: Vec<u64>,
     idle_redraw_at: Option<Instant>,
+    /// A kit widget (key path) that takes the keyboard once it is built (a sheet's search field).
+    kit_focus_after_build: Option<String>,
     /// Frames skipped as unchanged in a row (see `ui.idle_frames_before_slowing`).
     idle_skips: u32,
     /// Whether the pointer was hidden with the fullscreen player's controls at the last check.
@@ -1009,8 +1011,7 @@ impl Browser {
                 }
             };
         let passwords = Passwords::build(&mut ui, chrome.bar_node(), &vault_path, device_key, &account_name);
-        let history_sheet =
-            crate::list_sheet::ListSheet::build(&mut ui, crate::list_sheet::SheetKind::History);
+        let history_sheet = crate::list_sheet::ListSheet::new();
         let lock = PrivateLock::new();
         let mut favicons = Favicons::new(device.clone(), queue.clone(), Some(profile.join("favicons")));
         favicons.set_dark(dark);
@@ -1291,6 +1292,7 @@ impl Browser {
             overview_views: Default::default(),
             playlist_views: Default::default(),
             idle_redraw_at: None,
+            kit_focus_after_build: None,
             idle_skips: 0,
             player_pointer_hidden: false,
             frame_interval: frame_rate::display_interval(None),
@@ -1404,7 +1406,6 @@ impl Browser {
         if self.settings.is_open() {
             self.settings.resize(&mut self.ui, size);
         }
-        self.resize_list_sheets(size);
         self.onboarding.resize(&mut self.ui, &self.config, size);
         let view_size = self.view_size();
         let shown = self.display_view();
@@ -4093,11 +4094,6 @@ impl Browser {
                     self.onboarding_event(event);
                 }
                 event if self.start_event(&event) => {}
-                UiEvent::Clicked { action, .. } if self.history_sheet.owns_action(action) => {
-                    if let Some(click) = self.history_sheet.click(&self.ui, action, self.pointer) {
-                        self.list_sheet_click(crate::list_sheet::SheetKind::History, click);
-                    }
-                }
                 event if self.passwords.wants(&event) => {
                     let (ui, config, clipboard) = (&mut self.ui, &mut self.config, &mut self.clipboard);
                     let outcome = self.passwords.event(ui, config, clipboard, self.pointer, event);
@@ -6324,8 +6320,6 @@ impl Browser {
                     // The extension popup scrolled.
                 } else if self.pointer.is_some_and(|p| self.start_wheel(p, delta)) {
                     // The start page's top sites flipped a page.
-                } else if self.history_sheet.is_open() {
-                    self.history_sheet.scroll_by(&mut self.ui, &self.favicons, delta.y);
                 } else if self.passwords.is_open() {
                     self.passwords.scroll_by(&mut self.ui, delta.y);
                 } else if self.settings.is_open() {
@@ -6856,27 +6850,6 @@ impl Browser {
             && input::key(event) == Some(Key::Named("Escape".into()))
         {
             self.close_extension_popup();
-            return false;
-        }
-        if pressed
-            && self.any_list_sheet_open()
-            && !self.context_menus.is_open()
-            && input::key(event) == Some(Key::Named("Escape".into()))
-        {
-            let kind = crate::list_sheet::SheetKind::History;
-            // Escape leaves selection mode first, then closes the sheet.
-            if self.sheet(kind).is_selecting() {
-                self.end_sheet_selection(kind);
-            } else {
-                self.close_list_sheet(kind);
-            }
-            return false;
-        }
-        if pressed
-            && self.any_list_sheet_open()
-            && !self.context_menus.is_open()
-            && self.list_sheet_key(event)
-        {
             return false;
         }
         if pressed && self.passwords.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
@@ -9196,8 +9169,6 @@ mod tests {
                 SettingsAction::from_id(id).is_some(),
                 PlayerControl::from_id(id).is_some(),
                 crate::eye::owns(id),
-                id.0 >= crate::action_ids::HISTORY_SHEET
-                    && id.0 < crate::action_ids::HISTORY_SHEET + crate::list_sheet::SPAN,
                 crate::playlist_page::PageAction::owns(id),
             ];
             assert!(

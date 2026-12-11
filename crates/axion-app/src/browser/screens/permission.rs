@@ -134,7 +134,9 @@ pub(crate) fn register_images(b: &mut Browser) {
                 .sources
                 .iter()
                 .enumerate()
-                .filter_map(|(i, s)| s.image.as_ref().map(|(view, _)| (thumbnail_id(request, i), view.clone())))
+                .filter_map(|(i, s)| {
+                    s.image.as_ref().map(|(view, _)| (thumbnail_id(request, i), view.clone()))
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -243,7 +245,8 @@ fn prompt_content(ui: &mut Ui<ScreenMsg>, p: &Prompt) {
                 if kind == PermissionKind::ScreenAudio && screen {
                     continue;
                 }
-                let text = if kind == PermissionKind::ScreenShare && p.kinds.contains(&PermissionKind::ScreenAudio)
+                let text = if kind == PermissionKind::ScreenShare
+                    && p.kinds.contains(&PermissionKind::ScreenAudio)
                 {
                     tr("Share your screen and its sound")
                 } else {
@@ -273,7 +276,11 @@ fn prompt_content(ui: &mut Ui<ScreenMsg>, p: &Prompt) {
             note(ui, text);
         }
         if screen {
-            buttons(ui, "buttons", &[(tr("Don't Allow"), Choice::Block, false), (tr("Share"), Choice::Allow, true)]);
+            buttons(
+                ui,
+                "buttons",
+                &[(tr("Don't Allow"), Choice::Block, false), (tr("Share"), Choice::Allow, true)],
+            );
         } else if offers_visit(&p.kinds) {
             buttons(ui, "visit", &[(tr("Allow While Visiting"), Choice::AllowWhileVisiting, true)]);
             buttons(
@@ -282,7 +289,11 @@ fn prompt_content(ui: &mut Ui<ScreenMsg>, p: &Prompt) {
                 &[(tr("Don't Allow"), Choice::Block, false), (tr("Always Allow"), Choice::Allow, false)],
             );
         } else {
-            buttons(ui, "buttons", &[(tr("Don't Allow"), Choice::Block, false), (tr("Allow"), Choice::Allow, true)]);
+            buttons(
+                ui,
+                "buttons",
+                &[(tr("Don't Allow"), Choice::Block, false), (tr("Allow"), Choice::Allow, true)],
+            );
         }
     });
 }
@@ -305,16 +316,26 @@ fn picker_content(ui: &mut Ui<ScreenMsg>, p: &Prompt, picker: &PickerState) {
                     let selected = i == picker.selected;
                     let mut b = ui
                         .column(("card", i), |ui| {
-                            let mut t = ui.element("thumb").width(tw).height(th).corner(Corner::Radius(d.picker_thumb_radius));
+                            let mut t = ui
+                                .element("thumb")
+                                .width(tw)
+                                .height(th)
+                                .corner(Corner::Radius(d.picker_thumb_radius));
                             let n = t.node();
                             match source.image {
                                 Some(id) => t.ui().paint(n, PaintOp::Image { id, opacity: 1.0 }),
                                 None => {
-                                    t.ui().paint(n, PaintOp::Fill { color: ColorRole::Fill2.into(), inset: 0.0 });
+                                    t.ui().paint(
+                                        n,
+                                        PaintOp::Fill { color: ColorRole::Fill2.into(), inset: 0.0 },
+                                    );
                                     let icon = if source.screen { Icon::Screen } else { Icon::Globe };
                                     let size = d.prompt_glyph;
                                     let ink = ColorRole::SecondaryLabel.into();
-                                    t.ui().paint(n, PaintOp::Icon { icon, weight: Weight::Regular, size, color: ink });
+                                    t.ui().paint(
+                                        n,
+                                        PaintOp::Icon { icon, weight: Weight::Regular, size, color: ink },
+                                    );
                                 }
                             }
                             drop(t);
@@ -360,7 +381,8 @@ fn picker_content(ui: &mut Ui<ScreenMsg>, p: &Prompt, picker: &PickerState) {
 fn capture_content(ui: &mut Ui<ScreenMsg>, host: &str, capture: Capture) {
     let d = ui.theme().theme.controls.dialogs.clone();
     content(ui, d.prompt_width, |ui| {
-        let (icon, color) = capture_icon(capture).unwrap_or((Icon::Microphone, crate::permission_prompt::MICROPHONE_COLOR));
+        let (icon, color) =
+            capture_icon(capture).unwrap_or((Icon::Microphone, crate::permission_prompt::MICROPHONE_COLOR));
         head(ui, icon, Ink::Rgba(axion_kit::rgba(color)), host, tr("is recording:"));
         let mut rows = 0;
         ui.list("kinds", |ui| {
@@ -369,7 +391,9 @@ fn capture_content(ui: &mut Ui<ScreenMsg>, host: &str, capture: Capture) {
                     PermissionKind::Microphone => {
                         (capture.microphone, tr("Microphone"), crate::permission_prompt::MICROPHONE_COLOR)
                     }
-                    PermissionKind::Camera => (capture.camera, tr("Camera"), crate::permission_prompt::CAMERA_COLOR),
+                    PermissionKind::Camera => {
+                        (capture.camera, tr("Camera"), crate::permission_prompt::CAMERA_COLOR)
+                    }
                     _ => (capture.screen, tr("Screen"), crate::permission_prompt::SCREEN_COLOR),
                 };
                 if !on {

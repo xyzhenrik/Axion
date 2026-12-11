@@ -17,12 +17,9 @@ impl Browser {
         if let Some(field) = self.ui.text_field_at(p) {
             return Some(MenuTarget::Field(field));
         }
-        // Sheets lie over everything: their rows, or nothing.
-        let sheet = &self.history_sheet;
-        if sheet.is_open() {
-            let i = sheet.row_at(&self.ui, p)?;
-            let url = sheet.item_url(i).unwrap_or_default().to_owned();
-            return Some(MenuTarget::Row { list: ListKind::History, index: i, url });
+        // The History sheet lies over everything (its rows' menus are the kit's).
+        if self.history_sheet.is_open() {
+            return None;
         }
         if self.settings.is_open() {
             return self.settings.setting_at(&self.ui, p).map(MenuTarget::Setting);
@@ -359,9 +356,8 @@ impl Browser {
         if let Some(kind) = sheet_kind {
             match verb {
                 Verb::Select => {
-                    let sheet = &mut self.history_sheet;
                     // A toggle of this one row.
-                    sheet.click_row(&mut self.ui, index, false);
+                    self.history_sheet.click_row(index, false);
                     return;
                 }
                 Verb::DeleteSelected => {

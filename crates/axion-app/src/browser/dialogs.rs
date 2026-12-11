@@ -14,8 +14,8 @@ use axion_i18n::tr_fmt;
 use super::screens::popovers::{Kind as PopoverKind, page_info};
 use super::*;
 use crate::dialogs::{
-    ButtonSpec, ChoiceSpec, DialogQueue, FieldSpec, FloodGuard, SheetAction, SheetView, Tone,
-    cut_message, origin_host,
+    ButtonSpec, ChoiceSpec, DialogQueue, FieldSpec, FloodGuard, SheetAction, SheetView, Tone, cut_message,
+    origin_host,
 };
 use crate::filechooser::{self, Chosen};
 use crate::interstitial::{HttpsState, certificate_texts};

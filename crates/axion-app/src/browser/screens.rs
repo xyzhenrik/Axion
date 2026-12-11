@@ -55,14 +55,15 @@
 //! - **Frames.** The kit builds only when input arrived, an animation runs, a timer is due, the
 //!   theme changed or a `State` changed; an unchanged kit adds no frames.
 
-pub(crate) mod downloads;
 pub(crate) mod dialogs;
+pub(crate) mod downloads;
+pub(crate) mod history;
 pub(crate) mod lock;
 pub(crate) mod menus;
-pub(crate) mod print;
-pub(crate) mod permission;
 pub(crate) mod overview;
+pub(crate) mod permission;
 pub(crate) mod popovers;
+pub(crate) mod print;
 mod sidebar;
 pub(crate) mod tab_bar;
 pub(crate) mod toolbar;
@@ -94,6 +95,7 @@ pub(crate) enum Msg {
     Downloads(downloads::Msg),
     Overview(overview::Msg),
     Menu(menus::Msg),
+    History(history::Msg),
     Lock(lock::Msg),
     Print(print::Msg),
     Dialog(dialogs::Msg),
@@ -127,6 +129,7 @@ pub(crate) struct View {
     pub popovers: popovers::State,
     pub downloads: downloads::State,
     pub menus: menus::State,
+    pub history: history::State,
     pub lock: lock::State,
     pub print: print::State,
     pub permission: permission::State,
@@ -150,6 +153,7 @@ impl View {
             popovers: popovers::state(b),
             downloads: downloads::state(b),
             menus: menus::state(b),
+            history: history::state(b),
             lock: lock::state(b),
             print: print::state(b),
             permission: permission::state(b),
@@ -175,6 +179,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     permission::view(ui, &view.permission, &view.window);
     print::view(ui, &view.print, &view.window);
     lock::view(ui, &mut view.lock, &view.window);
+    history::view(ui, &mut view.history, &view.window);
     // Last: menus open over everything, sheets included.
     menus::view(ui, &view.menus, &view.window);
 }
@@ -305,6 +310,7 @@ impl Browser {
             let query = view.overview.query.clone();
             self.dialog_after_kit(&view.dialog);
             self.lock_after_kit(&view.lock);
+            self.history_after_kit(&view.history);
             self.kit_view = Some(view);
             let typed = text != self.toolbar_ui.address;
             self.address_changed(text);
@@ -319,6 +325,7 @@ impl Browser {
             }
             self.kit_keys(keys);
             self.address_focus();
+            self.kit_focus_built();
             if !handled && !slid {
                 break;
             }
@@ -341,10 +348,21 @@ impl Browser {
             Msg::Popover(m) => self.popover_message(m),
             Msg::Downloads(m) => self.downloads_message(m),
             Msg::Menu(m) => self.menus_message(m),
+            Msg::History(m) => self.history_message(m),
             Msg::Lock(m) => self.lock_message(m),
             Msg::Print(m) => self.print_message(m),
             Msg::Permission(m) => self.permission_message(m),
             Msg::Dialog(m) => self.dialog_message(m),
+        }
+    }
+
+    /// Gives the keyboard to the widget that waited to be built (`kit_focus_after_build`).
+    fn kit_focus_built(&mut self) {
+        let Some(path) = &self.kit_focus_after_build else { return };
+        let key = Ui::<Msg>::key_for(path);
+        if self.kit.ui_ref().rect_of(key).is_some() {
+            self.kit.set_focus(Some(key));
+            self.kit_focus_after_build = None;
         }
     }
 
@@ -356,6 +374,9 @@ impl Browser {
                 continue;
             }
             if chord == escape() && self.overview_escape() {
+                continue;
+            }
+            if self.list_sheet_chord(&chord) {
                 continue;
             }
             if let Some(action) = self.keymap.action_for(&chord) {
@@ -437,6 +458,7 @@ impl Browser {
             || self.dialogs.is_open()
             || self.print_dialog.is_open()
             || self.lock_screen.is_alert_open()
+            || self.history_sheet.is_open()
     }
 
     /// Input method events go to a focused kit text input.
@@ -487,6 +509,10 @@ impl Browser {
             .chain(view.toolbar.address.rows.iter().filter(|r| r.favicon.is_some()).map(|r| r.url.clone()))
             .chain(self.tabs.active().map(|t| t.url.clone()))
             .chain(self.toolbar_ui.icon_override.clone().flatten())
+            .chain(view.history.lines.iter().filter_map(|(_, line)| match line {
+                history::Line::Row(row) => Some(row.url.clone()),
+                history::Line::Header { .. } => None,
+            }))
             .collect();
         if view.popovers.open.is_some() {
             popovers::register_images(self);
@@ -744,6 +770,7 @@ mod tests {
                 popovers: popovers::State::default(),
                 downloads: downloads::State::default(),
                 menus: menus::State::default(),
+                history: history::State::default(),
                 lock: lock::State::default(),
                 print: print::State::default(),
                 permission: permission::State::default(),

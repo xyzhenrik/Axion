@@ -43,30 +43,24 @@ impl Browser {
         self.close_popovers();
         self.close_downloads_popover();
         self.history_confirm = false;
-        let window = self.logical_size();
-        let config = self.config.clone();
-        let ui = &mut self.ui;
         match kind {
-            SheetKind::History => self.history_sheet.open(ui, &config, window),
+            SheetKind::History => self.history_sheet.open(&self.config),
         }
         self.refresh_sheet(kind, false);
-        if kind == SheetKind::History {
-            // Typing right away searches the history.
-            let field = self.history_sheet.search_field();
-            let events = self.ui.focus(field);
-            self.handle_ui_events(events);
-        } else if let Some(view) = self.active_view() {
+        // Typing right away searches the history.
+        if let Some(view) = self.active_view() {
             self.engine.set_focus(view, false);
         }
+        self.kit_focus_after_build = Some(format!("{}/body/search", super::screens::history::KEY));
+        self.kit.invalidate();
     }
 
     pub(super) fn close_list_sheet(&mut self, kind: SheetKind) {
-        let ui = &mut self.ui;
         match kind {
-            SheetKind::History => self.history_sheet.close(ui),
+            SheetKind::History => self.history_sheet.close(),
         }
-        let _ = self.ui.blur();
         self.context_menus.close();
+        self.kit.invalidate();
     }
 
     /// Fills the open sheet: History asks the worker thread (the answer arrives in
@@ -108,11 +102,9 @@ impl Browser {
         } else {
             tr_fmt!("No results for “{query}”", query = query)
         };
-        let started = Instant::now();
-        let favicons = &self.favicons;
         self.history_sheet.set_total_matching(total);
-        self.history_sheet.set_items(&mut self.ui, items, clear, &empty, favicons, self.list_keep_scroll);
-        tracing::debug!(ms = started.elapsed().as_secs_f32() * 1000.0, "history sheet built");
+        self.history_sheet.set_items(items, clear, &empty, self.list_keep_scroll);
+        self.kit.invalidate();
     }
 
     /// Refreshes whatever list shows history or downloads (the sheets, the sidebar panel).
@@ -138,8 +130,7 @@ impl Browser {
                 if let Some(worker) = &self.list_worker {
                     worker.send(crate::list_worker::Job::DeleteHistory(urls));
                 }
-                let favicons = &self.favicons;
-                self.history_sheet.remove_items(&mut self.ui, favicons, rows);
+                self.history_sheet.remove_items(rows);
                 // A reload that was already on its way would bring the rows back.
                 self.list_generation += 1;
                 self.bookmarks_changed = true;
@@ -211,9 +202,8 @@ impl Browser {
                     if let Some(worker) = &self.list_worker {
                         worker.send(crate::list_worker::Job::DeleteHistoryMatching { query, keep });
                     }
-                    let favicons = &self.favicons;
-                    self.history_sheet.remove_items(&mut self.ui, favicons, &rows);
-                    self.history_sheet.end_selection(&mut self.ui);
+                    self.history_sheet.remove_items(&rows);
+                    self.history_sheet.end_selection();
                     self.bookmarks_changed = true;
                     // Entries beyond the loaded rows are gone too: read the list again.
                     self.refresh_sheet(kind, true);
@@ -229,35 +219,29 @@ impl Browser {
         }
     }
 
-    pub(super) fn end_sheet_selection(&mut self, kind: SheetKind) {
-        match kind {
-            SheetKind::History => self.history_sheet.end_selection(&mut self.ui),
-        }
-    }
-
     /// Ctrl+A in the open sheet (test aid `sheet-select-all`).
     pub(super) fn sheet_select_all(&mut self) {
         if self.history_sheet.is_open() {
-            self.history_sheet.select_all(&mut self.ui);
+            self.history_sheet.select_all();
+            self.kit.invalidate();
         }
     }
 
-    /// Keys of the open sheet: Ctrl+A selects every row, Delete deletes the selection. While the
-    /// search field holds text they belong to it. Returns whether the key was used.
-    pub(super) fn list_sheet_key(&mut self, event: &winit::event::KeyEvent) -> bool {
-        let field = self.history_sheet.search_field();
-        let typing =
-            self.ui.focused() == Some(field) && self.ui.field_text(field).is_some_and(|t| !t.is_empty());
-        if typing {
+    /// Keys of the open sheet that no kit widget used (the search field keeps its own Ctrl+A
+    /// and Delete): Ctrl+A selects every row, Delete deletes the selection. Returns whether the
+    /// key was used.
+    pub(super) fn list_sheet_chord(&mut self, chord: &axion_config::Chord) -> bool {
+        if !self.history_sheet.is_open() {
             return false;
         }
-        match crate::input::key(event) {
-            Some(Key::Char('a')) if self.modifiers.ctrl && !self.modifiers.shift && !self.modifiers.alt => {
+        let m = chord.modifiers;
+        match &chord.key {
+            Key::Char(c) if c.eq_ignore_ascii_case(&'a') && m.ctrl && !m.shift && !m.alt => {
                 self.sheet_select_all();
                 true
             }
-            Some(Key::Named(name)) if name == "Delete" => {
-                let any = self.history_sheet.is_open() && self.history_sheet.selected_count() > 0;
+            Key::Named(name) if name == "Delete" => {
+                let any = self.history_sheet.selected_count() > 0;
                 if any {
                     self.delete_sheet_selection();
                 }
@@ -270,26 +254,23 @@ impl Browser {
     /// A click in a list sheet.
     pub(super) fn list_sheet_click(&mut self, kind: SheetKind, click: Click) {
         let (shift, ctrl) = (self.modifiers.shift, self.modifiers.ctrl);
-        let favicons = &self.favicons;
         let sheet = &mut self.history_sheet;
         match click {
             Click::Close => self.close_list_sheet(kind),
-            Click::Select => sheet.toggle_selecting(&mut self.ui),
-            Click::CancelSelection => sheet.end_selection(&mut self.ui),
-            Click::SelectAll => sheet.toggle_select_all(&mut self.ui),
+            Click::Select => sheet.toggle_selecting(),
+            Click::CancelSelection => sheet.end_selection(),
+            Click::SelectAll => sheet.toggle_select_all(),
             Click::DeleteSelected => self.delete_sheet_selection_of(kind),
-            Click::Check(i) => sheet.click_row(&mut self.ui, i, shift),
-            Click::Group(g) => sheet.toggle_group(&mut self.ui, favicons, g),
-            Click::GroupCheck(g) => sheet.click_group_check(&mut self.ui, g),
+            Click::Check(i) => sheet.click_row(i, shift),
+            Click::Group(g) => sheet.toggle_group(g),
+            Click::GroupCheck(g) => sheet.click_group_check(g),
             // In selection mode (or with Ctrl or Shift held) a click on a row selects it.
-            Click::Open(i) if sheet.is_selecting() || ctrl || shift => {
-                sheet.click_row(&mut self.ui, i, shift)
-            }
+            Click::Open(i) if sheet.is_selecting() || ctrl || shift => sheet.click_row(i, shift),
             Click::Clear => match kind {
                 // The first click asks, the second clears.
                 SheetKind::History if !self.history_confirm => {
                     self.history_confirm = true;
-                    self.history_sheet.set_clear_label(&mut self.ui, tr(CLEAR_HISTORY_CONFIRM));
+                    self.history_sheet.set_clear_label(tr(CLEAR_HISTORY_CONFIRM));
                 }
                 SheetKind::History => {
                     self.history_confirm = false;
@@ -308,16 +289,16 @@ impl Browser {
                 }
             },
             Click::Delete(i) => self.delete_sheet_rows(kind, &[i]),
-            // Only download rows had buttons.
-            Click::Button(..) => {}
         }
     }
 
     /// Every frame: the sheets' flow, the history search, what the worker read, icons that arrived.
     pub(super) fn update_list_sheets(&mut self) {
-        let pointer = self.pointer;
-        let favicons = &self.favicons;
-        let query = self.history_sheet.update(&mut self.ui, pointer, favicons);
+        let query = self.history_sheet.update();
+        if let Some(due) = self.history_sheet.search_due() {
+            // The window wakes when the typed query is due.
+            self.idle_redraw_at = Some(self.idle_redraw_at.map_or(due, |at| at.min(due)));
+        }
         if query.is_some() {
             self.history_confirm = false;
             self.refresh_sheet(SheetKind::History, false);
@@ -326,19 +307,6 @@ impl Browser {
         for done in done {
             let crate::list_worker::Done::Loaded { generation, items, total, took } = done;
             self.history_loaded(generation, items, total, took);
-        }
-        if self.config.downloads.show_site_icons || self.history_sheet.is_open() {
-            let favicons = &self.favicons;
-            if self.history_sheet.is_open() {
-                self.history_sheet.sync_icons(&mut self.ui, favicons);
-            }
-        }
-    }
-
-    /// The window changed size: the open sheets follow.
-    pub(super) fn resize_list_sheets(&mut self, size: Vec2) {
-        if self.history_sheet.is_open() {
-            self.history_sheet.resize(&mut self.ui, size);
         }
     }
 
@@ -427,45 +395,26 @@ impl Browser {
         self.refresh_lists();
     }
 
-    /// Test aid (`sheet-scroll:PX`): scrolls the open list sheet down by PX.
+    /// Test aid (`sheet-scroll:PX`): the pointer rests on the open sheet's list and the wheel
+    /// scrolls it by PX.
     pub(super) fn sheet_scroll_for_test(&mut self, px: &str) {
         let Ok(px) = px.trim().parse::<f32>() else { return };
-        if self.history_sheet.is_open() {
-            self.history_sheet.scroll_by(&mut self.ui, &self.favicons, -px);
-        }
+        let path =
+            format!("{}/body/scroll-{}", super::screens::history::KEY, self.history_sheet.scroll_epoch());
+        let key = axion_kit::Ui::<super::screens::Msg>::key_for(&path);
+        let Some(r) = self.kit.ui_ref().rect_of(key) else { return };
+        let p = Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        self.kit.pointer_moved(p, true);
+        self.kit.scroll(Some(Vec2::new(0.0, px)));
+        self.kit.invalidate();
     }
 
-    /// Test aid (`sheet-stats`): the open sheet's widget count and what a layout costs.
+    /// Test aid (`sheet-stats`): how many kit widgets there are and how many rows the open
+    /// sheet's list holds (the windowing keeps the first small however long the second is).
     pub(super) fn sheet_stats_for_test(&mut self) {
-        fn count(ui: &Ui, node: axion_ui::taffy::NodeId) -> usize {
-            1 + ui.children(node).into_iter().map(|c| count(ui, c)).sum::<usize>()
-        }
-        let total = count(&self.ui, self.ui.root());
-        // The cost of scrolling through the list: a wheel step, then the layout it makes.
-        let steps = 200;
-        let (mut sync, mut layout) = (Duration::ZERO, Duration::ZERO);
-        for _ in 0..steps {
-            let started = Instant::now();
-            self.history_sheet.scroll_by(&mut self.ui, &self.favicons, -37.0);
-            sync += started.elapsed();
-            let started = Instant::now();
-            self.ui.layout();
-            layout += started.elapsed();
-        }
-        let scroll_ms = (sync + layout).as_secs_f32() * 1000.0 / steps as f32;
-        let layout_ms = layout.as_secs_f32() * 1000.0 / steps as f32;
-        let (rows, built, scroll) =
-            (self.history_sheet.item_count(), self.history_sheet.built_count(), self.history_sheet.scroll());
-        self.history_sheet.scroll_to(&mut self.ui, &self.favicons, 0.0);
-        tracing::info!(
-            widgets = total,
-            rows,
-            built,
-            scroll,
-            scroll_step_ms = scroll_ms,
-            layout_step_ms = layout_ms,
-            "sheet stats"
-        );
+        let widgets = self.kit.ui_ref().key_paths().len();
+        let rows = self.history_sheet.item_count();
+        tracing::info!(widgets, rows, lines = self.history_sheet.line_count(), "sheet stats");
     }
 
     /// The node that carries `action` (a test aid's way to find a button without coordinates).

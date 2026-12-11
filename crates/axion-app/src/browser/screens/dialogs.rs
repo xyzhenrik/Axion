@@ -112,7 +112,8 @@ fn alert(ui: &mut Ui<ScreenMsg>, s: &mut State, view: &SheetView) {
 /// The text fields of `view`, editing `fields`.
 fn form_fields(ui: &mut Ui<ScreenMsg>, view: &SheetView, fields: &mut [String]) {
     for (i, (spec, text)) in view.fields.iter().zip(fields.iter_mut()).enumerate() {
-        let field = if spec.secret { ui.secure_field(("field", i), text) } else { ui.text_field(("field", i), text) };
+        let field =
+            if spec.secret { ui.secure_field(("field", i), text) } else { ui.text_field(("field", i), text) };
         field.placeholder(&spec.placeholder).on_submit(send(Msg::Primary)).fill_width();
     }
 }
@@ -172,12 +173,20 @@ fn sheet(ui: &mut Ui<ScreenMsg>, s: &mut State, view: &SheetView, window: &Windo
                             let ink = ColorRole::SecondaryLabel.into();
                             ui.paint(
                                 n,
-                                PaintOp::Icon { icon: Icon::Key, weight: Weight::Regular, size: glyph, color: ink },
+                                PaintOp::Icon {
+                                    icon: Icon::Key,
+                                    weight: Weight::Regular,
+                                    size: glyph,
+                                    color: ink,
+                                },
                             );
                             ui.column("text", |ui| {
                                 ui.label(&choice.title).shrink(1.0);
                                 if !choice.subtitle.is_empty() {
-                                    ui.label(&choice.subtitle).text_role(TextRole::Subheadline).secondary().shrink(1.0);
+                                    ui.label(&choice.subtitle)
+                                        .text_role(TextRole::Subheadline)
+                                        .secondary()
+                                        .shrink(1.0);
                                 }
                             })
                             .shrink(1.0);

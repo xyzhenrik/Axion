@@ -155,7 +155,8 @@ mod tests {
             button_colors: WindowButtonColors::from_config(&config.window),
         };
         let page = Frame::new(0.0, 52.0, 1000.0, 648.0);
-        let mut s = State { cover: Some((page, 0.0)), alert: true, account: "Ada".into(), ..State::default() };
+        let mut s =
+            State { cover: Some((page, 0.0)), alert: true, account: "Ada".into(), ..State::default() };
         for t in [0.0, 0.2, 0.5] {
             ui.frame(FrameInfo { viewport: [1000.0, 700.0], scale: 1.0, time: t }, |ui| {
                 cover(ui, &s, &w);

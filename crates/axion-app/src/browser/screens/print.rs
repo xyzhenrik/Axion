@@ -71,7 +71,10 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
                 let size = d.icon_size;
                 let n = ui.element("icon").width(size).height(size).shrink(0.0).node();
                 let ink = ColorRole::Accent.into();
-                ui.paint(n, PaintOp::Icon { icon: Icon::Download, weight: Weight::Regular, size, color: ink });
+                ui.paint(
+                    n,
+                    PaintOp::Icon { icon: Icon::Download, weight: Weight::Regular, size, color: ink },
+                );
                 ui.column("titles", |ui| {
                     ui.label(tr("Save as PDF")).text_role(TextRole::Headline);
                     ui.label(&page).text_role(TextRole::Subheadline).secondary().shrink(1.0);
