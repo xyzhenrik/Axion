@@ -6904,7 +6904,7 @@ impl Browser {
             WindowEvent::CursorLeft { .. } => {
                 // A held slider keeps following the pointer outside the window (the compositor
                 // grabs it, the button-up still arrives), so the pointer position stays.
-                if self.tab_drag.is_dragging() && self.drag_tab_out() {
+                if (self.tab_drag.is_dragging() || self.bar_drag.is_some()) && self.drag_tab_out() {
                     return Ok(true);
                 }
                 self.kit.pointer_left();
@@ -7033,6 +7033,16 @@ impl Browser {
         if self.drag_file_out(p) {
             return;
         }
+        // A tab bar tab dragged out of the window becomes a system drag.
+        if self.bar_drag.is_some() {
+            let margin = self.config.tabs.drag_out_distance.max(0.0);
+            let window = self.logical_size();
+            if (p.x < -margin || p.y < -margin || p.x > window.x + margin || p.y > window.y + margin)
+                && self.drag_tab_out()
+            {
+                return;
+            }
+        }
         let pressed_tab = self.tab_drag_tab();
         let tab = pressed_tab.and_then(|view| find_tab(&self.tabs, &self.parked, view).cloned());
         let (chrome, favicons) = (&self.chrome, &self.favicons);
@@ -7154,11 +7164,14 @@ impl Browser {
         if !tabs.drag_out_links && !new_window && !handoff_wanted {
             return false;
         }
-        let Some(item) = self.tab_drag.dragged() else { return false };
+        // A sidebar row's drag, or a tab bar tab's (a kit drag).
+        let Some(dragged) = self.tab_drag.dragged().map(|i| i.view).or(self.bar_drag.map(|d| d.view)) else {
+            return false;
+        };
         let Some((url, title)) =
-            find_tab(&self.tabs, &self.parked, item.view).map(|t| (t.url.clone(), t.title.clone()))
+            find_tab(&self.tabs, &self.parked, dragged).map(|t| (t.url.clone(), t.title.clone()))
         else {
-            tracing::info!(view = ?item.view, "tab drag out: the dragged tab is gone");
+            tracing::info!(view = ?dragged, "tab drag out: the dragged tab is gone");
             return false;
         };
         // Axion's own pages (home, about:blank) can still move to a new window; they just carry
@@ -7173,8 +7186,8 @@ impl Browser {
             return false;
         }
         let image =
-            if self.config.tabs.drag_out_image { self.drag_out_image(item.view, &url, &title) } else { None };
-        let handoff = self.start_handoff(item.view, new_window);
+            if self.config.tabs.drag_out_image { self.drag_out_image(dragged, &url, &title) } else { None };
+        let handoff = self.start_handoff(dragged, new_window);
         let Some(drag_out) = &mut self.drag_out else { return false };
         tracing::info!(%url, links, new_window, handoff = handoff.is_some(), "tab drag out: the pointer left the window, starting the system drag");
         if !drag_out.start(Payload::Tab(TabPayload { url: url.clone(), title, links, handoff }), image) {
@@ -7182,8 +7195,14 @@ impl Browser {
             self.drop_handoff("the system refused the drag");
             return false;
         }
-        self.dragged_out = Some((item.view, url));
+        self.dragged_out = Some((dragged, url));
         self.tab_drag.cancel(&mut self.ui);
+        if self.bar_drag.take().is_some() {
+            // The kit lets go of the press; its release is no drop (`bar_drag_out`).
+            self.bar_drag_out = Some(dragged);
+            let p = self.pointer.unwrap_or_default();
+            self.kit.button(axion_kit::PointerButton::Primary, false, p, false);
+        }
         self.tabs_changed = true;
         // The system has the pointer now: the button-up never reaches the window.
         self.pointer_captured_by_ui = false;
@@ -7347,8 +7366,18 @@ impl Browser {
         if pressed && button != winit::event::MouseButton::Left && self.secondary_click(button, p) {
             return;
         }
+        // A right click on the toolbar row's free space: its menu (Customize Toolbar, Show
+        // Hidden Buttons), as in Safari.
+        if pressed
+            && button == winit::event::MouseButton::Right
+            && !self.is_locked()
+            && self.chrome.kit_slot(&self.ui, crate::chrome::KitSlot::Toolbar).is_some_and(|s| s.contains(p))
+        {
+            self.open_registry_menu(crate::context_registry::Target::ToolbarBar, p);
+            return;
+        }
         // Free toolbar space: a drag moves the window, a double click maximizes it, a right
-        // click opens the system window menu (custom decorations).
+        // click elsewhere opens the system window menu (custom decorations).
         if pressed
             && matches!(button, winit::event::MouseButton::Left | winit::event::MouseButton::Right)
             && self.frame_press(button, p)
@@ -7665,6 +7694,15 @@ impl Browser {
             return false;
         }
         if pressed
+            && input::key(event) == Some(Key::Named("Escape".into()))
+            && let Some(drag) = self.bar_drag.take()
+        {
+            // The tab goes back; the kit's release that follows is no drop.
+            self.bar_drag_out = Some(drag.view);
+            self.tabs_changed = true;
+            return false;
+        }
+        if pressed
             && self.lock_screen.is_alert_open()
             && input::key(event) == Some(Key::Named("Escape".into()))
         {
@@ -7842,7 +7880,6 @@ impl Browser {
             return false;
         }
 
-
         if self.start_field_tab(event) || self.start_key(event) {
             return false;
         }
@@ -8008,10 +8045,7 @@ impl Browser {
             }
         }
         // Typing an address in F11 fullscreen (Ctrl+L): the bar comes to the field.
-        if self.address_editing()
-            && !self.chrome.fullscreen_revealed()
-            && self.fullscreen_reveal_wanted()
-        {
+        if self.address_editing() && !self.chrome.fullscreen_revealed() && self.fullscreen_reveal_wanted() {
             self.chrome.set_fullscreen_reveal(true);
         } else if self.chrome.fullscreen_revealed()
             && let Some(p) = self.pointer

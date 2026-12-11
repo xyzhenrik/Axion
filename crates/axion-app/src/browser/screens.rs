@@ -105,6 +105,8 @@ pub(crate) struct View {
     pub tab_bar: tab_bar::State,
     pub sidebar: sidebar::State,
     pub overview: overview::State,
+    /// `Favicons::generation`: the site icons the screens show changed.
+    pub icons: u64,
 }
 
 impl View {
@@ -119,6 +121,7 @@ impl View {
             tab_bar: tab_bar::state(b),
             sidebar: sidebar::state(b),
             overview: overview::state(b),
+            icons: b.favicons.generation(),
         }
     }
 }
@@ -262,6 +265,7 @@ impl Browser {
                 self.kit_message(msg);
             }
             self.kit_keys(keys);
+            self.address_focus();
             if !handled {
                 break;
             }
@@ -654,6 +658,7 @@ mod tests {
                 tab_bar: tab_bar::State::default(),
                 sidebar: sidebar::State::new(&self.chrome, &self.ui, &self.config),
                 overview: overview::State::default(),
+                icons: 0,
             }
         }
 

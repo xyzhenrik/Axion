@@ -28,8 +28,8 @@ use super::tab_bar;
 use super::{Browser, Msg as ScreenMsg, WindowView, area, window_buttons};
 use crate::chrome::{Chrome, KitSlot};
 use crate::context_registry::{Target as MenuTarget, ToolbarButton};
-use axion_engine::Engine as _;
 use crate::suggestions::Kind;
+use axion_engine::Engine as _;
 
 /// The address field's key (both layouts).
 pub(crate) const ADDRESS: &str = "toolbar/content/address";
@@ -59,8 +59,8 @@ pub(crate) enum Msg {
     NewTabGroup,
     /// The tab group menu: shows this group's tabs (unfolds it, selects its first tab).
     ShowTabGroup(u32),
-    /// A right click on a toolbar button (or the toolbar's free space: `None`) at this point.
-    ButtonMenu(Option<ToolbarButton>, [f32; 2]),
+    /// A right click on a toolbar button at this point ("Hide Button").
+    ButtonMenu(ToolbarButton, [f32; 2]),
     /// A right click on the network indicator.
     NetworkMenu([f32; 2]),
     /// A right click on the idle address field: the shown tab's menu.
@@ -407,85 +407,82 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
     let plan = s.plan(slot.size.x, centre);
     let m = s.metrics;
     area(ui, "toolbar", slot, Some(slot.size.x), |ui| {
-        let free = ui
-            .row("content", |ui| {
-                // ---- left ----
-                if s.lights {
-                    if m.lights_lead > 0.0 {
-                        ui.element("lights-lead").width(m.lights_lead).height(0.0);
+        // Free space is the window's: a press there moves it (`Chrome::is_drag_region`).
+        ui.row("content", |ui| {
+            // ---- left ----
+            if s.lights {
+                if m.lights_lead > 0.0 {
+                    ui.element("lights-lead").width(m.lights_lead).height(0.0);
+                }
+                window_buttons(ui, window);
+                ui.element("lights-gap").width(m.lights_margin).height(0.0);
+            } else {
+                ui.element("lead").width(m.inset).height(0.0);
+            }
+            if s.sidebar_toggle {
+                sidebar_group(ui, s);
+                ui.element("sidebar-gap").width(m.gap).height(0.0);
+            }
+            if s.back {
+                ui.glass_group("nav", |ui| {
+                    ui.toolbar_button("back", Icon::ChevronLeft)
+                        .enabled(s.can_go_back)
+                        .tooltip(tr("Back"))
+                        .on_click(ScreenMsg::Run(Action::Back));
+                    if s.forward {
+                        ui.toolbar_button("forward", Icon::ChevronRight)
+                            .enabled(s.can_go_forward)
+                            .tooltip(tr("Forward"))
+                            .on_click(ScreenMsg::Run(Action::Forward));
                     }
-                    window_buttons(ui, window);
-                    ui.element("lights-gap").width(m.lights_margin).height(0.0);
+                    if s.home {
+                        let r = ui.toolbar_button("home", Icon::House).tooltip(tr("Home")).response();
+                        button_events(ui, &r, ToolbarButton::Home, Msg::Home);
+                    }
+                })
+                .dividers();
+                ui.element("nav-gap").width(m.gap).height(0.0);
+            }
+            if !s.bare {
+                let ink = if s.shield_active {
+                    Ink::Rgba(shield_green())
                 } else {
-                    ui.element("lead").width(m.inset).height(0.0);
+                    ColorRole::SecondaryLabel.into()
+                };
+                ui.toolbar_button("shields", Icon::Shield)
+                    .ink(ink)
+                    .tooltip(tr("Shields"))
+                    .on_click(ScreenMsg::Toolbar(Msg::Shields));
+            }
+            // ---- the field (or the compact tabs) ----
+            let before = (plan.field_x - plan.left).max(0.0) + if s.bare { 0.0 } else { m.gap };
+            ui.element("field-lead").width(before).height(0.0);
+            if !s.bare {
+                if s.compact {
+                    tab_bar::compact(ui, tabs, &mut s.address, plan.field_x, plan.field_w);
+                } else {
+                    address(ui, &mut s.address, plan.field_w, None);
                 }
-                if s.sidebar_toggle {
-                    sidebar_group(ui, s);
-                    ui.element("sidebar-gap").width(m.gap).height(0.0);
-                }
-                if s.back {
-                    ui.glass_group("nav", |ui| {
-                        ui.toolbar_button("back", Icon::ChevronLeft)
-                            .enabled(s.can_go_back)
-                            .tooltip(tr("Back"))
-                            .on_click(ScreenMsg::Run(Action::Back));
-                        if s.forward {
-                            ui.toolbar_button("forward", Icon::ChevronRight)
-                                .enabled(s.can_go_forward)
-                                .tooltip(tr("Forward"))
-                                .on_click(ScreenMsg::Run(Action::Forward));
-                        }
-                        if s.home {
-                            let r = ui.toolbar_button("home", Icon::House).tooltip(tr("Home")).response();
-                            button_events(ui, &r, ToolbarButton::Home, Msg::Home);
-                        }
-                    })
-                    .dividers();
-                    ui.element("nav-gap").width(m.gap).height(0.0);
-                }
-                if !s.bare {
-                    let ink = if s.shield_active { Ink::Rgba(shield_green()) } else { ColorRole::SecondaryLabel.into() };
-                    ui.toolbar_button("shields", Icon::Shield)
-                        .ink(ink)
-                        .tooltip(tr("Shields"))
-                        .on_click(ScreenMsg::Toolbar(Msg::Shields));
-                }
-                // ---- the field (or the compact tabs) ----
-                let before = (plan.field_x - plan.left).max(0.0) + if s.bare { 0.0 } else { m.gap };
-                ui.element("field-lead").width(before).height(0.0);
-                if !s.bare {
-                    if s.compact {
-                        tab_bar::compact(ui, tabs, &mut s.address, plan.field_w);
-                    } else {
-                        address(ui, &mut s.address, plan.field_w, None);
-                    }
-                }
-                ui.spacer();
-                // ---- right ----
-                if s.extensions && !plan.overflow.extensions && !s.bare {
-                    let r = ui
-                        .toolbar_button("extensions", Icon::PuzzlePiece)
-                        .tooltip(tr("Extensions"))
-                        .response();
-                    button_events(ui, &r, ToolbarButton::Extensions, Msg::Extensions);
-                    ui.element("extensions-gap").width(m.gap).height(0.0);
-                }
-                if plan.right_cells > 0 {
-                    ui.glass_group("actions", |ui| right_capsule(ui, s, plan.overflow));
-                }
-                if plan.overflow.any() && !s.bare {
-                    ui.element("overflow-gap").width(m.gap).height(0.0);
-                    overflow_menu(ui, s, plan.overflow);
-                }
-                ui.element("trail").width(m.inset).height(0.0);
-            })
-            .width(slot.size.x)
-            .height(slot.size.y)
-            .sense(Sense::CLICK)
-            .response();
-        if let Some(p) = free.context_click() {
-            ui.send(ScreenMsg::Toolbar(Msg::ButtonMenu(None, p)));
-        }
+            }
+            ui.spacer();
+            // ---- right ----
+            if s.extensions && !plan.overflow.extensions && !s.bare {
+                let r =
+                    ui.toolbar_button("extensions", Icon::PuzzlePiece).tooltip(tr("Extensions")).response();
+                button_events(ui, &r, ToolbarButton::Extensions, Msg::Extensions);
+                ui.element("extensions-gap").width(m.gap).height(0.0);
+            }
+            if plan.right_cells > 0 {
+                ui.glass_group("actions", |ui| right_capsule(ui, s, plan.overflow));
+            }
+            if plan.overflow.any() && !s.bare {
+                ui.element("overflow-gap").width(m.gap).height(0.0);
+                overflow_menu(ui, s, plan.overflow);
+            }
+            ui.element("trail").width(m.inset).height(0.0);
+        })
+        .width(slot.size.x)
+        .height(slot.size.y);
     });
 }
 
@@ -502,7 +499,8 @@ fn sidebar_group(ui: &mut Ui<ScreenMsg>, s: &State) {
             .tooltip(tr("Show Sidebar"))
             .on_click(ScreenMsg::Run(Action::ToggleSidebar));
         if !s.bare {
-            chevron = Some(ui.toolbar_button("groups", Icon::ChevronDown).tooltip(tr("Tab Groups")).response());
+            chevron =
+                Some(ui.toolbar_button("groups", Icon::ChevronDown).tooltip(tr("Tab Groups")).response());
         }
     });
     let Some(chevron) = chevron else { return };
@@ -513,7 +511,9 @@ fn sidebar_group(ui: &mut Ui<ScreenMsg>, s: &State) {
             m.item(&g.name).on_click(ScreenMsg::Toolbar(Msg::ShowTabGroup(g.id)));
         }
         m.separator();
-        m.item(tr("New Tab Group with This Tab")).enabled(s.can_group).on_click(ScreenMsg::Toolbar(Msg::NewTabGroup));
+        m.item(tr("New Tab Group with This Tab"))
+            .enabled(s.can_group)
+            .on_click(ScreenMsg::Toolbar(Msg::NewTabGroup));
         m.item(tr("New Window")).on_click(ScreenMsg::Run(Action::NewWindow));
     });
 }
@@ -542,7 +542,7 @@ fn right_capsule(ui: &mut Ui<ScreenMsg>, s: &State, overflow: Overflow) {
                 ui.send(ScreenMsg::Run(Action::NewTab));
             }
             if let Some(p) = r.context_click() {
-                ui.send(ScreenMsg::Toolbar(Msg::ButtonMenu(Some(ToolbarButton::NewTab), p)));
+                ui.send(ScreenMsg::Toolbar(Msg::ButtonMenu(ToolbarButton::NewTab, p)));
             }
         }
     }
@@ -573,12 +573,12 @@ fn button_events(ui: &mut Ui<ScreenMsg>, r: &axion_kit::Response, button: Toolba
         ui.send(ScreenMsg::Toolbar(msg));
     }
     if let Some(p) = r.context_click() {
-        ui.send(ScreenMsg::Toolbar(Msg::ButtonMenu(Some(button), p)));
+        ui.send(ScreenMsg::Toolbar(Msg::ButtonMenu(button, p)));
     }
 }
 
-/// The Smart Search field, `width` wide (compact: the selected tab, with its close button
-/// built by `close`).
+/// The Smart Search field, `width` wide (compact: the selected tab, `favicon` before its
+/// domain).
 pub(crate) fn address(ui: &mut Ui<ScreenMsg>, a: &mut Address, width: f32, favicon: Option<u64>) {
     let rows = a.rows.clone();
     let selected = a.selected;
@@ -596,8 +596,13 @@ pub(crate) fn address(ui: &mut Ui<ScreenMsg>, a: &mut Address, width: f32, favic
         .on_stop(ScreenMsg::Toolbar(Msg::ReloadOrStop))
         .on_translate(ScreenMsg::Toolbar(Msg::Translate))
         .trailing(move |ui| indicators.build(ui))
-        .suggestions(move |ui| suggestion_rows(ui, &rows, selected))
         .width(width);
+    // The panel only while there is something to suggest.
+    let field = if rows.is_empty() {
+        field
+    } else {
+        field.suggestions(move |ui| suggestion_rows(ui, &rows, selected))
+    };
     let field = if a.not_secure { field.not_secure(tr("Not Secure")) } else { field };
     let r = field.response();
     if r.focused {
@@ -667,8 +672,11 @@ impl Indicators {
             n += 1;
         }
         if let Some(saved) = self.playlist {
-            let (icon, ink) =
-                if saved { (Icon::Playlist, ColorRole::Accent) } else { (Icon::PlaylistAdd, ColorRole::Label) };
+            let (icon, ink) = if saved {
+                (Icon::Playlist, ColorRole::Accent)
+            } else {
+                (Icon::PlaylistAdd, ColorRole::Label)
+            };
             ui.toolbar_button("playlist", icon)
                 .ink(ink)
                 .tooltip(tr("Add to Playlist"))
@@ -722,14 +730,24 @@ fn suggestion_rows(ui: &mut Ui<ScreenMsg>, rows: &[Row], selected: Option<usize>
                     (None, None) => {}
                 }
                 let title = if row.title.is_empty() { row.url.as_str() } else { row.title.as_str() };
-                ui.label(title).color(if on { ColorRole::OnAccent } else { ColorRole::Label }).shrink(1.0);
-                if row.kind != Kind::Search && !row.title.is_empty() {
-                    let host = axion_kit::controls::address_field::display_host(&row.url).to_owned();
-                    ui.label(&format!("— {host}"))
-                        .text_role(TextRole::Footnote)
-                        .color(if on { ColorRole::OnAccent } else { ColorRole::SecondaryLabel })
-                        .shrink(1.0);
-                }
+                let host = (row.kind != Kind::Search && !row.title.is_empty())
+                    .then(|| axion_kit::controls::address_field::display_host(&row.url).to_owned());
+                // One line, clipped where the panel ends.
+                ui.row("text", |ui| {
+                    ui.label(title)
+                        .color(if on { ColorRole::OnAccent } else { ColorRole::Label })
+                        .shrink(0.0);
+                    if let Some(host) = &host {
+                        ui.label(&format!("— {host}"))
+                            .text_role(TextRole::Footnote)
+                            .color(if on { ColorRole::OnAccent } else { ColorRole::SecondaryLabel })
+                            .shrink(0.0);
+                    }
+                })
+                .gap(8.0)
+                .shrink(1.0)
+                .min_width(0.0)
+                .clip();
             })
             .height(28.0)
             .gap(8.0)
@@ -795,8 +813,7 @@ impl Browser {
                 self.tabs_changed = true;
             }
             Msg::ButtonMenu(button, p) => {
-                let target = button.map_or(MenuTarget::ToolbarBar, MenuTarget::Toolbar);
-                self.open_registry_menu(target, Vec2::new(p[0], p[1]));
+                self.open_registry_menu(MenuTarget::Toolbar(button), Vec2::new(p[0], p[1]));
             }
             Msg::NetworkMenu(p) => self.open_registry_menu(MenuTarget::Network, Vec2::new(p[0], p[1])),
             Msg::AddressMenu => {
@@ -834,7 +851,12 @@ impl Browser {
         self.kit_frame_of(ADDRESS).unwrap_or_else(|| {
             let w = self.logical_size().x;
             let width = self.config.layout.address_max_width.min(w);
-            Frame::new((w - width) / 2.0, self.config.layout.capsule_top, width, self.config.layout.capsule_height)
+            Frame::new(
+                (w - width) / 2.0,
+                self.config.layout.capsule_top,
+                width,
+                self.config.layout.capsule_height,
+            )
         })
     }
 
@@ -923,6 +945,8 @@ impl Browser {
     }
 
     /// After a kit frame: whether the field's editing started or ended, what was typed.
+    /// Call before the frame's messages (Return reads the text); [`Browser::address_focus`]
+    /// after them (it ends editing, which hides the suggestions Return may have chosen).
     pub(crate) fn address_changed(&mut self, text: String) {
         let editing = self.kit.ui_ref().focused() == Some(Self::address_key());
         if editing && !self.toolbar_ui.editing {
@@ -944,6 +968,11 @@ impl Browser {
                 self.autocomplete_address();
             }
         }
+    }
+
+    /// After a kit frame's messages: editing ended when the field lost the focus.
+    pub(crate) fn address_focus(&mut self) {
+        let editing = self.kit.ui_ref().focused() == Some(Self::address_key());
         if !editing && self.toolbar_ui.editing {
             self.address_editing_ended();
         }
@@ -968,7 +997,9 @@ impl Browser {
     /// ↑/↓ in the field: moves the suggestions' highlight. Returns whether it used the key.
     pub(crate) fn address_key_pressed(&mut self, chord: &axion_config::Chord) -> bool {
         let axion_config::Key::Named(name) = &chord.key else { return false };
-        if !self.address_editing() || !(name == "Up" || name == "Down") || chord.modifiers != Default::default()
+        if !self.address_editing()
+            || !(name == "Up" || name == "Down")
+            || chord.modifiers != Default::default()
         {
             return false;
         }
@@ -1123,6 +1154,46 @@ mod tests {
         assert!(plan.field_x >= plan.left && plan.field_x + plan.field_w <= plan.right + 0.01, "{plan:?}");
         // Wide windows keep everything.
         assert!(!s.plan(1000.0, 500.0).overflow.any());
+    }
+
+    /// ↑/↓ in the edited address field are not the field's: they reach the browser, which
+    /// moves the suggestions' highlight (`Browser::address_key_pressed`); typing stays the
+    /// field's.
+    #[test]
+    fn up_and_down_leave_the_field_for_the_suggestions() {
+        use axion_kit::{FrameInfo, InputEvent, KitTheme};
+        let mut ui: Ui<ScreenMsg> =
+            Ui::new(KitTheme::from_config(&Config::default(), axion_config::Scheme::Light));
+        let mut a = Address {
+            url: "https://example.com/".into(),
+            rows: vec![Row {
+                kind: Kind::Search,
+                title: "x".into(),
+                url: "https://s/?q=x".into(),
+                favicon: None,
+            }],
+            ..Address::default()
+        };
+        let build = |ui: &mut Ui<ScreenMsg>, a: &mut Address| {
+            ui.row("toolbar", |ui| {
+                ui.row("content", |ui| address(ui, a, 600.0, None));
+            });
+        };
+        let info = |t: f32| FrameInfo { viewport: [1000.0, 300.0], scale: 1.0, time: t };
+        ui.frame(info(0.0), |ui| build(ui, &mut a));
+        ui.set_focus(Some(Ui::<ScreenMsg>::key_for(ADDRESS)));
+        ui.frame(info(0.1), |ui| build(ui, &mut a));
+        assert_eq!(a.text, a.url, "editing starts with the page's address");
+        let _ = ui.drain_unhandled_keys().count();
+        for (key, pressed) in [("Down", true), ("Down", false)] {
+            ui.push_input(InputEvent::Key { chord: key.parse().expect("chord"), pressed });
+        }
+        ui.push_input(InputEvent::Text("a".into()));
+        ui.frame(info(0.2), |ui| build(ui, &mut a));
+        let keys: Vec<_> = ui.drain_unhandled_keys().collect();
+        assert_eq!(keys, vec!["Down".parse::<axion_config::Chord>().expect("chord")]);
+        assert_eq!(a.text, "a", "typing replaced the selected address");
+        assert!(ui.key_path(Ui::<ScreenMsg>::key_for("toolbar/content/address/suggestions")).is_some());
     }
 
     #[test]

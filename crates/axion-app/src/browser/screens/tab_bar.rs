@@ -43,7 +43,12 @@ pub(crate) enum Msg {
     ToggleGroup(u32),
     GroupMenu(u32, Frame),
     /// A tab is dragged: how far from where it was pressed, and where it would drop.
-    Drag { view: ViewId, dx: f32, target: (usize, Option<u32>), released: bool },
+    Drag {
+        view: ViewId,
+        dx: f32,
+        target: (usize, Option<u32>),
+        released: bool,
+    },
     /// The pointer left the strip: closed tabs' widths are free again.
     ReleaseHold,
 }
@@ -217,11 +222,10 @@ pub(crate) fn separate_widths(
 pub(crate) fn compact_widths(m: &Metrics, room: f32, others: usize, editing: bool) -> (f32, f32, usize) {
     let wanted = if editing { m.compact_editing } else { m.compact_active };
     if others == 0 {
-        return (room.min(wanted.max(room)), 0.0, 0);
+        return (room.max(0.0), 0.0, 0);
     }
     let floor = if m.always_titles { m.min } else { m.icon };
-    // The selected tab leaves the others at least one icon each, as far as it can.
-    let active = wanted.min(room - floor * others as f32).max(wanted.min(room * 0.6)).min(room);
+    let active = wanted.min(room).max(0.0);
     let rest = (room - active).max(0.0);
     let each = (rest / others as f32).min(m.compact_max);
     if each >= floor {
@@ -246,17 +250,18 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
         let offset = ui.state(track_key).map_or(0.0, |st| st.slots[0]);
         let max_offset = (w.total + chips_w - room).max(0.0);
         let offset = offset.clamp(0.0, max_offset);
-        let mut track = ui.element("track").height(track_h).grow(1.0).corner(Corner::Capsule).sense(Sense::SCROLL);
+        let mut track =
+            ui.element("track").height(track_h).grow(1.0).corner(Corner::Capsule).sense(Sense::SCROLL);
         let node = track.node();
         let fill = Ink::Role(ColorRole::Label, t.track_fill);
         track.ui().paint(node, PaintOp::Fill { color: fill, inset: 0.0 });
         let track = track.clip().children(|ui| {
-                ui.element("pad").width(t.pill_inset).height(0.0);
-                ui.row("tabs", |ui| tab_row(ui, s, w, pill_h, offset, slot))
-                    .height(pill_h)
-                    .scroll_offset([offset, 0.0])
-                    .animate_layout();
-            });
+            ui.element("pad").width(t.pill_inset).height(0.0);
+            ui.row("tabs", |ui| tab_row(ui, s, w, pill_h, offset, slot))
+                .height(pill_h)
+                .scroll_offset([offset, 0.0])
+                .animate_layout();
+        });
         let track = track.response();
         // Wheel and touchpad scroll the row sideways (a vertical wheel too).
         let delta = track.events.scroll[0] + track.events.scroll[1] * t.wheel_factor;
@@ -265,7 +270,8 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
             if let Some(st) = ui.state_mut(track_key) {
                 st.slots[0] = next;
             }
-            ui.invalidate();
+            let now = ui.time();
+            ui.request_wake(now);
         }
         // The selected tab comes into view when it changes.
         let active = s.tabs.iter().position(|t| t.active).map_or(-1.0, |i| i as f32);
@@ -275,10 +281,11 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
             st.slots[1] = active + 1.0;
             if let Some(x) = tab_x(s, w, chips_w, active as usize) {
                 let tab_w = if s.tabs[active as usize].pinned { w.pinned } else { w.tab };
-                let shown = st.slots[0].clamp(x + tab_w - room, x).clamp(0.0, max_offset);
+                let shown = st.slots[0].max(x + tab_w - room).min(x).clamp(0.0, max_offset);
                 if shown != st.slots[0] {
                     st.slots[0] = shown;
-                    ui.invalidate();
+                    let now = ui.time();
+                    ui.request_wake(now);
                 }
             }
         }
@@ -350,10 +357,12 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, pill_h: f32, offset: f3
         }
         // The dragged tab floats over the others at the pointer, its own size (no stretch).
         let x0 = tab_x(s, w, chips_w, i).unwrap_or(0.0);
-        let inset = ui.theme().theme.controls.tab_bar.track_inset_x + ui.theme().theme.controls.tab_bar.pill_inset;
+        let inset =
+            ui.theme().theme.controls.tab_bar.track_inset_x + ui.theme().theme.controls.tab_bar.pill_inset;
         let room = slot.size.x - 2.0 * inset;
         let width = if s.tabs[i].pinned { w.pinned } else { w.tab };
-        let x = (slot.origin.x + inset + x0 + d.dx - offset).clamp(slot.origin.x, slot.origin.x + inset + room);
+        let x =
+            (slot.origin.x + inset + x0 + d.dx - offset).clamp(slot.origin.x, slot.origin.x + inset + room);
         let y = slot.origin.y + (slot.size.y - pill_h) / 2.0;
         tab_widget(ui, s, &s.tabs[i], width, pill_h, w.titles, false, Some([x, y]), target);
     }
@@ -430,6 +439,9 @@ fn tab_widget(
     let mut b = ui
         .element(("tab", tab.view.0))
         .width(width)
+        .min_width(width)
+        .shrink(0.0)
+        .clip()
         .height(height)
         .sense(Sense::DRAG)
         .corner(Corner::Capsule)
@@ -470,10 +482,13 @@ fn tab_widget(
                 width: taffy::Dimension::length(t.separator_width),
                 height: taffy::Dimension::length(t.separator_height),
             };
-            ui.paint(sep, PaintOp::Fill { color: Ink::Role(ColorRole::Label, t.separator_opacity), inset: 0.0 });
+            ui.paint(
+                sep,
+                PaintOp::Fill { color: Ink::Role(ColorRole::Label, t.separator_opacity), inset: 0.0 },
+            );
         }
         if closable {
-            close_button(ui, tab, width, &t);
+            close_button(ui, tab, width, height, &t);
         }
         if let Some(id) = tab.favicon {
             let n = ui
@@ -488,15 +503,27 @@ fn tab_widget(
         }
         if titles && !tab.pinned {
             ui.element("gap").width(t.favicon_gap).height(0.0);
-            ui.label(&tab.title).text_role(axion_kit::TextRole::Subheadline).shrink(1.0);
+            // One line: the title keeps its width, its box clips it.
+            ui.element("title")
+                .shrink(1.0)
+                .min_width(0.0)
+                .clip()
+                .horizontal()
+                .align(axion_kit::Align::Center)
+                .children(|ui| drop(ui.label(&tab.title).shrink(0.0)));
         }
         if let Some(color) = tab.recording.filter(|_| !tab.pinned) {
             ui.element("rec-gap").width(t.favicon_gap).height(0.0);
-            let dot = ui.element("recording").width(0.5 * t.favicon_size).height(0.5 * t.favicon_size).circle().node();
+            let dot = ui
+                .element("recording")
+                .width(0.5 * t.favicon_size)
+                .height(0.5 * t.favicon_size)
+                .circle()
+                .node();
             ui.paint(dot, PaintOp::Fill { color: Ink::Rgba(color), inset: 0.0 });
         }
         if let Some(muted) = tab.audio.filter(|_| titles && !tab.pinned) {
-            speaker(ui, tab, muted, &t);
+            speaker(ui, tab, muted, height, &t);
         }
         if let Some(color) = tab.group_color {
             let marker = ui.element("group").capsule().node();
@@ -544,7 +571,7 @@ fn tab_events(
 }
 
 /// The hover close button at a tab's left edge.
-fn close_button(ui: &mut Ui<ScreenMsg>, tab: &Tab, width: f32, t: &axion_config::TabBar) {
+fn close_button(ui: &mut Ui<ScreenMsg>, tab: &Tab, width: f32, height: f32, t: &axion_config::TabBar) {
     let mut b = ui.element("close").width(t.close_size).height(t.close_size).circle().sense(Sense::CLICK);
     let node = b.node();
     let look = interaction(b.ui(), node);
@@ -553,7 +580,7 @@ fn close_button(ui: &mut Ui<ScreenMsg>, tab: &Tab, width: f32, t: &axion_config:
         let st = ui.style_mut(node);
         st.position = taffy::Position::Absolute;
         st.inset.left = taffy::LengthPercentageAuto::length(t.padding_x);
-        st.inset.top = taffy::LengthPercentageAuto::auto();
+        st.inset.top = taffy::LengthPercentageAuto::length(0.5 * (height - t.close_size));
         if look.hover > 0.0 {
             let a = 0.1 * look.hover;
             ui.paint(node, PaintOp::Fill { color: Ink::Role(ColorRole::Label, a), inset: 0.0 });
@@ -571,12 +598,16 @@ fn close_button(ui: &mut Ui<ScreenMsg>, tab: &Tab, width: f32, t: &axion_config:
     let r = b.tooltip(tr("Close Tab")).response();
     if r.clicked() {
         let others = ui.modifiers().alt;
-        ui.send(ScreenMsg::TabBar(if others { Msg::CloseOthers(tab.view) } else { Msg::Close(tab.view, width) }));
+        ui.send(ScreenMsg::TabBar(if others {
+            Msg::CloseOthers(tab.view)
+        } else {
+            Msg::Close(tab.view, width)
+        }));
     }
 }
 
 /// The speaker at a playing tab's right edge: a click mutes or unmutes.
-fn speaker(ui: &mut Ui<ScreenMsg>, tab: &Tab, muted: bool, t: &axion_config::TabBar) {
+fn speaker(ui: &mut Ui<ScreenMsg>, tab: &Tab, muted: bool, height: f32, t: &axion_config::TabBar) {
     let icon = if muted { Icon::SpeakerX } else { Icon::SpeakerHigh };
     let mut b = ui.element("speaker").width(t.close_size).height(t.close_size).circle().sense(Sense::CLICK);
     let node = b.node();
@@ -585,10 +616,16 @@ fn speaker(ui: &mut Ui<ScreenMsg>, tab: &Tab, muted: bool, t: &axion_config::Tab
         let st = ui.style_mut(node);
         st.position = taffy::Position::Absolute;
         st.inset.right = taffy::LengthPercentageAuto::length(t.padding_x);
+        st.inset.top = taffy::LengthPercentageAuto::length(0.5 * (height - t.close_size));
         let color = if muted { ColorRole::SecondaryLabel } else { ColorRole::Accent };
         ui.paint(
             node,
-            PaintOp::Icon { icon, weight: axion_kit::Weight::Regular, size: t.speaker_size, color: color.into() },
+            PaintOp::Icon {
+                icon,
+                weight: axion_kit::Weight::Regular,
+                size: t.speaker_size,
+                color: color.into(),
+            },
         );
     }
     let r = b.tooltip(if muted { tr("Unmute Tab") } else { tr("Mute Tab") }).response();
@@ -601,7 +638,7 @@ fn speaker(ui: &mut Ui<ScreenMsg>, tab: &Tab, muted: bool, t: &axion_config::Tab
 /// field (`toolbar::address`), the others share the rest (a window of them around the selected
 /// one when they don't all fit). Children of the toolbar's content row, so the field keeps
 /// its key.
-pub(crate) fn compact(ui: &mut Ui<ScreenMsg>, s: &State, address: &mut Address, width: f32) {
+pub(crate) fn compact(ui: &mut Ui<ScreenMsg>, s: &State, address: &mut Address, x: f32, width: f32) {
     let t = ui.theme().theme.controls.tab_bar.clone();
     let height = ui.theme().layout.capsule_height - 2.0 * t.pill_inset;
     let active = s.tabs.iter().position(|t| t.active);
@@ -610,7 +647,8 @@ pub(crate) fn compact(ui: &mut Ui<ScreenMsg>, s: &State, address: &mut Address, 
         return;
     };
     let others = s.tabs.len() - 1;
-    let (active_w, each, fit) = compact_widths(&s.metrics, width - t.compact_gap * others as f32, others, s.editing);
+    let (active_w, each, fit) =
+        compact_widths(&s.metrics, width - t.compact_gap * others as f32, others, s.editing);
     let titles = s.metrics.always_titles || each >= s.metrics.min;
     // The window of tabs shown around the selected one.
     let before_all = active;
@@ -622,14 +660,15 @@ pub(crate) fn compact(ui: &mut Ui<ScreenMsg>, s: &State, address: &mut Address, 
     let last = active + after;
     // The recessed track behind them.
     let capsule = ui.theme().layout.capsule_height;
+    let row_height = ui.theme().layout.bar_height;
     let track = ui.element("tabs-track").capsule().node();
     {
         let st = ui.style_mut(track);
         st.position = taffy::Position::Absolute;
-        st.size = taffy::Size {
-            width: taffy::Dimension::length(width),
-            height: taffy::Dimension::length(capsule),
-        };
+        st.inset.left = taffy::LengthPercentageAuto::length(x);
+        st.inset.top = taffy::LengthPercentageAuto::length(0.5 * (row_height - capsule));
+        st.size =
+            taffy::Size { width: taffy::Dimension::length(width), height: taffy::Dimension::length(capsule) };
     }
     ui.paint(track, PaintOp::Fill { color: Ink::Role(ColorRole::Label, t.track_fill), inset: 0.0 });
     let quiet_before = quiet_neighbours(ui, s, "toolbar/content/tabs-before");
@@ -771,5 +810,71 @@ impl Browser {
                 Some(SidebarRow { view: tab.view, frame, index: i, group: tab.group })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn metrics() -> Metrics {
+        super::metrics(&Config::default())
+    }
+
+    /// Safari: the tabs share the whole strip equally, drop their titles below the minimum
+    /// and scroll past the icon width (3, 12 and 40 tabs in a 1400 pt strip).
+    #[test]
+    fn tabs_share_the_strip_then_lose_titles_then_scroll() {
+        let m = metrics();
+        let room = 1380.0;
+        let three = separate_widths(&m, room, 3, 0, 28.0, None);
+        assert_eq!((three.tab, three.titles, three.total), (460.0, true, room));
+        let twelve = separate_widths(&m, room, 12, 0, 28.0, None);
+        assert!(twelve.titles && (twelve.tab - 115.0).abs() < 0.01, "{twelve:?}");
+        let forty = separate_widths(&m, room, 40, 0, 28.0, None);
+        assert!(!forty.titles, "icons only");
+        assert_eq!(forty.tab, m.icon, "never narrower than an icon");
+        assert!(forty.total > room, "the row scrolls");
+        // Always show titles: the row scrolls at the minimum instead.
+        let titled = separate_widths(&Metrics { always_titles: true, ..m }, room, 40, 0, 28.0, None);
+        assert!(titled.titles && titled.tab == m.min);
+    }
+
+    #[test]
+    fn pinned_tabs_are_squares_and_the_rest_share() {
+        let m = metrics();
+        let w = separate_widths(&m, 1000.0, 4, 2, 28.0, None);
+        assert_eq!(w.pinned, 28.0);
+        assert_eq!(w.tab, (1000.0 - 56.0) / 4.0);
+        // A configured pinned width wins.
+        let w = separate_widths(&Metrics { pinned: 40.0, ..m }, 1000.0, 4, 2, 28.0, None);
+        assert_eq!(w.pinned, 40.0);
+    }
+
+    #[test]
+    fn a_held_width_never_grows_the_tabs() {
+        let m = metrics();
+        let w = separate_widths(&m, 1000.0, 4, 0, 28.0, Some(200.0));
+        assert_eq!(w.tab, 200.0, "held after a close");
+        let w = separate_widths(&m, 1000.0, 8, 0, 28.0, Some(200.0));
+        assert_eq!(w.tab, 125.0, "shrinks as usual when there is less room");
+    }
+
+    /// Compact: the selected tab (the address) is wider and grows while edited; the others
+    /// share the rest, and only a window of them shows when they don't fit.
+    #[test]
+    fn compact_selected_tab_is_wider_and_grows_while_editing() {
+        let m = metrics();
+        let (active, each, fit) = compact_widths(&m, 1000.0, 4, false);
+        assert_eq!(active, m.compact_active);
+        assert_eq!((each, fit), ((1000.0 - active) / 4.0, 4));
+        let (editing, each_editing, _) = compact_widths(&m, 1000.0, 4, true);
+        assert_eq!(editing, m.compact_editing);
+        assert!(each_editing < each);
+        let (_, each, fit) = compact_widths(&m, 1000.0, 39, false);
+        assert_eq!(each, m.icon);
+        assert!(fit < 39 && fit as f32 * m.icon <= 1000.0 - m.compact_active, "{fit}");
+        // Alone: the whole row.
+        assert_eq!(compact_widths(&m, 700.0, 0, false), (700.0, 0.0, 0));
     }
 }

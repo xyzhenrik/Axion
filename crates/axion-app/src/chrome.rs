@@ -12,9 +12,7 @@ use axion_compositor::{Icon, IconWeight, Rect as Frame};
 use axion_config::{Action, Color, Config, SidebarMode, TabBarStyle};
 use axion_i18n::{tr, tr_n};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{
-    ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget,
-};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 use axion_engine::ViewId;
@@ -1785,7 +1783,8 @@ impl Chrome {
         let bar_left = if self.docked { self.docked_sidebar_width(config).max(0.0) } else { 0.0 };
         let mut bar_style = ui.style(self.bar);
         self.bar_top = 0.0;
-        bar_style.inset = Rect { left: length(bar_left), right: length(0.0), top: length(0.0), bottom: auto() };
+        bar_style.inset =
+            Rect { left: length(bar_left), right: length(0.0), top: length(0.0), bottom: auto() };
         bar_style.display = if self.page_fullscreen { Display::None } else { Display::Flex };
         ui.set_style(self.bar, bar_style);
 
@@ -2290,7 +2289,6 @@ impl Chrome {
         }
         None
     }
-
 }
 
 /// One tab in a sidebar list: the active one is a thin capsule with a small close button
@@ -2717,69 +2715,6 @@ mod tests {
     use axion_ui::{UiEvent, UiInput};
 
     #[test]
-    fn address_centres_on_the_window_with_uneven_groups() {
-        let width = |(l, r): (f32, f32), left: f32, right: f32| right - left - l - r;
-        let centre = |(l, _): (f32, f32), left: f32, w: f32| left + l + w / 2.0;
-        // Left-heavy and right-heavy groups (spans of different edges).
-        for (left, right) in [(200.0, 1200.0), (100.0, 1250.0), (300.0, 900.0)] {
-            let m = centred_margins(left, right, 700.0, 680.0);
-            let w = width(m, left, right);
-            assert!((centre(m, left, w) - 700.0).abs() < 1e-3, "{left} {right}");
-            assert!(w <= 680.0 + 1e-3);
-            assert!(w <= 2.0 * (700.0 - left).min(right - 700.0) + 1e-3);
-        }
-        // Narrow window: shrinks symmetrically, still centred.
-        let m = centred_margins(220.0, 560.0, 400.0, 680.0);
-        let w = width(m, 220.0, 560.0);
-        assert!((w - 320.0).abs() < 1e-3 && (centre(m, 220.0, w) - 400.0).abs() < 1e-3);
-        // Docked sidebar open: the centre stays on the window, the field shrinks.
-        let m = centred_margins(380.0, 1300.0, 700.0, 680.0);
-        let w = width(m, 380.0, 1300.0);
-        assert!((w - 640.0).abs() < 1e-3 && (centre(m, 380.0, w) - 700.0).abs() < 1e-3);
-        // Hidden buttons: the full maximum, centred.
-        let m = centred_margins(0.0, 1400.0, 700.0, 680.0);
-        assert!((width(m, 0.0, 1400.0) - 680.0).abs() < 1e-3);
-        // A wide group on the right (controls on the right) limits the width.
-        let m = centred_margins(150.0, 900.0, 700.0, 680.0);
-        assert!((width(m, 150.0, 900.0) - 400.0).abs() < 1e-3);
-        // No room at all: collapses, never negative.
-        let m = centred_margins(800.0, 900.0, 700.0, 680.0);
-        assert!(m.0 >= 0.0 && m.1 >= 0.0);
-    }
-
-    #[test]
-    fn tabs_share_the_width_equally() {
-        // Few tabs: each at the preferred width (left-aligned, not stretched).
-        assert_eq!(equal_tab_width(1000.0, 2, 4.0, 220.0, 72.0), 220.0);
-        // Many: they shrink equally to fill the row …
-        let w = equal_tab_width(1000.0, 8, 4.0, 220.0, 72.0);
-        assert!((w * 8.0 + 7.0 * 4.0 - 1000.0).abs() < 0.01, "{w}");
-        // … down to the floor.
-        assert_eq!(equal_tab_width(1000.0, 40, 4.0, 220.0, 72.0), 72.0);
-        assert_eq!(equal_tab_width(1000.0, 0, 4.0, 220.0, 72.0), 220.0);
-    }
-
-    #[test]
-    fn distribution_keeps_pinned_square_and_flexible_equal() {
-        // Two pinned (36 px) and three unpinned tabs in a roomy row: preferred width, pinned fixed.
-        let s = distribute_tab_widths(2000.0, 2, 3, 4.0, 220.0, 36.0, 36.0);
-        assert_eq!(s, TabSizes { flexible: 220.0, pinned: 36.0 });
-        // Tight: the unpinned ones shrink together to fill what the pinned ones leave.
-        let s = distribute_tab_widths(500.0, 2, 4, 4.0, 220.0, 36.0, 36.0);
-        let left = 500.0 - 2.0 * (36.0 + 4.0);
-        assert!((s.flexible * 4.0 + 3.0 * 4.0 - left).abs() < 0.01, "{s:?}");
-        assert_eq!(s.pinned, 36.0);
-        // Never under the icon-only floor.
-        assert_eq!(distribute_tab_widths(100.0, 1, 11, 4.0, 220.0, 36.0, 36.0).flexible, 36.0);
-        // The active tab is not in the count: one fewer flexible tab means wider ones.
-        let with = distribute_tab_widths(600.0, 0, 5, 4.0, 220.0, 36.0, 36.0).flexible;
-        let without = distribute_tab_widths(600.0, 0, 4, 4.0, 220.0, 36.0, 36.0).flexible;
-        assert!(without > with);
-        // No unpinned tabs at all: nothing to size.
-        assert_eq!(distribute_tab_widths(600.0, 3, 0, 4.0, 220.0, 36.0, 36.0).flexible, 220.0);
-    }
-
-    #[test]
     fn bookmarks_overflow_behind_the_chevron() {
         let widths = [100.0, 100.0, 100.0];
         assert_eq!(bookmarks_that_fit(&widths, 2.0, 304.0, 26.0), 3);
@@ -2856,33 +2791,26 @@ mod tests {
         )));
     }
 
-    /// Regression: leaving the locked private view must bring the whole toolbar back (the lock
-    /// hid back, share, new tab and downloads, and nothing showed them again).
+    /// Regression: leaving the locked private view must bring the whole toolbar back (the kit
+    /// shows the page buttons, the address and the tabs again).
     #[test]
     fn unlocking_restores_the_toolbar() {
-        // The capsule belongs to the compact tab bar, which is no longer the default.
-        let mut config = Config::default();
-        config.layout.tab_bar = TabBarStyle::Compact;
+        let config = Config::default();
         let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
         let mut chrome = Chrome::build(&mut ui, &config);
         let window = Vec2::new(1400.0, 900.0);
-        chrome.set_download_indicator(&mut ui, true, Some(0.5));
         for round in 0..2 {
             chrome.apply_layout(&mut ui, &config, window);
-            let all = [chrome.share, chrome.new_tab, chrome.downloads];
-            assert!(all.iter().all(|&n| ui.is_visible(n)), "round {round}: normal toolbar");
-            assert!(chrome.kit_bar().back && chrome.kit_bar().forward);
+            let kit = chrome.kit_bar();
+            assert!(kit.back && kit.forward && !kit.bare, "round {round}: normal toolbar");
             chrome.set_locked(&mut ui, &config, true);
-            assert!(!chrome.kit_bar().back && !chrome.kit_bar().forward, "locked: no back or forward");
-            assert!(all.iter().all(|&n| !ui.is_visible(n)), "round {round}: locked toolbar");
-            assert!(!ui.is_visible(chrome.tab_capsule) && !ui.is_visible(chrome.address_slot));
-            assert!(!ui.is_visible(chrome.overview) && ui.is_visible(chrome.tab_count));
-            // A relayout while locked keeps it hidden.
+            let kit = chrome.kit_bar();
+            assert!(!kit.back && !kit.forward && kit.bare, "round {round}: locked toolbar");
+            // A relayout while locked keeps it bare.
             chrome.apply_layout(&mut ui, &config, window);
-            assert!(all.iter().all(|&n| !ui.is_visible(n)));
+            assert!(chrome.kit_bar().bare);
             chrome.set_locked(&mut ui, &config, false);
-            assert!(all.iter().all(|&n| ui.is_visible(n)), "round {round}: unlocked toolbar");
-            assert!(ui.is_visible(chrome.tab_capsule));
+            assert!(!chrome.kit_bar().bare && chrome.kit_bar().back, "round {round}: unlocked toolbar");
         }
     }
 
@@ -2980,44 +2908,6 @@ mod tests {
         }
     }
 
-    /// The separate tab row goes with one lone tab and comes back with a second tab, a
-    /// pinned or a grouped one; the page follows it; the key turns it off; and
-    /// Motion get there too.
-    /// "Hide Button" (`layout.hidden_toolbar_buttons`) takes the share, new tab, extensions and
-    /// downloads buttons out of the toolbar, and clearing the list brings them back.
-    #[test]
-    fn hidden_toolbar_buttons_leave_and_return() {
-        let mut config = Config::default();
-        let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
-        let mut chrome = Chrome::build(&mut ui, &config);
-        let window = Vec2::new(1400.0, 900.0);
-        chrome.set_download_indicator(&mut ui, true, None);
-        chrome.apply_layout(&mut ui, &config, window);
-        let buttons = [
-            ("share", chrome.share),
-            ("new_tab", chrome.new_tab),
-            ("extensions", chrome.extensions),
-            ("downloads", chrome.downloads),
-        ];
-        for (name, node) in buttons {
-            assert!(ui.is_visible(node), "{name} shown by default");
-        }
-        for (hidden, node) in buttons {
-            config.layout.hidden_toolbar_buttons = vec![hidden.to_owned()];
-            chrome.apply_layout(&mut ui, &config, window);
-            for (name, other) in buttons {
-                assert_eq!(ui.is_visible(other), name != hidden, "{name} with {hidden} hidden");
-            }
-            // The indicator's updates never bring a hidden button back.
-            chrome.set_download_indicator(&mut ui, true, Some(0.5));
-            chrome.set_extensions_button(&mut ui, true);
-            assert!(!ui.is_visible(node), "{hidden} stays hidden");
-        }
-        config.layout.hidden_toolbar_buttons.clear();
-        chrome.apply_layout(&mut ui, &config, window);
-        assert!(buttons.iter().all(|&(_, node)| ui.is_visible(node)));
-    }
-
     #[test]
     fn the_tab_row_hides_with_a_lone_tab() {
         let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
@@ -3069,7 +2959,7 @@ mod tests {
             let alone = chrome.page_rect(&config, window);
             let gained = alone.size.y - with_row.size.y;
             assert!(
-                (gained - (TAB_STRIP_HEIGHT + TAB_STRIP_GAP)).abs() < 0.01
+                (gained - config.controls.tab_bar.strip_height).abs() < 0.01
                     && alone.origin.y < with_row.origin.y,
                 "{case}: the page gained the row's room ({gained})"
             );
@@ -3106,136 +2996,6 @@ mod tests {
         true
     }
 
-    /// Regression: after switching the tab bar live (Settings > Appearance), typing into the
-    /// address showed nothing: the separate bar's field was hidden again by the compact
-    /// segment's fit logic right after the click into it.
-    #[test]
-    fn address_field_shows_while_editing_in_every_tab_bar() {
-        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
-        let favicons = Favicons::new(device, queue, None);
-        let window = Vec2::new(1400.0, 900.0);
-        for count in [1, 3] {
-            for start in [TabBarStyle::Compact, TabBarStyle::Separate] {
-                let mut config = Config::default();
-                config.layout.tab_bar = start;
-                let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
-                ui.set_viewport(window, 1.0);
-                let mut chrome = Chrome::build(&mut ui, &config);
-                let mut tabs = Tabs::default();
-                for i in 0..count {
-                    tabs.insert(Tab::new(ViewId(i), &format!("https://t{i}.example")), i == 0);
-                }
-                let other = Tabs::default();
-                let other_style =
-                    if start == TabBarStyle::Compact { TabBarStyle::Separate } else { TabBarStyle::Compact };
-                for (step, style) in [start, other_style, start].into_iter().enumerate() {
-                    let case = format!("{count} tabs, {start:?} start, step {step} ({style:?})");
-                    config.layout.tab_bar = style;
-                    // What a settings change does: relayout, then the tabs again.
-                    chrome.apply_layout(&mut ui, &config, window);
-                    chrome.sync_tabs(&mut ui, &tabs, &other, &favicons);
-                    let settle = |chrome: &mut Chrome, ui: &mut Ui| {
-                        for _ in 0..3 {
-                            ui.layout();
-                            chrome.update(ui);
-                        }
-                        ui.layout();
-                    };
-                    settle(&mut chrome, &mut ui);
-                    let _ = chrome.set_editing(&mut ui, true);
-                    settle(&mut chrome, &mut ui);
-                    assert_eq!(ui.focused(), Some(chrome.address_field), "{case}: focus");
-                    assert!(shown(&ui, chrome.address_field), "{case}: field shown");
-                    assert!(!ui.is_visible(chrome.address_label), "{case}: label hidden");
-                    let field = ui.frame(chrome.address_field);
-                    let segment = ui.frame(chrome.address);
-                    assert!(field.size.x > 40.0 && field.size.y > 0.0, "{case}: field {field:?}");
-                    assert!(
-                        field.origin.x >= segment.origin.x - 0.5
-                            && field.origin.x + field.size.x <= segment.origin.x + segment.size.x + 0.5,
-                        "{case}: field {field:?} outside its segment {segment:?}"
-                    );
-                    let _ = chrome.set_editing(&mut ui, false);
-                    settle(&mut chrome, &mut ui);
-                    assert!(!ui.is_visible(chrome.address_field), "{case}: field hidden after editing");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn compact_tabs_are_equal_including_the_open_one() {
-        // Three tabs (the open one among them) in 900 px: all the same width.
-        let s = distribute_compact_widths(900.0, 0, 2, 4.0, f32::INFINITY, 36.0, 36.0, None);
-        assert_eq!(s.active, s.others);
-        assert!((3.0 * s.active + 8.0 - 900.0).abs() < 0.01);
-        // A cap applies to all of them.
-        let s = distribute_compact_widths(900.0, 0, 2, 4.0, 220.0, 36.0, 36.0, None);
-        assert_eq!((s.active, s.others), (220.0, 220.0));
-        // Many tabs bottom out at the floor, the open one too.
-        let s = distribute_compact_widths(300.0, 0, 11, 4.0, f32::INFINITY, 36.0, 36.0, None);
-        assert_eq!((s.active, s.others), (36.0, 36.0));
-        // Pinned tabs keep their square and take their share of the span.
-        let s = distribute_compact_widths(600.0, 2, 3, 4.0, f32::INFINITY, 36.0, 36.0, None);
-        assert_eq!(s.pinned, 36.0);
-        assert!((s.active * 4.0 + 3.0 * 4.0 + 2.0 * 40.0 - 600.0).abs() < 0.01);
-        // A lone tab fills the span.
-        assert_eq!(
-            distribute_compact_widths(700.0, 0, 0, 4.0, f32::INFINITY, 36.0, 36.0, None).active,
-            700.0
-        );
-    }
-
-    #[test]
-    fn editing_expands_the_open_tab_and_shrinks_the_others_equally() {
-        let rest = distribute_compact_widths(900.0, 0, 4, 4.0, f32::INFINITY, 36.0, 36.0, None);
-        let s = distribute_compact_widths(900.0, 0, 4, 4.0, f32::INFINITY, 36.0, 36.0, Some(480.0));
-        assert_eq!(s.active, 480.0);
-        assert!(s.others < rest.others);
-        // Everything still adds up to the span.
-        assert!((s.active + 4.0 * s.others + 4.0 * 4.0 - 900.0).abs() < 0.01);
-        // Never narrower than at rest (few tabs: the resting width already exceeds it).
-        let s = distribute_compact_widths(900.0, 0, 1, 4.0, f32::INFINITY, 36.0, 36.0, Some(480.0));
-        assert_eq!(s.active, s.others.max(s.active));
-        assert!(s.active >= 480.0);
-        let alone = distribute_compact_widths(900.0, 0, 0, 4.0, f32::INFINITY, 36.0, 36.0, Some(480.0));
-        assert_eq!(alone.active, 900.0);
-    }
-
-    #[test]
-    fn editing_width_is_clamped_to_the_span() {
-        // 12 tabs in 500 px: the others keep the icon floor, the open tab gets the rest.
-        let s = distribute_compact_widths(500.0, 0, 11, 4.0, f32::INFINITY, 36.0, 36.0, Some(480.0));
-        assert_eq!(s.others, 36.0);
-        assert!(s.active <= 500.0 - 11.0 * (36.0 + 4.0));
-        assert!(s.active >= 36.0);
-        // A huge wish never exceeds the span.
-        let s = distribute_compact_widths(400.0, 1, 2, 4.0, f32::INFINITY, 36.0, 36.0, Some(5000.0));
-        assert!(s.active + 2.0 * s.others + 3.0 * 4.0 + 36.0 <= 400.0 + 0.01);
-        // No room at all: nothing shrinks below the floor, the open tab keeps its resting width.
-        let s = distribute_compact_widths(100.0, 0, 11, 4.0, f32::INFINITY, 36.0, 36.0, Some(480.0));
-        assert_eq!((s.active, s.others), (36.0, 36.0));
-    }
-
-    #[test]
-    fn address_segment_drops_parts_from_the_right() {
-        assert_eq!(address_fit(500.0), AddressFit::ALL);
-        let at = |w| address_fit(w);
-        assert!(at(260.0).close && at(260.0).reload && !at(260.0).extras);
-        assert!(!at(150.0).close && at(150.0).shield && !at(150.0).reload && at(150.0).text);
-        assert!(!at(90.0).shield && at(90.0).text);
-        let icon = at(36.0);
-        assert!(!icon.text && !icon.shield && !icon.reload && !icon.close);
-        // Monotonic: a wider segment never shows less.
-        let mut last = 0;
-        for w in 20..600 {
-            let f = at(w as f32);
-            let n = [f.text, f.shield, f.reload, f.close, f.extras].iter().filter(|b| **b).count();
-            assert!(n >= last, "width {w}");
-            last = n;
-        }
-    }
-
     /// A chrome laid out in a 1400 x 900 window.
     fn laid_out_chrome(config: &Config, open: bool, fullscreen: bool) -> (Ui, Chrome) {
         let window = Vec2::new(1400.0, 900.0);
@@ -3256,7 +3016,7 @@ mod tests {
 
     /// Where the kit's window buttons go: in the toolbar while the sidebar is closed, in the
     /// sidebar's header while it is open; never with the desktop's frame or in fullscreen. The
-    /// toolbar's slot is as wide as the kit says and keeps the home group after it.
+    /// toolbar's slot spans the bar beside a docked sidebar; the tab bar's lies right under it.
     #[test]
     fn kit_slots_follow_the_layout() {
         use axion_config::WindowDecorations;
@@ -3281,16 +3041,17 @@ mod tests {
         let (kit, ..) = bar(&config, false, false);
         assert!(!kit.lights && !kit.sidebar_lights, "the desktop's frame");
 
-        // The slot takes the kit's width; the home group follows it.
+        // The toolbar slot spans the bar: the window's width with the sidebar closed, the rest
+        // beside the docked one; the strip (with tabs) starts at its bottom.
         config = Config::default();
-        config.layout.home_button = true;
-        let (mut ui, mut chrome) = laid_out_chrome(&config, false, false);
-        assert!(chrome.set_kit_slot_width(&mut ui, 150.0));
-        assert!(!chrome.set_kit_slot_width(&mut ui, 150.0), "unchanged");
-        ui.layout();
+        let (ui, chrome) = laid_out_chrome(&config, false, false);
         let slot = chrome.kit_slot(&ui, KitSlot::Toolbar).expect("toolbar slot");
-        assert_eq!(slot.size.x, 150.0);
-        assert!(ui.frame(chrome.nav).origin.x >= slot.origin.x + slot.size.x, "home after the slot");
+        assert_eq!((slot.origin.x, slot.size.x, slot.size.y), (0.0, 1400.0, config.layout.bar_height));
+        let (ui, chrome) = laid_out_chrome(&config, true, false);
+        let slot = chrome.kit_slot(&ui, KitSlot::Toolbar).expect("toolbar slot");
+        let sidebar = ui.frame(chrome.sidebar_node());
+        assert!((slot.origin.x - (sidebar.origin.x + sidebar.size.x)).abs() < 0.5, "{slot:?}");
+        assert!((slot.origin.x + slot.size.x - 1400.0).abs() < 0.5);
     }
 
     /// Free toolbar space moves the window; buttons, tabs and the address do not.
@@ -3299,16 +3060,14 @@ mod tests {
         let config = Config::default();
         let window = Vec2::new(1400.0, 900.0);
         let (ui, mut chrome) = laid_out_chrome(&config, true, false);
-        let centre = |n: NodeId| ui.frame(n).center();
         let page = chrome.page_rect(&config, window);
         assert!(chrome.is_drag_region(&ui, &config, Vec2::new(700.0, 2.0)), "the margin above the bar");
         assert!(!chrome.is_drag_region(&ui, &config, page.center()), "the page");
         assert!(!chrome.is_drag_region(&ui, &config, Vec2::new(700.0, -1.0)));
-        assert!(!chrome.is_drag_region(&ui, &config, centre(chrome.share)), "a button");
-        // The gap after the kit's slot does (the kit's buttons are routed before this check).
+        // The bar's slot is free space for the old UI: the kit's widgets in it take their
+        // presses before this check (`Browser::mouse_button`).
         let slot = chrome.kit_slot(&ui, KitSlot::Toolbar).expect("toolbar slot");
-        let gap = Vec2::new(slot.origin.x + slot.size.x + 2.0, slot.center().y);
-        assert!(chrome.is_drag_region(&ui, &config, gap), "between groups");
+        assert!(chrome.is_drag_region(&ui, &config, slot.center()), "the toolbar row");
         // The sidebar's header is free space; its rows are not.
         let header = ui.frame(chrome.sidebar_header);
         assert!(chrome.is_drag_region(&ui, &config, header.center() + Vec2::new(20.0, 0.0)));
