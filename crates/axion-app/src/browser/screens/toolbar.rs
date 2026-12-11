@@ -520,7 +520,9 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
                 } else {
                     ColorRole::SecondaryLabel.into()
                 };
-                ui.toolbar_button("shields", Icon::Shield)
+                // Half filled while Shields protect the page, an outline when they are off.
+                let icon = if s.shield_active { Icon::ShieldHalf } else { Icon::Shield };
+                ui.toolbar_button("shields", icon)
                     .ink(ink)
                     .tooltip(tr("Shields"))
                     .on_click(ScreenMsg::Toolbar(Msg::Shields));
@@ -530,7 +532,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
             ui.element("field-lead").width(before).height(0.0);
             if !s.bare {
                 if s.compact {
-                    tab_bar::compact(ui, tabs, &mut s.address, plan.field_x, plan.field_w);
+                    tab_bar::compact(ui, tabs, &mut s.address, plan.field_w);
                 } else {
                     address(ui, &mut s.address, plan.field_w, None);
                 }

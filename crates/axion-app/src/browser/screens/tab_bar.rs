@@ -1,11 +1,12 @@
 //! The tab bars on the kit (E2; design spec §4.3, safari-chrome §4–5).
 //!
 //! - **Separate** (the default): a strip under the toolbar (`Chrome::kit_slot(KitSlot::TabBar)`,
-//!   hidden with a lone tab): one recessed track across the whole width; the tabs share it
-//!   equally; the selected tab is a raised pill, the others sit on the track with a hairline
-//!   between neighbours. Favicon and title are centred as a group.
+//!   hidden with a lone tab) on the plain window background, no track: the tabs share the
+//!   width equally and are flat, a hairline between neighbours (gone next to the selected and
+//!   the hovered tab); only the selected tab is a glass pill (chrome level, a solid card in
+//!   Flat mode) inset in its cell. Favicon and title are centred as a group.
 //! - **Compact**: the tabs sit in the toolbar row ([`compact`], built by the toolbar), the
-//!   selected one *is* the address field and is wider (`layout.tab_width`, growing to
+//!   selected one *is* the address field (the glass element there) and is wider (`layout.tab_width`, growing to
 //!   `layout.compact_address_width` while edited).
 //!
 //! Both: the close button appears at a tab's left on hover (Alt-click closes the others; in
@@ -21,8 +22,8 @@ use axion_compositor::Rect as Frame;
 use axion_config::{Config, TabBarStyle};
 use axion_engine::ViewId;
 use axion_i18n::tr;
-use axion_kit::controls::common::interaction;
-use axion_kit::{ColorRole, Corner, Icon, Ink, PaintOp, Response, Sense, Ui};
+use axion_kit::controls::common::{glass_feedback, interaction};
+use axion_kit::{ColorRole, Corner, Icon, Ink, Level, PaintOp, Response, Sense, Ui};
 use axion_ui::taffy;
 
 use super::toolbar::{self, Address};
@@ -240,27 +241,21 @@ pub(crate) fn compact_widths(m: &Metrics, room: f32, others: usize, editing: boo
 pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
     let Some(slot) = s.slot else { return };
     let t = ui.theme().theme.controls.tab_bar.clone();
-    let track_h = t.track_height.min(slot.size.y);
-    let pill_h = track_h - 2.0 * t.pill_inset;
-    let room = (slot.size.x - 2.0 * t.track_inset_x - 2.0 * t.pill_inset).max(0.0);
+    let cell_h = t.tab_height.min(slot.size.y);
+    let room = (slot.size.x - 2.0 * t.inset_x).max(0.0);
     let chips_w = s.chips.len() as f32 * chip_width(ui, s);
     let pinned = s.tabs.iter().filter(|t| t.pinned).count();
-    let w = separate_widths(&s.metrics, room - chips_w, s.tabs.len() - pinned, pinned, pill_h, s.hold);
+    let w = separate_widths(&s.metrics, room - chips_w, s.tabs.len() - pinned, pinned, cell_h, s.hold);
     super::area(ui, "tabbar", slot, Some(slot.size.x), |ui| {
-        ui.element("lead").width(t.track_inset_x).height(0.0);
+        ui.element("lead").width(t.inset_x).height(0.0);
         let track_key = Ui::<ScreenMsg>::key_for("tabbar/track");
         let offset = ui.state(track_key).map_or(0.0, |st| st.slots[0]);
         let max_offset = (w.total + chips_w - room).max(0.0);
         let offset = offset.clamp(0.0, max_offset);
-        let mut track =
-            ui.element("track").height(track_h).grow(1.0).corner(Corner::Capsule).sense(Sense::SCROLL);
-        let node = track.node();
-        let fill = Ink::Role(ColorRole::Label, t.track_fill);
-        track.ui().paint(node, PaintOp::Fill { color: fill, inset: 0.0 });
+        let track = ui.element("track").height(cell_h).grow(1.0).sense(Sense::SCROLL);
         let track = track.clip().children(|ui| {
-            ui.element("pad").width(t.pill_inset).height(0.0);
-            ui.row("tabs", |ui| tab_row(ui, s, w, pill_h, offset, slot))
-                .height(pill_h)
+            ui.row("tabs", |ui| tab_row(ui, s, w, cell_h, offset, slot))
+                .height(cell_h)
                 .scroll_offset([offset, 0.0])
                 .animate_layout();
         });
@@ -294,7 +289,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
         if s.hold.is_some() && !track.hovered {
             ui.send(ScreenMsg::TabBar(Msg::ReleaseHold));
         }
-        ui.element("trail").width(t.track_inset_x).height(0.0);
+        ui.element("trail").width(t.inset_x).height(0.0);
     });
 }
 
@@ -320,7 +315,7 @@ fn chip_width(ui: &Ui<ScreenMsg>, s: &State) -> f32 {
 }
 
 /// The separate strip's tabs (and chips), with the dragged one floating at the pointer.
-fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, pill_h: f32, offset: f32, slot: Frame) {
+fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, cell_h: f32, offset: f32, slot: Frame) {
     let chip_w = chip_width(ui, s);
     let chips_w = chip_w * s.chips.len() as f32;
     let dragging = s.drag.and_then(|d| s.tabs.iter().position(|t| t.view == d.view).map(|i| (i, d)));
@@ -338,35 +333,34 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, pill_h: f32, offset: f3
     let neighbours_quiet = quiet_neighbours(ui, s, "tabbar/track/tabs");
     for (k, tab) in s.tabs.iter().enumerate() {
         for chip in s.chips.iter().filter(|c| c.before == k) {
-            group_chip(ui, chip, chip_w, pill_h);
+            group_chip(ui, chip, chip_w, cell_h);
         }
         if dragging.is_some_and(|(i, _)| i == k) {
             continue;
         }
         if let Some((i, _)) = dragging.filter(|_| gap_at == Some(shown)) {
             let gap_w = if s.tabs[i].pinned { w.pinned } else { w.tab };
-            ui.element("drop-gap").width(gap_w).height(pill_h);
+            ui.element("drop-gap").width(gap_w).height(cell_h);
         }
         let width = if tab.pinned { w.pinned } else { w.tab };
         let separator = k > 0 && neighbours_quiet.get(k).copied().unwrap_or(false);
-        tab_widget(ui, s, tab, width, pill_h, w.titles, separator, None, target);
+        tab_widget(ui, s, tab, width, cell_h, w.titles, separator, None, target);
         shown += 1;
     }
     if let Some((i, d)) = dragging {
         if gap_at.is_some_and(|g| g >= shown) {
             let gap_w = if s.tabs[i].pinned { w.pinned } else { w.tab };
-            ui.element("drop-gap").width(gap_w).height(pill_h);
+            ui.element("drop-gap").width(gap_w).height(cell_h);
         }
         // The dragged tab floats over the others at the pointer, its own size (no stretch).
         let x0 = tab_x(s, w, chips_w, i).unwrap_or(0.0);
-        let inset =
-            ui.theme().theme.controls.tab_bar.track_inset_x + ui.theme().theme.controls.tab_bar.pill_inset;
+        let inset = ui.theme().theme.controls.tab_bar.inset_x;
         let room = slot.size.x - 2.0 * inset;
         let width = if s.tabs[i].pinned { w.pinned } else { w.tab };
         let x =
             (slot.origin.x + inset + x0 + d.dx - offset).clamp(slot.origin.x, slot.origin.x + inset + room);
-        let y = slot.origin.y + (slot.size.y - pill_h) / 2.0;
-        tab_widget(ui, s, &s.tabs[i], width, pill_h, w.titles, false, Some([x, y]), target);
+        let y = slot.origin.y + (slot.size.y - cell_h) / 2.0;
+        tab_widget(ui, s, &s.tabs[i], width, cell_h, w.titles, false, Some([x, y]), target);
     }
 }
 
@@ -421,7 +415,7 @@ fn frame(r: &Response) -> Frame {
     Frame::new(r.rect.x, r.rect.y, r.rect.w, r.rect.h)
 }
 
-/// One tab: pill when selected, hover fill, close at the left on hover, favicon and title
+/// One tab: glass pill when selected, hover fill, close at the left on hover, favicon and title
 /// centred, speaker at the right; `at`: floating there (dragged).
 #[allow(clippy::too_many_arguments)]
 fn tab_widget(
@@ -437,16 +431,17 @@ fn tab_widget(
 ) {
     let t = ui.theme().theme.controls.tab_bar.clone();
     let hover_fill = ui.theme().theme.controls.toolbar.hover_fill;
-    let dark = ui.theme().theme.scheme == axion_config::Scheme::Dark;
+    // The cell (`width` x `height`) takes the pointer and carries the hairline; the face, inset
+    // in it, is what shows: glass when selected, a hover wash otherwise, flat at rest.
+    let face_w = (width - 2.0 * t.pill_inset).max(0.0);
+    let face_h = (height - 2.0 * t.pill_inset).max(0.0);
     let mut b = ui
         .element(("tab", tab.view.0))
         .width(width)
         .min_width(width)
         .shrink(0.0)
-        .clip()
         .height(height)
         .sense(Sense::DRAG)
-        .corner(Corner::Capsule)
         .horizontal()
         .align(axion_kit::Align::Center)
         .justify(axion_kit::Justify::Center);
@@ -456,22 +451,6 @@ fn tab_widget(
     let node = b.node();
     let look = interaction(b.ui(), node);
     let ui_ref = b.ui();
-    if tab.active {
-        let pill = if dark { ColorRole::Fill1 } else { ColorRole::ContentBackground };
-        let shadow = t.pill_shadow;
-        ui_ref.paint(
-            node,
-            PaintOp::Shadow {
-                offset_y: shadow.offset_y,
-                blur: shadow.blur,
-                color: Ink::Rgba([0.0, 0.0, 0.0, shadow.opacity]),
-            },
-        );
-        ui_ref.paint(node, PaintOp::Fill { color: pill.into(), inset: 0.0 });
-    } else if look.hover > 0.0 || at.is_some() {
-        let a = if at.is_some() { hover_fill } else { hover_fill * look.hover };
-        ui_ref.paint(node, PaintOp::Fill { color: Ink::Role(ColorRole::Label, a), inset: 0.0 });
-    }
     let closable = look.hovered && !tab.pinned && at.is_none() && titles;
     // A roomy tab centres its icon and title between room for the close button at either end.
     // A narrow one (they would reach that room) gives the room to the title, and on hover the
@@ -479,7 +458,7 @@ fn tab_widget(
     let labelled = titles && !tab.pinned;
     let roomy = labelled && {
         let title_w = ui_ref.measure_text(&tab.title, axion_kit::TextRole::Chrome, tab.active, None)[0];
-        t.favicon_size + t.favicon_gap + title_w <= width - 2.0 * (t.padding_x + t.close_size)
+        t.favicon_size + t.favicon_gap + title_w <= face_w - 2.0 * (t.padding_x + t.close_size)
     };
     let in_icon_place = closable && !roomy;
     let b = b.children(|ui| {
@@ -498,80 +477,106 @@ fn tab_widget(
                 PaintOp::Fill { color: Ink::Role(ColorRole::Label, t.separator_opacity), inset: 0.0 },
             );
         }
-        if closable {
-            let left = if roomy { t.padding_x } else { t.padding_x + 0.5 * (t.favicon_size - t.close_size) };
-            close_button(ui, tab, width, height, left, &t);
+        let mut face = ui
+            .element("face")
+            .width(face_w)
+            .min_width(face_w)
+            .shrink(0.0)
+            .height(face_h)
+            .clip()
+            .capsule()
+            .horizontal()
+            .align(axion_kit::Align::Center)
+            .justify(axion_kit::Justify::Center);
+        let face_node = face.node();
+        if tab.active {
+            face = face.glass(Level::CHROME);
+            glass_feedback(face.ui(), face_node, look);
+        } else if look.hover > 0.0 || at.is_some() {
+            let a = if at.is_some() { hover_fill } else { hover_fill * look.hover };
+            face.ui().paint(face_node, PaintOp::Fill { color: Ink::Role(ColorRole::Label, a), inset: 0.0 });
         }
-        // The icon and the gap after it keep their size (items shrink by default, which let a
-        // long title slide over the icon); only the title gives way.
-        if in_icon_place {
-            ui.element("favicon").width(t.favicon_size).height(t.favicon_size).shrink(0.0);
-        } else if let Some(id) = tab.favicon {
-            let n = ui
-                .element("favicon")
-                .width(t.favicon_size)
-                .height(t.favicon_size)
-                .shrink(0.0)
-                .corner(Corner::Radius(t.favicon_radius))
-                .node();
-            ui.paint(n, PaintOp::Image { id, opacity: 1.0 });
-        } else {
-            // The globe stands in for the site icon at its size.
-            let n = ui.element("favicon").width(t.favicon_size).height(t.favicon_size).shrink(0.0).node();
-            let color = ColorRole::SecondaryLabel.into();
-            let size = t.favicon_size;
-            ui.paint(n, PaintOp::Icon { icon: Icon::Globe, weight: axion_kit::Weight::Regular, size, color });
-        }
-        if titles && !tab.pinned {
-            ui.element("gap").width(t.favicon_gap).height(0.0).shrink(0.0);
-            // One line: the title keeps its width, its box clips it.
-            ui.element("title")
-                .shrink(1.0)
-                .min_width(0.0)
-                .clip()
-                .horizontal()
-                .align(axion_kit::Align::Center)
-                .children(|ui| title(ui, &tab.title));
-        }
-        if let Some(color) = tab.recording.filter(|_| !tab.pinned) {
-            ui.element("rec-gap").width(t.favicon_gap).height(0.0).shrink(0.0);
-            let dot = ui
-                .element("recording")
-                .width(0.5 * t.favicon_size)
-                .height(0.5 * t.favicon_size)
-                .shrink(0.0)
-                .circle()
-                .node();
-            ui.paint(dot, PaintOp::Fill { color: Ink::Rgba(color), inset: 0.0 });
-        }
-        if let Some(muted) = tab.audio.filter(|_| titles && !tab.pinned) {
-            speaker(ui, tab, muted, height, &t);
-        }
-        if let Some(color) = tab.group_color {
-            let marker = ui.element("group").capsule().node();
-            let st = ui.style_mut(marker);
-            st.position = taffy::Position::Absolute;
-            let mw = width * t.group_marker_share;
-            st.inset.left = taffy::LengthPercentageAuto::length(0.5 * (width - mw));
-            st.inset.bottom = taffy::LengthPercentageAuto::length(0.0);
-            st.size = taffy::Size {
-                width: taffy::Dimension::length(mw),
-                height: taffy::Dimension::length(t.group_marker_height),
-            };
-            ui.paint(marker, PaintOp::Fill { color: Ink::Rgba(color), inset: 0.0 });
+        let face = face.children(|ui| {
+            if closable {
+                let left =
+                    if roomy { t.padding_x } else { t.padding_x + 0.5 * (t.favicon_size - t.close_size) };
+                close_button(ui, tab, width, face_h, left, &t);
+            }
+            // The icon and the gap after it keep their size (items shrink by default, which let a
+            // long title slide over the icon); only the title gives way.
+            if in_icon_place {
+                ui.element("favicon").width(t.favicon_size).height(t.favicon_size).shrink(0.0);
+            } else if let Some(id) = tab.favicon {
+                let n = ui
+                    .element("favicon")
+                    .width(t.favicon_size)
+                    .height(t.favicon_size)
+                    .shrink(0.0)
+                    .corner(Corner::Radius(t.favicon_radius))
+                    .node();
+                ui.paint(n, PaintOp::Image { id, opacity: 1.0 });
+            } else {
+                // The globe stands in for the site icon at its size.
+                let n = ui.element("favicon").width(t.favicon_size).height(t.favicon_size).shrink(0.0).node();
+                let color = ColorRole::SecondaryLabel.into();
+                let size = t.favicon_size;
+                ui.paint(
+                    n,
+                    PaintOp::Icon { icon: Icon::Globe, weight: axion_kit::Weight::Regular, size, color },
+                );
+            }
+            if titles && !tab.pinned {
+                ui.element("gap").width(t.favicon_gap).height(0.0).shrink(0.0);
+                // One line: the title keeps its width, its box clips it.
+                ui.element("title")
+                    .shrink(1.0)
+                    .min_width(0.0)
+                    .clip()
+                    .horizontal()
+                    .align(axion_kit::Align::Center)
+                    .children(|ui| title(ui, &tab.title));
+            }
+            if let Some(color) = tab.recording.filter(|_| !tab.pinned) {
+                ui.element("rec-gap").width(t.favicon_gap).height(0.0).shrink(0.0);
+                let dot = ui
+                    .element("recording")
+                    .width(0.5 * t.favicon_size)
+                    .height(0.5 * t.favicon_size)
+                    .shrink(0.0)
+                    .circle()
+                    .node();
+                ui.paint(dot, PaintOp::Fill { color: Ink::Rgba(color), inset: 0.0 });
+            }
+            if let Some(muted) = tab.audio.filter(|_| titles && !tab.pinned) {
+                speaker(ui, tab, muted, face_h, &t);
+            }
+            if let Some(color) = tab.group_color {
+                let marker = ui.element("group").capsule().node();
+                let st = ui.style_mut(marker);
+                st.position = taffy::Position::Absolute;
+                let mw = face_w * t.group_marker_share;
+                st.inset.left = taffy::LengthPercentageAuto::length(0.5 * (face_w - mw));
+                st.inset.bottom = taffy::LengthPercentageAuto::length(0.0);
+                st.size = taffy::Size {
+                    width: taffy::Dimension::length(mw),
+                    height: taffy::Dimension::length(t.group_marker_height),
+                };
+                ui.paint(marker, PaintOp::Fill { color: Ink::Rgba(color), inset: 0.0 });
+            }
+        });
+        match (labelled, roomy) {
+            (true, true) => {
+                face.padding_x(t.padding_x + t.close_size);
+            }
+            (true, false) => {
+                // The speaker keeps its room at the right.
+                let right = t.padding_x + if tab.audio.is_some() { t.close_size } else { 0.0 };
+                let mut face = face.padding_x(t.padding_x);
+                face.ui().style_mut(face_node).padding.right = taffy::LengthPercentage::length(right);
+            }
+            _ => {}
         }
     });
-    let b = match (labelled, roomy) {
-        (true, true) => b.padding_x(t.padding_x + t.close_size),
-        (true, false) => {
-            // The speaker keeps its room at the right.
-            let right = t.padding_x + if tab.audio.is_some() { t.close_size } else { 0.0 };
-            let mut b = b.padding_x(t.padding_x);
-            b.ui().style_mut(node).padding.right = taffy::LengthPercentage::length(right);
-            b
-        }
-        _ => b,
-    };
     let b = if tab.pinned { b.tooltip(&tab.title) } else { b };
     let r = b.response();
     tab_events(ui, s, tab, &r, width, target);
@@ -682,9 +687,9 @@ fn speaker(ui: &mut Ui<ScreenMsg>, tab: &Tab, muted: bool, height: f32, t: &axio
 /// field (`toolbar::address`), the others share the rest (a window of them around the selected
 /// one when they don't all fit). Children of the toolbar's content row, so the field keeps
 /// its key.
-pub(crate) fn compact(ui: &mut Ui<ScreenMsg>, s: &State, address: &mut Address, x: f32, width: f32) {
+pub(crate) fn compact(ui: &mut Ui<ScreenMsg>, s: &State, address: &mut Address, width: f32) {
     let t = ui.theme().theme.controls.tab_bar.clone();
-    let height = ui.theme().layout.capsule_height - 2.0 * t.pill_inset;
+    let height = ui.theme().layout.capsule_height;
     let active = s.tabs.iter().position(|t| t.active);
     let Some(active) = active.filter(|_| !s.narrow) else {
         toolbar::address(ui, address, width, s.tabs.iter().find(|t| t.active).and_then(|t| t.favicon));
@@ -702,19 +707,6 @@ pub(crate) fn compact(ui: &mut Ui<ScreenMsg>, s: &State, address: &mut Address, 
     let after = (fit - before).min(after_all);
     let first = active - before;
     let last = active + after;
-    // The recessed track behind them.
-    let capsule = ui.theme().layout.capsule_height;
-    let row_height = ui.theme().layout.bar_height;
-    let track = ui.element("tabs-track").capsule().node();
-    {
-        let st = ui.style_mut(track);
-        st.position = taffy::Position::Absolute;
-        st.inset.left = taffy::LengthPercentageAuto::length(x);
-        st.inset.top = taffy::LengthPercentageAuto::length(0.5 * (row_height - capsule));
-        st.size =
-            taffy::Size { width: taffy::Dimension::length(width), height: taffy::Dimension::length(capsule) };
-    }
-    ui.paint(track, PaintOp::Fill { color: Ink::Role(ColorRole::Label, t.track_fill), inset: 0.0 });
     let quiet_before = quiet_neighbours(ui, s, "toolbar/content/tabs-before");
     let quiet_after = quiet_neighbours(ui, s, "toolbar/content/tabs-after");
     ui.row("tabs-before", |ui| {

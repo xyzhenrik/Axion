@@ -81,6 +81,110 @@ pub enum ShapeKind {
     Circle,
 }
 
+/// The edge of a shape an [`Arrow`] sits on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ArrowEdge {
+    /// On the top edge, pointing up (a popover below its anchor).
+    #[default]
+    Top,
+    /// On the bottom edge, pointing down (a popover above its anchor).
+    Bottom,
+}
+
+/// A popover's arrow: a small rounded triangle on the top or bottom edge of a rounded
+/// rectangle, part of the same outline (smooth union, so rim, shadow and refraction run around
+/// it without a seam). All lengths in the shape's units (px for glass).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Arrow {
+    /// The tip's x.
+    pub x: f32,
+    pub edge: ArrowEdge,
+    /// Width at the edge and height past it.
+    pub width: f32,
+    pub height: f32,
+    /// Rounding of the tip.
+    pub tip_radius: f32,
+    /// Fillet where the arrow meets the edge (the smooth-union radius).
+    pub base_radius: f32,
+}
+
+impl Arrow {
+    /// Whether it draws anything.
+    pub fn is_visible(&self) -> bool {
+        self.width > 0.0 && self.height > 0.0
+    }
+
+    /// The tip's point for a shape of `rect`.
+    pub fn tip(&self, rect: Rect) -> [f32; 2] {
+        match self.edge {
+            ArrowEdge::Top => [self.x, rect.y - self.height],
+            ArrowEdge::Bottom => [self.x, rect.bottom() + self.height],
+        }
+    }
+
+    /// The area the arrow adds outside `rect`.
+    pub fn bounds(&self, rect: Rect) -> Rect {
+        if !self.is_visible() {
+            return Rect::default();
+        }
+        let y = match self.edge {
+            ArrowEdge::Top => rect.y - self.height,
+            ArrowEdge::Bottom => rect.bottom(),
+        };
+        Rect::new(self.x - 0.5 * self.width, y, self.width, self.height)
+    }
+
+    /// The arrow with its tip moved onto the straight part of `rect`'s edge (`radius`: the
+    /// corner radius, plus the fillet), or as close to the middle as the edge allows.
+    pub fn clamped(mut self, rect: Rect, radius: f32) -> Self {
+        let inset = radius + self.base_radius + 0.5 * self.width;
+        let (lo, hi) = (rect.x + inset, rect.right() - inset);
+        self.x = if lo <= hi { self.x.clamp(lo, hi) } else { rect.center()[0] };
+        self
+    }
+
+    /// Scaled by `k` about its tip (the tip stays where it points).
+    pub fn scaled(mut self, k: f32) -> Self {
+        let k = k.max(0.0);
+        self.width *= k;
+        self.height *= k;
+        self.tip_radius *= k;
+        self.base_radius *= k;
+        self
+    }
+
+    /// The arrow for a shape scaled by `k` (all lengths, positions in the scaled space).
+    pub fn to_scale(mut self, k: f32) -> Self {
+        self.x *= k;
+        self.scaled(k)
+    }
+
+    /// What the shaders take for a shape of `rect`: the apex of the inner (unrounded)
+    /// triangle, `tan` of its half angle, the signed depth to its base (positive: the base lies
+    /// below the apex), then the tip radius and the fillet. Rounding the inner triangle by the
+    /// tip radius gives the arrow's outline; its base reaches into the rectangle so the union
+    /// has no gap.
+    pub fn gpu(&self, rect: Rect) -> ([f32; 4], [f32; 2]) {
+        if !self.is_visible() {
+            return ([0.0; 4], [0.0; 2]);
+        }
+        let half = 0.5 * self.width;
+        let tan = half / self.height;
+        let sin = half / half.hypot(self.height);
+        let r = self.tip_radius.clamp(0.0, 0.5 * half.min(self.height));
+        // The rounded tip's circle touches both sides: its centre lies r / sin below the tip.
+        let shift = r / sin.max(1e-3);
+        let [tx, ty] = self.tip(rect);
+        let into = (0.5 * self.height).min(0.5 * rect.h);
+        let (sign, apex) = match self.edge {
+            ArrowEdge::Top => (1.0, ty + shift),
+            ArrowEdge::Bottom => (-1.0, ty - shift),
+        };
+        let depth = (self.height - shift + into).max(0.0);
+        ([tx, apex, tan, sign * depth], [r, self.base_radius.max(0.0)])
+    }
+}
+
 /// Apple's two glass variants. Never mix them inside one container (spec §1.1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Variant {
@@ -163,11 +267,22 @@ pub struct GlassShape {
     /// Fade in/out: ramps the lensing and the material together, never a plain opacity
     /// (spec §1.1). 0 = invisible (exactly the backdrop), 1 = full glass.
     pub lensing: f32,
+    /// A popover's arrow, part of the outline (rounded rectangles only).
+    pub arrow: Option<Arrow>,
 }
 
 impl GlassShape {
     pub fn new(rect: Rect, kind: ShapeKind, container: usize) -> Self {
-        Self { rect, kind, variant: Variant::Regular, tint: None, press: None, container, lensing: 1.0 }
+        Self {
+            rect,
+            kind,
+            variant: Variant::Regular,
+            tint: None,
+            press: None,
+            container,
+            lensing: 1.0,
+            arrow: None,
+        }
     }
 
     pub fn capsule(rect: Rect, container: usize) -> Self {
@@ -200,6 +315,17 @@ impl GlassShape {
     pub fn lensing(mut self, lensing: f32) -> Self {
         self.lensing = lensing;
         self
+    }
+
+    pub fn arrow(mut self, arrow: Arrow) -> Self {
+        self.arrow = Some(arrow);
+        self
+    }
+
+    /// The outline and its arrow: everything the shape covers.
+    pub fn bounds(&self) -> Rect {
+        let outline = self.outline();
+        self.arrow.map_or(outline, |a| outline.union(&a.bounds(outline)))
     }
 
     /// The outline actually drawn: a circle is centred in its rectangle.
@@ -294,5 +420,47 @@ mod tests {
         let s = GlassShape::circle(Rect::new(0.0, 0.0, 40.0, 20.0), 0);
         assert_eq!(s.outline(), Rect::new(10.0, 0.0, 20.0, 20.0));
         assert_eq!(s.radius(), 10.0);
+    }
+
+    fn arrow(x: f32, edge: ArrowEdge) -> Arrow {
+        Arrow { x, edge, width: 20.0, height: 10.0, tip_radius: 2.0, base_radius: 4.0 }
+    }
+
+    #[test]
+    fn arrow_tip_and_bounds() {
+        let r = Rect::new(100.0, 50.0, 200.0, 100.0);
+        let a = arrow(150.0, ArrowEdge::Top);
+        assert_eq!(a.tip(r), [150.0, 40.0]);
+        assert_eq!(a.bounds(r), Rect::new(140.0, 40.0, 20.0, 10.0));
+        let b = arrow(150.0, ArrowEdge::Bottom);
+        assert_eq!(b.tip(r), [150.0, 160.0]);
+        let s = GlassShape::rounded(r, 16.0, 0).arrow(a);
+        assert_eq!(s.bounds(), Rect::new(100.0, 40.0, 200.0, 110.0));
+    }
+
+    #[test]
+    fn arrow_stays_on_the_straight_edge() {
+        let r = Rect::new(100.0, 50.0, 200.0, 100.0);
+        // Inset: radius 16 + fillet 4 + half width 10.
+        assert_eq!(arrow(105.0, ArrowEdge::Top).clamped(r, 16.0).x, 130.0);
+        assert_eq!(arrow(299.0, ArrowEdge::Top).clamped(r, 16.0).x, 270.0);
+        assert_eq!(arrow(180.0, ArrowEdge::Top).clamped(r, 16.0).x, 180.0);
+        // No straight edge left: the middle.
+        let narrow = Rect::new(0.0, 0.0, 40.0, 40.0);
+        assert_eq!(arrow(5.0, ArrowEdge::Top).clamped(narrow, 20.0).x, 20.0);
+    }
+
+    #[test]
+    fn arrow_gpu_reaches_into_the_shape() {
+        let r = Rect::new(0.0, 100.0, 200.0, 100.0);
+        let (g, radii) = arrow(50.0, ArrowEdge::Top).gpu(r);
+        assert_eq!(g[0], 50.0);
+        // The apex lies below the tip, the base below the edge.
+        assert!(g[1] > 90.0 && g[1] < 100.0);
+        assert!(g[1] + g[3] > 100.0);
+        assert!((g[2] - 1.0).abs() < 1e-6);
+        assert_eq!(radii, [2.0, 4.0]);
+        let (g, _) = arrow(50.0, ArrowEdge::Bottom).gpu(r);
+        assert!(g[1] > 200.0 && g[1] + g[3] < 200.0);
     }
 }
