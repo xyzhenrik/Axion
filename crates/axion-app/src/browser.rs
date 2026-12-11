@@ -297,6 +297,8 @@ pub struct Browser {
     toolbar_ui: screens::ToolbarUi,
     /// The address text as of the last kit frame (what was typed, for inline completion).
     address_typed: String,
+    /// The kit's address field had the focus at the end of the last kit frame.
+    kit_address_seen_focus: bool,
     /// A tab of the kit tab bar being dragged, and one that left the window as a system drag.
     bar_drag: Option<screens::Dragging>,
     bar_drag_out: Option<ViewId>,
@@ -1141,6 +1143,7 @@ impl Browser {
             kit_ime_allowed: false,
             toolbar_ui: screens::ToolbarUi { extensions: config.extensions.enabled, ..Default::default() },
             address_typed: String::new(),
+            kit_address_seen_focus: false,
             bar_drag: None,
             bar_drag_out: None,
             tab_hold: None,

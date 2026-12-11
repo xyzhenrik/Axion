@@ -100,6 +100,9 @@ pub(crate) struct ToolbarUi {
     pub shield_active: bool,
     /// While typing: the site whose icon the compact field shows (`Some(None)`: a search).
     pub icon_override: Option<Option<String>>,
+    /// Text put into the field before it took the focus (it starts editing with the page's
+    /// address): applied once it has (`Browser::address_focus`).
+    pub pending_text: Option<String>,
 }
 
 /// One suggestion row as shown.
@@ -930,8 +933,14 @@ impl Browser {
         if !self.address_editing() {
             self.edit_address();
         }
-        self.toolbar_ui.address = text.to_owned();
-        self.address_typed = text.to_owned();
+        // A field that was not built with the focus yet takes the page's address when it is;
+        // the text goes in after that (`address_focus`).
+        if self.kit_address_seen_focus && self.toolbar_ui.pending_text.is_none() {
+            self.toolbar_ui.address = text.to_owned();
+            self.address_typed = text.to_owned();
+        } else {
+            self.toolbar_ui.pending_text = Some(text.to_owned());
+        }
         self.kit.invalidate();
     }
 
@@ -973,7 +982,14 @@ impl Browser {
     /// After a kit frame's messages: editing ended when the field lost the focus.
     pub(crate) fn address_focus(&mut self) {
         let editing = self.kit.ui_ref().focused() == Some(Self::address_key());
+        self.kit_address_seen_focus = editing;
+        if editing && let Some(text) = self.toolbar_ui.pending_text.take() {
+            self.toolbar_ui.address.clone_from(&text);
+            self.address_typed.clone_from(&text);
+            self.kit.invalidate();
+        }
         if !editing && self.toolbar_ui.editing {
+            self.toolbar_ui.pending_text = None;
             self.address_editing_ended();
         }
     }
