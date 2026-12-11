@@ -882,7 +882,6 @@
 "Blocks third-party ads, trackers and ad popups." = "Üçüncü taraf reklamları, izleyicileri ve reklam açılır pencerelerini engeller."
 "Nothing is blocked on this site." = "Bu sitede hiçbir şey engellenmiyor."
 "Shields are down for this site" = "Bu site için Shields kapalı"
-"Shields are up" = "Shields açık"
 "{count} blocked in total" = "Toplam {count} engellendi"
 
 # crates/axion-app/src/suggestions.rs
@@ -1365,7 +1364,6 @@
 
 # crates/axion-app/src/browser/screens/popovers/shields.rs
 "Shields Settings…" = ""
-"trackers and ads blocked on this page" = ""
 "trackers and ads blocked · lists loading" = ""
 
 # crates/axion-app/src/browser/screens/sidebar.rs
