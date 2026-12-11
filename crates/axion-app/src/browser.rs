@@ -1045,7 +1045,7 @@ impl Browser {
         let start_ui = start::StartUi::build(&mut ui, &config, device.clone(), queue.clone());
         let add_account = AddAccountSheet::build(&mut ui);
         let group_sheet = GroupSheet::build(&mut ui);
-        let dialogs = dialogs::DialogsUi::build(&mut ui, https_state.clone(), options.waker.clone());
+        let dialogs = dialogs::DialogsUi::build(https_state.clone(), options.waker.clone());
         let onboarding = Onboarding::build(&mut ui);
         // Above Settings (and the other sheets), below the alert.
         let dropdown = Dropdown::build(&mut ui);
@@ -4246,16 +4246,6 @@ impl Browser {
                     let outcome = self.settings.action(&mut self.ui, action, &mut self.config, &self.keymap);
                     self.settings_outcome(outcome);
                 }
-                UiEvent::Submitted { node, .. }
-                    if self.dialogs.is_open() && self.dialogs.owns_field(node) =>
-                {
-                    self.dialog_primary();
-                }
-                UiEvent::Clicked { action, .. } if self.dialogs.sheet.action(action).is_some() => {
-                    if let Some(action) = self.dialogs.sheet.action(action) {
-                        self.dialog_clicked(action);
-                    }
-                }
                 UiEvent::Submitted { node, .. } if node == self.group_sheet.field() => {
                     self.group_sheet_action(GroupSheetAction::Save);
                 }
@@ -6873,20 +6863,6 @@ impl Browser {
         }
         if self.kit_keyboard(event) {
             return false;
-        }
-        // A page's dialog lies above everything: Escape and Enter are its.
-        if pressed && self.dialogs.is_open() {
-            match input::key(event) {
-                Some(Key::Named(name)) if name == "Escape" => {
-                    self.dialog_escape();
-                    return false;
-                }
-                Some(Key::Named(name)) if name == "Enter" && self.ui.focused().is_none() => {
-                    self.dialog_primary();
-                    return false;
-                }
-                _ => {}
-            }
         }
         // The alert (restart notice, delete confirmation) lies above everything: Escape is its.
         if pressed

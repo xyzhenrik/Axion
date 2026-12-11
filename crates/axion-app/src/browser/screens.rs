@@ -56,6 +56,7 @@
 //!   theme changed or a `State` changed; an unchanged kit adds no frames.
 
 pub(crate) mod downloads;
+pub(crate) mod dialogs;
 pub(crate) mod menus;
 pub(crate) mod overview;
 pub(crate) mod popovers;
@@ -90,6 +91,7 @@ pub(crate) enum Msg {
     Downloads(downloads::Msg),
     Overview(overview::Msg),
     Menu(menus::Msg),
+    Dialog(dialogs::Msg),
 }
 
 /// A plain Escape.
@@ -119,6 +121,7 @@ pub(crate) struct View {
     pub popovers: popovers::State,
     pub downloads: downloads::State,
     pub menus: menus::State,
+    pub dialog: dialogs::State,
     /// `Favicons::generation`: the site icons the screens show changed.
     pub icons: u64,
 }
@@ -138,6 +141,7 @@ impl View {
             popovers: popovers::state(b),
             downloads: downloads::state(b),
             menus: menus::state(b),
+            dialog: dialogs::state(b),
             icons: b.favicons.generation(),
         }
     }
@@ -153,6 +157,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     // After the toolbar: the popovers grow out of its buttons.
     popovers::view(ui, &view.popovers, &view.window);
     downloads::view(ui, &view.downloads, &view.window);
+    dialogs::view(ui, &mut view.dialog, &view.window);
     // Last: menus open over everything, sheets included.
     menus::view(ui, &view.menus, &view.window);
 }
@@ -281,6 +286,7 @@ impl Browser {
                 self.kit.frame(self.logical_size(), self.scale(), |ui| build(ui, &mut view));
             let text = view.toolbar.address.text.clone();
             let query = view.overview.query.clone();
+            self.dialog_after_kit(&view.dialog);
             self.kit_view = Some(view);
             let typed = text != self.toolbar_ui.address;
             self.address_changed(text);
@@ -317,6 +323,7 @@ impl Browser {
             Msg::Popover(m) => self.popover_message(m),
             Msg::Downloads(m) => self.downloads_message(m),
             Msg::Menu(m) => self.menus_message(m),
+            Msg::Dialog(m) => self.dialog_message(m),
         }
     }
 
@@ -405,7 +412,7 @@ impl Browser {
     /// Whether a kit menu, sheet or alert is up: it has the keyboard (arrows, Return, Esc, type
     /// select), whatever had it before.
     pub(super) fn kit_modal(&self) -> bool {
-        self.context_menus.is_open()
+        self.context_menus.is_open() || self.dialogs.is_open()
     }
 
     /// Input method events go to a focused kit text input.
@@ -710,6 +717,7 @@ mod tests {
                 popovers: popovers::State::default(),
                 downloads: downloads::State::default(),
                 menus: menus::State::default(),
+                dialog: dialogs::State::default(),
                 icons: 0,
             }
         }

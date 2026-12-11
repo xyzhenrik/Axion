@@ -148,8 +148,19 @@ impl<'u, M> Alert<'u, M> {
         self.ui
     }
 
+    /// Custom content in the text column, below what is there so far (an accessory view: text
+    /// fields, a check box). It is `controls.alert.width - 2 × text_inset` wide.
+    pub fn accessory(&mut self, content: impl FnOnce(&mut Ui<M>)) {
+        self.ui.with_parent(self.text, content);
+    }
+
     /// The symbol at the top left (`controls.alert.icon_size`).
     pub fn icon(&mut self, icon: Icon) {
+        self.icon_colored(icon, ColorRole::Label);
+    }
+
+    /// The symbol at the top left in `color` (a warning's red).
+    pub fn icon_colored(&mut self, icon: Icon, color: ColorRole) {
         let a = self.ui.theme().theme.controls.alert.clone();
         self.ui.with_parent(self.text, |ui| {
             let n = ui.add_node(&"icon");
@@ -158,7 +169,7 @@ impl<'u, M> Alert<'u, M> {
             style.flex_shrink = 0.0;
             style.margin.bottom = LengthPercentageAuto::length(a.icon_gap - a.text_gap);
             ui.node_mut(n).role = Role::Image;
-            let color = ColorRole::Label.into();
+            let color = color.into();
             ui.paint(n, PaintOp::Icon { icon, weight: Weight::Regular, size: a.icon_size, color });
         });
     }

@@ -672,6 +672,51 @@ tokens! {
 }
 
 tokens! {
+    /// The page's dialogs, the permission prompt, the print sheet, the lock screen and the list
+    /// sheets (E8; spec §3.8).
+    Dialogs {
+        /// A page dialog shown as a sheet (certificate errors, client certificates): its width,
+        /// and the wider one for long details.
+        sheet_width: f32 = 420.0,
+        wide_width: f32 = 500.0,
+        /// The symbol at a sheet's head.
+        icon_size: f32 = 32.0,
+        /// Between a sheet's groups (head, message, fields, buttons).
+        gap: f32 = 14.0,
+        /// Between lines of one group (the message's paragraphs, the fields).
+        line_gap: f32 = 6.0,
+        /// The certificate's "name value" rows: the names' column.
+        detail_name_width: f32 = 110.0,
+        /// A row of the client certificate list.
+        choice_height: f32 = 44.0,
+        /// The permission prompt and the recording popover.
+        prompt_width: f32 = 300.0,
+        prompt_glyph: f32 = 26.0,
+        kind_glyph: f32 = 17.0,
+        /// The screen picker: its columns and the source cards' padding.
+        picker_columns: u32 = 3,
+        picker_card_padding: f32 = 6.0,
+        picker_thumb_radius: f32 = 6.0,
+        /// The print sheet's width and its labels' column.
+        print_width: f32 = 460.0,
+        print_label_width: f32 = 140.0,
+        /// The lock screen's padlock.
+        lock_glyph: f32 = 56.0,
+        /// The History sheet's size (at most the window less the sheet's inset).
+        list_width: f32 = 720.0,
+        list_height: f32 = 600.0,
+        /// A History row and its site glyph.
+        list_row_height: f32 = 36.0,
+        list_glyph: f32 = 16.0,
+        /// The tab group sheet's colour dots.
+        color_dot: f32 = 20.0,
+        /// The command palette.
+        palette_width: f32 = 560.0,
+        palette_rows: u32 = 9,
+    }
+}
+
+tokens! {
     /// Scroll views: overlay scrollbars, the rubber band and the hard edge (spec §1.4).
     Scroll {
         scrollbar_width: f32 = 7.0,
@@ -871,6 +916,7 @@ tokens! {
         form: Form = Form::default(),
         list: List = List::default(),
         downloads: DownloadList = DownloadList::default(),
+        dialogs: Dialogs = Dialogs::default(),
         scroll: Scroll = Scroll::default(),
         picker: Picker = Picker::default(),
         split: Split = Split::default(),
