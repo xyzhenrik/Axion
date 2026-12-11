@@ -455,7 +455,9 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
                 } else {
                     ColorRole::SecondaryLabel.into()
                 };
-                ui.toolbar_button("shields", Icon::Shield)
+                // Half filled while Shields protect the page, an outline when they are off.
+                let icon = if s.shield_active { Icon::ShieldHalf } else { Icon::Shield };
+                ui.toolbar_button("shields", icon)
                     .ink(ink)
                     .tooltip(tr("Shields"))
                     .on_click(ScreenMsg::Toolbar(Msg::Shields));
