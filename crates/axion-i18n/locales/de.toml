@@ -225,6 +225,7 @@
 
 # crates/axion-app/src/overview.rs
 "Search Tabs" = "Tabs durchsuchen"
+"Tab Set Options" = "Optionen für Tab-Gruppe"
 "No Results" = "Keine Ergebnisse"
 
 # crates/axion-app/src/passwords.rs
