@@ -995,7 +995,7 @@ impl Browser {
         let toast = Toast::build(&mut ui, chrome.bar_node());
         let find = FindBar::build(&mut ui, chrome.bar_node());
         let palette = CommandPalette::build(&mut ui, chrome.bar_node());
-        let lock_screen = LockScreen::build(&mut ui);
+        let lock_screen = LockScreen::default();
         let mut settings = SettingsSheet::build(&mut ui);
         settings.set_hardware(hardware_status.clone());
         // The vault's second key factor: this device's key (TPM-sealed or a private file in
@@ -1062,11 +1062,8 @@ impl Browser {
         let link_preview = LinkPreview::build(&mut ui, tooltip_parent);
         let tooltip = Tooltip::build(&mut ui, tooltip_parent);
         let select_list = Dropdown::build(&mut ui);
-        let (_, alert_plane) = lock_screen.planes();
         let root = ui.root();
         let mut planes = ui.children(root);
-        planes.retain(|&n| n != alert_plane);
-        planes.push(alert_plane);
         // The introduction covers everything, the lock screen's alert included.
         planes.push(onboarding.root());
         ui.set_children(root, &planes);
@@ -1965,13 +1962,8 @@ impl Browser {
     fn show_unlock_alert(&mut self) {
         // The overview covers the whole window (no sidebar beside it): the card centres there,
         // above the note's Unlock button.
-        let page = if self.overview.is_open() {
-            Rect { origin: Vec2::ZERO, size: self.logical_size() }
-        } else {
-            self.page_rect()
-        };
-        let events = self.lock_screen.show_alert_over(&mut self.ui, page);
-        self.handle_ui_events(events);
+        self.lock_screen.open_alert();
+        self.kit.invalidate();
     }
 
     // ---- accounts ----
@@ -2001,7 +1993,7 @@ impl Browser {
     fn show_account(&mut self) {
         let info = self.account_info();
         self.chrome.set_account(&mut self.ui, &info.name, &info.initials, info.color, info.picture.as_ref());
-        self.lock_screen.set_account(&mut self.ui, &info.name);
+        self.lock_screen.set_account(&info.name);
         self.passwords.set_account_name(&info.name);
         self.settings.set_account(info);
         self.onboarding_account_changed();
@@ -3392,8 +3384,8 @@ impl Browser {
                 self.close_popups();
             }
         }
-        let radius = self.config.layout.page_corner_radius;
-        self.lock_screen.show(&mut self.ui, page, radius);
+        self.lock_screen.show(page);
+        self.kit.invalidate();
         self.order_lock_planes(locked);
         self.tabs_changed = true;
         if locked && !was_locked && self.config.privacy.prompt_unlock_on_open && !self.overview.is_open() {
@@ -3407,7 +3399,6 @@ impl Browser {
     /// sidebar still switches to the normal tabs; otherwise the sidebar stays below the bar.
     fn order_lock_planes(&mut self, locked: bool) {
         let root = self.ui.root();
-        let (cover, _) = self.lock_screen.planes();
         let sidebar = self.chrome.sidebar_node();
         let mut planes = self.ui.children(root);
         let original = self.sidebar_before;
@@ -3424,11 +3415,7 @@ impl Browser {
             self.chrome.restack_sidebar_menus(&mut self.ui);
             return;
         }
-        let at = if locked {
-            planes.iter().position(|&n| n == cover).map(|i| i + 1)
-        } else {
-            original.and_then(|next| planes.iter().position(|&n| n == next))
-        };
+        let at = original.and_then(|next| planes.iter().position(|&n| n == next));
         planes.insert(at.unwrap_or(0).min(planes.len()), sidebar);
         self.ui.set_children(root, &planes);
         self.chrome.restack_sidebar_menus(&mut self.ui);
@@ -3436,13 +3423,13 @@ impl Browser {
 
     /// The lock screen's password: unlocks the account (private tabs and Passwords).
     fn try_unlock(&mut self) {
-        let password = zeroize::Zeroizing::new(self.lock_screen.password(&self.ui));
+        let password = zeroize::Zeroizing::new(self.lock_screen.password().to_owned());
         match self.passwords.unlock_with(&mut self.ui, &self.config, &password) {
             Ok(()) => {
                 self.lock.unlock();
                 self.account_unlocked = true;
                 // The alert may be up on its own (a tab dropped into the private ones).
-                self.lock_screen.close_alert(&mut self.ui);
+                self.lock_screen.close_alert();
                 self.tabs_changed = true;
                 self.update_lock();
                 if let Some((view, index)) = self.pending_move.take()
@@ -3454,10 +3441,10 @@ impl Browser {
                     self.engine.set_focus(view, true);
                 }
             }
-            Err(axion_vault::VaultError::WrongPassword) => self.lock_screen.wrong_password(&mut self.ui),
+            Err(axion_vault::VaultError::WrongPassword) => self.lock_screen.wrong_password(),
             Err(e) => {
                 tracing::error!("unlocking the account failed: {e}");
-                self.lock_screen.show_error(&mut self.ui, &crate::passwords::describe(&e));
+                self.lock_screen.show_error(&crate::passwords::describe(&e));
             }
         }
     }
@@ -4226,16 +4213,6 @@ impl Browser {
                     self.config.general.set_homepage(&text);
                     self.settings_outcome(Outcome::Changed);
                 }
-                UiEvent::Clicked { action, .. } if LockScreen::is_unlock(action) => self.try_unlock(),
-                UiEvent::Clicked { action, .. } if LockScreen::is_lock_action(action) => {
-                    if LockScreen::is_cancel(action) {
-                        // A tab waiting to move into the private ones stays where it is.
-                        self.pending_move = None;
-                    }
-                    let events = self.lock_screen.action(&mut self.ui, action);
-                    self.handle_ui_events(events);
-                }
-                UiEvent::Submitted { node, .. } if node == self.lock_screen.field() => self.try_unlock(),
                 UiEvent::Submitted { node, .. } if Some(node) == self.settings.account_name_field() => {
                     let action = SettingsAction::SaveAccountName;
                     let outcome = self.settings.action(&mut self.ui, action, &mut self.config, &self.keymap);
@@ -6704,12 +6681,6 @@ impl Browser {
         if self.ext_popup_open() && self.ext_popup_button(p, button, pressed) {
             return;
         }
-        if pressed && self.lock_screen.is_alert_open() && !self.lock_screen.alert_contains(&self.ui, p) {
-            // A click outside the password card only dismisses it.
-            self.lock_screen.close_alert(&mut self.ui);
-            self.pending_move = None;
-            return;
-        }
         if pressed && self.select_list.is_open() && !self.select_list.contains(&self.ui, p) {
             // A click outside only dismisses the page's `<select>` list.
             self.close_web_select();
@@ -6959,18 +6930,6 @@ impl Browser {
             // The tab goes back; the kit's release that follows is no drop.
             self.bar_drag_out = Some(drag.view);
             self.tabs_changed = true;
-            return false;
-        }
-        if pressed
-            && self.lock_screen.is_alert_open()
-            && input::key(event) == Some(Key::Named("Escape".into()))
-        {
-            self.lock_screen.close_alert(&mut self.ui);
-            self.pending_move = None;
-            return false;
-        }
-        if pressed && self.context_menus.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.context_menus.close();
             return false;
         }
         if pressed
@@ -8258,7 +8217,7 @@ impl Browser {
                 // Capture aid (throwaway profiles only): unlock the lock screen with the test
                 // password, as if typed.
                 "unlock-private-test" if std::env::var_os("AXION_PROFILE_DIR").is_some() => {
-                    self.ui.set_field_text(self.lock_screen.field(), crate::passwords::TEST_PASSWORD);
+                    self.lock_screen.set_password(crate::passwords::TEST_PASSWORD);
                     self.try_unlock();
                 }
                 // Capture aid: switch to the account at index N of the list (relaunches).
@@ -8268,10 +8227,7 @@ impl Browser {
                         self.switch_account(&id);
                     }
                 }
-                "unlock-alert" => {
-                    let events = self.lock_screen.action(&mut self.ui, LockScreen::SHOW_ALERT);
-                    self.handle_ui_events(events);
-                }
+                "unlock-alert" => self.show_unlock_alert(),
                 "tour-language-dropdown" => {
                     if !self.onboarding.is_open() {
                         self.open_onboarding(0);
@@ -9237,8 +9193,6 @@ mod tests {
             let claims = [
                 ChromeAction::from_id(id).is_some(),
                 Passwords::owns_action(id),
-                crate::permission_prompt::PermissionPrompt::owns(id),
-                LockScreen::is_lock_action(id),
                 SettingsAction::from_id(id).is_some(),
                 PlayerControl::from_id(id).is_some(),
                 crate::eye::owns(id),

@@ -57,6 +57,7 @@
 
 pub(crate) mod downloads;
 pub(crate) mod dialogs;
+pub(crate) mod lock;
 pub(crate) mod menus;
 pub(crate) mod print;
 pub(crate) mod permission;
@@ -93,6 +94,7 @@ pub(crate) enum Msg {
     Downloads(downloads::Msg),
     Overview(overview::Msg),
     Menu(menus::Msg),
+    Lock(lock::Msg),
     Print(print::Msg),
     Dialog(dialogs::Msg),
     Permission(permission::Msg),
@@ -125,6 +127,7 @@ pub(crate) struct View {
     pub popovers: popovers::State,
     pub downloads: downloads::State,
     pub menus: menus::State,
+    pub lock: lock::State,
     pub print: print::State,
     pub permission: permission::State,
     pub dialog: dialogs::State,
@@ -147,6 +150,7 @@ impl View {
             popovers: popovers::state(b),
             downloads: downloads::state(b),
             menus: menus::state(b),
+            lock: lock::state(b),
             print: print::state(b),
             permission: permission::state(b),
             dialog: dialogs::state(b),
@@ -158,6 +162,8 @@ impl View {
 /// Builds every kit screen. The toolbar's address field edits `view.toolbar.address.text`
 /// (the browser takes it back after the frame).
 fn build(ui: &mut Ui<Msg>, view: &mut View) {
+    // First: the lock screen's cover lies under the bars and the sidebar.
+    lock::cover(ui, &view.lock, &view.window);
     toolbar::view(ui, &mut view.toolbar, &view.tab_bar, &view.window);
     tab_bar::view(ui, &view.tab_bar, &view.window);
     sidebar::view(ui, &view.sidebar, &view.window);
@@ -168,6 +174,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     dialogs::view(ui, &mut view.dialog, &view.window);
     permission::view(ui, &view.permission, &view.window);
     print::view(ui, &view.print, &view.window);
+    lock::view(ui, &mut view.lock, &view.window);
     // Last: menus open over everything, sheets included.
     menus::view(ui, &view.menus, &view.window);
 }
@@ -297,6 +304,7 @@ impl Browser {
             let text = view.toolbar.address.text.clone();
             let query = view.overview.query.clone();
             self.dialog_after_kit(&view.dialog);
+            self.lock_after_kit(&view.lock);
             self.kit_view = Some(view);
             let typed = text != self.toolbar_ui.address;
             self.address_changed(text);
@@ -333,6 +341,7 @@ impl Browser {
             Msg::Popover(m) => self.popover_message(m),
             Msg::Downloads(m) => self.downloads_message(m),
             Msg::Menu(m) => self.menus_message(m),
+            Msg::Lock(m) => self.lock_message(m),
             Msg::Print(m) => self.print_message(m),
             Msg::Permission(m) => self.permission_message(m),
             Msg::Dialog(m) => self.dialog_message(m),
@@ -424,7 +433,10 @@ impl Browser {
     /// Whether a kit menu, sheet or alert is up: it has the keyboard (arrows, Return, Esc, type
     /// select), whatever had it before.
     pub(super) fn kit_modal(&self) -> bool {
-        self.context_menus.is_open() || self.dialogs.is_open() || self.print_dialog.is_open()
+        self.context_menus.is_open()
+            || self.dialogs.is_open()
+            || self.print_dialog.is_open()
+            || self.lock_screen.is_alert_open()
     }
 
     /// Input method events go to a focused kit text input.
@@ -732,6 +744,7 @@ mod tests {
                 popovers: popovers::State::default(),
                 downloads: downloads::State::default(),
                 menus: menus::State::default(),
+                lock: lock::State::default(),
                 print: print::State::default(),
                 permission: permission::State::default(),
                 dialog: dialogs::State::default(),
