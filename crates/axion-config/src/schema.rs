@@ -790,13 +790,13 @@ pub struct Layout {
     pub sidebar_corner_radius: f32,
     /// From this window width up, the sidebar docks (with `sidebar = "auto"`).
     pub wide_from: f32,
-    /// Below this window width, tabs collapse into a single compact capsule.
+    /// Below this window width the compact tab bar shows only the selected tab (the address).
     pub narrow_below: f32,
-    /// Preferred width of a tab in the separate tab bar; all tabs share it, and they shrink
-    /// equally when they don't fit.
+    /// Compact tab bar: the selected tab's width at rest (it holds the address); the other
+    /// tabs share the rest of the row equally. The separate tab bar's tabs always share the
+    /// whole strip equally, like Safari's.
     pub tab_width: f32,
-    /// Compact tab bar: the widest a tab segment gets (all segments, the open one with the
-    /// address included, are equally wide); 0 = they fill the capsule.
+    /// Compact tab bar: the widest the tabs that are not selected get; 0 = they fill the row.
     pub compact_tab_max_width: f32,
     /// Compact tab bar: while the address is being edited, the open segment grows to this width
     /// (at most the capsule's room); the others shrink equally to make space.
@@ -804,10 +804,17 @@ pub struct Layout {
     /// Separate tab bar: the address field's widest size. It is always centred on the window and
     /// shrinks symmetrically when the button groups leave less room.
     pub address_max_width: f32,
-    /// Below this width a tab drops its title (and close button) and shows only its favicon.
+    /// The address field's narrowest size: toolbar buttons move into the "»" overflow menu
+    /// before it gets narrower (extensions, then Share, then New Tab).
+    pub address_min_width: f32,
+    /// Below this width a tab drops its title and shows only its favicon (unless
+    /// `always_show_tab_titles`).
     pub tab_min_width: f32,
-    /// Tabs shrink no further than this (icon only, logical px); beyond it they overflow.
+    /// Tabs shrink no further than this (logical px); beyond it the tab row scrolls sideways.
     pub tab_icon_width: f32,
+    /// Tabs keep their titles however many there are: below `tab_min_width` the row scrolls
+    /// instead of showing icons only (Safari's "Always show website titles in tabs").
+    pub always_show_tab_titles: bool,
     /// Width of a pinned tab (favicon only); 0 = a square as high as the tab row.
     pub pinned_tab_width: f32,
     /// When the bookmarks bar under the toolbar is shown.
@@ -905,9 +912,11 @@ impl Default for Layout {
             tab_width: 260.0,
             compact_tab_max_width: 0.0,
             compact_address_width: 480.0,
-            address_max_width: 680.0,
-            tab_min_width: 72.0,
+            address_max_width: 640.0,
+            address_min_width: 200.0,
+            tab_min_width: 100.0,
             tab_icon_width: 36.0,
+            always_show_tab_titles: false,
             pinned_tab_width: 0.0,
             bookmarks_bar: BookmarksBar::Always,
             page_corner_radius: 0.0,
@@ -927,7 +936,7 @@ impl Default for Layout {
             toolbar_cell_width: 36.0,
             tab_bar: TabBarStyle::Separate,
             hide_single_tab_bar: true,
-            home_button: true,
+            home_button: false,
             hidden_toolbar_buttons: Vec::new(),
             fullscreen_reveal_chrome: true,
             fullscreen_reveal_delay: 0.35,

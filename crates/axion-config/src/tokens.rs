@@ -732,6 +732,41 @@ tokens! {
 }
 
 tokens! {
+    /// The tab bars (Safari spec §4.3): the Separate strip under the toolbar and the Compact
+    /// row's tabs. Widths are in `[layout]`.
+    TabBar {
+        /// Separate: the strip's height under the toolbar, the recessed track in it and the
+        /// track's inset from the strip's ends.
+        strip_height: f32 = 36.0,
+        track_height: f32 = 32.0,
+        track_inset_x: f32 = 8.0,
+        /// The track's fill: the label colour at this opacity.
+        track_fill: f32 = 0.07,
+        /// The selected tab's raised pill: its inset from the track's edges, and its shadow.
+        pill_inset: f32 = 2.0,
+        pill_shadow: Shadow = Shadow::new(1.0, 3.0, 0.12),
+        /// Compact: the row's track (`layout.capsule_height` tall) and the gap between tabs.
+        compact_gap: f32 = 2.0,
+        /// The hairline between two tabs that are neither selected nor hovered.
+        separator_width: f32 = 1.0,
+        separator_height: f32 = 16.0,
+        separator_opacity: f32 = 0.18,
+        favicon_size: f32 = 16.0,
+        favicon_gap: f32 = 5.0,
+        /// Room at a tab's ends; the hover close button sits in the left one.
+        padding_x: f32 = 6.0,
+        close_size: f32 = 18.0,
+        close_glyph: f32 = 10.0,
+        speaker_size: f32 = 14.0,
+        /// The tab group's colour line under a grouped tab.
+        group_marker_height: f32 = 2.0,
+        group_marker_share: f32 = 0.6,
+        /// Scrolling the overflowing strip with a vertical wheel: pt per wheel pt.
+        wheel_factor: f32 = 1.0,
+    }
+}
+
+tokens! {
     /// Axion's own window buttons (size and position are in `[layout]`, colours in `[window]`).
     WindowButtons {
         rim_darken: f32 = 0.2,
@@ -786,6 +821,7 @@ tokens! {
         picker: Picker = Picker::default(),
         split: Split = Split::default(),
         window_buttons: WindowButtons = WindowButtons::default(),
+        tab_bar: TabBar = TabBar::default(),
         interaction: Interaction = Interaction::default(),
     }
 }
