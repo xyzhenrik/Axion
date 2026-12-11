@@ -11,7 +11,7 @@ use axion_i18n::tr;
 
 use super::*;
 use crate::downloads::{choose_save_portal, file_uri, spawn};
-use crate::print_dialog::{PrintAction, pdf_options};
+use crate::print_dialog::pdf_options;
 use crate::screenshot::{Phase, ShotAction, ShotMode};
 
 /// Answers from background threads.
@@ -122,35 +122,21 @@ impl Browser {
         self.close_popovers();
         self.close_find();
         self.snap.pdf_view = Some(view);
-        self.print_dialog.show(&mut self.ui, &title);
+        self.print_dialog.show(&title);
+        self.kit.invalidate();
     }
 
     pub(super) fn close_print(&mut self) {
         self.print_dialog.close();
     }
 
-    /// A click on the print dialog; `false` when it isn't the dialog's.
-    pub(super) fn print_click(&mut self, id: axion_ui::ActionId) -> bool {
+    /// The print sheet's Save as PDF….
+    pub(super) fn print_save(&mut self) {
         if !self.print_dialog.is_open() {
-            return false;
+            return;
         }
-        let Some(action) = self.print_dialog.action(id, &mut self.config) else { return false };
-        match action {
-            PrintAction::Changed => {
-                self.config_dirty_since.get_or_insert_with(Instant::now);
-            }
-            PrintAction::Save => {
-                self.config_dirty_since.get_or_insert_with(Instant::now);
-                self.save_pdf();
-            }
-            PrintAction::Cancel => self.close_print(),
-            PrintAction::Backdrop => {
-                if !self.pointer.is_some_and(|p| self.print_dialog.contains(&self.ui, p)) {
-                    self.close_print();
-                }
-            }
-        }
-        true
+        self.config_dirty_since.get_or_insert_with(Instant::now);
+        self.save_pdf();
     }
 
     fn save_pdf(&mut self) {

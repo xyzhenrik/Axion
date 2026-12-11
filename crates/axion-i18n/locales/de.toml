@@ -1430,6 +1430,8 @@
 "Shields on This Website" = "Shields auf dieser Website"
 "What Shields Block" = "Was Shields blockieren"
 "trackers and ads blocked · lists loading" = "Tracker und Werbung blockiert · Listen laden"
+"Done Selecting" = "Auswahl beenden"
+"Search History" = "Verlauf durchsuchen"
 
 # crates/axion-app/src/settings.rs
 "Axion Settings" = "Axion-Einstellungen"

@@ -258,7 +258,7 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
         let mut response = Response { key, rect, hovered, pressed, focused, enabled, events };
         self.widget.finish(self.ui, self.node, &mut response);
 
-        if response.clicked() && bounce {
+        if response.clicked() && bounce && self.ui.theme().theme.controls.buttons.click_bounce {
             let bounce_motion = self.ui.motion(MotionToken::BounceClick);
             let peak = self.ui.theme().motion.bounce_scale - 1.0;
             if let Motion::Spring(spring) = bounce_motion
@@ -376,6 +376,12 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
         node.dismissable = true;
         node.light_dismiss = true;
         node.sense |= Sense::HOVER;
+        self
+    }
+
+    /// The hover shine (`controls.hover_shine`, see [`crate::Shine`]).
+    pub fn shine(self, mode: crate::node::Shine) -> Self {
+        self.ui.node_mut(self.node).shine = Some(mode);
         self
     }
 

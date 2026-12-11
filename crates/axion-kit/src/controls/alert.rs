@@ -22,12 +22,12 @@
 use axion_icons::{Icon, Weight};
 use taffy::{AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercentage, LengthPercentageAuto};
 
-use crate::controls::common::{interaction, prominent_color, wash};
+use crate::controls::common::{interaction, prominent_color, shine};
 use crate::controls::menu::Tagged;
 use crate::controls::popover::{floating_level, floating_surface, size_or};
 use crate::controls::sheet::dim;
 use crate::key::IntoKey;
-use crate::node::{Corner, NodeId, PaintOp, Role, Sense, TextAlign};
+use crate::node::{Corner, NodeId, PaintOp, Role, Sense, Shine, TextAlign};
 use crate::response::{Builder, Label, Response, Widget};
 use crate::theme::{ColorRole, TextRole};
 use crate::transition::Transition;
@@ -148,8 +148,19 @@ impl<'u, M> Alert<'u, M> {
         self.ui
     }
 
+    /// Custom content in the text column, below what is there so far (an accessory view: text
+    /// fields, a check box). It is `controls.alert.width - 2 × text_inset` wide.
+    pub fn accessory(&mut self, content: impl FnOnce(&mut Ui<M>)) {
+        self.ui.with_parent(self.text, content);
+    }
+
     /// The symbol at the top left (`controls.alert.icon_size`).
     pub fn icon(&mut self, icon: Icon) {
+        self.icon_colored(icon, ColorRole::Label);
+    }
+
+    /// The symbol at the top left in `color` (a warning's red).
+    pub fn icon_colored(&mut self, icon: Icon, color: ColorRole) {
         let a = self.ui.theme().theme.controls.alert.clone();
         self.ui.with_parent(self.text, |ui| {
             let n = ui.add_node(&"icon");
@@ -158,7 +169,7 @@ impl<'u, M> Alert<'u, M> {
             style.flex_shrink = 0.0;
             style.margin.bottom = LengthPercentageAuto::length(a.icon_gap - a.text_gap);
             ui.node_mut(n).role = Role::Image;
-            let color = ColorRole::Label.into();
+            let color = color.into();
             ui.paint(n, PaintOp::Icon { icon, weight: Weight::Regular, size: a.icon_size, color });
         });
     }
@@ -253,8 +264,7 @@ impl<M> Widget<M> for AlertButton<'_> {
             ColorRole::OnAccent
         } else {
             ui.paint(node, PaintOp::Fill { color: ColorRole::Fill2.into(), inset: 0.0 });
-            let t = ui.theme().theme.controls.toolbar.clone();
-            wash(ui, node, state, t.hover_fill);
+            shine(ui, node, Shine::Own);
             if self.destructive { ColorRole::Destructive } else { ColorRole::Label }
         };
         let text = self.text;

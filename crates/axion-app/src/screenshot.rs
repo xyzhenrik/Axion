@@ -10,8 +10,6 @@ use axion_ui::taffy::prelude::*;
 use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
 use glam::Vec2;
 
-use crate::print_dialog::{button, chip, gap};
-
 const MODE_BASE: u32 = 9400;
 /// The toolbar's buttons (for the capture aids of `--open`).
 pub(crate) const MODE_VISIBLE: ActionId = ActionId(9401);
@@ -521,6 +519,59 @@ impl ShotTool {
             style.inset = inset;
             ui.set_style(self.toolbar, style);
         }
+    }
+}
+
+fn gap(row: f32, column: f32) -> Size<LengthPercentage> {
+    Size { width: length(row), height: length(column) }
+}
+
+fn chip(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, on: bool) {
+    let background = if on {
+        Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
+    } else {
+        Background::Surface(SurfaceLevel::Thin)
+    };
+    let node = ui.add(
+        parent,
+        Widget::container().with_action(action).with_radius(CAPSULE).with_background(background),
+        Style {
+            min_size: Size { width: length(0.0), height: length(32.0) },
+            padding: Rect { left: length(14.0), right: length(14.0), top: length(0.0), bottom: length(0.0) },
+            justify_content: JustifyContent::CENTER,
+            align_items: AlignItems::CENTER,
+            ..Default::default()
+        },
+    );
+    let label = ui.add_label(node, text, TextStyle::Footnote, Style::default());
+    ui.set_label_lines(label, 1);
+    if on && let Some(w) = ui.widget_mut(label) {
+        w.set_paint(Paint::OnAccent);
+    }
+}
+
+fn button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, primary: bool) {
+    let background = if primary {
+        Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
+    } else {
+        Background::Surface(SurfaceLevel::Thin)
+    };
+    let node = ui.add(
+        parent,
+        Widget::container().with_action(action).with_radius(CAPSULE).with_background(background),
+        Style {
+            flex_grow: 1.0,
+            flex_basis: length(0.0),
+            min_size: Size { width: length(0.0), height: length(40.0) },
+            justify_content: JustifyContent::CENTER,
+            align_items: AlignItems::CENTER,
+            ..Default::default()
+        },
+    );
+    let label = ui.add_label(node, text, TextStyle::BodyEmphasis, Style::default());
+    ui.set_label_lines(label, 1);
+    if primary && let Some(w) = ui.widget_mut(label) {
+        w.set_paint(Paint::OnAccent);
     }
 }
 

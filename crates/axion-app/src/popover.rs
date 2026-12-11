@@ -52,11 +52,6 @@ impl Popover {
         ui.set_children(self.parent, &children);
     }
 
-    /// The card's top edge (logical px; `None` while closed).
-    pub fn top(&self) -> Option<f32> {
-        self.open.then_some(self.target.origin.y)
-    }
-
     /// The card's frame (`None` while closed).
     pub fn frame(&self) -> Option<Frame> {
         self.open.then_some(self.target)
@@ -70,7 +65,7 @@ impl Popover {
     pub fn open(&mut self, ui: &mut Ui, target: Frame) {
         self.target = target;
         self.open = true;
-        crate::menu::place(ui, self.root, self.parent, target);
+        place(ui, self.root, self.parent, target);
         ui.set_visible(self.root, true);
     }
 
@@ -78,7 +73,7 @@ impl Popover {
     pub fn retarget(&mut self, ui: &mut Ui, target: Frame) {
         self.target = target;
         if self.open {
-            crate::menu::place(ui, self.root, self.parent, target);
+            place(ui, self.root, self.parent, target);
         }
     }
 
@@ -92,4 +87,14 @@ impl Popover {
     pub fn contains(&self, ui: &Ui, p: Vec2) -> bool {
         self.is_open() && ui.frame(self.root).contains(p)
     }
+}
+
+/// Positions an absolute child of `parent` at `target` (absolute logical px).
+pub fn place(ui: &mut Ui, node: NodeId, parent: NodeId, target: Frame) {
+    use axion_ui::taffy::prelude::*;
+    let origin = target.origin - ui.frame(parent).origin;
+    let mut style = ui.style(node);
+    style.inset = Rect { left: length(origin.x), right: auto(), top: length(origin.y), bottom: auto() };
+    style.size = Size { width: length(target.size.x), height: length(target.size.y) };
+    ui.set_style(node, style);
 }

@@ -126,18 +126,15 @@ impl Browser {
         self.restart.alert_open = true;
         self.gpu_confirm = false;
         self.sheet_delete_confirm = None;
-        self.update_alert.show(
-            &mut self.ui,
-            AlertView {
-                icon: Some(Icon::Reload),
-                title: tr("Restart Axion to apply this change").to_owned(),
-                lines: vec![tr("Your tabs come back after the restart.").to_owned()],
-                primary: Some((tr("Restart Axion").to_owned(), Tone::Accent)),
-                secondary: Some(tr("Later").to_owned()),
-                dismissable: true,
-                ..Default::default()
-            },
-        );
+        self.update_alert.show(AlertView {
+            icon: Some(Icon::Reload),
+            title: tr("Restart Axion to apply this change").to_owned(),
+            lines: vec![tr("Your tabs come back after the restart.").to_owned()],
+            primary: Some((tr("Restart Axion").to_owned(), Tone::Accent)),
+            secondary: Some(tr("Later").to_owned()),
+            dismissable: true,
+            ..Default::default()
+        });
     }
 
     /// The pill was clicked: the alert again.

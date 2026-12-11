@@ -195,8 +195,25 @@ impl InputState {
         self.hover_chain.clear();
         if let Some(p) = self.pointer {
             if let Some(press) = self.press {
-                // While pressed, only the pressed widget shows hover (and only inside it).
+                // While pressed, only the pressed widget shows hover (and only inside it), with
+                // the hover-only parts of it under the pointer (a row's cell keeps its shine).
                 if self.hit_of(press.key).is_some_and(|h| h.contains(p)) {
+                    let mut at = self.hit_at(p);
+                    let mut inside = false;
+                    while let Some(i) = at {
+                        let hit = self.hits[i];
+                        if hit.key == press.key {
+                            inside = true;
+                            break;
+                        }
+                        if !hit.sense.contains(Sense::CLICK) {
+                            self.hover_chain.push(hit.key);
+                        }
+                        at = (hit.parent != NIL).then_some(hit.parent as usize);
+                    }
+                    if !inside {
+                        self.hover_chain.clear();
+                    }
                     self.hover_chain.push(press.key);
                 }
             } else if let Some(mut i) = self.hit_at(p) {

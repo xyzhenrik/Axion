@@ -2,39 +2,20 @@
 //! then shows what happens (a progress bar for downloads, a log panel for the commands of a
 //! source update) and ends with Relaunch or the reason it failed. One alert whose content is
 //! rebuilt for every state (see [`AlertView`]); the texts and states come from `update.rs`.
+//! The same alert asks the restart notice's, the GPU setting's and the History sheet's
+//! confirmations.
 
 use axion_compositor::Icon;
-use axion_config::Color;
-use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
-use glam::Vec2;
 
-/// Action ids must be unique across the whole window: `handle_ui_events` matches the first
-/// arm that claims an id. These used to be 9200-9202, which the tab overview's header owns
-/// (Done / New Tab / Private), so a click on the sheet's primary button opened a new tab
-/// instead of starting the update and the sheet never went away. 9250+ is free (see the test).
-const BACKDROP: ActionId = ActionId(9250);
-const PRIMARY: ActionId = ActionId(9251);
-const SECONDARY: ActionId = ActionId(9252);
-
-const WIDTH: f32 = 440.0;
-const RADIUS: f32 = 24.0;
-const BACKDROP_DIM: f32 = 0.231;
-const ERROR: Color = Color::rgb(0xD0362B);
-const ICON_SIZE: f32 = 30.0;
-const BADGE: f32 = 56.0;
-/// The log panel shows this many of the newest output lines, in a panel this tall at least
-/// (so it does not grow line by line at the start).
-const LOG_LINES: usize = 10;
-const LOG_MIN_HEIGHT: f32 = 178.0;
-const BAR_HEIGHT: f32 = 6.0;
+/// The log panel shows this many of the newest output lines.
+pub const LOG_LINES: usize = 10;
 
 /// A click in the alert.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AlertAction {
     Primary,
     Secondary,
-    /// A click on the dimmed window around the alert.
+    /// Esc (when the alert is dismissable).
     Backdrop,
 }
 
@@ -48,7 +29,7 @@ pub enum Tone {
 }
 
 /// What the alert shows now.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AlertView {
     pub icon: Option<Icon>,
     pub title: String,
@@ -69,289 +50,32 @@ pub struct AlertView {
     pub dismissable: bool,
 }
 
+/// The alert as shown (`None`: closed). The kit draws it (`browser/screens/alerts.rs`).
+#[derive(Default)]
 pub struct UpdateAlert {
-    root: NodeId,
-    alert: NodeId,
-    open: bool,
-    view: AlertView,
-    dirty: bool,
-}
-
-fn column_gap(gap: f32) -> Size<LengthPercentage> {
-    Size { width: length(0.0), height: length(gap) }
-}
-
-fn button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, tone: Tone) {
-    let background = match tone {
-        Tone::Accent => Background::Tinted(SurfaceLevel::Thin, Paint::Accent),
-        Tone::Plain => Background::Surface(SurfaceLevel::Thin),
-        Tone::Destructive => Background::Tinted(SurfaceLevel::Thin, Paint::Fixed(ERROR)),
-    };
-    let node = ui.add(
-        parent,
-        Widget::container().with_action(action).with_radius(CAPSULE).with_background(background),
-        Style {
-            flex_grow: 1.0,
-            flex_basis: length(0.0),
-            min_size: Size { width: length(0.0), height: length(40.0) },
-            padding: Rect { left: length(12.0), right: length(12.0), top: length(0.0), bottom: length(0.0) },
-            justify_content: JustifyContent::CENTER,
-            align_items: AlignItems::CENTER,
-            ..Default::default()
-        },
-    );
-    let label = ui.add_label(node, text, TextStyle::BodyEmphasis, Style::default());
-    ui.set_label_lines(label, 1);
-    if tone == Tone::Accent
-        && let Some(w) = ui.widget_mut(label)
-    {
-        w.set_paint(Paint::OnAccent);
-    }
-    if tone == Tone::Destructive
-        && let Some(w) = ui.widget_mut(label)
-    {
-        w.set_paint(Paint::OnColor(ERROR));
-    }
-}
-
-fn paragraph(ui: &mut Ui, parent: NodeId, text: &str, style: TextStyle) -> NodeId {
-    let label = ui.add_label(parent, text, style, Style::default());
-    ui.set_label_lines(label, 6);
-    if style == TextStyle::Footnote
-        && let Some(w) = ui.widget_mut(label)
-    {
-        w.set_paint(Paint::Secondary);
-    }
-    label
+    view: Option<AlertView>,
 }
 
 impl UpdateAlert {
-    pub fn build(ui: &mut Ui) -> Self {
-        let root = ui.add(
-            ui.root(),
-            Widget::container()
-                .with_background(Background::Fill(Paint::Fixed(Color::rgb(0x000000)), BACKDROP_DIM))
-                .with_action(BACKDROP),
-            Style {
-                position: Position::Absolute,
-                inset: Rect { left: length(0.0), right: length(0.0), top: length(0.0), bottom: length(0.0) },
-                justify_content: JustifyContent::CENTER,
-                align_items: AlignItems::CENTER,
-                ..Default::default()
-            },
-        );
-        let alert = ui.add(
-            root,
-            Widget::container().with_background(Background::Surface(SurfaceLevel::Thick)).with_radius(RADIUS),
-            Style {
-                size: Size { width: length(WIDTH), height: auto() },
-                max_size: Size { width: percent(0.94), height: auto() },
-                flex_direction: FlexDirection::Column,
-                gap: column_gap(8.0),
-                padding: Rect {
-                    left: length(22.0),
-                    right: length(22.0),
-                    top: length(22.0),
-                    bottom: length(20.0),
-                },
-                ..Default::default()
-            },
-        );
-        ui.claim_space(alert);
-        ui.set_visible(root, false);
-        Self { root, alert, open: false, view: AlertView::default(), dirty: false }
-    }
-
     pub fn is_open(&self) -> bool {
-        self.open
+        self.view.is_some()
     }
 
-    /// Whether Escape and clicks outside may close the alert now.
+    /// Whether Escape may close the alert now.
     pub fn is_dismissable(&self) -> bool {
-        self.open && self.view.dismissable
+        self.view.as_ref().is_some_and(|v| v.dismissable)
     }
 
-    pub fn action(&self, id: ActionId) -> Option<AlertAction> {
-        match id {
-            PRIMARY => Some(AlertAction::Primary),
-            SECONDARY => Some(AlertAction::Secondary),
-            BACKDROP => Some(AlertAction::Backdrop),
-            _ => None,
-        }
-    }
-
-    /// Whether `p` (logical px) is on the alert itself (the backdrop's action also fires for
-    /// clicks on the alert's background).
-    pub fn contains(&self, ui: &Ui, p: Vec2) -> bool {
-        ui.frame(self.alert).contains(p)
+    pub fn view(&self) -> Option<&AlertView> {
+        self.view.as_ref()
     }
 
     /// Shows `view`: opens the alert, or replaces its content while it is open.
-    pub fn show(&mut self, ui: &mut Ui, view: AlertView) {
-        self.view = view;
-        self.dirty = true;
-        if !self.open {
-            self.open = true;
-            ui.set_visible(self.root, true);
-        }
+    pub fn show(&mut self, view: AlertView) {
+        self.view = Some(view);
     }
 
     pub fn close(&mut self) {
-        self.open = false;
-    }
-
-    fn rebuild(&mut self, ui: &mut Ui) {
-        self.dirty = false;
-        let view = self.view.clone();
-        ui.clear_children(self.alert);
-        let alert = self.alert;
-        if let Some(icon) = view.icon {
-            let badge = ui.add(
-                alert,
-                Widget::container()
-                    .with_background(Background::Fill(
-                        if view.error { Paint::Fixed(ERROR) } else { Paint::Accent },
-                        0.16,
-                    ))
-                    .with_radius(CAPSULE),
-                Style {
-                    size: Size { width: length(BADGE), height: length(BADGE) },
-                    flex_shrink: 0.0,
-                    justify_content: JustifyContent::CENTER,
-                    align_items: AlignItems::CENTER,
-                    ..Default::default()
-                },
-            );
-            ui.add(
-                badge,
-                Widget::icon(icon, ICON_SIZE).with_paint(if view.error {
-                    Paint::Fixed(ERROR)
-                } else {
-                    Paint::Accent
-                }),
-                Style::default(),
-            );
-        }
-        paragraph(ui, alert, &view.title, TextStyle::BodyEmphasis);
-        for line in &view.lines {
-            paragraph(ui, alert, line, TextStyle::Footnote);
-        }
-        if view.show_log {
-            let panel = ui.add(
-                alert,
-                Widget::container().with_background(Background::Fill(Paint::Label, 0.06)).with_radius(12.0),
-                Style {
-                    flex_direction: FlexDirection::Column,
-                    min_size: Size { width: length(0.0), height: length(LOG_MIN_HEIGHT) },
-                    justify_content: JustifyContent::FLEX_END,
-                    padding: Rect {
-                        left: length(12.0),
-                        right: length(12.0),
-                        top: length(10.0),
-                        bottom: length(10.0),
-                    },
-                    margin: Rect {
-                        left: length(0.0),
-                        right: length(0.0),
-                        top: length(4.0),
-                        bottom: length(0.0),
-                    },
-                    ..Default::default()
-                },
-            );
-            let start = view.log.len().saturating_sub(LOG_LINES);
-            for line in &view.log[start..] {
-                let label = ui.add_label(
-                    panel,
-                    line,
-                    TextStyle::Footnote,
-                    Style { min_size: Size { width: length(0.0), height: auto() }, ..Default::default() },
-                );
-                ui.set_label_lines(label, 1);
-            }
-        }
-        if let Some(progress) = view.progress {
-            let track = ui.add(
-                alert,
-                Widget::container()
-                    .with_background(Background::Fill(Paint::Label, 0.10))
-                    .with_radius(CAPSULE),
-                Style {
-                    size: Size { width: percent(1.0), height: length(BAR_HEIGHT) },
-                    flex_shrink: 0.0,
-                    margin: Rect {
-                        left: length(0.0),
-                        right: length(0.0),
-                        top: length(4.0),
-                        bottom: length(0.0),
-                    },
-                    ..Default::default()
-                },
-            );
-            ui.add(
-                track,
-                Widget::container()
-                    .with_background(Background::Fill(Paint::Accent, 1.0))
-                    .with_radius(CAPSULE),
-                Style {
-                    size: Size { width: percent(progress.clamp(0.0, 1.0)), height: length(BAR_HEIGHT) },
-                    ..Default::default()
-                },
-            );
-        }
-        if let Some(status) = &view.status {
-            paragraph(ui, alert, status, TextStyle::Footnote);
-        }
-        if view.primary.is_some() || view.secondary.is_some() {
-            let buttons = ui.add(
-                alert,
-                Widget::container(),
-                Style {
-                    gap: Size { width: length(10.0), height: length(0.0) },
-                    margin: Rect {
-                        left: length(0.0),
-                        right: length(0.0),
-                        top: length(8.0),
-                        bottom: length(0.0),
-                    },
-                    ..Default::default()
-                },
-            );
-            if let Some(text) = &view.secondary {
-                button(ui, buttons, SECONDARY, text, Tone::Plain);
-            }
-            if let Some((text, tone)) = &view.primary {
-                button(ui, buttons, PRIMARY, text, *tone);
-            }
-        }
-    }
-
-    /// Rebuilds the content after a change and hides it once closed. Call every frame.
-    pub fn update(&mut self, ui: &mut Ui) {
-        if !ui.is_visible(self.root) {
-            return;
-        }
-        if !self.open {
-            ui.set_visible(self.root, false);
-            return;
-        }
-        if self.dirty {
-            self.rebuild(ui);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_alerts_actions_are_not_claimed_by_an_earlier_handler() {
-        // Other fixed ranges of sheets and bars (see their modules): 9000s lock screen,
-        // 9650s accounts, 9210s toast, 9300s print, 9400s screenshot,
-        // 9500 player, 9700 pip.
-        for id in [BACKDROP, PRIMARY, SECONDARY] {
-            assert!(!(9000..9250).contains(&id.0) && !(9300..).contains(&id.0), "{id:?}");
-        }
+        self.view = None;
     }
 }

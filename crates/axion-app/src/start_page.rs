@@ -21,7 +21,7 @@ use glam::Vec2;
 
 use crate::favicons::Favicons;
 use crate::home::{self, Kind, Site, StartModel};
-use crate::menu::{Menu, MenuAction, MenuItem, Placement};
+use crate::menu::{MenuAction, MenuItem};
 use crate::popover::Popover;
 
 /// Action ids of the page, inside the block `action_ids::RANGES` calls "start page".
@@ -35,8 +35,6 @@ const PICKER_BASE: u32 = TILE_BASE + TILE_KINDS * MAX_TILES as u32 + 100;
 const MAX_PICKER: usize = 32;
 const DOT_BASE: u32 = PICKER_BASE + 2 * MAX_PICKER as u32 + 36;
 const MAX_DOTS: usize = 64;
-/// The engine menu's rows.
-pub const MENU_BASE: u32 = DOT_BASE + MAX_DOTS as u32 + 36;
 
 /// What a click on the page means.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -318,7 +316,6 @@ pub struct StartPage {
     add_tile: Option<TileNodes>,
     panel: Panel,
     editor: Editor,
-    menu: Menu,
     model: Option<StartModel>,
     rect: Frame,
     open: bool,
@@ -603,8 +600,6 @@ impl StartPage {
             height: 0.0,
         };
         let editor = Self::build_editor(ui, overlay, config);
-        let menu = Menu::build(ui, overlay, MENU_BASE, Placement::BelowStart);
-        // The engine menu floats free below its button: no neck joining it to the field.
 
         Self {
             root,
@@ -634,7 +629,6 @@ impl StartPage {
             add_tile: None,
             panel,
             editor,
-            menu,
             model: None,
             rect: Frame::default(),
             open: false,
@@ -757,10 +751,6 @@ impl StartPage {
         (self.editor.name, self.editor.url)
     }
 
-    pub fn menu(&mut self) -> &mut Menu {
-        &mut self.menu
-    }
-
     pub fn panel_open(&self) -> bool {
         self.panel.popover.is_open()
     }
@@ -826,7 +816,6 @@ impl StartPage {
         self.open = false;
         self.focus = Focus::None;
         self.close_panel(ui);
-        self.menu.close(ui);
         self.close_editor(ui);
         ui.set_visible(self.root, false);
         ui.set_visible(self.overlay, false);
@@ -1977,24 +1966,20 @@ impl StartPage {
         }
     }
 
-    /// The engine menu's rows.
-    pub fn open_engine_menu(&mut self, ui: &mut Ui, config: &Config) {
-        let Some(model) = &self.model else { return };
+    /// The engine menu's rows and its button's frame (logical px); the browser opens it.
+    pub fn engine_menu(&self, ui: &Ui) -> Option<(Frame, Vec<MenuItem>)> {
+        let model = self.model.as_ref()?;
         let items: Vec<MenuItem> = model
             .search
             .engines
             .iter()
             .enumerate()
             .map(|(i, e)| {
-                let mut item = MenuItem::new(Icon::Globe, e.name, MenuAction::StartEngine(i));
-                item.picture = self.engine_images.get(i).cloned().flatten();
-                item.checked = model.search.current == Some(i);
-                item
+                MenuItem::new(Icon::Globe, e.name, MenuAction::StartEngine(i))
+                    .checked(model.search.current == Some(i))
             })
             .collect();
-        let anchor = ui.frame(self.engine);
-        let window = self.rect.size + self.rect.origin;
-        self.menu.open(ui, config, anchor, window, items);
+        Some((ui.frame(self.engine), items))
     }
 
     // ---- per frame ----
@@ -2025,7 +2010,6 @@ impl StartPage {
         }
         // The gear turns accent-tinted while its panel is open.
         self.apply_gear(ui);
-        self.menu.track_hover(ui);
         self.fit_stats(ui);
     }
 
@@ -2252,10 +2236,8 @@ mod tests {
         }
         assert_eq!(StartAction::from_id(ActionId(BASE - 1)), None);
         assert_eq!(StartAction::from_id(ActionId(TILE_BASE + 5)), None);
-        assert!(MENU_BASE + crate::menu::MAX_ITEMS as u32 <= 52_000);
         assert!(PICKER_BASE > TILE_BASE + TILE_KINDS * (MAX_TILES as u32 - 1) + 3);
         assert!(DOT_BASE > PICKER_BASE + 2 * MAX_PICKER as u32);
-        assert!(MENU_BASE > DOT_BASE + MAX_DOTS as u32);
     }
 
     #[test]

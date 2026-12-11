@@ -165,7 +165,7 @@ pub(crate) enum Msg {
 
 /// The toolbar paths a button named `name` may have (in a capsule, in the address field,
 /// alone), in the order they are looked up.
-fn button_paths(name: &str) -> [String; 4] {
+pub(crate) fn button_paths(name: &str) -> [String; 4] {
     [
         format!("toolbar/content/{name}"),
         format!("toolbar/content/actions/{name}"),
@@ -406,7 +406,7 @@ impl Browser {
             }
         }
         // The old UI's page menus and the account menu give way.
-        self.account_menu.close(&mut self.ui);
+        self.context_menus.close_for(crate::menu::MenuOwner::Account);
         self.close_downloads_popover();
         self.popovers.open = Some(kind);
         self.kit.invalidate();

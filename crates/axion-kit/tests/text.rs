@@ -154,16 +154,19 @@ fn idle_address_shows_the_domain_centred_on_the_field() {
 }
 
 #[test]
-fn hover_tints_the_capsule() {
+fn hover_lights_the_capsule_at_the_pointer() {
     let mut h = Harness::new(GlassStyle::Liquid, Scheme::Light);
-    let tint = |h: &Harness| h.ui.draw_list().layer(Level::CHROME).glass.shapes[0].tint;
-    assert!(tint(&h).is_none(), "no tint at rest");
+    let shape = |h: &Harness| h.ui.draw_list().layer(Level::CHROME).glass.shapes[0];
+    assert!(shape(&h).press.is_none(), "no shine at rest");
     let field = h.rect("page/address");
     h.ui.push_input(InputEvent::PointerMoved(field.center()));
     h.frames(60);
-    let t = tint(&h).expect("hover tint");
-    let want = h.ui.theme().theme.controls.toolbar.hover_fill;
-    assert!((t.prominence - want).abs() < 1e-3, "{t:?}");
+    let s = shape(&h);
+    assert!(s.tint.is_none(), "no hover tint: {:?}", s.tint);
+    let shine = s.press.expect("hover shine");
+    let k = h.ui.draw_list().scale;
+    let [cx, cy] = field.center().map(|v| v * k);
+    assert!((shine.point[0] - cx).abs() < 0.5 && (shine.point[1] - cy).abs() < 0.5, "{shine:?}");
 }
 
 #[test]
