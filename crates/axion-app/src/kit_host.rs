@@ -247,6 +247,21 @@ impl<M> KitHost<M> {
         true
     }
 
+    /// A press at `p` (pt) that went elsewhere (the page, the old UI): it closes an open
+    /// light-dismiss popover or menu as a press outside it inside the kit would, else it only
+    /// takes the kit's keyboard focus away. The press itself is not the kit's.
+    pub fn press_outside(&mut self, p: Vec2) {
+        if !self.ui.light_dismiss_open() {
+            self.blur();
+            return;
+        }
+        // Dismissing takes the press (the kit records no press to release later).
+        self.ui.push_input(InputEvent::PointerMoved([p.x, p.y]));
+        self.ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+        self.ui.push_input(InputEvent::PointerLeft);
+        self.pointer_in = false;
+    }
+
     /// Scrolling (pt; positive y moves content up) or the end of a touchpad scroll.
     pub fn scroll(&mut self, delta: Option<Vec2>) {
         self.ui.push_input(match delta {
