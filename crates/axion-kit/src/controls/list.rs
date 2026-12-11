@@ -1,4 +1,4 @@
-//! Plain lists: rows with a hover wash, a grey selection, actions that show on hover and a drag
+//! Plain lists: rows with a hover shine, a grey selection, actions that show on hover and a drag
 //! source hook (spec §3.14, §4.6). Never glass. (WP-C6)
 //!
 //! ```ignore
@@ -22,7 +22,8 @@
 //! - **Rows** are at least `controls.list.row_height` tall (`.height(..)` for taller ones),
 //!   inset `row_inset` from the list's sides with radius `row_radius`; their content is a row
 //!   (`content_gap`) that takes the free width.
-//! - **Hover and press:** the same wash, the label colour at `controls.toolbar.hover_fill`.
+//! - **Hover:** the shine (`controls.hover_shine`), a soft light under the pointer; a press adds
+//!   nothing.
 //!   Hover actions are built only while the row is hovered or focused (so they are never
 //!   clicked unseen) and fade with `motion.hover`.
 //! - **Selection:** `.selected(true)` fills the row with the grey selection (`Fill2`).
@@ -33,9 +34,9 @@
 
 use taffy::{AlignItems, FlexDirection, LengthPercentage, LengthPercentageAuto};
 
-use crate::controls::common::{interaction, wash};
+use crate::controls::common::{interaction, shine};
 use crate::key::IntoKey;
-use crate::node::{Corner, NodeId, PaintOp, Role, Sense};
+use crate::node::{Corner, NodeId, PaintOp, Role, Sense, Shine};
 use crate::response::{Builder, Response, Widget};
 use crate::theme::ColorRole;
 use crate::ui::Ui;
@@ -146,7 +147,6 @@ impl<M> Builder<'_, M, ListRow<M>> {
 impl<M> Widget<M> for ListRow<M> {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
         let tokens = ui.theme().theme.controls.list.clone();
-        let look = interaction(ui, node);
 
         // Drag source: one message per gesture, the row dimmed while it lasts.
         let state = ui.node_state(node);
@@ -175,7 +175,7 @@ impl<M> Widget<M> for ListRow<M> {
         if self.selected {
             ui.paint(node, PaintOp::Fill { color: ColorRole::Fill2.into(), inset: 0.0 });
         }
-        wash(ui, node, look, ui.theme().theme.controls.toolbar.hover_fill);
+        shine(ui, node, Shine::Own);
     }
 }
 

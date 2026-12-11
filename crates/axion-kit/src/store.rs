@@ -24,6 +24,10 @@ pub struct WidgetState {
     pub(crate) presence: Animated<f32>,
     /// Click bounce scale (rests at 1).
     pub(crate) bounce: Animated<f32>,
+    /// Hover shine amount, 0–1 (fades with `controls.hover_shine`).
+    pub(crate) shine: Animated<f32>,
+    /// Where the shine is (pt, absolute): trails the pointer.
+    pub(crate) shine_at: Animated<glam::Vec2>,
     /// The control's own animated value (knob position, selection, progress).
     pub value: Animated<f32>,
     /// Animated layout rect (animate_layout children and morphs), absolute pt.
@@ -56,6 +60,8 @@ impl WidgetState {
             focus: Animated::new(0.0),
             presence: Animated::new(1.0),
             bounce: Animated::new(1.0).with_precision(1e-4),
+            shine: Animated::new(0.0),
+            shine_at: Animated::new(glam::Vec2::ZERO).with_precision(RECT_PRECISION),
             value: Animated::new(0.0),
             rect_anim: Animated::new(axion_anim::Rect::default()).with_precision(RECT_PRECISION),
             rect_anim_on: false,
@@ -88,6 +94,11 @@ impl WidgetState {
 
     pub fn is_pressed(&self) -> bool {
         self.press.target() > 0.5
+    }
+
+    /// Hover shine amount, 0–1, and where it is (absolute pt).
+    pub fn shine(&self) -> (f32, [f32; 2]) {
+        (self.shine.value(), self.shine_at.value().to_array())
     }
 
     /// Keyboard focus amount, 0–1.
@@ -137,6 +148,8 @@ impl WidgetState {
         moving |= self.focus.step(dt);
         moving |= self.presence.step(dt);
         moving |= self.bounce.step(dt);
+        moving |= self.shine.step(dt);
+        moving |= self.shine_at.step(dt);
         moving |= self.value.step(dt);
         if self.rect_anim_on {
             moving |= self.rect_anim.step(dt);

@@ -22,12 +22,12 @@
 use axion_icons::{Icon, Weight};
 use taffy::{AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercentage, LengthPercentageAuto};
 
-use crate::controls::common::{interaction, prominent_color, wash};
+use crate::controls::common::{interaction, prominent_color, shine};
 use crate::controls::menu::Tagged;
 use crate::controls::popover::{floating_level, floating_surface, size_or};
 use crate::controls::sheet::dim;
 use crate::key::IntoKey;
-use crate::node::{Corner, NodeId, PaintOp, Role, Sense, TextAlign};
+use crate::node::{Corner, NodeId, PaintOp, Role, Sense, Shine, TextAlign};
 use crate::response::{Builder, Label, Response, Widget};
 use crate::theme::{ColorRole, TextRole};
 use crate::transition::Transition;
@@ -264,8 +264,7 @@ impl<M> Widget<M> for AlertButton<'_> {
             ColorRole::OnAccent
         } else {
             ui.paint(node, PaintOp::Fill { color: ColorRole::Fill2.into(), inset: 0.0 });
-            let t = ui.theme().theme.controls.toolbar.clone();
-            wash(ui, node, state, t.hover_fill);
+            shine(ui, node, Shine::Own);
             if self.destructive { ColorRole::Destructive } else { ColorRole::Label }
         };
         let text = self.text;

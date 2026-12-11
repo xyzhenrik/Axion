@@ -251,6 +251,30 @@ tokens! {
         /// A hovered (or pressed) accent button gets this much lighter.
         prominent_hover_lighten: f32 = 0.06,
         disabled_opacity: f32 = 0.5,
+        /// Glass buttons and toolbar capsules bounce when clicked (`motion.bounce_click`).
+        click_bounce: bool = false,
+    }
+}
+
+tokens! {
+    /// The hover effect of every button-like control and row: a soft light under the pointer
+    /// that follows it while it moves over the control. On glass the glass itself lights up
+    /// around the pointer; elsewhere (and in Flat mode) a radial highlight in the label colour,
+    /// clipped to the control's shape. Pressing changes nothing: the shine stays as it is.
+    HoverShine {
+        /// Lightness lift of glass at the pointer.
+        opacity: f32 = 0.25,
+        /// Reach of the glass shine as a multiple of the lit shape's shorter half side.
+        reach: f32 = 1.6,
+        /// Opacity of the flat highlight (label colour) at the pointer.
+        flat_opacity: f32 = 0.12,
+        /// Radius of the flat highlight as a multiple of the control's shorter half side.
+        flat_reach: f32 = 1.2,
+        /// Fading in when the pointer enters, out when it leaves (s).
+        fade_in: f32 = 0.12,
+        fade_out: f32 = 0.25,
+        /// The light trails the pointer by about this long (s; 0 = sticks to it).
+        follow: f32 = 0.08,
     }
 }
 
@@ -262,9 +286,6 @@ tokens! {
         glyph_opacity: f32 = 0.85,
         divider_width: f32 = 1.0,
         divider_inset: f32 = 10.5,
-        /// The one hover wash of every button-like control and row (label colour over it);
-        /// a pressed control keeps showing it.
-        hover_fill: f32 = 0.13,
     }
 }
 
@@ -318,7 +339,7 @@ tokens! {
 
 tokens! {
     /// The address (Smart Search) field: a capsule of `layout.capsule_height`, its buttons
-    /// `layout.toolbar_cell_width` wide. Its hover is `controls.toolbar.hover_fill`.
+    /// `layout.toolbar_cell_width` wide. Its hover is `controls.hover_shine`.
     AddressField {
         /// Text inset where no button is.
         padding_x: f32 = 16.0,
@@ -999,6 +1020,7 @@ tokens! {
     Controls {
         sizes: Sizes = Sizes::default(),
         buttons: Buttons = Buttons::default(),
+        hover_shine: HoverShine = HoverShine::default(),
         toolbar: Toolbar = Toolbar::default(),
         text_field: TextField = TextField::default(),
         focus_ring: FocusRing = FocusRing::default(),
