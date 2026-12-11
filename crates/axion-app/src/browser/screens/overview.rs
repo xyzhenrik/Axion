@@ -603,12 +603,16 @@ fn ghost_card(
     ui.column("overview-ghost", |ui| {
         let mut b = ui
             .element("page")
-            .at([rect.origin.x - area.origin.x, rect.origin.y - area.origin.y])
             .width(rect.size.x)
             .height(rect.size.y)
             .corner(Corner::Radius(t.card_radius * k.min(1.0)));
         let n = b.node();
         let ui = b.ui();
+        // Placed inside the overview (`at` would float above its clip, in window pt).
+        let st = ui.style_mut(n);
+        st.position = axion_ui::taffy::Position::Absolute;
+        st.inset.left = axion_ui::taffy::LengthPercentageAuto::length(rect.origin.x - area.origin.x);
+        st.inset.top = axion_ui::taffy::LengthPercentageAuto::length(rect.origin.y - area.origin.y);
         ui.paint(n, PaintOp::Fill { color: ColorRole::ContentBackground.into(), inset: 0.0 });
         if let Some(id) = image {
             ui.paint(n, PaintOp::Image { id, opacity: 1.0 });
