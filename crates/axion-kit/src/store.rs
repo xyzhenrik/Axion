@@ -31,6 +31,8 @@ pub struct WidgetState {
     pub(crate) rect_anim_on: bool,
     /// The last layout rect, absolute pt.
     pub(crate) rect: Rect,
+    /// Where its glass was drawn last: layer index and container key (morphs merge into it).
+    pub(crate) glass_at: Option<(u8, KeyId)>,
     /// Where the last press landed (pt).
     pub(crate) press_point: [f32; 2],
     /// Seconds (frame time) since when the pointer has been over the widget.
@@ -58,6 +60,7 @@ impl WidgetState {
             rect_anim: Animated::new(axion_anim::Rect::default()).with_precision(RECT_PRECISION),
             rect_anim_on: false,
             rect: Rect::default(),
+            glass_at: None,
             press_point: [0.0, 0.0],
             hover_since: None,
             slots: [0.0; 4],

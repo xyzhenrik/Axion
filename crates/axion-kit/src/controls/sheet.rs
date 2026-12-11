@@ -1,1 +1,96 @@
-//! Sheets. (WP-C5)
+//! Sheets (spec §3.8). (WP-C5)
+//!
+//! ```ignore
+//! ui.sheet("clear-data", &mut state.clear_open, |ui| {
+//!     ui.label("Clear Browsing Data").text_role(TextRole::Headline);
+//!     // the form …
+//!     ui.row("buttons", |ui| {
+//!         ui.spacer();
+//!         if ui.button("cancel").label("Cancel").clicked() { state.clear_open = false; }
+//!         ui.button("clear").label("Clear").default_button().on_click(Msg::Clear);
+//!     });
+//! });
+//! ```
+//!
+//! - A glass card on the parent window, centred, `controls.sheet.inset` below the window's top
+//!   edge, so its corners (`controls.sheet.radius`) are concentric with the window's.
+//! - It drops in from the top with `motion.sheet` and goes back up when closed; the window
+//!   behind it dims to black at `motion.sheet_dim` and takes no clicks. Reduce Motion: it
+//!   cross-fades in place.
+//! - Esc closes it (it is not light-dismissed: a click outside does nothing). Tab stays inside.
+//! - Not draggable.
+
+use axion_anim::MotionToken;
+use taffy::{FlexDirection, LengthPercentageAuto};
+
+use crate::controls::menu::Tagged;
+use crate::controls::popover::{floating_level, floating_surface, size_or, sized, uniform};
+use crate::draw::Level;
+use crate::key::IntoKey;
+use crate::node::{Ink, NodeId, PaintOp, Role, Sense};
+use crate::ui::Ui;
+
+impl<M> Ui<M> {
+    /// A sheet whose open flag the app owns: shown while `*open` (and while it leaves); Esc
+    /// sets it to false.
+    pub fn sheet(&mut self, key: impl IntoKey, open: &mut bool, content: impl FnOnce(&mut Ui<M>)) {
+        let panel_key = self.parent_key().child(&key);
+        if self.take_events(panel_key).dismissed {
+            *open = false;
+        }
+        let moves = self.theme().motion.moves();
+        // Reduce Motion: the morph token resolves to the cross-fade.
+        let token = if moves { MotionToken::Sheet } else { MotionToken::MorphOpen };
+        let shown = crate::controls::popover::drive(self, &key, "drop", if *open { 1.0 } else { 0.0 }, token);
+        if !*open && shown <= 0.0 {
+            return;
+        }
+        let presence = shown.clamp(0.0, 1.0);
+        let level = floating_level(self);
+        let _ = dim(self, &Tagged(&key, "dim"), level, presence, *open);
+
+        let s = self.theme().theme.controls.sheet.clone();
+        let panel = self.add_node(&key);
+        {
+            let n = self.node_mut(panel);
+            n.role = Role::Dialog;
+            n.sense |= Sense::HOVER;
+            n.dismissable = *open;
+            if !moves {
+                n.opacity = presence;
+            }
+        }
+        let view = self.frame_info().viewport;
+        let style = self.style_mut(panel);
+        style.flex_direction = FlexDirection::Column;
+        style.padding = uniform(s.padding);
+        style.min_size.width = LengthPercentageAuto::length(s.min_width);
+        style.max_size.width = LengthPercentageAuto::length(view[0] - 2.0 * s.inset);
+        floating_surface(self, panel, level, s.radius);
+        self.with_parent(panel, content);
+
+        let size = size_or(self, panel_key, [s.min_width, 0.0]);
+        let x = (0.5 * (view[0] - size[0])).max(s.inset);
+        // Drops from above the window's top edge.
+        let y = if moves { s.inset - (1.0 - shown) * (size[1] + s.inset) } else { s.inset };
+        self.node_mut(panel).floating = Some([x, y]);
+    }
+}
+
+/// Dims the window behind a modal panel at `level` (`motion.sheet_dim` × `amount`); while
+/// `blocking`, it takes the clicks meant for what is under it.
+pub(crate) fn dim<M>(ui: &mut Ui<M>, key: &impl IntoKey, level: u8, amount: f32, blocking: bool) -> NodeId {
+    let alpha = ui.theme().theme.motion.sheet_dim * amount;
+    let view = ui.frame_info().viewport;
+    let node = ui.add_node(key);
+    sized(ui.style_mut(node), view[0], view[1]);
+    let n = ui.node_mut(node);
+    n.floating = Some([0.0, 0.0]);
+    // Drawn over everything below the panel's level, under the panel's glass.
+    n.layer = Some(Level::Glass(level.saturating_sub(1).max(1)));
+    if blocking {
+        n.sense |= Sense::CLICK;
+    }
+    ui.paint(node, PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, alpha]), inset: 0.0 });
+    node
+}

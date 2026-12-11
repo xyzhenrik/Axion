@@ -21,7 +21,10 @@ pub enum Transition {
     /// Fades while scaling from `Tuning::scale_from` (`motion.morph_open` / `morph_close`).
     Scale,
     /// Grows out of another key's shape and shrinks back into it (popover/menu/sheet morphs,
-    /// plan §4.3). Content fades in from `motion.morph_content_from`.
+    /// plan §4.3). Content fades in from `motion.morph_content_from`, easing in, so it is
+    /// legible about when the shape settles (spec §2.2: ≈ 0.40 s). While the morph is below
+    /// `motion.morph_merge_until` the panel's glass joins its anchor's container (the blob
+    /// leaves the bar), and it stays round until it nears its own corner radius.
     MorphFrom(KeyId),
 }
 
@@ -70,7 +73,8 @@ impl Look {
             },
             Transition::MorphFrom(_) => {
                 let content = if moves {
-                    ((a - content_from) / (1.0 - content_from).max(f32::EPSILON)).clamp(0.0, 1.0)
+                    let t = ((a - content_from) / (1.0 - content_from).max(f32::EPSILON)).clamp(0.0, 1.0);
+                    t * t
                 } else {
                     a
                 };
@@ -201,6 +205,7 @@ mod tests {
         assert_eq!(Look::at(Transition::Scale, 0.5, false, 0.35, 0.9).scale, 1.0);
         let morph = Look::at(Transition::MorphFrom(KeyId(5)), 0.3, true, 0.35, 0.9);
         assert_eq!(morph.content_alpha, 0.0);
-        assert!(Look::at(Transition::MorphFrom(KeyId(5)), 0.7, true, 0.35, 0.9).content_alpha > 0.5);
+        assert!(Look::at(Transition::MorphFrom(KeyId(5)), 0.9, true, 0.35, 0.9).content_alpha > 0.5);
+        assert!(Look::at(Transition::MorphFrom(KeyId(5)), 0.6, true, 0.35, 0.9).content_alpha < 0.2);
     }
 }

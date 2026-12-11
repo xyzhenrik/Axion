@@ -227,7 +227,7 @@ struct Summary {
 }
 
 /// A key with a suffix (`menu#open`), for the kit's own state next to a user key.
-struct Tagged<'k, K: ?Sized>(&'k K, &'static str);
+pub(crate) struct Tagged<'k, K: ?Sized>(pub &'k K, pub &'static str);
 
 impl<K: IntoKey + ?Sized> IntoKey for Tagged<'_, K> {
     fn hash_key(&self, h: &mut KeyHasher) {
@@ -333,7 +333,7 @@ impl<M> Ui<M> {
     }
 
     /// A value-only state next to `key` that survives while it is asked for every frame.
-    fn holder(&mut self, key: &impl IntoKey) -> KeyId {
+    pub(crate) fn holder(&mut self, key: &impl IntoKey) -> KeyId {
         let tagged = Tagged(key, "open");
         let id = self.parent_key().child(&tagged);
         let _ = self.animated(tagged, 0.0, crate::MotionToken::Layout);
@@ -342,7 +342,7 @@ impl<M> Ui<M> {
 }
 
 /// The highest glass level or layer around the node children are added to now.
-fn ambient_level<M>(ui: &Ui<M>) -> u8 {
+pub(crate) fn ambient_level<M>(ui: &Ui<M>) -> u8 {
     let mut i = ui.parents.last().copied().unwrap_or(0);
     let mut level = 0u8;
     while i != NIL {
@@ -359,7 +359,7 @@ fn ambient_level<M>(ui: &Ui<M>) -> u8 {
 }
 
 /// Whether `key` was built as glass in this frame.
-fn is_glass<M>(ui: &Ui<M>, key: KeyId) -> bool {
+pub(crate) fn is_glass<M>(ui: &Ui<M>, key: KeyId) -> bool {
     ui.arena.nodes.iter().any(|n| n.key == key && n.glass.is_some())
 }
 
