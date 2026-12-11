@@ -8,12 +8,21 @@
 //!     // rows …
 //! });
 //!
+//! // No anchor to point at: no arrow.
+//! ui.popover("overlay", &mut open, &top_centre, |ui| { /* … */ }).arrowless();
+//!
 //! // The app owns the open flag.
 //! ui.popover("shields", &mut state.shields_open, &shields_button, |ui| { /* … */ });
 //! ```
 //!
-//! - Arrowless glass (`controls.popover`: radius 16, padding 14, at least 220 wide), centred
-//!   under its anchor (above it when there is no room below) and kept inside the window.
+//! - Glass (`controls.popover`: radius 16, padding 14, at least 220 wide) centred under its
+//!   anchor (above it when there is no room below) and kept inside the window, with Safari's
+//!   arrow: a small rounded triangle on the edge facing the anchor whose tip points at the
+//!   anchor's centre (`controls.popover.arrow_*`). It is part of the same outline (glass rim,
+//!   shadow and refraction, or the Flat card, run around it) and stays on the straight part
+//!   of the edge when the panel is pushed inside the window. Anchorless popovers (one hanging
+//!   from the top of the window) opt out with [`Popover::arrowless`]. Menus, sheets, alerts and
+//!   tooltips never have one.
 //! - Grows out of a glass anchor (`motion.morph_open`, back with `motion.morph_close`): the
 //!   panel starts as a round blob merged with the anchor and becomes the panel; its content
 //!   fades in once the shape has mostly arrived. A plain anchor, Flat mode: a fade. Reduce
@@ -23,6 +32,7 @@
 //! - **Not draggable** (plan §1.6: only things are draggable, never panels).
 
 use axion_anim::MotionToken;
+use axion_glass::{Arrow, ArrowEdge};
 use taffy::{Dimension, FlexDirection, LengthPercentage, LengthPercentageAuto};
 
 use crate::controls::menu::{Tagged, ambient_level, is_glass};
@@ -34,6 +44,24 @@ use crate::theme::ColorRole;
 use crate::transition::Transition;
 use crate::ui::Ui;
 
+/// An open popover, returned by [`Ui::popover`] and [`Ui::popover_for`].
+pub struct Popover<'u, M> {
+    ui: &'u mut Ui<M>,
+    /// The panel while it is open.
+    panel: Option<(NodeId, KeyId)>,
+    anchor: KeyId,
+}
+
+impl<M> Popover<'_, M> {
+    /// No arrow: for a popover without a control to point at (one hanging from the top of the
+    /// window). It keeps the plain gap to its anchor.
+    pub fn arrowless(self) {
+        if let Some((panel, key)) = self.panel {
+            place(self.ui, panel, key, self.anchor, false);
+        }
+    }
+}
+
 impl<M> Ui<M> {
     /// A popover under `anchor` whose open flag the app owns: built while `*open`; Esc or a
     /// click outside sets it to false. Call it every frame, after building the anchor.
@@ -43,25 +71,32 @@ impl<M> Ui<M> {
         open: &mut bool,
         anchor: &Response,
         content: impl FnOnce(&mut Ui<M>),
-    ) {
+    ) -> Popover<'_, M> {
         let was_open = *open;
-        run_popover(self, &key, open, anchor.key, content);
+        let panel = run_popover(self, &key, open, anchor.key, content);
         if was_open && !*open {
             self.set_focus(Some(anchor.key));
         }
+        Popover { ui: self, panel, anchor: anchor.key }
     }
 
     /// A popover that opens when `anchor` is clicked (a second click on it closes it again).
-    pub fn popover_for(&mut self, key: impl IntoKey, anchor: &Response, content: impl FnOnce(&mut Ui<M>)) {
+    pub fn popover_for(
+        &mut self,
+        key: impl IntoKey,
+        anchor: &Response,
+        content: impl FnOnce(&mut Ui<M>),
+    ) -> Popover<'_, M> {
         let holder = self.holder(&key);
         let mut open = self.state(holder).is_some_and(|s| s.slots[0] > 0.5);
         if anchor.clicked() {
             open = !open;
         }
-        self.popover(key, &mut open, anchor, content);
+        let panel = self.popover(key, &mut open, anchor, content).panel;
         if let Some(s) = self.state_mut(holder) {
             s.slots[0] = if open { 1.0 } else { 0.0 };
         }
+        Popover { ui: self, panel, anchor: anchor.key }
     }
 }
 
@@ -71,19 +106,17 @@ fn run_popover<M>(
     open: &mut bool,
     anchor: KeyId,
     content: impl FnOnce(&mut Ui<M>),
-) {
+) -> Option<(NodeId, KeyId)> {
     if !*open {
-        return;
+        return None;
     }
     let panel_key = ui.parent_key().child(key);
     if ui.take_events(panel_key).dismissed {
         *open = false;
-        return;
+        return None;
     }
     let theme = ui.theme();
     let p = theme.theme.controls.popover.clone();
-    let gap = theme.layout.capsule_gap;
-    let margin = theme.layout.margin;
     let liquid = theme.liquid();
     let level = floating_level(ui);
 
@@ -106,19 +139,43 @@ fn run_popover<M>(
     style.min_size.width = LengthPercentageAuto::length(p.min_width);
     floating_surface(ui, panel, level, p.radius);
     ui.with_parent(panel, content);
+    place(ui, panel, panel_key, anchor, true);
+    Some((panel, panel_key))
+}
 
-    // Centred under the anchor, from last frame's size (the first frame is still invisible).
+/// Places the panel at its anchor, from last frame's size (the first frame is still
+/// invisible): centred under it (above it when there is no room below), inside the window.
+/// With `arrow`, the gap leaves room for the arrow, whose tip points at the anchor's centre.
+fn place<M>(ui: &mut Ui<M>, panel: NodeId, panel_key: KeyId, anchor: KeyId, arrow: bool) {
+    let theme = ui.theme();
+    let p = theme.theme.controls.popover.clone();
+    let margin = theme.layout.margin;
+    let gap = if arrow { p.arrow_gap + p.arrow_height } else { theme.layout.capsule_gap };
     let size = size_or(ui, panel_key, [p.min_width, 0.0]);
     let view = ui.frame_info().viewport;
     let a = ui.rect_of(anchor).unwrap_or_default();
-    let mut x = a.center()[0] - 0.5 * size[0];
+    let centre = a.center()[0];
+    let mut x = centre - 0.5 * size[0];
     let mut y = a.bottom() + gap;
+    let mut edge = ArrowEdge::Top;
     if y + size[1] > view[1] - margin && a.y - gap - size[1] >= margin {
         y = a.y - gap - size[1];
+        edge = ArrowEdge::Bottom;
     }
+    // Inside the window. The arrow keeps pointing at the anchor (the drawing moves its tip
+    // onto the straight part of the edge if the anchor lies past a corner).
     x = x.min(view[0] - margin - size[0]).max(margin);
     y = y.min(view[1] - margin - size[1]).max(margin);
-    ui.node_mut(panel).floating = Some([x, y]);
+    let n = ui.node_mut(panel);
+    n.floating = Some([x, y]);
+    n.arrow = arrow.then_some(Arrow {
+        x: centre - x,
+        edge,
+        width: p.arrow_width,
+        height: p.arrow_height,
+        tip_radius: p.arrow_tip_radius,
+        base_radius: p.arrow_base_radius,
+    });
 }
 
 /// Whether `key` is glass or a cell of a glass group (a toolbar button in a capsule): then the

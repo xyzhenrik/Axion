@@ -24,8 +24,8 @@ impl Browser {
             let url = sheet.item_url(i).unwrap_or_default().to_owned();
             return Some(MenuTarget::Row { list: ListKind::History, index: i, url });
         }
-        if self.settings.is_open() {
-            return self.settings.setting_at(&self.ui, p).map(MenuTarget::Setting);
+        if let Some(setting) = self.settings.setting_at(&self.ui, p) {
+            return Some(MenuTarget::Setting(setting));
         }
         if self.passwords.is_open() || self.overview.is_open() {
             return None;
@@ -284,8 +284,9 @@ impl Browser {
             MenuTarget::Toolbar(button) => self.toolbar_command(Some(button), verb),
             MenuTarget::ToolbarBar => self.toolbar_command(None, verb),
             MenuTarget::Setting(setting) => {
-                if verb == Verb::ResetSetting {
-                    let outcome = self.settings.reset(setting, &mut self.config);
+                if verb == Verb::ResetSetting
+                    && let Some(outcome) = self.settings.reset(setting, &mut self.config)
+                {
                     self.settings_outcome(outcome);
                 }
             }

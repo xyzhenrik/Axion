@@ -9,10 +9,11 @@
 //! [`PrefsRequest`]. Shields' defaults are never weakened here: a site can only get an
 //! exception of its own.
 
+#![allow(dead_code)] // Logic of a pane E6b–d rebuild on the kit: unused until they do.
+
 use axion_config::{ContentChoice, ShieldLevel};
 use axion_engine::ContentKind;
 
-use super::prefs::{PrefAction, PrefsRequest};
 use super::*;
 
 /// Store key prefix of a site's content choices.
@@ -286,234 +287,17 @@ pub fn popup_decision(config: &Config, rows: &[SiteRow], page_url: &str) -> Opti
     }
 }
 
-impl SettingsSheet {
-    pub(super) fn site_settings_page(&mut self, ui: &mut Ui, config: &Config) {
-        if let Some(host) = self.prefs.detail.clone() {
-            self.site_details(ui, config, &host);
-            return;
-        }
-        self.section(ui, tr("Default behavior"));
-        for kind in SiteKind::ALL.into_iter().filter(|k| *k != SiteKind::Sound) {
-            let row_node = self.row(ui, kind.name());
-            let (allowed, blocked) = kind.words();
-            let options = [
-                (allowed, SettingsAction::Prefs(PrefAction::SiteDefault(kind, true)).id()),
-                (blocked, SettingsAction::Prefs(PrefAction::SiteDefault(kind, false)).id()),
-            ];
-            segmented(ui, row_node, &options, Some(!kind.default_of(config).allows() as usize));
-        }
-        self.note(
-            ui,
-            tr("These apply to every site without a choice of its own. Ads and trackers are decided by Shields (Settings › Shields); a site can get its own Shields level below. Microphone, camera, location and the other permissions are in Privacy."),
-        );
-
-        self.section(ui, tr("Sites with their own settings"));
-        let rows = self.prefs.sites.clone();
-        if rows.is_empty() {
-            self.row(ui, tr("No site has settings of its own"));
-        }
-        for (i, site) in rows.iter().take(MAX_SITES).enumerate() {
-            let row_node = self.row_bare(ui, 52.0);
-            let column = ui.add(
-                row_node,
-                Widget::container(),
-                Style {
-                    flex_direction: FlexDirection::Column,
-                    flex_grow: 1.0,
-                    flex_shrink: 1.0,
-                    min_size: Size { width: length(0.0), height: auto() },
-                    ..Default::default()
-                },
-            );
-            ui.add_label(column, &site.host, TextStyle::Body, Style::default());
-            let summary = ui.add_label(
-                column,
-                &site.summary(),
-                TextStyle::Footnote,
-                Style { min_size: Size { width: length(0.0), height: auto() }, ..Default::default() },
-            );
-            ui.set_label_lines(summary, 2);
-            if let Some(w) = ui.widget_mut(summary) {
-                w.set_paint(Paint::Secondary);
-            }
-            action_pill(ui, row_node, tr("Details"), SettingsAction::Prefs(PrefAction::OpenSite(i)));
-            self.remove_button(ui, row_node, PrefAction::RemoveSite(i));
-        }
-        if rows.len() > MAX_SITES {
-            self.note(ui, &tr_fmt!("And {count} more.", count = rows.len() - MAX_SITES));
-        }
-        let row_node = self.row(ui, tr("Add a site"));
-        self.prefs.fields.add_site = Some(text_field(ui, row_node, "example.com", 220.0, false));
-        pill_button(ui, row_node, tr("Add"), SettingsAction::Prefs(PrefAction::AddSite), false);
-        self.pref_status(ui);
-        self.note(
-            ui,
-            tr("A site's settings cover that site and its www address. Removing a site (the cross) forgets everything it has of its own."),
-        );
-    }
-
-    fn site_details(&mut self, ui: &mut Ui, config: &Config, host: &str) {
-        let row_node = self.row_bare(ui, 52.0);
-        action_pill(ui, row_node, tr("All Sites"), SettingsAction::Prefs(PrefAction::CloseSite));
-        let title = ui.add_label(row_node, host, TextStyle::Title2, grow_label());
-        ui.set_label_lines(title, 1);
-
-        let site = self
-            .prefs
-            .sites
-            .iter()
-            .find(|r| r.host == host)
-            .cloned()
-            .unwrap_or_else(|| SiteRow { host: host.to_owned(), ..Default::default() });
-        self.section(ui, tr("What this site may do"));
-        for kind in SiteKind::ALL {
-            let row_node = self.row(ui, kind.name());
-            let (allowed, blocked) = kind.words();
-            let default = kind.default_of(config);
-            let follow = format!("{} ({})", tr("Default"), if default.allows() { allowed } else { blocked });
-            let options = [
-                (follow.as_str(), SettingsAction::Prefs(PrefAction::SiteChoice(kind, None)).id()),
-                (allowed, SettingsAction::Prefs(PrefAction::SiteChoice(kind, Some(true))).id()),
-                (blocked, SettingsAction::Prefs(PrefAction::SiteChoice(kind, Some(false))).id()),
-            ];
-            let current = match site.choice(kind) {
-                None => 0,
-                Some(c) if c.allows() => 1,
-                Some(_) => 2,
-            };
-            // Sound has no "on" of its own: it is muted or follows the default.
-            segmented(ui, row_node, &options, Some(current));
-        }
-
-        self.section(ui, tr("Ads and trackers (Shields)"));
-        let row_node = self.row(ui, tr("Shields on this site"));
-        let default = shield_name(config.shields.default_level);
-        let follow = format!("{} ({default})", tr("Default"));
-        let options = [
-            (follow.as_str(), SettingsAction::Prefs(PrefAction::SiteShields(None)).id()),
-            (
-                tr("Standard"),
-                SettingsAction::Prefs(PrefAction::SiteShields(Some(ShieldLevel::Standard))).id(),
-            ),
-            (
-                tr("Aggressive"),
-                SettingsAction::Prefs(PrefAction::SiteShields(Some(ShieldLevel::Aggressive))).id(),
-            ),
-            (tr("Off"), SettingsAction::Prefs(PrefAction::SiteShields(Some(ShieldLevel::Off))).id()),
-        ];
-        let current = match site.shield_level() {
-            None => 0,
-            Some(ShieldLevel::Standard) => 1,
-            Some(ShieldLevel::Aggressive) => 2,
-            Some(ShieldLevel::Off) => 3,
-        };
-        segmented(ui, row_node, &options, Some(current));
-        self.note(
-            ui,
-            tr("Only this site gets the exception: Shields' defaults for every other site stay as they are."),
-        );
-
-        self.section(ui, tr("Permissions and zoom"));
-        let remembered: Vec<(usize, PermissionKind, bool)> = self
-            .site_permissions
-            .iter()
-            .enumerate()
-            .filter(|(_, (origin, _, _))| axion_store::site_host(origin).as_deref() == Some(host))
-            .map(|(i, (_, kind, allowed))| (i, *kind, *allowed))
-            .collect();
-        if remembered.is_empty() {
-            self.row(ui, tr("No remembered permissions (it asks when a page wants one)"));
-        }
-        for (i, kind, allowed) in remembered {
-            let row_node = self.row(ui, tr(crate::permissions::kind_name(kind)));
-            let state = if allowed { tr("Allowed") } else { tr("Blocked") };
-            self.pref_caption(ui, row_node, state);
-            action_pill(ui, row_node, tr("Ask Again"), SettingsAction::ForgetPermission(i));
-        }
-        let row_node = self.row(ui, tr("Zoom"));
-        match &site.zoom {
-            Some(zoom) => {
-                self.pref_caption(ui, row_node, zoom);
-                action_pill(
-                    ui,
-                    row_node,
-                    tr("Use Default Zoom"),
-                    SettingsAction::Prefs(PrefAction::ForgetSiteZoom),
-                );
-            }
-            None => self.pref_caption(ui, row_node, tr("Default")),
-        }
-
-        let row_node = self.row(ui, tr("Forget everything this site has of its own"));
-        let confirming = self.prefs.confirm_reset_site;
-        destructive_button(
-            ui,
-            row_node,
-            if confirming { tr("Click Again to Reset") } else { tr("Reset This Site") },
-            SettingsAction::Prefs(PrefAction::ResetSite),
-            confirming,
-        );
-    }
-
-    pub(super) fn site_action(&mut self, ui: &mut Ui, action: PrefAction, config: &mut Config) -> Outcome {
-        match action {
-            PrefAction::SiteDefault(kind, allow) => {
-                kind.set_default(config, if allow { ContentChoice::Allow } else { ContentChoice::Block });
-                Outcome::Changed
-            }
-            PrefAction::OpenSite(i) => {
-                self.prefs.detail = self.prefs.sites.get(i).map(|r| r.host.clone());
-                self.set_scroll(ui, 0.0);
-                Outcome::Nothing
-            }
-            PrefAction::CloseSite => {
-                self.prefs.detail = None;
-                self.prefs.clear_confirmations();
-                Outcome::Prefs(PrefsRequest::Refresh)
-            }
-            PrefAction::SiteChoice(kind, allow) => match self.prefs.detail.clone() {
-                Some(host) => Outcome::Prefs(PrefsRequest::SetChoice { host, kind, allow }),
-                None => Outcome::Nothing,
-            },
-            PrefAction::SiteShields(level) => match self.prefs.detail.clone() {
-                Some(host) => Outcome::Prefs(PrefsRequest::SetShields { host, level }),
-                None => Outcome::Nothing,
-            },
-            PrefAction::ForgetSiteZoom => match self.prefs.detail.clone() {
-                Some(host) => Outcome::Prefs(PrefsRequest::ForgetZoom(host)),
-                None => Outcome::Nothing,
-            },
-            PrefAction::ResetSite => {
-                self.prefs.confirm_reset_site = !self.prefs.confirm_reset_site;
-                match (self.prefs.confirm_reset_site, self.prefs.detail.clone()) {
-                    (false, Some(host)) => {
-                        self.prefs.detail = None;
-                        Outcome::Prefs(PrefsRequest::ResetSite(host))
-                    }
-                    _ => Outcome::Nothing,
-                }
-            }
-            PrefAction::AddSite => {
-                let text = self.pref_text(ui, self.prefs.fields.add_site);
-                match normalize_host(&text) {
-                    Some(host) => {
-                        self.prefs.detail = Some(host);
-                        Outcome::Prefs(PrefsRequest::Refresh)
-                    }
-                    None => {
-                        self.prefs.status =
-                            Some(tr("That is not a site name. Enter something like example.com.").to_owned());
-                        Outcome::Nothing
-                    }
-                }
-            }
-            PrefAction::RemoveSite(i) => match self.prefs.sites.get(i).map(|r| r.host.clone()) {
-                Some(host) => Outcome::Prefs(PrefsRequest::ResetSite(host)),
-                None => Outcome::Nothing,
-            },
-            _ => Outcome::Nothing,
-        }
-    }
+/// Settings › Websites: default behaviours per permission, the sites with settings of their
+/// own and one site's details (docs/macos plan §6.2). E6c fills it in.
+pub fn pane() -> schema::Pane {
+    schema::Pane::new(
+        PaneId::Websites,
+        axion_i18n::tr_mark("Websites"),
+        Icon::Globe,
+        axion_kit::controls::picker::Hue::Green,
+        axion_i18n::tr_mark("What websites may do, and sites with settings of their own."),
+        vec![],
+    )
 }
 
 #[cfg(test)]

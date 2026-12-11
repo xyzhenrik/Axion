@@ -1,10 +1,9 @@
 //! Settings › Languages & Fonts: the languages sites are asked for (`Accept-Language`), the
 //! spell checker (dictionaries, custom words) and, in `fonts.rs`, the fonts of web pages.
 
-use axion_config::Languages;
+#![allow(dead_code)] // Logic of a pane E6b–d rebuild on the kit: unused until they do.
 
-use super::prefs::{PrefAction, PrefToggle, PrefsRequest};
-use super::*;
+use axion_config::Languages;
 
 /// Languages the page offers (tag, name in that language).
 pub const LANGUAGES: [(&str, &str); 28] = [
@@ -171,149 +170,6 @@ pub fn language_label(tag: &str) -> String {
         .iter()
         .find(|(t, _)| t.eq_ignore_ascii_case(tag))
         .map_or_else(|| tag.to_owned(), |(t, name)| format!("{name}  ·  {t}"))
-}
-
-impl SettingsSheet {
-    /// The "Preferred languages" and "Spelling" sections of the Languages & Fonts page.
-    pub(super) fn languages_sections(&mut self, ui: &mut Ui, config: &Config) {
-        let l = &config.preferences.languages;
-        self.section(ui, tr("Preferred languages"));
-        if l.accept.is_empty() {
-            self.row(ui, tr("Same as the interface language"));
-        }
-        let count = l.accept.len();
-        for (i, tag) in l.accept.iter().enumerate() {
-            let row_node = self.row_with_height(ui, &language_label(tag), 44.0);
-            if i > 0 {
-                action_pill(ui, row_node, tr("Move Up"), SettingsAction::Prefs(PrefAction::LanguageUp(i)));
-            }
-            self.remove_button(ui, row_node, PrefAction::RemoveLanguage(i));
-        }
-        let free: Vec<usize> = LANGUAGES
-            .iter()
-            .enumerate()
-            .filter(|(_, (tag, _))| !l.accept.iter().any(|t| t.eq_ignore_ascii_case(tag)))
-            .map(|(i, _)| i)
-            .collect();
-        if count < l.max_languages as usize {
-            let row_node = self.row(ui, tr("Add a language"));
-            self.prefs.fields.language = Some(text_field(ui, row_node, "en-US", 120.0, false));
-            pill_button(ui, row_node, tr("Add"), SettingsAction::Prefs(PrefAction::AddLanguageTyped), false);
-            let pills = self.button_row(ui);
-            for i in free.into_iter().take(14) {
-                action_pill(ui, pills, LANGUAGES[i].1, SettingsAction::Prefs(PrefAction::AddLanguage(i)));
-            }
-        }
-        self.pref_status(ui);
-        self.note(
-            ui,
-            tr("Sites see this list (Accept-Language) and show their pages in the first language they have. The first one is your favourite. A change applies after a restart."),
-        );
-
-        self.section(ui, tr("Spelling"));
-        self.pref_toggle(ui, config, PrefToggle::Spellcheck);
-        if l.spellcheck {
-            let used = spell_dictionaries(l, axion_i18n::language().tag());
-            let pills = self.button_row(ui);
-            for (i, (name, label)) in DICTIONARIES.iter().enumerate() {
-                let on = used.iter().any(|n| n == name);
-                let action = SettingsAction::Prefs(PrefAction::SpellDictionary(i));
-                if on {
-                    pill_button(ui, pills, label, action, false);
-                } else {
-                    action_pill(ui, pills, label, action);
-                }
-            }
-            self.note(
-                ui,
-                tr("Chromium downloads a dictionary the first time it is used. Without a choice here the preferred languages decide."),
-            );
-            self.section(ui, tr("Custom words"));
-            if l.custom_words.is_empty() {
-                self.row(ui, tr("No words added"));
-            }
-            for (i, word) in l.custom_words.iter().enumerate().take(100) {
-                let row_node = self.row_with_height(ui, word, 40.0);
-                self.remove_button(ui, row_node, PrefAction::RemoveWord(i));
-            }
-            if l.custom_words.len() > 100 {
-                self.note(ui, &tr_fmt!("And {count} more.", count = l.custom_words.len() - 100));
-            }
-            let row_node = self.row(ui, tr("Add a word"));
-            self.prefs.fields.word = Some(text_field(ui, row_node, tr("Word"), 180.0, false));
-            pill_button(ui, row_node, tr("Add"), SettingsAction::Prefs(PrefAction::AddWord), false);
-        }
-    }
-
-    pub(super) fn language_action(
-        &mut self,
-        ui: &mut Ui,
-        action: PrefAction,
-        config: &mut Config,
-    ) -> Outcome {
-        let l = &mut config.preferences.languages;
-        let max = l.max_languages as usize;
-        match action {
-            PrefAction::AddLanguage(i) => match LANGUAGES.get(i) {
-                Some((tag, _)) if add_language(&mut l.accept, tag, max) => Outcome::Changed,
-                _ => Outcome::Nothing,
-            },
-            PrefAction::AddLanguageTyped => {
-                let text = self.pref_text(ui, self.prefs.fields.language);
-                if add_language(&mut l.accept, &text, max) {
-                    Outcome::Changed
-                } else {
-                    self.prefs.status =
-                        Some(tr("That is not a language tag, or it is already there. Use something like en-US or de.").to_owned());
-                    Outcome::Nothing
-                }
-            }
-            PrefAction::RemoveLanguage(i) => {
-                if i < l.accept.len() {
-                    l.accept.remove(i);
-                }
-                Outcome::Changed
-            }
-            PrefAction::LanguageUp(i) => {
-                move_up(&mut l.accept, i);
-                Outcome::Changed
-            }
-            PrefAction::SpellDictionary(i) => {
-                let Some((name, _)) = DICTIONARIES.get(i) else { return Outcome::Nothing };
-                // Starting from what is in use, so the first click changes one entry of it.
-                let mut now = spell_dictionaries(l, axion_i18n::language().tag());
-                match now.iter().position(|n| n == name) {
-                    Some(p) if now.len() > 1 => {
-                        now.remove(p);
-                    }
-                    Some(_) => {}
-                    None => now.push((*name).to_owned()),
-                }
-                l.spellcheck_languages = now;
-                Outcome::Changed
-            }
-            PrefAction::AddWord => {
-                let text = self.pref_text(ui, self.prefs.fields.word);
-                if !valid_word(&text) {
-                    self.prefs.status =
-                        Some(tr("A word has letters, apostrophes and hyphens only.").to_owned());
-                    return Outcome::Nothing;
-                }
-                if l.custom_words.len() < l.max_custom_words as usize && !l.custom_words.contains(&text) {
-                    l.custom_words.push(text.clone());
-                    return Outcome::Prefs(PrefsRequest::AddWord(text));
-                }
-                Outcome::Nothing
-            }
-            PrefAction::RemoveWord(i) => {
-                if i < l.custom_words.len() {
-                    l.custom_words.remove(i);
-                }
-                Outcome::Changed
-            }
-            _ => Outcome::Nothing,
-        }
-    }
 }
 
 #[cfg(test)]

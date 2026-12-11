@@ -129,6 +129,10 @@ pub struct Tab {
     /// Requests, popups and redirects Shields blocked on the current page.
     pub blocked: u32,
     pub blocked_urls: HashSet<String>,
+    /// The hosts behind the blocked requests, first seen first, with how often each was blocked
+    /// (at most `shields.page_list_max`). Memory only, for the Shields popover; it goes with the
+    /// page and the tab, so a private tab leaves no trace.
+    pub blocked_hosts: Vec<(String, u32)>,
     pub lifecycle: Lifecycle,
     /// When the tab was last hidden (`None` while shown).
     pub hidden_since: Option<Instant>,
@@ -168,6 +172,7 @@ impl Tab {
             private: false,
             blocked: 0,
             blocked_urls: HashSet::new(),
+            blocked_hosts: Vec::new(),
             lifecycle: Lifecycle::Background,
             hidden_since: Some(Instant::now()),
             playing_media: false,

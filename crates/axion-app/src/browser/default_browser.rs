@@ -92,8 +92,8 @@ impl Browser {
     fn sync_default_browser_views(&mut self) {
         let view = self.default_browser_view();
         self.settings.set_default_browser(view);
-        if self.settings.is_open() && self.settings.category() == Category::General {
-            self.settings.show(&mut self.ui, &self.config, &self.keymap);
+        if self.settings.is_open() && self.settings.pane() == crate::settings::PaneId::General {
+            self.settings.invalidate();
         }
         if self.onboarding.is_open() {
             self.onboarding.set_default_state(self.default_browser.state.clone());
@@ -160,7 +160,7 @@ impl Browser {
             self.config.general.default_browser_hint = false;
             self.config_dirty_since.get_or_insert_with(Instant::now);
             if self.settings.is_open() {
-                self.settings.show(&mut self.ui, &self.config, &self.keymap);
+                self.settings.invalidate();
             }
         }
     }

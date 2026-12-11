@@ -500,6 +500,16 @@ tokens! {
         radius: f32 = 16.0,
         padding: f32 = 14.0,
         min_width: f32 = 220.0,
+        /// The arrow at the edge facing the anchor (Safari's popovers): width along the edge
+        /// and height past it.
+        arrow_width: f32 = 20.0,
+        arrow_height: f32 = 10.0,
+        /// Rounding of the arrow's tip and the fillet where it meets the edge.
+        arrow_tip_radius: f32 = 2.5,
+        arrow_base_radius: f32 = 4.0,
+        /// Space between the anchor and the arrow's tip (arrowless popovers keep
+        /// `layout.capsule_gap`).
+        arrow_gap: f32 = 2.0,
     }
 }
 
@@ -806,18 +816,15 @@ tokens! {
     /// The tab bars (Safari spec §4.3): the Separate strip under the toolbar and the Compact
     /// row's tabs. Widths are in `[layout]`.
     TabBar {
-        /// Separate: the strip's height under the toolbar, the recessed track in it and the
-        /// track's inset from the strip's ends.
+        /// Separate: the strip's height under the toolbar, a tab cell's height in it and the
+        /// strip's inset from the window's sides. The strip has no track: it is the plain window.
         strip_height: f32 = 42.0,
-        track_height: f32 = 38.0,
-        track_inset_x: f32 = 9.0,
-        /// The track's fill: the label colour at this opacity.
-        track_fill: f32 = 0.07,
-        /// The selected tab's raised pill: its inset from the track's edges, and its shadow.
-        pill_inset: f32 = 2.0,
-        pill_shadow: Shadow = Shadow::new(1.0, 3.0, 0.12),
-        /// Compact: the row's track (`layout.capsule_height` tall) and the gap between tabs.
-        compact_gap: f32 = 2.0,
+        tab_height: f32 = 34.0,
+        inset_x: f32 = 9.0,
+        /// The selected tab's glass pill: its inset from its cell's edges.
+        pill_inset: f32 = 3.0,
+        /// Compact: the gap between tabs (cells are `layout.capsule_height` tall).
+        compact_gap: f32 = 0.0,
         /// The hairline between two tabs that are neither selected nor hovered.
         separator_width: f32 = 1.0,
         separator_height: f32 = 18.0,
@@ -839,43 +846,44 @@ tokens! {
 }
 
 tokens! {
-    /// The tab overview (Safari for Mac, safari-chrome §8): a grid of cards in the page's
-    /// place, the toolbar staying above it.
+    /// The tab overview (Safari's, iPad layout): a header with the set pill and the buttons, the
+    /// Search Tabs field, then a grid of full-bleed thumbnails in the page's place; the toolbar
+    /// stays above it.
     Overview {
         /// The grid's room at the area's sides (at least), and between cards.
         margin: f32 = 40.0,
         column_gap: f32 = 22.0,
-        row_gap: f32 = 22.0,
+        row_gap: f32 = 14.0,
         max_columns: u32 = 4,
         /// A card's width stays within these (the grid is centred).
         card_min_width: f32 = 220.0,
         card_max_width: f32 = 360.0,
-        card_radius: f32 = 9.0,
+        card_radius: f32 = 18.0,
         card_shadow: Shadow = Shadow::new(2.0, 10.0, 0.16),
         /// The thumbnail's width / height never goes outside these (it follows the page's).
         min_aspect: f32 = 1.0,
         max_aspect: f32 = 2.2,
-        /// The title strip on top of a card: favicon and title centred, the hover close button
-        /// at its left.
-        title_height: f32 = 28.0,
-        title_padding_x: f32 = 8.0,
+        /// The caption under a card (favicon and title centred): its height and the gap above.
+        title_height: f32 = 24.0,
+        title_gap: f32 = 6.0,
         favicon_size: f32 = 16.0,
         /// Corner radius of the 16 pt favicon; larger placeholder icons keep the same proportion.
         favicon_radius: f32 = 3.5,
         favicon_gap: f32 = 6.0,
-        close_size: f32 = 18.0,
-        close_glyph: f32 = 10.0,
-        /// The ring around the hovered card: width and label colour opacity.
-        hover_ring_width: f32 = 1.5,
-        hover_ring_opacity: f32 = 0.22,
+        /// The close button in a card's top-right corner: a small dark translucent circle.
+        close_size: f32 = 24.0,
+        close_glyph: f32 = 11.0,
+        close_inset: f32 = 8.0,
+        close_opacity: f32 = 0.55,
         /// A card without a picture yet (never shown, discarded): the site's icon this big on
         /// the page colour.
         placeholder_icon: f32 = 32.0,
-        /// The "+" tile at the end (a new tab).
-        plus_glyph: f32 = 28.0,
-        /// The row above the grid: its height, the "Search Tabs" field's width.
-        header_height: f32 = 52.0,
-        search_width: f32 = 240.0,
+        /// The header row (more button, set pill, new tab and done buttons): its height and the
+        /// gap between its buttons.
+        header_height: f32 = 56.0,
+        button_gap: f32 = 10.0,
+        /// The row of the Search Tabs field.
+        search_height: f32 = 44.0,
         /// The space under the last row.
         bottom_padding: f32 = 24.0,
     }
@@ -892,6 +900,39 @@ tokens! {
         glyph_stroke: f32 = 0.09,
         /// Gap between the two triangles of the zoom glyph, as a share of the diameter.
         zoom_gap: f32 = 0.12,
+    }
+}
+
+tokens! {
+    /// The Settings window (spec §5.1: System Settings): its size, sidebar, toolbar and pane
+    /// header.
+    SettingsWindow {
+        /// The window's size when it opens, and the smallest it can be made.
+        width: f32 = 860.0,
+        height: f32 = 640.0,
+        min_width: f32 = 640.0,
+        min_height: f32 = 420.0,
+        sidebar_width: f32 = 232.0,
+        /// The row of the window buttons and the pane's title bar.
+        toolbar_height: f32 = 52.0,
+        /// The sidebar's search field: its room at the sides and below.
+        search_inset: f32 = 10.0,
+        search_gap: f32 = 6.0,
+        /// The account row on top of the sidebar and its avatar.
+        account_height: f32 = 54.0,
+        avatar_size: f32 = 36.0,
+        /// The pane header: its icon tile (and the tile's corner radius), the gap beside it and
+        /// the room below it.
+        header_icon: f32 = 56.0,
+        header_icon_radius: f32 = 13.0,
+        header_gap: f32 = 14.0,
+        header_bottom: f32 = 6.0,
+        /// Search results shown at most (labelled settings and config keys).
+        max_results: u32 = 40,
+        /// Width of the value column of a config-only row.
+        value_width: f32 = 180.0,
+        /// Width of text fields in a form row.
+        field_width: f32 = 260.0,
     }
 }
 
@@ -939,6 +980,7 @@ tokens! {
         tab_bar: TabBar = TabBar::default(),
         overview: Overview = Overview::default(),
         interaction: Interaction = Interaction::default(),
+        settings: SettingsWindow = SettingsWindow::default(),
     }
 }
 
