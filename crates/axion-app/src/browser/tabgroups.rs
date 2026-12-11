@@ -486,3 +486,42 @@ impl Browser {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tabs::Tab;
+
+    /// Every tab set goes into the session with its group, pins and selected tab; the active
+    /// tab is the shown set's.
+    #[test]
+    fn the_session_keeps_every_tab_set() {
+        let mut tabs = Tabs::default();
+        let mut pinned = Tab::new(ViewId(1), "https://pinned.example");
+        pinned.pinned = true;
+        tabs.insert(pinned, true);
+        tabs.insert(Tab::new(ViewId(2), "https://loose.example"), true);
+        let work = tabs.create_group("Work", GroupColor::Green);
+        let trip = tabs.create_group("Trip", GroupColor::Orange);
+        tabs.push_to_set(Some(work), Tab::new(ViewId(3), "https://a.example"), false);
+        tabs.push_to_set(Some(work), Tab::new(ViewId(4), "https://b.example"), true);
+        tabs.switch_set(Some(trip));
+        tabs.insert(Tab::new(ViewId(5), "https://trip.example"), true);
+        let (saved, active) = Browser::session_tabs(&tabs);
+        let rows: Vec<(&str, Option<u32>, bool, bool)> =
+            saved.iter().map(|t| (t.url.as_str(), t.group, t.pinned, t.set_active)).collect();
+        assert_eq!(
+            rows,
+            [
+                ("https://pinned.example", None, true, false),
+                ("https://loose.example", None, false, true),
+                ("https://a.example", Some(work), false, false),
+                ("https://b.example", Some(work), false, true),
+                ("https://trip.example", Some(trip), false, true),
+            ]
+        );
+        assert_eq!(active, 4, "the shown set's selected tab");
+        let groups = Browser::session_groups(&tabs);
+        assert_eq!(groups.iter().map(|g| (g.id, g.position)).collect::<Vec<_>>(), [(work, 0), (trip, 1)]);
+    }
+}

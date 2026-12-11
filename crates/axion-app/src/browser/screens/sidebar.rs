@@ -502,7 +502,7 @@ fn row_with(
     ui.row(key, |ui| {
         let mut cell = ui.row("cell", |ui| {
             if spec.indent > 0.0 {
-                ui.element("indent").width(spec.indent).height(0.0);
+                ui.element("indent").width(spec.indent).height(0.0).shrink(0.0);
             }
             match (close, spec.lead) {
                 (Some(msg), _) => {
@@ -511,7 +511,7 @@ fn row_with(
                 (None, Lead::Glyph(icon, color)) => glyph(ui, "icon", icon, Some(color)),
                 (None, Lead::Site(Some(image))) => {
                     let size = tokens.favicon_size;
-                    let mut b = ui.element("icon").width(side).height(side).align(Align::Center);
+                    let mut b = ui.element("icon").width(side).shrink(0.0).height(side).align(Align::Center);
                     let node = b.node();
                     b.ui().with_parent(node, |ui| {
                         let mut img =
@@ -547,6 +547,8 @@ fn row_with(
                 .paint(node, PaintOp::Fill { color: Ink::from(ColorRole::Label).opacity(press), inset: 0.0 });
         }
         cell.grow(1.0)
+            .shrink(1.0)
+            .min_width(0.0)
             .height(tokens.selection_height.min(height))
             .padding_x(tokens.item_padding)
             .gap(tokens.icon_gap)
@@ -554,6 +556,7 @@ fn row_with(
             .corner(Corner::Radius(tokens.selection_radius));
     })
     .height(height)
+    .min_width(0.0)
     .padding_x(tokens.selection_inset)
     .align(Align::Center)
     .sense(Sense::CLICK)
@@ -568,7 +571,7 @@ fn glyph(ui: &mut Ui<ScreenMsg>, key: &'static str, icon: Icon, color: Option<Co
         Some(c) => Ink::Rgba(rgba(c)),
         None => Ink::from(ColorRole::SecondaryLabel),
     };
-    let mut b = ui.element(key).width(side).height(side);
+    let mut b = ui.element(key).width(side).height(side).shrink(0.0);
     let node = b.node();
     b.ui().paint(
         node,
@@ -584,6 +587,7 @@ fn glyph_button(ui: &mut Ui<ScreenMsg>, key: &'static str, icon: Icon, tip: &str
         .element(key)
         .width(side)
         .height(side)
+        .shrink(0.0)
         .sense(Sense::CLICK)
         .corner(Corner::Radius(side / 2.0))
         .tooltip(tip)
@@ -619,7 +623,7 @@ fn avatar(ui: &mut Ui<ScreenMsg>, a: &AccountRow) {
     let colors = ui.theme().theme.colors;
     let size = tokens.avatar_size;
     let badge = tokens.badge_size;
-    let mut b = ui.element("avatar").width(size).height(size).corner(Corner::Radius(size / 2.0));
+    let mut b = ui.element("avatar").width(size).shrink(0.0).height(size).corner(Corner::Radius(size / 2.0));
     let node = b.node();
     let ui = b.ui();
     match a.picture {
@@ -733,6 +737,7 @@ impl Browser {
     /// window resize), the account menu's anchor follows its row, and the images it shows
     /// are registered. Returns whether the old UI was laid out again.
     pub(super) fn sidebar_after_kit(&mut self) -> bool {
+        self.chrome.sync_sidebar_background(&mut self.ui, &self.config);
         if let Some(rect) = account_rect(self.kit.ui()) {
             self.chrome.set_account_frame(rect);
         }

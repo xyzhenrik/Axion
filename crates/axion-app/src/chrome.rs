@@ -2379,11 +2379,8 @@ impl Chrome {
         side.inset = Rect { left: length(self.slide), right: auto(), top: length(gap), bottom: length(gap) };
         side.display = if reveal > 0.0 { Display::Flex } else { Display::None };
         ui.set_style(self.sidebar, side);
-        let colors = if ui.theme().dark { &config.theme.dark } else { &config.theme.light };
-        let background = colors.sidebar_background;
+        self.sync_sidebar_background(ui, config);
         if let Some(w) = ui.widget_mut(self.sidebar) {
-            // Golden Gate's sidebar background (the kit's rows lie on it).
-            w.background = Background::Fill(Paint::Fixed(background), 1.0);
             // A docked sidebar is a full-height panel (square), a floating one a card.
             w.radius = if self.docked { 0.0 } else { l.sidebar_corner_radius };
         }
@@ -2870,6 +2867,18 @@ impl Chrome {
         true
     }
 
+    /// Golden Gate's sidebar background in the scheme the chrome is drawn in (the kit's rows
+    /// lie on it). Cheap; call whenever the scheme may have changed.
+    pub fn sync_sidebar_background(&self, ui: &mut Ui, config: &Config) {
+        let colors = if ui.theme().dark { &config.theme.dark } else { &config.theme.light };
+        let background = Background::Fill(Paint::Fixed(colors.sidebar_background), 1.0);
+        if let Some(w) = ui.widget_mut(self.sidebar)
+            && w.background != background
+        {
+            w.background = background;
+        }
+    }
+
     /// The plane of the menus that rise from the sidebar's rows (they lie above the kit).
     pub fn sidebar_menu_plane(&self) -> NodeId {
         self.sidebar_menus
@@ -3011,9 +3020,10 @@ impl Chrome {
     }
 
     /// The sidebar's lists as laid out now (see [`SidebarLayout`]): none in the old UI any more
-    /// (the kit draws the sidebar's tab rows), so drops land in the tab bar.
+    /// (the kit draws the sidebar's tab rows), so a tab dropped on the sidebar goes to the end
+    /// of the shown (normal) tabs.
     pub fn sidebar_layout(&self, _ui: &Ui) -> SidebarLayout {
-        SidebarLayout::default()
+        SidebarLayout { private_header: Frame::new(0.0, f32::MAX, 0.0, 0.0), ..SidebarLayout::default() }
     }
 
     /// While a tab is dragged: puts its row (or segment) at `target` (`(private, index)` among
@@ -4416,6 +4426,8 @@ mod tests {
         let mut ui = Ui::new(axion_ui::Theme::new(config, false), 1.0);
         let mut chrome = Chrome::build(&mut ui, config);
         chrome.docked_open = open;
+        // The kit's spring at rest where it heads.
+        chrome.set_sidebar_reveal(if open { 1.0 } else { 0.0 });
         if fullscreen {
             chrome.set_page_fullscreen(true);
         }
@@ -4465,6 +4477,30 @@ mod tests {
         let slot = chrome.kit_slot(&ui, KitSlot::Toolbar).expect("toolbar slot");
         assert_eq!(slot.size.x, 150.0);
         assert!(ui.frame(chrome.nav).origin.x >= slot.origin.x + slot.size.x, "home after the slot");
+    }
+
+    /// The kit's spring slides the docked sidebar: the page and the toolbar follow its edge,
+    /// and the sidebar stays laid out until it is all the way out.
+    #[test]
+    fn the_page_follows_the_sliding_sidebar() {
+        let config = Config::default();
+        let window = Vec2::new(1400.0, 900.0);
+        let width = config.layout.sidebar_width;
+        let (mut ui, mut chrome) = laid_out_chrome(&config, true, false);
+        assert_eq!(chrome.page_rect(&config, window).origin.x, width);
+        chrome.toggle_sidebar();
+        assert!(!chrome.sidebar_shown());
+        for k in [0.5, 0.0] {
+            assert!(chrome.set_sidebar_reveal(k));
+            chrome.apply_layout(&mut ui, &config, window);
+            ui.layout();
+            let page = chrome.page_rect(&config, window);
+            assert!((page.origin.x - width * k).abs() < 0.01, "reveal {k}: page at {}", page.origin.x);
+            let sidebar = ui.frame(chrome.sidebar);
+            assert!((sidebar.origin.x + sidebar.size.x - width * k).abs() < 0.01 || k == 0.0);
+            assert_eq!(ui.style(chrome.sidebar).display == Display::None, k == 0.0);
+        }
+        assert!(!chrome.set_sidebar_reveal(0.0), "unchanged");
     }
 
     /// Free toolbar space moves the window; buttons, tabs and the address do not.

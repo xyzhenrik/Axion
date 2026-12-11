@@ -12,7 +12,7 @@
 //! |---|---|---|
 //! | toolbar (window buttons, sidebar toggle, back/forward, later the address field) | `toolbar.rs` | E1 |
 //! | tab bar | `tab_bar.rs` | E2 |
-//! | sidebar (header today; sections later) | `sidebar.rs` | E3 |
+//! | sidebar (header, tab sets, Saved, account row; slides with `motion.layout`) | `sidebar.rs` | E3 |
 //! | tab overview | `overview.rs` | E4 |
 //!
 //! An area file has four parts:

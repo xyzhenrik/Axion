@@ -605,18 +605,6 @@ impl Tabs {
         }
     }
 
-    /// Moves a group to `to` in the groups' order (clamped).
-    pub fn move_group(&mut self, id: u32, to: usize) -> bool {
-        let Some(from) = self.groups.iter().position(|g| g.id == id) else { return false };
-        let to = to.min(self.groups.len() - 1);
-        if from == to {
-            return false;
-        }
-        let group = self.groups.remove(from);
-        self.groups.insert(to, group);
-        true
-    }
-
     /// Deletes a group and returns its tabs (for the caller to close). The shown set becomes
     /// the tabs outside every group if it was this one.
     pub fn remove_group(&mut self, id: u32) -> Vec<Tab> {
@@ -904,12 +892,9 @@ mod tests {
     }
 
     #[test]
-    fn groups_reorder_and_stashed_tabs_close() {
+    fn stashed_tabs_close() {
         let mut t = tabs(1);
         let a = t.create_group("A", GroupColor::Blue);
-        let b = t.create_group("B", GroupColor::Pink);
-        assert!(t.move_group(b, 0));
-        assert_eq!(t.groups().iter().map(|g| g.id).collect::<Vec<_>>(), [b, a]);
         t.push_to_set(Some(a), Tab::new(ViewId(10), "https://a.example"), false);
         t.push_to_set(Some(a), Tab::new(ViewId(11), "https://a2.example"), true);
         assert_eq!(t.take_stashed(ViewId(10)).map(|t| t.view), Some(ViewId(10)));

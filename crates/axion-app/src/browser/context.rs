@@ -337,6 +337,13 @@ impl Browser {
             if let Some(i) = self.tabs.index_of(view) {
                 self.note_closed_tab(i);
                 self.close_tab(i);
+            } else if self.tabs.take_stashed(view).is_some() {
+                // A tab of another tab set (its group is not shown).
+                if self.now_playing == Some(view) {
+                    self.now_playing = None;
+                }
+                self.engine.close_view(view);
+                self.tabs_changed = true;
             }
             return;
         }
