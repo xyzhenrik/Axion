@@ -548,6 +548,131 @@ tokens! {
         header_size: f32 = 11.0,
         header_gap: f32 = 14.0,
         press_fill: f32 = 0.10,
+        /// The coloured squircle behind an item's icon (System Settings).
+        icon_tile_size: f32 = 20.0,
+        icon_tile_radius: f32 = 5.0,
+        /// The glyph as a share of the tile.
+        icon_glyph_share: f32 = 0.7,
+        /// Gap between an item's icon and its text, and the text's inset in the selection.
+        icon_gap: f32 = 7.0,
+        item_padding: f32 = 8.0,
+        /// Space above the first section.
+        padding_top: f32 = 8.0,
+    }
+}
+
+tokens! {
+    /// Grouped forms (spec §5.1): System Settings' content panes.
+    Form {
+        /// Between the pane's edges and the boxes.
+        margin: f32 = 20.0,
+        /// Between two boxes.
+        section_gap: f32 = 10.0,
+        /// Extra space above a section header after a box, and between the header and its box.
+        header_top: f32 = 10.0,
+        header_gap: f32 = 6.0,
+        box_radius: f32 = 10.0,
+        row_height: f32 = 37.0,
+        row_padding_x: f32 = 10.0,
+        /// Above and below the content of tall rows (pictures, subtitles).
+        row_padding_y: f32 = 8.0,
+        /// Between a row's title and its subtitle, and between its controls.
+        label_gap: f32 = 2.0,
+        control_gap: f32 = 8.0,
+        separator_width: f32 = 0.5,
+        /// The separators between rows stop this far from the box's sides.
+        separator_inset: f32 = 10.0,
+        /// The footnote under a box.
+        note_gap: f32 = 6.0,
+    }
+}
+
+tokens! {
+    /// Plain lists (rows with hover actions; the downloads list).
+    List {
+        row_height: f32 = 28.0,
+        row_radius: f32 = 6.0,
+        /// The row highlight stops this far from the list's sides.
+        row_inset: f32 = 5.0,
+        row_padding_x: f32 = 8.0,
+        /// Between the parts of a row, and between its hover actions.
+        content_gap: f32 = 8.0,
+        action_gap: f32 = 2.0,
+        press_fill: f32 = 0.10,
+        /// A row being dragged out (as a file or link) dims to this.
+        drag_opacity: f32 = 0.5,
+    }
+}
+
+tokens! {
+    /// Scroll views: overlay scrollbars, the rubber band and the hard edge (spec §1.4).
+    Scroll {
+        scrollbar_width: f32 = 7.0,
+        /// Between the scrollbar and the view's edges.
+        scrollbar_inset: f32 = 3.0,
+        scrollbar_min_length: f32 = 24.0,
+        /// Label colour of the scrollbar thumb.
+        scrollbar_opacity: f32 = 0.45,
+        /// Seconds the scrollbar stays after scrolling stopped.
+        scrollbar_linger: f32 = 0.8,
+        /// Resistance past the ends (see `axion_anim::RubberBand`); 0 stops hard.
+        rubber_band: f32 = 0.55,
+        /// Seconds without scrolling after which an overscrolled view springs back (wheels send
+        /// no end-of-gesture).
+        rubber_band_idle: f32 = 0.12,
+        /// Scrolled this far (pt), the hard edge's separator is fully shown.
+        edge_distance: f32 = 8.0,
+        edge_width: f32 = 0.5,
+        /// Arrow keys scroll by this (pt); Page Up/Down by the view less this.
+        line_step: f32 = 40.0,
+    }
+}
+
+/// Size, radius and selection ring of one picture card size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PictureCard {
+    pub width: f32,
+    pub height: f32,
+    pub radius: f32,
+    pub ring_width: f32,
+}
+
+impl PictureCard {
+    const fn new(width: f32, height: f32, radius: f32, ring_width: f32) -> Self {
+        Self { width, height, radius, ring_width }
+    }
+}
+
+tokens! {
+    /// Picture pickers and accent dots (spec §5.2).
+    Picker {
+        /// Appearance-style cards.
+        regular: PictureCard = PictureCard::new(68.0, 45.0, 6.5, 3.0),
+        /// Tab-layout-style cards.
+        large: PictureCard = PictureCard::new(70.0, 48.0, 7.0, 2.0),
+        /// Between a card and its selection ring.
+        ring_gap: f32 = 1.0,
+        /// The outline of cards that are not selected.
+        hairline_width: f32 = 1.0,
+        card_gap: f32 = 15.0,
+        /// Between a card and its label.
+        label_gap: f32 = 6.0,
+        press_fill: f32 = 0.10,
+        dot_size: f32 = 24.0,
+        dot_pitch: f32 = 36.0,
+        dot_ring_width: f32 = 2.0,
+        /// The label under the chosen dot may be this wide.
+        dot_label_width: f32 = 80.0,
+    }
+}
+
+tokens! {
+    /// Split views.
+    Split {
+        divider_width: f32 = 0.5,
+        /// Width of the strip that resizes a resizable split.
+        handle_width: f32 = 6.0,
     }
 }
 
@@ -607,6 +732,11 @@ tokens! {
         tooltip: Tooltip = Tooltip::default(),
         sidebar: SidebarRows = SidebarRows::default(),
         rows: Rows = Rows::default(),
+        form: Form = Form::default(),
+        list: List = List::default(),
+        scroll: Scroll = Scroll::default(),
+        picker: Picker = Picker::default(),
+        split: Split = Split::default(),
         window_buttons: WindowButtons = WindowButtons::default(),
         interaction: Interaction = Interaction::default(),
     }
