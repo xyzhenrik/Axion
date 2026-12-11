@@ -175,6 +175,9 @@ tokens! {
         delay: f32 = 0.8,
         /// Wait while moving on to a neighbouring item.
         repeat_delay: f32 = 0.0,
+        /// After a tooltip hid, the next one counts as "moving between items" (`repeat_delay`)
+        /// for this many seconds.
+        warm_window: f32 = 0.5,
         fade: f32 = 0.12,
     }
 }
@@ -415,6 +418,23 @@ tokens! {
         separator_margin: f32 = 5.0,
         /// How long the chosen row blinks on activation.
         blink: f32 = 0.07,
+        // Horizontal row metrics in em (of `font_size`), so they follow the font.
+        /// Space between the highlight's left edge and the checkmark.
+        lead_em: f32 = 0.4,
+        /// The checkmark column: the checkmark (`check_glyph_em`) and the space after it.
+        check_em: f32 = 1.1,
+        check_glyph_em: f32 = 0.75,
+        /// Space between the last content and the highlight's right edge.
+        trail_em: f32 = 0.75,
+        /// Least space between a title and its shortcut.
+        shortcut_gap_em: f32 = 2.0,
+        /// The submenu chevron.
+        chevron_em: f32 = 0.75,
+        /// Narrowest menu.
+        min_width_em: f32 = 8.0,
+        /// Type-select (menus and closed pop-up buttons) starts a new search after this pause
+        /// (seconds).
+        type_select_pause: f32 = 1.0,
     }
 }
 
@@ -440,6 +460,8 @@ tokens! {
         radius: f32 = 16.0,
         /// Distance from the window's edge.
         inset: f32 = 8.0,
+        padding: f32 = 20.0,
+        min_width: f32 = 320.0,
     }
 }
 
@@ -453,6 +475,11 @@ tokens! {
         button_height: f32 = 28.0,
         button_gap: f32 = 6.0,
         icon_size: f32 = 64.0,
+        /// Space below the icon and between title and message.
+        icon_gap: f32 = 12.0,
+        text_gap: f32 = 6.0,
+        /// Space between the message and the buttons.
+        content_gap: f32 = 18.0,
     }
 }
 
@@ -464,6 +491,22 @@ tokens! {
         padding_y: f32 = 4.0,
         radius: f32 = 6.0,
         max_chars: u32 = 75,
+        /// Distance below the pointer.
+        offset_y: f32 = 18.0,
+    }
+}
+
+tokens! {
+    /// The in-window toast: only used when no notification server answers (plan §7.1).
+    ToastBanner {
+        height: f32 = 36.0,
+        padding_x: f32 = 16.0,
+        /// Between icon, text and action.
+        gap: f32 = 10.0,
+        /// Distance from the window's bottom edge.
+        margin: f32 = 24.0,
+        /// Seconds it stays (the pointer resting on it pauses the clock).
+        duration: f32 = 4.0,
     }
 }
 
@@ -550,6 +593,7 @@ tokens! {
         sheet: Sheet = Sheet::default(),
         alert: Alert = Alert::default(),
         tooltip: Tooltip = Tooltip::default(),
+        toast: ToastBanner = ToastBanner::default(),
         sidebar: SidebarRows = SidebarRows::default(),
         rows: Rows = Rows::default(),
         window_buttons: WindowButtons = WindowButtons::default(),

@@ -35,9 +35,6 @@ const BY_KEYBOARD: usize = 1;
 const TS_LEN: usize = 2;
 const TS_TIME: usize = 3;
 
-/// Type-select on a closed pop-up starts over after this pause (seconds; as in menus).
-const TYPE_SELECT_PAUSE: f32 = 1.0;
-
 /// A pop-up button bound to the index of the chosen option (see the module docs).
 pub struct Popup<'a> {
     value: &'a mut usize,
@@ -139,8 +136,8 @@ impl<M> Widget<M> for Popup<'_> {
             // Type-select without opening.
             let now = ui.time();
             if !response.events.text.is_empty() && !open {
-                let mut len =
-                    if now - slots[TS_TIME] < TYPE_SELECT_PAUSE { slots[TS_LEN] as usize } else { 0 };
+                let pause = ui.theme().theme.controls.menu.type_select_pause;
+                let mut len = if now - slots[TS_TIME] < pause { slots[TS_LEN] as usize } else { 0 };
                 for c in response.events.text.chars().filter(|c| !c.is_control()) {
                     if len == 0 && c.is_whitespace() {
                         continue;
