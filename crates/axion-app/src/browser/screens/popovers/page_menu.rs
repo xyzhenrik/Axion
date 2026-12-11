@@ -53,10 +53,8 @@ pub(super) fn state(b: &Browser) -> State {
         KeyAction::ZoomOut,
         KeyAction::ZoomReset,
     ];
-    let chords = actions
-        .into_iter()
-        .filter_map(|a| b.keymap.chords_for(a).first().map(|c| (a, c.clone())))
-        .collect();
+    let chords =
+        actions.into_iter().filter_map(|a| b.keymap.chords_for(a).first().map(|c| (a, c.clone()))).collect();
     State {
         bookmarked,
         zoom: crate::zoom::label(tab.zoom),
@@ -76,7 +74,10 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, key: &'static str, open: &mut bool, a
     let own = |a: Action| ScreenMsg::Popover(Msg::PageMenu(a));
     ui.menu(key, open, MenuPlacement::Below(anchor), |m| {
         let reader = if s.reader == Some(true) { tr("Hide Reader") } else { tr("Show Reader") };
-        shortcut(m.item(reader).enabled(s.reader.is_some()).on_click(menu(MenuAction::Reader)), chord(KeyAction::ToggleReader));
+        shortcut(
+            m.item(reader).enabled(s.reader.is_some()).on_click(menu(MenuAction::Reader)),
+            chord(KeyAction::ToggleReader),
+        );
         if s.reader == Some(true) {
             m.item(tr("Reader Options…")).on_click(menu(MenuAction::ReaderOptions));
         }
@@ -87,7 +88,10 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, key: &'static str, open: &mut bool, a
         m.separator();
         m.submenu(tr("Zoom"), |z| {
             shortcut(z.item(tr("Zoom In")).on_click(menu(MenuAction::ZoomIn)), chord(KeyAction::ZoomIn));
-            shortcut(z.item(tr("Actual Size")).on_click(menu(MenuAction::ZoomReset)), chord(KeyAction::ZoomReset));
+            shortcut(
+                z.item(tr("Actual Size")).on_click(menu(MenuAction::ZoomReset)),
+                chord(KeyAction::ZoomReset),
+            );
             shortcut(z.item(tr("Zoom Out")).on_click(menu(MenuAction::ZoomOut)), chord(KeyAction::ZoomOut));
         })
         .shortcut(&s.zoom);
@@ -107,11 +111,20 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, key: &'static str, open: &mut bool, a
             m.item(tr("Website Info…")).on_click(own(Action::WebsiteInfo));
         }
         m.separator();
-        shortcut(m.item(tr("Print or Save as PDF…")).on_click(menu(MenuAction::Print)), chord(KeyAction::Print));
-        shortcut(m.item(tr("Screenshot…")).on_click(menu(MenuAction::Screenshot)), chord(KeyAction::Screenshot));
+        shortcut(
+            m.item(tr("Print or Save as PDF…")).on_click(menu(MenuAction::Print)),
+            chord(KeyAction::Print),
+        );
+        shortcut(
+            m.item(tr("Screenshot…")).on_click(menu(MenuAction::Screenshot)),
+            chord(KeyAction::Screenshot),
+        );
         m.item(tr("Reload Without Cache")).on_click(menu(MenuAction::HardReload));
         if s.devtools {
-            shortcut(m.item(tr("Developer Tools")).on_click(menu(MenuAction::DevTools)), chord(KeyAction::DevTools));
+            shortcut(
+                m.item(tr("Developer Tools")).on_click(menu(MenuAction::DevTools)),
+                chord(KeyAction::DevTools),
+            );
         }
         m.separator();
         m.item(tr("Show Playlist")).on_click(menu(MenuAction::Playlist(crate::playlist::Command::Show)));

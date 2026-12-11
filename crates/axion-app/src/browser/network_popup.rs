@@ -3,9 +3,11 @@
 use axion_net::Target;
 
 use super::network::rule_host;
+use super::screens::popovers::{
+    Kind as PopoverKind, MAX_SESSION, NetworkAction as PopoverAction, NetworkInfo,
+};
 use super::*;
 use crate::network::{self as net, ChipState};
-use super::screens::popovers::{Kind as PopoverKind, MAX_SESSION, NetworkAction as PopoverAction, NetworkInfo};
 
 impl Browser {
     /// The page the chip is about: the active tab's address (behind the kill-switch page, the

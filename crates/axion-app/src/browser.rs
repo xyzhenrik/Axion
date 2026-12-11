@@ -39,7 +39,6 @@ use crate::downloads_popover::{DownloadsAction, DownloadsPopover};
 use crate::dropdown::Dropdown;
 use crate::extension_popup::ExtensionPopupCard;
 use crate::extensions::Extensions;
-use screens::popovers::{ExtensionsAction, Kind as PopoverKind};
 use crate::favicons::{FETCH_SIZE, Favicons};
 use crate::filedrop::{DropOutcome, FileDrop};
 use crate::find::{FindAction, FindBar};
@@ -51,10 +50,7 @@ use crate::input::{self, ClickCounter};
 use crate::lifecycle;
 use crate::link_preview::LinkPreview;
 use crate::lockscreen::LockScreen;
-use crate::menu::{
-    ACCOUNT_MENU_BASE, MAX_ITEMS, Menu, MenuAction, MenuClick, MenuItem,
-    Placement,
-};
+use crate::menu::{ACCOUNT_MENU_BASE, MAX_ITEMS, Menu, MenuAction, MenuClick, MenuItem, Placement};
 use crate::mpris::{Mpris, MprisCommand, Track};
 use crate::now_playing::{Art, ArtStore, first_web_url};
 use crate::onboarding::Onboarding;
@@ -92,6 +88,7 @@ use crate::url::display_host;
 use crate::url::resolve_input;
 use crate::window_resize::{Debounce, ResizePacer};
 use crate::zoom::{self, SiteZoom};
+use screens::popovers::{ExtensionsAction, Kind as PopoverKind};
 
 mod capture;
 mod circuit;
@@ -1066,13 +1063,11 @@ impl Browser {
         // Built after the chrome so it draws above it.
         let overview = Overview::build(&mut ui);
         let playlist = crate::playlist::Playlist::new(&profile);
-        let playlist_ui =
-            playlist::PlaylistUi::build(&mut ui, &config, device.clone(), queue.clone());
+        let playlist_ui = playlist::PlaylistUi::build(&mut ui, &config, device.clone(), queue.clone());
         let start_ui = start::StartUi::build(&mut ui, &config, device.clone(), queue.clone());
         let add_account = AddAccountSheet::build(&mut ui);
         let group_sheet = GroupSheet::build(&mut ui);
-        let dialogs =
-            dialogs::DialogsUi::build(&mut ui, https_state.clone(), options.waker.clone());
+        let dialogs = dialogs::DialogsUi::build(&mut ui, https_state.clone(), options.waker.clone());
         let tab_search = TabSearch::build(&mut ui);
         let onboarding = Onboarding::build(&mut ui);
         // Above Settings (and the other sheets), below the alert.
@@ -3777,8 +3772,6 @@ impl Browser {
         }
         self.show_panel_with(panel, true);
     }
-
-    /// The first key of `action` as text (for a menu row's detail).
 
     // ---- command palette ----
 
@@ -7406,7 +7399,10 @@ impl Browser {
             self.context_menus.close(&mut self.ui);
             return false;
         }
-        if pressed && self.popover_open(PopoverKind::PageMenu) && input::key(event) == Some(Key::Named("Escape".into())) {
+        if pressed
+            && self.popover_open(PopoverKind::PageMenu)
+            && input::key(event) == Some(Key::Named("Escape".into()))
+        {
             self.close_popover(PopoverKind::PageMenu);
             return false;
         }
@@ -9710,7 +9706,7 @@ struct NowPlayingInfo {
 #[cfg(test)]
 mod tests {
     use crate::context_menu::CONTEXT_MENU_BASE;
-    use crate::menu::{ACCOUNT_MENU_BASE, MAX_ITEMS, PAGE_MENU_BASE};
+    use crate::menu::{ACCOUNT_MENU_BASE, MAX_ITEMS};
 
     use super::*;
     use axion_ui::ActionId;
@@ -9737,7 +9733,7 @@ mod tests {
                     && id.0 < crate::action_ids::HISTORY_SHEET + crate::list_sheet::SPAN,
                 id.0 >= crate::action_ids::DOWNLOADS_SHEET
                     && id.0 < crate::action_ids::DOWNLOADS_SHEET + crate::list_sheet::SPAN,
-                (PAGE_MENU_BASE..ACCOUNT_MENU_BASE + MAX_ITEMS as u32).contains(&id.0),
+                (ACCOUNT_MENU_BASE..ACCOUNT_MENU_BASE + MAX_ITEMS as u32).contains(&id.0),
                 crate::playlist_page::PageAction::owns(id),
                 (crate::playlist_page::MENU_BASE..crate::playlist_page::MENU_BASE + 2 * MAX_ITEMS as u32)
                     .contains(&id.0),

@@ -13,13 +13,13 @@ use super::*;
 use crate::media_view;
 use axion_i18n::{tr, tr_fmt, tr_mark};
 
+use super::screens::popovers::{Kind as PopoverKind, PlaylistAction as AddAction, VideoInfo};
 use crate::menu::MenuItem;
 use crate::playlist::{
     self, Added, Candidate, Command, DownloadPlan, Failure, Pending, Playback, Repeat, Resolving, Sleep,
     Source,
 };
 use crate::playlist_page::{PageAction, PlayerModel, PlaylistPage, RowModel, VideoPicture};
-use super::screens::popovers::{Kind as PopoverKind, PlaylistAction as AddAction, VideoInfo};
 
 type Thumb = (wgpu::TextureView, (u32, u32));
 
@@ -112,12 +112,7 @@ pub(super) struct PlaylistUi {
 }
 
 impl PlaylistUi {
-    pub fn build(
-        ui: &mut Ui,
-        config: &Config,
-        device: wgpu::Device,
-        queue: wgpu::Queue,
-    ) -> Self {
+    pub fn build(ui: &mut Ui, config: &Config, device: wgpu::Device, queue: wgpu::Queue) -> Self {
         Self {
             page: PlaylistPage::build(ui, config),
             thumbs: ThumbCache::new(device, queue),

@@ -34,7 +34,6 @@
 "Downloads" = "Pobrane"
 "Find on Page" = "Znajdź na stronie"
 "Getting the extension…" = "Pobieranie rozszerzenia…"
-"Hide Reader View" = "Ukryj widok czytnika"
 "Installed {name}. Relaunch to use it." = "Zainstalowano {name}. Uruchom ponownie, aby go używać."
 "Later" = "Później"
 "Lock" = "Zablokuj"
@@ -54,7 +53,6 @@
 "Screenshot…" = "Zrzut ekranu…"
 "Settings" = "Ustawienia"
 "Show Playlist" = "Pokaż playlistę"
-"Show Reader View" = "Pokaż widok czytnika"
 "That file can't be used as a background." = "Tego pliku nie można użyć jako tła."
 "That picture couldn't be read." = "Nie udało się odczytać tego obrazu."
 "The current password is wrong." = "Obecne hasło jest nieprawidłowe."
@@ -1224,8 +1222,6 @@
 "Nothing is blocked on this site." = "Na tej witrynie nic nie jest blokowane."
 "Shields are down for this site" = "Shields są wyłączone dla tej witryny"
 "Shields are up" = "Shields są włączone"
-"blocked on this page" = "zablokowano na tej stronie"
-"blocked · lists loading" = "zablokowano · ładowanie list"
 "{count} blocked in total" = "łącznie zablokowano: {count}"
 
 # crates/axion-app/src/suggestions.rs

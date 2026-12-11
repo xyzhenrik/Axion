@@ -131,8 +131,12 @@ fn describe(info: &PageInfo, mixed_note: bool) -> (Icon, Ink, String, String) {
 /// The explanation under the headline, if the connection needs one.
 fn note_of(info: &PageInfo, mixed_note: bool) -> Option<&'static str> {
     match info.connection {
-        Connection::Insecure => Some(tr("Anything you send to this site can be read by others on the network.")),
-        Connection::CertError => Some(tr("Its certificate could not be verified: do not enter passwords here.")),
+        Connection::Insecure => {
+            Some(tr("Anything you send to this site can be read by others on the network."))
+        }
+        Connection::CertError => {
+            Some(tr("Its certificate could not be verified: do not enter passwords here."))
+        }
         Connection::Secure if mixed_note && info.mixed == MixedContent::Ran => {
             Some(tr("Scripts or styles loaded without encryption; the page can be tampered with."))
         }
@@ -224,10 +228,13 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, s: &State) {
         separator(ui, "footer-line");
         ui.row("footer", |ui| {
             if !info.permissions.is_empty() {
-                ui.button("reset").label(tr("Reset")).on_click(ScreenMsg::Popover(Msg::PageInfo(Action::ResetPermissions)));
+                ui.button("reset")
+                    .label(tr("Reset"))
+                    .on_click(ScreenMsg::Popover(Msg::PageInfo(Action::ResetPermissions)));
             }
             ui.spacer();
-            ui.link("settings", tr("Site Settings…")).on_click(ScreenMsg::Popover(Msg::PageInfo(Action::OpenSettings)));
+            ui.link("settings", tr("Site Settings…"))
+                .on_click(ScreenMsg::Popover(Msg::PageInfo(Action::OpenSettings)));
         })
         .align(axion_kit::Align::Center);
     });
@@ -273,7 +280,9 @@ pub(super) fn state(b: &Browser) -> Option<State> {
 /// The connection row of Shields: the symbol, its colour and the words for the active page
 /// (`None` for pages not from the web).
 pub(super) fn summary_of(b: &Browser) -> Option<(Icon, Ink, String)> {
-    let info = info_of(b).filter(|i| matches!(i.connection, Connection::Secure | Connection::CertError | Connection::Insecure))?;
+    let info = info_of(b).filter(|i| {
+        matches!(i.connection, Connection::Secure | Connection::CertError | Connection::Insecure)
+    })?;
     let (icon, ink, _, status) = describe(&info, b.config.security.mixed_content_note);
     Some((icon, ink, status))
 }

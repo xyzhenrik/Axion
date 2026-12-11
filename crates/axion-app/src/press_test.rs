@@ -13,7 +13,7 @@ use glam::Vec2;
 
 use crate::chrome::Chrome;
 use crate::favicons::Favicons;
-use crate::menu::{Menu, MenuAction, MenuItem, PAGE_MENU_BASE, Placement};
+use crate::menu::{ACCOUNT_MENU_BASE, Menu, MenuAction, MenuItem, Placement};
 use crate::palette::CommandPalette;
 use crate::popover::Popover;
 use crate::tab_search::{ResultKind, SearchResult, TabSearch};
@@ -199,7 +199,7 @@ fn find_row(ui: &Ui, node: NodeId, row: usize) -> Option<Vec2> {
 fn a_menu_row_is_clicked_with_or_without_a_focused_field() {
     for editing in [false, true] {
         let mut rig = Rig::new();
-        let mut menu = Menu::build(&mut rig.ui, rig.chrome.bar_node(), PAGE_MENU_BASE, Placement::Below);
+        let mut menu = Menu::build(&mut rig.ui, rig.chrome.bar_node(), ACCOUNT_MENU_BASE, Placement::Below);
         let items = vec![
             MenuItem::new(axion_compositor::Icon::Reload, "One", MenuAction::Settings),
             MenuItem::new(axion_compositor::Icon::Close, "Two", MenuAction::Settings),
@@ -211,7 +211,7 @@ fn a_menu_row_is_clicked_with_or_without_a_focused_field() {
             rig.ui.focus(field);
         }
         rig.settle(|_| {});
-        let id = ActionId(PAGE_MENU_BASE + 1);
+        let id = ActionId(ACCOUNT_MENU_BASE + 1);
         let at = centre_of(&rig.ui, id);
         let events = click(&mut rig.ui, at, |_, _| {});
         assert_eq!(clicked(&events), [id], "editing: {editing}");

@@ -7,9 +7,9 @@
 //! volume of every media element of the page through the media bridge; the speaker inside
 //! mutes the tab; the rows send the same bridge commands the fullscreen player's menus do.
 
+use super::screens::popovers::{Kind as PopoverKind, VolumeEntry, VolumeState};
 use super::*;
 use crate::player::{MenuKind, current_label, menu_rows, offered_menus};
-use super::screens::popovers::{Kind as PopoverKind, VolumeEntry, VolumeState};
 use axion_media::PageMedia;
 
 /// Whether the page's main player offers anything to choose (see [`offered_menus`]), with

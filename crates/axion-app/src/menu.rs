@@ -731,7 +731,6 @@ impl Menu {
     pub fn contains(&self, ui: &Ui, p: Vec2) -> bool {
         self.popover.contains(ui, p) || self.sub.contains(ui, p)
     }
-
 }
 
 /// A hairline between groups of rows.

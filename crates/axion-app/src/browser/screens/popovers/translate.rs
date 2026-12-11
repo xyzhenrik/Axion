@@ -12,12 +12,22 @@ const WIDTH: f32 = 300.0;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Content {
     /// "Translate this page from German to English?"
-    Offer { from: String, to: String },
+    Offer {
+        from: String,
+        to: String,
+    },
     /// Looking up what the translation needs.
     Planning,
     /// Asking for the download of `bytes`.
-    Consent { from: String, to: String, bytes: u64 },
-    Downloading { done: u64, total: u64 },
+    Consent {
+        from: String,
+        to: String,
+        bytes: u64,
+    },
+    Downloading {
+        done: u64,
+        total: u64,
+    },
     Translating {
         from: String,
         percent: u32,
@@ -26,8 +36,13 @@ pub(crate) enum Content {
         done: u32,
         total: u32,
     },
-    Translated { from: String, to: String },
-    Failed { reason: String },
+    Translated {
+        from: String,
+        to: String,
+    },
+    Failed {
+        reason: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,7 +70,10 @@ fn sections(content: &Content) -> Sections {
             tr("Translate this page?"),
             vec![from_to(from, to)],
             None,
-            vec![(Action::NeverThisSite, tr("Never for this site"), false), (Action::Translate, tr("Translate"), true)],
+            vec![
+                (Action::NeverThisSite, tr("Never for this site"), false),
+                (Action::Translate, tr("Translate"), true),
+            ],
         ),
         Content::Planning => (
             tr("Getting ready…"),
@@ -75,7 +93,10 @@ fn sections(content: &Content) -> Sections {
                 tr("The pages you translate never leave it.").to_owned(),
             ],
             None,
-            vec![(Action::Cancel, tr("Not Now"), false), (Action::Download, tr("Download and Translate"), true)],
+            vec![
+                (Action::Cancel, tr("Not Now"), false),
+                (Action::Download, tr("Download and Translate"), true),
+            ],
         ),
         Content::Downloading { done, total } => (
             tr("Downloading language data…"),

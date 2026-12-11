@@ -565,7 +565,8 @@ fn right_capsule(ui: &mut Ui<ScreenMsg>, s: &State, overflow: Overflow) {
 
 /// The "»" button and its menu: the items that did not fit.
 fn overflow_menu(ui: &mut Ui<ScreenMsg>, s: &State, overflow: Overflow) {
-    let r = ui.toolbar_button("overflow", Icon::ChevronDoubleRight).tooltip(tr("More Toolbar Items")).response();
+    let r =
+        ui.toolbar_button("overflow", Icon::ChevronDoubleRight).tooltip(tr("More Toolbar Items")).response();
     ui.menu_for("overflow-menu", &r, |m| {
         if overflow.extensions && s.extensions {
             m.item(tr("Extensions")).on_click(ScreenMsg::Toolbar(Msg::Extensions));

@@ -36,7 +36,8 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, videos: &[VideoInfo]) {
     let any_added = videos.iter().any(|v| v.added);
     content(ui, WIDTH, |ui| {
         let icon = if any_added { Icon::Playlist } else { Icon::PlaylistAdd };
-        let title = if any_added && videos.len() == 1 { tr("In your Playlist") } else { tr("Add to Playlist") };
+        let title =
+            if any_added && videos.len() == 1 { tr("In your Playlist") } else { tr("Add to Playlist") };
         header(ui, icon, ColorRole::Accent.into(), title, None);
         for (i, v) in videos.iter().take(MAX_VIDEOS).enumerate() {
             let i32 = i as u32;

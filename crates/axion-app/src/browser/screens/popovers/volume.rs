@@ -137,7 +137,7 @@ impl Browser {
                 let kind = self.popovers.volume_menu.take();
                 let chosen = kind
                     .and_then(|k| self.tab_media_state(Some(k)))
-                    .and_then(|s| s.list.and_then(|(_, rows)| rows.get(n).map(|r| r.action.clone())));
+                    .and_then(|s| s.list.and_then(|(_, rows)| rows.get(n).map(|r| r.action)));
                 let target = self.tabs.active().and_then(|t| {
                     let player = t.media.as_ref()?.primary()?;
                     Some((t.view, player.id.clone()))

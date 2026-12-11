@@ -8,11 +8,10 @@ use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use axion_engine::{
-    CertErrorKind, DialogAnswer, DialogId, DialogRequest, FileChooserRequest, JsDialogKind,
-};
+use axion_engine::{CertErrorKind, DialogAnswer, DialogId, DialogRequest, FileChooserRequest, JsDialogKind};
 use axion_i18n::tr_fmt;
 
+use super::screens::popovers::{Kind as PopoverKind, page_info};
 use super::*;
 use crate::dialogs::{
     ButtonSpec, ChoiceSpec, DialogQueue, DialogSheet, FieldSpec, FloodGuard, SheetAction, SheetView, Tone,
@@ -20,7 +19,6 @@ use crate::dialogs::{
 };
 use crate::filechooser::{self, Chosen};
 use crate::interstitial::{HttpsState, certificate_texts};
-use super::screens::popovers::{Kind as PopoverKind, page_info};
 
 /// Questions the browser asks itself (HTTPS-only's "no HTTPS" page) have ids of their own.
 const LOCAL_ID_BASE: u64 = 1 << 62;
@@ -66,11 +64,7 @@ pub(super) struct DialogsUi {
 }
 
 impl DialogsUi {
-    pub fn build(
-        ui: &mut Ui,
-        https: HttpsState,
-        waker: Option<axion_engine::cef::Waker>,
-    ) -> Self {
+    pub fn build(ui: &mut Ui, https: HttpsState, waker: Option<axion_engine::cef::Waker>) -> Self {
         Self {
             sheet: DialogSheet::build(ui),
             https,
@@ -680,7 +674,7 @@ impl Browser {
     /// Opens or closes page info (from the page menu's place).
     pub(super) fn toggle_page_info(&mut self) {
         if self.popover_open(PopoverKind::PageInfo) {
-            } else if self.tabs.active().is_some() {
+        } else if self.tabs.active().is_some() {
             self.open_page_info_from(PopoverKind::PageMenu);
         }
     }

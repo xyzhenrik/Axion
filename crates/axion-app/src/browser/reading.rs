@@ -13,10 +13,10 @@ use axion_translate::local::{self, LocalTranslator};
 use axion_translate::models::{ModelManager, ModelStore, Phase};
 use axion_translate::{Job, Outcome, Translator, helper, lang, page};
 
-use super::*;
 use super::screens::popovers::{
     Kind as PopoverKind, ReaderAction, TranslateAction, TranslateContent as Content,
 };
+use super::*;
 
 /// The site setting that remembers Reader view's look.
 const READER_KEY: &str = "reader";
@@ -144,7 +144,6 @@ impl ReadingUi {
     pub fn engine_pages(&self) -> Arc<dyn axion_engine::InternalPages> {
         Arc::new(helper::HelperService::new(self.models.store().clone()))
     }
-
 }
 
 /// The host a site setting is kept under.
@@ -668,7 +667,6 @@ impl Browser {
                 }
                 self.open_translate_popover();
             }
-
         }
     }
 

@@ -123,7 +123,11 @@ fn icon_id(key: &str) -> u64 {
 fn row_of(ext: &ExtensionView, icon: Option<u64>) -> Row {
     Row {
         name: ext.name.clone(),
-        summary: if ext.broken { tr("Files are missing").to_owned() } else { access_summary(&ext.permissions) },
+        summary: if ext.broken {
+            tr("Files are missing").to_owned()
+        } else {
+            access_summary(&ext.permissions)
+        },
         broad: ext.permissions.broad(),
         enabled: ext.enabled,
         broken: ext.broken,
@@ -187,7 +191,9 @@ fn icons(b: &Browser) -> Vec<(String, Option<wgpu::TextureView>)> {
         (key, image)
     };
     match x.pending() {
-        Some(p) => vec![get(format!("extension-pending:{}:{}", p.view.id, p.view.version), p.view.icon.clone())],
+        Some(p) => {
+            vec![get(format!("extension-pending:{}:{}", p.view.id, p.view.version), p.view.icon.clone())]
+        }
         None => x.views().iter().map(|e| get(format!("extension:{}", e.id), e.icon.clone())).collect(),
     }
 }
@@ -233,7 +239,12 @@ pub(super) fn state(b: &Browser) -> State {
                 let e = &views[i];
                 let version = if e.version.is_empty() { String::new() } else { format!("{} ", e.version) };
                 Page::Details {
-                    detail: detail_of(e, ids.get(i).copied().flatten(), format!("{version}· {}", e.id), MAX_LINES),
+                    detail: detail_of(
+                        e,
+                        ids.get(i).copied().flatten(),
+                        format!("{version}· {}", e.id),
+                        MAX_LINES,
+                    ),
                     confirm_remove: b.extensions_confirm_remove,
                 }
             }
@@ -253,11 +264,18 @@ pub(super) fn state(b: &Browser) -> State {
 fn icon_of(ui: &mut Ui<ScreenMsg>, row: &Row) {
     match row.icon {
         Some(id) => {
-            let n = ui.element("icon").width(ICON).height(ICON).shrink(0.0).corner(Corner::Radius(0.22 * ICON)).node();
+            let n = ui
+                .element("icon")
+                .width(ICON)
+                .height(ICON)
+                .shrink(0.0)
+                .corner(Corner::Radius(0.22 * ICON))
+                .node();
             ui.paint(n, PaintOp::Image { id, opacity: if row.enabled { 1.0 } else { 0.5 } });
         }
         None => {
-            let color = if row.enabled && !row.broken { ColorRole::Accent } else { ColorRole::SecondaryLabel };
+            let color =
+                if row.enabled && !row.broken { ColorRole::Accent } else { ColorRole::SecondaryLabel };
             glyph(ui, "icon", Icon::Extensions, ICON, color.into());
         }
     }
@@ -296,7 +314,8 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, s: &State) {
                     send(ui, Msg::Extensions(Action::InstallPackage));
                 }
                 if *store {
-                    let text = if *checking { tr("Checking for Updates…") } else { tr("Check for Updates") };
+                    let text =
+                        if *checking { tr("Checking for Updates…") } else { tr("Check for Updates") };
                     if nav_row(ui, "updates", None, text, None) {
                         send(ui, Msg::Extensions(Action::CheckUpdates));
                     }

@@ -435,7 +435,9 @@ impl Browser {
         self.ext_popup.as_ref().is_some_and(|popup| {
             popup.anchor.contains(p)
                 || self.ext_popup_card.contains(&self.ui, p)
-                || self.popover_frame(super::screens::popovers::Kind::Extensions).is_some_and(|f| f.contains(p))
+                || self
+                    .popover_frame(super::screens::popovers::Kind::Extensions)
+                    .is_some_and(|f| f.contains(p))
         })
     }
 

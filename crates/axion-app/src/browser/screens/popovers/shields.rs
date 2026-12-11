@@ -10,8 +10,11 @@ use super::{Kind, Msg, ScreenMsg, content, green, header, nav_row, note, send, s
 use crate::browser::Browser;
 
 const WIDTH: f32 = 300.0;
-const LEVELS: [(&str, Level); 3] =
-    [(tr_mark("Off"), Level::Off), (tr_mark("Standard"), Level::Standard), (tr_mark("Aggressive"), Level::Aggressive)];
+const LEVELS: [(&str, Level); 3] = [
+    (tr_mark("Off"), Level::Off),
+    (tr_mark("Standard"), Level::Standard),
+    (tr_mark("Aggressive"), Level::Aggressive),
+];
 
 /// What Shields know about the page.
 #[derive(Clone, Debug, PartialEq)]
@@ -86,7 +89,8 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, s: &State) {
             let total = tr_fmt!("{count} blocked in total", count = group_thousands(info.blocked_total));
             ui.label(&total).text_role(TextRole::Subheadline).secondary().shrink(1.0);
             ui.spacer();
-            ui.link("settings", tr("Shields Settings…")).on_click(ScreenMsg::Popover(Msg::Shields(Action::OpenSettings)));
+            ui.link("settings", tr("Shields Settings…"))
+                .on_click(ScreenMsg::Popover(Msg::Shields(Action::OpenSettings)));
         })
         .align(axion_kit::Align::Center);
     });

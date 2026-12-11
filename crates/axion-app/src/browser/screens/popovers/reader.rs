@@ -14,8 +14,11 @@ const WIDTH: f32 = 260.0;
 /// The theme discs (pt) and the room for the ring around the chosen one.
 const DISC: f32 = 30.0;
 const RING: f32 = 3.0;
-const FONTS: [(&str, ReaderFont); 3] =
-    [(tr_mark("Serif"), ReaderFont::Serif), (tr_mark("Sans"), ReaderFont::Sans), (tr_mark("Mono"), ReaderFont::Mono)];
+const FONTS: [(&str, ReaderFont); 3] = [
+    (tr_mark("Serif"), ReaderFont::Serif),
+    (tr_mark("Sans"), ReaderFont::Sans),
+    (tr_mark("Mono"), ReaderFont::Mono),
+];
 const THEMES: [(&str, ReaderTheme); 4] = [
     (tr_mark("Auto"), ReaderTheme::Auto),
     (tr_mark("Light"), ReaderTheme::Light),
@@ -72,7 +75,14 @@ fn disc_color(theme: ReaderTheme) -> [f32; 4] {
 pub(super) fn view(ui: &mut Ui<ScreenMsg>, s: &State) {
     content(ui, WIDTH, |ui| {
         let size = (s.can_smaller, s.can_larger);
-        stepper_row(ui, "size", tr("Text size"), s.look.size, size, (Action::SmallerText, Action::LargerText));
+        stepper_row(
+            ui,
+            "size",
+            tr("Text size"),
+            s.look.size,
+            size,
+            (Action::SmallerText, Action::LargerText),
+        );
         let width = (s.can_narrower, s.can_wider);
         let actions = (Action::NarrowerColumn, Action::WiderColumn);
         stepper_row(ui, "width", tr("Column width"), s.look.width, width, actions);
@@ -133,8 +143,12 @@ fn theme_disc(ui: &mut Ui<ScreenMsg>, i: u32, name: &str, theme: ReaderTheme, ch
                     if theme == ReaderTheme::Auto {
                         // The dark half: the half-filled disc in the dark theme's colour.
                         let ink = Ink::Rgba(disc_color(ReaderTheme::Dark));
-                        let icon =
-                            PaintOp::Icon { icon: Icon::CircleHalf, weight: Weight::Fill, size: DISC, color: ink };
+                        let icon = PaintOp::Icon {
+                            icon: Icon::CircleHalf,
+                            weight: Weight::Fill,
+                            size: DISC,
+                            color: ink,
+                        };
                         ui.paint(disc, icon);
                     }
                     let line = ColorRole::Separator.into();

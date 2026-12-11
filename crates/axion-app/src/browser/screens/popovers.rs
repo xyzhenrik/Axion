@@ -193,9 +193,9 @@ pub(crate) fn state(b: &Browser) -> State {
     let overlay_top = b.config.media.menu_overlay_top;
     let Some(kind) = p.open else { return State { overlay_top, ..State::default() } };
     let content = match kind {
-        Kind::Shields => b.shields_info().map(|info| {
-            Content::Shields(shields::State { info, connection: page_info::summary_of(b) })
-        }),
+        Kind::Shields => b
+            .shields_info()
+            .map(|info| Content::Shields(shields::State { info, connection: page_info::summary_of(b) })),
         Kind::PageMenu => Some(Content::PageMenu(page_menu::state(b))),
         Kind::Reader => reader::state(b).map(Content::Reader),
         Kind::Translate => b.active_view().and_then(|v| b.translate_content(v)).map(Content::Translate),
@@ -330,7 +330,10 @@ fn check_row(ui: &mut Ui<ScreenMsg>, key: impl axion_kit::IntoKey, title: &str, 
         let n = ui.element("check").width(ROW_GLYPH).height(ROW_GLYPH).shrink(0.0).node();
         if checked {
             let ink: Ink = ColorRole::Accent.into();
-            ui.paint(n, PaintOp::Icon { icon: Icon::Check, weight: Weight::Bold, size: ROW_GLYPH, color: ink });
+            ui.paint(
+                n,
+                PaintOp::Icon { icon: Icon::Check, weight: Weight::Bold, size: ROW_GLYPH, color: ink },
+            );
         }
         ui.label(title).shrink(1.0);
     })
@@ -452,5 +455,93 @@ impl Browser {
             Msg::Playlist(action) => self.playlist_popover_action(action),
             Msg::PageInfo(action) => self.page_info_action(action),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axion_config::Config;
+    use axion_kit::controls::window_buttons::WindowButtonColors;
+    use axion_kit::{FrameInfo, InputEvent, KitTheme, Transition};
+    use glam::Vec2;
+
+    use super::*;
+
+    const ANCHOR: &str = "toolbar/content/actions/share";
+
+    fn state() -> State {
+        let video = VideoInfo {
+            title: "A video".into(),
+            subtitle: "example.com · 1:00".into(),
+            can_download: true,
+            note: None,
+            added: false,
+        };
+        State {
+            open: Some((Kind::Playlist, Content::Playlist(vec![video]))),
+            anchor: Some(ANCHOR.into()),
+            overlay_top: 60.0,
+        }
+    }
+
+    fn window(config: &Config) -> WindowView {
+        WindowView {
+            size: Vec2::new(1000.0, 700.0),
+            fullscreen: false,
+            button_colors: WindowButtonColors::from_config(&config.window),
+        }
+    }
+
+    fn info(t: f32) -> FrameInfo {
+        FrameInfo { viewport: [1000.0, 700.0], scale: 1.0, time: t }
+    }
+
+    fn build(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
+        ui.row("toolbar", |ui| {
+            ui.row("content", |ui| {
+                ui.glass_group("actions", |ui| {
+                    ui.toolbar_button("share", Icon::Share);
+                });
+            })
+            .padding(200.0);
+        });
+        view(ui, s, window);
+    }
+
+    /// A popover grows out of the toolbar button it belongs to (a cell of a glass group), and
+    /// Esc closes it with a message for the browser.
+    #[test]
+    fn popovers_morph_out_of_their_button_and_report_closing() {
+        let config = Config::default();
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Light));
+        let (s, window) = (state(), window(&config));
+        for t in [0.0, 0.1, 0.2] {
+            ui.frame(info(t), |ui| build(ui, &s, &window));
+        }
+        let panel = Ui::<ScreenMsg>::key_for("popovers/playlist");
+        let anchor = Ui::<ScreenMsg>::key_for(ANCHOR);
+        assert_eq!(ui.state(panel).map(|s| s.transition), Some(Transition::MorphFrom(anchor)));
+        let _ = ui.drain_messages().count();
+        for pressed in [true, false] {
+            ui.push_input(InputEvent::Key { chord: "Escape".parse().expect("chord"), pressed });
+        }
+        ui.frame(info(0.3), |ui| build(ui, &s, &window));
+        let messages: Vec<_> = ui.drain_messages().collect();
+        assert!(messages.contains(&ScreenMsg::Popover(Msg::Closed(Kind::Playlist))), "{messages:?}");
+    }
+
+    /// Without a toolbar the popover hangs from the top of the window, centred.
+    #[test]
+    fn without_an_anchor_the_popover_hangs_from_the_top() {
+        let config = Config::default();
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Dark));
+        let window = window(&config);
+        let s = State { anchor: None, ..state() };
+        for t in [0.0, 0.1, 0.2, 2.0] {
+            ui.frame(info(t), |ui| view(ui, &s, &window));
+        }
+        let panel = ui.rect_of(Ui::<ScreenMsg>::key_for("popovers/playlist")).expect("laid out");
+        assert!(panel.y >= s.overlay_top && panel.y < s.overlay_top + 40.0, "{panel:?}");
+        assert!((panel.x + panel.w / 2.0 - 500.0).abs() < 1.0, "centred: {panel:?}");
     }
 }
