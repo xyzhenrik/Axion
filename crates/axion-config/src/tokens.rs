@@ -840,6 +840,39 @@ tokens! {
 }
 
 tokens! {
+    /// The Settings window (spec §5.1: System Settings): its size, sidebar, toolbar and pane
+    /// header.
+    SettingsWindow {
+        /// The window's size when it opens, and the smallest it can be made.
+        width: f32 = 860.0,
+        height: f32 = 640.0,
+        min_width: f32 = 640.0,
+        min_height: f32 = 420.0,
+        sidebar_width: f32 = 232.0,
+        /// The row of the window buttons and the pane's title bar.
+        toolbar_height: f32 = 52.0,
+        /// The sidebar's search field: its room at the sides and below.
+        search_inset: f32 = 10.0,
+        search_gap: f32 = 6.0,
+        /// The account row on top of the sidebar and its avatar.
+        account_height: f32 = 54.0,
+        avatar_size: f32 = 36.0,
+        /// The pane header: its icon tile (and the tile's corner radius), the gap beside it and
+        /// the room below it.
+        header_icon: f32 = 56.0,
+        header_icon_radius: f32 = 13.0,
+        header_gap: f32 = 14.0,
+        header_bottom: f32 = 6.0,
+        /// Search results shown at most (labelled settings and config keys).
+        max_results: u32 = 40,
+        /// Width of the value column of a config-only row.
+        value_width: f32 = 180.0,
+        /// Width of text fields in a form row.
+        field_width: f32 = 260.0,
+    }
+}
+
+tokens! {
     /// How pointer input is read: what counts as a long press, a double click or a drag.
     Interaction {
         /// Seconds a press is held to count as a long press.
@@ -882,6 +915,7 @@ tokens! {
         tab_bar: TabBar = TabBar::default(),
         overview: Overview = Overview::default(),
         interaction: Interaction = Interaction::default(),
+        settings: SettingsWindow = SettingsWindow::default(),
     }
 }
 

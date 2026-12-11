@@ -2,9 +2,10 @@
 //! the user's own), and keywords that search one engine from the address field
 //! (`@wiki rust`).
 
+#![allow(dead_code)] // Logic of a pane E6b–d rebuild on the kit: unused until they do.
+
 use axion_config::SearchEngine;
 
-use super::prefs::{PrefAction, PrefToggle};
 use super::*;
 
 /// The keywords of the built-in engines, in the order of `SEARCH_ENGINES`.
@@ -78,116 +79,6 @@ pub fn keyword_url(input: &str, config: &Config) -> Option<String> {
             },
         )?;
     Some(template.replace("{}", &crate::url::encode_query(query)))
-}
-
-impl SettingsSheet {
-    /// The "Search engine" section.
-    pub(super) fn search_engines_section(&mut self, ui: &mut Ui, config: &Config) {
-        self.section(ui, tr("Search engine"));
-        let current = &config.general.search_url;
-        for (i, (name, url)) in SEARCH_ENGINES.iter().enumerate() {
-            let row_node = self.row(ui, &format!("{name}  ·  {}", BUILTIN_KEYWORDS[i]));
-            if url == current {
-                self.pref_caption(ui, row_node, tr("Default"));
-            } else {
-                action_pill(
-                    ui,
-                    row_node,
-                    tr("Make Default"),
-                    SettingsAction::Prefs(PrefAction::UseDefaultEngine(i)),
-                );
-            }
-        }
-        let engines = &config.preferences.search_engines;
-        for (i, engine) in engines.custom.iter().enumerate() {
-            let row_node = self.row_with_height(ui, &format!("{}  ·  {}", engine.name, engine.keyword), 44.0);
-            let url = normalize_url(&engine.url).unwrap_or_default();
-            if !url.is_empty() && url == *current {
-                self.pref_caption(ui, row_node, tr("Default"));
-            } else if !url.is_empty() {
-                action_pill(
-                    ui,
-                    row_node,
-                    tr("Make Default"),
-                    SettingsAction::Prefs(PrefAction::UseCustomEngine(i)),
-                );
-            }
-            self.remove_button(ui, row_node, PrefAction::RemoveEngine(i));
-        }
-        self.pref_toggle(ui, config, PrefToggle::SearchKeywords);
-
-        self.section(ui, tr("Add a search engine"));
-        for (i, (label, placeholder, width)) in [
-            (tr("Name"), "Wikipedia", 180.0),
-            (tr("Keyword"), "@wiki", 120.0),
-            (tr("Address"), "https://en.wikipedia.org/w/index.php?search=%s", 300.0),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let row_node = self.row(ui, label);
-            self.prefs.fields.engine[i] = Some(text_field(ui, row_node, placeholder, width, false));
-        }
-        let row_node = self.button_row(ui);
-        pill_button(ui, row_node, tr("Add Engine"), SettingsAction::Prefs(PrefAction::AddEngine), false);
-        self.pref_status(ui);
-        self.note(
-            ui,
-            tr("In the address, %s stands for what you search for. Type the keyword, a space and your words in the address field to search with that engine once."),
-        );
-    }
-
-    pub(super) fn engine_action(&mut self, ui: &mut Ui, action: PrefAction, config: &mut Config) -> Outcome {
-        match action {
-            PrefAction::UseDefaultEngine(i) => match SEARCH_ENGINES.get(i) {
-                Some((_, url)) => {
-                    config.general.search_url = (*url).to_owned();
-                    Outcome::Changed
-                }
-                None => Outcome::Nothing,
-            },
-            PrefAction::UseCustomEngine(i) => {
-                match config.preferences.search_engines.custom.get(i).and_then(|e| normalize_url(&e.url)) {
-                    Some(url) => {
-                        config.general.search_url = url;
-                        Outcome::Changed
-                    }
-                    None => Outcome::Nothing,
-                }
-            }
-            PrefAction::AddEngine => {
-                let f = &self.prefs.fields.engine;
-                let engine = SearchEngine {
-                    name: self.pref_text(ui, f[0]),
-                    keyword: self.pref_text(ui, f[1]),
-                    url: self.pref_text(ui, f[2]),
-                };
-                let engines = &mut config.preferences.search_engines;
-                if let Some(problem) = engine_problem(&engines.custom, engines.max_custom as usize, &engine) {
-                    self.prefs.status = Some(problem.to_owned());
-                    return Outcome::Nothing;
-                }
-                engines.custom.push(SearchEngine {
-                    name: engine.name,
-                    keyword: normalize_keyword(&engine.keyword).unwrap_or_default(),
-                    url: normalize_url(&engine.url).unwrap_or_default(),
-                });
-                Outcome::Changed
-            }
-            PrefAction::RemoveEngine(i) => {
-                let engines = &mut config.preferences.search_engines;
-                if i < engines.custom.len() {
-                    let gone = engines.custom.remove(i);
-                    // The default engine going away leaves the built-in default.
-                    if normalize_url(&gone.url).as_deref() == Some(config.general.search_url.as_str()) {
-                        config.general.search_url = axion_config::Config::default().general.search_url;
-                    }
-                }
-                Outcome::Changed
-            }
-            _ => Outcome::Nothing,
-        }
-    }
 }
 
 #[cfg(test)]

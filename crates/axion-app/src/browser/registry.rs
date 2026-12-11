@@ -285,8 +285,9 @@ impl Browser {
             MenuTarget::Toolbar(button) => self.toolbar_command(Some(button), verb),
             MenuTarget::ToolbarBar => self.toolbar_command(None, verb),
             MenuTarget::Setting(setting) => {
-                if verb == Verb::ResetSetting {
-                    let outcome = self.settings.reset(setting, &mut self.config);
+                if verb == Verb::ResetSetting
+                    && let Some(outcome) = self.settings.reset(setting, &mut self.config)
+                {
                     self.settings_outcome(outcome);
                 }
             }

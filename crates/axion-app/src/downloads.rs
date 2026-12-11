@@ -531,6 +531,7 @@ pub fn short_path(path: &Path) -> String {
 }
 
 /// `short_path`, cut to its last two folders when long ("…/Shared/Downloads").
+#[allow(dead_code)] // The Settings panes E6b–d bring it back into use.
 pub fn display_path(path: &Path) -> String {
     const MAX_CHARS: usize = 36;
     let short = short_path(path);

@@ -159,7 +159,7 @@ impl Browser {
             // The inline notice under the language picker follows.
             self.settings.postpone_language(&self.config);
             if self.settings.is_open() {
-                self.settings.show(&mut self.ui, &self.config, &self.keymap);
+                self.settings.invalidate();
             }
         }
     }
