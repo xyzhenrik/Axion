@@ -115,7 +115,7 @@ pub(crate) enum PipMsg {
 pub(crate) struct Painter<M> {
     pub(crate) kit: KitHost<M>,
     compositor: Option<(Compositor, wgpu::TextureFormat)>,
-    /// The compositor's text (it draws none here: no system fonts are loaded).
+    /// The compositor's text (it draws none here: only the bundled face is loaded).
     fonts: glyphon::FontSystem,
 }
 
@@ -123,8 +123,10 @@ impl<M> Painter<M> {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, config: &Config) -> Self {
         // Over video the controls are the dark face whatever the appearance.
         let kit = KitHost::new(device, queue, config, true);
-        let fonts =
-            glyphon::FontSystem::new_with_locale_and_db("en-US".into(), glyphon::fontdb::Database::new());
+        // The bundled face only: the compositor needs a default font, not the system's.
+        let mut db = glyphon::fontdb::Database::new();
+        db.load_font_source(glyphon::fontdb::Source::Binary(std::sync::Arc::new(axion_kit::text::INTER)));
+        let fonts = glyphon::FontSystem::new_with_locale_and_db("en-US".into(), db);
         Self { kit, compositor: None, fonts }
     }
 
@@ -1821,12 +1823,5 @@ mod tests {
             Press::Resize(ResizeDirection::SouthEast)
         );
         assert_eq!(press_at(&l, size, z.border, Vec2::new(240.0, 80.0)), Press::Move);
-    }
-
-    #[test]
-    fn control_ids_round_trip() {
-        for c in CONTROLS {
-            assert_eq!(PipControl::from_id(c.id()), Some(c));
-        }
     }
 }

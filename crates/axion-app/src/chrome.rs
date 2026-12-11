@@ -2113,7 +2113,6 @@ impl Chrome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axion_ui::{UiEvent, UiInput};
 
     #[test]
     fn bookmarks_overflow_behind_the_chevron() {
