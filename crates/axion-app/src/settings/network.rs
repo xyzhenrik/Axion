@@ -873,9 +873,9 @@ fn needs_secrets(c: &Connection) -> bool {
 
 fn isolation_label(mode: TorIsolation) -> &'static str {
     match mode {
-        TorIsolation::Site => tr("Per Site"),
-        TorIsolation::Context => tr("One for All"),
-        TorIsolation::None => tr("Tor Default"),
+        TorIsolation::Site => tr("Per site"),
+        TorIsolation::Context => tr("One for all"),
+        TorIsolation::None => tr("Tor default"),
     }
 }
 
