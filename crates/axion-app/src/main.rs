@@ -52,6 +52,7 @@ mod history;
 mod home;
 mod import;
 mod input;
+mod kit_host;
 mod instance;
 mod internal;
 mod interstitial;

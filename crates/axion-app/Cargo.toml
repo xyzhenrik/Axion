@@ -21,6 +21,7 @@ axion-engine.workspace = true
 axion-extensions.workspace = true
 axion-i18n.workspace = true
 axion-import.workspace = true
+axion-kit.workspace = true
 axion-media.workspace = true
 axion-net.workspace = true
 axion-reader.workspace = true

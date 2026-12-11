@@ -18,6 +18,27 @@ impl Ui {
         }
     }
 
+    /// [`Ui::paint`] in two parts around a layer drawn by someone else (the kit's chrome while
+    /// screens move to `axion-kit`): every plane up to and including the last one in `anchors`
+    /// (in stacking order) goes to `under`, the planes after it to `over`. Without an anchor
+    /// among the root's children everything goes to `over`.
+    pub fn paint_split<'a>(
+        &'a self,
+        anchors: &[NodeId],
+        under: &mut Vec<Layer<'a>>,
+        over: &mut Vec<Layer<'a>>,
+    ) {
+        let planes = self.tree.children(self.root).unwrap_or_default();
+        let split = planes.iter().rposition(|p| anchors.contains(p)).map_or(0, |i| i + 1);
+        for (i, plane) in planes.into_iter().enumerate() {
+            let mut stacks: Vec<Stack<'a>> = Vec::new();
+            self.painting_dark.set(false);
+            self.paint_node(plane, 0, 1.0, 1.0, &mut stacks);
+            Self::flush(stacks, if i < split { &mut *under } else { &mut *over });
+            self.painting_dark.set(false);
+        }
+    }
+
     fn flush<'a>(stacks: Vec<Stack<'a>>, layers: &mut Vec<Layer<'a>>) {
         // Stack k holds the surfaces that have k-1 surface ancestors, and the content on them.
         for Stack { content, after } in stacks {

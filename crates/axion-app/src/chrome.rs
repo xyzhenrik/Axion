@@ -1,15 +1,15 @@
 //! The browser chrome:
 //!
-//! - a toolbar of three groups: navigation (sidebar toggle when the sidebar is closed, back,
-//!   forward), one capsule holding all tabs as equal segments — the active tab is the light pill
+//! - a toolbar: a slot the kit fills (window buttons, sidebar toggle, back and forward; see
+//!   `browser::screens::toolbar`), the home button, one capsule holding all tabs as equal segments — the active tab is the light pill
 //!   with close, Shields, address, reload and page menu — and actions (share, new tab, tab
 //!   overview);
-//! - a full-height sidebar: header buttons, the tab list, Private, and a "Saved" section with
+//! - a full-height sidebar: a header slot the kit fills (window buttons, sidebar toggle), the tab list, Private, and a "Saved" section with
 //!   bookmarks, reading list and history; Now Playing and the account button sit at its
 //!   bottom. Docked in wide windows, floating otherwise.
 
 use axion_compositor::{Icon, IconWeight, Rect as Frame};
-use axion_config::{Action, Color, Config, ControlsSide, SidebarMode, TabBarStyle};
+use axion_config::{Action, Color, Config, SidebarMode, TabBarStyle};
 use axion_i18n::{tr, tr_n};
 use axion_ui::taffy::prelude::*;
 use axion_ui::{
@@ -22,7 +22,6 @@ use axion_engine::ViewId;
 use crate::favicons::{Favicons, favicon_node, favicon_or};
 use crate::tabs::{Tab, Tabs};
 use crate::url::display_host;
-use crate::window_frame::{Light, LightColors, LightsState};
 
 pub use crate::now_playing::NowPlaying;
 use crate::now_playing::{Art, NowPlayingCard};
@@ -164,10 +163,6 @@ pub enum ChromeAction {
     MuteOtherTabAt(usize),
     /// A tab group's header or chip (by group id): folds or unfolds its tabs.
     ToggleTabGroup(u32),
-    /// The window buttons (custom decorations): the red, yellow and green lights.
-    WindowClose,
-    WindowMinimize,
-    WindowZoom,
 }
 
 /// The sidebar's sections that fold away.
@@ -268,7 +263,7 @@ const TAB_GROUP_BASE: u32 = 100_000;
 pub const PANEL_BUTTONS: usize = 4;
 
 impl ChromeAction {
-    const SIMPLE: [ChromeAction; 43] = [
+    const SIMPLE: [ChromeAction; 40] = [
         ChromeAction::ToggleSidebar,
         ChromeAction::Back,
         ChromeAction::Forward,
@@ -309,9 +304,6 @@ impl ChromeAction {
         ChromeAction::Network,
         ChromeAction::Circuit,
         ChromeAction::PageInfo,
-        ChromeAction::WindowClose,
-        ChromeAction::WindowMinimize,
-        ChromeAction::WindowZoom,
     ];
 
     pub fn id(self) -> ActionId {
@@ -453,7 +445,6 @@ pub enum Mode {
 /// Gap between the toolbar groups (wide enough that they don't flow together at rest).
 const GROUP_GAP: f32 = 14.0;
 const BUTTON: f32 = 38.0;
-const SIDEBAR_BUTTON: f32 = 48.0;
 const SEGMENT_HEIGHT: f32 = 36.0;
 /// The toolbar's capsules (navigation, tabs, actions).
 const BAR_CAPSULE: f32 = 46.0;
@@ -476,28 +467,41 @@ const ROW_FAVICON: f32 = 20.0;
 /// The chevron buttons of "N Tabs" and "Private".
 const CHEVRON_BUTTON: f32 = 28.0;
 
-/// One row of the three window buttons (lights): in the toolbar's left end, its right end, or
-/// the sidebar's header. Only one of them is shown at a time (see `Chrome::apply_layout`).
-struct LightSet {
-    group: NodeId,
-    discs: [NodeId; 3],
-    /// The flat disc inside each ring (the `discs` node itself is the ring).
-    inners: [NodeId; 3],
-    glyphs: [NodeId; 3],
+/// The places in the old chrome that kit screens fill (see `browser::screens`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KitSlot {
+    /// The toolbar's left end: window buttons, sidebar toggle, back and forward.
+    Toolbar,
+    /// The sidebar's header: window buttons and the sidebar toggle.
+    SidebarHeader,
+}
+
+/// Which kit controls the chrome's layout wants shown (set by `Chrome::apply_layout`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KitBar {
+    /// The window buttons at the toolbar's left end (custom decorations, sidebar closed).
+    pub lights: bool,
+    /// The toolbar's sidebar toggle (sidebar closed).
+    pub sidebar_toggle: bool,
+    pub back: bool,
+    /// Not in narrow windows.
+    pub forward: bool,
+    /// The window buttons in the sidebar's header (custom decorations, sidebar open).
+    pub sidebar_lights: bool,
+    /// The sidebar floats over the toolbar's left end (the toolbar's kit content stays away).
+    pub sidebar_floating: bool,
 }
 
 pub struct Chrome {
-    /// The sidebar's top row (window buttons, sidebar toggle).
+    /// The sidebar's top row (the kit fills it: window buttons, sidebar toggle).
     sidebar_header: NodeId,
-    /// The window buttons: left end of the toolbar, right end of the toolbar, sidebar header.
-    lights: [LightSet; 3],
-    lights_state: LightsState,
-    /// Their colours and ring width as last drawn (`window.light_*`, `layout.traffic_light_ring`).
-    lights_look: (LightColors, f32),
-    /// The look of the lights is drawn again (a set was shown, or the layout changed).
-    lights_dirty: bool,
-    /// How much of the toolbar's left end the lights take (0 while elsewhere).
-    bar_lights_inset: f32,
+    /// Room in the sidebar's header for the kit's window buttons and sidebar toggle.
+    sidebar_slot: NodeId,
+    /// Room at the toolbar's left end for the kit's window buttons, sidebar toggle, back and
+    /// forward; as wide as the kit says ([`Chrome::set_kit_slot_width`]).
+    toolbar_slot: NodeId,
+    toolbar_slot_width: f32,
+    kit_bar: KitBar,
     /// Flat mode: the one surface the toolbar rows lie on (and its bottom rule).
     toolbar_band: NodeId,
     account: NodeId,
@@ -579,10 +583,7 @@ pub struct Chrome {
     saved_list: NodeId,
 
     bar: NodeId,
-    bar_sidebar_button: NodeId,
-    back: NodeId,
     new_tab: NodeId,
-    forward: NodeId,
     home_button: NodeId,
     tab_capsule: NodeId,
     /// Where the address segment goes with the separate tab bar.
@@ -991,74 +992,6 @@ fn shrinking_label() -> Style {
     }
 }
 
-/// Builds one row of the window buttons in `parent`: three round discs (red, yellow, green),
-/// each a
-/// ring-coloured disc with a slightly smaller disc inside it and a glyph that shows while the
-/// pointer is over the row. Sizes and spacing follow the config (`Chrome::apply_layout`).
-fn build_lights(
-    ui: &mut Ui,
-    parent: NodeId,
-    layout: &axion_config::Layout,
-    colors: &LightColors,
-) -> LightSet {
-    let size = layout.traffic_light_size;
-    let inner_size = (size - 2.0 * layout.traffic_light_ring).max(0.0);
-    let group =
-        ui.add(parent, Widget::container(), Style { flex_shrink: 0.0, ..row(layout.traffic_light_gap) });
-    let look = LightsState::default();
-    let mut discs = [group; 3];
-    let mut inners = [group; 3];
-    let mut glyphs = [group; 3];
-    for light in Light::ALL {
-        let (action, label, key) = match light {
-            Light::Close => (ChromeAction::WindowClose, tr("Close"), Action::CloseWindow),
-            Light::Minimize => (ChromeAction::WindowMinimize, tr("Minimize"), Action::MinimizeWindow),
-            Light::Zoom => (ChromeAction::WindowZoom, tr("Maximize"), Action::ToggleMaximize),
-        };
-        let appearance = look.look(light, colors);
-        let disc = ui.add(
-            group,
-            Widget::container()
-                .with_background(Background::Fill(Paint::Fixed(appearance.ring), 1.0))
-                .with_radius(CAPSULE)
-                .with_action(action.id())
-                .with_tooltip(label, Some(key)),
-            Style {
-                size: square(size),
-                flex_shrink: 0.0,
-                justify_content: JustifyContent::CENTER,
-                align_items: AlignItems::CENTER,
-                ..row(0.0)
-            },
-        );
-        let inner = ui.add(
-            disc,
-            Widget::container()
-                .with_background(Background::Fill(Paint::Fixed(appearance.color), 1.0))
-                .with_radius(CAPSULE),
-            Style {
-                size: square(inner_size),
-                flex_shrink: 0.0,
-                justify_content: JustifyContent::CENTER,
-                align_items: AlignItems::CENTER,
-                ..row(0.0)
-            },
-        );
-        let glyph = ui.add(
-            inner,
-            Widget::icon(appearance.glyph, size * layout.traffic_light_glyph)
-                .with_paint(Paint::Fixed(appearance.glyph_color)),
-            Style::default(),
-        );
-        ui.set_visible(glyph, false);
-        discs[light.index()] = disc;
-        inners[light.index()] = inner;
-        glyphs[light.index()] = glyph;
-    }
-    ui.set_visible(group, false);
-    LightSet { group, discs, inners, glyphs }
-}
-
 /// A round icon button. Returns the button and its glyph.
 /// Gives a button a tooltip (see `crate::tooltip`); `action` adds its keyboard shortcut.
 fn tip(ui: &mut Ui, button: NodeId, label: &str, action: Option<Action>) {
@@ -1190,7 +1123,6 @@ impl Chrome {
     pub fn build(ui: &mut Ui, config: &Config) -> Self {
         let root = ui.root();
         let layout = &config.layout;
-        let light_colors = LightColors::from_config(config);
 
         // ---- the toolbar surface (first, so everything lies above it) ----
         let toolbar_band = ui.add(
@@ -1237,17 +1169,12 @@ impl Chrome {
                 ..row(GROUP_GAP)
             },
         );
-        let sidebar_lights = build_lights(ui, header, layout, &light_colors);
-        let header_toggle = ui.add(
+        // The kit draws the window buttons and the sidebar toggle here.
+        let sidebar_slot = ui.add(
             header,
-            Widget::container()
-                .with_background(Background::Surface(SurfaceLevel::Thin))
-                .with_radius(CAPSULE)
-                .with_action(ChromeAction::ToggleSidebar.id())
-                .with_tooltip(tr("Hide Sidebar"), Some(Action::ToggleSidebar)),
-            Style { size: square(SIDEBAR_BUTTON), justify_content: JustifyContent::CENTER, ..row(0.0) },
+            Widget::container(),
+            Style { flex_grow: 1.0, size: Size { width: auto(), height: percent(1.0) }, ..row(0.0) },
         );
-        ui.add(header_toggle, Widget::icon(Icon::Sidebar, 22.0), Style::default());
         // The normal sidebar content; a panel (bookmarks, history) replaces it when open. It
         // scrolls in a clipped viewport, so the footer (account) stays pinned and rows slide
         // away behind its edge.
@@ -1514,16 +1441,17 @@ impl Chrome {
                 ..row(GROUP_GAP)
             },
         );
-        let bar_lights = build_lights(ui, bar, layout, &light_colors);
+        // The kit draws the window buttons, the sidebar toggle, back and forward here.
+        let toolbar_slot = ui.add(
+            bar,
+            Widget::container(),
+            Style {
+                flex_shrink: 0.0,
+                size: Size { width: length(0.0), height: length(layout.bar_height) },
+                ..row(0.0)
+            },
+        );
         let nav = button_group(ui, bar);
-        let (bar_sidebar_button, _) =
-            icon_button(ui, nav, ChromeAction::ToggleSidebar, Widget::icon(Icon::Sidebar, 21.0), BUTTON);
-        tip(ui, bar_sidebar_button, tr("Show Sidebar"), Some(Action::ToggleSidebar));
-        let (back, _) = icon_button(ui, nav, ChromeAction::Back, Widget::icon(Icon::Back, 21.0), BUTTON);
-        tip(ui, back, tr("Back"), Some(Action::Back));
-        let (forward, _) =
-            icon_button(ui, nav, ChromeAction::Forward, Widget::icon(Icon::Forward, 21.0), BUTTON);
-        tip(ui, forward, tr("Forward"), Some(Action::Forward));
         let (home_button, _) =
             icon_button(ui, nav, ChromeAction::Home, Widget::icon(Icon::Home, 20.0), BUTTON);
         tip(ui, home_button, tr("Home"), None);
@@ -1704,7 +1632,6 @@ impl Chrome {
         );
 
         let actions = button_group(ui, bar);
-        let bar_lights_right = build_lights(ui, bar, layout, &light_colors);
         // Compact tab bar: the page menu moves out of the (narrow) open segment to here.
         let (page_menu_bar, _) =
             icon_button(ui, actions, ChromeAction::PageMenu, Widget::icon(Icon::Menu, 20.0), BUTTON);
@@ -1807,11 +1734,10 @@ impl Chrome {
         }
         let mut chrome = Self {
             sidebar_header: header,
-            lights: [bar_lights, bar_lights_right, sidebar_lights],
-            lights_state: LightsState::default(),
-            lights_look: (light_colors, layout.traffic_light_ring),
-            lights_dirty: true,
-            bar_lights_inset: 0.0,
+            sidebar_slot,
+            toolbar_slot,
+            toolbar_slot_width: 0.0,
+            kit_bar: KitBar::default(),
             toolbar_band,
             account,
             account_avatar,
@@ -1834,8 +1760,6 @@ impl Chrome {
             lock_hidden: vec![
                 tab_capsule,
                 address_slot,
-                back,
-                forward,
                 home_button,
                 share_button,
                 extensions_button,
@@ -1879,10 +1803,7 @@ impl Chrome {
             saved_chevron,
             saved_list,
             bar,
-            bar_sidebar_button,
-            back,
             new_tab: new_tab_button,
-            forward,
             home_button,
             tab_capsule,
             address_slot,
@@ -2582,9 +2503,11 @@ impl Chrome {
         }
         let mut left = bar.origin.x;
         let mut right = bar.origin.x + bar.size.x;
-        if ui.is_visible(self.nav) {
-            let f = ui.frame(self.nav);
-            left = f.origin.x + f.size.x + GROUP_GAP;
+        for group in [self.toolbar_slot, self.nav] {
+            if ui.is_visible(group) {
+                let f = ui.frame(group);
+                left = left.max(f.origin.x + f.size.x + GROUP_GAP);
+            }
         }
         if ui.is_visible(self.actions) {
             right = ui.frame(self.actions).origin.x - GROUP_GAP;
@@ -2781,10 +2704,18 @@ impl Chrome {
             }
         }
         let narrow = self.mode == Mode::Narrow || bare;
-        // With the sidebar open, its own header holds the toggle (and the window buttons).
-        ui.set_visible(self.bar_sidebar_button, !show_sidebar);
-        self.layout_lights(ui, config, show_sidebar);
-        ui.set_visible(self.forward, !narrow);
+        // With the sidebar open, its own header holds the toggle and the window buttons.
+        let lights = crate::window_frame::lights_wanted(config, self.is_fullscreen());
+        self.kit_bar = KitBar {
+            lights: lights && !show_sidebar,
+            sidebar_toggle: !show_sidebar,
+            back: !bare,
+            forward: !bare && !narrow,
+            sidebar_lights: lights && show_sidebar,
+            sidebar_floating: show_sidebar && !self.docked,
+        };
+        let bar = self.kit_bar;
+        ui.set_visible(self.toolbar_slot, bar.lights || bar.sidebar_toggle || bar.back);
         for &pill in &self.pills {
             ui.set_visible(pill, !narrow);
         }
@@ -2794,9 +2725,8 @@ impl Chrome {
         ui.set_visible(self.page_menu_bar, bar_menu);
         ui.set_visible(self.page_menu, !bar_menu);
         ui.set_visible(self.tab_count, narrow);
-        // With the sidebar open (its header holds the toggle) a locked bar's left group would
-        // be an empty sliver.
-        ui.set_visible(self.nav, !(bare && show_sidebar));
+        // The home button is all that is left of the old navigation group.
+        ui.set_visible(self.nav, config.layout.home_button && !bare);
         ui.set_visible(self.actions, !self.playlist_page);
         if bare {
             // Locked private browsing shows no address bar, tab row or page buttons.
@@ -2806,7 +2736,6 @@ impl Chrome {
             ui.set_visible(self.downloads, false);
         } else {
             // Unlocked again (or never locked): the page buttons the lock hid come back.
-            ui.set_visible(self.back, true);
             ui.set_visible(self.share, !self.is_hidden("share"));
             ui.set_visible(self.new_tab, !self.is_hidden("new_tab"));
             ui.set_visible(self.extensions, self.extensions_shown && !self.is_hidden("extensions"));
@@ -2816,60 +2745,6 @@ impl Chrome {
         // The bar, tab row and bookmarks bar: where F11 fullscreen has them now, and which
         // of them are shown at all (locked, fullscreen; see `bars_shown`).
         self.place_bars(ui);
-    }
-
-    /// Shows the window buttons where they belong and sizes them from the config: custom
-    /// decorations only, never in fullscreen; on the left they sit in the sidebar's header
-    /// while the sidebar is open (docked or floating) and in the toolbar otherwise, on the
-    /// right always at the toolbar's end.
-    fn layout_lights(&mut self, ui: &mut Ui, config: &Config, show_sidebar: bool) {
-        let layout = &config.layout;
-        let wanted = crate::window_frame::lights_wanted(config, self.is_fullscreen());
-        let left = config.window.controls_side == ControlsSide::Left;
-        let shown = [wanted && left && !show_sidebar, wanted && !left, wanted && left && show_sidebar];
-        let beside = (layout.traffic_light_margin - GROUP_GAP).max(0.0);
-        let look = (LightColors::from_config(config), layout.traffic_light_ring);
-        if look != self.lights_look {
-            self.lights_look = look;
-            self.lights_dirty = true;
-        }
-        let inner_size = (layout.traffic_light_size - 2.0 * layout.traffic_light_ring).max(0.0);
-        for (i, (set, shown)) in self.lights.iter().zip(shown).enumerate() {
-            if ui.is_visible(set.group) != shown {
-                self.lights_dirty = true;
-            }
-            ui.set_visible(set.group, shown);
-            let mut style = ui.style(set.group);
-            style.gap = Size { width: length(layout.traffic_light_gap), height: length(0.0) };
-            style.margin = match i {
-                0 => Rect { left: length(0.0), right: length(beside), top: length(0.0), bottom: length(0.0) },
-                1 => Rect { left: length(beside), right: length(0.0), top: length(0.0), bottom: length(0.0) },
-                // The sidebar's header pushes the toggle to the far end.
-                _ => Rect { left: length(0.0), right: auto(), top: length(0.0), bottom: length(0.0) },
-            };
-            if style != ui.style(set.group) {
-                ui.set_style(set.group, style);
-            }
-            for ((&disc, &inner), &glyph) in set.discs.iter().zip(&set.inners).zip(&set.glyphs) {
-                for (node, side) in [(disc, layout.traffic_light_size), (inner, inner_size)] {
-                    let mut style = ui.style(node);
-                    style.size = square(side);
-                    if style != ui.style(node) {
-                        ui.set_style(node, style);
-                    }
-                }
-                ui.set_icon_size(glyph, layout.traffic_light_size * layout.traffic_light_glyph);
-            }
-        }
-        self.bar_lights_inset = if shown[0] {
-            crate::window_frame::lights_inset(
-                layout.traffic_light_size,
-                layout.traffic_light_gap,
-                layout.traffic_light_margin,
-            )
-        } else {
-            0.0
-        };
     }
 
     /// Whether a press at `p` on empty chrome moves the window: the toolbar's, the tab row's and
@@ -2911,66 +2786,6 @@ impl Chrome {
             at = ui.parent(n);
         }
         false
-    }
-
-    /// The disc of `light` in the first set that is shown (capture aids).
-    pub fn light_node(&self, light: Light) -> Option<NodeId> {
-        self.lights.first().map(|set| set.discs[light.index()])
-    }
-
-    /// The light a node belongs to (the disc or its glyph), if any.
-    fn light_at(&self, node: NodeId) -> Option<Light> {
-        self.lights.iter().find_map(|set| {
-            Light::ALL.into_iter().find(|l| {
-                let i = l.index();
-                set.discs[i] == node || set.inners[i] == node || set.glyphs[i] == node
-            })
-        })
-    }
-
-    /// Draws the window buttons for the pointer (`hovered`: the button under it, `pressed`: the
-    /// held one), whether the window is in front and whether it is maximized. Call every frame.
-    pub fn update_lights(
-        &mut self,
-        ui: &mut Ui,
-        hovered: Option<NodeId>,
-        pressed: Option<NodeId>,
-        focused: bool,
-        maximized: bool,
-    ) {
-        let mut state = self.lights_state;
-        state.set_hovered(hovered.and_then(|n| self.light_at(n)));
-        state.set_pressed(pressed.and_then(|n| self.light_at(n)));
-        state.set_focused(focused);
-        state.set_maximized(maximized);
-        if state == self.lights_state && !self.lights_dirty {
-            return;
-        }
-        self.lights_state = state;
-        self.lights_dirty = false;
-        for set in &self.lights {
-            for light in Light::ALL {
-                let look = state.look(light, &self.lights_look.0);
-                let i = light.index();
-                let (disc, inner, glyph) = (set.discs[i], set.inners[i], set.glyphs[i]);
-                if let Some(w) = ui.widget_mut(inner) {
-                    w.background = Background::Fill(Paint::Fixed(look.color), 1.0);
-                }
-                if let Some(w) = ui.widget_mut(disc) {
-                    w.background = Background::Fill(Paint::Fixed(look.ring), 1.0);
-                    if light == Light::Zoom
-                        && let Some(tooltip) = &mut w.tooltip
-                    {
-                        tooltip.label = if maximized { tr("Reduce Size") } else { tr("Maximize") }.to_owned();
-                    }
-                }
-                if let Some(w) = ui.widget_mut(glyph) {
-                    w.set_paint(Paint::Fixed(look.glyph_color));
-                }
-                ui.set_icon(glyph, look.glyph);
-                ui.set_visible(glyph, look.glyph_shown);
-            }
-        }
     }
 
     /// The page's rectangle (logical px): below the toolbar, beside a docked sidebar, with a
@@ -3291,7 +3106,49 @@ impl Chrome {
 
     /// The sidebar's button when the sidebar is closed: the Playlist page keeps clear of it.
     pub fn sidebar_button_room(&self) -> f32 {
-        self.bar_lights_inset + BUTTON + 2.0 * self.bar_top.max(8.0)
+        self.toolbar_slot_width + 2.0 * self.bar_top.max(8.0)
+    }
+
+    /// What the kit draws at the toolbar's left end and in the sidebar's header (see
+    /// `browser::screens`).
+    pub fn kit_bar(&self) -> KitBar {
+        self.kit_bar
+    }
+
+    /// The planes the kit's chrome lies on: the kit draws above them and below every plane
+    /// stacked after the last of them (see `browser::screens`).
+    pub fn kit_anchor_planes(&self) -> [NodeId; 5] {
+        [self.toolbar_band, self.sidebar, self.bar, self.tab_strip, self.bookmarks.bar]
+    }
+
+    /// Where `slot` is (logical px), while it is shown.
+    pub fn kit_slot(&self, ui: &Ui, slot: KitSlot) -> Option<Frame> {
+        let node = match slot {
+            KitSlot::Toolbar => self.toolbar_slot,
+            KitSlot::SidebarHeader => self.sidebar_slot,
+        };
+        let mut at = Some(node);
+        while let Some(n) = at {
+            if !ui.is_visible(n) {
+                return None;
+            }
+            at = ui.parent(n);
+        }
+        let frame = ui.frame(node);
+        (frame.size.y > 0.0).then_some(frame)
+    }
+
+    /// The kit's toolbar content is `width` wide (logical px): the slot makes that much room.
+    /// Returns whether it changed (the old UI needs laying out again).
+    pub fn set_kit_slot_width(&mut self, ui: &mut Ui, width: f32) -> bool {
+        if (width - self.toolbar_slot_width).abs() < 0.25 {
+            return false;
+        }
+        self.toolbar_slot_width = width;
+        let mut style = ui.style(self.toolbar_slot);
+        style.size.width = length(width);
+        ui.set_style(self.toolbar_slot, style);
+        true
     }
 
     pub fn set_audio(&mut self, ui: &mut Ui, playing: bool, muted: bool) {
@@ -3820,12 +3677,6 @@ impl Chrome {
         if ui.focused() != Some(self.address_field) {
             // The start page's address stays out of the field (typing starts fresh).
             ui.set_field_text(self.address_field, if home { "" } else { &tab.url });
-        }
-        if let Some(w) = ui.widget_mut(self.back) {
-            w.enabled = tab.can_go_back;
-        }
-        if let Some(w) = ui.widget_mut(self.forward) {
-            w.enabled = tab.can_go_forward;
         }
         if let Some(w) = ui.widget_mut(self.reload_icon) {
             w.set_icon(if tab.loading { Icon::Stop } else { Icon::Reload });
@@ -4704,9 +4555,11 @@ mod tests {
         chrome.set_download_indicator(&mut ui, true, Some(0.5));
         for round in 0..2 {
             chrome.apply_layout(&mut ui, &config, window);
-            let all = [chrome.back, chrome.forward, chrome.share, chrome.new_tab, chrome.downloads];
+            let all = [chrome.share, chrome.new_tab, chrome.downloads];
             assert!(all.iter().all(|&n| ui.is_visible(n)), "round {round}: normal toolbar");
+            assert!(chrome.kit_bar().back && chrome.kit_bar().forward);
             chrome.set_locked(&mut ui, &config, true);
+            assert!(!chrome.kit_bar().back && !chrome.kit_bar().forward, "locked: no back or forward");
             assert!(all.iter().all(|&n| !ui.is_visible(n)), "round {round}: locked toolbar");
             assert!(!ui.is_visible(chrome.tab_capsule) && !ui.is_visible(chrome.address_slot));
             assert!(!ui.is_visible(chrome.overview) && ui.is_visible(chrome.tab_count));
@@ -5094,97 +4947,41 @@ mod tests {
         (ui, chrome)
     }
 
-    /// Which row of window buttons is shown: in the toolbar while the sidebar is closed, in the
-    /// sidebar's header while it is open, at the toolbar's right end on that side; never with
-    /// the desktop's frame or in fullscreen. They never overlap the toolbar group beside them.
+    /// Where the kit's window buttons go: in the toolbar while the sidebar is closed, in the
+    /// sidebar's header while it is open; never with the desktop's frame or in fullscreen. The
+    /// toolbar's slot is as wide as the kit says and keeps the home group after it.
     #[test]
-    fn window_buttons_sit_where_the_layout_wants_them() {
+    fn kit_slots_follow_the_layout() {
         use axion_config::WindowDecorations;
-        let shown_sets = |config: &Config, open: bool, fullscreen: bool| -> [bool; 3] {
+        let bar = |config: &Config, open: bool, fullscreen: bool| {
             let (ui, chrome) = laid_out_chrome(config, open, fullscreen);
-            let first = ui.frame(chrome.lights[0].group);
-            if ui.is_visible(chrome.lights[0].group) {
-                let nav_left = ui.frame(chrome.nav).origin.x;
-                assert!(
-                    first.origin.x + first.size.x <= nav_left,
-                    "the buttons stay left of the toolbar group"
-                );
-                let (size, gap) = (config.layout.traffic_light_size, config.layout.traffic_light_gap);
-                assert_eq!(first.size.x, crate::window_frame::lights_width(size, gap));
-            }
-            [0, 1, 2].map(|i| ui.is_visible(chrome.lights[i].group))
+            let kit = chrome.kit_bar();
+            let slots = (chrome.kit_slot(&ui, KitSlot::Toolbar), chrome.kit_slot(&ui, KitSlot::SidebarHeader));
+            (kit, slots.0.is_some(), slots.1.is_some())
         };
         let mut config = Config::default();
-        assert_eq!(shown_sets(&config, true, false), [false, false, true], "docked sidebar open");
-        assert_eq!(shown_sets(&config, false, false), [true, false, false], "sidebar closed");
-        config.window.controls_side = ControlsSide::Right;
-        assert_eq!(shown_sets(&config, true, false), [false, true, false]);
-        assert_eq!(shown_sets(&config, false, false), [false, true, false]);
-        config.window.controls_side = ControlsSide::Left;
-        assert_eq!(shown_sets(&config, false, true), [false, false, false], "fullscreen");
+        let (kit, toolbar, header) = bar(&config, true, false);
+        assert!(kit.sidebar_lights && !kit.lights && !kit.sidebar_toggle && kit.back, "docked sidebar open");
+        assert!(toolbar && header);
+        let (kit, toolbar, header) = bar(&config, false, false);
+        assert!(kit.lights && kit.sidebar_toggle && !kit.sidebar_lights, "sidebar closed");
+        assert!(toolbar && !header);
+        let (kit, ..) = bar(&config, false, true);
+        assert!(!kit.lights && !kit.sidebar_lights, "fullscreen");
         config.window.decorations = WindowDecorations::System;
-        assert_eq!(shown_sets(&config, false, false), [false, false, false], "the desktop's frame");
-        assert_eq!(shown_sets(&config, true, false), [false, false, false]);
-    }
+        let (kit, ..) = bar(&config, false, false);
+        assert!(!kit.lights && !kit.sidebar_lights, "the desktop's frame");
 
-    /// The window buttons follow the pointer (glyphs), the window's focus (grey) and its
-    /// maximized state (the zoom button's glyph), and every button is a flat disc.
-    #[test]
-    fn window_buttons_look_follows_the_state() {
-        let config = Config::default();
-        let (mut ui, mut chrome) = laid_out_chrome(&config, true, false);
-        let (close, zoom) = (chrome.lights[2].discs[0], chrome.lights[2].discs[2]);
-        let tint = |ui: &Ui, node: NodeId| match ui.widget(node).map(|w| w.background) {
-            Some(Background::Fill(Paint::Fixed(c), _)) => c,
-            other => panic!("not a flat fill: {other:?}"),
-        };
-        let disc_colour = |ui: &Ui, chrome: &Chrome, i: usize| tint(ui, chrome.lights[2].inners[i]);
-        // Flat discs with a ring.
-        for i in 0..3 {
-            let (ring, inner) = (chrome.lights[2].discs[i], chrome.lights[2].inners[i]);
-            assert!(matches!(ui.widget(ring).map(|w| w.background), Some(Background::Fill(..))));
-            assert!(matches!(ui.widget(inner).map(|w| w.background), Some(Background::Fill(..))));
-            assert_eq!(ui.frame(ring).size.x, config.layout.traffic_light_size);
-        }
-        let red = config.window.light_close;
-        assert_eq!(disc_colour(&ui, &chrome, 0), red);
-        assert_eq!(
-            tint(&ui, close),
-            crate::window_frame::LightsState::default()
-                .look(Light::Close, &LightColors::from_config(&config))
-                .ring
-        );
-        chrome.update_lights(&mut ui, None, None, true, false);
-        assert!(!ui.is_visible(chrome.lights[2].glyphs[0]));
-        chrome.update_lights(&mut ui, Some(zoom), None, true, false);
-        assert!((0..3).all(|i| ui.is_visible(chrome.lights[2].glyphs[i])), "glyphs show on all three");
+        // The slot takes the kit's width; the home group follows it.
+        config = Config::default();
+        config.layout.home_button = true;
+        let (mut ui, mut chrome) = laid_out_chrome(&config, false, false);
+        assert!(chrome.set_kit_slot_width(&mut ui, 150.0));
+        assert!(!chrome.set_kit_slot_width(&mut ui, 150.0), "unchanged");
         ui.layout();
-        // The glyph box sits in the middle of its disc on both axes (the layout rounds to whole
-        // pixels: a 7 px box in a 14 px disc may land half a pixel off).
-        for i in 0..3 {
-            let disc = ui.frame(chrome.lights[2].discs[i]).center();
-            let glyph = ui.frame(chrome.lights[2].glyphs[i]).center();
-            assert!((disc - glyph).abs().max_element() <= 0.5, "glyph {i} off centre: {disc:?} vs {glyph:?}");
-        }
-        chrome.update_lights(&mut ui, None, None, false, false);
-        assert!(!ui.is_visible(chrome.lights[2].glyphs[0]));
-        assert_eq!(
-            disc_colour(&ui, &chrome, 0),
-            config.window.light_unfocused,
-            "grey while the window is behind"
-        );
-        chrome.update_lights(&mut ui, None, Some(close), true, false);
-        assert!(disc_colour(&ui, &chrome, 0).r < red.r, "darker while held");
-        chrome.update_lights(&mut ui, None, None, true, false);
-        assert_eq!(disc_colour(&ui, &chrome, 0), red);
-        chrome.update_lights(&mut ui, Some(zoom), None, true, true);
-        let icon = match ui.widget(chrome.lights[2].glyphs[2]).map(|w| &w.kind) {
-            Some(axion_ui::WidgetKind::Icon { icon, .. }) => *icon,
-            _ => panic!("not an icon"),
-        };
-        assert_eq!(icon, Icon::RestoreArrows);
-        let label = ui.widget(zoom).and_then(|w| w.tooltip.as_ref()).map(|t| t.label.clone());
-        assert_eq!(label.as_deref(), Some("Reduce Size"));
+        let slot = chrome.kit_slot(&ui, KitSlot::Toolbar).expect("toolbar slot");
+        assert_eq!(slot.size.x, 150.0);
+        assert!(ui.frame(chrome.nav).origin.x >= slot.origin.x + slot.size.x, "home after the slot");
     }
 
     /// Free toolbar space moves the window; buttons, tabs and the address do not.
@@ -5199,10 +4996,9 @@ mod tests {
         assert!(!chrome.is_drag_region(&ui, &config, page.center()), "the page");
         assert!(!chrome.is_drag_region(&ui, &config, Vec2::new(700.0, -1.0)));
         assert!(!chrome.is_drag_region(&ui, &config, centre(chrome.share)), "a button");
-        assert!(!chrome.is_drag_region(&ui, &config, centre(chrome.lights[2].discs[0])), "a window button");
-        // The gap between two toolbar groups does.
-        let nav = ui.frame(chrome.nav);
-        let gap = Vec2::new(nav.origin.x + nav.size.x + 2.0, nav.center().y);
+        // The gap after the kit's slot does (the kit's buttons are routed before this check).
+        let slot = chrome.kit_slot(&ui, KitSlot::Toolbar).expect("toolbar slot");
+        let gap = Vec2::new(slot.origin.x + slot.size.x + 2.0, slot.center().y);
         assert!(chrome.is_drag_region(&ui, &config, gap), "between groups");
         // The sidebar's header is free space; its rows are not.
         let header = ui.frame(chrome.sidebar_header);

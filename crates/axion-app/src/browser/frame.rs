@@ -159,17 +159,17 @@ impl Browser {
         }
     }
 
-    /// Once per frame: the window buttons' look (pointer, focus, maximized) and the window's
-    /// corners (cut away while maximized or fullscreen). Returns the corner radius in physical
-    /// px, for the frame skip.
+    /// Whether the window counts as in front (the window buttons go grey behind; a capture aid
+    /// can say either).
+    pub(super) fn window_in_front(&self) -> bool {
+        self.frame.focus_override.unwrap_or(self.frame.focused)
+    }
+
+    /// Once per frame: the window's corners (cut away while maximized or fullscreen). Returns
+    /// the corner radius in physical px, for the frame skip. (The kit draws the window buttons:
+    /// `screens::window_buttons`.)
     pub(super) fn update_frame(&mut self) -> f32 {
         let maximized = self.window_maximized();
-        let focused = self.frame.focus_override.unwrap_or(self.frame.focused);
-        let hovered = if self.tab_drag.is_dragging() { None } else { self.ui.hovered() };
-        let pressed = self.ui.pressed_action();
-        let hovered = self.frame.hover_override.and_then(|l| self.chrome.light_node(l)).or(hovered);
-        let pressed = self.frame.press_override.and_then(|l| self.chrome.light_node(l)).or(pressed);
-        self.chrome.update_lights(&mut self.ui, hovered, pressed, focused, maximized);
         let radius = window_frame::window_corner_radius(
             &self.config,
             maximized,

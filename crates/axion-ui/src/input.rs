@@ -10,6 +10,14 @@ impl Ui {
         self.hit_in(self.root, p)
     }
 
+    /// Whether `p` hits a plane (a child of the root) stacked above the last of `anchors`:
+    /// what lies above a layer drawn between the planes (see [`Ui::paint_split`]).
+    pub fn covers_above(&self, anchors: &[NodeId], p: Vec2) -> bool {
+        let planes = self.tree.children(self.root).unwrap_or_default();
+        let split = planes.iter().rposition(|n| anchors.contains(n)).map_or(0, |i| i + 1);
+        planes[split..].iter().any(|&plane| self.hit_in(plane, p).is_some())
+    }
+
     pub(crate) fn hit_in(&self, node: NodeId, p: Vec2) -> Option<NodeId> {
         if !self.is_visible(node) {
             return None;

@@ -425,6 +425,18 @@ impl<M> Ui<M> {
         self.input.pointer
     }
 
+    /// The topmost widget that takes input at `p` (pt), as the last frame laid it out: where a
+    /// host sharing the window with other UI routes the pointer to the kit.
+    pub fn hit_test(&self, p: [f32; 2]) -> Option<KeyId> {
+        self.input.hit_at(p).map(|i| self.input.hits[i].key)
+    }
+
+    /// Whether a pointer button is held on a kit widget (the kit keeps the pointer until it is
+    /// released, wherever it goes).
+    pub fn is_pressing(&self) -> bool {
+        self.input.press.is_some()
+    }
+
     pub fn focused(&self) -> Option<KeyId> {
         self.input.focus
     }

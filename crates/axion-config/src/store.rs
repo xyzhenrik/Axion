@@ -68,6 +68,8 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("media", "now_playing_marquee_speed"),
     ("appearance", "accent_tint"),
     ("updates", "desktop_notification_when_focused"),
+    // The window buttons are always at the left (docs/macos decision 6).
+    ("window", "controls_side"),
 ];
 
 /// Renamed keys, as `(section, old, new)`.
@@ -333,7 +335,8 @@ mod tests {
              [motion]\nspeed = 2.0\n[motion.snappy]\nresponse = 0.5\ndamping = 0.8\n\
              [layout]\nsidebar_slide_lead = 0.1\n[tabs]\nclose_animation = false\n\
              [media]\nnow_playing_marquee = true\n[appearance]\naccent_tint = 0.1\n\
-             [home]\nglass_ground = false\nlive_wallpapers_ignore_reduce_motion = true\n",
+             [home]\nglass_ground = false\nlive_wallpapers_ignore_reduce_motion = true\n\
+             [window]\ncontrols_side = \"right\"\n",
         )
         .unwrap();
         let config = load_config(&paths).unwrap();

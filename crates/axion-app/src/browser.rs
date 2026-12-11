@@ -118,6 +118,7 @@ mod playlist;
 mod reading;
 mod registry;
 mod restart;
+mod screens;
 mod sheets;
 mod site_settings;
 mod start;
@@ -284,6 +285,16 @@ pub struct Browser {
     queue: wgpu::Queue,
     surface_config: wgpu::SurfaceConfiguration,
     compositor: Compositor,
+    /// The `axion-kit` screens and their compositor (see `screens` and `crate::kit_host`).
+    kit: crate::kit_host::KitHost<screens::Msg>,
+    /// What the kit screens showed last (a change builds them again).
+    kit_view: Option<screens::View>,
+    /// Whether the kit was last told the window is in front.
+    kit_window_active: Option<bool>,
+    /// Whether the window lets the IME in (a kit text input has the focus).
+    kit_ime_allowed: bool,
+    /// What the old layers under the kit were when last drawn (see `screens::UnderTracker`).
+    under: screens::UnderTracker,
     engine: CefEngine,
     ui: Ui,
     chrome: Chrome,
@@ -1104,6 +1115,7 @@ impl Browser {
             planes.iter().position(|&n| n == chrome.sidebar_node()).and_then(|i| planes.get(i + 1)).copied();
 
         let avatars = Avatars::new(device.clone(), queue.clone());
+        let kit = Self::new_kit_host(&device, &queue, &config, dark);
         let mut browser = Self {
             window,
             surface,
@@ -1111,6 +1123,11 @@ impl Browser {
             queue,
             surface_config,
             compositor,
+            kit,
+            kit_view: None,
+            kit_window_active: None,
+            kit_ime_allowed: false,
+            under: Default::default(),
             engine,
             ui,
             chrome,
@@ -4786,9 +4803,6 @@ impl Browser {
                     Some(ChromeAction::ToggleSidebar) => self.run(Action::ToggleSidebar),
                     Some(ChromeAction::Back) => self.run(Action::Back),
                     Some(ChromeAction::Forward) => self.run(Action::Forward),
-                    Some(ChromeAction::WindowClose) => self.run(Action::CloseWindow),
-                    Some(ChromeAction::WindowMinimize) => self.run(Action::MinimizeWindow),
-                    Some(ChromeAction::WindowZoom) => self.run(Action::ToggleMaximize),
                     Some(ChromeAction::Home) => {
                         let home = self.config.general.effective_homepage().to_owned();
                         self.navigate_to(home);
@@ -6638,6 +6652,7 @@ impl Browser {
         if dark != self.dark {
             self.dark = dark;
             self.ui.set_theme(Theme::new(&self.config, dark || self.private_mode));
+            self.kit.set_theme(&self.config, dark || self.private_mode);
             self.sync_app_icon();
         }
     }
@@ -6880,6 +6895,7 @@ impl Browser {
         self.update_lock();
         // Private browsing is always dark, like Safari's.
         self.ui.set_theme(Theme::new(&self.config, self.dark || self.private_mode));
+        self.kit.set_theme(&self.config, self.dark || self.private_mode);
         self.sync_app_icon();
     }
 
@@ -6946,7 +6962,11 @@ impl Browser {
                     self.apply_theme();
                 }
             }
-            WindowEvent::ModifiersChanged(m) => self.modifiers = input::modifiers(m.state()),
+            WindowEvent::ModifiersChanged(m) => {
+                self.modifiers = input::modifiers(m.state());
+                self.kit.modifiers(self.modifiers);
+            }
+            WindowEvent::Ime(ime) => self.kit_ime(&ime),
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(drag_out) = &mut self.drag_out {
                     drag_out.pump();
@@ -6960,6 +6980,7 @@ impl Browser {
                 if self.tab_drag.is_dragging() && self.drag_tab_out() {
                     return Ok(true);
                 }
+                self.kit.pointer_left();
                 if self.ui.dragging().is_none() {
                     self.pointer = None;
                     self.ui.handle(UiInput::PointerLeave);
@@ -6973,8 +6994,16 @@ impl Browser {
                 self.tooltip.cancel(&mut self.ui);
                 self.mouse_button(state, button)
             }
-            WindowEvent::MouseWheel { delta, .. } => {
+            WindowEvent::MouseWheel { delta, phase, .. } => {
                 self.tooltip.cancel(&mut self.ui);
+                let kit_delta = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => Vec2::new(x, y) * LINE_SCROLL,
+                    MouseScrollDelta::PixelDelta(p) => Vec2::new(p.x as f32, p.y as f32) / self.scale(),
+                };
+                let ended = phase == winit::event::TouchPhase::Ended;
+                if self.kit_scroll((!ended).then_some(kit_delta)) {
+                    return Ok(true);
+                }
                 if self.context_menus.page_open() {
                     // Scrolling the page puts its menu away.
                     self.context_menus.close(&mut self.ui);
@@ -7090,7 +7119,11 @@ impl Browser {
         // press right after the move already hits them.
         self.player.reveal(&mut self.ui);
         self.fullscreen_reveal_pointer(p);
-        let (over_ui, events) = self.ui.handle(UiInput::PointerMove(p));
+        // The kit's widgets lie above the bars and the page, below the old popovers.
+        let over_kit = self.kit_pointer_moved(p);
+        let (over_ui, events) =
+            self.ui.handle(if over_kit { UiInput::PointerLeave } else { UiInput::PointerMove(p) });
+        let over_ui = over_ui || over_kit;
         self.handle_ui_events(events);
         if self.shot.phase() == ShotPhase::Select {
             // Choosing a region: the page doesn't see the pointer.
@@ -7130,6 +7163,11 @@ impl Browser {
 
     fn update_cursor(&self) {
         if let Some(icon) = self.pointer.and_then(|p| self.resize_cursor_at(p)) {
+            self.window.set_cursor_visible(true);
+            self.window.set_cursor(icon);
+            return;
+        }
+        if let Some(icon) = self.kit_cursor() {
             self.window.set_cursor_visible(true);
             self.window.set_cursor(icon);
             return;
@@ -7372,6 +7410,11 @@ impl Browser {
                 return;
             }
         }
+        // The kit's widgets (above the bars and the page, below the old popovers checked above).
+        if self.kit_button(button, pressed, p) {
+            self.update_cursor();
+            return;
+        }
         // Right and middle clicks on tabs and bookmarks (never a tab drag: that is the left
         // button's).
         if pressed && button != winit::event::MouseButton::Left && self.secondary_click(button, p) {
@@ -7564,6 +7607,9 @@ impl Browser {
         }
         if self.onboarding.is_open() {
             return self.onboarding_key(event);
+        }
+        if self.kit_keyboard(event) {
+            return false;
         }
         // A page's dialog lies above everything: Escape and Enter are its.
         if pressed && self.dialogs.is_open() {
@@ -9174,6 +9220,11 @@ impl Browser {
         self.frame_times.layout += ms_since(started);
         let started = Instant::now();
         self.ui.layout();
+        if self.kit.poll() {
+            self.kit.invalidate();
+        }
+        self.kit_frame();
+        self.kit_sync_ime();
         self.frame_times.ui_layout = ms_since(started);
         // The native start page stands in for its tab's (hidden) web view.
         // Its view stays hidden while the page is covered too, and then has nothing to draw: its
@@ -9269,7 +9320,9 @@ impl Browser {
             }
         }
         let started = Instant::now();
-        self.ui.paint(&mut layers);
+        // The kit draws between the bars (and what lies under them) and the old popovers.
+        let mut over = Vec::new();
+        self.ui.paint_split(&self.chrome.kit_anchor_planes(), &mut layers, &mut over);
         self.frame_times.paint = ms_since(started);
         if tracing::enabled!(tracing::Level::TRACE) {
             let kinds: Vec<String> = layers
@@ -9294,14 +9347,17 @@ impl Browser {
             .filter(|_| !self.overview.is_open() && !self.is_locked())
             .unwrap_or(theme.color(Paint::Ground));
         let scene = Scene { clear, layers };
+        let over = Scene { clear, layers: over };
         let size = (self.surface_config.width, self.surface_config.height);
         // A frame that would look like the one on screen isn't drawn again (see
-        // `ui.skip_unchanged_frames`): the scene's fingerprint, the window's size and every
-        // page frame so far (pages' textures change content without changing identity).
+        // `ui.skip_unchanged_frames`): the scenes' fingerprints, the kit's, the window's size and
+        // every page frame so far (pages' textures change content without changing identity).
         let fingerprint = {
             use std::hash::{Hash, Hasher};
             let mut h = std::hash::DefaultHasher::new();
             scene.fingerprint().hash(&mut h);
+            over.fingerprint().hash(&mut h);
+            self.kit.version().hash(&mut h);
             size.hash(&mut h);
             self.frame.shape.to_bits().hash(&mut h);
             self.engine.counters().page_frames.hash(&mut h);
@@ -9310,10 +9366,19 @@ impl Browser {
         let capture_due = self.capture.as_ref().is_some_and(|(_, at)| Instant::now() >= *at);
         if self.config.ui.skip_unchanged_frames && self.shown_fingerprint == Some(fingerprint) && !capture_due
         {
-            drop(scene);
+            drop((scene, over));
             self.frames_skipped += 1;
             self.idle_skips = self.idle_skips.saturating_add(1);
-            self.idle_redraw_at = Some(now + self.idle_wait());
+            let mut next = now + self.idle_wait();
+            if self.kit.polling() {
+                // Glass probe results may still come: look at the display's rate.
+                next = next.min(now + self.frame_interval);
+            }
+            if let Some(at) = self.kit.wake_at() {
+                // A kit timer (tooltip delay, long press) is due before the next idle check.
+                next = next.min(at.max(now));
+            }
+            self.idle_redraw_at = Some(next);
             return Ok(());
         }
         self.idle_skips = 0;
@@ -9349,14 +9414,25 @@ impl Browser {
         if let Some(log) = &mut self.perf_log {
             log.gpu_begin(&self.device, &self.queue);
         }
-        self.compositor.render(&scene, &mut self.ui.fonts(), &output, size);
+        self.compositor.render_offscreen(&scene, &mut self.ui.fonts(), size);
+        let damage = self.under.damage(&scene, page_px, self.engine.counters().page_frames);
+        screens::present(
+            &mut self.compositor,
+            &mut self.kit,
+            &mut self.ui.fonts(),
+            &over.layers,
+            &output,
+            size,
+            damage,
+        );
         if let Some(log) = &mut self.perf_log {
             log.gpu_end(&self.device, &self.queue);
         }
         self.frame_times.render = ms_since(started);
         // Kept until the next comparison: no new texture view can take one of these identities.
         self.shown_textures = scene.textures();
-        drop(scene);
+        self.shown_textures.extend(over.textures());
+        drop((scene, over));
         let started = Instant::now();
         self.window.pre_present_notify();
         self.queue.present(surface);

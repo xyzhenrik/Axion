@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use axion_compositor::{Icon, Rect as Frame};
 use axion_config::{
     ACCENT_SWATCHES, Action as KeyAction, BookmarksBar, ChromeIconWeight, ClearRange, Color, Config,
-    ControlsSide, ExternalInNewWindow, GpuChoice, Keymap, PageFrames, PermissionDefault, PlaylistSort,
+    ExternalInNewWindow, GpuChoice, Keymap, PageFrames, PermissionDefault, PlaylistSort,
     ReaderFont, ReaderTheme, RemoveDownloads, ShieldLevel, TabBarStyle, ThemeMode, TintMode,
     TranslationBackend, UiLanguage, WindowDecorations,
 };
@@ -768,8 +768,6 @@ pub enum SettingsAction {
     IconWeight(usize),
     /// Who draws the window's frame: Axion or the desktop.
     WindowFrame(WindowDecorations),
-    /// The side of the toolbar Axion's window buttons sit on.
-    ControlsSide(ControlsSide),
     /// When a link from another app gets a window of its own.
     ExternalLinks(ExternalInNewWindow),
     SearchEngine(usize),
@@ -1074,9 +1072,6 @@ impl SettingsAction {
                     SettingsAction::Theme(ThemeMode::Dark) => 22,
                     SettingsAction::Language(language) => LANGUAGE_BASE + language_index(language) as u32,
                     SettingsAction::WindowFrame(d) => WINDOW_BASE + (d == WindowDecorations::System) as u32,
-                    SettingsAction::ControlsSide(side) => {
-                        WINDOW_BASE + 2 + (side == ControlsSide::Right) as u32
-                    }
                     SettingsAction::ExternalLinks(ExternalInNewWindow::FullscreenOnly) => WINDOW_BASE + 4,
                     SettingsAction::ExternalLinks(ExternalInNewWindow::Always) => WINDOW_BASE + 5,
                     SettingsAction::ExternalLinks(ExternalInNewWindow::Never) => WINDOW_BASE + 6,
@@ -1288,8 +1283,6 @@ impl SettingsAction {
             ][(n - UPDATE_BASE) as usize],
             WINDOW_BASE => SettingsAction::WindowFrame(WindowDecorations::Custom),
             n if n == WINDOW_BASE + 1 => SettingsAction::WindowFrame(WindowDecorations::System),
-            n if n == WINDOW_BASE + 2 => SettingsAction::ControlsSide(ControlsSide::Left),
-            n if n == WINDOW_BASE + 3 => SettingsAction::ControlsSide(ControlsSide::Right),
             n if n == WINDOW_BASE + 4 => SettingsAction::ExternalLinks(ExternalInNewWindow::FullscreenOnly),
             n if n == WINDOW_BASE + 5 => SettingsAction::ExternalLinks(ExternalInNewWindow::Always),
             n if n == WINDOW_BASE + 6 => SettingsAction::ExternalLinks(ExternalInNewWindow::Never),
@@ -2208,17 +2201,6 @@ impl SettingsSheet {
                     .iter()
                     .position(|&m| m == config.window.decorations);
                 segmented(ui, row_node, &frames, current);
-                if config.window.decorations == WindowDecorations::Custom {
-                    let row_node = self.row(ui, tr("Window buttons"));
-                    let sides = [
-                        (tr("Left"), SettingsAction::ControlsSide(ControlsSide::Left).id()),
-                        (tr("Right"), SettingsAction::ControlsSide(ControlsSide::Right).id()),
-                    ];
-                    let current = [ControlsSide::Left, ControlsSide::Right]
-                        .iter()
-                        .position(|&m| m == config.window.controls_side);
-                    segmented(ui, row_node, &sides, current);
-                }
                 self.note(
                     ui,
                     tr("Axion: the toolbar holds the window buttons and the window has rounded corners. System: the desktop's own title bar and frame."),
@@ -4205,10 +4187,6 @@ impl SettingsSheet {
                 config.window.decorations = frame;
                 Outcome::Changed
             }
-            SettingsAction::ControlsSide(side) => {
-                config.window.controls_side = side;
-                Outcome::Changed
-            }
             SettingsAction::ExternalLinks(mode) => {
                 config.links.external_in_new_window = mode;
                 Outcome::Changed
@@ -5015,8 +4993,6 @@ mod tests {
             SettingsAction::Language(UiLanguage::German),
             SettingsAction::WindowFrame(WindowDecorations::Custom),
             SettingsAction::WindowFrame(WindowDecorations::System),
-            SettingsAction::ControlsSide(ControlsSide::Left),
-            SettingsAction::ControlsSide(ControlsSide::Right),
             SettingsAction::ExternalLinks(ExternalInNewWindow::FullscreenOnly),
             SettingsAction::ExternalLinks(ExternalInNewWindow::Always),
             SettingsAction::ExternalLinks(ExternalInNewWindow::Never),

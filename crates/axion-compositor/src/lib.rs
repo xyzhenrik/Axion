@@ -350,6 +350,12 @@ pub struct Compositor {
     /// The page palette (see [`Compositor::sample_palette`]).
     palette: probe::LuminanceProbe,
     targets: Option<Targets>,
+    /// The target [`Compositor::draw_over`] draws into.
+    overlay: Option<Targets>,
+    /// The texture last presented (what [`Compositor::read_back`] reads).
+    presented: Option<wgpu::Texture>,
+    /// The next text renderer free in this frame (one per content layer).
+    next_text_batch: usize,
 }
 
 impl Compositor {
@@ -472,30 +478,35 @@ impl Compositor {
             probe: probe::LuminanceProbe::new(device, 1),
             palette: probe::LuminanceProbe::new(device, PALETTE_CELLS),
             targets: None,
+            overlay: None,
+            presented: None,
+            next_text_batch: 0,
         }
+    }
+
+    fn make_target(&self, size: (u32, u32), label: &str) -> Targets {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: TARGET_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        Targets { size, texture, view }
     }
 
     fn ensure_targets(&mut self, size: (u32, u32)) {
         if self.targets.as_ref().is_some_and(|t| t.size == size) {
             return;
         }
-        let make = |label| {
-            self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: TARGET_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            })
-        };
-        let texture = make("compositor target");
-        let view = texture.create_view(&Default::default());
-        self.targets = Some(Targets { size, texture, view });
+        self.targets = Some(self.make_target(size, "compositor target"));
     }
 
     /// Rounds the window's corners: `radius` physical px, on a surface whose alpha mode is
@@ -520,9 +531,49 @@ impl Compositor {
         output: &wgpu::TextureView,
         size: (u32, u32),
     ) {
+        self.render_offscreen(scene, fonts, size);
+        if let Some(targets) = &self.targets {
+            let (texture, view) = (targets.texture.clone(), targets.view.clone());
+            self.present(&texture, &view, output);
+        }
+    }
+
+    /// Composites `scene` into the compositor's own target ([`Compositor::target`]) without
+    /// presenting it: the window's kit compositor draws its layers over it, then
+    /// [`Compositor::draw_over`] and [`Compositor::present`] finish the frame.
+    pub fn render_offscreen(&mut self, scene: &Scene<'_>, fonts: &mut glyphon::FontSystem, size: (u32, u32)) {
         let size = (size.0.max(1), size.1.max(1));
         self.ensure_targets(size);
         let Some(targets) = self.targets.take() else { return };
+        let viewport = self.begin_frame(size);
+        let mut encoder =
+            self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("compositor") });
+        clear(&mut encoder, &targets.view, scene.clear);
+        self.draw_layers(&mut encoder, &targets.view, &scene.layers, fonts, viewport);
+        self.queue.submit([encoder.finish()]);
+        self.targets = Some(targets);
+    }
+
+    /// The target [`Compositor::render_offscreen`] drew into (`Rgba8Unorm`, sRGB-encoded
+    /// values), with its view.
+    pub fn target(&self) -> Option<(&wgpu::Texture, &wgpu::TextureView)> {
+        self.targets.as_ref().map(|t| (&t.texture, &t.view))
+    }
+
+    /// Copies `base` (a frame of the same size whose bytes are sRGB-encoded RGBA8, e.g. the kit
+    /// compositor's) into a second target and draws `layers` over it. Returns that target, for
+    /// [`Compositor::present`].
+    pub fn draw_over(
+        &mut self,
+        base: &wgpu::Texture,
+        layers: &[Layer<'_>],
+        fonts: &mut glyphon::FontSystem,
+    ) -> Option<(wgpu::Texture, wgpu::TextureView)> {
+        let size = (base.width(), base.height());
+        if self.overlay.as_ref().is_none_or(|t| t.size != size) {
+            self.overlay = Some(self.make_target(size, "compositor overlay target"));
+        }
+        let overlay = self.overlay.take()?;
         let viewport = Vec2::new(size.0 as f32, size.1 as f32);
         self.queue.write_buffer(
             &self.viewport_buffer,
@@ -530,29 +581,30 @@ impl Compositor {
             bytemuck::bytes_of(&ViewportUniform { size: viewport.to_array(), _pad: [0.0; 2] }),
         );
         self.text_viewport.update(&self.queue, Resolution { width: size.0, height: size.1 });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("compositor (over)") });
+        encoder.copy_texture_to_texture(
+            base.as_image_copy(),
+            overlay.texture.as_image_copy(),
+            wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+        );
+        self.draw_layers(&mut encoder, &overlay.view, layers, fonts, viewport);
+        self.queue.submit([encoder.finish()]);
+        let out = (overlay.texture.clone(), overlay.view.clone());
+        self.overlay = Some(overlay);
+        Some(out)
+    }
 
+    /// Writes `source` (a frame of sRGB-encoded values, read through a linear view) to `output`
+    /// (the window's surface view, of the format given to [`Compositor::new`]), cutting the
+    /// window's corners ([`Compositor::set_window_shape`]). [`Compositor::read_back`] reads
+    /// `texture`, the texture behind `source`, from then on.
+    pub fn present(&mut self, texture: &wgpu::Texture, source: &wgpu::TextureView, output: &wgpu::TextureView) {
+        let viewport = Vec2::new(texture.width() as f32, texture.height() as f32);
         let mut encoder =
-            self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("compositor") });
-        clear(&mut encoder, &targets.view, scene.clear);
-
-        let mut text_batch = 0;
-        for layer in &scene.layers {
-            match layer {
-                Layer::Image(image) => {
-                    let bind_group = self.image_bind_group(image, viewport);
-                    let mut pass = begin_pass(&mut encoder, "image", &targets.view);
-                    pass.set_pipeline(&self.image_pipeline);
-                    pass.set_bind_group(0, &bind_group, &[]);
-                    pass.draw(0..4, 0..1);
-                }
-                Layer::Content(content) => {
-                    self.draw_content(&mut encoder, &targets.view, content, fonts, text_batch, viewport);
-                    text_batch += 1;
-                }
-            }
-        }
-
-        let mut full = ImageDraw::new(&targets.view, Rect::new(0.0, 0.0, viewport.x, viewport.y));
+            self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("present") });
+        let mut full = ImageDraw::new(source, Rect::new(0.0, 0.0, viewport.x, viewport.y));
         if self.rounds_window() {
             full.radius = self.window_radius;
         }
@@ -572,7 +624,46 @@ impl Compositor {
         }
         self.queue.submit([encoder.finish()]);
         self.text_atlas.trim();
-        self.targets = Some(targets);
+        self.presented = Some(texture.clone());
+    }
+
+    /// Sets the frame's size for the shaders and text; starts the text batches over.
+    fn begin_frame(&mut self, size: (u32, u32)) -> Vec2 {
+        let viewport = Vec2::new(size.0 as f32, size.1 as f32);
+        self.queue.write_buffer(
+            &self.viewport_buffer,
+            0,
+            bytemuck::bytes_of(&ViewportUniform { size: viewport.to_array(), _pad: [0.0; 2] }),
+        );
+        self.text_viewport.update(&self.queue, Resolution { width: size.0, height: size.1 });
+        self.next_text_batch = 0;
+        viewport
+    }
+
+    fn draw_layers(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        layers: &[Layer<'_>],
+        fonts: &mut glyphon::FontSystem,
+        viewport: Vec2,
+    ) {
+        for layer in layers {
+            match layer {
+                Layer::Image(image) => {
+                    let bind_group = self.image_bind_group(image, viewport);
+                    let mut pass = begin_pass(encoder, "image", target);
+                    pass.set_pipeline(&self.image_pipeline);
+                    pass.set_bind_group(0, &bind_group, &[]);
+                    pass.draw(0..4, 0..1);
+                }
+                Layer::Content(content) => {
+                    let batch = self.next_text_batch;
+                    self.draw_content(encoder, target, content, fonts, batch, viewport);
+                    self.next_text_batch += 1;
+                }
+            }
+        }
     }
 
     fn draw_content(
@@ -735,8 +826,8 @@ impl Compositor {
 
     /// Reads back the last rendered frame as tightly packed RGBA8 (for screenshots and tests).
     pub fn read_back(&self) -> Option<(u32, u32, Vec<u8>)> {
-        let targets = self.targets.as_ref()?;
-        let (width, height) = targets.size;
+        let texture = self.presented.as_ref().or(self.targets.as_ref().map(|t| &t.texture))?;
+        let (width, height) = (texture.width(), texture.height());
         let row = (4 * width).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("read back"),
@@ -746,7 +837,7 @@ impl Compositor {
         });
         let mut encoder = self.device.create_command_encoder(&Default::default());
         encoder.copy_texture_to_buffer(
-            targets.texture.as_image_copy(),
+            texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
                 buffer: &buffer,
                 layout: wgpu::TexelCopyBufferLayout {

@@ -640,6 +640,7 @@ dependencies = [
  "axion-extensions",
  "axion-i18n",
  "axion-import",
+ "axion-kit",
  "axion-media",
  "axion-net",
  "axion-reader",
