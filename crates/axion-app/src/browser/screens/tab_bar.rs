@@ -8,8 +8,9 @@
 //!   selected one *is* the address field and is wider (`layout.tab_width`, growing to
 //!   `layout.compact_address_width` while edited).
 //!
-//! Both: the close button appears at a tab's left on hover (Alt-click closes the others),
-//! a speaker at its right while it plays; pinned tabs are favicon squares at the left. Below
+//! Both: the close button appears at a tab's left on hover (Alt-click closes the others; in
+//! a tab too narrow to centre its title between the buttons' room, in the icon's place), a
+//! speaker at its right while it plays; pinned tabs are favicon squares at the left. Below
 //! `layout.tab_min_width` tabs show their icon only (unless `layout.always_show_tab_titles`);
 //! below `layout.tab_icon_width` the row scrolls sideways (wheel or touchpad). Tabs drag to
 //! reorder with the others sliding aside (no stretch); a drop among the pinned tabs pins, out
@@ -472,6 +473,15 @@ fn tab_widget(
         ui_ref.paint(node, PaintOp::Fill { color: Ink::Role(ColorRole::Label, a), inset: 0.0 });
     }
     let closable = look.hovered && !tab.pinned && at.is_none() && titles;
+    // A roomy tab centres its icon and title between room for the close button at either end.
+    // A narrow one (they would reach that room) gives the room to the title, and on hover the
+    // close button takes the icon's place (Safari), so titles stay readable in a full bar.
+    let labelled = titles && !tab.pinned;
+    let roomy = labelled && {
+        let title_w = ui_ref.measure_text(&tab.title, axion_kit::TextRole::Chrome, tab.active, None)[0];
+        t.favicon_size + t.favicon_gap + title_w <= width - 2.0 * (t.padding_x + t.close_size)
+    };
+    let in_icon_place = closable && !roomy;
     let b = b.children(|ui| {
         if separator {
             let sep = ui.add_node(&"separator");
@@ -489,21 +499,31 @@ fn tab_widget(
             );
         }
         if closable {
-            close_button(ui, tab, width, height, &t);
+            let left = if roomy { t.padding_x } else { t.padding_x + 0.5 * (t.favicon_size - t.close_size) };
+            close_button(ui, tab, width, height, left, &t);
         }
-        if let Some(id) = tab.favicon {
+        // The icon and the gap after it keep their size (items shrink by default, which let a
+        // long title slide over the icon); only the title gives way.
+        if in_icon_place {
+            ui.element("favicon").width(t.favicon_size).height(t.favicon_size).shrink(0.0);
+        } else if let Some(id) = tab.favicon {
             let n = ui
                 .element("favicon")
                 .width(t.favicon_size)
                 .height(t.favicon_size)
+                .shrink(0.0)
                 .corner(Corner::Radius(t.favicon_radius))
                 .node();
             ui.paint(n, PaintOp::Image { id, opacity: 1.0 });
         } else {
-            ui.icon(Icon::Globe).color(ColorRole::SecondaryLabel);
+            // The globe stands in for the site icon at its size.
+            let n = ui.element("favicon").width(t.favicon_size).height(t.favicon_size).shrink(0.0).node();
+            let color = ColorRole::SecondaryLabel.into();
+            let size = t.favicon_size;
+            ui.paint(n, PaintOp::Icon { icon: Icon::Globe, weight: axion_kit::Weight::Regular, size, color });
         }
         if titles && !tab.pinned {
-            ui.element("gap").width(t.favicon_gap).height(0.0);
+            ui.element("gap").width(t.favicon_gap).height(0.0).shrink(0.0);
             // One line: the title keeps its width, its box clips it.
             ui.element("title")
                 .shrink(1.0)
@@ -514,11 +534,12 @@ fn tab_widget(
                 .children(|ui| title(ui, &tab.title));
         }
         if let Some(color) = tab.recording.filter(|_| !tab.pinned) {
-            ui.element("rec-gap").width(t.favicon_gap).height(0.0);
+            ui.element("rec-gap").width(t.favicon_gap).height(0.0).shrink(0.0);
             let dot = ui
                 .element("recording")
                 .width(0.5 * t.favicon_size)
                 .height(0.5 * t.favicon_size)
+                .shrink(0.0)
                 .circle()
                 .node();
             ui.paint(dot, PaintOp::Fill { color: Ink::Rgba(color), inset: 0.0 });
@@ -540,7 +561,17 @@ fn tab_widget(
             ui.paint(marker, PaintOp::Fill { color: Ink::Rgba(color), inset: 0.0 });
         }
     });
-    let b = if titles && !tab.pinned { b.padding_x(t.padding_x + t.close_size) } else { b };
+    let b = match (labelled, roomy) {
+        (true, true) => b.padding_x(t.padding_x + t.close_size),
+        (true, false) => {
+            // The speaker keeps its room at the right.
+            let right = t.padding_x + if tab.audio.is_some() { t.close_size } else { 0.0 };
+            let mut b = b.padding_x(t.padding_x);
+            b.ui().style_mut(node).padding.right = taffy::LengthPercentage::length(right);
+            b
+        }
+        _ => b,
+    };
     let b = if tab.pinned { b.tooltip(&tab.title) } else { b };
     let r = b.response();
     tab_events(ui, s, tab, &r, width, target);
@@ -573,11 +604,18 @@ fn tab_events(
 
 /// A tab's title at its natural width (its box clips it).
 fn title(ui: &mut Ui<ScreenMsg>, text: &str) {
-    ui.label(text).shrink(0.0);
+    ui.label(text).text_role(axion_kit::TextRole::Chrome).shrink(0.0);
 }
 
-/// The hover close button at a tab's left edge.
-fn close_button(ui: &mut Ui<ScreenMsg>, tab: &Tab, width: f32, height: f32, t: &axion_config::TabBar) {
+/// The hover close button at a tab's left edge, `left` pt in.
+fn close_button(
+    ui: &mut Ui<ScreenMsg>,
+    tab: &Tab,
+    width: f32,
+    height: f32,
+    left: f32,
+    t: &axion_config::TabBar,
+) {
     let mut b = ui.element("close").width(t.close_size).height(t.close_size).circle().sense(Sense::CLICK);
     let node = b.node();
     let look = interaction(b.ui(), node);
@@ -585,7 +623,7 @@ fn close_button(ui: &mut Ui<ScreenMsg>, tab: &Tab, width: f32, height: f32, t: &
         let ui = b.ui();
         let st = ui.style_mut(node);
         st.position = taffy::Position::Absolute;
-        st.inset.left = taffy::LengthPercentageAuto::length(t.padding_x);
+        st.inset.left = taffy::LengthPercentageAuto::length(left);
         st.inset.top = taffy::LengthPercentageAuto::length(0.5 * (height - t.close_size));
         if look.hover > 0.0 {
             let a = 0.1 * look.hover;

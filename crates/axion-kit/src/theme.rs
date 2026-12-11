@@ -36,6 +36,8 @@ pub enum TextRole {
     Footnote,
     Caption1,
     Caption2,
+    /// The browser chrome (address field, tabs, sidebar rows): `theme.text.chrome`.
+    Chrome,
 }
 
 /// Named colours of the current scheme.
@@ -184,6 +186,7 @@ impl KitTheme {
             TextRole::Footnote => t.footnote,
             TextRole::Caption1 => t.caption1,
             TextRole::Caption2 => t.caption2,
+            TextRole::Chrome => t.chrome,
         };
         if self.text_scale != 1.0 {
             let ratio = style.leading / style.size.max(f32::EPSILON);

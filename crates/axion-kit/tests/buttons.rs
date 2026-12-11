@@ -1,6 +1,7 @@
-//! WP-C1 pixel measures on a headless capture (spec §3.2, §3.13): a toolbar glass group is 36 pt
-//! tall, and the traffic lights are 14 pt discs at a pitch of 23 pt, the first centred at
-//! (25, 26). Measured at scale 2. Skipped (passes) without a GPU adapter.
+//! WP-C1 pixel measures on a headless capture (spec §3.2, §3.13): a toolbar glass group is 42 pt
+//! tall (macOS's 36 raised about 15 %, user decision 2026-12-11), and the traffic lights are
+//! Apple's 14 pt discs at a pitch of 23 pt, the first centred at (25, 30) in the 60 pt toolbar
+//! row. Measured at scale 2. Skipped (passes) without a GPU adapter.
 
 use axion_compositor::headless::HeadlessGpu;
 use axion_compositor::kit::{KitCompositor, KitFrame};
@@ -86,7 +87,7 @@ fn coloured_runs(c: &Capture, y: u32, x_end: u32) -> Vec<(u32, u32)> {
 }
 
 fn check_lights(c: &Capture) {
-    let y = (26.0 * SCALE) as u32;
+    let y = (30.0 * SCALE) as u32;
     let runs = coloured_runs(c, y, (120.0 * SCALE) as u32);
     assert_eq!(runs.len(), 3, "three lights: {runs:?}");
     let centres: Vec<f32> = runs.iter().map(|&(s, l)| s as f32 + 0.5 * l as f32).collect();
@@ -119,17 +120,17 @@ fn height_at(c: &Capture, x: u32, y: u32) -> f32 {
 }
 
 #[test]
-fn capsule_is_36_and_lights_are_14_at_a_pitch_of_23() {
+fn capsule_is_42_and_lights_are_14_at_a_pitch_of_23() {
     let Some(flat) = capture(GlassStyle::Flat, Scheme::Light) else {
         eprintln!("no GPU adapter: skipped");
         return;
     };
-    // The capsule's left cap edge, away from the glyphs: x = 120 + 4 pt, centre y = 40 + 18.
+    // The capsule's left cap edge, away from the glyphs: x = 120 + 4 pt, centre y = 40 + 21.
     let x = (124.0 * SCALE) as u32;
-    let y = (58.0 * SCALE) as u32;
-    let h = height_at(&flat, (138.0 * SCALE) as u32, y);
-    assert!((h - 36.0).abs() <= 0.5, "capsule height {h} pt");
-    assert!(height_at(&flat, x, y) < 36.0, "rounded ends");
+    let y = (61.0 * SCALE) as u32;
+    let h = height_at(&flat, (141.0 * SCALE) as u32, y);
+    assert!((h - 42.0).abs() <= 0.5, "capsule height {h} pt");
+    assert!(height_at(&flat, x, y) < 42.0, "rounded ends");
     check_lights(&flat);
 
     // Liquid glass: the lights do not depend on the glass.

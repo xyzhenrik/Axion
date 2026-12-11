@@ -765,7 +765,9 @@ pub enum SidebarMode {
     Overlay,
 }
 
-/// Window chrome geometry in logical pixels.
+/// Window chrome geometry in logical pixels. The toolbar, tab bar and sidebar sizes are about
+/// 15 % over the macOS measurements (52 / 36 / 232 there; user decision 2026-12-11); the
+/// window buttons keep Apple's size.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Layout {
@@ -899,8 +901,8 @@ impl Default for Layout {
     fn default() -> Self {
         Self {
             margin: 8.0,
-            bar_height: 52.0,
-            sidebar_width: 232.0,
+            bar_height: 60.0,
+            sidebar_width: 272.0,
             sidebar: SidebarMode::Auto,
             sidebar_visible: true,
             window_resize_wait: 0.1,
@@ -909,13 +911,13 @@ impl Default for Layout {
             sidebar_corner_radius: 26.0,
             wide_from: 1280.0,
             narrow_below: 800.0,
-            tab_width: 260.0,
+            tab_width: 300.0,
             compact_tab_max_width: 0.0,
-            compact_address_width: 480.0,
-            address_max_width: 640.0,
-            address_min_width: 200.0,
-            tab_min_width: 72.0,
-            tab_icon_width: 36.0,
+            compact_address_width: 552.0,
+            address_max_width: 736.0,
+            address_min_width: 230.0,
+            tab_min_width: 83.0,
+            tab_icon_width: 42.0,
             always_show_tab_titles: false,
             pinned_tab_width: 0.0,
             bookmarks_bar: BookmarksBar::Always,
@@ -928,12 +930,12 @@ impl Default for Layout {
             traffic_light_gap: 9.0,
             traffic_light_margin: 14.0,
             traffic_light_center_x: 25.0,
-            traffic_light_center_y: 26.0,
+            traffic_light_center_y: 30.0,
             traffic_light_content_start: 78.0,
-            capsule_height: 36.0,
-            capsule_top: 7.5,
-            capsule_gap: 8.0,
-            toolbar_cell_width: 36.0,
+            capsule_height: 42.0,
+            capsule_top: 9.0,
+            capsule_gap: 9.0,
+            toolbar_cell_width: 42.0,
             tab_bar: TabBarStyle::Separate,
             hide_single_tab_bar: true,
             home_button: false,
