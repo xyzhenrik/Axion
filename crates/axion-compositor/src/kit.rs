@@ -261,6 +261,13 @@ pub struct KitCompositor {
     full_redraw: bool,
     /// Areas asked to be drawn again ([`KitCompositor::invalidate_rect`]).
     damage: Rect,
+    /// Page content that changed ([`KitCompositor::invalidate_page_rect`]).
+    page_damage: Rect,
+    /// This render draws onto a target that already holds its backdrop
+    /// ([`KitCompositor::render_onto`]).
+    onto: bool,
+    /// The target is someone else's texture ([`KitCompositor::render_onto`]).
+    external: bool,
     /// Which glass levels this frame draws.
     glass_drawn: [bool; MAX_GLASS_LEVEL as usize],
     /// The window-background quad of a partial frame (index into the instances).
@@ -417,6 +424,9 @@ impl KitCompositor {
             forced: true,
             full_redraw: true,
             damage: Rect::default(),
+            page_damage: Rect::default(),
+            onto: false,
+            external: false,
             glass_drawn: [false; MAX_GLASS_LEVEL as usize],
             background: None,
             base: [0.0; 4],
@@ -464,6 +474,19 @@ impl KitCompositor {
         if !rect.is_empty() {
             self.forced = true;
             self.damage = if self.damage.is_empty() { rect } else { self.damage.union(&rect) };
+        }
+    }
+
+    /// Makes the next [`KitCompositor::render`] draw `rect` (px) again because page content
+    /// changed there (a new page frame, drawn into a card the kit does not know as a page).
+    /// Unlike [`KitCompositor::invalidate_rect`], only glass with a shape over `rect` captures
+    /// its backdrop again: glass beside the page (the toolbar's, whose blur only reaches over
+    /// the page's edge) keeps its cached backdrop, as the page never lies behind the bar
+    /// (plan §4.5).
+    pub fn invalidate_page_rect(&mut self, rect: Rect) {
+        if !rect.is_empty() {
+            self.forced = true;
+            self.page_damage = if self.page_damage.is_empty() { rect } else { self.page_damage.union(&rect) };
         }
     }
 
@@ -538,6 +561,45 @@ impl KitCompositor {
         flipped
     }
 
+    /// Draws `frame`'s layers onto `target`, which already holds everything under them, drawn
+    /// anew for this frame by someone else (the browser's `axion-ui` compositor while screens
+    /// move to the kit): no clear, no background, no page cards (`frame.pages` is ignored).
+    /// Every layer is drawn again (only the kit's own shapes: cheap); glass composites from its
+    /// cached backdrop unless something under it changed ([`KitCompositor::invalidate_rect`],
+    /// [`KitCompositor::invalidate_page_rect`], the list's own changes).
+    ///
+    /// `target` has the list's size, the format [`FRAME_FORMAT`] with [`KIT_FORMAT`] as a view
+    /// format (like this compositor's own frames), and `COPY_SRC` (glass copies its backdrop).
+    /// A compositor used this way should only be used this way.
+    pub fn render_onto(
+        &mut self,
+        frame: KitFrame<'_>,
+        text: &mut TextEngine,
+        target: &wgpu::Texture,
+    ) -> Option<FrameReport> {
+        if self.target.as_ref().is_none_or(|t| &t.texture != target) {
+            let srgb = target.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("kit target (sRGB view)"),
+                format: Some(FRAME_FORMAT),
+                ..Default::default()
+            });
+            let view = target.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("kit target (linear view)"),
+                format: Some(KIT_FORMAT),
+                ..Default::default()
+            });
+            let size = [target.width(), target.height()];
+            self.target = Some(FrameTarget { size, texture: target.clone(), srgb, view });
+            self.external = true;
+            self.invalidate();
+        }
+        self.onto = true;
+        self.forced = true;
+        let report = self.render(KitFrame { pages: &[], pages_changed: false, ..frame }, text);
+        self.onto = false;
+        report
+    }
+
     /// Composes `frame` into the frame texture when anything changed ([`KitCompositor::needs_render`]);
     /// `None` when idle (no GPU work at all).
     pub fn render(&mut self, frame: KitFrame<'_>, text: &mut TextEngine) -> Option<FrameReport> {
@@ -548,7 +610,7 @@ impl KitCompositor {
         }
         let list = frame.list;
         let size = [list.size[0].max(1), list.size[1].max(1)];
-        let resized = self.ensure_target(size);
+        let resized = !self.onto && self.ensure_target(size);
         if let Some(params) = frame.glass {
             self.smoothing = params.corner_smoothing;
         }
@@ -580,6 +642,12 @@ impl KitCompositor {
             if !self.damage.is_empty() {
                 pending.0.push(self.damage);
             }
+            let page = self.page_damage;
+            if !page.is_empty()
+                && list.layers().get(level).is_some_and(|l| l.glass.shapes.iter().any(|s| s.rect.intersects(&page)))
+            {
+                pending.0.push(page);
+            }
             for layer in &list.layers()[..level] {
                 if new_list && layer.changed && !layer.dirty.is_empty() {
                     pending.0.push(layer.dirty);
@@ -594,6 +662,9 @@ impl KitCompositor {
         // The area to draw again this frame.
         let full = Rect::new(0.0, 0.0, size[0] as f32, size[1] as f32);
         let mut area = self.damage;
+        if !self.page_damage.is_empty() {
+            area = if area.is_empty() { self.page_damage } else { area.union(&self.page_damage) };
+        }
         if pages_moved {
             for r in page_rects.iter().chain(&self.last_pages) {
                 area = area.union(r);
@@ -623,6 +694,10 @@ impl KitCompositor {
                 }
             })
             .collect();
+        if self.onto {
+            // The backdrop was drawn anew everywhere: so is everything on it.
+            area = full;
+        }
         loop {
             let grown = levels.iter().fold(area, |acc, g| if acc.intersects(g) { acc.union(g) } else { acc });
             if grown == area {
@@ -649,13 +724,15 @@ impl KitCompositor {
         self.forced = false;
         self.full_redraw = false;
         self.damage = Rect::default();
+        self.page_damage = Rect::default();
         report
     }
 
     fn ensure_target(&mut self, size: [u32; 2]) -> bool {
-        if self.target.as_ref().is_some_and(|t| t.size == size) {
+        if !self.external && self.target.as_ref().is_some_and(|t| t.size == size) {
             return false;
         }
+        self.external = false;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("kit frame"),
             size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
@@ -697,8 +774,9 @@ impl KitCompositor {
         let no_clip = Clip { rect: full, corner: [0.0, 2.0] };
         self.quads.clear();
         self.base = list.background;
-        // A partial frame starts by painting the window background over its area.
-        self.background = (area != full).then(|| {
+        // A partial frame starts by painting the window background over its area (unless the
+        // target already holds the backdrop: `render_onto`).
+        self.background = (area != full && !self.onto).then(|| {
             self.quads.push(PrimInstance {
                 rect: [area.x, area.y, area.w, area.h],
                 color: list.background,
@@ -826,6 +904,7 @@ impl KitCompositor {
                     // Opaque fills under everything that cover the area become the clear colour:
                     // one full-frame layer less to blend (the iGPU's bottleneck is bandwidth).
                     if li == 0
+                        && !self.onto
                         && self.items.is_empty()
                         && self.runs[0].is_empty()
                         && let Payload::Quad(q) = &item.payload
@@ -1006,7 +1085,7 @@ impl KitCompositor {
         }
         let [r, g, b, a] = self.base.map(f64::from);
         // A partial frame keeps what lies outside its area: no clear, a background quad instead.
-        let clear = self.background.is_none().then_some(wgpu::Color { r, g, b, a });
+        let clear = (self.background.is_none() && !self.onto).then_some(wgpu::Color { r, g, b, a });
         let scissor = |pass: &mut wgpu::RenderPass<'_>| {
             pass.set_scissor_rect(area.x as u32, area.y as u32, area.w as u32, area.h as u32);
         };

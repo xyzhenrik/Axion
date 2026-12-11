@@ -404,24 +404,24 @@ impl UnderTracker {
         let layers: Vec<(u64, Option<Rect>)> =
             prints.iter().skip(1).zip(&scene.layers).map(|(&print, layer)| (print, layer_bounds(layer))).collect();
         let clear = prints.first().copied().unwrap_or_default();
-        let mut damage = Damage::None;
+        let mut damage = Damage::default();
         if layers.len() != self.layers.len() || self.clear != clear {
-            damage = Damage::All;
+            damage = Damage::ALL;
         } else {
             for (new, old) in layers.iter().zip(&self.layers) {
                 if new.0 == old.0 {
                     continue;
                 }
                 for bounds in [new.1, old.1] {
-                    damage = match bounds {
-                        Some(r) => damage.add(kit_rect(r)),
-                        None => Damage::All,
-                    };
+                    match bounds {
+                        Some(r) => damage = damage.chrome(kit_rect(r)),
+                        None => damage.all = true,
+                    }
                 }
             }
         }
         if page_frames != self.page_frames {
-            damage = damage.add(kit_rect(page));
+            damage = damage.page(kit_rect(page));
         }
         self.page_frames = page_frames;
         self.layers = layers;
@@ -439,17 +439,339 @@ pub(crate) fn present(
     fonts: &mut glyphon::FontSystem,
     over: &[Layer<'_>],
     output: &wgpu::TextureView,
-    size: (u32, u32),
     damage: Damage,
 ) {
-    let Some((under_texture, under_view)) = compositor.target().map(|(t, v)| (t.clone(), v.clone())) else {
+    let Some((base, base_view)) = compositor.target().map(|(t, v)| (t.clone(), v.clone())) else {
         return;
     };
-    let (base, base_view) = kit.compose(&under_view, size, damage).unwrap_or((under_texture, under_view));
+    kit.compose(&base, damage);
     let (texture, view) = if over.is_empty() {
         (base, base_view)
     } else {
         compositor.draw_over(&base, over, fonts).unwrap_or((base, base_view))
     };
     compositor.present(&texture, &view, output);
+}
+
+#[cfg(test)]
+mod tests {
+    //! The host end to end without a window: the old chrome and a fake page drawn by the old
+    //! compositor, the kit's screens over them, an old popover above both, on a headless GPU
+    //! (`AXION_GPU=high|low`; skipped without one). `AXION_KIT_HOST_CAPTURE=DIR` writes the
+    //! frames as PNGs; `AXION_KIT_HOST_BENCH=N` times N frames of a playing page with and without
+    //! the kit (run with `--ignored --nocapture`, see `bench_page_frames`).
+
+    use std::time::Instant;
+
+    use axion_compositor::headless::HeadlessGpu;
+    use axion_compositor::{Content, ImageDraw, Quad};
+
+    use super::*;
+    use crate::chrome::{Chrome, KitSlot};
+
+    const OUTPUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+    struct Rig {
+        gpu: HeadlessGpu,
+        config: Config,
+        ui: axion_ui::Ui,
+        chrome: Chrome,
+        kit: KitHost<Msg>,
+        compositor: Compositor,
+        under: UnderTracker,
+        page: wgpu::Texture,
+        page_view: wgpu::TextureView,
+        output: wgpu::Texture,
+        output_view: wgpu::TextureView,
+        window: Vec2,
+        scale: f32,
+        page_frames: u64,
+        history: (bool, bool),
+        /// An old popover above the kit, over the toolbar's left end (pt).
+        popover: Option<Frame>,
+    }
+
+    impl Rig {
+        fn new(dark: bool, sidebar: bool, window: Vec2, scale: f32) -> Option<Self> {
+            let gpu = HeadlessGpu::new()?;
+            let mut config = Config::default();
+            config.layout.sidebar_visible = sidebar;
+            config.appearance.theme = if dark { axion_config::ThemeMode::Dark } else { axion_config::ThemeMode::Light };
+            let mut ui = axion_ui::Ui::new(axion_ui::Theme::new(&config, dark), scale);
+            let chrome = Chrome::build(&mut ui, &config);
+            let compositor = Compositor::new(&gpu.device, &gpu.queue, OUTPUT, &mut ui.fonts());
+            let kit = KitHost::new(&gpu.device, &gpu.queue, &config, dark);
+            let px = ((window.x * scale) as u32, (window.y * scale) as u32);
+            let texture = |label, format, usage| {
+                gpu.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width: px.0, height: px.1, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                })
+            };
+            let page = texture(
+                "fake page",
+                wgpu::TextureFormat::Rgba8Unorm,
+                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            );
+            let output = texture("fake surface", OUTPUT, wgpu::TextureUsages::RENDER_ATTACHMENT);
+            let (page_view, output_view) =
+                (page.create_view(&Default::default()), output.create_view(&Default::default()));
+            let mut rig = Self {
+                gpu,
+                config,
+                ui,
+                chrome,
+                kit,
+                compositor,
+                under: UnderTracker::default(),
+                page,
+                page_view,
+                output,
+                output_view,
+                window,
+                scale,
+                page_frames: 0,
+                history: (true, false),
+                popover: None,
+            };
+            rig.paint_page(0);
+            Some(rig)
+        }
+
+        /// A new page frame: warm and cool bands under the toolbar, moving with `n`.
+        fn paint_page(&mut self, n: u32) {
+            let (w, h) = (self.page.width(), self.page.height());
+            let mut pixels = Vec::with_capacity((4 * w * h) as usize);
+            for y in 0..h {
+                for x in 0..w {
+                    let band = ((x + 3 * n) / (w / 8).max(1)) % 3;
+                    let rgb = match (y < h / 5, band) {
+                        (true, 0) => [0xFF, 0x8D, 0x28],
+                        (true, 1) => [0x00, 0x88, 0xFF],
+                        (true, _) => [0xAF, 0x52, 0xDE],
+                        (false, _) if (x / 40 + y / 40) % 2 == 0 => [0xF4, 0xF4, 0xF6],
+                        _ => [0xFF, 0xFF, 0xFF],
+                    };
+                    pixels.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 0xFF]);
+                }
+            }
+            self.gpu.queue.write_texture(
+                self.page.as_image_copy(),
+                &pixels,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * w), rows_per_image: Some(h) },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+            self.page_frames += 1;
+        }
+
+        fn view(&self) -> View {
+            View {
+                window: WindowView {
+                    size: self.window,
+                    fullscreen: false,
+                    button_colors: WindowButtonColors::from_config(&self.config.window),
+                },
+                toolbar: toolbar::State::new(&self.chrome, &self.ui, &self.config, self.history),
+                tab_bar: tab_bar::State::default(),
+                sidebar: sidebar::State::new(&self.chrome, &self.ui, &self.config),
+                overview: overview::State::default(),
+            }
+        }
+
+        /// Lays out the old chrome and runs the kit like `Browser::kit_frame`; returns the
+        /// kit's messages.
+        fn layout(&mut self) -> Vec<Msg> {
+            self.ui.set_viewport(self.window, self.scale);
+            let mut out = Vec::new();
+            for _ in 0..SETTLE_PASSES {
+                self.chrome.update(&mut self.ui);
+                self.chrome.apply_layout(&mut self.ui, &self.config, self.window);
+                self.ui.layout();
+                let view = self.view();
+                self.kit.invalidate();
+                let (messages, _) = self.kit.frame(self.window, self.scale, |ui| build(ui, &view));
+                out.extend(messages);
+                let width = toolbar::content_width(self.kit.ui());
+                if !self.chrome.set_kit_slot_width(&mut self.ui, width) {
+                    break;
+                }
+            }
+            out
+        }
+
+        /// Composes and presents one frame (the old UI, the kit, the popover).
+        fn draw(&mut self) {
+            let px = (self.output.width(), self.output.height());
+            let page = self.chrome.page_rect(&self.config, self.window);
+            let page_px = Rect { origin: page.origin * self.scale, size: page.size * self.scale };
+            let mut under = vec![Layer::Image(ImageDraw::new(&self.page_view, page_px))];
+            let mut over = Vec::new();
+            self.ui.paint_split(&self.chrome.kit_anchor_planes(), &mut under, &mut over);
+            if let Some(p) = self.popover {
+                let rect = Rect { origin: p.origin * self.scale, size: p.size * self.scale };
+                over.push(Layer::Content(Content {
+                    quads: vec![Quad::fill(rect, 12.0 * self.scale, [0.2, 0.75, 0.35, 1.0])],
+                    ..Default::default()
+                }));
+            }
+            let scene = Scene { clear: [0.9, 0.9, 0.9, 1.0], layers: under };
+            self.compositor.render_offscreen(&scene, &mut self.ui.fonts(), px);
+            let damage = self.under.damage(&scene, page_px, self.page_frames);
+            present(
+                &mut self.compositor,
+                &mut self.kit,
+                &mut self.ui.fonts(),
+                &over,
+                &self.output_view,
+                damage,
+            );
+        }
+
+        fn pixels(&self) -> (u32, u32, Vec<u8>) {
+            let _ = self.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            self.compositor.read_back().expect("read back")
+        }
+
+        fn pixel(&self, p: Vec2) -> [u8; 4] {
+            let (w, _, px) = self.pixels();
+            let (x, y) = ((p.x * self.scale) as u32, (p.y * self.scale) as u32);
+            let i = (4 * (y * w + x)) as usize;
+            [px[i], px[i + 1], px[i + 2], px[i + 3]]
+        }
+
+        /// The centre of a kit widget (pt).
+        fn centre(&mut self, path: &str) -> Vec2 {
+            let key = Ui::<Msg>::key_for(path);
+            let r = self.kit.ui().rect_of(key).unwrap_or_else(|| panic!("no {path}"));
+            Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0)
+        }
+
+        fn save(&self, name: &str) {
+            let Some(dir) = std::env::var_os("AXION_KIT_HOST_CAPTURE") else { return };
+            let (w, h, px) = self.pixels();
+            let path = std::path::Path::new(&dir).join(name);
+            image::RgbaImage::from_raw(w, h, px).expect("frame size").save(&path).expect("png");
+            eprintln!("wrote {} on {}", path.display(), self.gpu.name());
+        }
+    }
+
+    /// The kit draws over the old chrome and the page, an old popover over the kit; a click on
+    /// a kit button sends its message; an idle kit adds no work.
+    #[test]
+    fn the_kit_lies_between_the_bars_and_the_popovers() {
+        for (dark, sidebar) in [(false, false), (true, false), (false, true), (true, true)] {
+            let Some(mut rig) = Rig::new(dark, sidebar, Vec2::new(1280.0, 800.0), 2.0) else {
+                eprintln!("no GPU: skipped");
+                return;
+            };
+            rig.layout();
+            rig.draw();
+            let scheme = if dark { "dark" } else { "light" };
+            let side = if sidebar { "sidebar" } else { "toolbar" };
+            rig.save(&format!("kit-host-{scheme}-{side}.png"));
+
+            // The close button is red where the old chrome is grey.
+            let lights = if sidebar { "sidebar/lights/close" } else { "toolbar/content/lights/close" };
+            let close = rig.centre(lights);
+            let [r, g, b, _] = rig.pixel(close);
+            assert!(r > 200 && g < 140 && b < 140, "{scheme} {side}: close button is red, got {r} {g} {b}");
+            if sidebar {
+                assert!(rig.chrome.kit_slot(&rig.ui, KitSlot::SidebarHeader).is_some());
+            }
+
+            // A click on Back goes back (through the keymap's action).
+            let back = rig.centre("toolbar/content/nav/back");
+            rig.kit.pointer_moved(back, rig.kit.takes_pointer(back, false));
+            assert!(rig.kit.button(axion_kit::PointerButton::Primary, true, back, true));
+            assert!(rig.kit.button(axion_kit::PointerButton::Primary, false, back, false));
+            let messages = rig.layout();
+            assert!(messages.contains(&Msg::Run(Action::Back)), "{messages:?}");
+            assert!(!rig.kit.takes_pointer(back, true), "an old plane above the kit takes it");
+
+            // An old popover over the window buttons covers them.
+            rig.popover = Some(Frame::new(close.x - 30.0, close.y - 20.0, 120.0, 60.0));
+            rig.draw();
+            let [r, g, b, _] = rig.pixel(close);
+            assert!(g > r && g > b, "{scheme} {side}: the popover lies above the kit, got {r} {g} {b}");
+            rig.save(&format!("kit-host-{scheme}-{side}-popover.png"));
+            rig.popover = None;
+
+            // Idle: once the pointer left and the hover faded, the kit builds nothing new.
+            rig.kit.pointer_left();
+            let settle = Instant::now();
+            while rig.kit.wants_frame() && settle.elapsed().as_secs_f32() < 3.0 {
+                let view = rig.view();
+                rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &view));
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+            assert!(!rig.kit.wants_frame(), "the kit settles");
+            rig.draw();
+            let version = rig.kit.version();
+            for _ in 0..3 {
+                let (messages, keys) = rig.kit.frame(rig.window, rig.scale, |_| unreachable!("an idle kit builds"));
+                assert!(messages.is_empty() && keys.is_empty());
+            }
+            assert_eq!(rig.kit.version(), version);
+        }
+    }
+
+    /// Times frames of a playing page: the old compositor alone (as before the kit) against the
+    /// old UI + kit + present. `AXION_KIT_HOST_BENCH=N AXION_GPU=low cargo test -p axion-app
+    /// --release bench_page_frames -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a bench"]
+    fn bench_page_frames() {
+        let frames: u32 = std::env::var("AXION_KIT_HOST_BENCH").ok().and_then(|n| n.parse().ok()).unwrap_or(120);
+        let Some(mut rig) = Rig::new(false, true, Vec2::new(1280.0, 720.0), 2.0) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        rig.layout();
+        rig.draw();
+        let wait = |rig: &Rig| {
+            let _ = rig.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        };
+        let time = |rig: &mut Rig, with_kit: bool| -> (f64, f64) {
+            let mut ms = Vec::with_capacity(frames as usize);
+            for n in 0..frames {
+                rig.paint_page(n);
+                wait(rig);
+                let started = Instant::now();
+                if with_kit {
+                    rig.draw();
+                } else {
+                    let px = (rig.output.width(), rig.output.height());
+                    let page = rig.chrome.page_rect(&rig.config, rig.window);
+                    let page_px = Rect { origin: page.origin * rig.scale, size: page.size * rig.scale };
+                    let mut layers = vec![Layer::Image(ImageDraw::new(&rig.page_view, page_px))];
+                    rig.ui.paint(&mut layers);
+                    let scene = Scene { clear: [0.9, 0.9, 0.9, 1.0], layers };
+                    rig.compositor.render(&scene, &mut rig.ui.fonts(), &rig.output_view, px);
+                }
+                wait(rig);
+                ms.push(started.elapsed().as_secs_f64() * 1e3);
+            }
+            ms.sort_by(f64::total_cmp);
+            (ms[ms.len() / 2], ms[(ms.len() - 1) * 99 / 100])
+        };
+        let before = time(&mut rig, false);
+        let after = time(&mut rig, true);
+        println!(
+            "page frames at {}x{} px on {}: old compositor alone p50 {:.3} ms p99 {:.3} ms; \
+             with the kit p50 {:.3} ms p99 {:.3} ms (CPU encode + GPU, waited per frame)",
+            rig.output.width(),
+            rig.output.height(),
+            rig.gpu.name(),
+            before.0,
+            before.1,
+            after.0,
+            after.1
+        );
+    }
 }

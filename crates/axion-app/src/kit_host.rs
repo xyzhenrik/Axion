@@ -9,19 +9,22 @@
 //!
 //! 1. **Under:** the page cards and every `axion-ui` plane up to the *anchor planes* (the bars
 //!    and the sidebar: what the kit's chrome lies on), drawn by the old
-//!    [`axion_compositor::Compositor`] into its target ([`Compositor::render_offscreen`]).
-//! 2. **Kit:** the kit's [`axion_kit::DrawList`] drawn by [`KitCompositor`] over that target,
-//!    which it sees as one full-window page card: its glass samples the page and the old UI
-//!    beneath it. The kit's own dirty tracking keeps working: the host tells it which part of
-//!    the under frame changed ([`Damage`]), so a playing video re-blurs only glass near the page
-//!    and the toolbar's glass stays cached while only old chrome elsewhere changes.
+//!    [`axion_compositor::Compositor`] into its target (`Compositor::render_offscreen`), as
+//!    every frame before the kit.
+//! 2. **Kit:** the kit's [`axion_kit::DrawList`] drawn by [`KitCompositor::render_onto`] right
+//!    onto that target: only the kit's own shapes, no copy of the frame. Its glass samples the
+//!    page and the old UI beneath it and keeps its blurred backdrop cached until something under
+//!    it changes: the host says what changed ([`Damage`]); a page frame re-blurs only glass that
+//!    lies over the page, never the toolbar's (the page is never behind the bar), so playback
+//!    costs the kit no blur.
 //! 3. **Over:** the `axion-ui` planes stacked above the anchors (menus, popovers, sheets, the
-//!    overview, tooltips) drawn by the old compositor on a copy of the kit's frame
-//!    ([`Compositor::draw_over`]); skipped (no copy) while there are none.
+//!    overview, tooltips) drawn by the old compositor on a copy of that frame
+//!    (`Compositor::draw_over`); skipped (no copy) while there are none.
 //!
 //! The old compositor's present blit then cuts the window's corners. While the kit draws
-//! nothing (fullscreen video hides the bars), step 2 is skipped entirely and the frame costs
-//! what it did before the kit: playback never waits for kit work.
+//! nothing (fullscreen video hides the bars), step 2 is skipped and the frame costs what it did
+//! before the kit. Measured with `browser::screens`' `bench_page_frames` (a page frame at
+//! 2560 × 1440, the sidebar open): Radeon 610M 3.59 → 3.71 ms, RTX 3070 Ti 0.72 → 0.78 ms.
 //!
 //! # Input
 //!
@@ -40,7 +43,7 @@
 
 use std::time::{Duration, Instant};
 
-use axion_compositor::kit::{KIT_FORMAT, KitCompositor, KitFrame, PageCard};
+use axion_compositor::kit::{KitCompositor, KitFrame};
 use axion_compositor::kit_glass::glass_params;
 use axion_config::{Chord, Config, Modifiers, Scheme};
 use axion_kit::{
@@ -49,25 +52,39 @@ use axion_kit::{
 use glam::Vec2;
 use winit::window::CursorIcon;
 
-/// Which part of the under frame changed since the kit last composed over it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Damage {
-    None,
-    /// This rectangle (physical px).
-    Rect(Rect),
-    All,
+/// Which part of the under frame changed since the kit last composed over it (physical px).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Damage {
+    /// Everything (or something whose place is unknown).
+    pub all: bool,
+    /// Old chrome changed here: glass whose blur reaches it captures its backdrop again.
+    pub chrome: Rect,
+    /// A page frame changed here: only glass lying over it captures again; the toolbar's glass
+    /// beside the page keeps its backdrop (plan §4.5), so playback costs no blur.
+    pub page: Rect,
 }
 
 impl Damage {
-    pub fn add(self, rect: Rect) -> Self {
-        if rect.is_empty() {
-            return self;
-        }
-        match self {
-            Damage::None => Damage::Rect(rect),
-            Damage::Rect(r) => Damage::Rect(r.union(&rect)),
-            Damage::All => Damage::All,
-        }
+    pub const ALL: Damage = Damage { all: true, chrome: Rect::new(0.0, 0.0, 0.0, 0.0), page: Rect::new(0.0, 0.0, 0.0, 0.0) };
+
+    /// Old chrome changed in `rect` too.
+    pub fn chrome(mut self, rect: Rect) -> Self {
+        self.chrome = grow(self.chrome, rect);
+        self
+    }
+
+    /// A page frame changed in `rect` too.
+    pub fn page(mut self, rect: Rect) -> Self {
+        self.page = grow(self.page, rect);
+        self
+    }
+}
+
+fn grow(area: Rect, rect: Rect) -> Rect {
+    match (area.is_empty(), rect.is_empty()) {
+        (_, true) => area,
+        (true, false) => rect,
+        (false, false) => area.union(&rect),
     }
 }
 
@@ -112,8 +129,6 @@ pub struct KitHost<M> {
     composed: bool,
     /// The list has something to draw.
     visible: bool,
-    /// The kit's frame texture and its linear view (what the present blit samples).
-    view: Option<(wgpu::Texture, wgpu::TextureView)>,
     /// Probe results may still arrive for this many polls after a frame.
     polls: u32,
     /// See [`KitHost::version`].
@@ -142,7 +157,6 @@ impl<M> KitHost<M> {
             captured: false,
             composed: false,
             visible: false,
-            view: None,
             polls: 0,
             version: 0,
         }
@@ -338,46 +352,31 @@ impl<M> KitHost<M> {
         self.version
     }
 
-    /// Draws the kit over `under` (the old compositor's target: sRGB-encoded bytes in a linear
-    /// format, the window's size) where `damage` or the kit's own list changed. Returns the
-    /// kit's frame texture and a linear view of it, or `None` when the kit draws nothing (then
-    /// `under` is the frame).
-    pub fn compose(
-        &mut self,
-        under: &wgpu::TextureView,
-        size: (u32, u32),
-        damage: Damage,
-    ) -> Option<(wgpu::Texture, wgpu::TextureView)> {
+    /// Draws the kit onto `under` (the old compositor's target, drawn anew for this frame: the
+    /// window's size, `Rgba8Unorm` with an sRGB view format); `damage` says what changed in it
+    /// since the last frame, for the glass's cached backdrops. Returns whether the kit drew.
+    pub fn compose(&mut self, under: &wgpu::Texture, damage: Damage) -> bool {
         if !self.visible {
             self.composed = false;
-            return None;
+            return false;
         }
         // A frame the kit sat out: what changed under it is unknown.
-        let damage = if self.composed { damage } else { Damage::All };
-        match damage {
-            Damage::None => {}
-            Damage::Rect(r) => self.compositor.invalidate_rect(r),
-            Damage::All => self.compositor.invalidate(),
+        let damage = if self.composed { damage } else { Damage::ALL };
+        if damage.all {
+            self.compositor.invalidate();
+        } else {
+            self.compositor.invalidate_rect(damage.chrome);
+            self.compositor.invalidate_page_rect(damage.page);
         }
         let list = self.ui.draw_list();
         let params = glass_params(self.ui.theme(), list.scale);
-        let full = Rect::new(0.0, 0.0, size.0 as f32, size.1 as f32);
-        let cards = [PageCard::new(under, full)];
-        let frame = KitFrame { list, pages: &cards, pages_changed: false, glass: Some(&params) };
-        if self.compositor.render(frame, &mut self.text.borrow_mut()).is_some() {
+        let frame = KitFrame { list, pages: &[], pages_changed: false, glass: Some(&params) };
+        let report = self.compositor.render_onto(frame, &mut self.text.borrow_mut(), under);
+        if report.is_some() {
             self.polls = POLLS_AFTER_FRAME;
         }
         self.composed = true;
-        let texture = self.compositor.target()?;
-        if self.view.as_ref().is_none_or(|(t, _)| t != texture) {
-            let view = texture.create_view(&wgpu::TextureViewDescriptor {
-                label: Some("kit frame (present)"),
-                format: Some(KIT_FORMAT),
-                ..Default::default()
-            });
-            self.view = Some((texture.clone(), view));
-        }
-        self.view.clone()
+        report.is_some()
     }
 
     /// Looks for glass probe results (small glass flipping light/dark over what is under it);
@@ -424,12 +423,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn damage_grows_and_all_stays_all() {
+    fn damage_grows_by_kind() {
         let a = Rect::new(0.0, 0.0, 10.0, 10.0);
         let b = Rect::new(20.0, 20.0, 5.0, 5.0);
-        assert_eq!(Damage::None.add(a), Damage::Rect(a));
-        assert_eq!(Damage::Rect(a).add(b), Damage::Rect(a.union(&b)));
-        assert_eq!(Damage::All.add(a), Damage::All);
-        assert_eq!(Damage::None.add(Rect::new(0.0, 0.0, 0.0, 0.0)), Damage::None, "nothing drawn");
+        let none = Damage::default();
+        assert_eq!(none.chrome(a).chrome, a);
+        assert_eq!(none.chrome(a).chrome(b).chrome, a.union(&b));
+        assert_eq!(none.chrome(a).page(b).page, b, "page frames apart from chrome");
+        assert_eq!(none.chrome(Rect::new(0.0, 0.0, 0.0, 0.0)), none, "nothing drawn");
+        assert!(Damage::ALL.chrome(a).all);
     }
 }

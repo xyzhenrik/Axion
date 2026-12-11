@@ -491,14 +491,21 @@ impl Compositor {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: TARGET_FORMAT,
+            // The kit's frame format, so the kit compositor can draw onto the target
+            // (`kit::KitCompositor::render_onto`, its glass through the sRGB view); everything
+            // here draws through the linear view, blending the sRGB-encoded values as before.
+            format: kit::FRAME_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
+            view_formats: &[TARGET_FORMAT],
         });
-        let view = texture.create_view(&Default::default());
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some(label),
+            format: Some(TARGET_FORMAT),
+            ..Default::default()
+        });
         Targets { size, texture, view }
     }
 

@@ -4922,13 +4922,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn window_button_actions_round_trip() {
-        for action in [ChromeAction::WindowClose, ChromeAction::WindowMinimize, ChromeAction::WindowZoom] {
-            assert_eq!(ChromeAction::from_id(action.id()), Some(action));
-        }
-    }
-
     /// A chrome laid out in a 1400 x 900 window.
     fn laid_out_chrome(config: &Config, open: bool, fullscreen: bool) -> (Ui, Chrome) {
         let window = Vec2::new(1400.0, 900.0);

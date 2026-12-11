@@ -4,12 +4,12 @@
 //! this content ([`content_width`]).
 
 use axion_compositor::Rect as Frame;
-use axion_config::Action;
+use axion_config::{Action, Config};
 use axion_i18n::tr;
 use axion_kit::{Icon, Ui};
 
 use super::{Browser, Msg as ScreenMsg, WindowView, area, window_buttons};
-use crate::chrome::KitSlot;
+use crate::chrome::{Chrome, KitSlot};
 
 /// The toolbar's own messages (none yet: its buttons run keymap actions).
 #[derive(Clone, Debug, PartialEq)]
@@ -35,23 +35,31 @@ pub(crate) struct State {
 }
 
 pub(crate) fn state(b: &Browser) -> State {
-    let bar = b.chrome.kit_bar();
     let tab = b.tabs.active();
-    let layout = &b.config.layout;
-    // A floating sidebar lies over the toolbar's left end.
-    let slot = b.chrome.kit_slot(&b.ui, KitSlot::Toolbar).filter(|_| !bar.sidebar_floating);
-    let first_left = layout.traffic_light_center_x - layout.traffic_light_size / 2.0;
-    State {
-        slot,
-        lights_lead: slot.map_or(0.0, |s| (first_left - s.origin.x).max(0.0)),
-        lights: bar.lights,
-        sidebar_toggle: bar.sidebar_toggle,
-        back: bar.back,
-        forward: bar.forward,
-        can_go_back: tab.is_some_and(|t| t.can_go_back),
-        can_go_forward: tab.is_some_and(|t| t.can_go_forward),
-        gap: b.config.layout.capsule_gap,
-        lights_margin: b.config.layout.traffic_light_margin,
+    let history = (tab.is_some_and(|t| t.can_go_back), tab.is_some_and(|t| t.can_go_forward));
+    State::new(&b.chrome, &b.ui, &b.config, history)
+}
+
+impl State {
+    /// From the old chrome's layout and the shown tab's history (`can go back, forward`).
+    pub(crate) fn new(chrome: &Chrome, ui: &axion_ui::Ui, config: &Config, history: (bool, bool)) -> Self {
+        let bar = chrome.kit_bar();
+        let layout = &config.layout;
+        // A floating sidebar lies over the toolbar's left end.
+        let slot = chrome.kit_slot(ui, KitSlot::Toolbar).filter(|_| !bar.sidebar_floating);
+        let first_left = layout.traffic_light_center_x - layout.traffic_light_size / 2.0;
+        Self {
+            slot,
+            lights_lead: slot.map_or(0.0, |s| (first_left - s.origin.x).max(0.0)),
+            lights: bar.lights,
+            sidebar_toggle: bar.sidebar_toggle,
+            back: bar.back,
+            forward: bar.forward,
+            can_go_back: history.0,
+            can_go_forward: history.1,
+            gap: layout.capsule_gap,
+            lights_margin: layout.traffic_light_margin,
+        }
     }
 }
 

@@ -9422,7 +9422,6 @@ impl Browser {
             &mut self.ui.fonts(),
             &over.layers,
             &output,
-            size,
             damage,
         );
         if let Some(log) = &mut self.perf_log {

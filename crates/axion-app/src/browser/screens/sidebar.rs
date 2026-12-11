@@ -3,12 +3,12 @@
 //! right, in the header's slot (`Chrome::kit_slot(KitSlot::SidebarHeader)`).
 
 use axion_compositor::Rect as Frame;
-use axion_config::Action;
+use axion_config::{Action, Config};
 use axion_i18n::tr;
 use axion_kit::{Icon, Ui};
 
 use super::{Browser, Msg as ScreenMsg, WindowView, area, window_buttons};
-use crate::chrome::KitSlot;
+use crate::chrome::{Chrome, KitSlot};
 
 /// The sidebar's own messages (none yet: its toggle runs a keymap action).
 #[derive(Clone, Debug, PartialEq)]
@@ -25,13 +25,20 @@ pub(crate) struct State {
 }
 
 pub(crate) fn state(b: &Browser) -> State {
-    let header = b.chrome.kit_slot(&b.ui, KitSlot::SidebarHeader);
-    let layout = &b.config.layout;
-    let first_left = layout.traffic_light_center_x - layout.traffic_light_size / 2.0;
-    State {
-        header,
-        lights: b.chrome.kit_bar().sidebar_lights,
-        lights_lead: header.map_or(0.0, |h| (first_left - h.origin.x).max(0.0)),
+    State::new(&b.chrome, &b.ui, &b.config)
+}
+
+impl State {
+    /// From the old chrome's layout.
+    pub(crate) fn new(chrome: &Chrome, ui: &axion_ui::Ui, config: &Config) -> Self {
+        let header = chrome.kit_slot(ui, KitSlot::SidebarHeader);
+        let layout = &config.layout;
+        let first_left = layout.traffic_light_center_x - layout.traffic_light_size / 2.0;
+        Self {
+            header,
+            lights: chrome.kit_bar().sidebar_lights,
+            lights_lead: header.map_or(0.0, |h| (first_left - h.origin.x).max(0.0)),
+        }
     }
 }
 
