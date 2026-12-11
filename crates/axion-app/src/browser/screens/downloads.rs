@@ -578,9 +578,6 @@ impl Browser {
         if self.settings.is_open() {
             self.close_settings();
         }
-        if self.passwords.is_open() {
-            self.close_passwords();
-        }
         self.downloads_ui.sheet = true;
         self.refresh_download_rows();
         tracing::debug!(rows = self.downloads_ui.rows().len(), "downloads sheet opened");

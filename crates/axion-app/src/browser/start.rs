@@ -124,7 +124,7 @@ impl Browser {
     /// A sheet lies over the page (Passwords, History, ...). The start page stays
     /// under it like any tab's page, but takes no pointer or keys.
     fn start_sheet_open(&self) -> bool {
-        self.passwords.is_open() || self.any_list_sheet_open()
+        self.any_list_sheet_open()
     }
 
     /// The active tab's web view is the one hidden under (or instead of) the native page: its
