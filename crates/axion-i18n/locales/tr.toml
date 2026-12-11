@@ -238,15 +238,11 @@
 
 # crates/axion-app/src/downloads.rs
 "Bookmark files" = "Yer imi dosyaları"
-"Cancelled · {host}" = "İptal edildi · {host}"
 "Download Folder" = "İndirme Klasörü"
 "Earlier" = "Daha Önce"
 "Extension packages" = "Uzantı paketleri"
-"Failed · {host}" = "Başarısız · {host}"
 "Images" = "Resimler"
 "Images and videos" = "Resimler ve videolar"
-"Moved or deleted · {host}" = "Taşındı veya silindi · {host}"
-"Paused · {amount}" = "Duraklatıldı · {amount}"
 "Playlist Folder" = "Playlist Klasörü"
 "WireGuard configs" = "WireGuard yapılandırmaları"
 "{n} bytes" = "{n} bayt"
@@ -1388,7 +1384,6 @@
 "Add Page to Playlist" = "Sayfayı Playlist'e Ekle"
 "Cancel Download" = "İndirmeyi İptal Et"
 "Captions" = "Altyazılar"
-"Copy Download Link" = "İndirme Bağlantısını Kopyala"
 "Customize Toolbar…" = "Araç Çubuğunu Özelleştir…"
 "Delete from History" = "Geçmişten Sil"
 "Details…" = "Ayrıntılar…"
@@ -1465,8 +1460,6 @@
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "{count} geçmiş girdisi silinsin mi?"
-"Remove {count} downloads from the list?" = "{count} indirme listeden kaldırılsın mı?"
-"The downloaded files stay on your computer." = "İndirilen dosyalar bilgisayarınızda kalır."
 "This cannot be undone." = "Bu işlem geri alınamaz."
 
 # crates/axion-app/src/dropdown.rs

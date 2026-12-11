@@ -119,14 +119,10 @@
 "Unpin Current Tab" = "Aktuellen Tab loslösen"
 
 # crates/axion-app/src/downloads.rs
-"Cancelled · {host}" = "Abgebrochen · {host}"
 "Download Folder" = "Download-Ordner"
 "Earlier" = "Früher"
-"Failed · {host}" = "Fehlgeschlagen · {host}"
 "Images" = "Bilder"
 "Images and videos" = "Bilder und Videos"
-"Moved or deleted · {host}" = "Verschoben oder gelöscht · {host}"
-"Paused · {amount}" = "Pausiert · {amount}"
 "Playlist Folder" = "Playlist-Ordner"
 "{received} of {total}" = "{received} von {total}"
 
@@ -1456,7 +1452,6 @@
 "Add Page to Playlist" = "Seite zur Playlist hinzufügen"
 "Lock Passwords" = "Passwörter sperren"
 "Delete from History" = "Aus dem Verlauf löschen"
-"Copy Download Link" = "Download-Link kopieren"
 "Resume" = "Fortsetzen"
 "Cancel Download" = "Download abbrechen"
 "Remove from List" = "Aus der Liste entfernen"
@@ -1515,8 +1510,6 @@
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "{count} Verlaufseinträge löschen?"
-"Remove {count} downloads from the list?" = "{count} Downloads aus der Liste entfernen?"
-"The downloaded files stay on your computer." = "Die heruntergeladenen Dateien bleiben auf deinem Computer."
 "This cannot be undone." = "Das kann nicht rückgängig gemacht werden."
 
 # crates/axion-app/src/dropdown.rs
@@ -1870,6 +1863,23 @@
 "New Tab Group with This Tab" = "Neue Tabgruppe mit diesem Tab"
 "Not Secure" = "Nicht sicher"
 "Search or enter website name" = "Website-Namen suchen oder eingeben"
+
+# crates/axion-app/src/browser/screens/downloads.rs
+"Clear" = "Leeren"
+"Copy Address" = "Adresse kopieren"
+"Could not move the file to the Trash" = "Die Datei konnte nicht in den Papierkorb gelegt werden"
+"Delete File" = "Datei löschen"
+"Move to Trash?" = "In den Papierkorb?"
+
+# crates/axion-app/src/downloads.rs
+"Cancelled" = "Abgebrochen"
+"Done, {size}" = "Fertig, {size}"
+"Failed" = "Fehlgeschlagen"
+"Moved or deleted" = "Verschoben oder gelöscht"
+"Paused — {amount}" = "Angehalten — {amount}"
+"{n} h left" = "noch {n} h"
+"{n} min left" = "noch {n} min"
+"{n} s left" = "noch {n} s"
 
 # crates/axion-app/src/browser/screens/popovers/page_info.rs
 "Site Settings…" = "Website-Einstellungen…"

@@ -112,7 +112,7 @@ impl Browser {
             return;
         }
         // The popups of other overlays give way.
-        self.downloads_popover.close(&mut self.ui);
+        self.close_downloads_popover();
         self.close_popovers();
         // The page starts as large as a popup may get (so what depends on the window lays out
         // fully); it is measured and shrunk to its content from there.

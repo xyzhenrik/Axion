@@ -89,7 +89,7 @@ fn run_popover<M>(
 
     let panel = ui.add_node(key);
     let transition =
-        if liquid && is_glass(ui, anchor) { Transition::MorphFrom(anchor) } else { Transition::Fade };
+        if liquid && on_glass(ui, anchor) { Transition::MorphFrom(anchor) } else { Transition::Fade };
     ui.set_transition(panel, transition);
     {
         let n = ui.node_mut(panel);
@@ -119,6 +119,24 @@ fn run_popover<M>(
     x = x.min(view[0] - margin - size[0]).max(margin);
     y = y.min(view[1] - margin - size[1]).max(margin);
     ui.node_mut(panel).floating = Some([x, y]);
+}
+
+/// Whether `key` is glass or a cell of a glass group (a toolbar button in a capsule): then the
+/// panel grows out of it.
+fn on_glass<M>(ui: &Ui<M>, key: KeyId) -> bool {
+    if is_glass(ui, key) {
+        return true;
+    }
+    let Some(node) = ui.arena.nodes.iter().find(|n| n.key == key) else { return false };
+    let mut p = node.parent;
+    while p != crate::node::NIL {
+        let parent = ui.arena.node(p);
+        if parent.glass.is_some() {
+            return true;
+        }
+        p = parent.parent;
+    }
+    false
 }
 
 /// The glass level of a panel opened here: above anything it is opened from.

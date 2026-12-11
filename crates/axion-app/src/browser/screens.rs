@@ -14,6 +14,7 @@
 //! | separate tab bar, and the compact bar's tabs (`tab_bar::compact`) | `tab_bar.rs` | E2 |
 //! | sidebar (header, tab sets, Saved, account row; slides with `motion.layout`) | `sidebar.rs` | E3 |
 //! | tab overview | `overview.rs` | E4 |
+//! | downloads popover and sheet | `downloads.rs` | E5 |
 //!
 //! An area file has four parts:
 //!
@@ -53,6 +54,7 @@
 //! - **Frames.** The kit builds only when input arrived, an animation runs, a timer is due, the
 //!   theme changed or a `State` changed; an unchanged kit adds no frames.
 
+pub(crate) mod downloads;
 pub(crate) mod overview;
 pub(crate) mod popovers;
 mod sidebar;
@@ -83,6 +85,7 @@ pub(crate) enum Msg {
     TabBar(tab_bar::Msg),
     Sidebar(sidebar::Msg),
     Popover(popovers::Msg),
+    Downloads(downloads::Msg),
     Overview(overview::Msg),
 }
 
@@ -111,6 +114,7 @@ pub(crate) struct View {
     pub sidebar: sidebar::State,
     pub overview: overview::State,
     pub popovers: popovers::State,
+    pub downloads: downloads::State,
     /// `Favicons::generation`: the site icons the screens show changed.
     pub icons: u64,
 }
@@ -128,6 +132,7 @@ impl View {
             sidebar: sidebar::state(b),
             overview: overview::state(b),
             popovers: popovers::state(b),
+            downloads: downloads::state(b),
             icons: b.favicons.generation(),
         }
     }
@@ -142,6 +147,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     overview::view(ui, &mut view.overview, &view.window);
     // After the toolbar: the popovers grow out of its buttons.
     popovers::view(ui, &view.popovers, &view.window);
+    downloads::view(ui, &view.downloads, &view.window);
 }
 
 /// A row placed at `slot` (pt), its children centred vertically: the root of an area that
@@ -302,6 +308,7 @@ impl Browser {
             Msg::Sidebar(m) => self.sidebar_message(m),
             Msg::Overview(m) => self.overview_message(m),
             Msg::Popover(m) => self.popover_message(m),
+            Msg::Downloads(m) => self.downloads_message(m),
         }
     }
 
@@ -687,6 +694,7 @@ mod tests {
                 sidebar: sidebar::State::new(&self.chrome, &self.ui, &self.config),
                 overview: self.overview.clone(),
                 popovers: popovers::State::default(),
+                downloads: downloads::State::default(),
                 icons: 0,
             }
         }

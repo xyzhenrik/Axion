@@ -238,15 +238,11 @@
 
 # crates/axion-app/src/downloads.rs
 "Bookmark files" = "Bladwijzerbestanden"
-"Cancelled · {host}" = "Geannuleerd · {host}"
 "Download Folder" = "Downloadmap"
 "Earlier" = "Eerder"
 "Extension packages" = "Extensiepakketten"
-"Failed · {host}" = "Mislukt · {host}"
 "Images" = "Afbeeldingen"
 "Images and videos" = "Afbeeldingen en video's"
-"Moved or deleted · {host}" = "Verplaatst of verwijderd · {host}"
-"Paused · {amount}" = "Gepauzeerd · {amount}"
 "Playlist Folder" = "Afspeellijstmap"
 "WireGuard configs" = "WireGuard-configuraties"
 "{n} bytes" = "{n} bytes"
@@ -1388,7 +1384,6 @@
 "Add Page to Playlist" = "Pagina toevoegen aan afspeellijst"
 "Cancel Download" = "Download annuleren"
 "Captions" = "Ondertitels"
-"Copy Download Link" = "Downloadlink kopiëren"
 "Customize Toolbar…" = "Werkbalk aanpassen…"
 "Delete from History" = "Uit geschiedenis verwijderen"
 "Details…" = "Details…"
@@ -1465,8 +1460,6 @@
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "{count} geschiedenisitems verwijderen?"
-"Remove {count} downloads from the list?" = "{count} downloads uit de lijst verwijderen?"
-"The downloaded files stay on your computer." = "De gedownloade bestanden blijven op je computer staan."
 "This cannot be undone." = "Dit kan niet ongedaan worden gemaakt."
 
 # crates/axion-app/src/dropdown.rs

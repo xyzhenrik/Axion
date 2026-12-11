@@ -34,8 +34,7 @@ use crate::click_probe;
 use crate::context_menu::ContextMenus;
 use crate::desktop::DesktopTheme;
 use crate::doc_pip::{DocPipOutcome, DocPipWindow};
-use crate::downloads::{self, Downloads, List};
-use crate::downloads_popover::{DownloadsAction, DownloadsPopover};
+use crate::downloads::{self, Downloads};
 use crate::dropdown::Dropdown;
 use crate::extension_popup::ExtensionPopupCard;
 use crate::extensions::Extensions;
@@ -320,7 +319,7 @@ pub struct Browser {
     chip_shown: Option<crate::network::ChipState>,
     /// The file chooser for WireGuard configs.
     conf_chooser: crate::network::ConfChooser,
-    downloads_popover: DownloadsPopover,
+    downloads_ui: screens::downloads::DownloadsUi,
     /// Chrome extensions: the installed list, and the popover of the toolbar's puzzle piece.
     extensions: Extensions,
     /// The open extension popup (its own off-screen view) and the card it is drawn in.
@@ -380,8 +379,6 @@ pub struct Browser {
     /// Starts drags of a tab's link into other apps (see `platform::dragout`); `None` before it
     /// was connected or where the display server does not allow it.
     drag_out: Option<DragOut>,
-    /// A held press on a finished download's row (the file, where): moving makes it a drag.
-    file_press: Option<(PathBuf, Vec2)>,
     /// How often connecting `drag_out` was tried, and when last.
     drag_out_tries: u8,
     drag_out_tried_at: Option<Instant>,
@@ -455,7 +452,6 @@ pub struct Browser {
     list_generation: u64,
     /// Whether the answer to the newest load keeps the scroll position.
     list_keep_scroll: bool,
-    downloads_sheet: crate::list_sheet::ListSheet,
     /// The History sheet's clear button was clicked once (the second click clears).
     history_confirm: bool,
     /// What the open registry menu is about (see `context_registry`).
@@ -998,7 +994,6 @@ impl Browser {
             Menu::build(&mut ui, chrome.sidebar_menu_plane(), ACCOUNT_MENU_BASE, Placement::Above);
         let circuit_popover = CircuitPopover::build(&mut ui, chrome.bar_node());
         let reading = reading::ReadingUi::build(&profile, &config);
-        let downloads_popover = DownloadsPopover::build(&mut ui, chrome.bar_node());
         // The popup's card first: the extensions list is drawn above it.
         let ext_popup_card = ExtensionPopupCard::build(&mut ui, chrome.bar_node());
         let permissions = permissions::PermissionsUi::build(&mut ui, chrome.bar_node(), store.as_ref());
@@ -1021,8 +1016,6 @@ impl Browser {
         let passwords = Passwords::build(&mut ui, chrome.bar_node(), &vault_path, device_key, &account_name);
         let history_sheet =
             crate::list_sheet::ListSheet::build(&mut ui, crate::list_sheet::SheetKind::History);
-        let downloads_sheet =
-            crate::list_sheet::ListSheet::build(&mut ui, crate::list_sheet::SheetKind::Downloads);
         let lock = PrivateLock::new();
         let mut favicons = Favicons::new(device.clone(), queue.clone(), Some(profile.join("favicons")));
         favicons.set_dark(dark);
@@ -1132,7 +1125,7 @@ impl Browser {
             chip_shown: None,
             conf_chooser: crate::network::ConfChooser::default(),
             reading,
-            downloads_popover,
+            downloads_ui: Default::default(),
             extensions,
             ext_popup: None,
             ext_popup_card,
@@ -1168,7 +1161,6 @@ impl Browser {
             palette,
             file_drop: FileDrop::default(),
             drag_out: None,
-            file_press: None,
             drag_out_tries: 0,
             drag_out_tried_at: None,
             pointer_probe: None,
@@ -1217,7 +1209,6 @@ impl Browser {
             completion_wanted: None,
             list_generation: 0,
             list_keep_scroll: false,
-            downloads_sheet,
             history_confirm: false,
             menu_target: None,
             config_dirty_since: migrated.then(Instant::now),
@@ -2038,7 +2029,7 @@ impl Browser {
         }
         self.close_popover(PopoverKind::PageMenu);
         self.close_popover(PopoverKind::Shields);
-        self.downloads_popover.close(&mut self.ui);
+        self.close_downloads_popover();
         self.close_popover(PopoverKind::Extensions);
         // The actions below the list must fit in the menu.
         let shown = MAX_ITEMS - 3;
@@ -3512,9 +3503,6 @@ impl Browser {
     /// Re-filters the open sidebar list when its search field changed. Call every frame.
     fn poll_panel_search(&mut self) {
         let Some((panel, _)) = self.panel else { return };
-        if panel == Panel::Downloads {
-            return;
-        }
         let text = self.ui.field_text(self.chrome.panel_search_field()).unwrap_or_default();
         if text.trim() != self.panel_query {
             self.show_panel_with(panel, false);
@@ -3524,11 +3512,8 @@ impl Browser {
     /// Shows a sidebar panel; `keep_scroll` after a change in it (an entry deleted).
     fn show_panel_with(&mut self, panel: Panel, keep_scroll: bool) {
         let Some(store) = &self.store else { return };
-        let query = if panel == Panel::Downloads {
-            String::new()
-        } else {
-            self.ui.field_text(self.chrome.panel_search_field()).unwrap_or_default().trim().to_owned()
-        };
+        let query =
+            self.ui.field_text(self.chrome.panel_search_field()).unwrap_or_default().trim().to_owned();
         let bookmarks = if query.is_empty() {
             store.bookmarks()
         } else {
@@ -3566,25 +3551,20 @@ impl Browser {
             }
             // Reading list entries arrive with Phase 6.
             Panel::ReadingList => Vec::new(),
-            Panel::Downloads => {
-                self.downloads.items(List::Panel, Some(store), &self.config, unix_now(), usize::MAX)
-            }
         };
         let title = match panel {
             Panel::Bookmarks => tr("Bookmarks"),
             Panel::History => tr("History"),
             Panel::ReadingList => tr("Reading List"),
-            Panel::Downloads => tr("Downloads"),
         };
         self.panel_urls = items.iter().map(|i| i.url.clone()).collect();
         let clear = match panel {
             Panel::History => (!items.is_empty() && query.is_empty()).then_some(tr(CLEAR_HISTORY)),
-            Panel::Downloads => self.downloads.has_finished().then_some(tr("Clear List")),
             _ => None,
         };
         self.panel = Some((panel, false));
         self.panel_query = query.clone();
-        self.chrome.set_panel_searchable(&mut self.ui, panel != Panel::Downloads);
+        self.chrome.set_panel_searchable(&mut self.ui, true);
         self.chrome.set_panel_empty_text(if query.is_empty() {
             tr("Nothing here yet").into()
         } else {
@@ -3599,11 +3579,6 @@ impl Browser {
 
     /// The History panel's clear button: the first click asks, the second clears.
     fn clear_panel(&mut self) {
-        if let Some((Panel::Downloads, _)) = self.panel {
-            Downloads::clear_list(self.store.as_ref());
-            self.show_panel_with(Panel::Downloads, true);
-            return;
-        }
         let Some((Panel::History, confirming)) = self.panel else { return };
         if !confirming {
             self.panel = Some((Panel::History, true));
@@ -3620,11 +3595,6 @@ impl Browser {
 
     fn delete_panel_item(&mut self, index: usize) {
         let Some((panel, _)) = self.panel else { return };
-        if panel == Panel::Downloads {
-            self.downloads.remove_row(index, self.store.as_ref());
-            self.show_panel_with(panel, true);
-            return;
-        }
         let (Some(store), Some(url)) = (&self.store, self.panel_urls.get(index)) else { return };
         if let Err(e) = store.delete_history_url(url) {
             tracing::error!("deleting a history entry failed: {e}");
@@ -3910,7 +3880,7 @@ impl Browser {
         self.account_menu.close(&mut self.ui);
         self.close_popover(PopoverKind::Shields);
         self.close_popovers();
-        self.downloads_popover.close(&mut self.ui);
+        self.close_downloads_popover();
         self.close_popover(PopoverKind::Extensions);
         self.permissions.capture.close(&mut self.ui);
         self.end_address_editing();
@@ -3921,11 +3891,10 @@ impl Browser {
         if self.passwords.is_open() {
             self.close_passwords();
         }
-        for kind in [crate::list_sheet::SheetKind::History, crate::list_sheet::SheetKind::Downloads] {
-            if self.sheet(kind).is_open() {
-                self.close_list_sheet(kind);
-            }
+        if self.history_sheet.is_open() {
+            self.close_list_sheet(crate::list_sheet::SheetKind::History);
         }
+        self.downloads_ui.sheet = false;
     }
 
     // ---- moving tabs ----
@@ -4174,11 +4143,6 @@ impl Browser {
                         self.list_sheet_click(crate::list_sheet::SheetKind::History, click);
                     }
                 }
-                UiEvent::Clicked { action, .. } if self.downloads_sheet.owns_action(action) => {
-                    if let Some(click) = self.downloads_sheet.click(&self.ui, action, self.pointer) {
-                        self.list_sheet_click(crate::list_sheet::SheetKind::Downloads, click);
-                    }
-                }
                 event if self.passwords.wants(&event) => {
                     let (ui, config, clipboard) = (&mut self.ui, &mut self.config, &mut self.clipboard);
                     let outcome = self.passwords.event(ui, config, clipboard, self.pointer, event);
@@ -4235,7 +4199,7 @@ impl Browser {
                 }
                 UiEvent::Submitted { node, .. } if node == self.chrome.panel_search_field() => {
                     // Enter opens the first match.
-                    if self.panel.is_some_and(|(p, _)| p != Panel::Downloads)
+                    if self.panel.is_some()
                         && let Some(url) = self.panel_urls.first().cloned()
                     {
                         self.navigate_to(url);
@@ -4383,19 +4347,6 @@ impl Browser {
                         self.menu_action(click.action);
                     }
                 }
-                UiEvent::Clicked { action, .. } if self.downloads_popover.action(action).is_some() => {
-                    match self.downloads_popover.action(action) {
-                        Some(DownloadsAction::Open(i)) => self.downloads.open_row(List::Popover, i),
-                        Some(DownloadsAction::Button(i, k)) => {
-                            self.downloads.row_button(List::Popover, i, k, &mut self.engine);
-                        }
-                        Some(DownloadsAction::ShowAll) => {
-                            self.downloads_popover.close(&mut self.ui);
-                            self.show_all_downloads();
-                        }
-                        None => {}
-                    }
-                }
                 UiEvent::Clicked { action, .. }
                     if self.permissions.prompt.is_picker()
                         && self.permissions.prompt.picker_click(&mut self.ui, action) => {}
@@ -4444,9 +4395,7 @@ impl Browser {
                     }
                     Some(ChromeAction::ClearPanel) => self.clear_panel(),
                     Some(ChromeAction::DeletePanelItem(i)) => self.delete_panel_item(i),
-                    Some(ChromeAction::Downloads) => {
-                        self.show_list(crate::list_sheet::SheetKind::Downloads);
-                    }
+                    Some(ChromeAction::Downloads) => self.show_all_downloads(),
                     Some(ChromeAction::Playlist) => {
                         if self.playlist_open() {
                             self.close_playlist();
@@ -4454,15 +4403,8 @@ impl Browser {
                             self.open_playlist();
                         }
                     }
-                    Some(ChromeAction::PanelButton(i, k)) => {
-                        self.downloads.row_button(List::Panel, i, k, &mut self.engine);
-                        self.show_panel_with(Panel::Downloads, true);
-                    }
-                    Some(ChromeAction::OpenPanelItem(i))
-                        if self.panel.is_some_and(|(p, _)| p == Panel::Downloads) =>
-                    {
-                        self.downloads.open_row(List::Panel, i);
-                    }
+                    // Only the old Downloads panel had row buttons.
+                    Some(ChromeAction::PanelButton(..)) => {}
                     Some(ChromeAction::OpenPanelItem(i)) => {
                         if let Some(url) = self.panel_urls.get(i).cloned() {
                             self.navigate_to(url);
@@ -5421,19 +5363,10 @@ impl Browser {
     }
 
     /// Downloads: the toolbar indicator, the open list, and background results (cache size,
-    /// chosen folder).
-    fn downloads_pump(&mut self, changed: bool) {
+    /// chosen folder, files sent to the trash).
+    fn downloads_pump(&mut self, _changed: bool) {
         let (shown, progress) = self.downloads.indicator();
         self.toolbar_ui.downloads = shown.then_some(progress);
-        if changed && self.panel.is_some_and(|(p, _)| p == Panel::Downloads) {
-            self.show_panel_with(Panel::Downloads, true);
-        }
-        if changed && self.downloads_popover.is_open() {
-            self.open_downloads_popover();
-        }
-        if changed {
-            self.refresh_sheet(crate::list_sheet::SheetKind::Downloads, true);
-        }
         for event in self.downloads.poll() {
             match event {
                 downloads::Event::CacheSize(size) => self.settings.set_cache_size(Some(size)),
@@ -5445,9 +5378,15 @@ impl Browser {
                     self.config.playlist.directory = downloads::short_path(&folder);
                     self.settings_outcome(Outcome::Changed);
                 }
+                downloads::Event::Trashed { id, ok } => {
+                    self.download_trashed(id, ok);
+                    continue;
+                }
             }
             self.refresh_settings();
         }
+        // The open popover or sheet follows (it reads the list only when it changed).
+        self.refresh_download_rows();
     }
 
     /// Copies the active page's address and says so in a toast out of the share button.
@@ -5494,7 +5433,7 @@ impl Browser {
             || self.popover_open(PopoverKind::Shields)
             || self.circuit_popover.is_open()
             || self.any_popover_open()
-            || self.downloads_popover.is_open()
+            || self.downloads_ui.popover
             || self.popover_open(PopoverKind::Extensions)
             || self.ext_popup_open()
             || self.permissions.prompt.is_open()
@@ -5653,7 +5592,7 @@ impl Browser {
             Event::StoreReady => {
                 // The question comes up under the extensions button, whatever else was open.
                 self.close_popover(PopoverKind::Shields);
-                self.downloads_popover.close(&mut self.ui);
+                self.close_downloads_popover();
                 self.close_popover(PopoverKind::PageMenu);
                 self.extensions_confirm_remove = false;
                 self.open_popover(PopoverKind::Extensions);
@@ -5698,7 +5637,7 @@ impl Browser {
                     self.extensions_details = Some(id);
                     self.extensions_confirm_remove = false;
                     self.close_popover(PopoverKind::Shields);
-                    self.downloads_popover.close(&mut self.ui);
+                    self.close_downloads_popover();
                     self.close_popover(PopoverKind::PageMenu);
                     self.open_popover(PopoverKind::Extensions);
                 }
@@ -5729,38 +5668,6 @@ impl Browser {
         for view in views {
             self.web_store_configure(view);
         }
-    }
-
-    fn toggle_downloads_popover(&mut self) {
-        if self.downloads_popover.is_open() {
-            self.downloads_popover.close(&mut self.ui);
-        } else {
-            self.close_popover(PopoverKind::Shields);
-            self.close_popover(PopoverKind::Extensions);
-            self.close_popover(PopoverKind::PageMenu);
-            self.open_downloads_popover();
-        }
-    }
-
-    /// Opens the downloads popover, or refreshes it.
-    fn open_downloads_popover(&mut self) {
-        let limit = crate::downloads_popover::ROWS;
-        let items = self.downloads.items(List::Popover, self.store.as_ref(), &self.config, unix_now(), limit);
-        let anchor = self.toolbar_frame("downloads");
-        let width = self.logical_size().x;
-        self.downloads_popover.open(&mut self.ui, anchor, width, &items, &self.favicons);
-    }
-
-    /// The full Downloads list in the sidebar (opening the sidebar if needed).
-    fn show_all_downloads(&mut self) {
-        if self.config.general.list_sheets {
-            self.show_list(crate::list_sheet::SheetKind::Downloads);
-            return;
-        }
-        if !self.chrome.sidebar_open() {
-            self.run(Action::ToggleSidebar);
-        }
-        self.show_panel(Panel::Downloads);
     }
 
     // ---- updates ----
@@ -6521,8 +6428,6 @@ impl Browser {
                     // The start page's top sites flipped a page.
                 } else if self.history_sheet.is_open() {
                     self.history_sheet.scroll_by(&mut self.ui, &self.favicons, delta.y);
-                } else if self.downloads_sheet.is_open() {
-                    self.downloads_sheet.scroll_by(&mut self.ui, &self.favicons, delta.y);
                 } else if self.passwords.is_open() {
                     self.passwords.scroll_by(&mut self.ui, delta.y);
                 } else if self.settings.is_open() {
@@ -6586,9 +6491,6 @@ impl Browser {
             if p.x < -margin || p.y < -margin || p.x > window.x + margin || p.y > window.y + margin {
                 self.drag_tab_out();
             }
-            return;
-        }
-        if self.drag_file_out(p) {
             return;
         }
         // A tab bar tab dragged out of the window becomes a system drag.
@@ -6823,7 +6725,6 @@ impl Browser {
         let events = self.ui.end_interaction();
         self.pointer_captured_by_ui = false;
         self.tab_drag.release_press();
-        self.file_press = None;
         self.handle_ui_events(events);
     }
 
@@ -6937,14 +6838,6 @@ impl Browser {
         {
             return;
         }
-        if pressed
-            && self.downloads_popover.is_open()
-            && !self.downloads_popover.contains(&self.ui, p)
-            && !self.toolbar_frame("downloads").contains(p)
-        {
-            self.downloads_popover.close(&mut self.ui);
-            return;
-        }
         if pressed && self.permissions_press(p) {
             return;
         }
@@ -6992,7 +6885,6 @@ impl Browser {
                 {
                     self.tab_drag.press(item, p);
                 }
-                self.press_download_row(p);
                 if consumed {
                     return;
                 }
@@ -7007,7 +6899,6 @@ impl Browser {
                 return;
             } else {
                 self.tab_drag.release_press();
-                self.file_press = None;
                 let captured = std::mem::take(&mut self.pointer_captured_by_ui);
                 let (_, events) = self.ui.handle(UiInput::PointerUp);
                 self.handle_ui_events(events);
@@ -7115,15 +7006,12 @@ impl Browser {
             && !self.context_menus.is_open()
             && input::key(event) == Some(Key::Named("Escape".into()))
         {
-            for kind in [crate::list_sheet::SheetKind::History, crate::list_sheet::SheetKind::Downloads] {
-                if self.sheet(kind).is_open() {
-                    // Escape leaves selection mode first, then closes the sheet.
-                    if self.sheet(kind).is_selecting() {
-                        self.end_sheet_selection(kind);
-                    } else {
-                        self.close_list_sheet(kind);
-                    }
-                }
+            let kind = crate::list_sheet::SheetKind::History;
+            // Escape leaves selection mode first, then closes the sheet.
+            if self.sheet(kind).is_selecting() {
+                self.end_sheet_selection(kind);
+            } else {
+                self.close_list_sheet(kind);
             }
             return false;
         }
@@ -7246,11 +7134,7 @@ impl Browser {
             self.close_popover(PopoverKind::Extensions);
             return false;
         }
-        if pressed
-            && self.downloads_popover.is_open()
-            && input::key(event) == Some(Key::Named("Escape".into()))
-        {
-            self.downloads_popover.close(&mut self.ui);
+        if pressed && input::key(event) == Some(Key::Named("Escape".into())) && self.downloads_escape() {
             return false;
         }
         if pressed && input::key(event) == Some(Key::Named("Escape".into())) && self.permissions_escape() {
@@ -7647,9 +7531,8 @@ impl Browser {
                 // Test aid: load "navigate:URL" in the shown tab (after "private": a private one).
                 url if url.starts_with("navigate:") => self.navigate_to(url["navigate:".len()..].to_owned()),
                 "history" => self.show_list(crate::list_sheet::SheetKind::History),
-                "downloads" => self.show_list(crate::list_sheet::SheetKind::Downloads),
+                "downloads" | "downloads-panel" => self.show_all_downloads(),
                 "history-panel" => self.show_panel(Panel::History),
-                "downloads-panel" => self.show_panel(Panel::Downloads),
                 "seed-lists" if std::env::var_os("AXION_PROFILE_DIR").is_some() => self.seed_lists_for_test(),
                 // Test aids for the list sheets: "seed-history:N" adds N history rows over 90 days
                 // (needs AXION_PROFILE_DIR), "sheet-scroll:PX" scrolls the open sheet, "sheet-stats"
@@ -7685,6 +7568,11 @@ impl Browser {
                     self.click_action_for_test(&id["context-action:".len()..], true);
                 }
                 "downloads-popover" => self.toggle_downloads_popover(),
+                // Capture aids for the downloads list (`browser/screens/downloads.rs`).
+                n if n.starts_with("seed-downloads") && std::env::var_os("AXION_PROFILE_DIR").is_some() => {
+                    self.seed_downloads_for_test(n.strip_prefix("seed-downloads:").unwrap_or("0"));
+                }
+                "downloads-confirm" => self.confirm_first_download_for_test(),
                 // Capture aids: the extensions popover, and the details of the first extension.
                 "extensions-popover" => self.toggle_extensions_popover(),
                 // Test aids: the first extension's popup, a real pointer click or typing in it.
@@ -9121,7 +9009,6 @@ enum Panel {
     Bookmarks,
     History,
     ReadingList,
-    Downloads,
 }
 
 /// Signals that `--capture` finished (not an error for the user).
@@ -9487,8 +9374,6 @@ mod tests {
                 crate::eye::owns(id),
                 id.0 >= crate::action_ids::HISTORY_SHEET
                     && id.0 < crate::action_ids::HISTORY_SHEET + crate::list_sheet::SPAN,
-                id.0 >= crate::action_ids::DOWNLOADS_SHEET
-                    && id.0 < crate::action_ids::DOWNLOADS_SHEET + crate::list_sheet::SPAN,
                 (ACCOUNT_MENU_BASE..ACCOUNT_MENU_BASE + MAX_ITEMS as u32).contains(&id.0),
                 crate::playlist_page::PageAction::owns(id),
                 (crate::playlist_page::MENU_BASE..crate::playlist_page::MENU_BASE + 2 * MAX_ITEMS as u32)

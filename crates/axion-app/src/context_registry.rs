@@ -15,7 +15,6 @@ use axion_compositor::Icon;
 use axion_config::{Action, Keymap};
 use axion_i18n::{tr, tr_fmt};
 
-use crate::downloads::{RowFacts, RowState};
 use crate::menu::{MenuAction, MenuItem};
 use crate::player::Control;
 
@@ -24,7 +23,6 @@ use crate::player::Control;
 pub enum ListKind {
     Bookmarks,
     History,
-    Downloads,
 }
 
 /// The sidebar's entries of the "Saved" section.
@@ -111,13 +109,6 @@ pub enum Verb {
     Select,
     /// Deletes the rows selected in the sheet.
     DeleteSelected,
-    /// A download's file.
-    OpenFile,
-    ShowInFolder,
-    Pause,
-    Resume,
-    Cancel,
-    RemoveFromList,
     /// Clears the list of the target (History: asks first in its sheet; Downloads: the finished).
     ClearList,
     OpenDownloadsFolder,
@@ -171,8 +162,6 @@ pub struct Facts {
     pub private_ok: bool,
     /// The bookmarks and history database is open.
     pub has_store: bool,
-    /// A download row's state.
-    pub download: Option<RowFacts>,
     /// The row is in a sheet (the sheets select rows; the sidebar lists do not).
     pub in_sheet: bool,
     /// The row is selected, and how many rows are selected in its sheet.
@@ -357,7 +346,6 @@ fn row_items(list: ListKind, facts: &Facts) -> Vec<MenuItem> {
             );
             items
         }
-        ListKind::Downloads => download_items(facts.download.as_ref()),
     }
 }
 
@@ -378,35 +366,6 @@ fn selection_items(list: ListKind, facts: &Facts) -> Vec<MenuItem> {
         items.push(row(Icon::Trash, &label, Verb::DeleteSelected).destructive());
     }
     items
-}
-
-fn download_items(download: Option<&RowFacts>) -> Vec<MenuItem> {
-    let Some(download) = download else { return Vec::new() };
-    let copy = row(Icon::Copy, tr("Copy Download Link"), Verb::CopyLink);
-    match download.state {
-        RowState::Running => vec![
-            row(Icon::Pause, tr("Pause"), Verb::Pause),
-            copy,
-            row(Icon::Stop, tr("Cancel Download"), Verb::Cancel).separated().destructive(),
-        ],
-        RowState::Paused => vec![
-            row(Icon::Play, tr("Resume"), Verb::Resume),
-            copy,
-            row(Icon::Stop, tr("Cancel Download"), Verb::Cancel).separated().destructive(),
-        ],
-        RowState::Finished { file_exists: true } => vec![
-            row(Icon::File, tr("Open"), Verb::OpenFile),
-            row(Icon::Folder, tr("Show in Folder"), Verb::ShowInFolder),
-            copy.separated(),
-            row(Icon::Close, tr("Remove from List"), Verb::RemoveFromList).separated().destructive(),
-        ],
-        RowState::Finished { file_exists: false } | RowState::Failed => {
-            vec![
-                copy,
-                row(Icon::Close, tr("Remove from List"), Verb::RemoveFromList).separated().destructive(),
-            ]
-        }
-    }
 }
 
 fn toolbar_items(button: ToolbarButton, facts: &Facts) -> Vec<MenuItem> {
@@ -585,43 +544,6 @@ mod tests {
         assert!(no_page.iter().all(|i| i.label != "Copy URL"));
     }
 
-    fn finished(file_exists: bool) -> Facts {
-        Facts {
-            download: Some(RowFacts {
-                state: RowState::Finished { file_exists },
-                url: "https://x/a.zip".into(),
-            }),
-            ..Facts::default()
-        }
-    }
-
-    fn download_row() -> Target {
-        Target::Row { list: ListKind::Downloads, index: 0, url: String::new() }
-    }
-
-    #[test]
-    fn a_finished_download_offers_its_file_and_its_folder() {
-        assert_eq!(
-            labels(&download_row(), &finished(true)),
-            ["Open", "Show in Folder", "Copy Download Link", "Remove from List"]
-        );
-        assert_eq!(labels(&download_row(), &finished(false)), ["Copy Download Link", "Remove from List"]);
-    }
-
-    #[test]
-    fn a_running_download_can_be_paused_and_cancelled() {
-        let facts = Facts {
-            download: Some(RowFacts { state: RowState::Running, url: String::new() }),
-            ..Facts::default()
-        };
-        assert_eq!(labels(&download_row(), &facts), ["Pause", "Copy Download Link", "Cancel Download"]);
-        let paused = Facts {
-            download: Some(RowFacts { state: RowState::Paused, url: String::new() }),
-            ..Facts::default()
-        };
-        assert_eq!(labels(&download_row(), &paused)[0], "Resume");
-    }
-
     /// Rows of a sheet offer to select them; the delete entry names the count and is red.
     #[test]
     fn sheet_rows_offer_selection() {
@@ -640,11 +562,8 @@ mod tests {
         let labels: Vec<&str> = menu.iter().map(|i| i.label.as_str()).collect();
         assert_eq!(&labels[labels.len() - 2..], ["Deselect", "Delete 3 Selected"]);
         assert!(menu.last().is_some_and(|i| i.destructive));
-        // A download row gets them too; a bookmark never.
-        let download = Target::Row { list: ListKind::Downloads, index: 0, url: String::new() };
-        assert!(!selection_items(ListKind::Downloads, &facts).is_empty());
+        // A bookmark never.
         assert!(selection_items(ListKind::Bookmarks, &facts).is_empty());
-        let _ = download;
     }
 
     #[test]
@@ -667,25 +586,11 @@ mod tests {
             Target::Sidebar(SidebarEntry::Downloads),
             Target::Row { list: ListKind::History, index: 0, url: String::new() },
             Target::Row { list: ListKind::Bookmarks, index: 0, url: String::new() },
-            download_row(),
             Target::Extension(0),
             Target::Tile { url: String::new(), pinned: false },
         ];
-        let destructive = [
-            Verb::Delete,
-            Verb::Cancel,
-            Verb::RemoveFromList,
-            Verb::ClearList,
-            Verb::ExtensionRemove,
-            Verb::RemoveTile,
-        ];
-        let facts = Facts {
-            has_store: true,
-            downloads_finished: true,
-            private_ok: true,
-            download: Some(RowFacts { state: RowState::Finished { file_exists: true }, url: String::new() }),
-            ..Facts::default()
-        };
+        let destructive = [Verb::Delete, Verb::ClearList, Verb::ExtensionRemove, Verb::RemoveTile];
+        let facts = Facts { has_store: true, downloads_finished: true, private_ok: true, ..Facts::default() };
         for target in &targets {
             for item in items(target, &facts, &Keymap::default()) {
                 let MenuAction::Context(verb) = item.action else { panic!("{target:?}: not a context row") };

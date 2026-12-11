@@ -648,6 +648,30 @@ tokens! {
 }
 
 tokens! {
+    /// The downloads popover and the Downloads sheet (spec §4.6).
+    DownloadList {
+        /// The popover's width and how many downloads it lists (newest first).
+        popover_width: f32 = 340.0,
+        popover_rows: u32 = 6,
+        row_height: f32 = 52.0,
+        /// The file kind's glyph at a row's start.
+        icon_size: f32 = 32.0,
+        /// The accent capsule under a running download's name.
+        progress_height: f32 = 3.0,
+        /// Between the name, the progress capsule and the status line.
+        line_gap: f32 = 2.0,
+        /// The hover actions (plain glyph buttons) and their glyphs.
+        action_size: f32 = 24.0,
+        action_glyph: f32 = 14.0,
+        /// The sheet's size (at most the window less `controls.sheet.inset` around it).
+        sheet_width: f32 = 560.0,
+        sheet_height: f32 = 560.0,
+        /// The day headings of the sheet's list.
+        section_gap: f32 = 10.0,
+    }
+}
+
+tokens! {
     /// Scroll views: overlay scrollbars, the rubber band and the hard edge (spec §1.4).
     Scroll {
         scrollbar_width: f32 = 7.0,
@@ -846,6 +870,7 @@ tokens! {
         sidebar: SidebarRows = SidebarRows::default(),
         form: Form = Form::default(),
         list: List = List::default(),
+        downloads: DownloadList = DownloadList::default(),
         scroll: Scroll = Scroll::default(),
         picker: Picker = Picker::default(),
         split: Split = Split::default(),

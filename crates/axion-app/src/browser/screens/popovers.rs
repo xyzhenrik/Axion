@@ -393,6 +393,7 @@ impl Browser {
         }
         // The old UI's page menus and the account menu give way.
         self.account_menu.close(&mut self.ui);
+        self.close_downloads_popover();
         self.popovers.open = Some(kind);
         self.kit.invalidate();
         self.idle_redraw_at = None;

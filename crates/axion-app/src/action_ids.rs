@@ -12,8 +12,6 @@ use axion_ui::ActionId;
 
 /// The History sheet: [`crate::list_sheet::SPAN`] ids.
 pub const HISTORY_SHEET: u32 = 90_000;
-/// The Downloads sheet.
-pub const DOWNLOADS_SHEET: u32 = 94_000;
 /// The password eyes.
 pub const EYES: u32 = 52_000;
 
@@ -75,7 +73,6 @@ pub const RANGES: &[Block] = &[
     block("chrome tab mute", 60_000, 62_000),
     block("group sheet", 70_000, 71_000),
     block("history sheet", HISTORY_SHEET, HISTORY_SHEET + crate::list_sheet::SPAN),
-    block("downloads sheet", DOWNLOADS_SHEET, DOWNLOADS_SHEET + crate::list_sheet::SPAN),
     block("chrome tab group chips", 100_000, 200_000),
 ];
 
