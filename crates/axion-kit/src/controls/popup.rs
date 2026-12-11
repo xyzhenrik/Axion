@@ -110,7 +110,7 @@ impl<M> Widget<M> for Popup<'_> {
         }
         style.flex_shrink = 0.0;
         style.flex_direction = taffy::FlexDirection::Row;
-        style.align_items = taffy::AlignItems::CENTER.into();
+        style.align_items = taffy::AlignItems::CENTER;
         style.padding.left = LengthPercentage::length(pad);
         style.padding.right = LengthPercentage::length(pad);
         style.gap.width = LengthPercentage::length(gap);
@@ -139,7 +139,8 @@ impl<M> Widget<M> for Popup<'_> {
             // Type-select without opening.
             let now = ui.time();
             if !response.events.text.is_empty() && !open {
-                let mut len = if now - slots[TS_TIME] < TYPE_SELECT_PAUSE { slots[TS_LEN] as usize } else { 0 };
+                let mut len =
+                    if now - slots[TS_TIME] < TYPE_SELECT_PAUSE { slots[TS_LEN] as usize } else { 0 };
                 for c in response.events.text.chars().filter(|c| !c.is_control()) {
                     if len == 0 && c.is_whitespace() {
                         continue;
@@ -181,7 +182,13 @@ impl<M> Widget<M> for Popup<'_> {
             Builder::new(
                 ui,
                 label,
-                Label { text: range, role: TextRole::Body, color: ColorRole::Label, emphasized: false, align: TextAlign::Start },
+                Label {
+                    text: range,
+                    role: TextRole::Body,
+                    color: ColorRole::Label,
+                    emphasized: false,
+                    align: TextAlign::Start,
+                },
             );
             let chevron = ui.add_node(&"chevron");
             let style = ui.style_mut(chevron);

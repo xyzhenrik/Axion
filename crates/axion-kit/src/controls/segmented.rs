@@ -168,7 +168,6 @@ impl<M> Widget<M> for Segmented<'_> {
 
         // Input: click, drag the selection, arrows.
         let state = interaction(ui, node);
-        let key = response.key;
         let press_point = ui.node_state(node).press_point();
         let old = *self.value;
         let mut dragging = ui.node_state(node).slots[SLOT_DRAGGING] > 0.5;
@@ -237,7 +236,9 @@ impl<M> Widget<M> for Segmented<'_> {
         ui.with_parent(node, |ui| {
             let near = (at.round() as usize).min(count - 1);
             let shown = (self.icons.get(near).copied(), self.labels.get(near).copied());
-            selection(ui, &g, at, dragging, glass, |ui| segment_content(ui, shown.0, shown.1, icon_size, true));
+            selection(ui, &g, at, dragging, glass, |ui| {
+                segment_content(ui, shown.0, shown.1, icon_size, true)
+            });
             dividers(ui, &g, at);
             for i in 0..count {
                 let seg = ui.add_node(&("segment", i as u32));
@@ -262,7 +263,6 @@ impl<M> Widget<M> for Segmented<'_> {
                 ui.with_parent(seg, |ui| segment_content(ui, icon, label, icon_size, selected));
             }
         });
-        let _ = key;
     }
 }
 
@@ -320,7 +320,13 @@ fn selection<M>(
 }
 
 /// A segment's symbol and title.
-fn segment_content<M>(ui: &mut Ui<M>, icon: Option<Icon>, label: Option<&str>, icon_size: f32, selected: bool) {
+fn segment_content<M>(
+    ui: &mut Ui<M>,
+    icon: Option<Icon>,
+    label: Option<&str>,
+    icon_size: f32,
+    selected: bool,
+) {
     if let Some(icon) = icon {
         let n = ui.add_auto_node("icon");
         ui.style_mut(n).size = taffy::Size::from_lengths(icon_size, icon_size);

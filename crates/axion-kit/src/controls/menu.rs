@@ -233,7 +233,6 @@ struct MenuLevel {
 /// A built level, for keyboard handling after the build.
 struct Summary {
     key: KeyId,
-    depth: u8,
     items: Vec<ItemInfo>,
     highlight: i32,
     sub: f32,
@@ -297,7 +296,12 @@ impl<M> Ui<M> {
 
     /// A context menu for `target`: opens where it was right-clicked (call it every frame,
     /// after building `target`).
-    pub fn context_menu(&mut self, key: impl IntoKey, target: &Response, items: impl FnOnce(&mut Menu<'_, M>)) {
+    pub fn context_menu(
+        &mut self,
+        key: impl IntoKey,
+        target: &Response,
+        items: impl FnOnce(&mut Menu<'_, M>),
+    ) {
         let holder = self.holder(&key);
         let mut slots = self.state(holder).map_or([0.0; 4], |s| s.slots);
         if let Some(p) = target.context_click() {
@@ -387,7 +391,9 @@ fn submenu_key(panel: KeyId, index: u32) -> KeyId {
 fn open_child<M>(ui: &Ui<M>, panel: KeyId) -> Option<KeyId> {
     let s = ui.state(panel)?;
     let (highlight, sub) = (s.slots[HIGHLIGHT], s.slots[SUB]);
-    (sub > 0.0 && highlight >= 0.0).then(|| submenu_key(panel, highlight as u32)).filter(|k| ui.state(*k).is_some())
+    (sub > 0.0 && highlight >= 0.0)
+        .then(|| submenu_key(panel, highlight as u32))
+        .filter(|k| ui.state(*k).is_some())
 }
 
 /// Whether `p` is over an open submenu of `panel` (at any depth).
@@ -542,7 +548,6 @@ impl MenuLevel {
         state.slots = [self.highlight as f32, self.sub, self.rows as f32, -1.0];
         let summary = Summary {
             key: self.key,
-            depth: self.depth,
             items: self.items,
             highlight: self.highlight,
             sub: self.sub,
@@ -752,7 +757,8 @@ fn keyboard<M>(ui: &mut Ui<M>, root: &Summary, sink: KeyId, events: &Events) {
     let Some(&active) = levels.last() else { return };
     let parent = levels.len().checked_sub(2).map(|i| levels[i]);
     let now = ui.time();
-    let typing = ui.state(sink).is_some_and(|s| s.slots[TS_LEN] > 0.0 && now - s.slots[TS_TIME] < TYPE_SELECT_PAUSE);
+    let typing =
+        ui.state(sink).is_some_and(|s| s.slots[TS_LEN] > 0.0 && now - s.slots[TS_TIME] < TYPE_SELECT_PAUSE);
     let mut highlight = active.highlight;
     let mut sub = active.sub;
     let mut kb_activate = -1;
@@ -846,7 +852,6 @@ fn keyboard<M>(ui: &mut Ui<M>, root: &Summary, sink: KeyId, events: &Events) {
     {
         s.slots[SUB] = value;
     }
-    let _ = active.depth;
     ui.invalidate();
 }
 
@@ -920,7 +925,17 @@ impl<'u, M> Menu<'u, M> {
         Builder::new(
             self.ui,
             node,
-            MenuItem { lv, index, text, text_w, shortcut: None, check: false, icon: None, toggle: None, submenu: None },
+            MenuItem {
+                lv,
+                index,
+                text,
+                text_w,
+                shortcut: None,
+                check: false,
+                icon: None,
+                toggle: None,
+                submenu: None,
+            },
         )
     }
 
@@ -932,7 +947,17 @@ impl<'u, M> Menu<'u, M> {
         Builder::new(
             self.ui,
             node,
-            MenuItem { lv, index, text, text_w, shortcut: None, check, icon: None, toggle: Some(value), submenu: None },
+            MenuItem {
+                lv,
+                index,
+                text,
+                text_w,
+                shortcut: None,
+                check,
+                icon: None,
+                toggle: Some(value),
+                submenu: None,
+            },
         )
     }
 
@@ -972,7 +997,7 @@ impl<'u, M> Menu<'u, M> {
         let style = self.ui.style_mut(node);
         style.size.height = Dimension::length(m.separator);
         style.flex_shrink = 0.0;
-        style.justify_content = taffy::JustifyContent::CENTER.into();
+        style.justify_content = taffy::JustifyContent::CENTER;
         style.flex_direction = FlexDirection::Column;
         style.padding.left = LengthPercentage::length(m.lead + m.check);
         style.padding.right = LengthPercentage::length(m.trail);
@@ -996,7 +1021,7 @@ impl<'u, M> Menu<'u, M> {
         style.size.height = Dimension::length(m.row);
         style.flex_shrink = 0.0;
         style.flex_direction = FlexDirection::Row;
-        style.align_items = taffy::AlignItems::CENTER.into();
+        style.align_items = taffy::AlignItems::CENTER;
         style.padding.left = LengthPercentage::length(m.lead + m.check);
         let range = self.ui.push_text(text);
         self.ui.with_parent(node, |ui| {
@@ -1095,7 +1120,7 @@ impl<'m, M> Widget<M> for MenuItem<'m, M> {
         let style = ui.style_mut(hl);
         style.flex_grow = 1.0;
         style.flex_direction = FlexDirection::Row;
-        style.align_items = taffy::AlignItems::CENTER.into();
+        style.align_items = taffy::AlignItems::CENTER;
         style.padding.left = LengthPercentage::length(m.lead);
         style.padding.right = LengthPercentage::length(m.trail);
         ui.node_mut(hl).corner = Corner::Radius(m.highlight_radius);
@@ -1126,13 +1151,19 @@ impl<'m, M> Widget<M> for MenuItem<'m, M> {
             Builder::new(
                 ui,
                 label,
-                Label { text: self.text, role: TextRole::Body, color: fg, emphasized: false, align: TextAlign::Start },
+                Label {
+                    text: self.text,
+                    role: TextRole::Body,
+                    color: fg,
+                    emphasized: false,
+                    align: TextAlign::Start,
+                },
             );
             if self.shortcut.is_some() || has_sub {
                 let gap = ui.add_node(&"gap");
                 let style = ui.style_mut(gap);
                 style.flex_grow = 1.0;
-                style.min_size.width = LengthPercentageAuto::length(m.shortcut_gap).into();
+                style.min_size.width = LengthPercentageAuto::length(m.shortcut_gap);
                 width += m.shortcut_gap;
             }
             if let Some((range, w)) = self.shortcut {
@@ -1140,7 +1171,13 @@ impl<'m, M> Widget<M> for MenuItem<'m, M> {
                 Builder::new(
                     ui,
                     n,
-                    Label { text: range, role: TextRole::Body, color: dim, emphasized: false, align: TextAlign::End },
+                    Label {
+                        text: range,
+                        role: TextRole::Body,
+                        color: dim,
+                        emphasized: false,
+                        align: TextAlign::End,
+                    },
                 );
                 width += w;
             }
@@ -1150,7 +1187,10 @@ impl<'m, M> Widget<M> for MenuItem<'m, M> {
                 style.size = taffy::Size::from_lengths(m.chevron, m.chevron);
                 style.flex_shrink = 0.0;
                 let color = fg.into();
-                ui.paint(n, PaintOp::Icon { icon: Icon::CaretRight, weight: Weight::Bold, size: m.chevron, color });
+                ui.paint(
+                    n,
+                    PaintOp::Icon { icon: Icon::CaretRight, weight: Weight::Bold, size: m.chevron, color },
+                );
                 width += m.chevron;
             }
         });
@@ -1171,8 +1211,16 @@ impl<'m, M> Widget<M> for MenuItem<'m, M> {
         let panel = ui.with_parent(node, |ui| ui.add_node(&"submenu"));
         ui.set_transition(panel, Transition::Fade);
         panel_look(ui, panel, glass, layer, &m);
-        let mut child =
-            MenuLevel::begin(ui, panel, lv.depth + 1, glass, layer, lv.pointer, lv.interactive, lv.sub >= 2.0);
+        let mut child = MenuLevel::begin(
+            ui,
+            panel,
+            lv.depth + 1,
+            glass,
+            layer,
+            lv.pointer,
+            lv.interactive,
+            lv.sub >= 2.0,
+        );
         child.blink_off = lv.blink_off;
         let child = ui.with_parent(panel, |ui| {
             let mut menu = Menu { ui, lv: child };
@@ -1273,7 +1321,8 @@ mod tests {
 
     impl Run {
         fn new(config: &Config) -> Self {
-            let mut run = Run { ui: ui_with(config), world: World { reader: false }, t: 0.0, sent: Vec::new() };
+            let mut run =
+                Run { ui: ui_with(config), world: World { reader: false }, t: 0.0, sent: Vec::new() };
             run.frames(1);
             run
         }
