@@ -945,6 +945,7 @@ mod tests {
         for _ in 0..frames {
             if !rig.kit.wants_frame() {
                 rig.overview.open = !rig.overview.open;
+                rig.kit.invalidate();
             }
             let _ = rig.gpu.device.poll(wgpu::PollType::wait_indefinitely());
             let started = Instant::now();
