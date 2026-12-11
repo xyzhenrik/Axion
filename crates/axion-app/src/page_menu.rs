@@ -190,7 +190,11 @@ pub fn items(params: &ContextMenuParams, info: &PageMenuInfo, keymap: &Keymap) -
         let mut group = Vec::new();
         if is_web_address(link) {
             group.push(row(Icon::Plus, tr("Open Link in New Tab"), PageCommand::OpenLink));
-            group.push(row(Icon::TabGroup, tr("Open in Background Tab"), PageCommand::OpenLinkInBackground));
+            group.push(row(
+                Icon::TabOverview,
+                tr("Open in Background Tab"),
+                PageCommand::OpenLinkInBackground,
+            ));
             if info.private_ok {
                 group.push(row(Icon::Hand, tr("Open in Private Tab"), PageCommand::OpenLinkInPrivate));
             }
