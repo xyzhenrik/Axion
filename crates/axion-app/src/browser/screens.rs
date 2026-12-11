@@ -55,11 +55,12 @@
 //! - **Frames.** The kit builds only when input arrived, an animation runs, a timer is due, the
 //!   theme changed or a `State` changed; an unchanged kit adds no frames.
 
+pub(crate) mod alerts;
 pub(crate) mod dialogs;
 pub(crate) mod downloads;
+pub(crate) mod group;
 pub(crate) mod history;
 pub(crate) mod lock;
-pub(crate) mod group;
 pub(crate) mod menus;
 pub(crate) mod overview;
 pub(crate) mod permission;
@@ -96,6 +97,7 @@ pub(crate) enum Msg {
     Downloads(downloads::Msg),
     Overview(overview::Msg),
     Menu(menus::Msg),
+    Alert(alerts::Msg),
     Group(group::Msg),
     History(history::Msg),
     Lock(lock::Msg),
@@ -131,6 +133,7 @@ pub(crate) struct View {
     pub popovers: popovers::State,
     pub downloads: downloads::State,
     pub menus: menus::State,
+    pub alert: alerts::State,
     pub group: group::State,
     pub history: history::State,
     pub lock: lock::State,
@@ -156,6 +159,7 @@ impl View {
             popovers: popovers::state(b),
             downloads: downloads::state(b),
             menus: menus::state(b),
+            alert: alerts::state(b),
             group: group::state(b),
             history: history::state(b),
             lock: lock::state(b),
@@ -185,6 +189,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     lock::view(ui, &mut view.lock, &view.window);
     history::view(ui, &mut view.history, &view.window);
     group::view(ui, &mut view.group, &view.window);
+    alerts::view(ui, &view.alert, &view.window);
     // Last: menus open over everything, sheets included.
     menus::view(ui, &view.menus, &view.window);
 }
@@ -354,6 +359,7 @@ impl Browser {
             Msg::Popover(m) => self.popover_message(m),
             Msg::Downloads(m) => self.downloads_message(m),
             Msg::Menu(m) => self.menus_message(m),
+            Msg::Alert(m) => self.alert_message(m),
             Msg::Group(m) => self.group_message(m),
             Msg::History(m) => self.history_message(m),
             Msg::Lock(m) => self.lock_message(m),
@@ -467,6 +473,7 @@ impl Browser {
             || self.lock_screen.is_alert_open()
             || self.history_sheet.is_open()
             || self.group_sheet.is_open()
+            || self.update_alert.is_open()
     }
 
     /// Input method events go to a focused kit text input.
@@ -778,6 +785,7 @@ mod tests {
                 popovers: popovers::State::default(),
                 downloads: downloads::State::default(),
                 menus: menus::State::default(),
+                alert: alerts::State::default(),
                 group: group::State::default(),
                 history: history::State::default(),
                 lock: lock::State::default(),

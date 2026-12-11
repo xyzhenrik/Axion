@@ -163,19 +163,16 @@ impl Browser {
         let line = match kind {
             SheetKind::History => tr("This cannot be undone."),
         };
-        self.update_alert.show(
-            &mut self.ui,
-            AlertView {
-                icon: Some(Icon::Trash),
-                title,
-                lines: vec![line.to_owned()],
-                primary: Some((tr("Delete").to_owned(), Tone::Destructive)),
-                secondary: Some(tr("Cancel").to_owned()),
-                dismissable: true,
-                error: true,
-                ..Default::default()
-            },
-        );
+        self.update_alert.show(AlertView {
+            icon: Some(Icon::Trash),
+            title,
+            lines: vec![line.to_owned()],
+            primary: Some((tr("Delete").to_owned(), Tone::Destructive)),
+            secondary: Some(tr("Cancel").to_owned()),
+            dismissable: true,
+            error: true,
+            ..Default::default()
+        });
     }
 
     /// The confirmation was answered.

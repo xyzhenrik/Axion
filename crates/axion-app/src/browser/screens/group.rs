@@ -73,7 +73,12 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
                             let glyph = d.color_check;
                             dot.ui().paint(
                                 n,
-                                PaintOp::Icon { icon: Icon::Check, weight: Weight::Bold, size: glyph, color: white },
+                                PaintOp::Icon {
+                                    icon: Icon::Check,
+                                    weight: Weight::Bold,
+                                    size: glyph,
+                                    color: white,
+                                },
                             );
                         }
                         drop(dot.on_click(send(GroupSheetAction::Color(color))));

@@ -1051,7 +1051,7 @@ impl Browser {
         // Above Settings (and the other sheets), below the alert.
         let dropdown = Dropdown::build(&mut ui);
         let restart_pill = RestartPill::build(&mut ui);
-        let update_alert = UpdateAlert::build(&mut ui);
+        let update_alert = UpdateAlert::default();
         let print_dialog = PrintDialog::default();
         let shot = ShotTool::build(&mut ui);
         let update_check_at = axion_update::auto_check_due(&config.updates, &axion_update::SystemClock)
@@ -4231,14 +4231,6 @@ impl Browser {
                     self.add_account_action(action);
                 }
                 UiEvent::Clicked { action, .. } if self.shot_click(action) => {}
-                UiEvent::Clicked { action, .. } if self.update_alert.action(action).is_some() => {
-                    let Some(action) = self.update_alert.action(action) else { continue };
-                    let on_alert = self.pointer.is_some_and(|p| self.update_alert.contains(&self.ui, p));
-                    if action == AlertAction::Backdrop && (on_alert || !self.update_alert.is_dismissable()) {
-                        continue;
-                    }
-                    self.update_alert_action(action);
-                }
                 UiEvent::Clicked { action, .. } if self.toast.owns(action) => self.toast_primary(),
                 UiEvent::Clicked { action, .. } if self.toast.owns_secondary(action) => {
                     self.toast_secondary()
@@ -5656,7 +5648,7 @@ impl Browser {
         match self.updater.current_alert() {
             Some(view) => {
                 self.restart.alert_open = false;
-                self.update_alert.show(&mut self.ui, view);
+                self.update_alert.show(view);
             }
             // The restart notice and the confirmations are not the updater's to close.
             None if self.restart.alert_open || self.gpu_confirm || self.sheet_delete_confirm.is_some() => {}
@@ -5672,7 +5664,7 @@ impl Browser {
         }
         if let Some(view) = self.updater.prepare_install() {
             self.restart.alert_open = false;
-            self.update_alert.show(&mut self.ui, view);
+            self.update_alert.show(view);
         }
     }
 
@@ -5714,25 +5706,22 @@ impl Browser {
     fn confirm_gpu_frames(&mut self) {
         self.restart.alert_open = false;
         self.gpu_confirm = true;
-        self.update_alert.show(
-            &mut self.ui,
-            AlertView {
-                icon: Some(Icon::Info),
-                title: tr("Use shared GPU memory on AMD graphics?").to_owned(),
-                lines: vec![
-                    tr("On AMD graphics (RADV) this can crash the graphics driver and freeze the screen \
+        self.update_alert.show(AlertView {
+            icon: Some(Icon::Info),
+            title: tr("Use shared GPU memory on AMD graphics?").to_owned(),
+            lines: vec![
+                tr("On AMD graphics (RADV) this can crash the graphics driver and freeze the screen \
                         until it recovers. Pages may also turn black.")
-                    .to_owned(),
-                    tr("Only continue if you know that it works on this computer. It applies after \
+                .to_owned(),
+                tr("Only continue if you know that it works on this computer. It applies after \
                         restarting Axion.")
-                    .to_owned(),
-                ],
-                primary: Some((tr("Use Anyway").to_owned(), Tone::Plain)),
-                secondary: Some(tr("Cancel").to_owned()),
-                dismissable: true,
-                ..Default::default()
-            },
-        );
+                .to_owned(),
+            ],
+            primary: Some((tr("Use Anyway").to_owned(), Tone::Plain)),
+            secondary: Some(tr("Cancel").to_owned()),
+            dismissable: true,
+            ..Default::default()
+        });
     }
 
     fn update_alert_action(&mut self, action: AlertAction) {
@@ -6801,15 +6790,6 @@ impl Browser {
         if self.kit_keyboard(event) {
             return false;
         }
-        // The alert (restart notice, delete confirmation) lies above everything: Escape is its.
-        if pressed
-            && self.update_alert.is_dismissable()
-            && (self.restart.alert_open || self.sheet_delete_confirm.is_some())
-            && input::key(event) == Some(Key::Named("Escape".into()))
-        {
-            self.update_alert_action(AlertAction::Backdrop);
-            return false;
-        }
         if pressed && self.select_list.is_open() && self.web_select_key(event) {
             return false;
         }
@@ -6910,13 +6890,6 @@ impl Browser {
                 self.close_screenshot();
                 return false;
             }
-        }
-        if pressed
-            && self.update_alert.is_dismissable()
-            && input::key(event) == Some(Key::Named("Escape".into()))
-        {
-            self.update_alert_action(AlertAction::Backdrop);
-            return false;
         }
         if pressed && self.add_account.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
             self.add_account.close(&mut self.ui);
@@ -8255,7 +8228,6 @@ impl Browser {
         self.settings.poll_search(&mut self.ui, &self.config, &self.keymap);
         self.poll_panel_search();
         self.toast.update(&mut self.ui, &self.config, dt);
-        self.update_alert.update(&mut self.ui);
         self.dropdown.update(&mut self.ui, dt);
         self.web_select_follow();
         self.update_restart_hint();
