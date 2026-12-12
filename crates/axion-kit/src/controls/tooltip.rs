@@ -15,8 +15,7 @@
 //! - Only one tooltip exists at a time: it vanishes at once (no fade-out) when the pointer
 //!   leaves, the widget is pressed, the content scrolls or another widget takes the hover.
 //!   Pressing the widget hides it until the pointer leaves and comes back.
-//! - It fades in (`motion.tooltip.fade`). A small capsule of regular glass (top floating
-//!   level, the standard rim; its text follows the glass face), 11 pt text (`controls.tooltip`),
+//! - It fades in (`motion.tooltip.fade`). A small capsule of regular glass (the top level, the standard rim; its text follows the glass face), 11 pt text (`controls.tooltip`),
 //!   at most `max_chars` characters. Flat mode: a solid card (`radius`) with a hairline and a
 //!   small shadow.
 
@@ -182,7 +181,7 @@ fn tooltip<M>(ui: &mut Ui<M>, owner: NodeId, key: KeyId, text: &str) {
             n.role = Role::Label;
             // Glass above everything floating (a tooltip in a popover too); Flat mode draws
             // the glass's solid card.
-            let mut spec = GlassSpec::new(Level::FLOATING_TOP.index() as u8);
+            let mut spec = GlassSpec::new(Level::TOOLTIP.index() as u8);
             spec.flat = ColorRole::ContentBackground;
             n.glass = Some(spec);
             n.no_shine = true;

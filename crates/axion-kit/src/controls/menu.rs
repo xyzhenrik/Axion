@@ -597,7 +597,7 @@ pub(crate) fn run_menu<M>(
         return true;
     }
 
-    let layer = (ambient_level(ui) + 1).clamp(Level::FLOATING.index() as u8, MAX_GLASS_LEVEL);
+    let layer = crate::controls::popover::popup_level(ui);
     let glass = if liquid { layer } else { 0 };
     let panel = ui.add_node(key);
     {

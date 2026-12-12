@@ -148,7 +148,7 @@ impl Run {
     fn tooltip(&self, owner: &str) -> Option<String> {
         self.ui.state(key(owner).child(&"#tooltip"))?;
         let list = self.ui.draw_list();
-        list.layer(Level::FLOATING_TOP).prims.iter().find_map(|p| match p {
+        list.layer(Level::TOOLTIP).prims.iter().find_map(|p| match p {
             Prim::Text { text, .. } => Some(list.text(*text).to_owned()),
             _ => None,
         })
@@ -205,7 +205,7 @@ fn tooltips_wait_then_move_on_at_once() {
     let offset = run.ui.theme().theme.controls.tooltip.offset_y;
     let anchor = run.rect("bar/anchor");
     assert_eq!(tip.y, anchor.bottom() + offset, "below the widget, never over it");
-    let glass = &run.ui.draw_list().layer(Level::FLOATING_TOP).glass.shapes;
+    let glass = &run.ui.draw_list().layer(Level::TOOLTIP).glass.shapes;
     assert_eq!(glass.len(), 1, "a glass capsule");
     assert_eq!(glass[0].kind, axion_glass::ShapeKind::Capsule);
 
@@ -235,7 +235,7 @@ fn tooltips_wait_then_move_on_at_once() {
 
 /// Tooltip capsules in the draw list right now.
 fn tooltip_count(run: &Run) -> usize {
-    run.ui.draw_list().layer(Level::FLOATING_TOP).glass.shapes.len()
+    run.ui.draw_list().layer(Level::TOOLTIP).glass.shapes.len()
 }
 
 #[test]
