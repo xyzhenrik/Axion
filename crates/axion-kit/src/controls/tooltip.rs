@@ -75,7 +75,7 @@ fn tooltip<M>(ui: &mut Ui<M>, owner: NodeId, key: KeyId, text: &str) {
     let t = ui.theme().theme.controls.tooltip.clone();
     let (hovered, pressed, since, rect) =
         ui.state(key).map_or((false, false, None, Default::default()), |s| {
-            (s.is_hovered(), s.is_pressed(), s.hover_since(), s.rect())
+            (s.is_hovered(), s.is_pressed(), s.hover_since(), s.visual_rect())
         });
 
     // Shared across all tooltips: when one was last up.

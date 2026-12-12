@@ -1712,13 +1712,6 @@ pub struct Ui {
     pub page_context_menu_share: bool,
     /// "Copy Image" scales images larger than this down (pixels on the long side).
     pub copy_image_max_px: u32,
-    /// The first-run introduction's card is at most this wide (logical px); it shrinks with
-    /// the window.
-    pub onboarding_max_width: f32,
-    /// ...and at most this high.
-    pub onboarding_max_height: f32,
-    /// How strongly the window behind the introduction is veiled with the theme's ground colour (0-1); the steps sit directly on it, with no panel of their own.
-    pub onboarding_dim: f32,
     /// A frame that would look exactly like the one on screen is not composited and presented
     /// again: while nothing moves the GPU rests (the window still checks for changes once per
     /// display refresh). Off: every frame is drawn.
@@ -1759,9 +1752,6 @@ impl Default for Ui {
             page_context_menu_query_chars: 400,
             page_context_menu_share: true,
             copy_image_max_px: 8192,
-            onboarding_max_width: 880.0,
-            onboarding_max_height: 640.0,
-            onboarding_dim: 0.84,
             skip_unchanged_frames: true,
             idle_frames_before_slowing: 30,
             idle_check_interval_ms: 50,

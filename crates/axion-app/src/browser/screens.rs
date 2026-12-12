@@ -73,6 +73,7 @@ pub(crate) mod lock;
 pub(crate) mod media_text;
 pub(crate) mod menus;
 pub(crate) mod now_playing;
+pub(crate) mod onboarding;
 pub(crate) mod overview;
 pub(crate) mod palette;
 pub(crate) mod passwords;
@@ -177,6 +178,7 @@ pub(crate) struct View {
     pub now_playing: now_playing::State,
     pub settings: settings::State,
     pub passwords: passwords::State,
+    pub onboarding: onboarding::State,
     pub playlist: playlist_page::State,
     pub start: start_page::State,
     /// `Favicons::generation`: the site icons the screens show changed.
@@ -213,6 +215,7 @@ impl View {
             now_playing: now_playing::state(b),
             settings: settings::state(b),
             passwords: passwords::state(b),
+            onboarding: onboarding::state(b),
             playlist: playlist_page::state(b),
             start: b.start_view_state(),
             icons: b.favicons.generation(),
@@ -227,6 +230,8 @@ pub(crate) struct Modals<'a> {
     pub settings: &'a mut crate::settings::SettingsPanel,
     /// Passwords and the vault it shows (tests may leave it out).
     pub passwords: Option<(&'a mut crate::passwords_panel::PasswordsPanel, &'a crate::passwords::Passwords)>,
+    /// The welcome tour (tests may leave it out).
+    pub onboarding: Option<&'a mut crate::onboarding::Tour>,
     pub config: &'a mut Config,
 }
 
@@ -246,7 +251,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View, modals: Option<Modals<'_>>) {
     overview::view(ui, &mut view.overview, &view.window);
     // After the toolbar: the popovers grow out of its buttons. Settings and Passwords cover the
     // toolbar: they wait under them (they float above its card) until it closes.
-    if !view.settings.open && !view.passwords.open {
+    if !view.settings.open && !view.passwords.open && !view.onboarding.open {
         popovers::view(ui, &view.popovers, &view.window);
         downloads::view(ui, &view.downloads, &view.window);
     }
@@ -258,16 +263,19 @@ fn build(ui: &mut Ui<Msg>, view: &mut View, modals: Option<Modals<'_>>) {
     group::view(ui, &mut view.group, &view.window);
     account::view(ui, &mut view.account, &view.window);
     palette::view(ui, &mut view.palette, &view.window);
-    if !view.settings.open && !view.passwords.open {
+    if !view.settings.open && !view.passwords.open && !view.onboarding.open {
         circuit::view(ui, &view.circuit, &view.window);
     }
     find::view(ui, &mut view.find, &view.window);
     // Settings covers the window (its card lies in the chrome's layer, so the browser's alerts
     // and sheets still show above it).
-    if let Some(Modals { settings, passwords, config }) = modals {
+    if let Some(Modals { settings, passwords, onboarding, config }) = modals {
         settings::view(ui, &view.settings, settings, config, &view.window);
         if let Some((panel, vault)) = passwords {
             passwords::view(ui, &view.passwords, panel, vault, config, &view.window);
+        }
+        if let Some(tour) = onboarding {
+            onboarding::view(ui, &view.onboarding, tour, config, &view.window);
         }
     }
     // The browser's alerts (the restart notice, confirmations) after the modal panels: the
@@ -410,6 +418,7 @@ impl Browser {
             let host = Modals {
                 settings: &mut self.settings,
                 passwords: Some((&mut self.passwords_panel, &self.passwords)),
+                onboarding: Some(&mut self.onboarding),
                 config: &mut self.config,
             };
             let (messages, keys) = self.kit.frame(size, scale, |ui| build(ui, &mut view, Some(host)));
@@ -432,7 +441,7 @@ impl Browser {
             let zoomed = self.overview_after_kit();
             // The sidebar's spring moves the old layout (laid out again inside).
             let slid = self.sidebar_after_kit() | self.tab_bar_after_kit();
-            let set = self.settings_after_kit() | self.passwords_after_kit();
+            let set = self.settings_after_kit() | self.passwords_after_kit() | self.onboarding_after_kit();
             let handled = !messages.is_empty() || !keys.is_empty() || typed || searched || zoomed || set;
             for msg in messages {
                 self.kit_message(msg);
@@ -495,7 +504,7 @@ impl Browser {
     /// address field move its suggestions' highlight).
     fn kit_keys(&mut self, keys: Vec<Chord>) {
         for chord in keys {
-            if self.settings_key(&chord) || self.passwords_key(&chord) {
+            if self.settings_key(&chord) || self.passwords_key(&chord) || self.onboarding_key(&chord) {
                 continue;
             }
             if self.address_key_pressed(&chord) {
@@ -615,6 +624,7 @@ impl Browser {
             || self.add_account.is_open()
             || self.settings.is_open()
             || self.passwords_panel.is_open()
+            || self.onboarding.is_open()
     }
 
     /// Input method events go to a focused kit text input.
@@ -959,6 +969,7 @@ mod tests {
                 now_playing: now_playing::State::default(),
                 settings: settings::State { open: self.settings.is_open(), version: self.settings.version() },
                 passwords: passwords::State::default(),
+                onboarding: onboarding::State::default(),
                 playlist: playlist_page::State::default(),
                 start: start_page::State::default(),
                 icons: 0,
@@ -976,7 +987,12 @@ mod tests {
                 self.ui.layout();
                 let mut view = self.view();
                 self.kit.invalidate();
-                let host = Modals { settings: &mut self.settings, passwords: None, config: &mut self.config };
+                let host = Modals {
+                    settings: &mut self.settings,
+                    passwords: None,
+                    onboarding: None,
+                    config: &mut self.config,
+                };
                 let (messages, _) =
                     self.kit.frame(self.window, self.scale, |ui| build(ui, &mut view, Some(host)));
                 out.extend(messages);
@@ -1140,7 +1156,12 @@ mod tests {
         let start = Instant::now();
         loop {
             let mut view = rig.view();
-            let host = Modals { settings: &mut rig.settings, passwords: None, config: &mut rig.config };
+            let host = Modals {
+                settings: &mut rig.settings,
+                passwords: None,
+                onboarding: None,
+                config: &mut rig.config,
+            };
             rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &mut view, Some(host)));
             if !rig.kit.wants_frame() || start.elapsed().as_secs_f32() > 3.0 {
                 break;

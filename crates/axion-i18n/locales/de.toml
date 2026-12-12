@@ -510,26 +510,9 @@
 "Login" = "Login"
 
 # crates/axion-app/src/onboarding.rs
-"A fast, private browser. A few quick choices and you're ready." = "Ein schneller, privater Browser. Ein paar Entscheidungen, dann kann es losgehen."
-"Beside the page" = "Neben der Seite"
-"Choose where your tabs live and how the sidebar sits next to the page." = "Wähle, wo deine Tabs liegen und wie die Seitenleiste neben der Seite steht."
-"Choose your look" = "Wähle dein Aussehen"
-"Docked" = "Angedockt"
-"Floating" = "Schwebend"
-"Optional password: locks private tabs and protects your saved passwords." = "Optionales Passwort: sperrt private Tabs und schützt deine gespeicherten Passwörter."
-"Over the page" = "Über der Seite"
-"Pick a theme and an accent colour. You can change both any time in Settings." = "Wähle ein Erscheinungsbild und eine Akzentfarbe. Beides lässt sich jederzeit in den Einstellungen ändern."
 "Sidebar" = "Seitenleiste"
 "Skip" = "Überspringen"
-"Start Browsing" = "Los geht’s"
-"Tab bar" = "Tab-Leiste"
-"Tabs and sidebar" = "Tabs und Seitenleiste"
-"Tabs in the address bar" = "Tabs in der Adressleiste"
-"Tabs in their own row" = "Tabs in eigener Zeile"
-"Tabs, history and passwords stay on this device, in an account of their own." = "Tabs, Verlauf und Passwörter bleiben auf diesem Gerät, in einem eigenen Account."
-"This account already has a password." = "Dieser Account hat bereits ein Passwort."
 "Welcome to Axion" = "Willkommen bei Axion"
-"Your account" = "Dein Account"
 
 # crates/axion-app/src/settings.rs
 "Show Welcome Tour" = "Willkommens-Tour zeigen"
@@ -667,10 +650,6 @@
 "{summary}; {count} already existed" = "{summary}; {count} waren schon vorhanden"
 
 # crates/axion-app/src/onboarding.rs
-"Bring your bookmarks" = "Deine Lesezeichen mitbringen"
-"Import bookmarks and history from the browsers on this computer. They are only read, never changed." = "Importiere Lesezeichen und Verlauf aus den Browsern auf diesem Computer. Sie werden nur gelesen, nie verändert."
-"You can import more later in Settings › Data & Downloads." = "Mehr kannst du später unter Einstellungen › Daten & Downloads importieren."
-"{count} more can be imported later in Settings › Data & Downloads." = "{count} weitere kannst du später unter Einstellungen › Daten & Downloads importieren."
 
 "Add Axion to the application menu" = "Axion zum Anwendungsmenü hinzufügen"
 
@@ -1051,15 +1030,10 @@
 "Make Default" = "Als Standard festlegen"
 "Links from other apps" = "Links aus anderen Apps"
 "Axion could not be made the default browser: {reason}" = "Axion konnte nicht als Standardbrowser festgelegt werden: {reason}"
-"Axion is your default browser." = "Axion ist Ihr Standardbrowser."
 "Suggest making Axion the default browser" = "Vorschlagen, Axion zum Standardbrowser zu machen"
 "Axion is now your default browser" = "Axion ist jetzt Ihr Standardbrowser"
 "Axion is not your default browser" = "Axion ist nicht Ihr Standardbrowser"
 "Don’t ask again" = "Nicht mehr fragen"
-"Make Axion your default browser" = "Axion zum Standardbrowser machen"
-"Links you click in other apps will open in Axion. You can change this any time in Settings." = "Links, die Sie in anderen Apps anklicken, öffnen sich in Axion. Das lässt sich jederzeit in den Einstellungen ändern."
-"Your system opens links in another browser." = "Ihr System öffnet Links in einem anderen Browser."
-"This system does not let Axion change that." = "Dieses System erlaubt Axion nicht, das zu ändern."
 
 # Updater: progress page, tarball installs, notifications
 "Axion can't write to {path}, so it can't replace this installation." = "Axion kann nicht in {path} schreiben und diese Installation daher nicht ersetzen."
@@ -2085,3 +2059,31 @@
 "Also clear cookies and website data" = "Auch Cookies und Websitedaten löschen"
 "Also clear cached images and files" = "Auch zwischengespeicherte Bilder und Dateien löschen"
 "the last day" = "letzter Tag"
+
+# crates/axion-app/src/browser/onboarding.rs
+"its shortcut" = "ihr Kurzbefehl"
+
+# crates/axion-app/src/onboarding.rs
+"A fast browser that puts your privacy first. Nearly everything in it is yours to customize." = "Ein schneller Browser, der deine Privatsphäre an die erste Stelle setzt. Fast alles daran kannst du selbst anpassen."
+"Axion blocks ads and trackers for you. Choose where your searches go, too." = "Axion blockiert Werbung und Tracker für dich. Wähle auch, wo deine Suchen landen."
+"Axion is ready. Here are a few things worth knowing." = "Axion ist bereit. Hier ein paar Dinge, die gut zu wissen sind."
+"Blocks ads, trackers and pop-ups." = "Blockiert Werbung, Tracker und Pop-ups."
+"Bring your data along" = "Deine Daten mitbringen"
+"Choose how Axion looks. You can change all of this later in Settings." = "Wähle, wie Axion aussieht. Alles lässt sich später in den Einstellungen ändern."
+"Choose your toolbar layout" = "Wähle dein Symbolleisten-Layout"
+"Customize the toolbar later in Settings › Toolbar." = "Die Symbolleiste lässt sich später unter Einstellungen › Symbolleiste anpassen."
+"Import bookmarks and history from another browser. You can also do this later." = "Importiere Lesezeichen und Verlauf aus einem anderen Browser. Das geht auch später noch."
+"Import from a file…" = "Aus einer Datei importieren…"
+"Import from another browser…" = "Aus anderem Browser importieren…"
+"Importing…" = "Importiere…"
+"No other browsers were found on this computer." = "Auf diesem Computer wurden keine anderen Browser gefunden."
+"Pick your look" = "Wähle dein Aussehen"
+"Press {shortcut} to jump to the address field." = "Mit {shortcut} springst du ins Adressfeld."
+"Search or enter an address" = "Suchen oder Adresse eingeben"
+"See and change every shortcut in Settings › Keyboard." = "Alle Kurzbefehle siehst und änderst du unter Einstellungen › Tastatur."
+"Start browsing" = "Los geht’s"
+"Tabs can sit in a bar of their own or share the toolbar." = "Tabs können in einer eigenen Leiste sitzen oder sich die Symbolleiste teilen."
+"Tabs, bookmarks and history live here. Press {shortcut} to show or hide it." = "Hier wohnen Tabs, Lesezeichen und Verlauf. Mit {shortcut} blendest du sie ein oder aus."
+"You are all set" = "Alles bereit"
+"Your privacy" = "Deine Privatsphäre"
+"Your sidebar" = "Deine Seitenleiste"

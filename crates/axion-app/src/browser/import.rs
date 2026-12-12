@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::import::{self, Event, Finished};
-use crate::onboarding::ImportChoice;
+use crate::onboarding::ImportState;
 use crate::settings::{ImportRequest, ImportSource, ImportStatus};
 use axion_import::Wanted;
 
@@ -30,23 +30,6 @@ impl Browser {
                 self.importer.run(picked, Wanted { bookmarks, history }, icons, &self.config);
             }
         }
-    }
-
-    /// The browsers the introduction offers, found without reading their databases.
-    pub(super) fn onboarding_import_choices(&mut self) -> Vec<ImportChoice> {
-        self.importer
-            .offer()
-            .iter()
-            .map(|s| ImportChoice {
-                label: s.label(),
-                detail: match (s.has_bookmarks, s.has_history) {
-                    (true, true) => tr("Bookmarks and history").to_owned(),
-                    (true, false) => tr("Bookmarks").to_owned(),
-                    _ => tr("History").to_owned(),
-                },
-                selected: s.primary,
-            })
-            .collect()
     }
 
     /// Capture aids (`--open=import:…`): the import choices without a pointer.
@@ -83,10 +66,11 @@ impl Browser {
         self.settings.invalidate();
     }
 
-    /// The introduction's import step was left with these browsers checked.
+    /// The tour's import button was pressed with these browsers checked.
     pub(super) fn onboarding_import(&mut self, picks: Vec<usize>) {
         let sources: Vec<_> = picks.iter().filter_map(|&i| self.importer.offered().get(i).cloned()).collect();
         if sources.is_empty() || !self.importer.available() {
+            self.onboarding.set_import(ImportState::Idle);
             return;
         }
         let icons = self.config.import.favicons;
@@ -111,6 +95,9 @@ impl Browser {
                 Event::FileChosen(path) => {
                     self.settings.set_import_status(None);
                     self.settings.set_import_busy(true);
+                    if self.onboarding.is_open() {
+                        self.onboarding.set_import(ImportState::Busy);
+                    }
                     self.importer.run_file(path, &self.config);
                 }
                 Event::Finished(finished) => self.import_finished(finished),
@@ -142,6 +129,9 @@ impl Browser {
                 ImportStatus { text: tr_fmt!("Import failed: {error}", error = error), error: true }
             }
         };
+        if self.onboarding.is_open() {
+            self.onboarding.set_import(ImportState::Done { text: status.text.clone(), error: status.error });
+        }
         self.settings.set_import_status(Some(status));
     }
 

@@ -209,7 +209,7 @@ impl<M> Widget<M> for Popup<'_> {
             let place = if toolbar {
                 MenuPlacement::Below(key)
             } else {
-                MenuPlacement::Over { anchor: key, row: *self.value, text_x: pad }
+                MenuPlacement::Over { anchor: key, row: *self.value, text_x: pad, end: plain.is_some() }
             };
             let mut spec = MenuSpec::new(place);
             spec.highlight = *self.value as i32;
@@ -223,7 +223,8 @@ impl<M> Widget<M> for Popup<'_> {
             spec.release_activates = response.events.released && dragged;
             let menu_key = key.child(&"menu");
             let outside = pointer.is_some_and(|p| {
-                !inside(response.rect, p) && !ui.rect_of(menu_key).is_some_and(|r| inside(r, p))
+                !ui.visual_rect_of(key).is_some_and(|r| inside(r, p))
+                    && !ui.rect_of(menu_key).is_some_and(|r| inside(r, p))
             });
             if response.events.released && dragged && outside {
                 open = false;
@@ -265,6 +266,7 @@ mod tests {
     use crate::ui::FrameInfo;
 
     use super::*;
+    use crate::controls::menu::MenuMetrics;
 
     const OPTIONS: &[&str] = &["Google", "DuckDuckGo", "Kagi", "Ecosia"];
 
@@ -394,5 +396,157 @@ mod tests {
         run.frames(2);
         assert_eq!(run.rect("form/engine").w, before);
         assert_eq!(run.rect("form/engine").h, 24.0, "medium size");
+    }
+
+    /// A Settings-like list: a scroll view of rows, each a label and a pop-up button.
+    struct Rows {
+        ui: Ui<()>,
+        values: Vec<usize>,
+        view: [f32; 2],
+        plain: bool,
+        t: f32,
+    }
+
+    const OPTS: &[&str] = &["Ask", "Allow", "Block"];
+    const SCROLL: &str = "s/viewport/content/list";
+
+    impl Rows {
+        fn new(view: [f32; 2], text_scale: f32) -> Self {
+            let mut config = Config::default();
+            config.appearance.text_scale = text_scale;
+            let ui = Ui::new(KitTheme::from_config(&config, Scheme::Light));
+            let mut rows = Rows { ui, values: vec![1; 30], view, plain: false, t: 0.0 };
+            rows.frames(2);
+            rows
+        }
+
+        fn frames(&mut self, n: usize) {
+            for _ in 0..n {
+                let values = &mut self.values;
+                let plain = self.plain;
+                let info = FrameInfo { viewport: self.view, scale: 2.0, time: self.t };
+                self.ui.frame(info, |ui| {
+                    ui.scroll_view("s", |ui| {
+                        ui.column("list", |ui| {
+                            for (k, v) in values.iter_mut().enumerate() {
+                                ui.row(("row", k), |ui| {
+                                    ui.label("Setting");
+                                    let popup = ui.popup("pop", v, OPTS);
+                                    if plain {
+                                        popup.plain(TextRole::Body);
+                                    }
+                                });
+                            }
+                        });
+                    })
+                    .width(self.view[0])
+                    .height(self.view[1]);
+                });
+                self.t += 1.0 / 120.0;
+            }
+        }
+
+        fn button(&self, k: usize) -> axion_glass::Rect {
+            self.ui.visual_rect_of(Ui::<()>::key_for(&format!("{SCROLL}/row-{k}/pop"))).unwrap_or_default()
+        }
+
+        fn menu_row(&self, k: usize, i: usize) -> axion_glass::Rect {
+            let path = format!("{SCROLL}/row-{k}/pop/menu/row-{i}");
+            self.ui.rect_of(Ui::<()>::key_for(&path)).unwrap_or_default()
+        }
+
+        fn menu(&self, k: usize) -> Option<axion_glass::Rect> {
+            let key = Ui::<()>::key_for(&format!("{SCROLL}/row-{k}/pop/menu"));
+            self.ui.state(key).filter(|s| s.ghost.is_none()).map(|_| self.ui.rect_of(key).unwrap_or_default())
+        }
+
+        fn scroll(&mut self, by: f32) {
+            self.ui.push_input(InputEvent::PointerMoved([5.0, 5.0]));
+            self.ui.push_input(InputEvent::Scroll([0.0, by]));
+            self.frames(1);
+            self.ui.push_input(InputEvent::ScrollEnd);
+            self.frames(120);
+        }
+
+        fn click(&mut self, p: [f32; 2]) {
+            for pressed in [true, false] {
+                self.ui.push_input(InputEvent::PointerMoved(p));
+                self.ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed });
+                self.frames(1);
+            }
+            self.frames(60);
+        }
+
+        /// Opens the pop-up of the visible row `k` and checks it lies over its button (or at
+        /// least inside the window when clamped). Returns (button, chosen row, menu).
+        fn open_and_check(&mut self, k: usize) -> (axion_glass::Rect, axion_glass::Rect, axion_glass::Rect) {
+            let button = self.button(k);
+            assert!(button.y >= 0.0 && button.bottom() <= self.view[1], "row {k} is visible: {button:?}");
+            self.click(button.center());
+            let menu = self.menu(k).unwrap_or_else(|| panic!("row {k} opens a menu"));
+            let chosen = self.menu_row(k, 1);
+            let margin = self.ui.theme().layout.margin;
+            assert!(
+                menu.x >= margin - 0.01
+                    && menu.y >= margin - 0.01
+                    && menu.right() <= self.view[0] - margin + 0.01
+                    && menu.bottom() <= self.view[1] - margin + 0.01,
+                "menu inside the window: {menu:?}"
+            );
+            (button, chosen, menu)
+        }
+    }
+
+    fn assert_over(button: axion_glass::Rect, chosen: axion_glass::Rect) {
+        let (b, c) = (button.center(), chosen.center());
+        assert!((b[1] - c[1]).abs() <= 1.0, "selected row over the button: {b:?} vs {c:?}");
+    }
+
+    #[test]
+    fn it_opens_over_its_button_in_a_scrolled_list() {
+        for (scale, by) in [(1.0, 0.0), (1.0, 130.0), (1.0, 347.0), (1.5, 0.0), (1.5, 210.0), (0.8, 90.0)] {
+            let mut rows = Rows::new([640.0, 480.0], scale);
+            rows.scroll(by);
+            // A row in the middle of the view.
+            let k = (0..30).find(|&k| rows.button(k).y > 200.0).expect("a row");
+            let (button, chosen, _) = rows.open_and_check(k);
+            assert_over(button, chosen);
+        }
+    }
+
+    #[test]
+    fn a_right_aligned_value_opens_right_aligned() {
+        let mut rows = Rows::new([640.0, 480.0], 1.0);
+        rows.plain = true;
+        rows.frames(2);
+        rows.scroll(100.0);
+        let k = (0..30).find(|&k| rows.button(k).y > 200.0).expect("a row");
+        let (button, chosen, menu) = rows.open_and_check(k);
+        assert_over(button, chosen);
+        let m = MenuMetrics::new(rows.ui.theme());
+        let want = button.right() + m.inset + m.trail;
+        assert!((menu.right() - want).abs() <= 1.0, "{menu:?} vs value right {want}");
+    }
+
+    #[test]
+    fn it_stays_inside_the_window_near_the_bottom() {
+        for scale in [1.0, 1.5] {
+            let mut rows = Rows::new([640.0, 480.0], scale);
+            rows.scroll(60.0);
+            let k = (0..30).rev().find(|&k| rows.button(k).bottom() <= 480.0).expect("a row");
+            let (button, _, menu) = rows.open_and_check(k);
+            assert!(menu.bottom() >= button.y, "still next to the button");
+        }
+    }
+
+    #[test]
+    fn scrolling_closes_the_menu() {
+        let mut rows = Rows::new([640.0, 480.0], 1.0);
+        let k = (0..30).find(|&k| rows.button(k).y > 200.0).expect("a row");
+        rows.open_and_check(k);
+        rows.ui.push_input(InputEvent::PointerMoved([5.0, 5.0]));
+        rows.ui.push_input(InputEvent::Scroll([0.0, 40.0]));
+        rows.frames(60);
+        assert!(rows.menu(k).is_none(), "closed by scrolling");
     }
 }

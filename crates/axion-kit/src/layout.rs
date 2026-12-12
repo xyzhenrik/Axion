@@ -67,6 +67,8 @@ pub(crate) struct LayoutEngine {
     children: Vec<TaffyId>,
     /// Arena indices of floating nodes.
     floats: Vec<u32>,
+    /// Scratch: each node's scroll shift while the absolute rects are computed.
+    shifts: Vec<[f32; 2]>,
     pub(crate) computed: u64,
     /// The text sizes the leaves were measured with (see [`text_sizes`]).
     text: [f32; 4],
@@ -96,6 +98,7 @@ impl Default for LayoutEngine {
             ids: Vec::new(),
             children: Vec::new(),
             floats: Vec::new(),
+            shifts: Vec::new(),
             computed: 0,
             text: [0.0; 4],
         }
@@ -272,7 +275,9 @@ impl LayoutEngine {
             }
         }
 
-        // Absolute rects (parents come first in the arena).
+        // Absolute rects (parents come first in the arena). `shifts`: how far the scroll views
+        // above a node move it (a floating node starts afresh: it is placed in window pt).
+        self.shifts.clear();
         for index in 0..arena.nodes.len() {
             let layout = self.tree.layout(self.ids[index]).copied().unwrap_or_default();
             let node = &arena.nodes[index];
@@ -285,9 +290,19 @@ impl LayoutEngine {
                 }
             };
             let rect = Rect::new(origin[0], origin[1], layout.size.width, layout.size.height);
+            let shift = match (node.floating, node.parent) {
+                (Some(_), _) | (None, NIL) => [0.0, 0.0],
+                (None, parent) => {
+                    let above = self.shifts[parent as usize];
+                    let own = arena.nodes[parent as usize].content_offset;
+                    [above[0] + own[0], above[1] + own[1]]
+                }
+            };
             arena.nodes[index].rect = rect;
+            self.shifts.push(shift);
             if let Some(state) = store.map.get_mut(&arena.nodes[index].key) {
                 state.rect = rect;
+                state.shift = shift;
             }
         }
     }

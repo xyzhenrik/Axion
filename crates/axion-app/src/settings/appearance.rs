@@ -126,7 +126,7 @@ fn percent(v: f32) -> String {
 
 /// The accent dots (spec §5.2, without Multicolor: Axion has no per-app colours).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Accent {
+pub(crate) enum Accent {
     Blue,
     Purple,
     Pink,
@@ -138,7 +138,7 @@ enum Accent {
 }
 
 impl Accent {
-    const ALL: [Accent; 8] = [
+    pub(crate) const ALL: [Accent; 8] = [
         Accent::Blue,
         Accent::Purple,
         Accent::Pink,
@@ -149,7 +149,7 @@ impl Accent {
         Accent::Graphite,
     ];
 
-    fn hue(self) -> Hue {
+    pub(crate) fn hue(self) -> Hue {
         match self {
             Accent::Blue => Hue::Blue,
             Accent::Purple => Hue::Purple,
@@ -162,7 +162,7 @@ impl Accent {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Accent::Blue => tr_mark("Blue"),
             Accent::Purple => tr_mark("Purple"),
@@ -196,7 +196,7 @@ impl Accent {
 }
 
 /// `appearance.accent` holds the light variant of the hue (the theme picks the scheme's).
-const ACCENT: Bind<Option<Accent>> = Bind {
+pub(crate) const ACCENT: Bind<Option<Accent>> = Bind {
     key: "appearance.accent",
     get: |c| Accent::of(c, c.appearance.accent),
     set: |c, v| {

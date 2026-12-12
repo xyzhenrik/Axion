@@ -572,6 +572,13 @@ impl<M> Ui<M> {
         self.store.get(key).map(|s| s.rect)
     }
 
+    /// Where the widget at `key` was drawn last frame (window pt): its layout rect moved by the
+    /// scroll views around it. This is the rect to anchor floating panels to; [`Ui::rect_of`]
+    /// ignores scrolling.
+    pub fn visual_rect_of(&self, key: KeyId) -> Option<Rect> {
+        self.store.get(key).map(|s| s.visual_rect())
+    }
+
     /// The key for a path like `"toolbar/nav/back"` (from the root).
     pub fn key_for(path: &str) -> KeyId {
         path.split('/').filter(|s| !s.is_empty()).fold(KeyId::ROOT, |k, seg| k.child(&seg))

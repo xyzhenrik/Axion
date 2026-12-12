@@ -32,6 +32,7 @@ pub fn concrete(setting: UiLanguage) -> Option<Language> {
 }
 
 /// The setting that names `language`.
+#[cfg(test)]
 pub fn setting_for(language: Language) -> UiLanguage {
     UiLanguage::ALL.into_iter().find(|s| concrete(*s) == Some(language)).unwrap_or(UiLanguage::English)
 }

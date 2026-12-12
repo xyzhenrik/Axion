@@ -1,112 +1,84 @@
-//! The first-run introduction: a full-window sheet with four steps, like the
-//! Setup Assistant of macOS or Safari's intro on iPadOS. Welcome and language, appearance,
-//! tabs and sidebar, and the account. When other browsers are installed a sixth
-//! step, "Bring your bookmarks", sits before the account: importing there comes right before
-//! the last step, and the account step stays the one that ends with "Start Browsing".
+//! The welcome tour (first run, and Settings › About › Welcome tour): a large modal panel
+//! centred in the browser window, like the Setup Assistant of macOS or Safari's "What's new"
+//! pages. One step at a time with a big icon (or picture) on top, a large title, two lines of
+//! text, the step's choices, a glass page indicator and the buttons: Continue (accent), Back
+//! (text), and the round glass X in the top left corner, which skips the rest (as Esc does).
 //!
-//! Every choice is applied to the real interface behind the sheet while the sheet is open
-//! (the browser writes it into the account's config through the usual settings path), so the
-//! effect can be seen at once; Back keeps what was chosen. The sheet is rebuilt whenever a
-//! choice or the language changes, which keeps all its texts, pictures and selection marks
-//! consistent without any per-widget bookkeeping.
+//! The steps: Welcome, Look (appearance, accent, glass), Layout (tab bar), Privacy (Shields,
+//! search engine), Import (other browsers) and Done (three tips).
+//!
+//! Every choice is applied to the real interface behind the panel while it is open: the
+//! widgets write the account's config through the usual settings path (the browser saves it a
+//! moment later), so the effect shows at once and Back keeps what was chosen. Nothing is kept
+//! apart from the config, so closing the tour half way keeps what was picked.
 //!
 //! Three pieces:
 //! - [`Flow`]: the step state machine (next / back / skip / done), plain data;
-//! - [`decide`]: whether a start shows the introduction at all (first run only);
-//! - [`Onboarding`]: the widgets, the transitions between steps and the keyboard focus.
+//! - [`decide`]: whether a start shows the tour at all (first run only);
+//! - [`Tour`]: the panel (built in the browser window's kit by `browser/screens/onboarding.rs`
+//!   with its own messages, as Settings and Passwords are).
 
-use axion_compositor::{Icon, IconWeight, Rect as Frame};
-use axion_config::{ACCENT_SWATCHES, Color, Config, TabBarStyle, ThemeMode, UiLanguage};
+use axion_config::{Chord, Config, Key, SearchEngine, ShieldLevel};
 use axion_i18n::{tr, tr_fmt};
-use axion_ui::taffy::prelude::*;
-use axion_ui::{
-    ActionId, Align, Background, CAPSULE, Paint, Shadow, SurfaceLevel, TextStyle, Ui, UiEvent, Widget,
+use axion_kit::controls::picker::{Hue, Picture, PictureSize, Swatch};
+use axion_kit::{
+    Align, ColorRole, ControlSize, Corner, Icon, Ink, Justify, Level, PaintOp, TextAlign, TextRole, Ui,
+    Weight,
 };
-use glam::Vec2;
-use zeroize::Zeroizing;
 
-use crate::home::Image;
-use crate::passwords::MIN_MASTER_LENGTH;
+use crate::settings::{ACCENT, Accent, SEARCH_ENGINES};
+
+/// The panel's key in the browser window's kit.
+pub const PANEL: &str = "onboarding-panel";
 
 // ---- the flow ----
 
 /// The steps, in the order they are shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// The app icon, a welcome and the interface language.
+    /// The app icon and what Axion is.
     Welcome,
-    /// Light, dark or automatic, and the accent colour.
-    Appearance,
-    /// Compact or separate tab bar; docked or floating sidebar.
+    /// Light, dark or automatic; the accent colour; the glass amount.
+    Look,
+    /// Separate or compact tab bar.
     Layout,
-    /// Bookmarks and history of the other browsers found on this computer (only offered when
-    /// there are some).
+    /// Shields and the search engine.
+    Privacy,
+    /// Bookmarks and history of other browsers.
     Import,
-    /// Make Axion the system's default browser (offered on Linux; "Continue" skips it).
-    Default,
-    /// Name, picture and an optional password of the local account.
-    Account,
+    /// Three tips, and the button that ends the tour.
+    Done,
 }
 
 impl Step {
-    pub const ALL: [Step; 4] = [Step::Welcome, Step::Appearance, Step::Layout, Step::Account];
-    /// The steps when there is something to import.
-    pub const WITH_IMPORT: [Step; 5] =
-        [Step::Welcome, Step::Appearance, Step::Layout, Step::Import, Step::Account];
-    /// The steps with the default browser offer.
-    pub const WITH_DEFAULT: [Step; 5] =
-        [Step::Welcome, Step::Appearance, Step::Layout, Step::Default, Step::Account];
-    /// The steps with both.
-    pub const WITH_IMPORT_AND_DEFAULT: [Step; 6] =
-        [Step::Welcome, Step::Appearance, Step::Layout, Step::Import, Step::Default, Step::Account];
+    pub const ALL: [Step; 6] =
+        [Step::Welcome, Step::Look, Step::Layout, Step::Privacy, Step::Import, Step::Done];
 }
 
-/// How the introduction ended.
+/// How the tour ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ending {
-    /// All steps went through ("Start Browsing").
+    /// "Start browsing" on the last step.
     Finished,
-    /// Left out with "Skip".
+    /// The X or Esc.
     Skipped,
 }
 
-/// Where the introduction is: a step, or over.
+/// Where the tour is: a step, or over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Flow {
     index: usize,
     ending: Option<Ending>,
-    /// Whether the import step is part of the flow.
-    import: bool,
-    /// Whether the default browser step is part of the flow.
-    default_offer: bool,
 }
 
 impl Flow {
-    /// Starts at step `index` (counting from 0; clamped to the last step); `import`: the
-    /// import step is part of the flow.
-    pub fn at(index: usize, import: bool) -> Self {
-        Self::at_with(index, import, false)
-    }
-
-    /// [`Self::at`], with the default browser step part of the flow if `default_offer`.
-    pub fn at_with(index: usize, import: bool, default_offer: bool) -> Self {
-        let mut flow = Self { index: 0, ending: None, import, default_offer };
-        flow.index = index.min(flow.steps().len() - 1);
-        flow
-    }
-
-    /// The steps of this flow, in order.
-    pub fn steps(&self) -> &'static [Step] {
-        match (self.import, self.default_offer) {
-            (false, false) => &Step::ALL,
-            (true, false) => &Step::WITH_IMPORT,
-            (false, true) => &Step::WITH_DEFAULT,
-            (true, true) => &Step::WITH_IMPORT_AND_DEFAULT,
-        }
+    /// Starts at step `index` (counting from 0; clamped to the last step).
+    pub fn at(index: usize) -> Self {
+        Self { index: index.min(Step::ALL.len() - 1), ending: None }
     }
 
     pub fn step(&self) -> Step {
-        self.steps()[self.index]
+        Step::ALL[self.index]
     }
 
     pub fn index(&self) -> usize {
@@ -118,10 +90,9 @@ impl Flow {
     }
 
     pub fn is_last(&self) -> bool {
-        self.index + 1 == self.steps().len()
+        self.index + 1 == Step::ALL.len()
     }
 
-    #[cfg(test)]
     pub fn ending(&self) -> Option<Ending> {
         self.ending
     }
@@ -160,7 +131,7 @@ impl Flow {
     /// Jumps to a step (capture aid).
     pub fn goto(&mut self, index: usize) {
         if self.ending.is_none() {
-            self.index = index.min(self.steps().len() - 1);
+            self.index = index.min(Step::ALL.len() - 1);
         }
     }
 }
@@ -170,11 +141,12 @@ impl Flow {
 /// What the start of the browser knows about whether this is a first run.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FirstRun {
-    /// `--onboarding`, or Settings › Show Welcome Tour: show it whatever else is true.
+    /// `--onboarding` / `--open=welcome`, or Settings › About › Welcome tour: show it whatever
+    /// else is true.
     pub forced: bool,
     /// `general.onboarding_done` in the account's config.
     pub done: bool,
-    /// An earlier start began the introduction and was closed before it ended.
+    /// An earlier start began the tour and was closed before it ended.
     pub started: bool,
     /// `accounts.toml` existed before this start.
     pub accounts_file: bool,
@@ -182,23 +154,23 @@ pub struct FirstRun {
     pub config_file: bool,
     /// The profile has history, bookmarks or saved tabs.
     pub browsing_data: bool,
-    /// A `--capture` run (screenshots of other features must not show the introduction).
+    /// A `--capture` run (screenshots of other features must not show the tour).
     pub capture: bool,
 }
 
-/// What to do with the introduction at the start.
+/// What to do with the tour at the start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Launch {
     Show,
     /// Not now, and not recorded.
     Skip,
-    /// An existing user: remember that the introduction is done (it was added after they began).
+    /// An existing user: remember that the tour is done (it was added after they began).
     MarkDone,
 }
 
-/// Decides whether this start shows the introduction. It shows once, on a fresh install; any
-/// sign of earlier use (an accounts list, a settings file, history, bookmarks, saved tabs)
-/// means the user is not new.
+/// Decides whether this start shows the tour. It shows once, on a fresh install; any sign of
+/// earlier use (an accounts list, a settings file, history, bookmarks, saved tabs) means the
+/// user is not new.
 pub fn decide(first_run: &FirstRun) -> Launch {
     if first_run.forced {
         return Launch::Show;
@@ -206,7 +178,7 @@ pub fn decide(first_run: &FirstRun) -> Launch {
     if first_run.done {
         return Launch::Skip;
     }
-    // Closed in the middle of the introduction: it comes back.
+    // Closed in the middle of the tour: it comes back.
     if first_run.started {
         return if first_run.capture { Launch::Skip } else { Launch::Show };
     }
@@ -216,2040 +188,702 @@ pub fn decide(first_run: &FirstRun) -> Launch {
     if first_run.capture { Launch::Skip } else { Launch::Show }
 }
 
-// ---- actions ----
-
-const BASE: u32 = 30_000;
-const CONTINUE: ActionId = ActionId(BASE);
-const BACK: ActionId = ActionId(BASE + 1);
-const SKIP: ActionId = ActionId(BASE + 2);
-const CHOOSE_PHOTO: ActionId = ActionId(BASE + 3);
-const REMOVE_PHOTO: ActionId = ActionId(BASE + 4);
-const MAKE_DEFAULT: ActionId = ActionId(BASE + 5);
-/// The language button of the first step (it opens the dropdown list).
-const LANGUAGE_PICKER: ActionId = ActionId(BASE + 6);
-/// One id per `UiLanguage::ALL` entry: the rows of the language dropdown (more than the 10 ids
-/// between the other groups).
-const LANGUAGE_BASE: u32 = BASE + 200;
-const THEME_BASE: u32 = BASE + 20;
-const ACCENT_BASE: u32 = BASE + 30;
-const TAB_BAR_BASE: u32 = BASE + 40;
-const SIDEBAR_BASE: u32 = BASE + 50;
-const IMPORT_BASE: u32 = BASE + 70;
-/// Browsers listed in the import step.
-pub const MAX_SOURCES: usize = 4;
-
-const THEMES: [ThemeMode; 3] = [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Auto];
-const TAB_BARS: [TabBarStyle; 2] = [TabBarStyle::Compact, TabBarStyle::Separate];
-
-/// A choice that changes the configuration.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Pick {
-    Language(UiLanguage),
-    Theme(ThemeMode),
-    /// Index into the accent swatches.
-    Accent(usize),
-    TabBar(TabBarStyle),
-    FloatSidebar(bool),
+/// Remembers that the tour is over (finished or skipped): it does not come again on its own.
+pub fn mark_done(config: &mut Config) {
+    config.general.onboarding_done = true;
 }
 
-impl Pick {
-    /// Writes the choice into `config`; returns whether the interface language changed.
-    pub fn apply(self, config: &mut Config) {
-        match self {
-            Pick::Language(language) => config.general.language = language,
-            Pick::Theme(mode) => config.appearance.theme = mode,
-            Pick::Accent(i) => config.appearance.accent = ACCENT_SWATCHES[i.min(ACCENT_SWATCHES.len() - 1)],
-            Pick::TabBar(style) => config.layout.tab_bar = style,
-            Pick::FloatSidebar(float) => config.layout.float_sidebar = float,
+// ---- choices that need more than a binding ----
+
+/// Whether Shields block anything by default (any level but Off).
+pub fn shields_on(config: &Config) -> bool {
+    config.shields.default_level != ShieldLevel::Off
+}
+
+/// Turns Shields on (Standard; a higher level stays) or off for sites without a setting.
+pub fn set_shields(config: &mut Config, on: bool) {
+    config.shields.default_level = match (on, config.shields.default_level) {
+        (false, _) => ShieldLevel::Off,
+        (true, ShieldLevel::Off) => ShieldLevel::Standard,
+        (true, level) => level,
+    };
+}
+
+/// The search engines the popup offers: Axion's own, then the user's (name, search address),
+/// then (when `general.search_url` is none of them) the address as its site's name.
+fn engines(config: &Config) -> (Vec<(String, String)>, usize) {
+    let own = config.preferences.search_engines.custom.iter().filter_map(|e: &SearchEngine| {
+        let url = e.url.trim().replace("%s", "{}");
+        (url.starts_with("http") && url.matches("{}").count() == 1).then(|| (e.name.clone(), url))
+    });
+    let mut list: Vec<(String, String)> =
+        SEARCH_ENGINES.iter().map(|(name, url)| ((*name).to_owned(), (*url).to_owned())).chain(own).collect();
+    let current = match list.iter().position(|(_, url)| *url == config.general.search_url) {
+        Some(i) => i,
+        None => {
+            let host = crate::url::display_host(&config.general.search_url);
+            list.push((
+                if host.is_empty() { tr("Other").to_owned() } else { host },
+                config.general.search_url.clone(),
+            ));
+            list.len() - 1
         }
-    }
-}
-
-/// A click in the sheet.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Click {
-    Continue,
-    Back,
-    Skip,
-    ChoosePhoto,
-    RemovePhoto,
-    /// Make Axion the default browser (the default browser step).
-    MakeDefault,
-    /// Opens the language dropdown (the first step).
-    LanguagePicker,
-    /// Selects or deselects the browser at this index in the import step.
-    Import(usize),
-    Pick(Pick),
-}
-
-fn click_of(id: ActionId) -> Option<Click> {
-    let n = id.0;
-    let index = |base: u32, len: usize| n.checked_sub(base).map(|i| i as usize).filter(|&i| i < len);
-    Some(match id {
-        CONTINUE => Click::Continue,
-        BACK => Click::Back,
-        SKIP => Click::Skip,
-        CHOOSE_PHOTO => Click::ChoosePhoto,
-        REMOVE_PHOTO => Click::RemovePhoto,
-        MAKE_DEFAULT => Click::MakeDefault,
-        LANGUAGE_PICKER => Click::LanguagePicker,
-        _ => {
-            if let Some(i) = index(LANGUAGE_BASE, UiLanguage::ALL.len()) {
-                Click::Pick(Pick::Language(UiLanguage::ALL[i]))
-            } else if let Some(i) = index(THEME_BASE, THEMES.len()) {
-                Click::Pick(Pick::Theme(THEMES[i]))
-            } else if let Some(i) = index(ACCENT_BASE, ACCENT_SWATCHES.len()) {
-                Click::Pick(Pick::Accent(i))
-            } else if let Some(i) = index(TAB_BAR_BASE, TAB_BARS.len()) {
-                Click::Pick(Pick::TabBar(TAB_BARS[i]))
-            } else if let Some(i) = index(SIDEBAR_BASE, 2) {
-                Click::Pick(Pick::FloatSidebar(i == 1))
-            } else {
-                Click::Import(index(IMPORT_BASE, MAX_SOURCES)?)
-            }
-        }
-    })
+    };
+    (list, current)
 }
 
 // ---- what the browser hands in and takes out ----
 
-/// The current account as the account step shows it.
-#[derive(Clone)]
-pub struct AccountView {
-    pub name: String,
-    pub initials: String,
-    pub color: Color,
-    pub picture: Option<Image>,
-}
-
-impl Default for AccountView {
-    fn default() -> Self {
-        Self { name: String::new(), initials: String::new(), color: ACCENT_SWATCHES[0], picture: None }
-    }
-}
-
-/// What the account step collected when the introduction finishes.
-pub struct AccountChoice {
-    pub name: String,
-    /// The password to set, if one was typed.
-    pub password: Option<Zeroizing<String>>,
-}
-
-/// The result of a click, for the browser to act on.
-pub enum Reaction {
-    Nothing,
-    /// The configuration changed (apply and save it); the language may have changed too.
-    Config(Pick),
-    /// The step changed; nothing else to do.
-    Moved,
-    ChoosePhoto,
-    RemovePhoto,
-    /// Make Axion the default browser; the step stays.
-    MakeDefault,
-    /// Open the language dropdown below the language button.
-    OpenLanguagePicker,
-    /// The import step was left with these browsers (indexes into the offered ones) selected:
-    /// start importing their bookmarks and history. The step has moved on.
-    Import(Vec<usize>),
-    /// The introduction is over.
-    End(Ending, Option<AccountChoice>),
-}
-
-// ---- constants of the design ----
-
-const ROOT_MARGIN: f32 = 24.0;
-/// Space between neighbouring controls (logical px).
-const CONTROL_GAP: f32 = 23.0;
-const MIN_CARD: Vec2 = Vec2::new(360.0, 300.0);
-const CARD_PAD_X: f32 = 40.0;
-const CARD_PAD_TOP: f32 = 34.0;
-const CARD_PAD_BOTTOM: f32 = 26.0;
-const BUTTON_HEIGHT: f32 = 40.0;
-const BUTTON_MIN_WIDTH: f32 = 120.0;
-const TILE_RADIUS: f32 = 20.0;
-const TILE_PAD: f32 = 10.0;
-const ICON_SIDE: f32 = 112.0;
-const AVATAR_SIDE: f32 = 84.0;
-const ERROR: Color = Color::rgb(0xD0362B);
-
-fn margin(left: f32, right: f32, top: f32, bottom: f32) -> Rect<LengthPercentageAuto> {
-    Rect { left: length(left), right: length(right), top: length(top), bottom: length(bottom) }
-}
-
-fn pad(h: f32, v: f32) -> Rect<LengthPercentage> {
-    Rect { left: length(h), right: length(h), top: length(v), bottom: length(v) }
-}
-
-fn dims(w: f32, h: f32) -> Size<Dimension> {
-    Size { width: length(w), height: length(h) }
-}
-
-fn column(gap: f32) -> Style {
-    Style {
-        flex_direction: FlexDirection::Column,
-        gap: Size { width: length(0.0), height: length(gap) },
-        ..Default::default()
-    }
-}
-
-fn row(gap: f32) -> Style {
-    Style {
-        flex_direction: FlexDirection::Row,
-        align_items: AlignItems::CENTER,
-        gap: Size { width: length(gap), height: length(0.0) },
-        ..Default::default()
-    }
-}
-
-/// A plain rounded box of a fixed colour.
-fn block(ui: &mut Ui, parent: NodeId, color: Color, opacity: f32, radius: f32, style: Style) -> NodeId {
-    ui.add(
-        parent,
-        Widget::container()
-            .with_background(Background::Fill(Paint::Fixed(color), opacity))
-            .with_radius(radius),
-        style,
-    )
-}
-
-/// Centred text of a style and paint that may wrap onto `lines` lines, at most `max_width` wide.
-fn paragraph(
-    ui: &mut Ui,
-    parent: NodeId,
-    text: &str,
-    style: TextStyle,
-    paint: Paint,
-    lines: usize,
-    max_width: f32,
-) -> NodeId {
-    let label = ui.add_label(
-        parent,
-        text,
-        style,
-        Style {
-            size: Size { width: percent(1.0), height: auto() },
-            min_size: Size { width: length(0.0), height: auto() },
-            max_size: Size { width: length(max_width), height: auto() },
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    );
-    ui.set_label_lines(label, lines);
-    ui.set_label_align(label, Align::Center);
-    if let Some(w) = ui.widget_mut(label) {
-        w.set_paint(paint);
-    }
-    label
-}
-
-// ---- mock-up pictures ----
-
-/// The colours of a mini window.
-#[derive(Clone, Copy)]
-struct Look {
-    window: Color,
-    bar: Color,
-    page: Color,
-    sidebar: Color,
-    ink: Color,
-}
-
-const LIGHT: Look = Look {
-    window: Color::rgb(0xE4E4EA),
-    bar: Color::rgb(0xFFFFFF),
-    page: Color::rgb(0xFFFFFF),
-    sidebar: Color::rgb(0xF4F4F8),
-    ink: Color::rgb(0x8E8E93),
-};
-
-const DARK: Look = Look {
-    window: Color::rgb(0x1A1A1C),
-    bar: Color::rgb(0x3A3A3E),
-    page: Color::rgb(0x2C2C2E),
-    sidebar: Color::rgb(0x242426),
-    ink: Color::rgb(0x8E8E93),
-};
-
-#[derive(Clone, Copy, PartialEq)]
-enum SidebarKind {
-    Docked,
-    Floating,
-}
-
-#[derive(Clone, Copy)]
-struct Mock {
-    look: Look,
-    tab_bar: TabBarStyle,
-    sidebar: SidebarKind,
-}
-
-/// A mini browser window of `size` (the details scale with the width): the tab bar layout, a
-/// sidebar and a page with a few lines of content, the open tab in the accent colour.
-fn mock_window(ui: &mut Ui, parent: NodeId, size: Vec2, mock: Mock) -> NodeId {
-    let s = size.x / 160.0;
-    let look = mock.look;
-    let window = ui.add(
-        parent,
-        Widget::container()
-            .with_background(Background::Fill(Paint::Fixed(look.window), 1.0))
-            .with_radius(9.0 * s)
-            .with_shadow(Shadow { offset_y: 1.0, blur: 5.0 * s, opacity: 0.18 }),
-        Style {
-            size: dims(size.x, size.y),
-            flex_shrink: 0.0,
-            padding: pad(5.0 * s, 5.0 * s),
-            gap: Size { width: length(4.0 * s), height: length(0.0) },
-            ..row(4.0 * s)
-        },
-    );
-    let lines = |ui: &mut Ui, parent: NodeId, widths: &[f32], height: f32, opacity: f32| {
-        for &w in widths {
-            block(
-                ui,
-                parent,
-                look.ink,
-                opacity,
-                CAPSULE,
-                Style {
-                    size: Size { width: percent(w), height: length(height) },
-                    flex_shrink: 0.0,
-                    ..Default::default()
-                },
-            );
-        }
-    };
-    let sidebar_card = |ui: &mut Ui, parent: NodeId, style: Style| {
-        let card = ui.add(
-            parent,
-            Widget::container()
-                .with_background(Background::Fill(Paint::Fixed(look.sidebar), 1.0))
-                .with_radius(6.0 * s)
-                .with_shadow(Shadow { offset_y: 1.0, blur: 4.0 * s, opacity: 0.16 }),
-            Style {
-                padding: pad(4.0 * s, 5.0 * s),
-                gap: Size { width: length(0.0), height: length(3.5 * s) },
-                ..style
-            },
-        );
-        block(
-            ui,
-            card,
-            Color::rgb(0x000000),
-            0.0,
-            CAPSULE,
-            Style { size: dims(1.0, 0.0), ..Default::default() },
-        );
-        ui.add(
-            card,
-            Widget::container().with_background(Background::Fill(Paint::Accent, 0.9)).with_radius(CAPSULE),
-            Style {
-                size: Size { width: percent(0.9), height: length(3.5 * s) },
-                flex_shrink: 0.0,
-                ..Default::default()
-            },
-        );
-        lines(ui, card, &[0.8, 0.65, 0.75], 3.0 * s, 0.4);
-    };
-    if mock.sidebar == SidebarKind::Docked {
-        sidebar_card(
-            ui,
-            window,
-            Style {
-                size: Size { width: length(30.0 * s), height: percent(1.0) },
-                flex_shrink: 0.0,
-                flex_direction: FlexDirection::Column,
-                ..Default::default()
-            },
-        );
-    }
-    let main = ui.add(
-        window,
-        Widget::container(),
-        Style {
-            flex_grow: 1.0,
-            min_size: Size { width: length(0.0), height: length(0.0) },
-            size: Size { width: auto(), height: percent(1.0) },
-            ..column(4.0 * s)
-        },
-    );
-    // The toolbar.
-    match mock.tab_bar {
-        TabBarStyle::Compact => {
-            let bar = block(
-                ui,
-                main,
-                look.bar,
-                1.0,
-                CAPSULE,
-                Style {
-                    size: Size { width: percent(1.0), height: length(11.0 * s) },
-                    flex_shrink: 0.0,
-                    padding: pad(4.0 * s, 0.0),
-                    ..row(3.0 * s)
-                },
-            );
-            for (grow, accent) in [(2.2, true), (1.0, false), (1.0, false)] {
-                let slot = ui.add(
-                    bar,
-                    Widget::container(),
-                    Style { flex_grow: grow, flex_basis: length(0.0), ..Default::default() },
-                );
-                let widget = Widget::container()
-                    .with_background(if accent {
-                        Background::Fill(Paint::Accent, 0.95)
-                    } else {
-                        Background::Fill(Paint::Fixed(look.ink), 0.35)
-                    })
-                    .with_radius(CAPSULE);
-                ui.add(
-                    slot,
-                    widget,
-                    Style {
-                        size: Size { width: percent(1.0), height: length(4.0 * s) },
-                        ..Default::default()
-                    },
-                );
-            }
-        }
-        TabBarStyle::Separate => {
-            let top = ui.add(
-                main,
-                Widget::container(),
-                Style {
-                    size: Size { width: percent(1.0), height: length(10.0 * s) },
-                    flex_shrink: 0.0,
-                    justify_content: JustifyContent::CENTER,
-                    ..row(0.0)
-                },
-            );
-            let address = block(
-                ui,
-                top,
-                look.bar,
-                1.0,
-                CAPSULE,
-                Style {
-                    size: Size { width: percent(0.62), height: percent(1.0) },
-                    padding: pad(5.0 * s, 0.0),
-                    justify_content: JustifyContent::CENTER,
-                    ..row(0.0)
-                },
-            );
-            block(
-                ui,
-                address,
-                look.ink,
-                0.45,
-                CAPSULE,
-                Style { size: Size { width: percent(0.7), height: length(3.0 * s) }, ..Default::default() },
-            );
-            let tabs = ui.add(
-                main,
-                Widget::container(),
-                Style {
-                    size: Size { width: percent(1.0), height: length(8.0 * s) },
-                    flex_shrink: 0.0,
-                    ..row(3.0 * s)
-                },
-            );
-            for accent in [true, false, false] {
-                let tab = ui.add(
-                    tabs,
-                    Widget::container()
-                        .with_background(if accent {
-                            Background::Fill(Paint::Accent, 0.95)
-                        } else {
-                            Background::Fill(Paint::Fixed(look.bar), 1.0)
-                        })
-                        .with_radius(CAPSULE),
-                    Style {
-                        flex_grow: 1.0,
-                        flex_basis: length(0.0),
-                        size: Size { width: auto(), height: percent(1.0) },
-                        padding: pad(4.0 * s, 0.0),
-                        justify_content: JustifyContent::CENTER,
-                        ..row(0.0)
-                    },
-                );
-                block(
-                    ui,
-                    tab,
-                    if accent { Color::rgb(0xFFFFFF) } else { look.ink },
-                    if accent { 0.8 } else { 0.4 },
-                    CAPSULE,
-                    Style {
-                        size: Size { width: percent(0.6), height: length(2.5 * s) },
-                        ..Default::default()
-                    },
-                );
-            }
-        }
-    }
-    // The page.
-    let page = block(
-        ui,
-        main,
-        look.page,
-        1.0,
-        6.0 * s,
-        Style {
-            flex_grow: 1.0,
-            min_size: Size { width: length(0.0), height: length(0.0) },
-            size: Size { width: percent(1.0), height: auto() },
-            padding: pad(6.0 * s, 6.0 * s),
-            ..column(3.5 * s)
-        },
-    );
-    lines(ui, page, &[0.5, 0.9, 0.78], 3.5 * s, 0.38);
-    ui.add(
-        page,
-        Widget::container().with_background(Background::Fill(Paint::Accent, 0.28)).with_radius(4.0 * s),
-        Style {
-            size: Size { width: percent(0.55), height: length(14.0 * s) },
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    );
-    if mock.sidebar == SidebarKind::Floating {
-        sidebar_card(
-            ui,
-            window,
-            Style {
-                position: Position::Absolute,
-                inset: Rect { left: length(8.0 * s), right: auto(), top: length(8.0 * s), bottom: auto() },
-                size: Size { width: length(32.0 * s), height: length(size.y - 16.0 * s) },
-                flex_direction: FlexDirection::Column,
-                ..Default::default()
-            },
-        );
-    }
-    window
-}
-
-/// The Automatic theme's picture: a light window whose right half is dark.
-fn mock_split(ui: &mut Ui, parent: NodeId, size: Vec2, tab_bar: TabBarStyle) {
-    let holder = ui.add(
-        parent,
-        Widget::container(),
-        Style { size: dims(size.x, size.y), flex_shrink: 0.0, ..Default::default() },
-    );
-    mock_window(ui, holder, size, Mock { look: LIGHT, tab_bar, sidebar: SidebarKind::Docked });
-    let half = ui.add(
-        holder,
-        Widget::container().with_clip(),
-        Style {
-            position: Position::Absolute,
-            inset: Rect { left: length(size.x / 2.0), right: auto(), top: length(0.0), bottom: auto() },
-            size: dims(size.x / 2.0, size.y),
-            ..Default::default()
-        },
-    );
-    let dark = mock_window(ui, half, size, Mock { look: DARK, tab_bar, sidebar: SidebarKind::Docked });
-    let mut style = ui.style(dark);
-    style.position = Position::Absolute;
-    style.inset = Rect { left: length(-size.x / 2.0), right: auto(), top: length(0.0), bottom: auto() };
-    ui.set_style(dark, style);
-}
-
-// ---- the sheet ----
-
-/// What a control registers for the keyboard.
-#[derive(Clone, Copy)]
-enum Target {
-    Action(ActionId),
-    Field(NodeId),
-}
-
-/// A control Tab can reach.
-#[derive(Clone, Copy)]
-struct Entry {
-    node: NodeId,
-    target: Target,
-    base: Background,
-}
-
-/// Text typed in the account step, kept while the sheet is rebuilt.
-#[derive(Default)]
-struct Draft {
-    name: String,
-    password: Zeroizing<String>,
-    confirm: Zeroizing<String>,
-    /// Whether the name was touched (else it follows the account's current name).
-    name_set: bool,
-}
-
-/// The account step's fields. An account that has a password already shows no password fields
-/// (`None`): nothing is read from, or required of, them.
-#[derive(Clone, Copy)]
-struct Fields {
-    name: NodeId,
-    password: Option<NodeId>,
-    confirm: Option<NodeId>,
-}
-
-impl Fields {
-    fn contains(&self, node: NodeId) -> bool {
-        [Some(self.name), self.password, self.confirm].contains(&Some(node))
-    }
-}
-
-/// A browser offered in the import step.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A browser found on this computer, as the import step lists it.
+#[derive(Clone, Debug)]
 pub struct ImportChoice {
     /// "Google Chrome · Person 1".
     pub label: String,
     /// What it holds ("Bookmarks and history").
     pub detail: String,
-    /// Checked at first: the most recently used browser.
     pub selected: bool,
 }
 
-pub struct Onboarding {
-    root: NodeId,
-    card: NodeId,
-    body: Option<NodeId>,
-    flow: Flow,
-    open: bool,
-    window: Vec2,
-    /// The language generation the sheet was built for.
-    generation: u32,
-    entries: Vec<Entry>,
-    focus: Option<usize>,
-    icon: Option<Image>,
-    account: AccountView,
-    draft: Draft,
-    fields: Option<Fields>,
-    /// The language button of the first step (the dropdown opens below it).
-    language_button: Option<NodeId>,
-    /// What the account step says is wrong.
-    error: Option<String>,
-    /// Whether the account has a password already (the step then leaves it alone).
-    has_password: bool,
-    max_size: Vec2,
-    dim: f32,
-    /// Space between neighbouring controls.
-    apart: f32,
-    /// The other browsers found (the import step exists when there are any) and whether the
-    /// import of the current picks was started already.
-    sources: Vec<ImportChoice>,
-    import_started: bool,
-    /// The default browser step is part of the introduction, and who the default is now
-    /// (`None`: not known yet).
-    default_offer: bool,
-    default_state: Option<crate::default_browser::State>,
+/// Where the import step is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ImportState {
+    #[default]
+    Idle,
+    /// An import runs.
+    Busy,
+    /// The last import's result line.
+    Done { text: String, error: bool },
 }
 
-impl Onboarding {
-    pub fn build(ui: &mut Ui) -> Self {
-        let root = ui.add(
-            ui.root(),
-            Widget::container().with_background(Background::Fill(Paint::Ground, 0.3)),
-            Style {
-                position: Position::Absolute,
-                inset: Rect { left: length(0.0), right: length(0.0), top: length(0.0), bottom: length(0.0) },
-                justify_content: JustifyContent::CENTER,
-                align_items: AlignItems::CENTER,
-                ..Default::default()
-            },
-        );
-        let card = ui.add(
-            root,
-            Widget::container(),
-            Style { flex_direction: FlexDirection::Column, ..Default::default() },
-        );
-        ui.set_visible(root, false);
-        Self {
-            root,
-            card,
-            body: None,
-            flow: Flow::at(0, false),
-            open: false,
-            window: Vec2::new(1280.0, 800.0),
-            generation: axion_i18n::generation(),
-            entries: Vec::new(),
-            focus: None,
-            icon: None,
-            account: AccountView::default(),
-            draft: Draft::default(),
-            fields: None,
-            language_button: None,
-            error: None,
-            has_password: false,
-            max_size: Vec2::new(880.0, 640.0),
-            dim: 0.3,
-            apart: 28.0,
-            sources: Vec::new(),
-            import_started: false,
-            default_offer: false,
-            default_state: None,
-        }
-    }
+/// The shortcuts the last step names (as the keymap has them now).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shortcuts {
+    pub address: String,
+    pub sidebar: String,
+}
 
-    /// Whether the introduction offers to make Axion the default browser; set before
-    /// [`Self::open`].
-    pub fn set_default_offer(&mut self, offered: bool, state: Option<crate::default_browser::State>) {
-        self.default_offer = offered;
-        self.default_state = state;
-    }
+/// What the panel's buttons send.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Msg {
+    Continue,
+    Back,
+    /// The X, or Esc.
+    Skip,
+    /// "Import from another browser…": the checked browsers.
+    Import,
+    /// "Import from a file…".
+    ImportFile,
+}
 
-    /// Who the default browser is now (the step shows it); rebuild afterwards.
-    pub fn set_default_state(&mut self, state: Option<crate::default_browser::State>) {
-        self.default_state = state;
-    }
+/// What the browser has to do after the panel's frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// A choice was written into the config: apply it and save it a moment later.
+    ConfigChanged,
+    /// The tour is over.
+    End(Ending),
+    /// Import these browsers (indexes into the ones offered).
+    Import(Vec<usize>),
+    /// Choose a bookmarks file to import.
+    ImportFile,
+}
 
-    /// The browsers whose data can be imported. With none, the introduction has no import
-    /// step; set before [`Self::open`].
-    pub fn set_sources(&mut self, sources: Vec<ImportChoice>) {
-        self.sources = sources;
-        self.import_started = false;
-    }
+/// The welcome tour (see the module docs).
+#[derive(Default)]
+pub struct Tour {
+    open: bool,
+    flow: Option<Flow>,
+    /// Bumped by everything that changes what the panel shows besides the config.
+    version: u64,
+    /// A widget of the panel wrote the config in its last build.
+    wrote: bool,
+    /// Messages of the last build, for the browser to hand to [`Tour::message`].
+    posted: Vec<Msg>,
+    sources: Vec<ImportChoice>,
+    import: ImportState,
+    /// The kit image id of the app icon, once registered.
+    icon: Option<u64>,
+    shortcuts: Shortcuts,
+}
 
-    /// Indexes of the browsers that are checked (and shown).
-    fn picked(&self) -> Vec<usize> {
-        self.sources
-            .iter()
-            .enumerate()
-            .take(MAX_SOURCES)
-            .filter(|(_, s)| s.selected)
-            .map(|(i, _)| i)
-            .collect()
-    }
-
-    /// The steps this introduction goes through.
-    #[cfg(test)]
-    pub fn steps(&self) -> &'static [Step] {
-        self.flow.steps()
-    }
-
-    pub fn root(&self) -> NodeId {
-        self.root
+impl Tour {
+    pub fn new() -> Self {
+        Self::default()
     }
 
     pub fn is_open(&self) -> bool {
         self.open
     }
 
-    /// The app icon shown on the first step.
-    pub fn set_icon(&mut self, icon: Option<Image>) {
-        self.icon = icon;
+    /// The step shown now (`None` while closed).
+    #[cfg(test)]
+    pub fn step(&self) -> Option<Step> {
+        self.open.then(|| self.flow()).map(|f| f.step())
     }
 
-    /// The account the account step is about (call again when its picture changed).
-    pub fn set_account(&mut self, account: AccountView, has_password: bool) {
-        if !self.draft.name_set {
-            self.draft.name.clone_from(&account.name);
-        }
-        self.account = account;
-        self.has_password = has_password;
+    fn flow(&self) -> Flow {
+        self.flow.unwrap_or_else(|| Flow::at(0))
     }
 
-    /// Shows the introduction from the first step (or `step`, a capture aid).
-    pub fn open(&mut self, ui: &mut Ui, config: &Config, window: Vec2, step: usize) -> Vec<UiEvent> {
+    /// Shows the tour from `step` (counting from 0).
+    pub fn open(&mut self, step: usize) {
+        self.flow = Some(Flow::at(step));
+        self.import = ImportState::Idle;
         self.open = true;
-        self.flow = Flow::at_with(step, !self.sources.is_empty(), self.default_offer);
-        self.draft = Draft { name: self.account.name.clone(), ..Draft::default() };
-        self.error = None;
-        self.focus = None;
-        self.window = window;
-        ui.set_visible(self.root, true);
-        self.rebuild(ui, config);
-        Vec::new()
+        self.touch();
     }
 
-    /// Closes the sheet.
-    pub fn close(&mut self, ui: &mut Ui) {
+    pub fn close(&mut self) {
         self.open = false;
-        ui.set_visible(self.root, false);
-        let _ = ui.blur();
+        self.flow = None;
+        self.touch();
     }
 
-    /// The window changed size.
-    pub fn resize(&mut self, ui: &mut Ui, config: &Config, window: Vec2) {
-        if self.window != window {
-            self.window = window;
-            if self.open {
-                self.rebuild(ui, config);
-            }
+    /// Jumps to a step (capture aid).
+    pub fn goto(&mut self, step: usize) {
+        let mut flow = self.flow();
+        flow.goto(step);
+        self.flow = Some(flow);
+        self.touch();
+    }
+
+    fn touch(&mut self) {
+        self.version += 1;
+    }
+
+    /// Changes whenever the panel should build again (its own state; the config is watched by
+    /// the kit's own bindings).
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// The browsers the import step offers (none: it says so).
+    pub fn set_sources(&mut self, sources: Vec<ImportChoice>) {
+        self.sources = sources;
+        self.touch();
+    }
+
+    /// The app icon's kit image, shown on the first step.
+    pub fn set_icon(&mut self, id: Option<u64>) {
+        self.icon = id;
+        self.touch();
+    }
+
+    pub fn set_shortcuts(&mut self, shortcuts: Shortcuts) {
+        self.shortcuts = shortcuts;
+        self.touch();
+    }
+
+    /// An import started, or ended with this line.
+    pub fn set_import(&mut self, state: ImportState) {
+        self.import = state;
+        self.touch();
+    }
+
+    pub fn importing(&self) -> bool {
+        self.import == ImportState::Busy
+    }
+
+    /// Keeps the messages of a build (see [`Ui::with_own_messages`]) for the browser.
+    pub fn post(&mut self, messages: Vec<Msg>) {
+        self.posted.extend(messages);
+    }
+
+    /// The messages kept by [`Tour::post`].
+    pub fn take_posted(&mut self) -> Vec<Msg> {
+        std::mem::take(&mut self.posted)
+    }
+
+    /// After a kit frame: a config written by the panel.
+    pub fn take_outcomes(&mut self) -> Vec<Outcome> {
+        if std::mem::take(&mut self.wrote) { vec![Outcome::ConfigChanged] } else { Vec::new() }
+    }
+
+    /// A message of the panel's buttons; what the browser must do comes back.
+    pub fn message(&mut self, msg: Msg) -> Vec<Outcome> {
+        if !self.open {
+            return Vec::new();
         }
-    }
-
-    pub fn click(&self, id: ActionId) -> Option<Click> {
-        click_of(id)
-    }
-
-    /// Whether `event` belongs to the sheet.
-    pub fn wants(&self, event: &UiEvent) -> bool {
-        match event {
-            UiEvent::Clicked { action, .. } => click_of(*action).is_some(),
-            UiEvent::Submitted { node, .. } | UiEvent::Cancelled { node } => {
-                self.fields.is_some_and(|f| f.contains(*node))
+        let mut flow = self.flow();
+        let mut outcomes = Vec::new();
+        match msg {
+            Msg::Continue => {
+                flow.next();
             }
-            _ => false,
-        }
-    }
-
-    /// Enter in a field of the account step: on to the next field, then finish.
-    pub fn submitted(&mut self, ui: &mut Ui, config: &Config, node: NodeId) -> Reaction {
-        let Some(f) = self.fields else { return Reaction::Nothing };
-        // Name, password, repeat; without password fields (the account has one) Enter in the name
-        // finishes.
-        let next = if node == f.name {
-            f.password
-        } else if Some(node) == f.password {
-            f.confirm
-        } else {
-            None
-        };
-        match next {
-            Some(next) => {
-                let _ = ui.focus(next);
-                Reaction::Nothing
+            Msg::Back => {
+                flow.back();
             }
-            None => self.press(ui, config, Click::Continue),
-        }
-    }
-
-    /// Takes a click; the browser applies the configuration picks.
-    pub fn press(&mut self, ui: &mut Ui, config: &Config, click: Click) -> Reaction {
-        match click {
-            Click::Continue => {
-                self.sync_draft(ui);
-                if self.flow.is_last() {
-                    return match self.validate() {
-                        Ok(choice) => {
-                            self.flow.next();
-                            Reaction::End(Ending::Finished, Some(choice))
-                        }
-                        Err(problem) => {
-                            self.error = Some(problem);
-                            self.rebuild(ui, config);
-                            Reaction::Nothing
-                        }
-                    };
+            Msg::Skip => {
+                flow.skip();
+            }
+            Msg::Import => {
+                let picks: Vec<usize> =
+                    self.sources.iter().enumerate().filter(|(_, s)| s.selected).map(|(i, _)| i).collect();
+                if !picks.is_empty() && !self.importing() {
+                    self.import = ImportState::Busy;
+                    outcomes.push(Outcome::Import(picks));
                 }
-                let picks = if self.flow.step() == Step::Import && !self.import_started {
-                    self.picked()
-                } else {
-                    Vec::new()
-                };
-                let reaction = self.go(ui, config, 1);
-                if picks.is_empty() {
-                    return reaction;
-                }
-                self.import_started = true;
-                Reaction::Import(picks)
             }
-            Click::Back => {
-                self.sync_draft(ui);
-                self.go(ui, config, -1)
-            }
-            Click::Skip => {
-                self.flow.skip();
-                Reaction::End(Ending::Skipped, None)
-            }
-            Click::ChoosePhoto => {
-                self.sync_draft(ui);
-                Reaction::ChoosePhoto
-            }
-            Click::RemovePhoto => {
-                self.sync_draft(ui);
-                Reaction::RemovePhoto
-            }
-            Click::MakeDefault => Reaction::MakeDefault,
-            Click::LanguagePicker => Reaction::OpenLanguagePicker,
-            Click::Import(i) => {
-                if let Some(source) = self.sources.get_mut(i) {
-                    source.selected = !source.selected;
-                    self.import_started = false;
-                }
-                self.rebuild(ui, config);
-                Reaction::Moved
-            }
-            Click::Pick(pick) => {
-                self.sync_draft(ui);
-                Reaction::Config(pick)
-            }
+            Msg::ImportFile => outcomes.push(Outcome::ImportFile),
         }
+        self.flow = Some(flow);
+        if let Some(ending) = flow.ending() {
+            outcomes.push(Outcome::End(ending));
+        }
+        self.touch();
+        outcomes
     }
 
-    fn go(&mut self, ui: &mut Ui, config: &Config, direction: i32) -> Reaction {
-        let changed = if direction > 0 { self.flow.next() } else { self.flow.back() };
-        if !changed {
-            return Reaction::Nothing;
+    /// A key no widget of the kit used while the tour is open: Enter and Right continue, Left
+    /// goes back (Esc is the panel's own: it skips). Returns whether the key was taken.
+    pub fn key(&mut self, chord: &Chord) -> Option<Vec<Outcome>> {
+        if !self.open || chord.modifiers != Default::default() {
+            return None;
         }
-        self.error = None;
-        self.focus = None;
-        self.rebuild(ui, config);
-        Reaction::Moved
-    }
-
-    /// Capture aid: jumps to a step.
-    pub fn goto(&mut self, ui: &mut Ui, config: &Config, step: usize) {
-        self.sync_draft(ui);
-        self.flow.goto(step);
-        self.error = None;
-        self.focus = None;
-        self.rebuild(ui, config);
-    }
-
-    /// Says what went wrong with the chosen picture.
-    pub fn show_error(&mut self, ui: &mut Ui, config: &Config, text: &str) {
-        self.error = Some(text.to_owned());
-        self.rebuild(ui, config);
-    }
-
-    /// The account step's name and password, checked.
-    fn validate(&self) -> Result<AccountChoice, String> {
-        let name = self.draft.name.trim().to_owned();
-        if name.is_empty() {
-            return Err(tr("Enter a name.").to_owned());
-        }
-        // An account with a password keeps it: there is nothing to set, so nothing to check.
-        let password =
-            (!self.has_password && !self.draft.password.is_empty()).then(|| self.draft.password.clone());
-        if let Some(password) = &password {
-            if password.chars().count() < MIN_MASTER_LENGTH {
-                return Err(tr_fmt!("Use at least {count} characters.", count = MIN_MASTER_LENGTH));
-            }
-            if **password != *self.draft.confirm {
-                return Err(tr("The new passwords don't match.").to_owned());
-            }
-        }
-        Ok(AccountChoice { name, password })
-    }
-
-    /// Copies what is typed in the fields into the draft.
-    fn sync_draft(&mut self, ui: &Ui) {
-        let Some(fields) = self.fields else { return };
-        if let Some(name) = ui.field_text(fields.name) {
-            if name != self.draft.name {
-                self.draft.name_set = true;
-            }
-            self.draft.name = name.to_owned();
-        }
-        let text = |node: Option<NodeId>| {
-            Zeroizing::new(node.and_then(|n| ui.field_text(n)).unwrap_or_default().to_owned())
+        let Key::Named(name) = &chord.key else { return None };
+        let msg = match name.as_str() {
+            "Enter" | "Right" => Msg::Continue,
+            "Left" => Msg::Back,
+            _ => return None,
         };
-        self.draft.password = text(fields.password);
-        self.draft.confirm = text(fields.confirm);
+        Some(self.message(msg))
     }
 
-    /// Capture aid: types a name into the account step.
-    pub fn set_name(&mut self, ui: &mut Ui, text: &str) {
-        self.draft.name = text.to_owned();
-        self.draft.name_set = true;
-        if let Some(fields) = self.fields {
-            ui.set_field_text(fields.name, text);
-        }
-    }
-
-    /// Capture aid: types a password (and its confirmation) into the account step.
-    pub fn set_password(&mut self, ui: &mut Ui, text: &str) {
-        self.draft.password = Zeroizing::new(text.to_owned());
-        self.draft.confirm = Zeroizing::new(text.to_owned());
-        if let Some(fields) = self.fields {
-            for node in [fields.password, fields.confirm].into_iter().flatten() {
-                ui.set_field_text(node, text);
-            }
-        }
-    }
-
-    // ---- keyboard ----
-
-    /// Tab / Shift+Tab / arrows: moves the focus over the step's controls and fields.
-    pub fn move_focus(&mut self, ui: &mut Ui, forward: bool) {
-        if self.entries.is_empty() {
-            return;
-        }
-        // Leaving a field keeps what was typed.
-        self.sync_draft(ui);
-        let _ = ui.blur();
-        let n = self.entries.len();
-        let next = match (self.focus, forward) {
-            (None, true) => 0,
-            (None, false) => n - 1,
-            (Some(i), true) => (i + 1) % n,
-            (Some(i), false) => (i + n - 1) % n,
-        };
-        self.focus = Some(next);
-        if let Target::Field(field) = self.entries[next].target {
-            let _ = ui.focus(field);
-        }
-        self.apply_focus(ui);
-    }
-
-    /// The action of the focused control (Enter / Space on it).
-    pub fn focused_action(&self) -> Option<ActionId> {
-        let entry = self.entries.get(self.focus?)?;
-        match entry.target {
-            Target::Action(id) => Some(id),
-            Target::Field(_) => None,
-        }
-    }
-
-    pub fn has_focus(&self) -> bool {
-        self.focus.is_some()
-    }
-
-    /// Whether a field of the sheet has the keyboard.
-    pub fn editing(&self, ui: &Ui) -> bool {
-        self.fields.is_some_and(|f| ui.focused().is_some_and(|n| f.contains(n)))
-    }
-
-    /// Marks the focused control.
-    fn apply_focus(&mut self, ui: &mut Ui) {
-        for (i, entry) in self.entries.iter().enumerate() {
-            let focused = self.focus == Some(i) && matches!(entry.target, Target::Action(_));
-            if let Some(w) = ui.widget_mut(entry.node) {
-                w.background = if focused {
-                    match entry.base {
-                        Background::Surface(_) => Background::Fill(Paint::Label, 0.16),
-                        Background::Tinted(_, p) => Background::Fill(p, 0.75),
-                        other => other,
-                    }
-                } else {
-                    entry.base
-                };
-            }
-        }
-    }
-
-    /// Rebuilds after a language change and keeps the focus mark; call every frame.
-    pub fn update(&mut self, ui: &mut Ui, config: &Config) {
+    /// Builds the panel over a window of `window` (pt) while it is open.
+    pub fn view(&mut self, ui: &mut Ui<Msg>, config: &mut Config, window: glam::Vec2) {
         if !self.open {
             return;
         }
-        // The language changed (the first step's pick): every text is rebuilt.
-        if self.generation != axion_i18n::generation() {
-            self.sync_draft(ui);
-            self.rebuild(ui, config);
-        }
-        if self.focus.is_some() {
-            self.apply_focus(ui);
-        }
-    }
-
-    // ---- building ----
-
-    /// Builds the whole sheet again for the current step, choices and language.
-    pub fn rebuild(&mut self, ui: &mut Ui, config: &Config) {
-        self.generation = axion_i18n::generation();
-        self.max_size = Vec2::new(config.ui.onboarding_max_width, config.ui.onboarding_max_height);
-        self.dim = config.ui.onboarding_dim;
-        self.apart = CONTROL_GAP;
-        let card_size =
-            (self.window - Vec2::splat(ROOT_MARGIN * 2.0)).clamp(MIN_CARD, self.max_size.max(MIN_CARD));
-        if let Some(w) = ui.widget_mut(self.root) {
-            w.background = Background::Fill(Paint::Ground, self.dim);
-        }
-        ui.set_style(self.card, {
-            let mut style = ui.style(self.card);
-            style.size = dims(card_size.x, card_size.y);
-            style.flex_direction = FlexDirection::Column;
-            style.padding = Rect {
-                left: length(CARD_PAD_X),
-                right: length(CARD_PAD_X),
-                top: length(CARD_PAD_TOP),
-                bottom: length(CARD_PAD_BOTTOM),
-            };
-            style.gap = Size { width: length(0.0), height: length(14.0) };
-            style
-        });
-        ui.clear_children(self.card);
-        self.entries.clear();
-        self.fields = None;
-        self.language_button = None;
-        let inner = card_size.x - CARD_PAD_X * 2.0;
-
-        let body = ui.add(
-            self.card,
-            Widget::container(),
-            Style {
-                position: Position::Relative,
-                flex_grow: 1.0,
-                flex_shrink: 1.0,
-                min_size: Size { width: length(0.0), height: length(0.0) },
-                size: Size { width: percent(1.0), height: auto() },
-                justify_content: JustifyContent::CENTER,
-                align_items: AlignItems::CENTER,
-                ..column(14.0)
-            },
-        );
-        self.body = Some(body);
-        match self.flow.step() {
-            Step::Welcome => self.welcome(ui, body, config, inner),
-            Step::Appearance => self.appearance(ui, body, config, inner),
-            Step::Layout => self.layout(ui, body, config, inner),
-            Step::Import => self.import_step(ui, body, config, inner),
-            Step::Default => self.default_step(ui, body, inner),
-            Step::Account => self.account_step(ui, body, config, inner),
-        }
-        self.footer(ui, config);
-        // Skip sits in the corner, over everything (a full-width row, pushed to the right).
-        let corner = ui.add(
-            self.card,
-            Widget::container(),
-            Style {
-                position: Position::Absolute,
-                inset: Rect { left: length(0.0), right: auto(), top: length(18.0), bottom: auto() },
-                size: dims(card_size.x, 32.0),
-                padding: pad(CARD_PAD_X, 0.0),
-                justify_content: JustifyContent::FLEX_END,
-                ..row(0.0)
-            },
-        );
-        self.pill(ui, corner, SKIP, tr("Skip"), PillKind::Small);
-        ui.layout();
-        if let Some(i) = self.focus {
-            if i >= self.entries.len() {
-                self.focus = None;
-            } else if let Target::Field(field) = self.entries[i].target {
-                let _ = ui.focus(field);
-            }
-        }
-        self.apply_focus(ui);
-    }
-
-    fn register(&mut self, ui: &Ui, node: NodeId, target: Target) {
-        let base = ui.widget(node).map_or(Background::None, |w| w.background);
-        self.entries.push(Entry { node, target, base });
-    }
-
-    fn title(&self, ui: &mut Ui, parent: NodeId, title: &str, subtitle: &str, inner: f32) {
-        paragraph(ui, parent, title, TextStyle::LargeTitle, Paint::Label, 2, inner);
-        paragraph(ui, parent, subtitle, TextStyle::Body, Paint::Secondary, 3, (inner * 0.8).min(560.0));
-    }
-
-    /// A capsule button.
-    fn pill(&mut self, ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, kind: PillKind) -> NodeId {
-        let (background, label_paint) = match kind {
-            PillKind::Primary => {
-                (Background::Tinted(SurfaceLevel::Thin, Paint::Accent), Some(Paint::OnAccent))
-            }
-            PillKind::Plain | PillKind::Small => (Background::Surface(SurfaceLevel::Thin), None),
+        let settings = ui.theme().theme.controls.settings.clone();
+        let t = ui.theme().theme.controls.onboarding.clone();
+        let max = glam::Vec2::new(t.width, t.height);
+        let min = glam::Vec2::new(t.min_width, t.min_height);
+        let frame = crate::settings::panel_frame_within(&settings, max, min, window);
+        let flow = self.flow();
+        let model = Model {
+            flow,
+            icon: self.icon,
+            shortcuts: &self.shortcuts,
+            import: &self.import,
+            sources: &mut self.sources,
         };
-        let height = if kind.is_small() { 32.0 } else { BUTTON_HEIGHT };
-        let node = ui.add(
-            parent,
-            Widget::container().with_action(action).with_radius(CAPSULE).with_background(background),
-            Style {
-                size: Size { width: auto(), height: length(height) },
-                min_size: Size {
-                    width: length(if matches!(kind, PillKind::Primary) { BUTTON_MIN_WIDTH } else { 0.0 }),
-                    height: auto(),
-                },
-                flex_shrink: 0.0,
-                padding: pad(if kind.is_small() { 16.0 } else { 24.0 }, 0.0),
-                justify_content: JustifyContent::CENTER,
-                align_items: AlignItems::CENTER,
-                ..Default::default()
-            },
-        );
-        let label = ui.add_label(
-            node,
-            text,
-            match kind {
-                PillKind::Small => TextStyle::Footnote,
-                _ => TextStyle::BodyEmphasis,
-            },
-            Style::default(),
-        );
-        if let Some(paint) = label_paint
-            && let Some(w) = ui.widget_mut(label)
-        {
-            w.set_paint(paint);
+        // What the panel's widgets write, apart from what other screens' did.
+        let before = ui.take_changed();
+        let mut open = true;
+        ui.modal_panel_with(PANEL, &mut open, frame, settings.radius, false, |ui| screen(ui, model, config));
+        self.wrote |= ui.take_changed();
+        if before {
+            ui.mark_changed();
         }
-        self.register(ui, node, Target::Action(action));
-        node
+        if !open {
+            // Esc.
+            ui.send(Msg::Skip);
+        }
     }
+}
 
-    fn footer(&mut self, ui: &mut Ui, config: &Config) {
-        let _ = config;
-        let footer = ui.add(
-            self.card,
-            Widget::container(),
-            Style {
-                size: Size { width: percent(1.0), height: length(BUTTON_HEIGHT + 4.0) },
-                flex_shrink: 0.0,
-                justify_content: JustifyContent::SPACE_BETWEEN,
-                ..row(0.0)
-            },
-        );
-        let side = |ui: &mut Ui, align: JustifyContent| {
-            ui.add(
-                footer,
-                Widget::container(),
-                Style {
-                    size: Size { width: length(150.0), height: percent(1.0) },
-                    flex_shrink: 0.0,
-                    justify_content: align,
-                    align_items: AlignItems::CENTER,
-                    ..Default::default()
-                },
-            )
-        };
-        let left = side(ui, JustifyContent::FLEX_START);
-        if !self.flow.is_first() {
-            self.pill(ui, left, BACK, tr("Back"), PillKind::Plain);
-        }
-        // The step dots.
-        let dots = ui.add(footer, Widget::container(), row(8.0));
-        for i in 0..self.flow.steps().len() {
-            let current = i == self.flow.index();
-            ui.add(
-                dots,
-                Widget::container()
-                    .with_background(if current {
-                        Background::Fill(Paint::Accent, 1.0)
-                    } else {
-                        Background::Fill(Paint::Label, 0.22)
-                    })
-                    .with_radius(CAPSULE),
-                Style {
-                    size: dims(if current { 22.0 } else { 8.0 }, 8.0),
-                    flex_shrink: 0.0,
-                    ..Default::default()
-                },
-            );
-        }
-        let right = side(ui, JustifyContent::FLEX_END);
-        let text = if self.flow.is_last() { tr("Start Browsing") } else { tr("Continue") };
-        self.pill(ui, right, CONTINUE, text, PillKind::Primary);
-    }
+// ---- the screen ----
 
-    /// A choice tile: a picture, a name and a selection mark.
-    #[allow(clippy::too_many_arguments)]
-    fn tile(
-        &mut self,
-        ui: &mut Ui,
-        parent: NodeId,
-        action: ActionId,
-        selected: bool,
-        label: &str,
-        detail: Option<&str>,
-        picture: impl FnOnce(&mut Ui, NodeId),
-    ) -> NodeId {
-        let node = ui.add(
-            parent,
-            Widget::container().with_action(action).with_radius(TILE_RADIUS).with_background(if selected {
-                Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
-            } else {
-                Background::Surface(SurfaceLevel::Thin)
-            }),
-            Style {
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::CENTER,
-                flex_shrink: 0.0,
-                padding: pad(TILE_PAD, TILE_PAD),
-                gap: Size { width: length(0.0), height: length(6.0) },
-                ..Default::default()
-            },
-        );
-        picture(ui, node);
-        let name = ui.add_label(node, label, TextStyle::Callout, Style::default());
-        if selected && let Some(w) = ui.widget_mut(name) {
-            w.set_paint(Paint::OnAccent);
-        }
-        if let Some(detail) = detail {
-            let note = ui.add_label(node, detail, TextStyle::Footnote, Style::default());
-            if let Some(w) = ui.widget_mut(note) {
-                w.set_paint(if selected { Paint::OnAccent } else { Paint::Secondary });
+/// What the screen reads and edits besides the config.
+struct Model<'a> {
+    flow: Flow,
+    icon: Option<u64>,
+    shortcuts: &'a Shortcuts,
+    import: &'a ImportState,
+    sources: &'a mut Vec<ImportChoice>,
+}
+
+fn screen(ui: &mut Ui<Msg>, model: Model<'_>, config: &mut Config) {
+    let settings = ui.theme().theme.controls.settings.clone();
+    let flow = model.flow;
+    ui.column("tour", |ui| {
+        // Where a window's buttons would be: the round glass close button, as in Settings.
+        ui.row("top", |ui| {
+            ui.toolbar_button("close", Icon::X)
+                .diameter(settings.x_size)
+                .glass(Level::FLOATING)
+                .tooltip(tr("Skip"))
+                .on_click(Msg::Skip);
+        })
+        .height(settings.toolbar_height)
+        .padding_x(settings.x_inset)
+        .fill_width();
+        ui.column(("step", flow.index() as u64), |ui| step(ui, model, config))
+            .grow(1.0)
+            .fill_width()
+            .align(Align::Center)
+            .justify(Justify::Center);
+        footer(ui, flow);
+    })
+    .fill_width()
+    .grow(1.0);
+}
+
+/// The Back button, the page indicator and Continue.
+fn footer(ui: &mut Ui<Msg>, flow: Flow) {
+    let t = ui.theme().theme.controls.onboarding.clone();
+    ui.row("footer", |ui| {
+        ui.row("back-slot", |ui| {
+            if !flow.is_first() {
+                ui.button("back")
+                    .label(tr("Back"))
+                    .size(ControlSize::ExtraLarge)
+                    .borderless()
+                    .on_click(Msg::Back);
             }
+        })
+        .width(t.button_slot);
+        ui.spacer();
+        page_dots(ui, flow.index(), Step::ALL.len());
+        ui.spacer();
+        ui.row("next-slot", |ui| {
+            ui.spacer();
+            let label = if flow.is_last() { tr("Start browsing") } else { tr("Continue") };
+            ui.button("continue")
+                .label(label)
+                .size(ControlSize::ExtraLarge)
+                .default_button()
+                .on_click(Msg::Continue);
+        })
+        .width(t.button_slot);
+    })
+    .fill_width()
+    .padding_x(t.footer_padding)
+    .padding_y(t.footer_bottom);
+}
+
+/// The page indicator: a glass capsule of dots, the current one in the label colour.
+fn page_dots(ui: &mut Ui<Msg>, current: usize, count: usize) {
+    let t = ui.theme().theme.controls.onboarding.clone();
+    ui.row("dots", |ui| {
+        for i in 0..count {
+            let color = if i == current { ColorRole::Label } else { ColorRole::TertiaryLabel };
+            ui.element(("dot", i as u64)).width(t.dot_size).height(t.dot_size).circle().fill(color);
         }
-        let mark = ui.add(
-            node,
-            Widget::container().with_radius(CAPSULE).with_background(if selected {
-                Background::Fill(Paint::Fixed(Color::rgb(0xFFFFFF)), 1.0)
-            } else {
-                Background::Fill(Paint::Label, 0.14)
-            }),
-            Style {
-                size: dims(18.0, 18.0),
-                flex_shrink: 0.0,
-                justify_content: JustifyContent::CENTER,
-                ..row(0.0)
-            },
-        );
-        if selected {
-            ui.add(
-                mark,
-                Widget::icon(Icon::Check, 12.0).with_paint(Paint::Accent).with_icon_weight(IconWeight::Bold),
-                Style::default(),
-            );
+    })
+    .gap(t.dot_gap)
+    .padding_x(t.dots_padding_x)
+    .padding_y(t.dots_padding_y)
+    .glass(Level::FLOATING)
+    .capsule();
+}
+
+/// The big icon of a step: a coloured rounded tile with a white glyph.
+fn tile(ui: &mut Ui<Msg>, key: &'static str, icon: Icon, hue: Hue, side: f32) {
+    let t = ui.theme().theme.controls.onboarding.clone();
+    let colors = ui.theme().theme.colors;
+    let node = ui
+        .element(key)
+        .width(side)
+        .height(side)
+        .corner(Corner::Radius(side * t.tile_radius_share))
+        .align(Align::Center)
+        .justify(Justify::Center)
+        .node();
+    ui.paint(node, PaintOp::Fill { color: Ink::Rgba(axion_kit::rgba(hue.color(&colors))), inset: 0.0 });
+    let white = Ink::Rgba(axion_kit::rgba(colors.on_accent));
+    ui.paint(
+        node,
+        PaintOp::Icon { icon, weight: Weight::Fill, size: side * t.tile_glyph_share, color: white },
+    );
+}
+
+/// The top of a step: the tile (or the app icon), the title and the two lines of text.
+fn heading(ui: &mut Ui<Msg>, tile_icon: (Icon, Hue), picture: Option<u64>, title: &str, text: &str) {
+    let t = ui.theme().theme.controls.onboarding.clone();
+    match picture {
+        Some(id) => {
+            let side = t.welcome_tile;
+            let node = ui
+                .element("icon")
+                .width(side)
+                .height(side)
+                .corner(Corner::Radius(side * t.tile_radius_share))
+                .node();
+            ui.paint(node, PaintOp::Image { id, opacity: 1.0 });
         }
-        self.register(ui, node, Target::Action(action));
-        node
+        None => tile(ui, "tile", tile_icon.0, tile_icon.1, t.tile),
     }
+    ui.element("tile-gap").height(t.tile_gap);
+    ui.label(title).text_role(TextRole::LargeTitle).emphasized().align_text(TextAlign::Center);
+    ui.element("title-gap").height(t.title_gap);
+    ui.label(text)
+        .text_role(TextRole::Title3)
+        .secondary()
+        .align_text(TextAlign::Center)
+        .max_width(t.text_width);
+    ui.element("text-gap").height(t.text_gap);
+}
 
-    /// Width of a mock-up picture in a row of `per_row` tiles that share `inner` px.
-    fn mock_width(&self, inner: f32, per_row: usize, gap: f32, max: f32) -> f32 {
-        let tile = (inner - gap * (per_row as f32 - 1.0)) / per_row as f32;
-        (tile - TILE_PAD * 2.0).clamp(80.0, max)
-    }
-
-    /// Whether the window is short: pictures shrink so that all fits.
-    fn compact(&self) -> bool {
-        self.window.y < 700.0
-    }
-
-    // ---- the steps ----
-
-    fn welcome(&mut self, ui: &mut Ui, body: NodeId, config: &Config, inner: f32) {
-        let side = if self.compact() { ICON_SIDE * 0.82 } else { ICON_SIDE };
-        // The app icon is a free-standing globe with its own soft glow: shown as is, never
-        // clipped or shadowed again (the fallback tile below is).
-        let holder = ui.add(
-            body,
-            if self.icon.is_some() {
-                Widget::container()
-            } else {
-                Widget::container()
-                    .with_shadow(Shadow { offset_y: 6.0, blur: 22.0, opacity: 0.25 })
-                    .with_radius(side * 0.23)
-            },
-            Style { size: dims(side, side), flex_shrink: 0.0, ..Default::default() },
-        );
-        if let Some(icon) = &self.icon {
-            let image =
-                ui.add(holder, Widget::image(), Style { size: dims(side, side), ..Default::default() });
-            ui.set_image(image, Some(icon.clone()));
-        } else {
-            ui.add(
-                holder,
-                Widget::container()
-                    .with_background(Background::Fill(Paint::Accent, 1.0))
-                    .with_radius(side * 0.23),
-                Style { size: dims(side, side), justify_content: JustifyContent::CENTER, ..row(0.0) },
-            );
-        }
-        self.title(
-            ui,
-            body,
-            tr("Welcome to Axion"),
-            tr("A fast, private browser. A few quick choices and you're ready."),
-            inner,
-        );
-        let caption =
-            ui.add(body, Widget::container(), Style { margin: margin(0.0, 0.0, 6.0, 0.0), ..row(6.0) });
-        ui.add(caption, Widget::icon(Icon::Globe, 16.0).with_paint(Paint::Secondary), Style::default());
-        let label = ui.add_label(caption, tr("Language"), TextStyle::Callout, Style::default());
-        if let Some(w) = ui.widget_mut(label) {
-            w.set_paint(Paint::Secondary);
-        }
-        // Many choices: one button with the current language; it opens the same dropdown
-        // list (search, scrolling) as Settings.
-        let current =
-            crate::locale::native_name(config.general.language).unwrap_or_else(|| tr("System default"));
-        let button = ui.add(
-            body,
-            Widget::container()
-                .with_action(LANGUAGE_PICKER)
-                .with_radius(CAPSULE)
-                .with_background(Background::Surface(SurfaceLevel::Thin)),
-            Style {
-                size: Size { width: auto(), height: length(BUTTON_HEIGHT) },
-                padding: pad(20.0, 0.0),
-                flex_shrink: 0.0,
-                justify_content: JustifyContent::CENTER,
-                align_items: AlignItems::CENTER,
-                ..row(8.0)
-            },
-        );
-        ui.add(button, Widget::icon(Icon::Globe, 16.0).with_paint(Paint::Secondary), Style::default());
-        ui.add_label(button, current, TextStyle::BodyEmphasis, Style::default());
-        ui.add(
-            button,
-            Widget::icon(Icon::ChevronUpDown, 14.0).with_paint(Paint::Secondary),
-            Style::default(),
-        );
-        self.register(ui, button, Target::Action(LANGUAGE_PICKER));
-        self.language_button = Some(button);
-    }
-
-    /// Where the language dropdown opens below: the language button of the first step.
-    pub fn language_frame(&self, ui: &Ui) -> Option<Frame> {
-        self.language_button.map(|node| ui.frame(node))
-    }
-
-    /// The rows of the language dropdown, the current language ticked; each row carries the
-    /// click id of its choice.
-    pub fn language_items(&self, config: &Config) -> Vec<crate::dropdown::DropdownItem> {
-        UiLanguage::ALL
-            .iter()
-            .enumerate()
-            .map(|(i, &language)| crate::dropdown::DropdownItem {
-                label: crate::locale::native_name(language)
-                    .unwrap_or_else(|| tr("System default"))
-                    .to_owned(),
-                action: ActionId(LANGUAGE_BASE + i as u32),
-                selected: config.general.language == language,
-                ..Default::default()
-            })
-            .collect()
-    }
-
-    fn appearance(&mut self, ui: &mut Ui, body: NodeId, config: &Config, inner: f32) {
-        self.title(
-            ui,
-            body,
-            tr("Choose your look"),
-            tr("Pick a theme and an accent colour. You can change both any time in Settings."),
-            inner,
-        );
-        let gap = self.apart;
-        let width = self.mock_width(inner, 3, gap, 190.0);
-        let picture = Vec2::new(width, width * 0.66);
-        let cards =
-            ui.add(body, Widget::container(), Style { margin: margin(0.0, 0.0, 4.0, 0.0), ..row(gap) });
-        let names = [tr("Light"), tr("Dark"), tr("Automatic")];
-        for (i, &mode) in THEMES.iter().enumerate() {
-            let tab_bar = config.layout.tab_bar;
-            self.tile(
+fn step(ui: &mut Ui<Msg>, model: Model<'_>, config: &mut Config) {
+    let t = ui.theme().theme.controls.onboarding.clone();
+    match model.flow.step() {
+        Step::Welcome => {
+            let welcome = (Icon::Hand, Hue::Orange);
+            heading(
                 ui,
-                cards,
-                ActionId(THEME_BASE + i as u32),
-                config.appearance.theme == mode,
-                names[i],
-                None,
-                move |ui, parent| match mode {
-                    ThemeMode::Light => {
-                        mock_window(
-                            ui,
-                            parent,
-                            picture,
-                            Mock { look: LIGHT, tab_bar, sidebar: SidebarKind::Docked },
-                        );
-                    }
-                    ThemeMode::Dark => {
-                        mock_window(
-                            ui,
-                            parent,
-                            picture,
-                            Mock { look: DARK, tab_bar, sidebar: SidebarKind::Docked },
-                        );
-                    }
-                    ThemeMode::Auto => mock_split(ui, parent, picture, tab_bar),
-                },
-            );
-        }
-        let accent =
-            ui.add(body, Widget::container(), Style { margin: margin(0.0, 0.0, 6.0, 0.0), ..row(14.0) });
-        let label = ui.add_label(accent, tr("Accent colour"), TextStyle::Callout, Style::default());
-        if let Some(w) = ui.widget_mut(label) {
-            w.set_paint(Paint::Secondary);
-        }
-        let swatches = ui.add(accent, Widget::container(), row(6.0));
-        for (i, &color) in ACCENT_SWATCHES.iter().enumerate() {
-            let selected = config.appearance.accent == color;
-            let ring = ui.add(
-                swatches,
-                Widget::container()
-                    .with_action(ActionId(ACCENT_BASE + i as u32))
-                    .with_radius(CAPSULE)
-                    .with_background(if selected {
-                        Background::Fill(Paint::Label, 0.9)
-                    } else {
-                        Background::None
-                    }),
-                Style {
-                    size: dims(32.0, 32.0),
-                    flex_shrink: 0.0,
-                    justify_content: JustifyContent::CENTER,
-                    ..row(0.0)
-                },
-            );
-            block(ui, ring, color, 1.0, CAPSULE, Style { size: dims(26.0, 26.0), ..Default::default() });
-            // The ring is a plain fill , so focus shows as a white inner dot.
-            self.entries.push(Entry {
-                node: ring,
-                target: Target::Action(ActionId(ACCENT_BASE + i as u32)),
-                base: Background::None,
-            });
-        }
-    }
-
-    fn layout(&mut self, ui: &mut Ui, body: NodeId, config: &Config, inner: f32) {
-        self.title(
-            ui,
-            body,
-            tr("Tabs and sidebar"),
-            tr("Choose where your tabs live and how the sidebar sits next to the page."),
-            inner,
-        );
-        let group_gap = self.apart + 12.0;
-        let tile_gap = self.apart;
-        let group_width = (inner - group_gap) / 2.0;
-        let width = self.mock_width(group_width, 2, tile_gap, 150.0);
-        let picture = Vec2::new(width, width * 0.66);
-        let groups = ui.add(
-            body,
-            Widget::container(),
-            Style {
-                align_items: AlignItems::FLEX_START,
-                margin: margin(0.0, 0.0, 6.0, 0.0),
-                ..row(group_gap)
-            },
-        );
-        let float = config.layout.float_sidebar;
-        let tab_bar = config.layout.tab_bar;
-
-        let left =
-            ui.add(groups, Widget::container(), Style { align_items: AlignItems::CENTER, ..column(8.0) });
-        let caption = ui.add_label(left, tr("Tab bar"), TextStyle::Caption, Style::default());
-        if let Some(w) = ui.widget_mut(caption) {
-            w.set_paint(Paint::Secondary);
-        }
-        let tiles = ui.add(left, Widget::container(), row(tile_gap));
-        let names = [tr("Compact"), tr("Separate")];
-        let details = [tr("Tabs in the address bar"), tr("Tabs in their own row")];
-        for (i, &style) in TAB_BARS.iter().enumerate() {
-            self.tile(
-                ui,
-                tiles,
-                ActionId(TAB_BAR_BASE + i as u32),
-                tab_bar == style,
-                names[i],
-                Some(details[i]),
-                move |ui, parent| {
-                    let sidebar = if float { SidebarKind::Floating } else { SidebarKind::Docked };
-                    mock_window(ui, parent, picture, Mock { look: LIGHT, tab_bar: style, sidebar });
-                },
-            );
-        }
-
-        let right =
-            ui.add(groups, Widget::container(), Style { align_items: AlignItems::CENTER, ..column(8.0) });
-        let caption = ui.add_label(right, tr("Sidebar"), TextStyle::Caption, Style::default());
-        if let Some(w) = ui.widget_mut(caption) {
-            w.set_paint(Paint::Secondary);
-        }
-        let tiles = ui.add(right, Widget::container(), row(tile_gap));
-        let names = [tr("Docked"), tr("Floating")];
-        let details = [tr("Beside the page"), tr("Over the page")];
-        for (i, floating) in [false, true].into_iter().enumerate() {
-            self.tile(
-                ui,
-                tiles,
-                ActionId(SIDEBAR_BASE + i as u32),
-                float == floating,
-                names[i],
-                Some(details[i]),
-                move |ui, parent| {
-                    let sidebar = if floating { SidebarKind::Floating } else { SidebarKind::Docked };
-                    mock_window(ui, parent, picture, Mock { look: LIGHT, tab_bar, sidebar });
-                },
-            );
-        }
-    }
-
-    fn import_step(&mut self, ui: &mut Ui, body: NodeId, config: &Config, inner: f32) {
-        let _ = config;
-        self.title(
-            ui,
-            body,
-            tr("Bring your bookmarks"),
-            tr("Import bookmarks and history from the browsers on this computer. They are only read, never changed."),
-            inner,
-        );
-        let width = (inner * 0.8).clamp(300.0, 520.0);
-        let shown = if self.compact() { MAX_SOURCES - 1 } else { MAX_SOURCES };
-        let list = ui.add(
-            body,
-            Widget::container(),
-            Style {
-                align_items: AlignItems::CENTER,
-                margin: margin(0.0, 0.0, 6.0, 0.0),
-                ..column(self.apart)
-            },
-        );
-        let sources = self.sources.clone();
-        for (i, source) in sources.iter().take(shown).enumerate() {
-            self.source_row(ui, list, i, source, width);
-        }
-        if sources.len() > shown {
-            let note = ui.add_label(
-                body,
-                &tr_fmt!(
-                    "{count} more can be imported later in Settings › Data & Downloads.",
-                    count = sources.len() - shown
+                welcome,
+                model.icon,
+                tr("Welcome to Axion"),
+                tr(
+                    "A fast browser that puts your privacy first. Nearly everything in it is yours to customize.",
                 ),
-                TextStyle::Footnote,
-                Style::default(),
-            );
-            if let Some(w) = ui.widget_mut(note) {
-                w.set_paint(Paint::Secondary);
-            }
-        } else {
-            let note = ui.add_label(
-                body,
-                tr("You can import more later in Settings › Data & Downloads."),
-                TextStyle::Footnote,
-                Style::default(),
-            );
-            if let Some(w) = ui.widget_mut(note) {
-                w.set_paint(Paint::Secondary);
-            }
-        }
-    }
-
-    /// Offers to make Axion the default browser; "Continue" skips it.
-    fn default_step(&mut self, ui: &mut Ui, body: NodeId, inner: f32) {
-        use crate::default_browser::State;
-        self.title(
-            ui,
-            body,
-            tr("Make Axion your default browser"),
-            tr("Links you click in other apps will open in Axion. You can change this any time in Settings."),
-            inner,
-        );
-        let (note, can_change) = match &self.default_state {
-            Some(State::Axion) => (tr("Axion is your default browser."), false),
-            Some(State::Other(_)) | None => (tr("Your system opens links in another browser."), true),
-            Some(State::Unavailable) => (tr("This system does not let Axion change that."), false),
-        };
-        if can_change {
-            let row =
-                ui.add(body, Widget::container(), Style { margin: margin(0.0, 0.0, 6.0, 0.0), ..row(0.0) });
-            self.pill(ui, row, MAKE_DEFAULT, tr("Make Default"), PillKind::Primary);
-        }
-        let label = ui.add_label(body, note, TextStyle::Footnote, Style::default());
-        if let Some(w) = ui.widget_mut(label) {
-            w.set_paint(Paint::Secondary);
-        }
-    }
-
-    /// A browser to import from: a wide card with its name, what it holds and a
-    /// selection mark.
-    fn source_row(&mut self, ui: &mut Ui, parent: NodeId, index: usize, source: &ImportChoice, width: f32) {
-        let action = ActionId(IMPORT_BASE + index as u32);
-        let selected = source.selected;
-        let node = ui.add(
-            parent,
-            Widget::container().with_action(action).with_radius(TILE_RADIUS).with_background(if selected {
-                Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
-            } else {
-                Background::Surface(SurfaceLevel::Thin)
-            }),
-            Style {
-                size: Size { width: length(width), height: length(56.0) },
-                flex_shrink: 0.0,
-                padding: pad(16.0, 8.0),
-                ..row(12.0)
-            },
-        );
-        ui.add(
-            node,
-            Widget::icon(Icon::Globe, 22.0).with_paint(if selected {
-                Paint::OnAccent
-            } else {
-                Paint::Secondary
-            }),
-            Style { flex_shrink: 0.0, ..Default::default() },
-        );
-        let text = ui.add(
-            node,
-            Widget::container(),
-            Style {
-                flex_direction: FlexDirection::Column,
-                flex_grow: 1.0,
-                flex_shrink: 1.0,
-                min_size: Size { width: length(0.0), height: auto() },
-                ..Default::default()
-            },
-        );
-        let name = ui.add_label(text, &source.label, TextStyle::Callout, Style::default());
-        if selected && let Some(w) = ui.widget_mut(name) {
-            w.set_paint(Paint::OnAccent);
-        }
-        let detail = ui.add_label(text, &source.detail, TextStyle::Footnote, Style::default());
-        if let Some(w) = ui.widget_mut(detail) {
-            w.set_paint(if selected { Paint::OnAccent } else { Paint::Secondary });
-        }
-        let mark = ui.add(
-            node,
-            Widget::container().with_radius(CAPSULE).with_background(if selected {
-                Background::Fill(Paint::Fixed(Color::rgb(0xFFFFFF)), 1.0)
-            } else {
-                Background::Fill(Paint::Label, 0.14)
-            }),
-            Style {
-                size: dims(20.0, 20.0),
-                flex_shrink: 0.0,
-                justify_content: JustifyContent::CENTER,
-                ..row(0.0)
-            },
-        );
-        if selected {
-            ui.add(
-                mark,
-                Widget::icon(Icon::Check, 13.0).with_paint(Paint::Accent).with_icon_weight(IconWeight::Bold),
-                Style::default(),
             );
         }
-        self.register(ui, node, Target::Action(action));
-    }
-
-    fn account_step(&mut self, ui: &mut Ui, body: NodeId, config: &Config, inner: f32) {
-        let _ = config;
-        self.title(
-            ui,
-            body,
-            tr("Your account"),
-            tr("Tabs, history and passwords stay on this device, in an account of their own."),
-            inner,
-        );
-        let form = ui.add(
-            body,
-            Widget::container(),
-            Style { align_items: AlignItems::FLEX_START, margin: margin(0.0, 0.0, 4.0, 0.0), ..row(26.0) },
-        );
-        // The picture.
-        let picture =
-            ui.add(form, Widget::container(), Style { align_items: AlignItems::CENTER, ..column(10.0) });
-        let initials = self.account.initials.clone();
-        crate::settings::avatar(
-            ui,
-            picture,
-            &initials,
-            self.account.color,
-            AVATAR_SIDE,
-            self.account.picture.as_ref(),
-        );
-        if self.account.picture.is_some() {
-            self.pill(ui, picture, REMOVE_PHOTO, tr("Remove Photo"), PillKind::Small);
-        } else {
-            self.pill(ui, picture, CHOOSE_PHOTO, tr("Choose Photo…"), PillKind::Small);
-        }
-        // The fields.
-        let width = (inner * 0.5).clamp(230.0, 330.0);
-        let fields = ui.add(form, Widget::container(), column(8.0));
-        let name = self.field(ui, fields, tr("Name"), width, false);
-        let note = ui.add_label(
-            fields,
-            tr("Optional password: locks private tabs and protects your saved passwords."),
-            TextStyle::Footnote,
-            Style {
-                size: Size { width: length(width), height: auto() },
-                min_size: Size { width: length(0.0), height: auto() },
-                margin: margin(0.0, 0.0, 6.0, 0.0),
-                ..Default::default()
-            },
-        );
-        ui.set_label_lines(note, 3);
-        if let Some(w) = ui.widget_mut(note) {
-            w.set_paint(Paint::Secondary);
-        }
-        let (password, confirm) = if self.has_password {
-            (None, None)
-        } else {
-            (
-                Some(self.field(ui, fields, tr("Password"), width, true)),
-                Some(self.field(ui, fields, tr("Repeat password"), width, true)),
-            )
-        };
-        if self.has_password {
-            let note = ui.add_label(
-                fields,
-                tr("This account already has a password."),
-                TextStyle::Footnote,
-                Style::default(),
+        Step::Look => {
+            heading(
+                ui,
+                (Icon::CircleHalf, Hue::Indigo),
+                None,
+                tr("Pick your look"),
+                tr("Choose how Axion looks. You can change all of this later in Settings."),
             );
-            if let Some(w) = ui.widget_mut(note) {
-                w.set_paint(Paint::Secondary);
-            }
+            look(ui, config);
         }
-        ui.set_field_text(name, &self.draft.name);
-        if let Some(password) = password {
-            ui.set_field_text(password, &self.draft.password);
+        Step::Layout => {
+            heading(
+                ui,
+                (Icon::Toolbar, Hue::Blue),
+                None,
+                tr("Choose your toolbar layout"),
+                tr("Tabs can sit in a bar of their own or share the toolbar."),
+            );
+            let mut style = config.layout.tab_bar;
+            ui.picture_picker("tab-bar", &mut style)
+                .picture_size(PictureSize::Large)
+                .option(axion_config::TabBarStyle::Separate, tr("Separate"), Picture::TabsSeparate)
+                .option(axion_config::TabBarStyle::Compact, tr("Compact"), Picture::TabsCompact);
+            config.layout.tab_bar = style;
+            ui.element("note-gap").height(t.part_gap);
+            ui.label(tr("Customize the toolbar later in Settings › Toolbar."))
+                .text_role(TextRole::Subheadline)
+                .secondary()
+                .align_text(TextAlign::Center);
         }
-        if let Some(confirm) = confirm {
-            ui.set_field_text(confirm, &self.draft.confirm);
+        Step::Privacy => {
+            heading(
+                ui,
+                (Icon::ShieldCheck, Hue::Green),
+                None,
+                tr("Your privacy"),
+                tr("Axion blocks ads and trackers for you. Choose where your searches go, too."),
+            );
+            privacy(ui, config);
         }
-        self.fields = Some(Fields { name, password, confirm });
-        if let Some(problem) = self.error.clone() {
-            let error = paragraph(ui, body, &problem, TextStyle::Footnote, Paint::Fixed(ERROR), 2, inner);
-            let _ = error;
+        Step::Import => {
+            heading(
+                ui,
+                (Icon::DownloadCircle, Hue::Teal),
+                None,
+                tr("Bring your data along"),
+                tr("Import bookmarks and history from another browser. You can also do this later."),
+            );
+            import(ui, model.sources, model.import);
         }
-    }
-
-    /// A labelled text field in a rounded box; registered for Tab.
-    fn field(&mut self, ui: &mut Ui, parent: NodeId, placeholder: &str, width: f32, secure: bool) -> NodeId {
-        let holder = ui.add(
-            parent,
-            Widget::container().with_background(Background::Fill(Paint::Label, 0.07)).with_radius(12.0),
-            Style {
-                size: Size { width: length(width), height: length(40.0) },
-                flex_shrink: 0.0,
-                padding: pad(12.0, 0.0),
-                ..row(0.0)
-            },
-        );
-        let field = ui.add_text_field(
-            holder,
-            placeholder,
-            TextStyle::Body,
-            Style {
-                flex_grow: 1.0,
-                size: Size { width: auto(), height: length(22.0) },
-                ..Default::default()
-            },
-        );
-        if secure {
-            crate::eye::add(ui, holder, field);
+        Step::Done => {
+            heading(
+                ui,
+                (Icon::Check, Hue::Green),
+                None,
+                tr("You are all set"),
+                tr("Axion is ready. Here are a few things worth knowing."),
+            );
+            tips(ui, model.shortcuts);
         }
-        self.register(ui, holder, Target::Field(field));
-        field
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PillKind {
-    Plain,
-    Primary,
-    Small,
+/// Light, dark or automatic as picture cards, the accent dots and the glass slider.
+fn look(ui: &mut Ui<Msg>, config: &mut Config) {
+    let t = ui.theme().theme.controls.onboarding.clone();
+    let mut theme = config.appearance.theme;
+    ui.picture_picker("theme", &mut theme)
+        .option(axion_config::ThemeMode::Light, tr("Light"), Picture::WindowLight)
+        .option(axion_config::ThemeMode::Dark, tr("Dark"), Picture::WindowDark)
+        .option(axion_config::ThemeMode::Auto, tr("Auto"), Picture::WindowAuto);
+    config.appearance.theme = theme;
+    ui.element("dots-gap").height(t.part_gap);
+    let mut accent = (ACCENT.get)(config);
+    let mut dots = ui.accent_dots("accent", &mut accent);
+    for a in Accent::ALL {
+        dots = dots.dot(Some(a), Swatch::Hue(a.hue()), tr(a.name()));
+    }
+    drop(dots);
+    if accent != (ACCENT.get)(config) {
+        (ACCENT.set)(config, accent);
+    }
+    ui.element("glass-gap").height(t.part_gap);
+    let locked = config.preferences.accessibility.reduce_transparency
+        || config.preferences.accessibility.increase_contrast;
+    let mut amount = if locked { 1.0 } else { config.glass.amount };
+    let before = amount;
+    ui.label(tr("Liquid Glass")).text_role(TextRole::Subheadline).secondary();
+    ui.element("caption-gap").height(t.title_gap);
+    ui.row("glass", |ui| {
+        ui.icon(Icon::GlassClear).color(ColorRole::SecondaryLabel);
+        drop(ui.slider("slider", &mut amount, 0.0..=1.0).ticks(GLASS_NOTCHES).enabled(!locked).grow(1.0));
+        ui.icon(Icon::GlassTinted).color(ColorRole::SecondaryLabel);
+    })
+    .gap(t.dot_gap)
+    .width(t.slider_width);
+    if !locked && amount != before {
+        config.glass.amount = amount;
+        ui.mark_changed();
+    }
 }
 
-impl PillKind {
-    fn is_small(self) -> bool {
-        matches!(self, PillKind::Small)
+/// The glass slider's notches: clear, the default (middle) and tinted (as in Settings).
+const GLASS_NOTCHES: u32 = 3;
+
+/// Shields and the search engine, as the rows of a form.
+fn privacy(ui: &mut Ui<Msg>, config: &mut Config) {
+    let t = ui.theme().theme.controls.onboarding.clone();
+    let mut on = shields_on(config);
+    let (list, current) = engines(config);
+    let names: Vec<&str> = list.iter().map(|(n, _)| n.as_str()).collect();
+    let mut index = current;
+    ui.column("privacy", |ui| {
+        ui.inset_form("form", |ui| {
+            ui.form_section("shields", |ui| {
+                ui.form_switch("shields", tr("Shields"), &mut on)
+                    .subtitle(tr("Blocks ads, trackers and pop-ups."));
+            });
+            ui.form_section("search", |ui| {
+                ui.form_row("engine", tr("Search engine"), |ui| {
+                    ui.popup("popup", &mut index, &names).plain(crate::settings::schema::VALUE_ROLE);
+                });
+            });
+        });
+    })
+    .width(t.content_width);
+    if on != shields_on(config) {
+        set_shields(config, on);
+        ui.mark_changed();
     }
+    if index != current
+        && let Some((_, url)) = list.get(index)
+    {
+        config.general.search_url.clone_from(url);
+        ui.mark_changed();
+    }
+}
+
+/// The browsers found, with the button that imports the checked ones.
+fn import(ui: &mut Ui<Msg>, sources: &mut [ImportChoice], state: &ImportState) {
+    let t = ui.theme().theme.controls.onboarding.clone();
+    let busy = *state == ImportState::Busy;
+    ui.column("import", |ui| {
+        if !sources.is_empty() {
+            ui.inset_form("form", |ui| {
+                ui.form_section("sources", |ui| {
+                    for (i, source) in sources.iter_mut().take(t.import_rows as usize).enumerate() {
+                        ui.form_switch(("source", i as u64), &source.label, &mut source.selected)
+                            .subtitle(&source.detail);
+                    }
+                });
+            });
+        } else {
+            ui.label(tr("No other browsers were found on this computer."))
+                .text_role(TextRole::Subheadline)
+                .secondary()
+                .align_text(TextAlign::Center);
+        }
+        ui.element("buttons-gap").height(t.part_gap);
+        ui.row("buttons", |ui| {
+            let any = sources.iter().any(|s| s.selected);
+            ui.button("run")
+                .label(tr("Import from another browser…"))
+                .size(ControlSize::ExtraLarge)
+                .enabled(any && !busy)
+                .on_click(Msg::Import);
+            ui.button("file")
+                .label(tr("Import from a file…"))
+                .size(ControlSize::ExtraLarge)
+                .borderless()
+                .enabled(!busy)
+                .on_click(Msg::ImportFile);
+        })
+        .gap(t.dot_gap);
+        match state {
+            ImportState::Idle => {}
+            ImportState::Busy => {
+                ui.label(tr("Importing…"))
+                    .text_role(TextRole::Subheadline)
+                    .secondary()
+                    .align_text(TextAlign::Center);
+            }
+            ImportState::Done { text, error } => {
+                let color = if *error { ColorRole::Destructive } else { ColorRole::SecondaryLabel };
+                ui.label(text).text_role(TextRole::Subheadline).color(color).align_text(TextAlign::Center);
+            }
+        }
+    })
+    .width(t.content_width)
+    .align(Align::Stretch)
+    .gap(t.title_gap);
+}
+
+/// Three tips, each with its own icon.
+fn tips(ui: &mut Ui<Msg>, shortcuts: &Shortcuts) {
+    let t = ui.theme().theme.controls.onboarding.clone();
+    let rows: [(&'static str, Icon, Hue, String, String); 3] = [
+        (
+            "address",
+            Icon::Search,
+            Hue::Blue,
+            tr("Search or enter an address").to_owned(),
+            tr_fmt!("Press {shortcut} to jump to the address field.", shortcut = shortcuts.address),
+        ),
+        (
+            "sidebar",
+            Icon::Sidebar,
+            Hue::Purple,
+            tr("Your sidebar").to_owned(),
+            tr_fmt!(
+                "Tabs, bookmarks and history live here. Press {shortcut} to show or hide it.",
+                shortcut = shortcuts.sidebar
+            ),
+        ),
+        (
+            "keyboard",
+            Icon::Keyboard,
+            Hue::Orange,
+            tr("Keyboard shortcuts").to_owned(),
+            tr("See and change every shortcut in Settings › Keyboard.").to_owned(),
+        ),
+    ];
+    ui.column("tips", |ui| {
+        for (key, icon, hue, title, text) in rows {
+            ui.row(key, |ui| {
+                tile(ui, "tile", icon, hue, t.tip_tile);
+                ui.column("text", |ui| {
+                    ui.label(&title).text_role(TextRole::Headline);
+                    ui.label(&text).text_role(TextRole::Subheadline).secondary();
+                })
+                .shrink(1.0);
+            })
+            .gap(t.tip_gap)
+            .align(Align::Center);
+        }
+    })
+    .gap(t.part_gap)
+    .width(t.content_width)
+    .align(Align::Start);
 }
 
 #[cfg(test)]
 mod tests {
+    use axion_config::{Config, Modifiers, Scheme, TabBarStyle, ThemeMode};
+    use axion_kit::{EstimateMeasure, FrameInfo, InputEvent, KitTheme, PointerButton};
+
     use super::*;
-
-    #[test]
-    fn the_default_browser_step_is_optional_and_comes_before_the_account() {
-        assert!(!Flow::at(0, false).steps().contains(&Step::Default));
-        let flow = Flow::at_with(0, false, true);
-        assert_eq!(flow.steps(), Step::WITH_DEFAULT);
-        let both = Flow::at_with(0, true, true);
-        assert_eq!(both.steps(), Step::WITH_IMPORT_AND_DEFAULT);
-        // Continue skips it: it only offers.
-        let mut flow = Flow::at_with(3, false, true);
-        assert_eq!(flow.step(), Step::Default);
-        assert!(flow.next());
-        assert_eq!(flow.step(), Step::Account);
-        assert_eq!(Flow::at_with(99, true, true).step(), Step::Account);
-    }
-
-    #[test]
-    fn the_offer_button_is_a_click_of_its_own() {
-        assert_eq!(click_of(MAKE_DEFAULT), Some(Click::MakeDefault));
-        let others = [CONTINUE, BACK, SKIP, CHOOSE_PHOTO, REMOVE_PHOTO, LANGUAGE_PICKER];
-        assert!(others.iter().all(|&id| id != MAKE_DEFAULT));
-        // Nothing else maps to the same click.
-        assert_eq!((0..40_000).filter(|&n| click_of(ActionId(n)) == Some(Click::MakeDefault)).count(), 1);
-    }
-
-    #[test]
-    fn the_language_button_and_its_rows_have_ids_of_their_own() {
-        assert_eq!(click_of(LANGUAGE_PICKER), Some(Click::LanguagePicker));
-        assert_eq!((0..40_000).filter(|&n| click_of(ActionId(n)) == Some(Click::LanguagePicker)).count(), 1);
-        // Every language row maps to its own pick, none to the button.
-        for (i, &language) in UiLanguage::ALL.iter().enumerate() {
-            assert_eq!(
-                click_of(ActionId(LANGUAGE_BASE + i as u32)),
-                Some(Click::Pick(Pick::Language(language)))
-            );
-        }
-        assert_ne!(LANGUAGE_PICKER.0, LANGUAGE_BASE);
-    }
-
-    #[test]
-    fn next_walks_through_the_steps_and_ends_finished() {
-        let mut flow = Flow::at(0, false);
-        assert_eq!(flow.step(), Step::Welcome);
-        for expected in [Step::Appearance, Step::Layout, Step::Account] {
-            assert!(flow.next());
-            assert_eq!(flow.step(), expected);
-            assert_eq!(flow.ending(), None);
-        }
-        assert!(flow.is_last());
-        assert!(flow.next());
-        assert_eq!(flow.ending(), Some(Ending::Finished));
-        // Over: nothing moves any more.
-        assert!(!flow.next());
-        assert!(!flow.back());
-        assert!(!flow.skip());
-        assert_eq!(flow.ending(), Some(Ending::Finished));
-    }
-
-    #[test]
-    fn back_goes_to_the_previous_step_and_stops_at_the_first() {
-        let mut flow = Flow::at(0, false);
-        assert!(!flow.back());
-        flow.next();
-        flow.next();
-        assert_eq!(flow.index(), 2);
-        assert!(flow.back());
-        assert_eq!(flow.step(), Step::Appearance);
-        assert!(flow.back());
-        assert!(flow.is_first());
-        assert!(!flow.back());
-    }
-
-    #[test]
-    fn skip_ends_from_any_step() {
-        for start in 0..Step::ALL.len() {
-            let mut flow = Flow::at(start, false);
-            assert!(flow.skip());
-            assert_eq!(flow.ending(), Some(Ending::Skipped));
-            assert!(!flow.next());
-        }
-    }
-
-    #[test]
-    fn a_start_beyond_the_last_step_is_clamped() {
-        assert_eq!(Flow::at(99, false).step(), Step::Account);
-        let mut flow = Flow::at(1, false);
-        flow.goto(42);
-        assert_eq!(flow.step(), Step::Account);
-    }
-
-    #[test]
-    fn the_import_step_sits_before_the_account_and_only_when_offered() {
-        assert_eq!(Flow::at(0, false).steps(), Step::ALL);
-        assert!(!Flow::at(0, false).steps().contains(&Step::Import));
-        let mut flow = Flow::at(0, true);
-        let mut seen = vec![flow.step()];
-        while !flow.is_last() {
-            flow.next();
-            seen.push(flow.step());
-        }
-        assert_eq!(seen, [Step::Welcome, Step::Appearance, Step::Layout, Step::Import, Step::Account]);
-        // "Start Browsing" still ends on the account step; a start beyond the end is clamped.
-        assert_eq!(Flow::at(99, true).step(), Step::Account);
-        assert_eq!(Flow::at(3, true).step(), Step::Import);
-        assert_eq!(Flow::at(3, false).step(), Step::Account);
-    }
-
-    fn sheet(sources: Vec<ImportChoice>) -> (Ui, Onboarding) {
-        let config = Config::default();
-        let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
-        let mut onboarding = Onboarding::build(&mut ui);
-        onboarding.set_sources(sources);
-        onboarding.open(&mut ui, &config, Vec2::new(1280.0, 800.0), 0);
-        (ui, onboarding)
-    }
-
-    /// Finishing the account step: the field texts typed there, and `Continue`.
-    fn finish_account(has_password: bool, name: &str, password: Option<&str>) -> (Reaction, Ui, Onboarding) {
-        let config = Config::default();
-        let (mut ui, mut onboarding) = sheet(Vec::new());
-        onboarding.set_account(AccountView { name: "Henrik".into(), ..AccountView::default() }, has_password);
-        onboarding.goto(&mut ui, &config, 3);
-        assert_eq!(onboarding.flow.step(), Step::Account);
-        assert!(onboarding.flow.is_last());
-        onboarding.set_name(&mut ui, name);
-        if let Some(password) = password {
-            onboarding.set_password(&mut ui, password);
-        }
-        let reaction = onboarding.press(&mut ui, &config, Click::Continue);
-        (reaction, ui, onboarding)
-    }
-
-    #[test]
-    fn an_account_with_a_password_finishes_without_one() {
-        // Regression: the hidden password fields stood for the name field, so the name
-        // ("Henrik", 6 characters) was read as a new password and refused.
-        let (reaction, ..) = finish_account(true, "Henrik", None);
-        match reaction {
-            Reaction::End(Ending::Finished, Some(choice)) => {
-                assert_eq!(choice.name, "Henrik");
-                assert!(choice.password.is_none(), "an existing password is left alone");
-            }
-            _ => panic!("the account step should have finished"),
-        }
-        // Even with a short name and Enter in the name field.
-        let (reaction, ..) = finish_account(true, "Al", None);
-        assert!(matches!(reaction, Reaction::End(Ending::Finished, Some(_))));
-    }
-
-    #[test]
-    fn an_account_with_a_password_has_no_password_fields() {
-        let (_, _, onboarding) = finish_account(true, "Henrik", None);
-        let fields = onboarding.fields.expect("the account step was built");
-        assert!(fields.password.is_none() && fields.confirm.is_none());
-    }
-
-    #[test]
-    fn a_new_password_is_still_checked_for_accounts_without_one() {
-        let (reaction, ..) = finish_account(false, "Henrik", Some("short"));
-        assert!(matches!(reaction, Reaction::Nothing), "too short is refused");
-        let (reaction, ..) = finish_account(false, "Henrik", Some("long enough password"));
-        match reaction {
-            Reaction::End(Ending::Finished, Some(choice)) => assert!(choice.password.is_some()),
-            _ => panic!("a good password finishes"),
-        }
-        // No password at all is fine (it is optional).
-        let (reaction, ..) = finish_account(false, "Henrik", None);
-        assert!(matches!(reaction, Reaction::End(Ending::Finished, Some(c)) if c.password.is_none()));
-    }
-
-    fn choice(label: &str, selected: bool) -> ImportChoice {
-        ImportChoice { label: label.into(), detail: "Bookmarks and history".into(), selected }
-    }
-
-    #[test]
-    fn the_step_is_hidden_without_other_browsers() {
-        let (_ui, onboarding) = sheet(Vec::new());
-        assert_eq!(onboarding.steps(), Step::ALL);
-        let (_ui, onboarding) = sheet(vec![choice("Firefox", true)]);
-        assert_eq!(onboarding.steps(), Step::WITH_IMPORT);
-    }
-
-    #[test]
-    fn continuing_from_the_import_step_imports_the_checked_browsers_once() {
-        let config = Config::default();
-        let (mut ui, mut onboarding) =
-            sheet(vec![choice("Firefox", true), choice("Brave", false), choice("Chrome", false)]);
-        onboarding.goto(&mut ui, &config, 3);
-        assert_eq!(onboarding.flow.step(), Step::Import);
-        // Checking Brave too, then continuing, starts both; the account step follows.
-        assert!(matches!(onboarding.press(&mut ui, &config, Click::Import(1)), Reaction::Moved));
-        match onboarding.press(&mut ui, &config, Click::Continue) {
-            Reaction::Import(picks) => assert_eq!(picks, [0, 1]),
-            _ => panic!("expected an import"),
-        }
-        assert_eq!(onboarding.flow.step(), Step::Account);
-        // Back and on again with the same picks does not import a second time.
-        onboarding.press(&mut ui, &config, Click::Back);
-        assert!(matches!(onboarding.press(&mut ui, &config, Click::Continue), Reaction::Moved));
-        // Changing the picks does.
-        onboarding.press(&mut ui, &config, Click::Back);
-        onboarding.press(&mut ui, &config, Click::Import(1));
-        match onboarding.press(&mut ui, &config, Click::Continue) {
-            Reaction::Import(picks) => assert_eq!(picks, [0]),
-            _ => panic!("expected an import"),
-        }
-    }
-
-    #[test]
-    fn nothing_checked_imports_nothing() {
-        let config = Config::default();
-        let (mut ui, mut onboarding) = sheet(vec![choice("Firefox", false)]);
-        onboarding.goto(&mut ui, &config, 3);
-        assert!(matches!(onboarding.press(&mut ui, &config, Click::Continue), Reaction::Moved));
-    }
-
-    #[test]
-    fn import_clicks_have_their_own_ids() {
-        assert_eq!(click_of(ActionId(IMPORT_BASE)), Some(Click::Import(0)));
-        assert_eq!(
-            click_of(ActionId(IMPORT_BASE + MAX_SOURCES as u32 - 1)),
-            Some(Click::Import(MAX_SOURCES - 1))
-        );
-        assert_eq!(click_of(ActionId(IMPORT_BASE + MAX_SOURCES as u32)), None);
-    }
 
     fn fresh() -> FirstRun {
         FirstRun::default()
     }
 
     #[test]
-    fn a_fresh_install_shows_the_introduction() {
+    fn a_fresh_install_shows_the_tour() {
         assert_eq!(decide(&fresh()), Launch::Show);
     }
 
@@ -2266,8 +900,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unfinished_introduction_comes_back() {
-        // The first start created accounts.toml and the config; the marker says why.
+    fn an_unfinished_tour_comes_back() {
         let again = FirstRun { started: true, accounts_file: true, config_file: true, ..fresh() };
         assert_eq!(decide(&again), Launch::Show);
     }
@@ -2283,27 +916,330 @@ mod tests {
     }
 
     #[test]
-    fn picks_write_the_configuration() {
-        let mut config = Config::default();
-        Pick::Theme(ThemeMode::Dark).apply(&mut config);
-        Pick::Accent(2).apply(&mut config);
-        Pick::TabBar(TabBarStyle::Separate).apply(&mut config);
-        Pick::FloatSidebar(true).apply(&mut config);
-        Pick::Language(UiLanguage::German).apply(&mut config);
-        assert_eq!(config.appearance.theme, ThemeMode::Dark);
-        assert_eq!(config.appearance.accent, ACCENT_SWATCHES[2]);
-        assert_eq!(config.layout.tab_bar, TabBarStyle::Separate);
-        assert!(config.layout.float_sidebar);
-        assert_eq!(config.general.language, UiLanguage::German);
+    fn next_walks_through_the_steps_and_ends_finished() {
+        let mut flow = Flow::at(0);
+        assert_eq!(flow.step(), Step::Welcome);
+        for expected in [Step::Look, Step::Layout, Step::Privacy, Step::Import, Step::Done] {
+            assert!(flow.next());
+            assert_eq!(flow.step(), expected);
+            assert_eq!(flow.ending(), None);
+        }
+        assert!(flow.is_last());
+        assert!(flow.next());
+        assert_eq!(flow.ending(), Some(Ending::Finished));
+        // Over: nothing moves any more.
+        assert!(!flow.next());
+        assert!(!flow.back());
+        assert!(!flow.skip());
+        assert_eq!(flow.ending(), Some(Ending::Finished));
     }
 
     #[test]
-    fn every_action_id_maps_to_one_click() {
-        assert_eq!(click_of(CONTINUE), Some(Click::Continue));
-        assert_eq!(click_of(ActionId(THEME_BASE + 1)), Some(Click::Pick(Pick::Theme(ThemeMode::Dark))));
-        assert_eq!(click_of(ActionId(SIDEBAR_BASE + 1)), Some(Click::Pick(Pick::FloatSidebar(true))));
-        assert_eq!(click_of(ActionId(ACCENT_BASE + 5)), Some(Click::Pick(Pick::Accent(5))));
-        assert_eq!(click_of(ActionId(ACCENT_BASE + 6)), None);
-        assert_eq!(click_of(ActionId(BASE - 1)), None);
+    fn back_goes_to_the_previous_step_and_stops_at_the_first() {
+        let mut flow = Flow::at(0);
+        assert!(!flow.back());
+        flow.next();
+        flow.next();
+        assert_eq!(flow.index(), 2);
+        assert!(flow.back());
+        assert_eq!(flow.step(), Step::Look);
+        assert!(flow.back());
+        assert!(flow.is_first());
+        assert!(!flow.back());
+    }
+
+    #[test]
+    fn skip_ends_from_any_step() {
+        for start in 0..Step::ALL.len() {
+            let mut flow = Flow::at(start);
+            assert!(flow.skip());
+            assert_eq!(flow.ending(), Some(Ending::Skipped));
+            assert!(!flow.next());
+        }
+    }
+
+    #[test]
+    fn a_start_beyond_the_last_step_is_clamped() {
+        assert_eq!(Flow::at(99).step(), Step::Done);
+        let mut flow = Flow::at(1);
+        flow.goto(42);
+        assert_eq!(flow.step(), Step::Done);
+    }
+
+    #[test]
+    fn the_tour_ends_with_its_outcome_and_the_flag_is_saved_for_both_endings() {
+        for (messages, ending) in [
+            (vec![Msg::Continue; Step::ALL.len()], Ending::Finished),
+            (vec![Msg::Continue, Msg::Skip], Ending::Skipped),
+        ] {
+            let mut tour = Tour::new();
+            tour.open(0);
+            let mut last = Vec::new();
+            for msg in messages {
+                last = tour.message(msg);
+            }
+            assert_eq!(last, vec![Outcome::End(ending)]);
+            let mut config = Config::default();
+            assert!(!config.general.onboarding_done);
+            mark_done(&mut config);
+            assert!(config.general.onboarding_done);
+        }
+    }
+
+    fn chord(name: &str) -> Chord {
+        Chord { modifiers: Modifiers::default(), key: Key::Named(name.into()) }
+    }
+
+    #[test]
+    fn enter_and_right_continue_left_goes_back() {
+        let mut tour = Tour::new();
+        tour.open(0);
+        assert!(tour.key(&chord("Enter")).is_some());
+        assert_eq!(tour.step(), Some(Step::Look));
+        assert!(tour.key(&chord("Right")).is_some());
+        assert_eq!(tour.step(), Some(Step::Layout));
+        assert!(tour.key(&chord("Left")).is_some());
+        assert_eq!(tour.step(), Some(Step::Look));
+        assert!(tour.key(&chord("Up")).is_none());
+        let with_ctrl = Chord { modifiers: Modifiers { ctrl: true, ..Default::default() }, ..chord("Right") };
+        assert!(tour.key(&with_ctrl).is_none());
+        tour.close();
+        assert!(tour.key(&chord("Enter")).is_none());
+    }
+
+    #[test]
+    fn shields_switch_between_off_and_standard_and_keep_a_higher_level() {
+        let mut config = Config::default();
+        assert!(shields_on(&config));
+        set_shields(&mut config, false);
+        assert_eq!(config.shields.default_level, ShieldLevel::Off);
+        set_shields(&mut config, true);
+        assert_eq!(config.shields.default_level, ShieldLevel::Standard);
+        config.shields.default_level = ShieldLevel::Aggressive;
+        set_shields(&mut config, true);
+        assert_eq!(config.shields.default_level, ShieldLevel::Aggressive);
+    }
+
+    #[test]
+    fn the_search_engine_popup_lists_the_known_engines_and_an_unknown_address() {
+        let mut config = Config::default();
+        let (list, current) = engines(&config);
+        assert_eq!(list.len(), SEARCH_ENGINES.len());
+        assert_eq!(list[current].1, config.general.search_url);
+        config.general.search_url = "https://search.example.org/?q={}".into();
+        let (list, current) = engines(&config);
+        assert_eq!(list.len(), SEARCH_ENGINES.len() + 1);
+        assert_eq!(list[current].1, "https://search.example.org/?q={}");
+    }
+
+    // ---- the widgets ----
+
+    struct Rig {
+        ui: Ui<Msg>,
+        tour: Tour,
+        config: Config,
+        time: f32,
+    }
+
+    impl Rig {
+        fn new(step: usize) -> Self {
+            let config = Config::default();
+            let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, Scheme::Light));
+            ui.set_text_measure(Box::new(EstimateMeasure::default()));
+            let mut tour = Tour::new();
+            tour.open(step);
+            Self { ui, tour, config, time: 0.0 }
+        }
+
+        fn build(&mut self) -> Vec<Msg> {
+            self.time += 0.1;
+            let info = FrameInfo { viewport: [1280.0, 800.0], scale: 1.0, time: self.time };
+            let (tour, config) = (&mut self.tour, &mut self.config);
+            self.ui.frame(info, |ui| tour.view(ui, config, glam::Vec2::new(1280.0, 800.0)));
+            self.tour.wrote |= false;
+            self.ui.drain_messages().collect()
+        }
+
+        /// Builds, then lets the tour handle what its widgets sent.
+        fn settle(&mut self) -> Vec<Outcome> {
+            let mut outcomes = Vec::new();
+            for msg in self.build() {
+                outcomes.extend(self.tour.message(msg));
+            }
+            outcomes
+        }
+
+        fn path(&mut self, suffix: &str) -> String {
+            self.build();
+            let paths = self.ui.key_paths();
+            paths
+                .iter()
+                .find(|p| p.ends_with(suffix))
+                .cloned()
+                .unwrap_or_else(|| panic!("no {suffix} in {paths:?}"))
+        }
+
+        fn click(&mut self, suffix: &str) -> Vec<Outcome> {
+            let path = self.path(suffix);
+            let rect = self.ui.rect_of(Ui::<Msg>::key_for(&path)).expect("laid out");
+            let mut outcomes = Vec::new();
+            for pressed in [true, false] {
+                self.ui.push_input(InputEvent::PointerMoved(rect.center()));
+                self.ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed });
+                outcomes.extend(self.settle());
+            }
+            outcomes.extend(self.settle());
+            outcomes
+        }
+    }
+
+    #[test]
+    fn every_step_builds_without_layout_violations() {
+        for step in 0..Step::ALL.len() {
+            let mut rig = Rig::new(step);
+            rig.tour.set_sources(vec![ImportChoice {
+                label: "Firefox".into(),
+                detail: "Bookmarks and history".into(),
+                selected: true,
+            }]);
+            rig.build();
+            rig.build();
+            assert!(rig.ui.violations().is_empty(), "step {step}: {:?}", rig.ui.violations());
+        }
+    }
+
+    #[test]
+    fn the_continue_and_back_buttons_move_through_the_steps() {
+        let mut rig = Rig::new(0);
+        assert!(!rig.ui.key_paths().iter().any(|p| p.ends_with("/back")));
+        rig.click("/continue");
+        assert_eq!(rig.tour.step(), Some(Step::Look));
+        rig.click("/back");
+        assert_eq!(rig.tour.step(), Some(Step::Welcome));
+    }
+
+    #[test]
+    fn the_x_skips_and_so_does_esc() {
+        let mut rig = Rig::new(2);
+        let outcomes = rig.click("/close");
+        assert!(outcomes.contains(&Outcome::End(Ending::Skipped)), "{outcomes:?}");
+
+        let mut rig = Rig::new(2);
+        rig.build();
+        rig.build();
+        let esc = chord("Escape");
+        rig.ui.push_input(InputEvent::Key { chord: esc.clone(), pressed: true });
+        rig.ui.push_input(InputEvent::Key { chord: esc, pressed: false });
+        let outcomes = rig.settle();
+        assert!(outcomes.contains(&Outcome::End(Ending::Skipped)), "{outcomes:?}");
+    }
+
+    #[test]
+    fn the_last_step_finishes() {
+        let mut rig = Rig::new(Step::ALL.len() - 1);
+        let outcomes = rig.click("/continue");
+        assert!(outcomes.contains(&Outcome::End(Ending::Finished)), "{outcomes:?}");
+    }
+
+    #[test]
+    fn a_click_on_the_dimmed_window_does_not_end_the_tour() {
+        let mut rig = Rig::new(1);
+        rig.build();
+        rig.build();
+        for pressed in [true, false] {
+            rig.ui.push_input(InputEvent::PointerMoved([4.0, 4.0]));
+            rig.ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed });
+            assert!(rig.settle().is_empty());
+        }
+        assert_eq!(rig.tour.step(), Some(Step::Look));
+    }
+
+    #[test]
+    fn the_look_choices_are_applied_to_the_config_at_once() {
+        let mut rig = Rig::new(1);
+        rig.click("/theme/option-1/frame/card");
+        assert_eq!(rig.config.appearance.theme, ThemeMode::Dark);
+        let outcomes = rig.settle();
+        let _ = outcomes;
+        rig.click("/theme/option-0/frame/card");
+        assert_eq!(rig.config.appearance.theme, ThemeMode::Light);
+
+        let before = rig.config.appearance.accent;
+        let paths = rig.ui.key_paths();
+        let dot = paths.iter().find(|p| p.contains("/accent/") && p.ends_with("/dot-2")).cloned();
+        assert!(dot.is_some(), "{paths:?}");
+        rig.click(&dot.unwrap_or_default());
+        assert_ne!(rig.config.appearance.accent, before);
+    }
+
+    #[test]
+    fn the_glass_slider_writes_the_amount() {
+        let mut rig = Rig::new(1);
+        assert!((rig.config.glass.amount - 0.5).abs() < f32::EPSILON, "the default is the middle");
+        let path = rig.path("/glass/slider");
+        let rect = rig.ui.rect_of(Ui::<Msg>::key_for(&path)).expect("laid out");
+        let middle = [rect.x + 0.5 * rect.w, rect.y + 0.5 * rect.h];
+        let end = [rect.x + rect.w - 1.0, rect.y + 0.5 * rect.h];
+        // Press the knob in the middle, drag it to the end, let go.
+        rig.ui.push_input(InputEvent::PointerMoved(middle));
+        rig.ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+        rig.settle();
+        rig.ui.push_input(InputEvent::PointerMoved(end));
+        rig.settle();
+        rig.ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
+        rig.settle();
+        rig.settle();
+        assert!(rig.config.glass.amount > 0.9, "{}", rig.config.glass.amount);
+    }
+
+    #[test]
+    fn the_layout_cards_choose_the_tab_bar() {
+        let mut rig = Rig::new(2);
+        rig.click("/tab-bar/option-1/frame/card");
+        assert_eq!(rig.config.layout.tab_bar, TabBarStyle::Compact);
+        rig.click("/tab-bar/option-0/frame/card");
+        assert_eq!(rig.config.layout.tab_bar, TabBarStyle::Separate);
+    }
+
+    #[test]
+    fn the_shields_switch_writes_the_level() {
+        let mut rig = Rig::new(3);
+        rig.click("/shields/controls/switch");
+        assert_eq!(rig.config.shields.default_level, ShieldLevel::Off);
+        rig.click("/shields/controls/switch");
+        assert_eq!(rig.config.shields.default_level, ShieldLevel::Standard);
+    }
+
+    #[test]
+    fn the_import_button_imports_the_checked_browsers_once() {
+        let mut rig = Rig::new(4);
+        rig.tour.set_sources(vec![
+            ImportChoice { label: "Chrome".into(), detail: String::new(), selected: true },
+            ImportChoice { label: "Firefox".into(), detail: String::new(), selected: false },
+        ]);
+        let outcomes = rig.click("/buttons/run");
+        assert_eq!(outcomes, vec![Outcome::Import(vec![0])]);
+        assert!(rig.tour.importing());
+        // Busy: pressing it again does nothing.
+        rig.tour.set_import(ImportState::Busy);
+        assert!(rig.tour.message(Msg::Import).is_empty());
+        // Nothing checked: nothing to import.
+        let mut tour = Tour::new();
+        tour.open(4);
+        tour.set_sources(vec![ImportChoice {
+            label: "Chrome".into(),
+            detail: String::new(),
+            selected: false,
+        }]);
+        assert!(tour.message(Msg::Import).is_empty());
+        assert_eq!(tour.message(Msg::ImportFile), vec![Outcome::ImportFile]);
+    }
+
+    #[test]
+    fn widgets_do_not_write_the_config_while_nothing_is_chosen() {
+        let mut rig = Rig::new(1);
+        rig.build();
+        rig.build();
+        assert!(rig.tour.take_outcomes().is_empty());
     }
 }

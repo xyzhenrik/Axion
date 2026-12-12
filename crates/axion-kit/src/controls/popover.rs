@@ -158,7 +158,7 @@ fn run_popover<M>(
 fn place<M>(ui: &mut Ui<M>, panel: NodeId, panel_key: KeyId, anchor: KeyId, arrow: bool) {
     let min_width = ui.theme().theme.controls.popover.min_width;
     let size = size_or(ui, panel_key, [min_width, 0.0]);
-    let a = ui.rect_of(anchor).unwrap_or_default();
+    let a = ui.visual_rect_of(anchor).unwrap_or_default();
     let (pos, arrow, origin) = arrow_placement(ui, a, size, arrow);
     let n = ui.node_mut(panel);
     n.floating = Some(pos);

@@ -1207,7 +1207,7 @@ tokens! {
         max_aspect: f32 = 2.2,
         /// The caption under a card (favicon and title centred): its height and the gap above.
         title_height: f32 = 24.0,
-        title_gap: f32 = 6.0,
+        title_gap: f32 = 8.0,
         favicon_size: f32 = 16.0,
         /// Corner radius of the 16 pt favicon; larger placeholder icons keep the same proportion.
         favicon_radius: f32 = 3.5,
@@ -1337,6 +1337,52 @@ tokens! {
         toolbar_preview_field: f32 = 170.0,
         toolbar_add_column: f32 = 230.0,
         toolbar_add_gap: f32 = 12.0,
+    }
+}
+
+tokens! {
+    /// The welcome tour (first run, Settings › About › Welcome tour): a large modal panel
+    /// centred in the window with one step at a time. Its share of the window, margin, corner
+    /// radius and close button are Settings' (`controls.settings`).
+    OnboardingWindow {
+        /// The panel's largest and smallest size (pt).
+        width: f32 = 760.0,
+        height: f32 = 640.0,
+        min_width: f32 = 560.0,
+        min_height: f32 = 500.0,
+        /// The width of a step's content (texts, cards, forms).
+        content_width: f32 = 520.0,
+        /// The width a step's two lines of text wrap at.
+        text_width: f32 = 480.0,
+        /// The big icon tile of a step, its corner radius and glyph as shares of its side; the
+        /// first step shows the app icon larger.
+        tile: f32 = 72.0,
+        welcome_tile: f32 = 128.0,
+        tile_radius_share: f32 = 0.23,
+        tile_glyph_share: f32 = 0.56,
+        /// Gaps: under the tile, under the title, under the text, between a step's parts.
+        tile_gap: f32 = 16.0,
+        title_gap: f32 = 8.0,
+        text_gap: f32 = 26.0,
+        part_gap: f32 = 26.0,
+        /// The page indicator (a glass capsule of dots): a dot's diameter, the gap between dots
+        /// and the room around them.
+        dot_size: f32 = 7.0,
+        dot_gap: f32 = 9.0,
+        dots_padding_x: f32 = 13.0,
+        dots_padding_y: f32 = 10.0,
+        /// The footer: its room at the sides and above and below, and the width of the Back and Continue
+        /// slots at its ends.
+        footer_padding: f32 = 26.0,
+        footer_bottom: f32 = 24.0,
+        button_slot: f32 = 150.0,
+        /// The last step's tips: the glyph tile and the gap to its text.
+        tip_tile: f32 = 36.0,
+        tip_gap: f32 = 14.0,
+        /// The Look step's glass slider: its width, including the glyphs at its ends.
+        slider_width: f32 = 300.0,
+        /// The Import step lists at most this many browsers.
+        import_rows: u32 = 4,
     }
 }
 
@@ -1542,6 +1588,7 @@ tokens! {
         interaction: Interaction = Interaction::default(),
         settings: SettingsWindow = SettingsWindow::default(),
         passwords: PasswordsWindow = PasswordsWindow::default(),
+        onboarding: OnboardingWindow = OnboardingWindow::default(),
         start_page: StartPage = StartPage::default(),
     }
 }

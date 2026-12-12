@@ -382,7 +382,7 @@ impl<M> Widget<M> for AddressField<'_, M> {
             && let Some(rows) = self.suggestions.take()
             && response.rect.w > 0.0
         {
-            let rect = response.rect;
+            let rect = ui.visual_rect_of(response.key).unwrap_or(response.rect);
             let at = [rect.x, rect.bottom() + addr.suggestions_gap];
             let dark = ui.theme().theme.scheme == axion_config::Scheme::Dark;
             let flat = !ui.theme().liquid();
