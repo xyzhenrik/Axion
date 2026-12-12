@@ -200,8 +200,9 @@ pub enum Variant {
     /// control's selection): no blur and no material at all. The sharp backdrop shows through,
     /// minified (`GlassTokens::lens_minify`: the content under the lens looks a little
     /// smaller, nothing outside it changes), bent and split into colours at the rim
-    /// (`lens_band`, `lens_refraction`, `lens_dispersion`), with a thin specular rim
-    /// (`lens_rim`).
+    /// (`lens_band`, `lens_refraction`, `lens_dispersion`), its ends shaded (`lens_shade`),
+    /// with a thin specular rim along its top and bottom (`lens_rim`) and a dark hairline
+    /// (`lens_edge`, `lens_edge_width`).
     Lens,
 }
 
