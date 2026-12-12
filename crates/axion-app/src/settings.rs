@@ -1480,7 +1480,9 @@ mod tests {
         let list = ui.draw_list();
         let sheet_level = Level::Glass(4);
         let dim = list.layer(sheet_level).prims.iter().find_map(|p| match p {
-            Prim::Rect { rect, color, .. } if color[3] > 0.0 && color[0] == 0.0 && rect.w >= panel.w * list.scale - 1.0 => {
+            Prim::Rect { rect, color, .. }
+                if color[3] > 0.0 && color[0] == 0.0 && rect.w >= panel.w * list.scale - 1.0 =>
+            {
                 Some(*rect)
             }
             _ => None,
@@ -1498,7 +1500,9 @@ mod tests {
         ui.push_input(InputEvent::PointerMoved(back.center()));
         frame(&mut ui, &mut shell, &mut config, &data, 6.0);
         frame(&mut ui, &mut shell, &mut config, &data, 6.5);
-        let key = Ui::<Msg>::key_for(&ui.key_paths().into_iter().find(|p| p.ends_with("/header/bar/nav/pill/back")).expect("back"));
+        let key = Ui::<Msg>::key_for(
+            &ui.key_paths().into_iter().find(|p| p.ends_with("/header/bar/nav/pill/back")).expect("back"),
+        );
         assert!(!ui.state(key).is_some_and(|s| s.is_hovered()), "no hover through the sheet");
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });

@@ -98,8 +98,8 @@ fn tooltip<M>(ui: &mut Ui<M>, owner: NodeId, key: KeyId, text: &str) {
     let mut slots = ui.state(own).map_or([0.0; 4], |s| s.slots);
     // A press (or a click that came and went within one frame) hides it until the pointer
     // leaves; so does a held button anywhere.
-    let clicked = ui.input.pending.iter().any(|(k, e)| *k == key && (e.pressed || e.clicks > 0))
-        || ui.input.scrolled;
+    let clicked =
+        ui.input.pending.iter().any(|(k, e)| *k == key && (e.pressed || e.clicks > 0)) || ui.input.scrolled;
     // Leaving means the pointer left the widget's box (a panel growing over it does not count).
     let inside = ui
         .pointer()
