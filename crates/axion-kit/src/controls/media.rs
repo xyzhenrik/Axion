@@ -1,20 +1,21 @@
-//! Media controls over video, QuickTime-like (the fullscreen player, Picture in Picture, the
-//! Playlist's player): clear-glass circles and a timeline track. Sizes come from
-//! `controls.media`.
+//! Media controls over video (the fullscreen player, Picture in Picture, the Playlist's
+//! player): Liquid Glass circles and a timeline track. Sizes come from `controls.overlay_button`
+//! and `controls.media`.
 //!
 //! ```ignore
-//! // A clear glass circle with a glyph (transport glyphs are filled).
+//! // A glass circle with a glyph (transport glyphs are filled).
 //! ui.media_button("play", Icon::Pause, MediaSize::Play).transport().on_click(Msg::Toggle);
 //! ui.media_button("back", Icon::SkipBack, MediaSize::Skip).badge("10").transport();
 //! ui.media_button("pip", Icon::PictureInPicture, MediaSize::Custom(side));
-//! // A clear glass capsule holding other controls.
+//! // A glass capsule holding other controls.
 //! ui.media_capsule("bar", |ui| { /* … */ }).width(400.0);
 //! // A timeline or volume track, 0–1; `.track(thickness)` and a height for the grab area.
 //! ui.media_slider("timeline", &mut at).track(6.0).height(28.0).on_change(Msg::Seek);
 //! ```
 //!
-//! - Clear glass never adapts: content on it is drawn on a dark face (white glyphs), and Flat
-//!   mode puts a dark veil (`controls.media.flat_opacity`) under it instead of an opaque fill.
+//! - The glass is regular glass that follows the appearance (dark chrome: dark glass, white
+//!   labels; light chrome: light glass, dark labels), blurring the video behind it; the clear
+//!   lens shows only while a button is pressed. Flat mode fills it as other chrome.
 //! - Hover is the glass's shine around the pointer (`controls.hover_shine`); pressing adds
 //!   nothing; a click bounces the circle if `controls.buttons.click_bounce` is on.
 //! - The track is white over a dim rest (`track_rest_opacity`); it grows by
@@ -28,7 +29,7 @@ use taffy::{AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercenta
 use crate::controls::button::bounce;
 use crate::controls::common::{glass_feedback, interaction, swap_glyph};
 use crate::controls::switch::{held, plain_key};
-use crate::key::IntoKey;
+use crate::key::{IntoKey, KeyId};
 use crate::node::{Corner, GlassSpec, Ink, NodeId, PaintOp, Role, Sense, TextAlign};
 use crate::response::{Builder, Container, Label, Response, Widget};
 use crate::theme::{ColorRole, TextRole};
@@ -71,6 +72,8 @@ pub struct MediaSlider<'a, M> {
     on_change: Option<M>,
     /// A dot this wide (pt) at the played end.
     knob: Option<f32>,
+    /// The dot grows in only while the track is hovered or held.
+    knob_on_hover: bool,
 }
 
 impl<M> Ui<M> {
@@ -87,9 +90,9 @@ impl<M> Ui<M> {
         n.role = Role::Button;
         n.corner = Corner::Circle;
         n.bounce = true;
-        let mut glass = GlassSpec::new(1);
-        glass.variant = axion_glass::Variant::Clear;
-        n.glass = Some(glass);
+        // Regular glass that follows the appearance; the lens only while pressed.
+        n.glass = Some(GlassSpec::new(1));
+        n.glass_appearance = true;
         Builder::new(self, node, MediaButton { icon, size, weight: Weight::Regular, badge: None, turn: 0.0 })
     }
 
@@ -102,9 +105,8 @@ impl<M> Ui<M> {
         let node = self.add_node(&key);
         let n = self.node_mut(node);
         n.corner = Corner::Capsule;
-        let mut glass = GlassSpec::new(1);
-        glass.variant = axion_glass::Variant::Clear;
-        n.glass = Some(glass);
+        n.glass = Some(GlassSpec::new(1));
+        n.glass_appearance = true;
         let style = self.style_mut(node);
         style.flex_direction = FlexDirection::Row;
         style.align_items = AlignItems::CENTER;
@@ -124,15 +126,50 @@ impl<M> Ui<M> {
         n.sense |= Sense::DRAG | Sense::FOCUS;
         n.role = Role::Slider;
         n.corner = Corner::Capsule;
-        Builder::new(self, node, MediaSlider { value, thickness: None, on_change: None, knob: None })
+        Builder::new(
+            self,
+            node,
+            MediaSlider { value, thickness: None, on_change: None, knob: None, knob_on_hover: false },
+        )
+    }
+
+    /// Whether a flyout that opens while the pointer is over its `anchor` (a button) or over
+    /// the flyout itself (both keys as drawn last frame) is open now. It stays `grace` seconds
+    /// after the pointer left both, and as long as `keep` is true (a drag on its slider). Call
+    /// it every frame, before building the flyout; it asks for the frames the grace needs.
+    pub fn hover_flyout(&mut self, anchor: KeyId, flyout: KeyId, grace: f32, keep: bool) -> bool {
+        let now = self.time();
+        let pointer = self.pointer();
+        let Some(was_open) = self.state(anchor).map(|s| s.slots[1] > 0.5) else { return false };
+        let inside = |r: Option<axion_glass::Rect>, p: [f32; 2]| {
+            r.is_some_and(|r| p[0] >= r.x && p[0] <= r.x + r.w && p[1] >= r.y && p[1] <= r.y + r.h)
+        };
+        let a = self.visual_rect_of(anchor);
+        let f = self.visual_rect_of(flyout).filter(|_| was_open);
+        // The gap between the two counts as inside, so crossing it never closes the flyout.
+        let bridge = a.zip(f).map(|(a, f)| {
+            let (x0, y0) = (a.x.min(f.x), a.y.min(f.y));
+            let (x1, y1) = ((a.x + a.w).max(f.x + f.w), (a.y + a.h).max(f.y + f.h));
+            axion_glass::Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+        });
+        let over = pointer.is_some_and(|p| inside(a, p) || inside(bridge, p)) || keep;
+        let Some(state) = self.state_mut(anchor) else { return false };
+        if over {
+            state.slots[2] = now;
+        }
+        let open = over || (was_open && now - state.slots[2] < grace);
+        state.slots[1] = if open { 1.0 } else { 0.0 };
+        if open && !over {
+            self.mark_animating();
+        }
+        open
     }
 
     /// The diameter of a media circle of `size` (pt).
     pub fn media_diameter(&self, size: MediaSize) -> f32 {
-        let t = &self.theme().theme.controls.media;
+        let t = &self.theme().theme.controls.overlay_button;
         match size {
-            MediaSize::Small => t.small,
-            MediaSize::Corner => t.corner,
+            MediaSize::Small | MediaSize::Corner => t.size,
             MediaSize::Skip => t.skip,
             MediaSize::Play => t.play,
             MediaSize::Custom(side) => side.max(0.0),
@@ -175,6 +212,15 @@ impl<M> Builder<'_, M, MediaSlider<'_, M>> {
         self
     }
 
+    /// Like [`knob`](Self::knob), but the dot shows only while the track is hovered or held
+    /// (it grows in with the track).
+    pub fn hover_knob(mut self, diameter: f32) -> Self {
+        let w = self.widget_mut();
+        w.knob = Some(diameter.max(1.0));
+        w.knob_on_hover = true;
+        self
+    }
+
     /// Sends `msg` whenever the value changes.
     pub fn on_change(mut self, msg: M) -> Self {
         self.widget_mut().on_change = Some(msg);
@@ -186,8 +232,12 @@ impl<M> Widget<M> for MediaButton {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
         let side = ui.media_diameter(self.size);
         // A glyph with seconds inside (skip) is drawn larger: its ring holds the text.
-        let t = &ui.theme().theme.controls.media;
-        let glyph = side * if self.badge.is_some() { t.badge_glyph_share } else { t.glyph_share };
+        let share = if self.badge.is_some() {
+            ui.theme().theme.controls.media.badge_glyph_share
+        } else {
+            ui.theme().theme.controls.overlay_button.glyph_share
+        };
+        let glyph = side * share;
         let style = ui.style_mut(node);
         style.size = taffy::Size { width: Dimension::length(side), height: Dimension::length(side) };
         style.flex_shrink = 0.0;
@@ -197,6 +247,11 @@ impl<M> Widget<M> for MediaButton {
         style.justify_content = JustifyContent::CENTER;
         let state = interaction(ui, node);
         glass_feedback(ui, node, state);
+        if state.pressed
+            && let Some(glass) = &mut ui.node_mut(node).glass
+        {
+            glass.variant = axion_glass::Variant::Clear;
+        }
         if response.press_began() {
             bounce(ui, node);
         }
@@ -343,7 +398,8 @@ impl<M> Widget<M> for MediaSlider<'_, M> {
                 });
             }
         });
-        if let Some(d) = self.knob {
+        let knob = self.knob.map(|d| if self.knob_on_hover { d * grow.clamp(0.0, 1.0) } else { d });
+        if let Some(d) = knob.filter(|&d| d > 0.5) {
             ui.with_parent(node, |ui| {
                 let knob = ui.add_auto_node("knob");
                 ui.node_mut(knob).corner = Corner::Circle;
@@ -381,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn a_media_button_is_a_clear_circle_with_a_light_glyph_in_either_scheme() {
+    fn a_media_button_is_regular_glass_that_follows_the_appearance() {
         for scheme in [Scheme::Light, Scheme::Dark] {
             let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&Config::default(), scheme));
             let build = |ui: &mut Ui<Msg>| {
@@ -391,10 +447,10 @@ mod tests {
             };
             ui.frame(info(0.0), build);
             let r = ui.rect_of(Ui::<Msg>::key_for("bar/play")).expect("play");
-            assert_eq!((r.w, r.h), (82.0, 82.0));
+            assert_eq!((r.w, r.h), (64.0, 64.0));
             let glass = &ui.draw_list().layer(Level::CHROME).glass;
             assert_eq!(glass.shapes.len(), 1);
-            assert_eq!(glass.shapes[0].variant, axion_glass::Variant::Clear);
+            assert_eq!(glass.shapes[0].variant, axion_glass::Variant::Regular, "{scheme:?}");
             let glyph = ui
                 .draw_list()
                 .prims()
@@ -403,14 +459,114 @@ mod tests {
                     _ => None,
                 })
                 .expect("glyph");
-            assert!(glyph[0] > 0.9 && glyph[1] > 0.9 && glyph[2] > 0.9, "{scheme:?}: white glyph {glyph:?}");
-            ui.push_input(InputEvent::PointerMoved([40.0, 40.0]));
+            let light = glyph[0] > 0.9 && glyph[1] > 0.9 && glyph[2] > 0.9;
+            assert_eq!(light, scheme == Scheme::Dark, "{scheme:?}: white glyph on dark glass only {glyph:?}");
+            ui.push_input(InputEvent::PointerMoved([32.0, 32.0]));
             ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
             ui.frame(info(0.1), build);
+            // The lens shows while pressed.
+            let glass = &ui.draw_list().layer(Level::CHROME).glass;
+            assert_eq!(glass.shapes[0].variant, axion_glass::Variant::Clear, "{scheme:?}");
             ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
             ui.frame(info(0.2), build);
             assert_eq!(ui.drain_messages().collect::<Vec<_>>(), [Msg::Play]);
         }
+    }
+
+    #[test]
+    fn the_overlay_buttons_are_30_pt() {
+        let ui: Ui<Msg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Dark));
+        for size in [MediaSize::Small, MediaSize::Corner] {
+            assert_eq!(ui.media_diameter(size), 30.0);
+        }
+    }
+
+    /// The player's volume: a round button that never changes size, and a slider pill that pops
+    /// out while the pointer is over the button or the pill.
+    fn volume(ui: &mut Ui<Msg>, value: &mut f32, muted: &mut bool) {
+        let button = Ui::<Msg>::key_for("volume/mute");
+        let pill = Ui::<Msg>::key_for("pill");
+        let open = ui.hover_flyout(button, pill, 0.25, false);
+        ui.row("volume", |ui| {
+            let icon = if *muted { Icon::Muted } else { Icon::Volume };
+            if ui.media_button("mute", icon, MediaSize::Corner).clicked() {
+                *muted = !*muted;
+            }
+        })
+        .at([300.0, 20.0]);
+        if open {
+            ui.media_capsule("pill", |ui| {
+                ui.media_slider("slider", value).track(4.0).height(30.0);
+            })
+            .at([160.0, 20.0])
+            .width(132.0)
+            .height(30.0)
+            .padding_x(15.0);
+        }
+    }
+
+    #[test]
+    fn the_volume_button_keeps_its_size_and_the_pill_opens_and_closes() {
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Dark));
+        let (mut value, mut muted) = (0.5, false);
+        let pill = Ui::<Msg>::key_for("pill");
+        let button = Ui::<Msg>::key_for("volume/mute");
+        let mut t = 0.0;
+        let mut frame = |ui: &mut Ui<Msg>, dt: f32| {
+            t += dt;
+            ui.frame(FrameInfo { viewport: [400.0, 100.0], scale: 1.0, time: t }, |ui| {
+                volume(ui, &mut value, &mut muted)
+            });
+        };
+        frame(&mut ui, 0.0);
+        let rest = ui.rect_of(button).expect("button");
+        assert_eq!((rest.w, rest.h), (30.0, 30.0));
+        assert!(ui.rect_of(pill).is_none(), "no pill at rest");
+        // Hover: the button does not grow, the pill pops out.
+        ui.push_input(InputEvent::PointerMoved([315.0, 35.0]));
+        for _ in 0..4 {
+            frame(&mut ui, 0.1);
+        }
+        let hovered = ui.rect_of(button).expect("button");
+        assert_eq!((hovered.w, hovered.h), (30.0, 30.0), "no growth on hover");
+        assert!(ui.rect_of(pill).is_some(), "the pill is open");
+        // Across the gap to the pill: still open.
+        ui.push_input(InputEvent::PointerMoved([200.0, 35.0]));
+        for _ in 0..4 {
+            frame(&mut ui, 0.1);
+        }
+        assert!(ui.visual_rect_of(pill).is_some_and(|r| r.w > 100.0), "open over the pill");
+        // Away: closes after the grace.
+        ui.push_input(InputEvent::PointerMoved([50.0, 90.0]));
+        frame(&mut ui, 0.1);
+        assert!(ui.state(button).is_some_and(|s| s.slots[1] > 0.5), "the grace keeps it for a moment");
+        for _ in 0..6 {
+            frame(&mut ui, 0.1);
+        }
+        assert!(ui.state(button).is_some_and(|s| s.slots[1] < 0.5), "closed after the grace");
+    }
+
+    #[test]
+    fn clicking_the_volume_button_toggles_mute() {
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Dark));
+        let (mut value, mut muted) = (0.5, false);
+        let mut t = 0.0;
+        for step in 0..4 {
+            t += 0.1;
+            match step {
+                0 => ui.push_input(InputEvent::PointerMoved([315.0, 35.0])),
+                1 => {
+                    ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true })
+                }
+                2 => ui
+                    .push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false }),
+                _ => {}
+            }
+            ui.frame(FrameInfo { viewport: [400.0, 100.0], scale: 1.0, time: t }, |ui| {
+                volume(ui, &mut value, &mut muted)
+            });
+        }
+        assert!(muted, "one click mutes");
     }
 
     #[test]
