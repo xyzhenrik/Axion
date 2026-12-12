@@ -259,6 +259,52 @@ mod tests {
         }
     }
 
+    /// Levels inside a modal panel: content < header controls < sheets < popups < tooltips,
+    /// whatever the build order (a sheet built before the header still covers it).
+    #[test]
+    fn sheets_and_popups_lie_above_the_panels_header_controls() {
+        use crate::draw::Prim;
+        let mut ui: Ui<()> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+        ui.set_strict(false);
+        let build = |ui: &mut Ui<()>, time: f32| {
+            let info = FrameInfo { viewport: [1200.0, 800.0], scale: 1.0, time };
+            ui.frame(info, |ui| {
+                ui.modal_panel("panel", &mut true, Rect::new(100.0, 50.0, 1000.0, 700.0), 26.0, |ui| {
+                    // The content (with a sheet) first, the header over it.
+                    ui.column("content", |ui| {
+                        ui.sheet("sheet", &mut true, |ui| {
+                            ui.label("Sheet");
+                        });
+                    })
+                    .grow(1.0);
+                    ui.button("back").icon(axion_icons::Icon::ChevronLeft).glass(Level::FLOATING_TOP);
+                });
+            });
+        };
+        build(&mut ui, 0.0);
+        build(&mut ui, 1.0);
+        build(&mut ui, 2.0);
+        let back = ui.rect_of(Ui::<()>::key_for("panel/back")).expect("button");
+        let list = ui.draw_list();
+        let sheet = Level::Glass(4);
+        assert!(
+            list.layer(sheet).prims.iter().any(|p| matches!(p, Prim::Rect { color, rect, .. }
+                if color[3] > 0.0 && rect.w >= 1000.0 * list.scale - 1.0)),
+            "the sheet's dim covers the panel above the header's level"
+        );
+        assert!(
+            Level::FLOATING_TOP.index() < sheet.index() && sheet.index() < Level::TOOLTIP.index(),
+            "header controls < sheets < tooltips"
+        );
+        ui.push_input(InputEvent::PointerMoved(back.center()));
+        build(&mut ui, 3.0);
+        build(&mut ui, 3.5);
+        assert!(
+            !ui.state(Ui::<()>::key_for("panel/back")).is_some_and(|s| s.is_hovered()),
+            "the header's button is inert under the sheet"
+        );
+    }
+
     #[test]
     fn a_panel_without_dismiss_on_outside_press_stays() {
         let mut ui: Ui<()> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));

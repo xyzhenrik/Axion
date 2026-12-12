@@ -358,6 +358,26 @@ tokens! {
 }
 
 tokens! {
+    /// Plain text buttons and links (blue label, no bezel): the flat hover fill (see
+    /// `controls.hover_fill`) around the label, and the press feedback: the label dims
+    /// (iOS/macOS link press) and the fill gets stronger, then both pulse back on release.
+    TextButton {
+        /// Label opacity while pressed.
+        press_opacity: f32 = 0.55,
+        /// The hover fill's strength while pressed, as a multiple of the hover fill.
+        press_fill: f32 = 1.8,
+        /// Corner radius of the fill (pt).
+        radius: f32 = 5.0,
+        /// How far the fill reaches around the label (pt); the layout does not change.
+        pad_x: f32 = 5.0,
+        pad_y: f32 = 2.0,
+        /// Press in / release pulse (s).
+        press_in: f32 = 0.05,
+        release: f32 = 0.18,
+    }
+}
+
+tokens! {
     /// Toolbar buttons (the capsule geometry is in `[layout]`). The toolbar, the tab bars and the
     /// sidebar are about 15 % larger than macOS's measured sizes (user decision 2026-12-11).
     Toolbar {
@@ -719,8 +739,8 @@ tokens! {
         padding_y: f32 = 4.0,
         radius: f32 = 6.0,
         max_chars: u32 = 75,
-        /// Distance below the pointer.
-        offset_y: f32 = 18.0,
+        /// Gap between the widget's edge and the tooltip (below it, above when flipped).
+        offset_y: f32 = 6.0,
     }
 }
 
@@ -1561,6 +1581,7 @@ tokens! {
         buttons: Buttons = Buttons::default(),
         hover_shine: HoverShine = HoverShine::default(),
         hover_fill: HoverFill = HoverFill::default(),
+        text_button: TextButton = TextButton::default(),
         toolbar: Toolbar = Toolbar::default(),
         toolbar_edit: ToolbarEdit = ToolbarEdit::default(),
         text_field: TextField = TextField::default(),

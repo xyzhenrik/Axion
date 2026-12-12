@@ -21,6 +21,46 @@ struct IconKey {
     px: u32,
     /// Clockwise turn in steps of `TURN_STEP` degrees, 0 up to a whole turn.
     turn: u16,
+    /// Where the icon sits inside its pixel square, in `1 / SUBPIXEL` px (x, y).
+    sub: [u8; 2],
+}
+
+/// Icons are placed with this many steps per pixel (so they are centred to within
+/// `1 / (2 * SUBPIXEL)` px instead of half a pixel).
+pub const SUBPIXEL: u8 = 8;
+
+/// Where an icon whose box is centred on `centre` (px) and `side` px large lands: the whole
+/// pixel its raster square starts at, the raster size and the subpixel step the raster is
+/// shifted by (see [`IconCache::get_placed`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IconPlace {
+    pub origin: [i32; 2],
+    pub px: u32,
+    /// Side of the quad drawn at `origin` (`px`, plus a pixel when shifted).
+    pub side: u32,
+    pub sub: [u8; 2],
+}
+
+impl IconPlace {
+    pub fn new(centre: [f32; 2], side: f32) -> Self {
+        let px = IconCache::raster_px(side);
+        let step = f32::from(SUBPIXEL);
+        let axis = |c: f32| {
+            let ideal = c - 0.5 * px as f32;
+            let whole = ideal.floor();
+            let mut sub = ((ideal - whole) * step).round() as i32;
+            let mut whole = whole as i32;
+            if sub >= i32::from(SUBPIXEL) {
+                sub = 0;
+                whole += 1;
+            }
+            (whole, sub as u8)
+        };
+        let (x, sx) = axis(centre[0]);
+        let (y, sy) = axis(centre[1]);
+        let side = px + u32::from(sx != 0 || sy != 0);
+        Self { origin: [x, y], px, side, sub: [sx, sy] }
+    }
 }
 
 /// Turned icons (a skip arrow going round) are rasterised in steps of this many degrees.
@@ -58,6 +98,19 @@ impl IconCache {
     /// Like [`IconCache::get`], the icon turned `degrees` clockwise about its centre (in steps
     /// of 4 degrees; any number of turns).
     pub fn get_turned(&mut self, icon: Icon, weight: Weight, px: u32, degrees: f32) -> Option<AtlasSlot> {
+        self.get_placed(icon, weight, px, degrees, [0, 0])
+    }
+
+    /// Like [`IconCache::get_turned`], the drawing moved by `sub` steps of `1 / SUBPIXEL` px
+    /// inside its square ([`IconPlace`]).
+    pub fn get_placed(
+        &mut self,
+        icon: Icon,
+        weight: Weight,
+        px: u32,
+        degrees: f32,
+        sub: [u8; 2],
+    ) -> Option<AtlasSlot> {
         if self.atlas.generation() != self.generation {
             self.slots.clear();
             self.generation = self.atlas.generation();
@@ -65,15 +118,20 @@ impl IconCache {
         let steps = (360.0 / TURN_STEP) as i64;
         let turn = if degrees.is_finite() { (degrees / TURN_STEP).round() as i64 } else { 0 };
         let turn = turn.rem_euclid(steps) as u16;
-        let key = IconKey { icon, weight, px: px.clamp(1, MAX_ICON_PX), turn };
+        let key = IconKey { icon, weight, px: px.clamp(1, MAX_ICON_PX), turn, sub };
         if let Some(slot) = self.slots.get(&key) {
             return *slot;
         }
-        let slot = rasterize_turned(icon, weight, key.px, f32::from(key.turn) * TURN_STEP).and_then(|mask| {
-            let slot = self.atlas.allocate(key.px, key.px)?;
-            self.atlas.write(slot, &mask);
-            Some(slot)
-        });
+        let shift = sub.map(|s| f32::from(s) / f32::from(SUBPIXEL));
+        // A shifted drawing needs a pixel of room on its right and bottom.
+        let pad = u32::from(sub != [0, 0]);
+        let side = key.px + pad;
+        let slot = rasterize_placed(icon, weight, key.px, f32::from(key.turn) * TURN_STEP, shift, pad)
+            .and_then(|mask| {
+                let slot = self.atlas.allocate(side, side)?;
+                self.atlas.write(slot, &mask);
+                Some(slot)
+            });
         if self.atlas.generation() != self.generation {
             // The atlas started over to make room: only this slot is valid.
             self.slots.clear();
@@ -128,7 +186,20 @@ pub fn rasterize(icon: Icon, weight: Weight, px: u32) -> Option<Vec<u8>> {
 
 /// The icon turned `degrees` clockwise about its centre, as `px` × `px` coverage values.
 pub fn rasterize_turned(icon: Icon, weight: Weight, px: u32, degrees: f32) -> Option<Vec<u8>> {
-    let mut pixmap = tiny_skia::Pixmap::new(px, px)?;
+    rasterize_placed(icon, weight, px, degrees, [0.0, 0.0], 0)
+}
+
+/// [`rasterize_turned`] moved by `shift` px (right, down) inside a square `pad` px larger than
+/// the drawing (so a shifted drawing is not cut off).
+pub fn rasterize_placed(
+    icon: Icon,
+    weight: Weight,
+    px: u32,
+    degrees: f32,
+    shift: [f32; 2],
+    pad: u32,
+) -> Option<Vec<u8>> {
+    let mut pixmap = tiny_skia::Pixmap::new(px + pad, px + pad)?;
     let mut paint = tiny_skia::Paint::default();
     paint.set_color_rgba8(255, 255, 255, 255);
     paint.anti_alias = true;
@@ -137,7 +208,8 @@ pub fn rasterize_turned(icon: Icon, weight: Weight, px: u32, degrees: f32) -> Op
         tiny_skia::Transform::identity()
     } else {
         tiny_skia::Transform::from_rotate_at(degrees, half, half)
-    };
+    }
+    .post_translate(shift[0], shift[1]);
     let stroke = |width_units: f32, scale: f64| tiny_skia::Stroke {
         width: width_units * scale as f32,
         line_cap: tiny_skia::LineCap::Round,
