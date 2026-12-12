@@ -1,4 +1,5 @@
-//! The page menu (the button at the left of the address field), a menu as in Safari: Reader,
+//! The page menu (the button at the left of the address field), a menu as in Safari but with
+//! the popover arrow on its button (menu rows, keys, hover and submenus as any menu): Reader,
 //! Translate, Zoom and Find first, then what to do with the page (bookmark, Playlist, copy the
 //! link, Website Info), then Print, Screenshot and the tools, then the window and app items
 //! Axion has no menu bar for.
@@ -67,12 +68,13 @@ pub(super) fn state(b: &Browser) -> State {
     }
 }
 
-/// The menu, under the page menu button (`anchor`); `*open` turns false when it closes.
+/// The menu, hanging from the page menu button (`anchor`) with the popover arrow centred on it;
+/// `*open` turns false when it closes.
 pub(super) fn view(ui: &mut Ui<ScreenMsg>, key: &'static str, open: &mut bool, anchor: KeyId, s: &State) {
     let chord = |a: KeyAction| s.chords.iter().find(|(x, _)| *x == a).map(|(_, c)| c.clone());
     let menu = |a: MenuAction| ScreenMsg::Popover(Msg::PageMenu(Action::Menu(a)));
     let own = |a: Action| ScreenMsg::Popover(Msg::PageMenu(a));
-    ui.menu(key, open, MenuPlacement::Below(anchor), |m| {
+    ui.menu(key, open, MenuPlacement::Popover(anchor), |m| {
         let reader = if s.reader == Some(true) { tr("Hide Reader") } else { tr("Show Reader") };
         shortcut(
             m.item(reader).enabled(s.reader.is_some()).on_click(menu(MenuAction::Reader)),

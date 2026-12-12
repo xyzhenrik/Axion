@@ -1,7 +1,7 @@
 //! Popovers (spec §3.7). (WP-C5)
 //!
 //! ```ignore
-//! // Opens when the button is clicked; grows out of it when it is glass.
+//! // Opens when the button is clicked, its arrow pointing at it.
 //! let downloads = ui.element("downloads").width(36.0).height(36.0).circle().glass(Level::CHROME).response();
 //! ui.popover_for("downloads-popover", &downloads, |ui| {
 //!     ui.label("Downloads").emphasized();
@@ -22,20 +22,20 @@
 //!   shadow and refraction, or the Flat card, run around it) and stays on the straight part
 //!   of the edge when the panel is pushed inside the window. Anchorless popovers (one hanging
 //!   from the top of the window) opt out with [`Popover::arrowless`]. Menus, sheets, alerts and
-//!   tooltips never have one.
-//! - Grows out of a glass anchor (`motion.morph_open`, back with `motion.morph_close`): the
-//!   panel starts as a round blob merged with the anchor and becomes the panel; its content
-//!   fades in once the shape has mostly arrived. A plain anchor, Flat mode: a fade. Reduce
-//!   Motion: a cross-fade.
+//!   tooltips never have one (a pull-down menu can: [`crate::controls::menu::MenuPlacement::Popover`]).
+//! - Appears like on macOS, almost at once "out of nothing": a quick ease-out fade
+//!   (`motion.popover_in`, ≈ 0.18 s) with a tiny scale from `motion.popover_scale_from` (0.97)
+//!   about the arrow's tip, and leaves with a quicker fade (`motion.popover_out`, 0.10 s). It
+//!   never grows out of its button. Reduce Motion: the fade alone.
 //! - Esc or a click outside closes it (light dismiss); Tab stays inside. Focus returns to the
 //!   anchor.
 //! - **Not draggable** (plan §1.6: only things are draggable, never panels).
 
 use axion_anim::MotionToken;
-use axion_glass::{Arrow, ArrowEdge};
+use axion_glass::{Arrow, ArrowEdge, Rect};
 use taffy::{Dimension, FlexDirection, LengthPercentage, LengthPercentageAuto};
 
-use crate::controls::menu::{Tagged, ambient_level, is_glass};
+use crate::controls::menu::{Tagged, ambient_level};
 use crate::draw::{Level, MAX_GLASS_LEVEL};
 use crate::key::{IntoKey, KeyId};
 use crate::node::{Corner, GlassSpec, Ink, NodeId, PaintOp, Role, Sense};
@@ -129,22 +129,16 @@ fn run_popover<M>(
         *open = false;
         return None;
     }
-    let theme = ui.theme();
-    let p = theme.theme.controls.popover.clone();
-    let liquid = theme.liquid();
+    let p = ui.theme().theme.controls.popover.clone();
     let level = floating_level(ui);
 
     let panel = ui.add_node(key);
-    let transition =
-        if liquid && on_glass(ui, anchor) { Transition::MorphFrom(anchor) } else { Transition::Fade };
-    ui.set_transition(panel, transition);
     {
         let n = ui.node_mut(panel);
         n.dismissable = true;
         n.light_dismiss = light_dismiss;
         n.sense |= Sense::HOVER;
         n.role = Role::Dialog;
-        // The content shows only inside the growing shape.
         n.clip = true;
     }
     let style = ui.style_mut(panel);
@@ -160,14 +154,33 @@ fn run_popover<M>(
 /// Places the panel at its anchor, from last frame's size (the first frame is still
 /// invisible): centred under it (above it when there is no room below), inside the window.
 /// With `arrow`, the gap leaves room for the arrow, whose tip points at the anchor's centre.
+/// It scales in about the tip ([`Transition::Pop`]).
 fn place<M>(ui: &mut Ui<M>, panel: NodeId, panel_key: KeyId, anchor: KeyId, arrow: bool) {
+    let min_width = ui.theme().theme.controls.popover.min_width;
+    let size = size_or(ui, panel_key, [min_width, 0.0]);
+    let a = ui.rect_of(anchor).unwrap_or_default();
+    let (pos, arrow, origin) = arrow_placement(ui, a, size, arrow);
+    let n = ui.node_mut(panel);
+    n.floating = Some(pos);
+    n.arrow = arrow;
+    ui.set_transition(panel, Transition::Pop { origin });
+}
+
+/// Where a panel of `size` goes for an anchor at `a` (pt): centred under it (above it when there
+/// is no room below) and inside the window. Returns its top-left corner, its arrow (when
+/// `arrow`: on the edge facing the anchor, its tip on the anchor's centre) and the point it
+/// scales in about (the tip, or the middle of the edge facing the anchor).
+pub(crate) fn arrow_placement<M>(
+    ui: &Ui<M>,
+    a: Rect,
+    size: [f32; 2],
+    arrow: bool,
+) -> ([f32; 2], Option<Arrow>, [f32; 2]) {
     let theme = ui.theme();
-    let p = theme.theme.controls.popover.clone();
+    let p = &theme.theme.controls.popover;
     let margin = theme.layout.margin;
     let gap = if arrow { p.arrow_gap + p.arrow_height } else { theme.layout.capsule_gap };
-    let size = size_or(ui, panel_key, [p.min_width, 0.0]);
     let view = ui.frame_info().viewport;
-    let a = ui.rect_of(anchor).unwrap_or_default();
     let centre = a.center()[0];
     let mut x = centre - 0.5 * size[0];
     let mut y = a.bottom() + gap;
@@ -180,9 +193,12 @@ fn place<M>(ui: &mut Ui<M>, panel: NodeId, panel_key: KeyId, anchor: KeyId, arro
     // onto the straight part of the edge if the anchor lies past a corner).
     x = x.min(view[0] - margin - size[0]).max(margin);
     y = y.min(view[1] - margin - size[1]).max(margin);
-    let n = ui.node_mut(panel);
-    n.floating = Some([x, y]);
-    n.arrow = arrow.then_some(Arrow {
+    let tip = if arrow { p.arrow_height } else { 0.0 };
+    let origin = match edge {
+        ArrowEdge::Top => [centre, y - tip],
+        _ => [centre, y + size[1] + tip],
+    };
+    let arrow = arrow.then_some(Arrow {
         x: centre - x,
         edge,
         width: p.arrow_width,
@@ -190,24 +206,7 @@ fn place<M>(ui: &mut Ui<M>, panel: NodeId, panel_key: KeyId, anchor: KeyId, arro
         tip_radius: p.arrow_tip_radius,
         base_radius: p.arrow_base_radius,
     });
-}
-
-/// Whether `key` is glass or a cell of a glass group (a toolbar button in a capsule): then the
-/// panel grows out of it.
-fn on_glass<M>(ui: &Ui<M>, key: KeyId) -> bool {
-    if is_glass(ui, key) {
-        return true;
-    }
-    let Some(node) = ui.arena.nodes.iter().find(|n| n.key == key) else { return false };
-    let mut p = node.parent;
-    while p != crate::node::NIL {
-        let parent = ui.arena.node(p);
-        if parent.glass.is_some() {
-            return true;
-        }
-        p = parent.parent;
-    }
-    false
+    ([x, y], arrow, origin)
 }
 
 /// The glass level of a panel opened here: above anything it is opened from.

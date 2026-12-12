@@ -2,10 +2,11 @@
 //! submenus.
 //!
 //! Variants (`--variant`): `context` (a context menu with a submenu open), `popup` (a form
-//! pop-up open over its button), `toolbar` (a toolbar pop-up grown out of its glass),
+//! pop-up open over its button), `toolbar` (a toolbar pop-up open over its glass),
 //! `pulldown` (a pull-down menu under a glass button), `drag` (the toolbar segmented lens
 //! being dragged), `keys` (a context menu driven from the keyboard, type-select), `open`
-//! (`--capture-sequence`: the context menu fading in, then the toolbar menu morphing out).
+//! (`--capture-sequence`: the context menu popping in about the click, then the toolbar menu
+//! about its button).
 
 use axion_kit::{
     Align, Chord, Icon, IconSize, InputEvent, Justify, Level, PaintOp, PointerButton, Rect, Sense, Ui,

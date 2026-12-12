@@ -35,8 +35,16 @@ pub struct WidgetState {
     pub(crate) rect_anim_on: bool,
     /// The last layout rect, absolute pt.
     pub(crate) rect: Rect,
-    /// Where its glass was drawn last: layer index and container key (morphs merge into it).
-    pub(crate) glass_at: Option<(u8, KeyId)>,
+    /// Where its shape was drawn last (pt, absolute, before scaling): a split cell emerges
+    /// from its neighbour's.
+    pub(crate) drawn: Rect,
+    /// A hash of a split container's child keys last frame (0: not seen yet).
+    pub(crate) split_sig: u64,
+    /// The glyph a swapping button showed last, the one it swaps from, and the swap's
+    /// progress (rests at 1; `motion.swap`).
+    pub(crate) icon: Option<axion_icons::Icon>,
+    pub(crate) icon_was: Option<axion_icons::Icon>,
+    pub(crate) swap: Animated<f32>,
     /// Where the last press landed (pt).
     pub(crate) press_point: [f32; 2],
     /// Seconds (frame time) since when the pointer has been over the widget.
@@ -66,7 +74,11 @@ impl WidgetState {
             rect_anim: Animated::new(axion_anim::Rect::default()).with_precision(RECT_PRECISION),
             rect_anim_on: false,
             rect: Rect::default(),
-            glass_at: None,
+            drawn: Rect::default(),
+            split_sig: 0,
+            icon: None,
+            icon_was: None,
+            swap: Animated::new(1.0),
             press_point: [0.0, 0.0],
             hover_since: None,
             slots: [0.0; 4],
@@ -151,6 +163,7 @@ impl WidgetState {
         moving |= self.shine.step(dt);
         moving |= self.shine_at.step(dt);
         moving |= self.value.step(dt);
+        moving |= self.swap.step(dt);
         if self.rect_anim_on {
             moving |= self.rect_anim.step(dt);
         }

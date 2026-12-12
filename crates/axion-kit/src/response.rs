@@ -398,6 +398,16 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
         self
     }
 
+    /// Its children split off each other like glass: a new child emerges from its neighbour
+    /// (and a removed one slides back into it); the others and the container's own frame
+    /// follow (`motion.split`). For a row of glass buttons in a glass container (`.container`)
+    /// where one button turning into two should look like one shape splitting. Glass groups do
+    /// this by themselves. Reduce Motion: at once.
+    pub fn splits(self) -> Self {
+        crate::controls::common::split_children(self.ui, self.node);
+        self
+    }
+
     /// Children of this container slide to their new places with `motion.layout`.
     pub fn animate_layout(self) -> Self {
         self.ui.node_mut(self.node).animate_layout = true;

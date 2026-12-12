@@ -20,6 +20,7 @@ mod choice;
 mod containers;
 mod floating;
 mod legibility;
+mod motion;
 mod render;
 mod text;
 mod values;
@@ -56,6 +57,7 @@ pub struct State {
     pub text: text::PageState,
     pub floating: floating::PageState,
     pub containers: containers::PageState,
+    pub motion: motion::PageState,
 }
 
 type Build = fn(&mut Ui<Msg>, &mut State);
@@ -74,6 +76,7 @@ const PAGES: &[(&str, Build, Script)] = &[
     ("text", text::page, text::script),
     ("floating", floating::page, floating::script),
     ("containers", containers::page, containers::script),
+    ("motion", motion::page, motion::script),
 ];
 
 /// The shell: a toolbar row of chrome glass over a plain content area.

@@ -246,6 +246,12 @@ pub(crate) struct Node {
     pub opacity: f32,
     pub clip: bool,
     pub animate_layout: bool,
+    /// Its children split off each other (`motion.split`): a new child emerges from its
+    /// neighbour, a removed one slides back into it, and its own frame follows (glass groups,
+    /// `.splits()`).
+    pub split: bool,
+    /// Extra scale about its centre (a glyph swap's swell; 1 at rest).
+    pub swell: f32,
     pub transition: Transition,
     pub dismissable: bool,
     /// A press outside this dismissable layer dismisses it.
@@ -292,6 +298,8 @@ impl Node {
             opacity: 1.0,
             clip: false,
             animate_layout: false,
+            split: false,
+            swell: 1.0,
             transition: Transition::None,
             dismissable: false,
             light_dismiss: false,
