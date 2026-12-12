@@ -122,3 +122,78 @@ pub(crate) fn dim<M>(ui: &mut Ui<M>, key: &impl IntoKey, level: u8, amount: f32,
     ui.paint(node, PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, alpha]), inset: 0.0 });
     node
 }
+
+#[cfg(test)]
+mod tests {
+    use axion_config::{Config, Scheme};
+
+    use super::*;
+    use crate::{FrameInfo, InputEvent, KitTheme, PointerButton};
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Kind {
+        Sheet,
+        SheetNoDismiss,
+        Alert,
+        AlertDismiss,
+    }
+
+    fn frame(ui: &mut Ui<()>, kind: Kind, open: &mut bool, time: f32) {
+        let info = FrameInfo { viewport: [1200.0, 800.0], scale: 1.0, time };
+        ui.frame(info, |ui| match kind {
+            Kind::Sheet => ui.sheet("s", open, |ui| {
+                ui.label("Sheet");
+            }),
+            Kind::SheetNoDismiss => ui.sheet_with("s", open, false, |ui| {
+                ui.label("Sheet");
+            }),
+            Kind::Alert | Kind::AlertDismiss => ui.alert("s", open, |a| {
+                if kind == Kind::AlertDismiss {
+                    a.dismiss_on_outside_press();
+                }
+                a.title("Title");
+                a.button("OK");
+            }),
+        });
+    }
+
+    fn click(ui: &mut Ui<()>, at: [f32; 2]) {
+        ui.push_input(InputEvent::PointerMoved(at));
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
+    }
+
+    /// After a press on the dim and one on the card: whether it is still open.
+    fn survives(kind: Kind) -> (bool, bool) {
+        let mut ui: Ui<()> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+        ui.set_strict(false);
+        let mut open = true;
+        for t in 0..3 {
+            frame(&mut ui, kind, &mut open, t as f32);
+        }
+        let card = ui.rect_of(Ui::<()>::key_for("s")).expect("laid out");
+        click(&mut ui, [card.x + card.w / 2.0, card.y + card.h / 2.0]);
+        frame(&mut ui, kind, &mut open, 3.0);
+        let inside = open;
+        click(&mut ui, [5.0, 790.0]);
+        frame(&mut ui, kind, &mut open, 4.0);
+        frame(&mut ui, kind, &mut open, 5.0);
+        (inside, open)
+    }
+
+    #[test]
+    fn a_sheet_closes_on_a_press_outside_not_inside() {
+        assert_eq!(survives(Kind::Sheet), (true, false));
+    }
+
+    #[test]
+    fn a_sheet_can_opt_out_of_outside_dismissal() {
+        assert_eq!(survives(Kind::SheetNoDismiss), (true, true));
+    }
+
+    #[test]
+    fn an_alert_ignores_a_press_outside_unless_it_asks() {
+        assert_eq!(survives(Kind::Alert), (true, true));
+        assert_eq!(survives(Kind::AlertDismiss), (true, false));
+    }
+}

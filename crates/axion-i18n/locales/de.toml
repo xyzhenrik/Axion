@@ -1994,3 +1994,7 @@
 "Tab (key)" = "Tab"
 "This key combination is reserved for the system or for editing text." = "Diese Tastenkombination ist für das System oder die Textbearbeitung reserviert."
 "Up Arrow (key)" = "Pfeil hoch"
+
+# crates/axion-app/src/settings/site_settings.rs
+"No results" = "Keine Ergebnisse"
+"Search Websites" = "Websites durchsuchen"

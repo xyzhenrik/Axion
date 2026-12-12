@@ -276,6 +276,8 @@ pub fn popup_decision(config: &Config, rows: &[SiteRow], page_url: &str) -> Opti
 pub const DETAIL: &str = "websites/detail";
 /// The draft of the "Add a website" field, and the Reset All sheet's open flag.
 const ADD_DRAFT: &str = "websites/add";
+/// The draft of the search field above the list of sites.
+const SEARCH_DRAFT: &str = "websites/search";
 pub(super) const RESET_SHEET: &str = "websites/reset";
 
 /// Settings › Websites (docs/macos plan §6.2): what sites get when they ask for a permission,
@@ -341,6 +343,7 @@ pub fn pane() -> schema::Pane {
                 "sites",
                 tr_mark("Websites with Their Own Settings"),
                 vec![
+                    custom("site-search", "", site_search).words("suche search filter"),
                     custom("site-list", "", site_list).words("exceptions ausnahmen per site"),
                     custom("add-site", tr_mark("Add a website"), add_site),
                 ],
@@ -357,11 +360,29 @@ pub fn pane() -> schema::Pane {
     )
 }
 
+/// The search field above the list: it filters the sites by name while typing.
+fn site_search(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) {
+    let draft = ctx.drafts.entry(SEARCH_DRAFT).or_default();
+    ui.search_field("search", draft).placeholder(tr("Search Websites")).fill_width();
+}
+
+/// The sites whose name contains `query` (case-insensitive; an empty query keeps all).
+pub fn filter_sites(rows: Vec<SiteRow>, query: &str) -> Vec<SiteRow> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return rows;
+    }
+    rows.into_iter().filter(|r| r.host.to_lowercase().contains(&query)).collect()
+}
+
 /// One row per site with settings of its own or a remembered permission, with Details….
 fn site_list(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) {
-    let rows = listed_sites(&ctx.data.site_rows, &ctx.data.site_permissions);
+    let all = listed_sites(&ctx.data.site_rows, &ctx.data.site_permissions);
+    let searching = ctx.drafts.get(SEARCH_DRAFT).is_some_and(|q| !q.trim().is_empty());
+    let rows = filter_sites(all, ctx.drafts.get(SEARCH_DRAFT).map_or("", String::as_str));
     if rows.is_empty() {
-        ui.form_row("none", tr("No website has settings of its own."), |_| {});
+        let text = if searching { tr("No results") } else { tr("No website has settings of its own.") };
+        ui.form_row("none", text, |_| {});
     }
     for row in rows {
         let mut open = false;
@@ -582,6 +603,18 @@ mod tests {
         assert_eq!(normalize_host("two words.com"), None);
         assert_eq!(normalize_host("ftp://example.com"), None);
         assert_eq!(normalize_host("bad_host!.com"), None);
+    }
+
+    #[test]
+    fn the_search_filters_hosts_by_substring_ignoring_case() {
+        let site = |host: &str| SiteRow { host: host.to_owned(), ..Default::default() };
+        let rows = vec![site("example.com"), site("news.Example.org"), site("other.net")];
+        let hosts = |q: &str| filter_sites(rows.clone(), q).into_iter().map(|r| r.host).collect::<Vec<_>>();
+        assert_eq!(hosts("").len(), 3);
+        assert_eq!(hosts("  ").len(), 3);
+        assert_eq!(hosts("EXAMPLE"), ["example.com", "news.Example.org"]);
+        assert_eq!(hosts("net"), ["other.net"]);
+        assert!(hosts("nothing").is_empty());
     }
 
     #[test]
