@@ -769,6 +769,16 @@ fn lifted_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, at: [f32; 2], width: f32) {
     .glass(axion_kit::Level::FLOATING);
 }
 
+/// How little of the selection's grey counts as gone.
+const SELECT_GONE: f32 = 0.004;
+
+/// The inset (pt, all sides) that makes a selection fill `h` tall show `select` (0 to 1) of
+/// itself: scaled from `from` (at 0) to 1 (at 1) about its centre.
+fn select_inset(h: f32, select: f32, from: f32) -> f32 {
+    let scale = from + (1.0 - from) * select.clamp(0.0, 1.0);
+    0.5 * h * (1.0 - scale)
+}
+
 /// What a sidebar row shows.
 struct RowSpec<'a> {
     lead: Lead<'a>,
@@ -818,9 +828,7 @@ fn row_with_sense(
     let colors = ui.theme().theme.colors;
     let height = tokens.medium.height.max(tokens.selection_height);
     let line = ui.theme().text_style(TextRole::Chrome).leading;
-    let fill = if spec.selected {
-        Some(Ink::Rgba(rgba(colors.sidebar_selection)))
-    } else if spec.accent {
+    let fill = if spec.accent && !spec.selected {
         Some(Ink::from(ColorRole::Accent).opacity(tokens.current_wash))
     } else {
         None
@@ -833,6 +841,15 @@ fn row_with_sense(
     let tooltip = spec.tooltip.then(|| spec.label.to_owned());
     let row = ui
         .row(key, |ui| {
+            // The grey selection does not travel from row to row: the old one fades out where it
+            // is, the new one fades and scales in on its row (`motion.tab_select_*`).
+            let (target, token) = if spec.selected {
+                (1.0, MotionToken::TabSelectIn)
+            } else {
+                (0.0, MotionToken::TabSelectOut)
+            };
+            let select = ui.animated("select", target, token).clamp(0.0, 1.0);
+            let select_from = ui.theme().theme.motion.tab_select_scale_from;
             // The indent goes before the highlight: a set's tab rows have the set row's shape,
             // their left edge moved in by the indent.
             if spec.indent > 0.0 {
@@ -886,6 +903,13 @@ fn row_with_sense(
             let node = cell.node();
             if let Some(color) = fill {
                 cell.ui().paint(node, PaintOp::Fill { color, inset: 0.0 });
+            }
+            if select > SELECT_GONE {
+                // Fading in it also grows from `tab_select_scale_from` about the row's centre.
+                let color = Ink::Rgba(rgba(colors.sidebar_selection)).opacity(select);
+                let h = (tokens.selection_height.min(height) - tokens.row_gap).max(0.0);
+                let inset = select_inset(h, select, select_from);
+                cell.ui().paint(node, PaintOp::Fill { color, inset });
             }
             // Hover: the shine (not on the selection, which has its own fill); the cell takes
             // the hover so the light stays inside its rounded shape.
@@ -1146,10 +1170,14 @@ impl Browser {
                 tracing::debug!(?view, "tab drag started (sidebar)");
             }
             self.sidebar_drag = Some(drag);
+            self.tear_drag(view, start, pos, torn);
             return;
         }
         self.sidebar_drag = None;
         self.tabs_changed = true;
+        if self.tear_released(view) {
+            return;
+        }
         if torn {
             let place = self.torn_off_place(start, pos);
             self.open_tab_in_new_window(view, self.private_mode, place);

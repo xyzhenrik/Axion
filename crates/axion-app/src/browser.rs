@@ -294,6 +294,12 @@ pub struct Options {
     /// A hand-off record to adopt as the first tab (`--adopt-tab=PATH`, set for a window that
     /// was started for a dragged-out tab).
     pub adopt: Option<PathBuf>,
+    /// The window starts hidden and takes its tab only when the source says so (`--hold-adopt`,
+    /// with `--adopt-tab`): it was started while the tab was still being dragged.
+    pub hold_adopt: bool,
+    /// Where the press was inside the window the tab left (`--follow-drag=X,Y`, logical px):
+    /// the window follows the pointer, keeping it on that spot, until the button goes up.
+    pub follow_grab: Option<(f32, f32)>,
     /// The window shows private tabs and closes with the last one (`--private-window`, set for
     /// a window started for a dragged-out private tab).
     pub private_window: bool,
@@ -602,6 +608,10 @@ pub struct Browser {
     handoff_aid_at: Option<(Instant, crate::platform::dragout::Outcome)>,
     /// A record to adopt as soon as the window runs (`--adopt-tab`).
     adopt_pending: Option<PathBuf>,
+    /// This window waits for its tab to be torn off (`--hold-adopt`), then shows and follows.
+    hold: Option<handoff::Hold>,
+    /// The source side of tearing the dragged tab off into a window of its own.
+    tear: Option<handoff::TearOut>,
     /// A window made for a tab stays unseen (nothing is presented) until the tab shows its page.
     reveal_pending: Option<handoff::PendingReveal>,
     /// Test aid (`AXION_ADOPT_CAPTURE`): the screenshot of a window made for a tab is taken this
@@ -715,6 +725,8 @@ pub struct Browser {
     /// The shown view's resizes, one at a time, and the background tabs' once the window is
     /// still (see `pace_page_resizes`).
     page_pacer: ResizePacer,
+    /// The size the shown page was last asked to take (a relayout that keeps it asks nothing).
+    shown_size: crate::window_resize::SizeMemo,
     paced_view: Option<ViewId>,
     background_resize: Debounce,
     resize_log: Option<(Recorder, Instant)>,
@@ -1316,6 +1328,12 @@ impl Browser {
             handoff_out: None,
             handoff_aid_at: None,
             adopt_pending: options.adopt.clone(),
+            hold: options
+                .adopt
+                .clone()
+                .filter(|_| options.hold_adopt)
+                .map(|path| handoff::Hold::new(path, options.follow_grab.map(|(x, y)| Vec2::new(x, y)))),
+            tear: None,
             reveal_pending: None,
             capture_at_reveal: options.adopt.as_ref().and(options.capture.as_ref()).map(|_| {
                 Duration::from_millis(
@@ -1371,6 +1389,7 @@ impl Browser {
             pumped_page_frames: 0,
             pending_window_size: None,
             page_pacer: ResizePacer::default(),
+            shown_size: crate::window_resize::SizeMemo::default(),
             paced_view: None,
             background_resize: Debounce::default(),
             resize_log: None,
@@ -1416,7 +1435,11 @@ impl Browser {
         }
         // A window made for a tab starts with that tab alone (no start page to flash and go):
         // it takes the tab here, before the first frame, and shows when the tab has its page.
-        if let Some(path) = browser.adopt_pending.take() {
+        if browser.hold.is_some() {
+            // Started while its tab is still dragged: it starts as an empty window, hidden, and
+            // takes the tab when the source says so (`poll_hold`).
+            browser.adopt_pending = None;
+        } else if let Some(path) = browser.adopt_pending.take() {
             if browser.adopt_at_startup(&path) {
                 return Ok(browser);
             }
@@ -1468,8 +1491,12 @@ impl Browser {
         self.chrome.page_rect(&self.config, self.logical_size())
     }
 
+    /// The size pages are given: that of the page rectangle once the tab row has finished
+    /// sliding, so a view is resized once per change and not at every frame of the slide
+    /// (the compositor shows the last frame, clipped, in the sliding rectangle).
     fn view_size(&self) -> ViewSize {
-        ViewSize { logical: self.page_rect().size, scale: self.scale() }
+        let rect = self.chrome.final_page_rect(&self.config, self.logical_size());
+        ViewSize { logical: rect.size, scale: self.scale() }
     }
 
     /// Re-applies the responsive layout and resizes pages when the window or chrome changed.
@@ -1482,7 +1509,9 @@ impl Browser {
         self.update_lock();
         let view_size = self.view_size();
         let shown = self.display_view();
-        if let Some(view) = shown {
+        if let Some(view) = shown
+            && self.shown_size.changed(view, view_size)
+        {
             self.resize_shown_view(view, view_size);
         }
         // The overview shows every tab: they follow at once there. Elsewhere the tabs in the
@@ -6614,6 +6643,11 @@ impl Browser {
     /// (dropped in a text field it pastes the address) and the in-app drag ends where it was,
     /// nothing moved. Returns whether the system drag started; if not, the tab drag goes on.
     fn drag_tab_out(&mut self) -> bool {
+        // A tab torn off the strip is a window of its own (see `tabtear`): there is no system
+        // drag, which would show a ghost card and light up the drop targets of other apps.
+        if self.tear.is_some() {
+            return false;
+        }
         let tabs = &self.config.tabs;
         // A private tab leaves only with its state, into a private window (`drag_handoff_private`).
         let may_move = !self.private_mode || (tabs.drag_handoff && tabs.drag_handoff_private);
@@ -6983,6 +7017,7 @@ impl Browser {
             && let Some(drag) = self.sidebar_drag.take()
         {
             // The tab stays where it was; the kit's release that follows is no drop.
+            self.tear_cancelled();
             self.bar_drag_out = Some(drag.view);
             self.tabs_changed = true;
             return false;
@@ -6992,6 +7027,7 @@ impl Browser {
             && let Some(drag) = self.bar_drag.take()
         {
             // The tab goes back; the kit's release that follows is no drop.
+            self.tear_cancelled();
             self.bar_drag_out = Some(drag.view);
             self.bar_settling = Some((drag.view, true));
             self.tabs_changed = true;
@@ -7763,9 +7799,10 @@ impl Browser {
                         }]);
                     }
                 }
-                // Capture aids: a real mouse press at window position "press:X:Y" (logical px),
-                // and letting go ("release") - with "sweep:" in between they drag (tabs).
-                press if press.starts_with("press:") => {
+                // Capture aids: a mouse press that stays down at window position "pressdown:X:Y"
+                // (logical px), and letting go ("release") - with "sweep:" in between they drag
+                // (tabs). ("press:X:Y" above is a whole click.)
+                press if press.starts_with("pressdown:") => {
                     let n: Vec<f32> = press.split(':').skip(1).filter_map(|v| v.parse().ok()).collect();
                     if let [x, y] = n[..] {
                         self.pointer_moved(Vec2::new(x, y));

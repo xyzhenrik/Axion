@@ -154,6 +154,8 @@ pub(crate) struct State {
     pub bar_fill: Option<[f32; 4]>,
     /// The separate strip is heading in (not a lone tab).
     pub strip_in: bool,
+    /// The torn tab's window shows and follows the pointer: no floating copy here.
+    pub tear_window: bool,
     pub metrics: Metrics,
 }
 
@@ -178,6 +180,7 @@ pub(crate) fn state(b: &Browser) -> State {
         settling: b.bar_settling,
         hold: b.tab_hold,
         strip_in: b.chrome.strip_aimed_in(),
+        tear_window: b.tear_window_shown(),
         metrics: metrics(config),
         ..State::default()
     };
@@ -281,12 +284,16 @@ pub(crate) fn compact_widths(m: &Metrics, room: f32, others: usize, editing: boo
 
 /// The key of the separate strip's reveal spring (0 gone, 1 shown).
 const STRIP_REVEAL: &str = "tabbar-reveal";
+/// The key of the strip's contents spring (0 faded out and slid up, 1 shown).
+const STRIP_CONTENT: &str = "tabbar-content";
 
 pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
-    // The strip slides in and out with `motion.layout` (the page follows: `tab_bar_after_kit`)
-    // and fades with it.
-    let reveal =
-        ui.animated(STRIP_REVEAL, if s.strip_in { 1.0 } else { 0.0 }, axion_kit::MotionToken::Layout);
+    // The strip's height eases in and out with `motion.tab_bar` (the page's room follows it:
+    // `tab_bar_after_kit`); its contents fade and slide in a little behind it
+    // (`motion.tab_bar_content`).
+    let target = if s.strip_in { 1.0 } else { 0.0 };
+    let reveal = ui.animated(STRIP_REVEAL, target, axion_kit::MotionToken::TabBar);
+    let content = ui.animated(STRIP_CONTENT, target, axion_kit::MotionToken::TabBarContent);
     let Some(slot) = s.slot else {
         // The compact bar's tabs are the toolbar's; one torn off floats here all the same.
         torn_tab(ui, s);
@@ -301,7 +308,8 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
     let w = separate_widths(&s.metrics, room - chips_w, s.tabs.len() - pinned, pinned, cell_h, s.hold);
     // Clipped to the slot: while the sidebar slides, the tabs' layout animation must not draw
     // them over it.
-    let area = ui.row("tabbar", |ui| {
+    let slide = (1.0 - content.clamp(0.0, 1.0)) * ui.theme().theme.motion.tab_bar_slide;
+    let mut area = ui.row("tabbar", |ui| {
         bar_background(ui, slot, s.bar_fill, &t);
         ui.element("lead").width(t.inset_x).height(0.0);
         let track_key = Ui::<ScreenMsg>::key_for("tabbar/track");
@@ -312,7 +320,8 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
         let track = track.clip().children(|ui| {
             ui.row("tabs", |ui| tab_row(ui, s, w, cell_h, offset, slot))
                 .height(cell_h)
-                .scroll_offset([offset, 0.0])
+                .scroll_offset([offset, slide])
+                .opacity(content)
                 .animate_layout_with(axion_kit::MotionToken::Reorder);
         });
         let track = track.response();
@@ -347,14 +356,20 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
         }
         ui.element("trail").width(t.inset_x).height(0.0);
     });
+    // The strip's shade fades with the square root of its height (it is gone before it is small).
+    let strip_alpha = reveal.clamp(0.0, 1.0).sqrt();
+    // Top-anchored, so the shrinking height wipes the strip away upwards (the row keeps its
+    // place inside it).
+    let node = area.node();
+    area.ui().style_mut(node).padding.top = taffy::LengthPercentage::length(0.5 * (slot.size.y - cell_h));
     area.at([slot.origin.x, slot.origin.y])
-        .height(slot.size.y)
-        .align(axion_kit::Align::Center)
+        .height(slot.size.y * reveal.clamp(0.0, 1.0))
+        .align(axion_kit::Align::Start)
         .width(slot.size.x)
         .clip()
         // Its glass (the selected tab) shows the tabs under it, never the page beside the bar.
         .backdrop_clip()
-        .opacity(reveal);
+        .opacity(strip_alpha);
     torn_tab(ui, s);
 }
 
@@ -428,7 +443,7 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, cell_h: f32, offset: f3
     let gap_at = landing.filter(|_| !dragging.is_some_and(|(_, d)| d.torn)).map(|l| l.slot);
     let mut shown = 0;
     let neighbours_quiet = quiet_neighbours(ui, s, "tabbar/track/tabs");
-    selection_pill(ui, s, w, chips_w, cell_h, dragging.map(|(i, _)| i), gap_at);
+    selection_pills(ui, s, w, chips_w, cell_h, dragging.map(|(i, _)| i), gap_at);
     // A tab that just opened grows in from nothing (one at a time: a whole set shown at once
     // just appears); a closed one fades where it was while the others close up.
     let row_key = ui.parent_key();
@@ -492,14 +507,13 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, cell_h: f32, offset: f3
     }
 }
 
-/// The key of the selection pill's place spring (see [`selection_pill`]).
-const PILL: &str = "pill-x";
-
-/// The selected tab's glass pill while the selection moves: a widget of its own that slides
-/// from tab to tab (`motion.reorder`). At rest there is none: the selected tab's face is the
-/// glass, its content on it. None while the
-/// selected tab is lifted (dragged, settling), which is glass itself.
-fn selection_pill(
+/// The selection's glass while the selection changes: no travel from tab to tab. The glass of
+/// the tab that was selected fades out in place (`motion.tab_select_out`), and the newly
+/// selected tab's fades and scales in on the tab itself (`motion.tab_select_in`, from
+/// `motion.tab_select_scale_from`). Each tab keeps how much of the glass it has (`pill_k`: 1
+/// selected, 0 not); at rest the selected tab's face is the glass and there is no widget here.
+/// None for a tab that is lifted (dragged, settling), which is glass itself.
+fn selection_pills(
     ui: &mut Ui<ScreenMsg>,
     s: &State,
     w: Widths,
@@ -508,44 +522,66 @@ fn selection_pill(
     dragged: Option<usize>,
     gap_at: Option<usize>,
 ) {
-    let Some(i) = s.tabs.iter().position(|t| t.active) else { return };
-    let tab = &s.tabs[i];
-    if dragged == Some(i) || s.settling.is_some_and(|(view, _)| view == tab.view) {
-        return;
-    }
-    let width = if tab.pinned { w.pinned } else { w.tab };
-    let mut x = tab_x(s, w, chips_w, i).unwrap_or(0.0);
-    if let Some(d) = dragged {
-        // The dragged tab is out of the row and its gap is elsewhere.
-        let dw = if s.tabs[d].pinned { w.pinned } else { w.tab };
-        let shown = if d < i { i - 1 } else { i };
-        x += if d < i { -dw } else { 0.0 } + if gap_at.is_some_and(|g| g <= shown) { dw } else { 0.0 };
-    }
     let inset = ui.theme().theme.controls.tab_bar.pill_inset;
-    // Its place springs only when the selection moves (not when the tabs' widths change):
-    // `slots[0]` the selected tab, `slots[1]` 1 while it slides.
-    let key = ui.parent_key().child(&PILL);
-    let id = tab.view.0 as f32 + 1.0;
-    let at = ui.animated(PILL, x, axion_kit::MotionToken::Reorder);
-    let Some(st) = ui.state_mut(key) else { return };
-    if st.slots[0] != id && st.slots[0] > 0.0 {
-        st.slots[1] = 1.0;
+    let from = ui.theme().theme.motion.tab_select_scale_from;
+    for (i, tab) in s.tabs.iter().enumerate() {
+        if dragged == Some(i) || s.settling.is_some_and(|(view, _)| view == tab.view) {
+            continue;
+        }
+        let (target, token) = if tab.active {
+            (1.0, axion_kit::MotionToken::TabSelectIn)
+        } else {
+            (0.0, axion_kit::MotionToken::TabSelectOut)
+        };
+        let k = ui.animated(("pill", tab.view.0), target, token).clamp(0.0, 1.0);
+        if k <= PILL_GONE || (tab.active && k >= PILL_DONE) {
+            continue;
+        }
+        let width = if tab.pinned { w.pinned } else { w.tab };
+        let mut x = tab_x(s, w, chips_w, i).unwrap_or(0.0);
+        if let Some(d) = dragged {
+            // The dragged tab is out of the row and its gap is elsewhere.
+            let dw = if s.tabs[d].pinned { w.pinned } else { w.tab };
+            let shown = if d < i { i - 1 } else { i };
+            x += if d < i { -dw } else { 0.0 } + if gap_at.is_some_and(|g| g <= shown) { dw } else { 0.0 };
+        }
+        let rect = pill_rect(x, width, cell_h, inset, k, from);
+        let n = ui
+            .element(("selection", tab.view.0))
+            .capsule()
+            .glass(Level::CHROME)
+            .snap_layout()
+            .opacity(k)
+            .node();
+        let st = ui.style_mut(n);
+        st.position = taffy::Position::Absolute;
+        st.inset.left = taffy::LengthPercentageAuto::length(rect.origin.x);
+        st.inset.top = taffy::LengthPercentageAuto::length(rect.origin.y);
+        st.size = taffy::Size {
+            width: taffy::Dimension::length(rect.size.x),
+            height: taffy::Dimension::length(rect.size.y),
+        };
     }
-    st.slots[0] = id;
-    if (at - x).abs() < 0.5 || st.slots[1] < 0.5 {
-        st.slots[1] = 0.0;
-        st.value.set(x);
-        return;
-    }
-    let n = ui.element("selection").capsule().glass(Level::CHROME).snap_layout().node();
-    let st = ui.style_mut(n);
-    st.position = taffy::Position::Absolute;
-    st.inset.left = taffy::LengthPercentageAuto::length(at + inset);
-    st.inset.top = taffy::LengthPercentageAuto::length(inset);
-    st.size = taffy::Size {
-        width: taffy::Dimension::length((width - 2.0 * inset).max(0.0)),
-        height: taffy::Dimension::length((cell_h - 2.0 * inset).max(0.0)),
-    };
+}
+
+/// How little of the glass counts as gone, and how much as there (the face's own glass takes
+/// over).
+const PILL_GONE: f32 = 0.004;
+const PILL_DONE: f32 = 0.995;
+
+/// The glass of a tab at `x` (its cell `width` x `height`) when it has `k` of it (0 to 1): the
+/// resting pill (the cell less `inset`) scaled about its centre from `from` (at 0) to 1 (at 1).
+/// It never moves: the centre is the tab's.
+fn pill_rect(x: f32, width: f32, height: f32, inset: f32, k: f32, from: f32) -> Frame {
+    let scale = from + (1.0 - from) * k.clamp(0.0, 1.0);
+    let (w, h) = ((width - 2.0 * inset).max(0.0), (height - 2.0 * inset).max(0.0));
+    let (sw, sh) = (w * scale, h * scale);
+    Frame::new(x + inset + (w - sw) / 2.0, inset + (h - sh) / 2.0, sw, sh)
+}
+
+/// How much of the selection's glass tab `view` has (1 when it has none to animate).
+fn pill_k(ui: &Ui<ScreenMsg>, view: ViewId) -> f32 {
+    ui.state(ui.parent_key().child(&("pill", view.0))).map_or(1.0, |st| st.value.value())
 }
 
 /// The landing of tab `i` dragged by `d`: its slot among the others (from the slot shown last)
@@ -629,6 +665,9 @@ enum Lift {
 /// The tab torn off the strip, at the pointer where it was grabbed (anywhere in the window,
 /// above everything of the strip).
 fn torn_tab(ui: &mut Ui<ScreenMsg>, s: &State) {
+    if s.tear_window {
+        return;
+    }
     let Some((tab, d)) =
         s.drag.filter(|d| d.torn).and_then(|d| Some((s.tabs.iter().find(|t| t.view == d.view)?, d)))
     else {
@@ -673,9 +712,13 @@ fn tab_widget(
     // The cell (`width` x `height`) takes the pointer and carries the hairline; the face, inset
     // in it, is what shows: glass when selected, flat otherwise; hover is the shine on it (`controls.hover_shine`).
     let face_w = (width - 2.0 * t.pill_inset).max(0.0);
-    let pill_moving = s.slot.is_some()
-        && at.is_none()
-        && ui.state(ui.parent_key().child(&PILL)).is_some_and(|st| st.slots[1] > 0.5);
+    // The selected tab's glass is a widget of its own while it fades in (`selection_pills`).
+    let in_row = s.slot.is_some() && at.is_none();
+    let k = if in_row { pill_k(ui, tab.view) } else { 1.0 };
+    let pill_fading = in_row && k < PILL_DONE;
+    // Its glass shows under it (fading in, or out on a tab no longer selected): the tab's content
+    // goes on the glass's layer, above it (content of the base layer lies below all glass).
+    let on_glass = in_row && if tab.active { k < PILL_DONE } else { k > PILL_GONE };
     let face_h = (height - 2.0 * t.pill_inset).max(0.0);
     let mut b = ui
         .element(("tab", tab.view.0))
@@ -691,6 +734,9 @@ fn tab_widget(
     if let Some(at) = at {
         // Lifted: it follows the pointer at once; let go, it slides into its slot.
         b = b.at(at).snap_layout();
+    }
+    if on_glass {
+        b = b.layer(Level::CHROME);
     }
     let node = b.node();
     let look = interaction(b.ui(), node);
@@ -753,8 +799,8 @@ fn tab_widget(
         let face_node = face.node();
         if lifted {
             face = face.glass(Level::FLOATING);
-        } else if tab.active && pill_moving {
-            // The pill slides to it ([`selection_pill`]); it is flat until it is there.
+        } else if tab.active && pill_fading {
+            // The glass fades in under it ([`selection_pills`]); it is flat until it is there.
         } else if tab.active {
             face = face.glass(Level::CHROME);
         }
@@ -1150,10 +1196,16 @@ impl Browser {
                 tracing::debug!(?view, torn = drag.torn, "tab drag: torn off the bar, or back on it");
             }
             self.bar_drag = Some(drag);
+            self.tear_drag(view, drag.start.into(), drag.pos.into(), drag.torn);
             return;
         }
         self.bar_drag = None;
         self.bar_settling = Some((view, true));
+        if self.tear_released(view) {
+            // A window of its own has the tab (it follows the pointer, or opens now).
+            self.tabs_changed = true;
+            return;
+        }
         if crate::tabdrag::release_action(if drag.torn { Zone::TornOff } else { Zone::Home })
             == crate::tabdrag::Release::NewWindow
         {
@@ -1291,6 +1343,7 @@ mod tests {
                 })
                 .collect(),
             metrics: metrics(),
+            strip_in: true,
             ..State::default()
         }
     }
@@ -1303,7 +1356,11 @@ mod tests {
 
     impl Rig {
         fn new(s: State) -> Self {
-            let theme = axion_kit::KitTheme::from_config(&Config::default(), axion_config::Scheme::Light);
+            Self::with_config(s, &Config::default())
+        }
+
+        fn with_config(s: State, config: &Config) -> Self {
+            let theme = axion_kit::KitTheme::from_config(config, axion_config::Scheme::Light);
             let mut rig = Self { ui: Ui::new(theme), s, t: 0.0 };
             rig.frame();
             rig.frame();
@@ -1421,13 +1478,17 @@ mod tests {
         );
     }
 
-    /// A new tab grows in from nothing, and the selection's pill slides to the newly selected
-    /// tab (Reduce Motion aside).
+    /// A new tab grows in from nothing; the selection's glass does not travel to a newly
+    /// selected tab: it fades and scales in on the tab itself while the old one fades out in
+    /// place (Reduce Motion aside).
     #[test]
-    fn a_new_tab_grows_in_and_the_pill_slides() {
+    fn a_new_tab_grows_in_and_the_glass_does_not_travel() {
         let mut rig = Rig::new(bar_state(2));
-        let built = |rig: &Rig| rig.ui.key_paths().iter().any(|p| p == "tabbar/track/tabs/selection");
-        assert!(!built(&rig), "at rest the selected tab's face is the glass");
+        let built = |rig: &Rig, view: u32| {
+            let path = format!("tabbar/track/tabs/selection-{view}");
+            rig.ui.key_paths().contains(&path)
+        };
+        assert!(!built(&rig, 1), "at rest the selected tab's face is the glass");
         rig.s = bar_state(3);
         rig.frame();
         let new = rig.rect("tabbar/track/tabs/tab-3");
@@ -1438,20 +1499,108 @@ mod tests {
         }
         let new = rig.rect("tabbar/track/tabs/tab-3");
         assert!((new.w - rig.rect("tabbar/track/tabs/tab-1").w).abs() < 0.5, "then as wide as the others");
-        // Select the third: the pill heads there and slides.
+        // Select the third: its glass is on it from the first frame, scaled and faint; the first
+        // tab's stays where it is and fades.
         for (i, t) in rig.s.tabs.iter_mut().enumerate() {
             t.active = i == 2;
         }
         rig.frame();
         rig.frame();
-        let first = rig.rect("tabbar/track/tabs/tab-1");
-        assert!(built(&rig), "the pill slides");
-        let pill = rig.rect("tabbar/track/tabs/selection");
-        assert!(pill.x > first.x + 3.5 && pill.x < new.x, "on its way: {pill:?}");
+        let (first, third) = (rig.rect("tabbar/track/tabs/tab-1"), rig.rect("tabbar/track/tabs/tab-3"));
+        assert!(built(&rig, 3) && built(&rig, 1), "both glasses are there: {:?}", rig.ui.key_paths());
+        let inset = Config::default().controls.tab_bar.pill_inset;
+        let mut last = 0.0;
+        let mut seen = 0;
+        for step in 0..30 {
+            if !built(&rig, 3) {
+                break;
+            }
+            seen += 1;
+            let pill = rig.rect("tabbar/track/tabs/selection-3");
+            let centre = (pill.x + pill.w / 2.0, pill.y + pill.h / 2.0);
+            let tab_centre = (third.x + third.w / 2.0, third.y + third.h / 2.0);
+            assert!(
+                (centre.0 - tab_centre.0).abs() < 0.6 && (centre.1 - tab_centre.1).abs() < 0.6,
+                "step {step}: centred on the new tab, no travel: {pill:?} {third:?}"
+            );
+            assert!(pill.w <= third.w - 2.0 * inset + 0.01, "step {step}: never bigger than at rest");
+            assert!(pill.w >= (third.w - 2.0 * inset) * 0.95, "step {step}: starts near full size");
+            if built(&rig, 1) {
+                let old = rig.rect("tabbar/track/tabs/selection-1");
+                assert!((old.x + old.w / 2.0 - (first.x + first.w / 2.0)).abs() < 0.6, "the old stays");
+            }
+            assert!(pill.w + 1e-3 >= last, "it grows monotonically: {} then {}", last, pill.w);
+            last = pill.w;
+            rig.frame();
+        }
+        assert!(seen >= 3, "the fade takes a few frames: {seen}");
         for _ in 0..40 {
             rig.frame();
         }
-        assert!(!built(&rig), "there: the face is the glass again");
+        assert!(!built(&rig, 3) && !built(&rig, 1), "there: the face is the glass again");
+    }
+
+    /// The strip's height eases from full to nothing and back with `motion.tab_bar`: it only
+    /// ever moves one way, ends exactly on its resting value and the contents fade with it.
+    #[test]
+    fn the_strip_eases_its_height_in_and_out() {
+        let mut rig = Rig::new(bar_state(3));
+        let full = rig.rect("tabbar").h;
+        assert!(full > 20.0, "shown at rest: {full}");
+        rig.s.strip_in = false;
+        let mut heights = Vec::new();
+        for _ in 0..40 {
+            rig.frame();
+            heights.push(rig.rect("tabbar").h);
+        }
+        assert!(heights[1] < full, "it starts at once: {heights:?}");
+        assert!(heights.windows(2).all(|w| w[1] <= w[0] + 1e-3), "only shrinks: {heights:?}");
+        assert!(
+            heights.iter().filter(|h| **h > 0.5 && **h < full - 0.5).count() >= 3,
+            "in between: {heights:?}"
+        );
+        assert_eq!(*heights.last().unwrap_or(&1.0), 0.0, "gone exactly");
+        rig.s.strip_in = true;
+        let mut heights = Vec::new();
+        for _ in 0..40 {
+            rig.frame();
+            heights.push(rig.rect("tabbar").h);
+        }
+        assert!(heights.windows(2).all(|w| w[1] >= w[0] - 1e-3), "only grows: {heights:?}");
+        assert_eq!(*heights.last().unwrap_or(&0.0), full, "the layout's value exactly");
+    }
+
+    /// Reduce Motion: the strip is there or gone from the very next frame.
+    #[test]
+    fn reduce_motion_shows_and_hides_the_strip_at_once() {
+        let mut config = Config::default();
+        config.preferences.accessibility.reduce_motion = true;
+        let mut rig = Rig::with_config(bar_state(3), &config);
+        let full = rig.rect("tabbar").h;
+        rig.s.strip_in = false;
+        rig.frame();
+        rig.frame();
+        assert_eq!(rig.rect("tabbar").h, 0.0);
+        rig.s.strip_in = true;
+        rig.frame();
+        rig.frame();
+        assert_eq!(rig.rect("tabbar").h, full);
+    }
+
+    /// The glass's rectangle for a selection fading in: centred on the tab, scaled from
+    /// `motion.tab_select_scale_from` to the resting pill, never moving.
+    #[test]
+    fn selection_glass_scales_about_the_tab_centre() {
+        let (x, width, height, inset, from) = (300.0, 120.0, 36.0, 2.0, 0.96);
+        let rest = pill_rect(x, width, height, inset, 1.0, from);
+        assert_eq!(rest, Frame::new(302.0, 2.0, 116.0, 32.0), "at rest the cell less the inset");
+        let start = pill_rect(x, width, height, inset, 0.0, from);
+        assert!((start.size.x - 116.0 * 0.96).abs() < 1e-3 && (start.size.y - 32.0 * 0.96).abs() < 1e-3);
+        for k in [0.0, 0.25, 0.5, 0.9, 1.0] {
+            let r = pill_rect(x, width, height, inset, k, from);
+            assert!((r.origin.x + r.size.x / 2.0 - 360.0).abs() < 1e-3, "k {k}: same centre");
+            assert!((r.origin.y + r.size.y / 2.0 - 18.0).abs() < 1e-3);
+        }
     }
 
     /// Compact: the selected tab (the address) is wider and grows while edited; the others

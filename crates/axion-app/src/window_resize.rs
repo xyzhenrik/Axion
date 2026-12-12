@@ -68,6 +68,24 @@ impl ResizePacer {
     }
 }
 
+/// The size the shown page was last asked to take: a relayout that keeps it asks for nothing
+/// (the tab row sliding relays the window out at every frame without changing the page's size).
+#[derive(Debug, Default)]
+pub struct SizeMemo {
+    last: Option<(axion_engine::ViewId, ViewSize)>,
+}
+
+impl SizeMemo {
+    /// Whether `view` has to be given `size` (it is not the size it was given last).
+    pub fn changed(&mut self, view: axion_engine::ViewId, size: ViewSize) -> bool {
+        if self.last == Some((view, size)) {
+            return false;
+        }
+        self.last = Some((view, size));
+        true
+    }
+}
+
 /// Something to do once things have been still for a while.
 #[derive(Debug, Default)]
 pub struct Debounce {
@@ -138,6 +156,23 @@ mod tests {
         for w in [800.0, 810.0, 820.0] {
             assert_eq!(p.request(size(w), t, Duration::ZERO), Some(size(w)));
         }
+    }
+
+    /// A tab row sliding in or out relays the window out at every frame; the page behind it
+    /// keeps its final size, so it is asked once (at most twice with the row's own change).
+    #[test]
+    fn a_sliding_row_resizes_the_page_once() {
+        let view = axion_engine::ViewId(1);
+        let mut memo = SizeMemo::default();
+        let mut sent = 0;
+        for _ in 0..40 {
+            if memo.changed(view, size(900.0)) {
+                sent += 1;
+            }
+        }
+        assert_eq!(sent, 1);
+        assert!(memo.changed(axion_engine::ViewId(2), size(900.0)), "another page is asked");
+        assert!(memo.changed(axion_engine::ViewId(2), size(901.0)), "a new size is asked");
     }
 
     #[test]

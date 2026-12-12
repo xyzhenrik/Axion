@@ -3,8 +3,9 @@
 //! that is dropped on this window, and rebuilding the adopted tab's back/forward list.
 
 use super::*;
-use crate::handoff::{self, Ack, Record, Replay, Step, Wait};
+use crate::handoff::{self, Ack, Marker, Record, Replay, Step, Wait};
 use crate::tabdrag::{Target, bar_target, sidebar_target};
+use crate::tabtear::{Action as TearAction, Phase as TearPhase, Platform as TearPlatform, Tear};
 
 /// How often the answer to a hand-off is looked for once the drag has ended.
 const ANSWER_POLL: Duration = Duration::from_millis(100);
@@ -51,6 +52,41 @@ pub(super) struct ReplayRun {
     /// A load has started since the last step: the next end of loading is its end.
     armed: bool,
     since: Instant,
+}
+
+/// A window that was started while its tab was still dragged (`--hold-adopt`): it boots hidden,
+/// takes the tab when the source says so, shows when told, and (where the display server lets
+/// it) follows the pointer until the button goes up.
+pub(super) struct Hold {
+    path: PathBuf,
+    since: Instant,
+    adopted: bool,
+    shown: bool,
+    /// Where the press was inside the window the tab left (logical px).
+    follow: Option<Vec2>,
+}
+
+impl Hold {
+    pub(super) fn new(path: PathBuf, follow: Option<Vec2>) -> Self {
+        Self { path, since: Instant::now(), adopted: false, shown: false, follow }
+    }
+}
+
+/// The source's side of a tab that is torn off the strip.
+pub(super) struct TearOut {
+    machine: Tear,
+    view: ViewId,
+    /// Where the press was and where the pointer is (window pt).
+    start: Vec2,
+    pos: Vec2,
+    crossed: Option<Instant>,
+}
+
+impl TearOut {
+    /// The window already shows and follows the pointer: the source stops drawing the torn tab.
+    pub(super) fn window_shown(&self) -> bool {
+        matches!(self.machine.phase(), TearPhase::Following | TearPhase::Merging)
+    }
 }
 
 impl HandoffOut {
@@ -316,6 +352,7 @@ impl Browser {
             self.handoff_aid_at = None;
             self.handoff_drag_ended(outcome);
         }
+        self.poll_hold();
         self.poll_replays();
         self.poll_reveal();
         if let Some(h) = self.handoff_out.as_mut()
@@ -332,6 +369,10 @@ impl Browser {
             if let Err(e) = handoff::mark_ready(&h.out.path) {
                 tracing::warn!("tab hand-off: marking the record ready failed: {e}");
             }
+        }
+        // The dragged tab stays until the button is up (its widget gets the drag).
+        if self.bar_drag.is_some() || self.sidebar_drag.is_some() {
+            return;
         }
         let Some(h) = &self.handoff_out else { return };
         match h.out.poll(Instant::now()) {
@@ -353,10 +394,14 @@ impl Browser {
         let from_replay = self.replays.values().map(|r| r.since + STEP_STALL).min();
         let from_aid = self.handoff_aid_at.map(|(at, _)| at);
         let from_state = self.handoff_out.as_ref().filter(|h| !h.marked_ready).map(|h| h.state_deadline);
+        let from_hold = self
+            .hold
+            .as_ref()
+            .map(|_| Instant::now() + Duration::from_millis(u64::from(self.config.tabs.tear_poll_ms.max(1))));
         let from_reveal =
             self.reveal_pending.as_ref().map(|r| (Instant::now() + ANSWER_POLL).min(r.gate.deadline()));
         let from_out = self.handoff_out.as_ref().and_then(|h| h.out.next_check(Instant::now(), ANSWER_POLL));
-        [from_replay, from_out, from_aid, from_state, from_reveal].into_iter().flatten().min()
+        [from_replay, from_out, from_aid, from_state, from_reveal, from_hold].into_iter().flatten().min()
     }
 
     fn close_handed_off_tab(&mut self, view: ViewId) {
@@ -368,6 +413,203 @@ impl Browser {
             self.quit_at = Some(Instant::now());
         } else {
             self.close_tab(index);
+        }
+    }
+
+    // ---- tearing a tab off the strip into a window of its own ----
+
+    /// How a new window can be put under the pointer on this display server.
+    fn tear_platform(&mut self) -> TearPlatform {
+        if self.pointer_probe.is_none() {
+            self.pointer_probe = PointerProbe::connect(&self.window);
+        }
+        if self.pointer_probe.is_some() { TearPlatform::Follow } else { TearPlatform::OnRelease }
+    }
+
+    /// Whether a dragged tab becomes a window of its own like Brave's (see `crate::tabtear`).
+    fn tear_wanted(&self) -> bool {
+        let tabs = &self.config.tabs;
+        tabs.drag_tear_window
+            && tabs.drag_handoff
+            && !self.is_locked()
+            && (!self.private_mode || tabs.drag_handoff_private)
+    }
+
+    /// A tab of the bar or the sidebar is dragged: `start` where it was pressed, `pos` the
+    /// pointer (window pt), `torn` off its strip or list.
+    pub(super) fn tear_drag(&mut self, view: ViewId, start: Vec2, pos: Vec2, torn: bool) {
+        if self.tear.is_none() {
+            if !self.tear_wanted() {
+                return;
+            }
+            let platform = self.tear_platform();
+            let mut machine = Tear::new(platform, self.config.tabs.drag_prewarm_window);
+            let actions = machine.drag_started();
+            self.tear = Some(TearOut { machine, view, start, pos, crossed: None });
+            self.tear_run(actions);
+        }
+        let Some(t) = self.tear.as_mut().filter(|t| t.view == view) else { return };
+        t.pos = pos;
+        let actions = t.machine.zone(torn);
+        if !actions.is_empty() && t.crossed.is_none() {
+            t.crossed = Some(Instant::now());
+            tracing::info!(?view, ?actions, "tab tear: the tab left the strip");
+        }
+        self.tear_run(actions);
+    }
+
+    /// The button went up on a dragged tab. Returns whether the tear took it (a window of its
+    /// own: the caller must not reorder or open one itself).
+    pub(super) fn tear_released(&mut self, view: ViewId) -> bool {
+        let Some(t) = self.tear.as_mut().filter(|t| t.view == view) else { return false };
+        let on_strip = t.machine.phase() == TearPhase::Prepared;
+        let actions = t.machine.released();
+        self.tear_run(actions);
+        self.tear = None;
+        !on_strip
+    }
+
+    /// Escape, or the dragged tab went away.
+    pub(super) fn tear_cancelled(&mut self) {
+        let Some(t) = self.tear.as_mut() else { return };
+        let actions = t.machine.cancelled();
+        self.tear_run(actions);
+        self.tear = None;
+    }
+
+    /// The torn tab's window shows and follows the pointer: no floating copy in this window.
+    pub(crate) fn tear_window_shown(&self) -> bool {
+        self.tear.as_ref().is_some_and(TearOut::window_shown)
+    }
+
+    fn tear_run(&mut self, actions: Vec<TearAction>) {
+        for action in actions {
+            match action {
+                TearAction::Prepare => self.tear_prepare(),
+                TearAction::Adopt => self.tear_marker(Marker::Adopt),
+                TearAction::Go => {
+                    self.tear_marker(Marker::Go);
+                    // From now on the answer of the new window is waited for.
+                    let wait =
+                        Duration::from_millis(u64::from(self.config.tabs.drag_handoff_new_window_ack_ms));
+                    if let Some(h) = &mut self.handoff_out {
+                        h.out.ended(Instant::now(), wait);
+                    }
+                }
+                TearAction::Cancel => {
+                    self.drop_handoff("the drag ended on the strip");
+                }
+                TearAction::Merge => {
+                    // Not wired: handing the tab to the window under the pointer needs that
+                    // window's strip position (see docs/macos/multi-window.md).
+                    tracing::info!("tab tear: letting go over another window's strip is not supported yet");
+                }
+            }
+        }
+    }
+
+    fn tear_marker(&mut self, marker: Marker) {
+        let Some(path) = self.handoff_out.as_ref().map(|h| h.out.path.clone()) else { return };
+        if let Err(e) = handoff::set_marker(&path, marker) {
+            tracing::warn!(?marker, "tab tear: telling the window failed: {e}");
+        }
+    }
+
+    /// Starts the window process for the tab being dragged: it takes the tab when told.
+    fn tear_prepare(&mut self) {
+        let Some((view, start)) = self.tear.as_ref().map(|t| (t.view, t.start)) else { return };
+        if self.handoff_out.is_some() {
+            self.drop_handoff("a tab is torn off");
+        }
+        let follow = self.tear_platform() == TearPlatform::Follow;
+        let Some(path) = self.start_handoff(view, true) else {
+            tracing::info!(?view, "tab tear: no hand-off for this tab, it opens a window on release");
+            self.tear = None;
+            return;
+        };
+        let private = self.handoff_out.as_ref().is_some_and(|h| h.record.private);
+        let mut extra = vec![format!("--adopt-tab={}", path.display()), "--hold-adopt".to_owned()];
+        if private {
+            extra.push("--private-window".to_owned());
+        }
+        if follow {
+            extra.push(format!("--follow-drag={:.1},{:.1}", start.x, start.y));
+        }
+        let mut args = self.new_window_args_for(&extra);
+        // It keeps this window's size; a maximized one's window is a smaller one when it follows
+        // the pointer.
+        let inner = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
+        match self.new_window_size() {
+            Some((w, h)) => args.push(format!("--size={w:.0}x{h:.0}")),
+            None if follow => args.push(format!("--size={:.0}x{:.0}", inner.width * 0.8, inner.height * 0.8)),
+            None => args.push("--maximized".to_owned()),
+        }
+        match crate::instance::spawn_window(&args, None) {
+            Ok(pid) => tracing::info!(?view, pid, follow, "tab tear: the window process is starting"),
+            Err(e) => {
+                tracing::error!("tab tear: starting the window failed: {e}");
+                self.drop_handoff("tear window failed");
+                self.tear = None;
+            }
+        }
+    }
+
+    // ---- the window that was started for a tab that is being dragged ----
+
+    /// Where a following window goes: the pointer's place on the screen less where the press
+    /// was inside the window the tab left.
+    fn follow_place(&mut self) -> Option<(i32, i32)> {
+        let grab = self.hold.as_ref()?.follow?;
+        if self.pointer_probe.is_none() {
+            self.pointer_probe = PointerProbe::connect(&self.window);
+        }
+        let ((x, y), down) = self.pointer_probe.as_ref()?.global()?;
+        down.then(|| crate::tabtear::follow_from_pointer((x, y), grab, self.scale()))
+    }
+
+    /// Waits for the source's markers, then follows the pointer until the button goes up.
+    fn poll_hold(&mut self) {
+        let limit = Duration::from_secs(u64::from(self.config.tabs.tear_hold_limit_s));
+        let Some(h) = &self.hold else { return };
+        if !h.adopted {
+            let source_gone =
+                handoff::source_pid(&h.path).is_some_and(|pid| !crate::instance::pid_alive(pid));
+            if !h.path.exists() || source_gone || h.since.elapsed() > limit {
+                tracing::info!("tab tear: the drag ended without this window, quitting");
+                self.hold = None;
+                self.quit_at = Some(Instant::now());
+                return;
+            }
+            if handoff::has_marker(&h.path, Marker::Adopt) {
+                let path = h.path.clone();
+                if let Some(h) = self.hold.as_mut() {
+                    h.adopted = true;
+                }
+                let started = Instant::now();
+                if self.adopt_at_startup(&path) {
+                    tracing::info!(
+                        took_ms = started.elapsed().as_millis() as u64,
+                        "tab tear: the window took the tab"
+                    );
+                } else {
+                    self.hold = None;
+                    self.quit_at = Some(Instant::now());
+                }
+            }
+            return;
+        }
+        if !h.shown {
+            return;
+        }
+        // Shown and following: under the pointer until the button goes up.
+        match self.follow_place() {
+            Some(place) => {
+                self.window.set_outer_position(winit::dpi::PhysicalPosition::new(place.0, place.1))
+            }
+            None => {
+                tracing::info!("tab tear: the button is up, the window stays here");
+                self.hold = None;
+            }
         }
     }
 
@@ -433,11 +675,14 @@ impl Browser {
             // The window stays unseen until the tab shows its page; then the source is answered.
             let timeout = Duration::from_millis(u64::from(self.config.tabs.new_window_reveal_timeout_ms));
             let settle = Duration::from_millis(u64::from(self.config.tabs.new_window_reveal_settle_ms));
-            self.reveal_pending = Some(PendingReveal {
-                gate: handoff::Reveal::new(Instant::now(), timeout, settle),
-                view,
-                record: path.to_path_buf(),
-            });
+            // A window of a torn-off tab shows as soon as it is told to, its page fills in.
+            let gate = if self.hold.is_some() {
+                let settle = Duration::from_millis(u64::from(self.config.tabs.tear_reveal_settle_ms));
+                handoff::Reveal::eager(Instant::now(), timeout, settle)
+            } else {
+                handoff::Reveal::new(Instant::now(), timeout, settle)
+            };
+            self.reveal_pending = Some(PendingReveal { gate, view, record: path.to_path_buf() });
             return;
         }
         if let Err(e) = handoff::write_ack(path, ack) {
@@ -543,6 +788,10 @@ impl Browser {
     /// answers the source then: its tab goes at the moment this window appears.
     pub(super) fn poll_reveal(&mut self) {
         let Some(pending) = &self.reveal_pending else { return };
+        // A window of a torn-off tab waits for the source's go.
+        if self.hold.as_ref().is_some_and(|h| !handoff::has_marker(&h.path, Marker::Go)) {
+            return;
+        }
         let view = pending.view;
         let has_picture = self.engine.frame(view).is_some();
         let loading = find_tab(&self.tabs, &self.parked, view).is_none_or(|t| t.loading)
@@ -551,7 +800,26 @@ impl Browser {
             return;
         }
         let Some(pending) = self.reveal_pending.take() else { return };
+        // Following the pointer: it is put under it before it shows.
+        if let Some(place) = self.follow_place() {
+            self.window.set_outer_position(winit::dpi::PhysicalPosition::new(place.0, place.1));
+        }
         self.window.set_visible(true);
+        if let Some(h) = self.hold.as_mut() {
+            h.shown = true;
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::SystemTime::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis());
+            let torn_ms = handoff::marker_time(&h.path, Marker::Go);
+            tracing::info!(
+                after_go_ms = torn_ms.map(|t| now_ms.saturating_sub(t) as u64),
+                follows = h.follow.is_some(),
+                "tab tear: the window is shown"
+            );
+            if h.follow.is_none() {
+                self.hold = None;
+            }
+        }
         self.tabs_changed = true;
         if let Some(delay) = self.capture_at_reveal.take()
             && let Some((_, at)) = &mut self.capture

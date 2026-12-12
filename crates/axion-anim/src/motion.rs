@@ -92,6 +92,14 @@ tokens! {
     BounceClick = "bounce_click", Motion::spring(0.26, 0.3);
     /// The skip buttons' arrow turning once when tapped.
     SkipTurn = "skip_turn", Motion::spring(0.30, 0.0);
+    /// The separate tab bar's strip coming and going (its height; the page follows).
+    TabBar = "tab_bar", Motion::spring(0.28, 0.0);
+    /// The strip's contents fading and sliding in as it opens.
+    TabBarContent = "tab_bar_content", Motion::spring(0.22, 0.0);
+    /// The selected tab's glass appearing on a newly selected tab (fade and scale, no travel).
+    TabSelectIn = "tab_select_in", Motion::spring(0.14, 0.0);
+    /// The glass leaving the tab that was selected.
+    TabSelectOut = "tab_select_out", Motion::linear(0.08);
 }
 
 impl MotionToken {

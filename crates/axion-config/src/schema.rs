@@ -2410,6 +2410,26 @@ pub struct Tabs {
     /// A torn-off tab goes back onto the strip (reordering again) only once it is this much
     /// closer than `tear_off_distance` (logical px), so it does not flicker at the boundary.
     pub tear_off_hysteresis: f32,
+    /// A tab dragged off its strip or list becomes a window of its own at once (Brave and
+    /// Chrome): no system drag-and-drop, no ghost card. Where the display server lets a
+    /// client place its windows (X11, XWayland) the window follows the pointer until the
+    /// button goes up; on native Wayland it opens where the compositor puts it when the
+    /// button goes up. Off: the older behaviour (a system drag out of the window, a window at
+    /// the place where it is let go inside it).
+    pub drag_tear_window: bool,
+    /// The new window's process starts when the tab drag starts (and quits again if the drag
+    /// ends on the strip), so it is up when the tab is torn off. Chromium needs about a second
+    /// to come up; without this the window cannot appear within a fraction of a second.
+    pub drag_prewarm_window: bool,
+    /// A window of a torn-off tab shows this long (ms) after it took the tab, at the earliest
+    /// (its toolbar lays out first); its page fills in behind it.
+    pub tear_reveal_settle_ms: u32,
+    /// How often (ms) a prepared window looks for the source's markers, and a following one
+    /// for the pointer.
+    pub tear_poll_ms: u32,
+    /// A prepared window whose tab was never torn off quits after this long (seconds), should
+    /// the source go without telling it.
+    pub tear_hold_limit_s: u32,
     /// "Open Tab in New Window" (and a torn-off tab) waits this long (ms) for the tab's
     /// back/forward list, scroll position and cookies: the new window starts at once and
     /// takes the tab when this has passed or everything arrived, whichever is first.
@@ -2577,6 +2597,11 @@ impl Default for Tabs {
             drag_out_distance: 12.0,
             tear_off_distance: 24.0,
             tear_off_hysteresis: 8.0,
+            drag_tear_window: true,
+            drag_prewarm_window: true,
+            tear_reveal_settle_ms: 30,
+            tear_poll_ms: 8,
+            tear_hold_limit_s: 300,
             new_window_state_wait_ms: 600,
             new_window_offset: 30.0,
             new_window_reveal_timeout_ms: 5000,
