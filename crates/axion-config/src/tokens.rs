@@ -514,20 +514,22 @@ tokens! {
     /// 5.23 x 2.28 cap heights (2.3 : 1), the knob a flatter white capsule 3.09 x 1.99 (59 % of
     /// the track's width, 87 % of its height, about 2 pt inside it). The regular switch goes
     /// with 17 pt titles (Inter's cap height 0.727 em = 12.4 pt); the others keep its shape at
-    /// their text size. USER DECISION: the knob (pill) of the regular switch is 27 pt high (no
-    /// longer tied to the Settings X button), so mini, regular and large are the iPad
-    /// measurement scaled by 27 / 24.5 (1.102); `compact` stays as it was.
+    /// their text size. USER DECISION: the start page popover's compact switch (track 50 x 22 pt,
+    /// knob 29 x 19 pt, 1.5 pt inset) is THE size of every switch and slider knob everywhere
+    /// (Settings, popovers, sheets, media); mini, regular, large and compact are kept as
+    /// tokens (API) but all carry it.
     Switch {
-        mini: SwitchSize = SwitchSize::new(52.90, 23.14, 30.86, 19.84),
-        regular: SwitchSize = SwitchSize::new(71.63, 31.41, 41.88, 27.0),
-        large: SwitchSize = SwitchSize::new(82.66, 36.37, 48.49, 31.41),
+        mini: SwitchSize = SwitchSize::new(50.0, 22.0, 29.0, 19.0),
+        regular: SwitchSize = SwitchSize::new(50.0, 22.0, 29.0, 19.0),
+        large: SwitchSize = SwitchSize::new(50.0, 22.0, 29.0, 19.0),
         /// The switch of compact forms and popovers (sheets, print, Passwords, the start page's
         /// gear panel, the extensions popover): the regular one at their 13 pt text.
         compact: SwitchSize = SwitchSize::new(50.0, 22.0, 29.0, 19.0),
         /// Growth of the knob while pressed or dragged (it turns into the clear lens); iPadOS:
-        /// 75.3 x 49.5 px from 46.3 x 29.9, overhanging the track above and below.
-        press_scale_x: f32 = 1.63,
-        press_scale_y: f32 = 1.66,
+        /// 75.3 x 49.5 px from 46.3 x 29.9; USER DECISION: about 35 % less swell than that
+        /// (the growth beyond 1 reduced by 35 %).
+        press_scale_x: f32 = 1.41,
+        press_scale_y: f32 = 1.43,
         /// The grown lens leans toward the end the knob rests at, by this share of the knob's
         /// width (iPadOS: its outer end overhangs the track's end).
         press_lean: f32 = 0.21,
@@ -545,8 +547,8 @@ tokens! {
     /// Sliders, in iOS 26 proportions: a thin capsule track and the regular switch's knob
     /// (`controls.switch.regular`, its shadows and press growth): the same white pill.
     Slider {
-        /// A quarter of the knob's height, as on iOS 26 (6 pt scaled by the knob's 1.102).
-        track_height: f32 = 6.62,
+        /// About a quarter of the knob's height, as on iOS 26 (a 19 pt knob; USER DECISION).
+        track_height: f32 = 4.5,
         /// Diameter of a tick as a share of the track height.
         tick_share: f32 = 0.5,
         /// An arrow key moves a slider without a step or ticks by this share of its range.

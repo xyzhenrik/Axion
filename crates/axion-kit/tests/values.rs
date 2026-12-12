@@ -9,15 +9,15 @@ const SCALE: f32 = 2.0;
 const DT: f32 = 1.0 / 120.0;
 
 // The regular switch, measured on iPadOS 26 Settings relative to the 17 pt row title (spec
-// §3.3) as a 65 x 28.5 pt track with a 38 x 24.5 pt knob, then scaled by 27 / 24.5 on purpose:
-// USER DECISION, the pill (knob) of switch and slider is 27 pt high (not tied to any other
-// control). So: a 71.63 x 31.41 pt track, a 41.88 x 27 pt knob 2.2 pt inside it; pressed, the knob grows 1.63 x 1.66 into the lens and leans 0.21 of
+// §3.3) as a 65 x 28.5 pt track with a 38 x 24.5 pt knob, then taken from the start page popover on purpose:
+// USER DECISION, the pill (knob) of every switch and slider is 29 x 19 pt (not tied to any other
+// control). So: a 50 x 22 pt track, a 29 x 19 pt knob 1.5 pt inside it; pressed, the knob grows 1.41 x 1.43 into the lens and leans 0.21 of
 // its width toward the end it rests at.
-const TRACK: [f32; 2] = [71.63, 31.41];
-const KNOB: [f32; 2] = [41.88, 27.0];
-const MARGIN: f32 = 2.205;
-const SLIDER_TRACK: f32 = 6.62;
-const PRESS: [f32; 2] = [1.63, 1.66];
+const TRACK: [f32; 2] = [50.0, 22.0];
+const KNOB: [f32; 2] = [29.0, 19.0];
+const MARGIN: f32 = 1.5;
+const SLIDER_TRACK: f32 = 4.5;
+const PRESS: [f32; 2] = [1.41, 1.43];
 const LEAN: f32 = 0.21 * KNOB[0];
 const LENS: [f32; 2] = [KNOB[0] * PRESS[0], KNOB[1] * PRESS[1]];
 
@@ -146,20 +146,20 @@ fn switch_metrics_follow_spec() {
         close(knob.x - track.x, MARGIN) && close(knob.y - track.y, MARGIN),
         "margin 2: {knob:?} in {track:?}"
     );
-    // The large one keeps the shape, scaled the same: 82.66 x 36.37, knob 48.49 x 31.41.
+    // The large one is the same size (one standard size): 50 x 22, knob 29 x 19.
     let large = h.rect("page/switches/large");
-    assert_size(large, 82.66, 36.37, "large track");
-    assert_size(h.rect("page/switches/large/knob"), 48.49, 31.41, "large knob");
+    assert_size(large, 50.0, 22.0, "large track");
+    assert_size(h.rect("page/switches/large/knob"), 29.0, 19.0, "large knob");
     assert!(h.glass().is_empty(), "no glass at rest");
 }
 
-/// The pill is 27 pt high by explicit user decision; slider and switch share it.
+/// The pill is 19 pt high by explicit user decision; slider and switch share it.
 #[test]
 fn the_slider_knob_is_the_switch_knob() {
     let h = Harness::new(false);
     let switch_knob = h.rect("page/switches/regular/knob");
     let slider_knob = h.rect("page/level/rail/knob");
-    assert!(close(switch_knob.h, 27.0), "{switch_knob:?}");
+    assert!(close(switch_knob.h, 19.0), "{switch_knob:?}");
     assert_size(slider_knob, switch_knob.w, switch_knob.h, "slider knob equals switch knob");
 }
 
@@ -460,7 +460,7 @@ fn progress_fill_is_a_share_of_the_bar() {
 }
 
 /// Renders a switch that is on and a slider on the GPU and measures them in the pixels: the
-/// accent track is 71.63 x 31.41 pt (`controls.switch.regular`).
+/// accent track is 50 x 22 pt (`controls.switch.regular`).
 #[test]
 fn pixels_of_an_on_switch() {
     use axion_compositor::headless::HeadlessGpu;
@@ -514,7 +514,7 @@ fn pixels_of_an_on_switch() {
     let below_switch = ((20.0 + TRACK[1] + 10.0) * SCALE) as u32;
     let col: Vec<u32> = (0..h.min(below_switch)).filter(|&y| is_accent(x, y)).collect();
     let height = col.len() as f32 / SCALE;
-    assert!((height - TRACK[1]).abs() <= 1.5, "track 31.41 pt high: {height}");
+    assert!((height - TRACK[1]).abs() <= 1.5, "track 22 pt high: {height}");
     // The knob's right edge plus the margin is the track's right edge (65 pt).
     let right = (first..w).rev().find(|&x| is_accent(x, ((20.0 + 1.0) * SCALE) as u32));
     let right = right.map_or(last, |r| r.max(last));
