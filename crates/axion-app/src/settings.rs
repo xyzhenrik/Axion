@@ -1691,6 +1691,49 @@ mod tests {
     }
 
     #[test]
+    fn the_restart_row_shows_only_while_the_setting_differs_from_the_running_value() {
+        use axion_config::GpuChoice;
+        let mut config = Config::default();
+        let data = SettingsData {
+            hardware: Some(crate::hardware::Status::sample(&config)),
+            ..SettingsData::default()
+        };
+        let mut shell = Shell::new();
+        shell.open(PaneId::Advanced, Some(advanced::HARDWARE));
+        let mut ui = build(&mut shell, &mut config, &data);
+        frame(&mut ui, &mut shell, &mut config, &data, 0.5);
+        let restart = |ui: &Ui<Msg>| ui.key_paths().iter().any(|p| p.contains("/restart"));
+        let card = |n: u32| format!("hardware.gpu/controls/pictures/option-{n}");
+        assert!(!restart(&ui), "nothing changed since the start");
+        // Auto -> Integrated -> Auto: back at the value the process started with.
+        click(&mut ui, &card(1), &mut shell, &mut config, &data);
+        assert_eq!(config.hardware.gpu, GpuChoice::Low);
+        frame(&mut ui, &mut shell, &mut config, &data, 5.0);
+        assert!(restart(&ui), "Integrated differs from the running Automatic");
+        click(&mut ui, &card(0), &mut shell, &mut config, &data);
+        assert_eq!(config.hardware.gpu, GpuChoice::Auto);
+        frame(&mut ui, &mut shell, &mut config, &data, 6.0);
+        assert!(!restart(&ui), "switching back hides the row again");
+        // Repeated toggles.
+        for (i, n) in [2u32, 1, 0, 2, 0].into_iter().enumerate() {
+            click(&mut ui, &card(n), &mut shell, &mut config, &data);
+            frame(&mut ui, &mut shell, &mut config, &data, 7.0 + i as f32);
+            assert_eq!(restart(&ui), n != 0, "card {n}");
+        }
+        // Another setting counts on its own: the switch off needs a restart, the card back does not
+        // clear it.
+        click(&mut ui, &card(1), &mut shell, &mut config, &data);
+        config.hardware.enabled = false;
+        frame(&mut ui, &mut shell, &mut config, &data, 20.0);
+        click(&mut ui, &card(0), &mut shell, &mut config, &data);
+        frame(&mut ui, &mut shell, &mut config, &data, 21.0);
+        assert!(restart(&ui), "the acceleration switch still differs");
+        config.hardware.enabled = true;
+        frame(&mut ui, &mut shell, &mut config, &data, 22.0);
+        assert!(!restart(&ui));
+    }
+
+    #[test]
     fn the_keyboard_search_filters_by_name_and_keys() {
         let mut config = Config::default();
         let data = SettingsData::default();

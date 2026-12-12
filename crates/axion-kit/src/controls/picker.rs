@@ -31,7 +31,7 @@ use taffy::{
 };
 
 use crate::key::IntoKey;
-use crate::node::{Corner, Ink, NodeId, PaintOp, Role, Sense, TextAlign};
+use crate::node::{Corner, Ink, NodeId, PaintOp, Role, Sense, Shine, TextAlign};
 use crate::response::{Builder, Widget};
 use crate::theme::{ColorRole, TextRole, rgba};
 use crate::ui::Ui;
@@ -285,13 +285,26 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, PicturePicker<'a, T, M>> {
         };
         let size = [card.width, card.height];
         let (item, clicked) = self.ui().with_parent(parent, |ui| {
+            // The whole cell (card, label, mark and the padding around them) is the one button
+            // of this choice: one hit area, one hover fill, one focus ring.
             let item = ui.add_node(&("option", index));
+            let n = ui.node_mut(item);
+            n.sense |= Sense::CLICK | Sense::FOCUS;
+            n.role = Role::Radio;
+            n.corner = Corner::Radius(card.radius + tokens.cell_pad);
             let style = ui.style_mut(item);
             style.flex_direction = FlexDirection::Column;
             style.align_items = AlignItems::CENTER;
             let gap = LengthPercentage::length(tokens.label_gap);
             style.gap = taffy::Size { width: gap, height: gap };
-            let clicked = ui.with_parent(item, |ui| {
+            // The padding grows the hit area and the layout gives it back (negative margin).
+            let pad = LengthPercentage::length(tokens.cell_pad);
+            style.padding = taffy::Rect { left: pad, right: pad, top: pad, bottom: pad };
+            let out = LengthPercentageAuto::length(-tokens.cell_pad);
+            style.margin = taffy::Rect { left: out, right: out, top: out, bottom: out };
+            let clicked = chosen(ui, item);
+            cell_feedback(ui, item, &tokens);
+            ui.with_parent(item, |ui| {
                 let frame = ui.add_node(&"frame");
                 if overlay.is_some() {
                     // Hovering the card or the overlay (its children) hovers the frame.
@@ -305,20 +318,16 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, PicturePicker<'a, T, M>> {
                 ui.with_parent(frame, |ui| {
                     let card_node = ui.add_node(&"card");
                     let n = ui.node_mut(card_node);
-                    n.sense |= Sense::CLICK | Sense::FOCUS;
-                    n.role = Role::Toggle;
                     n.corner = Corner::Radius(card.radius);
                     n.clip = true;
                     let style = ui.style_mut(card_node);
                     style.size.width = Dimension::length(size[0]);
                     style.size.height = Dimension::length(size[1]);
                     style.position = Position::Relative;
-                    let clicked = chosen(ui, card_node);
                     ui.with_parent(card_node, |ui| {
                         draw_picture(ui, picture, size, card.radius);
                     });
-                    clicked
-                })
+                });
             });
             (item, clicked)
         });
@@ -363,6 +372,24 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, PicturePicker<'a, T, M>> {
 }
 
 impl<M, T: PartialEq + Clone> Widget<M> for PicturePicker<'_, T, M> {}
+
+/// The hover and press feedback of a choice cell: a soft flat fill over the whole cell
+/// (`controls.hover_fill`), stronger while pressed (`picker.cell_press_fill`).
+fn cell_feedback<M>(ui: &mut Ui<M>, item: NodeId, tokens: &axion_config::Picker) {
+    let key = ui.node_key(item);
+    let press = ui.state(key).map_or(0.0, |s| s.press());
+    ui.node_mut(item).shine = Some(Shine::Own);
+    if press > 0.0 {
+        let fill = &ui.theme().theme.controls.hover_fill;
+        let opacity = match ui.theme().theme.scheme {
+            Scheme::Dark => fill.opacity_dark,
+            _ => fill.opacity_light,
+        };
+        // The hover fill is drawn on its own; this adds the rest of the press fill.
+        let extra = opacity * (tokens.cell_press_fill - 1.0) * press;
+        ui.paint(item, PaintOp::Fill { color: Ink::from(ColorRole::Label).opacity(extra), inset: 0.0 });
+    }
+}
 
 /// The round choice mark under a card's label: an empty ring, or the accent with a check.
 fn radio_mark<M>(ui: &mut Ui<M>, tokens: &axion_config::Picker, selected: bool) {
@@ -838,5 +865,68 @@ mod tests {
             frame(&mut ui, &mut mode, &mut dot);
         }
         assert_eq!(dot, 1);
+    }
+
+    /// Presses and releases the pointer at `at`, one frame each.
+    fn click_at(ui: &mut Ui<()>, at: [f32; 2], mode: &mut Mode, radio: bool, t: &mut f32) {
+        for pressed in [true, false] {
+            ui.push_input(InputEvent::PointerMoved(at));
+            ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed });
+            *t += 0.01;
+            ui.frame(FrameInfo { viewport: [500.0, 300.0], scale: 1.0, time: *t }, |ui| {
+                ui.row("pad", |ui| {
+                    let mut p = ui.picture_picker("p", mode);
+                    if radio {
+                        p = p.radio();
+                    }
+                    drop(p.option(Mode::Light, "Light", Picture::WindowLight).option(
+                        Mode::Dark,
+                        "Dark",
+                        Picture::WindowDark,
+                    ));
+                })
+                .padding(30.0);
+            });
+        }
+    }
+
+    #[test]
+    fn the_whole_cell_is_one_button() {
+        for radio in [false, true] {
+            let mut ui: Ui<()> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+            let (mut mode, mut t) = (Mode::Light, 0.0);
+            click_at(&mut ui, [-100.0, -100.0], &mut mode, radio, &mut t);
+            click_at(&mut ui, [-100.0, -100.0], &mut mode, radio, &mut t);
+            let rect = |ui: &Ui<()>, path: &str| ui.rect_of(Ui::<()>::key_for(path)).expect(path);
+            let cell = rect(&ui, "pad/p/option-1");
+            let frame = rect(&ui, "pad/p/option-1/frame");
+            assert!(cell.w > frame.w && cell.h > frame.h, "the cell is bigger than the card");
+            let mut spots = vec![
+                [cell.x + 6.0, cell.y + 6.0],
+                [cell.x + cell.w - 6.0, cell.y + cell.h - 6.0],
+                [frame.x + frame.w / 2.0, frame.y + frame.h + 3.0],
+                [frame.x + frame.w / 2.0, cell.y + cell.h - 2.0],
+                [frame.x + 2.0, frame.y + frame.h / 2.0],
+            ];
+            if radio {
+                spots.push(rect(&ui, "pad/p/option-1/radio").center());
+            }
+            // The label sits under the card.
+            spots.push([frame.x + frame.w / 2.0, frame.y + frame.h + 14.0]);
+            for spot in spots {
+                mode = Mode::Light;
+                click_at(&mut ui, spot, &mut mode, radio, &mut t);
+                assert_eq!(
+                    mode,
+                    Mode::Dark,
+                    "radio={radio}: a click at {spot:?} in {cell:?} chooses the card"
+                );
+            }
+            // Next to the cell nothing is chosen.
+            mode = Mode::Light;
+            let outside = [cell.x - 3.0, cell.y + cell.h / 2.0];
+            click_at(&mut ui, outside, &mut mode, radio, &mut t);
+            assert_eq!(mode, Mode::Light);
+        }
     }
 }
