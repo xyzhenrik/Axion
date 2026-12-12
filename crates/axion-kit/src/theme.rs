@@ -38,6 +38,15 @@ pub enum TextRole {
     Caption2,
     /// The browser chrome (address field, tabs, sidebar rows): `theme.text.chrome`.
     Chrome,
+    /// Settings' pane list labels, pane header title, row titles, values, section captions and
+    /// footnotes: `theme.text.settings_sidebar`, `pane_title`, `form_title`, `form_value`,
+    /// `form_caption`, `form_note`.
+    SettingsSidebar,
+    PaneTitle,
+    FormTitle,
+    FormValue,
+    FormCaption,
+    FormNote,
     /// The start page's clock: `theme.text.clock`.
     Clock,
 }
@@ -189,6 +198,12 @@ impl KitTheme {
             TextRole::Caption1 => t.caption1,
             TextRole::Caption2 => t.caption2,
             TextRole::Chrome => t.chrome,
+            TextRole::SettingsSidebar => t.settings_sidebar,
+            TextRole::PaneTitle => t.pane_title,
+            TextRole::FormTitle => t.form_title,
+            TextRole::FormValue => t.form_value,
+            TextRole::FormCaption => t.form_caption,
+            TextRole::FormNote => t.form_note,
             TextRole::Clock => t.clock,
         };
         if self.text_scale != 1.0 {

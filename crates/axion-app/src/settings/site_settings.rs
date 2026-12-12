@@ -419,8 +419,8 @@ fn site_list(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) {
 /// The height of a site's row with its summary line.
 fn site_row_height(ui: &Ui<Msg>) -> f32 {
     let form = &ui.theme().theme.controls.form;
-    let title = ui.theme().text_style(TextRole::Title2).leading;
-    let note = ui.theme().text_style(TextRole::Body).leading;
+    let title = ui.theme().text_style(TextRole::FormTitle).leading;
+    let note = ui.theme().text_style(TextRole::FormNote).leading;
     form.row_height.max(2.0 * form.row_padding_y + title + form.label_gap + note)
 }
 

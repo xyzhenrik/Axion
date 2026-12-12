@@ -521,6 +521,16 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
         self
     }
 
+    /// A progressive blur instead of glass ([`Variant::Frost`]): a flat strip with no rim,
+    /// edge or shadow whose blur is full at its top and gone at its bottom edge; its corner
+    /// radius rounds the right corners only. Call after [`Builder::glass`].
+    pub fn frost(self) -> Self {
+        if let Some(g) = &mut self.ui.node_mut(self.node).glass {
+            g.variant = Variant::Frost;
+        }
+        self
+    }
+
     /// Tints the glass with a colour (prominent buttons: the accent). Call after
     /// [`Builder::glass`]. Flat mode fills with the tint instead.
     pub fn glass_tint(self, color: ColorRole) -> Self {

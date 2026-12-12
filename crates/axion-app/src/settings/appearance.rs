@@ -244,7 +244,7 @@ fn glass_amount(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let width = tokens.glass_preview_width;
     let row = ui.form_row("glass.amount", "", |ui| {
         ui.column("glass", |ui| {
-            ui.label(tr("Liquid Glass")).text_role(TextRole::Title2);
+            ui.label(tr("Liquid Glass")).text_role(TextRole::FormTitle);
             ui.row("card", |ui| preview(ui, &tokens)).fill_width().justify(Justify::Center);
             ui.row("amount-row", |ui| {
                 ui.row("amount", |ui| {

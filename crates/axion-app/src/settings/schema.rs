@@ -839,7 +839,7 @@ pub fn draw_pane(ui: &mut Ui<Msg>, pane: &Pane, page: Option<&str>, ctx: &mut Ct
 
 /// The text of what sits at a row's right end (values, pop-ups, links): a little under the
 /// row title's size, so the title leads.
-pub const VALUE_ROLE: TextRole = TextRole::Title3;
+pub const VALUE_ROLE: TextRole = TextRole::FormValue;
 
 /// A grey value at the end of a row.
 pub fn value_label(ui: &mut Ui<Msg>, text: &str) {

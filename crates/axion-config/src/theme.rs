@@ -235,6 +235,15 @@ tokens! {
         /// 15 % over `body` (the user found the macOS sizes too small; the toolbar, tab bar and
         /// sidebar metrics are raised by the same share).
         chrome: TextStyle = TextStyle::new(15.0, 19.0, 400, 600),
+        /// Settings (about 8-12 % off the iOS sizes on the content side, a little over the
+        /// sidebar's body on the pane list): the pane list's labels, the pane header's title,
+        /// the rows' titles, values (and the pop-ups' text), section captions and footnotes.
+        settings_sidebar: TextStyle = TextStyle::new(14.5, 18.0, 400, 600),
+        pane_title: TextStyle = TextStyle::new(16.0, 21.0, 400, 700),
+        form_title: TextStyle = TextStyle::new(15.5, 20.0, 400, 700),
+        form_value: TextStyle = TextStyle::new(14.0, 18.0, 400, 600),
+        form_caption: TextStyle = TextStyle::new(13.5, 18.0, 400, 600),
+        form_note: TextStyle = TextStyle::new(12.0, 15.0, 400, 600),
         /// The start page's clock: large and light.
         clock: TextStyle = TextStyle::new(88.0, 96.0, 200, 300),
         min_size: f32 = 10.0,

@@ -346,7 +346,10 @@ pub struct Compositor {
     text_batches: Vec<TextRenderer>,
     swash: SwashCache,
     empty_text: glyphon::Buffer,
-    probe: probe::LuminanceProbe,
+    /// The page's top band, for the bars' tint (see [`Compositor::probe_band`]).
+    band_probe: Option<probe::LuminanceProbe>,
+    /// The bars' tint as a row of colours (see [`Compositor::band_texture`]).
+    band: Option<(wgpu::Texture, wgpu::TextureView)>,
     /// The page palette (see [`Compositor::sample_palette`]).
     palette: probe::LuminanceProbe,
     targets: Option<Targets>,
@@ -475,8 +478,9 @@ impl Compositor {
             text_batches: vec![first],
             swash: SwashCache::new(),
             empty_text,
-            probe: probe::LuminanceProbe::new(device, 1),
-            palette: probe::LuminanceProbe::new(device, PALETTE_CELLS),
+            band_probe: None,
+            band: None,
+            palette: probe::LuminanceProbe::new(device, PALETTE_CELLS, PALETTE_CELLS),
             targets: None,
             overlay: None,
             presented: None,
@@ -817,11 +821,69 @@ impl Compositor {
         })
     }
 
-    /// Measures the average colour (sRGB, 0–1) of `region` (0–1 texture coordinates) of
-    /// `texture`. Non-blocking: returns the latest finished measurement (a frame or two old).
-    pub fn probe_color(&mut self, texture: &wgpu::TextureView, region: Rect) -> Option<[f32; 3]> {
-        self.probe.update(&self.device, &self.queue, texture, region);
-        self.probe.latest()
+    /// Starts averaging `region` (0-1 texture coordinates) of `texture` into a grid of `cols` ×
+    /// `rows` colours (the page's top band, for the bars' tint), unless a measurement is in
+    /// flight; returns whether it started. Non-blocking: the result comes from
+    /// [`Compositor::take_band`] a frame or two later.
+    pub fn probe_band(&mut self, texture: &wgpu::TextureView, region: Rect, cols: u32, rows: u32) -> bool {
+        let (cols, rows) = (cols.max(1), rows.max(1));
+        if let Some(probe) = &self.band_probe
+            && probe.size() != (cols, rows)
+            && !probe.busy()
+        {
+            self.band_probe = None;
+        }
+        let probe =
+            self.band_probe.get_or_insert_with(|| probe::LuminanceProbe::new(&self.device, cols, rows));
+        probe.size() == (cols, rows) && probe.start(&self.device, &self.queue, texture, region)
+    }
+
+    /// The finished band measurement (sRGB colours row by row, top first, with its columns),
+    /// once.
+    pub fn take_band(&mut self) -> Option<(u32, Vec<[u8; 3]>)> {
+        let probe = self.band_probe.as_mut()?;
+        let cols = probe.size().0;
+        probe.poll(&self.device).map(|cells| (cols, cells))
+    }
+
+    /// A band measurement is in flight.
+    pub fn band_pending(&self) -> bool {
+        self.band_probe.as_ref().is_some_and(probe::LuminanceProbe::busy)
+    }
+
+    /// A one-pixel-high texture of `colors` (sRGB), for drawing a smooth horizontal gradient
+    /// with [`ImageDraw`] (linear filtering between the texels). The same texture is reused
+    /// while the count stays, so its view keeps its identity: a caller that changes the colours
+    /// must account for that itself (the scene's fingerprint does not see texture contents).
+    pub fn band_texture(&mut self, colors: &[[u8; 3]]) -> Option<wgpu::TextureView> {
+        let width = u32::try_from(colors.len()).ok().filter(|w| *w > 0)?;
+        if self.band.as_ref().is_none_or(|(t, _)| t.width() != width) {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("bar tint band"),
+                size: wgpu::Extent3d { width, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            self.band = Some((texture, view));
+        }
+        let (texture, view) = self.band.as_ref()?;
+        let data: Vec<u8> = colors.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect();
+        self.queue.write_texture(
+            texture.as_image_copy(),
+            &data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * width),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d { width, height: 1, depth_or_array_layers: 1 },
+        );
+        Some(view.clone())
     }
 
     /// Starts measuring the colours of `texture` (a page frame) as a grid of

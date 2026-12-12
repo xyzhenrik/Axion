@@ -6,6 +6,8 @@
 //!   --out FILE|DIR     a PNG file for one scene, else a directory (default target/glass-lab)
 //!   --sheet FILE       also tile the rendered scenes into one contact sheet (3 per row)
 //!   --flat             render with Style::Flat (no glass is drawn, no pipeline is built)
+//!   --zoom X,Y,W,H,K   also save <scene>-zoom.png: that px region scaled up K times
+//!   --column X,Y0,Y1 / --row Y,X0,X1   print the pixel values along that line
 //!   --list             print the scene names
 //!   --bench [N]        GPU time (timestamp queries) per scene, N frames (default 240): p50/p99 ms.
 //!                      Frames go 128 per submission (steady clocks); the first frame after the
@@ -34,6 +36,9 @@ struct Options {
     list: bool,
     bench: Option<usize>,
     calibrate: bool,
+    zoom: Option<[u32; 5]>,
+    column: Option<[u32; 3]>,
+    row: Option<[u32; 3]>,
 }
 
 fn options() -> Result<Options, String> {
@@ -45,6 +50,9 @@ fn options() -> Result<Options, String> {
         list: false,
         bench: None,
         calibrate: false,
+        zoom: None,
+        column: None,
+        row: None,
     };
     let mut args = std::env::args().skip(1).peekable();
     while let Some(arg) = args.next() {
@@ -56,6 +64,18 @@ fn options() -> Result<Options, String> {
             "--flat" => o.flat = true,
             "--list" => o.list = true,
             "--calibrate" => o.calibrate = true,
+            "--column" | "--row" => {
+                let v = value("--column/--row")?;
+                let n: Vec<u32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                let [a, b, c] = n[..] else { return Err("--column/--row want A,B,C".into()) };
+                if arg == "--column" { o.column = Some([a, b, c]) } else { o.row = Some([a, b, c]) }
+            }
+            "--zoom" => {
+                let v = value("--zoom")?;
+                let n: Vec<u32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                let [x, y, w, h, k] = n[..] else { return Err("--zoom wants X,Y,W,H,K".into()) };
+                o.zoom = Some([x, y, w, h, k.max(1)]);
+            }
             "--bench" => {
                 let n = args.peek().and_then(|v| v.parse().ok());
                 if n.is_some() {
@@ -112,6 +132,22 @@ fn main() {
             eprintln!("{}: {e}", path.display());
         }
         println!("{}", path.display());
+        // Pixel values along a vertical (x, y0, y1) or horizontal (y, x0, x1) line.
+        for (line, vertical) in [(o.column, true), (o.row, false)] {
+            let Some([at, from, to]) = line else { continue };
+            println!("{} {at}, {from}..{to}:", if vertical { "column x =" } else { "row y =" });
+            for i in from..to.min(if vertical { picture.height } else { picture.width }) {
+                let px = if vertical { picture.pixel(at, i) } else { picture.pixel(i, at) };
+                println!("  {i}: {px:?}");
+            }
+        }
+        if let Some(z) = o.zoom {
+            let zoomed = zoom(&picture, z);
+            let zpath = path.with_file_name(format!("{}-zoom.png", case.name));
+            if let Err(e) = zoomed.save(&zpath) {
+                eprintln!("{}: {e}", zpath.display());
+            }
+        }
         pictures.push((case.name.clone(), picture));
     }
     if o.flat {
@@ -123,6 +159,19 @@ fn main() {
         }
         println!("sheet: {}", path.display());
     }
+}
+
+/// Crops `[x, y, w, h]` px and scales it up `k` times with nearest-neighbour sampling.
+fn zoom(pic: &Picture, [x, y, w, h, k]: [u32; 5]) -> Picture {
+    let (w, h) = (w.min(pic.width.saturating_sub(x)), h.min(pic.height.saturating_sub(y)));
+    let mut rgba = Vec::with_capacity((4 * w * h * k * k) as usize);
+    for oy in 0..h * k {
+        for ox in 0..w * k {
+            let i = (4 * ((y + oy / k) * pic.width + x + ox / k)) as usize;
+            rgba.extend_from_slice(&pic.rgba[i..i + 4]);
+        }
+    }
+    Picture { width: w * k, height: h * k, rgba }
 }
 
 /// Tiles the pictures, `cols` per row, each under a caption with its scene name.

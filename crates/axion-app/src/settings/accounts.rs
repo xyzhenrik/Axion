@@ -254,7 +254,7 @@ fn list(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     for (i, account) in ctx.data.accounts.iter().enumerate() {
         ui.row(("account", i), |ui| {
             avatar(ui, "avatar", &account.initials, account.color, tokens.list_avatar, TextRole::Footnote);
-            ui.label(&account.name).text_role(TextRole::Title2).grow(1.0).shrink(1.0);
+            ui.label(&account.name).text_role(TextRole::FormTitle).grow(1.0).shrink(1.0);
             if account.current {
                 value_label(ui, tr("This account"));
             } else if row_link(ui, "switch", tr("Switch")) {

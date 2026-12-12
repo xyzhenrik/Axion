@@ -28,7 +28,7 @@ struct Shape {
     press: vec4f,       // press point (px), strength, reach (px)
     misc: vec4f,        // clear variant (0/1), shorter half side (px), arrow tip radius, arrow fillet (px)
     arrow: vec4f,       // arrow's inner apex (px), tan of its half angle, signed depth to its base (0: none)
-    lens: vec4f,        // thumb lens (0/1), unused, unused, unused
+    lens: vec4f,        // thumb lens (0/1), unused, unused, unused (frost: misc.x = 2)
 };
 
 struct Container {
@@ -112,7 +112,9 @@ fn sdg_arrow(p: vec2f, s: Shape) -> vec3f {
 
 fn sdg_shape(p: vec2f, s: Shape) -> vec3f {
     let soft = max(s.misc.y * 0.35, 1.0);
-    let body = sdg_rrect(p - s.center_half.xy, s.center_half.zw, s.corner.x, s.corner.y, soft);
+    // The frost variant (misc.x = 2) has square left corners.
+    let radius = select(s.corner.x, 0.0, s.misc.x > 1.5 && p.x < s.center_half.x);
+    let body = sdg_rrect(p - s.center_half.xy, s.center_half.zw, radius, s.corner.y, soft);
     if s.arrow.w == 0.0 {
         return body;
     }
@@ -121,6 +123,12 @@ fn sdg_shape(p: vec2f, s: Shape) -> vec3f {
     let w = smin_w(body.x, tip.x, s.misc.w);
     let g = mix(body.yz, tip.yz, w.y);
     return vec3f(w.x, g / max(length(g), 1e-4));
+}
+
+// The frost variant's blur share at p: 1 at the member's top edge, 0 at its bottom edge.
+fn frost_ramp(p: vec2f, s: Shape) -> f32 {
+    let t = clamp((p.y - (s.center_half.y - s.center_half.w)) / max(2.0 * s.center_half.w, 1.0), 0.0, 1.0);
+    return 1.0 - smoothstep(0.4, 1.0, t);
 }
 
 // Cubic smooth minimum (Inigo Quilez): the blended distance and how much of `b` to carry along.

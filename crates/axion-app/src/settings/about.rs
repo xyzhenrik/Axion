@@ -90,7 +90,7 @@ fn version(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
             icon_tile(ui, "icon", Icon::Globe, Hue::Blue, side, tokens.header_icon_radius);
         }
         ui.label("Axion").text_role(TextRole::Title1).emphasized();
-        ui.label(&version).text_role(TextRole::Title3).secondary();
+        ui.label(&version).text_role(TextRole::FormValue).secondary();
         if let Some(newer) = &about.pending_restart {
             ui.label(&tr_fmt!(
                 "Axion {version} is installed. Restart Axion to finish the update.",
