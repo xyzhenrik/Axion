@@ -1667,16 +1667,6 @@ impl Chrome {
         &mut self.now_playing
     }
 
-    /// Where the card rests with no lift (logical px).
-    pub fn now_playing_rest_frame(&self, ui: &Ui) -> Option<axion_compositor::Rect> {
-        self.now_playing.rest_frame(ui)
-    }
-
-    /// Lifts the card out of the account menu's way (logical px).
-    pub fn set_now_playing_lift(&mut self, lift: f32) {
-        self.now_playing.set_lift(lift);
-    }
-
     /// The timeline moved: the second to seek to.
     pub fn now_playing_seek(&mut self, value: f32) -> Option<f64> {
         self.now_playing.seek_to(value)

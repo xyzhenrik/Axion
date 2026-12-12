@@ -28,17 +28,13 @@
 "Clear List" = "Listeyi Temizle"
 "Click Again to Clear" = "Temizlemek için yeniden tıklayın"
 "Copy Link" = "Bağlantıyı Kopyala"
-"Could not install the extension: {why}" = "Uzantı yüklenemedi: {why}"
 "Developer Tools" = "Geliştirici Araçları"
-"Diagnostics copied" = "Tanılama bilgileri kopyalandı"
 "Downloads" = "İndirilenler"
 "Find on Page" = "Sayfada Bul"
-"Getting the extension…" = "Uzantı alınıyor…"
 "Later" = "Sonra"
 "Lock" = "Kilitle"
 "No results for “{query}”" = "“{query}” için sonuç yok"
 "Nothing here yet" = "Henüz burada bir şey yok"
-"Nothing to update right now." = "Şu anda güncellenecek bir şey yok."
 "On AMD graphics (RADV) this can crash the graphics driver and freeze the screen until it recovers. Pages may also turn black." = "AMD grafik kartlarında (RADV) bu, grafik sürücüsünü çökertebilir ve ekran kendini toparlayana kadar donabilir. Sayfalar da siyaha dönebilir."
 "Only continue if you know that it works on this computer. It applies after restarting Axion." = "Bu bilgisayarda çalıştığını biliyorsanız devam edin. Axion yeniden başlatıldıktan sonra uygulanır."
 "Password changed." = "Parola değiştirildi."
@@ -63,18 +59,9 @@
 "“Private Browsing” is locked" = "“Özel Gezinme” kilitli"
 
 # crates/axion-app/src/browser/capture.rs
-"Couldn’t copy the screenshot" = "Ekran görüntüsü kopyalanamadı"
-"Couldn’t save the PDF" = "PDF kaydedilemedi"
-"Couldn’t save the screenshot" = "Ekran görüntüsü kaydedilemedi"
-"Couldn’t take the screenshot" = "Ekran görüntüsü alınamadı"
-"PDF saved" = "PDF kaydedildi"
 "Save Screenshot" = "Ekran Görüntüsünü Kaydet"
 "Save as PDF" = "PDF Olarak Kaydet"
-"Saving PDF…" = "PDF kaydediliyor…"
 "Screenshot" = "Ekran Görüntüsü"
-"Screenshot copied" = "Ekran görüntüsü kopyalandı"
-"Screenshot saved" = "Ekran görüntüsü kaydedildi"
-"This page can’t be printed" = "Bu sayfa yazdırılamaz"
 
 # crates/axion-app/src/browser/circuit.rs
 "Circuit for {host}" = "{host} için devre"
@@ -82,7 +69,6 @@
 "Exit" = "Çıkış"
 "Guard" = "Guard"
 "Middle" = "Orta"
-"New Tor circuit for {host}" = "{host} için yeni Tor devresi"
 "New Tor identity" = "Yeni Tor kimliği"
 "No circuit for this site yet. It appears once the page connects." = "Bu site için henüz devre yok. Sayfa bağlandığında görünür."
 "Onion service" = "Onion hizmeti"
@@ -92,13 +78,8 @@
 "{country} ({role})" = "{country} ({role})"
 
 # crates/axion-app/src/browser/default_browser.rs
-"Axion is not your default browser" = "Axion varsayılan tarayıcınız değil"
-"Axion is now your default browser" = "Axion artık varsayılan tarayıcınız"
-"Don’t ask again" = "Bir daha sorma"
-"Make Default" = "Varsayılan Yap"
 
 # crates/axion-app/src/browser/ext_popup.rs
-"Relaunch Axion to use this extension." = "Bu uzantıyı kullanmak için Axion'u yeniden başlatın."
 
 # crates/axion-app/src/browser/import.rs
 "Bookmarks" = "Yer İmleri"
@@ -108,8 +89,6 @@
 
 # crates/axion-app/src/browser/network.rs
 "Connected via {name}" = "{name} üzerinden bağlı"
-"Connection to {name} is down. Requests are blocked." = "{name} bağlantısı kesildi. İstekler engellendi."
-"Connection to {name} is down. Requests go directly." = "{name} bağlantısı kesildi. İstekler doğrudan gönderiliyor."
 
 # crates/axion-app/src/browser/network_popup.rs
 "Connecting to {name}…" = "{name} bağlanılıyor…"
@@ -118,10 +97,8 @@
 "Direct" = "Doğrudan"
 "Direct connection" = "Doğrudan bağlantı"
 "Direct for this site" = "Bu site için doğrudan"
-"Direct for {site}" = "{site} için doğrudan"
 "Not using {name}" = "{name} kullanılmıyor"
 "Requests are blocked." = "İstekler engellendi."
-"Using {name} for {site}" = "{site} için {name} kullanılıyor"
 
 # crates/axion-app/src/browser/network_requests.rs
 "That file couldn't be read." = "Bu dosya okunamadı."
@@ -129,23 +106,12 @@
 "The clipboard holds no text." = "Panoda metin yok."
 
 # crates/axion-app/src/browser/page_context.rs
-"Address copied" = "Adres kopyalandı"
-"Couldn’t copy the image" = "Resim kopyalanamadı"
-"Downloading…" = "İndiriliyor…"
-"Image copied" = "Resim kopyalandı"
-"Link copied" = "Bağlantı kopyalandı"
-"No video to add" = "Eklenecek video yok"
-"Private tabs are locked" = "Özel sekmeler kilitli"
 
 # crates/axion-app/src/browser/playlist.rs
-"Added to Playlist" = "Playlist'e eklendi"
-"Already downloaded" = "Zaten indirildi"
-"Already in your Playlist" = "Playlist'inizde zaten var"
 "Audio only" = "Yalnızca ses"
 "Couldn’t find a video on this page." = "Bu sayfada video bulunamadı."
 "Couldn’t open this video." = "Bu video açılamadı."
 "Couldn’t open this video’s page." = "Bu videonun sayfası açılamadı."
-"Couldn’t save to the Playlist" = "Playlist'e kaydedilemedi"
 "Download failed" = "İndirme başarısız"
 "Downloading" = "İndiriliyor"
 "Downloading {percent} %" = "İndiriliyor {percent} %"
@@ -156,23 +122,16 @@
 "Off" = "Kapalı"
 "Open Page" = "Sayfayı Aç"
 "Play" = "Oynat"
-"Playlist is full ({count} videos)" = "Playlist dolu ({count} video)"
-"Private tabs can’t add to the Playlist" = "Özel sekmeler Playlist'e ekleyemez"
 "Remove" = "Kaldır"
 "Remove Download" = "İndirmeyi Kaldır"
-"Removed from Playlist" = "Playlist'ten kaldırıldı"
-"Shields blocked this download" = "Shields bu indirmeyi engelledi"
 "Shields blocked this download." = "Shields bu indirmeyi engelledi."
 "Show in Folder" = "Klasörde Göster"
 "This video has no address to play from." = "Bu videonun oynatılacağı bir adresi yok."
 "Watched" = "İzlendi"
 
 # crates/axion-app/src/browser/reading.rs
-"Couldn’t tell which language this page is in" = "Sayfanın hangi dilde olduğu belirlenemedi"
 "No translation server is set up. Set translation.endpoint_url in the settings file." = "Çeviri sunucusu ayarlı değil. Ayarlar dosyasında translation.endpoint_url değerini ayarlayın."
 "This language isn’t available." = "Bu dil kullanılamıyor."
-"This page has no article to show in Reader View" = "Bu sayfada Okuyucu Görünümünde gösterilecek bir makale yok"
-"Won’t offer to translate this site" = "Bu site için çeviri önerilmeyecek"
 
 # crates/axion-app/src/chrome.rs
 "Back" = "Geri"
@@ -643,7 +602,6 @@
 "Playback Speed" = "Oynatma Hızı"
 
 # crates/axion-app/src/playlist.rs
-"Can’t be downloaded - it can only be streamed" = "İndirilemez - yalnızca akış olarak izlenebilir"
 "Custom Order" = "Özel Sıralama"
 "DASH streams can only be watched online for now." = "DASH akışları şimdilik yalnızca çevrimiçi izlenebilir."
 "Download" = "İndir"
@@ -794,7 +752,6 @@
 "Show bookmarks" = "Yer imlerini göster"
 "Show history" = "Geçmişi göster"
 "Standard" = "Standart"
-"Suggest making Axion the default browser" = "Axion'u varsayılan tarayıcı yapmayı öner"
 "Tab overview" = "Sekme genel bakışı"
 "Toggle fullscreen" = "Tam ekranı aç/kapat"
 "Toggle network connection" = "Ağ bağlantısını aç/kapat"
@@ -986,11 +943,8 @@
 "Secure Notes" = "Güvenli Notlar"
 
 # crates/axion-app/src/browser/network.rs
-"The connection's secrets couldn't be stored. They work until Axion quits." = "Bağlantının gizli bilgileri kaydedilemedi. Axion kapanana kadar çalışır."
 
 # crates/axion-app/src/browser/network_popup.rs
-"Session route off" = "Oturum yönlendirmesi kapalı"
-"Using {name} for this session" = "Bu oturum için {name} kullanılıyor"
 
 # crates/axion-app/src/context_registry.rs
 "Add Page to Playlist" = "Sayfayı Playlist'e Ekle"
@@ -1047,8 +1001,6 @@
 "Minimize window" = "Pencereyi küçült"
 
 # crates/axion-app/src/browser/restart.rs
-"Restart Axion to apply this change" = "Bu değişikliği uygulamak için Axion'u yeniden başlatın"
-"Your tabs come back after the restart." = "Sekmeleriniz yeniden başlatmanın ardından geri gelir."
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "{count} geçmiş girdisi silinsin mi?"
@@ -1086,7 +1038,6 @@
 "This connection is not encrypted: your login can be read by others." = ""
 "This page says" = ""
 "This site doesn't support HTTPS" = ""
-"This site has no HTTPS: opened over HTTP" = ""
 "User Name" = ""
 "{host} asks for a certificate" = ""
 "{host} can only be loaded without encryption. Anything you send to it, passwords included, can be read by others on the network." = ""
@@ -1153,9 +1104,6 @@
 "Add a page" = ""
 
 # crates/axion-app/src/browser/internal_pages.rs
-"Not available in private browsing." = ""
-"That address is already bookmarked." = ""
-"That is not a valid web address." = ""
 
 # crates/axion-app/src/internal/about.rs
 "A web browser built on Chromium." = "Chromium tabanlı bir web tarayıcısı."
@@ -1286,7 +1234,6 @@
 "Utility process" = ""
 
 # crates/axion-app/src/browser/notices.rs
-"Download complete" = ""
 
 # crates/axion-app/src/browser/screens/popovers/page_info.rs
 "Site Settings…" = ""

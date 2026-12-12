@@ -17,7 +17,6 @@
 //! - **Sheet:** the whole list grouped by day in a scroll view, with Open Downloads Folder,
 //!   Clear List and Done.
 //!
-//! Notifications for finished and failed downloads are the browser's (`browser/notices.rs`).
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -670,12 +669,6 @@ impl Browser {
                 .map(|e| e.name.clone())
                 .unwrap_or_default();
             tracing::warn!(%name, "the file could not be moved to the trash");
-            let message = crate::platform::notify::Message::new(
-                tr("Could not move the file to the Trash"),
-                name,
-                "transfer.error",
-            );
-            self.announce(message.slot(format!("axion-trash-{id}")));
         }
         self.refresh_download_rows();
     }

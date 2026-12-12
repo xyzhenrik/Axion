@@ -52,8 +52,6 @@ pub struct NowPlayingCard {
     art: Option<Art>,
     /// Bumped whenever the artwork changes (the kit registers the picture again).
     art_generation: u64,
-    /// The lift applied now (logical px).
-    lift: f32,
     /// Gap to the account button below (config), logical px.
     gap: f32,
     art_side: f32,
@@ -89,7 +87,6 @@ impl NowPlayingCard {
             now: None,
             art: None,
             art_generation: 0,
-            lift: 0.0,
             gap: config.media.now_playing_gap.max(0.0),
             art_side: config.media.now_playing_artwork_size.clamp(24.0, 120.0),
             height: card_height(config),
@@ -178,16 +175,9 @@ impl NowPlayingCard {
         (frame.size.x > 1.0).then_some(frame)
     }
 
-    /// Where the card is drawn now (lifted out of the account menu's way).
+    /// Where the card is drawn now.
     pub fn frame(&self, ui: &Ui) -> Option<Frame> {
-        let mut frame = self.rest_frame(ui)?;
-        frame.origin.y -= self.lift;
-        Some(frame)
-    }
-
-    /// Lifts the card by `lift` px (the account menu is opening below it).
-    pub fn set_lift(&mut self, lift: f32) {
-        self.lift = lift.max(0.0);
+        self.rest_frame(ui)
     }
 }
 

@@ -10,9 +10,6 @@
 #[cfg(test)]
 use axion_ui::ActionId;
 
-/// The password eyes.
-pub const EYES: u32 = 52_000;
-
 #[cfg(test)]
 /// One owner's block of ids: `[start, end)`.
 pub struct Block {
@@ -43,8 +40,6 @@ pub const RANGES: &[Block] = &[
     block("settings import", 9020, 9040),
     block("settings reading", 9100, 9140),
     block("update alert", 9250, 9260),
-    block("toast", 9210, 9220),
-    block("restart pill", 9260, 9270),
     block("screenshot", 9400, 9500),
     block("player", 9500, 9650),
     block("accounts", 9650, 9700),
@@ -56,10 +51,8 @@ pub const RANGES: &[Block] = &[
     block("chrome other tabs", 12_000, 13_000),
     block("chrome panel buttons", 13_000, 17_000),
     block("chrome bookmarks", 18_000, 19_000),
-    block("passwords", 20_000, 21_100),
     block("web select", crate::web_select::BASE, crate::web_select::BASE + crate::web_select::SPAN),
     block("playlist page", 40_000, 49_000),
-    block("eyes", EYES, EYES + 256),
     block("chrome tab mute", 60_000, 62_000),
     block("group sheet", 70_000, 71_000),
     block("chrome tab group chips", 100_000, 200_000),
@@ -105,15 +98,13 @@ mod tests {
         }
     }
 
-    /// The panel buttons are the ids the password eyes once swallowed: every one of them has the
-    /// chrome as its only owner, and no eye claims it.
+    /// Every panel button has the chrome as its only owner.
     #[test]
     fn panel_buttons_have_one_owner() {
         for i in 0..64 {
             for k in 0..crate::chrome::PANEL_BUTTONS {
                 let id = crate::chrome::ChromeAction::PanelButton(i, k).id();
                 assert_eq!(owners(id), ["chrome panel buttons"], "PanelButton({i}, {k}) = {}", id.0);
-                assert!(!crate::eye::owns(id), "an eye claims PanelButton({i}, {k})");
             }
         }
     }
@@ -171,6 +162,6 @@ mod tests {
                 );
             }
         }
-        assert!(checked > 20, "the scan found {checked} bases");
+        assert!(checked > 10, "the scan found {checked} bases");
     }
 }

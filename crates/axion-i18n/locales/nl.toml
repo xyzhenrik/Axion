@@ -28,17 +28,13 @@
 "Clear List" = "Lijst wissen"
 "Click Again to Clear" = "Klik nogmaals om te wissen"
 "Copy Link" = "Link kopiëren"
-"Could not install the extension: {why}" = "De extensie kon niet worden geïnstalleerd: {why}"
 "Developer Tools" = "Ontwikkelaarstools"
-"Diagnostics copied" = "Diagnose gekopieerd"
 "Downloads" = "Downloads"
 "Find on Page" = "Zoeken op pagina"
-"Getting the extension…" = "Extensie ophalen…"
 "Later" = "Later"
 "Lock" = "Vergrendelen"
 "No results for “{query}”" = "Geen resultaten voor “{query}”"
 "Nothing here yet" = "Hier staat nog niets"
-"Nothing to update right now." = "Er is op dit moment niets bij te werken."
 "On AMD graphics (RADV) this can crash the graphics driver and freeze the screen until it recovers. Pages may also turn black." = "Op AMD-grafische kaarten (RADV) kan dit het grafische stuurprogramma laten crashen en het scherm laten vastlopen totdat het herstelt. Pagina's kunnen ook zwart worden."
 "Only continue if you know that it works on this computer. It applies after restarting Axion." = "Ga alleen door als je weet dat het op deze computer werkt. Het geldt na het opnieuw starten van Axion."
 "Password changed." = "Wachtwoord gewijzigd."
@@ -63,18 +59,9 @@
 "“Private Browsing” is locked" = "“Privénavigatie” is vergrendeld"
 
 # crates/axion-app/src/browser/capture.rs
-"Couldn’t copy the screenshot" = "De schermafbeelding kon niet worden gekopieerd"
-"Couldn’t save the PDF" = "De pdf kon niet worden opgeslagen"
-"Couldn’t save the screenshot" = "De schermafbeelding kon niet worden opgeslagen"
-"Couldn’t take the screenshot" = "De schermafbeelding kon niet worden gemaakt"
-"PDF saved" = "Pdf opgeslagen"
 "Save Screenshot" = "Schermafbeelding opslaan"
 "Save as PDF" = "Opslaan als pdf"
-"Saving PDF…" = "Pdf opslaan…"
 "Screenshot" = "Schermafbeelding"
-"Screenshot copied" = "Schermafbeelding gekopieerd"
-"Screenshot saved" = "Schermafbeelding opgeslagen"
-"This page can’t be printed" = "Deze pagina kan niet worden afgedrukt"
 
 # crates/axion-app/src/browser/circuit.rs
 "Circuit for {host}" = "Circuit voor {host}"
@@ -82,7 +69,6 @@
 "Exit" = "Exit"
 "Guard" = "Guard"
 "Middle" = "Middle"
-"New Tor circuit for {host}" = "Nieuw Tor-circuit voor {host}"
 "New Tor identity" = "Nieuwe Tor-identiteit"
 "No circuit for this site yet. It appears once the page connects." = "Nog geen circuit voor deze site. Het verschijnt zodra de pagina verbinding maakt."
 "Onion service" = "Onion-dienst"
@@ -92,13 +78,8 @@
 "{country} ({role})" = "{country} ({role})"
 
 # crates/axion-app/src/browser/default_browser.rs
-"Axion is not your default browser" = "Axion is niet je standaardbrowser"
-"Axion is now your default browser" = "Axion is nu je standaardbrowser"
-"Don’t ask again" = "Niet meer vragen"
-"Make Default" = "Als standaard instellen"
 
 # crates/axion-app/src/browser/ext_popup.rs
-"Relaunch Axion to use this extension." = "Start Axion opnieuw om deze extensie te gebruiken."
 
 # crates/axion-app/src/browser/import.rs
 "Bookmarks" = "Bladwijzers"
@@ -108,8 +89,6 @@
 
 # crates/axion-app/src/browser/network.rs
 "Connected via {name}" = "Verbonden via {name}"
-"Connection to {name} is down. Requests are blocked." = "Verbinding met {name} is weg. Verzoeken worden geblokkeerd."
-"Connection to {name} is down. Requests go directly." = "Verbinding met {name} is weg. Verzoeken gaan rechtstreeks."
 
 # crates/axion-app/src/browser/network_popup.rs
 "Connecting to {name}…" = "Verbinden met {name}…"
@@ -118,10 +97,8 @@
 "Direct" = "Rechtstreeks"
 "Direct connection" = "Rechtstreekse verbinding"
 "Direct for this site" = "Rechtstreeks voor deze site"
-"Direct for {site}" = "Rechtstreeks voor {site}"
 "Not using {name}" = "{name} wordt niet gebruikt"
 "Requests are blocked." = "Verzoeken worden geblokkeerd."
-"Using {name} for {site}" = "{name} gebruiken voor {site}"
 
 # crates/axion-app/src/browser/network_requests.rs
 "That file couldn't be read." = "Dit bestand kon niet worden gelezen."
@@ -129,23 +106,12 @@
 "The clipboard holds no text." = "Het klembord bevat geen tekst."
 
 # crates/axion-app/src/browser/page_context.rs
-"Address copied" = "Adres gekopieerd"
-"Couldn’t copy the image" = "De afbeelding kon niet worden gekopieerd"
-"Downloading…" = "Downloaden…"
-"Image copied" = "Afbeelding gekopieerd"
-"Link copied" = "Link gekopieerd"
-"No video to add" = "Geen video om toe te voegen"
-"Private tabs are locked" = "Privétabbladen zijn vergrendeld"
 
 # crates/axion-app/src/browser/playlist.rs
-"Added to Playlist" = "Toegevoegd aan afspeellijst"
-"Already downloaded" = "Al gedownload"
-"Already in your Playlist" = "Staat al in je afspeellijst"
 "Audio only" = "Alleen audio"
 "Couldn’t find a video on this page." = "Er is geen video op deze pagina gevonden."
 "Couldn’t open this video." = "Deze video kon niet worden geopend."
 "Couldn’t open this video’s page." = "De pagina van deze video kon niet worden geopend."
-"Couldn’t save to the Playlist" = "Kon niet worden opgeslagen in de afspeellijst"
 "Download failed" = "Download mislukt"
 "Downloading" = "Downloaden"
 "Downloading {percent} %" = "Downloaden {percent} %"
@@ -156,23 +122,16 @@
 "Off" = "Uit"
 "Open Page" = "Pagina openen"
 "Play" = "Afspelen"
-"Playlist is full ({count} videos)" = "Afspeellijst is vol ({count} video's)"
-"Private tabs can’t add to the Playlist" = "Privétabbladen kunnen niet aan de afspeellijst worden toegevoegd"
 "Remove" = "Verwijderen"
 "Remove Download" = "Download verwijderen"
-"Removed from Playlist" = "Verwijderd uit afspeellijst"
-"Shields blocked this download" = "Shields heeft deze download geblokkeerd"
 "Shields blocked this download." = "Shields heeft deze download geblokkeerd."
 "Show in Folder" = "Tonen in map"
 "This video has no address to play from." = "Deze video heeft geen adres om vanaf af te spelen."
 "Watched" = "Bekeken"
 
 # crates/axion-app/src/browser/reading.rs
-"Couldn’t tell which language this page is in" = "Niet te bepalen in welke taal deze pagina is"
 "No translation server is set up. Set translation.endpoint_url in the settings file." = "Er is geen vertaalserver ingesteld. Stel translation.endpoint_url in het instellingenbestand in."
 "This language isn’t available." = "Deze taal is niet beschikbaar."
-"This page has no article to show in Reader View" = "Deze pagina heeft geen artikel om in de leesweergave te tonen"
-"Won’t offer to translate this site" = "Vertalen van deze site niet meer aanbieden"
 
 # crates/axion-app/src/chrome.rs
 "Back" = "Terug"
@@ -643,7 +602,6 @@
 "Playback Speed" = "Afspeelsnelheid"
 
 # crates/axion-app/src/playlist.rs
-"Can’t be downloaded - it can only be streamed" = "Kan niet worden gedownload - alleen te streamen"
 "Custom Order" = "Aangepaste volgorde"
 "DASH streams can only be watched online for now." = "DASH-streams kunnen voorlopig alleen online worden bekeken."
 "Download" = "Downloaden"
@@ -794,7 +752,6 @@
 "Show bookmarks" = "Bladwijzers tonen"
 "Show history" = "Geschiedenis tonen"
 "Standard" = "Standaard"
-"Suggest making Axion the default browser" = "Voorstellen Axion als standaardbrowser in te stellen"
 "Tab overview" = "Tabbladoverzicht"
 "Toggle fullscreen" = "Volledig scherm aan- of uitzetten"
 "Toggle network connection" = "Netwerkverbinding aan- of uitzetten"
@@ -986,11 +943,8 @@
 "Secure Notes" = "Beveiligde notities"
 
 # crates/axion-app/src/browser/network.rs
-"The connection's secrets couldn't be stored. They work until Axion quits." = "De geheimen van de verbinding konden niet worden opgeslagen. Ze werken tot Axion wordt afgesloten."
 
 # crates/axion-app/src/browser/network_popup.rs
-"Session route off" = "Sessieroute uit"
-"Using {name} for this session" = "{name} gebruiken voor deze sessie"
 
 # crates/axion-app/src/context_registry.rs
 "Add Page to Playlist" = "Pagina toevoegen aan afspeellijst"
@@ -1047,8 +1001,6 @@
 "Minimize window" = "Venster minimaliseren"
 
 # crates/axion-app/src/browser/restart.rs
-"Restart Axion to apply this change" = "Herstart Axion om deze wijziging toe te passen"
-"Your tabs come back after the restart." = "Je tabbladen komen terug na het herstarten."
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "{count} geschiedenisitems verwijderen?"
@@ -1086,7 +1038,6 @@
 "This connection is not encrypted: your login can be read by others." = ""
 "This page says" = ""
 "This site doesn't support HTTPS" = ""
-"This site has no HTTPS: opened over HTTP" = ""
 "User Name" = ""
 "{host} asks for a certificate" = ""
 "{host} can only be loaded without encryption. Anything you send to it, passwords included, can be read by others on the network." = ""
@@ -1153,9 +1104,6 @@
 "Add a page" = ""
 
 # crates/axion-app/src/browser/internal_pages.rs
-"Not available in private browsing." = ""
-"That address is already bookmarked." = ""
-"That is not a valid web address." = ""
 
 # crates/axion-app/src/internal/about.rs
 "A web browser built on Chromium." = "Een webbrowser op basis van Chromium."
@@ -1286,7 +1234,6 @@
 "Utility process" = ""
 
 # crates/axion-app/src/browser/notices.rs
-"Download complete" = ""
 
 # crates/axion-app/src/browser/screens/popovers/page_info.rs
 "Site Settings…" = ""

@@ -457,9 +457,7 @@ impl Browser {
         } else {
             tracing::info!(host = %fallback.host, "no HTTPS: loading over HTTP");
             self.engine.navigate(view, &fallback.http_url);
-            if self.active_view() == Some(view) {
-                self.show_toast(Icon::LockOpen, tr("This site has no HTTPS: opened over HTTP"));
-            }
+            if self.active_view() == Some(view) {}
         }
     }
 

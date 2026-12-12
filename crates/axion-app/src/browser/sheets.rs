@@ -147,7 +147,6 @@ impl Browser {
 
     /// The small confirmation "Delete N entries?" with a red Delete.
     fn confirm_sheet_delete(&mut self, kind: SheetKind, count: usize) {
-        self.restart.alert_open = false;
         self.gpu_confirm = false;
         self.sheet_delete_confirm = Some(kind);
         let title = match kind {
@@ -288,7 +287,7 @@ impl Browser {
         config.data.clear_cookies = form.cookies;
         config.data.clear_cache = form.cache;
         config.data.clear_range = form.range();
-        self.clear_data(notices::ClearJob::Browsing { config: Box::new(config), now: unix_now() });
+        self.clear_data(clear::ClearJob::Browsing { config: Box::new(config), now: unix_now() });
     }
 
     /// Every frame: the sheets' flow, the history search, what the worker read, icons that arrived.

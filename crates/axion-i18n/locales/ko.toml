@@ -28,17 +28,13 @@
 "Clear List" = "목록 지우기"
 "Click Again to Clear" = "한 번 더 클릭하여 지우기"
 "Copy Link" = "링크 복사"
-"Could not install the extension: {why}" = "확장 프로그램을 설치할 수 없습니다: {why}"
 "Developer Tools" = "개발자 도구"
-"Diagnostics copied" = "진단 정보를 복사했습니다"
 "Downloads" = "다운로드"
 "Find on Page" = "페이지에서 찾기"
-"Getting the extension…" = "확장 프로그램 가져오는 중…"
 "Later" = "나중에"
 "Lock" = "잠그기"
 "No results for “{query}”" = "“{query}”에 대한 결과 없음"
 "Nothing here yet" = "아직 아무것도 없습니다"
-"Nothing to update right now." = "지금 업데이트할 항목이 없습니다."
 "On AMD graphics (RADV) this can crash the graphics driver and freeze the screen until it recovers. Pages may also turn black." = "AMD 그래픽(RADV)에서는 그래픽 드라이버가 충돌하여 복구될 때까지 화면이 멈출 수 있습니다. 페이지가 검게 표시될 수도 있습니다."
 "Only continue if you know that it works on this computer. It applies after restarting Axion." = "이 컴퓨터에서 작동한다는 것을 확실히 알 때만 계속하세요. Axion을 다시 시작한 후 적용됩니다."
 "Password changed." = "암호를 변경했습니다."
@@ -63,18 +59,9 @@
 "“Private Browsing” is locked" = "“프라이빗 브라우징”이 잠겨 있습니다"
 
 # crates/axion-app/src/browser/capture.rs
-"Couldn’t copy the screenshot" = "스크린샷을 복사할 수 없습니다"
-"Couldn’t save the PDF" = "PDF를 저장할 수 없습니다"
-"Couldn’t save the screenshot" = "스크린샷을 저장할 수 없습니다"
-"Couldn’t take the screenshot" = "스크린샷을 찍을 수 없습니다"
-"PDF saved" = "PDF 저장됨"
 "Save Screenshot" = "스크린샷 저장"
 "Save as PDF" = "PDF로 저장"
-"Saving PDF…" = "PDF 저장 중…"
 "Screenshot" = "스크린샷"
-"Screenshot copied" = "스크린샷 복사됨"
-"Screenshot saved" = "스크린샷 저장됨"
-"This page can’t be printed" = "이 페이지는 인쇄할 수 없습니다"
 
 # crates/axion-app/src/browser/circuit.rs
 "Circuit for {host}" = "{host}의 회로"
@@ -82,7 +69,6 @@
 "Exit" = "출구"
 "Guard" = "가드"
 "Middle" = "중간"
-"New Tor circuit for {host}" = "{host}용 새 Tor 회로"
 "New Tor identity" = "새 Tor ID"
 "No circuit for this site yet. It appears once the page connects." = "이 사이트의 회로가 아직 없습니다. 페이지가 연결되면 표시됩니다."
 "Onion service" = "Onion 서비스"
@@ -92,13 +78,8 @@
 "{country} ({role})" = "{country}({role})"
 
 # crates/axion-app/src/browser/default_browser.rs
-"Axion is not your default browser" = "Axion은 기본 브라우저가 아닙니다"
-"Axion is now your default browser" = "Axion이 기본 브라우저가 되었습니다"
-"Don’t ask again" = "다시 묻지 않기"
-"Make Default" = "기본값으로 설정"
 
 # crates/axion-app/src/browser/ext_popup.rs
-"Relaunch Axion to use this extension." = "이 확장 프로그램을 사용하려면 Axion을 다시 실행하세요."
 
 # crates/axion-app/src/browser/import.rs
 "Bookmarks" = "북마크"
@@ -108,8 +89,6 @@
 
 # crates/axion-app/src/browser/network.rs
 "Connected via {name}" = "{name}을(를) 통해 연결됨"
-"Connection to {name} is down. Requests are blocked." = "{name} 연결이 끊겼습니다. 요청이 차단됩니다."
-"Connection to {name} is down. Requests go directly." = "{name} 연결이 끊겼습니다. 요청은 직접 전송됩니다."
 
 # crates/axion-app/src/browser/network_popup.rs
 "Connecting to {name}…" = "{name}에 연결 중…"
@@ -118,10 +97,8 @@
 "Direct" = "직접"
 "Direct connection" = "직접 연결"
 "Direct for this site" = "이 사이트는 직접 연결"
-"Direct for {site}" = "{site} 직접 연결"
 "Not using {name}" = "{name} 사용 안 함"
 "Requests are blocked." = "요청이 차단됩니다."
-"Using {name} for {site}" = "{site}에 {name} 사용 중"
 
 # crates/axion-app/src/browser/network_requests.rs
 "That file couldn't be read." = "이 파일을 읽을 수 없습니다."
@@ -129,23 +106,12 @@
 "The clipboard holds no text." = "클립보드에 텍스트가 없습니다."
 
 # crates/axion-app/src/browser/page_context.rs
-"Address copied" = "주소를 복사했습니다"
-"Couldn’t copy the image" = "이미지를 복사할 수 없습니다"
-"Downloading…" = "다운로드 중…"
-"Image copied" = "이미지를 복사했습니다"
-"Link copied" = "링크를 복사했습니다"
-"No video to add" = "추가할 동영상이 없습니다"
-"Private tabs are locked" = "프라이빗 탭이 잠겨 있습니다"
 
 # crates/axion-app/src/browser/playlist.rs
-"Added to Playlist" = "재생목록에 추가됨"
-"Already downloaded" = "이미 다운로드됨"
-"Already in your Playlist" = "이미 재생목록에 있습니다"
 "Audio only" = "오디오만"
 "Couldn’t find a video on this page." = "이 페이지에서 동영상을 찾을 수 없습니다."
 "Couldn’t open this video." = "이 동영상을 열 수 없습니다."
 "Couldn’t open this video’s page." = "이 동영상의 페이지를 열 수 없습니다."
-"Couldn’t save to the Playlist" = "재생목록에 저장할 수 없습니다"
 "Download failed" = "다운로드 실패"
 "Downloading" = "다운로드 중"
 "Downloading {percent} %" = "{percent} % 다운로드 중"
@@ -156,23 +122,16 @@
 "Off" = "끔"
 "Open Page" = "페이지 열기"
 "Play" = "재생"
-"Playlist is full ({count} videos)" = "재생목록이 가득 찼습니다({count}개 동영상)"
-"Private tabs can’t add to the Playlist" = "프라이빗 탭은 재생목록에 추가할 수 없습니다"
 "Remove" = "제거"
 "Remove Download" = "다운로드 제거"
-"Removed from Playlist" = "재생목록에서 제거됨"
-"Shields blocked this download" = "Shields가 이 다운로드를 차단했습니다"
 "Shields blocked this download." = "Shields가 이 다운로드를 차단했습니다."
 "Show in Folder" = "폴더에서 보기"
 "This video has no address to play from." = "이 동영상은 재생할 주소가 없습니다."
 "Watched" = "시청함"
 
 # crates/axion-app/src/browser/reading.rs
-"Couldn’t tell which language this page is in" = "이 페이지의 언어를 알아낼 수 없습니다"
 "No translation server is set up. Set translation.endpoint_url in the settings file." = "번역 서버가 설정되지 않았습니다. 설정 파일에서 translation.endpoint_url을 설정하세요."
 "This language isn’t available." = "이 언어는 사용할 수 없습니다."
-"This page has no article to show in Reader View" = "이 페이지에는 리더 보기로 표시할 글이 없습니다"
-"Won’t offer to translate this site" = "이 사이트는 번역을 제안하지 않습니다"
 
 # crates/axion-app/src/chrome.rs
 "Back" = "뒤로"
@@ -643,7 +602,6 @@
 "Playback Speed" = "재생 속도"
 
 # crates/axion-app/src/playlist.rs
-"Can’t be downloaded - it can only be streamed" = "다운로드할 수 없음 - 스트리밍으로만 재생 가능"
 "Custom Order" = "사용자 지정 순서"
 "DASH streams can only be watched online for now." = "DASH 스트림은 현재 온라인에서만 시청할 수 있습니다."
 "Download" = "다운로드"
@@ -794,7 +752,6 @@
 "Show bookmarks" = "북마크 보기"
 "Show history" = "방문 기록 보기"
 "Standard" = "표준"
-"Suggest making Axion the default browser" = "Axion을 기본 브라우저로 설정하도록 제안"
 "Tab overview" = "탭 개요"
 "Toggle fullscreen" = "전체 화면 전환"
 "Toggle network connection" = "네트워크 연결 전환"
@@ -986,11 +943,8 @@
 "Secure Notes" = "보안 메모"
 
 # crates/axion-app/src/browser/network.rs
-"The connection's secrets couldn't be stored. They work until Axion quits." = "연결의 비밀 정보를 저장할 수 없습니다. Axion을 종료할 때까지만 작동합니다."
 
 # crates/axion-app/src/browser/network_popup.rs
-"Session route off" = "세션 경로 끔"
-"Using {name} for this session" = "이 세션에 {name} 사용 중"
 
 # crates/axion-app/src/context_registry.rs
 "Add Page to Playlist" = "페이지를 재생목록에 추가"
@@ -1047,8 +1001,6 @@
 "Minimize window" = "창 최소화"
 
 # crates/axion-app/src/browser/restart.rs
-"Restart Axion to apply this change" = "이 변경 사항을 적용하려면 Axion을 다시 시작하세요"
-"Your tabs come back after the restart." = "다시 시작하면 탭이 복원됩니다."
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "기록 {count}개를 삭제할까요?"
@@ -1086,7 +1038,6 @@
 "This connection is not encrypted: your login can be read by others." = ""
 "This page says" = ""
 "This site doesn't support HTTPS" = ""
-"This site has no HTTPS: opened over HTTP" = ""
 "User Name" = ""
 "{host} asks for a certificate" = ""
 "{host} can only be loaded without encryption. Anything you send to it, passwords included, can be read by others on the network." = ""
@@ -1153,9 +1104,6 @@
 "Add a page" = ""
 
 # crates/axion-app/src/browser/internal_pages.rs
-"Not available in private browsing." = ""
-"That address is already bookmarked." = ""
-"That is not a valid web address." = ""
 
 # crates/axion-app/src/internal/about.rs
 "A web browser built on Chromium." = "Chromium 기반의 웹 브라우저입니다."
@@ -1286,7 +1234,6 @@
 "Utility process" = ""
 
 # crates/axion-app/src/browser/notices.rs
-"Download complete" = ""
 
 # crates/axion-app/src/browser/screens/popovers/page_info.rs
 "Site Settings…" = ""

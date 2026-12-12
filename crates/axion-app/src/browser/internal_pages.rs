@@ -29,7 +29,6 @@ impl Browser {
     /// Shows one of Axion's pages: the tab that has it, or a new tab.
     pub(super) fn open_internal_page(&mut self, page: Page) {
         if self.private_mode && !page.private_allowed() {
-            self.show_toast(Icon::Info, tr("Not available in private browsing."));
             return;
         }
         self.sync_internal_theme();
@@ -62,7 +61,6 @@ impl Browser {
             && !page.private_allowed()
         {
             self.finish_address_edit();
-            self.show_toast(Icon::Info, tr("Not available in private browsing."));
             return true;
         }
         match target {
@@ -298,12 +296,10 @@ impl Browser {
             }
             bookmarks::Message::Add { title, url, folder } => {
                 let Some(url) = bookmarks::usable_url(&url) else {
-                    self.show_toast(Icon::Info, tr("That is not a valid web address."));
                     return;
                 };
                 let Some(store) = self.store.as_ref() else { return };
                 if store.bookmark_for(&url).ok().flatten().is_some() {
-                    self.show_toast(Icon::Info, tr("That address is already bookmarked."));
                     return;
                 }
                 let title = if title.is_empty() { url.clone() } else { title };
@@ -321,14 +317,13 @@ impl Browser {
             }
             bookmarks::Message::Update { id, title, url, folder } => {
                 let Some(url) = bookmarks::usable_url(&url) else {
-                    self.show_toast(Icon::Info, tr("That is not a valid web address."));
                     return;
                 };
                 let Some(store) = self.store.as_ref() else { return };
                 let title = if title.is_empty() { url.clone() } else { title };
                 match store.update_bookmark(id, &title, &url, &folder) {
                     Ok(true) => self.bookmarks_changed = true,
-                    Ok(false) => self.show_toast(Icon::Info, tr("That address is already bookmarked.")),
+                    Ok(false) => {}
                     Err(e) => tracing::warn!("changing the bookmark failed: {e}"),
                 }
             }
@@ -343,9 +338,7 @@ impl Browser {
             bookmarks::Message::Copy(url) => {
                 if let Some(clipboard) = &mut self.clipboard
                     && clipboard.set_text(url).is_ok()
-                {
-                    self.show_toast(Icon::Check, tr("Link copied"));
-                }
+                {}
             }
         }
     }
@@ -378,13 +371,10 @@ impl Browser {
                     .get(&id)
                     .filter(|e| e.enabled && e.running && !e.broken)
                     .and_then(|e| e.options_page.as_ref().map(|p| crate::extensions::page_url(&e.id, p)));
-                match url {
-                    Some(url) => {
-                        if let Err(e) = self.open_tab(&url, true) {
-                            tracing::warn!("opening the extension's options failed: {e:#}");
-                        }
-                    }
-                    None => self.show_toast(Icon::Info, tr("Relaunch Axion to use this extension.")),
+                if let Some(url) = url
+                    && let Err(e) = self.open_tab(&url, true)
+                {
+                    tracing::warn!("opening the extension's options failed: {e:#}");
                 }
             }
             Message::InstallFolder => self.extensions.choose(crate::extensions::Pick::Folder),
@@ -396,9 +386,7 @@ impl Browser {
                     &axion_engine::cef::cef_version(),
                     unix_now(),
                 );
-                if !started {
-                    self.show_toast(Icon::Extensions, tr("Nothing to update right now."));
-                }
+                if !started {}
             }
             Message::OpenStore => {
                 if let Err(e) = self.open_tab("https://chromewebstore.google.com/", true) {

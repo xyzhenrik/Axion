@@ -28,17 +28,13 @@
 "Clear List" = "清空列表"
 "Click Again to Clear" = "再点一次以清除"
 "Copy Link" = "复制链接"
-"Could not install the extension: {why}" = "无法安装扩展：{why}"
 "Developer Tools" = "开发者工具"
-"Diagnostics copied" = "诊断信息已复制"
 "Downloads" = "下载"
 "Find on Page" = "在页面中查找"
-"Getting the extension…" = "正在获取扩展…"
 "Later" = "稍后"
 "Lock" = "锁定"
 "No results for “{query}”" = "没有与“{query}”匹配的结果"
 "Nothing here yet" = "这里暂无内容"
-"Nothing to update right now." = "目前没有可更新的内容。"
 "On AMD graphics (RADV) this can crash the graphics driver and freeze the screen until it recovers. Pages may also turn black." = "在 AMD 显卡 (RADV) 上，这可能导致图形驱动程序崩溃，屏幕冻结直至恢复。页面也可能变黑。"
 "Only continue if you know that it works on this computer. It applies after restarting Axion." = "只有确定此电脑上可以正常运行时才继续。重启 Axion 后生效。"
 "Password changed." = "密码已更改。"
@@ -63,18 +59,9 @@
 "“Private Browsing” is locked" = "“隐私浏览”已锁定"
 
 # crates/axion-app/src/browser/capture.rs
-"Couldn’t copy the screenshot" = "无法复制截图"
-"Couldn’t save the PDF" = "无法存储 PDF"
-"Couldn’t save the screenshot" = "无法存储截图"
-"Couldn’t take the screenshot" = "无法截取屏幕截图"
-"PDF saved" = "PDF 已存储"
 "Save Screenshot" = "存储截图"
 "Save as PDF" = "存储为 PDF"
-"Saving PDF…" = "正在存储 PDF…"
 "Screenshot" = "截图"
-"Screenshot copied" = "截图已复制"
-"Screenshot saved" = "截图已存储"
-"This page can’t be printed" = "此页面无法打印"
 
 # crates/axion-app/src/browser/circuit.rs
 "Circuit for {host}" = "{host} 的线路"
@@ -82,7 +69,6 @@
 "Exit" = "出口"
 "Guard" = "入口"
 "Middle" = "中继"
-"New Tor circuit for {host}" = "为 {host} 新建 Tor 线路"
 "New Tor identity" = "新建 Tor 身份"
 "No circuit for this site yet. It appears once the page connects." = "此网站暂无线路。页面连接后会显示。"
 "Onion service" = "洋葱服务"
@@ -92,13 +78,8 @@
 "{country} ({role})" = "{country}（{role}）"
 
 # crates/axion-app/src/browser/default_browser.rs
-"Axion is not your default browser" = "Axion 不是您的默认浏览器"
-"Axion is now your default browser" = "Axion 现已成为您的默认浏览器"
-"Don’t ask again" = "不再询问"
-"Make Default" = "设为默认"
 
 # crates/axion-app/src/browser/ext_popup.rs
-"Relaunch Axion to use this extension." = "重新启动 Axion 以使用此扩展。"
 
 # crates/axion-app/src/browser/import.rs
 "Bookmarks" = "书签"
@@ -108,8 +89,6 @@
 
 # crates/axion-app/src/browser/network.rs
 "Connected via {name}" = "已通过 {name} 连接"
-"Connection to {name} is down. Requests are blocked." = "与 {name} 的连接已中断。请求已被阻止。"
-"Connection to {name} is down. Requests go directly." = "与 {name} 的连接已中断。请求将直接发出。"
 
 # crates/axion-app/src/browser/network_popup.rs
 "Connecting to {name}…" = "正在连接到 {name}…"
@@ -118,10 +97,8 @@
 "Direct" = "直连"
 "Direct connection" = "直接连接"
 "Direct for this site" = "此网站直连"
-"Direct for {site}" = "{site} 直连"
 "Not using {name}" = "未使用 {name}"
 "Requests are blocked." = "请求已被阻止。"
-"Using {name} for {site}" = "{site} 使用 {name}"
 
 # crates/axion-app/src/browser/network_requests.rs
 "That file couldn't be read." = "无法读取该文件。"
@@ -129,23 +106,12 @@
 "The clipboard holds no text." = "剪贴板中没有文本。"
 
 # crates/axion-app/src/browser/page_context.rs
-"Address copied" = "地址已复制"
-"Couldn’t copy the image" = "无法复制图片"
-"Downloading…" = "正在下载…"
-"Image copied" = "图片已复制"
-"Link copied" = "链接已复制"
-"No video to add" = "没有可添加的视频"
-"Private tabs are locked" = "隐私标签页已锁定"
 
 # crates/axion-app/src/browser/playlist.rs
-"Added to Playlist" = "已添加到播放列表"
-"Already downloaded" = "已下载"
-"Already in your Playlist" = "已在您的播放列表中"
 "Audio only" = "仅音频"
 "Couldn’t find a video on this page." = "在此页面上找不到视频。"
 "Couldn’t open this video." = "无法打开此视频。"
 "Couldn’t open this video’s page." = "无法打开此视频的页面。"
-"Couldn’t save to the Playlist" = "无法保存到播放列表"
 "Download failed" = "下载失败"
 "Downloading" = "正在下载"
 "Downloading {percent} %" = "正在下载 {percent}%"
@@ -156,23 +122,16 @@
 "Off" = "关"
 "Open Page" = "打开页面"
 "Play" = "播放"
-"Playlist is full ({count} videos)" = "播放列表已满（{count} 个视频）"
-"Private tabs can’t add to the Playlist" = "隐私标签页无法添加到播放列表"
 "Remove" = "移除"
 "Remove Download" = "移除下载"
-"Removed from Playlist" = "已从播放列表中移除"
-"Shields blocked this download" = "Shields 已阻止此下载"
 "Shields blocked this download." = "Shields 已阻止此下载。"
 "Show in Folder" = "在文件夹中显示"
 "This video has no address to play from." = "此视频没有可用于播放的地址。"
 "Watched" = "已观看"
 
 # crates/axion-app/src/browser/reading.rs
-"Couldn’t tell which language this page is in" = "无法判断此页面的语言"
 "No translation server is set up. Set translation.endpoint_url in the settings file." = "尚未设置翻译服务器。请在设置文件中设置 translation.endpoint_url。"
 "This language isn’t available." = "此语言不可用。"
-"This page has no article to show in Reader View" = "此页面没有可在阅读器视图中显示的文章"
-"Won’t offer to translate this site" = "不再提示翻译此网站"
 
 # crates/axion-app/src/chrome.rs
 "Back" = "返回"
@@ -643,7 +602,6 @@
 "Playback Speed" = "播放速度"
 
 # crates/axion-app/src/playlist.rs
-"Can’t be downloaded - it can only be streamed" = "无法下载--仅可在线播放"
 "Custom Order" = "自定义顺序"
 "DASH streams can only be watched online for now." = "目前 DASH 流仅可在线观看。"
 "Download" = "下载"
@@ -794,7 +752,6 @@
 "Show bookmarks" = "显示书签"
 "Show history" = "显示历史记录"
 "Standard" = "标准"
-"Suggest making Axion the default browser" = "建议将 Axion 设为默认浏览器"
 "Tab overview" = "标签页概览"
 "Toggle fullscreen" = "切换全屏"
 "Toggle network connection" = "切换网络连接"
@@ -986,11 +943,8 @@
 "Secure Notes" = "安全笔记"
 
 # crates/axion-app/src/browser/network.rs
-"The connection's secrets couldn't be stored. They work until Axion quits." = "无法存储此连接的机密信息。它们将在 Axion 退出前有效。"
 
 # crates/axion-app/src/browser/network_popup.rs
-"Session route off" = "已关闭会话路由"
-"Using {name} for this session" = "本次会话使用 {name}"
 
 # crates/axion-app/src/context_registry.rs
 "Add Page to Playlist" = "将页面添加到播放列表"
@@ -1047,8 +1001,6 @@
 "Minimize window" = "最小化窗口"
 
 # crates/axion-app/src/browser/restart.rs
-"Restart Axion to apply this change" = "重启 Axion 以应用此更改"
-"Your tabs come back after the restart." = "重启后标签页会恢复。"
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "要删除 {count} 条历史记录吗？"
@@ -1086,7 +1038,6 @@
 "This connection is not encrypted: your login can be read by others." = ""
 "This page says" = ""
 "This site doesn't support HTTPS" = ""
-"This site has no HTTPS: opened over HTTP" = ""
 "User Name" = ""
 "{host} asks for a certificate" = ""
 "{host} can only be loaded without encryption. Anything you send to it, passwords included, can be read by others on the network." = ""
@@ -1153,9 +1104,6 @@
 "Add a page" = ""
 
 # crates/axion-app/src/browser/internal_pages.rs
-"Not available in private browsing." = ""
-"That address is already bookmarked." = ""
-"That is not a valid web address." = ""
 
 # crates/axion-app/src/internal/about.rs
 "A web browser built on Chromium." = "基于 Chromium 的网页浏览器。"
@@ -1286,7 +1234,6 @@
 "Utility process" = ""
 
 # crates/axion-app/src/browser/notices.rs
-"Download complete" = ""
 
 # crates/axion-app/src/browser/screens/popovers/page_info.rs
 "Site Settings…" = ""

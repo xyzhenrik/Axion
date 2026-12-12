@@ -44,53 +44,18 @@ enum Translating {
     Failed(String),
 }
 
-/// Whether the translate offer already opened by itself for the current document.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct OfferGate {
-    shown: bool,
-}
-
-impl OfferGate {
-    /// The offer may open by itself now.
-    fn may_open(self) -> bool {
-        !self.shown
-    }
-
-    /// The offer opened (by itself or through the button): that was its one time.
-    fn opened(&mut self) {
-        self.shown = true;
-    }
-
-    /// The page reported its language (again). With `once_per_page` this changes nothing: the
-    /// gate only reopens with a new document.
-    fn language_reported(&mut self, once_per_page: bool) {
-        if !once_per_page {
-            self.shown = false;
-        }
-    }
-}
-
 struct PageTools {
     readable: bool,
     reader_active: bool,
     look: Option<Look>,
-    /// The page's language as it said or as guessed (normalised), and whether the offer was
-    /// already shown for this document.
+    /// The page's language as it said or as guessed (normalised).
     lang: Option<String>,
-    offered: OfferGate,
     translating: Translating,
 }
 
 impl Default for PageTools {
     fn default() -> Self {
-        Self {
-            readable: false,
-            reader_active: false,
-            look: None,
-            lang: None,
-            offered: OfferGate::default(),
-            translating: Translating::Idle,
-        }
+        Self { readable: false, reader_active: false, look: None, lang: None, translating: Translating::Idle }
     }
 }
 
@@ -206,10 +171,8 @@ impl Browser {
     fn translate_page_message(&mut self, view: ViewId, message: page::Message) {
         match message {
             page::Message::Lang { lang, .. } => {
-                let once = self.config.translation.offer_once_per_page;
                 let tools = self.reading.pages.entry(view).or_default();
                 tools.lang = lang::normalize(&lang);
-                tools.offered.language_reported(once);
             }
             page::Message::Batch { id, texts } => {
                 // A translated page goes on asking while it is scrolled (and when it changes).
@@ -331,8 +294,6 @@ impl Browser {
             if let Some(tools) = self.reading.pages.get_mut(&view) {
                 tools.look = Some(look);
             }
-        } else {
-            self.show_toast(Icon::TextSize, tr("This page has no article to show in Reader View"));
         }
     }
 
@@ -477,9 +438,6 @@ impl Browser {
 
     fn open_translate_popover(&mut self) {
         let Some(view) = self.active_view() else { return };
-        if let Some(tools) = self.reading.pages.get_mut(&view) {
-            tools.offered.opened();
-        }
         if self.translate_content(view).is_some() {
             self.open_popover(PopoverKind::Translate);
         }
@@ -498,7 +456,6 @@ impl Browser {
         }
         let known_language = self.reading.pages.get(&view).is_some_and(|t| t.lang.is_some());
         if !known_language {
-            self.show_toast(Icon::Translate, tr("Couldn’t tell which language this page is in"));
             return;
         }
         self.translate_start(view);
@@ -571,7 +528,6 @@ impl Browser {
                     }
                     self.translate_show_original(view);
                     self.close_popover(PopoverKind::Translate);
-                    self.show_toast(Icon::Translate, tr("Won’t offer to translate this site"));
                 }
                 return;
             }
@@ -641,8 +597,6 @@ impl Browser {
                 Translating::Running { .. } | Translating::Translated { .. }
             ))
         });
-        // A button shown for a frame has a place in the layout (the offer opens at it).
-        let button_placed = self.reading.shown_translate == Some(translate_state);
         if Some(translate_state) != self.reading.shown_translate {
             self.reading.shown_translate = Some(translate_state);
             self.toolbar_ui.translate = translate_state;
@@ -650,28 +604,6 @@ impl Browser {
                 self.close_popover(PopoverKind::Translate);
             }
         }
-        if let Some(view) = active {
-            // The offer opens by itself once per document.
-            if self.config.translation.prompt
-                && translate_state == Some(false)
-                && button_placed
-                && !self.popup_open()
-                && let Some(tab) = find_tab(&self.tabs, &self.parked, view)
-                && !tab.loading
-                && let Some(tools) = self.reading.pages.get(&view)
-                && tools.offered.may_open()
-                && tools.translating == Translating::Idle
-            {
-                if let Some(tools) = self.reading.pages.get_mut(&view) {
-                    tools.offered.opened();
-                }
-                self.open_translate_popover();
-            }
-        }
-    }
-
-    fn popup_open(&self) -> bool {
-        self.any_popover_open() || self.address_editing()
     }
 
     fn update_translation(&mut self, active: Option<ViewId>) {
@@ -774,40 +706,5 @@ impl Browser {
                 }
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::OfferGate;
-
-    #[test]
-    fn the_offer_opens_once_and_a_repeated_language_report_does_not_bring_it_back() {
-        let mut gate = OfferGate::default();
-        assert!(gate.may_open());
-        gate.language_reported(true);
-        assert!(gate.may_open(), "a first report does not use the offer up");
-        gate.opened();
-        assert!(!gate.may_open());
-        // The page reports again (dynamic changes, title updates): still final.
-        gate.language_reported(true);
-        gate.language_reported(true);
-        assert!(!gate.may_open());
-    }
-
-    #[test]
-    fn without_the_once_setting_a_new_report_allows_the_offer_again() {
-        let mut gate = OfferGate::default();
-        gate.opened();
-        gate.language_reported(false);
-        assert!(gate.may_open());
-    }
-
-    #[test]
-    fn a_new_document_starts_with_a_fresh_gate() {
-        let mut gate = OfferGate::default();
-        gate.opened();
-        gate = OfferGate::default();
-        assert!(gate.may_open());
     }
 }

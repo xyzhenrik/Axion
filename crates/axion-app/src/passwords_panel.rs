@@ -256,8 +256,6 @@ struct State {
     choose: Option<Chooser>,
     /// The account password checked for an export, kept until the folder is chosen.
     export_password: Option<Zeroizing<String>>,
-    /// The last import/export result, shown as a toast.
-    toast: Option<axion_kit::controls::toast::ToastMessage<Msg>>,
 }
 
 impl State {
@@ -393,12 +391,6 @@ impl PasswordsPanel {
         self.chooser.as_ref().map(|_| Instant::now() + CHOOSER_POLL)
     }
 
-    /// The result of an import or export (a toast in the panel).
-    pub fn set_status(&mut self, status: String) {
-        self.state.toast = Some(axion_kit::controls::toast::ToastMessage::new(status));
-        self.touch();
-    }
-
     /// Opens the desktop's file chooser (off the UI thread) for `what`.
     fn open_chooser(&mut self, what: Chooser) {
         use crate::downloads::{Choose, choose_portal, spawn};
@@ -514,17 +506,11 @@ impl PasswordsPanel {
     }
 
     /// A message of the panel's widgets; what the browser must do comes back.
-    pub fn message(
-        &mut self,
-        msg: Msg,
-        passwords: &mut Passwords,
-        old_ui: &mut axion_ui::Ui,
-        config: &mut Config,
-    ) -> Vec<Outcome> {
+    pub fn message(&mut self, msg: Msg, passwords: &mut Passwords, config: &mut Config) -> Vec<Outcome> {
         let mut outcomes = Vec::new();
         match msg {
             Msg::Close => self.close(),
-            msg => handle(&mut self.state, msg, passwords, old_ui, config, &mut outcomes),
+            msg => handle(&mut self.state, msg, passwords, config, &mut outcomes),
         }
         self.touch();
         if let Some(what) = self.state.choose.take() {
@@ -604,7 +590,6 @@ impl PasswordsPanel {
         &mut self,
         step: &str,
         passwords: &mut Passwords,
-        old_ui: &mut axion_ui::Ui,
         config: &mut Config,
     ) -> Vec<Outcome> {
         let mut outcomes = Vec::new();
@@ -649,7 +634,7 @@ impl PasswordsPanel {
             _ => None,
         };
         if let Some(msg) = msg {
-            handle(state, msg, passwords, old_ui, config, &mut outcomes);
+            handle(state, msg, passwords, config, &mut outcomes);
         }
         self.touch();
         outcomes
@@ -661,7 +646,6 @@ fn handle(
     s: &mut State,
     msg: Msg,
     passwords: &mut Passwords,
-    old_ui: &mut axion_ui::Ui,
     config: &mut Config,
     outcomes: &mut Vec<Outcome>,
 ) {
@@ -738,7 +722,7 @@ fn handle(
                 draft.revealed.insert(2);
             }
         }
-        Msg::Unlock => unlock(s, passwords, old_ui, config, outcomes),
+        Msg::Unlock => unlock(s, passwords, config, outcomes),
         Msg::Reauth => {
             let Some(reason) = s.reauth else { return };
             let password = std::mem::take(&mut s.reauth_password);
@@ -825,13 +809,7 @@ fn copy(s: &mut State, passwords: &Passwords, i: usize, outcomes: &mut Vec<Outco
 }
 
 /// The lock screen's password: checked (or, for a new vault, set up), unlocking the vault.
-fn unlock(
-    s: &mut State,
-    passwords: &mut Passwords,
-    old_ui: &mut axion_ui::Ui,
-    config: &Config,
-    outcomes: &mut Vec<Outcome>,
-) {
+fn unlock(s: &mut State, passwords: &mut Passwords, config: &Config, outcomes: &mut Vec<Outcome>) {
     let Some(vault) = passwords.vault() else { return };
     let password = std::mem::take(&mut s.password);
     let result = if !vault.is_set_up() {
@@ -844,11 +822,11 @@ fn unlock(
             s.error = Some(tr("The passwords don't match.").to_owned());
             return;
         }
-        passwords.set_up_password(old_ui, config, &password).map(|()| true)
+        passwords.set_up_password(config, &password).map(|()| true)
     } else if vault.is_unlocked() {
         passwords.verify(&password).map(|()| false)
     } else {
-        passwords.unlock_with(old_ui, config, &password).map(|()| true)
+        passwords.unlock_with(config, &password).map(|()| true)
     };
     match result {
         Ok(unlocked) => {
@@ -1532,7 +1510,6 @@ fn alerts(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>) {
         a.button(tr("Continue")).on_click(Msg::FileAnswer);
         a.button(tr("Cancel")).cancel();
     });
-    ui.toast("status", &mut s.toast);
     let name = s
         .draft
         .as_ref()
@@ -1652,28 +1629,24 @@ mod tests {
         ui: Ui<Msg>,
         state: State,
         passwords: Passwords,
-        old: axion_ui::Ui,
         config: Config,
         time: f32,
     }
 
     impl Rig {
         fn new(items: &[ItemData]) -> Self {
-            let mut old = axion_ui::Ui::new(axion_ui::Theme::new(&Config::default(), false), 1.0);
-            let root = old.root();
             let dir = tempfile::tempdir().expect("temp dir");
             let device: Arc<dyn axion_vault::DeviceKey> = Arc::new(MemoryDeviceKey::random());
-            let mut passwords =
-                Passwords::build(&mut old, root, &dir.path().join("vault.sqlite"), device, "Test");
+            let mut passwords = Passwords::new(&dir.path().join("vault.sqlite"), device, "Test");
             let config = Config::default();
-            passwords.set_up_password(&mut old, &config, crate::passwords::TEST_PASSWORD).expect("set up");
+            passwords.set_up_password(&config, crate::passwords::TEST_PASSWORD).expect("set up");
             for item in items {
                 passwords.vault_mut().expect("vault").add(item.clone()).expect("add");
             }
             std::mem::forget(dir);
             let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, Scheme::Light));
             ui.set_text_measure(Box::new(EstimateMeasure::default()));
-            Self { ui, state: State::default(), passwords, old, config, time: 0.0 }
+            Self { ui, state: State::default(), passwords, config, time: 0.0 }
         }
 
         fn build(&mut self) {
@@ -1690,14 +1663,7 @@ mod tests {
             let messages: Vec<Msg> = self.ui.drain_messages().collect();
             let mut outcomes = Vec::new();
             for msg in messages {
-                handle(
-                    &mut self.state,
-                    msg,
-                    &mut self.passwords,
-                    &mut self.old,
-                    &mut self.config,
-                    &mut outcomes,
-                );
+                handle(&mut self.state, msg, &mut self.passwords, &mut self.config, &mut outcomes);
             }
         }
 
@@ -1757,7 +1723,7 @@ mod tests {
         rig.click("/delete-row/delete");
         assert!(rig.state.confirm_delete);
         let mut outcomes = Vec::new();
-        handle(&mut rig.state, Msg::Delete, &mut rig.passwords, &mut rig.old, &mut rig.config, &mut outcomes);
+        handle(&mut rig.state, Msg::Delete, &mut rig.passwords, &mut rig.config, &mut outcomes);
         assert!(rig.passwords.vault().expect("vault").items().is_empty());
     }
 
@@ -1791,27 +1757,13 @@ mod tests {
         let mut rig = Rig::new(&[login("https://example.com", "me", "Test-Only-Pass-0001")]);
         rig.state.verified = true;
         let mut outcomes = Vec::new();
-        handle(&mut rig.state, Msg::Export, &mut rig.passwords, &mut rig.old, &mut rig.config, &mut outcomes);
+        handle(&mut rig.state, Msg::Export, &mut rig.passwords, &mut rig.config, &mut outcomes);
         assert!(rig.state.file_open);
         *rig.state.file_password = "wrong-pass".into();
-        handle(
-            &mut rig.state,
-            Msg::FileAnswer,
-            &mut rig.passwords,
-            &mut rig.old,
-            &mut rig.config,
-            &mut outcomes,
-        );
+        handle(&mut rig.state, Msg::FileAnswer, &mut rig.passwords, &mut rig.config, &mut outcomes);
         assert!(rig.state.file_error.is_some() && rig.state.choose.is_none());
         *rig.state.file_password = crate::passwords::TEST_PASSWORD.into();
-        handle(
-            &mut rig.state,
-            Msg::FileAnswer,
-            &mut rig.passwords,
-            &mut rig.old,
-            &mut rig.config,
-            &mut outcomes,
-        );
+        handle(&mut rig.state, Msg::FileAnswer, &mut rig.passwords, &mut rig.config, &mut outcomes);
         assert_eq!(rig.state.choose, Some(Chooser::Export));
         assert!(rig.state.export_password.is_some() && outcomes.is_empty());
         // An Axion export is told apart from a CSV by its header.
@@ -1837,17 +1789,10 @@ mod tests {
         let id = rig.passwords.vault().expect("vault").items()[0].id.clone();
         rig.state.select(Some(id));
         let mut outcomes = Vec::new();
-        handle(
-            &mut rig.state,
-            Msg::Copy(2),
-            &mut rig.passwords,
-            &mut rig.old,
-            &mut rig.config,
-            &mut outcomes,
-        );
+        handle(&mut rig.state, Msg::Copy(2), &mut rig.passwords, &mut rig.config, &mut outcomes);
         assert!(outcomes.is_empty() && rig.state.reauth_open, "asks first");
         *rig.state.reauth_password = crate::passwords::TEST_PASSWORD.into();
-        handle(&mut rig.state, Msg::Reauth, &mut rig.passwords, &mut rig.old, &mut rig.config, &mut outcomes);
+        handle(&mut rig.state, Msg::Reauth, &mut rig.passwords, &mut rig.config, &mut outcomes);
         assert!(matches!(outcomes.as_slice(), [Outcome::Copy(text)] if text.as_str() == "4111111111111111"));
     }
 }

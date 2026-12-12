@@ -28,17 +28,13 @@
 "Clear List" = "リストを消去"
 "Click Again to Clear" = "もう一度クリックして消去"
 "Copy Link" = "リンクをコピー"
-"Could not install the extension: {why}" = "拡張機能をインストールできませんでした: {why}"
 "Developer Tools" = "デベロッパーツール"
-"Diagnostics copied" = "診断情報をコピーしました"
 "Downloads" = "ダウンロード"
 "Find on Page" = "ページ内を検索"
-"Getting the extension…" = "拡張機能を取得しています…"
 "Later" = "あとで"
 "Lock" = "ロック"
 "No results for “{query}”" = "“{query}”の検索結果はありません"
 "Nothing here yet" = "まだ何もありません"
-"Nothing to update right now." = "現在アップデートはありません。"
 "On AMD graphics (RADV) this can crash the graphics driver and freeze the screen until it recovers. Pages may also turn black." = "AMD グラフィックス（RADV）では、グラフィックスドライバがクラッシュし、回復するまで画面が固まることがあります。ページが黒く表示される場合もあります。"
 "Only continue if you know that it works on this computer. It applies after restarting Axion." = "このコンピュータで動作することが確実な場合のみ続行してください。Axion の再起動後に適用されます。"
 "Password changed." = "パスワードを変更しました。"
@@ -63,18 +59,9 @@
 "“Private Browsing” is locked" = "“プライベートブラウズ”はロックされています"
 
 # crates/axion-app/src/browser/capture.rs
-"Couldn’t copy the screenshot" = "スクリーンショットをコピーできませんでした"
-"Couldn’t save the PDF" = "PDF を保存できませんでした"
-"Couldn’t save the screenshot" = "スクリーンショットを保存できませんでした"
-"Couldn’t take the screenshot" = "スクリーンショットを撮影できませんでした"
-"PDF saved" = "PDF を保存しました"
 "Save Screenshot" = "スクリーンショットを保存"
 "Save as PDF" = "PDF として保存"
-"Saving PDF…" = "PDF を保存しています…"
 "Screenshot" = "スクリーンショット"
-"Screenshot copied" = "スクリーンショットをコピーしました"
-"Screenshot saved" = "スクリーンショットを保存しました"
-"This page can’t be printed" = "このページは印刷できません"
 
 # crates/axion-app/src/browser/circuit.rs
 "Circuit for {host}" = "{host} の回線"
@@ -82,7 +69,6 @@
 "Exit" = "出口"
 "Guard" = "ガード"
 "Middle" = "中継"
-"New Tor circuit for {host}" = "{host} の新しい Tor 回線"
 "New Tor identity" = "新しい Tor ID"
 "No circuit for this site yet. It appears once the page connects." = "このサイトの回線はまだありません。ページが接続すると表示されます。"
 "Onion service" = "オニオンサービス"
@@ -92,13 +78,8 @@
 "{country} ({role})" = "{country}（{role}）"
 
 # crates/axion-app/src/browser/default_browser.rs
-"Axion is not your default browser" = "Axion はデフォルトのブラウザではありません"
-"Axion is now your default browser" = "Axion がデフォルトのブラウザになりました"
-"Don’t ask again" = "今後表示しない"
-"Make Default" = "デフォルトに設定"
 
 # crates/axion-app/src/browser/ext_popup.rs
-"Relaunch Axion to use this extension." = "この拡張機能を使うには Axion を再起動してください。"
 
 # crates/axion-app/src/browser/import.rs
 "Bookmarks" = "ブックマーク"
@@ -108,8 +89,6 @@
 
 # crates/axion-app/src/browser/network.rs
 "Connected via {name}" = "{name} 経由で接続中"
-"Connection to {name} is down. Requests are blocked." = "{name} への接続が切断されています。リクエストはブロックされます。"
-"Connection to {name} is down. Requests go directly." = "{name} への接続が切断されています。リクエストは直接送信されます。"
 
 # crates/axion-app/src/browser/network_popup.rs
 "Connecting to {name}…" = "{name} に接続中…"
@@ -118,10 +97,8 @@
 "Direct" = "直接"
 "Direct connection" = "直接接続"
 "Direct for this site" = "このサイトは直接接続"
-"Direct for {site}" = "{site} は直接接続"
 "Not using {name}" = "{name} を使用していません"
 "Requests are blocked." = "リクエストはブロックされます。"
-"Using {name} for {site}" = "{site} で {name} を使用中"
 
 # crates/axion-app/src/browser/network_requests.rs
 "That file couldn't be read." = "そのファイルを読み込めませんでした。"
@@ -129,23 +106,12 @@
 "The clipboard holds no text." = "クリップボードにテキストがありません。"
 
 # crates/axion-app/src/browser/page_context.rs
-"Address copied" = "アドレスをコピーしました"
-"Couldn’t copy the image" = "画像をコピーできませんでした"
-"Downloading…" = "ダウンロード中…"
-"Image copied" = "画像をコピーしました"
-"Link copied" = "リンクをコピーしました"
-"No video to add" = "追加できる動画がありません"
-"Private tabs are locked" = "プライベートタブはロックされています"
 
 # crates/axion-app/src/browser/playlist.rs
-"Added to Playlist" = "プレイリストに追加しました"
-"Already downloaded" = "ダウンロード済み"
-"Already in your Playlist" = "プレイリストに追加済みです"
 "Audio only" = "音声のみ"
 "Couldn’t find a video on this page." = "このページで動画が見つかりませんでした。"
 "Couldn’t open this video." = "この動画を開けませんでした。"
 "Couldn’t open this video’s page." = "この動画のページを開けませんでした。"
-"Couldn’t save to the Playlist" = "プレイリストに保存できませんでした"
 "Download failed" = "ダウンロードに失敗しました"
 "Downloading" = "ダウンロード中"
 "Downloading {percent} %" = "{percent} % をダウンロード中"
@@ -156,23 +122,16 @@
 "Off" = "オフ"
 "Open Page" = "ページを開く"
 "Play" = "再生"
-"Playlist is full ({count} videos)" = "プレイリストがいっぱいです（{count} 本）"
-"Private tabs can’t add to the Playlist" = "プライベートタブはプレイリストに追加できません"
 "Remove" = "削除"
 "Remove Download" = "ダウンロードを削除"
-"Removed from Playlist" = "プレイリストから削除しました"
-"Shields blocked this download" = "Shields がこのダウンロードをブロックしました"
 "Shields blocked this download." = "Shields がこのダウンロードをブロックしました。"
 "Show in Folder" = "フォルダで表示"
 "This video has no address to play from." = "この動画には再生用のアドレスがありません。"
 "Watched" = "視聴済み"
 
 # crates/axion-app/src/browser/reading.rs
-"Couldn’t tell which language this page is in" = "このページの言語を判別できませんでした"
 "No translation server is set up. Set translation.endpoint_url in the settings file." = "翻訳サーバーが設定されていません。設定ファイルで translation.endpoint_url を設定してください。"
 "This language isn’t available." = "この言語は利用できません。"
-"This page has no article to show in Reader View" = "このページにはリーダー表示できる記事がありません"
-"Won’t offer to translate this site" = "このサイトの翻訳を提案しません"
 
 # crates/axion-app/src/chrome.rs
 "Back" = "戻る"
@@ -643,7 +602,6 @@
 "Playback Speed" = "再生速度"
 
 # crates/axion-app/src/playlist.rs
-"Can’t be downloaded - it can only be streamed" = "ダウンロードできません。ストリーミング再生のみ可能です"
 "Custom Order" = "カスタム順"
 "DASH streams can only be watched online for now." = "DASH ストリームは現時点ではオンラインでのみ視聴できます。"
 "Download" = "ダウンロード"
@@ -794,7 +752,6 @@
 "Show bookmarks" = "ブックマークを表示"
 "Show history" = "履歴を表示"
 "Standard" = "標準"
-"Suggest making Axion the default browser" = "Axion をデフォルトのブラウザにすることを提案"
 "Tab overview" = "タブ一覧"
 "Toggle fullscreen" = "フルスクリーンを切り替え"
 "Toggle network connection" = "ネットワーク接続を切り替え"
@@ -986,11 +943,8 @@
 "Secure Notes" = "セキュアノート"
 
 # crates/axion-app/src/browser/network.rs
-"The connection's secrets couldn't be stored. They work until Axion quits." = "接続の機密情報を保存できませんでした。Axion を終了するまでは動作します。"
 
 # crates/axion-app/src/browser/network_popup.rs
-"Session route off" = "セッション経路オフ"
-"Using {name} for this session" = "このセッションでは {name} を使用中"
 
 # crates/axion-app/src/context_registry.rs
 "Add Page to Playlist" = "ページをプレイリストに追加"
@@ -1047,8 +1001,6 @@
 "Minimize window" = "ウインドウを最小化"
 
 # crates/axion-app/src/browser/restart.rs
-"Restart Axion to apply this change" = "この変更を適用するには Axion を再起動してください"
-"Your tabs come back after the restart." = "再起動後にタブが復元されます。"
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "履歴の項目を{count}件削除しますか？"
@@ -1086,7 +1038,6 @@
 "This connection is not encrypted: your login can be read by others." = ""
 "This page says" = ""
 "This site doesn't support HTTPS" = ""
-"This site has no HTTPS: opened over HTTP" = ""
 "User Name" = ""
 "{host} asks for a certificate" = ""
 "{host} can only be loaded without encryption. Anything you send to it, passwords included, can be read by others on the network." = ""
@@ -1153,9 +1104,6 @@
 "Add a page" = ""
 
 # crates/axion-app/src/browser/internal_pages.rs
-"Not available in private browsing." = ""
-"That address is already bookmarked." = ""
-"That is not a valid web address." = ""
 
 # crates/axion-app/src/internal/about.rs
 "A web browser built on Chromium." = "Chromium をベースにしたウェブブラウザです。"
@@ -1286,7 +1234,6 @@
 "Utility process" = ""
 
 # crates/axion-app/src/browser/notices.rs
-"Download complete" = ""
 
 # crates/axion-app/src/browser/screens/popovers/page_info.rs
 "Site Settings…" = ""

@@ -578,7 +578,7 @@ mod tests {
             "layout.window_corner_radius window.resize_border_px",
             // §3.14 hover and press
             "controls.buttons.prominent_hover_lighten",
-            "controls.menu.blink controls.focus_ring.width notifications.system glass.style glass.amount",
+            "controls.menu.blink controls.focus_ring.width glass.style glass.amount",
         ];
         for path in paths.iter().flat_map(|line| line.split_whitespace()) {
             assert!(has(path), "missing token {path}");

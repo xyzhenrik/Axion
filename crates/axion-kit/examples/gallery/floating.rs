@@ -1,14 +1,13 @@
-//! Gallery page `floating` (WP-C5): popovers, sheets, alerts, tooltips and the toast.
+//! Gallery page `floating` (WP-C5): popovers, sheets, alerts, tooltips.
 //!
 //! Variants (`--variant`): `popover` (the downloads popover under its glass button, its arrow
 //! pointing at it), `popover-edge` (the Shields popover of the rightmost button: pushed
 //! inside the window, the arrow still on the button), `popover-flip` (from a button at the
-//! bottom: it opens above, the arrow on its bottom edge), `sheet`, `alert`, `toast`, `tooltip` (the pointer resting on a toolbar button), `open`
+//! bottom: it opens above, the arrow on its bottom edge), `sheet`, `alert`, `tooltip` (the pointer resting on a toolbar button), `open`
 //! (`--capture-sequence`: the popover popping in at frame 10, a quick fade with a tiny scale
 //! from its arrow's tip, and fading out after Esc at frame 100). A `-reduced` suffix turns
 //! Reduce Motion on (`open-reduced`: the fade alone).
 
-use axion_kit::controls::toast::ToastMessage;
 use axion_kit::{
     Align, Chord, Icon, IconSize, InputEvent, Justify, Level, PaintOp, PointerButton, Rect, Response,
     TextRole, Ui,
@@ -21,7 +20,6 @@ use super::{Msg, State};
 pub struct PageState {
     pub sheet: bool,
     pub alert: bool,
-    pub toast: Option<ToastMessage<Msg>>,
     pub history: bool,
 }
 
@@ -111,13 +109,6 @@ pub fn page(ui: &mut Ui<Msg>, state: &mut State) {
             if ui.button("alert").label("Show Alert…").clicked() {
                 s.alert = true;
             }
-            if ui.button("toast").label("Show Toast").clicked() {
-                s.toast = Some(
-                    ToastMessage::new("Download finished")
-                        .icon(Icon::DownloadCircle)
-                        .action("Show", Msg::Clicked("show-download")),
-                );
-            }
         })
         .gap(10.0)
         .padding(20.0);
@@ -164,8 +155,6 @@ pub fn page(ui: &mut Ui<Msg>, state: &mut State) {
         a.button("Clear History").destructive().on_click(Msg::Clicked("cleared"));
         a.button("Cancel").cancel();
     });
-
-    ui.toast("toast", &mut s.toast);
 }
 
 fn sheet_content(ui: &mut Ui<Msg>, history: &mut bool, close: &mut bool) {
@@ -224,7 +213,6 @@ pub fn script(ui: &mut Ui<Msg>, state: &mut State, frame: usize) {
         ("open", 100) => key(ui, "Escape"),
         ("sheet", 2) => click(ui, rect(ui, "body/buttons/sheet").center()),
         ("alert", 2) => click(ui, rect(ui, "body/buttons/alert").center()),
-        ("toast", 2) => click(ui, rect(ui, "body/buttons/toast").center()),
         ("tooltip", 2) => ui.push_input(InputEvent::PointerMoved(rect(ui, "toolbar/shields").center())),
         _ => {}
     }

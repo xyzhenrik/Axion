@@ -136,7 +136,6 @@ pub fn sections() -> Vec<Section> {
             tr_mark("Advanced"),
             vec![
                 switch(tr_mark("Show the route in the address field"), bind!(network.show_chip)),
-                switch(tr_mark("Notify when a connection drops"), bind!(network.notify_changes)),
                 switch(
                     tr_mark("Keep a tab's chosen route after a restart"),
                     bind!(network.session_route_persist),

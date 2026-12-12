@@ -108,7 +108,6 @@ impl Browser {
             return;
         };
         if !ext.running {
-            self.show_toast(Icon::Extensions, tr("Relaunch Axion to use this extension."));
             return;
         }
         // The popups of other overlays give way.

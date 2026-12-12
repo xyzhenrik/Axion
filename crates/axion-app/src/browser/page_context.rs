@@ -2,7 +2,6 @@
 //! right-clicked, and what its rows do.
 
 use axion_engine::{ContextCommand, ContextMenuParams};
-use axion_i18n::tr;
 use axion_media::{Action as MediaAction, Command as MediaCommand, Kind, Player};
 
 use super::*;
@@ -91,7 +90,7 @@ impl Browser {
             PageCommand::OpenLink => self.open_page_link(view, &link, true),
             PageCommand::OpenLinkInBackground => self.open_page_link(view, &link, false),
             PageCommand::OpenLinkInPrivate => self.open_private_tab(&link),
-            PageCommand::CopyLink => self.copy_text(&link, tr("Link copied")),
+            PageCommand::CopyLink => self.copy_text(&link),
             PageCommand::SaveLink => self.save_to_downloads(view, &link),
             PageCommand::OpenImage => self.open_page_link(view, &source, true),
             PageCommand::SaveImage | PageCommand::SaveMedia => self.save_to_downloads(view, &source),
@@ -100,7 +99,7 @@ impl Browser {
                 self.engine.fetch_image(view, &source, self.config.ui.copy_image_max_px);
             }
             PageCommand::CopyImageAddress | PageCommand::CopyMediaAddress => {
-                self.copy_text(&source, tr("Address copied"));
+                self.copy_text(&source);
             }
             PageCommand::MediaToggle => {
                 // Straight to the element (not `media_command`, which clicks site players: a
@@ -197,7 +196,6 @@ impl Browser {
             return;
         }
         if self.private_locked() {
-            self.show_toast(Icon::Lock, tr("Private tabs are locked"));
             return;
         }
         let result = if self.private_mode {
@@ -225,7 +223,6 @@ impl Browser {
             return;
         }
         self.engine.start_download(view, url, downloads::download_dir(&self.config));
-        self.show_toast(Icon::Download, tr("Downloading…"));
     }
 
     fn copy_quietly(&mut self, text: &str) {
@@ -236,10 +233,10 @@ impl Browser {
         }
     }
 
-    pub(super) fn copy_text(&mut self, text: &str, toast: &str) {
+    pub(super) fn copy_text(&mut self, text: &str) {
         let Some(clipboard) = &mut self.clipboard else { return };
         match clipboard.set_text(text.to_owned()) {
-            Ok(()) => self.show_toast(Icon::Check, toast),
+            Ok(()) => {}
             Err(e) => tracing::warn!("copying failed: {e}"),
         }
     }
@@ -248,9 +245,8 @@ impl Browser {
         let Some(player) = player else { return };
         let candidate = find_tab(&self.tabs, &self.parked, view)
             .and_then(|tab| self.tab_candidates(tab).into_iter().find(|c| c.player == player.id));
-        match candidate {
-            Some(candidate) => self.add_to_playlist(view, candidate, false),
-            None => self.show_toast(Icon::Playlist, tr("No video to add")),
+        if let Some(candidate) = candidate {
+            self.add_to_playlist(view, candidate, false);
         }
     }
 
@@ -267,17 +263,14 @@ impl Browser {
             bytes: std::borrow::Cow::Owned(rgba),
         };
         match clipboard.set_image(image) {
-            Ok(()) => self.show_toast(Icon::Check, tr("Image copied")),
+            Ok(()) => {}
             Err(e) => {
                 tracing::warn!("copying the image failed: {e}");
-                self.show_toast(Icon::Close, tr("Couldn’t copy the image"));
             }
         }
     }
 
     pub(super) fn image_failed(&mut self, view: ViewId) {
-        if self.copy_image.take() == Some(view) {
-            self.show_toast(Icon::Close, tr("Couldn’t copy the image"));
-        }
+        if self.copy_image.take() == Some(view) {}
     }
 }

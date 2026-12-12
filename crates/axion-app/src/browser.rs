@@ -59,20 +59,17 @@ use crate::perf_log::{FrameOutcome, PerfLog};
 use crate::pip::{PipControl, PipOutcome, PipWindow};
 use crate::platform::clipboard::ClipboardReader;
 use crate::platform::dragout::{DragOut, Payload, TabPayload};
-use crate::platform::notify::Message;
 use crate::platform::pointer::PointerProbe;
 use crate::player::{Context as PlayerContext, Control as PlayerControl, Mode as PlayerMode, PlayerModel};
 use crate::print_dialog::PrintDialog;
 use crate::private::{PrivateLock, TabDrop};
 use crate::resize_bench::{self, FrameTimes, Recorder, ResizeBench, ResizeCounters};
-use crate::restart_pill::RestartPill;
 use crate::screenshot::{Phase as ShotPhase, ShotTool};
 use crate::settings::{AccountEntry, AccountInfo, Category, Outcome, PaneId, SettingsPanel};
 use crate::shields::ShieldsState;
 use crate::suggestions::SuggestionList;
 use crate::tabdrag::{TabDrag, Target};
 use crate::tabs::{Tab, Tabs};
-use crate::toast::Toast;
 use crate::tooltip::Tooltip;
 use crate::typing_probe;
 use crate::update::{InstallMode, Notice, Phase, Updater};
@@ -86,6 +83,7 @@ use screens::popovers::{ExtensionsAction, Kind as PopoverKind};
 
 mod capture;
 mod circuit;
+mod clear;
 mod context;
 mod default_browser;
 mod dialogs;
@@ -98,7 +96,6 @@ mod internal_pages;
 mod network;
 mod network_popup;
 mod network_requests;
-mod notices;
 mod onboarding;
 mod page_context;
 mod page_fullscreen;
@@ -106,7 +103,6 @@ mod permissions;
 mod playlist;
 mod reading;
 mod registry;
-mod restart;
 pub(crate) mod screens;
 mod sheets;
 mod site_settings;
@@ -384,10 +380,6 @@ pub struct Browser {
     extensions_confirm_remove: bool,
     /// Site permissions: the prompt, the recording indicator's popover and the decisions.
     permissions: permissions::PermissionsUi,
-    toast: Toast,
-    /// A setting waits for a restart: the alert, the pill.
-    restart: restart::RestartHint,
-    restart_pill: RestartPill,
     /// The language dropdowns of Settings.
     dropdown: Dropdown,
     /// The list of a web page's `<select>` and the page's request it answers.
@@ -406,9 +398,6 @@ pub struct Browser {
     hardware_status: crate::hardware::Status,
     /// When the first automatic update check runs (a moment after start; none when not due).
     update_check_at: Option<Instant>,
-    /// Desktop notifications (an update was found while the window is in the background).
-    notifier: crate::platform::notify::Notifier,
-    /// What can still be taken back (see `notices`).
     /// The running update's progress lines are refreshed on this schedule (and the bar moves).
     update_progress_at: Instant,
     update_progress_tick: u32,
@@ -627,8 +616,6 @@ pub struct Browser {
     drag_waker: Option<axion_engine::cef::Waker>,
     /// Who the system's default browser is, and the hint to change it.
     default_browser: default_browser::DefaultBrowser,
-    /// What the toast's buttons do.
-    toast_kind: default_browser::ToastKind,
     /// What `window.toml` holds (or will hold once `window_state_dirty` is due).
     window_state: axion_config::WindowState,
     window_state_dirty: Option<Instant>,
@@ -806,8 +793,6 @@ impl Browser {
         } else {
             None
         };
-        let hint_wanted =
-            config.general.default_browser_hint && options.capture.is_none() && !options.new_window;
         crate::locale::apply(config.general.language);
         migrate_keymap(&paths, &mut config);
         let keymap = load_keymap(&config);
@@ -1063,7 +1048,6 @@ impl Browser {
         // The popup's card first: the extensions list is drawn above it.
         let ext_popup_card = ExtensionPopupCard::build(&mut ui, chrome.bar_node());
         let permissions = permissions::PermissionsUi::build(store.as_ref());
-        let toast = Toast::build(&mut ui, chrome.bar_node());
         let find = FindBar::default();
         let palette = CommandPalette::default();
         let lock_screen = LockScreen::default();
@@ -1079,7 +1063,7 @@ impl Browser {
                     std::sync::Arc::new(axion_vault::device::NoDeviceKey)
                 }
             };
-        let passwords = Passwords::build(&mut ui, chrome.bar_node(), &vault_path, device_key, &account_name);
+        let passwords = Passwords::new(&vault_path, device_key, &account_name);
         let history_sheet = crate::list_sheet::ListSheet::new();
         let lock = PrivateLock::new();
         let mut favicons = Favicons::new(device.clone(), queue.clone(), Some(profile.join("favicons")));
@@ -1120,7 +1104,6 @@ impl Browser {
         let onboarding = Tour::new();
         // Above Settings (and the other sheets), below the alert.
         let dropdown = Dropdown::build(&mut ui);
-        let restart_pill = RestartPill::build(&mut ui);
         let update_alert = UpdateAlert::default();
         let print_dialog = PrintDialog::default();
         let shot = ShotTool::build(&mut ui);
@@ -1191,9 +1174,6 @@ impl Browser {
             extensions_details: None,
             extensions_confirm_remove: false,
             permissions,
-            toast,
-            restart: restart::RestartHint::default(),
-            restart_pill,
             dropdown,
             select_list,
             web_select: None,
@@ -1206,7 +1186,6 @@ impl Browser {
             sheet_delete_confirm: None,
             hardware_status,
             update_check_at,
-            notifier: crate::platform::notify::Notifier::new(options.waker.clone()),
             update_progress_at: Instant::now(),
             update_progress_tick: 0,
             update_phase: Phase::Idle,
@@ -1347,8 +1326,7 @@ impl Browser {
             replays: std::collections::HashMap::new(),
             last_adopted: None,
             drag_waker: options.waker.clone(),
-            default_browser: default_browser::DefaultBrowser::new(hint_wanted),
-            toast_kind: default_browser::ToastKind::default(),
+            default_browser: default_browser::DefaultBrowser::new(),
             window_state: saved_window.clone(),
             window_state_dirty: None,
             shutdown_guard: None,
@@ -2562,13 +2540,12 @@ impl Browser {
         let Some(url) = self.tabs.active().map(|t| t.url.clone()) else { return };
         let stored = self.passwords.stored_usernames(&url);
         let Some(event) = axion_vault::autofill::parse(message, &stored) else { return };
-        self.passwords.page_event(&mut self.ui, &self.config, view, &url, event);
+        self.passwords.page_event(&self.config, view, &url, event);
     }
 
     fn passwords_outcome(&mut self, outcome: PasswordsOutcome) {
         match outcome {
             PasswordsOutcome::Nothing => {}
-            PasswordsOutcome::Events(events) => self.handle_ui_events(events),
             PasswordsOutcome::Fill { view, script } => self.engine.run_script(view, &script, false),
             PasswordsOutcome::OpenWindow => self.open_passwords(),
         }
@@ -2596,15 +2573,15 @@ impl Browser {
             }
             WindowOutcome::ImportCsv(path) => {
                 let status = self.passwords.import_csv(&path);
-                self.passwords_panel.set_status(status);
+                tracing::info!(%status, "password import or export finished");
             }
             WindowOutcome::Restore { path, password } => {
-                let (status, _) = self.passwords.restore(&mut self.ui, &self.config, &path, &password);
-                self.passwords_panel.set_status(status);
+                let (status, _) = self.passwords.restore(&self.config, &path, &password);
+                tracing::info!(%status, "password import or export finished");
             }
             WindowOutcome::Export { path, password } => {
                 let status = self.passwords.export(&path, &password);
-                self.passwords_panel.set_status(status);
+                tracing::info!(%status, "password import or export finished");
             }
         }
     }
@@ -2721,18 +2698,6 @@ impl Browser {
         } else {
             axion_media::Action::Seek(0.0)
         });
-    }
-
-    /// Keeps the Now Playing card clear of a toast pushed down below a popover into its place
-    /// (the account menu floats over it).
-    fn sync_now_playing_lift(&mut self) {
-        let mut lift = 0.0f32;
-        if let Some(toast) = self.toast.area()
-            && let Some(card) = self.chrome.now_playing_rest_frame(&self.ui)
-        {
-            lift = lift.max(crate::toast::lift_over(card, toast, self.config.toast.clearance.max(0.0)));
-        }
-        self.chrome.set_now_playing_lift(lift);
     }
 
     fn now_playing_command(&mut self, action: axion_media::Action) {
@@ -3586,7 +3551,7 @@ impl Browser {
     /// The lock screen's password: unlocks the account (private tabs and Passwords).
     fn try_unlock(&mut self) {
         let password = zeroize::Zeroizing::new(self.lock_screen.password().to_owned());
-        match self.passwords.unlock_with(&mut self.ui, &self.config, &password) {
+        match self.passwords.unlock_with(&self.config, &password) {
             Ok(()) => {
                 self.lock.unlock();
                 self.account_unlocked = true;
@@ -4214,17 +4179,6 @@ impl Browser {
                 UiEvent::Clicked { action, .. } if self.select_list.owns(action) => {
                     self.web_select_choose(action)
                 }
-                UiEvent::Clicked { action, .. } if crate::eye::owns(action) => {
-                    // The eye of a password field: keep typing where the focus was.
-                    if let Some(field) = crate::eye::toggle(&mut self.ui, action) {
-                        let events = self.ui.focus(field);
-                        self.handle_ui_events(events);
-                    }
-                }
-                event if self.passwords.wants(&event) => {
-                    let outcome = self.passwords.event(&mut self.ui, &self.config, event);
-                    self.passwords_outcome(outcome);
-                }
                 UiEvent::Cancelled { node } if node == self.chrome.panel_search_field() => {
                     // Escape clears the list's search.
                     self.ui.set_field_text(node, "");
@@ -4237,14 +4191,7 @@ impl Browser {
                         self.navigate_to(url);
                     }
                 }
-                UiEvent::Clicked { action, .. } if self.restart_pill.owns(action) => {
-                    self.reopen_restart_alert()
-                }
                 UiEvent::Clicked { action, .. } if self.shot_click(action) => {}
-                UiEvent::Clicked { action, .. } if self.toast.owns(action) => self.toast_primary(),
-                UiEvent::Clicked { action, .. } if self.toast.owns_secondary(action) => {
-                    self.toast_secondary()
-                }
                 UiEvent::Clicked { action, .. } => match ChromeAction::from_id(action) {
                     // Locked private browsing: nothing about the page, nothing new in it.
                     Some(action) if self.is_locked() && !chrome_allowed_while_locked(action) => {}
@@ -4360,7 +4307,6 @@ impl Browser {
         let started = Instant::now();
         self.open_forwarded_launches();
         self.poll_drag_out();
-        self.notices_pump();
         self.poll_handoff();
         self.poll_default_browser();
         self.pump_window_sync();
@@ -4955,7 +4901,6 @@ impl Browser {
                         && clipboard.set_text(text).is_ok()
                     {
                         tracing::info!("a page shared: copied to the clipboard");
-                        self.show_toast(Icon::Check, tr("Link copied"));
                     }
                 }
                 EngineEvent::ClipboardReadRequested { view, id, ask } => {
@@ -4975,9 +4920,6 @@ impl Browser {
                 }
                 EngineEvent::DownloadUpdated(info) => {
                     let playlist_download = self.playlist_download_update(&info);
-                    if !playlist_download {
-                        self.announce_download(&info);
-                    }
                     self.downloads.update(
                         info,
                         self.store.as_ref(),
@@ -5028,7 +4970,6 @@ impl Browser {
                 // Apply at once; write to disk a moment later (sliders send many changes).
                 self.config_dirty_since.get_or_insert(Instant::now());
                 self.keymap = load_keymap(&self.config);
-                self.restart_check();
                 self.settings.invalidate();
                 self.engine.set_download_options(Downloads::options(&self.config));
                 self.apply_shields_config();
@@ -5088,12 +5029,10 @@ impl Browser {
                 self.refresh_about();
             }
             Outcome::SetAccountPassword { current, new } => {
-                let (ui, config) = (&mut self.ui, &self.config);
+                let config = &self.config;
                 let (result, done) = match &current {
-                    Some(old) => {
-                        (self.passwords.change_password(ui, config, old, &new), tr("Password changed."))
-                    }
-                    None => (self.passwords.set_up_password(ui, config, &new), tr("Password set.")),
+                    Some(old) => (self.passwords.change_password(config, old, &new), tr("Password changed.")),
+                    None => (self.passwords.set_up_password(config, &new), tr("Password set.")),
                 };
                 let status = match result {
                     Ok(()) => {
@@ -5167,8 +5106,7 @@ impl Browser {
                 self.settings.invalidate();
             }
             Outcome::RestorePasswords { path, password } => {
-                let (status, now_has_password) =
-                    self.passwords.restore(&mut self.ui, &self.config, &path, &password);
+                let (status, now_has_password) = self.passwords.restore(&self.config, &path, &password);
                 if now_has_password {
                     // The export's password became the account password, entered just now.
                     self.lock.unlock();
@@ -5234,12 +5172,12 @@ impl Browser {
             }
             Outcome::ClearBrowsingData => {
                 let config = Box::new(self.config.clone());
-                self.clear_data(notices::ClearJob::Browsing { config, now: unix_now() });
+                self.clear_data(clear::ClearJob::Browsing { config, now: unix_now() });
                 self.settings_outcome(Outcome::DataPage);
             }
             Outcome::RemoveSiteData(site) => {
                 let sites = site.map(|s| vec![s]).unwrap_or_default();
-                self.clear_data(notices::ClearJob::Sites(sites));
+                self.clear_data(clear::ClearJob::Sites(sites));
             }
             Outcome::ForgetPermissions(which) => self.forget_site_permissions(which),
         }
@@ -5272,37 +5210,13 @@ impl Browser {
         self.refresh_download_rows();
     }
 
-    /// Copies the active page's address and says so in a toast out of the share button.
+    /// Copies the active page's address (the share button).
     fn copy_link(&mut self) {
         let url = self.tabs.active().map(|t| t.url.clone());
         let (Some(url), Some(clipboard)) = (url, &mut self.clipboard) else { return };
         if clipboard.set_text(url).is_ok() {
             tracing::info!("address copied");
-            self.show_toast(Icon::Check, tr("Link copied"));
         }
-    }
-
-    /// A short notification out of the share button (the address field when the
-    /// button is hidden, e.g. in a narrow window), over the page or the Home page alike.
-    fn show_toast(&mut self, icon: Icon, text: &str) {
-        // No button: nothing left over from an earlier toast may act or be dismissed.
-        self.toast_kind = default_browser::ToastKind::default();
-        let mut anchor = self.toolbar_frame("share");
-        if anchor.size.x <= 0.0 {
-            anchor = self.address_frame();
-        }
-        let window = self.logical_size();
-        self.toast.show(&mut self.ui, &self.config, anchor, window, icon, text);
-    }
-
-    /// A toast with a button, like [`Self::show_toast`].
-    fn show_toast_with_action(&mut self, icon: Icon, text: &str, action: &str) {
-        let mut anchor = self.toolbar_frame("share");
-        if anchor.size.x <= 0.0 {
-            anchor = self.address_frame();
-        }
-        let window = self.logical_size();
-        self.toast.show_with_action(&mut self.ui, &self.config, anchor, window, icon, text, Some(action));
     }
 
     /// Tooltips stay away while a menu, popover, sheet or drag is active.
@@ -5410,9 +5324,7 @@ impl Browser {
                     &axion_engine::cef::cef_version(),
                     unix_now(),
                 );
-                if !started {
-                    self.show_toast(Icon::Extensions, tr("Nothing to update right now."));
-                }
+                if !started {}
             }
             ExtensionsAction::Remove => {
                 if !self.extensions_confirm_remove {
@@ -5459,8 +5371,6 @@ impl Browser {
             }
             Event::Failed(why) => {
                 tracing::warn!("installing the extension failed: {why}");
-                let text = axion_i18n::tr_fmt!("Could not install the extension: {why}", why = why);
-                self.announce(Message::new(text, "", "transfer.error"));
             }
             Event::StoreReady if std::env::var_os("AXION_AUTO_CONFIRM_STORE_INSTALL").is_some() => {
                 // Test aid: automated runs cannot click the dialog.
@@ -5504,8 +5414,8 @@ impl Browser {
                     &axion_engine::cef::cef_version(),
                     &self.config.extensions,
                 ) {
-                    Ok(()) => self.show_toast(Icon::Download, tr("Getting the extension…")),
-                    Err(why) => self.show_toast(Icon::Info, &why),
+                    Ok(()) => {}
+                    Err(why) => tracing::warn!(%why, "the Web Store install was refused"),
                 }
             }
             PageMessage::Remove(id) => {
@@ -5597,26 +5507,11 @@ impl Browser {
         let mut checked = false;
         for notice in notices {
             match notice {
-                Notice::Checked { manual, ok, update } => {
+                Notice::Checked { ok, .. } => {
                     checked = true;
                     if ok {
                         axion_update::record_check(&mut self.config.updates, &axion_update::SystemClock);
                         self.config_dirty_since.get_or_insert(Instant::now());
-                    }
-                    // Once per version, and never for a skipped one or while reminded later.
-                    if let Some(release) = update
-                        && !manual
-                        && crate::platform::notify::should_announce_update(
-                            &self.config.updates,
-                            &release,
-                            &axion_update::SystemClock,
-                        )
-                    {
-                        self.config.updates.notified_version = release.version.to_string();
-                        self.config_dirty_since.get_or_insert(Instant::now());
-                        let text =
-                            tr_fmt!("Axion {version} is available", version = release.version.to_string());
-                        self.announce_update(&text, &axion_update::plain_notes(&release.notes, 400));
                     }
                 }
                 Notice::Changed => self.sync_update_alert(),
@@ -5651,11 +5546,10 @@ impl Browser {
     fn sync_update_alert(&mut self) {
         match self.updater.current_alert() {
             Some(view) => {
-                self.restart.alert_open = false;
                 self.update_alert.show(view);
             }
             // The restart notice and the confirmations are not the updater's to close.
-            None if self.restart.alert_open || self.gpu_confirm || self.sheet_delete_confirm.is_some() => {}
+            None if self.gpu_confirm || self.sheet_delete_confirm.is_some() => {}
             None => self.update_alert.close(),
         }
     }
@@ -5667,7 +5561,6 @@ impl Browser {
             return;
         }
         if let Some(view) = self.updater.prepare_install() {
-            self.restart.alert_open = false;
             self.update_alert.show(view);
         }
     }
@@ -5684,9 +5577,7 @@ impl Browser {
     fn copy_gpu_diagnostics(&mut self) {
         let text = self.hardware_status.diagnostics();
         let Some(clipboard) = &mut self.clipboard else { return };
-        if clipboard.set_text(text).is_ok() {
-            self.show_toast(Icon::Check, tr("Diagnostics copied"));
-        }
+        if clipboard.set_text(text).is_ok() {}
     }
 
     /// Writes the settings now and starts Axion again (the Hardware settings are read at start).
@@ -5719,7 +5610,6 @@ impl Browser {
 
     /// "Shared GPU memory" on AMD graphics asks first: it has crashed the driver there.
     fn confirm_gpu_frames(&mut self) {
-        self.restart.alert_open = false;
         self.gpu_confirm = true;
         self.update_alert.show(AlertView {
             icon: Some(Icon::Info),
@@ -5740,10 +5630,6 @@ impl Browser {
     }
 
     fn update_alert_action(&mut self, action: AlertAction) {
-        if self.restart.alert_open {
-            self.restart_alert_answered(action);
-            return;
-        }
         if let Some(kind) = self.sheet_delete_confirm.take() {
             self.sheet_delete_answered(kind, action);
             return;
@@ -5894,7 +5780,6 @@ impl Browser {
                     self.config = config;
                     self.keymap = load_keymap(&self.config);
                     self.settings.invalidate();
-                    self.restart_check();
                     self.engine.set_download_options(Downloads::options(&self.config));
                     self.apply_shields_config();
                     self.apply_network_config();
@@ -6163,7 +6048,6 @@ impl Browser {
                         self.refresh_settings();
                     }
                 }
-                self.show_toast(Icon::Close, &text);
                 return;
             }
         };
@@ -7459,7 +7343,10 @@ impl Browser {
                 // and closing every popup at once (mid-animation with --lead / frame sequences).
                 "zoom-menu" | "page-menu" => self.open_popover(PopoverKind::PageMenu),
                 // Capture aid: pretends a setting waits for a restart (raises the restart notice).
-                "restart-pending" => self.restart_pending_for_test(),
+                "restart-pending" => {
+                    self.hardware_status.startup.video_decoding = !self.config.media.hardware_decoding;
+                    self.settings.invalidate();
+                }
                 "zoom-in" => self.menu_action(MenuAction::ZoomIn),
                 // Capture aids: a zoom step as the shortcut does it, and the command palette
                 // (with "palette:TEXT": TEXT typed into it).
@@ -7548,13 +7435,9 @@ impl Browser {
                     self.extensions_details = self.extensions.views().first().map(|e| e.id.clone());
                     self.toggle_extensions_popover();
                 }
-                // Test aids: the Share button's toast, and the sidebar list's search text
+                // Test aids: the Share button, and the sidebar list's search text
                 // ("panel-search:TEXT", after "history" / "bookmarks").
                 "share" => self.copy_link(),
-                // Capture aid: a toast without needing the clipboard.
-                "toast" => self.show_toast(Icon::Check, tr("Link copied")),
-                // Capture aid: the startup hint to make Axion the default browser.
-                "default-hint" => self.show_default_browser_hint_now(),
                 query if query.starts_with("panel-search:") => {
                     let field = self.chrome.panel_search_field();
                     self.ui.set_field_text(field, &query["panel-search:".len()..]);
@@ -7613,15 +7496,6 @@ impl Browser {
                     self.refresh_about();
                 }
                 "update-restart" => self.relaunch_for_update(),
-                // Capture aid: a real pointer click on the toast's Update button.
-                "toast-click" => {
-                    let at = self.toast.button_center(&self.ui);
-                    let _ = self.ui.handle(UiInput::PointerMove(at));
-                    let (_, events) = self.ui.handle(UiInput::PointerDown);
-                    self.handle_ui_events(events);
-                    let (_, events) = self.ui.handle(UiInput::PointerUp);
-                    self.handle_ui_events(events);
-                }
                 // Capture aids for the Playlist: its page, the Add popover, adding the page's
                 // video, playing row N, a search, a row's menu, edit mode, the player's menus.
                 "playlist" => self.open_playlist(),
@@ -8263,36 +8137,44 @@ impl Browser {
                 }
                 step if step.starts_with("passwords-") && self.passwords_panel.is_open() => {
                     let step = &step["passwords-".len()..];
-                    let outcomes = self.passwords_panel.capture_step(
-                        step,
-                        &mut self.passwords,
-                        &mut self.ui,
-                        &mut self.config,
-                    );
+                    let outcomes =
+                        self.passwords_panel.capture_step(step, &mut self.passwords, &mut self.config);
                     for outcome in outcomes {
                         self.passwords_panel_outcome(outcome);
                     }
                 }
                 "prompt-unlock" => {
-                    let outcome = self.passwords.capture_step(&mut self.ui, &self.config, "unlock");
+                    let outcome = self.passwords.capture_step(&self.config, "unlock");
                     self.passwords_outcome(outcome);
                 }
                 "prompt-fill" => {
-                    let outcome = self.passwords.capture_step(&mut self.ui, &self.config, "fill");
+                    let outcome = self.passwords.capture_step(&self.config, "fill");
                     self.passwords_outcome(outcome);
                 }
-                "save-prompt" | "fill-prompt" => {
+                "save-prompt"
+                | "save-unlocked-prompt"
+                | "update-prompt"
+                | "unlock-prompt"
+                | "unlock-error-prompt"
+                | "fill-prompt" => {
                     self.close_passwords();
                     let target = self.tabs.active().map(|t| (t.view, t.url.clone()));
                     if let Some((view, url)) = target {
-                        if what == "save-prompt" {
-                            self.passwords.show_save_prompt_for_test(&mut self.ui, view, &url);
-                        } else {
+                        // The test vault is unlocked and has a login for the local test page.
+                        if matches!(what, "fill-prompt" | "save-unlocked-prompt" | "update-prompt")
+                            && std::env::var_os("AXION_PROFILE_DIR").is_some()
+                        {
+                            self.passwords.seed_test_data();
+                        }
+                        if what == "fill-prompt" {
                             let event = axion_vault::autofill::PageEvent::Form {
                                 targets: Default::default(),
                                 fillable: true,
                             };
-                            self.passwords.page_event(&mut self.ui, &self.config, view, &url, event);
+                            self.passwords.page_event(&self.config, view, &url, event);
+                        } else {
+                            let what = what.trim_end_matches("-prompt").trim_end_matches("-unlocked");
+                            self.passwords.show_prompt_for_test(what, view, &url);
                         }
                     }
                 }
@@ -8484,13 +8366,11 @@ impl Browser {
             // The tab row came or went (a lone tab): the page's rectangle changed.
             self.update_layout();
         }
-        self.sync_now_playing_lift();
         self.sync_page_menu();
         self.dialogs_tick();
         self.ext_popup_tick();
 
-        let address = self.address_frame();
-        self.passwords.update(&mut self.ui, &self.config, address);
+        self.passwords.update(&self.config);
         self.update_list_sheets();
         self.update_permissions();
         self.update_player();
@@ -8504,10 +8384,8 @@ impl Browser {
         }
         self.update_start_page(dt);
         self.poll_panel_search();
-        self.toast.update(&mut self.ui, &self.config, dt);
         self.dropdown.update(&mut self.ui, dt);
         self.web_select_follow();
-        self.update_restart_hint();
         let page = self.page_rect();
         self.shot.update(&mut self.ui, &self.config, page);
         self.poll_updates();
@@ -8875,8 +8753,7 @@ impl Browser {
     /// Capture aid (throwaway profiles only): the account gets the vault's test password.
     fn set_test_password(&mut self) {
         if !self.passwords.has_password() {
-            let _ =
-                self.passwords.set_up_password(&mut self.ui, &self.config, crate::passwords::TEST_PASSWORD);
+            let _ = self.passwords.set_up_password(&self.config, crate::passwords::TEST_PASSWORD);
             let account = self.account_info();
             self.settings.set_account(account);
             self.sync_account_lock();
@@ -9454,8 +9331,7 @@ mod tests {
     fn action_ids_are_never_shared() {
         for id in (0..60_000).chain(90_000..110_000) {
             let id = ActionId(id);
-            let claims =
-                [ChromeAction::from_id(id).is_some(), Passwords::owns_action(id), crate::eye::owns(id)];
+            let claims = [ChromeAction::from_id(id).is_some()];
             assert!(
                 claims.iter().filter(|&&c| c).count() <= 1,
                 "action {} is claimed twice: {claims:?}",

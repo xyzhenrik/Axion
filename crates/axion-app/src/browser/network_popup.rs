@@ -109,13 +109,6 @@ impl Browser {
         self.update_network_chip();
         self.refresh_network_popover();
         self.refresh_settings();
-        let message = match &target {
-            Some(t) => {
-                tr_fmt!("Using {name} for this session", name = net::target_label(&self.config.network, t))
-            }
-            None => tr("Session route off").to_owned(),
-        };
-        self.show_toast(Icon::Network, &message);
     }
 
     /// Reloads what is open so it takes the new route: the pages that are running (frozen and
@@ -246,10 +239,10 @@ impl Browser {
             return;
         }
         let now = self.net.route_of(&self.config, &url, private);
-        let (target, message) = if now.is_direct() {
+        let target = if now.is_direct() {
             // On: the tab's default if that is a connection, else the first one.
             let default = routing.default_for(private).clone();
-            let target = if default.is_direct() {
+            if default.is_direct() {
                 routing
                     .connections
                     .first()
@@ -257,18 +250,11 @@ impl Browser {
                     .unwrap_or(Target::Direct)
             } else {
                 default
-            };
-            let text = tr_fmt!(
-                "Using {name} for {site}",
-                name = net::target_label(&self.config.network, &target),
-                site = site
-            );
-            (target, text)
+            }
         } else {
-            (Target::Direct, tr_fmt!("Direct for {site}", site = site))
+            Target::Direct
         };
         let rule = if &target == routing.default_for(private) { None } else { Some(target) };
         self.set_site_route(&site, rule);
-        self.show_toast(Icon::Network, &message);
     }
 }

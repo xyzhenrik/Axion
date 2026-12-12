@@ -268,7 +268,7 @@ impl Ui {
     }
 
     /// Registers `node` as occupying screen space: whenever it is shown, floating things that
-    /// place themselves (toasts) keep clear of it. Popovers, menus and sheets claim their card
+    /// place themselves (the link preview) keep clear of it. Popovers, menus and sheets claim their card
     /// when they are built, so a new one needs no special case anywhere else.
     pub fn claim_space(&mut self, node: NodeId) {
         if !self.space_claims.contains(&node) {
