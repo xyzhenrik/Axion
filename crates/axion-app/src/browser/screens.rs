@@ -16,6 +16,7 @@
 //! | tab overview | `overview.rs` | E4 |
 //! | downloads popover and sheet | `downloads.rs` | E5 |
 //! | every context menu (page, tabs, registry, account, start page, Playlist) | `menus.rs` | E8 |
+//! | Passwords: the same kind of panel (`crate::passwords_panel` builds it) | `passwords.rs` | — |
 //! | Settings: one large modal panel centred in the window (`crate::settings` builds it) | `settings.rs` | — |
 //! | fullscreen media player (clear glass controls over the video, captions, cover) | `player.rs` | E9 |
 //! | the sidebar's Now Playing card (in the old sidebar's footer room) | `now_playing.rs` | E9 |
@@ -72,6 +73,7 @@ pub(crate) mod menus;
 pub(crate) mod now_playing;
 pub(crate) mod overview;
 pub(crate) mod palette;
+pub(crate) mod passwords;
 pub(crate) mod permission;
 pub(crate) mod player;
 pub(crate) mod playlist_page;
@@ -166,6 +168,7 @@ pub(crate) struct View {
     pub player: player::State,
     pub now_playing: now_playing::State,
     pub settings: settings::State,
+    pub passwords: passwords::State,
     pub playlist: playlist_page::State,
     /// `Favicons::generation`: the site icons the screens show changed.
     pub icons: u64,
@@ -200,6 +203,7 @@ impl View {
             player: player::state(b),
             now_playing: now_playing::state(b),
             settings: settings::state(b),
+            passwords: passwords::state(b),
             playlist: playlist_page::state(b),
             icons: b.favicons.generation(),
         }
@@ -208,7 +212,15 @@ impl View {
 
 /// Builds every kit screen. The toolbar's address field edits `view.toolbar.address.text`
 /// (the browser takes it back after the frame); Settings edits the config in `settings`.
-fn build(ui: &mut Ui<Msg>, view: &mut View, settings: Option<settings::Host<'_>>) {
+/// What the modal panels (Settings, Passwords) build with: they edit the browser's state.
+pub(crate) struct Modals<'a> {
+    pub settings: &'a mut crate::settings::SettingsPanel,
+    /// Passwords and the vault it shows (tests may leave it out).
+    pub passwords: Option<(&'a mut crate::passwords_panel::PasswordsPanel, &'a crate::passwords::Passwords)>,
+    pub config: &'a mut Config,
+}
+
+fn build(ui: &mut Ui<Msg>, view: &mut View, modals: Option<Modals<'_>>) {
     // First: the lock screen's cover over a locked page, under the bars and the sidebar.
     lock::cover(ui, &view.lock, &view.window);
     // Then the fullscreen player over the page, under everything else of the kit.
@@ -220,9 +232,9 @@ fn build(ui: &mut Ui<Msg>, view: &mut View, settings: Option<settings::Host<'_>>
     sidebar::view(ui, &view.sidebar, &view.window);
     now_playing::view(ui, &view.now_playing, &view.window);
     overview::view(ui, &mut view.overview, &view.window);
-    // After the toolbar: the popovers grow out of its buttons. Settings covers the toolbar:
-    // they wait under it (they float above its card) until it closes.
-    if !view.settings.open {
+    // After the toolbar: the popovers grow out of its buttons. Settings and Passwords cover the
+    // toolbar: they wait under them (they float above its card) until it closes.
+    if !view.settings.open && !view.passwords.open {
         popovers::view(ui, &view.popovers, &view.window);
         downloads::view(ui, &view.downloads, &view.window);
     }
@@ -235,13 +247,18 @@ fn build(ui: &mut Ui<Msg>, view: &mut View, settings: Option<settings::Host<'_>>
     alerts::view(ui, &view.alert, &view.window);
     account::view(ui, &mut view.account, &view.window);
     palette::view(ui, &mut view.palette, &view.window);
-    if !view.settings.open {
+    if !view.settings.open && !view.passwords.open {
         circuit::view(ui, &view.circuit, &view.window);
     }
     find::view(ui, &mut view.find, &view.window);
     // Settings covers the window (its card lies in the chrome's layer, so the browser's alerts
     // and sheets still show above it).
-    settings::view(ui, &view.settings, settings, &view.window);
+    if let Some(Modals { settings, passwords, config }) = modals {
+        settings::view(ui, &view.settings, settings, config, &view.window);
+        if let Some((panel, vault)) = passwords {
+            passwords::view(ui, &view.passwords, panel, vault, config, &view.window);
+        }
+    }
     // Last: menus open over everything, sheets included.
     menus::view(ui, &view.menus, &view.window);
 }
@@ -360,6 +377,7 @@ impl Browser {
         }
         self.kit_capture_pointer();
         self.sync_now_playing_art();
+        self.passwords_before_kit();
         self.sync_overview_images();
         self.sync_playlist_images();
         for _ in 0..SETTLE_PASSES {
@@ -369,7 +387,11 @@ impl Browser {
                 self.sync_kit_images(&view);
             }
             let (size, scale) = (self.logical_size(), self.scale());
-            let host = settings::Host { settings: &mut self.settings, config: &mut self.config };
+            let host = Modals {
+                settings: &mut self.settings,
+                passwords: Some((&mut self.passwords_panel, &self.passwords)),
+                config: &mut self.config,
+            };
             let (messages, keys) = self.kit.frame(size, scale, |ui| build(ui, &mut view, Some(host)));
             let text = view.toolbar.address.text.clone();
             let query = view.overview.query.clone();
@@ -389,7 +411,7 @@ impl Browser {
             let zoomed = self.overview_after_kit();
             // The sidebar's spring moves the old layout (laid out again inside).
             let slid = self.sidebar_after_kit();
-            let set = self.settings_after_kit();
+            let set = self.settings_after_kit() | self.passwords_after_kit();
             let handled = !messages.is_empty() || !keys.is_empty() || typed || searched || zoomed || set;
             for msg in messages {
                 self.kit_message(msg);
@@ -450,7 +472,7 @@ impl Browser {
     /// address field move its suggestions' highlight).
     fn kit_keys(&mut self, keys: Vec<Chord>) {
         for chord in keys {
-            if self.settings_key(&chord) {
+            if self.settings_key(&chord) || self.passwords_key(&chord) {
                 continue;
             }
             if self.address_key_pressed(&chord) {
@@ -566,6 +588,7 @@ impl Browser {
             || self.update_alert.is_open()
             || self.add_account.is_open()
             || self.settings.is_open()
+            || self.passwords_panel.is_open()
     }
 
     /// Input method events go to a focused kit text input.
@@ -905,6 +928,7 @@ mod tests {
                 player: self.player.clone(),
                 now_playing: now_playing::State::default(),
                 settings: settings::State { open: self.settings.is_open(), version: self.settings.version() },
+                passwords: passwords::State::default(),
                 playlist: playlist_page::State::default(),
                 icons: 0,
             }
@@ -921,7 +945,7 @@ mod tests {
                 self.ui.layout();
                 let mut view = self.view();
                 self.kit.invalidate();
-                let host = settings::Host { settings: &mut self.settings, config: &mut self.config };
+                let host = Modals { settings: &mut self.settings, passwords: None, config: &mut self.config };
                 let (messages, _) =
                     self.kit.frame(self.window, self.scale, |ui| build(ui, &mut view, Some(host)));
                 out.extend(messages);
@@ -1084,7 +1108,7 @@ mod tests {
         let start = Instant::now();
         loop {
             let mut view = rig.view();
-            let host = settings::Host { settings: &mut rig.settings, config: &mut rig.config };
+            let host = Modals { settings: &mut rig.settings, passwords: None, config: &mut rig.config };
             rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &mut view, Some(host)));
             if !rig.kit.wants_frame() || start.elapsed().as_secs_f32() > 3.0 {
                 break;

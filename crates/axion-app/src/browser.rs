@@ -54,7 +54,7 @@ use crate::onboarding::Onboarding;
 use crate::page_color::{PageTint, TintParams, lightness};
 use crate::palette::CommandPalette;
 use crate::passwords::{Outcome as PasswordsOutcome, Passwords};
-use crate::passwords_window::{Host as PasswordsHost, Outcome as WindowOutcome, PasswordsWindow};
+use crate::passwords_panel::{Outcome as WindowOutcome, PasswordsPanel};
 use crate::perf_log::{FrameOutcome, PerfLog};
 use crate::pip::{PipControl, PipOutcome, PipWindow};
 use crate::platform::clipboard::ClipboardReader;
@@ -439,8 +439,8 @@ pub struct Browser {
     session_changed: Instant,
     settings: SettingsPanel,
     passwords: Passwords,
-    /// The Passwords window (its own window; the vault is `passwords`).
-    passwords_window: PasswordsWindow,
+    /// The Passwords panel (in the window's kit; the vault is `passwords`).
+    passwords_panel: PasswordsPanel,
     /// History and Downloads as sheets (`general.list_sheets`).
     history_sheet: crate::list_sheet::ListSheet,
     /// Reads, searches and deletes History for its sheet off the UI thread (`list_worker`).
@@ -1190,7 +1190,7 @@ impl Browser {
             session_changed: Instant::now(),
             settings,
             passwords,
-            passwords_window: PasswordsWindow::new(),
+            passwords_panel: PasswordsPanel::new(),
             history_sheet,
             list_worker,
             suggest_worker,
@@ -2184,7 +2184,7 @@ impl Browser {
     /// sheet's lock button. Nothing else locks during a session.
     fn lock_account(&mut self) {
         self.passwords.lock();
-        self.passwords_window.locked();
+        self.passwords_panel.locked();
         self.lock.lock_now();
         self.account_unlocked = false;
         self.pending_move = None;
@@ -2470,8 +2470,8 @@ impl Browser {
         }
     }
 
-    /// What the Passwords window asks of the browser.
-    fn passwords_window_outcome(&mut self, outcome: WindowOutcome) {
+    /// What the Passwords panel asks of the browser.
+    fn passwords_panel_outcome(&mut self, outcome: WindowOutcome) {
         match outcome {
             WindowOutcome::Copy(text) => self.passwords.copy(&self.config, &mut self.clipboard, &text),
             WindowOutcome::LockAccount => self.lock_account(),
@@ -2492,23 +2492,36 @@ impl Browser {
             }
             WindowOutcome::ImportCsv(path) => {
                 let status = self.passwords.import_csv(&path);
-                self.passwords_window.set_status(status);
+                self.passwords_panel.set_status(status);
             }
             WindowOutcome::Restore { path, password } => {
                 let (status, _) = self.passwords.restore(&mut self.ui, &self.config, &path, &password);
-                self.passwords_window.set_status(status);
+                self.passwords_panel.set_status(status);
             }
             WindowOutcome::Export { path, password } => {
                 let status = self.passwords.export(&path, &password);
-                self.passwords_window.set_status(status);
+                self.passwords_panel.set_status(status);
             }
         }
     }
 
+    /// Opens Passwords (the panel over the window; over Settings' place: Settings closes). Its
+    /// lock screen's field takes the keyboard.
     fn open_passwords(&mut self) {
         self.close_popover(PopoverKind::Shields);
+        self.close_popover(PopoverKind::PageMenu);
         self.passwords.hide_prompt(None, true);
-        self.passwords_window.open();
+        self.close_settings();
+        if !self.passwords_panel.is_open() {
+            self.kit_focus_after_build = Some(crate::passwords_panel::UNLOCK_FIELD.to_owned());
+        }
+        self.passwords_panel.open();
+        if self.ui.focused().is_some() {
+            let events = self.ui.blur();
+            self.handle_ui_events(events);
+        }
+        self.kit.invalidate();
+        self.idle_redraw_at = None;
     }
 
     /// The dropdown lies over the welcome tour (`over_tour`) or just under the alert, over Settings.
@@ -2539,6 +2552,8 @@ impl Browser {
         if !self.settings.is_open() {
             self.kit_focus_after_build = Some(crate::settings::SEARCH_FIELD.to_owned());
         }
+        // One panel at a time.
+        self.close_passwords();
         self.settings.open();
         // The old UI's fields give up the keyboard to the panel.
         if self.ui.focused().is_some() {
@@ -2554,9 +2569,9 @@ impl Browser {
         self.settings.close();
     }
 
-    /// Closes the Passwords window.
+    /// Closes the Passwords panel.
     fn close_passwords(&mut self) {
-        self.passwords_window.close();
+        self.passwords_panel.close();
     }
 
     /// Capture aid: one log line per video Axion has state for.
@@ -2890,30 +2905,9 @@ impl Browser {
         self.doc_pip_outcomes(outcomes);
     }
 
-    /// Opens windows that need the event loop (Passwords, the PiP windows) and draws the
-    /// Passwords window when it changed.
+    /// Opens the windows that need the event loop: Picture in Picture and Document PiP (the
+    /// only windows besides the browser's; Settings and Passwords are panels in it).
     pub fn sync_windows(&mut self, event_loop: &ActiveEventLoop) {
-        if self.passwords_window.needs_window() {
-            let quiet = self.capture.is_some() || std::env::var_os("AXION_NO_FOCUS").is_some();
-            let gpu = (&self.instance, &self.adapter, &self.device, &self.queue);
-            let dark = is_dark(&self.config, &self.window, self.desktop_theme.dark());
-            if let Err(e) =
-                self.passwords_window.create(event_loop, gpu, &self.config, dark, &self.window, quiet)
-            {
-                tracing::error!("Passwords failed to open: {e:#}");
-                self.passwords_window.close();
-            }
-        }
-        let host = PasswordsHost {
-            passwords: &mut self.passwords,
-            old_ui: &mut self.ui,
-            config: &mut self.config,
-            keymap: &self.keymap,
-            favicons: &self.favicons,
-        };
-        for outcome in self.passwords_window.tick(host) {
-            self.passwords_window_outcome(outcome);
-        }
         if let Some(pip) = self.doc_pip.as_mut().filter(|p| p.needs_window()) {
             match pip.open(event_loop, &self.instance, &self.adapter, &self.config) {
                 Ok(()) => {
@@ -2944,17 +2938,6 @@ impl Browser {
 
     pub fn is_main_window(&self, id: winit::window::WindowId) -> bool {
         self.window.id() == id
-    }
-
-    pub fn is_passwords_window(&self, id: winit::window::WindowId) -> bool {
-        self.passwords_window.id() == Some(id)
-    }
-
-    pub fn passwords_window_event(&mut self, event: WindowEvent) {
-        if matches!(event, WindowEvent::ThemeChanged(_)) && self.config.appearance.theme == ThemeMode::Auto {
-            self.apply_theme();
-        }
-        self.passwords_window.window_event(event, &self.config);
     }
 
     pub fn pip_window_event(&mut self, event: WindowEvent) {
@@ -4049,7 +4032,7 @@ impl Browser {
         }
     }
 
-    /// Takes in the site icons fetched for the Passwords window (it asks for the ones that
+    /// Takes in the site icons fetched for the Passwords panel (it asks for the ones that
     /// aren't cached, a few at a time, in the background).
     fn sync_password_icons(&mut self) {
         use std::sync::mpsc::TryRecvError;
@@ -6079,9 +6062,6 @@ impl Browser {
         // Private browsing is always dark, like Safari's.
         self.ui.set_theme(Theme::new(&self.config, self.dark || self.private_mode));
         self.kit.set_theme(&self.config, self.dark || self.private_mode);
-        // Passwords follows the chosen appearance (not a page's colour, nor private browsing).
-        let passwords_dark = is_dark(&self.config, &self.window, self.desktop_theme.dark());
-        self.passwords_window.set_theme(&self.config, passwords_dark);
         self.sync_app_icon();
     }
 
@@ -7896,17 +7876,16 @@ impl Browser {
                     self.passwords.seed_test_data();
                     self.capture_wireguard(std::path::Path::new(&wg["wg-test:".len()..]));
                 }
-                step if step.starts_with("passwords-") && self.passwords_window.is_open() => {
+                step if step.starts_with("passwords-") && self.passwords_panel.is_open() => {
                     let step = &step["passwords-".len()..];
-                    let host = PasswordsHost {
-                        passwords: &mut self.passwords,
-                        old_ui: &mut self.ui,
-                        config: &mut self.config,
-                        keymap: &self.keymap,
-                        favicons: &self.favicons,
-                    };
-                    for outcome in self.passwords_window.capture_step(step, host) {
-                        self.passwords_window_outcome(outcome);
+                    let outcomes = self.passwords_panel.capture_step(
+                        step,
+                        &mut self.passwords,
+                        &mut self.ui,
+                        &mut self.config,
+                    );
+                    for outcome in outcomes {
+                        self.passwords_panel_outcome(outcome);
                     }
                 }
                 "prompt-unlock" => {
@@ -8420,12 +8399,6 @@ impl Browser {
             for (i, img) in std::mem::take(&mut self.captured_frames).into_iter().enumerate() {
                 let _ = img.save(path.with_file_name(format!("{stem}-{}.png", i + 1)));
             }
-            // The Passwords window ("shot.png" → "shot-passwords.png").
-            if let Some((w, h, pixels)) = self.passwords_window.read_back()
-                && let Some(img) = image::RgbaImage::from_raw(w, h, pixels)
-            {
-                let _ = img.save(path.with_file_name(format!("{stem}-passwords.png")));
-            }
             // The PiP window too, next to it ("shot.png" → "shot-pip.png").
             if let Some((w, h, pixels)) =
                 self.pip.as_ref().filter(|p| p.is_active()).and_then(PipWindow::read_back)
@@ -8530,7 +8503,8 @@ impl Browser {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        let pump = match (pump, self.passwords_window.wake_at(&self.passwords)) {
+        // An open file chooser of Passwords is looked at now and then.
+        let pump = match (pump, self.passwords_panel.wake_at()) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };

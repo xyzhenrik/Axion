@@ -907,13 +907,28 @@ impl SettingsPanel {
 /// The panel's frame (pt) in a window of `window`: its share of the window within its
 /// smallest and largest size, never closer than `margin` to the window's edges; centred.
 pub fn panel_frame(tokens: &axion_config::SettingsWindow, window: Vec2) -> axion_kit::Rect {
+    let max = Vec2::new(tokens.width, tokens.height);
+    let min = Vec2::new(tokens.min_width, tokens.min_height);
+    panel_frame_within(tokens, max, min, window)
+}
+
+/// A large panel's frame (pt) between `min` and `max` with Settings' share of the window and
+/// margin (Passwords has its own sizes).
+pub fn panel_frame_within(
+    tokens: &axion_config::SettingsWindow,
+    max: Vec2,
+    min: Vec2,
+    window: Vec2,
+) -> axion_kit::Rect {
     let room = (window - Vec2::splat(2.0 * tokens.margin)).max(Vec2::ZERO);
-    let fit = |length: f32, share: f32, min: f32, max: f32, room: f32| {
-        (length * share).max(min).min(max.max(min)).min(room).floor()
-    };
-    let w = fit(window.x, tokens.width_share, tokens.min_width, tokens.width, room.x);
-    let h = fit(window.y, tokens.height_share, tokens.min_height, tokens.height, room.y);
-    axion_kit::Rect::new(((window.x - w) / 2.0).round(), ((window.y - h) / 2.0).round(), w, h)
+    let share = Vec2::new(tokens.width_share, tokens.height_share);
+    let size = (window * share).max(min).min(max.max(min)).min(room).floor();
+    axion_kit::Rect::new(
+        ((window.x - size.x) / 2.0).round(),
+        ((window.y - size.y) / 2.0).round(),
+        size.x,
+        size.y,
+    )
 }
 
 /// What the browser sends when a pane opens: the lists it reads only on demand (sites with

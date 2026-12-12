@@ -1102,10 +1102,11 @@ tokens! {
 }
 
 tokens! {
-    /// The Passwords window (Apple's Passwords app): a rounded sidebar column of category tiles,
+    /// The Passwords panel (Apple's Passwords app): a rounded sidebar column of category tiles,
     /// the list of items and the details of the selected one.
     PasswordsWindow {
-        /// The window's size when it opens, and the smallest it can be made.
+        /// The panel's largest and smallest size (pt); its share of the window, its margin and
+        /// corner radius are Settings' (`controls.settings`).
         width: f32 = 1040.0,
         height: f32 = 680.0,
         min_width: f32 = 760.0,

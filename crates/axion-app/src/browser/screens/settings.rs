@@ -22,16 +22,18 @@ pub(crate) fn state(b: &Browser) -> State {
     State { open, version: if open { b.settings.version() } else { 0 } }
 }
 
-/// What the panel builds with: the browser's Settings and its config.
-pub(crate) struct Host<'a> {
-    pub settings: &'a mut SettingsPanel,
-    pub config: &'a mut Config,
-}
-
-pub(crate) fn view(ui: &mut Ui<Msg>, s: &State, host: Option<Host<'_>>, w: &WindowView) {
-    let Some(host) = host.filter(|_| s.open) else { return };
-    let ((), messages) = ui.with_own_messages(|ui| host.settings.view(ui, host.config, w.size));
-    host.settings.post(messages);
+pub(crate) fn view(
+    ui: &mut Ui<Msg>,
+    s: &State,
+    settings: &mut SettingsPanel,
+    config: &mut Config,
+    w: &WindowView,
+) {
+    if !s.open {
+        return;
+    }
+    let ((), messages) = ui.with_own_messages(|ui| settings.view(ui, config, w.size));
+    settings.post(messages);
 }
 
 impl Browser {

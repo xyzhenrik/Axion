@@ -1,5 +1,5 @@
 //! Settings › Passwords (docs/macos plan §6.2): offering to save and filling in, and the way to
-//! the Passwords window. The saved passwords, import and export live in that window (Apple
+//! the Passwords panel. The saved passwords, import and export live in that panel (Apple
 //! Passwords style), not here: "Open Passwords…" hands the browser [`Outcome::OpenPasswords`].
 
 use axion_i18n::tr_mark;

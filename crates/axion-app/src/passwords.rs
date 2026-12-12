@@ -133,7 +133,7 @@ pub enum Outcome {
         view: ViewId,
         script: Zeroizing<String>,
     },
-    /// "Save…" while the vault is locked: open the Passwords window, which asks for the
+    /// "Save…" while the vault is locked: open the Passwords panel, which asks for the
     /// password (or sets one up); the login is saved once it is unlocked.
     OpenWindow,
 }
@@ -457,12 +457,12 @@ impl Passwords {
         (step.at.elapsed() <= limit).then_some(step.username.as_str())
     }
 
-    /// The vault (`None`: it could not be opened). The Passwords window reads it.
+    /// The vault (`None`: it could not be opened). The Passwords panel reads it.
     pub fn vault(&self) -> Option<&Vault> {
         self.vault.as_ref()
     }
 
-    /// The vault to edit (the Passwords window's add, edit and delete).
+    /// The vault to edit (the Passwords panel's add, edit and delete).
     pub fn vault_mut(&mut self) -> Option<&mut Vault> {
         self.vault.as_mut()
     }
@@ -510,7 +510,7 @@ impl Passwords {
         name.clone_into(&mut self.account);
     }
 
-    /// Unlocks with the account password (the Passwords window, the private tabs' lock
+    /// Unlocks with the account password (the Passwords panel, the private tabs' lock
     /// screen): a waiting unlock prompt and a pending save carry on as if unlocked there.
     pub fn unlock_with(&mut self, ui: &mut Ui, config: &Config, password: &str) -> Result<(), VaultError> {
         self.sync_related(config);
@@ -521,7 +521,7 @@ impl Passwords {
         Ok(())
     }
 
-    /// Checks the account password without changing anything (the Passwords window asks for
+    /// Checks the account password without changing anything (the Passwords panel asks for
     /// it each time it opens, and before showing card details).
     pub fn verify(&self, password: &str) -> Result<(), VaultError> {
         self.vault.as_ref().ok_or(VaultError::NotSetUp)?.verify(password)
@@ -584,7 +584,7 @@ impl Passwords {
         }
     }
 
-    /// Locks the vault now (the account menu's Lock, the Passwords window's lock button).
+    /// Locks the vault now (the account menu's Lock, the Passwords panel's lock button).
     pub fn lock(&mut self) {
         if let Some(vault) = &mut self.vault {
             vault.lock();
