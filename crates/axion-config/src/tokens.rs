@@ -714,8 +714,8 @@ tokens! {
         padding_y: f32 = 4.0,
         radius: f32 = 6.0,
         max_chars: u32 = 75,
-        /// Distance below the pointer.
-        offset_y: f32 = 18.0,
+        /// Gap between the widget's edge and the tooltip (below it, above when flipped).
+        offset_y: f32 = 6.0,
     }
 }
 

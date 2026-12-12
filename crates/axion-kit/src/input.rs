@@ -154,6 +154,8 @@ pub(crate) struct InputState {
     pub unhandled: Vec<Chord>,
     /// The time a long press would fire, while one is possible.
     pub long_press_at: Option<f32>,
+    /// A scroll event came in with the latest input (tooltips hide on it).
+    pub scrolled: bool,
 }
 
 impl InputState {
@@ -248,13 +250,17 @@ impl InputState {
     /// Works through the queued events. `now` is the frame time in seconds.
     pub fn process(&mut self, now: f32, tuning: &Tuning, keys: &KitKeys) {
         let mut queue = std::mem::take(&mut self.queue);
+        self.scrolled = false;
         for event in queue.drain(..) {
             match event {
                 InputEvent::PointerMoved(p) => self.pointer_moved(p, tuning),
                 InputEvent::PointerLeft => self.pointer = None,
                 InputEvent::PointerButton { button, pressed: true } => self.button_down(button, now),
                 InputEvent::PointerButton { button, pressed: false } => self.button_up(button, now, tuning),
-                InputEvent::Scroll(delta) => self.scroll(delta),
+                InputEvent::Scroll(delta) => {
+                    self.scrolled = true;
+                    self.scroll(delta)
+                }
                 InputEvent::Key { chord, pressed: true } => self.key(chord, keys),
                 InputEvent::Key { pressed: false, .. } => {}
                 InputEvent::Text(text) => {

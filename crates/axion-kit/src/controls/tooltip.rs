@@ -8,10 +8,14 @@
 //! - It appears when the pointer has rested on the widget for `motion.tooltip.delay` (0.8 s);
 //!   moving on to another widget with a tooltip right after one was shown switches at once
 //!   (`motion.tooltip.repeat_delay`, within `motion.tooltip.warm_window`).
-//! - It sits just below the pointer (`controls.tooltip.offset_y`), stays put while the pointer
-//!   moves inside the widget, and keeps inside the window.
-//! - Pressing the widget hides it until the pointer leaves and comes back.
-//! - It fades in and out (`motion.tooltip.fade`). A small capsule of regular glass (top floating
+//! - It sits centred under the pointer's x, `controls.tooltip.offset_y` below the widget's
+//!   bottom edge (so it never covers the widget it describes), flips above the widget at the
+//!   window's bottom edge, stays put while the pointer moves inside the widget, and keeps
+//!   inside the window.
+//! - Only one tooltip exists at a time: it vanishes at once (no fade-out) when the pointer
+//!   leaves, the widget is pressed, the content scrolls or another widget takes the hover.
+//!   Pressing the widget hides it until the pointer leaves and comes back.
+//! - It fades in (`motion.tooltip.fade`). A small capsule of regular glass (top floating
 //!   level, the standard rim; its text follows the glass face), 11 pt text (`controls.tooltip`),
 //!   at most `max_chars` characters. Flat mode: a solid card (`radius`) with a hairline and a
 //!   small shadow.
@@ -95,7 +99,8 @@ fn tooltip<M>(ui: &mut Ui<M>, owner: NodeId, key: KeyId, text: &str) {
     let mut slots = ui.state(own).map_or([0.0; 4], |s| s.slots);
     // A press (or a click that came and went within one frame) hides it until the pointer
     // leaves; so does a held button anywhere.
-    let clicked = ui.input.pending.iter().any(|(k, e)| *k == key && (e.pressed || e.clicks > 0));
+    let clicked = ui.input.pending.iter().any(|(k, e)| *k == key && (e.pressed || e.clicks > 0))
+        || ui.input.scrolled;
     // Leaving means the pointer left the widget's box (a panel growing over it does not count).
     let inside = ui
         .pointer()
@@ -119,7 +124,7 @@ fn tooltip<M>(ui: &mut Ui<M>, owner: NodeId, key: KeyId, text: &str) {
     if due && slots[SHOWN] < 0.5 {
         let p = ui.pointer().unwrap_or([rect.center()[0], rect.bottom()]);
         slots[AT_X] = p[0];
-        slots[AT_Y] = p[1] + t.offset_y;
+        slots[AT_Y] = rect.bottom() + t.offset_y;
     }
     slots[SHOWN] = if due { 1.0 } else { 0.0 };
     let shown = ui.with_parent(owner, |ui| {
@@ -127,7 +132,12 @@ fn tooltip<M>(ui: &mut Ui<M>, owner: NodeId, key: KeyId, text: &str) {
     });
     if let Some(s) = ui.state_mut(own) {
         s.slots = slots;
+        if !due {
+            // Hiding is instant: two tooltips never overlap in a cross-fade.
+            s.value.set(0.0);
+        }
     }
+    let shown = if due { shown } else { 0.0 };
     if due && let Some(s) = ui.state_mut(shared) {
         s.slots[LAST_SHOWN] = now;
     }
@@ -150,9 +160,10 @@ fn tooltip<M>(ui: &mut Ui<M>, owner: NodeId, key: KeyId, text: &str) {
     let h = size[1] + 2.0 * t.padding_y;
     let view = ui.frame_info().viewport;
     let margin = ui.theme().layout.margin;
-    let mut pos = [slots[AT_X], slots[AT_Y]];
+    let mut pos = [slots[AT_X] - w / 2.0, slots[AT_Y]];
     if pos[1] + h > view[1] - margin {
-        pos[1] = slots[AT_Y] - t.offset_y - h - margin;
+        // Flip above the widget (never over it).
+        pos[1] = rect.y - t.offset_y - h;
     }
     pos[0] = pos[0].min(view[0] - margin - w).max(margin);
     pos[1] = pos[1].max(margin);

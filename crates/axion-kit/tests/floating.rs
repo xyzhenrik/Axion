@@ -203,7 +203,8 @@ fn tooltips_wait_then_move_on_at_once() {
     assert_eq!(run.tooltip("bar/anchor").as_deref(), Some("Downloads"));
     let tip = run.rect("bar/anchor/#tooltip");
     let offset = run.ui.theme().theme.controls.tooltip.offset_y;
-    assert_eq!(tip.y, a[1] + offset, "below the pointer");
+    let anchor = run.rect("bar/anchor");
+    assert_eq!(tip.y, anchor.bottom() + offset, "below the widget, never over it");
     let glass = &run.ui.draw_list().layer(Level::FLOATING_TOP).glass.shapes;
     assert_eq!(glass.len(), 1, "a glass capsule");
     assert_eq!(glass[0].kind, axion_glass::ShapeKind::Capsule);
@@ -230,6 +231,70 @@ fn tooltips_wait_then_move_on_at_once() {
     run.key("Escape");
     run.frames(200);
     assert!(!run.alive("bar/anchor/#tooltip"), "and stays gone while the pointer rests there");
+}
+
+/// Tooltip capsules in the draw list right now.
+fn tooltip_count(run: &Run) -> usize {
+    run.ui.draw_list().layer(Level::FLOATING_TOP).glass.shapes.len()
+}
+
+#[test]
+fn only_one_tooltip_exists_at_any_frame_and_none_covers_its_anchor() {
+    let mut run = Run::new(&Config::default());
+    let a = run.rect("bar/anchor");
+    let b = run.rect("bar/other");
+    let delay = run.ui.theme().theme.motion.tooltip.delay;
+    run.move_to(a.center());
+    let mut seen = [false; 2];
+    // Rest on A, hop to B and back with varying pauses: every frame has <= 1 tooltip.
+    let plan: [([f32; 2], f32); 6] = [
+        (a.center(), delay + 0.4),
+        (b.center(), 0.05),
+        (a.center(), 0.02),
+        (b.center(), delay + 0.4),
+        ([300.0, 300.0], 0.1),
+        (a.center(), delay + 0.4),
+    ];
+    for (p, dur) in plan {
+        run.move_to(p);
+        let end = run.t + dur;
+        while run.t < end {
+            run.frames(1);
+            assert!(tooltip_count(&run) <= 1, "two tooltips at t={}", run.t);
+            for (i, name) in ["bar/anchor", "bar/other"].iter().enumerate() {
+                let tip = run.rect(&format!("{name}/#tooltip"));
+                if run.alive(&format!("{name}/#tooltip")) && tip.w > 0.0 {
+                    seen[i] = true;
+                    let anchor = run.rect(name);
+                    let overlap = tip.x < anchor.right()
+                        && anchor.x < tip.right()
+                        && tip.y < anchor.bottom()
+                        && anchor.y < tip.bottom();
+                    assert!(!overlap, "tooltip {tip:?} covers its anchor {anchor:?}");
+                }
+            }
+        }
+    }
+    assert!(seen[0] && seen[1], "both tooltips were shown at some point");
+    // Leaving the widget removes it at once (no fade-out).
+    run.move_to([300.0, 300.0]);
+    run.frames(1);
+    assert_eq!(tooltip_count(&run), 0);
+}
+
+#[test]
+fn tooltips_flip_above_at_the_window_bottom_and_hide_on_scroll() {
+    let mut run = Run::with(&Config::default(), World { bottom: true, ..World::default() });
+    let a = run.rect("bar/anchor");
+    run.move_to(a.center());
+    run.frames(150);
+    assert!(run.alive("bar/anchor/#tooltip"));
+    let tip = run.rect("bar/anchor/#tooltip");
+    assert!(tip.bottom() <= a.y, "above the widget: {tip:?} vs {a:?}");
+    run.ui.push_input(InputEvent::Scroll([0.0, 10.0]));
+    run.frames(1);
+    assert!(!run.alive("bar/anchor/#tooltip"), "scrolling hides it");
+    assert_eq!(tooltip_count(&run), 0);
 }
 
 #[test]
