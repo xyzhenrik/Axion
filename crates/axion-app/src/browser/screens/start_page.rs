@@ -753,7 +753,7 @@ fn panel(ui: &mut Ui<ScreenMsg>, s: &State, m: &StartModel, t: &axion_config::St
         ui.row(key, |ui| {
             ui.label(text).grow(1.0).shrink(1.0).min_width(0.0);
             let mut value = on;
-            ui.switch("switch", &mut value);
+            ui.switch("switch", &mut value).compact();
             if value != on {
                 ui.send(send(Msg::Widget(widget, value)));
             }

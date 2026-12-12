@@ -33,6 +33,8 @@ use crate::ui::Ui;
 pub struct Switch<'a, M> {
     value: &'a mut bool,
     size: ControlSize,
+    /// `controls.switch.compact` (compact forms, popovers) instead of the control size.
+    compact: bool,
     on_change: Option<M>,
 }
 
@@ -45,7 +47,7 @@ impl<M> Ui<M> {
         n.sense |= Sense::DRAG | Sense::FOCUS;
         n.role = Role::Toggle;
         n.corner = Corner::Capsule;
-        Builder::new(self, node, Switch { value, size: ControlSize::Medium, on_change: None })
+        Builder::new(self, node, Switch { value, size: ControlSize::Medium, compact: false, on_change: None })
     }
 }
 
@@ -53,6 +55,12 @@ impl<M> Builder<'_, M, Switch<'_, M>> {
     /// Mini (mini, small), regular (medium) or large (large, extra large).
     pub fn control_size(mut self, size: ControlSize) -> Self {
         self.widget_mut().size = size;
+        self
+    }
+
+    /// The compact switch (`controls.switch.compact`): compact forms, popovers and panels.
+    pub fn compact(mut self) -> Self {
+        self.widget_mut().compact = true;
         self
     }
 
@@ -74,7 +82,7 @@ fn track_size(tokens: &axion_config::Switch, size: ControlSize) -> SwitchSize {
 impl<M> Widget<M> for Switch<'_, M> {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
         let tokens = ui.theme().theme.controls.switch.clone();
-        let size = track_size(&tokens, self.size);
+        let size = if self.compact { tokens.compact } else { track_size(&tokens, self.size) };
         let style = ui.style_mut(node);
         style.size.width = Dimension::length(size.width);
         style.size.height = Dimension::length(size.height);
@@ -144,7 +152,11 @@ impl<M> Widget<M> for Switch<'_, M> {
         if smooth > 0.0 {
             ui.paint(node, PaintOp::Fill { color: Ink::from(on_color).opacity(smooth), inset: 0.0 });
         }
-        let press = look.press.clamp(0.0, 1.0);
+        // While the knob is the clear lens the track keeps its colour: the lens shows it, and
+        // a dimmed track read as a dull, different colour inside and around the lens.
+        let lens = knob_level(ui, node).is_some() && ui.theme().liquid();
+        let lens_share = if lens { lift.clamp(0.0, 1.0) } else { 0.0 };
+        let press = look.press.clamp(0.0, 1.0) * (1.0 - lens_share);
         if press > 0.0 {
             ui.paint(
                 node,

@@ -142,27 +142,62 @@ fn interior_color(p: vec2f, c: Container, s: Shape) -> vec3f {
     return clamp(oklab_to_linear(lab), vec3f(0.0), vec3f(1.0));
 }
 
+// Taps across the backdrop span one rim pixel covers: the bevel compresses the backdrop there,
+// and a single tap aliased the edges of the content under the lens into thin bright slivers that
+// broke off where the rim turns around the capsule's ends.
+const LENS_TAPS: i32 = 4;
+// The most the rim's colour split may move a pixel's OKLab chroma (a, b) away from the unsplit
+// backdrop: a faint spectral edge, never a pink or cyan line along an edge of the content.
+const LENS_SPLIT_CHROMA: f32 = 0.012;
+
+// The mean of the sharp backdrop over the segment `span` (px) centred on q. Linear RGB.
+fn lens_sample(q: vec2f, span: vec2f) -> vec3f {
+    var acc = vec3f(0.0);
+    for (var i = 0; i < LENS_TAPS; i++) {
+        let k = (f32(i) + 0.5) / f32(LENS_TAPS) - 0.5;
+        acc += sharp_at(q + span * k);
+    }
+    return acc / f32(LENS_TAPS);
+}
+
 // The thumb lens (Variant::Lens): no blur and no material. The sharp backdrop is minified about
 // the member's centre (the content under the lens looks smaller; outside it nothing changes), the
-// rim band bends it further outward through the bevel and splits its channels, and a thin
-// specular rim lights the edge facing the key light.
+// rim band bends it further outward through the bevel (filtered over the span each pixel covers)
+// with a faint colour split, and a thin specular rim lights the edge facing the key light. The
+// body keeps the backdrop's colour (the per-appearance lift aside): only the rim refracts.
 fn lens_pixel(p: vec2f, f: Field, d: f32, n: vec2f, contour: f32, lensing: f32, cov: f32, edge_a: f32) -> vec4f {
     let band = max(min(globals.lens2.x, 0.8 * f.half), 1.0);
     let t = clamp(-d / band, 0.0, 1.0);
     let crisp = 1.0 - t * t * (3.0 - 2.0 * t);
     // Zoom out: the lens shows (1 + minify) times its own size of the backdrop.
     var q = f.center + (p - f.center) * (1.0 + globals.lens.z * lensing);
+    var rgb: vec3f;
+    var span = vec2f(0.0);
     if t < 1.0 {
         let eta = globals.lens.x;
         let reach = globals.lens2.y * band * lensing / sqrt(eta * eta - 1.0);
-        q += n * (reach * refract_offset(bevel_slope(t), eta));
-    }
-    var rgb = sharp_at(q);
-    let disp = globals.lens2.z * crisp * lensing;
-    if disp > 0.01 {
-        rgb = vec3f(sharp_at(q + n * disp).r, rgb.g, sharp_at(q - n * disp).b);
+        let off = refract_offset(bevel_slope(t), eta);
+        q += n * (reach * off);
+        // The displacement's change over one px inward: the backdrop span this px covers.
+        let t_in = clamp((-d + 1.0) / band, 0.0, 1.0);
+        let step = abs(off - refract_offset(bevel_slope(t_in), eta)) * reach;
+        span = n * min(step, band);
+        rgb = lens_sample(q, span);
+    } else {
+        rgb = sharp_at(q);
     }
     var lab = oklab(rgb);
+    let disp = globals.lens2.z * crisp * lensing;
+    if disp > 0.01 {
+        // The split moves only the chroma, and only a little; the lightness stays the backdrop's.
+        let split = oklab(vec3f(lens_sample(q + n * disp, span).r, rgb.g, lens_sample(q - n * disp, span).b));
+        var dab = split.yz - lab.yz;
+        let len = length(dab);
+        if len > LENS_SPLIT_CHROMA {
+            dab *= LENS_SPLIT_CHROMA / len;
+        }
+        lab = vec3f(lab.x, lab.yz + dab);
+    }
     lab.x += globals.lens2.w * lensing * (1.0 - lab.x);
     if t < 1.0 {
         let facing = dot(n, globals.light.xy);
@@ -171,9 +206,12 @@ fn lens_pixel(p: vec2f, f: Field, d: f32, n: vec2f, contour: f32, lensing: f32, 
         let dir = select(back, lit, facing > 0.0);
         let rim_w = max(globals.optics2.y, 1.0);
         let rim = (1.0 - smoothstep(0.35 * rim_w, rim_w, -d)) * dir * mix(1.0, contour, 0.7);
-        let spec = globals.optics2.z * pow(max(facing, 0.0), 3.0) * crisp * crisp * contour;
+        // The broad specular stays close to the edge: a wide lit patch on the tight curve of a
+        // capsule end read as a bright stub.
+        let spec = globals.optics2.z * pow(max(facing, 0.0), 3.0) * crisp * crisp * crisp * contour;
         let lift = clamp((globals.lens.w * rim + spec) * lensing, 0.0, 1.0);
-        lab = vec3f(lab.x + (1.0 - lab.x) * lift, lab.yz * (1.0 - min(lift * 2.0, 0.8)));
+        // A white rim: lighter, the chroma under it fading with it (never a hue of its own).
+        lab = vec3f(lab.x + (1.0 - lab.x) * lift, lab.yz * (1.0 - min(lift, 0.8)));
     }
     rgb = clamp(oklab_to_linear(lab), vec3f(0.0), vec3f(1.0));
     if lensing < 1.0 {

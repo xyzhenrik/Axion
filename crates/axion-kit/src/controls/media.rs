@@ -148,7 +148,7 @@ impl<M> Builder<'_, M, MediaButton> {
 }
 
 impl<M> Builder<'_, M, MediaSlider<'_, M>> {
-    /// The track's thickness at rest (pt); default `controls.slider.track_height`.
+    /// The track's thickness at rest (pt); default `controls.media.slider_track`.
     pub fn track(mut self, thickness: f32) -> Self {
         self.widget_mut().thickness = Some(thickness.max(1.0));
         self
@@ -215,7 +215,7 @@ impl<M> Widget<M> for MediaSlider<'_, M> {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
         let slider = ui.theme().theme.controls.slider.clone();
         let media = ui.theme().theme.controls.media.clone();
-        let thickness = self.thickness.unwrap_or(slider.track_height);
+        let thickness = self.thickness.unwrap_or(media.slider_track);
         let style = ui.style_mut(node);
         style.position = Position::Relative;
         if style.size.width == Dimension::auto() && style.flex_grow == 0.0 {

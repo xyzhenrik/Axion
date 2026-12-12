@@ -149,10 +149,14 @@ tokens! {
         /// Displacement at the lens's outer edge as a share of `lens_band`.
         lens_refraction: f32 = 0.8,
         /// Colour split at the lens's rim (px); 0 is off.
-        lens_dispersion: f32 = 1.0,
-        /// Lightness of the lens's specular rim, and the slight brightening of its body.
-        lens_rim: f32 = 0.45,
-        lens_lift: f32 = 0.03,
+        lens_dispersion: f32 = 0.6,
+        /// Lightness of the lens's specular rim.
+        lens_rim: f32 = 0.4,
+        /// Brightening of the lens body toward white (OKLab lightness share) in the light
+        /// appearance (0: the lens shows the content's own colour) and in the dark one (a
+        /// smoky lift over dark content).
+        lens_lift: f32 = 0.0,
+        lens_lift_dark: f32 = 0.12,
     }
 }
 
@@ -437,11 +441,15 @@ impl SwitchSize {
 }
 
 tokens! {
-    /// Switches, in iOS 26 proportions (track about 63 × 28 to 30, a wide capsule knob).
+    /// Switches: a capsule track filling most of a settings row (the regular one is about 80 %
+    /// of a 54 pt form row), the knob a white capsule 2 pt inside it.
     Switch {
-        mini: SwitchSize = SwitchSize::new(44.0, 20.0, 26.4, 17.0),
-        regular: SwitchSize = SwitchSize::new(63.0, 30.0, 38.0, 26.0),
-        large: SwitchSize = SwitchSize::new(72.0, 34.0, 43.5, 30.0),
+        mini: SwitchSize = SwitchSize::new(52.0, 32.0, 32.0, 28.0),
+        regular: SwitchSize = SwitchSize::new(72.0, 44.0, 44.0, 40.0),
+        large: SwitchSize = SwitchSize::new(84.0, 50.0, 51.0, 46.0),
+        /// The switch of compact forms and popovers (sheets, print, Passwords, the start page's
+        /// gear panel, the extensions popover): macOS-sized.
+        compact: SwitchSize = SwitchSize::new(44.0, 20.0, 26.4, 17.0),
         /// Growth of the knob while pressed or dragged (it turns into the clear lens).
         press_scale_x: f32 = 1.2,
         press_scale_y: f32 = 1.2,
@@ -457,7 +465,7 @@ tokens! {
 tokens! {
     /// Sliders, in iOS 26 proportions (a thick track and a large capsule knob).
     Slider {
-        track_height: f32 = 10.0,
+        track_height: f32 = 14.0,
         knob_width: f32 = 40.0,
         knob_height: f32 = 28.0,
         knob_radius: f32 = 14.0,
@@ -722,7 +730,7 @@ tokens! {
         /// Above and below the content of tall rows (pictures, subtitles), and the least room
         /// above and below any row's content (a tall custom control).
         row_padding_y: f32 = 14.0,
-        min_padding_y: f32 = 8.0,
+        min_padding_y: f32 = 5.0,
         /// Between a row's title and its subtitle, and between its controls.
         label_gap: f32 = 2.0,
         control_gap: f32 = 10.0,
@@ -859,6 +867,8 @@ tokens! {
         /// The volume capsule at the top right, and its track's thickness.
         volume_width: f32 = 184.0,
         volume_track: f32 = 4.0,
+        /// A media slider's track thickness unless the caller sets one.
+        slider_track: f32 = 10.0,
         /// The timeline capsule along the bottom: height, side padding, gap between its parts.
         bar_height: f32 = 40.0,
         bar_padding: f32 = 16.0,

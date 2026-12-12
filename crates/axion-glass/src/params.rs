@@ -125,8 +125,10 @@ pub struct GlassTokens {
     pub lens_dispersion: f32,
     /// Specular rim of the lens: lift in OKLab lightness facing the light.
     pub lens_rim: f32,
-    /// Brightening of the lens body (OKLab lightness share toward white; 0 = untouched).
+    /// Brightening of the lens body (OKLab lightness share toward white; 0 = untouched): in
+    /// the light appearance, then in the dark one (a smoky lift over dark content).
     pub lens_lift: f32,
+    pub lens_lift_dark: f32,
 }
 
 impl Default for GlassTokens {
@@ -178,9 +180,10 @@ impl Default for GlassTokens {
             lens_minify: 0.15,
             lens_band: 6.0,
             lens_refraction: 0.8,
-            lens_dispersion: 1.0,
-            lens_rim: 0.45,
-            lens_lift: 0.03,
+            lens_dispersion: 0.6,
+            lens_rim: 0.4,
+            lens_lift: 0.0,
+            lens_lift_dark: 0.12,
         }
     }
 }
@@ -247,7 +250,7 @@ pub struct GlassParams {
     /// for tests and diagnostics: the result must look the same.
     pub fast_interior: bool,
     /// The thumb lens: minification (share), rim band (px), edge displacement (share of the
-    /// band), dispersion (px), rim lift and body lift (OKLab lightness).
+    /// band), dispersion (px), rim lift and body lift (OKLab lightness, for the appearance).
     pub lens_minify: f32,
     pub lens_band: f32,
     pub lens_refraction: f32,
@@ -350,7 +353,11 @@ impl GlassParams {
             lens_refraction: tokens.lens_refraction.max(0.0),
             lens_dispersion: tokens.lens_dispersion.max(0.0) * scale,
             lens_rim: tokens.lens_rim,
-            lens_lift: tokens.lens_lift,
+            lens_lift: match appearance {
+                Appearance::Light => tokens.lens_lift,
+                Appearance::Dark => tokens.lens_lift_dark,
+            }
+            .clamp(0.0, 1.0),
         }
     }
 
