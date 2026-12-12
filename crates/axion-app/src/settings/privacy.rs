@@ -9,11 +9,11 @@
 use axion_config::{ClearRange, HttpsMode, ShieldLevel};
 use axion_i18n::{tr, tr_fmt, tr_mark, tr_n};
 use axion_kit::controls::picker::{Hue, Picture};
-use axion_kit::{Align, Icon, TextRole, Ui};
+use axion_kit::{Align, ColorRole, Icon, TextRole, Ui};
 
 use super::schema::{Ctx, Pane, PaneId, bind, custom, pictures, popup, row_link, section, switch};
 use super::site_settings::{DETAIL, shield_name};
-use super::{Msg, Outcome};
+use super::{Msg, Outcome, status};
 
 /// Drafts that hold the open sheets (present: open) and the list being typed.
 pub(super) const CLEAR_SHEET: &str = "privacy/clear-data";
@@ -218,12 +218,16 @@ fn filter_lists(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     for (i, list) in ctx.config.shields.lists.iter().enumerate() {
         let host = crate::url::display_host(list);
         let name = if host.is_empty() { list.as_str() } else { host.as_str() };
-        ui.form_row(("list", key_of(list)), name, |ui| {
-            if row_link(ui, "remove", tr("Remove")) {
-                remove = Some(i);
-            }
-        })
-        .subtitle(&shorten(list, value_width));
+        let row = ui
+            .form_row(("list", key_of(list)), name, |ui| {
+                if row_link(ui, "remove", tr("Remove")) {
+                    remove = Some(i);
+                }
+            })
+            .subtitle(&shorten(list, value_width));
+        if let Some(Some(at)) = ctx.data.filter_lists.list_times.get(i) {
+            drop(row.subtitle(&status::ago(now_secs(), *at).updated()));
+        }
     }
     if let Some(i) = remove {
         ctx.config.shields.lists.remove(i);
@@ -269,8 +273,34 @@ fn shorten(text: &str, width: f32) -> String {
     format!("{head}…{tail}")
 }
 
-fn update_lists(ui: &mut Ui<Msg>, _ctx: &mut Ctx<'_>) {
-    ui.form_action_row("update-lists", tr("Update Now")).on_click(Msg::Run(Outcome::UpdateFilterLists));
+/// The update row: what the lists' update did (or is doing) as the title, and at its end the
+/// link that starts it, or a spinner while it runs.
+fn update_lists(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let view = &ctx.data.filter_lists;
+    let (text, error) = status::filter_status_text(view, now_secs());
+    let running = matches!(view.status, axion_shields::UpdateStatus::Running);
+    let mut start = false;
+    let color = if error { ColorRole::Destructive } else { ColorRole::SecondaryLabel };
+    ui.form_row("update-lists", "", |ui| {
+        if running {
+            ui.spinner("spinner");
+        } else {
+            let label = if error { tr("Try Again") } else { tr("Update Now") };
+            start = row_link(ui, "update", label);
+        }
+    })
+    .title_colored(&text, color);
+    if start {
+        ui.send(Msg::Run(Outcome::UpdateFilterLists));
+    }
+}
+
+/// The `action_done` name of "Clear Browsing Data" having run.
+pub const CLEARED: &str = "clear-data";
+
+/// Now as unix seconds (relative times).
+pub(super) fn now_secs() -> u64 {
+    u64::try_from(crate::browser::unix_now()).unwrap_or(0)
 }
 
 /// The account has no password yet: the way to set one.
@@ -332,7 +362,12 @@ fn website_data_sheet(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) -> bool {
 // ---- Clear Browsing Data ----
 
 fn clear_data(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
-    if ui.form_action_row("clear-data", tr("Clear Browsing Data…")).clicked() {
+    let mut row = ui.form_action_row("clear-data", tr("Clear Browsing Data…"));
+    // The result, in the row itself (there are no toasts).
+    if let Some(at) = ctx.data.action_done.get(CLEARED) {
+        row = row.subtitle(&status::ago(now_secs(), *at).cleared());
+    }
+    if row.clicked() {
         open_sheet(ui, ctx, CLEAR_SHEET, String::new());
     }
     draft_sheet(ui, ctx, CLEAR_SHEET, clear_sheet);
