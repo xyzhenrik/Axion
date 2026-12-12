@@ -126,9 +126,17 @@ fn stepper_row(
     ui.row(key, |ui| {
         ui.label(title).shrink(1.0);
         ui.spacer();
-        ui.button("less").icon(Icon::Minus).enabled(can_less).on_click(ScreenMsg::Popover(Msg::Reader(less)));
+        ui.button("less")
+            .icon(Icon::Minus)
+            .enabled(can_less)
+            .tooltip(tr("Decrease"))
+            .on_click(ScreenMsg::Popover(Msg::Reader(less)));
         ui.label(&format!("{value:.0}")).secondary().shrink(0.0);
-        ui.button("more").icon(Icon::Plus).enabled(can_more).on_click(ScreenMsg::Popover(Msg::Reader(more)));
+        ui.button("more")
+            .icon(Icon::Plus)
+            .enabled(can_more)
+            .tooltip(tr("Increase"))
+            .on_click(ScreenMsg::Popover(Msg::Reader(more)));
     })
     .gap(8.0)
     .align(Align::Center);

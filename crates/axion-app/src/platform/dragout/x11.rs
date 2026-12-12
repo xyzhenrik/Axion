@@ -368,6 +368,7 @@ fn run(
         let pointer = conn.query_pointer(root)?.reply()?;
         let released = !pointer.mask.contains(KeyButMask::BUTTON1);
         if released {
+            ended.set_point(i32::from(pointer.root_x), i32::from(pointer.root_y));
             if let Some(icon) = icon.take() {
                 icon.destroy(&conn);
             }

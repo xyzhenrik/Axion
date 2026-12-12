@@ -85,6 +85,8 @@ pub(in crate::browser) mod sidebar;
 pub(crate) mod start_page;
 pub(crate) mod tab_bar;
 pub(crate) mod toolbar;
+#[cfg(test)]
+mod tooltip_lint;
 
 pub(crate) use tab_bar::Dragging;
 pub(crate) use toolbar::ToolbarUi;
@@ -280,8 +282,13 @@ pub(crate) fn area(
     width: Option<f32>,
     children: impl FnOnce(&mut Ui<Msg>),
 ) {
-    let row =
-        ui.row(key, children).at([slot.origin.x, slot.origin.y]).height(slot.size.y).align(Align::Center);
+    // A bar beside the page: its glass samples only the bar (the page is never behind it).
+    let row = ui
+        .row(key, children)
+        .at([slot.origin.x, slot.origin.y])
+        .height(slot.size.y)
+        .align(Align::Center)
+        .backdrop_clip();
     if let Some(width) = width {
         row.width(width);
     }
@@ -418,7 +425,7 @@ impl Browser {
             // The zoom back into the page ends the overview; its field and scroll settle.
             let zoomed = self.overview_after_kit();
             // The sidebar's spring moves the old layout (laid out again inside).
-            let slid = self.sidebar_after_kit();
+            let slid = self.sidebar_after_kit() | self.tab_bar_after_kit();
             let set = self.settings_after_kit() | self.passwords_after_kit();
             let handled = !messages.is_empty() || !keys.is_empty() || typed || searched || zoomed || set;
             for msg in messages {

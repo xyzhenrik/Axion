@@ -328,6 +328,7 @@ impl Browser {
                 self.show_group(private);
                 self.open_tab_at(&tab.url, index + 1, true);
             }
+            TabCommand::OpenInNewWindow => self.open_tab_in_new_window(view, private, None),
             TabCommand::Pin | TabCommand::Unpin => {
                 self.group_mut(private).set_pinned(index, command == TabCommand::Pin);
                 self.tabs_changed = true;

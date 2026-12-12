@@ -16,7 +16,8 @@
 //!    page and the old UI beneath it and keeps its blurred backdrop cached until something under
 //!    it changes: the host says what changed ([`Damage`]); a page frame re-blurs only glass that
 //!    lies over the page, never the toolbar's (the page is never behind the bar), so playback
-//!    costs the kit no blur.
+//!    costs the kit no blur. The bars' glass samples only its bar (`Builder::backdrop_clip`):
+//!    the page beside it never lightens or tints it.
 //! 3. **Over:** the `axion-ui` planes stacked above the anchors (menus, popovers, sheets, the
 //!    overview, tooltips) drawn by the old compositor on a copy of that frame
 //!    (`Compositor::draw_over`); skipped (no copy) while there are none.

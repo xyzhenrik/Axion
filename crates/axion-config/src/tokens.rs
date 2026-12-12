@@ -723,6 +723,8 @@ tokens! {
         current_wash: f32 = 0.12,
         /// The tabs' site icons.
         favicon_size: f32 = 18.0,
+        /// The row of a tab being dragged stays this faint where it was.
+        drag_placeholder_opacity: f32 = 0.35,
         /// The account row at the sidebar's bottom, and its avatar.
         account_height: f32 = 60.0,
         avatar_size: f32 = 28.0,
@@ -1074,14 +1076,17 @@ tokens! {
     /// The tab bars (Safari spec §4.3): the Separate strip under the toolbar and the Compact
     /// row's tabs. Widths are in `[layout]`.
     TabBar {
-        /// Separate: the strip's height under the toolbar, a tab cell's height in it and the
-        /// strip's inset from the window's sides.
+        /// Separate: the strip's row height under the toolbar and a tab cell's height in it.
         strip_height: f32 = 42.0,
         tab_height: f32 = 34.0,
-        inset_x: f32 = 9.0,
-        /// Separate: the strip is its own bar (Safari): a shade laid over the window colour
-        /// edge to edge (straight sRGB with alpha; light and dark scheme) and a hairline at its
-        /// top and bottom edges (`bar_border_width` pt).
+        /// Separate: the strip is a capsule (Safari) inset from the window's (or sidebar's)
+        /// sides by `strip_inset_x` and from its row's top and bottom by `strip_inset_y`.
+        strip_inset_x: f32 = 10.0,
+        strip_inset_y: f32 = 3.0,
+        /// Room between the strip's rounded ends and its first and last tab.
+        inset_x: f32 = 1.0,
+        /// Separate: the strip's shade over the window colour (straight sRGB with alpha; light
+        /// and dark scheme) and the hairline around it (`bar_border_width` pt).
         bar_fill_light: [f32; 4] = [0.0, 0.0, 0.0, 0.05],
         bar_fill_dark: [f32; 4] = [0.0, 0.0, 0.0, 0.22],
         bar_border_light: [f32; 4] = [0.0, 0.0, 0.0, 0.10],

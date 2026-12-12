@@ -47,6 +47,7 @@ use anyhow::{Context as _, Result};
 use axion_compositor::{Compositor, ImageDraw, Layer, Rect as Frame, Scene, glyphon};
 use axion_config::Config;
 use axion_engine::ViewId;
+use axion_i18n::tr;
 use axion_kit::controls::media::MediaSize;
 use axion_kit::{Icon, KeyId, PointerButton, Transition, Ui as KitUi};
 use axion_media::{Action, Command, Player};
@@ -258,13 +259,18 @@ fn build(ui: &mut KitUi<PipMsg>, v: &PipView) {
         return;
     }
     let circles = [
-        (PipControl::Close, Icon::Close, "close"),
-        (PipControl::BackToTab, Icon::PictureInPicture, "back"),
-        (PipControl::SkipBack, Icon::SkipBack, "skip-back"),
-        (PipControl::PlayPause, if v.playing { Icon::Pause } else { Icon::Play }, "play"),
-        (PipControl::SkipForward, Icon::SkipForward, "skip-forward"),
+        (PipControl::Close, Icon::Close, "close", tr("Close Picture in Picture")),
+        (PipControl::BackToTab, Icon::PictureInPicture, "back", tr("Back to Tab")),
+        (PipControl::SkipBack, Icon::SkipBack, "skip-back", tr("Skip Back")),
+        (
+            PipControl::PlayPause,
+            if v.playing { Icon::Pause } else { Icon::Play },
+            "play",
+            if v.playing { tr("Pause") } else { tr("Play") },
+        ),
+        (PipControl::SkipForward, Icon::SkipForward, "skip-forward", tr("Skip Forward")),
     ];
-    for (i, (control, icon, key)) in circles.into_iter().enumerate() {
+    for (i, (control, icon, key, tip)) in circles.into_iter().enumerate() {
         if control == PipControl::PlayPause && v.loading {
             continue;
         }
@@ -272,7 +278,10 @@ fn build(ui: &mut KitUi<PipMsg>, v: &PipView) {
         let skip = matches!(control, PipControl::SkipBack | PipControl::SkipForward);
         let transport = skip || control == PipControl::PlayPause;
         ui.row(key, |ui| {
-            let b = ui.media_button("button", icon, MediaSize::Custom(r.size.x)).on_click(send(control));
+            let b = ui
+                .media_button("button", icon, MediaSize::Custom(r.size.x))
+                .tooltip(tip)
+                .on_click(send(control));
             match (transport, skip) {
                 (true, true) => drop(b.transport().badge(&v.skip).turns(control == PipControl::SkipForward)),
                 (true, false) => drop(b.transport()),
@@ -288,7 +297,11 @@ fn build(ui: &mut KitUi<PipMsg>, v: &PipView) {
     if v.volume_open {
         let r = l.volume_open;
         ui.media_capsule("volume", |ui| {
-            ui.button("mute").icon(speaker).borderless().on_click(send(PipControl::Mute));
+            ui.button("mute")
+                .icon(speaker)
+                .borderless()
+                .tooltip(if v.silent { tr("Unmute") } else { tr("Mute") })
+                .on_click(send(PipControl::Mute));
             let mut value = v.volume;
             let before = value;
             let slider = ui.media_slider("slider", &mut value).height(side);
@@ -306,7 +319,9 @@ fn build(ui: &mut KitUi<PipMsg>, v: &PipView) {
         .transition(Transition::Fade);
     } else {
         ui.row("volume", |ui| {
-            ui.media_button("speaker", speaker, MediaSize::Custom(side)).on_click(send(PipControl::Mute));
+            ui.media_button("speaker", speaker, MediaSize::Custom(side))
+                .tooltip(if v.silent { tr("Unmute") } else { tr("Mute") })
+                .on_click(send(PipControl::Mute));
         })
         .at(at(l.volume))
         .transition(Transition::Fade);
