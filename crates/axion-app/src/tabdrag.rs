@@ -137,6 +137,42 @@ pub fn bar_target(items: &[SidebarRow], source: ViewId, group: Option<u32>, x: f
     drop_among(&others, source_index, k, |p| group.is_some() && p.group == group)
 }
 
+/// The bar's landing slot for a tab `dragged_w` wide being dragged with its left edge at
+/// `left`: how many of the other tabs (`others`: their widths in order, laid out from 0) lie
+/// before the gap it would drop into. The gap (`dragged_w` wide) sits at `prev` and moves past
+/// a neighbour only once the dragged tab's leading edge is `hysteresis` beyond that
+/// neighbour's midpoint, as the neighbour stands with the gap where it is now (macOS): so the
+/// slot does not flicker while the pointer rests near a midpoint. A fast drag crosses several.
+pub fn landing_slot(others: &[f32], dragged_w: f32, left: f32, prev: usize, hysteresis: f32) -> usize {
+    let n = others.len();
+    let before = |j: usize| others[..j].iter().sum::<f32>();
+    let mut k = prev.min(n);
+    // Each step strictly moves towards the pointer (going right needs the left edge past the
+    // midpoint the step back would test), so this ends after at most `n` steps.
+    loop {
+        if k < n && left + dragged_w > before(k) + dragged_w + others[k] / 2.0 + hysteresis {
+            k += 1;
+        } else if k > 0 && left < before(k - 1) + others[k - 1] / 2.0 - hysteresis {
+            k -= 1;
+        } else {
+            return k;
+        }
+    }
+}
+
+/// The bar target for a drop into landing slot `k` (see [`landing_slot`]) of `items` (the
+/// dragged tab among them, as in [`bar_target`]).
+pub fn bar_target_at(
+    items: &[SidebarRow],
+    source: ViewId,
+    group: Option<u32>,
+    k: usize,
+) -> (usize, Option<u32>) {
+    let source_index = items.iter().find(|r| r.view == source).map(|r| r.index);
+    let others: Vec<&SidebarRow> = items.iter().filter(|r| r.view != source).collect();
+    drop_among(&others, source_index, k.min(others.len()), |p| group.is_some() && p.group == group)
+}
+
 impl TabDrag {
     /// Builds the ghost's plane (call last, so it lies above the chrome).
     pub fn build(ui: &mut Ui) -> Self {
@@ -412,5 +448,56 @@ mod tests {
         assert_eq!(bar_target(&items, ViewId(1), Some(5), 260.0), (2, Some(5)));
         // An ungrouped tab behind the group stays out.
         assert_eq!(bar_target(&items, ViewId(0), None, 300.0), (2, None));
+    }
+
+    /// Five 100 pt tabs, the second (slot 1) dragged: the gap moves on only past a
+    /// neighbour's midpoint plus the hysteresis, and back only that far before it.
+    #[test]
+    fn landing_slot_moves_past_midpoints_with_hysteresis() {
+        let others = [100.0; 4];
+        let h = 6.0;
+        // At rest in its own gap.
+        assert_eq!(landing_slot(&others, 100.0, 100.0, 1, h), 1);
+        // The right neighbour (others[1]) stands at 200..300, midpoint 250: the right edge
+        // must pass 256.
+        assert_eq!(landing_slot(&others, 100.0, 155.0, 1, h), 1, "short of the midpoint + h");
+        assert_eq!(landing_slot(&others, 100.0, 157.0, 1, h), 2, "past it");
+        // In slot 2 that neighbour moved to 100..200 (midpoint 150): the left edge must go
+        // below 144 to come back, so the region in between keeps either slot.
+        for left in [145.0, 150.0, 155.0] {
+            assert_eq!(landing_slot(&others, 100.0, left, 2, h), 2, "{left} stays in 2");
+            assert_eq!(landing_slot(&others, 100.0, left, 1, h), 1, "{left} stays in 1");
+        }
+        assert_eq!(landing_slot(&others, 100.0, 143.0, 2, h), 1, "back");
+        // A fast drag crosses several at once, and the ends hold.
+        assert_eq!(landing_slot(&others, 100.0, 390.0, 0, h), 4);
+        assert_eq!(landing_slot(&others, 100.0, 900.0, 1, h), 4);
+        assert_eq!(landing_slot(&others, 100.0, -300.0, 4, h), 0);
+        assert_eq!(landing_slot(&[], 100.0, 50.0, 3, h), 0);
+    }
+
+    /// Mixed widths (pinned squares first): the gap is the dragged tab's own width.
+    #[test]
+    fn landing_slot_with_pinned_squares() {
+        // Two 30 pt pinned tabs, then two 200 pt tabs; a 200 pt tab dragged from slot 2.
+        let others = [30.0, 30.0, 200.0, 200.0];
+        assert_eq!(landing_slot(&others, 200.0, 60.0, 2, 0.0), 2);
+        // Into the pinned zone: past the second pinned tab's midpoint (45) with the left edge.
+        assert_eq!(landing_slot(&others, 200.0, 46.0, 2, 0.0), 2);
+        assert_eq!(landing_slot(&others, 200.0, 44.0, 2, 0.0), 1);
+        // Right: the right edge past the next tab's midpoint (60 + 200 + 100).
+        assert_eq!(landing_slot(&others, 200.0, 161.0, 2, 0.0), 3);
+    }
+
+    /// The landing slot maps to the index the tab ends up at (its own slot leaves it there).
+    #[test]
+    fn landing_slots_map_to_final_indices() {
+        let items = bar([None; 4]);
+        for k in 0..=3 {
+            assert_eq!(bar_target_at(&items, ViewId(1), None, k).0, k, "slot {k}");
+        }
+        assert_eq!(bar_target_at(&items, ViewId(1), None, 9).0, 3, "clamped to the end");
+        let items = bar([None, Some(5), Some(5), None]);
+        assert_eq!(bar_target_at(&items, ViewId(3), None, 2), (2, Some(5)));
     }
 }

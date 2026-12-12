@@ -8566,6 +8566,18 @@ impl Browser {
         while queue.front().is_some_and(|c| c.after <= elapsed) {
             due.extend(queue.pop_front());
         }
+        // Drags in the chrome go through the window's own pointer handling.
+        let (chrome, due): (Vec<_>, Vec<_>) = due.into_iter().partition(|c| c.chrome.is_some());
+        for step in chrome {
+            self.pointer_moved(Vec2::new(step.x, step.y));
+            let state = match step.chrome {
+                Some(click_probe::Chrome::Press) => ElementState::Pressed,
+                Some(click_probe::Chrome::Release) => ElementState::Released,
+                _ => continue,
+            };
+            tracing::info!(x = step.x, y = step.y, ?state, "chrome drag probe");
+            self.mouse_button(state, winit::event::MouseButton::Left);
+        }
         let Some(view) = self.active_view() else { return };
         for click in due {
             if let Some(letter) = click.ctrl {

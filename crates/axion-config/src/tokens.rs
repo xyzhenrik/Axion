@@ -212,6 +212,9 @@ tokens! {
         sheet_dim: f32 = 0.20,
         overview: SpringToken = SpringToken::new(0.45, 0.05),
         layout: SpringToken = SpringToken::new(0.5, 0.0),
+        /// Items making room for a dragged one and settling after the drop (tabs): fast, no
+        /// overshoot.
+        reorder: SpringToken = SpringToken::new(0.28, 0.0),
         tooltip: TooltipTiming = TooltipTiming::default(),
         bounce_click: SpringToken = SpringToken::new(0.30, 0.35),
         bounce_click_scale: f32 = 1.04,
@@ -980,10 +983,18 @@ tokens! {
     /// row's tabs. Widths are in `[layout]`.
     TabBar {
         /// Separate: the strip's height under the toolbar, a tab cell's height in it and the
-        /// strip's inset from the window's sides. The strip has no track: it is the plain window.
+        /// strip's inset from the window's sides.
         strip_height: f32 = 42.0,
         tab_height: f32 = 34.0,
         inset_x: f32 = 9.0,
+        /// Separate: the strip is its own bar (Safari): a shade laid over the window colour
+        /// edge to edge (straight sRGB with alpha; light and dark scheme) and a hairline at its
+        /// top and bottom edges (`bar_border_width` pt).
+        bar_fill_light: [f32; 4] = [0.0, 0.0, 0.0, 0.05],
+        bar_fill_dark: [f32; 4] = [0.0, 0.0, 0.0, 0.22],
+        bar_border_light: [f32; 4] = [0.0, 0.0, 0.0, 0.10],
+        bar_border_dark: [f32; 4] = [0.0, 0.0, 0.0, 0.55],
+        bar_border_width: f32 = 0.5,
         /// The selected tab's glass pill: its inset from its cell's edges.
         pill_inset: f32 = 3.0,
         /// Compact: the gap between tabs (cells are `layout.capsule_height` tall).
@@ -1005,6 +1016,10 @@ tokens! {
         group_marker_share: f32 = 0.6,
         /// Scrolling the overflowing strip with a vertical wheel: pt per wheel pt.
         wheel_factor: f32 = 1.0,
+        /// Dragging a tab: its landing place moves past a neighbour once the dragged tab's
+        /// leading edge is this far (pt) beyond the neighbour's midpoint, and back only as far
+        /// before it (no flicker at the midpoint).
+        drag_hysteresis: f32 = 6.0,
     }
 }
 
