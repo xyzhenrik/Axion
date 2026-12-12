@@ -279,11 +279,12 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
         .height(body.size.y);
     }
     if let Some(slot) = s.account_slot {
-        ui.row("sidebar-account", |ui| account(ui, &s.account))
+        // A column, so the row spans the sidebar like the others (its hover fill too).
+        ui.column("sidebar-account", |ui| account(ui, &s.account))
             .at([slot.origin.x, slot.origin.y])
             .width(slot.size.x)
             .height(slot.size.y)
-            .align(Align::Center);
+            .justify(axion_kit::Justify::Center);
     }
 }
 
@@ -292,8 +293,11 @@ fn header_row(ui: &mut Ui<ScreenMsg>, s: &State, header: Frame, window: &WindowV
     let inset = ui.theme().theme.controls.sidebar.selection_inset;
     ui.row("sidebar", |ui| {
         if s.lights {
-            if s.lights_lead > 0.0 {
-                ui.element("lights-lead").width(s.lights_lead).height(0.0);
+            // The row's gap follows the lead: it is part of the room before the buttons, so
+            // they sit where the toolbar has them with the sidebar closed.
+            let lead = s.lights_lead - gap;
+            if lead > 0.0 {
+                ui.element("lights-lead").width(lead).height(0.0);
             }
             window_buttons(ui, window);
         }
@@ -332,14 +336,14 @@ fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
                 .lead(Lead::Glyph(Icon::Hand, hues.purple))
                 .count(Some(s.tabs.len()))
                 .current(true);
-            set_row(ui, ("private", 0), spec);
+            set_row(ui, ("private", 0), spec, width);
             tabs(ui, &s.tabs);
         });
     } else {
         ui.sidebar_section("tabs", |ui| {
             if let Some(set) = s.sets.first() {
                 let spec = SetSpec::new(&set.name).lead(Lead::Tinted(Icon::TabOverview)).current(set.current);
-                let r = set_row(ui, ("set", 0), spec);
+                let r = set_row(ui, ("set", 0), spec, width);
                 set_clicks(ui, r, None);
                 if set.expanded {
                     tabs(ui, &set.tabs);
@@ -355,7 +359,7 @@ fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
                         .lead(Lead::Tinted(Icon::TabGroup))
                         .current(set.current)
                         .fold(set.id.map(|id| (id, set.expanded)));
-                    let r = set_row(ui, key, spec);
+                    let r = set_row(ui, key, spec, width);
                     set_clicks(ui, r, set.id);
                     if set.expanded {
                         tabs(ui, &set.tabs);
@@ -367,7 +371,7 @@ fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
                         .lead(Lead::Glyph(Icon::Hand, hues.purple))
                         .count(Some(count))
                         .current(s.private_shown);
-                    let r = set_row(ui, ("private", 0), spec);
+                    let r = set_row(ui, ("private", 0), spec, width);
                     if r.clicked() {
                         ui.send(ScreenMsg::Sidebar(Msg::TogglePrivate));
                     }
@@ -466,21 +470,31 @@ impl<'a> SetSpec<'a> {
     }
 }
 
-/// A set's row: its glyph, name (accent while shown) and its tab count or fold chevron.
-fn set_row(ui: &mut Ui<ScreenMsg>, key: (&'static str, u64), set: SetSpec<'_>) -> axion_kit::Response {
+/// A set's row: its glyph, name (accent while shown) and its tab count or fold chevron; a
+/// long name ends in "…" within the row (`width` pt) and shows whole in a tooltip.
+fn set_row(
+    ui: &mut Ui<ScreenMsg>,
+    key: (&'static str, u64),
+    set: SetSpec<'_>,
+    width: f32,
+) -> axion_kit::Response {
     let id = ui.parent_key().child(&key);
     let hovered = ui.state(id).is_some_and(|st| st.is_hovered());
+    let fold = set.fold.filter(|_| hovered);
+    let badge = set.count.map(|n| n.to_string());
+    let room = label_room(ui, width, 0.0, usize::from(fold.is_some()), badge.as_deref());
+    let cut = ui.measure_text(set.name, TextRole::Chrome, set.current, None)[0] > room;
     let spec = RowSpec {
         lead: set.lead,
         label: set.name,
         indent: 0.0,
         selected: false,
         emphasized: set.current,
-        badge: set.count.map(|n| n.to_string()),
-        tooltip: false,
+        badge,
+        tooltip: cut,
         accent: set.current,
+        room: Some(room),
     };
-    let fold = set.fold.filter(|_| hovered);
     row_with(ui, key, spec, None, |ui| {
         if let Some((group, open)) = fold {
             let (icon, tip) = if open {
@@ -491,6 +505,17 @@ fn set_row(ui: &mut Ui<ScreenMsg>, key: (&'static str, u64), set: SetSpec<'_>) -
             glyph_button(ui, "fold", icon, tip, Msg::ToggleFold(group));
         }
     })
+}
+
+/// The room (pt) a row `width` wide leaves its label: less the highlight's inset and padding,
+/// the indent (and the gap after it), the lead glyph, `trailing` glyphs and the badge, each
+/// with the gap before it.
+fn label_room(ui: &mut Ui<ScreenMsg>, width: f32, indent: f32, trailing: usize, badge: Option<&str>) -> f32 {
+    let t = ui.theme().theme.controls.sidebar.clone();
+    let indent = if indent > 0.0 { indent + t.icon_gap } else { 0.0 };
+    let badge = badge.map_or(0.0, |b| ui.measure_text(b, TextRole::Chrome, false, None)[0] + t.icon_gap);
+    let glyphs = (1 + trailing) as f32 * (t.icon_tile_size + t.icon_gap);
+    (width - 2.0 * (t.selection_inset + t.item_padding) - indent - glyphs - badge).max(0.0)
 }
 
 /// A Saved row.
@@ -508,7 +533,17 @@ fn item_row(
     row(
         ui,
         key,
-        RowSpec { lead, label, indent, selected, emphasized, badge: None, tooltip: false, accent: false },
+        RowSpec {
+            lead,
+            label,
+            indent,
+            selected,
+            emphasized,
+            badge: None,
+            tooltip: false,
+            accent: false,
+            room: None,
+        },
     )
 }
 
@@ -519,10 +554,7 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, audio: bool, width: f32) {
     let tokens = ui.theme().theme.controls.sidebar.clone();
     let speaker = audio && (tab.playing || tab.muted) && tab.live;
     let trailing_icons = usize::from(tab.pinned) + usize::from(speaker);
-    let room = width
-        - 2.0 * (tokens.selection_inset + tokens.item_padding)
-        - tokens.child_indent
-        - (1 + trailing_icons) as f32 * (tokens.icon_tile_size + tokens.icon_gap);
+    let room = label_room(ui, width, tokens.child_indent, trailing_icons, None);
     let cut = ui.measure_text(&tab.title, TextRole::Chrome, tab.active, None)[0] > room;
     let key = ("tab", tab.view.0 as u64);
     let id = ui.parent_key().child(&key);
@@ -537,6 +569,7 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, audio: bool, width: f32) {
         badge: None,
         tooltip: cut,
         accent: false,
+        room: Some(room),
     };
     let trailing = |ui: &mut Ui<ScreenMsg>| {
         if tab.pinned {
@@ -573,6 +606,8 @@ struct RowSpec<'a> {
     tooltip: bool,
     /// The shown set's row: accent glyph and text, a faint accent wash.
     accent: bool,
+    /// The label's room (pt): a longer one is cut with "…" (`None`: clipped at the row's end).
+    room: Option<f32>,
 }
 
 fn row(ui: &mut Ui<ScreenMsg>, key: (&'static str, u64), spec: RowSpec<'_>) -> axion_kit::Response {
@@ -601,8 +636,11 @@ fn row_with(
         None
     };
     let side = tokens.icon_tile_size;
-    let label = spec.label.to_owned();
-    let tooltip = spec.tooltip.then(|| label.clone());
+    let label = match spec.room {
+        Some(room) => super::tab_bar::ellipsized(ui, spec.label, TextRole::Chrome, spec.emphasized, room),
+        None => spec.label.to_owned(),
+    };
+    let tooltip = spec.tooltip.then(|| spec.label.to_owned());
     let row = ui
         .row(key, |ui| {
             let mut cell = ui.row("cell", |ui| {
@@ -621,8 +659,14 @@ fn row_with(
                     (None, Lead::Site(Some(image))) => {
                         let size = tokens.favicon_size;
                         let radius = ui.theme().theme.controls.tab_bar.favicon_radius;
-                        let mut b =
-                            ui.element("icon").width(side).shrink(0.0).height(side).align(Align::Center);
+                        // The site icon centred in the glyph column (both ways).
+                        let mut b = ui
+                            .element("icon")
+                            .width(side)
+                            .shrink(0.0)
+                            .height(side)
+                            .align(Align::Center)
+                            .justify(axion_kit::Justify::Center);
                         let node = b.node();
                         b.ui().with_parent(node, |ui| {
                             let mut img =
@@ -662,7 +706,7 @@ fn row_with(
             cell.grow(1.0)
                 .shrink(1.0)
                 .min_width(0.0)
-                .height(tokens.selection_height.min(height))
+                .height((tokens.selection_height.min(height) - tokens.row_gap).max(0.0))
                 .padding_x(tokens.item_padding)
                 .gap(tokens.icon_gap)
                 .align(Align::Center)
@@ -733,6 +777,7 @@ fn account(ui: &mut Ui<ScreenMsg>, a: &AccountRow) {
         badge: None,
         tooltip: false,
         accent: false,
+        room: None,
     };
     let r = row_with(ui, ("row", 0), spec, None, |ui| glyph(ui, "chevron", Icon::CaretUpDown, None));
     if r.clicked() {
@@ -962,12 +1007,103 @@ mod tests {
         ui
     }
 
+    fn rect(ui: &Ui<ScreenMsg>, path: &str) -> axion_kit::Rect {
+        ui.rect_of(Ui::<ScreenMsg>::key_for(path)).unwrap_or_else(|| panic!("{path} laid out"))
+    }
+
+    /// The rows' highlight cells (path, rect) in the body, top to bottom.
+    fn cells(ui: &Ui<ScreenMsg>) -> Vec<(String, axion_kit::Rect)> {
+        let mut cells: Vec<_> = ui
+            .key_paths()
+            .into_iter()
+            .filter(|p| p.starts_with("sidebar-body/") && p.ends_with("/cell"))
+            .map(|p| {
+                let r = rect(ui, &p);
+                (p, r)
+            })
+            .collect();
+        cells.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+        cells
+    }
+
+    /// Every row's highlight is inset equally from both sides of the sidebar, as tall as the
+    /// others, a row pitch apart with a gap between neighbouring fills; the glyph columns of
+    /// set, tab and Saved rows line up (tabs one indent in), under the section headers' text.
     #[test]
-    fn dump() {
-        let ui = build(&state(272.0, 1, 1), Scheme::Dark);
-        for p in ui.key_paths() {
-            let r = ui.rect_of(Ui::<ScreenMsg>::key_for(&p));
-            eprintln!("{p}: {r:?}");
+    fn rows_are_inset_equally_and_line_up() {
+        let t = Config::default().controls.sidebar;
+        for (width, tabs, groups) in [(272.0, 1, 0), (272.0, 12, 2), (240.0, 3, 1), (320.0, 1, 3)] {
+            for scheme in [Scheme::Dark, Scheme::Light] {
+                let ui = build(&state(width, tabs, groups), scheme);
+                let case = format!("{width} pt, {tabs} tabs, {groups} groups, {scheme:?}");
+                let cells = cells(&ui);
+                assert!(cells.len() > tabs + 6, "{case}: {}", cells.len());
+                for (path, c) in &cells {
+                    assert_eq!(c.x, t.selection_inset, "{case}: {path} left inset");
+                    assert_eq!(width - (c.x + c.w), t.selection_inset, "{case}: {path} right inset");
+                    assert_eq!(c.h, t.selection_height - t.row_gap, "{case}: {path} height");
+                }
+                for pair in cells.windows(2) {
+                    let ((a, ra), (b, rb)) = (&pair[0], &pair[1]);
+                    let gap = rb.y - (ra.y + ra.h);
+                    assert!(gap >= t.row_gap - 0.01, "{case}: {a} and {b} touch ({gap})");
+                }
+                let set_icon = rect(&ui, "sidebar-body/list/viewport/content/tabs/set-0/cell/icon");
+                for (path, _) in &cells {
+                    let icon = rect(&ui, &format!("{path}/icon"));
+                    let indent = if path.contains("/tab-") { t.child_indent + t.icon_gap } else { 0.0 };
+                    assert_eq!(icon.x, set_icon.x + indent, "{case}: {path} icon column");
+                    let text = rect(&ui, &format!("{path}/text"));
+                    assert_eq!(text.x, icon.x + icon.w + t.icon_gap, "{case}: {path} text column");
+                    assert!(text.x + text.w <= width - t.selection_inset, "{case}: {path} text inside");
+                }
+                let header = rect(&ui, "sidebar-body/list/viewport/content/saved/header/label#1");
+                assert_eq!(header.x, set_icon.x, "{case}: section headers over the glyph column");
+            }
         }
+    }
+
+    /// The window buttons sit where the toolbar has them with the sidebar closed
+    /// (`layout.traffic_light_center_x`); the header's buttons end at the rows' inset.
+    #[test]
+    fn header_keeps_the_window_buttons_in_place() {
+        let config = Config::default();
+        let l = &config.layout;
+        let ui = build(&state(272.0, 1, 0), Scheme::Dark);
+        let lights = rect(&ui, "sidebar/lights");
+        assert_eq!(lights.x, l.traffic_light_center_x - l.traffic_light_size / 2.0);
+        assert_eq!(lights.y + lights.h / 2.0, l.traffic_light_center_y);
+        let toggle = rect(&ui, "sidebar/toggle");
+        assert_eq!(272.0 - (toggle.x + toggle.w), config.controls.sidebar.selection_inset);
+        assert_eq!(toggle.y + toggle.h / 2.0, 30.0, "centred in the header");
+    }
+
+    /// The account row spans the sidebar like the other rows.
+    #[test]
+    fn account_row_spans_the_sidebar() {
+        let t = Config::default().controls.sidebar;
+        let ui = build(&state(272.0, 1, 0), Scheme::Light);
+        let cell = rect(&ui, "sidebar-account/row-0/cell");
+        assert_eq!((cell.x, cell.w), (t.selection_inset, 272.0 - 2.0 * t.selection_inset));
+        let slot = rect(&ui, "sidebar-account");
+        assert_eq!(cell.y + cell.h / 2.0, slot.y + slot.h / 2.0, "centred in its slot");
+    }
+
+    /// Site icons are centred in the glyph column; long titles end in "…" inside the row.
+    #[test]
+    fn site_icons_centre_and_long_titles_are_cut() {
+        let mut s = state(272.0, 2, 0);
+        let long = "A very long page title that never fits into the sidebar row at all";
+        s.sets[0].tabs[0].icon = Some(7);
+        s.sets[0].tabs[1].title = long.into();
+        let ui = build(&s, Scheme::Dark);
+        let tabs = "sidebar-body/list/viewport/content/tabs";
+        let tile = rect(&ui, &format!("{tabs}/tab-1/cell/icon"));
+        let image = rect(&ui, &format!("{tabs}/tab-1/cell/icon/image"));
+        assert_eq!(image.center(), tile.center());
+        let text = rect(&ui, &format!("{tabs}/tab-2/cell/text"));
+        let label = rect(&ui, &format!("{tabs}/tab-2/cell/text/label#1"));
+        assert!(label.w <= text.w + 0.5, "the cut title fits: {label:?} in {text:?}");
+        assert!(label.w > text.w - 20.0, "and uses the room: {label:?} in {text:?}");
     }
 }

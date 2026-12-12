@@ -456,9 +456,16 @@ fn tab_widget(
     // close button takes the icon's place (Safari), so titles stay readable in a full bar.
     let labelled = titles && !tab.pinned;
     let roomy = labelled && {
-        let title_w = ui_ref.measure_text(&tab.title, axion_kit::TextRole::Chrome, tab.active, None)[0];
+        // Selected and other tabs share the weight (Safari), so the title measures plain.
+        let title_w = ui_ref.measure_text(&tab.title, axion_kit::TextRole::Chrome, false, None)[0];
         t.favicon_size + t.favicon_gap + title_w <= face_w - 2.0 * (t.padding_x + t.close_size)
     };
+    // The title's room when it is not roomy: the face less its padding, the icon, the
+    // recording dot and the speaker's room.
+    let recording_w = if tab.recording.is_some() { t.favicon_gap + 0.5 * t.favicon_size } else { 0.0 };
+    let speaker_w = if tab.audio.is_some() { t.close_size } else { 0.0 };
+    let title_room =
+        (face_w - 2.0 * t.padding_x - speaker_w - t.favicon_size - t.favicon_gap - recording_w).max(0.0);
     let in_icon_place = closable && !roomy;
     let b = b.children(|ui| {
         if separator {
@@ -532,7 +539,7 @@ fn tab_widget(
                     .clip()
                     .horizontal()
                     .align(axion_kit::Align::Center)
-                    .children(|ui| title(ui, &tab.title));
+                    .children(|ui| title(ui, &tab.title, title_room, false));
             }
             if let Some(color) = tab.recording.filter(|_| !tab.pinned) {
                 ui.element("rec-gap").width(t.favicon_gap).height(0.0).shrink(0.0);
@@ -605,9 +612,39 @@ fn tab_events(
     let _ = s;
 }
 
-/// A tab's title at its natural width (its box clips it).
-fn title(ui: &mut Ui<ScreenMsg>, text: &str) {
-    ui.label(text).text_role(axion_kit::TextRole::Chrome).shrink(0.0);
+/// A tab's title, cut with an ellipsis to `room` pt (its box clips what is left over).
+fn title(ui: &mut Ui<ScreenMsg>, text: &str, room: f32, emphasized: bool) {
+    let text = ellipsized(ui, text, axion_kit::TextRole::Chrome, emphasized, room);
+    ui.label(&text).text_role(axion_kit::TextRole::Chrome).shrink(0.0);
+}
+
+/// `text` as it fits one line `room` pt wide: whole, or cut at a character with "…" after it
+/// (Safari's tail truncation; the kit's labels only clip).
+pub(crate) fn ellipsized<M>(
+    ui: &mut Ui<M>,
+    text: &str,
+    role: axion_kit::TextRole,
+    emphasized: bool,
+    room: f32,
+) -> String {
+    const ELLIPSIS: char = '…';
+    let fits = |ui: &mut Ui<M>, s: &str| ui.measure_text(s, role, emphasized, None)[0] <= room + 0.5;
+    if fits(ui, text) {
+        return text.to_owned();
+    }
+    let cuts: Vec<usize> = text.char_indices().map(|(i, _)| i).skip(1).collect();
+    let cut_at = |n: usize| format!("{}{ELLIPSIS}", text[..cuts[n]].trim_end());
+    // The longest prefix that fits with the ellipsis (binary search over the cut points).
+    let (mut lo, mut hi) = (0usize, cuts.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if fits(ui, &cut_at(mid - 1)) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    if lo == 0 { ELLIPSIS.to_string() } else { cut_at(lo - 1) }
 }
 
 /// The hover close button at a tab's left edge, `left` pt in.

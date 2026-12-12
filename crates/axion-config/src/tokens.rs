@@ -639,6 +639,10 @@ tokens! {
         padding_top: f32 = 9.0,
         /// The browser sidebar (Safari): how far a set's tabs are indented under its row.
         child_indent: f32 = 10.0,
+        /// The browser sidebar: room between the highlights of neighbouring rows (the shown
+        /// set's wash and its selected tab's grey never touch); the row pitch stays
+        /// `selection_height`.
+        row_gap: f32 = 4.0,
         /// The faint accent wash behind the shown tab group's row (opacity of the accent).
         current_wash: f32 = 0.12,
         /// The tabs' site icons.
