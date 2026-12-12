@@ -381,8 +381,14 @@ impl InputState {
         if let Some(drag) = &mut events.drag {
             drag.released = true;
         } else if press.drag_sense {
-            events.drag =
-                Some(Drag { start: press.start, pos: press.last, released: true, ..Drag::default() });
+            // A release without a move in its frame still ends a drag that was on.
+            events.drag = Some(Drag {
+                start: press.start,
+                pos: press.last,
+                released: true,
+                active: press.dragging,
+                ..Drag::default()
+            });
         }
         if click {
             events.clicks = events.clicks.saturating_add(1);

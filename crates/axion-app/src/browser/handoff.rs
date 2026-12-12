@@ -97,6 +97,14 @@ impl Browser {
         Some(path)
     }
 
+    /// The outer top-left (physical px) of the window for a tab torn off from `start` to `to`
+    /// (window pt): this window's place moved by the drag, where the display server tells
+    /// windows where they are (not on Wayland: the new window goes where the system puts it).
+    pub(in crate::browser) fn torn_off_place(&self, start: Vec2, to: Vec2) -> Option<(i32, i32)> {
+        let origin = self.window.outer_position().ok()?;
+        Some(crate::tabdrag::torn_off_origin((origin.x, origin.y), start, to, self.scale()))
+    }
+
     /// Notes where the tab being handed off was pressed (window, logical px), so the new
     /// window opens where the drag lets go (where the display server tells).
     pub(super) fn set_handoff_grab(&mut self, grab: Vec2) {
@@ -130,7 +138,8 @@ impl Browser {
             }
             // The back/forward list, scroll position and cookies arrive a moment later.
             let wait = Duration::from_millis(u64::from(self.config.tabs.new_window_state_wait_ms));
-            self.handoff_aid_at = Some((Instant::now() + wait, crate::platform::dragout::Outcome::NotAccepted));
+            self.handoff_aid_at =
+                Some((Instant::now() + wait, crate::platform::dragout::Outcome::NotAccepted));
             tracing::info!(?view, ?place, "open tab in new window: handing it off");
             return;
         }
@@ -138,7 +147,8 @@ impl Browser {
             tracing::info!("open tab in new window: private hand-off is off, the tab stays");
             return;
         }
-        let mut args = crate::instance::new_window_args(&self.account_id, self.new_window_size(), &[tab.url.clone()]);
+        let mut args =
+            crate::instance::new_window_args(&self.account_id, self.new_window_size(), &[tab.url.clone()]);
         if let Some((x, y)) = place {
             args.insert(1, format!("--position={x},{y}"));
         }

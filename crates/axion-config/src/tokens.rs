@@ -705,6 +705,8 @@ tokens! {
         current_wash: f32 = 0.12,
         /// The tabs' site icons.
         favicon_size: f32 = 18.0,
+        /// The row of a tab being dragged stays this faint where it was.
+        drag_placeholder_opacity: f32 = 0.35,
         /// The account row at the sidebar's bottom, and its avatar.
         account_height: f32 = 60.0,
         avatar_size: f32 = 28.0,

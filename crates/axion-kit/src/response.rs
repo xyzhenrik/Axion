@@ -363,6 +363,12 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
         self
     }
 
+    /// Draws the widget and its content at `opacity` (0 to 1) of their own.
+    pub fn opacity(self, opacity: f32) -> Self {
+        self.ui.node_mut(self.node).opacity = opacity.clamp(0.0, 1.0);
+        self
+    }
+
     /// Makes this a dismissable layer without a message (check [`Response::dismissed`]).
     pub fn dismissable(self) -> Self {
         self.ui.node_mut(self.node).dismissable = true;

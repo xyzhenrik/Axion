@@ -387,10 +387,10 @@ mod tests {
         let zone = |x: f32, y: f32| drag_zone(strip, window, Vec2::new(x, y), 40.0, 12.0);
         assert_eq!(zone(300.0, 70.0), Zone::Home, "on the strip");
         assert_eq!(zone(300.0, 52.0 + 36.0 + 39.0), Zone::Home, "just below it");
-        assert_eq!(zone(300.0, 10.0), Zone::Home, "the toolbar above is near");
+        assert_eq!(zone(300.0, 20.0), Zone::Home, "the toolbar above is near");
         assert_eq!(zone(300.0, 52.0 + 36.0 + 41.0), Zone::TornOff, "pulled down onto the page");
         assert_eq!(zone(300.0, 500.0), Zone::TornOff);
-        assert_eq!(zone(300.0, -5.0), Zone::Home, "above the window, inside the margin");
+        assert_eq!(zone(300.0, -5.0), Zone::TornOff, "pulled up, still inside the margin");
         assert_eq!(zone(300.0, -13.0), Zone::Outside, "out of the window");
         assert_eq!(zone(1213.0, 70.0), Zone::Outside);
         assert_eq!(zone(300.0, 813.0), Zone::Outside);

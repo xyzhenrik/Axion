@@ -58,6 +58,17 @@ pub(crate) enum Msg {
     ToggleFold(Fold),
     CloseTab(ViewId),
     MuteTab(ViewId),
+    /// A tab of the shown set is dragged: `start` and `pos` the pointer's press and place,
+    /// `origin` the row's top-left (window pt), `index` its drop place among the set's other
+    /// tabs.
+    DragTab {
+        view: ViewId,
+        start: [f32; 2],
+        pos: [f32; 2],
+        origin: [f32; 2],
+        index: usize,
+        released: bool,
+    },
     /// A right click on a tab's row (its rectangle, logical px).
     TabMenu(ViewId, Frame),
     /// A right click on a set's row: `None` "N Tabs", else a group's.
@@ -65,6 +76,20 @@ pub(crate) enum Msg {
     NewGroup,
     /// One of the Saved rows, the account row: what the old chrome's button did.
     Entry(ChromeAction),
+}
+
+/// A tab of the list being dragged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Dragging {
+    pub view: ViewId,
+    /// Where the pointer was pressed and is now (window pt).
+    pub start: [f32; 2],
+    pub pos: [f32; 2],
+    /// The pointer's place on the row when the drag began (pt from its top-left).
+    pub grab: [f32; 2],
+    /// Pulled off the sidebar (`tabs.tear_off_distance`): let go, it opens in a window of its
+    /// own.
+    pub torn: bool,
 }
 
 /// A tab set whose list can be folded.
@@ -154,6 +179,9 @@ pub(crate) struct State {
     pub audio_indicator: bool,
     pub saved: Option<Saved>,
     pub account: AccountRow,
+    /// A tab of the shown set being dragged: it floats at the pointer, its row stays as a
+    /// faint placeholder.
+    pub drag: Option<Dragging>,
 }
 
 /// The account row's look.
@@ -249,6 +277,7 @@ pub(crate) fn state(b: &Browser) -> State {
         }
     };
     s.account = account_row(b.chrome.account_look());
+    s.drag = b.sidebar_drag;
     s
 }
 
@@ -317,6 +346,11 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
         .width(body.size.x)
         .height(body.size.y);
     }
+    if let (Some(d), Some(body)) = (s.drag, s.body)
+        && let Some(tab) = s.tabs.iter().find(|t| t.view == d.view)
+    {
+        lifted_row(ui, tab, [d.pos[0] - d.grab[0], d.pos[1] - d.grab[1]], body.size.x);
+    }
     if let Some(slot) = s.account_slot {
         // A column, so the row spans the sidebar like the others (its hover fill too).
         ui.column("sidebar-account", |ui| account(ui, &s.account))
@@ -365,7 +399,7 @@ fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
     let width = s.body.map_or(0.0, |b| b.size.x);
     let tabs = |ui: &mut Ui<ScreenMsg>, rows: &[TabRow]| {
         for tab in rows {
-            tab_row(ui, tab, s.audio_indicator, width);
+            tab_row(ui, tab, s, width);
         }
     };
     if s.private_window {
@@ -604,9 +638,9 @@ fn item_row(
 /// A tab of the shown set: indented under its set's row, the active one selected (grey, Safari),
 /// a close button at the left on hover (in the site icon's place), a speaker while it plays
 /// or is muted; the whole title in a tooltip when the row (`width` pt) cuts it.
-fn tab_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, audio: bool, width: f32) {
+fn tab_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, s: &State, width: f32) {
     let tokens = ui.theme().theme.controls.sidebar.clone();
-    let speaker = audio && (tab.playing || tab.muted) && tab.live;
+    let speaker = s.audio_indicator && (tab.playing || tab.muted) && tab.live;
     let trailing_icons = usize::from(tab.pinned) + usize::from(speaker);
     let room = label_room(ui, width, tokens.child_indent, trailing_icons, None);
     let cut = ui.measure_text(&tab.title, TextRole::Chrome, tab.active, None)[0] > room;
@@ -635,9 +669,29 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, audio: bool, width: f32) {
             glyph_button(ui, "speaker", icon, tip, Msg::MuteTab(view));
         }
     };
-    let close = (hovered && tab.live).then_some(Msg::CloseTab(view));
-    let r = row_with(ui, key, spec, close, trailing);
-    if r.clicked() {
+    let dragged = s.drag.is_some_and(|d| d.view == view);
+    let close = (hovered && tab.live && !dragged).then_some(Msg::CloseTab(view));
+    let parent = ui.parent_key();
+    let r = row_with_sense(
+        ui,
+        key,
+        spec,
+        close,
+        trailing,
+        if tab.live { Sense::DRAG } else { Sense::CLICK },
+        dragged,
+    );
+    if let Some(d) = r.drag().filter(|d| d.active) {
+        let index = drop_index(ui, s, parent, view, d.pos[1]);
+        ui.send(ScreenMsg::Sidebar(Msg::DragTab {
+            view,
+            start: d.start,
+            pos: d.pos,
+            origin: [r.rect.x, r.rect.y],
+            index,
+            released: d.released,
+        }));
+    } else if r.clicked() {
         let msg = match (tab.live, tab.private) {
             (true, _) => Msg::SelectTab(view),
             (false, true) => Msg::SelectPrivateTab(view),
@@ -648,6 +702,64 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, audio: bool, width: f32) {
     if tab.live && r.context_click().is_some() {
         ui.send(ScreenMsg::Sidebar(Msg::TabMenu(view, frame(r.rect))));
     }
+    // A middle click closes the tab, as in the tab bar.
+    if tab.live && r.middle_click().is_some() {
+        ui.send(ScreenMsg::Sidebar(Msg::CloseTab(view)));
+    }
+}
+
+/// Where tab `view`, dragged to `y` (window pt), would drop among the shown set's other tabs
+/// (rows under `parent`, as laid out last).
+fn drop_index(ui: &Ui<ScreenMsg>, s: &State, parent: axion_kit::KeyId, view: ViewId, y: f32) -> usize {
+    s.tabs
+        .iter()
+        .filter(|t| t.view != view)
+        .filter_map(|t| ui.rect_of(parent.child(&("tab", t.view.0 as u64))))
+        .filter(|r| r.y + r.h / 2.0 < y)
+        .count()
+}
+
+/// The dragged tab's row, lifted off the list: floating glass at `at` (window pt), as wide as
+/// the rows' highlight.
+fn lifted_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, at: [f32; 2], width: f32) {
+    let tokens = ui.theme().theme.controls.sidebar.clone();
+    let height = (tokens.selection_height - tokens.row_gap).max(0.0);
+    let inner = (width - 2.0 * tokens.selection_inset).max(0.0);
+    let room = label_room(ui, width, 0.0, 0, None);
+    let title = super::tab_bar::ellipsized(ui, &tab.title, TextRole::Chrome, tab.active, room);
+    ui.row("sidebar-lifted", |ui| {
+        match tab.icon {
+            Some(image) => {
+                let size = tokens.favicon_size;
+                let side = tokens.icon_tile_size;
+                let radius = ui.theme().theme.controls.tab_bar.favicon_radius;
+                let mut b = ui
+                    .element("icon")
+                    .width(side)
+                    .shrink(0.0)
+                    .height(side)
+                    .align(Align::Center)
+                    .justify(axion_kit::Justify::Center);
+                let node = b.node();
+                b.ui().with_parent(node, |ui| {
+                    let mut img = ui.element("image").width(size).height(size).corner(Corner::Radius(radius));
+                    let n = img.node();
+                    img.ui().paint(n, PaintOp::Image { id: image, opacity: 1.0 });
+                });
+            }
+            None => glyph(ui, "icon", Icon::Globe, None),
+        }
+        let label = ui.label(&title).text_role(TextRole::Chrome);
+        drop(if tab.active { label.emphasized() } else { label });
+    })
+    .at([at[0] + tokens.selection_inset, at[1] + 0.5 * tokens.row_gap])
+    .width(inner)
+    .height(height)
+    .padding_x(tokens.item_padding)
+    .gap(tokens.icon_gap)
+    .align(Align::Center)
+    .corner(Corner::Radius(tokens.selection_radius))
+    .glass(axion_kit::Level::FLOATING);
 }
 
 /// What a sidebar row shows.
@@ -681,6 +793,20 @@ fn row_with(
     spec: RowSpec<'_>,
     close: Option<Msg>,
     trailing: impl FnOnce(&mut Ui<ScreenMsg>),
+) -> axion_kit::Response {
+    row_with_sense(ui, key, spec, close, trailing, Sense::CLICK, false)
+}
+
+/// [`row_with`] taking `sense` (a tab's row drags); `placeholder`: the row of a tab that is
+/// dragged, faint where it was.
+fn row_with_sense(
+    ui: &mut Ui<ScreenMsg>,
+    key: (&'static str, u64),
+    spec: RowSpec<'_>,
+    close: Option<Msg>,
+    trailing: impl FnOnce(&mut Ui<ScreenMsg>),
+    sense: Sense,
+    placeholder: bool,
 ) -> axion_kit::Response {
     let tokens = ui.theme().theme.controls.sidebar.clone();
     let colors = ui.theme().theme.colors;
@@ -776,7 +902,8 @@ fn row_with(
         .min_width(0.0)
         .padding_x(tokens.selection_inset)
         .align(Align::Center)
-        .sense(Sense::CLICK);
+        .sense(sense);
+    let row = if placeholder { row.opacity(tokens.drag_placeholder_opacity) } else { row };
     match tooltip {
         Some(text) => row.tooltip(&text).response(),
         None => row.response(),
@@ -949,6 +1076,9 @@ impl Browser {
             Msg::SelectTabIn(set, view) => self.show_tab_set_with(set, Some(view)),
             Msg::ToggleFold(fold) => self.toggle_fold(fold),
             Msg::CloseTab(view) => self.close_tab_in(self.private_mode, view),
+            Msg::DragTab { view, start, pos, origin, index, released } => {
+                self.sidebar_tab_drag(view, start.into(), pos.into(), origin.into(), index, released);
+            }
             Msg::MuteTab(view) => {
                 if let Some(muted) = self.tabs.all().iter().find(|t| t.view == view).map(|t| !t.muted) {
                     self.set_tab_muted(view, muted);
@@ -965,6 +1095,68 @@ impl Browser {
                 }];
                 self.handle_ui_events(events);
             }
+        }
+    }
+
+    /// Where a tab dragged out of the sidebar's list is at `p` (window pt).
+    pub(crate) fn sidebar_zone(&self, p: glam::Vec2) -> crate::tabdrag::Zone {
+        let Some(home) = self.chrome.kit_slot(&self.ui, KitSlot::SidebarBody) else {
+            return crate::tabdrag::Zone::Home;
+        };
+        let tabs = &self.config.tabs;
+        crate::tabdrag::drag_zone(
+            home,
+            self.logical_size(),
+            p,
+            tabs.tear_off_distance,
+            tabs.drag_out_distance,
+        )
+    }
+
+    /// A tab of the sidebar's list is dragged (or let go): it reorders within the shown set,
+    /// torn off the sidebar it opens in a window of its own, out of the window it becomes a
+    /// system drag (`Browser::drag_tab_out`).
+    fn sidebar_tab_drag(
+        &mut self,
+        view: ViewId,
+        start: glam::Vec2,
+        pos: glam::Vec2,
+        origin: glam::Vec2,
+        index: usize,
+        released: bool,
+    ) {
+        if self.bar_drag_out == Some(view) {
+            // It left the window as a system drag: the release is not a drop.
+            if released {
+                self.bar_drag_out = None;
+            }
+            return;
+        }
+        if self.is_locked() {
+            self.sidebar_drag = None;
+            return;
+        }
+        let grab = self.sidebar_drag.filter(|d| d.view == view).map_or(start - origin, |d| d.grab.into());
+        let torn = self.sidebar_zone(pos) == crate::tabdrag::Zone::TornOff;
+        let drag = Dragging { view, start: start.into(), pos: pos.into(), grab: grab.into(), torn };
+        if !released {
+            if self.sidebar_drag.is_none() {
+                tracing::debug!(?view, "tab drag started (sidebar)");
+            }
+            self.sidebar_drag = Some(drag);
+            return;
+        }
+        self.sidebar_drag = None;
+        self.tabs_changed = true;
+        if torn {
+            let place = self.torn_off_place(start, pos);
+            self.open_tab_in_new_window(view, self.private_mode, place);
+            return;
+        }
+        if let Some(from) = self.tabs.index_of(view)
+            && self.tabs.move_tab(from, index)
+        {
+            tracing::info!(from, to = index, "tab moved (sidebar)");
         }
     }
 
