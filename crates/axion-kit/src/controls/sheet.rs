@@ -18,7 +18,9 @@
 //! - It drops in from the top with `motion.sheet` and goes back up when closed; the window
 //!   behind it dims to black at `motion.sheet_dim` and takes no clicks. Reduce Motion: it
 //!   cross-fades in place.
-//! - Esc closes it (it is not light-dismissed: a click outside does nothing). Tab stays inside.
+//! - Esc closes it, and so does a press outside it on the dimmed window
+//!   (`dismiss_on_outside_press`, on by default; [`Ui::sheet_with`] turns it off for a sheet
+//!   that needs an answer, like an alert). That press does nothing else. Tab stays inside.
 //! - Not draggable.
 
 use axion_anim::MotionToken;
@@ -35,6 +37,17 @@ impl<M> Ui<M> {
     /// A sheet whose open flag the app owns: shown while `*open` (and while it leaves); Esc
     /// sets it to false.
     pub fn sheet(&mut self, key: impl IntoKey, open: &mut bool, content: impl FnOnce(&mut Ui<M>)) {
+        self.sheet_with(key, open, true, content);
+    }
+
+    /// [`Ui::sheet`] with `dismiss_on_outside_press` chosen.
+    pub fn sheet_with(
+        &mut self,
+        key: impl IntoKey,
+        open: &mut bool,
+        dismiss_on_outside_press: bool,
+        content: impl FnOnce(&mut Ui<M>),
+    ) {
         let panel_key = self.parent_key().child(&key);
         if self.take_events(panel_key).dismissed {
             *open = false;
@@ -57,6 +70,7 @@ impl<M> Ui<M> {
             n.role = Role::Dialog;
             n.sense |= Sense::HOVER;
             n.dismissable = *open;
+            n.light_dismiss = *open && dismiss_on_outside_press;
             if !moves {
                 n.opacity = presence;
             }

@@ -12,8 +12,10 @@
 //!   chrome's layer, in Liquid and Flat mode alike: it hosts a whole screen, whose own glass
 //!   (toolbar buttons) goes one level up ([`crate::Level::FLOATING`]) so it sees the card.
 //!   Its content is clipped to its rounded corners.
-//! - The window behind it dims like behind a sheet and takes no clicks; a click on the dim
-//!   does nothing. Esc closes it (after any sheet or menu inside it). Tab stays inside.
+//! - The window behind it dims like behind a sheet and takes no clicks. Esc closes it (after
+//!   any sheet or menu inside it), and so does a press on the dim (`dismiss_on_outside_press`,
+//!   on by default: [`Ui::modal_panel_with`] turns it off); that press does nothing else.
+//!   Tab stays inside.
 //! - Sheets and alerts opened inside it drop from its top edge (are centred in it) and dim only
 //!   the panel; they are opaque cards there, also in Liquid mode.
 //! - It appears and leaves like a popover (a quick fade and a tiny scale, about its centre);
@@ -69,13 +71,29 @@ impl<M> Ui<M> {
         radius: f32,
         content: impl FnOnce(&mut Ui<M>),
     ) {
+        self.modal_panel_with(key, open, frame, radius, true, content);
+    }
+
+    /// [`Ui::modal_panel`] with `dismiss_on_outside_press` chosen: whether a press outside the
+    /// card (on the dimmed window) closes it like Esc. Returns whether such a press closed it
+    /// just now (an app may end an edit on Esc but just drop it then).
+    pub fn modal_panel_with(
+        &mut self,
+        key: impl IntoKey,
+        open: &mut bool,
+        frame: Rect,
+        radius: f32,
+        dismiss_on_outside_press: bool,
+        content: impl FnOnce(&mut Ui<M>),
+    ) -> bool {
         if !*open {
-            return;
+            return false;
         }
         let panel_key = self.parent_key().child(&key);
-        if self.take_events(panel_key).dismissed {
+        let events = self.take_events(panel_key);
+        if events.dismissed {
             *open = false;
-            return;
+            return events.dismissed_by_press;
         }
         let shade = dim(self, &Tagged(&key, "dim"), Level::CHROME.index() as u8, 1.0, true);
         self.set_transition(shade, Transition::Fade);
@@ -89,6 +107,7 @@ impl<M> Ui<M> {
             n.role = Role::Dialog;
             n.sense |= Sense::HOVER;
             n.dismissable = true;
+            n.light_dismiss = dismiss_on_outside_press;
             n.clip = true;
             n.corner = Corner::Radius(radius);
             n.layer = Some(Level::CHROME);
@@ -114,6 +133,7 @@ impl<M> Ui<M> {
             ui.paint(n, PaintOp::Stroke { color: rim, width: rim_width, inset: 0.0 });
         });
         self.sheet_area = outer;
+        false
     }
 }
 
@@ -136,7 +156,7 @@ mod tests {
     }
 
     #[test]
-    fn esc_closes_the_inner_sheet_first_and_a_click_outside_nothing() {
+    fn esc_closes_the_inner_sheet_first_and_a_click_outside_the_panel_closes_it() {
         let mut ui: Ui<()> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
         ui.set_strict(false);
         let (mut open, mut sheet) = (true, true);
@@ -148,12 +168,13 @@ mod tests {
         let inner = ui.rect_of(Ui::<()>::key_for("panel/inner")).expect("sheet");
         assert!(inner.y >= panel.y && inner.x > panel.x, "{inner:?}");
 
-        // A click on the dim does nothing.
-        ui.push_input(InputEvent::PointerMoved([20.0, 20.0]));
-        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
-        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
+        // A click inside the panel (outside the sheet) closes only the sheet; one on the dim
+        // closes the panel after it.
+        click(&mut ui, [150.0, 100.0]);
         frame(&mut ui, &mut open, &mut sheet, 2.0);
-        assert!(open && sheet);
+        assert!(open && !sheet, "the sheet's own dim is inside the panel");
+        sheet = true;
+        frame(&mut ui, &mut open, &mut sheet, 2.5);
 
         let esc = Chord { modifiers: Default::default(), key: Key::Named("Escape".into()) };
         for expected in [(true, false), (false, false)] {
@@ -163,6 +184,48 @@ mod tests {
             frame(&mut ui, &mut open, &mut sheet, 4.0);
             assert_eq!((open, sheet), expected);
         }
+    }
+
+    fn click(ui: &mut Ui<()>, at: [f32; 2]) {
+        ui.push_input(InputEvent::PointerMoved(at));
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
+    }
+
+    fn only_panel(ui: &mut Ui<()>, open: &mut bool, dismiss: bool, time: f32) {
+        let info = FrameInfo { viewport: [1200.0, 800.0], scale: 1.0, time };
+        ui.frame(info, |ui| {
+            ui.modal_panel_with("panel", open, Rect::new(100.0, 50.0, 1000.0, 700.0), 26.0, dismiss, |ui| {
+                ui.label("Panel");
+            });
+        });
+    }
+
+    #[test]
+    fn a_press_outside_closes_the_panel_and_one_inside_does_not() {
+        let mut ui: Ui<()> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+        ui.set_strict(false);
+        let mut open = true;
+        only_panel(&mut ui, &mut open, true, 0.0);
+        only_panel(&mut ui, &mut open, true, 1.0);
+        click(&mut ui, [600.0, 400.0]);
+        only_panel(&mut ui, &mut open, true, 2.0);
+        assert!(open, "inside");
+        click(&mut ui, [20.0, 20.0]);
+        only_panel(&mut ui, &mut open, true, 3.0);
+        assert!(!open, "outside");
+    }
+
+    #[test]
+    fn a_panel_without_dismiss_on_outside_press_stays() {
+        let mut ui: Ui<()> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+        ui.set_strict(false);
+        let mut open = true;
+        only_panel(&mut ui, &mut open, false, 0.0);
+        only_panel(&mut ui, &mut open, false, 1.0);
+        click(&mut ui, [20.0, 20.0]);
+        only_panel(&mut ui, &mut open, false, 2.0);
+        assert!(open);
     }
 
     #[test]

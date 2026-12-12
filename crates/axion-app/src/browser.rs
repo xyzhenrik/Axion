@@ -3198,6 +3198,11 @@ impl Browser {
             return false;
         }
         let size = self.view_size();
+        self.tabs.ungrouped_collapsed = self
+            .store
+            .as_ref()
+            .and_then(|s| s.meta(UNGROUPED_FOLDED_META).ok().flatten())
+            .is_some_and(|v| v == "1");
         let saved_groups = self.store.as_ref().and_then(|s| s.session_groups().ok()).unwrap_or_default();
         // Each group is a tab set of its own; the window shows the set of the active tab.
         self.restore_groups(saved_groups);
@@ -3280,9 +3285,12 @@ impl Browser {
         let normal = if self.private_mode { &self.parked } else { &self.tabs };
         let (tabs, active) = Self::session_tabs(normal);
         let groups = Self::session_groups(normal);
+        let folded = normal.ungrouped_collapsed.then_some("1");
         if let Some(store) = &mut self.store
-            && let Err(e) =
-                store.save_session(&tabs, active).and_then(|()| store.save_session_groups(&groups))
+            && let Err(e) = store
+                .save_session(&tabs, active)
+                .and_then(|()| store.save_session_groups(&groups))
+                .and_then(|()| store.set_meta(UNGROUPED_FOLDED_META, folded))
         {
             tracing::warn!("saving the session failed: {e}");
         }
@@ -9000,6 +9008,9 @@ fn bridge_secret() -> String {
 }
 
 /// Milliseconds since `started` (frame timings).
+/// The meta key of the fold of "N Tabs" (the tabs outside every group) in the sidebar.
+const UNGROUPED_FOLDED_META: &str = "sidebar.ungrouped_folded";
+
 fn ms_since(started: Instant) -> f32 {
     started.elapsed().as_secs_f32() * 1000.0
 }

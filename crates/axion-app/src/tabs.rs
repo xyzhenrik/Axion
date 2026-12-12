@@ -302,6 +302,9 @@ pub struct Tabs {
     pub inherit_group: bool,
     /// The set shown: `None` the tabs outside every group, else a group's id.
     set: Option<u32>,
+    /// The tabs outside every group are folded in the sidebar (a group's fold is
+    /// [`TabGroup::collapsed`]). The normal and the private [`Tabs`] each keep their own.
+    pub ungrouped_collapsed: bool,
     /// The other sets' tabs.
     stash: Vec<Stashed>,
 }
@@ -317,6 +320,7 @@ impl Default for Tabs {
             next_group: 1,
             inherit_group: true,
             set: None,
+            ungrouped_collapsed: false,
             stash: Vec::new(),
         }
     }
