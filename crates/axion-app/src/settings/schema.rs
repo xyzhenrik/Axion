@@ -86,6 +86,7 @@ pub enum PaneId {
     Account,
     General,
     Appearance,
+    Toolbar,
     Tabs,
     StartPage,
     Privacy,
@@ -98,10 +99,11 @@ pub enum PaneId {
 }
 
 impl PaneId {
-    pub const ALL: [PaneId; 12] = [
+    pub const ALL: [PaneId; 13] = [
         PaneId::Account,
         PaneId::General,
         PaneId::Appearance,
+        PaneId::Toolbar,
         PaneId::Tabs,
         PaneId::StartPage,
         PaneId::Privacy,
@@ -119,6 +121,7 @@ impl PaneId {
             PaneId::Account => "account",
             PaneId::General => "general",
             PaneId::Appearance => "appearance",
+            PaneId::Toolbar => "toolbar",
             PaneId::Tabs => "tabs",
             PaneId::StartPage => "start-page",
             PaneId::Privacy => "privacy",
@@ -677,6 +680,7 @@ fn build() -> Vec<Pane> {
         super::accounts::pane(),
         super::general::pane(),
         super::appearance::pane(),
+        super::toolbar::pane(),
         super::tabs::pane(),
         super::start_page::pane(),
         super::privacy::pane(),

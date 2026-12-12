@@ -281,8 +281,11 @@ mod tests {
     fn hidden_toolbar_buttons_move_into_the_toolbar() {
         let paths = ConfigPaths::in_dir(temp_dir("toolbar-migration"));
         std::fs::create_dir_all(&paths.dir).expect("dir");
-        std::fs::write(&paths.config, "[layout]\nhome_button = false\nhidden_toolbar_buttons = [\"share\"]\n")
-            .expect("write");
+        std::fs::write(
+            &paths.config,
+            "[layout]\nhome_button = false\nhidden_toolbar_buttons = [\"share\"]\n",
+        )
+        .expect("write");
         let config = load_config(&paths).expect("loads");
         assert!(!config.toolbar.contains(crate::ToolbarItem::Home));
         assert!(!config.toolbar.contains(crate::ToolbarItem::Share));
@@ -299,10 +302,10 @@ mod tests {
     fn a_custom_toolbar_round_trips() {
         let paths = ConfigPaths::in_dir(temp_dir("toolbar-round-trip"));
         let mut config = Config::default();
-        config.toolbar.add(crate::ToolbarZone::Right, crate::ToolbarEntry::Pill(vec![
-            crate::ToolbarItem::ZoomOut,
-            crate::ToolbarItem::ZoomIn,
-        ]));
+        config.toolbar.add(
+            crate::ToolbarZone::Right,
+            crate::ToolbarEntry::Pill(vec![crate::ToolbarItem::ZoomOut, crate::ToolbarItem::ZoomIn]),
+        );
         config.toolbar.remove_item(crate::ToolbarItem::Home);
         save_config(&paths, &config).expect("saves");
         assert_eq!(load_config(&paths).expect("loads").toolbar, config.toolbar);

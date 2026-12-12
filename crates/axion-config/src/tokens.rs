@@ -1123,6 +1123,12 @@ tokens! {
         glass_preview_height: f32 = 108.0,
         glass_preview_radius: f32 = 10.0,
         glass_preview_inset: f32 = 12.0,
+        /// Toolbar: the preview's room around the buttons, the address field's width in it,
+        /// the width of a column of the "Add Item" popover and the room between its columns.
+        toolbar_preview_inset: f32 = 10.0,
+        toolbar_preview_field: f32 = 170.0,
+        toolbar_add_column: f32 = 230.0,
+        toolbar_add_gap: f32 = 12.0,
     }
 }
 

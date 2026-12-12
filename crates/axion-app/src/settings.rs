@@ -55,6 +55,7 @@ mod site_settings;
 mod start_page;
 mod startup;
 mod tabs;
+mod toolbar;
 
 pub use accessibility::startup_switches;
 pub use accounts::AccountEntry;
@@ -108,6 +109,7 @@ pub enum Category {
     Account,
     General,
     Appearance,
+    Toolbar,
     Tabs,
     Media,
     Reading,
@@ -128,6 +130,7 @@ impl Category {
             Category::Account => PaneId::Account,
             Category::General => PaneId::General,
             Category::Appearance => PaneId::Appearance,
+            Category::Toolbar => PaneId::Toolbar,
             Category::Tabs => PaneId::Tabs,
             Category::Shields | Category::Privacy | Category::Data => PaneId::Privacy,
             Category::Passwords => PaneId::Passwords,
@@ -974,7 +977,15 @@ fn pane_opened(pane: PaneId) -> Vec<Outcome> {
 
 /// The sidebar's groups of panes (the account row is above them).
 const GROUPS: [&[PaneId]; 3] = [
-    &[PaneId::General, PaneId::Appearance, PaneId::Tabs, PaneId::StartPage, PaneId::Search, PaneId::Keyboard],
+    &[
+        PaneId::General,
+        PaneId::Appearance,
+        PaneId::Toolbar,
+        PaneId::Tabs,
+        PaneId::StartPage,
+        PaneId::Search,
+        PaneId::Keyboard,
+    ],
     &[PaneId::Privacy, PaneId::Passwords, PaneId::Websites],
     &[PaneId::Advanced, PaneId::About],
 ];

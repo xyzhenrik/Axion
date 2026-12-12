@@ -1,15 +1,39 @@
 //! The toolbar on the kit (E1; design spec §4.1–4.2, safari-chrome §2–3), filling the toolbar
 //! row's slot (`Chrome::kit_slot(KitSlot::Toolbar)`), edge to edge beside a docked sidebar.
 //!
-//! Safari's Separate layout, left to right: the window buttons (sidebar closed), the
-//! [sidebar | ⌄] capsule (the chevron offers "New Tab Group" while the window has no tab
-//! group), the tab group capsule [glyph, name, ⌄] (only while there are tab groups: it opens
-//! the tab groups popover), the [‹ | ›] capsule, Home (`layout.home_button`),
-//! Shields directly left of the Smart Search
-//! field centred on the toolbar, the extensions capsule, and the right capsule [Downloads (while
-//! there are any) · Share · New Tab · Tab Overview]. What does not fit moves into the "»" menu
-//! at the right end (extensions, then Share, then New Tab) before the field shrinks below
-//! `layout.address_min_width`.
+//! # Built from `[toolbar]`
+//!
+//! What the toolbar holds is the user's (Settings › Toolbar, `config.toml`'s `[toolbar]`; model
+//! and editing operations in `axion-config/src/toolbar.rs`, each item's glyph, name and
+//! description in `crate::toolbar_items`, its click in [`click`]). Left to right: the window
+//! buttons (sidebar closed, always first), the left zone, the Smart Search field centred on the
+//! toolbar (fixed, never an item), the right zone, the "»" menu when something did not fit.
+//! The default reproduces Safari's Separate layout: [sidebar | ⌄] [‹ | ›] Home, a flexible
+//! space, Shields directly left of the field; then extensions and [Downloads · Share · New Tab ·
+//! Tab Overview]. Copy Link and the other items are offered in "Add Item".
+//!
+//! - **Zones** pack towards the window's edges: the free room on the left lies between the left
+//!   items and the field (or in the left zone's flexible spaces), on the right before the right
+//!   items (or in its flexible spaces). A fixed space is one empty cell.
+//! - **Pills**: an entry of several items is one glass capsule ([`Ui::glass_group`]); a single
+//!   item is its own round button. A configured pill stays a capsule while only one of its
+//!   cells shows, so cells coming and going split off their neighbours (the kit's split
+//!   animation); Reload ↔ Stop and Mute ↔ Unmute swap their glyph in place.
+//! - **Items that show only sometimes**: the sidebar toggle while the sidebar is closed; Tab
+//!   Groups as a chevron ("New Tab Group") while the window has no group and the sidebar is
+//!   closed, else as the tab group capsule [glyph, name, ⌄] right after its entry; Extensions
+//!   while extensions are on; Downloads while there are downloads (or always,
+//!   `toolbar.always_show_downloads`). Locked private browsing and the Playlist page keep only
+//!   the sidebar toggle, Back/Forward, the spaces and (not on the Playlist page) Tab Overview.
+//! - **Overflow** ("»"): when the field would get narrower than `layout.address_min_width`,
+//!   first the tab group capsule loses its name, then items move into the "»" menu one by one,
+//!   nearest to the field first, the left zone before the right one; the sidebar toggle, Back,
+//!   Forward, Shields, Downloads, Tab Overview and spaces stay; the group capsule goes last.
+//! - Right click on an item: its menu with "Hide Button", "Customize Toolbar…" (Settings ›
+//!   Toolbar) and "Settings…".
+//! - Kit keys: an item's cell is [`key`]; a pill is `side` (with the sidebar toggle), `nav`
+//!   (Back or Forward), `actions` (Tab Overview) or `pill-<first cell>`. The pills built last
+//!   are remembered for [`super::popovers::button_paths`] (popover anchors).
 //!
 //! In the Compact layout the tabs take the field's place (`super::tab_bar::compact`): the
 //! selected tab *is* the field. The field's key is `toolbar/content/address` in both.
@@ -19,8 +43,10 @@
 //! ([`Browser::address_changed`]): inline completion, suggestions (a kit panel under the field,
 //! ↑/↓ move its highlight), Return goes.
 
+use std::cell::RefCell;
+
 use axion_compositor::Rect as Frame;
-use axion_config::{Action, Color, Config, TabBarStyle};
+use axion_config::{Action, Color, Config, TabBarStyle, Toolbar, ToolbarEntry, ToolbarItem, ToolbarZone};
 use axion_i18n::{tr, tr_n};
 use axion_kit::controls::editor;
 use axion_kit::{Align, ColorRole, Icon, Ink, KeyId, Level, PaintOp, Sense, TextRole, Ui, Weight, rgba};
@@ -29,7 +55,7 @@ use glam::Vec2;
 use super::tab_bar;
 use super::{Browser, Msg as ScreenMsg, WindowView, area, window_buttons};
 use crate::chrome::{Chrome, KitSlot};
-use crate::context_registry::{Target as MenuTarget, ToolbarButton};
+use crate::context_registry::Target as MenuTarget;
 use crate::suggestions::Kind;
 use axion_engine::Engine as _;
 
@@ -52,6 +78,10 @@ pub(crate) enum Msg {
     Share,
     Home,
     Audio,
+    /// The Mute Tab item.
+    Mute,
+    CopyLink,
+    ReadingList,
     Capture,
     Playlist,
     Network,
@@ -61,8 +91,8 @@ pub(crate) enum Msg {
     NewTabGroup(bool),
     /// The tab group capsule (or its "»" entry): the tab groups popover.
     TabGroups,
-    /// A right click on a toolbar button at this point ("Hide Button").
-    ButtonMenu(ToolbarButton, [f32; 2]),
+    /// A right click on a toolbar item at this point ("Hide Button", "Customize Toolbar…").
+    ButtonMenu(ToolbarItem, [f32; 2]),
     /// A right click on the network indicator.
     NetworkMenu([f32; 2]),
     /// A right click on the idle address field: the shown tab's menu.
@@ -159,7 +189,6 @@ pub(crate) struct State {
     pub sidebar_toggle: bool,
     pub back: bool,
     pub forward: bool,
-    pub home: bool,
     pub can_go_back: bool,
     pub can_go_forward: bool,
     /// Locked private browsing or the Playlist page: no field, no page buttons.
@@ -169,16 +198,21 @@ pub(crate) struct State {
     pub address: Address,
     pub shield_active: bool,
     pub extensions: bool,
+    /// The Downloads item shows, with this progress.
     pub downloads: Option<Option<f32>>,
-    pub share: bool,
-    pub new_tab: bool,
-    /// The window has tab groups (the capsule shows; the sidebar's chevron does not).
+    /// The window has tab groups (the capsule shows; the chevron does not).
     pub has_groups: bool,
     /// "New Tab Group with This Tab" is offered.
     pub can_group: bool,
     pub metrics: Metrics,
     /// The tab group capsule, while it is shown.
     pub group: Option<GroupButton>,
+    /// `[toolbar]`: the items and pills.
+    pub items: Toolbar,
+    /// The shown tab loads (Reload shows Stop).
+    pub loading: bool,
+    /// The shown tab is muted (the Mute item shows Unmute).
+    pub muted: bool,
 }
 
 /// The toolbar's geometry (pt), from `[layout]`.
@@ -208,8 +242,10 @@ pub(crate) fn state(b: &Browser) -> State {
     let mut s = State::new(&b.chrome, &b.ui, &b.config, history);
     let t = &b.toolbar_ui;
     s.shield_active = t.shield_active;
-    s.extensions = t.extensions && !hidden(&b.config, ToolbarButton::Extensions);
-    s.downloads = t.downloads.filter(|_| !hidden(&b.config, ToolbarButton::Downloads));
+    s.extensions = t.extensions;
+    s.downloads = t.downloads.or(b.config.toolbar.always_show_downloads.then_some(None));
+    s.loading = tab.is_some_and(|t| t.loading);
+    s.muted = tab.is_some_and(|t| t.muted);
     // Private browsing has no tab groups (the sets are the normal tabs').
     s.has_groups = !b.private_mode && !b.tabs.groups().is_empty();
     if s.has_groups && !s.bare {
@@ -260,11 +296,6 @@ pub(crate) fn state(b: &Browser) -> State {
     s
 }
 
-/// Whether the user hid `button` (`layout.hidden_toolbar_buttons`).
-fn hidden(config: &Config, button: ToolbarButton) -> bool {
-    button.config_name().is_some_and(|name| config.layout.hidden_toolbar_buttons.iter().any(|b| b == name))
-}
-
 impl State {
     /// From the old chrome's layout and the shown tab's history (`can go back, forward`).
     pub(crate) fn new(chrome: &Chrome, ui: &axion_ui::Ui, config: &Config, history: (bool, bool)) -> Self {
@@ -279,14 +310,12 @@ impl State {
             sidebar_toggle: bar.sidebar_toggle,
             back: bar.back,
             forward: bar.forward,
-            home: layout.home_button && !bar.bare,
             can_go_back: history.0,
             can_go_forward: history.1,
             bare: bar.bare,
             playlist_page: bar.playlist_page,
             compact: layout.tab_bar == TabBarStyle::Compact,
-            share: !hidden(config, ToolbarButton::Share),
-            new_tab: !hidden(config, ToolbarButton::NewTab),
+            items: config.toolbar.clone(),
             metrics: Metrics {
                 gap: layout.capsule_gap,
                 inset: layout.margin,
@@ -305,41 +334,178 @@ impl State {
     }
 }
 
-/// The right-hand items that move into the "»" menu when the field would get too narrow, in
-/// the order they go.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What went into the "»" menu because the field would get too narrow.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Overflow {
     /// The tab group capsule lost its name (the first thing to go).
     pub group_name: bool,
-    /// The Home button moved into the menu (before the right-hand buttons; Shields stay).
-    pub home: bool,
     /// The tab group capsule moved into the menu (the last).
     pub group: bool,
-    pub extensions: bool,
-    pub share: bool,
-    pub new_tab: bool,
+    /// The items in the menu, in the order they went.
+    pub items: Vec<ToolbarItem>,
 }
 
 impl Overflow {
-    fn any(self) -> bool {
-        self.group || self.home || self.extensions || self.share || self.new_tab
+    pub(crate) fn any(&self) -> bool {
+        self.group || !self.items.is_empty()
     }
+
+    pub(crate) fn has(&self, item: ToolbarItem) -> bool {
+        self.items.contains(&item)
+    }
+}
+
+/// One part of a zone as laid out.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Block {
+    /// A capsule of these cells (its key: [`pill_key`] of the configured pill).
+    Pill { key: String, cells: Vec<ToolbarItem> },
+    /// A standalone round button.
+    Single(ToolbarItem),
+    /// The tab group capsule.
+    Group,
+    /// A flexible space (its width is the plan's).
+    Flex,
+    /// A fixed space: one empty cell.
+    Fixed,
 }
 
 /// Where the toolbar's parts go (pt from the slot's left edge), computed from the metrics so
 /// the field centres in one pass.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Plan {
-    /// End of the left groups (with their trailing gap).
+    /// End of the left zone (with its trailing gap).
     pub left: f32,
-    /// Start of the right groups (with their leading gap).
+    /// Start of the right zone (with its leading gap).
     pub right: f32,
     /// The field (Separate) or the tabs (Compact): left edge and width.
     pub field_x: f32,
     pub field_w: f32,
     pub overflow: Overflow,
-    /// Cells of the right capsule.
-    pub right_cells: usize,
+    pub left_blocks: Vec<Block>,
+    pub right_blocks: Vec<Block>,
+    /// The width of each of the left zone's flexible spaces (without one, the room between
+    /// the left zone and the field).
+    pub left_flex: f32,
+}
+
+/// Items that never move into "»": the window's own controls, Shields beside the field,
+/// Downloads (a status), the spaces.
+fn stays(item: ToolbarItem) -> bool {
+    use ToolbarItem as I;
+    matches!(
+        item,
+        I::Sidebar | I::TabGroups | I::Back | I::Forward | I::Shields | I::Downloads | I::TabOverview
+    ) || item.is_space()
+}
+
+/// The kit key of a pill (see the module docs).
+pub(crate) fn pill_key(items: &[ToolbarItem]) -> String {
+    use ToolbarItem as I;
+    if items.contains(&I::Sidebar) {
+        "side".into()
+    } else if items.contains(&I::Back) || items.contains(&I::Forward) {
+        "nav".into()
+    } else if items.contains(&I::TabOverview) {
+        "actions".into()
+    } else {
+        format!("pill-{}", items.first().map_or("", |i| key(*i)))
+    }
+}
+
+/// The kit key of an item's cell.
+pub(crate) fn key(item: ToolbarItem) -> &'static str {
+    use ToolbarItem as I;
+    match item {
+        I::Sidebar => "sidebar",
+        I::TabGroups => "groups",
+        I::Back => "back",
+        I::Forward => "forward",
+        I::Home => "home",
+        I::Reload => "reload",
+        I::Shields => "shields",
+        I::Extensions => "extensions",
+        I::Downloads => "downloads",
+        I::Share => "share",
+        I::NewTab => "new-tab",
+        I::TabOverview => "overview",
+        I::Reader => "reader",
+        I::Translate => "translate",
+        I::ZoomOut => "zoom-out",
+        I::ZoomIn => "zoom-in",
+        I::AddBookmark => "add-bookmark",
+        I::Bookmarks => "bookmarks",
+        I::History => "history",
+        I::ReadingList => "reading-list",
+        I::Playlist => "playlist",
+        I::Print => "print",
+        I::Screenshot => "screenshot",
+        I::Find => "find",
+        I::CopyLink => "copy-link",
+        I::NewWindow => "new-window",
+        I::PrivateWindow => "private-window",
+        I::PageMenu => "page-menu",
+        I::DevTools => "devtools",
+        I::Passwords => "passwords",
+        I::Settings => "settings",
+        I::Fullscreen => "fullscreen",
+        I::Mute => "mute",
+        I::FlexibleSpace => "flexible-space",
+        I::FixedSpace => "fixed-space",
+    }
+}
+
+/// What a click on `item` does (`None` for the spaces; Tab Groups' chevron opens its menu).
+pub(crate) fn click(item: ToolbarItem) -> Option<ScreenMsg> {
+    use ToolbarItem as I;
+    let run = |a| Some(ScreenMsg::Run(a));
+    let own = |m| Some(ScreenMsg::Toolbar(m));
+    match item {
+        I::Sidebar => run(Action::ToggleSidebar),
+        I::TabGroups => own(Msg::TabGroups),
+        I::Back => run(Action::Back),
+        I::Forward => run(Action::Forward),
+        I::Home => own(Msg::Home),
+        I::Reload => own(Msg::ReloadOrStop),
+        I::Shields => own(Msg::Shields),
+        I::Extensions => own(Msg::Extensions),
+        I::Downloads => own(Msg::Downloads),
+        I::Share => own(Msg::Share),
+        I::NewTab => run(Action::NewTab),
+        I::TabOverview => run(Action::TabOverview),
+        I::Reader => run(Action::ToggleReader),
+        I::Translate => own(Msg::Translate),
+        I::ZoomOut => run(Action::ZoomOut),
+        I::ZoomIn => run(Action::ZoomIn),
+        I::AddBookmark => run(Action::BookmarkPage),
+        I::Bookmarks => run(Action::ShowBookmarks),
+        I::History => run(Action::ShowHistory),
+        I::ReadingList => own(Msg::ReadingList),
+        I::Playlist => run(Action::OpenPlaylist),
+        I::Print => run(Action::Print),
+        I::Screenshot => run(Action::Screenshot),
+        I::Find => run(Action::Find),
+        I::CopyLink => own(Msg::CopyLink),
+        I::NewWindow => run(Action::NewWindow),
+        I::PrivateWindow => run(Action::NewPrivateWindow),
+        I::PageMenu => own(Msg::PageMenu),
+        I::DevTools => run(Action::DevTools),
+        I::Passwords => run(Action::OpenPasswords),
+        I::Settings => run(Action::OpenSettings),
+        I::Fullscreen => run(Action::ToggleFullscreen),
+        I::Mute => own(Msg::Mute),
+        I::FlexibleSpace | I::FixedSpace => None,
+    }
+}
+
+thread_local! {
+    /// The pill keys the toolbar built last (for the popovers' anchors).
+    static PILLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The keys of the pills the toolbar built last (`toolbar/content/<key>`).
+pub(crate) fn built_pills() -> Vec<String> {
+    PILLS.with(|p| p.borrow().clone())
 }
 
 impl State {
@@ -355,65 +521,108 @@ impl State {
         w
     }
 
-    /// Cells of the [sidebar | ⌄] capsule: the chevron goes with the tab group capsule.
-    fn sidebar_cells(&self) -> usize {
-        1 + usize::from(self.chevron())
+    /// Whether `item` shows now (before overflow; see the module docs).
+    pub(crate) fn shown(&self, item: ToolbarItem) -> bool {
+        use ToolbarItem as I;
+        match item {
+            I::Sidebar => self.sidebar_toggle,
+            I::Back => self.back,
+            I::Forward => self.forward,
+            I::FlexibleSpace | I::FixedSpace => true,
+            I::TabOverview => !self.playlist_page,
+            _ if self.bare => false,
+            // The chevron with the sidebar's toggle (the open sidebar has New Tab Group), the
+            // capsule while there are groups.
+            I::TabGroups => self.group.is_some() || (!self.has_groups && self.sidebar_toggle),
+            I::Extensions => self.extensions,
+            I::Downloads => self.downloads.is_some(),
+            _ => true,
+        }
     }
 
-    /// The sidebar capsule's chevron (New Tab Group) is shown.
-    fn chevron(&self) -> bool {
-        !self.bare && !self.has_groups
+    /// The items that may move into "»", in the order they go: the left zone's from the field
+    /// outwards, then the right zone's.
+    fn overflow_order(&self) -> Vec<ToolbarItem> {
+        let shown = |i: &&ToolbarItem| !stays(**i) && self.shown(**i);
+        let mut order: Vec<ToolbarItem> = self
+            .items
+            .left
+            .iter()
+            .rev()
+            .flat_map(|e| e.items().iter().rev())
+            .filter(shown)
+            .copied()
+            .collect();
+        order.extend(self.items.right.iter().flat_map(ToolbarEntry::items).filter(shown));
+        order
     }
 
-    fn left_width(&self, overflow: Overflow) -> f32 {
+    /// The blocks of `zone` with `overflow` applied.
+    pub(crate) fn blocks(&self, zone: ToolbarZone, overflow: &Overflow) -> Vec<Block> {
+        let mut blocks = Vec::new();
+        for entry in self.items.zone(zone) {
+            match entry {
+                ToolbarEntry::Item(ToolbarItem::FlexibleSpace) => blocks.push(Block::Flex),
+                ToolbarEntry::Item(ToolbarItem::FixedSpace) => blocks.push(Block::Fixed),
+                _ => {
+                    let mut group = false;
+                    let mut cells = Vec::new();
+                    for &item in entry.items() {
+                        if !self.shown(item) || overflow.has(item) {
+                            continue;
+                        }
+                        if item == ToolbarItem::TabGroups && self.group.is_some() {
+                            group = !overflow.group;
+                            continue;
+                        }
+                        cells.push(item);
+                    }
+                    match entry {
+                        ToolbarEntry::Pill(items) if !cells.is_empty() => {
+                            blocks.push(Block::Pill { key: pill_key(items), cells });
+                        }
+                        ToolbarEntry::Item(_) if !cells.is_empty() => blocks.push(Block::Single(cells[0])),
+                        _ => {}
+                    }
+                    if group {
+                        blocks.push(Block::Group);
+                    }
+                }
+            }
+        }
+        blocks
+    }
+
+    /// A block's width with the gap that goes with it (none for a flexible space).
+    fn block_width(&self, block: &Block, overflow: &Overflow) -> f32 {
         let m = &self.metrics;
-        let mut x = if self.lights { m.lights_lead + m.lights_width + m.lights_margin } else { m.inset };
-        if self.sidebar_toggle {
-            // The chevron only while there is no tab group (see `sidebar_group`).
-            x += self.sidebar_cells() as f32 * m.cell + m.gap;
+        match block {
+            Block::Pill { cells, .. } => cells.len() as f32 * m.cell + m.gap,
+            Block::Single(_) | Block::Fixed => m.cell + m.gap,
+            Block::Group => self.group_width(!overflow.group_name) + m.gap,
+            Block::Flex => 0.0,
         }
-        if self.group.is_some() && !overflow.group {
-            x += self.group_width(!overflow.group_name) + m.gap;
-        }
-        if self.back {
-            let cells = 1 + usize::from(self.forward);
-            x += cells as f32 * m.cell + m.gap;
-        }
-        if self.home && !overflow.home {
-            x += m.cell + m.gap;
-        }
-        if !self.bare {
-            // Shields, directly left of the field.
-            x += m.cell + m.gap;
-        }
-        x
     }
 
-    /// Cells of the right capsule with `overflow` applied.
-    fn right_cells(&self, overflow: Overflow) -> usize {
-        if self.playlist_page {
-            return 0;
-        }
-        if self.bare {
-            return 1;
-        }
-        usize::from(self.downloads.is_some())
-            + usize::from(self.share && !overflow.share)
-            + usize::from(self.new_tab && !overflow.new_tab)
-            + 1
-    }
-
-    fn right_width(&self, overflow: Overflow) -> f32 {
+    fn left_width(&self, overflow: &Overflow) -> f32 {
         let m = &self.metrics;
-        let cells = self.right_cells(overflow);
-        let mut w = m.inset + cells as f32 * m.cell;
-        if cells > 0 {
-            w += m.gap;
-        }
-        if self.extensions && !overflow.extensions && !self.bare {
-            w += m.cell + m.gap;
-        }
-        if overflow.any() {
+        let lead = if self.lights { m.lights_lead + m.lights_width + m.lights_margin } else { m.inset };
+        lead + self
+            .blocks(ToolbarZone::Left, overflow)
+            .iter()
+            .map(|b| self.block_width(b, overflow))
+            .sum::<f32>()
+    }
+
+    fn right_width(&self, overflow: &Overflow) -> f32 {
+        let m = &self.metrics;
+        let mut w = m.inset;
+        w += self
+            .blocks(ToolbarZone::Right, overflow)
+            .iter()
+            .map(|b| self.block_width(b, overflow))
+            .sum::<f32>();
+        if overflow.any() && !self.bare {
             w += m.cell + m.gap;
         }
         w
@@ -423,41 +632,48 @@ impl State {
     /// slot's left edge).
     pub(crate) fn plan(&self, width: f32, centre: f32) -> Plan {
         let m = &self.metrics;
-        let mut overflow = Overflow::default();
-        // The group's name goes first, then the right-hand buttons, the group capsule last.
-        let name = Overflow { group_name: true, ..overflow };
-        let home = Overflow { home: true, ..name };
-        let steps = [
-            name,
-            home,
-            Overflow { extensions: true, ..home },
-            Overflow { extensions: true, share: true, ..home },
-            Overflow { extensions: true, share: true, new_tab: true, ..home },
-            Overflow {
-                group: true,
-                extensions: true,
-                share: true,
-                new_tab: true,
-                group_name: true,
-                home: true,
-            },
-        ];
-        let room = |o: Overflow| width - self.right_width(o) - self.left_width(o);
+        let room = |o: &Overflow| width - self.right_width(o) - self.left_width(o);
         let wanted = if self.compact { 2.0 * m.address_min } else { m.address_min };
-        for step in steps {
-            if self.bare || room(overflow) >= wanted {
-                break;
+        let mut overflow = Overflow::default();
+        if !self.bare {
+            // The group's name goes first, then the items one by one, the group capsule last.
+            let order = self.overflow_order();
+            let mut steps = Vec::new();
+            if self.group.is_some() {
+                steps.push(Overflow { group_name: true, ..Overflow::default() });
             }
-            overflow = step;
+            for n in 1..=order.len() {
+                steps.push(Overflow { group_name: true, group: false, items: order[..n].to_vec() });
+            }
+            if self.group.is_some() {
+                steps.push(Overflow { group_name: true, group: true, items: order.clone() });
+            }
+            for step in steps {
+                if room(&overflow) >= wanted {
+                    break;
+                }
+                overflow = step;
+            }
         }
-        let left = self.left_width(overflow);
-        let right = width - self.right_width(overflow);
+        let left = self.left_width(&overflow);
+        let right = width - self.right_width(&overflow);
         let (field_x, field_w) = if self.compact {
             (left, (right - left).max(0.0))
         } else {
             centred(left, right, centre, m.address_max, m.address_min)
         };
-        Plan { left, right, field_x, field_w, overflow, right_cells: self.right_cells(overflow) }
+        let left_blocks = self.blocks(ToolbarZone::Left, &overflow);
+        let flexes = left_blocks.iter().filter(|b| **b == Block::Flex).count().max(1);
+        Plan {
+            left,
+            right,
+            field_x,
+            field_w,
+            left_flex: (field_x - left).max(0.0) / flexes as f32,
+            right_blocks: self.blocks(ToolbarZone::Right, &overflow),
+            left_blocks,
+            overflow,
+        }
     }
 }
 
@@ -485,6 +701,13 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
     // The centre line: the window's, or beside a docked sidebar the content area's (Safari).
     let centre = slot.size.x / 2.0;
     let plan = s.plan(slot.size.x, centre);
+    let pills: Vec<String> = plan
+        .left_blocks
+        .iter()
+        .chain(&plan.right_blocks)
+        .filter_map(|b| if let Block::Pill { key, .. } = b { Some(key.clone()) } else { None })
+        .collect();
+    PILLS.with(|p| *p.borrow_mut() = pills);
     let m = s.metrics;
     area(ui, "toolbar", slot, Some(slot.size.x), |ui| {
         // Free space is the window's: a press there moves it (`Chrome::is_drag_region`).
@@ -499,70 +722,41 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
             } else {
                 ui.element("lead").width(m.inset).height(0.0);
             }
-            if s.sidebar_toggle {
-                sidebar_group(ui, s);
-                ui.element("sidebar-gap").width(m.gap).height(0.0);
+            let has_flex = plan.left_blocks.contains(&Block::Flex);
+            for (i, block) in plan.left_blocks.iter().enumerate() {
+                if *block == Block::Flex {
+                    ui.element(("flex-left", i as u64)).width(plan.left_flex).height(0.0);
+                    continue;
+                }
+                build_block(ui, s, block, &plan.overflow, i);
+                ui.element(("gap-left", i as u64)).width(m.gap).height(0.0);
             }
-            if let Some(g) = s.group.as_ref().filter(|_| !plan.overflow.group) {
-                group_button(ui, g, &m, !plan.overflow.group_name);
-                ui.element("tab-groups-gap").width(m.gap).height(0.0);
+            // ---- the field (or the compact tabs) ----
+            if !has_flex {
+                ui.element("field-lead").width(plan.left_flex).height(0.0);
             }
-            if s.back {
-                ui.glass_group("nav", |ui| {
-                    ui.toolbar_button("back", Icon::ChevronLeft)
-                        .enabled(s.can_go_back)
-                        .tooltip(tr("Back"))
-                        .on_click(ScreenMsg::Run(Action::Back));
-                    if s.forward {
-                        ui.toolbar_button("forward", Icon::ChevronRight)
-                            .enabled(s.can_go_forward)
-                            .tooltip(tr("Forward"))
-                            .on_click(ScreenMsg::Run(Action::Forward));
-                    }
-                })
-                .dividers();
-                ui.element("nav-gap").width(m.gap).height(0.0);
-            }
-            if s.home && !plan.overflow.home {
-                let r = ui.toolbar_button("home", Icon::Home).tooltip(tr("Home")).response();
-                button_events(ui, &r, ToolbarButton::Home, Msg::Home);
-                ui.element("home-gap").width(m.gap).height(0.0);
-            }
-            // ---- the field (or the compact tabs), Shields directly left of it ----
-            ui.element("field-lead").width((plan.field_x - plan.left).max(0.0)).height(0.0);
             if !s.bare {
-                let ink = if s.shield_active {
-                    Ink::Rgba(shield_green())
-                } else {
-                    ColorRole::SecondaryLabel.into()
-                };
-                // Half filled while Shields protect the page, an outline when they are off.
-                let icon = if s.shield_active { Icon::ShieldHalf } else { Icon::Shield };
-                ui.toolbar_button("shields", icon)
-                    .ink(ink)
-                    .tooltip(tr("Shields"))
-                    .on_click(ScreenMsg::Toolbar(Msg::Shields));
-                ui.element("shields-gap").width(m.gap).height(0.0);
                 if s.compact {
                     tab_bar::compact(ui, tabs, &mut s.address, plan.field_w);
                 } else {
                     address(ui, &mut s.address, plan.field_w, None);
                 }
             }
-            ui.spacer();
             // ---- right ----
-            if s.extensions && !plan.overflow.extensions && !s.bare {
-                let r =
-                    ui.toolbar_button("extensions", Icon::PuzzlePiece).tooltip(tr("Extensions")).response();
-                button_events(ui, &r, ToolbarButton::Extensions, Msg::Extensions);
-                ui.element("extensions-gap").width(m.gap).height(0.0);
+            if !plan.right_blocks.contains(&Block::Flex) {
+                ui.spacer();
             }
-            if plan.right_cells > 0 {
-                ui.glass_group("actions", |ui| right_capsule(ui, s, plan.overflow));
+            for (i, block) in plan.right_blocks.iter().enumerate() {
+                if *block == Block::Flex {
+                    ui.spacer();
+                    continue;
+                }
+                ui.element(("gap-right", i as u64)).width(m.gap).height(0.0);
+                build_block(ui, s, block, &plan.overflow, i);
             }
             if plan.overflow.any() && !s.bare {
                 ui.element("overflow-gap").width(m.gap).height(0.0);
-                overflow_menu(ui, s, plan.overflow);
+                overflow_menu(ui, s, &plan.overflow);
             }
             ui.element("trail").width(m.inset).height(0.0);
         })
@@ -571,31 +765,80 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
     });
 }
 
+/// One block of a zone (`i`: its index, for the keys of fixed spaces).
+fn build_block(ui: &mut Ui<ScreenMsg>, s: &State, block: &Block, overflow: &Overflow, i: usize) {
+    use ToolbarItem as I;
+    let m = &s.metrics;
+    match block {
+        Block::Pill { key, cells } => {
+            let dividers = cells.iter().any(|c| matches!(c, I::Back | I::Forward | I::ZoomOut | I::ZoomIn));
+            let group = ui.glass_group(key, |ui| {
+                for &item in cells {
+                    cell(ui, s, item);
+                }
+            });
+            if dividers {
+                drop(group.dividers());
+            }
+        }
+        Block::Single(item) => cell(ui, s, *item),
+        Block::Group => {
+            if let Some(g) = &s.group {
+                group_button(ui, g, m, !overflow.group_name);
+            }
+        }
+        Block::Fixed => drop(ui.element(("fixed-space", i as u64)).width(m.cell).height(0.0)),
+        Block::Flex => {}
+    }
+}
+
 /// Shields' green (the old chrome's `Paint::Shield`).
 fn shield_green() -> [f32; 4] {
     axion_kit::rgba(Color::rgb(0x34C759))
 }
 
-/// [sidebar | ⌄]: the toggle and, while the window has no tab group, the chevron with the way
-/// to make one (with groups, the tab group capsule's popover has it).
-fn sidebar_group(ui: &mut Ui<ScreenMsg>, s: &State) {
-    let mut chevron = None;
-    ui.glass_group("side", |ui| {
-        ui.toolbar_button("sidebar", Icon::Sidebar)
-            .tooltip(tr("Show Sidebar"))
-            .on_click(ScreenMsg::Run(Action::ToggleSidebar));
-        if s.chevron() {
-            chevron =
-                Some(ui.toolbar_button("groups", Icon::ChevronDown).tooltip(tr("Tab Groups")).response());
-        }
-    });
-    let Some(chevron) = chevron else { return };
-    ui.menu_for("group-menu", &chevron, |m| {
-        m.item(tr("New Tab Group")).on_click(ScreenMsg::Toolbar(Msg::NewTabGroup(false)));
-        m.item(tr("New Tab Group with This Tab"))
-            .enabled(s.can_group)
-            .on_click(ScreenMsg::Toolbar(Msg::NewTabGroup(true)));
-    });
+/// One item's button (a cell of a pill, or alone its own round button).
+fn cell(ui: &mut Ui<ScreenMsg>, s: &State, item: ToolbarItem) {
+    use ToolbarItem as I;
+    let info = crate::toolbar_items::info(item);
+    let (icon, tooltip) = match item {
+        I::Sidebar => (Icon::Sidebar, tr("Show Sidebar")),
+        I::TabGroups => (Icon::ChevronDown, tr("Tab Groups")),
+        I::TabOverview => (Icon::TabOverview, tr("Show Tab Overview")),
+        // Half filled while Shields protect the page, an outline when they are off.
+        I::Shields if !s.shield_active => (Icon::Shield, tr(info.label)),
+        I::Reload if s.loading => (Icon::X, tr("Stop")),
+        I::Mute if s.muted => (Icon::Muted, tr("Unmute Tab")),
+        _ => (info.icon, tr(info.label)),
+    };
+    let mut b = ui.toolbar_button(key(item), icon).tooltip(tooltip);
+    b = match item {
+        I::Back => b.enabled(s.can_go_back),
+        I::Forward => b.enabled(s.can_go_forward),
+        I::Shields if s.shield_active => b.ink(Ink::Rgba(shield_green())),
+        I::Shields => b.ink(Ink::from(ColorRole::SecondaryLabel)),
+        I::Downloads => b.progress(s.downloads.flatten()),
+        _ => b,
+    };
+    let r = b.response();
+    if let Some(p) = r.context_click() {
+        ui.send(ScreenMsg::Toolbar(Msg::ButtonMenu(item, p)));
+    }
+    if item == I::TabGroups {
+        // The chevron: the way to make a tab group (with groups, the capsule's popover has it).
+        ui.menu_for("group-menu", &r, |m| {
+            m.item(tr("New Tab Group")).on_click(ScreenMsg::Toolbar(Msg::NewTabGroup(false)));
+            m.item(tr("New Tab Group with This Tab"))
+                .enabled(s.can_group)
+                .on_click(ScreenMsg::Toolbar(Msg::NewTabGroup(true)));
+        });
+        return;
+    }
+    if r.clicked()
+        && let Some(msg) = click(item)
+    {
+        ui.send(msg);
+    }
 }
 
 /// The tab group capsule: a glass capsule [glyph, name, chevron] that opens the tab groups
@@ -606,7 +849,8 @@ fn group_button(ui: &mut Ui<ScreenMsg>, g: &GroupButton, m: &Metrics, with_name:
     let pad = 0.5 * (m.capsule_height - size).max(0.0);
     let name_w = if with_name && g.name_w > 0.0 { Some(g.name_w.min(m.group_name_max)) } else { None };
     let glyph_ink = g.color.map_or(Ink::from(ColorRole::SecondaryLabel), |c| Ink::Rgba(rgba(c)));
-    ui.element("tab-groups")
+    let r = ui
+        .element("tab-groups")
         .horizontal()
         .align(Align::Center)
         .padding_x(pad)
@@ -629,75 +873,32 @@ fn group_button(ui: &mut Ui<ScreenMsg>, g: &GroupButton, m: &Metrics, with_name:
             let n = ui.element("chevron").width(side).height(side).shrink(0.0).node();
             let color = ColorRole::SecondaryLabel.into();
             ui.paint(n, PaintOp::Icon { icon: Icon::ChevronDown, weight: Weight::Bold, size: side, color });
-        });
-}
-
-/// [Downloads · Share · New Tab · Tab Overview] (locked: the overview only).
-fn right_capsule(ui: &mut Ui<ScreenMsg>, s: &State, overflow: Overflow) {
-    if s.playlist_page {
-        return;
+        })
+        .response();
+    if let Some(p) = r.context_click() {
+        ui.send(ScreenMsg::Toolbar(Msg::ButtonMenu(ToolbarItem::TabGroups, p)));
     }
-    if !s.bare {
-        if let Some(progress) = s.downloads {
-            let r = ui
-                .toolbar_button("downloads", Icon::DownloadCircle)
-                .progress(progress)
-                .tooltip(tr("Downloads"))
-                .response();
-            button_events(ui, &r, ToolbarButton::Downloads, Msg::Downloads);
-        }
-        if s.share && !overflow.share {
-            let r = ui.toolbar_button("share", Icon::Share).tooltip(tr("Share")).response();
-            button_events(ui, &r, ToolbarButton::Share, Msg::Share);
-        }
-        if s.new_tab && !overflow.new_tab {
-            let r = ui.toolbar_button("new-tab", Icon::Plus).tooltip(tr("New Tab")).response();
-            if r.clicked() {
-                ui.send(ScreenMsg::Run(Action::NewTab));
-            }
-            if let Some(p) = r.context_click() {
-                ui.send(ScreenMsg::Toolbar(Msg::ButtonMenu(ToolbarButton::NewTab, p)));
-            }
-        }
-    }
-    ui.toolbar_button("overview", Icon::TabOverview)
-        .tooltip(tr("Show Tab Overview"))
-        .on_click(ScreenMsg::Run(Action::TabOverview));
 }
 
 /// The "»" button and its menu: the items that did not fit.
-fn overflow_menu(ui: &mut Ui<ScreenMsg>, s: &State, overflow: Overflow) {
+fn overflow_menu(ui: &mut Ui<ScreenMsg>, s: &State, overflow: &Overflow) {
     let r =
         ui.toolbar_button("overflow", Icon::ChevronDoubleRight).tooltip(tr("More Toolbar Items")).response();
     ui.menu_for("overflow-menu", &r, |m| {
         if overflow.group
             && let Some(g) = &s.group
         {
-            m.item(&g.name).on_click(ScreenMsg::Toolbar(Msg::TabGroups));
+            m.item(&g.name).menu_icon(g.icon).on_click(ScreenMsg::Toolbar(Msg::TabGroups));
         }
-        if overflow.home && s.home {
-            m.item(tr("Home")).on_click(ScreenMsg::Toolbar(Msg::Home));
-        }
-        if overflow.extensions && s.extensions {
-            m.item(tr("Extensions")).on_click(ScreenMsg::Toolbar(Msg::Extensions));
-        }
-        if overflow.share && s.share {
-            m.item(tr("Share")).on_click(ScreenMsg::Toolbar(Msg::Share));
-        }
-        if overflow.new_tab && s.new_tab {
-            m.item(tr("New Tab")).on_click(ScreenMsg::Run(Action::NewTab));
+        // In the toolbar's order.
+        let order: Vec<ToolbarItem> = s.items.slots().iter().map(|slot| slot.item).collect();
+        for item in order.into_iter().filter(|i| overflow.has(*i)) {
+            let info = crate::toolbar_items::info(item);
+            if let Some(msg) = click(item) {
+                m.item(tr(info.label)).menu_icon(info.icon).on_click(msg);
+            }
         }
     });
-}
-
-/// A click sends `msg`; a right click the button's menu ("Hide Button").
-fn button_events(ui: &mut Ui<ScreenMsg>, r: &axion_kit::Response, button: ToolbarButton, msg: Msg) {
-    if r.clicked() {
-        ui.send(ScreenMsg::Toolbar(msg));
-    }
-    if let Some(p) = r.context_click() {
-        ui.send(ScreenMsg::Toolbar(Msg::ButtonMenu(button, p)));
-    }
 }
 
 /// The Smart Search field, `width` wide (compact: the selected tab, `favicon` before its
@@ -916,6 +1117,9 @@ impl Browser {
                 self.navigate_to(home);
             }
             Msg::Audio => self.audio_button_clicked(),
+            Msg::Mute => self.mute_active_tab(),
+            Msg::CopyLink => self.copy_link(),
+            Msg::ReadingList => self.show_panel(crate::browser::Panel::ReadingList),
             Msg::Capture => self.toggle_capture_popover(),
             Msg::Playlist => self.toggle_playlist_popover(),
             Msg::Network => self.toggle_network_popover(),
@@ -985,19 +1189,18 @@ impl Browser {
     /// A toolbar button's frame (logical px), or the address field's while it is not shown
     /// (it went into the overflow menu): the anchor of the button's popover.
     pub(crate) fn toolbar_frame(&self, name: &str) -> Frame {
-        let paths = [
-            format!("toolbar/content/{name}"),
-            format!("toolbar/content/actions/{name}"),
-            format!("toolbar/content/address/{name}"),
-            format!("toolbar/content/nav/{name}"),
-        ];
-        paths.iter().find_map(|p| self.kit_frame_of(p)).unwrap_or_else(|| self.address_frame())
+        super::popovers::button_paths(name)
+            .iter()
+            .find_map(|p| self.kit_frame_of(p))
+            .unwrap_or_else(|| self.address_frame())
     }
 
     /// The room the toolbar's sidebar toggle needs at the window's left (the Playlist page
     /// keeps clear of it).
     pub(crate) fn sidebar_button_room(&self) -> f32 {
-        let toggle = self.kit_frame_of("toolbar/content/side");
+        let toggle = self
+            .kit_frame_of("toolbar/content/side")
+            .or_else(|| self.kit_frame_of("toolbar/content/sidebar"));
         toggle.map_or(0.0, |f| f.origin.x + f.size.x + self.config.layout.margin)
     }
 
@@ -1237,6 +1440,8 @@ impl Browser {
 mod tests {
     use super::*;
 
+    use ToolbarItem as I;
+
     fn state(compact: bool) -> State {
         State {
             slot: Some(Frame::new(0.0, 0.0, 1440.0, 52.0)),
@@ -1245,9 +1450,8 @@ mod tests {
             back: true,
             forward: true,
             compact,
-            share: true,
-            new_tab: true,
             extensions: true,
+            items: without(&[I::Home]),
             metrics: Metrics {
                 gap: 8.0,
                 inset: 8.0,
@@ -1263,6 +1467,15 @@ mod tests {
             },
             ..State::default()
         }
+    }
+
+    /// The default toolbar without `items`.
+    fn without(items: &[ToolbarItem]) -> Toolbar {
+        let mut t = Toolbar::default();
+        for i in items {
+            t.remove_item(*i);
+        }
+        t
     }
 
     fn with_group(name_w: f32) -> State {
@@ -1294,6 +1507,9 @@ mod tests {
         // the sidebar capsule's chevron (one cell) goes with it.
         assert_eq!(plan.left - plain.left, 6.0 + 24.0 + 6.0 + 12.0 + 6.0 + 6.0 + 60.0 + 8.0 - 36.0);
         assert_eq!(plan.overflow, Overflow::default());
+        // Right after the pill it belongs to.
+        assert_eq!(plan.left_blocks[0], Block::Pill { key: "side".into(), cells: vec![I::Sidebar] });
+        assert_eq!(plan.left_blocks[1], Block::Group);
     }
 
     #[test]
@@ -1302,29 +1518,33 @@ mod tests {
         let first = |w: f32| s.plan(w, w / 2.0).overflow;
         let narrow = (700..1440).rev().find(|w| first(*w as f32).group_name).expect("the name goes");
         let o = first(narrow as f32);
-        assert!(!o.extensions && !o.group, "only the name went at {narrow}: {o:?}");
+        assert!(!o.has(I::Extensions) && !o.group, "only the name went at {narrow}: {o:?}");
         let tiny = s.plan(560.0, 280.0);
-        assert!(tiny.overflow.group && tiny.overflow.new_tab, "{:?}", tiny.overflow);
+        assert!(tiny.overflow.group && tiny.overflow.has(I::NewTab), "{:?}", tiny.overflow);
     }
 
     #[test]
     fn home_goes_into_the_overflow_menu_before_the_right_buttons_and_shields_stay() {
-        let s = State { home: true, ..state(false) };
+        let s = State { items: Toolbar::default(), ..state(false) };
         let plain = state(false).plan(1440.0, 720.0);
         let with = s.plan(1440.0, 720.0);
         assert_eq!(with.left - plain.left, 36.0 + 8.0, "a cell and a gap for Home");
         let first = |w: f32| s.plan(w, w / 2.0).overflow;
-        let w = (560..1440).rev().find(|w| first(*w as f32).home).expect("home goes");
+        let w = (560..1440).rev().find(|w| first(*w as f32).has(I::Home)).expect("home goes");
         let o = first(w as f32);
         // The "»" button costs what Home frees, so the first step takes the extensions too.
-        assert!(!o.share && !o.new_tab && !o.group, "only Home and the extensions went at {w}: {o:?}");
+        assert!(
+            !o.has(I::Share) && !o.has(I::NewTab) && !o.group,
+            "only Home and the extensions went at {w}: {o:?}"
+        );
         // Home is always gone before Share, New Tab or the group capsule.
         for w in 560..1440 {
             let o = first(w as f32);
-            assert!(o.home || !(o.extensions || o.share || o.new_tab || o.group), "{w}: {o:?}");
+            assert!(o.has(I::Home) || !o.any(), "{w}: {o:?}");
         }
-        // Shields are always counted (they sit directly left of the field).
-        assert_eq!(s.plan(560.0, 280.0).left, s.left_width(s.plan(560.0, 280.0).overflow));
+        // Shields stay (they sit directly left of the field).
+        let tiny = s.plan(400.0, 200.0);
+        assert!(tiny.left_blocks.contains(&Block::Single(I::Shields)), "{tiny:?}");
     }
 
     #[test]
@@ -1334,18 +1554,111 @@ mod tests {
         assert_eq!(plan.field_w, 640.0);
         assert_eq!(plan.field_x + plan.field_w / 2.0, 720.0);
         assert!(!plan.overflow.any());
-        assert_eq!(plan.right_cells, 3, "share, new tab, overview");
+        assert_eq!(
+            plan.right_blocks.last(),
+            Some(&Block::Pill { key: "actions".into(), cells: vec![I::Share, I::NewTab, I::TabOverview] }),
+            "no downloads yet"
+        );
     }
 
     #[test]
     fn narrow_windows_move_buttons_into_the_overflow_menu_first() {
         let s = state(false);
         let plan = s.plan(560.0, 280.0);
-        assert!(plan.overflow.extensions, "{plan:?}");
-        assert!(plan.field_w >= s.metrics.address_min || plan.overflow.new_tab, "{plan:?}");
+        assert!(plan.overflow.has(I::Extensions), "{plan:?}");
+        assert!(plan.field_w >= s.metrics.address_min || plan.overflow.has(I::NewTab), "{plan:?}");
         assert!(plan.field_x >= plan.left && plan.field_x + plan.field_w <= plan.right + 0.01, "{plan:?}");
         // Wide windows keep everything.
         assert!(!s.plan(1000.0, 500.0).overflow.any());
+    }
+
+    #[test]
+    fn pills_and_standalone_items_follow_the_config() {
+        let items = Toolbar {
+            left: vec![
+                ToolbarEntry::Item(I::Back),
+                ToolbarEntry::Item(I::Forward),
+                ToolbarEntry::Item(I::FixedSpace),
+            ],
+            right: vec![ToolbarEntry::Pill(vec![I::Print, I::Find]), ToolbarEntry::Item(I::CopyLink)],
+            always_show_downloads: false,
+        };
+        let s = State { items, lights: false, sidebar_toggle: false, ..state(false) };
+        let plan = s.plan(1440.0, 720.0);
+        assert_eq!(plan.left_blocks, vec![Block::Single(I::Back), Block::Single(I::Forward), Block::Fixed]);
+        assert_eq!(
+            plan.right_blocks,
+            vec![
+                Block::Pill { key: "pill-print".into(), cells: vec![I::Print, I::Find] },
+                Block::Single(I::CopyLink)
+            ]
+        );
+        let m = s.metrics;
+        assert_eq!(plan.left, m.inset + 3.0 * (m.cell + m.gap));
+        assert_eq!(plan.right, 1440.0 - (m.inset + 2.0 * m.cell + m.gap + m.cell + m.gap));
+    }
+
+    #[test]
+    fn items_overflow_from_the_field_outwards_left_zone_first() {
+        let items = Toolbar {
+            left: vec![
+                ToolbarEntry::Item(I::Home),
+                ToolbarEntry::Item(I::Reader),
+                ToolbarEntry::Item(I::Shields),
+            ],
+            right: vec![
+                ToolbarEntry::Pill(vec![I::Print, I::Find]),
+                ToolbarEntry::Item(I::CopyLink),
+                ToolbarEntry::Item(I::TabOverview),
+            ],
+            always_show_downloads: false,
+        };
+        let s = State { items, ..state(false) };
+        assert_eq!(s.overflow_order(), vec![I::Reader, I::Home, I::Print, I::Find, I::CopyLink]);
+        let tiny = s.plan(500.0, 250.0);
+        assert!(tiny.overflow.has(I::Reader), "{tiny:?}");
+        assert!(tiny.right_blocks.contains(&Block::Single(I::TabOverview)), "the overview stays");
+    }
+
+    #[test]
+    fn flexible_spaces_share_the_room_before_the_field() {
+        let mut s = state(false);
+        s.items.left = vec![
+            ToolbarEntry::Item(I::FlexibleSpace),
+            ToolbarEntry::Item(I::Reader),
+            ToolbarEntry::Item(I::FlexibleSpace),
+        ];
+        let plan = s.plan(1440.0, 720.0);
+        assert!((2.0 * plan.left_flex - (plan.field_x - plan.left)).abs() < 0.01, "{plan:?}");
+    }
+
+    #[test]
+    fn bare_toolbars_keep_only_the_windows_controls() {
+        let s = State { bare: true, items: Toolbar::default(), ..state(false) };
+        let plan = s.plan(1440.0, 720.0);
+        let cells: Vec<ToolbarItem> = plan
+            .left_blocks
+            .iter()
+            .chain(&plan.right_blocks)
+            .flat_map(|b| match b {
+                Block::Pill { cells, .. } => cells.clone(),
+                Block::Single(i) => vec![*i],
+                _ => Vec::new(),
+            })
+            .collect();
+        assert_eq!(cells, vec![I::Sidebar, I::Back, I::Forward, I::TabOverview]);
+        assert!(!plan.overflow.any());
+    }
+
+    #[test]
+    fn every_item_has_a_click_but_the_spaces() {
+        for item in ToolbarItem::ALL {
+            assert_eq!(click(item).is_none(), item.is_space(), "{item:?}");
+        }
+        let mut keys: Vec<_> = ToolbarItem::ALL.iter().map(|i| key(*i)).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), ToolbarItem::ALL.len());
     }
 
     /// ↑/↓ in the edited address field are not the field's: they reach the browser, which
@@ -1397,9 +1710,6 @@ mod tests {
             slot: Some(Frame::new(0.0, 0.0, width, l.bar_height)),
             back: true,
             forward: true,
-            home: l.home_button,
-            share: true,
-            new_tab: true,
             extensions: true,
             metrics: Metrics {
                 gap: l.capsule_gap,
