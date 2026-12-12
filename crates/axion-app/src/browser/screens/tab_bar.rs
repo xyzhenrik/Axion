@@ -513,6 +513,9 @@ fn frame(r: &Response) -> Frame {
 
 /// One tab: glass pill when selected, hover shine, close at the left on hover, favicon and title
 /// centred, speaker at the right; `at`: floating there (dragged).
+/// The opacity of a hidden tab (not a look: it is not drawn at all).
+const UNSEEN: f32 = 0.0;
+
 /// How a tab lies on the bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lift {
@@ -731,7 +734,7 @@ fn tab_widget(
         }
     });
     let b = if tab.pinned { b.tooltip(&tab.title) } else { b };
-    let b = if lift == Lift::Hidden { b.opacity(0.0) } else { b };
+    let b = if lift == Lift::Hidden { b.opacity(UNSEEN) } else { b };
     let r = b.response();
     tab_events(ui, s, tab, &r, width, landing);
 }
