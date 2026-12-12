@@ -9,7 +9,7 @@
 //! Both come from a histogram over a small grid of the frame measured on the GPU once the page
 //! has loaded (`extreme` uses `theme-color` only with `tint_prefer_theme_color`). It is worked
 //! out again only when the
-//! page loads, its theme colours change or the colour scheme switches — never while scrolling —
+//! page loads, its theme colours change or the colour scheme switches - never while scrolling -
 //! and the window takes the colour at once.
 
 use std::collections::HashMap;

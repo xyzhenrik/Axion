@@ -1,4 +1,4 @@
-//! Axion — a web browser.
+//! Axion - a web browser.
 //!
 //! ```bash
 //! axion --check-update   # asks the configured update source once, prints the answer and exits

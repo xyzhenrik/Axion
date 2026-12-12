@@ -1,5 +1,5 @@
 //! Suggestions under the address field while typing: what the input itself means (a search or
-//! an address), then matching bookmarks and history — as a panel under the field, navigable with ↑/↓.
+//! an address), then matching bookmarks and history - as a panel under the field, navigable with ↑/↓.
 
 use axion_store::Store;
 

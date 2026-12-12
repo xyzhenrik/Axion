@@ -229,7 +229,7 @@ fn run(dir: &Path, program: &str, args: &[&str]) -> String {
 }
 
 /// A bare "remote" at `<tmp>/henrik/axion.git`, a clone of it with one commit pushed, and a
-/// second clone that pushes a newer commit — so the first one can fast-forward.
+/// second clone that pushes a newer commit - so the first one can fast-forward.
 fn repos() -> Repos {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();

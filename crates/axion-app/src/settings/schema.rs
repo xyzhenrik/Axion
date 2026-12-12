@@ -33,7 +33,7 @@
 //! | `pictures(text, bind, options)` | any enum | `pictures(tr_mark("Appearance"), bind!(appearance.theme), vec![(ThemeMode::Light, tr_mark("Light"), Picture::WindowLight), …])` |
 //! | `dots(text, bind, options)` | any value | `dots(tr_mark("Colour"), bind, vec![(value, tr_mark("Blue"), Swatch::Hue(Hue::Blue)), …])` |
 //! | `text(text, bind)` | `String` | `text(tr_mark("Homepage"), bind!(general.homepage)).placeholder(tr_mark("Start Page"))` |
-//! | `button(key, text, title, action)` | — | `button("tour", tr_mark("Welcome tour"), tr_mark("Show Welcome Tour"), \|\| Outcome::ShowWelcomeTour)` |
+//! | `button(key, text, title, action)` | - | `button("tour", tr_mark("Welcome tour"), tr_mark("Show Welcome Tour"), \|\| Outcome::ShowWelcomeTour)` |
 //! | `custom(key, text, draw)` | anything | a row drawn by a function of your own (`draw(ui, ctx)`) |
 //!
 //! A value that is not one config field (two fields, a conversion) gets its own `Bind`:

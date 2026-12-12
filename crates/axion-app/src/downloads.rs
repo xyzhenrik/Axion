@@ -118,7 +118,7 @@ pub struct Entry {
     pub path: PathBuf,
     pub kind: FileKind,
     pub status: Status,
-    /// The status line: "7.9 of 40.0 MB — 2 s left", "Done, 12.3 MB", "Failed".
+    /// The status line: "7.9 of 40.0 MB - 2 s left", "Done, 12.3 MB", "Failed".
     pub detail: String,
     /// 0-1 while running with a known size.
     pub progress: Option<f32>,
@@ -542,7 +542,7 @@ pub fn display_path(path: &Path) -> String {
     format!("…/{}", tail.into_iter().rev().collect::<Vec<_>>().join("/"))
 }
 
-/// "7.9 of 40.0 MB — 2 s left" (the unit once where both share it); "3.1 MB · 1.0 MB/s" while
+/// "7.9 of 40.0 MB - 2 s left" (the unit once where both share it); "3.1 MB · 1.0 MB/s" while
 /// the size is unknown.
 fn running_detail(d: &DownloadInfo) -> String {
     let amount = if d.total_bytes > 0 {
@@ -557,10 +557,10 @@ fn running_detail(d: &DownloadInfo) -> String {
         human_size(d.received_bytes)
     };
     match d.state {
-        DownloadState::Paused => tr_fmt!("Paused — {amount}", amount = amount),
+        DownloadState::Paused => tr_fmt!("Paused - {amount}", amount = amount),
         _ if d.speed > 0 && d.total_bytes > 0 => {
             let left = (d.total_bytes - d.received_bytes).max(0) / d.speed;
-            format!("{amount} — {}", time_left(left))
+            format!("{amount} - {}", time_left(left))
         }
         _ if d.speed > 0 => format!("{amount} · {}/s", human_size(d.speed)),
         _ => amount,
@@ -1130,7 +1130,7 @@ mod tests {
         assert_eq!(entries[0].status, Status::Running);
         assert_eq!(entries[0].kind, FileKind::Video);
         assert_eq!(entries[0].progress, Some(0.25));
-        assert_eq!(entries[0].detail, "25.0 of 100.0 MB — 15 s left");
+        assert_eq!(entries[0].detail, "25.0 of 100.0 MB - 15 s left");
         downloads.update(info(7, DownloadState::Paused), Some(&store), &config, 1_000, false);
         let entries = downloads.entries(Some(&store), &config, 1_000, 6);
         assert_eq!(entries[0].status, Status::Paused);

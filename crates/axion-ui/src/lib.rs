@@ -216,7 +216,7 @@ impl Ui {
         self.scale * self.theme.text_scale().clamp(MIN_TEXT_SCALE, MAX_TEXT_SCALE)
     }
 
-    /// Paints a plane (a child of the root) in the dark scheme whatever the theme — for
+    /// Paints a plane (a child of the root) in the dark scheme whatever the theme - for
     /// controls over video, which is dark-surrounded however the browser looks.
     pub fn set_plane_dark(&mut self, plane: NodeId, dark: bool) {
         if dark {

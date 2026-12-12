@@ -302,7 +302,7 @@
 "Speed" = "Tempo"
 
 # crates/axion-app/src/playlist.rs
-"Can’t be downloaded — it can only be streamed" = "Kann nicht heruntergeladen werden – nur Streaming möglich"
+"Can’t be downloaded - it can only be streamed" = "Kann nicht heruntergeladen werden – nur Streaming möglich"
 "Custom Order" = "Eigene Reihenfolge"
 "DASH streams can only be watched online for now." = "DASH-Streams können derzeit nur online angesehen werden."
 "Download" = "Herunterladen"
@@ -1391,7 +1391,7 @@
 "Done, {size}" = "Fertig, {size}"
 "Failed" = "Fehlgeschlagen"
 "Moved or deleted" = "Verschoben oder gelöscht"
-"Paused — {amount}" = "Angehalten — {amount}"
+"Paused - {amount}" = "Angehalten - {amount}"
 "{n} h left" = "noch {n} h"
 "{n} min left" = "noch {n} min"
 "{n} s left" = "noch {n} s"

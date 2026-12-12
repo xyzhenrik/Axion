@@ -3,8 +3,8 @@
 //! Everything user-facing is a key here, with defaults taken from the design system
 //! (`docs/design/Main.dc.html`, "Foundations"). Each account has its own directory for them
 //! (`~/.config/axion/accounts/<id>/`, see `axion-accounts`): `config.toml` for settings and
-//! `keymap.toml` for shortcuts. Both are optional and partial — anything missing falls back to
-//! the default — and both are reloaded live when edited.
+//! `keymap.toml` for shortcuts. Both are optional and partial - anything missing falls back to
+//! the default - and both are reloaded live when edited.
 
 mod color;
 mod flags;

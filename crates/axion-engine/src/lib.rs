@@ -354,7 +354,7 @@ pub enum EngineEvent {
     DownloadUpdated(DownloadInfo),
     /// Every cookie of the account's profile, answering [`Engine::request_profile_cookies`].
     ProfileCookies(Vec<CookieData>),
-    /// The sites (hosts) that store cookies, with their counts — the answer to
+    /// The sites (hosts) that store cookies, with their counts - the answer to
     /// [`Engine::request_site_data`].
     SiteData(Vec<(String, usize)>),
     /// Find in page (see [`Engine::find`]) counted matches: `active` is the 1-based number of

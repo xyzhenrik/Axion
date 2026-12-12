@@ -671,7 +671,7 @@
 "Playback Speed" = "Oynatma Hızı"
 
 # crates/axion-app/src/playlist.rs
-"Can’t be downloaded — it can only be streamed" = "İndirilemez — yalnızca akış olarak izlenebilir"
+"Can’t be downloaded - it can only be streamed" = "İndirilemez - yalnızca akış olarak izlenebilir"
 "Custom Order" = "Özel Sıralama"
 "DASH streams can only be watched online for now." = "DASH akışları şimdilik yalnızca çevrimiçi izlenebilir."
 "Download" = "İndir"

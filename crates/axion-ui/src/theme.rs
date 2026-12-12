@@ -38,19 +38,19 @@ pub enum TextStyle {
     LargeTitle,
     Title1,
     Title2,
-    /// 15/22 regular — address field, sidebar rows.
+    /// 15/22 regular - address field, sidebar rows.
     Body,
-    /// 15/22 medium — the address field's host name.
+    /// 15/22 medium - the address field's host name.
     BodyEmphasis,
-    /// 14/20 medium — tab pills.
+    /// 14/20 medium - tab pills.
     Callout,
-    /// 13/18 — secondary lines.
+    /// 13/18 - secondary lines.
     Footnote,
-    /// 13/18 monospace — IP addresses and fingerprints.
+    /// 13/18 monospace - IP addresses and fingerprints.
     Mono,
-    /// 11/14 semibold, upper case — section headers.
+    /// 11/14 semibold, upper case - section headers.
     Caption,
-    /// 96/96 light — the start page's clock; the two smaller sizes serve narrow windows.
+    /// 96/96 light - the start page's clock; the two smaller sizes serve narrow windows.
     Clock,
     ClockMedium,
     ClockSmall,

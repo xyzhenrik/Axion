@@ -112,7 +112,7 @@ impl ItemData {
         }
     }
 
-    /// The list's second line — never a secret.
+    /// The list's second line - never a secret.
     pub fn subtitle(&self) -> String {
         match self {
             ItemData::Login(l) => l.username.clone(),
