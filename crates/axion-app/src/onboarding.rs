@@ -655,7 +655,7 @@ fn step(ui: &mut Ui<Msg>, model: Model<'_>, config: &mut Config) {
                 .option(axion_config::TabBarStyle::Compact, tr("Compact"), Picture::TabsCompact);
             config.layout.tab_bar = style;
             ui.element("note-gap").height(t.part_gap);
-            ui.label(tr("Customize the toolbar later in Settings › Toolbar."))
+            ui.label(tr("Customize the toolbar later: right-click it and choose Customize Toolbar."))
                 .text_role(TextRole::Subheadline)
                 .secondary()
                 .align_text(TextAlign::Center);
