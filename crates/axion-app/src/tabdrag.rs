@@ -56,6 +56,8 @@ struct Active {
     sidebar: SidebarLayout,
     /// The sidebar's frame, for drops near it.
     area: Frame,
+    /// `controls.tab_bar.drag_hysteresis`: how far past a boundary the drop place moves on.
+    hysteresis: f32,
 }
 
 pub struct TabDrag {
@@ -160,6 +162,17 @@ pub fn landing_slot(others: &[f32], dragged_w: f32, left: f32, prev: usize, hyst
     }
 }
 
+/// The drop place for a pointer at `y`, given what `at` makes of a position and the place
+/// shown so far (`prev`): it keeps `prev` while the pointer is within `hysteresis` of a
+/// position that still gives it, so the place does not flicker at a boundary.
+fn settled<T: PartialEq + Copy>(prev: Option<T>, at: impl Fn(f32) -> T, y: f32, hysteresis: f32) -> T {
+    let fresh = at(y);
+    match prev {
+        Some(prev) if prev != fresh && (at(y - hysteresis) == prev || at(y + hysteresis) == prev) => prev,
+        _ => fresh,
+    }
+}
+
 /// The bar target for a drop into landing slot `k` (see [`landing_slot`]) of `items` (the
 /// dragged tab among them, as in [`bar_target`]).
 pub fn bar_target_at(
@@ -260,6 +273,7 @@ impl TabDrag {
             target: None,
             sidebar: chrome.sidebar_layout(ui),
             area,
+            hysteresis: config.controls.tab_bar.drag_hysteresis.max(0.0),
         });
         // The copy: the tab's icon and title.
         ui.clear_children(self.ghost);
@@ -292,7 +306,10 @@ impl TabDrag {
             size: active.area.size + Vec2::splat(2.0 * DROP_MARGIN),
         }
         .contains(active.pointer);
-        active.target = near.then(|| sidebar_target(&active.sidebar, active.item.view, centre.y));
+        let (layout, view) = (&active.sidebar, active.item.view);
+        active.target = near.then(|| {
+            settled(active.target, |y| sidebar_target(layout, view, y), centre.y, active.hysteresis)
+        });
         // Between the groups the index counts the target group's own rows only.
         let preview =
             active.target.map(|t| (t.private, t.index, t.on_header.then_some(t.tab_group).flatten()));
@@ -474,6 +491,21 @@ mod tests {
         assert_eq!(landing_slot(&others, 100.0, 900.0, 1, h), 4);
         assert_eq!(landing_slot(&others, 100.0, -300.0, 4, h), 0);
         assert_eq!(landing_slot(&[], 100.0, 50.0, 3, h), 0);
+    }
+
+    /// The sidebar's drop place keeps its row within the hysteresis of a boundary.
+    #[test]
+    fn sidebar_drop_place_has_hysteresis() {
+        let l = layout();
+        let at = |y| sidebar_target(&l, ViewId(1), y);
+        // Rows are 44 pt from 44 on: the boundary past row 2's centre is at 110.
+        let before = at(100.0);
+        let after = at(120.0);
+        assert_ne!(before, after);
+        assert_eq!(settled(Some(before), at, 113.0, 6.0), before, "within the band");
+        assert_eq!(settled(Some(before), at, 117.0, 6.0), after, "past it");
+        assert_eq!(settled(Some(after), at, 107.0, 6.0), after, "and back the same");
+        assert_eq!(settled(None, at, 113.0, 6.0), after, "no place yet: the plain one");
     }
 
     /// Mixed widths (pinned squares first): the gap is the dragged tab's own width.
