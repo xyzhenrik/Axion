@@ -95,3 +95,84 @@ pub fn shine<M>(ui: &mut Ui<M>, node: NodeId, mode: Shine) {
 pub fn mix(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
+
+/// Makes `node` a split container (see `Builder::splits`): each child splits off the child
+/// before it (the first off the one after it) when it appears after the container did.
+pub(crate) fn split_children<M>(ui: &mut Ui<M>, node: NodeId) {
+    ui.node_mut(node).split = true;
+    let fresh = ui.node_state(node).is_new();
+    let mut cells = Vec::new();
+    let mut c = ui.arena.node(node.0).first_child;
+    while c != crate::node::NIL {
+        cells.push(c);
+        c = ui.arena.node(c).next_sibling;
+    }
+    for (i, &cell) in cells.iter().enumerate() {
+        let neighbour = if i > 0 { cells.get(i - 1) } else { cells.get(1) };
+        let transition = match neighbour {
+            Some(&n) if !fresh => crate::Transition::Split { from: ui.arena.node(n).key },
+            _ => crate::Transition::None,
+        };
+        // A cell with a transition of its own keeps it.
+        if ui.arena.node(cell).transition == crate::Transition::None {
+            ui.set_transition(NodeId(cell), transition);
+        }
+    }
+}
+
+/// A button whose glyph changes in place (reload ↔ stop, play ↔ pause, a toolbar button
+/// whose symbol follows a state): while the key stays, a new glyph does not just replace the
+/// old one. The button swells briefly (`motion.swap_swell`, ≈ 1.1×) and settles back where it
+/// is, and the glyph cross-swaps: the old one shrinks toward `motion.swap_glyph_from` and fades
+/// out while the new one grows from there and fades in (`motion.swap`). Reduce Motion: the
+/// glyph changes at once.
+///
+/// Paints the glyph on `glyph` (a box centred in the button) and sets the swell on `button`.
+pub(crate) fn swap_glyph<M>(
+    ui: &mut Ui<M>,
+    button: NodeId,
+    glyph: NodeId,
+    icon: axion_icons::Icon,
+    weight: axion_icons::Weight,
+    size: f32,
+    ink: Ink,
+) {
+    let motion = ui.motion(crate::MotionToken::Swap);
+    let tokens = &ui.theme().theme.motion;
+    let (swell, from) = (tokens.swap_swell, tokens.swap_glyph_from);
+    let state = ui.node_state(button);
+    if let Some(old) = state.icon.filter(|&old| old != icon) {
+        state.icon_was = Some(old);
+        state.swap.set(0.0);
+        state.swap.animate_to(1.0, motion);
+    }
+    state.icon = Some(icon);
+    let t = state.swap.value();
+    let was = state.icon_was.filter(|_| t < 1.0);
+    let Some(old) = was else {
+        ui.paint(glyph, crate::node::PaintOp::Icon { icon, weight, size, color: ink });
+        return;
+    };
+    ui.mark_animating();
+    let t = t.clamp(0.0, 1.0);
+    ui.node_mut(button).swell = 1.0 + (swell - 1.0) * (std::f32::consts::PI * t).sin();
+    let out = 1.0 - t;
+    ui.paint(
+        glyph,
+        crate::node::PaintOp::Icon {
+            icon: old,
+            weight,
+            size: size * (from + (1.0 - from) * out),
+            color: ink.opacity(out),
+        },
+    );
+    ui.paint(
+        glyph,
+        crate::node::PaintOp::Icon {
+            icon,
+            weight,
+            size: size * (from + (1.0 - from) * t),
+            color: ink.opacity(t),
+        },
+    );
+}

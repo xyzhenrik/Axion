@@ -19,13 +19,11 @@
 //! arrived).
 
 use axion_anim::MotionToken;
-use axion_glass::{
-    Arrow, Face, GlassContainer, GlassScene, GlassShape, LevelId, Morph, MorphFrame, Rect, ShapeKind, Variant,
-};
+use axion_glass::{Arrow, Face, GlassContainer, GlassScene, GlassShape, LevelId, Rect, ShapeKind, Variant};
 use axion_icons::{Icon, Weight};
 
 use crate::input::Hit;
-use crate::key::{KeyId, KeyMap};
+use crate::key::{KeyHasher, KeyId, KeyMap};
 use crate::node::{Arena, Corner, Ink, NIL, PaintOp, Shine, TextAlign};
 use crate::store::StateStore;
 use crate::theme::{ColorRole, KitTheme, TextRole, Tuning};
@@ -132,6 +130,8 @@ pub enum Prim {
         radius: f32,
         id: u64,
         opacity: f32,
+        /// The part of the image drawn (0–1); the whole image is `(0, 0, 1, 1)`.
+        uv: Rect,
     },
     /// A soft shadow under a rounded rectangle.
     Shadow {
@@ -458,9 +458,8 @@ pub(crate) struct Ctx {
     face: Option<bool>,
     /// Innermost dismissable layer around.
     scope: KeyId,
-    /// The glass (layer, container) this lies on, if any: a morph out of a cell of a glass
-    /// group or field merges with that glass.
-    glass_at: Option<(u8, KeyId)>,
+    /// The split container around changed its children this frame: cells slide.
+    split_changed: bool,
     /// The Liquid Glass shape this lies on (layer, index): what a cell's hover shine lights.
     lit: Option<(usize, usize)>,
 }
@@ -518,7 +517,7 @@ impl Emitter<'_> {
             delta: [0.0, 0.0],
             face: None,
             scope: KeyId::NONE,
-            glass_at: None,
+            split_changed: false,
             lit: None,
         };
         self.deferred.clear();
@@ -539,55 +538,97 @@ impl Emitter<'_> {
         let key = node.key;
         let moves = self.theme.motion.moves();
         let layout_motion = self.theme.motion.resolve(MotionToken::Layout);
-        let morph_motion = self.theme.motion.resolve(MotionToken::MorphOpen);
-        let (anchor, anchor_glass) = match node.transition {
-            Transition::MorphFrom(anchor) => {
-                self.store.get(anchor).map_or((None, None), |s| (Some(s.rect), s.glass_at))
+        let split_motion = self.theme.motion.resolve(MotionToken::Split);
+        let parent = (node.parent != NIL).then(|| arena.node(node.parent));
+        let parent_animates = parent.is_some_and(|p| p.animate_layout);
+        let split_parent = parent.filter(|p| p.split).map(|p| p.rect);
+        // A split container notices when its children change (by their keys).
+        let split_sig = node.split.then(|| {
+            let mut h = KeyHasher::default_hasher();
+            for c in arena.children(index) {
+                h.bytes(&arena.node(c).key.0.to_le_bytes());
             }
-            _ => (None, None),
+            h.value().max(1)
+        });
+        // A cell splitting off its neighbour emerges from where that one is drawn.
+        let split_from = match node.transition {
+            Transition::Split { from } => self.store.get(from).map(|s| s.drawn),
+            _ => None,
         };
-        let parent_animates = node.parent != NIL && arena.node(node.parent).animate_layout;
         let Some(state) = self.store.get_mut(key) else { return };
 
         let presence = state.presence.value();
-        state.glass_at = ctx.glass_at;
         let look = Look::at(
             node.transition,
             presence,
             moves,
-            self.theme.theme.motion.morph_content_from,
             self.tuning.scale_from,
+            self.theme.theme.motion.popover_scale_from,
         );
 
-        // Layout animation and morphs move the node's own shape.
+        // Layout animation and splits move the node's own shape.
         let target =
             Rect::new(node.rect.x + ctx.delta[0], node.rect.y + ctx.delta[1], node.rect.w, node.rect.h);
         let mut shape = target;
-        let mut delta = ctx.delta;
-        let morph = matches!(node.transition, Transition::MorphFrom(_));
-        if moves && (parent_animates || morph) {
+        let mut split_changed = false;
+        if moves && parent_animates {
             let goal = to_anim(node.rect);
             if !state.rect_anim_on {
                 state.rect_anim_on = true;
-                let start = match anchor {
-                    Some(a) if morph && state.presence.value() < 1.0 => to_anim(a),
-                    _ => goal,
-                };
-                state.rect_anim.set(start);
+                state.rect_anim.set(goal);
             }
-            state.rect_anim.animate_to(goal, if morph { morph_motion } else { layout_motion });
+            state.rect_anim.animate_to(goal, layout_motion);
             let a = from_anim(state.rect_anim.value());
             shape = Rect::new(a.x + ctx.delta[0], a.y + ctx.delta[1], a.w, a.h);
-            if parent_animates {
-                delta = [delta[0] + a.x - node.rect.x, delta[1] + a.y - node.rect.y];
+        } else if moves && let Some(sig) = split_sig {
+            // A split container's frame follows a change of its children, and only that (a
+            // window resize moves it at once).
+            split_changed = state.split_sig != 0 && state.split_sig != sig;
+            state.split_sig = sig;
+            let goal = to_anim(node.rect);
+            if state.rect_anim_on && (split_changed || state.rect_anim.is_animating()) {
+                state.rect_anim.animate_to(goal, split_motion);
+            } else {
+                state.rect_anim_on = true;
+                state.rect_anim.set(goal);
             }
+            let a = from_anim(state.rect_anim.value());
+            shape = Rect::new(a.x + ctx.delta[0], a.y + ctx.delta[1], a.w, a.h);
+        } else if moves && let Some(p) = split_parent {
+            // A cell keeps its place in the container while the container changes, then slides
+            // to its new one (relative to the container, which may move itself).
+            let goal = axion_anim::Rect::new(node.rect.x - p.x, node.rect.y - p.y, node.rect.w, node.rect.h);
+            if state.rect_anim_on && (ctx.split_changed || state.rect_anim.is_animating()) {
+                state.rect_anim.animate_to(goal, split_motion);
+            } else {
+                state.rect_anim_on = true;
+                state.rect_anim.set(goal);
+            }
+            let a = from_anim(state.rect_anim.value());
+            shape = Rect::new(p.x + a.x + ctx.delta[0], p.y + a.y + ctx.delta[1], a.w, a.h);
         } else {
             state.rect_anim_on = false;
+            state.split_sig = split_sig.unwrap_or(0);
         }
+        // Emerging from the neighbour it splits off.
+        if moves && let Some(from) = split_from.filter(|r| r.w > 0.0) {
+            let t = presence.clamp(0.0, 1.0);
+            let mix = |a: f32, b: f32| a + (b - a) * t;
+            shape = Rect::new(
+                mix(from.x, shape.x),
+                mix(from.y, shape.y),
+                mix(from.w, shape.w),
+                mix(from.h, shape.h),
+            );
+        }
+        state.drawn = shape;
+        let delta = [ctx.delta[0] + shape.x - target.x, ctx.delta[1] + shape.y - target.y];
 
         let bounce = if node.bounce { state.bounce.value() } else { 1.0 };
-        let k = look.scale * bounce;
-        let xf = ctx.xf.then_scale(k, shape.center());
+        let k = look.scale * bounce * node.swell;
+        // Popovers and menus scale about their arrow's tip (or anchor point).
+        let pivot = node.transition.origin().unwrap_or(shape.center());
+        let xf = ctx.xf.then_scale(k, pivot);
         let visual = xf.rect(shape);
         let focus_amount = state.focus.value();
         let (shine_amount, shine_at) = state.shine();
@@ -647,13 +688,12 @@ impl Emitter<'_> {
         let s = self.scale;
         let radius = node.corner.radius(visual.w, visual.h);
         let rect_px = px(visual, s);
-        // A popover's arrow (px): its tip stays on the anchor's centre while the shape moves;
-        // during a morph it grows with the panel. It keeps to the straight part of the edge.
+        // A popover's arrow (px): its tip is on the anchor's centre (the pivot of the panel's
+        // scale), on the straight part of the edge.
         let arrow_px = node.arrow.filter(Arrow::is_visible).map(|a| {
-            let grow = if moves && anchor.is_some() { presence.clamp(0.0, 1.0) } else { 1.0 };
             let x = xf.k * (target.x + a.x) + xf.t[0];
             let rest = node.corner.radius(target.w, target.h) * xf.k;
-            Arrow { x: x * s, ..a.scaled(xf.k * grow * s) }.clamped(rect_px, rest * s)
+            Arrow { x: x * s, ..a.scaled(xf.k * s) }.clamped(rect_px, rest * s)
         });
 
         // The surface: glass, or its flat stand-in.
@@ -663,27 +703,14 @@ impl Emitter<'_> {
             && let Some(glass) = node.glass
         {
             if self.theme.liquid() {
-                let mut kind = match node.corner {
+                let kind = match node.corner {
                     Corner::Square => ShapeKind::RoundedRect { radius: 0.0 },
                     Corner::Radius(_) => ShapeKind::RoundedRect { radius: radius * s },
                     Corner::Capsule => ShapeKind::Capsule,
                     Corner::Circle => ShapeKind::Circle,
                 };
-                let (mut glass_layer, mut glass_container, mut glass_spacing) =
-                    (layer, container_key, spacing * s);
-                let mut lensing = shape_alpha;
-                // A morph: a round blob that starts merged with its anchor (plan §4.3).
-                if moves && let Some(a) = anchor {
-                    let rest = node.corner.radius(target.w, target.h) * s;
-                    let (frame, merged) = morph_frame(self.theme, s, px(a, s), rect_px, rest, presence);
-                    kind =
-                        ShapeKind::RoundedRect { radius: frame.radius.min(0.5 * rect_px.w.min(rect_px.h)) };
-                    lensing = base * frame.lensing;
-                    if merged && let Some((l, key)) = anchor_glass {
-                        (glass_layer, glass_container, glass_spacing) = (l as usize, key, frame.spacing);
-                    }
-                }
-                state.glass_at = Some((glass_layer as u8, glass_container));
+                let (glass_layer, glass_container, glass_spacing) = (layer, container_key, spacing * s);
+                let lensing = shape_alpha;
                 let glass_face = match glass_layer {
                     _ if clear => Face::Fixed(0.0),
                     1 => Face::Auto,
@@ -851,9 +878,20 @@ impl Emitter<'_> {
                     let r = Rect::new(cx - 0.5 * side, cy - 0.5 * side, side, side);
                     Prim::Icon { rect: px(r, s), icon, weight, color: paint(color, content_alpha) }
                 }
-                PaintOp::Image { id, opacity } => {
-                    Prim::Image { rect: rect_px, radius: radius * s, id, opacity: opacity * content_alpha }
-                }
+                PaintOp::Image { id, opacity } => Prim::Image {
+                    rect: rect_px,
+                    radius: radius * s,
+                    id,
+                    opacity: opacity * content_alpha,
+                    uv: Rect::new(0.0, 0.0, 1.0, 1.0),
+                },
+                PaintOp::ImagePart { id, opacity, uv } => Prim::Image {
+                    rect: rect_px,
+                    radius: radius * s,
+                    id,
+                    opacity: opacity * content_alpha,
+                    uv,
+                },
                 PaintOp::Shadow { offset_y, blur, color } => Prim::Shadow {
                     rect: rect_px,
                     radius: radius * s,
@@ -881,7 +919,6 @@ impl Emitter<'_> {
         }
 
         // Children.
-        let glass_at = self.store.get(key).and_then(|s| s.glass_at);
         let clip = if node.clip { ctx.clip.intersect(&visual) } else { ctx.clip };
         let (container, spacing) = match node.container {
             Some(spacing) => (key, spacing),
@@ -900,7 +937,7 @@ impl Emitter<'_> {
             delta,
             face,
             scope,
-            glass_at,
+            split_changed,
             lit,
         };
         if node.clip {
@@ -919,7 +956,7 @@ impl Emitter<'_> {
                     clip: window,
                     delta: [0.0, 0.0],
                     face: None,
-                    glass_at: None,
+                    split_changed: false,
                     lit: None,
                     ..child
                 };
@@ -938,123 +975,57 @@ impl Emitter<'_> {
     /// Keys that left, drawn from their copies while they animate out.
     fn ghosts(&mut self) {
         let moves = self.theme.motion.moves();
-        let content_from = self.theme.theme.motion.morph_content_from;
+        let pop_from = self.theme.theme.motion.popover_scale_from;
         let s = self.scale;
         for state in self.store.map.values() {
             let Some(ghost) = &state.ghost else { continue };
             let p = state.presence.value();
-            let look = Look::at(ghost.transition, p, moves, content_from, self.tuning.scale_from);
-            let [cx, cy] = ghost.bounds.center();
-            let owner = self.draw.push_owner(ghost.key, NIL);
-            let anchor = match ghost.transition {
-                Transition::MorphFrom(anchor) if moves => {
-                    self.store.get(anchor).map(|a| (px(a.rect, s), a.glass_at))
-                }
-                _ => None,
+            let look = Look::at(ghost.transition, p, moves, self.tuning.scale_from, pop_from);
+            // Popovers shrink toward their arrow's tip, the rest about their middle.
+            let [cx, cy] = match ghost.transition.origin() {
+                Some([x, y]) => [x * s, y * s],
+                None => ghost.bounds.center(),
             };
-            // A morph's content stays inside the shrinking shape.
-            let mut clip = None;
-            let mut clipped_layer: Option<usize> = None;
+            // A split cell slides back into its neighbour.
+            let d = match ghost.transition {
+                Transition::Split { from } if moves => self.store.get(from).map_or([0.0, 0.0], |f| {
+                    let [fx, fy] = px(f.drawn, s).center();
+                    let t = 1.0 - p.clamp(0.0, 1.0);
+                    [(fx - ghost.bounds.center()[0]) * t, (fy - ghost.bounds.center()[1]) * t]
+                }),
+                _ => [0.0, 0.0],
+            };
+            let owner = self.draw.push_owner(ghost.key, NIL);
             for item in &ghost.items {
                 match item {
                     GhostItem::Glass { layer, shape, container } => {
                         let mut shape = *shape;
-                        let mut target = (*layer as usize, KeyId(container.id.0), *container);
-                        match anchor {
-                            // The morph backwards: shrinks into a blob and drips back into the
-                            // anchor.
-                            Some((a, anchor_glass)) => {
-                                let rest = match shape.kind {
-                                    ShapeKind::RoundedRect { radius } => radius,
-                                    _ => 0.5 * shape.rect.w.min(shape.rect.h),
-                                };
-                                let (frame, merged) = morph_frame(self.theme, s, a, shape.rect, rest, p);
-                                shape.arrow = shape
-                                    .arrow
-                                    .map(|a| a.scaled(p.clamp(0.0, 1.0)).clamped(frame.rect, rest));
-                                shape.rect = frame.rect;
-                                shape.kind = ShapeKind::RoundedRect { radius: frame.radius };
-                                shape.lensing *= frame.lensing;
-                                if merged && let Some((l, key)) = anchor_glass {
-                                    let face = if l == 1 { Face::Auto } else { Face::Appearance };
-                                    target = (
-                                        l as usize,
-                                        key,
-                                        GlassContainer::new(key.0, frame.spacing).face(face),
-                                    );
-                                }
-                            }
-                            None => {
-                                shape.rect = scale_rect(shape.rect, look.scale, cx, cy);
-                                shape.arrow = shape.arrow.map(|a| scale_arrow(a, look.scale, cx));
-                                shape.lensing *= look.shape_alpha;
-                            }
-                        }
-                        if clip.is_none() && anchor.is_some() {
-                            let radius = match shape.kind {
-                                ShapeKind::RoundedRect { radius } => radius,
-                                _ => 0.5 * shape.rect.w.min(shape.rect.h),
-                            };
-                            clip = Some(Prim::PushClip { rect: shape.rect, radius });
-                        }
-                        let (index, key, copy) = target;
-                        let l = self.draw.layer_mut(index);
-                        shape.container = l.container(key, || copy);
+                        let r = scale_rect(shape.rect, look.scale, cx, cy);
+                        shape.rect = Rect::new(r.x + d[0], r.y + d[1], r.w, r.h);
+                        shape.arrow = shape.arrow.map(|a| {
+                            let a = scale_arrow(a, look.scale, cx);
+                            Arrow { x: a.x + d[0], ..a }
+                        });
+                        shape.lensing *= look.shape_alpha;
+                        let l = self.draw.layer_mut(*layer as usize);
+                        let copy = *container;
+                        shape.container = l.container(KeyId(container.id.0), || copy);
                         let c = &mut l.glass.containers[shape.container];
                         c.spacing = c.spacing.max(copy.spacing);
                         l.push_glass(shape, owner);
                     }
                     GhostItem::Prim { layer, prim } => {
-                        let index = *layer as usize;
-                        if let Some(push) = clip
-                            && clipped_layer != Some(index)
-                        {
-                            if let Some(open) = clipped_layer {
-                                self.draw.layer_mut(open).push(Prim::PopClip, owner);
-                            }
-                            self.draw.layer_mut(index).push(push, owner);
-                            clipped_layer = Some(index);
-                        }
-                        let mut prim = transform_prim(*prim, look.content_alpha, look.scale, cx, cy);
+                        let mut prim = transform_prim(*prim, look.content_alpha, look.scale, [cx, cy], d);
                         if let Prim::Text { text, .. } = &mut prim {
                             let slice = ghost.text.get(text.start as usize..text.end as usize).unwrap_or("");
                             *text = self.draw.push_text(slice);
                         }
-                        self.draw.layer_mut(index).push(prim, owner);
+                        self.draw.layer_mut(*layer as usize).push(prim, owner);
                     }
                 }
             }
-            if let Some(open) = clipped_layer {
-                self.draw.layer_mut(open).push(Prim::PopClip, owner);
-            }
         }
     }
-}
-
-/// The morph from `anchor` to `panel` (px) at `progress`, with the motion tokens; it merges
-/// with the anchor across `glass.container_spacing`.
-fn morph_frame(
-    theme: &KitTheme,
-    scale: f32,
-    anchor: Rect,
-    panel: Rect,
-    radius: f32,
-    progress: f32,
-) -> (MorphFrame, bool) {
-    let motion = &theme.theme.motion;
-    let spacing = theme.theme.glass.optics.container_spacing * scale;
-    let mut morph = Morph::new(anchor, 0.0, panel, radius, spacing);
-    morph.merge_until = motion.morph_merge_until;
-    morph.content_from = motion.morph_content_from;
-    let mut frame = morph.frame(progress, false);
-    // At the very start (and end) the blob lies on the anchor: the smooth union of two equal
-    // shapes would swell it and their shadows would add up, so the merge and the blob's glass
-    // ease in (`motion.morph_merge_ease`).
-    let t = (progress / (motion.morph_merge_ease * morph.merge_until).max(f32::EPSILON)).clamp(0.0, 1.0);
-    let ease_in = t * t * (3.0 - 2.0 * t);
-    frame.spacing *= ease_in;
-    frame.lensing *= ease_in;
-    (frame, progress < morph.merge_until)
 }
 
 /// `fill` mixed toward the opaque `tint` by `prominence` (premultiplied, so a translucent fill

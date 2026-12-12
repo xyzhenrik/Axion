@@ -2,9 +2,11 @@
 //! slot), the page menu, Reader, Translate, Extensions, the network chip's, the tab's media
 //! (volume) popover and its overlay twin, Add to Playlist and page info (the padlock's).
 //!
-//! One popover is open at a time ([`PopoverUi::open`]); opening another closes it. Each grows
-//! out of its button (`motion.morph_open`, back with `motion.morph_close`): the anchor is the
-//! button's kit key, looked up where the toolbar built it ([`anchor_path`]). A button that went
+//! One popover is open at a time ([`PopoverUi::open`]); opening another closes it. Each hangs
+//! from its button with the arrow's tip on the button's centre and appears like on macOS, a
+//! quick fade with a tiny scale from the tip (`motion.popover_in` / `popover_out`); the page
+//! menu is a menu with the same arrow. The anchor is the button's kit key, looked up where the
+//! toolbar built it ([`anchor_path`]). A button that went
 //! into the overflow menu hands its popover to the "»" button; with no toolbar (a page in
 //! fullscreen) the popover hangs from an invisible anchor at the top of the window.
 //!
@@ -23,6 +25,7 @@ mod page_menu;
 mod playlist;
 mod reader;
 mod shields;
+mod tab_groups;
 mod translate;
 pub(crate) mod volume;
 
@@ -58,6 +61,8 @@ pub(crate) enum Kind {
     MediaOverlay,
     Playlist,
     PageInfo,
+    /// The tab group capsule's: the tab sets and the ways to make a group or a window.
+    TabGroups,
 }
 
 impl Kind {
@@ -74,10 +79,11 @@ impl Kind {
             Kind::MediaOverlay => "media",
             Kind::Playlist => "playlist",
             Kind::PageInfo => "page-info",
+            Kind::TabGroups => "tab-groups",
         }
     }
 
-    /// The name of the toolbar button it grows out of (see [`anchor_path`]).
+    /// The name of the toolbar button it hangs from (see [`anchor_path`]).
     fn button(self, info_from: Kind) -> Option<&'static str> {
         Some(match self {
             Kind::Shields => "shields",
@@ -87,6 +93,7 @@ impl Kind {
             Kind::Network => "network",
             Kind::Volume => "audio",
             Kind::Playlist => "playlist",
+            Kind::TabGroups => "tab-groups",
             Kind::PageInfo => return info_from.button(Kind::PageMenu),
             Kind::MediaOverlay => return None,
         })
@@ -135,6 +142,7 @@ pub(crate) enum Content {
     Volume(VolumeState),
     Playlist(Vec<VideoInfo>),
     PageInfo(page_info::State),
+    TabGroups(tab_groups::State),
 }
 
 /// The popover layer as shown.
@@ -161,6 +169,7 @@ pub(crate) enum Msg {
     Volume(VolumeAction),
     Playlist(PlaylistAction),
     PageInfo(PageInfoAction),
+    TabGroups(tab_groups::Action),
 }
 
 /// The toolbar paths a button named `name` may have (in a capsule, in the address field,
@@ -174,7 +183,7 @@ pub(crate) fn button_paths(name: &str) -> [String; 4] {
     ]
 }
 
-/// The key path of the widget `kind` grows out of: its button where the toolbar built it last,
+/// The key path of the widget `kind` hangs from: its button where the toolbar built it last,
 /// else the "»" button (a button that did not fit), else the address field; `None` without a
 /// toolbar.
 pub(crate) fn anchor_path(b: &Browser, kind: Kind, info_from: Kind) -> Option<String> {
@@ -185,7 +194,7 @@ pub(crate) fn anchor_path(b: &Browser, kind: Kind, info_from: Kind) -> Option<St
     };
     let name = kind.button(info_from)?;
     let mut paths: Vec<String> = button_paths(name).into();
-    if kind == Kind::Extensions {
+    if matches!(kind, Kind::Extensions | Kind::TabGroups) {
         paths.push("toolbar/content/overflow".into());
     }
     paths.push(super::toolbar::ADDRESS.into());
@@ -215,12 +224,13 @@ pub(crate) fn state(b: &Browser) -> State {
         }),
         Kind::Playlist => Some(b.video_infos()).filter(|v| !v.is_empty()).map(Content::Playlist),
         Kind::PageInfo => page_info::state(b).map(Content::PageInfo),
+        Kind::TabGroups => Some(Content::TabGroups(tab_groups::state(b))),
     };
     let anchor = if kind == Kind::MediaOverlay { None } else { anchor_path(b, kind, p.info_from) };
     State { open: content.map(|c| (kind, c)), anchor, overlay_top }
 }
 
-/// Builds the open popover (after the toolbar, whose buttons it grows out of).
+/// Builds the open popover (after the toolbar, whose buttons it points at).
 pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
     let Some((kind, content)) = &s.open else { return };
     ui.row("popovers", |ui| {
@@ -236,7 +246,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
         let anchor = Response { key: anchor, ..Response::default() };
         let mut open = true;
         match content {
-            // Safari's page menu is a menu.
+            // Safari's page menu is a menu (here with the popover's arrow).
             Content::PageMenu(m) => page_menu::view(ui, kind.key(), &mut open, anchor.key, m),
             _ => {
                 let popover = ui.popover(kind.key(), &mut open, &anchor, |ui| match content {
@@ -249,6 +259,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
                     Content::Volume(c) => volume::view(ui, c),
                     Content::Playlist(c) => playlist::view(ui, c),
                     Content::PageInfo(c) => page_info::view(ui, c),
+                    Content::TabGroups(c) => tab_groups::view(ui, c),
                 });
                 // Hanging from the top of the window, it has no control to point at.
                 if *kind == Kind::MediaOverlay {
@@ -469,6 +480,7 @@ impl Browser {
             Msg::Volume(action) => self.volume_popover_action(action),
             Msg::Playlist(action) => self.playlist_popover_action(action),
             Msg::PageInfo(action) => self.page_info_action(action),
+            Msg::TabGroups(action) => self.tab_groups_action(action),
         }
     }
 }
@@ -477,7 +489,7 @@ impl Browser {
 mod tests {
     use axion_config::Config;
     use axion_kit::controls::window_buttons::WindowButtonColors;
-    use axion_kit::{FrameInfo, InputEvent, KitTheme, Transition};
+    use axion_kit::{FrameInfo, InputEvent, KitTheme, Prim, Transition};
     use glam::Vec2;
 
     use super::*;
@@ -511,38 +523,90 @@ mod tests {
         FrameInfo { viewport: [1000.0, 700.0], scale: 1.0, time: t }
     }
 
-    fn build(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
+    /// A toolbar with the anchor button `lead` pt from the window's left edge.
+    fn build(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView, lead: f32) {
         ui.row("toolbar", |ui| {
             ui.row("content", |ui| {
+                ui.element("lead").width(lead).height(36.0).shrink(0.0);
                 ui.glass_group("actions", |ui| {
                     ui.toolbar_button("share", Icon::Share);
                 });
             })
-            .padding(200.0);
+            .padding(20.0);
         });
         view(ui, s, window);
     }
 
-    /// A popover grows out of the toolbar button it belongs to (a cell of a glass group), and
-    /// Esc closes it with a message for the browser.
+    /// A popover hangs from the toolbar button it belongs to (a cell of a glass group) and
+    /// pops in about its arrow's tip, never growing out of the button; Esc closes it with a
+    /// message for the browser.
     #[test]
-    fn popovers_morph_out_of_their_button_and_report_closing() {
+    fn popovers_pop_in_under_their_button_and_report_closing() {
         let config = Config::default();
         let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Light));
         let (s, window) = (state(), window(&config));
         for t in [0.0, 0.1, 0.2] {
-            ui.frame(info(t), |ui| build(ui, &s, &window));
+            ui.frame(info(t), |ui| build(ui, &s, &window, 200.0));
         }
-        let panel = Ui::<ScreenMsg>::key_for("popovers/playlist");
-        let anchor = Ui::<ScreenMsg>::key_for(ANCHOR);
-        assert_eq!(ui.state(panel).map(|s| s.transition()), Some(Transition::MorphFrom(anchor)));
+        let panel = ui.rect_of(Ui::<ScreenMsg>::key_for("popovers/playlist")).expect("laid out");
+        let anchor = ui.rect_of(Ui::<ScreenMsg>::key_for(ANCHOR)).expect("the button");
+        let tip = panel.y - config.controls.popover.arrow_height;
+        let t = ui.state(Ui::<ScreenMsg>::key_for("popovers/playlist")).map(|s| s.transition());
+        assert_eq!(t, Some(Transition::Pop { origin: [anchor.center()[0], tip] }));
         let _ = ui.drain_messages().count();
         for pressed in [true, false] {
             ui.push_input(InputEvent::Key { chord: "Escape".parse().expect("chord"), pressed });
         }
-        ui.frame(info(0.3), |ui| build(ui, &s, &window));
+        ui.frame(info(0.3), |ui| build(ui, &s, &window, 200.0));
         let messages: Vec<_> = ui.drain_messages().collect();
         assert!(messages.contains(&ScreenMsg::Popover(Msg::Closed(Kind::Playlist))), "{messages:?}");
+    }
+
+    /// The arrow's tip (px) of what is drawn on the floating layers, glass or Flat card.
+    fn arrow_tip(ui: &Ui<ScreenMsg>) -> Option<f32> {
+        let list = ui.draw_list();
+        list.layers().iter().find_map(|l| {
+            l.glass.shapes.iter().find_map(|g| g.arrow).map(|a| a.x).or_else(|| {
+                l.prims.iter().find_map(|p| match p {
+                    Prim::Callout { arrow, .. } => Some(arrow.x),
+                    _ => None,
+                })
+            })
+        })
+    }
+
+    /// Every toolbar popover, and the page menu, has the arrow with its tip exactly on its
+    /// button's centre, in Liquid Glass and Flat, wherever the button is (at the window's edges
+    /// the panel is pushed inside, the arrow stays on its button).
+    #[test]
+    fn the_arrow_sits_under_the_clicked_button() {
+        let mut flat = Config::default();
+        flat.glass.style = axion_config::GlassStyle::Flat;
+        let page_menu = Content::PageMenu(page_menu::State { zoom: "100%".into(), ..Default::default() });
+        for config in [Config::default(), flat] {
+            for lead in [0.0, 400.0, 920.0] {
+                for content in [state().open.map(|o| o.1), Some(page_menu.clone())] {
+                    let kind = match content {
+                        Some(Content::PageMenu(_)) => Kind::PageMenu,
+                        _ => Kind::Playlist,
+                    };
+                    let s = State { open: content.map(|c| (kind, c)), ..state() };
+                    let mut ui: Ui<ScreenMsg> =
+                        Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Light));
+                    let window = window(&config);
+                    for t in [0.0, 0.1, 0.2, 1.0, 2.0] {
+                        ui.frame(info(t), |ui| build(ui, &s, &window, lead));
+                    }
+                    let anchor = ui.rect_of(Ui::<ScreenMsg>::key_for(ANCHOR)).expect("the button");
+                    let tip = arrow_tip(&ui).expect("an arrow");
+                    assert!(
+                        (tip - anchor.center()[0]).abs() < 0.01,
+                        "{kind:?} at {lead}: tip {tip}, button centre {}",
+                        anchor.center()[0]
+                    );
+                }
+            }
+        }
     }
 
     /// Without a toolbar the popover hangs from the top of the window, centred.

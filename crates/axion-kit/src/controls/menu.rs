@@ -17,7 +17,7 @@
 //!     m.item("Remove").enabled(can_remove).on_click(Msg::Remove(id));
 //! });
 //!
-//! // A pull-down menu under any button (it grows out of the button when that is glass).
+//! // A pull-down menu under any button.
 //! let more = ui.element("more").width(36.0).height(36.0).capsule().glass(Level::CHROME).response();
 //! ui.menu_for("more-menu", &more, |m| {
 //!     if m.item("New Tab Group").clicked() {
@@ -36,8 +36,12 @@
 //!   a click outside closes. Typing jumps to the first item starting with what was typed
 //!   (type-select).
 //! - Submenus open on hover and stay open while the pointer heads toward them.
-//! - A menu grows out of a glass anchor (`motion.morph_open`); otherwise it fades
-//!   (`motion.menu_plain`).
+//! - A menu appears like a popover, almost at once: a quick ease-out fade (`motion.popover_in`)
+//!   with a tiny scale from `motion.popover_scale_from` about where it was opened (the click
+//!   point, the anchor), and fades out quicker (`motion.popover_out`). Reduce Motion: the fade.
+//!   Submenus fade (`motion.menu_plain`).
+//! - [`MenuPlacement::Popover`] hangs a menu from a toolbar button with the popover's arrow
+//!   (the page menu); context menus, pull-downs and pop-up buttons have none.
 //! - Metrics are `controls.menu`: 24 pt rows, a 22 pt highlight 6 pt in from the menu's edge,
 //!   and a menu radius concentric with the highlight's (`highlight_radius + highlight_inset`).
 
@@ -143,6 +147,9 @@ pub enum MenuPlacement {
     /// Over a widget, with item `row`'s title where the widget's text starts (`text_x` pt from
     /// its left edge): pop-up buttons.
     Over { anchor: KeyId, row: usize, text_x: f32 },
+    /// Under a toolbar button like a popover: centred on it, with the popover's arrow
+    /// (`controls.popover.arrow_*`) whose tip is on the button's centre.
+    Popover(KeyId),
 }
 
 /// The items of an open menu (see the module docs).
@@ -246,7 +253,7 @@ impl<K: IntoKey + ?Sized> IntoKey for Tagged<'_, K> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MenuSpec {
     pub place: MenuPlacement,
-    /// Morph out of this key when it is glass.
+    /// The widget it opens from.
     pub anchor: Option<KeyId>,
     /// Row highlighted when the menu opens (-1: none).
     pub highlight: i32,
@@ -260,7 +267,9 @@ pub(crate) struct MenuSpec {
 impl MenuSpec {
     pub fn new(place: MenuPlacement) -> Self {
         let anchor = match place {
-            MenuPlacement::Below(k) | MenuPlacement::Over { anchor: k, .. } => Some(k),
+            MenuPlacement::Below(k) | MenuPlacement::Over { anchor: k, .. } | MenuPlacement::Popover(k) => {
+                Some(k)
+            }
             MenuPlacement::At(_) => None,
         };
         Self { place, anchor, highlight: -1, keyboard: false, release_activates: false, min_width: 0.0 }
@@ -310,8 +319,8 @@ impl<M> Ui<M> {
         }
     }
 
-    /// A pull-down menu under `anchor` (any widget): opens when it is clicked, grows out of it
-    /// when it is glass. Call it every frame, after building the anchor.
+    /// A pull-down menu under `anchor` (any widget): opens when it is clicked. Call it every
+    /// frame, after building the anchor.
     pub fn menu_for(&mut self, key: impl IntoKey, anchor: &Response, items: impl FnOnce(&mut Menu<'_, M>)) {
         let holder = self.holder(&key);
         let mut slots = self.state(holder).map_or([0.0; 4], |s| s.slots);
@@ -356,22 +365,6 @@ pub(crate) fn ambient_level<M>(ui: &Ui<M>) -> u8 {
         i = n.parent;
     }
     level
-}
-
-/// Whether `key` was built as glass, or on glass (a cell of a glass group, a button in the
-/// address field), in this frame: a panel opened from it grows out of it.
-pub(crate) fn is_glass<M>(ui: &Ui<M>, key: KeyId) -> bool {
-    let Some(mut i) = ui.arena.nodes.iter().position(|n| n.key == key) else { return false };
-    loop {
-        let n = ui.arena.node(i as u32);
-        if n.glass.is_some() {
-            return true;
-        }
-        if n.parent == NIL {
-            return false;
-        }
-        i = n.parent as usize;
-    }
 }
 
 /// The row key `index` of the panel `panel`.
@@ -594,11 +587,6 @@ pub(crate) fn run_menu<M>(
     let layer = (ambient_level(ui) + 1).clamp(Level::FLOATING.index() as u8, MAX_GLASS_LEVEL);
     let glass = if liquid { layer } else { 0 };
     let panel = ui.add_node(key);
-    let transition = match spec.anchor {
-        Some(anchor) if liquid && is_glass(ui, anchor) => Transition::MorphFrom(anchor),
-        _ => Transition::Fade,
-    };
-    ui.set_transition(panel, transition);
     {
         let n = ui.node_mut(panel);
         n.dismissable = true;
@@ -677,6 +665,8 @@ pub(crate) fn run_menu<M>(
                 min_width = min_width.max(r.right() - pos[0]);
             }
         }
+        // Placed with its size below.
+        MenuPlacement::Popover(_) => {}
     }
     let (size, summary) = level.end(ui, panel, min_width);
     let view = ui.frame_info().viewport;
@@ -697,9 +687,29 @@ pub(crate) fn run_menu<M>(
                 pos[1] = r.y - ui.theme().layout.capsule_gap - size[1];
             }
         }
-        MenuPlacement::Over { .. } => {}
+        MenuPlacement::Over { .. } | MenuPlacement::Popover(_) => {}
     }
-    ui.node_mut(panel).floating = Some(clamp_to_window(ui, pos, size));
+    let mut pos = clamp_to_window(ui, pos, size);
+    // It scales in about where it was opened: the click, the anchor (on the panel's edge
+    // facing it), the arrow's tip.
+    let mut origin = match (spec.place, anchor_rect) {
+        (MenuPlacement::At(p), _) => p,
+        (MenuPlacement::Below(_), Some(r)) => {
+            let x = r.center()[0].clamp(pos[0], pos[0] + size[0]);
+            if pos[1] >= r.bottom() { [x, pos[1]] } else { [x, pos[1] + size[1]] }
+        }
+        (_, Some(r)) => r.center(),
+        (_, None) => [pos[0] + 0.5 * size[0], pos[1]],
+    };
+    let mut arrow = None;
+    if let (MenuPlacement::Popover(_), Some(r)) = (spec.place, anchor_rect) {
+        let (at, a, tip) = crate::controls::popover::arrow_placement(ui, r, size, true);
+        (pos, arrow, origin) = (at, a, tip);
+    }
+    let n = ui.node_mut(panel);
+    n.floating = Some(pos);
+    n.arrow = arrow;
+    ui.set_transition(panel, Transition::Pop { origin });
 
     // Keyboard, on the deepest open level.
     keyboard(ui, &summary, sink_key, &sink_events);
@@ -1560,39 +1570,73 @@ mod tests {
     }
 
     #[test]
-    fn menus_fade_unless_they_grow_out_of_glass() {
-        // A context menu fades.
+    fn menus_pop_in_about_where_they_were_opened() {
+        // A context menu scales in about the click.
         let mut run = Run::new(&Config::default());
         run.open_at([40.0, 40.0]);
         let t = run.ui.state(Ui::<Msg>::key_for("menu")).map(|s| s.transition);
-        assert_eq!(t, Some(Transition::Fade));
+        assert_eq!(t, Some(Transition::Pop { origin: [40.0, 40.0] }));
 
-        // A pull-down from a glass button morphs; from a plain one (or in Flat mode) it fades.
-        let transition = |config: &Config, glass: bool| {
+        // A pull-down from a button, glass or not, Flat or not: about the button's centre on
+        // the menu's top edge. Never a morph out of the button.
+        let open = |config: &Config, glass: bool, place: Option<MenuPlacement>| {
             let mut ui = ui_with(config);
-            let build = |ui: &mut Ui<Msg>| {
-                let b = ui.element("button").width(36.0).height(36.0).capsule();
+            let mut open = false;
+            let mut build = |ui: &mut Ui<Msg>| {
+                let b = ui.element("button").at([100.0, 20.0]).width(36.0).height(36.0).capsule();
                 let b = if glass { b.glass(Level::CHROME) } else { b };
                 let r = b.on_click(Msg::Open).response();
-                ui.menu_for("pull", &r, |m| {
-                    m.item("A");
-                });
+                match place {
+                    Some(place) => {
+                        open |= r.clicked();
+                        ui.menu("pull", &mut open, place, |m| {
+                            m.item("A");
+                        });
+                    }
+                    None => ui.menu_for("pull", &r, |m| {
+                        m.item("A");
+                    }),
+                }
             };
-            ui.frame(info(0.0), build);
-            ui.push_input(InputEvent::PointerMoved([10.0, 10.0]));
+            ui.frame(info(0.0), &mut build);
+            ui.push_input(InputEvent::PointerMoved([110.0, 30.0]));
             ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
             ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
-            ui.frame(info(0.1), build);
-            ui.frame(info(0.2), build);
-            ui.state(Ui::<Msg>::key_for("pull")).map(|s| s.transition)
+            ui.frame(info(0.1), &mut build);
+            ui.frame(info(0.2), &mut build);
+            ui.frame(info(1.0), &mut build);
+            let key = Ui::<Msg>::key_for("pull");
+            (ui.state(key).map(|s| s.transition), ui.rect_of(key).unwrap_or_default(), ui.draw_list().clone())
         };
         let config = Config::default();
-        let anchor = Ui::<Msg>::key_for("button");
-        assert_eq!(transition(&config, true), Some(Transition::MorphFrom(anchor)));
-        assert_eq!(transition(&config, false), Some(Transition::Fade));
         let mut flat = Config::default();
         flat.glass.style = axion_config::GlassStyle::Flat;
-        assert_eq!(transition(&flat, true), Some(Transition::Fade));
+        for (config, glass) in [(&config, true), (&config, false), (&flat, true)] {
+            let (t, rect, _) = open(config, glass, None);
+            assert_eq!(t, Some(Transition::Pop { origin: [118.0, rect.y] }), "{rect:?}");
+        }
+
+        // As a popover (the page menu): centred on the button with the arrow's tip on its
+        // centre, and it scales in about the tip.
+        let anchor = Ui::<Msg>::key_for("button");
+        for config in [&config, &flat] {
+            let (t, rect, list) = open(config, true, Some(MenuPlacement::Popover(anchor)));
+            let p = &config.controls.popover;
+            assert!((rect.center()[0] - 118.0).abs() < 0.5, "centred: {rect:?}");
+            assert!((rect.y - (56.0 + p.arrow_gap + p.arrow_height)).abs() < 0.5, "{rect:?}");
+            assert_eq!(t, Some(Transition::Pop { origin: [118.0, rect.y - p.arrow_height] }));
+            // The arrow is drawn: on the glass shape, or the Flat card's callout.
+            let arrow = list.layers.iter().find_map(|l| {
+                l.glass.shapes.iter().find_map(|s| s.arrow).or_else(|| {
+                    l.prims.iter().find_map(|p| match p {
+                        crate::draw::Prim::Callout { arrow, .. } => Some(*arrow),
+                        _ => None,
+                    })
+                })
+            });
+            let arrow = arrow.expect("an arrow");
+            assert!((arrow.x - 118.0 * 2.0).abs() < 0.5, "tip on the button's centre (px): {arrow:?}");
+        }
     }
 
     #[test]

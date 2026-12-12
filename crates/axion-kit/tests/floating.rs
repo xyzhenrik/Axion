@@ -1,5 +1,5 @@
-//! Floating controls (WP-C5): the popover morph timed on rendered frames against spec §2.2,
-//! the Reduce Motion cross-fade, sheets, alerts, tooltips and the toast. The GPU test passes
+//! Floating controls (WP-C5): the popover's quick appearance timed on rendered frames, the
+//! Reduce Motion fade, sheets, alerts, tooltips and the toast. The GPU test passes
 //! (skipped) without a GPU adapter.
 
 use axion_compositor::headless::HeadlessGpu;
@@ -371,28 +371,26 @@ fn sheets_and_alerts_have_no_arrow() {
 }
 
 #[test]
-fn reduce_motion_cross_fades_the_popover_in_place() {
+fn reduce_motion_fades_the_popover_in_place() {
     let mut config = Config::default();
     config.preferences.accessibility.reduce_motion = true;
     let mut run = Run::new(&config);
     run.click(run.rect("bar/anchor").center());
     run.frames(1);
-    let fade = run.ui.theme().theme.motion.reduce_cross_fade;
     let mut seen = Vec::new();
-    for _ in 0..((fade / DT) as usize + 4) {
+    for _ in 0..30 {
         run.frames(1);
         let pop = run.rect("pop");
         if let Some(&(rect, lensing)) = run.floating_glass().first() {
-            assert_eq!(rect, pop, "no morph: the panel stays in place");
+            assert_eq!(rect, pop, "no scale: the panel stays in place");
             seen.push(lensing);
         }
     }
     assert!(seen.windows(2).all(|w| w[1] >= w[0]), "fades in: {seen:?}");
-    assert!(seen.first().is_some_and(|&l| l < 0.3), "starts faint: {seen:?}");
-    assert_eq!(seen.last().copied(), Some(1.0), "done within the cross-fade");
-    // It is a linear fade of `motion.reduce_cross_fade`.
-    let mid = (0.5 * fade / DT).round() as usize;
-    assert!((seen[mid - 1] - 0.5).abs() < 0.1, "half way at half time: {seen:?}");
+    assert!(seen.first().is_some_and(|&l| l < 0.5), "starts faint: {seen:?}");
+    // `motion.popover_in`, critically damped and shortened (`motion.reduce_duration_scale`).
+    let done = seen.iter().position(|&l| l >= 0.99).map(|i| i as f32 * DT);
+    assert!(done.is_some_and(|t| t <= 0.15), "done quickly: {seen:?}");
 }
 
 #[test]
@@ -546,11 +544,13 @@ fn sample(w: u32, rgba: &[u8], x: f32, top: f32, ink: [f32; 2]) -> (Option<f32>,
     (edge, (c[0] + c[1] + c[2]) / 3.0)
 }
 
-/// Spec §2.2 (WWDC25 219 at 30 fps): the blob detaches at +0.07 s, has grown into the outline
-/// by +0.27 s, the content is legible at ≈ +0.40 s and nothing changes after ≈ +0.50…0.55 s;
-/// closing takes ≈ 0.40 s. Each is measured here on rendered frames at 120 Hz.
+/// Popovers appear like on macOS: almost at once and "out of nothing", never grown out of
+/// their button. On rendered frames at 120 Hz: the panel is at its place (within its tiny
+/// scale, `motion.popover_scale_from`) from the first frame it shows, its glass never joins
+/// the toolbar's, its content shows with it (no blob phase first), it has settled within
+/// ≈ 0.2 s (`motion.popover_in`) and it is gone ≈ 0.1 s after Esc (`motion.popover_out`).
 #[test]
-fn morph_timing_matches_the_measured_menu_morph() {
+fn popovers_appear_quickly_out_of_nothing() {
     let mut run = Run::new(&Config::default());
     let Some(mut camera) = Camera::new(&mut run) else {
         eprintln!("no GPU adapter: skipped");
@@ -572,62 +572,52 @@ fn morph_timing_matches_the_measured_menu_morph() {
     // Open: frame i shows the state i/120 s after the click.
     run.click(anchor.center());
     let mut open = Vec::new();
-    for _ in 0..96 {
+    for _ in 0..60 {
         run.frame();
-        let merged = run.ui.draw_list().layer(Level::CHROME).glass.shapes.len() > 2;
+        let chrome = run.ui.draw_list().layer(Level::CHROME).glass.shapes.len();
         let (w, rgba) = camera.shoot(&run.ui);
         let (edge, ink_value) = sample(w, &rgba, column, top, ink);
-        open.push((edge, ink_value, merged));
+        open.push((edge, ink_value, chrome));
     }
     let time = |i: usize| i as f32 * DT;
-    let (final_edge, final_ink, _) = open[open.len() - 1];
+    let (final_edge, final_ink, chrome) = open[open.len() - 1];
     let final_edge = final_edge.expect("the open panel");
+    assert!(open.iter().all(|o| o.2 == chrome), "its glass never joins the toolbar's");
     let blank = open[0].1;
-    let start = anchor.bottom();
-    let extent = |e: Option<f32>| e.map_or(0.0, |e| (e - start) / (final_edge - start));
-    // The blob leaves the anchor's container (smooth union) and is a panel of its own.
-    let joined = open.iter().position(|o| o.2).expect("starts merged with the anchor");
-    let detach = open.iter().skip(joined).position(|o| !o.2).map(|i| time(joined + i)).expect("detaches");
-    let outline = open.iter().position(|o| extent(o.0) >= 0.9).map(time).expect("grows");
-    let ink_near = |v: f32, share: f32| (v - final_ink).abs() <= share * (blank - final_ink).abs();
-    let legible = open.iter().position(|o| ink_near(o.1, 0.05)).map(time).expect("legible");
+    let share = |v: f32| (v - blank) / (final_ink - blank);
+    // Wherever it shows, its edge is (nearly) where it ends up: it does not grow out of the
+    // anchor, only scales from 0.97 about the arrow's tip.
+    let height = final_edge - anchor.bottom();
+    for (i, o) in open.iter().enumerate() {
+        if let Some(e) = o.0 {
+            assert!((e - final_edge).abs() <= 0.04 * height + 1.0, "frame {i}: edge {e} vs {final_edge}");
+        }
+    }
+    // The content fades in with the panel, not after it (its grey value first follows the
+    // glass lighting up behind it).
+    let early = (0.1 / DT) as usize;
+    assert!(share(open[early].1) > 0.5, "content shows with the panel: {:.2}", share(open[early].1));
+    let legible = open.iter().position(|o| share(o.1) >= 0.95).map(time).expect("legible");
     let settled = open
         .iter()
-        .rposition(|o| o.0.is_none_or(|e| (e - final_edge).abs() > 0.5) || !ink_near(o.1, 0.01))
+        .rposition(|o| o.0.is_none_or(|e| (e - final_edge).abs() > 0.5) || (share(o.1) - 1.0).abs() > 0.01)
         .map_or(0.0, |i| time(i + 1));
 
-    // Close: the blob drips back into the anchor. Closed when what is left of it below the
-    // anchor is within 1 % of the way (how the spec fitted `motion.morph_close`). Its glass is
-    // faint against the light toolbar near the end, so this reads the frames' glass shapes.
+    // Close: a quicker fade, in place.
     run.key("Escape");
     let mut close = Vec::new();
-    for _ in 0..96 {
+    for _ in 0..40 {
         run.frame();
-        let list = run.ui.draw_list();
-        let reach = list
-            .layers()
-            .iter()
-            .flat_map(|l| l.glass.shapes.iter())
-            .map(|g| (g.rect.y + g.rect.h) / list.scale - anchor.bottom())
-            .fold(0.0f32, f32::max);
-        close.push(reach);
+        let glass = run.floating_glass();
+        if let Some(&(rect, _)) = glass.first() {
+            assert!(rect.y >= pop.y - 0.04 * pop.h - 1.0, "fades in place, never into the anchor: {rect:?}");
+        }
+        close.push(glass.first().map_or(0.0, |g| g.1));
     }
-    let way = close[0];
-    let closed = close.iter().position(|&e| e <= 0.01 * way).map(time).expect("closes");
+    let closed = close.iter().position(|&l| l <= 0.01).map(time).expect("closes");
 
-    eprintln!(
-        "morph: detach {detach:.3} s, outline {outline:.3} s, legible {legible:.3} s, settled {settled:.3} s, \
-         closed {closed:.3} s"
-    );
-    let within = |value: f32, spec: f32, what: &str| {
-        assert!((value - spec).abs() <= 0.1 * spec + 0.5 * DT, "{what}: {value:.3} s, spec {spec} s ± 10 %");
-    };
-    within(detach, 0.07, "the blob detaches");
-    within(outline, 0.27, "the blob has grown into the outline");
-    within(legible, 0.40, "the content is legible");
-    assert!(
-        (0.9 * 0.50..=1.1 * 0.55).contains(&settled),
-        "settled at {settled:.3} s, spec 0.50…0.55 s ± 10 %"
-    );
-    within(closed, 0.40, "closed");
+    eprintln!("popover: legible {legible:.3} s, settled {settled:.3} s, closed {closed:.3} s");
+    assert!(legible <= 0.2, "legible at {legible:.3} s");
+    assert!(settled <= 0.25, "settled at {settled:.3} s");
+    assert!(closed <= 0.12, "closed at {closed:.3} s");
 }

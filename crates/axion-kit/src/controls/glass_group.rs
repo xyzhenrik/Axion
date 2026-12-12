@@ -18,6 +18,15 @@
 //! Hovering a cell lights the glass around the pointer (`controls.hover_shine`); pressing adds
 //! nothing; a click bounces the whole capsule if `controls.buttons.click_bounce` is on. Sizes
 //! come from `[layout]` (`capsule_height`, `toolbar_cell_width`) and `controls.toolbar`.
+//!
+//! Two shape changes stay animated (by key, from what the kit kept of the last frame):
+//! - **Split:** a cell that comes into an existing capsule emerges from its neighbour while the
+//!   capsule grows, and slides back into it when it goes (`motion.split`). The capsule's frame
+//!   follows only such a change; a window resize moves it at once.
+//! - **Swap:** a button whose glyph changes (reload ↔ stop) stays where it is, swells briefly
+//!   and cross-swaps the glyph (`motion.swap`, `motion.swap_swell`).
+//!
+//! Reduce Motion: both at once.
 
 use axion_icons::{Icon, Weight};
 use taffy::{
@@ -25,7 +34,7 @@ use taffy::{
 };
 
 use crate::controls::button::bounce;
-use crate::controls::common::{interaction, prominent_glass, shine};
+use crate::controls::common::{interaction, prominent_glass, shine, split_children, swap_glyph};
 use crate::key::IntoKey;
 use crate::node::{Corner, GlassSpec, NIL, NodeId, PaintOp, Role, Sense, Shine, TextAlign};
 use crate::response::{Builder, Label, Response, Widget};
@@ -128,6 +137,8 @@ impl<M> Builder<'_, M, ToolbarButton> {
 
 impl<M> Widget<M> for GlassGroup {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, _response: &mut Response) {
+        // A cell that comes or goes splits off its neighbour (`motion.split`).
+        split_children(ui, node);
         if !self.dividers {
             return;
         }
@@ -225,7 +236,7 @@ impl<M> Widget<M> for ToolbarButton {
                 s.size = taffy::Size { width: Dimension::length(glyph), height: Dimension::length(glyph) };
                 s.flex_shrink = 0.0;
                 ui.node_mut(n).role = Role::Image;
-                ui.paint(n, PaintOp::Icon { icon, weight: Weight::Regular, size: glyph, color: glyph_ink });
+                swap_glyph(ui, node, n, icon, Weight::Regular, glyph, glyph_ink);
             }
             if let Some(p) = progress {
                 // Under the glyph, as wide as the glyph's margin leaves.
@@ -391,5 +402,161 @@ mod tests {
 
     fn fills(ui: &Ui<Msg>) -> Vec<Prim> {
         ui.draw_list().prims().filter(|p| matches!(p, Prim::Rect { .. })).copied().collect()
+    }
+
+    /// A capsule of `cells` cells (back, forward, home), right-aligned in a 600 pt bar.
+    fn capsule(ui: &mut Ui<Msg>, cells: usize) {
+        ui.row("bar", |ui| {
+            ui.spacer();
+            ui.glass_group("nav", |ui| {
+                ui.toolbar_button("back", Icon::ChevronLeft).on_click(Msg::Back);
+                if cells > 1 {
+                    ui.toolbar_button("forward", Icon::ChevronRight).on_click(Msg::Forward);
+                }
+                if cells > 2 {
+                    ui.toolbar_button("home", Icon::House);
+                }
+            });
+        })
+        .width(600.0);
+    }
+
+    fn icons(ui: &Ui<Msg>) -> Vec<(Icon, crate::Rect, f32)> {
+        ui.draw_list()
+            .prims()
+            .filter_map(|p| match p {
+                Prim::Icon { icon, rect, color, .. } => Some((*icon, *rect, color[3])),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn chrome_glass(ui: &Ui<Msg>) -> crate::Rect {
+        ui.draw_list().layer(Level::CHROME).glass.shapes[0].rect
+    }
+
+    /// One glass button becoming two: the new cell comes out of the one before it while the
+    /// capsule grows (`motion.split`), and slides back into it when it goes. Reduce Motion: at
+    /// once.
+    #[test]
+    fn a_new_cell_splits_off_its_neighbour_and_goes_back_into_it() {
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+        let cell = ui.theme().layout.toolbar_cell_width;
+        for t in [0.0, 0.5] {
+            ui.frame(info(t), |ui| capsule(ui, 1));
+        }
+        let one = chrome_glass(&ui);
+        assert_eq!((one.x, one.w), (600.0 - cell, cell));
+        // The second cell appears: at first it lies on the first, faint; the capsule still has
+        // its old frame.
+        ui.frame(info(0.6), |ui| capsule(ui, 2));
+        let glass = chrome_glass(&ui);
+        assert!((glass.w - cell).abs() < 2.0 && (glass.x - one.x).abs() < 2.0, "{glass:?}");
+        let i = icons(&ui);
+        let back = i.iter().find(|x| x.0 == Icon::ChevronLeft).expect("back");
+        let fwd = i.iter().find(|x| x.0 == Icon::ChevronRight).expect("forward");
+        assert!((fwd.1.x - back.1.x).abs() < 2.0, "emerges from back: {back:?} {fwd:?}");
+        assert!(fwd.2 < 0.2, "faint at first: {fwd:?}");
+        // Half way: the capsule is growing to the left, the new cell on its way out.
+        for k in 1..=6 {
+            ui.frame(info(0.6 + k as f32 / 120.0), |ui| capsule(ui, 2));
+        }
+        let glass = chrome_glass(&ui);
+        assert!(glass.w > cell + 4.0 && glass.w < 2.0 * cell - 4.0, "growing: {glass:?}");
+        // Settled: two cells side by side in a capsule twice as wide.
+        ui.frame(info(1.6), |ui| capsule(ui, 2));
+        ui.frame(info(2.0), |ui| capsule(ui, 2));
+        let glass = chrome_glass(&ui);
+        assert_eq!((glass.x, glass.w), (600.0 - 2.0 * cell, 2.0 * cell));
+        let i = icons(&ui);
+        let back = i.iter().find(|x| x.0 == Icon::ChevronLeft).expect("back");
+        let fwd = i.iter().find(|x| x.0 == Icon::ChevronRight).expect("forward");
+        assert!((fwd.1.x - back.1.x - cell).abs() < 0.01 && fwd.2 == back.2, "{back:?} {fwd:?}");
+
+        // It goes: the capsule shrinks, the cell slides back into its neighbour and fades.
+        ui.frame(info(3.0), |ui| capsule(ui, 1));
+        for k in 1..=6 {
+            ui.frame(info(3.0 + k as f32 / 120.0), |ui| capsule(ui, 1));
+        }
+        let glass = chrome_glass(&ui);
+        assert!(glass.w > cell + 4.0 && glass.w < 2.0 * cell - 4.0, "shrinking: {glass:?}");
+        let i = icons(&ui);
+        let back = i.iter().find(|x| x.0 == Icon::ChevronLeft).expect("back");
+        let fwd = i.iter().find(|x| x.0 == Icon::ChevronRight).expect("the leaving cell");
+        assert!(fwd.1.x - back.1.x < cell - 4.0 && fwd.2 < 0.8 * back.2, "{back:?} {fwd:?}");
+        ui.frame(info(4.0), |ui| capsule(ui, 1));
+        ui.frame(info(4.5), |ui| capsule(ui, 1));
+        assert_eq!(chrome_glass(&ui).w, cell);
+        assert!(!icons(&ui).iter().any(|x| x.0 == Icon::ChevronRight), "gone");
+
+        // A capsule that appears with all its cells does not split; a resize moves it at once.
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+        ui.frame(info(0.0), |ui| capsule(ui, 3));
+        assert_eq!(chrome_glass(&ui).w, 3.0 * cell);
+        let i = icons(&ui);
+        assert!(i.iter().all(|x| x.2 == i[0].2 && x.2 > 0.5));
+
+        // Reduce Motion: at once.
+        let mut config = Config::default();
+        config.preferences.accessibility.reduce_motion = true;
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, Scheme::Light));
+        ui.frame(info(0.0), |ui| capsule(ui, 1));
+        ui.frame(info(0.5), |ui| capsule(ui, 2));
+        assert_eq!(chrome_glass(&ui).w, 2.0 * cell);
+        let i = icons(&ui);
+        let fwd = i.iter().find(|x| x.0 == Icon::ChevronRight).expect("forward");
+        assert!(fwd.2 > 0.5 && (fwd.1.x - (600.0 - cell)).abs() < cell, "{fwd:?}");
+    }
+
+    /// A button whose glyph changes keeps its place: it swells (`motion.swap_swell`) and the
+    /// glyphs cross-swap, then it settles. Reduce Motion: the glyph changes at once.
+    #[test]
+    fn a_changed_glyph_swaps_in_place_with_a_swell() {
+        let bar = |icon: Icon| {
+            move |ui: &mut Ui<Msg>| {
+                ui.row("bar", |ui| {
+                    ui.toolbar_button("reload", icon).on_click(Msg::Share);
+                })
+                .padding(20.0);
+            }
+        };
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+        for t in [0.0, 0.5] {
+            ui.frame(info(t), bar(Icon::ArrowClockwise));
+        }
+        let rest = chrome_glass(&ui);
+        ui.frame(info(1.0), bar(Icon::X));
+        let mut peak: f32 = 0.0;
+        let mut both = false;
+        for k in 1..=24 {
+            ui.frame(info(1.0 + k as f32 / 120.0), bar(Icon::X));
+            let g = chrome_glass(&ui);
+            assert!((g.center()[0] - rest.center()[0]).abs() < 0.01, "in place: {g:?}");
+            assert!((g.center()[1] - rest.center()[1]).abs() < 0.01, "in place: {g:?}");
+            peak = peak.max(g.w / rest.w);
+            let i = icons(&ui);
+            both |= i.len() == 2
+                && i.iter().any(|x| x.0 == Icon::ArrowClockwise)
+                && i.iter().any(|x| x.0 == Icon::X);
+        }
+        let swell = ui.theme().theme.motion.swap_swell;
+        assert!(peak > 1.0 + 0.8 * (swell - 1.0) && peak <= swell + 0.001, "swells: {peak}");
+        assert!(both, "the glyphs cross-swap");
+        ui.frame(info(2.0), bar(Icon::X));
+        ui.frame(info(2.5), bar(Icon::X));
+        assert_eq!(chrome_glass(&ui), rest, "settles back");
+        let i = icons(&ui);
+        assert_eq!(i.len(), 1);
+        assert_eq!(i[0].0, Icon::X);
+
+        // Reduce Motion: no swell, no cross-swap.
+        let mut config = Config::default();
+        config.preferences.accessibility.reduce_motion = true;
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, Scheme::Light));
+        ui.frame(info(0.0), bar(Icon::ArrowClockwise));
+        ui.frame(info(0.5), bar(Icon::X));
+        assert_eq!(chrome_glass(&ui), rest);
+        let i = icons(&ui);
+        assert_eq!((i.len(), i[0].0), (1, Icon::X));
     }
 }

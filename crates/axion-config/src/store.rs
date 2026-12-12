@@ -62,6 +62,10 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("layout", "sidebar_slide_resize"),
     ("layout", "sidebar_slide_resize_step"),
     ("layout", "sidebar_slide_lead"),
+    // The toolbar's capsule shows the tab group, not the account (it is in the sidebar).
+    ("layout", "show_profile_button"),
+    ("layout", "profile_avatar_size"),
+    ("layout", "profile_name_max_width"),
     ("tabs", "close_animation"),
     ("home", "live_wallpapers_ignore_reduce_motion"),
     ("media", "now_playing_marquee"),

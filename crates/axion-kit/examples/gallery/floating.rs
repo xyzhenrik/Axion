@@ -1,11 +1,12 @@
 //! Gallery page `floating` (WP-C5): popovers, sheets, alerts, tooltips and the toast.
 //!
-//! Variants (`--variant`): `popover` (the downloads popover grown out of its glass button, its
-//! arrow pointing at it), `popover-edge` (the Shields popover of the rightmost button: pushed
+//! Variants (`--variant`): `popover` (the downloads popover under its glass button, its arrow
+//! pointing at it), `popover-edge` (the Shields popover of the rightmost button: pushed
 //! inside the window, the arrow still on the button), `popover-flip` (from a button at the
 //! bottom: it opens above, the arrow on its bottom edge), `sheet`, `alert`, `toast`, `tooltip` (the pointer resting on a toolbar button), `open`
-//! (`--capture-sequence`: the popover morphing open at frame 10 and closing with Esc at frame
-//! 100). A `-reduced` suffix turns Reduce Motion on (`open-reduced`: the cross-fade).
+//! (`--capture-sequence`: the popover popping in at frame 10, a quick fade with a tiny scale
+//! from its arrow's tip, and fading out after Esc at frame 100). A `-reduced` suffix turns
+//! Reduce Motion on (`open-reduced`: the fade alone).
 
 use axion_kit::controls::toast::ToastMessage;
 use axion_kit::{

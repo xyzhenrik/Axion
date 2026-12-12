@@ -16,7 +16,8 @@
 //!   does nothing. Esc closes it (after any sheet or menu inside it). Tab stays inside.
 //! - Sheets and alerts opened inside it drop from its top edge (are centred in it) and dim only
 //!   the panel; they are opaque cards there, also in Liquid mode.
-//! - It appears and leaves like a popover without a glass anchor (a short fade).
+//! - It appears and leaves like a popover (a quick fade and a tiny scale, about its centre);
+//!   the dim fades.
 //! - Not draggable.
 
 use taffy::{Dimension, FlexDirection};
@@ -57,9 +58,6 @@ pub(crate) fn sheet_surface<M>(ui: &mut Ui<M>, node: crate::node::NodeId, level:
     ui.paint(node, PaintOp::Stroke { color: rim, width, inset: 0.0 });
 }
 
-/// How a modal panel appears: as a popover with a plain anchor does.
-const APPEARANCE: Transition = Transition::Fade;
-
 impl<M> Ui<M> {
     /// A modal panel at `frame` (pt) whose open flag the app owns: built while `*open`; Esc
     /// sets it to false. See [`crate::controls::modal`].
@@ -80,10 +78,12 @@ impl<M> Ui<M> {
             return;
         }
         let shade = dim(self, &Tagged(&key, "dim"), Level::CHROME.index() as u8, 1.0, true);
-        self.set_transition(shade, APPEARANCE);
+        self.set_transition(shade, Transition::Fade);
 
         let panel = self.add_node(&key);
-        self.set_transition(panel, APPEARANCE);
+        // It pops in like a popover (a quick fade, a tiny scale), about its centre.
+        let origin = [frame.x + 0.5 * frame.w, frame.y + 0.5 * frame.h];
+        self.set_transition(panel, Transition::Pop { origin });
         {
             let n = self.node_mut(panel);
             n.role = Role::Dialog;
