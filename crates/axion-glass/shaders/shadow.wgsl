@@ -54,7 +54,7 @@ fn fs_shadow(v: Varyings) -> @location(0) vec4f {
     let offset_y = mix(globals.shadow_s.x, globals.shadow_l.x, size);
     let sigma = mix(globals.shadow_s.y, globals.shadow_l.y, size);
     let opacity = mix(globals.shadow_s.z, globals.shadow_l.z, size);
-    if opacity <= 0.0 {
+    if opacity <= 0.0 || shapes[c.info.x].misc.x > 1.5 {
         return vec4f(0.0);
     }
     // Under the glass the shadow is hidden (the glass samples the backdrop captured before it).

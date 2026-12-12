@@ -24,7 +24,7 @@ use axion_config::{Action as KeyAction, Color, Config};
 use axion_engine::PermissionKind;
 use axion_i18n::{tr, tr_fmt};
 use axion_kit::controls::picker::Swatch;
-use axion_kit::{Align, ColorRole, Corner, Icon, Ink, Justify, Level, PaintOp, TextRole, Ui};
+use axion_kit::{Align, ColorRole, ControlSize, Corner, Icon, Ink, Justify, Level, PaintOp, TextRole, Ui};
 use axion_ui::taffy::{FlexDirection, LengthPercentageAuto, Position};
 use glam::Vec2;
 use zeroize::Zeroizing;
@@ -1062,7 +1062,10 @@ fn screen(
             .height(tokens.toolbar_height)
             .padding_x(tokens.x_inset);
             ui.row("find", |ui| {
-                ui.search_field("search", &mut shell.query).placeholder(tr("Search")).grow(1.0);
+                ui.search_field("search", &mut shell.query)
+                    .placeholder(tr("Search"))
+                    .control_size(ControlSize::Large)
+                    .grow(1.0);
             })
             .padding_x(tokens.search_inset)
             .padding_y(tokens.search_gap);
@@ -1174,13 +1177,17 @@ fn header(
     let step = tokens.header_fade / steps as f32;
     let fill = |opacity: f32| PaintOp::Fill { color: Ink::from(background).opacity(opacity), inset: 0.0 };
     ui.column("header", |ui| {
-        // The frost: glass (the pane colour in Flat mode) whose strength follows the scroll.
+        // The frost: a flat strip as wide as the pane, square against the sidebar and the panel's
+        // top (its right corner follows the panel's), with a progressive blur - full at the top,
+        // none at its lower edge - whose strength follows the scroll (the pane colour in Flat
+        // mode). No rim, edge or shadow.
         if ramp > 0.0 {
             let frost = ui
                 .element("frost")
-                // Round like the panel's corner it reaches into (glass is not clipped).
+                // Its right corners follow the panel's (glass is not clipped).
                 .corner(Corner::Radius(tokens.radius))
                 .glass(Level::FLOATING)
+                .frost()
                 .flat_fill(background)
                 .opacity(ramp * tokens.header_blur_max)
                 .node();
@@ -1194,7 +1201,7 @@ fn header(
         let bar = ui
             .row("bar", |ui| {
                 ui.row("title", |ui| {
-                    ui.label(title).text_role(TextRole::Title2).emphasized();
+                    ui.label(title).text_role(TextRole::PaneTitle).emphasized();
                 })
                 .grow(1.0)
                 .justify(Justify::Center);
@@ -1413,8 +1420,8 @@ mod tests {
         // The cards are inset by the margin and as wide as the content less it.
         let content = rect(&ui, "/pane-tabs-");
         let card = rect(&ui, "/form/layout/box");
-        assert_eq!(card.x - content.x, form.margin);
-        assert_eq!(card.w, content.w - 2.0 * form.margin);
+        assert_eq!(card.x - content.x, form.inset_margin);
+        assert_eq!(card.w, content.w - 2.0 * form.inset_margin);
         // Picture cards fill their row, centred, with round marks and no title of their own.
         assert!(paths.iter().any(|p| p.ends_with("layout.tab_bar/controls/pictures/option-0/radio")));
         let picker = rect(&ui, "layout.tab_bar/controls/pictures");
@@ -1560,14 +1567,14 @@ mod tests {
             let labels = paths.iter().filter(|p| p.contains("/items/") && p.contains("/cell/label"));
             let mut n = 0;
             for p in labels {
-                single(ui, TextRole::Body, p);
+                single(ui, TextRole::SettingsSidebar, p);
                 n += 1;
             }
             assert!(n >= 10, "sidebar labels: {n}");
             let title = paths.iter().find(|p| p.contains("/header/bar/title/")).expect("title");
-            single(ui, TextRole::Title2, title);
+            single(ui, TextRole::PaneTitle, title);
             for p in paths.iter().filter(|p| p.contains("/form/") && p.ends_with("/header/label")) {
-                single(ui, TextRole::Title3, p);
+                single(ui, TextRole::FormCaption, p);
             }
         };
         let mut live: Option<Ui<Msg>> = None;

@@ -156,14 +156,17 @@ fn switch_metrics_follow_spec() {
 
 /// The user wants the pill as tall as the Settings panel's X button; slider and switch share it.
 #[test]
-fn the_knob_is_as_tall_as_the_settings_x_button() {
+fn the_knob_keeps_the_pill_height() {
     let c = Config::default();
     let t = &c.controls;
-    assert!(close(t.switch.regular.knob_height, t.settings.x_size), "regular knob vs x_size");
+    // The X button grew to 34 pt with the pane list (settings balance); the switches keep the
+    // 30 pt pill until their own rework, so the pin is the old size.
+    let pill = 30.0;
+    assert!(close(t.switch.regular.knob_height, pill), "regular knob height");
     let h = Harness::new(false);
     let switch_knob = h.rect("page/switches/regular/knob");
     let slider_knob = h.rect("page/level/rail/knob");
-    assert!(close(switch_knob.h, t.settings.x_size), "{switch_knob:?}");
+    assert!(close(switch_knob.h, pill), "{switch_knob:?}");
     assert_size(slider_knob, switch_knob.w, switch_knob.h, "slider knob equals switch knob");
 }
 

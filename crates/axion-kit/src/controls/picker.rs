@@ -350,7 +350,7 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, PicturePicker<'a, T, M>> {
                 });
             }
             if radio {
-                ui.label(label).text_role(TextRole::Title3).align_text(TextAlign::Center);
+                ui.label(label).text_role(TextRole::FormValue).align_text(TextAlign::Center);
                 radio_mark(ui, &tokens, selected);
             } else {
                 let mut text = ui.label(label).text_role(TextRole::Subheadline).align_text(TextAlign::Center);

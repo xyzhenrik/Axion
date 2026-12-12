@@ -754,6 +754,11 @@ tokens! {
         /// The coloured squircle behind an item's icon (System Settings).
         icon_tile_size: f32 = 23.0,
         icon_tile_radius: f32 = 6.0,
+        /// Settings' pane list (`Ui::sidebar_item`; about 10 % bigger than the rest of the
+        /// sidebars): the row's pitch, its icon tile and the tile's radius.
+        settings_row_height: f32 = 42.0,
+        settings_tile_size: f32 = 27.0,
+        settings_tile_radius: f32 = 7.0,
         /// The glyph as a share of the tile.
         icon_glyph_share: f32 = 0.7,
         /// Gap between an item's icon and its text, and the text's inset in the selection.
@@ -786,30 +791,32 @@ tokens! {
     Form {
         /// Between the pane's edges and the boxes.
         margin: f32 = 20.0,
+        /// The same in an inset form (Settings), about 10 % less.
+        inset_margin: f32 = 18.0,
         /// Between two boxes.
-        section_gap: f32 = 24.0,
+        section_gap: f32 = 22.0,
         /// Extra space above a section caption after a box, and between the caption and its box.
         header_top: f32 = 8.0,
         header_gap: f32 = 8.0,
-        box_radius: f32 = 24.0,
-        /// The least height of a row (iPadOS: 4.4 title cap heights; the switch is about half
-        /// of it).
-        row_height: f32 = 54.0,
-        row_padding_x: f32 = 20.0,
+        box_radius: f32 = 22.0,
+        /// The least height of a row (iPadOS: 4.4 title cap heights, about 10 % less in
+        /// Settings; the switch is under 3/4 of it).
+        row_height: f32 = 49.0,
+        row_padding_x: f32 = 18.0,
         /// Above and below the content of tall rows (pictures, subtitles), and the least room
         /// above and below any row's content (a tall custom control).
-        row_padding_y: f32 = 14.0,
+        row_padding_y: f32 = 12.0,
         min_padding_y: f32 = 5.0,
         /// Between a row's title and its subtitle, and between its controls.
         label_gap: f32 = 2.0,
         control_gap: f32 = 10.0,
         separator_width: f32 = 0.5,
         /// The separators between rows stop this far from the box's sides.
-        separator_inset: f32 = 20.0,
+        separator_inset: f32 = 18.0,
         /// The footnote under a box.
         note_gap: f32 = 8.0,
         /// The chevron at the end of rows that open a sub-page or a menu.
-        chevron_size: f32 = 13.0,
+        chevron_size: f32 = 12.0,
         /// Compact forms (sheets, print, Passwords: macOS-sized, 13 pt text): their rows,
         /// box corners, padding (sides, tall rows) and the gap between boxes.
         compact_row_height: f32 = 37.0,
@@ -1089,20 +1096,20 @@ tokens! {
     /// Picture pickers and accent dots (spec §5.2).
     Picker {
         /// Appearance-style cards.
-        regular: PictureCard = PictureCard::new(104.0, 70.0, 10.0, 3.0),
+        regular: PictureCard = PictureCard::new(96.0, 64.0, 9.0, 3.0),
         /// Tab-layout-style cards.
-        large: PictureCard = PictureCard::new(124.0, 82.0, 12.0, 3.0),
+        large: PictureCard = PictureCard::new(114.0, 76.0, 11.0, 3.0),
         /// Between a card and its selection ring (the ring's corners stay concentric with the
         /// card's).
         ring_gap: f32 = 2.5,
         /// The outline of cards that are not selected.
         hairline_width: f32 = 1.0,
-        card_gap: f32 = 40.0,
+        card_gap: f32 = 36.0,
         /// Between a card and its label.
         label_gap: f32 = 8.0,
         /// The round choice mark under a card's label (iOS: an empty ring, or the accent with a
         /// check), its ring's width and its distance to the label.
-        radio_size: f32 = 22.0,
+        radio_size: f32 = 20.0,
         radio_ring_width: f32 = 1.5,
         radio_gap: f32 = 6.0,
         dot_size: f32 = 24.0,
@@ -1244,7 +1251,7 @@ tokens! {
         /// The least room between the panel and the window's edges, and its corner radius.
         margin: f32 = 12.0,
         radius: f32 = 26.0,
-        sidebar_width: f32 = 232.0,
+        sidebar_width: f32 = 244.0,
         /// The row of the window buttons and the pane's title bar.
         toolbar_height: f32 = 52.0,
         /// The round glass close button (X) in the top left corner of Settings and Passwords:
@@ -1252,8 +1259,8 @@ tokens! {
         /// header's centre line (`toolbar_height / 2` down), so with `x_inset + x_size / 2 =
         /// toolbar_height / 2` it is as far from the left edge as from the top, and with that
         /// equal to `radius` it sits concentric with the panel's rounded corner.
-        x_size: f32 = 30.0,
-        x_inset: f32 = 11.0,
+        x_size: f32 = 34.0,
+        x_inset: f32 = 9.0,
         /// The sidebar's search field: its room at the sides and below.
         search_inset: f32 = 10.0,
         search_gap: f32 = 6.0,
@@ -1279,7 +1286,7 @@ tokens! {
         header_veil_max: f32 = 0.9,
         header_blur_ramp: f32 = 40.0,
         /// The back/forward pill beside the title: its height (the close button's size).
-        nav_size: f32 = 30.0,
+        nav_size: f32 = 34.0,
         /// A search field in a section's caption beside its title (Websites).
         header_search_width: f32 = 220.0,
         /// Websites: the list of sites scrolls once it has more rows than this.

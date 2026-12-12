@@ -38,7 +38,7 @@ const MEASURE_CACHE_LIMIT: usize = 8192;
 const WRAP_SLACK: f32 = 0.01;
 
 /// All roles, in [`TextRole`] order.
-const ROLES: [TextRole; 13] = [
+const ROLES: [TextRole; 19] = [
     TextRole::LargeTitle,
     TextRole::Title1,
     TextRole::Title2,
@@ -51,6 +51,12 @@ const ROLES: [TextRole; 13] = [
     TextRole::Caption1,
     TextRole::Caption2,
     TextRole::Chrome,
+    TextRole::SettingsSidebar,
+    TextRole::PaneTitle,
+    TextRole::FormTitle,
+    TextRole::FormValue,
+    TextRole::FormCaption,
+    TextRole::FormNote,
     TextRole::Clock,
 ];
 
@@ -172,6 +178,12 @@ impl TextEngine {
                 TextRole::Caption1 => t.caption1,
                 TextRole::Caption2 => t.caption2,
                 TextRole::Chrome => t.chrome,
+                TextRole::SettingsSidebar => t.settings_sidebar,
+                TextRole::PaneTitle => t.pane_title,
+                TextRole::FormTitle => t.form_title,
+                TextRole::FormValue => t.form_value,
+                TextRole::FormCaption => t.form_caption,
+                TextRole::FormNote => t.form_note,
                 TextRole::Clock => t.clock,
             }
         });

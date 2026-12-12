@@ -190,16 +190,16 @@ impl<M> Widget<M> for SidebarItem {
         let colors = ui.theme().theme.colors;
         let (row, role) = match self.size {
             SidebarSize::Small => (tokens.small, TextRole::Subheadline),
-            SidebarSize::Medium => (tokens.medium, TextRole::Body),
+            SidebarSize::Medium => (tokens.medium, TextRole::SettingsSidebar),
             SidebarSize::Large => (tokens.large, TextRole::Title3),
         };
         let height = match self.size {
             SidebarSize::Small => row.height,
-            _ => row.height.max(tokens.selection_height),
+            _ => row.height.max(tokens.settings_row_height),
         };
         // The highlight leaves `row_gap` between neighbouring rows (gutters above and below,
         // as `selection_inset` leaves at the sides).
-        let highlight = (tokens.selection_height - tokens.row_gap).max(0.0).min(height);
+        let highlight = (tokens.settings_row_height - tokens.row_gap).max(0.0).min(height);
         let style = ui.style_mut(node);
         style.flex_direction = FlexDirection::Row;
         style.align_items = AlignItems::CENTER;
@@ -245,7 +245,7 @@ impl<M> Widget<M> for SidebarItem {
             }
             ui.with_parent(cell, |ui| {
                 if let Some((glyph, tile)) = icon {
-                    let side = tokens.icon_tile_size;
+                    let side = tokens.settings_tile_size;
                     let n = ui.add_node(&"icon");
                     let style = ui.style_mut(n);
                     style.size.width = Dimension::length(side);
@@ -254,7 +254,7 @@ impl<M> Widget<M> for SidebarItem {
                     let size = side * tokens.icon_glyph_share;
                     match tile {
                         Some(swatch) => {
-                            ui.node_mut(n).corner = Corner::Radius(tokens.icon_tile_radius);
+                            ui.node_mut(n).corner = Corner::Radius(tokens.settings_tile_radius);
                             let color = match swatch {
                                 Swatch::Hue(h) => rgba(h.color(&colors)),
                                 Swatch::Color(c) => rgba(c),
@@ -337,13 +337,15 @@ mod tests {
         ui.frame(info, |ui| screen(ui, 0));
         ui.frame(info, |ui| screen(ui, 0));
         let rect = |ui: &Ui<u32>, p: &str| ui.rect_of(Ui::<u32>::key_for(p)).expect(p);
-        // 272 wide, rows 38 apart: about 17 % over macOS's 232 and 32 (user decision).
+        // 272 wide, rows `settings_row_height` apart (42; about 10 % over the browser
+        // sidebar's 38).
         assert_eq!(rect(&ui, "side").w, 272.0);
         let (a, b) = (rect(&ui, "side/a/item-0"), rect(&ui, "side/a/item-1"));
-        assert_eq!(b.y - a.y, 38.0);
+        assert_eq!(b.y - a.y, Config::default().controls.sidebar.settings_row_height);
         let cell = rect(&ui, "side/a/item-0/cell");
         assert_eq!((cell.x, cell.w), (10.0, 252.0));
-        assert_eq!(cell.h, 38.0 - Config::default().controls.sidebar.row_gap);
+        let tokens = Config::default().controls.sidebar;
+        assert_eq!(cell.h, tokens.settings_row_height - tokens.row_gap);
         ui.push_input(InputEvent::PointerMoved(b.center()));
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
         ui.frame(FrameInfo { time: 0.01, ..info }, |ui| screen(ui, 0));

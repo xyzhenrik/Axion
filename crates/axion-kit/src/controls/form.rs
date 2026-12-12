@@ -92,7 +92,7 @@ fn metrics<M>(ui: &Ui<M>) -> Metrics {
     let dark = ui.theme().theme.scheme == Scheme::Dark;
     Metrics {
         inset,
-        margin: t.margin,
+        margin: if inset { t.inset_margin } else { t.margin },
         section_gap: if inset { t.section_gap } else { t.compact_section_gap },
         header_top: t.header_top,
         header_gap: t.header_gap,
@@ -106,9 +106,9 @@ fn metrics<M>(ui: &Ui<M>) -> Metrics {
         separator_width: t.separator_width,
         note_gap: t.note_gap,
         chevron: t.chevron_size,
-        title: if inset { TextRole::Title2 } else { TextRole::Body },
-        caption: if inset { TextRole::Title3 } else { TextRole::Headline },
-        note: if inset { TextRole::Body } else { TextRole::Subheadline },
+        title: if inset { TextRole::FormTitle } else { TextRole::Body },
+        caption: if inset { TextRole::FormCaption } else { TextRole::Headline },
+        note: if inset { TextRole::FormNote } else { TextRole::Subheadline },
         cell: match (inset, dark) {
             (true, false) => ColorRole::ContentBackground,
             _ => ColorRole::GroupedBox,
@@ -504,7 +504,7 @@ mod tests {
         let t = Config::default().controls.form;
         let rect = |path: &str| ui.rect_of(Ui::<()>::key_for(path)).expect(path);
         let boxed = rect("f/a/box");
-        assert_eq!((boxed.x, boxed.w), (t.margin, 400.0 - 2.0 * t.margin), "{boxed:?}");
+        assert_eq!((boxed.x, boxed.w), (t.inset_margin, 400.0 - 2.0 * t.inset_margin), "{boxed:?}");
         for row in ["f/a/box/one", "f/a/box/two", "f/b/box/four", "f/b/box/five", "f/b/box/six"] {
             assert!(rect(row).h >= t.row_height, "{row}: {:?}", rect(row));
         }
