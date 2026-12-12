@@ -1513,7 +1513,6 @@
 "Accounts on This Computer" = "Konten auf diesem Computer"
 "At least {count} characters" = "Mindestens {count} Zeichen"
 "Change Password" = "Passwort ändern"
-"Choose…" = "Auswählen …"
 "Current password" = "Aktuelles Passwort"
 "Delete Account…" = "Konto löschen …"
 "Delete “{name}”?" = "„{name}“ löschen?"
@@ -1523,7 +1522,6 @@
 "Its tabs, history, bookmarks, passwords, website data and settings are removed. Axion then opens another account." = "Seine Tabs, der Verlauf, Lesezeichen, Passwörter, Websitedaten und Einstellungen werden entfernt. Axion öffnet danach ein anderes Konto."
 "New account" = "Neues Konto"
 "New password" = "Neues Passwort"
-"Photo" = "Foto"
 "Rename" = "Umbenennen"
 "Repeat it" = "Wiederholen"
 "Repeat new password" = "Neues Passwort wiederholen"
@@ -1535,7 +1533,6 @@
 
 # crates/axion-app/src/settings/advanced.rs
 "Also available" = "Ebenfalls verfügbar"
-"Applies after restarting Axion." = "Gilt nach einem Neustart von Axion."
 "Copy Diagnostics" = "Diagnose kopieren"
 "Dedicated" = "Dediziert"
 "Graphics card" = "Grafikkarte"
@@ -1724,7 +1721,6 @@
 "Liquid Glass" = "Liquid Glass"
 "Reduce Transparency makes the glass opaque." = "„Transparenz reduzieren“ macht das Glas deckend."
 "Reduce motion" = "Bewegung reduzieren"
-"Reduce transparency" = "Transparenz reduzieren"
 "System" = "System"
 "Window frame" = "Fensterrahmen"
 
@@ -2029,3 +2025,14 @@
 "Your extensions." = "Deine Erweiterungen."
 "Your saved passwords." = "Deine gesicherten Passwörter."
 "Zoom out and in, in one capsule." = "Verkleinern und Vergrößern in einer Kapsel."
+
+# crates/axion-app/src/settings/advanced.rs
+"Restart needed" = "Neustart erforderlich"
+
+# crates/axion-app/src/settings/appearance.rs
+"Left" = "Links"
+"Right" = "Rechts"
+"Window buttons" = "Fensterknöpfe"
+
+# crates/axion-app/src/settings/keyboard.rs
+"Search Shortcuts" = "Kurzbefehle durchsuchen"

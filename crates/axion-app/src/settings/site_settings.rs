@@ -405,7 +405,7 @@ fn site_list(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) {
         ui.scroll_view("sites", |ui| {
             ui.column("rows", list).fill_width();
         })
-        .max_height(height)
+        .height(height)
         .fill_width();
     } else {
         list(ui);

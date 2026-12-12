@@ -1215,6 +1215,10 @@ tokens! {
         status_dot: f32 = 10.0,
         /// Account: the large avatar of the account's header, the small ones of the list.
         profile_avatar: f32 = 64.0,
+        /// Hovering the large avatar: the dark veil's opacity and the pencil's size (a share of
+        /// the avatar).
+        avatar_edit_veil: f32 = 0.45,
+        avatar_edit_glyph: f32 = 0.38,
         list_avatar: f32 = 28.0,
         /// About: the app icon beside the version.
         about_icon: f32 = 64.0,

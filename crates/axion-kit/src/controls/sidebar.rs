@@ -18,7 +18,8 @@
 //!   search field and a [`Ui::scroll_view`] in it as needed.
 //! - **Items:** one row per item (`controls.sidebar` small / medium / large; medium and large
 //!   rows are at least `selection_height` apart), the highlight inset `selection_inset` from the
-//!   sidebar's sides with radius `selection_radius`. Icons are coloured squircle tiles
+//!   sidebar's sides and `row_gap` shorter than the pitch (gutters between rows) with radius
+//!   `selection_radius`. Icons are coloured squircle tiles
 //!   (`icon_tile`) or accent glyphs (`icon`).
 //! - **Selection:** the accent with white, semibold text (System Settings), or the neutral grey
 //!   of `.grey_selection()` (Safari). In a window that is not in front the accent turns grey.
@@ -196,7 +197,9 @@ impl<M> Widget<M> for SidebarItem {
             SidebarSize::Small => row.height,
             _ => row.height.max(tokens.selection_height),
         };
-        let highlight = tokens.selection_height.min(height);
+        // The highlight leaves `row_gap` between neighbouring rows (gutters above and below,
+        // as `selection_inset` leaves at the sides).
+        let highlight = (tokens.selection_height - tokens.row_gap).max(0.0).min(height);
         let style = ui.style_mut(node);
         style.flex_direction = FlexDirection::Row;
         style.align_items = AlignItems::CENTER;
@@ -339,7 +342,8 @@ mod tests {
         let (a, b) = (rect(&ui, "side/a/item-0"), rect(&ui, "side/a/item-1"));
         assert_eq!(b.y - a.y, 38.0);
         let cell = rect(&ui, "side/a/item-0/cell");
-        assert_eq!((cell.x, cell.w, cell.h), (10.0, 252.0, 38.0));
+        assert_eq!((cell.x, cell.w), (10.0, 252.0));
+        assert_eq!(cell.h, 38.0 - Config::default().controls.sidebar.row_gap);
         ui.push_input(InputEvent::PointerMoved(b.center()));
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
         ui.frame(FrameInfo { time: 0.01, ..info }, |ui| screen(ui, 0));

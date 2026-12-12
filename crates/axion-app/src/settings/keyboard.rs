@@ -459,12 +459,12 @@ mod tests {
             assert_eq!(actions.iter().filter(|a| **a == action).count(), 1, "{action}");
             assert!(!shortcut_title(action).is_empty(), "{action}");
             let group = shortcut_source_group(action);
-            assert!(GROUPS.iter().any(|(_, title, _)| *title == group), "{action}: {group}");
+            assert!(GROUPS.iter().any(|(_, title, _, _)| *title == group), "{action}: {group}");
         }
         // Groups are contiguous, in the order of GROUPS.
         let mut order: Vec<&str> = actions.iter().map(|a| shortcut_source_group(*a)).collect();
         order.dedup();
-        let titles: Vec<&str> = GROUPS.iter().map(|(_, t, _)| *t).collect();
+        let titles: Vec<&str> = GROUPS.iter().map(|(_, t, _, _)| *t).collect();
         assert_eq!(order, titles);
     }
 }

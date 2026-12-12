@@ -44,7 +44,7 @@ pub fn pane() -> Pane {
                 )
                 .words("gpu grafikkarte adapter"),
                 switch(tr_mark("Use hardware acceleration"), bind!(hardware.enabled)).words("gpu"),
-                custom("restart", tr_mark("Applies after restarting Axion."), restart)
+                custom("restart", tr_mark("Restart needed"), restart)
                     .when(|c, d| d.hardware.as_ref().is_some_and(|h| h.startup.needs_restart(c))),
             ],
         )

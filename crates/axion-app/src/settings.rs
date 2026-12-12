@@ -826,7 +826,7 @@ impl SettingsPanel {
         if !self.open {
             return;
         }
-        let tokens = ui.theme().theme.controls.settings.clone();
+        let tokens = scaled_tokens(ui.theme());
         let frame = panel_frame(&tokens, window);
         let Self { data, shell, .. } = self;
         let submitted = shell.submitted.take();
@@ -934,6 +934,28 @@ impl SettingsPanel {
     }
 }
 
+/// Settings' sizes grown with the text (`appearance.text_scale`): the panel, the sidebar and
+/// the header, so larger text keeps its room instead of wrapping inside words.
+pub fn scaled_tokens(theme: &axion_kit::KitTheme) -> axion_config::SettingsWindow {
+    let mut t = theme.theme.controls.settings.clone();
+    let k = theme.text_scale.max(1.0);
+    if k != 1.0 {
+        for v in [
+            &mut t.width,
+            &mut t.height,
+            &mut t.min_width,
+            &mut t.min_height,
+            &mut t.sidebar_width,
+            &mut t.toolbar_height,
+            &mut t.header_search_width,
+        ] {
+            *v = (*v * k).round();
+        }
+        t.x_inset = (0.5 * t.toolbar_height - 0.5 * t.x_size).round();
+    }
+    t
+}
+
 /// The panel's frame (pt) in a window of `window`: its share of the window within its
 /// smallest and largest size, never closer than `margin` to the window's edges; centred.
 pub fn panel_frame(tokens: &axion_config::SettingsWindow, window: Vec2) -> axion_kit::Rect {
@@ -1017,7 +1039,7 @@ fn screen(
     data: &SettingsData,
     submitted: Option<&'static str>,
 ) {
-    let tokens = ui.theme().theme.controls.settings.clone();
+    let tokens = scaled_tokens(ui.theme());
     let searching = !shell.query.trim().is_empty();
     ui.split_view("settings", |ui| {
         ui.sidebar("sidebar", |ui| {
@@ -1045,6 +1067,8 @@ fn screen(
             .padding_x(tokens.search_inset)
             .padding_y(tokens.search_gap);
             ui.scroll_view("items", |ui| {
+                // Room above the first row, so its highlight is never cut by the list's edge.
+                drop(ui.element("top").height(tokens.search_gap).shrink(0.0));
                 let account = &data.account;
                 let name = if account.name.is_empty() { tr("Account") } else { account.name.as_str() };
                 ui.sidebar_section("account", |ui| {
@@ -1506,6 +1530,118 @@ mod tests {
         let small = panel_frame(&tokens, Vec2::new(600.0, 400.0));
         assert_eq!(small.w, 600.0 - 2.0 * tokens.margin);
         assert!(small.x >= tokens.margin && small.y >= tokens.margin);
+    }
+
+    /// Text sizes 80-150 %, also changed while the panel is open: the sidebar's rows, the
+    /// header's title and the section captions stay on one line (nothing breaks inside a word).
+    #[test]
+    fn every_text_size_keeps_rows_titles_and_captions_on_one_line() {
+        let data = SettingsData::default();
+        let single = |ui: &Ui<Msg>, role: TextRole, path: &str| {
+            let r = ui.rect_of(Ui::<Msg>::key_for(path)).expect("laid out");
+            let leading = ui.theme().text_style(role).leading;
+            assert!(r.h <= leading + 0.5, "{path} wraps at {}: {r:?}", ui.theme().text_scale);
+        };
+        let check = |ui: &Ui<Msg>| {
+            let paths = ui.key_paths();
+            let labels = paths.iter().filter(|p| p.contains("/items/") && p.contains("/cell/label"));
+            let mut n = 0;
+            for p in labels {
+                single(ui, TextRole::Body, p);
+                n += 1;
+            }
+            assert!(n >= 10, "sidebar labels: {n}");
+            let title = paths.iter().find(|p| p.contains("/header/bar/title/")).expect("title");
+            single(ui, TextRole::Title2, title);
+            for p in paths.iter().filter(|p| p.contains("/form/") && p.ends_with("/header/label")) {
+                single(ui, TextRole::Title3, p);
+            }
+        };
+        let mut live: Option<Ui<Msg>> = None;
+        for scale in [0.8, 1.0, 1.05, 1.1, 1.25, 1.5] {
+            let mut config = Config::default();
+            config.appearance.text_scale = scale;
+            let mut shell = Shell::new();
+            shell.select(PaneId::Appearance);
+            let mut ui = build(&mut shell, &mut config, &data);
+            frame(&mut ui, &mut shell, &mut config, &data, 0.5);
+            check(&ui);
+            // The same panel, its text size changed while it is open.
+            let ui = live.get_or_insert_with(|| {
+                let mut ui = build(&mut shell, &mut config, &data);
+                frame(&mut ui, &mut shell, &mut config, &data, 0.5);
+                ui
+            });
+            ui.set_theme(KitTheme::from_config(&config, Scheme::Light));
+            frame(ui, &mut shell, &mut config, &data, 1.0);
+            frame(ui, &mut shell, &mut config, &data, 1.5);
+            check(ui);
+        }
+    }
+
+    #[test]
+    fn the_graphics_card_cards_switch_the_card() {
+        let mut config = Config::default();
+        let data = SettingsData::default();
+        let mut shell = Shell::new();
+        shell.open(PaneId::Advanced, Some(advanced::HARDWARE));
+        let mut ui = build(&mut shell, &mut config, &data);
+        frame(&mut ui, &mut shell, &mut config, &data, 0.5);
+        let _ = ui.take_changed();
+        click(&mut ui, "hardware.gpu/controls/pictures/option-1/frame/card", &mut shell, &mut config, &data);
+        assert_eq!(config.hardware.gpu, axion_config::GpuChoice::Low);
+        assert!(ui.take_changed(), "the browser applies and saves it");
+        click(&mut ui, "hardware.gpu/controls/pictures/option-2/frame/card", &mut shell, &mut config, &data);
+        assert_eq!(config.hardware.gpu, axion_config::GpuChoice::High);
+    }
+
+    #[test]
+    fn the_keyboard_search_filters_by_name_and_keys() {
+        let mut config = Config::default();
+        let data = SettingsData::default();
+        let mut shell = Shell::new();
+        shell.select(PaneId::Keyboard);
+        let rows = |shell: &mut Shell, config: &mut Config| {
+            let ui = build(shell, config, &data);
+            ui.key_paths().into_iter().filter(|p| p.contains("/box/key-") && p.ends_with("/chord")).count()
+        };
+        let all = rows(&mut shell, &mut config);
+        assert!(all > 40, "{all}");
+        assert!(ui_has_search(&mut shell, &mut config, &data), "the search field is in the caption");
+        shell.drafts.insert(keyboard::SEARCH, "reopen".into());
+        assert_eq!(rows(&mut shell, &mut config), 1);
+        shell.drafts.insert(keyboard::SEARCH, "ctrl+shift+t".into());
+        assert!(rows(&mut shell, &mut config) >= 1);
+        shell.drafts.insert(keyboard::SEARCH, "qqqzzz".into());
+        assert_eq!(rows(&mut shell, &mut config), 0);
+    }
+
+    fn ui_has_search(shell: &mut Shell, config: &mut Config, data: &SettingsData) -> bool {
+        let ui = build(shell, config, data);
+        ui.key_paths().iter().any(|p| p.ends_with("/keys/header/search"))
+    }
+
+    #[test]
+    fn a_long_site_list_scrolls_and_add_stays_put() {
+        let mut config = Config::default();
+        let mut data = SettingsData::default();
+        let most = config.controls.settings.site_list_rows as usize;
+        let rows: Vec<SiteRow> = (0..most + 5)
+            .map(|i| SiteRow { host: format!("site{i:02}.com"), zoom: Some("110%".into()), ..Default::default() })
+            .collect();
+        data.set_site_rows(rows);
+        let mut shell = Shell::new();
+        shell.select(PaneId::Websites);
+        let ui = build(&mut shell, &mut config, &data);
+        let list = rect(&ui, "/box/sites").h;
+        let paths = ui.key_paths();
+        assert!(paths.iter().any(|p| p.ends_with("/sites/header/search")), "search in the caption");
+        let row = paths.iter().find(|p| p.contains("/rows/site-") && p.rsplit('/').next().is_some_and(|l| l.starts_with("site-"))).expect("a site row");
+        let first = shown_rect(&ui, row);
+        assert!(list <= most as f32 * first.h + 1.0 && list >= (most as f32 - 0.5) * first.h, "{list}");
+        // Add is a row of the box, under the scrolling list.
+        let add = rect(&ui, "/box/add-site");
+        assert!(add.y >= rect(&ui, "/box/sites").y + list - 1.0);
     }
 
     #[test]
