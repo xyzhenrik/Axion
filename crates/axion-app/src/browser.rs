@@ -295,6 +295,8 @@ pub struct Browser {
     tab_hold: Option<f32>,
     /// The site icons registered with the kit, and the `Favicons` generation they are from.
     kit_images: (u64, std::collections::HashSet<u64>),
+    /// The file-type icons registered with the kit (downloads rows).
+    file_icons: crate::file_icons::FileIcons,
     /// The images the kit's sidebar has registered (site icons, the account picture).
     sidebar_images: std::collections::HashSet<u64>,
     /// What the old layers under the kit were when last drawn (see `screens::UnderTracker`).
@@ -1105,6 +1107,7 @@ impl Browser {
             bar_drag_out: None,
             tab_hold: None,
             kit_images: (u64::MAX, std::collections::HashSet::new()),
+            file_icons: Default::default(),
             sidebar_images: Default::default(),
             under: Default::default(),
             engine,

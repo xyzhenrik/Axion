@@ -17,9 +17,11 @@ impl Browser {
             return false;
         }
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let icon = crate::file_icons::FileIcon::of(&name, "").rgba();
         let image = render_file(
             &FileSpec {
                 name: &name,
+                icon: icon.as_ref(),
                 scale: self.scale().ceil() as u32,
                 opacity: self.config.tabs.drag_out_image_opacity,
                 dark: self.dark,
