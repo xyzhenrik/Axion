@@ -54,9 +54,7 @@ pub fn pane() -> Pane {
             "gpu-status",
             tr_mark("In Use"),
             vec![
-                custom("gpu-info", "", gpu_status)
-                    .when(|_, d| d.hardware.is_some())
-                    .words("gpu diagnostics"),
+                custom("gpu-info", "", gpu_status).when(|_, d| d.hardware.is_some()).words("gpu diagnostics"),
             ],
         )
         .page(HARDWARE),
@@ -217,7 +215,7 @@ mod tests {
         for (query, key, page) in [
             ("graphics card", "hardware.gpu", HARDWARE),
             ("developer tools", "devtools.enabled", DEVELOPER),
-            ("memory saver", "tabs.memory_saver", PERFORMANCE),
+            ("memory saver", "memory-saver-link", PERFORMANCE),
             ("energy saver", "preferences.performance.energy_saver", PERFORMANCE),
             ("kill switch", "network.kill_switch", NETWORK),
             ("secure dns", "preferences.secure_dns.mode", NETWORK),

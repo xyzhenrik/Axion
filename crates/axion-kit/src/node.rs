@@ -141,6 +141,18 @@ impl GlassSpec {
     }
 }
 
+/// The hover shine of a control (`controls.hover_shine`): a soft light under the pointer that
+/// follows it, fades in on enter and out on leave, and stays as it is while pressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shine {
+    /// On the node's own shape: its glass lights up around the pointer (Liquid Glass);
+    /// otherwise a radial highlight in the label colour, clipped to the shape.
+    Own,
+    /// A cell lying on glass (toolbar group cells, segments): the glass it lies on lights up
+    /// around the pointer; without glass (Flat mode) the flat highlight clipped to the cell.
+    Container,
+}
+
 /// Horizontal placement of text in its box.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextAlign {
@@ -241,6 +253,8 @@ pub(crate) struct Node {
     pub content_offset: [f32; 2],
     /// Glass bounce on click.
     pub bounce: bool,
+    /// Hover shine.
+    pub shine: Option<Shine>,
     /// A popover's arrow (pt; its `x` is the tip's offset from the node's left edge): part of
     /// the surface's outline, glass or the Flat card alike.
     pub arrow: Option<Arrow>,
@@ -281,6 +295,7 @@ impl Node {
             floating: None,
             content_offset: [0.0, 0.0],
             bounce: false,
+            shine: None,
             arrow: None,
             over_media: false,
             rect: Rect::default(),

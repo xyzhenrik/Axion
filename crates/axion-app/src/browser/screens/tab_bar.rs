@@ -22,7 +22,7 @@ use axion_compositor::Rect as Frame;
 use axion_config::{Config, TabBarStyle};
 use axion_engine::ViewId;
 use axion_i18n::tr;
-use axion_kit::controls::common::{glass_feedback, interaction};
+use axion_kit::controls::common::interaction;
 use axion_kit::{ColorRole, Corner, Icon, Ink, Level, PaintOp, Response, Sense, Ui};
 use axion_ui::taffy;
 
@@ -415,7 +415,7 @@ fn frame(r: &Response) -> Frame {
     Frame::new(r.rect.x, r.rect.y, r.rect.w, r.rect.h)
 }
 
-/// One tab: glass pill when selected, hover fill, close at the left on hover, favicon and title
+/// One tab: glass pill when selected, hover shine, close at the left on hover, favicon and title
 /// centred, speaker at the right; `at`: floating there (dragged).
 #[allow(clippy::too_many_arguments)]
 fn tab_widget(
@@ -430,9 +430,8 @@ fn tab_widget(
     target: Option<(usize, Option<u32>)>,
 ) {
     let t = ui.theme().theme.controls.tab_bar.clone();
-    let hover_fill = ui.theme().theme.controls.toolbar.hover_fill;
     // The cell (`width` x `height`) takes the pointer and carries the hairline; the face, inset
-    // in it, is what shows: glass when selected, a hover wash otherwise, flat at rest.
+    // in it, is what shows: glass when selected, flat otherwise; hover is the shine on it (`controls.hover_shine`).
     let face_w = (width - 2.0 * t.pill_inset).max(0.0);
     let face_h = (height - 2.0 * t.pill_inset).max(0.0);
     let mut b = ui
@@ -487,14 +486,13 @@ fn tab_widget(
             .capsule()
             .horizontal()
             .align(axion_kit::Align::Center)
-            .justify(axion_kit::Justify::Center);
+            .justify(axion_kit::Justify::Center)
+            // The face takes the hover too, so the shine stays inside it (also while pressed).
+            .sense(Sense::HOVER)
+            .shine(axion_kit::Shine::Own);
         let face_node = face.node();
         if tab.active {
             face = face.glass(Level::CHROME);
-            glass_feedback(face.ui(), face_node, look);
-        } else if look.hover > 0.0 || at.is_some() {
-            let a = if at.is_some() { hover_fill } else { hover_fill * look.hover };
-            face.ui().paint(face_node, PaintOp::Fill { color: Ink::Role(ColorRole::Label, a), inset: 0.0 });
         }
         let face = face.children(|ui| {
             if closable {
@@ -623,17 +621,14 @@ fn close_button(
 ) {
     let mut b = ui.element("close").width(t.close_size).height(t.close_size).circle().sense(Sense::CLICK);
     let node = b.node();
-    let look = interaction(b.ui(), node);
     {
         let ui = b.ui();
         let st = ui.style_mut(node);
         st.position = taffy::Position::Absolute;
         st.inset.left = taffy::LengthPercentageAuto::length(left);
         st.inset.top = taffy::LengthPercentageAuto::length(0.5 * (height - t.close_size));
-        if look.hover > 0.0 {
-            let a = 0.1 * look.hover;
-            ui.paint(node, PaintOp::Fill { color: Ink::Role(ColorRole::Label, a), inset: 0.0 });
-        }
+        // Hover: the shine (`controls.hover_shine`), no round wash.
+        axion_kit::controls::common::shine(ui, node, axion_kit::Shine::Own);
         ui.paint(
             node,
             PaintOp::Icon {

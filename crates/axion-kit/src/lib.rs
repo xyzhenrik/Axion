@@ -48,7 +48,7 @@ pub use icons::IconCache;
 pub use input::{Drag, Events, InputEvent, PointerButton};
 pub use key::{IntoKey, KeyHasher, KeyId};
 pub use layout::{EstimateMeasure, TextMeasure};
-pub use node::{Corner, GlassSpec, Ink, NodeId, PaintOp, Role, Sense, TextAlign};
+pub use node::{Corner, GlassSpec, Ink, NodeId, PaintOp, Role, Sense, Shine, TextAlign};
 pub use response::{
     Align, Builder, Container, Element, IconSize, IconWidget, Justify, Label, Response, Widget,
 };

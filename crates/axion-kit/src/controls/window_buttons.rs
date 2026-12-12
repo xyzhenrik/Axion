@@ -24,9 +24,9 @@ use axion_config::WindowBehavior;
 use axion_icons::{Icon, Weight};
 use taffy::{AlignItems, Dimension, FlexDirection, LengthPercentage, LengthPercentageAuto, Position};
 
-use crate::controls::common::{interaction, mix, wash};
+use crate::controls::common::{interaction, mix, shine};
 use crate::key::IntoKey;
-use crate::node::{Corner, Ink, NodeId, PaintOp, Role, Sense};
+use crate::node::{Corner, Ink, NodeId, PaintOp, Role, Sense, Shine};
 use crate::response::{Builder, Response, Widget};
 use crate::theme::{ColorRole, rgba};
 use crate::ui::Ui;
@@ -181,7 +181,6 @@ impl<M> Widget<M> for WindowButtons<M> {
             (layout.traffic_light_gap, layout.traffic_light_ring, layout.traffic_light_glyph);
         let center = [layout.traffic_light_center_x, layout.traffic_light_center_y];
         let inactive = rgba(theme.theme.colors.window_button_inactive);
-        let press_wash = theme.theme.controls.toolbar.hover_fill;
 
         let style = ui.style_mut(node);
         style.flex_direction = FlexDirection::Row;
@@ -211,7 +210,6 @@ impl<M> Widget<M> for WindowButtons<M> {
             style.size =
                 taffy::Size { width: Dimension::length(diameter), height: Dimension::length(diameter) };
             style.flex_shrink = 0.0;
-            let state = interaction(ui, disc);
 
             if ui.take_events(key).clicks > 0 {
                 let msg = match which {
@@ -234,7 +232,7 @@ impl<M> Widget<M> for WindowButtons<M> {
 
             if adwaita {
                 ui.paint(disc, PaintOp::Fill { color: ColorRole::Fill2.into(), inset: 0.0 });
-                wash(ui, disc, state, press_wash);
+                shine(ui, disc, Shine::Own);
                 let color = Ink::from(ColorRole::Label);
                 ui.with_parent(disc, |ui| {
                     let g = ui.add_auto_node("glyph");

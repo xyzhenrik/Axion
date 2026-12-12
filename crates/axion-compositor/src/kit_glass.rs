@@ -17,8 +17,9 @@ fn shadow(s: axion_config::Shadow) -> ShadowTokens {
     ShadowTokens { offset_y: s.offset_y, sigma: 0.5 * s.blur, opacity: s.opacity }
 }
 
-/// `axion-glass` tokens from the `[glass]` config section.
-pub fn glass_tokens(glass: &axion_config::Glass) -> GlassTokens {
+/// `axion-glass` tokens from the `[glass]` config section and the hover shine
+/// (`controls.hover_shine`: the light inside glass around the pointer).
+pub fn glass_tokens(glass: &axion_config::Glass, shine: &axion_config::HoverShine) -> GlassTokens {
     GlassTokens {
         floor_light: rgb(glass.floor_light),
         floor_dark: rgb(glass.floor_dark),
@@ -53,9 +54,9 @@ pub fn glass_tokens(glass: &axion_config::Glass) -> GlassTokens {
         shadow_large: shadow(glass.shadow_large),
         shadow_busy_gain: glass.shadow_busy_gain,
         large_size: glass.large_size,
-        // Pressed glass shows no glow: the hover wash stays as it is.
-        press_glow: 0.0,
-        press_reach: 1.0,
+        // The renderer's press glow is the hover shine: the kit sets it on hovered glass.
+        press_glow: shine.opacity,
+        press_reach: shine.reach,
         border_width: glass.contrast_border_width,
         reduce_transparency_blur: glass.reduce_transparency_blur_scale,
         flip_dark_below: glass.flip_dark_below,
@@ -67,7 +68,7 @@ pub fn glass_tokens(glass: &axion_config::Glass) -> GlassTokens {
 /// The glass parameters of a frame drawn at `scale` px per pt.
 pub fn glass_params(theme: &KitTheme, scale: f32) -> GlassParams {
     let t = &theme.theme;
-    let tokens = glass_tokens(&t.glass.optics);
+    let tokens = glass_tokens(&t.glass.optics, &t.controls.hover_shine);
     let appearance = if t.scheme == Scheme::Dark { Appearance::Dark } else { Appearance::Light };
     let access = Accessibility {
         reduce_transparency: t.reduce_transparency,
@@ -85,16 +86,16 @@ mod tests {
 
     #[test]
     fn config_defaults_are_the_renderers() {
-        // Pressed glass never glows (the hover wash stays), so the glow is off.
-        let want = GlassTokens { press_glow: 0.0, press_reach: 1.0, ..GlassTokens::default() };
-        assert_eq!(glass_tokens(&Config::default().glass), want);
+        let config = Config::default();
+        assert_eq!(glass_tokens(&config.glass, &config.controls.hover_shine), GlassTokens::default());
     }
 
     /// Changing any optics key changes the renderer's tokens.
     #[test]
     fn every_optics_key_drives_the_renderer() {
         let defaults = toml::Value::try_from(Config::default().glass).expect("serializes");
-        let base = glass_tokens(&Config::default().glass);
+        let shine = Config::default().controls.hover_shine;
+        let base = glass_tokens(&Config::default().glass, &shine);
         let elsewhere = ["style", "amount", "container_spacing"];
         fn change(value: &mut toml::Value) {
             match value {
@@ -111,7 +112,7 @@ mod tests {
             let mut changed = table.clone();
             change(changed.get_mut(key).expect("key"));
             let glass: axion_config::Glass = toml::Value::Table(changed).try_into().expect(key);
-            assert_ne!(glass_tokens(&glass), base, "glass.{key} does not reach the renderer");
+            assert_ne!(glass_tokens(&glass, &shine), base, "glass.{key} does not reach the renderer");
         }
     }
 

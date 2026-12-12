@@ -2,9 +2,11 @@
 //! prominent button), push buttons in five sizes, glass buttons over colour, icon, help and
 //! link buttons, and the window-button styles.
 //!
-//! Variants (`--variant`): `hover-toolbar`, `press-toolbar`, `hover-lights`, `option`
-//! (hover + Option: zoom shows +), `inactive`, `hover-push`, `press-prominent`, `hover-glass`,
-//! `press-glass`.
+//! Variants (`--variant`): `hover-toolbar`, `press-toolbar`, `hover-share` (a cell of a group),
+//! `hover-share-edge` (the shine off centre: it sits under the pointer), `hover-sidebar` (a lone
+//! glass button), `hover-lights`, `option` (hover + Option: zoom shows +), `inactive`,
+//! `hover-push`, `press-prominent`, `hover-glass`, `press-glass`. Hover shows the shine
+//! (`controls.hover_shine`); a press adds nothing.
 
 use axion_kit::controls::window_buttons::WindowButtonStyle;
 use axion_kit::{
@@ -218,9 +220,12 @@ pub fn page(ui: &mut Ui<Msg>, _state: &mut State) {
     .fill(ColorRole::ContentBackground);
 }
 
-/// Where the pointer goes for a variant, and whether it presses.
-fn target(variant: &str) -> Option<(&'static str, bool)> {
-    Some(match variant {
+/// Where the pointer goes for a variant (pt from the target's centre), and whether it presses.
+fn target(variant: &str) -> Option<(&'static str, bool, [f32; 2])> {
+    let (path, press) = match variant {
+        "hover-share-edge" => return Some(("toolbar/actions/share", false, [-12.0, -8.0])),
+        "hover-share" => ("toolbar/actions/share", false),
+        "hover-sidebar" => ("toolbar/sidebar", false),
         "hover-toolbar" => ("toolbar/nav/forward", false),
         "press-toolbar" => ("toolbar/nav/forward", true),
         "hover-lights" | "option" => ("lights/minimize", false),
@@ -229,7 +234,8 @@ fn target(variant: &str) -> Option<(&'static str, bool)> {
         "hover-glass" => ("content/glass-band/glass", false),
         "press-glass" => ("content/glass-band/glass", true),
         _ => return None,
-    })
+    };
+    Some((path, press, [0.0, 0.0]))
 }
 
 /// Runs before frame `frame` (120 Hz): script input (`ui.push_input(..)`) or state changes for
@@ -244,10 +250,11 @@ pub fn script(ui: &mut Ui<Msg>, state: &mut State, frame: usize) {
     if state.variant == "option" {
         ui.push_input(InputEvent::Modifiers(Modifiers { alt: true, ..Modifiers::default() }));
     }
-    if let Some((path, press)) = target(&state.variant)
+    if let Some((path, press, [dx, dy])) = target(&state.variant)
         && let Some(rect) = ui.rect_of(Ui::<Msg>::key_for(path))
     {
-        ui.push_input(InputEvent::PointerMoved(rect.center()));
+        let [x, y] = rect.center();
+        ui.push_input(InputEvent::PointerMoved([x + dx, y + dy]));
         if press {
             ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
         }
