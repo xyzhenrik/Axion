@@ -346,7 +346,6 @@
 "Repeat" = "Wiederholen"
 "Search Videos" = "Videos durchsuchen"
 "Add Video" = "Video hinzufügen"
-"Move Up" = "Nach oben"
 "Move Down" = "Nach unten"
 "Play in Fullscreen" = "Im Vollbild abspielen"
 "Repeat One" = "Eins wiederholen"
@@ -1923,3 +1922,4 @@
 "Import Passwords…" = "Passwörter importieren …"
 "Restore Axion Export" = "Axion-Export wiederherstellen"
 "The export is encrypted with the password of “{name}”. Enter it to continue." = "Der Export wird mit dem Passwort von „{name}“ verschlüsselt. Gib es zum Fortfahren ein."
+"All" = "Alle"
