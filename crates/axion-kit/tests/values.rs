@@ -8,6 +8,16 @@ use axion_kit::{ControlSize, FrameInfo, InputEvent, KitTheme, Level, PointerButt
 const SCALE: f32 = 2.0;
 const DT: f32 = 1.0 / 120.0;
 
+// The regular switch, measured on iPadOS 26 Settings relative to the 17 pt row title (spec
+// §3.3): a 65 x 28.5 pt track, a 38 x 24.5 pt knob 2 pt inside it; pressed, the knob grows
+// 1.63 x 1.66 into the lens and leans 0.21 of its width toward the end it rests at.
+const TRACK: [f32; 2] = [65.0, 28.5];
+const KNOB: [f32; 2] = [38.0, 24.5];
+const MARGIN: f32 = 2.0;
+const PRESS: [f32; 2] = [1.63, 1.66];
+const LEAN: f32 = 0.21 * 38.0;
+const LENS: [f32; 2] = [KNOB[0] * PRESS[0], KNOB[1] * PRESS[1]];
+
 #[derive(Default)]
 struct Model {
     on: bool,
@@ -127,12 +137,16 @@ fn switch_metrics_follow_spec() {
     let h = Harness::new(false);
     let track = h.rect("page/switches/regular");
     let knob = h.rect("page/switches/regular/knob");
-    assert_size(track, 72.0, 44.0, "regular track");
-    assert_size(knob, 44.0, 40.0, "regular knob");
-    assert!(close(knob.x - track.x, 2.0) && close(knob.y - track.y, 2.0), "margin 2: {knob:?} in {track:?}");
+    assert_size(track, TRACK[0], TRACK[1], "regular track");
+    assert_size(knob, KNOB[0], KNOB[1], "regular knob");
+    assert!(
+        close(knob.x - track.x, MARGIN) && close(knob.y - track.y, MARGIN),
+        "margin 2: {knob:?} in {track:?}"
+    );
+    // The large one keeps the shape: 75 x 33, knob 44 x 28.5.
     let large = h.rect("page/switches/large");
-    assert_size(large, 84.0, 50.0, "large track");
-    assert_size(h.rect("page/switches/large/knob"), 51.0, 46.0, "large knob");
+    assert_size(large, 75.0, 33.0, "large track");
+    assert_size(h.rect("page/switches/large/knob"), 44.0, 28.5, "large knob");
     assert!(h.glass().is_empty(), "no glass at rest");
 }
 
@@ -148,9 +162,12 @@ fn a_pressed_switch_knob_grows_into_the_clear_lens() {
     assert_eq!(glass.len(), 1, "one glass knob: {glass:?}");
     let lens = h.ui.draw_list().layer(Level::CHROME).glass.shapes[0].variant;
     assert_eq!(lens, axion_glass::Variant::Lens, "the pressed knob is the clear lens");
-    assert_size(glass[0], 44.0 * 1.2, 40.0 * 1.2, "pressed knob");
+    assert_size(glass[0], LENS[0], LENS[1], "pressed knob");
     let [cx, cy] = glass[0].center();
-    assert!(close(cx, knob.center()[0]) && close(cy, track.center()[1]), "swells about its centre");
+    assert!(
+        close(cx, knob.center()[0] - LEAN) && close(cy, track.center()[1]),
+        "swells about its centre, leaning toward the off end: {cx}"
+    );
 
     // Dragging moves it at the same size: the glass never stretches.
     let travel = TRAVEL;
@@ -158,21 +175,21 @@ fn a_pressed_switch_knob_grows_into_the_clear_lens() {
         h.moved([knob.center()[0] + travel * step as f32 / 10.0, knob.center()[1]]);
         h.frame();
         let g = h.glass();
-        assert_size(g[0], 44.0 * 1.2, 40.0 * 1.2, "dragged knob");
+        assert_size(g[0], LENS[0], LENS[1], "dragged knob");
     }
     let end = h.glass()[0].center()[0];
-    assert!(close(end, knob.center()[0] + travel), "the knob followed the pointer to the end: {end}");
+    assert!(close(end, knob.center()[0] + travel + LEAN), "the knob followed the pointer to the end: {end}");
     h.button(false);
     h.frames(120);
     assert!(h.model.on, "dragged across, it is on");
     assert!(h.glass().is_empty(), "back to the white knob");
     let rest = h.rect("page/switches/regular/knob");
-    assert_size(rest, 44.0, 40.0, "settled knob");
-    assert!(close(rest.right(), track.right() - 2.0), "settled on the right");
+    assert_size(rest, KNOB[0], KNOB[1], "settled knob");
+    assert!(close(rest.right(), track.right() - MARGIN), "settled on the right");
 }
 
-/// The regular switch knob's travel: 72 - 44 - 2 x 2.
-const TRAVEL: f32 = 24.0;
+/// The regular switch knob's travel: 65 - 38 - 2 x 2.
+const TRAVEL: f32 = TRACK[0] - KNOB[0] - 2.0 * MARGIN;
 
 impl Harness {
     /// Drags the regular switch's knob by `share` of its travel and lets go.
@@ -195,7 +212,7 @@ fn a_released_switch_drag_flips_from_half_way() {
     h.drag_switch(0.45);
     assert!(!h.model.on, "45 % springs back");
     let rest = h.rect("page/switches/regular/knob");
-    assert!(close(rest.x - h.rect("page/switches/regular").x, 2.0), "back on the left: {rest:?}");
+    assert!(close(rest.x - h.rect("page/switches/regular").x, MARGIN), "back on the left: {rest:?}");
     // Half way flips.
     h.drag_switch(0.5);
     assert!(h.model.on, "50 % flips on");
@@ -214,9 +231,9 @@ fn flat_mode_keeps_a_white_swollen_knob() {
     h.button(true);
     h.frames(90);
     assert!(h.ui.draw_list().layers().iter().all(|l| l.glass.shapes.is_empty()), "no glass in Flat mode");
-    assert_size(h.rect("page/switches/regular/knob"), 44.0 * 1.2, 40.0 * 1.2, "flat pressed knob");
+    assert_size(h.rect("page/switches/regular/knob"), LENS[0], LENS[1], "flat pressed knob");
     let white = h.ui.draw_list().prims().any(|p| match p {
-        Prim::Rect { rect, color, .. } => close(pt(*rect).w, 44.0 * 1.2) && *color == [1.0, 1.0, 1.0, 1.0],
+        Prim::Rect { rect, color, .. } => close(pt(*rect).w, LENS[0]) && *color == [1.0, 1.0, 1.0, 1.0],
         _ => false,
     });
     assert!(white, "the swollen knob is drawn white");
@@ -233,7 +250,7 @@ fn reduce_motion_turns_the_material_without_a_swell() {
     h.frames(90);
     let glass = h.glass();
     assert_eq!(glass.len(), 1, "still turns into glass");
-    assert_size(glass[0], 44.0, 40.0, "no swell");
+    assert_size(glass[0], KNOB[0], KNOB[1], "no swell");
 }
 
 #[test]
@@ -261,13 +278,14 @@ fn slider_metrics_press_and_drag() {
     let mut h = Harness::new(false);
     let slider = h.rect("page/level");
     let knob = h.rect("page/level/rail/knob");
-    assert_size(knob, 40.0, 28.0, "slider knob");
+    assert_size(knob, KNOB[0], KNOB[1], "slider knob: the switch's knob");
     let track = h.rect("page/level/track");
-    assert!(close(track.h, 14.0) && close(track.w, 200.0), "track 14 pt high, full width: {track:?}");
+    assert!(close(track.h, 6.0) && close(track.w, 200.0), "track 6 pt high, full width: {track:?}");
     // Value 0.5: the knob centre halfway along the rail (inset by half the knob).
-    assert!(close(knob.center()[0], slider.x + 20.0 + 0.5 * RAIL), "{knob:?}");
+    assert!(close(knob.center()[0], slider.x + 0.5 * KNOB[0] + 0.5 * RAIL), "{knob:?}");
 
-    // Press on the knob: it keeps the grab offset, turns into the lens and grows x 1.2.
+    // Press on the knob: it keeps the grab offset, turns into the lens and grows like the
+    // switch's.
     let grab = [knob.center()[0] + 4.0, knob.center()[1]];
     h.moved(grab);
     h.button(true);
@@ -275,12 +293,12 @@ fn slider_metrics_press_and_drag() {
     assert!(close(h.model.level, 0.5), "a press on the knob does not jump: {}", h.model.level);
     let glass = h.glass();
     assert_eq!(glass.len(), 1);
-    assert_size(glass[0], 40.0 * 1.2, 28.0 * 1.2, "pressed slider knob");
+    assert_size(glass[0], LENS[0], LENS[1], "pressed slider knob");
     // Drag by a quarter of the rail.
     for step in 1..=8 {
         h.moved([grab[0] + 0.25 * RAIL * step as f32 / 8.0, grab[1]]);
         h.frame();
-        assert_size(h.glass()[0], 40.0 * 1.2, 28.0 * 1.2, "dragged slider knob");
+        assert_size(h.glass()[0], LENS[0], LENS[1], "dragged slider knob");
     }
     assert!(close(h.model.level, 0.75), "dragged to 0.75: {}", h.model.level);
     h.button(false);
@@ -288,21 +306,21 @@ fn slider_metrics_press_and_drag() {
     assert!(h.glass().is_empty());
 
     // A press on the track moves there, animated.
-    h.moved([slider.x + 20.0 + 0.1 * RAIL, slider.center()[1]]);
+    h.moved([slider.x + 0.5 * KNOB[0] + 0.1 * RAIL, slider.center()[1]]);
     h.button(true);
     h.frame();
     h.button(false);
     h.frames(2);
     assert!(close(h.model.level, 0.1), "moved to 0.1: {}", h.model.level);
     let moving = h.rect("page/level/rail/knob").center()[0];
-    assert!(moving > slider.x + 20.0 + 0.1 * RAIL + 1.0, "the knob is still on its way: {moving}");
+    assert!(moving > slider.x + 0.5 * KNOB[0] + 0.1 * RAIL + 1.0, "the knob is still on its way: {moving}");
     h.frames(90);
     let settled = h.rect("page/level/rail/knob").center()[0];
-    assert!(close(settled, slider.x + 20.0 + 0.1 * RAIL), "and settles there: {settled}");
+    assert!(close(settled, slider.x + 0.5 * KNOB[0] + 0.1 * RAIL), "and settles there: {settled}");
 }
 
 /// The slider's rail (where the knob's centre runs): 200 pt minus the knob width.
-const RAIL: f32 = 160.0;
+const RAIL: f32 = 200.0 - KNOB[0];
 
 /// A slider with stops is dragged smoothly; on release it goes to the stop nearest to where it
 /// was let go, counted from the stop the drag began on (short of half way: back; from half way:
@@ -321,13 +339,13 @@ fn slider_drags_smoothly_and_snaps_on_release() {
         h.moved(to);
         h.frames(30);
         let held = h.rect("page/ticks/rail/knob").center()[0];
-        let want_x = to[0].clamp(s.x + 20.0, s.x + 20.0 + RAIL);
+        let want_x = to[0].clamp(s.x + 0.5 * KNOB[0], s.x + 0.5 * KNOB[0] + RAIL);
         assert!(close(held, want_x), "the knob follows smoothly: {held}, expected {want_x}");
         h.button(false);
         h.frames(90);
         assert_eq!(h.model.ticks, want, "moved {moved} stops");
         let at = h.rect("page/ticks/rail/knob").center()[0];
-        assert!(close(at, s.x + 20.0 + want * stop), "settled on the stop: {at}");
+        assert!(close(at, s.x + 0.5 * KNOB[0] + want * stop), "settled on the stop: {at}");
     }
     // Without stops: stays where it was let go.
     let knob = h.rect("page/level/rail/knob").center();
@@ -364,7 +382,7 @@ fn slider_keys_step_and_snap() {
     assert_eq!(h.model.ticks, 2.0, "a key moves one tick");
     // Dragging snaps to the ticks.
     let s = h.rect("page/ticks");
-    h.click([s.x + 20.0 + 0.8 * RAIL, s.center()[1]]);
+    h.click([s.x + 0.5 * KNOB[0] + 0.8 * RAIL, s.center()[1]]);
     assert_eq!(h.model.ticks, 3.0, "0.8 of the way snaps to tick 3");
     let dots =
         (0..5).filter(|i| h.ui.rect_of(Ui::<()>::key_for(&format!("page/ticks/rail/tick-{i}"))).is_some());
@@ -426,7 +444,7 @@ fn progress_fill_is_a_share_of_the_bar() {
 }
 
 /// Renders a switch that is on and a slider on the GPU and measures them in the pixels: the
-/// accent track is 72 x 44 pt (`controls.switch.regular`: most of a 54 pt settings row).
+/// accent track is 65 x 28.5 pt (`controls.switch.regular`).
 #[test]
 fn pixels_of_an_on_switch() {
     use axion_compositor::headless::HeadlessGpu;
@@ -470,22 +488,22 @@ fn pixels_of_an_on_switch() {
         (0..3).all(|c| (f32::from(rgba[i + c]) / 255.0 - accent[c]).abs() < 0.06)
     };
     // Switch: at pt (20, 20); its middle row, left of the knob, is accent from the left edge.
-    let y = ((20.0 + 22.0) * SCALE) as u32;
+    let y = ((20.0 + 0.5 * TRACK[1]) * SCALE) as u32;
     let row: Vec<u32> = (0..w).filter(|&x| is_accent(x, y)).collect();
     let (first, last) = (row[0], *row.last().expect("accent pixels"));
     assert!((first as f32 - 20.0 * SCALE).abs() <= 2.0, "track starts at 20 pt: {first} px");
     // The knob covers the right part: the track's height is measured on a column near the left.
-    // Past the rounded end (radius 22), before the knob.
-    let x = ((20.0 + 23.0) * SCALE) as u32;
-    let below_switch = ((20.0 + 44.0 + 10.0) * SCALE) as u32;
+    // Past the rounded end (radius 14.25), before the knob.
+    let x = ((20.0 + 0.5 * TRACK[1] + 0.5) * SCALE) as u32;
+    let below_switch = ((20.0 + TRACK[1] + 10.0) * SCALE) as u32;
     let col: Vec<u32> = (0..h.min(below_switch)).filter(|&y| is_accent(x, y)).collect();
     let height = col.len() as f32 / SCALE;
-    assert!((height - 44.0).abs() <= 1.5, "track 44 pt high: {height}");
-    // The knob's right edge plus the margin is the track's right edge (72 pt).
+    assert!((height - TRACK[1]).abs() <= 1.5, "track 28.5 pt high: {height}");
+    // The knob's right edge plus the margin is the track's right edge (65 pt).
     let right = (first..w).rev().find(|&x| is_accent(x, ((20.0 + 1.0) * SCALE) as u32));
     let right = right.map_or(last, |r| r.max(last));
     let width = (right + 1 - first) as f32 / SCALE;
-    assert!((width - 72.0).abs() <= 1.5, "track 72 pt wide: {width}");
+    assert!((width - TRACK[0]).abs() <= 1.5, "track 65 pt wide: {width}");
 }
 
 /// A held switch at the end of its travel, in a settings row (the form's box clips its rows):
@@ -513,7 +531,8 @@ fn the_lens_is_not_clipped_at_the_end_of_travel() {
     let track = ui.rect_of(Ui::<()>::key_for(path)).expect("switch");
     let row = ui.rect_of(Ui::<()>::key_for("form/section/box/row")).expect("row");
     let knob = ui.rect_of(Ui::<()>::key_for(&format!("{path}/knob"))).expect("knob");
-    assert!(track.h >= 0.75 * row.h, "the switch fills most of the row: {track:?} in {row:?}");
+    // iPadOS: the track is about half the row's height (28.5 of 54 pt).
+    assert!(track.h >= 0.5 * row.h, "the switch fills half the row: {track:?} in {row:?}");
     ui.push_input(InputEvent::PointerMoved(knob.center()));
     ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
     for _ in 0..90 {
@@ -522,7 +541,7 @@ fn the_lens_is_not_clipped_at_the_end_of_travel() {
     let shapes = &ui.draw_list().layer(Level::CHROME).glass.shapes;
     assert_eq!(shapes.len(), 1, "the held knob is the lens");
     let lens = pt(shapes[0].rect);
-    assert_size(lens, knob.w * 1.2, knob.h * 1.2, "the whole grown lens");
+    assert_size(lens, knob.w * PRESS[0], knob.h * PRESS[1], "the whole grown lens");
     assert!(lens.right() > track.right(), "the lens reaches past the track's end: {lens:?} {track:?}");
     assert!(lens.y < track.y && lens.bottom() > track.bottom(), "and past its top and bottom");
 }
