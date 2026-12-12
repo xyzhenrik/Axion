@@ -129,6 +129,8 @@ const MIGRATIONS: &[&str] = &[
         COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'session_pinned_tabs'), 0);
     UPDATE session_tabs SET set_active = active;
     DELETE FROM meta WHERE key = 'session_pinned_tabs';",
+    // 18: each tab group's icon (its stable key; empty = the default two pages)
+    "ALTER TABLE session_groups ADD COLUMN icon TEXT NOT NULL DEFAULT '';",
 ];
 
 /// An installed Chrome extension (its manifest is read from `dir`).
@@ -310,6 +312,8 @@ pub struct SessionGroup {
     pub collapsed: bool,
     /// Its place in the sidebar's list of groups (ascending).
     pub position: i64,
+    /// The icon's stable key (`star`, `briefcase`, …); empty for the default two pages.
+    pub icon: String,
 }
 
 /// Seconds per day, for the recency buckets.
@@ -1012,11 +1016,11 @@ impl Store {
         tx.execute("DELETE FROM session_groups", [])?;
         {
             let mut insert = tx.prepare(
-                "INSERT INTO session_groups (id, name, color, collapsed, position)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO session_groups (id, name, color, collapsed, position, icon)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
             for g in groups {
-                insert.execute(params![g.id, g.name, g.color, g.collapsed, g.position])?;
+                insert.execute(params![g.id, g.name, g.color, g.collapsed, g.position, g.icon])?;
             }
         }
         tx.commit()?;
@@ -1026,7 +1030,7 @@ impl Store {
     /// The saved tab groups, in their sidebar order.
     pub fn session_groups(&self) -> Result<Vec<SessionGroup>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, color, collapsed, position FROM session_groups ORDER BY position, id",
+            "SELECT id, name, color, collapsed, position, icon FROM session_groups ORDER BY position, id",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(SessionGroup {
@@ -1035,6 +1039,7 @@ impl Store {
                 color: r.get(2)?,
                 collapsed: r.get(3)?,
                 position: r.get(4)?,
+                icon: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -1612,8 +1617,22 @@ mod tests {
         let mut s = store();
         assert!(s.session_groups().unwrap().is_empty());
         let groups = vec![
-            SessionGroup { id: 5, name: String::new(), color: "pink".into(), collapsed: false, position: 0 },
-            SessionGroup { id: 2, name: "Work".into(), color: "green".into(), collapsed: true, position: 1 },
+            SessionGroup {
+                id: 5,
+                name: String::new(),
+                color: "pink".into(),
+                collapsed: false,
+                position: 0,
+                icon: String::new(),
+            },
+            SessionGroup {
+                id: 2,
+                name: "Work".into(),
+                color: "green".into(),
+                collapsed: true,
+                position: 1,
+                icon: "briefcase".into(),
+            },
         ];
         s.save_session_groups(&groups).unwrap();
         // In their sidebar order, not by id.
@@ -1633,6 +1652,31 @@ mod tests {
         assert_eq!(s.session().unwrap().0[0].group, None);
         s.save_session_groups(&[]).unwrap();
         assert!(s.session_groups().unwrap().is_empty());
+    }
+
+    /// Groups saved before they had icons (schema 17) keep everything and get the default icon.
+    #[test]
+    fn group_icons_migrate_without_loss() {
+        let conn = Connection::open_in_memory().unwrap();
+        for migration in &MIGRATIONS[..17] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 17).unwrap();
+        conn.execute_batch(
+            "INSERT INTO session_groups (id, name, color, collapsed, position) VALUES
+                (4, 'Uni', 'purple', 0, 0), (2, 'Work', 'green', 1, 1);",
+        )
+        .unwrap();
+        let mut s = Store::init(conn).unwrap();
+        let groups = s.session_groups().unwrap();
+        let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(names, ["Uni", "Work"]);
+        assert_eq!((groups[0].id, groups[0].color.as_str(), groups[1].collapsed), (4, "purple", true));
+        assert!(groups.iter().all(|g| g.icon.is_empty()));
+        let mut changed = groups.clone();
+        changed[0].icon = "graduation-cap".into();
+        s.save_session_groups(&changed).unwrap();
+        assert_eq!(s.session_groups().unwrap(), changed);
     }
 
     /// A profile from before tab sets (schema 16: groups were runs of tabs, pinned tabs a count
@@ -1682,14 +1726,16 @@ mod tests {
                     name: "Work".into(),
                     color: "green".into(),
                     collapsed: false,
-                    position: 1
+                    position: 1,
+                    icon: String::new(),
                 },
                 SessionGroup {
                     id: 3,
                     name: "Trip".into(),
                     color: "orange".into(),
                     collapsed: true,
-                    position: 3
+                    position: 3,
+                    icon: String::new(),
                 },
             ]
         );

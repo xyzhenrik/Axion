@@ -1,6 +1,6 @@
 //! The tab groups popover, from the tab group capsule in the toolbar (Safari's tab group
 //! button): the tab sets (the tabs outside every group and each group, the shown one
-//! checked, its tab count at the right), then "New Tab Group", "New Tab Group with This Tab",
+//! checked, its icon in its colour, its tab count at the right), then "New Tab Group", "New Tab Group with This Tab",
 //! "New Window" and "New Private Window".
 
 use axion_config::Action as KeyAction;
@@ -18,6 +18,8 @@ pub(crate) struct Group {
     pub id: u32,
     pub name: String,
     pub tabs: usize,
+    pub icon: Icon,
+    pub color: axion_config::Color,
 }
 
 /// What the popover shows.
@@ -53,6 +55,8 @@ pub(super) fn state(b: &Browser) -> State {
                 id: g.id,
                 name: crate::chrome::group_title(g),
                 tabs: b.tabs.set_tabs(Some(g.id)).len(),
+                icon: g.icon.icon(),
+                color: g.color.color(),
             })
             .collect(),
         current: b.tabs.current_set(),
@@ -65,26 +69,38 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, s: &State) {
     ui.column("content", |ui| {
         ui.list("sets", |ui| {
             let label = tr_n("{n} Tab", "{n} Tabs", s.loose);
-            row(ui, "loose", &label, None, s.current.is_none(), send(Action::Show(None)));
+            let lead = Some((Icon::TabOverview, ColorRole::SecondaryLabel.into()));
+            row(ui, "loose", lead, &label, None, s.current.is_none(), send(Action::Show(None)));
             for g in &s.groups {
                 let key = ("group", u64::from(g.id));
-                row(ui, key, &g.name, Some(g.tabs), s.current == Some(g.id), send(Action::Show(Some(g.id))));
+                let ink = Ink::Rgba(axion_kit::rgba(g.color));
+                let shown = s.current == Some(g.id);
+                row(
+                    ui,
+                    key,
+                    Some((g.icon, ink)),
+                    &g.name,
+                    Some(g.tabs),
+                    shown,
+                    send(Action::Show(Some(g.id))),
+                );
             }
         });
         separator(ui, "line");
         ui.list("new", |ui| {
-            row(ui, "new-group", tr("New Tab Group"), None, false, send(Action::New(false)));
+            row(ui, "new-group", None, tr("New Tab Group"), None, false, send(Action::New(false)));
             if s.can_group {
                 let title = tr("New Tab Group with This Tab");
-                row(ui, "new-group-tab", title, None, false, send(Action::New(true)));
+                row(ui, "new-group-tab", None, title, None, false, send(Action::New(true)));
             }
         });
         separator(ui, "line-2");
         ui.list("windows", |ui| {
-            row(ui, "new-window", tr("New Window"), None, false, send(Action::NewWindow));
+            row(ui, "new-window", None, tr("New Window"), None, false, send(Action::NewWindow));
             row(
                 ui,
                 "new-private-window",
+                None,
                 tr("New Private Window"),
                 None,
                 false,
@@ -96,10 +112,12 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, s: &State) {
     .align(axion_kit::Align::Stretch);
 }
 
-/// One row: the checkmark's room, the title, and the tab count at the right.
+/// One row: the checkmark's room, the set's icon (room for it on the other rows, so the titles
+/// line up), the title, and the tab count at the right.
 fn row(
     ui: &mut Ui<ScreenMsg>,
     key: impl axion_kit::IntoKey,
+    lead: Option<(Icon, Ink)>,
     title: &str,
     count: Option<usize>,
     checked: bool,
@@ -113,6 +131,10 @@ fn row(
                 n,
                 PaintOp::Icon { icon: Icon::Check, weight: Weight::Bold, size: ROW_GLYPH, color: ink },
             );
+        }
+        let n = ui.element("icon").width(ROW_GLYPH).height(ROW_GLYPH).shrink(0.0).node();
+        if let Some((icon, color)) = lead {
+            ui.paint(n, PaintOp::Icon { icon, weight: Weight::Regular, size: ROW_GLYPH, color });
         }
         ui.label(title).shrink(1.0);
         if let Some(count) = count {

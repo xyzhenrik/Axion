@@ -92,12 +92,13 @@ pub enum PaneId {
     Passwords,
     Websites,
     Search,
+    Keyboard,
     Advanced,
     About,
 }
 
 impl PaneId {
-    pub const ALL: [PaneId; 11] = [
+    pub const ALL: [PaneId; 12] = [
         PaneId::Account,
         PaneId::General,
         PaneId::Appearance,
@@ -107,6 +108,7 @@ impl PaneId {
         PaneId::Passwords,
         PaneId::Websites,
         PaneId::Search,
+        PaneId::Keyboard,
         PaneId::Advanced,
         PaneId::About,
     ];
@@ -123,6 +125,7 @@ impl PaneId {
             PaneId::Passwords => "passwords",
             PaneId::Websites => "websites",
             PaneId::Search => "search",
+            PaneId::Keyboard => "keyboard",
             PaneId::Advanced => "advanced",
             PaneId::About => "about",
         }
@@ -680,6 +683,7 @@ fn build() -> Vec<Pane> {
         super::passwords::pane(),
         super::site_settings::pane(),
         super::search::pane(),
+        super::keyboard::pane(),
         super::advanced::pane(),
         super::about::pane(),
     ]

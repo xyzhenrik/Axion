@@ -40,6 +40,7 @@ mod appearance;
 mod fonts;
 mod general;
 mod import;
+mod keyboard;
 mod languages;
 mod network;
 mod passwords;
@@ -726,6 +727,7 @@ impl SettingsPanel {
 
     pub fn close(&mut self) {
         self.open = false;
+        self.shell.drafts.remove(keyboard::CAPTURE);
         self.shell.announced = None;
         self.data.touch();
     }
@@ -762,13 +764,25 @@ impl SettingsPanel {
     }
 
     /// Capture aid: shows the pane of the sheet `name` with the sheet open (`clear-data`,
-    /// `website-data`, `add-engine`, `reset-websites`). False for an unknown name.
+    /// `website-data`, `add-engine`, `reset-websites`, `keyboard-capture`, `keyboard-swap`). False
+    /// for an unknown name.
     pub fn open_sheet(&mut self, name: &str) -> bool {
         let (pane, draft) = match name {
             "clear-data" => (PaneId::Privacy, privacy::CLEAR_SHEET),
             "website-data" => (PaneId::Privacy, privacy::DATA_SHEET),
             "add-engine" => (PaneId::Search, search::ADD_SHEET),
             "reset-websites" => (PaneId::Websites, site_settings::RESET_SHEET),
+            // Keyboard: a row waiting for keys, and the question when a chord is taken.
+            "keyboard-capture" => {
+                self.shell.drafts.insert(keyboard::CAPTURE, "reopen_closed_tab".into());
+                self.select(PaneId::Keyboard);
+                return true;
+            }
+            "keyboard-swap" => {
+                self.shell.drafts.insert(keyboard::SWAP_SHEET, "new_tab|Ctrl+W".into());
+                self.select(PaneId::Keyboard);
+                return true;
+            }
             _ => return false,
         };
         self.shell.drafts.insert(draft, String::new());
@@ -892,6 +906,20 @@ impl SettingsPanel {
         used
     }
 
+    /// Whether a Keyboard row waits for keys: the browser hands them to
+    /// [`SettingsPanel::capture_key`] before any widget or shortcut sees them.
+    pub fn capturing(&self) -> bool {
+        self.open && self.shell.drafts.contains_key(keyboard::CAPTURE)
+    }
+
+    /// A key event for the waiting Keyboard row. Returns whether the config changed (the
+    /// browser applies and saves it like any other change).
+    pub fn capture_key(&mut self, input: &axion_config::CaptureInput, config: &mut Config) -> bool {
+        let changed = keyboard::capture_key(config, &mut self.shell.drafts, input);
+        self.data.touch();
+        changed
+    }
+
     /// Hands the kit the pictures the panes show (backgrounds, the account photo, the app
     /// icon) when they changed.
     pub fn register_images(&mut self, kit: &mut impl ImageSink) {
@@ -946,7 +974,7 @@ fn pane_opened(pane: PaneId) -> Vec<Outcome> {
 
 /// The sidebar's groups of panes (the account row is above them).
 const GROUPS: [&[PaneId]; 3] = [
-    &[PaneId::General, PaneId::Appearance, PaneId::Tabs, PaneId::StartPage, PaneId::Search],
+    &[PaneId::General, PaneId::Appearance, PaneId::Tabs, PaneId::StartPage, PaneId::Search, PaneId::Keyboard],
     &[PaneId::Privacy, PaneId::Passwords, PaneId::Websites],
     &[PaneId::Advanced, PaneId::About],
 ];
