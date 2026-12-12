@@ -15,6 +15,7 @@ mod security;
 mod store;
 mod theme;
 mod tokens;
+mod toolbar;
 mod watch;
 mod window_state;
 
@@ -31,6 +32,9 @@ pub use security::{HttpsMode, Security};
 pub use store::{ConfigPaths, load_config, load_keymap, migrate_keymap_file, save_config};
 pub use theme::*;
 pub use tokens::*;
+pub use toolbar::{
+    Slot as ToolbarSlot, Toolbar, ToolbarEntry, ToolbarItem, Zone as ToolbarZone, toolbar_from_layout,
+};
 pub use watch::{Changed, ConfigWatcher};
 pub use window_state::{MonitorRect, WINDOW_STATE_FILE, WindowState, is_visible};
 
