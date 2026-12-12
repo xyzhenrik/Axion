@@ -340,7 +340,6 @@
 "{n} minutes" = "{n} Minuten"
 
 # crates/axion-app/src/playlist_page.rs
-"All" = "Alle"
 "Choose a video" = "Video wählen"
 "Close Playlist" = "Playlist schließen"
 "Done" = "Fertig"
@@ -349,7 +348,6 @@
 "Mute" = "Stumm"
 "Next" = "Nächstes"
 "No Videos" = "Keine Videos"
-"Open page" = "Seite öffnen"
 "Picture in Picture" = "Bild im Bild"
 "Play All" = "Alle abspielen"
 "Play or Pause" = "Abspielen oder Pausieren"
@@ -357,6 +355,12 @@
 "Remove ({count})" = "Entfernen ({count})"
 "Repeat" = "Wiederholen"
 "Search Videos" = "Videos durchsuchen"
+"Add Video" = "Video hinzufügen"
+"Move Up" = "Nach oben"
+"Move Down" = "Nach unten"
+"Play in Fullscreen" = "Im Vollbild abspielen"
+"Repeat One" = "Eins wiederholen"
+"Save videos with the Playlist button in the address field, then watch them here." = "Sichere Videos mit der Playlist-Taste im Adressfeld und sieh sie dir hier an."
 "Shuffle" = "Zufallswiedergabe"
 "Sleep Timer" = "Schlaftimer"
 "Sort" = "Sortieren"

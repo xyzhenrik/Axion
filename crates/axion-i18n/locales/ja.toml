@@ -710,7 +710,6 @@
 "{n} minutes" = "{n} 分"
 
 # crates/axion-app/src/playlist_page.rs
-"All" = "すべて"
 "Choose a video" = "動画を選択"
 "Close Playlist" = "プレイリストを閉じる"
 "Done" = "完了"
@@ -718,7 +717,6 @@
 "More" = "その他"
 "Next" = "次へ"
 "No Videos" = "動画はありません"
-"Open page" = "ページを開く"
 "Play All" = "すべて再生"
 "Play or Pause" = "再生／一時停止"
 "Previous" = "前へ"

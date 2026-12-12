@@ -80,6 +80,7 @@ use crate::url::display_host;
 use crate::url::resolve_input;
 use crate::window_resize::{Debounce, ResizePacer};
 use crate::zoom::{self, SiteZoom};
+use screens::playlist_page::Msg as PlaylistMsg;
 use screens::popovers::{ExtensionsAction, Kind as PopoverKind};
 
 mod capture;
@@ -1040,7 +1041,7 @@ impl Browser {
             reading.engine_pages(),
         ]))));
         let playlist = crate::playlist::Playlist::new(&profile);
-        let playlist_ui = playlist::PlaylistUi::build(&mut ui, &config, device.clone(), queue.clone());
+        let playlist_ui = playlist::PlaylistUi::build(device.clone(), queue.clone());
         let start_ui = start::StartUi::build(&mut ui, &config, device.clone(), queue.clone());
         let add_account = AddAccountSheet::default();
         let group_sheet = GroupSheet::default();
@@ -3386,7 +3387,7 @@ impl Browser {
         }
         self.lock_screen.show(page);
         self.kit.invalidate();
-        self.order_lock_planes(locked);
+        self.order_lock_planes();
         self.tabs_changed = true;
         if locked && !was_locked && self.config.privacy.prompt_unlock_on_open && !self.overview.is_open() {
             // The password card comes up by itself, focused: no extra click to start typing.
@@ -3397,24 +3398,12 @@ impl Browser {
     /// The lock screen's cover lies above the toolbar and its popovers (nothing of a locked
     /// page shows through them). While it is up, the sidebar comes above it, so a floating
     /// sidebar still switches to the normal tabs; otherwise the sidebar stays below the bar.
-    fn order_lock_planes(&mut self, locked: bool) {
+    fn order_lock_planes(&mut self) {
         let root = self.ui.root();
         let sidebar = self.chrome.sidebar_node();
         let mut planes = self.ui.children(root);
         let original = self.sidebar_before;
         planes.retain(|&n| n != sidebar);
-        if self.playlist_open() && !locked {
-            // The Playlist page lies under the sidebar and the toolbar (whose only visible
-            // part is then the sidebar's button).
-            let page = self.playlist_ui.page.root();
-            planes.retain(|&n| n != page);
-            let at = original.and_then(|next| planes.iter().position(|&n| n == next)).unwrap_or(0);
-            planes.insert(at, sidebar);
-            planes.insert(at, page);
-            self.ui.set_children(root, &planes);
-            self.chrome.restack_sidebar_menus(&mut self.ui);
-            return;
-        }
         let at = original.and_then(|next| planes.iter().position(|&n| n == next));
         planes.insert(at.unwrap_or(0).min(planes.len()), sidebar);
         self.ui.set_children(root, &planes);
@@ -4077,25 +4066,6 @@ impl Browser {
                     let (ui, config, clipboard) = (&mut self.ui, &mut self.config, &mut self.clipboard);
                     let outcome = self.passwords.event(ui, config, clipboard, self.pointer, event);
                     self.passwords_outcome(outcome);
-                }
-                UiEvent::Clicked { action, .. }
-                    if self.playlist_open()
-                        && crate::playlist_page::PageAction::from_id(action).is_some() =>
-                {
-                    if let Some(action) = crate::playlist_page::PageAction::from_id(action) {
-                        self.context_menus.close_for(MenuOwner::Playlist);
-                        self.playlist_action(action);
-                    }
-                }
-                UiEvent::Cancelled { node } if node == self.playlist_ui.page.search_field() => {
-                    let events = self.playlist_ui.page.set_search(&mut self.ui, false);
-                    self.handle_ui_events(events);
-                }
-                UiEvent::ValueChanged { node, value } if node == self.playlist_ui.page.scrubber() => {
-                    self.playlist_seek(value);
-                }
-                UiEvent::ValueChanged { node, value } if node == self.playlist_ui.page.volume() => {
-                    self.playlist_set_volume(value);
                 }
                 UiEvent::Cancelled { node } if node == self.chrome.panel_search_field() => {
                     // Escape clears the list's search.
@@ -6185,11 +6155,7 @@ impl Browser {
                 } else if self.passwords.is_open() {
                     self.passwords.scroll_by(&mut self.ui, delta.y);
                 } else if self.playlist_open()
-                    && self.pointer.is_some_and(|p| self.playlist_ui.page.list_contains(&self.ui, p))
-                {
-                    self.playlist_ui.page.scroll_by(&mut self.ui, delta.y);
-                } else if self.playlist_open()
-                    && self.pointer.is_some_and(|p| self.playlist_ui.page.rect().contains(p))
+                    && self.pointer.is_some_and(|p| self.playlist_ui.rect.contains(p))
                 {
                     // The page below the Playlist rests.
                 } else if self.pointer.is_some_and(|p| self.chrome.panel_contains(&self.ui, p)) {
@@ -7260,9 +7226,17 @@ impl Browser {
                 "translate-auto" => self.capture_translate_auto(),
                 "translate-popover" => self.translate_button_clicked(),
                 "playlist-add" => self.run(Action::PlaylistAdd),
-                "playlist-edit" => self.playlist_action(crate::playlist_page::PageAction::Edit),
-                "playlist-speed" => self.playlist_action(crate::playlist_page::PageAction::Speed),
-                "playlist-sort-menu" => self.playlist_action(crate::playlist_page::PageAction::Sort),
+                "playlist-edit" => self.playlist_action(PlaylistMsg::Edit),
+                "playlist-speed" => self.playlist_action(PlaylistMsg::Speed(
+                    self.kit_rect_of("playlist-page/player/bottom/speed"),
+                )),
+                "playlist-sort-menu" => {
+                    self.playlist_action(PlaylistMsg::Sort(self.kit_rect_of("playlist-page/list/head/sort")));
+                }
+                "playlist-add-menu" => {
+                    self.playlist_action(PlaylistMsg::Add(self.kit_rect_of("playlist-page/list/head/add")));
+                }
+                "playlist-select-all" => self.playlist_action(PlaylistMsg::SelectAll),
                 sort if sort.starts_with("playlist-sort:") => {
                     let sort = match &sort["playlist-sort:".len()..] {
                         "oldest" => axion_config::PlaylistSort::Oldest,
@@ -7271,15 +7245,19 @@ impl Browser {
                     };
                     self.playlist_command(crate::playlist::Command::Sort(sort));
                 }
-                "playlist-mute" => self.playlist_action(crate::playlist_page::PageAction::Mute),
+                "playlist-mute" => self.playlist_action(PlaylistMsg::Mute),
                 volume if volume.starts_with("playlist-volume:") => {
                     let value = volume["playlist-volume:".len()..].parse().unwrap_or(0.0);
                     self.playlist_set_volume(value);
                 }
-                "playlist-sleep" => self.playlist_action(crate::playlist_page::PageAction::Sleep),
-                "playlist-popout" => self.playlist_action(crate::playlist_page::PageAction::Fullscreen),
-                "playlist-pip" => self.playlist_action(crate::playlist_page::PageAction::PictureInPicture),
-                "playlist-open-page" => self.playlist_action(crate::playlist_page::PageAction::OpenPage),
+                "playlist-sleep" => {
+                    self.playlist_action(PlaylistMsg::Sleep(
+                        self.kit_rect_of("playlist-page/player/bottom/sleep"),
+                    ));
+                }
+                "playlist-popout" => self.playlist_action(PlaylistMsg::Fullscreen),
+                "playlist-pip" => self.playlist_action(PlaylistMsg::PictureInPicture),
+                "playlist-open-page" => self.playlist_action(PlaylistMsg::OpenPage),
                 // Items saved before sources were captured: forget every captured source.
                 // Capture aid: the Playlist page with a failed item (`playlist-fail:codec`); an
                 // item is made up when the list is empty.
@@ -7306,15 +7284,21 @@ impl Browser {
                     }
                 }
                 menu if menu.starts_with("playlist-menu:") => {
-                    if let Ok(i) = menu["playlist-menu:".len()..].parse::<usize>() {
-                        self.playlist_action(crate::playlist_page::PageAction::RowMenu(i));
+                    if let Some(&id) = menu["playlist-menu:".len()..]
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|i| self.playlist_ui.shown.get(i))
+                    {
+                        let at = self.kit_rect_of("playlist-page/list");
+                        self.playlist_action(PlaylistMsg::RowMenu(
+                            id,
+                            [at.x + at.w / 2.0, at.y + at.h / 3.0],
+                        ));
                     }
                 }
                 query if query.starts_with("playlist-search:") => {
-                    let events = self.playlist_ui.page.set_search(&mut self.ui, true);
-                    self.handle_ui_events(events);
-                    let field = self.playlist_ui.page.search_field();
-                    self.ui.set_field_text(field, &query["playlist-search:".len()..]);
+                    self.playlist_ui.query = query["playlist-search:".len()..].to_owned();
+                    self.playlist.dirty = true;
                 }
                 "playlist-download" => {
                     let ids: Vec<i64> = self.playlist.items.iter().map(|i| i.id).collect();
@@ -8031,7 +8015,7 @@ impl Browser {
         self.update_reading();
         self.update_zoom_indicator();
         if self.playlist_open() {
-            self.update_playlist_page(dt);
+            self.update_playlist_page();
         } else if self.playlist.playback.is_some() {
             self.playlist_background_tick();
         }
@@ -8162,7 +8146,9 @@ impl Browser {
                 ..Default::default()
             }));
             let mut image = ImageDraw::new(view, page_px);
-            image.uv = crate::playlist_page::cover(*size, page_px.size);
+            let uv =
+                axion_kit::controls::picture::cover_uv([size.0 as f32, size.1 as f32], page_px.size.into());
+            image.uv = Rect { origin: Vec2::new(uv.x, uv.y), size: Vec2::new(uv.w, uv.h) };
             image.radius = radius;
             layers.push(Layer::Image(image));
             if *dim > 0.0 {
@@ -8946,12 +8932,8 @@ mod tests {
     fn action_ids_are_never_shared() {
         for id in (0..60_000).chain(90_000..110_000) {
             let id = ActionId(id);
-            let claims = [
-                ChromeAction::from_id(id).is_some(),
-                Passwords::owns_action(id),
-                crate::eye::owns(id),
-                crate::playlist_page::PageAction::owns(id),
-            ];
+            let claims =
+                [ChromeAction::from_id(id).is_some(), Passwords::owns_action(id), crate::eye::owns(id)];
             assert!(
                 claims.iter().filter(|&&c| c).count() <= 1,
                 "action {} is claimed twice: {claims:?}",

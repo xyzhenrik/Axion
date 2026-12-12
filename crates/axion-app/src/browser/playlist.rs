@@ -1,25 +1,28 @@
 //! The browser's side of Axion Playlist: the Add button and its popover, saving videos with
 //! their thumbnails, downloads, the Playlist page and its player, and the saved positions.
-//! The model is `playlist`, the page `playlist_page`, the popover `screens::popovers::playlist`.
+//! The model is `playlist`, the page `screens::playlist_page`, the popover
+//! `screens::popovers::playlist`.
 
 use std::collections::HashMap;
 
 use axion_config::PlaylistSort;
 use axion_engine::{DownloadInfo, MediaViewOptions, ResourceKind, ResourceRequest};
-use axion_media::{Action as MediaAction, Capture, Command as MediaCommand, MediaSource, PageMedia, Sniffed};
+use axion_media::{
+    Action as MediaAction, Capture, Command as MediaCommand, MediaSource, PageMedia, Sniffed, format_time,
+};
 use axion_store::{PlaylistItem, dl};
 
 use super::*;
 use crate::media_view;
 use axion_i18n::{tr, tr_fmt, tr_mark};
 
+use super::screens::playlist_page::{self as page, Msg as PageAction, Player as PlayerView};
 use super::screens::popovers::{Kind as PopoverKind, PlaylistAction as AddAction, VideoInfo};
 use crate::menu::MenuItem;
 use crate::playlist::{
     self, Added, Candidate, Command, DownloadPlan, Failure, Pending, Playback, Repeat, Resolving, Sleep,
     Source,
 };
-use crate::playlist_page::{PageAction, PlayerModel, PlaylistPage, RowModel, VideoPicture};
 
 type Thumb = (wgpu::TextureView, (u32, u32));
 
@@ -90,9 +93,96 @@ impl ThumbCache {
     }
 }
 
+/// A row of the page, as the model gives it (the page shows the ones in view).
+pub(super) struct RowModel {
+    pub id: i64,
+    pub title: String,
+    /// The address whose site icon stands in for a missing thumbnail.
+    pub site_url: String,
+    /// "12:05 · Downloaded · 120 MB".
+    pub detail: String,
+    pub thumb: Option<Thumb>,
+    pub downloaded: bool,
+    pub watched: bool,
+    pub playing: bool,
+    pub selected: bool,
+    /// A download in progress (0–1), or `Some(None)` when its size is unknown.
+    pub progress: Option<Option<f32>>,
+}
+
+/// The video's picture: a frame of the view showing it.
+struct VideoPicture {
+    view: wgpu::TextureView,
+    /// The part of the frame that is the video (0–1).
+    uv: Rect,
+    /// Width / height of the picture.
+    aspect: f32,
+}
+
+/// What the player column shows, before it is put into words.
+struct PlayerModel<'a> {
+    title: &'a str,
+    site: &'a str,
+    elapsed: f64,
+    duration: f64,
+    /// A live stream: the timeline is full and says *Live*.
+    live: bool,
+    /// Waiting for the video (loading or buffering): the loading ring turns.
+    loading: bool,
+    playing: bool,
+    shuffle: bool,
+    repeat: Repeat,
+    rate: f64,
+    sleep: bool,
+    /// The Playlist's shared volume (0–1) and mute state.
+    volume: f32,
+    muted: bool,
+    /// Text over the black area instead of a picture (loading, a failure, …).
+    note: Option<&'a str>,
+    /// The note comes with *Open Page* and *Retry*.
+    open_page: bool,
+    video: Option<VideoPicture>,
+}
+
+/// "1", "1.25", "0.5".
+fn trim_rate(rate: f64) -> String {
+    let text = format!("{rate:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// How long the timeline and the volume keep the value the user set before following the
+/// video again (its reports lag behind a seek).
+const SETTLE: Duration = Duration::from_millis(600);
+
 /// The Playlist's UI state in the browser.
 pub(super) struct PlaylistUi {
-    pub page: PlaylistPage,
+    /// The page is open (it hides while the fullscreen player covers it).
+    pub open: bool,
+    /// Where the page lies (logical px) and its corner radius.
+    pub rect: Rect,
+    pub radius: f32,
+    /// The scroll view's generation: opening the page starts at the top.
+    pub epoch: u64,
+    /// The header: the list's name and size.
+    pub name: String,
+    pub summary: String,
+    /// The rows matching the search, in order.
+    pub rows: Vec<RowModel>,
+    /// The player column.
+    pub player: PlayerView,
+    /// The video's picture as registered with the kit (image id, view).
+    pub video_texture: Option<(u64, wgpu::TextureView)>,
+    /// The kit images the page registered.
+    pub images: std::collections::HashSet<u64>,
+    /// The video area's size from the last kit frame (pt).
+    pub video_area: Vec2,
+    /// A row to scroll into view after the next kit frame.
+    pub reveal: Option<i64>,
+    /// The timeline and the volume the user set a moment ago, and when.
+    scrubbed: Option<(f32, Instant)>,
+    volume_set: Option<(f32, Instant)>,
+    /// The play button over the picture asked for the fullscreen player before a video played.
+    fullscreen_when_ready: bool,
     thumbs: ThumbCache,
     /// The active tab's videos (what the Add button offers).
     pub candidates: Vec<Candidate>,
@@ -102,19 +192,33 @@ pub(super) struct PlaylistUi {
     player_button: Option<Option<bool>>,
     /// The ids of the rows shown, in order.
     pub shown: Vec<i64>,
-    query: String,
+    pub query: String,
     /// The size the playback view was last given (logical px).
     view_size: Vec2,
     /// How far the page's header keeps clear of the sidebar button.
-    inset: f32,
+    pub inset: f32,
     /// The tab that was shown when the page opened (its view rests meanwhile).
     resting: Option<ViewId>,
 }
 
 impl PlaylistUi {
-    pub fn build(ui: &mut Ui, config: &Config, device: wgpu::Device, queue: wgpu::Queue) -> Self {
+    pub fn build(device: wgpu::Device, queue: wgpu::Queue) -> Self {
         Self {
-            page: PlaylistPage::build(ui, config),
+            open: false,
+            rect: Rect::default(),
+            radius: 0.0,
+            epoch: 0,
+            name: String::new(),
+            summary: String::new(),
+            rows: Vec::new(),
+            player: PlayerView::default(),
+            video_texture: None,
+            images: Default::default(),
+            video_area: Vec2::ZERO,
+            reveal: None,
+            scrubbed: None,
+            volume_set: None,
+            fullscreen_when_ready: false,
             thumbs: ThumbCache::new(device, queue),
             candidates: Vec::new(),
             button: None,
@@ -220,7 +324,7 @@ impl Browser {
     /// Keeps the address field's Playlist button and the fullscreen player's in step with the
     /// page (called every frame; changes the chrome only when something changed).
     pub(super) fn update_playlist_buttons(&mut self) {
-        let shown = !self.playlist_ui.page.is_open() && !self.is_locked();
+        let shown = !self.playlist_ui.open && !self.is_locked();
         let candidates = match self.tabs.active() {
             Some(tab) if shown && self.config.playlist.quick_action && self.store.is_some() => {
                 self.tab_candidates(tab)
@@ -659,21 +763,18 @@ impl Browser {
             self.set_item_download(id, state, &path, size, &note);
         } else {
             self.playlist.progress.insert(id, progress);
-            let known = self.playlist_ui.page.row_has_bar(id);
             if let Some(item) = self.playlist.items.iter_mut().find(|i| i.id == id) {
                 item.dl_state = dl::DOWNLOADING.to_owned();
                 item.dl_size = size;
             }
-            if !known {
+            // The row's detail line and bar follow (the page copies the rows every kit frame).
+            if let Some(item) = self.playlist.item(id).cloned()
+                && let Some(row) = self.playlist_ui.rows.iter_mut().find(|r| r.id == id)
+            {
+                row.detail = item_detail(&item, Some(progress));
+                row.progress = Some(progress);
+            } else {
                 self.playlist.dirty = true;
-            } else if let Some(item) = self.playlist.item(id).cloned() {
-                let detail = item_detail(&item, self.playlist.progress.get(&id).copied());
-                self.playlist_ui.page.update_row(
-                    &mut self.ui,
-                    id,
-                    &detail,
-                    self.playlist.progress.get(&id).copied(),
-                );
             }
         }
         true
@@ -734,7 +835,7 @@ impl Browser {
     // ---- the page ----
 
     pub(super) fn playlist_open(&self) -> bool {
-        self.playlist_ui.page.is_open()
+        self.playlist_ui.open
     }
 
     pub(super) fn open_playlist(&mut self) {
@@ -757,10 +858,13 @@ impl Browser {
         let rect = self.chrome.playlist_rect(&self.config, window);
         let inset = self.playlist_toggle_inset();
         self.playlist_ui.inset = inset;
-        self.playlist_ui.page.open(&mut self.ui, &self.config, rect, inset);
+        self.playlist_ui.rect = rect;
+        self.playlist_ui.radius = self.config.layout.page_corner_radius;
+        self.playlist_ui.open = true;
+        self.playlist_ui.epoch += 1;
+        self.playlist_ui.fullscreen_when_ready = false;
         self.chrome.set_playlist_page(&mut self.ui, &self.config, true);
         self.tabs_changed = true;
-        self.order_lock_planes(self.is_locked());
         // The page below rests while the Playlist covers it.
         if let Some(view) = self.active_view() {
             self.engine.set_focus(view, false);
@@ -796,10 +900,12 @@ impl Browser {
         if !in_pip {
             self.stop_playlist_playback(true);
         }
-        self.playlist_ui.page.close(&mut self.ui);
+        self.playlist_ui.open = false;
+        self.playlist_ui.fullscreen_when_ready = false;
+        self.playlist_ui.query.clear();
+        self.playlist_ui.video_texture = None;
         self.chrome.set_playlist_page(&mut self.ui, &self.config, false);
         self.tabs_changed = true;
-        self.order_lock_planes(self.is_locked());
         if let Some(view) = self.playlist_ui.resting.take()
             && Some(view) == self.active_view()
         {
@@ -825,11 +931,9 @@ impl Browser {
     fn place_playlist(&mut self) {
         let rect = self.chrome.playlist_rect(&self.config, self.logical_size());
         let inset = self.playlist_toggle_inset();
-        if rect != self.playlist_ui.page.rect() || (inset - self.playlist_ui.inset).abs() > 0.5 {
-            self.playlist_ui.inset = inset;
-            self.playlist_ui.page.place(&mut self.ui, &self.config, rect, inset);
-            self.playlist.dirty = true;
-        }
+        self.playlist_ui.rect = rect;
+        self.playlist_ui.inset = inset;
+        self.playlist_ui.radius = self.config.layout.page_corner_radius;
     }
 
     /// The rows for the current search.
@@ -866,30 +970,77 @@ impl Browser {
     }
 
     /// Everything the page shows, once per frame while it is open.
-    pub(super) fn update_playlist_page(&mut self, dt: f32) {
+    pub(super) fn update_playlist_page(&mut self) {
         self.place_playlist();
         self.playlist_ui.thumbs.refill(self.config.playlist.thumbnails_per_frame.max(1));
-        let query = self.ui.field_text(self.playlist_ui.page.search_field()).unwrap_or_default().to_owned();
-        if query != self.playlist_ui.query {
-            self.playlist_ui.query = query;
-            self.playlist.dirty = true;
-        }
         if self.playlist.dirty {
-            let rows = self.playlist_rows();
-            let favicons = &self.favicons;
-            self.playlist_ui.page.set_rows(&mut self.ui, &rows, self.playlist.editing, favicons);
-            let name = self.config.playlist.list_name.clone();
-            let summary = playlist::summary(&self.playlist.items);
-            self.playlist_ui.page.set_header(
-                &mut self.ui,
-                &name,
-                &summary,
-                self.playlist.editing,
-                self.playlist.selected.len(),
-            );
+            self.playlist_ui.rows = self.playlist_rows();
+            self.playlist_ui.name = self.config.playlist.list_name.clone();
+            self.playlist_ui.summary = playlist::summary(&self.playlist.items);
         }
         self.playlist_playback_tick();
-        self.playlist_ui.page.update(&mut self.ui, &self.config, dt);
+    }
+
+    /// The player column for the page (the user's own timeline and volume win for a moment).
+    fn set_player_view(&mut self, m: PlayerModel<'_>) {
+        let remaining = if m.live {
+            tr("Live").to_owned()
+        } else if m.duration > 0.0 {
+            format!("−{}", format_time(m.duration - m.elapsed))
+        } else {
+            String::new()
+        };
+        let mut position = if m.live {
+            1.0
+        } else if m.duration > 0.0 {
+            (m.elapsed / m.duration).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        if let Some((value, at)) = self.playlist_ui.scrubbed {
+            if at.elapsed() < SETTLE {
+                position = value;
+            } else {
+                self.playlist_ui.scrubbed = None;
+            }
+        }
+        let mut volume = if m.muted { 0.0 } else { m.volume };
+        if let Some((value, at)) = self.playlist_ui.volume_set {
+            if at.elapsed() < SETTLE {
+                volume = value;
+            } else {
+                self.playlist_ui.volume_set = None;
+            }
+        }
+        let video = m.video.map(|v| {
+            let image = page::image_id("video", &v.view);
+            if self.playlist_ui.video_texture.as_ref().is_none_or(|(id, _)| *id != image) {
+                self.playlist_ui.video_texture = Some((image, v.view.clone()));
+            }
+            let uv = axion_kit::Rect::new(v.uv.origin.x, v.uv.origin.y, v.uv.size.x, v.uv.size.y);
+            page::Video { image, uv, aspect: v.aspect }
+        });
+        if video.is_none() {
+            self.playlist_ui.video_texture = None;
+        }
+        self.playlist_ui.player = PlayerView {
+            title: m.title.to_owned(),
+            site: m.site.to_owned(),
+            elapsed: format_time(m.elapsed),
+            remaining,
+            position,
+            loading: m.loading && !m.open_page,
+            playing: m.playing,
+            shuffle: m.shuffle,
+            repeat: m.repeat,
+            rate: format!("{}×", trim_rate(m.rate)),
+            sleep: m.sleep,
+            volume,
+            muted: m.muted || m.volume <= 0.0,
+            note: m.note.map(str::to_owned),
+            open_page: m.open_page,
+            video,
+        };
     }
 
     /// The item the player area is about: playing, being looked for, or failed.
@@ -933,7 +1084,7 @@ impl Browser {
             open_page,
             video: None,
         };
-        self.playlist_ui.page.set_player(&mut self.ui, &model);
+        self.set_player_view(model);
         // Nothing left to show full screen.
         if self.playlist.fullscreen {
             self.playlist_set_fullscreen(false);
@@ -952,8 +1103,7 @@ impl Browser {
         }
         self.playlist_resolve_tick();
         let fullscreen = self.playlist.fullscreen;
-        let box_size =
-            if fullscreen { self.page_rect().size } else { self.playlist_ui.page.video_frame(&self.ui).size };
+        let box_size = if fullscreen { self.page_rect().size } else { self.playlist_ui.video_area };
         let item = self.playlist.playback.as_ref().and_then(|p| self.playlist.item(p.item)).cloned();
         let Some(item) = item else {
             self.playlist_player_idle();
@@ -977,12 +1127,7 @@ impl Browser {
                 Some(p) if p.vw > 0.0 => (p.aspect(), letterbox(tex, p.aspect())),
                 _ => (tex.x / tex.y.max(1.0), Rect { origin: Vec2::ZERO, size: Vec2::ONE }),
             };
-            VideoPicture {
-                view: self.playlist_views.view(view, &f.texture),
-                size: (f.texture.width(), f.texture.height()),
-                uv,
-                aspect,
-            }
+            VideoPicture { view: self.playlist_views.view(view, &f.texture), uv, aspect }
         });
         // Sound without a picture (music, a podcast, a "video" that is only its audio track): the
         // area shows the item's cover instead of black.
@@ -992,7 +1137,6 @@ impl Browser {
             let cover = self.playlist_ui.thumbs.get(item.id, &item.thumbnail, &mut cover_pending);
             cover.map(|(view, size)| VideoPicture {
                 view,
-                size,
                 uv: Rect { origin: Vec2::ZERO, size: Vec2::ONE },
                 aspect: size.0 as f32 / size.1.max(1) as f32,
             })
@@ -1037,9 +1181,14 @@ impl Browser {
             open_page: false,
             video: if player.is_some() { picture } else { None },
         };
-        self.playlist_ui.page.set_player(&mut self.ui, &model);
+        self.set_player_view(model);
 
         let Some(player) = player else { return };
+        // The play button over the picture asked for the fullscreen player.
+        if self.playlist_ui.fullscreen_when_ready && !player.loading {
+            self.playlist_ui.fullscreen_when_ready = false;
+            self.playlist_set_fullscreen(true);
+        }
         // The first time the player is ready: take over (local), speed, resume, play.
         self.playlist_start_playback(view, &player);
         self.playlist_follow_playback(&item, &player, frame.as_ref());
@@ -1269,9 +1418,7 @@ impl Browser {
         self.playlist.failure = None;
         self.playlist.dirty = true;
         self.pause_resting_page();
-        if let Some(at) = self.playlist_ui.shown.iter().position(|&i| i == id) {
-            self.playlist_ui.page.reveal(&mut self.ui, at);
-        }
+        self.playlist_ui.reveal = Some(id);
         match self.playlist_target(&item) {
             Target::Local(path) => self.playlist_open_view(&item, &playlist::file_url(&path), None, true),
             Target::Source(source) => {
@@ -1309,7 +1456,7 @@ impl Browser {
         fresh: bool,
     ) {
         let size = {
-            let s = self.playlist_ui.page.video_frame(&self.ui).size;
+            let s = self.playlist_ui.video_area;
             if self.playlist.fullscreen {
                 self.page_rect().size
             } else if s.x > 1.0 {
@@ -1620,14 +1767,12 @@ impl Browser {
             }
             self.playlist.fullscreen = true;
             self.chrome.set_page_fullscreen(true);
-            self.playlist_ui.page.set_hidden(&mut self.ui, true);
             // The player is for the video covering its view.
             self.playlist_media(MediaAction::Takeover(true));
         } else {
             self.playlist.fullscreen = false;
             self.chrome.set_page_fullscreen(false);
             if self.playlist_open() {
-                self.playlist_ui.page.set_hidden(&mut self.ui, false);
                 self.playlist.dirty = true;
             }
         }
@@ -1660,6 +1805,10 @@ impl Browser {
 
     pub(super) fn playlist_action(&mut self, action: PageAction) {
         let ids = self.playlist_ui.shown.clone();
+        let below = |r: axion_kit::Rect| crate::menu::MenuAnchor::Below(Rect::new(r.x, r.y, r.w, r.h));
+        if !matches!(action, PageAction::Seek(_) | PageAction::Volume(_)) {
+            self.context_menus.close_for(crate::menu::MenuOwner::Playlist);
+        }
         match action {
             PageAction::Close => self.close_playlist(),
             PageAction::PlayAll => {
@@ -1672,8 +1821,7 @@ impl Browser {
                 self.playlist.selected.clear();
                 self.playlist.dirty = true;
             }
-            PageAction::Sort => {
-                let anchor = self.playlist_ui.page.frame_of(&self.ui, PageAction::Sort);
+            PageAction::Sort(anchor) => {
                 let items = playlist::SORTS
                     .iter()
                     .map(|&(sort, name, icon)| {
@@ -1683,19 +1831,21 @@ impl Browser {
                         item
                     })
                     .collect();
-                self.context_menus.open(
-                    crate::menu::MenuAnchor::Below(anchor),
-                    items,
-                    crate::menu::MenuOwner::Playlist,
-                );
+                self.context_menus.open(below(anchor), items, crate::menu::MenuOwner::Playlist);
             }
-            PageAction::Search => {
-                let open = !self.playlist_ui.page.search_open();
-                let events = self.playlist_ui.page.set_search(&mut self.ui, open);
-                self.handle_ui_events(events);
-            }
+            PageAction::Add(anchor) => self.open_add_menu(below(anchor)),
             PageAction::PictureInPicture => self.playlist_picture_in_picture(),
-            PageAction::Fullscreen => self.playlist_set_fullscreen(true),
+            PageAction::Fullscreen => {
+                if self.playlist.playback.is_some() {
+                    if !self.playlist_ui.player.playing {
+                        self.playlist_media(MediaAction::Play);
+                    }
+                    self.playlist_set_fullscreen(true);
+                } else if let Some(id) = self.playlist_current_item().or_else(|| ids.first().copied()) {
+                    self.playlist_ui.fullscreen_when_ready = true;
+                    self.playlist_play(id);
+                }
+            }
             PageAction::Retry => {
                 if let Some(id) = self.playlist.failure.as_ref().map(|f| f.item) {
                     self.playlist_play(id);
@@ -1735,8 +1885,7 @@ impl Browser {
                     self.playlist_play(first);
                 }
             }
-            PageAction::Speed => {
-                let anchor = self.playlist_ui.page.frame_of(&self.ui, PageAction::Speed);
+            PageAction::Speed(anchor) => {
                 let mut speeds: Vec<(usize, f32)> =
                     self.config.media.playback_speeds.iter().copied().enumerate().collect();
                 speeds.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -1753,14 +1902,9 @@ impl Browser {
                         item
                     })
                     .collect();
-                self.context_menus.open(
-                    crate::menu::MenuAnchor::Below(anchor),
-                    items,
-                    crate::menu::MenuOwner::Playlist,
-                );
+                self.context_menus.open(below(anchor), items, crate::menu::MenuOwner::Playlist);
             }
-            PageAction::Sleep => {
-                let anchor = self.playlist_ui.page.frame_of(&self.ui, PageAction::Sleep);
+            PageAction::Sleep(anchor) => {
                 let sleep = self.playlist.sleep;
                 let mut items =
                     vec![MenuItem::new(Icon::Moon, tr("Off"), MenuAction::Playlist(Command::SleepOff))];
@@ -1776,11 +1920,7 @@ impl Browser {
                     MenuItem::new(Icon::Media, tr("End of video"), MenuAction::Playlist(Command::SleepEnd));
                 end.checked = sleep == Sleep::EndOfVideo;
                 items.push(end);
-                self.context_menus.open(
-                    crate::menu::MenuAnchor::Below(anchor),
-                    items,
-                    crate::menu::MenuOwner::Playlist,
-                );
+                self.context_menus.open(below(anchor), items, crate::menu::MenuOwner::Playlist);
             }
             PageAction::SelectAll => {
                 if self.playlist.selected.len() == ids.len() {
@@ -1804,22 +1944,16 @@ impl Browser {
                 self.playlist.selected.clear();
                 self.playlist.dirty = true;
             }
-            PageAction::Row(i) => {
-                if let Some(&id) = ids.get(i) {
-                    if self.playlist.editing {
-                        self.playlist_toggle_selected(id);
-                    } else {
-                        self.playlist_play(id);
-                    }
-                }
-            }
-            PageAction::RowSelect(i) => {
-                if let Some(&id) = ids.get(i) {
+            PageAction::Row(id) => {
+                if self.playlist.editing {
                     self.playlist_toggle_selected(id);
+                } else {
+                    self.playlist_play(id);
                 }
             }
-            PageAction::RowUp(i) | PageAction::RowDown(i) => {
-                if let (Some(&id), Some(store)) = (ids.get(i), self.store.as_mut()) {
+            PageAction::RowSelect(id) => self.playlist_toggle_selected(id),
+            PageAction::RowUp(id) | PageAction::RowDown(id) => {
+                if let Some(store) = self.store.as_mut() {
                     let up = matches!(action, PageAction::RowUp(_));
                     // Arranging by hand: what is shown now becomes the manual order.
                     let shown: Vec<i64> = self.playlist.items.iter().map(|i| i.id).collect();
@@ -1833,14 +1967,61 @@ impl Browser {
                         self.config_dirty_since.get_or_insert(Instant::now());
                     }
                     self.playlist.reload(self.store.as_ref(), &self.config);
+                    self.playlist_ui.reveal = Some(id);
                 }
             }
-            PageAction::RowMenu(i) => {
-                if let (Some(&id), Some(anchor)) = (ids.get(i), self.playlist_ui.page.row_frame(&self.ui, i))
-                {
-                    self.open_row_menu(id, i, anchor);
-                }
+            PageAction::RowMenu(id, at) => self.open_row_menu(id, Vec2::new(at[0], at[1])),
+            PageAction::Seek(value) => self.playlist_seek(value),
+            PageAction::Volume(value) => self.playlist_set_volume(value),
+        }
+    }
+
+    /// The page's Add button: the videos of the tab under the page (never a private tab's).
+    fn open_add_menu(&mut self, anchor: crate::menu::MenuAnchor) {
+        let candidates = match self.tabs.active() {
+            Some(tab) if self.store.is_some() => self.tab_candidates(tab),
+            _ => Vec::new(),
+        };
+        let mut items = Vec::new();
+        for (i, c) in candidates.iter().enumerate() {
+            let saved = self.playlist.contains(c).is_some();
+            let mut add = MenuItem::new(
+                Icon::PlaylistAdd,
+                tr("Add Video"),
+                MenuAction::Playlist(Command::AddVideo { video: i, download: false }),
+            );
+            if candidates.len() > 1 {
+                add.caption = Some(c.title.clone());
             }
+            add.disabled = saved;
+            items.push(add);
+            let mut download = MenuItem::new(
+                Icon::Download,
+                tr("Add and Download"),
+                MenuAction::Playlist(Command::AddVideo { video: i, download: true }),
+            );
+            download.disabled = saved;
+            items.push(download);
+        }
+        if items.is_empty() {
+            let mut none =
+                MenuItem::new(Icon::Media, tr("No video on this page"), MenuAction::Playlist(Command::Add));
+            none.disabled = true;
+            items.push(none);
+        }
+        self.context_menus.open(anchor, items, crate::menu::MenuOwner::Playlist);
+    }
+
+    /// Adds video `video` of the tab under the page (the Add menu's choice).
+    fn playlist_add_resting(&mut self, video: usize, download: bool) {
+        let Some(tab) = self.tabs.active() else { return };
+        if tab.private {
+            return;
+        }
+        let Some(c) = self.tab_candidates(tab).into_iter().nth(video) else { return };
+        if let Some(view) = self.active_view() {
+            self.add_to_playlist(view, c, download);
+            self.playlist.reload(self.store.as_ref(), &self.config);
         }
     }
 
@@ -1851,7 +2032,7 @@ impl Browser {
         self.playlist.dirty = true;
     }
 
-    fn open_row_menu(&mut self, id: i64, _index: usize, row: Rect) {
+    fn open_row_menu(&mut self, id: i64, at: Vec2) {
         let Some(item) = self.playlist.item(id) else { return };
         let item = item.clone();
         let mut items = vec![MenuItem::new(Icon::Play, tr("Play"), MenuAction::Playlist(Command::Play(id)))];
@@ -1891,7 +2072,7 @@ impl Browser {
                 .separated(),
         );
         items.push(MenuItem::new(Icon::Close, tr("Remove"), MenuAction::Playlist(Command::Remove(id))));
-        self.context_menus.open(crate::menu::MenuAnchor::Below(row), items, crate::menu::MenuOwner::Playlist);
+        self.context_menus.open(crate::menu::MenuAnchor::Point(at), items, crate::menu::MenuOwner::Playlist);
     }
 
     /// A choice in one of the Playlist's menus.
@@ -1922,6 +2103,7 @@ impl Browser {
                 }
             }
             Command::Add => self.playlist_add_action(),
+            Command::AddVideo { video, download } => self.playlist_add_resting(video, download),
             Command::Show => self.open_playlist(),
             Command::Sort(sort) => {
                 self.config.playlist.sort = sort;
@@ -2085,7 +2267,7 @@ impl Browser {
     /// The page's volume slider moved: the shared volume follows (taking it up from muted
     /// unmutes), on the playing video too.
     pub(super) fn playlist_set_volume(&mut self, value: f32) {
-        self.playlist_ui.page.volume_adjusted();
+        self.playlist_ui.volume_set = Some((value, Instant::now()));
         let muted = self.config.playlist.muted;
         let mut actions = vec![MediaAction::Volume(f64::from(value.clamp(0.0, 1.0)))];
         if muted && value > 0.0 {
@@ -2113,9 +2295,15 @@ impl Browser {
             .and_then(|p| p.player().map(|pl| pl.duration))
             .unwrap_or_default();
         if duration > 0.0 {
-            self.playlist_ui.page.scrubbed();
+            self.playlist_ui.scrubbed = Some((value, Instant::now()));
             self.playlist_media(MediaAction::Seek(f64::from(value) * duration));
         }
+    }
+
+    /// Whether the page's search field has the keyboard.
+    fn playlist_search_focused(&self) -> bool {
+        let key = axion_kit::Ui::<super::screens::Msg>::key_for(page::SEARCH);
+        self.kit.ui_ref().focused() == Some(key)
     }
 
     /// Esc: closes a menu, the search, or the page. Returns whether it did something.
@@ -2127,9 +2315,11 @@ impl Browser {
             self.playlist_set_fullscreen(false);
         } else if self.context_menus.is_open_for(crate::menu::MenuOwner::Playlist) {
             self.context_menus.close();
-        } else if self.playlist_ui.page.search_open() {
-            let events = self.playlist_ui.page.set_search(&mut self.ui, false);
-            self.handle_ui_events(events);
+        } else if !self.playlist_ui.query.is_empty() || self.playlist_search_focused() {
+            // The search empties and lets go of the keyboard.
+            self.playlist_ui.query.clear();
+            self.playlist.dirty = true;
+            self.kit.set_focus(None);
         } else if self.playlist.editing {
             self.playlist.editing = false;
             self.playlist.selected.clear();

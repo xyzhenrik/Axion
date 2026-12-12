@@ -193,6 +193,27 @@ impl<M> Ui<M> {
 
 impl<M> Widget<M> for GroupedList {}
 
+impl<M, W: Widget<M>> Builder<'_, M, W> {
+    /// The box that `.overlay()` children and a [`Ui::picture_badge`] are placed in.
+    pub fn overlay_host(mut self) -> Self {
+        let node = self.node();
+        self.ui().style_mut(node).position = Position::Relative;
+        self
+    }
+
+    /// Lies over the whole of its parent (an `.overlay_host()`), out of the flow: a loading
+    /// ring or a play button over a picture.
+    pub fn overlay(mut self) -> Self {
+        let node = self.node();
+        let style = self.ui().style_mut(node);
+        style.position = Position::Absolute;
+        style.inset.left = LengthPercentageAuto::length(0.0);
+        style.inset.top = LengthPercentageAuto::length(0.0);
+        style.size = taffy::Size { width: Dimension::percent(1.0), height: Dimension::percent(1.0) };
+        self
+    }
+}
+
 impl<M> Builder<'_, M, GroupedRow> {
     /// Shows the row as selected (grey fill).
     pub fn selected(mut self, selected: bool) -> Self {

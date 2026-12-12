@@ -710,7 +710,6 @@
 "{n} minutes" = "{n} minutos"
 
 # crates/axion-app/src/playlist_page.rs
-"All" = "Todos"
 "Choose a video" = "Escolha um vídeo"
 "Close Playlist" = "Fechar playlist"
 "Done" = "Concluído"
@@ -718,7 +717,6 @@
 "More" = "Mais"
 "Next" = "Próximo"
 "No Videos" = "Nenhum vídeo"
-"Open page" = "Abrir página"
 "Play All" = "Reproduzir tudo"
 "Play or Pause" = "Reproduzir ou pausar"
 "Previous" = "Anterior"

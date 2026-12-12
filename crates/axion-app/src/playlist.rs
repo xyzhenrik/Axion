@@ -3,7 +3,7 @@
 //! This module is the model: what can be added from a page (candidates from the media
 //! bridge's report), how a video's source decides whether it can be downloaded, the state of
 //! downloads, playback position and the "watched" flag, and the playback order. Storage is
-//! `axion-store`'s `playlist` table; the page is `playlist_page`, the glue to the browser
+//! `axion-store`'s `playlist` table; the page is `browser::screens::playlist_page`, the glue to the browser
 //! `browser/playlist.rs`.
 
 use std::collections::{HashMap, HashSet};
@@ -454,48 +454,6 @@ pub fn duration_label(seconds: f64) -> String {
     if seconds <= 0.0 { String::new() } else { format_time(seconds) }
 }
 
-/// `text` broken into at most `max_lines` lines of about `max_chars` characters at word
-/// boundaries; the last line ends with an ellipsis when text was left over. (Labels are one
-/// line, so rows lay long titles out with several.)
-pub fn wrap_title(text: &str, max_chars: usize, max_lines: usize) -> Vec<String> {
-    let max_chars = max_chars.max(4);
-    let mut lines: Vec<String> = Vec::new();
-    let mut current = String::new();
-    let mut words = text.split_whitespace().peekable();
-    while let Some(word) = words.next() {
-        // A word longer than a line is cut.
-        let mut word = word.to_owned();
-        while word.chars().count() > max_chars {
-            let head: String = word.chars().take(max_chars).collect();
-            word = word.chars().skip(max_chars).collect();
-            if !current.is_empty() {
-                lines.push(std::mem::take(&mut current));
-            }
-            lines.push(head);
-        }
-        let joined = if current.is_empty() { word.clone() } else { format!("{current} {word}") };
-        if joined.chars().count() <= max_chars {
-            current = joined;
-        } else {
-            lines.push(std::mem::take(&mut current));
-            current = word;
-        }
-        if words.peek().is_none() {
-            lines.push(std::mem::take(&mut current));
-        }
-    }
-    if lines.len() > max_lines {
-        lines.truncate(max_lines);
-        if let Some(last) = lines.last_mut() {
-            *last = truncate_chars(&format!("{last} …"), max_chars);
-            if !last.ends_with('…') {
-                last.push('…');
-            }
-        }
-    }
-    lines
-}
-
 /// Remembers a media response of a view's traffic: no repeats (range requests ask for the
 /// same file again and again), at most `limit` kept (the oldest go).
 pub fn remember_sniffed(list: &mut Vec<Sniffed>, new: Sniffed, limit: usize) {
@@ -647,6 +605,11 @@ pub enum Command {
     SleepAfter(usize),
     /// Add the page's video (the page menu).
     Add,
+    /// Add video `video` of the tab under the Playlist page (its Add menu), downloading it too.
+    AddVideo {
+        video: usize,
+        download: bool,
+    },
     /// Open the Playlist page (the page menu).
     Show,
     /// Order the list this way (the sort menu).
@@ -1198,18 +1161,6 @@ mod tests {
         assert_eq!(summary(&items), "44 items 17h 16min");
         assert_eq!(summary(&items[..1]), "1 item 26min");
         assert_eq!(summary(&[]), "0 items");
-    }
-
-    #[test]
-    fn titles_wrap_to_three_lines() {
-        let lines = wrap_title("The quick brown fox jumps over the lazy dog again and again", 16, 3);
-        assert_eq!(lines.len(), 3);
-        assert!(lines[2].ends_with('…'), "{lines:?}");
-        assert!(lines.iter().all(|l| l.chars().count() <= 16));
-        assert_eq!(wrap_title("Short", 16, 3), ["Short"]);
-        let long = wrap_title("Supercalifragilisticexpialidocious", 10, 2);
-        assert_eq!(long.len(), 2);
-        assert!(wrap_title("", 10, 3).is_empty());
     }
 
     #[test]

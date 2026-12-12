@@ -77,7 +77,6 @@ mod pip;
 mod platform;
 mod player;
 mod playlist;
-mod playlist_page;
 mod popover;
 #[cfg(test)]
 mod press_test;
@@ -89,7 +88,6 @@ mod screenshot;
 mod settings;
 mod shields;
 mod shutdown;
-mod spinner;
 mod stall;
 mod start_page;
 mod start_wallpaper;
