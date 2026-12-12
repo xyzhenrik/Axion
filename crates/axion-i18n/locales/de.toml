@@ -1949,24 +1949,6 @@
 # crates/axion-app/src/context_registry.rs
 "Reset Toolbar" = "Symbolleiste zurücksetzen"
 
-# crates/axion-app/src/settings/toolbar.rs
-"Add Item" = "Element hinzufügen"
-"Add Item…" = "Element hinzufügen…"
-"Always show Downloads" = "Downloads immer zeigen"
-"Default toolbar" = "Standard-Symbolleiste"
-"In a capsule with {items}" = "In einer Kapsel mit {items}"
-"Left of the Address Field" = "Links vom Adressfeld"
-"Make Standalone" = "Einzeln stellen"
-"Move Left" = "Nach links"
-"Move Right" = "Nach rechts"
-"No items" = "Keine Elemente"
-"Otherwise the button shows only while there are downloads." = "Sonst erscheint die Schaltfläche nur, solange es Downloads gibt."
-"Put in Capsule" = "In Kapsel legen"
-"Right of the Address Field" = "Rechts vom Adressfeld"
-"Standalone button" = "Einzelne Schaltfläche"
-"The address field stays in the middle. Items that do not fit move into the » menu." = "Das Adressfeld bleibt in der Mitte. Was nicht passt, wandert ins »-Menü."
-"Toolbar" = "Symbolleiste"
-
 # crates/axion-app/src/toolbar_items.rs
 "A gap one button wide." = "Eine Lücke, eine Schaltfläche breit."
 "A window that leaves no history." = "Ein Fenster, das keinen Verlauf hinterlässt."
@@ -2093,10 +2075,6 @@
 "The window is too narrow for every item. Widen it to see the whole toolbar." = "Das Fenster ist zu schmal für alle Elemente. Zum Anzeigen der ganzen Symbolleiste verbreitern."
 "{item}: drag to move it, or onto the tray to remove it" = "{item}: Zum Verschieben ziehen, zum Entfernen auf die Ablage ziehen"
 "{item}: {description} Drag it into the toolbar." = "{item}: {description} In die Symbolleiste ziehen."
-
-# crates/axion-app/src/settings/toolbar.rs
-"Customize in Toolbar…" = "In der Symbolleiste anpassen…"
-"Edit in the toolbar" = "In der Symbolleiste bearbeiten"
 
 # History clear form
 "Clear History" = "Verlauf löschen"

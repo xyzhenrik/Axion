@@ -92,7 +92,6 @@ pub enum PaneId {
     Account,
     General,
     Appearance,
-    Toolbar,
     Tabs,
     StartPage,
     Privacy,
@@ -106,11 +105,10 @@ pub enum PaneId {
 }
 
 impl PaneId {
-    pub const ALL: [PaneId; 14] = [
+    pub const ALL: [PaneId; 13] = [
         PaneId::Account,
         PaneId::General,
         PaneId::Appearance,
-        PaneId::Toolbar,
         PaneId::Tabs,
         PaneId::StartPage,
         PaneId::Privacy,
@@ -129,7 +127,6 @@ impl PaneId {
             PaneId::Account => "account",
             PaneId::General => "general",
             PaneId::Appearance => "appearance",
-            PaneId::Toolbar => "toolbar",
             PaneId::Tabs => "tabs",
             PaneId::StartPage => "start-page",
             PaneId::Privacy => "privacy",
@@ -145,6 +142,12 @@ impl PaneId {
 
     pub fn from_key(key: &str) -> Option<PaneId> {
         PaneId::ALL.into_iter().find(|p| p.key() == key)
+    }
+
+    /// Like [`PaneId::from_key`], but a key that names no pane (a removed one such as the old
+    /// `toolbar`) opens General.
+    pub fn from_key_or_general(key: &str) -> PaneId {
+        PaneId::from_key(key).unwrap_or(PaneId::General)
     }
 }
 
@@ -709,7 +712,6 @@ fn build() -> Vec<Pane> {
         super::accounts::pane(),
         super::general::pane(),
         super::appearance::pane(),
-        super::toolbar::pane(),
         super::tabs::pane(),
         super::start_page::pane(),
         super::privacy::pane(),
@@ -1115,6 +1117,13 @@ mod tests {
             assert_eq!(PaneId::from_key(id.key()), Some(id));
             assert_eq!(get(id).id, id);
         }
+    }
+
+    #[test]
+    fn a_removed_pane_key_falls_back_to_general() {
+        assert_eq!(PaneId::from_key("toolbar"), None);
+        assert_eq!(PaneId::from_key_or_general("toolbar"), PaneId::General);
+        assert_eq!(PaneId::from_key_or_general("tabs"), PaneId::Tabs);
     }
 
     #[test]

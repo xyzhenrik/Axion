@@ -57,7 +57,6 @@ mod site_settings;
 mod start_page;
 mod startup;
 mod tabs;
-mod toolbar;
 
 pub use accessibility::startup_switches;
 pub use accounts::AccountEntry;
@@ -171,8 +170,6 @@ impl SettingRef {
 pub enum Outcome {
     /// Close Settings and run the first-run introduction.
     ShowWelcomeTour,
-    /// Close Settings and customize the toolbar in place (its edit mode).
-    CustomizeToolbar,
     /// Make Axion the system's default browser.
     MakeDefaultBrowser,
     /// The configuration changed; save and apply it.
@@ -758,12 +755,6 @@ impl SettingsPanel {
                 self.select(PaneId::Keyboard);
                 return true;
             }
-            // Toolbar: the left side's "Add Item" popover.
-            "toolbar-add" => {
-                self.shell.drafts.insert(toolbar::ADDING, "left".into());
-                self.select(PaneId::Toolbar);
-                return true;
-            }
             "keyboard-swap" => {
                 self.shell.drafts.insert(keyboard::SWAP_SHEET, "new_tab|Ctrl+W".into());
                 self.select(PaneId::Keyboard);
@@ -998,15 +989,7 @@ fn pane_opened(pane: PaneId) -> Vec<Outcome> {
 
 /// The sidebar's groups of panes (the account row is above them).
 const GROUPS: [&[PaneId]; 3] = [
-    &[
-        PaneId::General,
-        PaneId::Appearance,
-        PaneId::Toolbar,
-        PaneId::Tabs,
-        PaneId::StartPage,
-        PaneId::Search,
-        PaneId::Keyboard,
-    ],
+    &[PaneId::General, PaneId::Appearance, PaneId::Tabs, PaneId::StartPage, PaneId::Search, PaneId::Keyboard],
     &[PaneId::Privacy, PaneId::Passwords, PaneId::Websites, PaneId::Media],
     &[PaneId::Advanced, PaneId::About],
 ];

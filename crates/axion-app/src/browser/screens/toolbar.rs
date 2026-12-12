@@ -3,7 +3,7 @@
 //!
 //! # Built from `[toolbar]`
 //!
-//! What the toolbar holds is the user's (Settings › Toolbar, `config.toml`'s `[toolbar]`; model
+//! What the toolbar holds is the user's (`config.toml`'s `[toolbar]`; model
 //! and editing operations in `axion-config/src/toolbar.rs`, each item's glyph, name and
 //! description in `crate::toolbar_items`, its click in [`click`]). Left to right: the window
 //! buttons (sidebar closed, always first), the left zone, the Smart Search field centred on the

@@ -1,8 +1,8 @@
 //! The toolbar's edit mode ("Customize Toolbar…", like Safari's and iOS's): the real toolbar
-//! becomes editable in place. Settings › Toolbar stays as the second way to edit it.
+//! becomes editable in place.
 //!
-//! - **Entering**: "Customize Toolbar…" in the toolbar's right-click menus, in the "»" menu and
-//!   in Settings › Toolbar ([`Browser::enter_toolbar_edit`]). Not in locked private browsing or
+//! - **Entering**: "Customize Toolbar…" in the toolbar's right-click menus, and in the "»" menu
+//!   ([`Browser::enter_toolbar_edit`]). Not in locked private browsing or
 //!   on the Playlist page (the bare toolbar).
 //! - **The toolbar** shows every configured item (also the ones that show only sometimes, such
 //!   as Downloads), no "»" menu, flexible spaces as placeholders `flexible_space_width` wide;

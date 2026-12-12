@@ -19,7 +19,7 @@ pub struct Config {
     pub radii: Radii,
     pub notifications: Notifications,
     pub layout: Layout,
-    /// The toolbar's buttons and their order (Settings › Toolbar).
+    /// The toolbar's buttons and their order.
     pub toolbar: crate::Toolbar,
     pub privacy: Privacy,
     pub permissions: Permissions,

@@ -1,5 +1,5 @@
 //! What each toolbar item ([`ToolbarItem`], `[toolbar]` in `config.toml`) looks like: its glyph,
-//! name, a short description and its group in Settings › Toolbar's "Add Item" list. What a click
+//! name, a short description and its group in the edit mode's item tray. What a click
 //! does is the toolbar's (`browser/screens/toolbar.rs`, `click`); the toolbar's layout model is
 //! documented in `axion-config/src/toolbar.rs`.
 //!

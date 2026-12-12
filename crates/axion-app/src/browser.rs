@@ -5036,7 +5036,6 @@ impl Browser {
             }
             Outcome::OpenConfigFile => self.open_config_file(),
             Outcome::ShowWelcomeTour => self.open_onboarding(0),
-            Outcome::CustomizeToolbar => self.enter_toolbar_edit(),
             Outcome::MakeDefaultBrowser => self.make_default_browser(),
             Outcome::CheckForUpdates => {
                 self.updater.check(&self.config, true);
@@ -8126,11 +8125,10 @@ impl Browser {
                         self.settings.scroll_later(by);
                     }
                     let (pane, page) = place.split_once('/').unwrap_or((place, ""));
-                    if let Some(pane) = PaneId::from_key(pane) {
-                        let page = crate::settings::schema::get(pane).page(page).map(|p| p.key);
-                        self.settings.select_page(pane, page);
-                        self.open_settings();
-                    }
+                    let pane = PaneId::from_key_or_general(pane);
+                    let page = crate::settings::schema::get(pane).page(page).map(|p| p.key);
+                    self.settings.select_page(pane, page);
+                    self.open_settings();
                 }
                 // Capture aid: Settings with one of its sheets open ("settings-sheet:clear-data",
                 // see `SettingsPanel::open_sheet`).

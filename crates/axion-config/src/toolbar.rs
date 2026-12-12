@@ -23,7 +23,7 @@
 //! - A pill of one item is a standalone item; an empty pill is dropped.
 //! - What an item shows and does lives in the app (`axion-app/src/toolbar_items.rs`).
 //!
-//! The editor (Settings › Toolbar) works on [`Toolbar::slots`]: the whole toolbar as one
+//! The editor (the toolbar's edit mode) works on [`Toolbar::slots`]: the whole toolbar as one
 //! sequence (left, the field, right) in which every item knows whether it shares a pill with
 //! the one before it. Moving an item past the field moves it to the other zone.
 
