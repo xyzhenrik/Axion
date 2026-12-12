@@ -62,7 +62,7 @@ const SCRUB_SETTLE: Duration = Duration::from_millis(600);
 
 /// Base sizes of the controls (logical px) at `media.pip_control_scale` 1; none gets smaller
 /// than `media.pip_min_target`.
-pub(crate) const TOP_BUTTON: f32 = 36.0;
+pub(crate) const TOP_BUTTON: f32 = 30.0;
 const SKIP: f32 = 40.0;
 const PLAY: f32 = 52.0;
 const BAR: f32 = 36.0;
