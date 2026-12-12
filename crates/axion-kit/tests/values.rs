@@ -547,8 +547,8 @@ fn the_lens_is_not_clipped_at_the_end_of_travel() {
     let track = ui.rect_of(Ui::<()>::key_for(path)).expect("switch");
     let row = ui.rect_of(Ui::<()>::key_for("form/section/box/row")).expect("row");
     let knob = ui.rect_of(Ui::<()>::key_for(&format!("{path}/knob"))).expect("knob");
-    // iPadOS: the track is about half the row's height (28.5 of 54 pt).
-    assert!(track.h >= 0.5 * row.h, "the switch fills half the row: {track:?} in {row:?}");
+    // The compact 22 pt track in a 49 pt row (user decision): well under half, but never smaller.
+    assert!(track.h >= 0.4 * row.h, "the switch fills 40 percent of the row: {track:?} in {row:?}");
     ui.push_input(InputEvent::PointerMoved(knob.center()));
     ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
     for _ in 0..90 {
