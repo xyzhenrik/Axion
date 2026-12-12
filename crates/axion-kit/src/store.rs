@@ -28,6 +28,8 @@ pub struct WidgetState {
     pub(crate) shine: Animated<f32>,
     /// Where the shine is (pt, absolute): trails the pointer.
     pub(crate) shine_at: Animated<glam::Vec2>,
+    /// Ordinary hover fill amount, 0-1 (fades with `controls.hover_fill`).
+    pub(crate) fill: Animated<f32>,
     /// The control's own animated value (knob position, selection, progress).
     pub value: Animated<f32>,
     /// Animated layout rect (animate_layout children and morphs), absolute pt.
@@ -69,6 +71,7 @@ impl WidgetState {
             presence: Animated::new(1.0),
             bounce: Animated::new(1.0).with_precision(1e-4),
             shine: Animated::new(0.0),
+            fill: Animated::new(0.0),
             shine_at: Animated::new(glam::Vec2::ZERO).with_precision(RECT_PRECISION),
             value: Animated::new(0.0),
             rect_anim: Animated::new(axion_anim::Rect::default()).with_precision(RECT_PRECISION),
@@ -106,6 +109,11 @@ impl WidgetState {
 
     pub fn is_pressed(&self) -> bool {
         self.press.target() > 0.5
+    }
+
+    /// Hover fill amount, 0-1.
+    pub fn fill(&self) -> f32 {
+        self.fill.value()
     }
 
     /// Hover shine amount, 0–1, and where it is (absolute pt).
@@ -162,6 +170,7 @@ impl WidgetState {
         moving |= self.bounce.step(dt);
         moving |= self.shine.step(dt);
         moving |= self.shine_at.step(dt);
+        moving |= self.fill.step(dt);
         moving |= self.value.step(dt);
         moving |= self.swap.step(dt);
         if self.rect_anim_on {

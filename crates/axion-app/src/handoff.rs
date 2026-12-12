@@ -172,14 +172,14 @@ impl Record {
     }
 }
 
-fn cookie_json(c: &CookieData) -> Value {
+pub(crate) fn cookie_json(c: &CookieData) -> Value {
     json!({
         "n": c.name, "v": c.value, "d": c.domain, "p": c.path,
         "s": c.secure, "h": c.http_only, "ss": c.same_site, "e": c.expires,
     })
 }
 
-fn cookie_from_json(v: &Value) -> Option<CookieData> {
+pub(crate) fn cookie_from_json(v: &Value) -> Option<CookieData> {
     Some(CookieData {
         name: v.get("n")?.as_str()?.to_owned(),
         value: v.get("v")?.as_str()?.to_owned(),

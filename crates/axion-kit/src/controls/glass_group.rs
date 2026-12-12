@@ -378,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn flat_mode_shines_a_highlight_clipped_to_the_cell() {
+    fn flat_mode_fills_the_hovered_cell_without_a_shine() {
         let mut config = Config::default();
         config.glass.style = axion_config::GlassStyle::Flat;
         let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, Scheme::Dark));
@@ -388,16 +388,13 @@ mod tests {
         ui.frame(info(0.1), toolbar);
         ui.frame(info(1.0), toolbar);
         let prims: Vec<_> = ui.draw_list().prims().copied().collect();
-        let at = prims
-            .iter()
-            .position(|p| matches!(p, Prim::Shadow { offset_y, .. } if *offset_y == 0.0))
-            .expect("flat shine");
-        let Prim::Shadow { rect, .. } = prims[at] else { unreachable!() };
-        assert_eq!(rect.center(), [1.5 * cell, 0.5 * h]);
-        match prims[at - 1] {
-            Prim::PushClip { rect, .. } => assert_eq!((rect.x, rect.w), (cell, cell), "clipped to the cell"),
-            other => panic!("not clipped: {other:?}"),
-        }
+        assert!(!prims.iter().any(|p| matches!(p, Prim::Shadow { offset_y, .. } if *offset_y == 0.0)));
+        let opacity = ui.theme().theme.controls.hover_fill.opacity_dark;
+        let hit = prims.iter().any(|p| {
+            matches!(p, Prim::Rect { rect, color, .. }
+                if (rect.x, rect.w) == (cell, cell) && (color[3] - opacity * ui.theme().color(ColorRole::Label)[3]).abs() < 1e-3)
+        });
+        assert!(hit, "the cell's own fill: {prims:?}");
     }
 
     fn fills(ui: &Ui<Msg>) -> Vec<Prim> {

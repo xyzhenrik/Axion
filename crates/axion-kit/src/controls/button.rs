@@ -412,56 +412,58 @@ mod tests {
         assert_eq!(ui.drain_messages().collect::<Vec<_>>(), [Msg::Save]);
     }
 
-    /// The flat shine: a soft spot (shadow prim) centred on `at`, its alpha.
-    fn shine_at(ui: &Ui<Msg>) -> Option<([f32; 2], f32)> {
-        ui.draw_list().prims().find_map(|p| match p {
-            Prim::Shadow { rect, color, offset_y, .. } if *offset_y == 0.0 => Some((rect.center(), color[3])),
-            _ => None,
-        })
+    /// The flat hover fill: a rect in the label colour, its alpha (drawn under the bezel).
+    fn hover_fill(ui: &Ui<Msg>) -> Option<f32> {
+        let fills: Vec<_> = ui
+            .draw_list()
+            .prims()
+            .filter_map(|p| match p {
+                Prim::Rect { color, .. } => Some(color[3]),
+                _ => None,
+            })
+            .collect();
+        (fills.len() > 1).then(|| fills[0])
+    }
+
+    /// The glass shine (a soft shadow spot) must never show on a flat control.
+    fn shine_spot(ui: &Ui<Msg>) -> bool {
+        ui.draw_list().prims().any(|p| matches!(p, Prim::Shadow { offset_y, .. } if *offset_y == 0.0))
     }
 
     #[test]
-    fn push_buttons_shine_under_the_pointer_without_a_wash() {
-        let mut ui = ui(Scheme::Light);
-        let screen = |ui: &mut Ui<Msg>| {
-            ui.button("ok").label("OK").on_click(Msg::Ok);
-        };
-        ui.frame(info(0.0), screen);
-        assert_eq!(fills(&ui).len(), 1, "the bezel alone");
-        assert!(shine_at(&ui).is_none(), "no shine at rest");
-        ui.push_input(InputEvent::PointerMoved([10.0, 10.0]));
-        ui.frame(info(0.1), screen);
-        ui.frame(info(1.0), screen);
-        assert_eq!(fills(&ui).len(), 1, "no hover wash");
-        let (at, alpha) = shine_at(&ui).expect("shine");
-        assert!((at[0] - 10.0).abs() < 0.1 && (at[1] - 10.0).abs() < 0.1, "{at:?}");
-        let t = &ui.theme().theme.controls.hover_shine;
-        let label = ui.theme().color(ColorRole::Label)[3];
-        assert!((alpha - t.flat_opacity * label).abs() < 1e-3, "{alpha}");
+    fn flat_push_buttons_fill_on_hover_without_a_shine() {
+        for (scheme, dark) in [(Scheme::Light, false), (Scheme::Dark, true)] {
+            let mut ui = ui(scheme);
+            let screen = |ui: &mut Ui<Msg>| {
+                ui.button("ok").label("OK").on_click(Msg::Ok);
+            };
+            ui.frame(info(0.0), screen);
+            assert_eq!(fills(&ui).len(), 1, "the bezel alone");
+            assert!(hover_fill(&ui).is_none(), "no fill at rest");
+            ui.push_input(InputEvent::PointerMoved([10.0, 10.0]));
+            ui.frame(info(0.1), screen);
+            ui.frame(info(1.0), screen);
+            assert!(!shine_spot(&ui), "no shine on a flat control");
+            let alpha = hover_fill(&ui).expect("fill");
+            let t = &ui.theme().theme.controls.hover_fill;
+            let label = ui.theme().color(ColorRole::Label)[3];
+            let opacity = if dark { t.opacity_dark } else { t.opacity_light };
+            assert!((alpha - opacity * label).abs() < 1e-3, "{alpha} vs {opacity} * {label} dark={dark}");
 
-        // It follows the pointer.
-        ui.push_input(InputEvent::PointerMoved([30.0, 12.0]));
-        ui.frame(info(1.01), screen);
-        ui.frame(info(1.02), screen);
-        let (mid, _) = shine_at(&ui).expect("shine");
-        assert!(mid[0] > 10.0 && mid[0] < 30.0, "trails the pointer: {mid:?}");
-        ui.frame(info(2.0), screen);
-        let (moved, _) = shine_at(&ui).expect("shine");
-        assert!((moved[0] - 30.0).abs() < 0.1, "{moved:?}");
+            // A press changes nothing.
+            ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+            ui.frame(info(1.1), screen);
+            ui.frame(info(3.0), screen);
+            assert_eq!(hover_fill(&ui), Some(alpha), "the fill stays as it is");
+            assert_eq!(fills(&ui).len(), 2, "no press wash");
 
-        // A press changes nothing.
-        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
-        ui.frame(info(2.1), screen);
-        ui.frame(info(3.0), screen);
-        assert_eq!(fills(&ui).len(), 1, "no press wash");
-        assert_eq!(shine_at(&ui), Some((moved, alpha)), "the shine stays as it is");
-
-        // Leaving fades it out.
-        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
-        ui.push_input(InputEvent::PointerMoved([300.0, 300.0]));
-        ui.frame(info(3.1), screen);
-        ui.frame(info(5.0), screen);
-        assert!(shine_at(&ui).is_none(), "faded out");
+            // Leaving fades it out.
+            ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
+            ui.push_input(InputEvent::PointerMoved([300.0, 300.0]));
+            ui.frame(info(3.1), screen);
+            ui.frame(info(5.0), screen);
+            assert!(hover_fill(&ui).is_none(), "faded out");
+        }
     }
 
     #[test]
@@ -484,7 +486,7 @@ mod tests {
         assert!(shape.tint.is_none(), "no hover tint: {:?}", shape.tint);
         let shine = shape.press.expect("the glass lights up");
         assert_eq!((shine.point, shine.strength), ([20.0, 18.0], 1.0));
-        assert!(shine_at(&ui).is_none(), "no flat highlight on glass");
+        assert!(!shine_spot(&ui) && hover_fill(&ui).is_none(), "no fill on glass");
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
         ui.frame(info(1.1), screen);

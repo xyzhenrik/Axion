@@ -632,6 +632,7 @@ impl Emitter<'_> {
         let visual = xf.rect(shape);
         let focus_amount = state.focus.value();
         let (shine_amount, shine_at) = state.shine();
+        let fill_amount = state.fill();
         let shine = node.shine.filter(|_| shine_amount > 0.0);
 
         let base = ctx.opacity * node.opacity;
@@ -794,22 +795,18 @@ impl Emitter<'_> {
             }
             shine_drawn = true;
         }
-        // Elsewhere (and in Flat mode) a soft radial highlight in the label colour, clipped to
-        // the control's shape.
-        if shine.is_some() && !shine_drawn {
-            let tokens = &self.theme.theme.controls.hover_shine;
-            let reach = tokens.flat_reach * 0.5 * visual.w.min(visual.h);
-            let core = 0.25 * reach;
-            let dot = Rect::new(shine_at[0] - core, shine_at[1] - core, 2.0 * core, 2.0 * core);
-            let ink = Ink::from(ColorRole::Label).opacity(tokens.flat_opacity * shine_amount);
+        // Everything that is not glass (and everything in Flat mode): the ordinary hover, a soft
+        // fill in the label colour in the control's own shape.
+        if node.shine.is_some() && !shine_drawn && fill_amount > 0.0 {
+            let tokens = &self.theme.theme.controls.hover_fill;
+            let opacity = match self.theme.theme.scheme {
+                axion_config::Scheme::Dark => tokens.opacity_dark,
+                _ => tokens.opacity_light,
+            };
+            let ink = Ink::from(ColorRole::Label).opacity(opacity * fill_amount);
             let color = fade(self.theme.ink(ink, face), content_alpha);
-            let l = self.draw.layer_mut(layer);
-            l.push(Prim::PushClip { rect: rect_px, radius: radius * s }, owner);
-            l.push(
-                Prim::Shadow { rect: px(dot, s), radius: core * s, offset_y: 0.0, blur: reach * s, color },
-                owner,
-            );
-            l.push(Prim::PopClip, owner);
+            let prim = Prim::Rect { rect: rect_px, radius: radius * s, color };
+            self.draw.layer_mut(layer).push(prim, owner);
         }
 
         // What the node draws on it.
