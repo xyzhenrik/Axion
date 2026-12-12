@@ -124,6 +124,9 @@ pub enum Swatch {
 /// The hues of the multicolour dot, left to right.
 const MULTICOLOR: [Hue; 6] = [Hue::Red, Hue::Orange, Hue::Yellow, Hue::Green, Hue::Blue, Hue::Purple];
 
+/// What [`Builder::option_with`] draws over a card: told whether the card is hovered.
+type Overlay<'o, M> = &'o mut dyn FnMut(&mut Ui<M>, bool);
+
 /// A picker of picture cards bound to a value (see [`Ui::picture_picker`]).
 pub struct PicturePicker<'a, T, M> {
     value: &'a mut T,
@@ -270,7 +273,7 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, PicturePicker<'a, T, M>> {
         value: T,
         label: &str,
         picture: Picture,
-        overlay: Option<&mut dyn FnMut(&mut Ui<M>, bool)>,
+        overlay: Option<Overlay<'_, M>>,
     ) -> Self {
         let parent = self.node();
         let index = self.widget_mut().count;
@@ -558,7 +561,10 @@ fn draw_picture<M>(ui: &mut Ui<M>, picture: Picture, size: [f32; 2], radius: f32
     let (x, y, r) = (WINDOW_LEFT * h, WINDOW_TOP * h, WINDOW_RADIUS * h);
     for (i, rect) in [[0.0, 0.0, w, y], [0.0, y, x, h - y], [x, y, r, r]].into_iter().enumerate() {
         let desk = fill(ui, &("desktop", i as u32), rect, Corner::Square, ColorRole::WindowBackground.into());
-        ui.paint(desk, PaintOp::Fill { color: Ink::from(ColorRole::Accent).opacity(DESKTOP_TINT), inset: 0.0 });
+        ui.paint(
+            desk,
+            PaintOp::Fill { color: Ink::from(ColorRole::Accent).opacity(DESKTOP_TINT), inset: 0.0 },
+        );
     }
     let current = if ui.theme().theme.scheme == Scheme::Dark { dark } else { light };
     let whole = w + r;
@@ -610,7 +616,8 @@ enum Chrome {
 fn content_lines(w: f32, h: f32) -> [[f32; 4]; 2] {
     let bar = BAR * h;
     let left = WINDOW_LEFT * h + SIDEBAR * w + 0.5 * bar;
-    let line = |i: usize, share: f32| [left, WINDOW_TOP * h + bar * (1.2 + 0.6 * i as f32), share * w, 0.18 * bar];
+    let line =
+        |i: usize, share: f32| [left, WINDOW_TOP * h + bar * (1.2 + 0.6 * i as f32), share * w, 0.18 * bar];
     [line(0, 0.45), line(1, 0.3)]
 }
 
@@ -624,7 +631,13 @@ fn dark_half<M>(ui: &mut Ui<M>, [w, h]: [f32; 2], colors: &SystemColors) {
     for (i, [left, top, width, height]) in content_lines(w, h).into_iter().enumerate() {
         let start = left.max(mid);
         if left + width > start {
-            fill(ui, &("dark-line", i as u32), [start, top, left + width - start, height], Corner::Capsule, grey);
+            fill(
+                ui,
+                &("dark-line", i as u32),
+                [start, top, left + width - start, height],
+                Corner::Capsule,
+                grey,
+            );
         }
     }
 }
@@ -697,10 +710,13 @@ fn window<M>(
                 let visible = w - x;
                 match chrome {
                     Chrome::TitleBar => {}
-                    Chrome::ToolbarRight => draw_lights(ui, visible - 0.5 * bar - 2.0 * pitch, top + 0.5 * bar, lights),
+                    Chrome::ToolbarRight => {
+                        draw_lights(ui, visible - 0.5 * bar - 2.0 * pitch, top + 0.5 * bar, lights)
+                    }
                     _ => draw_lights(ui, 0.5 * bar, top + 0.5 * bar, lights),
                 }
-                let field_left = if chrome == Chrome::ToolbarRight { 0.5 * bar } else { 0.5 * bar + 3.0 * pitch };
+                let field_left =
+                    if chrome == Chrome::ToolbarRight { 0.5 * bar } else { 0.5 * bar + 3.0 * pitch };
                 match chrome {
                     Chrome::CompactTabs => {
                         // Tabs in the toolbar row: the active one a light pill.
@@ -739,7 +755,13 @@ fn window<M>(
                     top += 0.75 * bar;
                 }
                 // The page under the bars (it starts below the window's rounded corner).
-                fill(ui, &"page", [0.0, top, ww, (wh - top).max(0.0)], Corner::Square, ink(colors.content_background));
+                fill(
+                    ui,
+                    &"page",
+                    [0.0, top, ww, (wh - top).max(0.0)],
+                    Corner::Square,
+                    ink(colors.content_background),
+                );
                 fill(ui, &"bar-line", [0.0, top, ww, 0.04 * bar], Corner::Square, grey(0.12));
                 let lines: &[f32] = if chrome == Chrome::Page { &[] } else { &[0.5, 0.35] };
                 for (i, &share) in lines.iter().enumerate() {

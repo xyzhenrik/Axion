@@ -337,7 +337,8 @@ pub fn pane() -> schema::Pane {
                 "sites",
                 tr_mark("Websites with Their Own Settings"),
                 vec![
-                    custom("site-list", "", site_list).words("exceptions ausnahmen per site suche search filter"),
+                    custom("site-list", "", site_list)
+                        .words("exceptions ausnahmen per site suche search filter"),
                     custom("add-site", tr_mark("Add a website"), add_site),
                 ],
             )

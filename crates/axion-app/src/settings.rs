@@ -1449,7 +1449,10 @@ mod tests {
         let frost = rect(&ui, "/stack/header/frost");
         let panel = ui.rect_of(Ui::<Msg>::key_for(PANEL)).expect("panel");
         let bar = rect(&ui, "/stack/header/bar");
-        assert!(frost.x >= panel.x && frost.x + frost.w <= panel.x + panel.w + 0.5, "{frost:?} in {panel:?} bar {bar:?}");
+        assert!(
+            frost.x >= panel.x && frost.x + frost.w <= panel.x + panel.w + 0.5,
+            "{frost:?} in {panel:?} bar {bar:?}"
+        );
         assert_eq!(rect(&ui, "/header/bar/nav/pill/back"), back, "and so does Back");
         // The header is drawn over the content: later in the tree than the scroll view.
         let paths = ui.key_paths();
@@ -1590,6 +1593,26 @@ mod tests {
     }
 
     #[test]
+    fn hovering_the_account_avatar_shows_the_pencil_and_a_click_picks_a_photo() {
+        let mut config = Config::default();
+        let data = SettingsData::default();
+        let mut shell = Shell::new();
+        shell.select(PaneId::Account);
+        let mut ui = build(&mut shell, &mut config, &data);
+        frame(&mut ui, &mut shell, &mut config, &data, 0.5);
+        let has_pencil = |ui: &Ui<Msg>| ui.key_paths().iter().any(|p| p.ends_with("/avatar-button/edit"));
+        assert!(!has_pencil(&ui));
+        assert!(!ui.key_paths().iter().any(|p| p.contains("account-photo")), "no Photo row");
+        let avatar = rect(&ui, "/avatar-button");
+        ui.push_input(InputEvent::PointerMoved(avatar.center()));
+        frame(&mut ui, &mut shell, &mut config, &data, 0.6);
+        frame(&mut ui, &mut shell, &mut config, &data, 0.7);
+        assert!(has_pencil(&ui));
+        click(&mut ui, "/avatar-button", &mut shell, &mut config, &data);
+        assert!(ui.drain_messages().any(|m| matches!(m, Msg::Run(Outcome::ChooseAccountPhoto))));
+    }
+
+    #[test]
     fn the_graphics_card_cards_switch_the_card() {
         let mut config = Config::default();
         let data = SettingsData::default();
@@ -1637,7 +1660,11 @@ mod tests {
         let mut data = SettingsData::default();
         let most = config.controls.settings.site_list_rows as usize;
         let rows: Vec<SiteRow> = (0..most + 5)
-            .map(|i| SiteRow { host: format!("site{i:02}.com"), zoom: Some("110%".into()), ..Default::default() })
+            .map(|i| SiteRow {
+                host: format!("site{i:02}.com"),
+                zoom: Some("110%".into()),
+                ..Default::default()
+            })
             .collect();
         data.set_site_rows(rows);
         let mut shell = Shell::new();
@@ -1646,7 +1673,12 @@ mod tests {
         let list = rect(&ui, "/box/sites").h;
         let paths = ui.key_paths();
         assert!(paths.iter().any(|p| p.ends_with("/sites/header/search")), "search in the caption");
-        let row = paths.iter().find(|p| p.contains("/rows/site-") && p.rsplit('/').next().is_some_and(|l| l.starts_with("site-"))).expect("a site row");
+        let row = paths
+            .iter()
+            .find(|p| {
+                p.contains("/rows/site-") && p.rsplit('/').next().is_some_and(|l| l.starts_with("site-"))
+            })
+            .expect("a site row");
         let first = shown_rect(&ui, row);
         assert!(list <= most as f32 * first.h + 1.0 && list >= (most as f32 - 0.5) * first.h, "{list}");
         // Add is a row of the box, under the scrolling list.

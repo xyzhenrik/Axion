@@ -2036,3 +2036,6 @@
 
 # crates/axion-app/src/settings/keyboard.rs
 "Search Shortcuts" = "Kurzbefehle durchsuchen"
+
+# crates/axion-app/src/settings/keyboard.rs
+"All shortcuts" = "Alle Kurzbefehle"

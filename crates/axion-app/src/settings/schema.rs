@@ -205,7 +205,14 @@ pub struct Section {
 
 /// A section; `title` "" for none.
 pub fn section(key: &'static str, title: &'static str, settings: Vec<Setting>) -> Section {
-    Section { key, title: (!title.is_empty()).then_some(title), note: None, settings, page: None, header: None }
+    Section {
+        key,
+        title: (!title.is_empty()).then_some(title),
+        note: None,
+        settings,
+        page: None,
+        header: None,
+    }
 }
 
 impl Section {

@@ -48,15 +48,16 @@ pub fn pane() -> Pane {
     let mut sections = vec![
         section(
             "keys",
-            "",
-            vec![custom("keymap-reset", tr_mark("Keyboard shortcuts"), reset_all).words(WORDS)],
+            tr_mark("Keyboard Shortcuts"),
+            vec![custom("keymap-reset", tr_mark("All shortcuts"), reset_all).words(WORDS)],
         )
         .header_controls(search_field)
         .note(tr_mark(
             "Click a shortcut, then press the new keys. Esc cancels; Backspace removes the shortcut.",
         )),
     ];
-    sections.extend(GROUPS.iter().map(|(key, title, draw, visible)| group_section(key, title, *draw, *visible)));
+    sections
+        .extend(GROUPS.iter().map(|(key, title, draw, visible)| group_section(key, title, *draw, *visible)));
     Pane::new(PaneId::Keyboard, tr_mark("Keyboard"), Icon::Keyboard, Hue::Graphite, sections)
 }
 
@@ -74,9 +75,12 @@ fn group_section(
 type Group = (&'static str, &'static str, super::schema::Draw, super::schema::Visible);
 const GROUPS: [Group; 8] = [
     ("keys-tabs", tr_mark("Tabs"), |ui, ctx| rows(ui, ctx, "Tabs"), |ctx| any_found(ctx, "Tabs")),
-    ("keys-navigation", tr_mark("Navigation"), |ui, ctx| rows(ui, ctx, "Navigation"), |ctx| {
-        any_found(ctx, "Navigation")
-    }),
+    (
+        "keys-navigation",
+        tr_mark("Navigation"),
+        |ui, ctx| rows(ui, ctx, "Navigation"),
+        |ctx| any_found(ctx, "Navigation"),
+    ),
     ("keys-page", tr_mark("Page"), |ui, ctx| rows(ui, ctx, "Page"), |ctx| any_found(ctx, "Page")),
     (
         "keys-bookmarks",
@@ -86,9 +90,12 @@ const GROUPS: [Group; 8] = [
     ),
     ("keys-windows", tr_mark("Windows"), |ui, ctx| rows(ui, ctx, "Windows"), |ctx| any_found(ctx, "Windows")),
     ("keys-privacy", tr_mark("Privacy"), |ui, ctx| rows(ui, ctx, "Privacy"), |ctx| any_found(ctx, "Privacy")),
-    ("keys-developer", tr_mark("Developer"), |ui, ctx| rows(ui, ctx, "Developer"), |ctx| {
-        any_found(ctx, "Developer")
-    }),
+    (
+        "keys-developer",
+        tr_mark("Developer"),
+        |ui, ctx| rows(ui, ctx, "Developer"),
+        |ctx| any_found(ctx, "Developer"),
+    ),
     (
         "keys-media",
         tr_mark("Media (fullscreen video)"),
@@ -99,8 +106,9 @@ const GROUPS: [Group; 8] = [
 
 /// The search field in the first section's caption: filters the rows while typing.
 fn search_field(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let width = ui.theme().theme.controls.settings.header_search_width;
     let draft = ctx.drafts.entry(SEARCH).or_default();
-    ui.search_field("search", draft).placeholder(tr("Search Shortcuts")).grow(1.0);
+    ui.search_field("search", draft).placeholder(tr("Search Shortcuts")).width(width);
 }
 
 /// Whether `action` (bound to `chord`) matches every word of `query`: by its name (translated

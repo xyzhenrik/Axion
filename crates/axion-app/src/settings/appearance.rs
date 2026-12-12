@@ -7,7 +7,9 @@
 use axion_config::{Color, Config, ControlsSide, GlassStyle, Hues, ThemeMode, TintMode, WindowDecorations};
 use axion_i18n::{tr, tr_mark};
 use axion_kit::controls::picker::{Hue, Picture, Swatch};
-use axion_kit::{Align, ColorRole, Corner, Icon, Ink, IntoKey, Justify, Level, NodeId, PaintOp, TextRole, Ui, rgba};
+use axion_kit::{
+    Align, ColorRole, Corner, Icon, Ink, IntoKey, Justify, Level, NodeId, PaintOp, TextRole, Ui, rgba,
+};
 use axion_ui::taffy::{Dimension, LengthPercentageAuto, Position};
 
 use super::Msg;
@@ -247,7 +249,9 @@ fn glass_amount(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
             ui.row("amount-row", |ui| {
                 ui.row("amount", |ui| {
                     ui.icon(Icon::GlassClear).color(ColorRole::SecondaryLabel);
-                    drop(ui.slider("slider", &mut amount, 0.0..=1.0).ticks(NOTCHES).enabled(!locked).grow(1.0));
+                    drop(
+                        ui.slider("slider", &mut amount, 0.0..=1.0).ticks(NOTCHES).enabled(!locked).grow(1.0),
+                    );
                     ui.icon(Icon::GlassTinted).color(ColorRole::SecondaryLabel);
                 })
                 .gap(tokens.glass_preview_inset)

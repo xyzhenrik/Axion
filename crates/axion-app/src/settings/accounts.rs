@@ -125,7 +125,10 @@ fn header(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
                     ui.paint(veil, PaintOp::Fill { color: dark, inset: 0.0 });
                     let white = Ink::Rgba([1.0, 1.0, 1.0, 1.0]);
                     let size = side * tokens.avatar_edit_glyph;
-                    ui.paint(veil, PaintOp::Icon { icon: Icon::Pencil, weight: Weight::Regular, size, color: white });
+                    ui.paint(
+                        veil,
+                        PaintOp::Icon { icon: Icon::Pencil, weight: Weight::Regular, size, color: white },
+                    );
                 }
             })
             .on_click(Msg::Run(Outcome::ChooseAccountPhoto));

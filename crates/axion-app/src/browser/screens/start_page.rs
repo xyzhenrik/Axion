@@ -995,7 +995,14 @@ pub(crate) fn delete_button<M>(ui: &mut Ui<M>, t: &axion_config::StartPage, at: 
 /// The Add cell: "+" in the thumbnails' shape; opens the system's file chooser.
 fn add_thumb(ui: &mut Ui<ScreenMsg>, t: &axion_config::StartPage) {
     let g = thumb_geometry(t);
-    add_background_tile(ui, t, [t.thumb_width, t.thumb_height], g.inset, t.thumb_radius, send(Msg::ChooseBackground));
+    add_background_tile(
+        ui,
+        t,
+        [t.thumb_width, t.thumb_height],
+        g.inset,
+        t.thumb_radius,
+        send(Msg::ChooseBackground),
+    );
 }
 
 /// A "+" tile (`size` pt, `inset` around its plate, the plate's outer corner `radius`) that adds a
