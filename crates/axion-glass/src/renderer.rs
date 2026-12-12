@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use crate::color::oklab_srgb;
 use crate::flip::{FlipState, LumaStats};
 use crate::params::GlassParams;
-use crate::shape::{ContainerId, Face, GlassScene, Rect, ShapeKind, Variant, continuous_corner};
+use crate::shape::{ContainerId, Face, GlassScene, GlassShape, Rect, ShapeKind, Variant, continuous_corner};
 use crate::timer::GpuTimer;
 
 /// At most this many shapes merge in one container (the shader's union loop).
@@ -33,6 +33,8 @@ const INTERIOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb
 const ALIGN: u32 = 16;
 /// Must match glass.wgsl's DEEP_MARGIN: the fast interior starts this far past the edge band.
 const DEEP_MARGIN: f32 = 2.0;
+/// Most backdrop groups of one level (containers with different `backdrop` bounds).
+const MAX_GROUPS: usize = 8;
 /// Deepest pyramid level (1/16).
 const MAX_LEVELS: u32 = 4;
 /// Probe results older than this many frames are forgotten.
@@ -667,6 +669,9 @@ impl Renderer {
     /// Draws one glass level over `target`. Records into `encoder`; nothing is submitted.
     /// `dirty` describes what changed below this level since it was last drawn (plan §4.5).
     /// Returns `None` when the level has nothing to draw.
+    ///
+    /// Containers with a [`GlassContainer::backdrop`] bound sample only inside it: the level is
+    /// drawn in groups of containers sharing a bound, each with its own backdrop (cached apart).
     #[allow(clippy::too_many_arguments)]
     pub fn draw_level(
         &mut self,
@@ -679,6 +684,60 @@ impl Renderer {
         params: &GlassParams,
         dirty: Dirty<'_>,
         mut timer: Option<&mut GpuTimer>,
+    ) -> Option<LevelReport> {
+        let mut bounds: Vec<Option<Rect>> = Vec::new();
+        for c in &scene.containers {
+            if !bounds.contains(&c.backdrop) {
+                bounds.push(c.backdrop);
+            }
+        }
+        if bounds.len() <= 1 {
+            let bound = bounds.first().copied().flatten();
+            return self.draw_group(device, queue, encoder, target, level, scene, params, dirty, timer, bound);
+        }
+        let mut report: Option<LevelReport> = None;
+        for (g, bound) in bounds.iter().enumerate().take(MAX_GROUPS) {
+            let mut sub = GlassScene::new();
+            let mut map = vec![usize::MAX; scene.containers.len()];
+            for (i, c) in scene.containers.iter().enumerate().filter(|(_, c)| c.backdrop == *bound) {
+                map[i] = sub.container(*c);
+            }
+            for shape in scene.shapes.iter().filter(|s| map.get(s.container).is_some_and(|&m| m != usize::MAX)) {
+                sub.add(GlassShape { container: map[shape.container], ..*shape });
+            }
+            // Each group keeps its own backdrop cache.
+            let key = LevelId(level.0.wrapping_add((g as u8) << 4));
+            let drawn =
+                self.draw_group(device, queue, encoder, target, key, &sub, params, dirty, timer.as_deref_mut(), *bound);
+            if let Some(d) = drawn {
+                report = Some(match report {
+                    None => d,
+                    Some(r) => LevelReport {
+                        recaptured: r.recaptured || d.recaptured,
+                        region: r.region.union(&d.region),
+                        containers: r.containers + d.containers,
+                        shapes: r.shapes + d.shapes,
+                    },
+                });
+            }
+        }
+        report
+    }
+
+    /// [`Renderer::draw_level`] for containers sharing one backdrop `bound`, cached as `level`.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_group(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: Target<'_>,
+        level: LevelId,
+        scene: &GlassScene,
+        params: &GlassParams,
+        dirty: Dirty<'_>,
+        mut timer: Option<&mut GpuTimer>,
+        bound: Option<Rect>,
     ) -> Option<LevelReport> {
         let frame_size = (target.texture.width(), target.texture.height());
         let format = target.texture.format();
@@ -711,6 +770,10 @@ impl Renderer {
         let margin =
             (2.5 * plan.sigma() + band * params.refraction + params.dispersion).max(packed.lens_reach) + 8.0;
         let region = align_region(packed.glass.outset(margin), frame_size)?;
+        let region = match bound {
+            Some(b) => clip_region(region, b, frame_size)?,
+            None => region,
+        };
 
         if let Some(t) = timer.as_deref_mut() {
             t.stamp(encoder, "start");
@@ -981,6 +1044,20 @@ fn align_region(r: Rect, frame: (u32, u32)) -> Option<Region> {
     let y0 = (r.y.floor().max(0.0) as u32) / ALIGN * ALIGN;
     let x1 = (r.right().ceil().max(0.0) as u32).next_multiple_of(ALIGN).min(frame.0);
     let y1 = (r.bottom().ceil().max(0.0) as u32).next_multiple_of(ALIGN).min(frame.1);
+    (x1 > x0 && y1 > y0).then_some(Region { x: x0, y: y0, w: x1 - x0, h: y1 - y0 })
+}
+
+/// `region` cut to the bound `b` (px), aligned inward so nothing outside `b` is sampled (an
+/// edge at the frame's border stays where it is).
+fn clip_region(region: Region, b: Rect, frame: (u32, u32)) -> Option<Region> {
+    let x0 = ((b.x.ceil().max(0.0) as u32).next_multiple_of(ALIGN)).max(region.x);
+    let y0 = ((b.y.ceil().max(0.0) as u32).next_multiple_of(ALIGN)).max(region.y);
+    let inward = |end: f32, size: u32| {
+        let end = end.floor().max(0.0) as u32;
+        if end >= size { size } else { end / ALIGN * ALIGN }
+    };
+    let x1 = inward(b.right(), frame.0).min(region.x + region.w);
+    let y1 = inward(b.bottom(), frame.1).min(region.y + region.h);
     (x1 > x0 && y1 > y0).then_some(Region { x: x0, y: y0, w: x1 - x0, h: y1 - y0 })
 }
 

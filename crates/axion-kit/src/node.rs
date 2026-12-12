@@ -282,6 +282,9 @@ pub(crate) struct Node {
     /// Its small glass keeps the face of the app's light/dark appearance instead of flipping
     /// with the backdrop (`Builder::glass_appearance`).
     pub glass_appearance: bool,
+    /// Glass inside it samples only its area (`Builder::backdrop_clip`): the bars' glass never
+    /// takes on what lies beside them (the page).
+    pub backdrop_clip: bool,
     /// Absolute layout rect in pt (after layout).
     pub rect: Rect,
 }
@@ -325,6 +328,7 @@ impl Node {
             arrow: None,
             over_media: false,
             glass_appearance: false,
+            backdrop_clip: false,
             rect: Rect::default(),
         }
     }

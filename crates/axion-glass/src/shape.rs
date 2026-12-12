@@ -251,15 +251,24 @@ pub struct GlassContainer {
     /// never merge (they still share the light/dark decision and the press glow).
     pub spacing: f32,
     pub face: Face,
+    /// What the container's glass samples (px): the blur and refraction repeat this rect's
+    /// edge instead of reaching past it (bars beside the page show the bar, never the page).
+    /// `None`: everything around the glass.
+    pub backdrop: Option<Rect>,
 }
 
 impl GlassContainer {
     pub fn new(id: u64, spacing: f32) -> Self {
-        Self { id: ContainerId(id), spacing, face: Face::Appearance }
+        Self { id: ContainerId(id), spacing, face: Face::Appearance, backdrop: None }
     }
 
     pub fn face(mut self, face: Face) -> Self {
         self.face = face;
+        self
+    }
+
+    pub fn backdrop(mut self, bounds: Option<Rect>) -> Self {
+        self.backdrop = bounds;
         self
     }
 }

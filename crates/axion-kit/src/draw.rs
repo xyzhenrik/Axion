@@ -453,6 +453,8 @@ pub(crate) struct Ctx {
     /// The nearest ancestor hit in the build tree, floating nodes included (`hit_parent` is
     /// NIL under a floating node): what "inside the focused widget" follows.
     tree_parent: u32,
+    /// What glass inside may sample (px; `Node::backdrop_clip`), or everything.
+    backdrop: Option<Rect>,
     /// Hit clip (pt).
     clip: Rect,
     /// Translation of animate_layout ancestors (pt).
@@ -519,6 +521,7 @@ impl Emitter<'_> {
             owner: NIL,
             hit_parent: NIL,
             tree_parent: NIL,
+            backdrop: None,
             clip: window,
             delta: [0.0, 0.0],
             face: None,
@@ -704,6 +707,7 @@ impl Emitter<'_> {
         let s = self.scale;
         let radius = node.corner.radius(visual.w, visual.h);
         let rect_px = px(visual, s);
+        let backdrop = if node.backdrop_clip { Some(rect_px) } else { ctx.backdrop };
         // A popover's arrow (px): its tip is on the anchor's centre (the pivot of the panel's
         // scale), on the straight part of the edge.
         let arrow_px = node.arrow.filter(Arrow::is_visible).map(|a| {
@@ -735,7 +739,7 @@ impl Emitter<'_> {
                 };
                 let l = self.draw.layer_mut(glass_layer);
                 let container = l.container(glass_container, || {
-                    GlassContainer::new(glass_container.0, glass_spacing).face(glass_face)
+                    GlassContainer::new(glass_container.0, glass_spacing).face(glass_face).backdrop(backdrop)
                 });
                 let c = &mut l.glass.containers[container];
                 c.spacing = c.spacing.max(glass_spacing);
@@ -950,6 +954,7 @@ impl Emitter<'_> {
             owner,
             hit_parent,
             tree_parent,
+            backdrop,
             clip,
             delta,
             face,
@@ -970,6 +975,7 @@ impl Emitter<'_> {
                     container: KeyId::NONE,
                     spacing: 0.0,
                     hit_parent: NIL,
+                    backdrop: None,
                     clip: window,
                     delta: [0.0, 0.0],
                     face: None,

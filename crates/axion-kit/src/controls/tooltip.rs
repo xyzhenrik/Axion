@@ -11,14 +11,16 @@
 //! - It sits just below the pointer (`controls.tooltip.offset_y`), stays put while the pointer
 //!   moves inside the widget, and keeps inside the window.
 //! - Pressing the widget hides it until the pointer leaves and comes back.
-//! - It fades in and out (`motion.tooltip.fade`). Plain material, not glass: an opaque card with
-//!   a small shadow, 11 pt text (`controls.tooltip`), at most `max_chars` characters.
+//! - It fades in and out (`motion.tooltip.fade`). A small capsule of regular glass (top floating
+//!   level, the standard rim; its text follows the glass face), 11 pt text (`controls.tooltip`),
+//!   at most `max_chars` characters. Flat mode: a solid card with a hairline and a small shadow.
 
 use axion_anim::MotionToken;
 use taffy::{FlexDirection, LengthPercentage};
 
+use crate::draw::Level;
 use crate::key::KeyId;
-use crate::node::{Corner, Ink, NodeId, PaintOp, Role, Sense};
+use crate::node::{Corner, GlassSpec, Ink, NodeId, PaintOp, Role, Sense};
 use crate::response::{Builder, Label, Widget};
 use crate::theme::{ColorRole, KitTheme, TextRole};
 use crate::ui::Ui;
@@ -150,15 +152,21 @@ fn tooltip<M>(ui: &mut Ui<M>, owner: NodeId, key: KeyId, text: &str) {
     let shadow = ui.theme().theme.glass.optics.shadow_small;
     let line_width = ui.theme().theme.controls.menu.separator_width;
     let border = ui.theme().theme.border.map(crate::rgba);
+    let liquid = ui.theme().liquid();
     ui.with_parent(owner, |ui| {
         let tip = ui.add_node(&"#tooltip");
         {
             let n = ui.node_mut(tip);
             n.floating = Some(pos);
-            n.layer = Some(crate::Level::Overlay);
             n.opacity = shown.clamp(0.0, 1.0);
-            n.corner = Corner::Radius(t.radius);
+            n.corner = Corner::Capsule;
             n.role = Role::Label;
+            // Glass above everything floating (a tooltip in a popover too); Flat mode draws
+            // the glass's solid card.
+            let mut spec = GlassSpec::new(Level::FLOATING_TOP.index() as u8);
+            spec.flat = ColorRole::ContentBackground;
+            n.glass = Some(spec);
+            n.no_shine = true;
         }
         let style = ui.style_mut(tip);
         style.flex_direction = FlexDirection::Row;
@@ -168,11 +176,12 @@ fn tooltip<M>(ui: &mut Ui<M>, owner: NodeId, key: KeyId, text: &str) {
             top: LengthPercentage::length(t.padding_y),
             bottom: LengthPercentage::length(t.padding_y),
         };
-        let color = Ink::Rgba([0.0, 0.0, 0.0, shadow.opacity]);
-        ui.paint(tip, PaintOp::Shadow { offset_y: shadow.offset_y, blur: shadow.blur, color });
-        ui.paint(tip, PaintOp::Fill { color: ColorRole::ContentBackground.into(), inset: 0.0 });
-        let line = border.map_or(Ink::from(ColorRole::Separator), Ink::Rgba);
-        ui.paint(tip, PaintOp::Stroke { color: line, width: line_width, inset: 0.0 });
+        if !liquid {
+            let color = Ink::Rgba([0.0, 0.0, 0.0, shadow.opacity]);
+            ui.paint(tip, PaintOp::Shadow { offset_y: shadow.offset_y, blur: shadow.blur, color });
+            let line = border.map_or(Ink::from(ColorRole::Separator), Ink::Rgba);
+            ui.paint(tip, PaintOp::Stroke { color: line, width: line_width, inset: 0.0 });
+        }
         let range = ui.push_text(text);
         ui.with_parent(tip, |ui| {
             let n = ui.add_node(&"text");

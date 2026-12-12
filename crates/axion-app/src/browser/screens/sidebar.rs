@@ -355,7 +355,9 @@ fn header_row(ui: &mut Ui<ScreenMsg>, s: &State, header: Frame, window: &WindowV
     .width(header.size.x)
     .height(header.size.y)
     .gap(gap)
-    .align(Align::Center);
+    .align(Align::Center)
+    // Its buttons' glass shows the sidebar, never the page beside it.
+    .backdrop_clip();
 }
 
 /// The tab sets with the shown set's tabs, then Saved.

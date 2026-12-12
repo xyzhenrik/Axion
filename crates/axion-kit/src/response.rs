@@ -485,6 +485,15 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
         self
     }
 
+    /// The glass inside this node (its own included) samples only what lies inside its area:
+    /// the blur and the refraction repeat its edge instead of reaching past it. For bars beside
+    /// the page (toolbar, tab bar, docked sidebar): their glass shows the bar, never the page.
+    /// Floating glass (popovers, menus) is not affected.
+    pub fn backdrop_clip(self) -> Self {
+        self.ui.node_mut(self.node).backdrop_clip = true;
+        self
+    }
+
     /// Clear glass (only over media).
     pub fn clear_glass(self) -> Self {
         if let Some(g) = &mut self.ui.node_mut(self.node).glass {

@@ -321,7 +321,9 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
         .height(slot.size.y)
         .align(axion_kit::Align::Center)
         .width(slot.size.x)
-        .clip();
+        .clip()
+        // Its glass (the selected tab) shows the tabs under it, never the page beside the bar.
+        .backdrop_clip();
 }
 
 /// The strip as its own bar: the shade edge to edge and a hairline at its top and bottom.
