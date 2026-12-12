@@ -8,13 +8,14 @@
 //! });
 //! ```
 //!
-//! - An opaque card (the content background, the large shadow and a hairline rim) in the
+//! - An opaque card (the sidebar background, the large shadow and a hairline rim) in the
 //!   chrome's layer, in Liquid and Flat mode alike: it hosts a whole screen, whose own glass
 //!   (toolbar buttons) goes one level up ([`crate::Level::FLOATING`]) so it sees the card.
 //!   Its content is clipped to its rounded corners.
 //! - The window behind it dims like behind a sheet and takes no clicks; a click on the dim
 //!   does nothing. Esc closes it (after any sheet or menu inside it). Tab stays inside.
-//! - Sheets and alerts opened inside it drop from its top edge and dim only the panel.
+//! - Sheets and alerts opened inside it drop from its top edge (are centred in it) and dim only
+//!   the panel; they are opaque cards there, also in Liquid mode.
 //! - It appears and leaves like a popover without a glass anchor (a short fade).
 //! - Not draggable.
 
@@ -29,6 +30,32 @@ use crate::theme::ColorRole;
 use crate::transition::Transition;
 use crate::ui::Ui;
 use axion_glass::Rect;
+
+/// An opaque card's shadow and fill (`fill`) on `node`; the rim's colour comes back.
+fn card<M>(ui: &mut Ui<M>, node: crate::node::NodeId, fill: ColorRole) -> Ink {
+    let theme = &ui.theme().theme;
+    let shadow = theme.glass.optics.shadow_large;
+    let rim = theme.border.map(crate::rgba).map_or(Ink::from(ColorRole::Separator), Ink::Rgba);
+    let color = Ink::Rgba([0.0, 0.0, 0.0, shadow.opacity]);
+    ui.paint(node, PaintOp::Shadow { offset_y: shadow.offset_y, blur: shadow.blur, color });
+    ui.paint(node, PaintOp::Fill { color: fill.into(), inset: 0.0 });
+    rim
+}
+
+/// The surface of a sheet or alert: glass at `level`, or inside a modal panel an opaque card
+/// as Flat mode draws it (the panel's own glass buttons lie at that level too, and glass of
+/// one level does not cover glass of the same level).
+pub(crate) fn sheet_surface<M>(ui: &mut Ui<M>, node: crate::node::NodeId, level: u8, radius: f32) {
+    if ui.sheet_area.is_none() {
+        crate::controls::popover::floating_surface(ui, node, level, radius);
+        return;
+    }
+    ui.node_mut(node).corner = Corner::Radius(radius);
+    ui.node_mut(node).layer = Some(Level::Glass(level));
+    let rim = card(ui, node, ColorRole::ContentBackground);
+    let width = ui.theme().theme.controls.menu.separator_width;
+    ui.paint(node, PaintOp::Stroke { color: rim, width, inset: 0.0 });
+}
 
 /// How a modal panel appears: as a popover with a plain anchor does.
 const APPEARANCE: Transition = Transition::Fade;
@@ -70,15 +97,12 @@ impl<M> Ui<M> {
         let style = self.style_mut(panel);
         style.flex_direction = FlexDirection::Column;
         style.size = taffy::Size { width: Dimension::length(frame.w), height: Dimension::length(frame.h) };
-        let theme = &self.theme().theme;
-        let shadow = theme.glass.optics.shadow_large;
-        let rim = theme.border.map(crate::rgba).map_or(Ink::from(ColorRole::Separator), Ink::Rgba);
-        let rim_width = theme.controls.menu.separator_width;
-        let color = Ink::Rgba([0.0, 0.0, 0.0, shadow.opacity]);
-        self.paint(panel, PaintOp::Shadow { offset_y: shadow.offset_y, blur: shadow.blur, color });
-        self.paint(panel, PaintOp::Fill { color: ColorRole::ContentBackground.into(), inset: 0.0 });
+        // The sidebar's colour: where the content's own backgrounds leave a gap (a sidebar's
+        // clip rounded like the panel's corner), it continues the sidebar.
+        let rim = card(self, panel, ColorRole::SidebarBackground);
+        let rim_width = self.theme().theme.controls.menu.separator_width;
 
-        let outer = self.sheet_area.replace(frame);
+        let outer = self.sheet_area.replace((frame, radius));
         self.with_parent(panel, |ui| {
             content(ui);
             // The rim goes over the content's own backgrounds.

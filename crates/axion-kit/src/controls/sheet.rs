@@ -25,7 +25,7 @@ use axion_anim::MotionToken;
 use taffy::{FlexDirection, LengthPercentageAuto};
 
 use crate::controls::menu::Tagged;
-use crate::controls::popover::{floating_level, floating_surface, size_or, sized, uniform};
+use crate::controls::popover::{floating_level, size_or, sized, uniform};
 use crate::draw::Level;
 use crate::key::IntoKey;
 use crate::node::{Ink, NodeId, PaintOp, Role, Sense};
@@ -68,7 +68,7 @@ impl<M> Ui<M> {
         style.padding = uniform(s.padding);
         style.min_size.width = LengthPercentageAuto::length(s.min_width);
         style.max_size.width = LengthPercentageAuto::length(area.w - 2.0 * s.inset);
-        floating_surface(self, panel, level, s.radius);
+        crate::controls::modal::sheet_surface(self, panel, level, s.radius);
         self.with_parent(panel, content);
 
         let size = size_or(self, panel_key, [s.min_width, 0.0]);
@@ -83,7 +83,7 @@ impl<M> Ui<M> {
 /// the window.
 pub(crate) fn sheet_area<M>(ui: &Ui<M>) -> axion_glass::Rect {
     let view = ui.frame_info().viewport;
-    ui.sheet_area.unwrap_or(axion_glass::Rect::new(0.0, 0.0, view[0], view[1]))
+    ui.sheet_area.map_or(axion_glass::Rect::new(0.0, 0.0, view[0], view[1]), |(area, _)| area)
 }
 
 /// Dims the window (or the modal panel it lies in) behind a modal panel at `level` (`motion.sheet_dim` × `amount`); while
@@ -93,8 +93,13 @@ pub(crate) fn dim<M>(ui: &mut Ui<M>, key: &impl IntoKey, level: u8, amount: f32,
     let area = sheet_area(ui);
     let node = ui.add_node(key);
     sized(ui.style_mut(node), area.w, area.h);
+    // Inside a modal panel: its rounded corners.
+    let corner = ui.sheet_area.map(|(_, radius)| crate::node::Corner::Radius(radius));
     let n = ui.node_mut(node);
     n.floating = Some([area.x, area.y]);
+    if let Some(corner) = corner {
+        n.corner = corner;
+    }
     // Drawn over everything below the panel's level, under the panel's glass.
     n.layer = Some(Level::Glass(level.saturating_sub(1).max(1)));
     if blocking {

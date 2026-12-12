@@ -213,9 +213,12 @@ fn build(ui: &mut Ui<Msg>, view: &mut View, settings: Option<settings::Host<'_>>
     sidebar::view(ui, &view.sidebar, &view.window);
     now_playing::view(ui, &view.now_playing, &view.window);
     overview::view(ui, &mut view.overview, &view.window);
-    // After the toolbar: the popovers grow out of its buttons.
-    popovers::view(ui, &view.popovers, &view.window);
-    downloads::view(ui, &view.downloads, &view.window);
+    // After the toolbar: the popovers grow out of its buttons. Settings covers the toolbar:
+    // they wait under it (they float above its card) until it closes.
+    if !view.settings.open {
+        popovers::view(ui, &view.popovers, &view.window);
+        downloads::view(ui, &view.downloads, &view.window);
+    }
     dialogs::view(ui, &mut view.dialog, &view.window);
     permission::view(ui, &view.permission, &view.window);
     print::view(ui, &view.print, &view.window);
@@ -225,10 +228,12 @@ fn build(ui: &mut Ui<Msg>, view: &mut View, settings: Option<settings::Host<'_>>
     alerts::view(ui, &view.alert, &view.window);
     account::view(ui, &mut view.account, &view.window);
     palette::view(ui, &mut view.palette, &view.window);
-    circuit::view(ui, &view.circuit, &view.window);
+    if !view.settings.open {
+        circuit::view(ui, &view.circuit, &view.window);
+    }
     find::view(ui, &mut view.find, &view.window);
-    // Settings covers the window (its card lies in the chrome's layer, so popovers, alerts and
-    // sheets of the browser still show above it).
+    // Settings covers the window (its card lies in the chrome's layer, so the browser's alerts
+    // and sheets still show above it).
     settings::view(ui, &view.settings, settings, &view.window);
     // Last: menus open over everything, sheets included.
     menus::view(ui, &view.menus, &view.window);
@@ -763,6 +768,8 @@ mod tests {
         overview: overview::State,
         /// The fullscreen player's state (shown when `on`).
         player: player::State,
+        /// Settings (shown when open).
+        settings: crate::settings::SettingsPanel,
     }
 
     impl Rig {
@@ -816,6 +823,7 @@ mod tests {
                 popover: None,
                 overview: overview::State::default(),
                 player: player::State::default(),
+                settings: crate::settings::SettingsPanel::new(),
             };
             rig.paint_page(0);
             Some(rig)
@@ -878,7 +886,7 @@ mod tests {
                 dialog: dialogs::State::default(),
                 player: self.player.clone(),
                 now_playing: now_playing::State::default(),
-                settings: settings::State::default(),
+                settings: settings::State { open: self.settings.is_open(), version: self.settings.version() },
                 icons: 0,
             }
         }
@@ -894,7 +902,9 @@ mod tests {
                 self.ui.layout();
                 let mut view = self.view();
                 self.kit.invalidate();
-                let (messages, _) = self.kit.frame(self.window, self.scale, |ui| build(ui, &mut view, None));
+                let host = settings::Host { settings: &mut self.settings, config: &mut self.config };
+                let (messages, _) =
+                    self.kit.frame(self.window, self.scale, |ui| build(ui, &mut view, Some(host)));
                 out.extend(messages);
             }
             out
@@ -1055,11 +1065,52 @@ mod tests {
         let start = Instant::now();
         loop {
             let mut view = rig.view();
-            rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &mut view, None));
+            let host = settings::Host { settings: &mut rig.settings, config: &mut rig.config };
+            rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &mut view, Some(host)));
             if !rig.kit.wants_frame() || start.elapsed().as_secs_f32() > 3.0 {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    }
+
+    /// Settings: the panel centred over the dimmed window, its close button in its top left
+    /// corner (light and dark; `AXION_KIT_HOST_CAPTURE=DIR` keeps the frames).
+    #[test]
+    fn settings_is_a_panel_over_the_dimmed_window() {
+        for dark in [false, true] {
+            let Some(mut rig) = Rig::new(dark, true, Vec2::new(1440.0, 900.0), 1.0) else {
+                eprintln!("no GPU: skipped");
+                return;
+            };
+            rig.layout();
+            settle(&mut rig);
+            rig.layout();
+            rig.draw();
+            let corner = Vec2::new(rig.window.x - 6.0, rig.window.y - 6.0);
+            let before = rig.pixel(corner);
+            rig.settings.open();
+            rig.settings.select(crate::settings::PaneId::Tabs);
+            rig.layout();
+            settle(&mut rig);
+            rig.layout();
+            rig.draw();
+            let scheme = if dark { "dark" } else { "light" };
+            rig.save(&format!("settings-{scheme}.png"));
+            let after = rig.pixel(corner);
+            assert!(after[1] + 10 < before[1], "{scheme}: the window dims, {before:?} -> {after:?}");
+            let panel = rig.kit.ui().rect_of(Ui::<Msg>::key_for(crate::settings::PANEL)).expect("panel");
+            let centre = Vec2::new(panel.x + panel.w / 2.0, panel.y + panel.h / 2.0);
+            assert!((centre - rig.window / 2.0).length() < 1.0, "{panel:?}");
+            let close =
+                rig.kit.ui().key_paths().into_iter().find(|p| p.ends_with("/top/close")).expect("close");
+            let at = rig.centre(&close);
+            rig.kit.pointer_moved(at, true);
+            assert!(rig.kit.button(axion_kit::PointerButton::Primary, true, at, true));
+            assert!(rig.kit.button(axion_kit::PointerButton::Primary, false, at, true));
+            rig.layout();
+            let messages = rig.settings.take_posted();
+            assert!(messages.iter().any(|m| matches!(m, crate::settings::Msg::Close)));
         }
     }
 

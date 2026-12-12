@@ -138,12 +138,25 @@ enum Kind {
     Text = 2,
 }
 
+/// Whether `inner` (inside `outer`) reaches into one of `outer`'s corners rounded by `radius`.
+fn shares_corner(inner: &Rect, outer: &Rect, radius: f32) -> bool {
+    if radius <= 0.0 {
+        return false;
+    }
+    let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+    let (left, right) = (near(inner.x, outer.x), near(inner.x + inner.w, outer.x + outer.w));
+    let (top, bottom) = (near(inner.y, outer.y), near(inner.y + inner.h, outer.y + outer.h));
+    (left || right) && (top || bottom)
+}
+
 /// The active clip of a layer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Clip {
     rect: Rect,
     /// Corner extent and exponent.
     corner: [f32; 2],
+    /// The corner radius (px) it was pushed with.
+    radius: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -777,7 +790,7 @@ impl KitCompositor {
     fn build_once(&mut self, frame: &KitFrame<'_>, text: &mut TextEngine, area: Rect) {
         let list = frame.list;
         let full = Rect::new(0.0, 0.0, list.size[0] as f32, list.size[1] as f32);
-        let no_clip = Clip { rect: full, corner: [0.0, 2.0] };
+        let no_clip = Clip { rect: full, corner: [0.0, 2.0], radius: 0.0 };
         self.quads.clear();
         self.base = list.background;
         // A partial frame starts by painting the window background over its area (unless the
@@ -826,8 +839,15 @@ impl KitCompositor {
                 let item = match *prim {
                     Prim::PushClip { rect, radius } => {
                         let r = rect.intersect(&clip.rect);
+                        // A clip reaching into a corner of a rounder one keeps that corner (a
+                        // sidebar filling a modal panel's side).
+                        let radius = if shares_corner(&r, &clip.rect, clip.radius) {
+                            radius.max(clip.radius)
+                        } else {
+                            radius
+                        };
                         let (extent, exp) = self.corner(radius, r);
-                        clips.push(Clip { rect: r, corner: [extent, exp] });
+                        clips.push(Clip { rect: r, corner: [extent, exp], radius });
                         continue;
                     }
                     Prim::PopClip => {
@@ -1345,7 +1365,7 @@ impl KitCompositor {
             [0.0, 2.0],
             1.0,
             false,
-            Clip { rect: full, corner: [0.0, 2.0] },
+            Clip { rect: full, corner: [0.0, 2.0], radius: 0.0 },
             full,
         );
         // The frame's bytes are sRGB-encoded: an sRGB surface encodes again, so decode first.

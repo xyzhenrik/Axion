@@ -24,7 +24,7 @@ use taffy::{AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercenta
 
 use crate::controls::common::{interaction, prominent_color, shine};
 use crate::controls::menu::Tagged;
-use crate::controls::popover::{floating_level, floating_surface, size_or};
+use crate::controls::popover::{floating_level, size_or};
 use crate::controls::sheet::{dim, sheet_area};
 use crate::key::IntoKey;
 use crate::node::{Corner, NodeId, PaintOp, Role, Sense, Shine, TextAlign};
@@ -91,7 +91,7 @@ impl<M> Ui<M> {
         let p = LengthPercentage::length(a.button_inset);
         style.padding = taffy::Rect { left: p, right: p, top: p, bottom: p };
         style.gap = taffy::Size { width: p, height: LengthPercentage::length(a.content_gap) };
-        floating_surface(self, panel, level, a.radius);
+        crate::controls::modal::sheet_surface(self, panel, level, a.radius);
 
         let (text, buttons) = self.with_parent(panel, |ui| {
             let text = ui.add_node(&"text");

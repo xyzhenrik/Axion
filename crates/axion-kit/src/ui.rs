@@ -109,7 +109,7 @@ pub struct Ui<M = ()> {
     clipboard: Box<dyn Clipboard>,
     /// Where sheets and alerts built now go (pt): a modal panel's frame while its content is
     /// built ([`Ui::modal_panel`]), else the window.
-    pub(crate) sheet_area: Option<Rect>,
+    pub(crate) sheet_area: Option<(Rect, f32)>,
 }
 
 impl<M> Ui<M> {
