@@ -8,6 +8,7 @@
 //! cargo run -p axion-kit --example gallery -- --list
 //! ```
 //!
+//! `AXION_CONFIG_DIR` reads the tokens from that directory's config.toml.
 //! `--capture` renders headless with `axion-compositor`'s kit compositor (pick the GPU with
 //! `AXION_GPU=high|low|<adapter name>`). `--bench N` then draws N more frames, each with every
 //! glass backdrop recaptured, and prints p50/p99 GPU times. `--capture-sequence DIR` writes the
@@ -31,7 +32,7 @@ use std::process::ExitCode;
 use axion_compositor::headless::HeadlessGpu;
 use axion_compositor::kit::{KitCompositor, KitFrame};
 use axion_compositor::kit_glass::glass_params;
-use axion_config::{Config, GlassStyle, Scheme};
+use axion_config::{Config, ConfigPaths, GlassStyle, Scheme, load_config};
 use axion_kit::{
     ColorRole, DrawList, FrameInfo, Icon, IconSize, KitTheme, Level, Prim, SharedText, TextEngine, TextRole,
     Ui,
@@ -360,7 +361,18 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
 
-    let mut config = Config::default();
+    // `AXION_CONFIG_DIR`: tokens from that directory's config.toml (to tune them without a
+    // rebuild); else the defaults.
+    let mut config = match std::env::var_os("AXION_CONFIG_DIR") {
+        Some(dir) => match load_config(&ConfigPaths::in_dir(dir.into())) {
+            Ok(config) => config,
+            Err(e) => {
+                eprintln!("gallery: {e}");
+                return ExitCode::from(2);
+            }
+        },
+        None => Config::default(),
+    };
     if args.flat {
         config.glass.style = GlassStyle::Flat;
     }

@@ -18,6 +18,7 @@ struct Globals {
     lens: vec4f,       // index of refraction, bevel profile exponent, thumb lens minify, lens rim lift
     lens2: vec4f,      // thumb lens: rim band (px), edge displacement (share of band), dispersion (px), body lift
     face_edge: vec4f,  // light glass: band lightness reveal, specular, lightness lift; unused
+    lens3: vec4f,      // thumb lens: end shade (OKLab L share), dark hairline opacity, its width (px); unused
 };
 
 struct Shape {
@@ -143,6 +144,7 @@ struct Field {
     half: f32,    // shorter half side (px), blended
     lens: f32,    // thumb lens share
     center: vec2f, // member centre (px), blended
+    halves: vec2f, // member half size (px), blended
 };
 
 fn field(p: vec2f, c: Container) -> Field {
@@ -156,6 +158,7 @@ fn field(p: vec2f, c: Container) -> Field {
     f.half = first.misc.y;
     f.lens = first.lens.x;
     f.center = first.center_half.xy;
+    f.halves = first.center_half.zw;
     for (var i = 1u; i < c.info.y; i++) {
         let s = shapes[c.info.x + i];
         let b = sdg_shape(p, s);
@@ -168,6 +171,7 @@ fn field(p: vec2f, c: Container) -> Field {
         f.half = mix(f.half, s.misc.y, w.y);
         f.lens = mix(f.lens, s.lens.x, w.y);
         f.center = mix(f.center, s.center_half.xy, w.y);
+        f.halves = mix(f.halves, s.center_half.zw, w.y);
     }
     return f;
 }
