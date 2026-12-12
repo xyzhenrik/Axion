@@ -614,9 +614,9 @@ impl Browser {
         }
     }
 
-    /// DNT and GPC: handed to the engine when they change.
+    /// GPC: handed to the engine when it changes (DNT is never sent).
     fn sync_privacy_headers(&mut self) {
-        let want = (self.config.security.send_dnt, self.config.security.send_gpc);
+        let want = (false, self.config.security.send_gpc);
         if self.dialogs.headers != Some(want) {
             self.engine.set_privacy_headers(want.0, want.1);
             self.dialogs.headers = Some(want);

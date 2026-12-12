@@ -9,8 +9,6 @@
 //! [`PrefsRequest`]. Shields' defaults are never weakened here: a site can only get an
 //! exception of its own.
 
-#![allow(dead_code)] // Logic of a pane E6b–d rebuild on the kit: unused until they do.
-
 use axion_config::{ContentChoice, ShieldLevel};
 use axion_engine::ContentKind;
 
@@ -51,10 +49,6 @@ impl SiteKind {
 
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|k| *k == self).unwrap_or(0)
-    }
-
-    pub fn from_index(i: usize) -> Option<Self> {
-        Self::ALL.get(i).copied()
     }
 
     pub fn name(self) -> &'static str {
@@ -115,19 +109,6 @@ impl SiteKind {
             SiteKind::InsecureContent => site.insecure_content,
             SiteKind::Cookies => site.cookies,
             SiteKind::Sound => ContentChoice::Allow,
-        }
-    }
-
-    pub fn set_default(self, config: &mut Config, choice: ContentChoice) {
-        let site = &mut config.preferences.site;
-        match self {
-            SiteKind::Javascript => site.javascript = choice,
-            SiteKind::Images => site.images = choice,
-            SiteKind::Popups => site.popups = choice,
-            SiteKind::Autoplay => site.autoplay = choice,
-            SiteKind::InsecureContent => site.insecure_content = choice,
-            SiteKind::Cookies => site.cookies = choice,
-            SiteKind::Sound => {}
         }
     }
 }
@@ -287,17 +268,305 @@ pub fn popup_decision(config: &Config, rows: &[SiteRow], page_url: &str) -> Opti
     }
 }
 
-/// Settings › Websites: default behaviours per permission, the sites with settings of their
-/// own and one site's details (docs/macos plan §6.2). E6c fills it in.
+// ---------------------------------------------------------------------------------------------
+// The pane
+
+/// The draft that holds the host whose details sheet is open (the page info popover's "Site
+/// settings" and Privacy's Shields exceptions open it too).
+pub const DETAIL: &str = "websites/detail";
+/// The draft of the "Add a website" field, and the Reset All sheet's open flag.
+const ADD_DRAFT: &str = "websites/add";
+pub(super) const RESET_SHEET: &str = "websites/reset";
+
+/// Settings › Websites (docs/macos plan §6.2): what sites get when they ask for a permission,
+/// what they may do by default, the sites with settings of their own, and one site's details
+/// as a sheet.
 pub fn pane() -> schema::Pane {
+    use axion_config::PermissionDefault as P;
+    use axion_i18n::tr_mark;
+    use schema::{bind, custom, popup, section};
+
+    let ask = || vec![(P::Ask, tr_mark("Ask")), (P::Block, tr_mark("Block"))];
+    let allow = || vec![(ContentChoice::Allow, tr_mark("Allow")), (ContentChoice::Block, tr_mark("Block"))];
     schema::Pane::new(
         PaneId::Websites,
-        axion_i18n::tr_mark("Websites"),
+        tr_mark("Websites"),
         Icon::Globe,
         axion_kit::controls::picker::Hue::Green,
-        axion_i18n::tr_mark("What websites may do, and sites with settings of their own."),
-        vec![],
+        tr_mark("What websites may do, and sites with settings of their own."),
+        vec![
+            section(
+                "permissions",
+                tr_mark("When a Website Asks"),
+                vec![
+                    popup(tr_mark("Camera"), bind!(permissions.camera), ask()).words("kamera webcam"),
+                    popup(tr_mark("Microphone"), bind!(permissions.microphone), ask())
+                        .words("mikrofon audio"),
+                    popup(tr_mark("Screen sharing"), bind!(permissions.screen_sharing), ask())
+                        .words("bildschirm teilen screen share"),
+                    popup(tr_mark("Notifications"), bind!(permissions.notifications), ask())
+                        .words("mitteilungen benachrichtigungen push"),
+                    popup(tr_mark("Location"), bind!(permissions.location), ask())
+                        .words("standort gps geolocation"),
+                    popup(tr_mark("Clipboard"), bind!(permissions.clipboard), ask())
+                        .words("zwischenablage paste"),
+                    popup(tr_mark("Other permissions"), bind!(permissions.other), ask())
+                        .help(tr_mark(
+                            "MIDI, local network, window placement, fonts, sensors, several downloads.",
+                        ))
+                        .words("midi sensors fonts andere"),
+                ],
+            )
+            .note(tr_mark("Ask shows a prompt under the address field. Screen sharing asks every time.")),
+            section(
+                "content",
+                tr_mark("Website Content"),
+                vec![
+                    popup(tr_mark("JavaScript"), bind!(preferences.site.javascript), allow())
+                        .words("scripts js"),
+                    popup(tr_mark("Images"), bind!(preferences.site.images), allow())
+                        .words("bilder pictures"),
+                    popup(tr_mark("Pop-ups and redirects"), bind!(preferences.site.popups), allow())
+                        .help(tr_mark("Block: Shields decides; a pop-up opened with a click always opens."))
+                        .words("popups weiterleitungen"),
+                    popup(tr_mark("Autoplay"), bind!(preferences.site.autoplay), allow())
+                        .words("video audio automatisch abspielen"),
+                    popup(tr_mark("Insecure content"), bind!(preferences.site.insecure_content), allow())
+                        .help(tr_mark("HTTP content in secure pages."))
+                        .words("mixed content unsicher"),
+                    popup(tr_mark("Cookies"), bind!(preferences.site.cookies), allow()).words("cookies"),
+                ],
+            ),
+            section(
+                "sites",
+                tr_mark("Websites with Their Own Settings"),
+                vec![
+                    custom("site-list", "", site_list).words("exceptions ausnahmen per site"),
+                    custom("add-site", tr_mark("Add a website"), add_site),
+                ],
+            ),
+            section(
+                "reset",
+                "",
+                vec![
+                    custom("reset-all", tr_mark("Reset the settings of every website"), reset_all)
+                        .words("reset zurücksetzen"),
+                ],
+            ),
+        ],
     )
+}
+
+/// One row per site with settings of its own or a remembered permission, with Details….
+fn site_list(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) {
+    let rows = listed_sites(&ctx.data.site_rows, &ctx.data.site_permissions);
+    if rows.is_empty() {
+        ui.form_row("none", tr("No website has settings of its own."), |_| {});
+    }
+    for row in rows {
+        let mut open = false;
+        let summary = full_summary(&row, &ctx.data.site_permissions);
+        let mut r = ui.form_row(("site", super::privacy::key_of(&row.host)), &row.host, |ui| {
+            open = ui.button("details").label(tr("Details…")).clicked();
+        });
+        if !summary.is_empty() {
+            r = r.subtitle(&summary);
+        }
+        drop(r);
+        if open {
+            super::privacy::open_sheet(ui, ctx, DETAIL, row.host.clone());
+        }
+    }
+}
+
+/// The rows of the list: sites with their own settings, and sites that only have remembered
+/// permissions (by name, at most [`MAX_SITES`]).
+pub fn listed_sites(rows: &[SiteRow], permissions: &[(String, PermissionKind, bool)]) -> Vec<SiteRow> {
+    let mut out: Vec<SiteRow> = rows.to_vec();
+    for (origin, _, _) in permissions {
+        let Some(host) = axion_store::site_host(origin) else { continue };
+        if !out.iter().any(|r| r.host == host) {
+            out.push(SiteRow { host, ..Default::default() });
+        }
+    }
+    out.sort_by(|a, b| a.host.cmp(&b.host));
+    out.truncate(MAX_SITES);
+    out
+}
+
+/// The site's remembered permissions (origin, kind, allowed).
+fn remembered<'a>(
+    host: &'a str,
+    permissions: &'a [(String, PermissionKind, bool)],
+) -> impl Iterator<Item = &'a (String, PermissionKind, bool)> + 'a {
+    permissions.iter().filter(move |(origin, _, _)| axion_store::site_host(origin).as_deref() == Some(host))
+}
+
+/// The row's summary with its remembered permissions after it.
+fn full_summary(row: &SiteRow, permissions: &[(String, PermissionKind, bool)]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let own = row.summary();
+    if !own.is_empty() {
+        parts.push(own);
+    }
+    for (_, kind, allowed) in remembered(&row.host, permissions) {
+        let state = if *allowed { tr("Allowed") } else { tr("Blocked") };
+        parts.push(format!("{}: {state}", tr(crate::permissions::kind_name(*kind))));
+    }
+    parts.join(" · ")
+}
+
+/// A field for a website's address; Add opens its details. The details sheet hangs off this
+/// row (a sheet drawn as a row of its own in the box would get a separator).
+fn add_site(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) {
+    super::privacy::draft_sheet(ui, ctx, DETAIL, detail_sheet);
+    let field_width = ui.theme().theme.controls.settings.field_width;
+    let draft = ctx.drafts.entry(ADD_DRAFT).or_default();
+    ui.text_field("field", draft)
+        .placeholder("example.com")
+        .width(field_width)
+        .on_submit(Msg::Submit(ADD_DRAFT));
+    let add = ui.button("add").label(tr("Add…")).clicked();
+    if add || ctx.submitted == Some(ADD_DRAFT) {
+        let text = ctx.drafts.get(ADD_DRAFT).cloned().unwrap_or_default();
+        if let Some(host) = normalize_host(&text) {
+            ctx.drafts.remove(ADD_DRAFT);
+            super::privacy::open_sheet(ui, ctx, DETAIL, host);
+        }
+    }
+}
+
+/// The choice a details popup stands for: `allow` as [`PrefsRequest::SetChoice`] takes it.
+fn picked(kind: SiteKind, index: usize) -> Option<bool> {
+    match (kind, index) {
+        (SiteKind::Sound, 1) => Some(false),
+        (SiteKind::Sound, _) => None,
+        (_, 1) => Some(true),
+        (_, 2) => Some(false),
+        _ => None,
+    }
+}
+
+/// The details sheet of the site in the [`DETAIL`] draft: its own choices, Shields level,
+/// zoom and remembered permissions; every change goes to the browser at once.
+fn detail_sheet(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) -> bool {
+    let host = ctx.drafts.get(DETAIL).cloned().unwrap_or_default();
+    let row = ctx
+        .data
+        .site_rows
+        .iter()
+        .find(|r| r.host == host)
+        .cloned()
+        .unwrap_or_else(|| SiteRow { host: host.clone(), ..Default::default() });
+    super::privacy::sheet_title(ui, &host, tr("These settings apply to this website only."));
+    let mut requests = Vec::new();
+    let config = &*ctx.config;
+    ui.form_section("content", |ui| {
+        for kind in SiteKind::ALL {
+            let (allowed, blocked) = kind.words();
+            let default = if kind.default_of(config).allows() { allowed } else { blocked };
+            let default = tr_fmt!("Default ({choice})", choice = default);
+            // Sound has two states: on (the default) or muted.
+            let (labels, current): (Vec<&str>, usize) = if kind == SiteKind::Sound {
+                (vec![allowed, blocked], usize::from(row.choice(kind) == Some(ContentChoice::Block)))
+            } else {
+                let current = match row.choice(kind) {
+                    None => 0,
+                    Some(ContentChoice::Allow) => 1,
+                    Some(ContentChoice::Block) => 2,
+                };
+                (vec![default.as_str(), allowed, blocked], current)
+            };
+            let mut i = current;
+            ui.form_row(("kind", kind.index() as u64), kind.name(), |ui| {
+                ui.popup("popup", &mut i, &labels);
+            });
+            if i != current {
+                requests.push(PrefsRequest::SetChoice { host: host.clone(), kind, allow: picked(kind, i) });
+            }
+        }
+        let levels =
+            [None, Some(ShieldLevel::Off), Some(ShieldLevel::Standard), Some(ShieldLevel::Aggressive)];
+        let default = tr_fmt!("Default ({level})", level = shield_name(config.shields.default_level));
+        let labels: Vec<&str> =
+            levels.iter().map(|l| l.map_or(default.as_str(), |l| shield_name(l))).collect();
+        let current = levels.iter().position(|l| *l == row.shield_level()).unwrap_or(0);
+        let mut i = current;
+        ui.form_row("shields", tr("Shields"), |ui| {
+            ui.popup("popup", &mut i, &labels);
+        });
+        if i != current
+            && let Some(&level) = levels.get(i)
+        {
+            requests.push(PrefsRequest::SetShields { host: host.clone(), level });
+        }
+        if let Some(zoom) = &row.zoom {
+            ui.form_row("zoom", tr("Zoom"), |ui| {
+                ui.label(zoom).secondary();
+                if ui.button("reset").label(tr("Reset")).clicked() {
+                    requests.push(PrefsRequest::ForgetZoom(host.clone()));
+                }
+            });
+        }
+    });
+    let decisions: Vec<(String, PermissionKind, bool)> =
+        remembered(&host, &ctx.data.site_permissions).cloned().collect();
+    let has_decisions = !decisions.is_empty();
+    if has_decisions {
+        ui.form_section("permissions", |ui| {
+            for (origin, kind, allowed) in decisions {
+                let state = if allowed { tr("Allowed") } else { tr("Blocked") };
+                let key = super::privacy::key_of(&format!("{origin} {kind:?}"));
+                ui.form_row(("permission", key), tr(crate::permissions::kind_name(kind)), |ui| {
+                    ui.label(state).secondary();
+                    ui.button("forget")
+                        .label(tr("Forget"))
+                        .on_click(Msg::Run(Outcome::ForgetPermissions(Some((origin.clone(), kind)))));
+                });
+            }
+        })
+        .header(tr("Remembered Permissions"));
+    }
+    let mut close = false;
+    ui.row("buttons", |ui| {
+        let resettable = !row.is_empty() || has_decisions;
+        if resettable && ui.button("reset").label(tr("Reset Website")).destructive().clicked() {
+            requests.push(PrefsRequest::ResetSite(host.clone()));
+            close = true;
+        }
+        ui.spacer();
+        close |= ui.button("done").label(tr("Done")).default_button().clicked();
+    })
+    .align(axion_kit::Align::Center);
+    for request in requests {
+        ui.send(Msg::Run(Outcome::Prefs(request)));
+    }
+    close
+}
+
+/// Reset… opens a sheet that asks first.
+fn reset_all(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) {
+    if ui.button("reset").label(tr("Reset…")).clicked() {
+        super::privacy::open_sheet(ui, ctx, RESET_SHEET, String::new());
+    }
+    super::privacy::draft_sheet(ui, ctx, RESET_SHEET, |ui, _ctx| {
+        super::privacy::sheet_title(
+            ui,
+            tr("Reset the settings of every website?"),
+            tr("Their own choices, Shields levels, zoom and remembered permissions are forgotten."),
+        );
+        let mut close = false;
+        ui.row("buttons", |ui| {
+            ui.spacer();
+            close = ui.button("cancel").label(tr("Cancel")).clicked();
+            if ui.button("reset").label(tr("Reset")).destructive().default_button().clicked() {
+                ui.send(Msg::Run(Outcome::Prefs(PrefsRequest::ResetAll)));
+                close = true;
+            }
+        })
+        .align(axion_kit::Align::Center);
+        close
+    });
 }
 
 #[cfg(test)]
@@ -365,7 +634,7 @@ mod tests {
             }
         }
         for (i, kind) in SiteKind::ALL.into_iter().enumerate() {
-            assert_eq!(SiteKind::from_index(i), Some(kind));
+            assert_eq!(kind.index(), i);
         }
     }
 

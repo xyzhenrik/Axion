@@ -1007,6 +1007,10 @@ tokens! {
         list_avatar: f32 = 28.0,
         /// About: the app icon beside the version.
         about_icon: f32 = 64.0,
+        /// A pane's sheets (Clear Browsing Data, a website's details): their content width and
+        /// the most a list in them grows before it scrolls.
+        sheet_width: f32 = 460.0,
+        sheet_list_height: f32 = 300.0,
         /// Appearance › Liquid Glass: the live preview card (size, corner radius, the room
         /// between its edge and the glass buttons).
         glass_preview_width: f32 = 300.0,
