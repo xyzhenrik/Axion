@@ -346,7 +346,7 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, s: &State) {
                     ui.label(tr("Enabled")).shrink(1.0);
                     ui.spacer();
                     let mut on = detail.row.enabled;
-                    ui.switch("switch", &mut on).control_size(axion_kit::ControlSize::Mini);
+                    ui.switch("switch", &mut on).compact();
                     if on != detail.row.enabled {
                         send(ui, Msg::Extensions(Action::DetailToggle));
                     }
@@ -424,7 +424,7 @@ fn extension_row(ui: &mut Ui<ScreenMsg>, i: usize, row: &Row) {
             settings = ui.button("settings").icon(Icon::Gear).borderless().tooltip(tr("Settings")).clicked();
             if !row.broken {
                 let mut on = row.enabled;
-                ui.switch("switch", &mut on).control_size(axion_kit::ControlSize::Mini);
+                ui.switch("switch", &mut on).compact();
                 toggled = on != row.enabled;
             }
         })

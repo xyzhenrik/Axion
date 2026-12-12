@@ -40,7 +40,7 @@ use taffy::{
 use crate::key::IntoKey;
 use crate::node::{Corner, NIL, NodeId, PaintOp, Role, Sense};
 use crate::response::{Builder, Response, Widget};
-use crate::theme::{ColorRole, ControlSize, TextRole};
+use crate::theme::{ColorRole, TextRole};
 use crate::ui::Ui;
 use axion_icons::{Icon, Weight};
 
@@ -250,15 +250,20 @@ impl<M> Ui<M> {
         (node, row)
     }
 
-    /// A row with a switch bound to `value`.
+    /// A row with a switch bound to `value`: the regular switch in an inset form (most of the
+    /// row's height), the compact one in a compact form.
     pub fn form_switch(
         &mut self,
         key: impl IntoKey,
         title: &str,
         value: &mut bool,
     ) -> Builder<'_, M, FormRow> {
+        let inset = self.inset_form;
         self.form_row(key, title, |ui| {
-            ui.switch("switch", value).control_size(ControlSize::Mini);
+            let switch = ui.switch("switch", value);
+            if !inset {
+                switch.compact();
+            }
         })
     }
 

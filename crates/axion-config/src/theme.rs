@@ -498,7 +498,7 @@ mod tests {
             "controls.hover_shine.opacity controls.hover_shine.reach controls.hover_shine.fade_in",
             "controls.hover_fill.opacity_light controls.hover_fill.opacity_dark controls.hover_fill.fade_in",
             // §3.3 switch, §3.4 slider, §3.5 segmented
-            "controls.switch.mini controls.switch.regular controls.switch.large",
+            "controls.switch.mini controls.switch.regular controls.switch.large controls.switch.compact",
             "controls.switch.press_scale_x controls.switch.press_scale_y controls.switch.drag_tracking",
             "controls.switch.disabled_opacity controls.switch.contact_shadow controls.switch.ambient_shadow",
             "theme.light.switch_off theme.dark.switch_knob controls.slider.track_height",
