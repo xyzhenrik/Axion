@@ -932,6 +932,7 @@ fn sidebar(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, frame: Frame) {
         .fill(ColorRole::SidebarBackground);
     })
     .width(t.sidebar_width)
+    .shrink(0.0)
     .padding(t.sidebar_inset)
     .fill_height();
 }
@@ -996,13 +997,14 @@ fn list(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, frame: Frame) {
                 if i > 0 {
                     let width = ui.theme().theme.controls.form.separator_width;
                     let shown = !on && !after_selected;
+                    // Under the text only, like the Passwords app.
                     ui.row(("sep", i as u64), |ui| {
+                        ui.element("inset").width(t.row_padding + t.row_icon + t.row_gap);
                         if shown {
                             ui.element("line").height(width).grow(1.0).fill(ColorRole::Separator);
                         }
                     })
-                    .height(width)
-                    .padding_x(t.row_padding + t.row_icon + t.row_gap);
+                    .height(width);
                 }
                 row(ui, item, model, on, &t);
             }
@@ -1011,6 +1013,7 @@ fn list(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, frame: Frame) {
         .grow(1.0);
     })
     .width(t.list_width)
+    .shrink(0.0)
     .fill_height();
 }
 
@@ -1153,6 +1156,7 @@ fn detail(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, config: &mut Confi
         .grow(1.0);
     })
     .grow(1.0)
+    .min_width(0.0)
     .fill_height();
 }
 
@@ -1327,6 +1331,10 @@ fn editor(
                         (Icon::Eye, tr("Show"))
                     };
                     ui.button("reveal").icon(icon).borderless().tooltip(tip).on_click(Msg::Reveal(i));
+                } else {
+                    // The room of the eye button, so the fields line up.
+                    let side = ui.theme().size(axion_kit::ControlSize::Medium).height;
+                    ui.element("slot").width(side);
                 }
             });
         }
