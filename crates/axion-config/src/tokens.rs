@@ -415,15 +415,17 @@ impl SwitchSize {
 }
 
 tokens! {
-    /// Switches.
+    /// Switches, in iOS 26 proportions (track about 63 × 28 to 30, a wide capsule knob).
     Switch {
-        mini: SwitchSize = SwitchSize::new(36.6, 16.0, 21.7, 13.0),
-        regular: SwitchSize = SwitchSize::new(54.0, 24.0, 32.6, 20.2),
-        large: SwitchSize = SwitchSize::new(64.0, 28.0, 38.0, 24.0),
-        /// Swell of the glass knob while pressed.
-        press_scale_x: f32 = 1.18,
-        press_scale_y: f32 = 1.12,
-        drag_tracking: f32 = 0.4,
+        mini: SwitchSize = SwitchSize::new(44.0, 20.0, 26.4, 17.0),
+        regular: SwitchSize = SwitchSize::new(63.0, 30.0, 38.0, 26.0),
+        large: SwitchSize = SwitchSize::new(72.0, 34.0, 43.5, 30.0),
+        /// Growth of the knob while pressed or dragged (it turns into the clear lens).
+        press_scale_x: f32 = 1.2,
+        press_scale_y: f32 = 1.2,
+        /// Share of the knob's travel a released drag must reach to flip the switch (from either
+        /// side); short of it the knob springs back.
+        drag_tracking: f32 = 0.5,
         disabled_opacity: f32 = 0.5,
         contact_shadow: Shadow = Shadow::new(1.0, 2.0, 0.10),
         ambient_shadow: Shadow = Shadow::new(3.0, 12.0, 0.10),
@@ -431,15 +433,16 @@ tokens! {
 }
 
 tokens! {
-    /// Sliders.
+    /// Sliders, in iOS 26 proportions (a thick track and a large capsule knob).
     Slider {
-        track_height: f32 = 8.0,
-        knob_width: f32 = 24.0,
-        knob_height: f32 = 16.0,
-        knob_radius: f32 = 8.0,
-        knob_shadow: Shadow = Shadow::new(0.0, 2.0, 0.24),
+        track_height: f32 = 10.0,
+        knob_width: f32 = 40.0,
+        knob_height: f32 = 28.0,
+        knob_radius: f32 = 14.0,
+        knob_shadow: Shadow = Shadow::new(2.5, 6.0, 0.16),
         press_darken: f32 = 0.08,
-        press_scale: f32 = 1.15,
+        /// Growth of the knob while pressed or dragged (it turns into the clear lens).
+        press_scale: f32 = 1.2,
         /// Diameter of a tick as a share of the track height.
         tick_share: f32 = 0.25,
         /// An arrow key moves a slider without a step or ticks by this share of its range.
@@ -499,12 +502,14 @@ tokens! {
 tokens! {
     /// Segmented controls.
     Segmented {
-        radius: f32 = 6.0,
+        /// Height of a segmented control in forms (the toolbar look uses `layout.capsule_height`).
+        height: f32 = 32.0,
+        radius: f32 = 8.0,
         /// Gap between the track and the selection.
         inset: f32 = 2.0,
         font_size: f32 = 13.0,
-        /// Swell of the lens while dragged.
-        drag_scale: f32 = 1.08,
+        /// Growth of the selection while it is pressed or dragged (it turns into the clear lens).
+        drag_scale: f32 = 1.15,
     }
 }
 
