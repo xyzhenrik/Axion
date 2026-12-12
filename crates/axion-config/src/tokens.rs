@@ -691,28 +691,40 @@ tokens! {
 }
 
 tokens! {
-    /// Grouped forms (spec §5.1): System Settings' content panes.
+    /// Grouped forms: iOS-style inset grouped lists (Settings' panes, print, Passwords).
     Form {
         /// Between the pane's edges and the boxes.
         margin: f32 = 20.0,
         /// Between two boxes.
-        section_gap: f32 = 10.0,
-        /// Extra space above a section header after a box, and between the header and its box.
-        header_top: f32 = 10.0,
-        header_gap: f32 = 6.0,
-        box_radius: f32 = 10.0,
-        row_height: f32 = 37.0,
-        row_padding_x: f32 = 10.0,
-        /// Above and below the content of tall rows (pictures, subtitles).
-        row_padding_y: f32 = 8.0,
+        section_gap: f32 = 24.0,
+        /// Extra space above a section caption after a box, and between the caption and its box.
+        header_top: f32 = 8.0,
+        header_gap: f32 = 8.0,
+        box_radius: f32 = 24.0,
+        /// The least height of a row (fits the iOS-size switch with room above and below).
+        row_height: f32 = 54.0,
+        row_padding_x: f32 = 20.0,
+        /// Above and below the content of tall rows (pictures, subtitles), and the least room
+        /// above and below any row's content (a tall custom control).
+        row_padding_y: f32 = 14.0,
+        min_padding_y: f32 = 8.0,
         /// Between a row's title and its subtitle, and between its controls.
         label_gap: f32 = 2.0,
-        control_gap: f32 = 8.0,
+        control_gap: f32 = 10.0,
         separator_width: f32 = 0.5,
         /// The separators between rows stop this far from the box's sides.
-        separator_inset: f32 = 10.0,
+        separator_inset: f32 = 20.0,
         /// The footnote under a box.
-        note_gap: f32 = 6.0,
+        note_gap: f32 = 8.0,
+        /// The chevron at the end of rows that open a sub-page or a menu.
+        chevron_size: f32 = 13.0,
+        /// Compact forms (sheets, print, Passwords: macOS-sized, 13 pt text): their rows,
+        /// box corners, padding (sides, tall rows) and the gap between boxes.
+        compact_row_height: f32 = 37.0,
+        compact_box_radius: f32 = 10.0,
+        compact_padding_x: f32 = 10.0,
+        compact_padding_y: f32 = 8.0,
+        compact_section_gap: f32 = 10.0,
     }
 }
 
@@ -973,16 +985,21 @@ tokens! {
     /// Picture pickers and accent dots (spec §5.2).
     Picker {
         /// Appearance-style cards.
-        regular: PictureCard = PictureCard::new(68.0, 45.0, 6.5, 3.0),
+        regular: PictureCard = PictureCard::new(104.0, 70.0, 10.0, 3.0),
         /// Tab-layout-style cards.
-        large: PictureCard = PictureCard::new(70.0, 48.0, 7.0, 2.0),
+        large: PictureCard = PictureCard::new(124.0, 82.0, 12.0, 3.0),
         /// Between a card and its selection ring.
         ring_gap: f32 = 1.0,
         /// The outline of cards that are not selected.
         hairline_width: f32 = 1.0,
-        card_gap: f32 = 15.0,
+        card_gap: f32 = 40.0,
         /// Between a card and its label.
-        label_gap: f32 = 6.0,
+        label_gap: f32 = 8.0,
+        /// The round choice mark under a card's label (iOS: an empty ring, or the accent with a
+        /// check), its ring's width and its distance to the label.
+        radio_size: f32 = 22.0,
+        radio_ring_width: f32 = 1.5,
+        radio_gap: f32 = 6.0,
         dot_size: f32 = 24.0,
         dot_pitch: f32 = 36.0,
         dot_ring_width: f32 = 2.0,
@@ -1141,6 +1158,11 @@ tokens! {
         header_icon_radius: f32 = 13.0,
         header_gap: f32 = 14.0,
         header_bottom: f32 = 6.0,
+        /// The pane's header strip over the scrolled content: its fill's opacity and the soft
+        /// fade under it (height, in that many steps).
+        header_opacity: f32 = 0.96,
+        header_fade: f32 = 12.0,
+        header_fade_steps: u32 = 6,
         /// Search results shown at most (labelled settings and config keys).
         max_results: u32 = 40,
         /// Width of the value column of a config-only row.
@@ -1167,6 +1189,12 @@ tokens! {
         glass_preview_height: f32 = 108.0,
         glass_preview_radius: f32 = 10.0,
         glass_preview_inset: f32 = 12.0,
+        /// Toolbar: the preview's room around the buttons, the address field's width in it,
+        /// the width of a column of the "Add Item" popover and the room between its columns.
+        toolbar_preview_inset: f32 = 10.0,
+        toolbar_preview_field: f32 = 170.0,
+        toolbar_add_column: f32 = 230.0,
+        toolbar_add_gap: f32 = 12.0,
     }
 }
 

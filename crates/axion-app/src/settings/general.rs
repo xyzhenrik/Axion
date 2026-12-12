@@ -3,11 +3,14 @@
 //! of row is here once (pictures, text, popup, switch, custom rows, buttons).
 
 use axion_config::{ExternalInNewWindow, RemoveDownloads, UiLanguage};
-use axion_i18n::{tr, tr_mark};
+use axion_i18n::{tr, tr_fmt, tr_mark};
 use axion_kit::controls::picker::{Hue, Picture};
 use axion_kit::{Icon, Ui};
 
-use super::schema::{Bind, Ctx, Pane, PaneId, bind, button, custom, pictures, popup, section, switch, text};
+use super::schema::{
+    Bind, Ctx, Pane, PaneId, bind, button, custom, pictures, popup, row_link, section, switch, text,
+    value_label,
+};
 use super::startup::clean_page;
 use super::{Msg, Outcome};
 
@@ -17,7 +20,6 @@ pub fn pane() -> Pane {
         tr_mark("General"),
         Icon::Gear,
         Hue::Graphite,
-        tr_mark("What Axion opens with, the default browser, language and downloads."),
         vec![
             section(
                 "startup",
@@ -34,24 +36,19 @@ pub fn pane() -> Pane {
                     )
                     .words("startup start restore session"),
                     custom("startup-pages", "", startup_pages).when(|c, _| c.preferences.startup.open_pages),
-                    text(tr_mark("Homepage"), HOMEPAGE)
-                        .placeholder(tr_mark("Start Page"))
-                        .help(tr_mark("New windows and the Home button open it."))
-                        .words("home page"),
+                    text(tr_mark("Homepage"), HOMEPAGE).placeholder(tr_mark("Start Page")).words("home page"),
                 ],
-            )
-            .note(tr_mark("Links opened from other apps always open as well.")),
+            ),
             section(
                 "browser",
                 "",
                 vec![
                     custom("default-browser", tr_mark("Default browser"), default_browser)
+                        .rows()
                         .when(|_, _| cfg!(target_os = "linux"))
                         .words("standard"),
-                    custom("general.language", tr_mark("Language"), language)
-                        .help(tr_mark("Languages Axion has no translation for yet show English."))
-                        .words("sprache interface"),
-                    custom("language-restart", tr_mark("Restart to switch language."), language_restart)
+                    custom("general.language", tr_mark("Language"), language).words("sprache interface"),
+                    custom("language-restart", tr_mark("Restart to switch language"), language_restart)
                         .when(|c, data| data.language_restart_due(c)),
                     popup(
                         tr_mark("Links from other apps"),
@@ -72,6 +69,7 @@ pub fn pane() -> Pane {
                 tr_mark("Downloads"),
                 vec![
                     custom("downloads.directory", tr_mark("Save downloads to"), download_folder)
+                        .rows()
                         .words("folder"),
                     switch(tr_mark("Ask where to save each file"), bind!(downloads.ask_where_to_save)),
                     popup(
@@ -141,7 +139,7 @@ fn startup_pages(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let mut remove = None;
     for (i, page) in ctx.config.preferences.startup.pages.iter().enumerate() {
         ui.form_row(("page", i as u64), page, |ui| {
-            if ui.button("remove").label(tr("Remove")).clicked() {
+            if row_link(ui, "remove", tr("Remove")) {
                 remove = Some(i);
             }
         });
@@ -162,7 +160,7 @@ fn startup_pages(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
             .placeholder("https://")
             .width(field_width)
             .on_submit(Msg::Submit(PAGE_DRAFT));
-        add = ui.button("add").label(tr("Add")).clicked();
+        add = row_link(ui, "add", tr("Add"));
     });
     // Return in the field adds too (the window says so in the next build).
     if add || ctx.submitted == Some(PAGE_DRAFT) {
@@ -185,13 +183,31 @@ fn startup_pages(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
 
 // ---- Default browser, language ----
 
+/// The default browser's name as a row value, and "Make Axion the Default Browser" while
+/// another one is.
 fn default_browser(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    use crate::default_browser::State;
     let view = &ctx.data.default_browser;
-    let can_change = view.state.as_ref().is_some_and(crate::default_browser::State::can_change);
-    let status = view.status();
-    ui.label(&status).secondary().shrink(1.0);
-    if can_change && !view.busy {
-        ui.button("make-default").label(tr("Make Default")).on_click(Msg::Run(Outcome::MakeDefaultBrowser));
+    let can_change = view.state.as_ref().is_some_and(State::can_change);
+    let value = match &view.state {
+        _ if view.busy => tr("Changing…").to_owned(),
+        None => tr("Checking…").to_owned(),
+        Some(State::Axion) => "Axion".to_owned(),
+        Some(State::Other(id)) if id.is_empty() => tr("None").to_owned(),
+        Some(State::Other(id)) => crate::default_browser::display_name(id),
+        Some(State::Unavailable) => tr("Unknown").to_owned(),
+    };
+    let row = ui.form_row("default-browser", tr("Default browser"), |ui| value_label(ui, &value));
+    match &view.error {
+        Some(error) => drop(
+            row.subtitle(&tr_fmt!("Axion could not be made the default browser: {reason}", reason = error)),
+        ),
+        None => drop(row),
+    }
+    let other = !matches!(view.state, Some(State::Axion));
+    if can_change && other && !view.busy {
+        ui.form_action_row("make-default", tr("Make Axion the Default Browser"))
+            .on_click(Msg::Run(Outcome::MakeDefaultBrowser));
     }
 }
 
@@ -204,7 +220,7 @@ fn language(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let names: Vec<&str> = UiLanguage::ALL.iter().map(|&l| language_name(l)).collect();
     let before = UiLanguage::ALL.iter().position(|&l| l == ctx.config.general.language).unwrap_or(0);
     let mut i = before;
-    ui.popup("popup", &mut i, &names);
+    ui.popup("popup", &mut i, &names).plain(axion_kit::TextRole::Title2);
     if i != before
         && let Some(&language) = UiLanguage::ALL.get(i)
     {
@@ -214,20 +230,23 @@ fn language(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
 }
 
 fn language_restart(ui: &mut Ui<Msg>, _ctx: &mut Ctx<'_>) {
-    ui.button("later").label(tr("Later")).on_click(Msg::LanguageLater);
-    ui.button("restart")
-        .label(tr("Restart Axion"))
-        .default_button()
-        .on_click(Msg::Run(Outcome::RestartAxion));
+    if row_link(ui, "later", tr("Later")) {
+        ui.send(Msg::LanguageLater);
+    }
+    if row_link(ui, "restart", tr("Restart")) {
+        ui.send(Msg::Run(Outcome::RestartAxion));
+    }
 }
 
 // ---- Downloads ----
 
+/// The folder's name as a nav row's value; a click picks another folder.
 fn download_folder(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let folder = &ctx.config.downloads.directory;
-    let shown = if folder.is_empty() { tr("Downloads") } else { folder.as_str() };
-    ui.label(shown).secondary().shrink(1.0);
-    ui.button("change").label(tr("Change…")).on_click(Msg::Run(Outcome::ChooseDownloadFolder));
+    let name = std::path::Path::new(folder).file_name().and_then(|n| n.to_str()).unwrap_or(folder);
+    let shown = if folder.is_empty() { tr("Downloads") } else { name };
+    ui.form_nav_row("downloads.directory", tr("Save downloads to"), Some(shown))
+        .on_click(Msg::Run(Outcome::ChooseDownloadFolder));
 }
 
 #[cfg(test)]

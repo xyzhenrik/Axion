@@ -29,8 +29,14 @@ use axion_kit::{Align, ColorRole, ControlSize, Corner, Icon, PaintOp, Response, 
 use super::{Browser, Msg as ScreenMsg, WindowView};
 use crate::downloads::{self, Downloads, Entry, EntryId, Status};
 
-/// The toolbar's downloads button (the popover's anchor).
-pub(crate) const BUTTON: &str = "toolbar/content/actions/downloads";
+/// The toolbar's downloads button where it was built last (the popover's anchor): in the
+/// pill or alone, wherever `[toolbar]` puts it.
+pub(crate) fn button_key<M>(ui: &Ui<M>) -> Option<axion_kit::KeyId> {
+    super::popovers::button_paths("downloads")
+        .iter()
+        .map(|p| Ui::<ScreenMsg>::key_for(p))
+        .find(|k| ui.key_path(*k).is_some() && ui.rect_of(*k).is_some_and(|r| r.w > 0.0))
+}
 /// The popover's and the sheet's keys.
 pub(crate) const POPOVER: &str = "downloads-popover";
 pub(crate) const SHEET: &str = "downloads-sheet";
@@ -136,8 +142,9 @@ pub(crate) fn state(b: &Browser) -> State {
 }
 
 pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
-    let anchor = Ui::<ScreenMsg>::key_for(BUTTON);
-    if s.popover && ui.rect_of(anchor).is_some() {
+    if s.popover
+        && let Some(anchor) = button_key(ui)
+    {
         let mut open = true;
         let anchor = Response { key: anchor, ..Response::default() };
         ui.popover(POPOVER, &mut open, &anchor, |ui| popover(ui, s));
@@ -579,7 +586,7 @@ impl Browser {
             self.close_downloads_popover();
             return;
         }
-        if self.kit.ui_ref().rect_of(Ui::<ScreenMsg>::key_for(BUTTON)).is_none_or(|r| r.w <= 0.0) {
+        if button_key(self.kit.ui_ref()).is_none() {
             self.show_all_downloads();
             return;
         }

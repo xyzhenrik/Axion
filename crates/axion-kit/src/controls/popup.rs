@@ -39,6 +39,8 @@ const TS_TIME: usize = 3;
 pub struct Popup<'a> {
     value: &'a mut usize,
     options: &'a [&'a str],
+    /// iOS rows: the value as grey text in this role with a grey chevron, no button.
+    plain: Option<TextRole>,
 }
 
 impl<M> Ui<M> {
@@ -53,7 +55,7 @@ impl<M> Ui<M> {
         let node = self.add_node(&key);
         self.node_mut(node).role = Role::Button;
         self.node_mut(node).sense |= Sense::CLICK | Sense::FOCUS;
-        Builder::new(self, node, Popup { value, options }).size(ControlSize::Medium)
+        Builder::new(self, node, Popup { value, options, plain: None }).size(ControlSize::Medium)
     }
 }
 
@@ -62,6 +64,13 @@ impl<M> Builder<'_, M, Popup<'_>> {
     pub fn toolbar(mut self) -> Self {
         let height = self.ui().theme().layout.capsule_height;
         self.glass(Level::CHROME).bounce().capsule().height(height)
+    }
+
+    /// The iOS row look: no button, the chosen option as grey `role` text and a grey up-down
+    /// chevron (the menu still opens over it).
+    pub fn plain(mut self, role: TextRole) -> Self {
+        self.widget_mut().plain = Some(role);
+        self
     }
 }
 
@@ -83,7 +92,11 @@ impl<M> Widget<M> for Popup<'_> {
         let medium = theme.size(ControlSize::Medium);
         let raised = rgba(theme.theme.colors.segment_selection);
         let contact = theme.theme.controls.switch.contact_shadow;
-        let glyph = theme.text_style(TextRole::Footnote).size;
+        let glyph = if self.plain.is_some() {
+            theme.theme.controls.form.chevron_size
+        } else {
+            theme.text_style(TextRole::Footnote).size
+        };
         let toolbar = ui.node(node).glass.is_some();
         let height = ui.style_mut(node).size.height.into_option().unwrap_or(medium.height);
         let radius = match ui.node(node).corner {
@@ -91,15 +104,14 @@ impl<M> Widget<M> for Popup<'_> {
             Corner::Square => medium.radius,
             _ => 0.5 * height,
         };
-        let pad = 0.5 * radius + 0.5 * (height - body.leading).max(0.0);
-        let gap = 0.5 * pad;
+        let plain = self.plain;
+        let role = plain.unwrap_or(TextRole::Body);
+        let pad = if plain.is_some() { 0.0 } else { 0.5 * radius + 0.5 * (height - body.leading).max(0.0) };
+        let gap = if plain.is_some() { 0.5 * glyph } else { 0.5 * pad };
 
         // As wide as the widest option, so choosing never moves anything.
-        let widest = self
-            .options
-            .iter()
-            .map(|o| ui.measure_text(o, TextRole::Body, false, None)[0])
-            .fold(0.0f32, f32::max);
+        let widest =
+            self.options.iter().map(|o| ui.measure_text(o, role, false, None)[0]).fold(0.0f32, f32::max);
         let style = ui.style_mut(node);
         if style.size.width.is_auto() {
             style.size.width = Dimension::length(pad + widest + gap + glyph + pad);
@@ -159,6 +171,8 @@ impl<M> Widget<M> for Popup<'_> {
         let state = interaction(ui, node);
         if toolbar {
             glass_feedback(ui, node, state);
+        } else if plain.is_some() {
+            let _ = state;
         } else {
             let color = Ink::Rgba([0.0, 0.0, 0.0, contact.opacity]);
             ui.paint(node, PaintOp::Shadow { offset_y: contact.offset_y, blur: contact.blur, color });
@@ -175,10 +189,10 @@ impl<M> Widget<M> for Popup<'_> {
                 label,
                 Label {
                     text: range,
-                    role: TextRole::Body,
-                    color: ColorRole::Label,
+                    role,
+                    color: if plain.is_some() { ColorRole::SecondaryLabel } else { ColorRole::Label },
                     emphasized: false,
-                    align: TextAlign::Start,
+                    align: if plain.is_some() { TextAlign::End } else { TextAlign::Start },
                 },
             );
             let chevron = ui.add_node(&"chevron");
@@ -186,7 +200,7 @@ impl<M> Widget<M> for Popup<'_> {
             style.size = taffy::Size::from_lengths(glyph, glyph);
             style.flex_shrink = 0.0;
             let icon = if toolbar { Icon::CaretDown } else { Icon::CaretUpDown };
-            let color = ColorRole::Label.into();
+            let color = if plain.is_some() { ColorRole::TertiaryLabel } else { ColorRole::Label }.into();
             ui.paint(chevron, PaintOp::Icon { icon, weight: Weight::Bold, size: glyph, color });
         });
 

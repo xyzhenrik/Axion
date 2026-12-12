@@ -1,7 +1,7 @@
 //! Passwords, like Apple's Passwords app: one large modal panel centred in the browser window
 //! (built in its kit by `browser/screens/passwords.rs`, sized like Settings) with three columns.
 //! The window behind dims; the round glass X in the panel's top left corner or Esc closes it
-//! (Esc first ends an edit).
+//! (Esc first ends an edit; a click outside the panel drops the edit and closes).
 //!
 //! - **Sidebar:** a rounded column with the close button, the sidebar toggle and a grid of
 //!   category tiles with counts: All, Cards, Notes, Addresses (the vault's kinds) and Security
@@ -485,14 +485,21 @@ impl PasswordsPanel {
         // What the panel's bindings write, apart from what other screens' did.
         let before = ui.take_changed();
         let mut open = true;
-        ui.modal_panel(PANEL, &mut open, frame, settings.radius, |ui| screen(ui, state, &model, config));
+        let outside = ui.modal_panel_with(PANEL, &mut open, frame, settings.radius, true, |ui| {
+            screen(ui, state, &model, config)
+        });
         self.wrote |= ui.take_changed();
         if before {
             ui.mark_changed();
         }
         if !open {
-            // Esc: it ends an edit first.
-            ui.send(if state.draft.is_some() { Msg::CancelEdit } else { Msg::Close });
+            // Esc: it ends an edit first. A press outside drops the edit and closes.
+            if state.draft.is_some() {
+                ui.send(Msg::CancelEdit);
+            }
+            if outside || state.draft.is_none() {
+                ui.send(Msg::Close);
+            }
         }
     }
 

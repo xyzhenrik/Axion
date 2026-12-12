@@ -3202,6 +3202,11 @@ impl Browser {
             return false;
         }
         let size = self.view_size();
+        self.tabs.ungrouped_collapsed = self
+            .store
+            .as_ref()
+            .and_then(|s| s.meta(UNGROUPED_FOLDED_META).ok().flatten())
+            .is_some_and(|v| v == "1");
         let saved_groups = self.store.as_ref().and_then(|s| s.session_groups().ok()).unwrap_or_default();
         // Each group is a tab set of its own; the window shows the set of the active tab.
         self.restore_groups(saved_groups);
@@ -3284,9 +3289,12 @@ impl Browser {
         let normal = if self.private_mode { &self.parked } else { &self.tabs };
         let (tabs, active) = Self::session_tabs(normal);
         let groups = Self::session_groups(normal);
+        let folded = normal.ungrouped_collapsed.then_some("1");
         if let Some(store) = &mut self.store
-            && let Err(e) =
-                store.save_session(&tabs, active).and_then(|()| store.save_session_groups(&groups))
+            && let Err(e) = store
+                .save_session(&tabs, active)
+                .and_then(|()| store.save_session_groups(&groups))
+                .and_then(|()| store.set_meta(UNGROUPED_FOLDED_META, folded))
         {
             tracing::warn!("saving the session failed: {e}");
         }
@@ -7489,6 +7497,23 @@ impl Browser {
                         self.scroll_sidebar_by(dy);
                     }
                 }
+                // Capture aid: a real left click on the window at "press:X:Y" (logical px).
+                press if press.starts_with("press:") => {
+                    let mut parts = press.split(':').skip(1).filter_map(|n| n.parse::<f32>().ok());
+                    if let (Some(x), Some(y)) = (parts.next(), parts.next()) {
+                        self.pointer_moved(Vec2::new(x, y));
+                        for state in [ElementState::Pressed, ElementState::Released] {
+                            self.mouse_button(state, winit::event::MouseButton::Left);
+                        }
+                    }
+                }
+                // Capture aid: scroll Settings' pane by "settings-scroll:DY" (negative: down).
+                scroll if scroll.starts_with("settings-scroll:") => {
+                    if let Ok(dy) = scroll["settings-scroll:".len()..].parse::<f32>() {
+                        self.kit.pointer_moved(Vec2::new(800.0, 500.0), true);
+                        self.kit.scroll(Some(Vec2::new(0.0, -dy)));
+                    }
+                }
                 // Capture aid: search Settings for "settings-search:TEXT".
                 query if query.starts_with("settings-search:") => {
                     self.settings.search_for(&query["settings-search:".len()..]);
@@ -7791,8 +7816,13 @@ impl Browser {
                 }
                 // Capture aid: open Settings on a pane ("settings:tabs", see `PaneId::key`) or
                 // one of its sub-pages ("settings:advanced/network").
+                // "settings:general@300" scrolls the pane by 300 pt once it is laid out.
                 pane if pane.starts_with("settings:") => {
                     let place = &pane["settings:".len()..];
+                    let (place, scroll) = place.split_once('@').unwrap_or((place, ""));
+                    if let Ok(by) = scroll.parse::<f32>() {
+                        self.settings.scroll_later(by);
+                    }
                     let (pane, page) = place.split_once('/').unwrap_or((place, ""));
                     if let Some(pane) = PaneId::from_key(pane) {
                         let page = crate::settings::schema::get(pane).page(page).map(|p| p.key);
@@ -8008,6 +8038,23 @@ impl Browser {
                         self.move_tab_to_set(last, Some(id));
                     }
                     self.tabs_changed = true;
+                }
+                // Capture aid: "fold:I" folds or unfolds the Ith set's tabs in the sidebar (0 the tabs
+                // outside every group), "fold-private" the private set's.
+                fold if fold.starts_with("fold:") => {
+                    let i: usize = fold["fold:".len()..].parse().unwrap_or(0);
+                    let which = match i.checked_sub(1).and_then(|i| self.group(false).groups().get(i)) {
+                        Some(g) => crate::browser::screens::sidebar::Fold::Group(g.id),
+                        None => crate::browser::screens::sidebar::Fold::Normal,
+                    };
+                    self.toggle_fold(which);
+                }
+                "fold-private" => self.toggle_fold(crate::browser::screens::sidebar::Fold::Private),
+                // Capture aid: Settings on Websites with this text in its search field.
+                search if search.starts_with("websites-search:") => {
+                    self.settings.set_site_search(&search["websites-search:".len()..]);
+                    self.settings.select_page(PaneId::Websites, None);
+                    self.open_settings();
                 }
                 set if set.starts_with("show-set:") => {
                     let i: usize = set["show-set:".len()..].parse().unwrap_or(0);
@@ -9017,6 +9064,9 @@ fn bridge_secret() -> String {
 }
 
 /// Milliseconds since `started` (frame timings).
+/// The meta key of the fold of "N Tabs" (the tabs outside every group) in the sidebar.
+const UNGROUPED_FOLDED_META: &str = "sidebar.ungrouped_folded";
+
 fn ms_since(started: Instant) -> f32 {
     started.elapsed().as_secs_f32() * 1000.0
 }

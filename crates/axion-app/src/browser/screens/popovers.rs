@@ -173,14 +173,18 @@ pub(crate) enum Msg {
 }
 
 /// The toolbar paths a button named `name` may have (in a capsule, in the address field,
-/// alone), in the order they are looked up.
-pub(crate) fn button_paths(name: &str) -> [String; 4] {
-    [
-        format!("toolbar/content/{name}"),
-        format!("toolbar/content/actions/{name}"),
-        format!("toolbar/content/address/{name}"),
-        format!("toolbar/content/nav/{name}"),
-    ]
+/// alone), in the order they are looked up: alone, in the address field, in each pill the
+/// toolbar built last (`toolbar::built_pills`), in the default pills.
+pub(crate) fn button_paths(name: &str) -> Vec<String> {
+    let mut paths = vec![format!("toolbar/content/{name}"), format!("toolbar/content/address/{name}")];
+    let mut pills = super::toolbar::built_pills();
+    for fallback in ["actions", "nav", "side"] {
+        if !pills.iter().any(|p| p == fallback) {
+            pills.push(fallback.to_owned());
+        }
+    }
+    paths.extend(pills.into_iter().map(|pill| format!("toolbar/content/{pill}/{name}")));
+    paths
 }
 
 /// The key path of the widget `kind` hangs from: its button where the toolbar built it last,
@@ -193,7 +197,7 @@ pub(crate) fn anchor_path(b: &Browser, kind: Kind, info_from: Kind) -> Option<St
         ui.key_path(key).is_some() && ui.rect_of(key).is_some_and(|r| r.w > 0.0)
     };
     let name = kind.button(info_from)?;
-    let mut paths: Vec<String> = button_paths(name).into();
+    let mut paths = button_paths(name);
     if matches!(kind, Kind::Extensions | Kind::TabGroups) {
         paths.push("toolbar/content/overflow".into());
     }

@@ -11,7 +11,7 @@ use axion_i18n::{tr, tr_fmt, tr_mark, tr_n};
 use axion_kit::controls::picker::{Hue, Picture};
 use axion_kit::{Align, Icon, TextRole, Ui};
 
-use super::schema::{Ctx, Pane, PaneId, bind, custom, pictures, popup, section, switch};
+use super::schema::{Ctx, Pane, PaneId, bind, custom, pictures, popup, row_link, section, switch};
 use super::site_settings::{DETAIL, shield_name};
 use super::{Msg, Outcome};
 
@@ -26,7 +26,6 @@ pub fn pane() -> Pane {
         tr_mark("Privacy & Shields"),
         Icon::Hand,
         Hue::Blue,
-        tr_mark("Shields, tracking, cookies and your browsing data."),
         vec![
             section(
                 "shields",
@@ -45,25 +44,21 @@ pub fn pane() -> Pane {
                             ),
                         ],
                     )
-                    .help(tr_mark("Blocks ads and trackers on every site without a level of its own."))
                     .words("adblock ads trackers werbung blocker level"),
                 ],
             )
-            .note(tr_mark("Change the level for one site in the Shields popover in the toolbar.")),
+            .note(tr_mark("Change a site's level in the Shields popover.")),
             section(
                 "tracking",
                 tr_mark("Tracking"),
                 vec![
                     switch(tr_mark("Block pop-ups"), bind!(shields.block_popups))
-                        .help(tr_mark("Windows a page opens without a click."))
                         .words("popup popups fenster"),
                     switch(tr_mark("Remove tracking from links"), bind!(shields.strip_tracking_parameters))
                         .words("fbclid gclid utm parameters"),
                     switch(tr_mark("Block third-party cookies"), bind!(shields.block_third_party_cookies))
-                        .help(tr_mark("Sign-in services keep their cookies."))
                         .words("cross-site tracking cookies drittanbieter"),
                     switch(tr_mark("Ask sites not to sell or share my data"), bind!(security.send_gpc))
-                        .help(tr_mark("Sends Global Privacy Control with every request."))
                         .words("gpc global privacy control do not track dnt"),
                     popup(
                         tr_mark("HTTPS"),
@@ -74,7 +69,6 @@ pub fn pane() -> Pane {
                             (HttpsMode::Only, tr_mark("Upgrade and Warn")),
                         ],
                     )
-                    .help(tr_mark("Loads sites over a secure connection when they have one."))
                     .words("https first only secure http verschlüsselt"),
                 ],
             ),
@@ -88,11 +82,11 @@ pub fn pane() -> Pane {
                 tr_mark("Filter Lists"),
                 vec![
                     custom("filter-lists", "", filter_lists).words("adblock easylist ublock filter lists"),
-                    custom("update-lists", tr_mark("Lists are refreshed in the background."), update_lists)
+                    custom("update-lists", tr_mark("Update Now"), update_lists)
+                        .rows()
                         .words("update filter lists"),
                 ],
-            )
-            .note(tr_mark("Lists in Adblock Plus or uBlock Origin syntax.")),
+            ),
             section(
                 "data",
                 tr_mark("Cookies and Website Data"),
@@ -102,9 +96,11 @@ pub fn pane() -> Pane {
                         bind!(data.clear_cookies_on_quit),
                     )
                     .words("delete cookies quit beenden"),
-                    custom("website-data", tr_mark("Website data"), website_data)
+                    custom("website-data", tr_mark("Website Data"), website_data)
+                        .rows()
                         .words("cookies storage manage sites daten"),
-                    custom("clear-data", tr_mark("Browsing data"), clear_data)
+                    custom("clear-data", tr_mark("Clear Browsing Data…"), clear_data)
+                        .rows()
                         .words("clear history cache delete verlauf löschen browsing data"),
                 ],
             ),
@@ -113,14 +109,10 @@ pub fn pane() -> Pane {
                 tr_mark("Private Browsing"),
                 vec![
                     switch(tr_mark("Lock private tabs"), bind!(privacy.lock_private_tabs))
-                        .help(tr_mark("Private tabs ask for the account password once per session."))
                         .words("private incognito password sperren"),
-                    custom(
-                        "lock-needs-password",
-                        tr_mark("Locking needs an account password."),
-                        set_password,
-                    )
-                    .when(|c, data| c.privacy.lock_private_tabs && !data.account.has_password),
+                    custom("lock-needs-password", tr_mark("Set Account Password…"), set_password)
+                        .rows()
+                        .when(|c, data| c.privacy.lock_private_tabs && !data.account.has_password),
                 ],
             ),
             section(
@@ -128,13 +120,13 @@ pub fn pane() -> Pane {
                 tr_mark("Extensions"),
                 vec![
                     switch(tr_mark("Allow extensions"), bind!(extensions.enabled))
-                        .help(tr_mark("Applies after a restart."))
                         .words("addons erweiterungen plugins"),
                     switch(tr_mark("Install from the Chrome Web Store"), bind!(extensions.web_store))
                         .when(|c, _| c.extensions.enabled)
                         .words("chrome web store install"),
                 ],
-            ),
+            )
+            .note(tr_mark("Turning extensions on or off applies after a restart.")),
         ],
     )
 }
@@ -194,11 +186,7 @@ fn exceptions(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
         return;
     }
     for (host, level) in sites {
-        let mut open = false;
-        ui.form_row(("site", key_of(&host)), &host, |ui| {
-            ui.label(shield_name(level)).secondary();
-            open = ui.button("details").label(tr("Details…")).clicked();
-        });
+        let open = ui.form_nav_row(("site", key_of(&host)), &host, Some(shield_name(level))).clicked();
         if open {
             ctx.drafts.insert(DETAIL, host);
             ui.send(Msg::Select(PaneId::Websites));
@@ -231,7 +219,7 @@ fn filter_lists(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
         let host = crate::url::display_host(list);
         let name = if host.is_empty() { list.as_str() } else { host.as_str() };
         ui.form_row(("list", key_of(list)), name, |ui| {
-            if ui.button("remove").label(tr("Remove")).clicked() {
+            if row_link(ui, "remove", tr("Remove")) {
                 remove = Some(i);
             }
         })
@@ -248,7 +236,7 @@ fn filter_lists(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
             .placeholder("https://")
             .width(field_width)
             .on_submit(Msg::Submit(LIST_DRAFT));
-        add = ui.button("add").label(tr("Add")).clicked();
+        add = row_link(ui, "add", tr("Add"));
     });
     if add || ctx.submitted == Some(LIST_DRAFT) {
         let text = ctx.drafts.remove(LIST_DRAFT).unwrap_or_default();
@@ -282,12 +270,13 @@ fn shorten(text: &str, width: f32) -> String {
 }
 
 fn update_lists(ui: &mut Ui<Msg>, _ctx: &mut Ctx<'_>) {
-    ui.button("update").label(tr("Update Now")).on_click(Msg::Run(Outcome::UpdateFilterLists));
+    ui.form_action_row("update-lists", tr("Update Now")).on_click(Msg::Run(Outcome::UpdateFilterLists));
 }
 
 /// The account has no password yet: the way to set one.
 fn set_password(ui: &mut Ui<Msg>, _ctx: &mut Ctx<'_>) {
-    ui.button("account").label(tr("Set Password…")).on_click(Msg::Select(PaneId::Account));
+    ui.form_action_row("lock-needs-password", tr("Set Account Password…"))
+        .on_click(Msg::Select(PaneId::Account));
 }
 
 // ---- Website data ----
@@ -295,12 +284,11 @@ fn set_password(ui: &mut Ui<Msg>, _ctx: &mut Ctx<'_>) {
 /// "N websites store cookies" and Manage…, which opens the list of sites as a sheet.
 fn website_data(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let summary = match &ctx.data.site_data {
-        None => tr("Looking for websites with data…").to_owned(),
-        Some(sites) if sites.is_empty() => tr("No websites store data").to_owned(),
-        Some(sites) => tr_n("{n} website stores data", "{n} websites store data", sites.len()),
+        None => tr("Checking…").to_owned(),
+        Some(sites) if sites.is_empty() => tr("None").to_owned(),
+        Some(sites) => tr_n("{n} website", "{n} websites", sites.len()),
     };
-    ui.label(&summary).secondary().shrink(1.0);
-    if ui.button("manage").label(tr("Manage…")).clicked() {
+    if ui.form_nav_row("website-data", tr("Website Data"), Some(&summary)).clicked() {
         open_sheet(ui, ctx, DATA_SHEET, String::new());
     }
     draft_sheet(ui, ctx, DATA_SHEET, website_data_sheet);
@@ -344,7 +332,7 @@ fn website_data_sheet(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) -> bool {
 // ---- Clear Browsing Data ----
 
 fn clear_data(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
-    if ui.button("clear").label(tr("Clear Browsing Data…")).clicked() {
+    if ui.form_action_row("clear-data", tr("Clear Browsing Data…")).clicked() {
         open_sheet(ui, ctx, CLEAR_SHEET, String::new());
     }
     draft_sheet(ui, ctx, CLEAR_SHEET, clear_sheet);

@@ -6,7 +6,7 @@ use axion_i18n::{tr, tr_mark};
 use axion_kit::Ui;
 
 use super::advanced::LANGUAGES_PAGE;
-use super::schema::{Ctx, Section, bind, custom, section, switch};
+use super::schema::{Ctx, Section, bind, custom, row_link, section, switch};
 use super::{Msg, Outcome, PrefsRequest};
 
 /// Languages the page offers (tag, name in that language).
@@ -229,10 +229,10 @@ fn entry_rows(
     let (mut up, mut remove) = (None, None);
     for (i, entry) in list.iter().enumerate() {
         ui.form_row((key, i), &label(entry), |ui| {
-            if reorder && i > 0 && ui.button("up").label(tr("Move Up")).clicked() {
+            if reorder && i > 0 && row_link(ui, "up", tr("Move Up")) {
                 up = Some(i);
             }
-            if ui.button("remove").label(tr("Remove")).clicked() {
+            if row_link(ui, "remove", tr("Remove")) {
                 remove = Some(i);
             }
         });
@@ -259,7 +259,7 @@ fn add_row(
     let mut add = false;
     ui.form_row("add", title, |ui| {
         ui.popup("popup", &mut i, options);
-        add = ui.button("add").label(tr("Add")).clicked();
+        add = row_link(ui, "add", tr("Add"));
     });
     ctx.drafts.insert(pick, i.to_string());
     add.then_some(i)
@@ -327,7 +327,7 @@ fn words(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let mut add = false;
     ui.form_row("add", tr("Add a word"), |ui| {
         ui.text_field("field", draft).width(field_width).on_submit(Msg::Submit(WORD_DRAFT));
-        add = ui.button("add").label(tr("Add")).clicked();
+        add = row_link(ui, "add", tr("Add"));
     });
     if (add || ctx.submitted == Some(WORD_DRAFT)) && valid_word(draft.trim()) {
         let word = draft.trim().to_owned();

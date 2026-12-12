@@ -763,8 +763,6 @@
 "Axion could not be made the default browser: {reason}" = "Impossibile impostare Axion come browser predefinito: {reason}"
 "Blocked" = "Bloccato"
 "Bookmark page" = "Aggiungi ai segnalibri"
-"Change…" = "Cambia…"
-"Checking which browser is the default…" = "Verifica del browser predefinito…"
 "Close tab" = "Chiudi scheda"
 "Command palette" = "Tavolozza dei comandi"
 "Default browser" = "Browser predefinito"
@@ -799,7 +797,6 @@
 "Navigation" = "Navigazione"
 "New tab" = "Nuova scheda"
 "Next tab" = "Scheda successiva"
-"No default browser is set. Links open in whatever the system picks." = "Nessun browser predefinito impostato. I link si aprono nell’app scelta dal sistema."
 "No shortcuts match." = "Nessuna scorciatoia corrisponde."
 "Open passwords" = "Apri password"
 "Open playlist" = "Apri playlist"
@@ -821,14 +818,12 @@
 "Search tabs" = "Cerca schede"
 "Select last tab" = "Seleziona ultima scheda"
 "Select tab" = "Seleziona scheda"
-"Setting Axion as the default browser…" = "Impostazione di Axion come browser predefinito…"
 "Show Welcome Tour" = "Mostra introduzione"
 "Show bookmarks" = "Mostra segnalibri"
 "Show history" = "Mostra cronologia"
 "Standard" = "Standard"
 "Suggest making Axion the default browser" = "Suggerisci di impostare Axion come browser predefinito"
 "Tab overview" = "Panoramica schede"
-"This system cannot say which browser is the default (xdg-settings is missing)." = "Questo sistema non sa dire quale browser è predefinito (manca xdg-settings)."
 "Toggle fullscreen" = "Attiva/disattiva schermo intero"
 "Toggle network connection" = "Attiva/disattiva connessione di rete"
 "Toggle reader view" = "Attiva/disattiva Vista Lettura"
@@ -839,7 +834,6 @@
 "View source" = "Mostra sorgente"
 "Welcome tour" = "Introduzione"
 "When Axion Quits" = "Alla chiusura di Axion"
-"Your default browser is {name}. Links from other apps open there." = "Il tuo browser predefinito è {name}. I link di altre app si aprono lì."
 "Zoom in" = "Ingrandisci"
 "Zoom out" = "Riduci"
 "Zoom reset" = "Ripristina zoom"
@@ -1050,7 +1044,6 @@
 "Remove from Start Page" = "Rimuovi dalla pagina iniziale"
 "Reset to Default" = "Ripristina predefinito"
 "Resume" = "Riprendi"
-"Show Hidden Buttons" = "Mostra pulsanti nascosti"
 "Turn Off" = "Disattiva"
 "Turn On" = "Attiva"
 "Turn On or Off for This Site" = "Attiva o disattiva per questo sito"
@@ -1075,10 +1068,6 @@
 
 # crates/axion-app/src/browser.rs
 "Restart" = "Riavvia"
-
-# crates/axion-app/src/settings.rs
-"Languages Axion has no translation for yet show English." = "Le lingue che Axion non traduce ancora vengono mostrate in inglese."
-"Restart to switch language." = "Riavvia per cambiare lingua."
 
 # crates/axion-app/src/settings.rs
 "Close window" = "Chiudi finestra"

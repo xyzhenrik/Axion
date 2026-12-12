@@ -7,9 +7,11 @@
 //!   Safari's: "N Tabs" (the tabs outside every group) and, under "Tab Groups", each group
 //!   (decision 4: a set of its own), with the plain tab-group glyph. The shown group's row is
 //!   in the accent colour on a faint accent wash. A group's tabs are listed under its row,
-//!   indented, while it is unfolded (the shown group is, by default; a chevron on hover folds
-//!   and unfolds it, remembered per group in the session); a click on another set's row shows
-//!   that set and unfolds it. Under "Saved": Bookmarks, Reading List,
+//!   indented, while it is unfolded. Every set row ("N Tabs", each group and Private) has a
+//!   chevron at its right end that folds and unfolds its list (shown on hover, and always while
+//!   folded, like Safari's); the fold is remembered per set (a group's in the session, "N Tabs"
+//!   in the meta table). A click on a row shows that set and unfolds it; a click on the shown
+//!   set's row does nothing (Private included). Under "Saved": Bookmarks, Reading List,
 //!   History, Playlist, Downloads and Passwords (decision 5). Private browsing has its own
 //!   window; a window that still holds private tabs lists them as one more set.
 //! - **Account** (`KitSlot::SidebarAccount`): avatar and name; opens the account menu.
@@ -44,13 +46,16 @@ const ACCOUNT_ROW: &str = "sidebar-account/row-0";
 pub(crate) enum Msg {
     /// Shows a tab set: `None` the tabs outside every group, else a group's.
     ShowSet(Option<u32>),
-    /// Shows the window's private tabs (or the normal ones again).
+    /// Shows the window's private tabs; a no-op while they are shown (the normal set's or a
+    /// group's row leaves them).
     TogglePrivate,
+    /// A private tab of the set that is not shown: enters private browsing with it selected.
+    SelectPrivateTab(ViewId),
     SelectTab(ViewId),
     /// A tab of a set that is not shown: shows the set with that tab selected.
     SelectTabIn(Option<u32>, ViewId),
-    /// Folds or unfolds a group's tabs.
-    ToggleFold(u32),
+    /// Folds or unfolds a set's tabs.
+    ToggleFold(Fold),
     CloseTab(ViewId),
     MuteTab(ViewId),
     /// A right click on a tab's row (its rectangle, logical px).
@@ -60,6 +65,16 @@ pub(crate) enum Msg {
     NewGroup,
     /// One of the Saved rows, the account row: what the old chrome's button did.
     Entry(ChromeAction),
+}
+
+/// A tab set whose list can be folded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fold {
+    /// "N Tabs": the tabs outside every group.
+    Normal,
+    Group(u32),
+    /// The window's private tabs.
+    Private,
 }
 
 /// A tab set's row.
@@ -84,6 +99,8 @@ pub(crate) struct SetRow {
 pub(crate) struct TabRow {
     /// The set the tab is in.
     pub set: Option<u32>,
+    /// A private tab.
+    pub private: bool,
     /// The tab is of the shown set (it can be closed and muted from here).
     pub live: bool,
     pub view: ViewId,
@@ -124,6 +141,10 @@ pub(crate) struct State {
     pub sets: Vec<SetRow>,
     /// The window's private tabs as a set of their own (`Some(count)`), while it has some.
     pub private_set: Option<usize>,
+    /// The private set's tabs are listed under its row (it is not folded).
+    pub private_expanded: bool,
+    /// The private tabs (listed while `private_expanded`; not while they are locked away).
+    pub private_tabs: Vec<TabRow>,
     /// Private tabs are shown.
     pub private_shown: bool,
     /// Private tabs are locked away (their titles are not listed).
@@ -167,6 +188,7 @@ pub(crate) fn state(b: &Browser) -> State {
                 .collect::<Vec<_>>()
         };
         let none_current = !private_shown && shown.is_none();
+        let none_expanded = !normal.ungrouped_collapsed;
         s.sets.push(SetRow {
             id: None,
             name: tr_n("{n} Tab", "{n} Tabs", count(None)),
@@ -174,8 +196,8 @@ pub(crate) fn state(b: &Browser) -> State {
             icon: Icon::TabOverview,
             count: count(None),
             current: none_current,
-            expanded: none_current,
-            tabs: if none_current { rows(None, true) } else { Vec::new() },
+            expanded: none_expanded,
+            tabs: if none_expanded { rows(None, none_current) } else { Vec::new() },
         });
         for g in normal.groups() {
             let current = shown == Some(g.id);
@@ -192,6 +214,18 @@ pub(crate) fn state(b: &Browser) -> State {
             });
         }
         s.private_set = (!private.is_empty() || private_shown).then_some(private.len());
+    }
+    s.private_expanded = !private.ungrouped_collapsed;
+    if s.private_expanded && !private_locked {
+        s.private_tabs = private
+            .all()
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let active = private_shown && i == private.active_index() && !playlist;
+                TabRow { private: true, ..tab_row_of(b, t, None, private_shown, active) }
+            })
+            .collect();
     }
     let shown_tabs = if private_shown { private } else { normal };
     if !(private_shown && private_locked) {
@@ -222,6 +256,7 @@ pub(crate) fn state(b: &Browser) -> State {
 fn tab_row_of(b: &Browser, t: &crate::tabs::Tab, set: Option<u32>, live: bool, active: bool) -> TabRow {
     TabRow {
         set,
+        private: false,
         live,
         view: t.view,
         title: t.label(),
@@ -339,14 +374,20 @@ fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
             let spec = SetSpec::new(name)
                 .lead(Lead::Glyph(Icon::Hand, hues.purple))
                 .count(Some(s.tabs.len()))
-                .current(true);
+                .current(true)
+                .fold(Some((Fold::Private, s.private_expanded)));
             set_row(ui, ("private", 0), spec, width);
-            tabs(ui, &s.tabs);
+            if s.private_expanded {
+                tabs(ui, &s.tabs);
+            }
         });
     } else {
         ui.sidebar_section("tabs", |ui| {
             if let Some(set) = s.sets.first() {
-                let spec = SetSpec::new(&set.name).lead(Lead::Tinted(set.icon)).current(set.current);
+                let spec = SetSpec::new(&set.name)
+                    .lead(Lead::Tinted(set.icon))
+                    .current(set.current)
+                    .fold(Some((Fold::Normal, set.expanded)));
                 let r = set_row(ui, ("set", 0), spec, width);
                 set_clicks(ui, r, None);
                 if set.expanded {
@@ -362,7 +403,7 @@ fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
                     let spec = SetSpec::new(&set.name)
                         .lead(Lead::Tinted(set.icon))
                         .current(set.current)
-                        .fold(set.id.map(|id| (id, set.expanded)));
+                        .fold(Some((set.id.map_or(Fold::Normal, Fold::Group), set.expanded)));
                     let r = set_row(ui, key, spec, width);
                     set_clicks(ui, r, set.id);
                     if set.expanded {
@@ -374,13 +415,14 @@ fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
                     let spec = SetSpec::new(name)
                         .lead(Lead::Glyph(Icon::Hand, hues.purple))
                         .count(Some(count))
-                        .current(s.private_shown);
+                        .current(s.private_shown)
+                        .fold(Some((Fold::Private, s.private_expanded)));
                     let r = set_row(ui, ("private", 0), spec, width);
                     if r.clicked() {
                         ui.send(ScreenMsg::Sidebar(Msg::TogglePrivate));
                     }
-                    if s.private_shown {
-                        tabs(ui, &s.tabs);
+                    if s.private_expanded {
+                        tabs(ui, &s.private_tabs);
                     }
                 }
             })
@@ -444,8 +486,9 @@ struct SetSpec<'a> {
     count: Option<usize>,
     /// The shown set: accent glyph and text on a faint accent wash.
     current: bool,
-    /// A group's id and whether it is unfolded: a chevron on hover folds or unfolds it.
-    fold: Option<(u32, bool)>,
+    /// The set and whether it is unfolded: a chevron folds or unfolds it (on hover, and always
+    /// while folded, like Safari's).
+    fold: Option<(Fold, bool)>,
 }
 
 impl<'a> SetSpec<'a> {
@@ -468,7 +511,7 @@ impl<'a> SetSpec<'a> {
         self
     }
 
-    fn fold(mut self, fold: Option<(u32, bool)>) -> Self {
+    fn fold(mut self, fold: Option<(Fold, bool)>) -> Self {
         self.fold = fold;
         self
     }
@@ -484,7 +527,7 @@ fn set_row(
 ) -> axion_kit::Response {
     let id = ui.parent_key().child(&key);
     let hovered = ui.state(id).is_some_and(|st| st.is_hovered());
-    let fold = set.fold.filter(|_| hovered);
+    let fold = set.fold.filter(|&(_, open)| hovered || !open);
     let badge = set.count.map(|n| n.to_string());
     let room = label_room(ui, width, 0.0, usize::from(fold.is_some()), badge.as_deref());
     let cut = ui.measure_text(set.name, TextRole::Chrome, set.current, None)[0] > room;
@@ -500,13 +543,13 @@ fn set_row(
         room: Some(room),
     };
     row_with(ui, key, spec, None, |ui| {
-        if let Some((group, open)) = fold {
+        if let Some((which, open)) = fold {
             let (icon, tip) = if open {
                 (Icon::ChevronDown, tr("Hide Tabs"))
             } else {
                 (Icon::ChevronRight, tr("Show Tabs"))
             };
-            glyph_button(ui, "fold", icon, tip, Msg::ToggleFold(group));
+            glyph_button(ui, "fold", icon, tip, Msg::ToggleFold(which));
         }
     })
 }
@@ -587,7 +630,11 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, audio: bool, width: f32) {
     let close = (hovered && tab.live).then_some(Msg::CloseTab(view));
     let r = row_with(ui, key, spec, close, trailing);
     if r.clicked() {
-        let msg = if tab.live { Msg::SelectTab(view) } else { Msg::SelectTabIn(tab.set, view) };
+        let msg = match (tab.live, tab.private) {
+            (true, _) => Msg::SelectTab(view),
+            (false, true) => Msg::SelectPrivateTab(view),
+            (false, false) => Msg::SelectTabIn(tab.set, view),
+        };
         ui.send(ScreenMsg::Sidebar(msg));
     }
     if tab.live && r.context_click().is_some() {
@@ -880,17 +927,19 @@ impl Browser {
     pub(super) fn sidebar_message(&mut self, msg: Msg) {
         match msg {
             Msg::ShowSet(set) => self.show_tab_set(set),
-            Msg::TogglePrivate if self.private_mode => self.show_tab_set(self.tabs.current_set()),
-            Msg::TogglePrivate if self.is_locked() => self.show_unlock_alert(),
+            // Already inside the private set: its row does nothing (another set's row leaves it).
+            Msg::TogglePrivate if self.private_mode => {}
+            Msg::TogglePrivate | Msg::SelectPrivateTab(_) if self.is_locked() => self.show_unlock_alert(),
             Msg::TogglePrivate => self.toggle_private_mode(),
+            Msg::SelectPrivateTab(view) => {
+                if !self.private_mode {
+                    self.toggle_private_mode();
+                }
+                self.show_view(view);
+            }
             Msg::SelectTab(view) => self.show_view(view),
             Msg::SelectTabIn(set, view) => self.show_tab_set_with(set, Some(view)),
-            Msg::ToggleFold(id) => {
-                if let Some(g) = self.group_mut(false).group_mut(id) {
-                    g.collapsed = !g.collapsed;
-                    self.tabs_changed = true;
-                }
-            }
+            Msg::ToggleFold(fold) => self.toggle_fold(fold),
             Msg::CloseTab(view) => self.close_tab_in(self.private_mode, view),
             Msg::MuteTab(view) => {
                 if let Some(muted) = self.tabs.all().iter().find(|t| t.view == view).map(|t| !t.muted) {
@@ -909,6 +958,26 @@ impl Browser {
                 self.handle_ui_events(events);
             }
         }
+    }
+
+    /// Folds or unfolds a set's tab list (kept in the session, the private set's for the window).
+    pub(in crate::browser) fn toggle_fold(&mut self, fold: Fold) {
+        match fold {
+            Fold::Normal => {
+                let tabs = self.group_mut(false);
+                tabs.ungrouped_collapsed = !tabs.ungrouped_collapsed;
+            }
+            Fold::Private => {
+                let tabs = self.group_mut(true);
+                tabs.ungrouped_collapsed = !tabs.ungrouped_collapsed;
+            }
+            Fold::Group(id) => {
+                if let Some(g) = self.group_mut(false).group_mut(id) {
+                    g.collapsed = !g.collapsed;
+                }
+            }
+        }
+        self.tabs_changed = true;
     }
 
     /// After a kit frame: the sidebar's spring moves the old layout (and the pages, as on a
@@ -948,6 +1017,7 @@ mod tests {
     fn tab(view: u64, title: &str, active: bool) -> TabRow {
         TabRow {
             set: None,
+            private: false,
             live: true,
             view: ViewId(view as _),
             title: title.into(),
@@ -1077,6 +1147,34 @@ mod tests {
                 assert_eq!(header.x, set_icon.x, "{case}: section headers over the glyph column");
             }
         }
+    }
+
+    /// Every set row folds: the chevron shows on a folded row without hovering (Safari's) and is
+    /// hidden on an unfolded one until it is hovered; the private row has one too.
+    #[test]
+    fn every_set_row_has_a_fold_chevron_while_folded() {
+        let folds = |ui: &Ui<ScreenMsg>| -> Vec<String> {
+            let mut v: Vec<String> = ui.key_paths().into_iter().filter(|p| p.ends_with("/fold")).collect();
+            v.sort();
+            v
+        };
+        let mut s = state(272.0, 2, 1);
+        s.private_set = Some(2);
+        s.private_expanded = true;
+        assert!(folds(&build(&s, Scheme::Light)).is_empty(), "unfolded rows show no chevron at rest");
+        s.sets[0].expanded = false;
+        s.sets[1].expanded = false;
+        s.private_expanded = false;
+        let ui = build(&s, Scheme::Light);
+        let folds = folds(&ui);
+        assert_eq!(folds.len(), 3, "{folds:?}");
+        assert!(folds.iter().any(|p| p.contains("/private-0/")), "{folds:?}");
+        // The chevron sits at the row's right end.
+        let cell = rect(&ui, "sidebar-body/list/viewport/content/tabs/set-0/cell");
+        let chevron = rect(&ui, folds.iter().find(|p| p.contains("/tabs/set-0/")).expect("normal set's"));
+        assert!(chevron.x > cell.x + cell.w / 2.0 && chevron.x + chevron.w <= cell.x + cell.w);
+        // A folded set lists no tabs.
+        assert!(!ui.key_paths().iter().any(|p| p.contains("/tab-1/")));
     }
 
     /// The window buttons sit where the toolbar has them with the sidebar closed
