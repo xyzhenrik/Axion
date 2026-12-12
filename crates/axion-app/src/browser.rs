@@ -713,6 +713,8 @@ pub struct Browser {
     /// The shown view's resizes, one at a time, and the background tabs' once the window is
     /// still (see `pace_page_resizes`).
     page_pacer: ResizePacer,
+    /// The size the shown page was last asked to take (a relayout that keeps it asks nothing).
+    shown_size: crate::window_resize::SizeMemo,
     paced_view: Option<ViewId>,
     background_resize: Debounce,
     resize_log: Option<(Recorder, Instant)>,
@@ -1368,6 +1370,7 @@ impl Browser {
             pumped_page_frames: 0,
             pending_window_size: None,
             page_pacer: ResizePacer::default(),
+            shown_size: crate::window_resize::SizeMemo::default(),
             paced_view: None,
             background_resize: Debounce::default(),
             resize_log: None,
@@ -1465,8 +1468,12 @@ impl Browser {
         self.chrome.page_rect(&self.config, self.logical_size())
     }
 
+    /// The size pages are given: that of the page rectangle once the tab row has finished
+    /// sliding, so a view is resized once per change and not at every frame of the slide
+    /// (the compositor shows the last frame, clipped, in the sliding rectangle).
     fn view_size(&self) -> ViewSize {
-        ViewSize { logical: self.page_rect().size, scale: self.scale() }
+        let rect = self.chrome.final_page_rect(&self.config, self.logical_size());
+        ViewSize { logical: rect.size, scale: self.scale() }
     }
 
     /// Re-applies the responsive layout and resizes pages when the window or chrome changed.
@@ -1479,7 +1486,9 @@ impl Browser {
         self.update_lock();
         let view_size = self.view_size();
         let shown = self.display_view();
-        if let Some(view) = shown {
+        if let Some(view) = shown
+            && self.shown_size.changed(view, view_size)
+        {
             self.resize_shown_view(view, view_size);
         }
         // The overview shows every tab: they follow at once there. Elsewhere the tabs in the

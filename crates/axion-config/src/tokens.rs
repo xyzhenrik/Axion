@@ -263,6 +263,18 @@ tokens! {
         bounce_click_scale: f32 = 1.08,
         /// The skip buttons' circular arrow turning in the skip direction when tapped.
         skip_turn: SpringToken = SpringToken::new(0.30, 0.0),
+        /// The separate tab bar's strip coming and going: its height (the page follows).
+        tab_bar: SpringToken = SpringToken::new(0.28, 0.0),
+        /// The strip's contents fading and sliding in while it opens.
+        tab_bar_content: SpringToken = SpringToken::new(0.22, 0.0),
+        /// The glass of a newly selected tab fading and scaling in (no travel).
+        tab_select_in: SpringToken = SpringToken::new(0.14, 0.0),
+        /// Seconds of the (linear) fade of the glass leaving the tab that was selected.
+        tab_select_out: f32 = 0.08,
+        /// Scale the selected tab's glass grows from.
+        tab_select_scale_from: f32 = 0.96,
+        /// How far (pt) the strip's contents slide while it opens.
+        tab_bar_slide: f32 = 6.0,
         /// Duration factor of springs under Reduce Motion.
         reduce_duration_scale: f32 = 0.6,
         /// Morphs become cross-fades of this length under Reduce Motion.

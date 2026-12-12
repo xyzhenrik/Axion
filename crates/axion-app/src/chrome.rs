@@ -25,6 +25,8 @@ pub use crate::now_playing::NowPlaying;
 pub use crate::now_playing::{Art, NowPlayingCard};
 
 const TAB_STRIP_GAP: f32 = 8.0;
+/// The row's reveal this close to its target counts as there.
+const STRIP_SETTLE: f32 = 2e-3;
 const PANEL_PROGRESS_HEIGHT: f32 = 4.0;
 /// Extra height of a panel row with a progress bar.
 const PANEL_PROGRESS_ROOM: f32 = 12.0;
@@ -1384,13 +1386,30 @@ impl Chrome {
     /// much of its room. Returns whether that changed (the caller lays out again; pages follow
     /// as on a window resize).
     pub fn set_strip_reveal(&mut self, reveal: f32) -> bool {
-        let reveal = reveal.clamp(0.0, 1.0);
+        let mut reveal = reveal.clamp(0.0, 1.0);
+        // The last sliver lands exactly: the row's height at rest is the layout's value.
+        if (reveal - self.strip_target).abs() < STRIP_SETTLE {
+            reveal = self.strip_target;
+        }
         if (reveal - self.strip_k).abs() < 1e-4 {
             return false;
         }
         self.strip_k = reveal;
         self.layout_changed = true;
         true
+    }
+
+    /// The page's rectangle once the tab row has finished coming or going: what a page view
+    /// is sized to while the row animates, so a view is resized once per change and not once
+    /// per frame (the compositor shows the last frame clipped in the animated [`page_rect`]).
+    pub fn final_page_rect(&self, config: &Config, window: Vec2) -> Frame {
+        self.card_rect(
+            config,
+            window,
+            self.chrome_away(),
+            self.docked_sidebar_width(config),
+            self.strip_target,
+        )
     }
 
     /// Whether the tab row came or went since the last call (the page's rectangle changed).
@@ -2346,6 +2365,69 @@ mod tests {
             chrome.apply_layout(&mut ui, &config, window);
             assert!(bars.iter().all(|&n| shown(&ui, n)), "after the video");
         }
+    }
+
+    /// While the tab row slides in or out the page rectangle follows it frame by frame, but
+    /// the size pages are given (`final_page_rect`) is the final one from the first frame, and
+    /// the last sliver lands exactly on the layout's value.
+    #[test]
+    fn the_page_is_sized_once_while_the_row_slides() {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let favicons = Favicons::new(device, queue, None);
+        let window = Vec2::new(1400.0, 900.0);
+        let tabs_of = |n: u32| {
+            let mut tabs = Tabs::default();
+            for i in 0..n {
+                tabs.insert(crate::tabs::Tab::new(ViewId(i), &format!("https://t{i}.example")), i == 0);
+            }
+            tabs
+        };
+        let mut config = Config::default();
+        config.layout.tab_bar = TabBarStyle::Separate;
+        let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
+        ui.set_viewport(window, 1.0);
+        let mut chrome = Chrome::build(&mut ui, &config);
+        let other = Tabs::default();
+        chrome.apply_layout(&mut ui, &config, window);
+        chrome.sync_tabs(&mut ui, &tabs_of(3), &other, &favicons);
+        chrome.set_strip_reveal(1.0);
+        let with_row = chrome.page_rect(&config, window);
+        assert_eq!(chrome.final_page_rect(&config, window), with_row, "at rest they agree");
+
+        // Down to one tab: the row slides out over twenty frames (an eased curve).
+        chrome.sync_tabs(&mut ui, &tabs_of(1), &other, &favicons);
+        let alone = chrome.final_page_rect(&config, window);
+        assert!(alone.size.y > with_row.size.y, "the final rectangle is the grown one at once");
+        let mut last = with_row.size.y;
+        let mut sized = std::collections::HashSet::new();
+        for step in 0..=20 {
+            let t = step as f32 / 20.0;
+            chrome.set_strip_reveal(1.0 - t * t * (3.0 - 2.0 * t));
+            let (page, fin) = (chrome.page_rect(&config, window), chrome.final_page_rect(&config, window));
+            assert!(
+                page.size.y >= last - 1e-3,
+                "step {step}: the page only grows ({last} to {})",
+                page.size.y
+            );
+            last = page.size.y;
+            sized.insert((fin.size.x.to_bits(), fin.size.y.to_bits()));
+        }
+        assert_eq!(sized.len(), 1, "pages are asked for one size during the slide");
+        assert_eq!(chrome.page_rect(&config, window), alone, "it lands exactly on the layout's value");
+        // And back: monotone the other way, exact again.
+        chrome.sync_tabs(&mut ui, &tabs_of(2), &other, &favicons);
+        let mut last = alone.size.y;
+        for step in 0..=20 {
+            let t = step as f32 / 20.0;
+            chrome.set_strip_reveal(t * t * (3.0 - 2.0 * t));
+            let page = chrome.page_rect(&config, window);
+            assert!(page.size.y <= last + 1e-3, "step {step}: the page only shrinks");
+            last = page.size.y;
+        }
+        assert_eq!(chrome.page_rect(&config, window), with_row);
+        // A reveal within the settle band of its target is the target itself.
+        chrome.set_strip_reveal(0.9995);
+        assert_eq!(chrome.page_rect(&config, window), with_row);
     }
 
     #[test]
