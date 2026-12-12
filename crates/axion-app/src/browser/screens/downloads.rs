@@ -331,17 +331,44 @@ fn entry_row(ui: &mut Ui<ScreenMsg>, e: &Entry, s: &State, wide: bool) {
     });
 }
 
-/// The file kind's glyph (a warning for a failed download).
+/// The file's type icon (dimmed once the file is gone, with a red warning over its corner for a
+/// failed download).
 fn file_glyph(ui: &mut Ui<ScreenMsg>, e: &Entry) {
     let size = ui.theme().theme.controls.downloads.icon_size;
-    let (icon, color) = match e.status {
-        Status::Failed => (Icon::Warning, ColorRole::Destructive),
-        Status::Missing | Status::Cancelled => (e.kind.icon(), ColorRole::TertiaryLabel),
-        _ => (e.kind.icon(), ColorRole::SecondaryLabel),
+    let opacity = match e.status {
+        Status::Failed | Status::Missing | Status::Cancelled => 0.4,
+        _ => 1.0,
     };
+    let badge = (size * 0.5).round();
+    let failed = e.status == Status::Failed;
     let mut b = ui.element("icon").width(size).height(size).shrink(0.0);
     let node = b.node();
-    b.ui().paint(node, PaintOp::Icon { icon, weight: Weight::Regular, size, color: color.into() });
+    b.ui().paint(node, PaintOp::Image { id: e.kind.image_id(), opacity });
+    // The containing block of the badge.
+    b.ui().style_mut(node).position = taffy::Position::Relative;
+    if failed {
+        b = b.children(|ui| {
+            let n = ui.add_auto_node("badge");
+            let s = ui.style_mut(n);
+            s.position = taffy::Position::Absolute;
+            s.inset.right = taffy::LengthPercentageAuto::length(-badge * 0.15);
+            s.inset.bottom = taffy::LengthPercentageAuto::length(-badge * 0.15);
+            s.size = taffy::Size {
+                width: taffy::Dimension::length(badge),
+                height: taffy::Dimension::length(badge),
+            };
+            ui.paint(
+                n,
+                PaintOp::Icon {
+                    icon: Icon::Warning,
+                    weight: Weight::Bold,
+                    size: badge,
+                    color: ColorRole::Destructive.into(),
+                },
+            );
+        });
+    }
+    drop(b);
 }
 
 /// Name, progress and status (or the delete question).
@@ -682,13 +709,46 @@ impl Browser {
             self.downloads.update(info, self.store.as_ref(), &self.config, now, false);
         }
         if let (Some(store), Ok(count)) = (&self.store, count.trim().parse::<i64>()) {
-            let names = ["notes.md", "song.flac", "clip.mp4", "slides.pdf", "logo.svg", "backup.tar.gz"];
+            let names = [
+                "slides.pdf",
+                "song.flac",
+                "clip.mp4",
+                "backup.tar.gz",
+                "report.docx",
+                "photo.jpg",
+                "budget.xlsx",
+                "notes.md",
+                "talk.pptx",
+                "installer.AppImage",
+                "Inter.ttf",
+                "novel.epub",
+                "logo.svg",
+                "config.toml",
+                "data.json",
+                "app-release.apk",
+                "linux.pkg.tar.zst",
+                "movie.torrent",
+                "setup.exe",
+                "unknown.xyz",
+            ];
+            // The files exist (empty) under the profile, so the rows read "Done"; every ninth
+            // is left out to show a moved file.
+            let dir = std::env::var_os("AXION_PROFILE_DIR").map(|d| PathBuf::from(d).join("seed-downloads"));
+            if let Some(dir) = &dir {
+                let _ = std::fs::create_dir_all(dir);
+            }
             for i in 0..count {
-                let name = format!("{i}-{}", names[i as usize % names.len()]);
+                let base = names[i as usize % names.len()];
+                let name = if (i as usize) < names.len() { base.to_owned() } else { format!("{i}-{base}") };
+                let path =
+                    dir.as_ref().map_or_else(|| PathBuf::from("/nonexistent"), PathBuf::clone).join(&name);
+                if i % 9 != 5 && i % 7 != 3 {
+                    let _ = std::fs::write(&path, b"");
+                }
                 let record = axion_store::StoredDownload {
                     id: 0,
                     url: format!("https://files.example.org/{name}"),
-                    path: format!("/nonexistent/{name}"),
+                    path: path.to_string_lossy().into_owned(),
                     file_name: name,
                     mime_type: String::new(),
                     size: (i + 1) * 310_000,
@@ -717,7 +777,7 @@ mod tests {
     use glam::Vec2;
 
     use super::*;
-    use crate::downloads::FileKind;
+    use crate::file_icons::FileIcon;
 
     fn entry(id: EntryId, name: &str, status: Status) -> Entry {
         Entry {
@@ -726,7 +786,7 @@ mod tests {
             url: format!("https://example.org/{name}"),
             host: "example.org".into(),
             path: PathBuf::from(format!("/tmp/{name}")),
-            kind: FileKind::of(name, ""),
+            kind: FileIcon::of(name, ""),
             status,
             detail: "Done, 1.0 MB".into(),
             progress: (status == Status::Running).then_some(0.4),
@@ -793,6 +853,37 @@ mod tests {
             assert!(row_key(&ui, &format!("file-1/actions/{action}")).is_some(), "{action} on hover");
         }
         assert!(row_key(&ui, "file-2/actions/show").is_none());
+    }
+
+    #[test]
+    fn rows_show_their_type_icon_and_a_failed_one_a_warning_badge() {
+        use axion_kit::Prim;
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+        let mut t = 0.0;
+        run(&mut ui, &state(None), &mut t);
+        let images: Vec<u64> = ui
+            .draw_list()
+            .prims()
+            .filter_map(|p| match p {
+                Prim::Image { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect();
+        for icon in [FileIcon::Video, FileIcon::Pdf, FileIcon::DiskImage] {
+            assert!(images.contains(&icon.image_id()), "{icon:?} is drawn");
+        }
+        let warnings =
+            ui.draw_list().prims().filter(|p| matches!(p, Prim::Icon { icon: Icon::Warning, .. })).count();
+        assert_eq!(warnings, 1, "only the failed row carries the badge");
+        let rect = ui
+            .draw_list()
+            .prims()
+            .find_map(|p| match p {
+                Prim::Icon { rect, icon: Icon::Warning, .. } => Some(*rect),
+                _ => None,
+            })
+            .expect("the badge");
+        assert!(rect.x > 200.0 && rect.x < 320.0, "over the row's icon, not elsewhere: {rect:?}");
     }
 
     #[test]
