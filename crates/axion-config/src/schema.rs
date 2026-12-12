@@ -648,8 +648,9 @@ pub struct Appearance {
     /// `top` mode: the band is measured in this many cells from left to right (then smoothed
     /// into a gradient), so the bars' left reflects the page's left and their right its right.
     pub tint_band_cells: u32,
-    /// `top` mode: the bars' grey stays untinted this far around glass (pt, fading out), so
-    /// glass never takes on the page's colour from what lies under it.
+    /// `top` mode: the bars' grey stays untinted under glass (so glass never takes on the
+    /// page's colour from what lies under it) and this far around it (pt, fading out; 0: just
+    /// under it, the default: a wider clearance reads as a halo around the buttons).
     pub tint_glass_clearance: f32,
     /// The page's colour is measured this long after it finished loading (ms), so late
     /// styles and images are in.
@@ -713,7 +714,7 @@ impl Default for Appearance {
             tint_fade_ms: 250.0,
             tint_top_strip: 56.0,
             tint_band_cells: 12,
-            tint_glass_clearance: 8.0,
+            tint_glass_clearance: 0.0,
             page_color_delay_ms: 350.0,
             tint_mode: TintMode::Top,
             tint_top_region: 0.25,

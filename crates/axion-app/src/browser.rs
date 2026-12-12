@@ -6059,10 +6059,15 @@ impl Browser {
                         0.5 * side
                     }
                 };
-                // Solid grey up to the glass's edge, fading out `clearance` beyond.
-                let grow = 0.5 * clearance;
-                let hole = Rect::new(r.x - grow, r.y - grow, r.w + 2.0 * grow, r.h + 2.0 * grow);
-                quads.push(axion_compositor::Quad::shadow(hole, radius + grow, 0.0, clearance, grey));
+                // Solid grey under the glass (crisp by default; with a clearance it reaches past
+                // the edge and fades out there).
+                if clearance > 0.0 {
+                    let grow = 0.5 * clearance;
+                    let hole = Rect::new(r.x - grow, r.y - grow, r.w + 2.0 * grow, r.h + 2.0 * grow);
+                    quads.push(axion_compositor::Quad::shadow(hole, radius + grow, 0.0, clearance, grey));
+                } else {
+                    quads.push(axion_compositor::Quad::fill(Rect::new(r.x, r.y, r.w, r.h), radius, grey));
+                }
             }
         }
         if !quads.is_empty() {
