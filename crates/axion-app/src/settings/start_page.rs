@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use axion_compositor::kit::KitCompositor;
 use axion_config::ClockFormat;
 use axion_i18n::{tr, tr_mark};
 use axion_kit::controls::picker::{Hue, Picture, PictureSize};
@@ -12,7 +11,7 @@ use axion_kit::{Icon, Ui};
 use axion_ui::taffy::{Dimension, FlexWrap};
 
 use super::schema::{Ctx, Pane, PaneId, bind, custom, popup, section, slider, switch};
-use super::{Msg, Outcome, SettingsData};
+use super::{ImageSink, Msg, Outcome, SettingsData};
 
 pub fn pane() -> Pane {
     Pane::new(
@@ -89,7 +88,7 @@ pub fn image_id(name: &str) -> u64 {
 /// Hands the thumbnails Settings lists to its compositor (only the ones that changed), and
 /// forgets the ones that went.
 pub fn register_images(
-    compositor: &mut KitCompositor,
+    compositor: &mut impl ImageSink,
     registered: &mut HashMap<u64, wgpu::TextureView>,
     data: &SettingsData,
 ) {

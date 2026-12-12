@@ -340,17 +340,17 @@ impl<M> Ui<M> {
     }
 
     /// Builds `build` with a message type of its own: a screen written for `Ui<N>` (with its
-    /// own `Msg`) hosted in this `Ui<M>`. Its messages come out through `map`; keys, state,
-    /// focus and layout are shared, as if it were built here directly.
-    pub fn map_messages<N, R>(&mut self, map: impl FnMut(N) -> M, build: impl FnOnce(&mut Ui<N>) -> R) -> R {
+    /// own `Msg`) hosted in this `Ui<M>`. Its messages come back beside its result, not through
+    /// [`Ui::drain_messages`]; keys, state, focus and layout are shared, as if it were built
+    /// here directly.
+    pub fn with_own_messages<N, R>(&mut self, build: impl FnOnce(&mut Ui<N>) -> R) -> (R, Vec<N>) {
         // Lend everything to a `Ui<N>` for the build; a cheap stand-in holds the place.
         let stand_in = Ui::new(self.theme.clone());
         let (mut inner, outbox) = std::mem::replace(self, stand_in).retype(Vec::new());
         let result = build(&mut inner);
         let (outer, messages) = inner.retype(outbox);
         *self = outer;
-        self.outbox.extend(messages.into_iter().map(map));
-        result
+        (result, messages)
     }
 
     /// The same `Ui` with another message type: `outbox` becomes its outbox, the old one comes

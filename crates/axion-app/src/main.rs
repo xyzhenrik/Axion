@@ -294,10 +294,6 @@ impl ApplicationHandler for App {
             browser.passwords_window_event(event);
             return;
         }
-        if browser.is_settings_window(id) {
-            browser.settings_window_event(event);
-            return;
-        }
         // Late events of a closed PiP window: never the browser window's (its CloseRequested
         // would quit).
         if !browser.is_main_window(id) {

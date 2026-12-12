@@ -143,21 +143,19 @@ mod tests {
 
     #[test]
     fn a_screen_with_its_own_messages_is_hosted() {
-        #[derive(Debug, PartialEq)]
-        enum Outer {
-            Inner(u8),
-        }
-        let mut ui: Ui<Outer> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+        let mut ui: Ui<&str> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
         let info = FrameInfo { viewport: [400.0, 300.0], scale: 1.0, time: 0.0 };
         ui.frame(info, |ui| {
-            let wrote = ui.map_messages(Outer::Inner, |ui: &mut Ui<u8>| {
+            ui.send("outer");
+            let (built, inner) = ui.with_own_messages(|ui: &mut Ui<u8>| {
                 ui.send(7);
                 ui.label("inner");
                 true
             });
-            assert!(wrote);
+            assert!(built);
+            assert_eq!(inner, [7]);
         });
-        assert_eq!(ui.drain_messages().collect::<Vec<_>>(), [Outer::Inner(7)]);
+        assert_eq!(ui.drain_messages().collect::<Vec<_>>(), ["outer"]);
         assert!(!ui.key_paths().is_empty(), "the inner build's widgets stay");
     }
 }

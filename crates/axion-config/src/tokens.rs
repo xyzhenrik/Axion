@@ -971,14 +971,21 @@ tokens! {
 }
 
 tokens! {
-    /// The Settings window (spec §5.1: System Settings): its size, sidebar, toolbar and pane
-    /// header.
+    /// Settings (spec §5.1: System Settings), a large panel centred in the browser window: its
+    /// size, sidebar, toolbar and pane header.
     SettingsWindow {
-        /// The window's size when it opens, and the smallest it can be made.
-        width: f32 = 860.0,
-        height: f32 = 640.0,
+        /// The panel's largest size, and the smallest it shrinks to before the window's own
+        /// size limits it (pt).
+        width: f32 = 1000.0,
+        height: f32 = 700.0,
         min_width: f32 = 640.0,
         min_height: f32 = 420.0,
+        /// Its size as shares of the window's (within the sizes above).
+        width_share: f32 = 0.74,
+        height_share: f32 = 0.86,
+        /// The least room between the panel and the window's edges, and its corner radius.
+        margin: f32 = 12.0,
+        radius: f32 = 26.0,
         sidebar_width: f32 = 232.0,
         /// The row of the window buttons and the pane's title bar.
         toolbar_height: f32 = 52.0,

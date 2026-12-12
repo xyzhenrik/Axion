@@ -16,6 +16,7 @@
 //! | tab overview | `overview.rs` | E4 |
 //! | downloads popover and sheet | `downloads.rs` | E5 |
 //! | every context menu (page, tabs, registry, account, start page, Playlist) | `menus.rs` | E8 |
+//! | Settings: one large modal panel centred in the window (`crate::settings` builds it) | `settings.rs` | — |
 //! | fullscreen media player (clear glass controls over the video, captions, cover) | `player.rs` | E9 |
 //! | the sidebar's Now Playing card (in the old sidebar's footer room) | `now_playing.rs` | E9 |
 //!
@@ -74,6 +75,7 @@ pub(crate) mod permission;
 pub(crate) mod player;
 pub(crate) mod popovers;
 pub(crate) mod print;
+pub(crate) mod settings;
 mod sidebar;
 pub(crate) mod tab_bar;
 pub(crate) mod toolbar;
@@ -160,6 +162,7 @@ pub(crate) struct View {
     pub dialog: dialogs::State,
     pub player: player::State,
     pub now_playing: now_playing::State,
+    pub settings: settings::State,
     /// `Favicons::generation`: the site icons the screens show changed.
     pub icons: u64,
 }
@@ -192,14 +195,15 @@ impl View {
             dialog: dialogs::state(b),
             player: player::state(b),
             now_playing: now_playing::state(b),
+            settings: settings::state(b),
             icons: b.favicons.generation(),
         }
     }
 }
 
 /// Builds every kit screen. The toolbar's address field edits `view.toolbar.address.text`
-/// (the browser takes it back after the frame).
-fn build(ui: &mut Ui<Msg>, view: &mut View) {
+/// (the browser takes it back after the frame); Settings edits the config in `settings`.
+fn build(ui: &mut Ui<Msg>, view: &mut View, settings: Option<settings::Host<'_>>) {
     // First: the lock screen's cover over a locked page, under the bars and the sidebar.
     lock::cover(ui, &view.lock, &view.window);
     // Then the fullscreen player over the page, under everything else of the kit.
@@ -223,6 +227,9 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     palette::view(ui, &mut view.palette, &view.window);
     circuit::view(ui, &view.circuit, &view.window);
     find::view(ui, &mut view.find, &view.window);
+    // Settings covers the window (its card lies in the chrome's layer, so popovers, alerts and
+    // sheets of the browser still show above it).
+    settings::view(ui, &view.settings, settings, &view.window);
     // Last: menus open over everything, sheets included.
     menus::view(ui, &view.menus, &view.window);
 }
@@ -348,8 +355,9 @@ impl Browser {
                 self.kit.invalidate();
                 self.sync_kit_images(&view);
             }
-            let (messages, keys) =
-                self.kit.frame(self.logical_size(), self.scale(), |ui| build(ui, &mut view));
+            let (size, scale) = (self.logical_size(), self.scale());
+            let host = settings::Host { settings: &mut self.settings, config: &mut self.config };
+            let (messages, keys) = self.kit.frame(size, scale, |ui| build(ui, &mut view, Some(host)));
             let text = view.toolbar.address.text.clone();
             let query = view.overview.query.clone();
             self.dialog_after_kit(&view.dialog);
@@ -367,7 +375,8 @@ impl Browser {
             let zoomed = self.overview_after_kit();
             // The sidebar's spring moves the old layout (laid out again inside).
             let slid = self.sidebar_after_kit();
-            let handled = !messages.is_empty() || !keys.is_empty() || typed || searched || zoomed;
+            let set = self.settings_after_kit();
+            let handled = !messages.is_empty() || !keys.is_empty() || typed || searched || zoomed || set;
             for msg in messages {
                 self.kit_message(msg);
             }
@@ -426,6 +435,9 @@ impl Browser {
     /// address field move its suggestions' highlight).
     fn kit_keys(&mut self, keys: Vec<Chord>) {
         for chord in keys {
+            if self.settings_key(&chord) {
+                continue;
+            }
             if self.address_key_pressed(&chord) {
                 continue;
             }
@@ -535,6 +547,7 @@ impl Browser {
             || self.group_sheet.is_open()
             || self.update_alert.is_open()
             || self.add_account.is_open()
+            || self.settings.is_open()
     }
 
     /// Input method events go to a focused kit text input.
@@ -865,6 +878,7 @@ mod tests {
                 dialog: dialogs::State::default(),
                 player: self.player.clone(),
                 now_playing: now_playing::State::default(),
+                settings: settings::State::default(),
                 icons: 0,
             }
         }
@@ -880,7 +894,7 @@ mod tests {
                 self.ui.layout();
                 let mut view = self.view();
                 self.kit.invalidate();
-                let (messages, _) = self.kit.frame(self.window, self.scale, |ui| build(ui, &mut view));
+                let (messages, _) = self.kit.frame(self.window, self.scale, |ui| build(ui, &mut view, None));
                 out.extend(messages);
             }
             out
@@ -988,7 +1002,7 @@ mod tests {
             let settle = Instant::now();
             while rig.kit.wants_frame() && settle.elapsed().as_secs_f32() < 3.0 {
                 let mut view = rig.view();
-                rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &mut view));
+                rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &mut view, None));
                 std::thread::sleep(std::time::Duration::from_millis(8));
             }
             assert!(!rig.kit.wants_frame(), "the kit settles");
@@ -1041,7 +1055,7 @@ mod tests {
         let start = Instant::now();
         loop {
             let mut view = rig.view();
-            rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &mut view));
+            rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &mut view, None));
             if !rig.kit.wants_frame() || start.elapsed().as_secs_f32() > 3.0 {
                 break;
             }
@@ -1165,7 +1179,7 @@ mod tests {
             let _ = rig.gpu.device.poll(wgpu::PollType::wait_indefinitely());
             let started = Instant::now();
             let mut view = rig.view();
-            rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &mut view));
+            rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &mut view, None));
             rig.draw();
             let _ = rig.gpu.device.poll(wgpu::PollType::wait_indefinitely());
             ms.push(started.elapsed().as_secs_f64() * 1e3);
@@ -1400,7 +1414,7 @@ mod tests {
             let started = Instant::now();
             let animating = rig.kit.wants_frame();
             let mut view = rig.view();
-            rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &mut view));
+            rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &mut view, None));
             rig.draw();
             wait(&rig);
             let ms = started.elapsed().as_secs_f64() * 1e3;
