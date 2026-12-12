@@ -526,7 +526,13 @@ fn tab_widget(
     let node = b.node();
     let look = interaction(b.ui(), node);
     let ui_ref = b.ui();
-    let closable = look.hovered && !tab.pinned && at.is_none() && titles;
+    // A press on the close button shows hover on it alone (the tab loses its own): the button
+    // stays while it is held, or the release would find it gone and the click lost.
+    let close_held = {
+        let path = ui_ref.parent_key().child(&("tab", tab.view.0)).child(&"face").child(&"close");
+        ui_ref.state(path).is_some_and(|st| st.is_pressed())
+    };
+    let closable = (look.hovered || close_held) && !tab.pinned && at.is_none() && titles;
     // A roomy tab centres its icon and title between room for the close button at either end.
     // A narrow one (they would reach that room) gives the room to the title, and on hover the
     // close button takes the icon's place (Safari), so titles stay readable in a full bar.
@@ -760,6 +766,10 @@ fn close_button(
         );
     }
     let r = b.tooltip(tr("Close Tab")).response();
+    // A middle click on the button closes the tab as one on the tab does.
+    if r.middle_click().is_some() {
+        ui.send(ScreenMsg::TabBar(Msg::Close(tab.view, width)));
+    }
     if r.clicked() {
         let others = ui.modifiers().alt;
         ui.send(ScreenMsg::TabBar(if others {
@@ -1008,6 +1018,114 @@ mod tests {
         assert_eq!(w.tab, 200.0, "held after a close");
         let w = separate_widths(&m, 1000.0, 8, 0, 28.0, Some(200.0));
         assert_eq!(w.tab, 125.0, "shrinks as usual when there is less room");
+    }
+
+    fn bar_state(tabs: usize) -> State {
+        State {
+            slot: Some(Frame::new(0.0, 52.0, 1000.0, 36.0)),
+            tabs: (0..tabs)
+                .map(|i| Tab {
+                    view: ViewId(i as u32 + 1),
+                    index: i,
+                    title: format!("Tab {}", i + 1),
+                    favicon: None,
+                    active: i == 0,
+                    pinned: false,
+                    audio: None,
+                    recording: None,
+                    group: None,
+                    group_color: None,
+                })
+                .collect(),
+            metrics: metrics(),
+            ..State::default()
+        }
+    }
+
+    struct Rig {
+        ui: Ui<ScreenMsg>,
+        s: State,
+        t: f32,
+    }
+
+    impl Rig {
+        fn new(s: State) -> Self {
+            let theme = axion_kit::KitTheme::from_config(&Config::default(), axion_config::Scheme::Light);
+            let mut rig = Self { ui: Ui::new(theme), s, t: 0.0 };
+            rig.frame();
+            rig.frame();
+            rig
+        }
+
+        fn frame(&mut self) -> Vec<ScreenMsg> {
+            let window = WindowView {
+                size: glam::Vec2::new(1000.0, 700.0),
+                fullscreen: false,
+                button_colors: axion_kit::controls::window_buttons::WindowButtonColors::from_config(
+                    &Config::default().window,
+                ),
+            };
+            self.t += 0.05;
+            let info = axion_kit::FrameInfo { viewport: [1000.0, 700.0], scale: 1.0, time: self.t };
+            let s = &self.s;
+            self.ui.frame(info, |ui| view(ui, s, &window));
+            self.ui.drain_messages().collect()
+        }
+
+        fn rect(&self, path: &str) -> axion_kit::Rect {
+            self.ui.rect_of(Ui::<ScreenMsg>::key_for(path)).unwrap_or_else(|| panic!("{path} laid out"))
+        }
+
+        fn input(&mut self, event: axion_kit::InputEvent) -> Vec<ScreenMsg> {
+            self.ui.push_input(event);
+            self.frame()
+        }
+
+        /// Hovers tab `view`, then clicks `button` at the centre of `path` (its own frame for
+        /// each event, as the browser feeds them).
+        fn click(&mut self, view: u32, path: &str, button: axion_kit::PointerButton) -> Vec<ScreenMsg> {
+            use axion_kit::InputEvent;
+            let tab = self.rect(&format!("tabbar/track/tabs/tab-{view}"));
+            let mut out = self.input(InputEvent::PointerMoved([tab.x + tab.w / 2.0, tab.y + tab.h / 2.0]));
+            out.extend(self.frame());
+            let r = self.rect(path);
+            out.extend(self.input(InputEvent::PointerMoved([r.x + r.w / 2.0, r.y + r.h / 2.0])));
+            out.extend(self.input(InputEvent::PointerButton { button, pressed: true }));
+            out.extend(self.input(InputEvent::PointerButton { button, pressed: false }));
+            out.extend(self.frame());
+            out
+        }
+    }
+
+    /// The close button that shows on a hovered tab takes a click (the press must not take it
+    /// away), a middle click on a tab or its button closes the tab, Alt-click closes the others,
+    /// and a click on the tab selects it.
+    #[test]
+    fn close_button_middle_click_and_alt_click() {
+        use axion_kit::PointerButton::{Middle, Primary};
+        let mut rig = Rig::new(bar_state(4));
+        let close = "tabbar/track/tabs/tab-3/face/close";
+        let msgs = rig.click(3, close, Primary);
+        assert!(msgs.iter().any(|m| matches!(m, ScreenMsg::TabBar(Msg::Close(ViewId(3), _)))), "{msgs:?}");
+        assert!(!msgs.iter().any(|m| matches!(m, ScreenMsg::TabBar(Msg::Select(_)))), "{msgs:?}");
+        // The selected tab's button too.
+        let msgs = rig.click(1, "tabbar/track/tabs/tab-1/face/close", Primary);
+        assert!(msgs.iter().any(|m| matches!(m, ScreenMsg::TabBar(Msg::Close(ViewId(1), _)))), "{msgs:?}");
+        // Middle click: on the tab and on its close button.
+        let msgs = rig.click(2, "tabbar/track/tabs/tab-2/face/title", Middle);
+        assert!(msgs.iter().any(|m| matches!(m, ScreenMsg::TabBar(Msg::Close(ViewId(2), _)))), "{msgs:?}");
+        let msgs = rig.click(4, "tabbar/track/tabs/tab-4/face/close", Middle);
+        assert!(msgs.iter().any(|m| matches!(m, ScreenMsg::TabBar(Msg::Close(ViewId(4), _)))), "{msgs:?}");
+        // Alt-click on the close button: the others go.
+        let alt = axion_config::Modifiers { alt: true, ..Default::default() };
+        rig.input(axion_kit::InputEvent::Modifiers(alt));
+        let msgs = rig.click(3, close, Primary);
+        assert!(msgs.contains(&ScreenMsg::TabBar(Msg::CloseOthers(ViewId(3)))), "{msgs:?}");
+        rig.input(axion_kit::InputEvent::Modifiers(axion_config::Modifiers::default()));
+        // A plain click on another tab selects it.
+        let msgs = rig.click(2, "tabbar/track/tabs/tab-2/face/title", Primary);
+        assert!(msgs.contains(&ScreenMsg::TabBar(Msg::Select(ViewId(2)))), "{msgs:?}");
+        assert!(!msgs.iter().any(|m| matches!(m, ScreenMsg::TabBar(Msg::Close(..)))), "{msgs:?}");
     }
 
     /// Compact: the selected tab (the address) is wider and grows while edited; the others

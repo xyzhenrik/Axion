@@ -526,7 +526,7 @@ fn set_row(
     width: f32,
 ) -> axion_kit::Response {
     let id = ui.parent_key().child(&key);
-    let hovered = ui.state(id).is_some_and(|st| st.is_hovered());
+    let hovered = row_hovered(ui, id, "fold");
     let fold = set.fold.filter(|&(_, open)| hovered || !open);
     let badge = set.count.map(|n| n.to_string());
     let room = label_room(ui, width, 0.0, usize::from(fold.is_some()), badge.as_deref());
@@ -552,6 +552,14 @@ fn set_row(
             glyph_button(ui, "fold", icon, tip, Msg::ToggleFold(which));
         }
     })
+}
+
+/// Whether the row `id` shows its hover buttons: the pointer is over it, or on its hover button
+/// `button` while that is pressed (a press shows hover on the pressed widget only, so the row
+/// loses it; dropping the button then would lose the click with it).
+fn row_hovered(ui: &Ui<ScreenMsg>, id: axion_kit::KeyId, button: &str) -> bool {
+    let pressed = ui.state(id.child(&"cell").child(&button)).is_some_and(|st| st.is_pressed());
+    pressed || ui.state(id).is_some_and(|st| st.is_hovered())
 }
 
 /// The room (pt) a row `width` wide leaves its label: less the highlight's inset and padding,
@@ -604,7 +612,7 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, audio: bool, width: f32) {
     let cut = ui.measure_text(&tab.title, TextRole::Chrome, tab.active, None)[0] > room;
     let key = ("tab", tab.view.0 as u64);
     let id = ui.parent_key().child(&key);
-    let hovered = ui.state(id).is_some_and(|st| st.is_hovered());
+    let hovered = row_hovered(ui, id, "close");
     let view = tab.view;
     let spec = RowSpec {
         lead: Lead::Site(tab.icon),
@@ -1175,6 +1183,69 @@ mod tests {
         assert!(chevron.x > cell.x + cell.w / 2.0 && chevron.x + chevron.w <= cell.x + cell.w);
         // A folded set lists no tabs.
         assert!(!ui.key_paths().iter().any(|p| p.contains("/tab-1/")));
+    }
+
+    /// A real click (hover, press, release, each in its own frame as the browser feeds them) at
+    /// the centre of `path`; returns the messages of every frame.
+    fn click(ui: &mut Ui<ScreenMsg>, s: &State, path: &str, t0: f32) -> Vec<ScreenMsg> {
+        use axion_kit::{InputEvent, PointerButton};
+        let window = WindowView {
+            size: Vec2::new(1000.0, 760.0),
+            fullscreen: false,
+            button_colors: WindowButtonColors::from_config(&Config::default().window),
+        };
+        let info = |t: f32| FrameInfo { viewport: [1000.0, 760.0], scale: 1.0, time: t };
+        let mut out = Vec::new();
+        let mut frame = |ui: &mut Ui<ScreenMsg>, t: f32| {
+            ui.frame(info(t), |ui| view(ui, s, &window));
+            out.extend(ui.drain_messages());
+        };
+        // The pointer comes in over the row first (its hover buttons appear).
+        let row = path.rsplit_once("/cell").map_or(path, |(row, _)| row);
+        let r = rect(ui, row);
+        ui.push_input(InputEvent::PointerMoved([r.x + 4.0, r.y + r.h / 2.0]));
+        frame(ui, t0);
+        frame(ui, t0 + 0.05);
+        let r = rect(ui, path);
+        let p = [r.x + r.w / 2.0, r.y + r.h / 2.0];
+        ui.push_input(InputEvent::PointerMoved(p));
+        frame(ui, t0 + 0.1);
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+        frame(ui, t0 + 0.15);
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
+        frame(ui, t0 + 0.2);
+        frame(ui, t0 + 0.25);
+        out
+    }
+
+    /// The close button a tab row shows on hover and the fold chevrons of the set rows (folded
+    /// and unfolded, the private one too) take a click: the press must not take the row's hover
+    /// (and with it the button) away before the release.
+    #[test]
+    fn hover_buttons_of_the_rows_take_clicks() {
+        let mut s = state(272.0, 3, 1);
+        s.private_set = Some(1);
+        s.private_expanded = true;
+        let mut ui = build(&s, Scheme::Light);
+        let tabs = "sidebar-body/list/viewport/content/tabs";
+        let msgs = click(&mut ui, &s, &format!("{tabs}/tab-2/cell/close"), 1.0);
+        assert!(msgs.contains(&ScreenMsg::Sidebar(Msg::CloseTab(ViewId(2)))), "{msgs:?}");
+        assert!(!msgs.iter().any(|m| matches!(m, ScreenMsg::Sidebar(Msg::SelectTab(_)))), "{msgs:?}");
+        // Unfolded set rows: the chevron shows on hover.
+        let msgs = click(&mut ui, &s, &format!("{tabs}/set-0/cell/fold"), 2.0);
+        assert!(msgs.contains(&ScreenMsg::Sidebar(Msg::ToggleFold(Fold::Normal))), "{msgs:?}");
+        assert!(!msgs.iter().any(|m| matches!(m, ScreenMsg::Sidebar(Msg::ShowSet(_)))), "{msgs:?}");
+        let groups = "sidebar-body/list/viewport/content/groups";
+        let msgs = click(&mut ui, &s, &format!("{groups}/set-2/cell/fold"), 3.0);
+        assert!(msgs.contains(&ScreenMsg::Sidebar(Msg::ToggleFold(Fold::Group(1)))), "{msgs:?}");
+        let msgs = click(&mut ui, &s, &format!("{groups}/private-0/cell/fold"), 4.0);
+        assert!(msgs.contains(&ScreenMsg::Sidebar(Msg::ToggleFold(Fold::Private))), "{msgs:?}");
+        // Folded rows: the chevron is always there.
+        s.sets[0].expanded = false;
+        s.sets[0].tabs.clear();
+        let mut ui = build(&s, Scheme::Dark);
+        let msgs = click(&mut ui, &s, &format!("{tabs}/set-0/cell/fold"), 5.0);
+        assert!(msgs.contains(&ScreenMsg::Sidebar(Msg::ToggleFold(Fold::Normal))), "{msgs:?}");
     }
 
     /// The window buttons sit where the toolbar has them with the sidebar closed
