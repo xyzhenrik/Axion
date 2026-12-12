@@ -490,9 +490,13 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, cell_h: f32, offset: f3
     }
 }
 
-/// The selected tab's glass pill, a widget of its own under the tabs so it slides from tab to
-/// tab (`motion.reorder`, the row's) when the selection moves; none while the selected tab is
-/// lifted (dragged, settling), which is glass itself.
+/// The key of the selection pill's place spring (see [`selection_pill`]).
+const PILL: &str = "pill-x";
+
+/// The selected tab's glass pill while the selection moves: a widget of its own that slides
+/// from tab to tab (`motion.reorder`). At rest there is none: the selected tab's face is the
+/// glass, its content on it. None while the
+/// selected tab is lifted (dragged, settling), which is glass itself.
 fn selection_pill(
     ui: &mut Ui<ScreenMsg>,
     s: &State,
@@ -516,10 +520,25 @@ fn selection_pill(
         x += if d < i { -dw } else { 0.0 } + if gap_at.is_some_and(|g| g <= shown) { dw } else { 0.0 };
     }
     let inset = ui.theme().theme.controls.tab_bar.pill_inset;
-    let n = ui.element("selection").capsule().glass(Level::CHROME).node();
+    // Its place springs only when the selection moves (not when the tabs' widths change):
+    // `slots[0]` the selected tab, `slots[1]` 1 while it slides.
+    let key = ui.parent_key().child(&PILL);
+    let id = tab.view.0 as f32 + 1.0;
+    let at = ui.animated(PILL, x, axion_kit::MotionToken::Reorder);
+    let Some(st) = ui.state_mut(key) else { return };
+    if st.slots[0] != id && st.slots[0] > 0.0 {
+        st.slots[1] = 1.0;
+    }
+    st.slots[0] = id;
+    if (at - x).abs() < 0.5 || st.slots[1] < 0.5 {
+        st.slots[1] = 0.0;
+        st.value.set(x);
+        return;
+    }
+    let n = ui.element("selection").capsule().glass(Level::CHROME).snap_layout().node();
     let st = ui.style_mut(n);
     st.position = taffy::Position::Absolute;
-    st.inset.left = taffy::LengthPercentageAuto::length(x + inset);
+    st.inset.left = taffy::LengthPercentageAuto::length(at + inset);
     st.inset.top = taffy::LengthPercentageAuto::length(inset);
     st.size = taffy::Size {
         width: taffy::Dimension::length((width - 2.0 * inset).max(0.0)),
@@ -652,6 +671,9 @@ fn tab_widget(
     // The cell (`width` x `height`) takes the pointer and carries the hairline; the face, inset
     // in it, is what shows: glass when selected, flat otherwise; hover is the shine on it (`controls.hover_shine`).
     let face_w = (width - 2.0 * t.pill_inset).max(0.0);
+    let pill_moving = s.slot.is_some()
+        && at.is_none()
+        && ui.state(ui.parent_key().child(&PILL)).is_some_and(|st| st.slots[1] > 0.5);
     let face_h = (height - 2.0 * t.pill_inset).max(0.0);
     let mut b = ui
         .element(("tab", tab.view.0))
@@ -729,10 +751,8 @@ fn tab_widget(
         let face_node = face.node();
         if lifted {
             face = face.glass(Level::FLOATING);
-        } else if tab.active && s.slot.is_some() && at.is_none() {
-            // The separate strip's pill is a widget of its own ([`selection_pill`]); the
-            // face's content lies on its level.
-            face = face.layer(Level::CHROME);
+        } else if tab.active && pill_moving {
+            // The pill slides to it ([`selection_pill`]); it is flat until it is there.
         } else if tab.active {
             face = face.glass(Level::CHROME);
         }
@@ -1396,9 +1416,8 @@ mod tests {
     #[test]
     fn a_new_tab_grows_in_and_the_pill_slides() {
         let mut rig = Rig::new(bar_state(2));
-        let pill = Ui::<ScreenMsg>::key_for("tabbar/track/tabs/selection");
-        let first = rig.rect("tabbar/track/tabs/tab-1");
-        assert_eq!(rig.ui.rect_of(pill).map(|r| r.x.round()), Some((first.x + 3.0).round()));
+        let built = |rig: &Rig| rig.ui.key_paths().iter().any(|p| p == "tabbar/track/tabs/selection");
+        assert!(!built(&rig), "at rest the selected tab's face is the glass");
         rig.s = bar_state(3);
         rig.frame();
         let new = rig.rect("tabbar/track/tabs/tab-3");
@@ -1415,8 +1434,14 @@ mod tests {
         }
         rig.frame();
         rig.frame();
-        assert!(rig.ui.state(pill).is_some_and(|st| st.is_sliding()), "the pill slides");
-        assert!(rig.ui.rect_of(pill).is_some_and(|r| r.x > new.x), "towards the selected tab");
+        let first = rig.rect("tabbar/track/tabs/tab-1");
+        assert!(built(&rig), "the pill slides");
+        let pill = rig.rect("tabbar/track/tabs/selection");
+        assert!(pill.x > first.x + 3.5 && pill.x < new.x, "on its way: {pill:?}");
+        for _ in 0..40 {
+            rig.frame();
+        }
+        assert!(!built(&rig), "there: the face is the glass again");
     }
 
     /// Compact: the selected tab (the address) is wider and grows while edited; the others
