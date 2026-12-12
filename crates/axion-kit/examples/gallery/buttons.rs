@@ -5,8 +5,9 @@
 //! Variants (`--variant`): `hover-toolbar`, `press-toolbar`, `hover-share` (a cell of a group),
 //! `hover-share-edge` (the shine off centre: it sits under the pointer), `hover-sidebar` (a lone
 //! glass button), `hover-lights`, `option` (hover + Option: zoom shows +), `inactive`,
-//! `hover-push`, `press-prominent`, `hover-glass`, `press-glass`. Hover shows the shine
-//! (`controls.hover_shine`); a press adds nothing.
+//! `hover-push`, `press-prominent`, `hover-glass`, `press-glass`. Hover on glass shows the
+//! shine (`controls.hover_shine`), on flat controls (`hover-push`) the fill (`controls.hover_fill`);
+//! a press adds nothing.
 
 use axion_kit::controls::window_buttons::WindowButtonStyle;
 use axion_kit::{

@@ -348,44 +348,40 @@ mod tests {
         assert_eq!(ui.drain_messages().collect::<Vec<_>>(), vec![1]);
     }
 
-    /// The flat shine (a soft spot) and the clip around it, if any.
-    fn shine(ui: &Ui<u32>) -> Option<(crate::Rect, [f32; 2])> {
-        let prims: Vec<_> = ui.draw_list().prims().copied().collect();
-        let at = prims.iter().position(|p| matches!(p, Prim::Shadow { offset_y, .. } if *offset_y == 0.0))?;
-        match (prims[at - 1], prims[at]) {
-            (Prim::PushClip { rect: clip, .. }, Prim::Shadow { rect, .. }) => Some((clip, rect.center())),
-            _ => None,
-        }
-    }
-
     #[test]
-    fn hovered_rows_shine_in_their_cell_and_keep_it_while_pressed() {
+    fn hovered_rows_fill_in_their_cell_and_keep_it_while_pressed() {
         let mut ui: Ui<u32> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Dark));
         let info = |time| FrameInfo { viewport: [400.0, 400.0], scale: 1.0, time };
         ui.frame(info(0.0), |ui| screen(ui, 0));
         let cell = ui.rect_of(Ui::<u32>::key_for("side/a/item-1/cell")).expect("cell");
         let fills = |ui: &Ui<u32>| ui.draw_list().prims().filter(|p| matches!(p, Prim::Rect { .. })).count();
+        let spot = |ui: &Ui<u32>| {
+            ui.draw_list().prims().any(|p| matches!(p, Prim::Shadow { offset_y, .. } if *offset_y == 0.0))
+        };
+        let in_cell = |ui: &Ui<u32>| {
+            ui.draw_list().prims().any(|p| matches!(p, Prim::Rect { rect, .. } if (rect.x, rect.y, rect.w, rect.h) == (cell.x, cell.y, cell.w, cell.h)))
+        };
         let rest = fills(&ui);
-        assert!(shine(&ui).is_none());
+        assert!(!in_cell(&ui));
         let p = [cell.x + 30.0, cell.y + 10.0];
         ui.push_input(InputEvent::PointerMoved(p));
         ui.frame(info(0.1), |ui| screen(ui, 0));
         ui.frame(info(1.0), |ui| screen(ui, 0));
-        let (clip, at) = shine(&ui).expect("shine");
-        assert_eq!((clip, at), (cell, p), "under the pointer, clipped to the cell");
-        assert_eq!(fills(&ui), rest, "no wash");
+        assert!(in_cell(&ui), "a fill in the row's shape");
+        assert!(!spot(&ui), "no shine on a flat row");
+        assert_eq!(fills(&ui), rest + 1);
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
         ui.frame(info(1.1), |ui| screen(ui, 0));
         ui.frame(info(2.0), |ui| screen(ui, 0));
-        assert_eq!(shine(&ui), Some((cell, p)), "pressing keeps the shine");
-        assert_eq!(fills(&ui), rest, "no press wash");
+        assert!(in_cell(&ui), "pressing keeps the fill");
+        assert_eq!(fills(&ui), rest + 1, "no press wash");
 
-        // The selected row has no shine.
+        // The selected row has no hover fill.
         let selected = ui.rect_of(Ui::<u32>::key_for("side/a/item-0/cell")).expect("cell");
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
         ui.push_input(InputEvent::PointerMoved(selected.center()));
         ui.frame(info(2.1), |ui| screen(ui, 0));
         ui.frame(info(4.0), |ui| screen(ui, 0));
-        assert!(shine(&ui).is_none());
+        assert!(!in_cell(&ui) && !spot(&ui));
     }
 }

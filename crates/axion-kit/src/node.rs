@@ -141,15 +141,16 @@ impl GlassSpec {
     }
 }
 
-/// The hover shine of a control (`controls.hover_shine`): a soft light under the pointer that
-/// follows it, fades in on enter and out on leave, and stays as it is while pressed.
+/// The hover feedback of a control: on glass the shine (`controls.hover_shine`, a soft light
+/// under the pointer that follows it); without glass, and in Flat mode, a soft fill in its shape
+/// (`controls.hover_fill`). Fades in on enter and out on leave, stays as it is while pressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shine {
     /// On the node's own shape: its glass lights up around the pointer (Liquid Glass);
-    /// otherwise a radial highlight in the label colour, clipped to the shape.
+    /// otherwise the ordinary hover fill.
     Own,
     /// A cell lying on glass (toolbar group cells, segments): the glass it lies on lights up
-    /// around the pointer; without glass (Flat mode) the flat highlight clipped to the cell.
+    /// around the pointer; without glass (Flat mode) the hover fill of the cell.
     Container,
 }
 

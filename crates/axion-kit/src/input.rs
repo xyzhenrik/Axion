@@ -268,6 +268,8 @@ impl InputState {
                     self.window_active = active;
                     if !active {
                         self.press = None;
+                        // The window went to the back: no field keeps editing.
+                        self.set_focus(None);
                     }
                 }
             }
@@ -320,10 +322,14 @@ impl InputState {
             self.events_mut(layer).dismissed = true;
             return;
         }
-        let Some(i) = target else {
+        // A press that does not land on the focused widget (or something inside it, such as a
+        // search field's clear button) takes the keyboard focus away, wherever it lands: on
+        // other widgets, on empty space, with any button.
+        let inside = target.is_some_and(|i| self.inside_focused(i));
+        if !inside {
             self.set_focus(None);
-            return;
-        };
+        }
+        let Some(i) = target else { return };
         // The innermost widget that takes clicks.
         let mut i = i;
         while !self.hits[i].sense.contains(Sense::CLICK) {
@@ -346,8 +352,9 @@ impl InputState {
                     drag_sense: hit.sense.contains(Sense::DRAG),
                 });
                 self.events_mut(hit.key).pressed = true;
-                let focusable = self.focus_chain.iter().any(|f| f.key == hit.key);
-                self.set_focus(focusable.then_some(hit.key));
+                if self.focus_chain.iter().any(|f| f.key == hit.key) {
+                    self.set_focus(Some(hit.key));
+                }
             }
             PointerButton::Secondary => self.events_mut(hit.key).context_click = Some(p),
             PointerButton::Middle => self.events_mut(hit.key).middle_click = Some(p),
@@ -438,6 +445,20 @@ impl InputState {
             }
             self.unhandled.push(chord);
         }
+    }
+
+    /// Whether the hit `i` is the focused widget or lies inside it.
+    fn inside_focused(&self, i: usize) -> bool {
+        let Some(focus) = self.focus else { return false };
+        let mut at = Some(i);
+        while let Some(i) = at {
+            let hit = &self.hits[i];
+            if hit.key == focus {
+                return true;
+            }
+            at = (hit.parent != NIL).then_some(hit.parent as usize);
+        }
+        false
     }
 
     pub fn set_focus(&mut self, key: Option<KeyId>) {

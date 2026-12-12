@@ -715,6 +715,8 @@ impl<M> Ui<M> {
         let shine = &self.theme.theme.controls.hover_shine;
         let (shine_in, shine_out) = (Motion::linear(shine.fade_in), Motion::linear(shine.fade_out));
         // The light trails the pointer (it sticks to it with Reduce Motion).
+        let fill = &self.theme.theme.controls.hover_fill;
+        let (fill_in, fill_out) = (Motion::linear(fill.fade_in), Motion::linear(fill.fade_out));
         let follow = (motion.moves() && shine.follow > 0.0).then(|| Motion::spring(shine.follow, 0.0));
         for (key, state) in self.store.map.iter_mut() {
             let hovered = self.input.hover_chain.contains(key);
@@ -733,6 +735,7 @@ impl<M> Ui<M> {
             state
                 .shine
                 .animate_to(if hovered { 1.0 } else { 0.0 }, if hovered { shine_in } else { shine_out });
+            state.fill.animate_to(if hovered { 1.0 } else { 0.0 }, if hovered { fill_in } else { fill_out });
             match (hovered, state.hover_since) {
                 (true, None) => state.hover_since = Some(time),
                 (false, Some(_)) => state.hover_since = None,
@@ -786,6 +789,13 @@ impl<M> Ui<M> {
             && !chain.iter().any(|f| f.key == focus)
         {
             self.input.focus = None;
+        }
+        // A popover, menu or sheet over the window takes the keyboard from what is outside it.
+        if let Some(focus) = self.input.focus
+            && let Some(&(top, _)) = self.input.layers.last()
+            && self.input.focus_chain.iter().any(|f| f.key == focus && f.layer != top)
+        {
+            self.input.set_focus(None);
         }
     }
 
