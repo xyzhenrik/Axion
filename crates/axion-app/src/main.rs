@@ -25,6 +25,7 @@ mod context_menu;
 mod context_registry;
 mod default_browser;
 mod desktop;
+mod desktop_icon;
 mod desktop_integration;
 mod dialogs;
 mod doc_pip;

@@ -626,8 +626,13 @@ pub struct Appearance {
     /// Which tile of the app icon the window (and the About page / welcome tour) shows: `auto`
     /// follows Axion's appearance, `light` or `dark` pins it. The window icon only changes
     /// where the platform allows it (X11, Windows, macOS); on Wayland the compositor reads the
-    /// icon from the installed `.desktop` file (the light tile) and it cannot differ per window.
+    /// icon from the installed `.desktop` file, so Axion rewrites its installed per-user icon
+    /// files to the matching tile when the chrome flips (see `app_icon_debounce_ms`).
     pub app_icon: AppIconStyle,
+    /// Wayland dock icon: the shortest time (ms) between two rewrites of the installed icon
+    /// files, and the wait after the first frame before the first one. A flip inside it is
+    /// coalesced into one write of the newest tile.
+    pub app_icon_debounce_ms: u32,
 }
 
 impl Appearance {
@@ -670,6 +675,7 @@ impl Default for Appearance {
             tint_min_coverage: 0.03,
             tint_prefer_theme_color: false,
             app_icon: AppIconStyle::Auto,
+            app_icon_debounce_ms: 3000,
         }
     }
 }
