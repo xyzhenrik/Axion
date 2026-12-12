@@ -159,6 +159,15 @@ pub struct General {
     /// extensions, the network chip) open a context menu. Off: only tabs, bookmarks and the page
     /// keep theirs.
     pub context_menus: bool,
+    /// The windows of an account share their logins: every further window (a process with a
+    /// Chromium profile of its own) starts with the first window's cookies, and a cookie set or
+    /// removed in one window (a login, a logout) reaches the others within
+    /// `window_cookie_sync_ms`. Off: a further window starts without any login and keeps its
+    /// own until it closes.
+    pub window_cookie_sync: bool,
+    /// How often (milliseconds) the windows of an account compare their cookies while more
+    /// than one is open (nothing is compared with a single window).
+    pub window_cookie_sync_ms: u32,
 }
 
 /// Which language the interface is shown in. The values are the language tags of
@@ -264,6 +273,8 @@ impl Default for General {
             launch_empty_new_window: true,
             list_sheets: true,
             context_menus: true,
+            window_cookie_sync: true,
+            window_cookie_sync_ms: 1000,
         }
     }
 }

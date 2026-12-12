@@ -23,6 +23,7 @@ mod circuit_popover;
 mod click_probe;
 mod context_menu;
 mod context_registry;
+mod cookie_sync;
 mod default_browser;
 mod desktop;
 mod desktop_integration;

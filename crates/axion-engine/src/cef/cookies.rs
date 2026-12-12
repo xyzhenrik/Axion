@@ -161,11 +161,22 @@ fn target(c: &CookieData) -> Option<(String, String)> {
     }
     let path = if c.path.starts_with('/') { c.path.as_str() } else { "/" };
     let domain = if c.domain.starts_with('.') { c.domain.clone() } else { String::new() };
+    // Always the secure scheme: a page of either scheme gets a cookie set this way (unless it
+    // is `secure`), and it reaches cookies of both when removing.
     Some((format!("https://{host}{path}"), domain))
 }
 
-/// Adds the cookies to the profile of `context`. A cookie whose `expires` lies in the past
-/// removes the one of the same name, domain and path (as a page's expired `Set-Cookie` does).
+/// Removes the cookies from the profile of `context`: Chromium deletes by address and name, so
+/// this removes every cookie of that name a page at the cookie's domain and path would get.
+pub(super) fn remove(context: &RequestContext, list: &[CookieData]) {
+    let Some(manager) = context.cookie_manager(None) else { return };
+    for c in list {
+        let Some((url, _)) = target(c) else { continue };
+        manager.delete_cookies(Some(&url.as_str().into()), Some(&c.name.as_str().into()), None);
+    }
+}
+
+/// Adds the cookies to the profile of `context`.
 pub(super) fn set(context: &RequestContext, list: &[CookieData]) {
     let Some(manager) = context.cookie_manager(None) else { return };
     for c in list {

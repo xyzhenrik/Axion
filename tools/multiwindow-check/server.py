@@ -2,7 +2,8 @@
 """Test server for the two-window session check (see run.sh).
 
 Pages:
-  /a       window A: logs in as alice (cookie + localStorage), then reports every second
+  /a       window A: logs in as alice (cookie + localStorage), reports every second, logs in as
+           carol after 45 s
   /b       window B: reports, logs out after 8 s, logs in as bob after 16 s
   /login?user=NAME   sets `sid=NAME` (HttpOnly, like a real session)
   /logout            removes `sid`
@@ -35,6 +36,7 @@ main();
 A_START = """
   await fetch("/login?user=alice");
   localStorage.setItem("k", "alice");
+  setTimeout(async () => { await fetch("/login?user=carol"); localStorage.setItem("k", "carol"); }, 45000);
 """
 
 B_START = """

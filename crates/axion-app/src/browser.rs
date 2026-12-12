@@ -112,6 +112,7 @@ mod start;
 mod tabgroups;
 mod volume;
 mod web_select;
+mod window_sync;
 
 const DEFAULT_WINDOW_SIZE: (f64, f64) = (1440.0, 900.0);
 /// `AXION_RESIZE_LOG`: a resize's timings are logged once no resize came for this long.
@@ -543,6 +544,8 @@ pub struct Browser {
     link_window: Option<crate::external_links::LinkWindow>,
     /// Set in an extra window (`--new-window`): its Chromium data directory, removed at quit.
     window_profile: Option<PathBuf>,
+    /// Shares the logins (cookies) with the account's other windows (see `crate::cookie_sync`).
+    window_sync: Option<window_sync::WindowSync>,
     /// The tab being dragged out of the window as a system drag: its address, kept until the
     /// drag ends (nothing took the drop: it opens in a new window).
     dragged_out: Option<(ViewId, String)>,
@@ -1077,6 +1080,12 @@ impl Browser {
 
         let avatars = Avatars::new(device.clone(), queue.clone());
         let kit = Self::new_kit_host(&device, &queue, &config, dark);
+        let window_sync = window_sync::WindowSync::new(
+            window_profile.is_some(),
+            options.private_window,
+            single.is_some(),
+            config.general.window_cookie_sync_ms,
+        );
         let mut browser = Self {
             window,
             surface,
@@ -1251,6 +1260,7 @@ impl Browser {
             keymap,
             paths,
             profile_dir: profile.clone(),
+            window_sync,
             launches: single,
             link_window: None,
             window_profile,
@@ -4308,6 +4318,7 @@ impl Browser {
         self.notices_pump();
         self.poll_handoff();
         self.poll_default_browser();
+        self.pump_window_sync();
         self.pump_engine();
         self.poll_capture();
         let page_frames = self.engine.counters().page_frames;
@@ -4864,6 +4875,7 @@ impl Browser {
                     }
                 }
                 EngineEvent::Cookies { view, cookies } => self.handoff_cookies(view, cookies),
+                EngineEvent::ProfileCookies(cookies) => self.window_sync_read(cookies),
                 EngineEvent::NavHistory { view, entries, current } => {
                     self.handoff_history(view, entries, current);
                 }

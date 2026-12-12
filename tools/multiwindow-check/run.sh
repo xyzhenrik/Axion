@@ -6,8 +6,9 @@
 # Starts a test server, window A on /a (logs in as alice), then a second launch on /b, which the
 # running Axion opens as a new window B (`general.launch_new_window`). B must see alice's
 # session; B logs out after 8 s (A must lose the session) and in as bob after 16 s (A must see
-# bob). localStorage is reported too (not shared between the windows' processes: information
-# only). Everything runs on throwaway settings, profile and device key directories.
+# bob); A logs in as carol 45 s after it started (B must see carol). localStorage is reported
+# too (not shared between the windows' processes: information only). Everything runs on
+# throwaway settings, profile and device key directories. Exit status 0: all checks passed.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 bin=${1:-$here/../../target/release/axion}
@@ -34,7 +35,7 @@ export AXION_NO_FOCUS=1 AXION_MONITOR=${AXION_MONITOR:-DP-3}
 export AXION_CHROMIUM_SWITCHES=mute-audio,password-store=basic
 run() { env -u WAYLAND_DISPLAY nice -n 19 "$bin" "$@"; }
 
-run "http://127.0.0.1:$port/a" --quit-after=60 >"$work/a.log" 2>&1 &
+run "http://127.0.0.1:$port/a" --quit-after=80 >"$work/a.log" 2>&1 &
 a=$!
 sleep 10
 # The app's own path: a second launch is handed to A, which opens a new window for it.
@@ -53,7 +54,7 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     [ -n "$b" ] && break
 done
 echo "A=$a B=${b:-none} port=$port work=$work"
-sleep 30
+sleep 45
 
 [ -n "${b:-}" ] && kill "$b" 2>/dev/null
 wait "$a" 2>/dev/null
@@ -76,7 +77,8 @@ def ls_seen(window, start, end):
 checks = [
     ("B sees A's login (alice) when it opens", "alice" in seen("B", tb, tb + 7)),
     ("A loses the session after B logs out", "-" in seen("A", tb + 12, tb + 16)),
-    ("A sees B's new login (bob)", "bob" in seen("A", tb + 20, tb + 60)),
+    ("A sees B's new login (bob)", "bob" in seen("A", tb + 20, tb + 30)),
+    ("B sees A's new login (carol)", "carol" in seen("B", tb + 30, tb + 60)),
 ]
 for name, ok in checks:
     print(("PASS" if ok else "FAIL") + ": " + name)
