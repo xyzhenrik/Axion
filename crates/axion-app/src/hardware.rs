@@ -248,6 +248,30 @@ pub struct Status {
 }
 
 impl Status {
+    /// A made-up status of a process started with `config` (tests of the settings window).
+    #[cfg(test)]
+    pub fn sample(config: &Config) -> Self {
+        let adapter = AdapterLine {
+            name: "Test GPU".into(),
+            backend: "Vulkan".into(),
+            kind: "integrated",
+            driver: "Mesa".into(),
+            vendor: AMD_VENDOR_ID,
+            device: 1,
+        };
+        Self {
+            adapters: vec![adapter.clone()],
+            in_use: adapter,
+            frames: FrameMode::Software,
+            frames_source: Source::Automatic,
+            video_decoding: true,
+            cef_version: "1".into(),
+            wayland: true,
+            env: Overrides { gpu: None, osr: None },
+            startup: Startup::of(config),
+        }
+    }
+
     /// The plain-text summary "Copy diagnostics" puts on the clipboard.
     pub fn diagnostics(&self) -> String {
         use std::fmt::Write as _;

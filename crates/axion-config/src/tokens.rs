@@ -985,15 +985,12 @@ tokens! {
         volume_track: f32 = 4.0,
         /// A media slider's track thickness unless the caller sets one.
         slider_track: f32 = 10.0,
-        /// The timeline along the bottom (a thin line on the video, no glass): row height, side
+        /// The timeline along the bottom (a glass capsule over the video): row height, side
         /// padding, gap between its parts, the dot that shows while hovered or dragged.
         bar_height: f32 = 30.0,
         bar_padding: f32 = 18.0,
         bar_gap: f32 = 12.0,
         bar_knob: f32 = 12.0,
-        /// The soft dark gradient behind the timeline: height (pt) and the black at its foot.
-        shade_height: f32 = 120.0,
-        shade_opacity: f32 = 0.6,
         /// The heading capsule ("Title - Channel - Site"): side padding, and the least width
         /// worth showing.
         heading_padding: f32 = 16.0,
@@ -1146,6 +1143,11 @@ tokens! {
         /// The outline of cards that are not selected.
         hairline_width: f32 = 1.0,
         card_gap: f32 = 36.0,
+        /// Around a card and its label: the cell is one button, this much bigger than its
+        /// content on every side (hover fill, focus ring, hit area).
+        cell_pad: f32 = 10.0,
+        /// The cell's hover fill while pressed, as a multiple of the hover fill.
+        cell_press_fill: f32 = 1.8,
         /// Between a card and its label.
         label_gap: f32 = 8.0,
         /// The round choice mark under a card's label (iOS: an empty ring, or the accent with a
