@@ -40,6 +40,7 @@ mod external_links;
 mod eye;
 mod favicon_contrast;
 mod favicons;
+mod file_icons;
 mod filechooser;
 mod filedrop;
 mod find;

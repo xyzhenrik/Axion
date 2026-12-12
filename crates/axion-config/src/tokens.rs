@@ -129,6 +129,19 @@ tokens! {
         /// turns light again.
         flip_dark_below: f32 = 0.45,
         flip_light_above: f32 = 0.6,
+        /// The lens a pressed or dragged thumb turns into (switch and slider knobs, a segmented
+        /// control's selection): clear, never blurred. How much smaller the content under it
+        /// looks (0.15 = it shows 15 % more of what lies behind it; 0 = none).
+        lens_minify: f32 = 0.15,
+        /// Width of the lens's refracting rim.
+        lens_band: f32 = 6.0,
+        /// Displacement at the lens's outer edge as a share of `lens_band`.
+        lens_refraction: f32 = 0.8,
+        /// Colour split at the lens's rim (px); 0 is off.
+        lens_dispersion: f32 = 1.0,
+        /// Lightness of the lens's specular rim, and the slight brightening of its body.
+        lens_rim: f32 = 0.45,
+        lens_lift: f32 = 0.03,
     }
 }
 
@@ -212,6 +225,9 @@ tokens! {
         sheet_dim: f32 = 0.20,
         overview: SpringToken = SpringToken::new(0.45, 0.05),
         layout: SpringToken = SpringToken::new(0.5, 0.0),
+        /// Items making room for a dragged one and settling after the drop (tabs): fast, no
+        /// overshoot.
+        reorder: SpringToken = SpringToken::new(0.28, 0.0),
         tooltip: TooltipTiming = TooltipTiming::default(),
         bounce_click: SpringToken = SpringToken::new(0.30, 0.35),
         bounce_click_scale: f32 = 1.04,
@@ -402,15 +418,17 @@ impl SwitchSize {
 }
 
 tokens! {
-    /// Switches.
+    /// Switches, in iOS 26 proportions (track about 63 × 28 to 30, a wide capsule knob).
     Switch {
-        mini: SwitchSize = SwitchSize::new(36.6, 16.0, 21.7, 13.0),
-        regular: SwitchSize = SwitchSize::new(54.0, 24.0, 32.6, 20.2),
-        large: SwitchSize = SwitchSize::new(64.0, 28.0, 38.0, 24.0),
-        /// Swell of the glass knob while pressed.
-        press_scale_x: f32 = 1.18,
-        press_scale_y: f32 = 1.12,
-        drag_tracking: f32 = 0.4,
+        mini: SwitchSize = SwitchSize::new(44.0, 20.0, 26.4, 17.0),
+        regular: SwitchSize = SwitchSize::new(63.0, 30.0, 38.0, 26.0),
+        large: SwitchSize = SwitchSize::new(72.0, 34.0, 43.5, 30.0),
+        /// Growth of the knob while pressed or dragged (it turns into the clear lens).
+        press_scale_x: f32 = 1.2,
+        press_scale_y: f32 = 1.2,
+        /// Share of the knob's travel a released drag must reach to flip the switch (from either
+        /// side); short of it the knob springs back.
+        drag_tracking: f32 = 0.5,
         disabled_opacity: f32 = 0.5,
         contact_shadow: Shadow = Shadow::new(1.0, 2.0, 0.10),
         ambient_shadow: Shadow = Shadow::new(3.0, 12.0, 0.10),
@@ -418,15 +436,16 @@ tokens! {
 }
 
 tokens! {
-    /// Sliders.
+    /// Sliders, in iOS 26 proportions (a thick track and a large capsule knob).
     Slider {
-        track_height: f32 = 8.0,
-        knob_width: f32 = 24.0,
-        knob_height: f32 = 16.0,
-        knob_radius: f32 = 8.0,
-        knob_shadow: Shadow = Shadow::new(0.0, 2.0, 0.24),
+        track_height: f32 = 10.0,
+        knob_width: f32 = 40.0,
+        knob_height: f32 = 28.0,
+        knob_radius: f32 = 14.0,
+        knob_shadow: Shadow = Shadow::new(2.5, 6.0, 0.16),
         press_darken: f32 = 0.08,
-        press_scale: f32 = 1.15,
+        /// Growth of the knob while pressed or dragged (it turns into the clear lens).
+        press_scale: f32 = 1.2,
         /// Diameter of a tick as a share of the track height.
         tick_share: f32 = 0.25,
         /// An arrow key moves a slider without a step or ticks by this share of its range.
@@ -486,12 +505,14 @@ tokens! {
 tokens! {
     /// Segmented controls.
     Segmented {
-        radius: f32 = 6.0,
+        /// Height of a segmented control in forms (the toolbar look uses `layout.capsule_height`).
+        height: f32 = 32.0,
+        radius: f32 = 8.0,
         /// Gap between the track and the selection.
         inset: f32 = 2.0,
         font_size: f32 = 13.0,
-        /// Swell of the lens while dragged.
-        drag_scale: f32 = 1.08,
+        /// Growth of the selection while it is pressed or dragged (it turns into the clear lens).
+        drag_scale: f32 = 1.15,
     }
 }
 
@@ -980,10 +1001,18 @@ tokens! {
     /// row's tabs. Widths are in `[layout]`.
     TabBar {
         /// Separate: the strip's height under the toolbar, a tab cell's height in it and the
-        /// strip's inset from the window's sides. The strip has no track: it is the plain window.
+        /// strip's inset from the window's sides.
         strip_height: f32 = 42.0,
         tab_height: f32 = 34.0,
         inset_x: f32 = 9.0,
+        /// Separate: the strip is its own bar (Safari): a shade laid over the window colour
+        /// edge to edge (straight sRGB with alpha; light and dark scheme) and a hairline at its
+        /// top and bottom edges (`bar_border_width` pt).
+        bar_fill_light: [f32; 4] = [0.0, 0.0, 0.0, 0.05],
+        bar_fill_dark: [f32; 4] = [0.0, 0.0, 0.0, 0.22],
+        bar_border_light: [f32; 4] = [0.0, 0.0, 0.0, 0.10],
+        bar_border_dark: [f32; 4] = [0.0, 0.0, 0.0, 0.55],
+        bar_border_width: f32 = 0.5,
         /// The selected tab's glass pill: its inset from its cell's edges.
         pill_inset: f32 = 3.0,
         /// Compact: the gap between tabs (cells are `layout.capsule_height` tall).
@@ -1005,6 +1034,10 @@ tokens! {
         group_marker_share: f32 = 0.6,
         /// Scrolling the overflowing strip with a vertical wheel: pt per wheel pt.
         wheel_factor: f32 = 1.0,
+        /// Dragging a tab: its landing place moves past a neighbour once the dragged tab's
+        /// leading edge is this far (pt) beyond the neighbour's midpoint, and back only as far
+        /// before it (no flicker at the midpoint).
+        drag_hysteresis: f32 = 6.0,
     }
 }
 
@@ -1085,6 +1118,13 @@ tokens! {
         sidebar_width: f32 = 232.0,
         /// The row of the window buttons and the pane's title bar.
         toolbar_height: f32 = 52.0,
+        /// The round glass close button (X) in the top left corner of Settings and Passwords:
+        /// its diameter, and its distance from the panel's left edge. Its centre lies on the
+        /// header's centre line (`toolbar_height / 2` down), so with `x_inset + x_size / 2 =
+        /// toolbar_height / 2` it is as far from the left edge as from the top, and with that
+        /// equal to `radius` it sits concentric with the panel's rounded corner.
+        x_size: f32 = 30.0,
+        x_inset: f32 = 11.0,
         /// The sidebar's search field: its room at the sides and below.
         search_inset: f32 = 10.0,
         search_gap: f32 = 6.0,

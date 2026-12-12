@@ -196,6 +196,13 @@ pub enum Variant {
     Regular,
     /// Highly translucent, not adaptive; only over media. Dimmed over bright backdrops.
     Clear,
+    /// The interaction lens of a pressed or dragged thumb (switch and slider knobs, a segmented
+    /// control's selection): no blur and no material at all. The sharp backdrop shows through,
+    /// minified (`GlassTokens::lens_minify`: the content under the lens looks a little
+    /// smaller, nothing outside it changes), bent and split into colours at the rim
+    /// (`lens_band`, `lens_refraction`, `lens_dispersion`), with a thin specular rim
+    /// (`lens_rim`).
+    Lens,
 }
 
 /// Tinted glass (prominent buttons): a colour that follows the backdrop's brightness, never a

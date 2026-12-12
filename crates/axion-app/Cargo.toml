@@ -35,6 +35,7 @@ axion-vault = { workspace = true }
 directories = "6"
 glam.workspace = true
 image.workspace = true
+taffy = "0.15"
 jiff = "0.2"
 pollster.workspace = true
 serde_json = "1"

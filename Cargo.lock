@@ -658,6 +658,7 @@ dependencies = [
  "pollster",
  "rustix 1.1.5",
  "serde_json",
+ "taffy",
  "tempfile",
  "toml 1.1.8+spec-1.1.0",
  "tracing",
