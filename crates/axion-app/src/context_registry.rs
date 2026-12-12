@@ -64,6 +64,10 @@ pub enum Target {
         url: String,
         pinned: bool,
     },
+    /// A bookmark tile of the start page.
+    BookmarkTile {
+        url: String,
+    },
     /// The fullscreen (or inline) media player's controls.
     Player,
     /// A text field of the chrome (address bar, find bar, settings, …): its edit menu.
@@ -105,6 +109,8 @@ pub enum Verb {
     PinTile,
     UnpinTile,
     RemoveTile,
+    EditBookmarkTile,
+    RemoveBookmarkTile,
     Player(Control),
     CopyPlayerAddress,
     /// A text field's edit menu.
@@ -210,6 +216,7 @@ pub fn items(target: &Target, facts: &Facts, keymap: &Keymap) -> Vec<MenuItem> {
             row(Icon::Close, tr("Hide Network Chip"), Verb::HideNetworkChip),
         ],
         Target::Tile { pinned, .. } => tile_items(*pinned, facts),
+        Target::BookmarkTile { .. } => bookmark_tile_items(facts),
         Target::Player => player_items(facts, keymap),
         Target::Field(_) => field_items(facts.field.unwrap_or_default(), keymap),
     }
@@ -378,6 +385,20 @@ fn extension_items(facts: &Facts) -> Vec<MenuItem> {
         },
         row(Icon::Trash, tr("Remove Extension…"), Verb::ExtensionRemove).separated().destructive(),
     ]
+}
+
+fn bookmark_tile_items(facts: &Facts) -> Vec<MenuItem> {
+    let mut items = vec![
+        row(Icon::Globe, tr("Open"), Verb::Open),
+        row(Icon::Plus, tr("Open in New Tab"), Verb::OpenInNewTab),
+    ];
+    if facts.private_ok {
+        items.push(row(Icon::Hand, tr("Open in Private Tab"), Verb::OpenInPrivateTab));
+    }
+    items.push(row(Icon::Copy, tr("Copy Link"), Verb::CopyLink).separated());
+    items.push(row(Icon::Pencil, tr("Edit…"), Verb::EditBookmarkTile).separated());
+    items.push(row(Icon::Trash, tr("Remove Bookmark"), Verb::RemoveBookmarkTile).destructive());
+    items
 }
 
 fn tile_items(pinned: bool, facts: &Facts) -> Vec<MenuItem> {
@@ -555,8 +576,15 @@ mod tests {
             Target::Row { list: ListKind::Bookmarks, index: 0, url: String::new() },
             Target::Extension(0),
             Target::Tile { url: String::new(), pinned: false },
+            Target::BookmarkTile { url: String::new() },
         ];
-        let destructive = [Verb::Delete, Verb::ClearList, Verb::ExtensionRemove, Verb::RemoveTile];
+        let destructive = [
+            Verb::Delete,
+            Verb::ClearList,
+            Verb::ExtensionRemove,
+            Verb::RemoveTile,
+            Verb::RemoveBookmarkTile,
+        ];
         let facts = Facts { has_store: true, downloads_finished: true, private_ok: true, ..Facts::default() };
         for target in &targets {
             for item in items(target, &facts, &Keymap::default()) {

@@ -19,7 +19,9 @@
 //! arrived).
 
 use axion_anim::MotionToken;
-use axion_glass::{Arrow, Face, GlassContainer, GlassScene, GlassShape, LevelId, Rect, ShapeKind, Variant};
+use axion_glass::{
+    Arrow, Face, GlassClip, GlassContainer, GlassScene, GlassShape, LevelId, Rect, ShapeKind, Variant,
+};
 use axion_icons::{Icon, Weight};
 
 use crate::input::Hit;
@@ -273,12 +275,24 @@ impl Layer {
     }
 
     /// The container for `key` (added with `make` when new); returns its index.
-    pub(crate) fn container(&mut self, key: KeyId, make: impl FnOnce() -> GlassContainer) -> usize {
-        if let Some(i) = self.container_keys.iter().position(|k| *k == key) {
+    /// Shapes of one key under different clips are different containers (a clip belongs to the
+    /// whole container).
+    pub(crate) fn container(
+        &mut self,
+        key: KeyId,
+        clip: Option<GlassClip>,
+        make: impl FnOnce() -> GlassContainer,
+    ) -> usize {
+        let found = self
+            .container_keys
+            .iter()
+            .zip(&self.glass.containers)
+            .position(|(k, c)| *k == key && c.clip == clip);
+        if let Some(i) = found {
             return i;
         }
         self.container_keys.push(key);
-        self.glass.container(make())
+        self.glass.container(make().clip(clip))
     }
 
     pub(crate) fn push_glass(&mut self, shape: GlassShape, owner: u32) {
@@ -462,6 +476,8 @@ pub(crate) struct Ctx {
     backdrop: Option<Rect>,
     /// Hit clip (pt).
     clip: Rect,
+    /// The clip nodes around, for glass (px): a scroll view or panel cuts the glass in it.
+    glass_clip: Option<GlassClip>,
     /// Translation of animate_layout ancestors (pt).
     delta: [f32; 2],
     /// The face (light: true) of the glass this lies on; None: the appearance.
@@ -528,6 +544,7 @@ impl Emitter<'_> {
             tree_parent: NIL,
             backdrop: None,
             clip: window,
+            glass_clip: None,
             delta: [0.0, 0.0],
             face: None,
             scope: KeyId::NONE,
@@ -683,7 +700,10 @@ impl Emitter<'_> {
         let (container_key, spacing) =
             if ctx.container != KeyId::NONE { (ctx.container, ctx.spacing) } else { (key, 0.0) };
         // Clear glass lies only over media and never adapts (spec §1): its face is dark.
-        let clear = glass_level > 0 && node.glass.is_some_and(|g| g.variant == Variant::Clear);
+        // (A node that follows the appearance keeps its face, even as the pressed lens.)
+        let clear = glass_level > 0
+            && !node.glass_appearance
+            && node.glass.is_some_and(|g| g.variant == Variant::Clear);
         let face = match glass_level {
             0 if node.over_media => Some(false),
             0 => ctx.face,
@@ -749,7 +769,7 @@ impl Emitter<'_> {
                     _ => Face::Appearance,
                 };
                 let l = self.draw.layer_mut(glass_layer);
-                let container = l.container(glass_container, || {
+                let container = l.container(glass_container, ctx.glass_clip, || {
                     GlassContainer::new(glass_container.0, glass_spacing).face(glass_face).backdrop(backdrop)
                 });
                 let c = &mut l.glass.containers[container];
@@ -771,10 +791,14 @@ impl Emitter<'_> {
                     }
                     shine_drawn = true;
                 }
-                let l = self.draw.layer_mut(glass_layer);
-                l.push_glass(shape, owner);
-                // Cells light a wide group (their own width counts), never a field.
-                lit = Some((glass_layer, l.glass.shapes.len() - 1, !node.no_shine));
+                // Glass entirely outside the clip around it (scrolled out of a panel) is not
+                // emitted; what is partly in is cut by the container's clip.
+                if ctx.glass_clip.is_none_or(|c| c.rect.intersects(&shape.bounds())) {
+                    let l = self.draw.layer_mut(glass_layer);
+                    l.push_glass(shape, owner);
+                    // Cells light a wide group (their own width counts), never a field.
+                    lit = Some((glass_layer, l.glass.shapes.len() - 1, !node.no_shine));
+                }
             } else {
                 // Opaque, so content on it stays readable over anything: a translucent fill
                 // role is composited over the window background.
@@ -977,6 +1001,12 @@ impl Emitter<'_> {
             Some(spacing) => (key, spacing),
             None => (ctx.container, ctx.spacing),
         };
+        let glass_clip = if node.clip {
+            let own = GlassClip { rect: rect_px, radius: radius * s };
+            Some(ctx.glass_clip.map_or(own, |outer| outer.intersect(own)))
+        } else {
+            ctx.glass_clip
+        };
         let child = Ctx {
             xf: xf.then_translate(node.content_offset),
             opacity: content_alpha,
@@ -989,6 +1019,7 @@ impl Emitter<'_> {
             tree_parent,
             backdrop,
             clip,
+            glass_clip,
             delta,
             face,
             scope,
@@ -1010,6 +1041,7 @@ impl Emitter<'_> {
                     hit_parent: NIL,
                     backdrop: None,
                     clip: window,
+                    glass_clip: None,
                     delta: [0.0, 0.0],
                     face: None,
                     split_changed: false,
@@ -1065,7 +1097,7 @@ impl Emitter<'_> {
                         shape.lensing *= look.shape_alpha;
                         let l = self.draw.layer_mut(*layer as usize);
                         let copy = *container;
-                        shape.container = l.container(KeyId(container.id.0), || copy);
+                        shape.container = l.container(KeyId(container.id.0), copy.clip, || copy);
                         let c = &mut l.glass.containers[shape.container];
                         c.spacing = c.spacing.max(copy.spacing);
                         l.push_glass(shape, owner);

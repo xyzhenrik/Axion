@@ -204,11 +204,6 @@ pub enum Variant {
     /// with a thin specular rim along its top and bottom (`lens_rim`) and a dark hairline
     /// (`lens_edge`, `lens_edge_width`).
     Lens,
-    /// A flat panel's progressive blur (Settings' header): no material, rim, refraction, edge
-    /// line or shadow. The backdrop is blurred, fading to the sharp one from the shape's top
-    /// (full blur) to its bottom edge (none). The shape's corner radius applies to its right
-    /// corners only; the left ones are square, so it lies flush against what is beside it.
-    Frost,
 }
 
 /// Tinted glass (prominent buttons): a colour that follows the backdrop's brightness, never a
@@ -261,11 +256,35 @@ pub struct GlassContainer {
     /// edge instead of reaching past it (bars beside the page show the bar, never the page).
     /// `None`: everything around the glass.
     pub backdrop: Option<Rect>,
+    /// Where the container's glass (and shadow) may show (px): a scroll view or panel around
+    /// it cuts the glass at its edge. `None`: everywhere.
+    pub clip: Option<GlassClip>,
+}
+
+/// A rounded rectangle (px) that cuts glass off.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlassClip {
+    pub rect: Rect,
+    pub radius: f32,
+}
+
+impl GlassClip {
+    /// The part of the clip left after cutting by `inner` (its radius when it sets the corners).
+    pub fn intersect(self, inner: GlassClip) -> GlassClip {
+        let rect = self.rect.intersect(&inner.rect);
+        let radius = if inner.rect == rect { inner.radius } else { self.radius };
+        GlassClip { rect, radius }
+    }
 }
 
 impl GlassContainer {
     pub fn new(id: u64, spacing: f32) -> Self {
-        Self { id: ContainerId(id), spacing, face: Face::Appearance, backdrop: None }
+        Self { id: ContainerId(id), spacing, face: Face::Appearance, backdrop: None, clip: None }
+    }
+
+    pub fn clip(mut self, clip: Option<GlassClip>) -> Self {
+        self.clip = clip;
+        self
     }
 
     pub fn face(mut self, face: Face) -> Self {

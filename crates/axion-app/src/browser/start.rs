@@ -16,7 +16,7 @@ use axion_kit::Ui as KitUi;
 use super::screens::Msg as ScreenMsg;
 use super::screens::start_page::{self, Editor, Msg as StartMsg, Picture};
 use super::*;
-use crate::home::{GreetingFacts, HomeCommand, SiteEdit, StartModel, Widget as HomeWidget};
+use crate::home::{BookmarkEdit, GreetingFacts, HomeCommand, SiteEdit, StartModel, Widget as HomeWidget};
 use crate::start_wallpaper::{self, Wallpaper};
 
 /// What the page's model was last built from; a change builds it again.
@@ -88,6 +88,8 @@ pub(super) struct StartUi {
     editor: Option<Editor>,
     /// Each tile's icon and the engine's (kit image ids), looked up when the model changed.
     tile_icons: Vec<Picture>,
+    /// Each bookmark tile's icon.
+    bookmark_icons: Vec<Picture>,
     engine_icon: Picture,
     /// Pictures registered with the kit.
     images: HashMap<u64, wgpu::TextureView>,
@@ -134,6 +136,7 @@ impl StartUi {
             panel: false,
             editor: None,
             tile_icons: Vec::new(),
+            bookmark_icons: Vec::new(),
             engine_icon: None,
             images: HashMap::new(),
             private_ground: [0.0, 0.0, 0.0, 1.0],
@@ -365,6 +368,17 @@ impl Browser {
                 Some((id, [w as f32, h as f32]))
             })
             .collect();
+        self.start_ui.bookmark_icons = model
+            .bookmarks
+            .bookmarks
+            .iter()
+            .map(|site| {
+                let (view, (w, h)) = self.favicons.get_site(&site.url)?;
+                let id = start_page::tile_image(&site.url);
+                views.push((id, view));
+                Some((id, [w as f32, h as f32]))
+            })
+            .collect();
         let host = model.search.icon_host().to_owned();
         self.start_ui.engine_icon = (!host.is_empty())
             .then(|| self.favicons.get(&format!("https://{host}/")))
@@ -435,17 +449,19 @@ impl Browser {
     /// The hosts of the tiles that show a letter because no icon is cached for them.
     fn sites_without_icon(&self) -> Vec<String> {
         let Some(model) = &self.start_ui.model else { return Vec::new() };
-        if !model.sites.show {
-            return Vec::new();
+        let sites = model.sites.show.then_some((&model.sites.sites, &self.start_ui.tile_icons));
+        let bookmarks =
+            model.bookmarks.show.then_some((&model.bookmarks.bookmarks, &self.start_ui.bookmark_icons));
+        let mut hosts: Vec<String> = Vec::new();
+        for (list, icons) in sites.into_iter().chain(bookmarks) {
+            for (site, icon) in list.iter().zip(icons) {
+                let host = crate::url::display_host(&site.url);
+                if icon.is_none() && !hosts.contains(&host) {
+                    hosts.push(host);
+                }
+            }
         }
-        model
-            .sites
-            .sites
-            .iter()
-            .zip(&self.start_ui.tile_icons)
-            .filter(|(_, icon)| icon.is_none())
-            .map(|(s, _)| crate::url::display_host(&s.url))
-            .collect()
+        hosts
     }
 
     /// Fetches the icons of the tiles that show a letter because no cache has theirs: off the UI
@@ -643,6 +659,7 @@ impl Browser {
             panel: s.panel,
             editor: s.editor.clone(),
             tile_icons: s.tile_icons.clone(),
+            bookmark_icons: s.bookmark_icons.clone(),
             engine_icon: s.engine_icon,
             thumbs: self.start_thumbs(),
             ground: self.ui.theme().color(Paint::Ground),
@@ -679,6 +696,23 @@ impl Browser {
         self.start_ui.model.as_ref().and_then(|m| m.sites.sites.get(i)).cloned()
     }
 
+    fn start_bookmark(&self, i: usize) -> Option<crate::home::Site> {
+        self.start_ui.model.as_ref().and_then(|m| m.bookmarks.bookmarks.get(i)).cloned()
+    }
+
+    /// Opens the edit dialog for the bookmark at `url` (its tile menu's "Edit…").
+    pub(super) fn start_bookmark_edit(&mut self, url: &str) {
+        let Some(site) =
+            self.start_ui.model.as_ref().and_then(|m| m.bookmarks.bookmarks.iter().find(|s| s.url == url))
+        else {
+            return;
+        };
+        let (name, url) = (site.title.clone(), site.url.clone());
+        self.start_ui.panel = false;
+        self.start_ui.editor = Some(Editor { old: url.clone(), name, url, bookmark: true });
+        self.kit.invalidate();
+    }
+
     /// What a widget of the page asked for.
     pub(super) fn start_message(&mut self, msg: StartMsg) {
         match msg {
@@ -704,6 +738,33 @@ impl Browser {
                     self.open_registry_menu(target, at);
                 }
             }
+            StartMsg::BookmarkOpen(i, background) => {
+                if let Some(site) = self.start_bookmark(i) {
+                    if background {
+                        self.start_open_background(&site.url);
+                    } else {
+                        self.navigate_to(site.url);
+                    }
+                }
+            }
+            StartMsg::BookmarkMenu(i, at) => {
+                if let Some(site) = self.start_bookmark(i) {
+                    self.open_registry_menu(
+                        crate::context_registry::Target::BookmarkTile { url: site.url },
+                        at,
+                    );
+                }
+            }
+            StartMsg::BookmarkEdit(i) => {
+                if let Some(site) = self.start_bookmark(i) {
+                    self.start_bookmark_edit(&site.url);
+                }
+            }
+            StartMsg::BookmarkRemove(i) => {
+                if let Some(site) = self.start_bookmark(i) {
+                    self.start_command(HomeCommand::Bookmark(BookmarkEdit::Remove { url: site.url }));
+                }
+            }
             StartMsg::Pin(i) => {
                 if let Some(site) = self.start_site(i) {
                     let url = site.url;
@@ -717,8 +778,12 @@ impl Browser {
             StartMsg::Edit(i) => {
                 if let Some(site) = self.start_site(i) {
                     self.start_ui.panel = false;
-                    self.start_ui.editor =
-                        Some(Editor { old: site.url.clone(), name: site.title, url: site.url });
+                    self.start_ui.editor = Some(Editor {
+                        old: site.url.clone(),
+                        name: site.title,
+                        url: site.url,
+                        bookmark: false,
+                    });
                 }
             }
             StartMsg::Remove(i) => {
@@ -763,7 +828,11 @@ impl Browser {
                 if let Some(e) = self.start_ui.editor.clone() {
                     let (url, title) = (e.url.trim().to_owned(), e.name.trim().to_owned());
                     if !url.is_empty() {
-                        self.start_command(HomeCommand::Site(SiteEdit::Edit { old: e.old, url, title }));
+                        self.start_command(if e.bookmark {
+                            HomeCommand::Bookmark(BookmarkEdit::Edit { old: e.old, url, title })
+                        } else {
+                            HomeCommand::Site(SiteEdit::Edit { old: e.old, url, title })
+                        });
                         self.start_ui.editor = None;
                     }
                 }
@@ -956,7 +1025,7 @@ impl Browser {
     }
 
     /// Capture aids (`--open=…`): `start-panel`, `start-edit`, `start-engine`, `start-focus`,
-    /// `start-page-next`, `start-seed:N` (N visited sites in the throwaway profile),
+    /// `start-page-next`, `start-seed:N` (N visited sites in the throwaway profile), `start-seed-bookmarks:N[:S]`,
     /// `start-hover-thumb:N`, `start-do:NAME`, and `home-time:HH` / `home-time:YYYY-MM-DDTHH`
     /// (the clock and greeting at that time).
     pub(super) fn start_aid(&mut self, aid: &str) -> bool {
@@ -988,9 +1057,37 @@ impl Browser {
                 }
                 self.start_ui.stale = true;
             }
+            // `start-seed-bookmarks:N`: N bookmarks; the first ones are visited most.
+            seed if seed.starts_with("start-seed-bookmarks:")
+                && std::env::var_os("AXION_PROFILE_DIR").is_some() =>
+            {
+                // `start-seed-bookmarks:N[:S]`: also S visited sites (steps of one `--open` list
+                // need the page to redraw between them, which a static page does not).
+                let mut parts = seed["start-seed-bookmarks:".len()..].split(':');
+                let n = parts.next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+                let sites = parts.next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+                if let Some(store) = &self.store {
+                    let now = unix_now();
+                    for i in 0..sites {
+                        let url = format!("https://site{i}.example/");
+                        for _ in 0..(sites - i) {
+                            let _ = store.record_visit(&url, &format!("Site {i}"), now);
+                        }
+                    }
+                    for i in 0..n {
+                        let url = format!("https://mark{i}.example/");
+                        let _ = store.add_bookmark(&url, &format!("Mark {i}"), now - i as i64);
+                        for _ in 0..n.saturating_sub(i + 3) {
+                            let _ = store.record_visit(&url, &format!("Mark {i}"), now);
+                        }
+                    }
+                }
+                self.bookmarks_changed = true;
+                self.start_ui.stale = true;
+            }
             "start-pin-first" => self.start_message(StartMsg::Pin(0)),
             // `start-do:KIND:N` runs a page action as a click on it would (hover buttons and
-            // popover controls have no real click aid): pin, edit, remove, dot, tile.
+            // popover controls have no real click aid): pin, edit, remove, dot, tile, bedit, bremove (the bookmark tiles').
             act if act.starts_with("start-do:") => {
                 let mut parts = act["start-do:".len()..].split(':');
                 let (kind, n) = (
@@ -1003,6 +1100,8 @@ impl Browser {
                     "remove" => StartMsg::Remove(n),
                     "dot" => StartMsg::Page(n),
                     "tile" => StartMsg::Open(n, false),
+                    "bedit" => StartMsg::BookmarkEdit(n),
+                    "bremove" => StartMsg::BookmarkRemove(n),
                     "restore" => StartMsg::Restore,
                     "save" => StartMsg::EditorSave,
                     "widget" => {
@@ -1012,6 +1111,7 @@ impl Browser {
                             1 => HomeWidget::Greeting,
                             2 => HomeWidget::Search,
                             3 => HomeWidget::TopSites,
+                            5 => HomeWidget::Bookmarks,
                             _ => HomeWidget::Stats,
                         };
                         StartMsg::Widget(widget, on)
@@ -1062,8 +1162,8 @@ mod tests {
 
     #[test]
     fn tile_paths() {
-        assert_eq!(tile_of("start/main/sites/grid/row-1/tile-7/face"), Some(7));
-        assert_eq!(tile_of("start/main/sites/grid/row-0/add/face"), None);
+        assert_eq!(tile_of("start/main/lists/sites/grid/row-1/tile-7/face"), Some(7));
+        assert_eq!(tile_of("start/main/lists/sites/grid/row-0/add/face"), None);
         assert_eq!(tile_of("start/main/search"), None);
     }
 }

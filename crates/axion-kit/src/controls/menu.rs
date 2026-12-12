@@ -619,7 +619,8 @@ pub(crate) fn run_menu<M>(
     }
     let sink_events = ui.take_events(sink_key);
     let sink_state = ui.node_state(sink);
-    if sink_state.is_new() {
+    let first_frame = sink_state.is_new();
+    if first_frame {
         sink_state.slots = [-1.0, 0.0, f32::NEG_INFINITY, -1.0];
         let state = ui.node_state(panel);
         let first = if spec.highlight >= 0 { spec.highlight } else { -1 };
@@ -651,7 +652,10 @@ pub(crate) fn run_menu<M>(
         ui.parent_key().child(&"anchor")
     });
     if let Some(s) = ui.state_mut(tracker) {
-        s.slots = [anchor_pos.map_or(0.0, |p| p[0]), anchor_pos.map_or(0.0, |p| p[1]), 1.0, 0.0];
+        // Tracked only from the second frame on: an anchor built in the menu's own first frame
+        // has no layout yet (its rect is a placeholder), and its first real place is not a move.
+        let known = if anchor_pos.is_some() && !first_frame { 1.0 } else { 0.0 };
+        s.slots = [anchor_pos.map_or(0.0, |p| p[0]), anchor_pos.map_or(0.0, |p| p[1]), known, 0.0];
     }
 
     let blinking = blink >= 0.0;

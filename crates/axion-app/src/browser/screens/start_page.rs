@@ -30,7 +30,7 @@ use crate::home::{self, Kind, StartModel, Widget as HomeWidget};
 pub(crate) const ROOT: &str = "start";
 pub(crate) const SEARCH: &str = "start/main/search";
 pub(crate) const ENGINE: &str = "start/main/search/engine";
-pub(crate) const SITES: &str = "start/main/sites";
+pub(crate) const SITES: &str = "start/main/lists/sites";
 #[cfg(test)]
 pub(crate) const GEAR: &str = "start-gear/gear";
 pub(crate) const PANEL: &str = "start-gear/panel";
@@ -47,6 +47,11 @@ pub(crate) enum Msg {
     Open(usize, bool),
     /// A right click on a tile (where, pt).
     TileMenu(usize, Vec2),
+    /// The same for a bookmark tile (`true`: in a background tab).
+    BookmarkOpen(usize, bool),
+    BookmarkMenu(usize, Vec2),
+    BookmarkEdit(usize),
+    BookmarkRemove(usize),
     Pin(usize),
     Edit(usize),
     Remove(usize),
@@ -78,6 +83,8 @@ pub(crate) type Picture = Option<(u64, [f32; 2])>;
 pub(crate) struct Editor {
     /// The site's address before the edit (empty: a new site).
     pub old: String,
+    /// It edits a bookmark (not a top site).
+    pub bookmark: bool,
     pub name: String,
     pub url: String,
 }
@@ -101,8 +108,9 @@ pub(crate) struct State {
     /// The gear's popover (the view closes it on Esc or a click outside).
     pub panel: bool,
     pub editor: Option<Editor>,
-    /// Each tile's site icon.
+    /// Each tile's site icon, and each bookmark tile's.
     pub tile_icons: Vec<Picture>,
+    pub bookmark_icons: Vec<Picture>,
     pub engine_icon: Picture,
     /// Each background's thumbnail.
     pub thumbs: Vec<Picture>,
@@ -215,8 +223,17 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
             if model.search.show {
                 search_field(ui, s, &model, &t, area);
             }
-            if model.sites.show {
-                sites(ui, s, &model, &t, area, over);
+            if model.sites.show || (model.bookmarks.show && !model.bookmarks.bookmarks.is_empty()) {
+                ui.column("lists", |ui| {
+                    if model.sites.show {
+                        sites(ui, s, &model, &t, area, over);
+                    }
+                    if model.bookmarks.show && !model.bookmarks.bookmarks.is_empty() {
+                        bookmarks(ui, s, &model, &t, area, over);
+                    }
+                })
+                .gap(t.block_gap)
+                .align(Align::Center);
             }
         })
         .align(Align::Center)
@@ -402,6 +419,7 @@ fn sites(
     let last = (first + layout.per_page).min(layout.items);
     let sites = &model.sites.sites;
     ui.column("sites", |ui| {
+        caption(ui, tr("Top Sites"), t, over, t.tile_gap_y, layout.tile_width);
         ui.column("grid", |ui| {
             for (r, row) in (first..last).collect::<Vec<_>>().chunks(layout.columns).enumerate() {
                 ui.row(("row", r), |ui| {
@@ -409,7 +427,7 @@ fn sites(
                         match sites.get(i) {
                             Some(site) => {
                                 let icon = s.tile_icons.get(i).copied().flatten();
-                                tile(ui, i, site, icon, t, layout.tile_width, over);
+                                tile(ui, Group::Sites, i, site, icon, t, layout.tile_width, over);
                             }
                             None => add_tile(ui, t, layout.tile_width, over),
                         }
@@ -451,6 +469,96 @@ fn sites(
     .align(Align::Center);
 }
 
+/// A small caption over a row of tiles, at the row's left edge. `column_gap` is the gap its
+/// column puts under it (the caption's distance to the tiles is `caption_gap` regardless).
+fn caption(
+    ui: &mut Ui<ScreenMsg>,
+    text: &str,
+    t: &axion_config::StartPage,
+    over: bool,
+    column_gap: f32,
+    tile_width: f32,
+) {
+    let ink = if over {
+        Ink::Rgba([1.0, 1.0, 1.0, t.caption_opacity])
+    } else {
+        Ink::from(ColorRole::SecondaryLabel)
+    };
+    let mut row = ui
+        .row("caption", |ui| ink_text(ui, "text", text, TextRole::Body, true, ink))
+        .fill_width()
+        // In line with the first face, not the first cell.
+        .padding_x(0.5 * (tile_width - t.face).max(0.0))
+        .justify(Justify::Start);
+    let n = row.node();
+    row.ui().style_mut(n).margin.bottom = taffy::LengthPercentageAuto::length(t.caption_gap - column_gap);
+}
+
+/// The bookmark tiles under the top sites: the same tiles in rows that wrap (no pages).
+fn bookmarks(
+    ui: &mut Ui<ScreenMsg>,
+    s: &State,
+    model: &StartModel,
+    t: &axion_config::StartPage,
+    area: Frame,
+    over: bool,
+) {
+    let width = t.sites_width.min(area.size.x - 2.0 * t.side_margin).max(1.0);
+    let layout = BookmarksLayout::new(model, t, width);
+    let marks = &model.bookmarks.bookmarks;
+    ui.column("bookmarks", |ui| {
+        caption(ui, tr("Bookmarks"), t, over, 0.0, layout.tile_width);
+        ui.column("grid", |ui| {
+            for (r, row) in (0..marks.len()).collect::<Vec<_>>().chunks(layout.columns).enumerate() {
+                ui.row(("row", r), |ui| {
+                    for &i in row {
+                        let icon = s.bookmark_icons.get(i).copied().flatten();
+                        tile(ui, Group::Bookmarks, i, &marks[i], icon, t, layout.tile_width, over);
+                    }
+                })
+                .gap(t.tile_gap_x);
+            }
+        })
+        .gap(t.tile_gap_y)
+        .align(Align::Start);
+    })
+    .width(layout.grid_width)
+    .align(Align::Center);
+}
+
+/// How the bookmark tiles are laid out in `width`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BookmarksLayout {
+    pub columns: usize,
+    pub rows: usize,
+    pub tile_width: f32,
+    pub grid_width: f32,
+}
+
+impl BookmarksLayout {
+    pub(crate) fn new(model: &StartModel, t: &axion_config::StartPage, width: f32) -> Self {
+        let n = model.bookmarks.bookmarks.len().max(1);
+        let fit = home::columns_for(width, t.column_estimate, model.sites.columns) as usize;
+        let columns = fit.clamp(1, n);
+        let gaps = (columns as f32 - 1.0) * t.tile_gap_x;
+        let tile_width = t.tile_width.min((width - gaps) / columns as f32).max(t.face);
+        Self {
+            columns,
+            rows: n.div_ceil(columns),
+            tile_width,
+            grid_width: columns as f32 * tile_width + gaps,
+        }
+    }
+}
+
+/// Which row of tiles a tile belongs to: the top sites (pin, edit, remove) or the bookmarks
+/// (edit, remove).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Group {
+    Sites,
+    Bookmarks,
+}
+
 /// How the top sites are laid out in `width`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SitesLayout {
@@ -484,8 +592,10 @@ impl SitesLayout {
 
 /// A site's tile: its glass face with the icon, the name under it, and (hovered or focused) the
 /// pin, edit and remove buttons above it.
+#[allow(clippy::too_many_arguments)]
 fn tile(
     ui: &mut Ui<ScreenMsg>,
+    group: Group,
     i: usize,
     site: &home::Site,
     icon: Picture,
@@ -512,11 +622,18 @@ fn tile(
                 return;
             }
             let pin = if site.pinned { tr("Unpin") } else { tr("Pin") };
-            for (b, glyph_icon, tip, msg) in [
-                ("pin", Icon::Pin, pin, Msg::Pin(i)),
-                ("edit", Icon::Pencil, tr("Edit"), Msg::Edit(i)),
-                ("remove", Icon::X, tr("Remove"), Msg::Remove(i)),
-            ] {
+            let buttons = match group {
+                Group::Sites => vec![
+                    ("pin", Icon::Pin, pin, Msg::Pin(i)),
+                    ("edit", Icon::Pencil, tr("Edit"), Msg::Edit(i)),
+                    ("remove", Icon::X, tr("Remove"), Msg::Remove(i)),
+                ],
+                Group::Bookmarks => vec![
+                    ("edit", Icon::Pencil, tr("Edit"), Msg::BookmarkEdit(i)),
+                    ("remove", Icon::X, tr("Remove"), Msg::BookmarkRemove(i)),
+                ],
+            };
+            for (b, glyph_icon, tip, msg) in buttons {
                 mini_button(ui, b, glyph_icon, tip, msg, t);
             }
         })
@@ -546,7 +663,7 @@ fn tile(
                 None => monogram(ui, &site.host, t.icon, t.icon_radius, TextRole::Title1),
             });
         response = Some(face.response());
-        if site.pinned {
+        if site.pinned && group == Group::Sites {
             let mut dot = ui.element("pinned").width(t.pin_dot).height(t.pin_dot).circle();
             let n = dot.node();
             dot.ui().paint(n, PaintOp::Fill { color: ColorRole::Accent.into(), inset: 0.0 });
@@ -570,15 +687,23 @@ fn tile(
     .align(Align::Center)
     .sense(Sense::HOVER);
     let Some(r) = response else { return };
+    let open = |background| match group {
+        Group::Sites => Msg::Open(i, background),
+        Group::Bookmarks => Msg::BookmarkOpen(i, background),
+    };
     if r.clicked() {
         let background = ui.modifiers().ctrl;
-        ui.send(send(Msg::Open(i, background)));
+        ui.send(send(open(background)));
     }
     if r.middle_click().is_some() {
-        ui.send(send(Msg::Open(i, true)));
+        ui.send(send(open(true)));
     }
     if let Some([x, y]) = r.context_click() {
-        ui.send(send(Msg::TileMenu(i, Vec2::new(x, y))));
+        let at = Vec2::new(x, y);
+        ui.send(send(match group {
+            Group::Sites => Msg::TileMenu(i, at),
+            Group::Bookmarks => Msg::BookmarkMenu(i, at),
+        }));
     }
 }
 
@@ -789,6 +914,7 @@ fn panel(ui: &mut Ui<ScreenMsg>, s: &State, m: &StartModel, t: &axion_config::St
             .align(Align::Center)
             .fill_width();
         }
+        switch_row(ui, "bookmarks", tr("Bookmarks"), HomeWidget::Bookmarks, m.bookmarks.show);
         switch_row(ui, "stats", tr("Shields statistics"), HomeWidget::Stats, m.stats.show);
         separator(ui, "line");
         backgrounds(ui, s, m, t);
@@ -1040,7 +1166,11 @@ pub(crate) fn add_background_tile<M>(
 /// The Add / Edit Site dialog.
 fn editor(ui: &mut Ui<ScreenMsg>, s: &mut State) {
     let Some(editor) = &mut s.editor else { return };
-    let title = if editor.old.is_empty() { tr("Add Site") } else { tr("Edit Site") };
+    let title = match (editor.bookmark, editor.old.is_empty()) {
+        (true, _) => tr("Edit Bookmark"),
+        (false, true) => tr("Add Site"),
+        (false, false) => tr("Edit Site"),
+    };
     let a = ui.theme().theme.controls.alert.clone();
     let width = a.width - 2.0 * a.text_inset;
     let mut open = true;
@@ -1233,5 +1363,142 @@ mod tests {
         assert!(messages.contains(&send(Msg::Open(1, false))), "{messages:?}");
         // The hovered tile shows its buttons.
         assert!(ui.key_paths().iter().any(|p| p.ends_with("tile-1/actions/remove")));
+    }
+
+    fn with_bookmarks(mut s: State, n: usize) -> State {
+        let model = s.model.as_mut().expect("model");
+        model.bookmarks.bookmarks = (0..n)
+            .map(|i| home::Site {
+                url: format!("https://mark{i}.example/"),
+                title: format!("Mark {i}"),
+                host: format!("mark{i}.example"),
+                pinned: false,
+            })
+            .collect();
+        s
+    }
+
+    fn rect(ui: &Ui<ScreenMsg>, path: &str) -> axion_kit::Rect {
+        ui.rect_of(Ui::<ScreenMsg>::key_for(path)).unwrap_or_else(|| panic!("{path}: {:?}", ui.key_paths()))
+    }
+
+    const MARKS: &str = "start/main/lists/bookmarks";
+
+    #[test]
+    fn bookmark_layout_wraps_and_stays_inside() {
+        let t = axion_config::StartPage::default();
+        let mut m = with_bookmarks(state(5, 0), 5).model.expect("model");
+        let wide = BookmarksLayout::new(&m, &t, 880.0);
+        assert_eq!((wide.columns, wide.rows), (5, 1));
+        assert!(wide.grid_width <= 880.0);
+        let mid = BookmarksLayout::new(&m, &t, 592.0);
+        assert_eq!((mid.columns, mid.rows), (5, 1));
+        assert!(mid.grid_width <= 592.0 + 0.01, "{mid:?}");
+        let narrow = BookmarksLayout::new(&m, &t, 300.0);
+        assert_eq!((narrow.columns, narrow.rows), (2, 3));
+        assert!(narrow.grid_width <= 300.0 + 0.01, "{narrow:?}");
+        // Fewer tiles than columns: as wide as the tiles.
+        m.bookmarks.bookmarks.truncate(2);
+        assert_eq!(BookmarksLayout::new(&m, &t, 880.0).columns, 2);
+    }
+
+    #[test]
+    fn both_rows_are_centred_and_do_not_overlap() {
+        for width in [640.0_f32, 1440.0, 360.0] {
+            let mut ui = kit();
+            let mut s = with_bookmarks(state(5, 0), 5);
+            s.area = Some(Frame::new(0.0, 52.0, width, 748.0));
+            let w = window();
+            for k in 0..4 {
+                ui.frame(FrameInfo { viewport: [width, 800.0], scale: 1.0, time: k as f32 * 0.3 }, |ui| {
+                    view(ui, &mut s, &w)
+                });
+            }
+            let faces: Vec<(String, axion_kit::Rect)> = ui
+                .key_paths()
+                .into_iter()
+                .filter(|p| p.ends_with("/face") && p.contains("/tile-"))
+                .map(|p| {
+                    let r = rect(&ui, &p);
+                    (p, r)
+                })
+                .collect();
+            // A narrow page pages the top sites (4 of 5 on the first page).
+            assert_eq!(faces.len(), if width < 400.0 { 9 } else { 10 }, "{width}: {faces:?}");
+            for (path, r) in &faces {
+                assert!(r.x >= 0.0 && r.x + r.w <= width + 0.5, "{width} {path}: {r:?}");
+            }
+            for (i, (pa, a)) in faces.iter().enumerate() {
+                for (pb, b) in &faces[i + 1..] {
+                    let apart = a.x + a.w <= b.x + 0.01
+                        || b.x + b.w <= a.x + 0.01
+                        || a.y + a.h <= b.y + 0.01
+                        || b.y + b.h <= a.y + 0.01;
+                    assert!(apart, "{width}: {pa} {a:?} overlaps {pb} {b:?}");
+                }
+            }
+            // Each block is centred on the page, the bookmarks under the sites.
+            for block in [SITES, MARKS] {
+                let r = rect(&ui, block);
+                assert!((r.x + r.w / 2.0 - width / 2.0).abs() < 1.0, "{width} {block}: {r:?}");
+            }
+            let (sites, marks) = (rect(&ui, SITES), rect(&ui, MARKS));
+            assert!(marks.y >= sites.y + sites.h - 0.5, "{width}: {sites:?} {marks:?}");
+            // The captions start at their row's left edge.
+            for block in [SITES, MARKS] {
+                let caption = rect(&ui, &format!("{block}/caption/text"));
+                let first = faces
+                    .iter()
+                    .filter(|(p, _)| p.starts_with(block))
+                    .map(|(_, r)| r.x)
+                    .fold(f32::MAX, f32::min);
+                assert!((caption.x - first).abs() < 1.0, "{width} {block}: {caption:?} {first}");
+            }
+        }
+    }
+
+    #[test]
+    fn bookmarks_hide_when_off_or_empty() {
+        let mut ui = kit();
+        let mut s = state(3, 0);
+        frames(&mut ui, &mut s, 0.0);
+        assert!(ui.rect_of(Ui::<ScreenMsg>::key_for(MARKS)).is_none(), "empty");
+        let mut s = with_bookmarks(state(3, 0), 3);
+        s.model.as_mut().expect("model").bookmarks.show = false;
+        let mut ui = kit();
+        frames(&mut ui, &mut s, 0.0);
+        assert!(ui.rect_of(Ui::<ScreenMsg>::key_for(MARKS)).is_none(), "off");
+        // Without the top sites the bookmarks still show.
+        let mut s = with_bookmarks(state(3, 0), 3);
+        s.model.as_mut().expect("model").sites.show = false;
+        let mut ui = kit();
+        frames(&mut ui, &mut s, 0.0);
+        assert!(ui.rect_of(Ui::<ScreenMsg>::key_for(MARKS)).is_some());
+    }
+
+    #[test]
+    fn a_bookmark_tile_opens_and_has_its_own_menu_and_buttons() {
+        let mut ui = kit();
+        let mut s = with_bookmarks(state(3, 0), 4);
+        frames(&mut ui, &mut s, 0.0);
+        let r = rect(&ui, &format!("{MARKS}/grid/row-0/tile-2/face"));
+        let p = [r.x + r.w / 2.0, r.y + r.h / 2.0];
+        ui.push_input(InputEvent::PointerMoved(p));
+        frames(&mut ui, &mut s, 2.0);
+        let actions = format!("{MARKS}/grid/row-0/tile-2/actions");
+        assert!(ui.rect_of(Ui::<ScreenMsg>::key_for(&format!("{actions}/edit"))).is_some());
+        assert!(ui.rect_of(Ui::<ScreenMsg>::key_for(&format!("{actions}/remove"))).is_some());
+        assert!(ui.rect_of(Ui::<ScreenMsg>::key_for(&format!("{actions}/pin"))).is_none(), "no pin");
+        for button in [axion_kit::PointerButton::Primary, axion_kit::PointerButton::Secondary] {
+            ui.push_input(InputEvent::PointerButton { button, pressed: true });
+            ui.push_input(InputEvent::PointerButton { button, pressed: false });
+            frames(&mut ui, &mut s, 4.0);
+        }
+        let messages: Vec<ScreenMsg> = ui.drain_messages().collect();
+        assert!(messages.contains(&send(Msg::BookmarkOpen(2, false))), "{messages:?}");
+        assert!(
+            messages.iter().any(|m| matches!(m, ScreenMsg::Start(Msg::BookmarkMenu(2, _)))),
+            "{messages:?}"
+        );
     }
 }

@@ -130,6 +130,8 @@ struct GpuContainer {
     probe: [f32; 4],
     info: [u32; 4],
     geo: [f32; 4],
+    clip: [f32; 4],
+    clip_info: [f32; 4],
 }
 
 #[repr(C)]
@@ -603,7 +605,6 @@ impl Renderer {
                     misc: [
                         match shape.variant {
                             Variant::Clear => 1.0,
-                            Variant::Frost => 2.0,
                             _ => 0.0,
                         },
                         min_half,
@@ -631,6 +632,11 @@ impl Renderer {
             let k = container.spacing.max(0.0);
             let quad =
                 union.outset(0.25 * k + params.dark_edge_width.max(params.lens_edge_width).max(1.0) + 2.0);
+            // Entirely cut off by its clip: nothing to draw, nothing to capture.
+            if container.clip.is_some_and(|c| !quad.intersects(&c.rect)) {
+                packed.shapes.truncate(first);
+                continue;
+            }
             // The sharp backdrop is read only where the glass fades (lensing < 1: mixed with the
             // untouched backdrop) and, with edge clarity on, in the edge band.
             // A thumb lens shows the sharp backdrop, minified: all of it and around it.
@@ -660,12 +666,24 @@ impl Renderer {
                 }
             };
             let corners = |r: Rect| [r.x, r.y, r.right(), r.bottom()];
+            // A clip cuts the quads too: nothing outside it is rasterised.
+            let (quad, shadow, clip, clip_info) = match container.clip {
+                Some(c) => (
+                    quad.intersect(&c.rect),
+                    shadow.intersect(&c.rect),
+                    corners(c.rect),
+                    [c.radius.max(0.0), 1.0, 0.0, 0.0],
+                ),
+                None => (quad, shadow, [0.0; 4], [0.0; 4]),
+            };
             packed.containers.push(GpuContainer {
                 quad: corners(quad),
                 shadow: corners(shadow),
                 probe: corners(union),
                 info: [first as u32, count as u32, 0, 0],
                 geo: [k, face, size_max, lensing_max],
+                clip,
+                clip_info,
             });
             packed.ids.push(container.id);
             packed.glass = packed.glass.union(&quad);
@@ -784,7 +802,6 @@ impl Renderer {
             Variant::Regular => sigma.max(params.blur_sigma),
             Variant::Clear => sigma.max(params.clear_blur_sigma),
             Variant::Lens => sigma,
-            Variant::Frost => sigma.max(params.blur_sigma),
         });
         let plan = BlurPlan::for_sigma(sigma);
         let band = params.band_small.max(params.band_large);
@@ -1301,6 +1318,6 @@ mod tests {
     fn gpu_structs_are_vec4_aligned() {
         assert_eq!(std::mem::size_of::<GpuGlobals>() % 16, 0);
         assert_eq!(std::mem::size_of::<GpuShape>(), 112);
-        assert_eq!(std::mem::size_of::<GpuContainer>(), 80);
+        assert_eq!(std::mem::size_of::<GpuContainer>(), 112);
     }
 }

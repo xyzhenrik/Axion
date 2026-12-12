@@ -163,4 +163,37 @@ mod tests {
         let serial = s.menu.as_ref().map(|m| m.serial).unwrap_or_default();
         assert!(messages.contains(&ScreenMsg::Menu(Msg::Closed(serial))), "{messages:?}");
     }
+
+    /// A menu anchored below a control (the sidebar's account row) stays open: its anchor is
+    /// built in the menu's own first frame, so its later first layout is not an anchor move.
+    #[test]
+    fn a_menu_below_an_anchor_stays_open() {
+        let config = Config::default();
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Light));
+        let mut menus = ContextMenus::default();
+        let anchor = axion_compositor::Rect::new(10.0, 640.0, 250.0, 30.0);
+        let items = vec![
+            crate::menu::MenuItem::new(
+                axion_compositor::Icon::Person,
+                "Henrik",
+                MenuAction::SwitchAccount(0),
+            ),
+            crate::menu::MenuItem::new(
+                axion_compositor::Icon::PersonAdd,
+                "Add Account",
+                MenuAction::AddAccount,
+            ),
+        ];
+        menus.open(MenuAnchor::Below(anchor), items, MenuOwner::Account);
+        let s = State { menu: menus.shown().cloned() };
+        let w = window(&config);
+        let mut messages = Vec::new();
+        for t in [0.0, 0.05, 0.1, 0.2, 0.4] {
+            ui.frame(info(t), |ui| view(ui, &s, &w));
+            messages.extend(ui.drain_messages());
+        }
+        let serial = s.menu.as_ref().map(|m| m.serial).unwrap_or_default();
+        assert!(!messages.contains(&ScreenMsg::Menu(Msg::Closed(serial))), "{messages:?}");
+        assert!(ui.rect_of(Ui::<ScreenMsg>::key_for(&format!("{KEY}/menu-{serial}/row-0"))).is_some());
+    }
 }

@@ -5,7 +5,7 @@
 //! ```
 //!
 //! `.tooltip(text)` works on every builder. Like macOS:
-//! - It appears when the pointer has rested on the widget for `motion.tooltip.delay` (0.8 s);
+//! - It appears when the pointer has rested on the widget for `motion.tooltip.delay` (0.6 s);
 //!   moving on to another widget with a tooltip right after one was shown switches at once
 //!   (`motion.tooltip.repeat_delay`, within `motion.tooltip.warm_window`).
 //! - It sits centred under the pointer's x, `controls.tooltip.offset_y` below the widget's
