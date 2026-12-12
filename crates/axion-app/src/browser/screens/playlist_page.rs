@@ -282,8 +282,8 @@ pub(crate) fn top_trail(lights_room: f32, edge_gap: f32, padding: f32) -> f32 {
 fn header_stacked(ui: &mut Ui<ScreenMsg>, s: &State, width: f32) -> bool {
     let t = ui.theme().theme.controls.playlist.clone();
     let title = ui.measure_text(&s.name, TextRole::Title2, true, None)[0];
-    let edit = ui.measure_text(&tr("Edit"), TextRole::Body, false, None)[0]
-        .max(ui.measure_text(&tr("Done"), TextRole::Body, false, None)[0]);
+    let edit = ui.measure_text(tr("Edit"), TextRole::Body, false, None)[0]
+        .max(ui.measure_text(tr("Done"), TextRole::Body, false, None)[0]);
     // Add, sort and the edit button (its text and padding), with the gaps between them.
     let buttons = 2.0 * t.small_button + edit + 2.0 * t.margin + 3.0 * (t.gap / 2.0);
     let room = width - 2.0 * t.margin - s.inset;

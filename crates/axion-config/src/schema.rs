@@ -2455,6 +2455,9 @@ pub struct Tabs {
     /// A new window made for a tab stays unseen until the tab's first picture is there; it
     /// shows anyway after this long (ms), and the source window closes the tab at that moment.
     pub new_window_reveal_timeout_ms: u32,
+    /// ... and not before this long (ms) after the window took the tab, so the window's own
+    /// toolbar and bars have laid out (no half-built first frame).
+    pub new_window_reveal_settle_ms: u32,
     /// A tab dragged out of the window carries a small card of the page (a preview with the
     /// site icon and title) beside the pointer, as drag image.
     pub drag_out_image: bool,
@@ -2612,6 +2615,7 @@ impl Default for Tabs {
             new_window_state_wait_ms: 600,
             new_window_offset: 30.0,
             new_window_reveal_timeout_ms: 5000,
+            new_window_reveal_settle_ms: 250,
             drag_out_image: true,
             drag_out_image_width: 200.0,
             drag_out_image_opacity: 0.9,

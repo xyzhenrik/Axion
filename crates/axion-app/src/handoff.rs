@@ -423,17 +423,21 @@ pub fn wait_ready(record: &Path, max: Duration, every: Duration) -> bool {
 pub struct Reveal {
     pub since: Instant,
     pub timeout: Duration,
+    /// The window's own chrome settles (its first frames lay out the toolbar and its springs)
+    /// before it shows.
+    pub settle: Duration,
 }
 
 impl Reveal {
-    pub fn new(since: Instant, timeout: Duration) -> Self {
-        Self { since, timeout }
+    pub fn new(since: Instant, timeout: Duration, settle: Duration) -> Self {
+        Self { since, timeout, settle }
     }
 
-    /// Whether the window shows now: the tab has a picture and is not loading its first page
-    /// any more, or the timeout ran out.
+    /// Whether the window shows now: the chrome has settled and the tab has a picture and is
+    /// not loading its first page any more, or the timeout ran out.
     pub fn due(&self, now: Instant, has_picture: bool, loading: bool) -> bool {
-        (has_picture && !loading) || now.duration_since(self.since) >= self.timeout
+        let age = now.duration_since(self.since);
+        (has_picture && !loading && age >= self.settle) || age >= self.timeout
     }
 
     pub fn deadline(&self) -> Instant {
@@ -857,11 +861,12 @@ mod tests {
     #[test]
     fn a_new_window_shows_with_the_picture_of_its_tab_or_at_the_timeout() {
         let t0 = Instant::now();
-        let reveal = Reveal::new(t0, Duration::from_millis(5000));
+        let reveal = Reveal::new(t0, Duration::from_millis(5000), Duration::from_millis(150));
         assert!(!reveal.due(t0, false, true), "nothing yet: no blank window");
-        assert!(!reveal.due(t0 + Duration::from_millis(100), true, true), "still loading its first page");
-        assert!(!reveal.due(t0 + Duration::from_millis(100), false, false), "loaded but no picture yet");
-        assert!(reveal.due(t0 + Duration::from_millis(100), true, false), "picture there: show");
+        assert!(!reveal.due(t0 + Duration::from_millis(200), true, true), "still loading its first page");
+        assert!(!reveal.due(t0 + Duration::from_millis(200), false, false), "loaded but no picture yet");
+        assert!(!reveal.due(t0 + Duration::from_millis(100), true, false), "the chrome has not settled");
+        assert!(reveal.due(t0 + Duration::from_millis(200), true, false), "picture there: show");
         assert!(reveal.due(reveal.deadline(), false, true), "the timeout shows it anyway");
     }
 

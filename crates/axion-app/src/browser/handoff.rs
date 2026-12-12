@@ -432,8 +432,9 @@ impl Browser {
         {
             // The window stays unseen until the tab shows its page; then the source is answered.
             let timeout = Duration::from_millis(u64::from(self.config.tabs.new_window_reveal_timeout_ms));
+            let settle = Duration::from_millis(u64::from(self.config.tabs.new_window_reveal_settle_ms));
             self.reveal_pending = Some(PendingReveal {
-                gate: handoff::Reveal::new(Instant::now(), timeout),
+                gate: handoff::Reveal::new(Instant::now(), timeout, settle),
                 view,
                 record: path.to_path_buf(),
             });
@@ -552,6 +553,11 @@ impl Browser {
         let Some(pending) = self.reveal_pending.take() else { return };
         self.window.set_visible(true);
         self.tabs_changed = true;
+        if let Some(delay) = self.capture_at_reveal.take()
+            && let Some((_, at)) = &mut self.capture
+        {
+            *at = Instant::now() + delay;
+        }
         self.request_redraw();
         tracing::info!(?view, "tab hand-off: the new window shows its tab, answering the source");
         if let Err(e) = handoff::write_ack(&pending.record, Ack::Adopted) {

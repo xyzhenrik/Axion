@@ -184,6 +184,10 @@ pub(crate) struct State {
     /// A tab of the shown set being dragged: it floats at the pointer, its row stays as a
     /// faint placeholder.
     pub drag: Option<Dragging>,
+    /// A floating sidebar over the Playlist page: the page is a kit screen and lies over the
+    /// old plane that is the card's ground, so the kit lays the card under its rows (place,
+    /// corner radius).
+    pub card: Option<(Frame, f32)>,
 }
 
 /// The account row's look.
@@ -329,6 +333,10 @@ impl State {
             open: chrome.sidebar_shown(),
             lights: chrome.kit_bar().sidebar_lights,
             lights_lead: header.map_or(0.0, |h| (first_left - h.origin.x).max(0.0)),
+            card: (chrome.playlist_page_shown()
+                && chrome.kit_bar().sidebar_floating
+                && chrome.sidebar_shown())
+            .then(|| (ui.frame(chrome.sidebar_node()), layout.sidebar_corner_radius)),
             ..Self::default()
         }
     }
@@ -344,6 +352,14 @@ pub(crate) fn image_id(view: &wgpu::TextureView) -> u64 {
 pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
     // The spring the sidebar slides with (read back by `reveal`).
     ui.animated(REVEAL, if s.open { 1.0 } else { 0.0 }, MotionToken::Layout);
+    if let Some((card, radius)) = s.card {
+        ui.element("sidebar-card")
+            .at([card.origin.x, card.origin.y])
+            .width(card.size.x)
+            .height(card.size.y)
+            .corner(Corner::Radius(radius))
+            .fill(ColorRole::SidebarBackground);
+    }
     if let Some(header) = s.header {
         header_row(ui, s, header, window);
     }

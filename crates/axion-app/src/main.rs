@@ -179,6 +179,15 @@ fn main() -> Result<()> {
         waker: None,
     };
 
+    // Test aid: a window made for a tab (`--adopt-tab`) saves a screenshot once it shows
+    // (`AXION_ADOPT_CAPTURE=path.png`; the capture time is set when it shows).
+    if options.adopt.is_some()
+        && options.capture.is_none()
+        && let Some(path) = std::env::var_os("AXION_ADOPT_CAPTURE")
+    {
+        options.capture = Some(path.into());
+        options.capture_after = Duration::from_secs(3600);
+    }
     let mut builder = EventLoop::builder();
     // Test aid: `AXION_WINDOW_X11=1` puts the window on X11 (XWayland, where it can be placed
     // and resized by `--bench-resize`) while Chromium stays on Wayland, so pages keep sharing

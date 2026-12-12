@@ -613,6 +613,9 @@ pub struct Browser {
     adopt_pending: Option<PathBuf>,
     /// A window made for a tab stays unseen (nothing is presented) until the tab shows its page.
     reveal_pending: Option<handoff::PendingReveal>,
+    /// Test aid (`AXION_ADOPT_CAPTURE`): the screenshot of a window made for a tab is taken this
+    /// long after it shows.
+    capture_at_reveal: Option<Duration>,
     /// A window made for a dragged-out private tab (`--private-window`): it shows private tabs
     /// and closes with the last one.
     private_window: bool,
@@ -1332,6 +1335,14 @@ impl Browser {
             handoff_aid_at: None,
             adopt_pending: options.adopt.clone(),
             reveal_pending: None,
+            capture_at_reveal: options.adopt.as_ref().and(options.capture.as_ref()).map(|_| {
+                Duration::from_millis(
+                    std::env::var("AXION_ADOPT_CAPTURE_DELAY_MS")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0),
+                )
+            }),
             private_window: options.private_window,
             replays: std::collections::HashMap::new(),
             last_adopted: None,
@@ -7746,6 +7757,12 @@ impl Browser {
                 // Test aid: the shown tab is dragged out of the window and dropped on nothing
                 // ("handoff-out": a new window adopts it) or on another Axion window that
                 // read it ("handoff-out-delivered": the answer is awaited).
+                // Test aid: "Open Tab in New Window" for the shown tab, as the tab's menu does it.
+                "tab-new-window" => {
+                    if let Some(view) = self.active_view() {
+                        self.open_tab_in_new_window(view, self.private_mode, None);
+                    }
+                }
                 out if out.starts_with("handoff-out") => {
                     if let Some(view) = self.active_view() {
                         let delivered = out == "handoff-out-delivered";
