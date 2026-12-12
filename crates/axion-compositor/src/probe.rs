@@ -1,6 +1,6 @@
 //! Measures colours of a page without stalling the frame: the GPU averages a region into a
-//! small grid of pixels (one pixel for the luminance probe, 32×32 for the page palette), which
-//! is read back asynchronously a frame or two later.
+//! small grid of pixels (a row of cells along the page's top for the bars' tint, 32×32 for the
+//! page palette), which is read back asynchronously a frame or two later.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -20,13 +20,14 @@ const READY: u8 = 2;
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct ProbeUniform {
     region: [f32; 4],
-    /// x: cells per side of the output grid.
+    /// x, y: columns and rows of the output grid.
     cells: [f32; 4],
 }
 
 pub(crate) struct LuminanceProbe {
-    /// Cells per side of the output grid.
-    cells: u32,
+    /// Columns and rows of the output grid.
+    cols: u32,
+    rows: u32,
     /// Bytes per row of the read-back buffer.
     row_bytes: u32,
     pipeline: wgpu::RenderPipeline,
@@ -36,14 +37,13 @@ pub(crate) struct LuminanceProbe {
     target: wgpu::Texture,
     readback: wgpu::Buffer,
     state: Arc<AtomicU8>,
-    latest: Option<[f32; 3]>,
 }
 
 impl LuminanceProbe {
-    /// A probe that averages a region into `cells` × `cells` colours.
-    pub fn new(device: &wgpu::Device, cells: u32) -> Self {
-        let cells = cells.max(1);
-        let row_bytes = (4 * cells).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    /// A probe that averages a region into `cols` × `rows` colours.
+    pub fn new(device: &wgpu::Device, cols: u32, rows: u32) -> Self {
+        let (cols, rows) = (cols.max(1), rows.max(1));
+        let row_bytes = (4 * cols).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("probe.wgsl"),
             source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/probe.wgsl").into()),
@@ -118,7 +118,7 @@ impl LuminanceProbe {
         });
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("probe"),
-            size: wgpu::Extent3d { width: cells, height: cells, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d { width: cols, height: rows, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -128,12 +128,13 @@ impl LuminanceProbe {
         });
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("probe readback"),
-            size: u64::from(row_bytes * cells),
+            size: u64::from(row_bytes * rows),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
         Self {
-            cells,
+            cols,
+            rows,
             row_bytes,
             pipeline,
             layout,
@@ -142,22 +143,17 @@ impl LuminanceProbe {
             target,
             readback,
             state: Arc::default(),
-            latest: None,
         }
     }
 
-    /// Collects a finished measurement, then starts a new one on `texture` if none is in flight.
-    pub fn update(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        texture: &wgpu::TextureView,
-        region: Rect,
-    ) {
-        if let Some(cells) = self.poll(device) {
-            self.latest = cells.first().map(|c| c.map(|c| c as f32 / 255.0));
-        }
-        self.start(device, queue, texture, region);
+    /// The grid's columns and rows.
+    pub fn size(&self) -> (u32, u32) {
+        (self.cols, self.rows)
+    }
+
+    /// A measurement is in flight (its result is not collected yet).
+    pub fn busy(&self) -> bool {
+        self.state.load(Ordering::Acquire) != IDLE
     }
 
     /// The finished measurement (row by row, sRGB), once; `None` while none is ready.
@@ -167,10 +163,10 @@ impl LuminanceProbe {
             return None;
         }
         let cells = self.readback.slice(..).get_mapped_range().ok().map(|data| {
-            let mut out = Vec::with_capacity((self.cells * self.cells) as usize);
-            for y in 0..self.cells as usize {
+            let mut out = Vec::with_capacity((self.cols * self.rows) as usize);
+            for y in 0..self.rows as usize {
                 let row = &data[y * self.row_bytes as usize..];
-                for x in 0..self.cells as usize {
+                for x in 0..self.cols as usize {
                     out.push([row[4 * x], row[4 * x + 1], row[4 * x + 2]]);
                 }
             }
@@ -195,7 +191,7 @@ impl LuminanceProbe {
         }
         let uniform = ProbeUniform {
             region: [region.origin.x, region.origin.y, region.size.x, region.size.y],
-            cells: [self.cells as f32, 0.0, 0.0, 0.0],
+            cells: [self.cols as f32, self.rows as f32, 0.0, 0.0],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -237,10 +233,10 @@ impl LuminanceProbe {
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(self.row_bytes),
-                    rows_per_image: Some(self.cells),
+                    rows_per_image: Some(self.rows),
                 },
             },
-            wgpu::Extent3d { width: self.cells, height: self.cells, depth_or_array_layers: 1 },
+            wgpu::Extent3d { width: self.cols, height: self.rows, depth_or_array_layers: 1 },
         );
         queue.submit([encoder.finish()]);
         self.state.store(PENDING, Ordering::Release);
@@ -249,9 +245,5 @@ impl LuminanceProbe {
             state.store(if result.is_ok() { READY } else { IDLE }, Ordering::Release);
         });
         true
-    }
-
-    pub fn latest(&self) -> Option<[f32; 3]> {
-        self.latest
     }
 }

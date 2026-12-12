@@ -40,7 +40,7 @@ mod ui;
 pub use atlas::{AtlasSlot, MaskAtlas};
 pub use axion_anim::MotionToken;
 pub use axion_config::{Chord, Modifiers, Scheme};
-pub use axion_glass::{Arrow, ArrowEdge, Rect};
+pub use axion_glass::{Arrow, ArrowEdge, Rect, ShapeKind};
 pub use axion_icons::{Icon, Weight};
 pub use draw::{CalloutPaint, DrawList, LAYER_COUNT, Layer, Level, MAX_GLASS_LEVEL, Prim, TextRef};
 pub use focus::KitKeys;

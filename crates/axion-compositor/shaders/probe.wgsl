@@ -1,11 +1,11 @@
-// Average colours of a texture region, rendered into a grid of `cells` × `cells` pixels (each
-// the average of its part of the region). One pixel picks the chrome's light/dark appearance;
-// a 32 × 32 grid is the page's palette, from which its dominant colour tints the window.
+// Average colours of a texture region, rendered into a grid of columns × rows pixels (each the
+// average of its part of the region). A row of cells along the page's top tints the bars; a
+// 32 × 32 grid is the page's palette, from which its dominant colour tints the window.
 
 struct Probe {
     // u, v, width, height of the region in 0–1.
     region: vec4f,
-    // x: cells per side.
+    // x, y: columns and rows.
     cells: vec4f,
 }
 
@@ -27,7 +27,7 @@ fn fs_main(@builtin(position) position: vec4f) -> @location(0) vec4f {
     var sum = vec3f(0.0);
     for (var y = 0; y < GRID; y++) {
         for (var x = 0; x < GRID; x++) {
-            let t = (cell + (vec2f(f32(x), f32(y)) + 0.5) / f32(GRID)) / probe.cells.x;
+            let t = (cell + (vec2f(f32(x), f32(y)) + 0.5) / f32(GRID)) / probe.cells.xy;
             sum += textureSampleLevel(tex, samp, probe.region.xy + t * probe.region.zw, 0.0).rgb;
         }
     }

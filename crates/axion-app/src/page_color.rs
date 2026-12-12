@@ -1,10 +1,12 @@
 //! One stable colour per page for the window around it (`appearance.tint_from_page`, Safari's
 //! "colour in tab bar") and for flipping the chrome light or dark (`appearance.adapt_to_page`).
 //!
-//! In `top` mode (`appearance.tint_mode`, the default) the toolbar and tab bar take a muted
-//! colour of the page's top edge: the average of a thin strip measured on the GPU
-//! ([`chrome_tint`] mixes it into the chrome's grey, [`TintFade`] fades between pages and
-//! tabs). Grey, white and black pages leave the chrome neutral.
+//! In `top` mode (`appearance.tint_mode`, the default) the toolbar and tab bar take a soft,
+//! muted hint of what lies at the top of the page, like content scrolling under a frosted bar:
+//! the page's top band is averaged on the GPU into a row of cells whenever the page's frame
+//! changes ([`band_columns`] blurs it into a horizontal gradient, [`chrome_tint`] mixes each
+//! column into the chrome's grey, [`BandFade`] glides between them). Grey, white and black
+//! pages leave the chrome neutral.
 //!
 //! In `neutral` mode (`appearance.tint_mode`, the default) the page's colour is never used.
 //! In `extreme` mode the colour is the page's darkest
@@ -176,20 +178,26 @@ impl PageTint {
     }
 }
 
-/// Page colours with less chroma than this (max - min of sRGB) count as grey: no tint.
-const GREY_CHROMA: f32 = 0.06;
-/// From this chroma on the page's colour mixes in fully (`tint_strength`).
-const FULL_CHROMA: f32 = 0.22;
-/// The page's hue goes into the chrome at most this saturated (HSL), so it stays a dull tone.
-const TINT_SATURATION: f32 = 0.5;
+/// Page colours with less chroma than this (max - min of sRGB) count as grey: no tint (white,
+/// black, grey and the near-greys of dark sites).
+const GREY_CHROMA: f32 = 0.03;
+/// From this chroma on the page's colour mixes in fully (`tint_strength`). Low enough that a
+/// dark blue or teal (little chroma in sRGB numbers) still shows.
+const FULL_CHROMA: f32 = 0.13;
+/// The page's saturation (HSL) is kept to this share, at most `TINT_SATURATION`: muted, but the
+/// hue stays.
+const TINT_DESATURATE: f32 = 0.8;
+const TINT_SATURATION: f32 = 0.6;
 /// The page's colour is lightened to at least this (HSL lightness) before it goes into a light
-/// chrome, darkened to at most `TINT_DARK_MAX` for a dark one: the chrome keeps its side.
-const TINT_LIGHT_MIN: f32 = 0.75;
-const TINT_DARK_MAX: f32 = 0.3;
+/// chrome, held between `TINT_DARK_MIN` and `TINT_DARK_MAX` for a dark one: the chrome keeps
+/// its side, and a very dark blue still has enough light to show its hue.
+const TINT_LIGHT_MIN: f32 = 0.72;
+const TINT_DARK_MIN: f32 = 0.2;
+const TINT_DARK_MAX: f32 = 0.34;
 
 /// The chrome's surface colour (`chrome`, the neutral grey of the scheme, sRGB 0-1) with a
-/// muted version of the page's top colour (`page`) mixed in, `strength` (0-1) of it: the
-/// page's colour desaturated and lightened (light chrome) or darkened (dark chrome) toward the
+/// muted version of a page colour (`page`) mixed in, `strength` (0-1) of it: the page's colour
+/// partly desaturated and lightened (light chrome) or darkened (dark chrome) toward the
 /// chrome's side, so light stays light and dark stays dark.
 /// Grey, white and black pages leave the chrome as it is; weakly coloured ones tint it less.
 pub fn chrome_tint(chrome: [f32; 3], page: [f32; 3], strength: f32) -> [f32; 3] {
@@ -201,47 +209,89 @@ pub fn chrome_tint(chrome: [f32; 3], page: [f32; 3], strength: f32) -> [f32; 3] 
     }
     let (h, s, l) = to_hsl(page);
     let light_chrome = lightness(chrome) >= 0.5;
-    let l = if light_chrome { l.max(TINT_LIGHT_MIN) } else { l.min(TINT_DARK_MAX) };
-    let muted = from_hsl(h, s.min(TINT_SATURATION), l);
+    let l = if light_chrome { l.max(TINT_LIGHT_MIN) } else { l.clamp(TINT_DARK_MIN, TINT_DARK_MAX) };
+    let muted = from_hsl(h, (s * TINT_DESATURATE).min(TINT_SATURATION), l);
     std::array::from_fn(|i| chrome[i] + (muted[i] - chrome[i]) * weight)
 }
 
-/// The bars' colour moving to a new target: a fade of `seconds` (eased) from wherever it is,
-/// so a page or tab change never jumps.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TintFade {
-    from: [f32; 3],
-    to: [f32; 3],
-    /// Seconds into the fade.
-    t: f32,
-}
-
-impl TintFade {
-    pub fn new(color: [f32; 3]) -> Self {
-        Self { from: color, to: color, t: 0.0 }
+/// The page's top band as a row of `cols` colours (sRGB 0-1), left to right, from the probe's
+/// grid (`cells`, row by row, top first): each column's rows averaged with the rows next to the
+/// bar weighing more, then smoothed sideways, so the bars get a soft, blurred gradient of what
+/// lies at the page's top.
+pub fn band_columns(cells: &[[u8; 3]], cols: usize) -> Vec<[f32; 3]> {
+    if cols == 0 || cells.len() < cols {
+        return Vec::new();
     }
-
-    /// The colour now, `seconds` being the fade's length.
-    pub fn value(&self, seconds: f32) -> [f32; 3] {
-        let k = if seconds <= 0.0 { 1.0 } else { (self.t / seconds).clamp(0.0, 1.0) };
-        let k = k * k * (3.0 - 2.0 * k);
-        std::array::from_fn(|i| self.from[i] + (self.to[i] - self.from[i]) * k)
-    }
-
-    /// Aims at `target`: a new target starts a fade from the colour shown now.
-    pub fn aim(&mut self, target: [f32; 3], seconds: f32) {
-        let close = self.to.iter().zip(&target).all(|(a, b)| (a - b).abs() < 1.0 / 512.0);
-        if !close {
-            self.from = self.value(seconds);
-            self.to = target;
-            self.t = 0.0;
+    let rows = cells.len() / cols;
+    let mut out: Vec<[f32; 3]> = (0..cols)
+        .map(|x| {
+            let mut sum = [0.0f32; 3];
+            let mut total = 0.0;
+            for y in 0..rows {
+                // Top row `rows`, the last 1: what is next to the bar shows most.
+                let weight = (rows - y) as f32;
+                total += weight;
+                for (s, c) in sum.iter_mut().zip(cells[y * cols + x]) {
+                    *s += weight * f32::from(c) / 255.0;
+                }
+            }
+            sum.map(|s| s / total)
+        })
+        .collect();
+    // A [1 2 1] blur twice (a five-tap binomial), the edges clamped.
+    for _ in 0..2 {
+        let row = out.clone();
+        for (x, c) in out.iter_mut().enumerate() {
+            let left = row[x.saturating_sub(1)];
+            let right = row[(x + 1).min(cols - 1)];
+            *c = std::array::from_fn(|i| 0.25 * left[i] + 0.5 * row[x][i] + 0.25 * right[i]);
         }
     }
+    out
+}
 
-    /// Advances by `dt` seconds; returns whether it is still moving.
+/// The bars' colours (one per band column) moving to new targets: each eases exponentially
+/// toward its target, settling within about `seconds`, so a page or tab change never jumps
+/// and scrolling content glides gently under the bar.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BandFade {
+    shown: Vec<[f32; 3]>,
+    target: Vec<[f32; 3]>,
+}
+
+/// Differences below this count as settled (half an 8-bit step).
+const SETTLED: f32 = 1.0 / 512.0;
+
+impl BandFade {
+    /// The colours shown now.
+    pub fn colors(&self) -> &[[f32; 3]] {
+        &self.shown
+    }
+
+    /// Aims at `target`. A different number of columns starts there at once.
+    pub fn aim(&mut self, target: Vec<[f32; 3]>) {
+        if self.shown.len() != target.len() {
+            self.shown.clone_from(&target);
+        }
+        self.target = target;
+    }
+
+    /// Advances by `dt` seconds toward the target; returns whether it is still moving.
     pub fn step(&mut self, dt: f32, seconds: f32) -> bool {
-        self.t += dt.max(0.0);
-        self.t < seconds && self.from != self.to
+        // Three time constants: about 95 % of the way after `seconds`.
+        let k = if seconds <= 0.0 { 1.0 } else { 1.0 - (-3.0 * dt.max(0.0) / seconds).exp() };
+        let mut moving = false;
+        for (shown, target) in self.shown.iter_mut().zip(&self.target) {
+            for (s, t) in shown.iter_mut().zip(target) {
+                *s += (t - *s) * k;
+                if (t - *s).abs() < SETTLED {
+                    *s = *t;
+                } else {
+                    moving = true;
+                }
+            }
+        }
+        moving
     }
 }
 
@@ -524,28 +574,111 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_colour_fades_to_a_new_page() {
+    fn the_bar_colours_fade_to_a_new_page() {
         let fade_s = 0.25;
-        let mut fade = TintFade::new(LIGHT_CHROME);
-        assert!(!fade.step(0.0, fade_s));
-        let red = chrome_tint(LIGHT_CHROME, [0.85, 0.1, 0.1], 0.35);
-        fade.aim(red, fade_s);
-        assert_eq!(fade.value(fade_s), LIGHT_CHROME, "starts where it was");
-        assert!(fade.step(0.125, fade_s));
-        let half = fade.value(fade_s);
-        assert!(close(half, std::array::from_fn(|i| 0.5 * (LIGHT_CHROME[i] + red[i])), 1e-4), "{half:?}");
-        // A new target mid-way fades on from the colour shown, no jump.
-        let green = chrome_tint(LIGHT_CHROME, [0.1, 0.7, 0.2], 0.35);
-        fade.aim(green, fade_s);
-        assert!(close(fade.value(fade_s), half, 1e-5));
-        assert!(!fade.step(0.3, fade_s));
-        assert!(close(fade.value(fade_s), green, 1e-6));
-        // The same target again changes nothing.
-        fade.aim(green, fade_s);
-        assert!(!fade.step(0.0, fade_s));
+        let mut fade = BandFade::default();
+        fade.aim(vec![LIGHT_CHROME; 3]);
+        assert!(!fade.step(0.016, fade_s), "a first target is shown at once");
+        let red = chrome_tint(LIGHT_CHROME, [0.85, 0.1, 0.1], 0.3);
+        fade.aim(vec![red; 3]);
+        assert_eq!(fade.colors()[0], LIGHT_CHROME, "starts where it was");
+        assert!(fade.step(fade_s / 3.0, fade_s));
+        let part = fade.colors()[0];
+        // One time constant: about 63 % of the way.
+        let k = (part[1] - LIGHT_CHROME[1]) / (red[1] - LIGHT_CHROME[1]);
+        assert!((k - 0.632).abs() < 0.01, "{k}");
+        // A new target mid-way goes on from the colour shown, no jump.
+        let green = chrome_tint(LIGHT_CHROME, [0.1, 0.7, 0.2], 0.3);
+        fade.aim(vec![green; 3]);
+        assert_eq!(fade.colors()[0], part);
+        let mut t = 0.0;
+        while fade.step(0.016, fade_s) {
+            t += 0.016;
+            assert!(t < 4.0 * fade_s, "settles");
+        }
+        assert!(close(fade.colors()[2], green, 1e-6));
+        // The same target again: nothing moves.
+        fade.aim(vec![green; 3]);
+        assert!(!fade.step(0.016, fade_s));
         // No fade time: at once.
-        fade.aim(LIGHT_CHROME, 0.0);
-        assert_eq!(fade.value(0.0), LIGHT_CHROME);
+        fade.aim(vec![LIGHT_CHROME; 3]);
+        assert!(!fade.step(0.0, 0.0));
+        assert_eq!(fade.colors()[1], LIGHT_CHROME);
+    }
+
+    /// A grid of `cols` x `rows` cells whose colour runs from `left` to `right`.
+    fn ramp(cols: usize, rows: usize, left: [u8; 3], right: [u8; 3]) -> Vec<[u8; 3]> {
+        let mut cells = Vec::new();
+        for _ in 0..rows {
+            for x in 0..cols {
+                let t = x as f32 / (cols - 1) as f32;
+                cells.push(std::array::from_fn(|i| {
+                    (f32::from(left[i]) + (f32::from(right[i]) - f32::from(left[i])) * t).round() as u8
+                }));
+            }
+        }
+        cells
+    }
+
+    #[test]
+    fn the_band_keeps_left_and_right_apart() {
+        // A page whose top is red at the left and blue at the right.
+        let cols = 12;
+        let band = band_columns(&ramp(cols, 4, [220, 30, 30], [30, 60, 220]), cols);
+        assert_eq!(band.len(), cols);
+        assert!(band[0][0] > band[0][2] + 0.4, "left is red: {:?}", band[0]);
+        assert!(band[cols - 1][2] > band[cols - 1][0] + 0.4, "right is blue: {:?}", band[cols - 1]);
+        // In between it runs smoothly from one to the other.
+        for pair in band.windows(2) {
+            assert!(pair[1][0] <= pair[0][0] + 1e-5 && pair[1][2] >= pair[0][2] - 1e-5);
+            assert!((pair[1][0] - pair[0][0]).abs() < 0.2);
+        }
+        // Mapped onto the chrome: reddish on the left, bluish on the right.
+        for chrome in [LIGHT_CHROME, DARK_CHROME] {
+            let l = chrome_tint(chrome, band[0], 0.3);
+            let r = chrome_tint(chrome, band[cols - 1], 0.3);
+            assert!(l[0] > l[2] && r[2] > r[0], "{l:?} {r:?}");
+        }
+        assert!(band_columns(&[], 12).is_empty());
+        assert!(band_columns(&[[0; 3]; 4], 0).is_empty());
+    }
+
+    #[test]
+    fn the_band_blurs_and_weighs_the_rows_next_to_the_bar() {
+        // A single bright cell in the middle spreads to its neighbours.
+        let cols = 9;
+        let mut cells = vec![[0u8; 3]; cols];
+        cells[4] = [255, 255, 255];
+        let band = band_columns(&cells, cols);
+        assert!(band[4][0] > band[3][0] && band[3][0] > band[2][0] && band[2][0] > 0.0);
+        assert!(band[0][0] < 1e-6);
+        // The top row (next to the bar) counts more than the rows below.
+        let mut cells = vec![[0u8; 3]; cols * 4];
+        cells[..cols].fill([255, 0, 0]);
+        let top_red = band_columns(&cells, cols)[4][0];
+        let mut cells = vec![[0u8; 3]; cols * 4];
+        cells[3 * cols..].fill([255, 0, 0]);
+        let bottom_red = band_columns(&cells, cols)[4][0];
+        assert!(top_red > 2.0 * bottom_red, "{top_red} {bottom_red}");
+    }
+
+    #[test]
+    fn dark_blue_teal_shows_and_strength_scales_it() {
+        // A dark blue-teal page top (an anime site's header): a visible but light hint on the
+        // dark chrome, its hue kept.
+        let teal = [0.10, 0.22, 0.30];
+        let tinted = chrome_tint(DARK_CHROME, teal, 0.3);
+        assert!(tinted[2] > DARK_CHROME[2] + 0.03, "visible: {tinted:?}");
+        assert!(tinted[2] > tinted[0] + 0.03 && tinted[1] > tinted[0], "blue-teal: {tinted:?}");
+        assert!(lightness(tinted) < 0.25, "still a dark chrome: {tinted:?}");
+        // Twice the strength, about twice the change; none, none.
+        let more = chrome_tint(DARK_CHROME, teal, 0.6);
+        let d = |c: [f32; 3]| c[2] - DARK_CHROME[2];
+        assert!((d(more) / d(tinted) - 2.0).abs() < 0.05, "{} {}", d(more), d(tinted));
+        assert_eq!(chrome_tint(DARK_CHROME, teal, 0.0), DARK_CHROME);
+        // Light chrome: a light blue hint.
+        let light = chrome_tint(LIGHT_CHROME, teal, 0.3);
+        assert!(light[2] > light[0] + 0.03 && lightness(light) > 0.8, "{light:?}");
     }
 
     #[test]
