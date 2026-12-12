@@ -6105,6 +6105,16 @@ impl Browser {
     /// window icon and the compositor keeps the installed light tile) and the in-app pictures.
     fn sync_app_icon(&mut self) {
         let variant = crate::app_icon::Variant::pick(self.config.appearance.app_icon, self.dark);
+        // The dock icon on Wayland is the installed file: keep it on the same tile (also when the
+        // window icon is already right, the file may hold the other tile from an earlier run).
+        // Debounced and written off-thread, only with an installed per-user entry.
+        if self.config.general.desktop_integration && self.capture.is_none() {
+            let tile = match variant {
+                crate::app_icon::Variant::Light => crate::desktop_integration::Tile::Light,
+                crate::app_icon::Variant::Dark => crate::desktop_integration::Tile::Dark,
+            };
+            crate::desktop_icon::want(tile, self.config.appearance.app_icon_debounce_ms);
+        }
         if variant == self.app_icon {
             return;
         }
@@ -6906,6 +6916,9 @@ impl Browser {
         let started = Instant::now();
         let (presented, skipped) = (self.frames_presented, self.frames_skipped);
         let result = self.redraw_frame();
+        if self.frames_presented > 0 {
+            crate::desktop_icon::mark_first_frame();
+        }
         if let Some(log) = &mut self.perf_log {
             let mut times = self.frame_times;
             times.total = ms_since(started);

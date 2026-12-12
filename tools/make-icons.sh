@@ -9,6 +9,7 @@
 #   assets/icons/axion-transparent.png           white A, no tile (for dark surfaces)
 #   assets/icons/axion-transparent-dark.png       dark-grey A, no tile (for light surfaces)
 #   assets/icons/hicolor/<n>x<n>/apps/axion.png   16 .. 512 (light tile), scalable/apps/axion.svg
+#   assets/icons/hicolor-dark/...                 the same set with the dark tile (written over the installed icons in dark mode)
 #   assets/icons/source/*.svg                     the four vector sources
 #   assets/icons/hires/                           4096 px masters
 # Run from the repository root.
@@ -52,7 +53,15 @@ for n in 512 256 128 64 48 32 24 16; do
 done
 mkdir -p "$out/hicolor/scalable/apps"
 cp "$src/axion-tile-light.svg" "$out/hicolor/scalable/apps/axion.svg"
-for f in "$out"/hicolor/*/apps/axion.png "$out"/axion*.png; do
+# The dark set: what Axion writes over the installed icons while its chrome is dark
+# (crates/axion-app/src/desktop_icon.rs, embedded in the binary).
+for n in 512 256 128 64 48 32 24 16; do
+  mkdir -p "$out/hicolor-dark/${n}x${n}/apps"
+  png "$src/axion-tile-dark.svg" "$n" "$out/hicolor-dark/${n}x${n}/apps/axion.png"
+done
+mkdir -p "$out/hicolor-dark/scalable/apps"
+cp "$src/axion-tile-dark.svg" "$out/hicolor-dark/scalable/apps/axion.svg"
+for f in "$out"/hicolor/*/apps/axion.png "$out"/hicolor-dark/*/apps/axion.png "$out"/axion*.png; do
   magick "$f" -strip -define png:compression-level=9 "PNG32:$f"
 done
 
