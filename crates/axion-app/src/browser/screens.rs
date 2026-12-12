@@ -84,6 +84,8 @@ pub(in crate::browser) mod sidebar;
 pub(crate) mod start_page;
 pub(crate) mod tab_bar;
 pub(crate) mod toolbar;
+#[cfg(test)]
+mod tooltip_lint;
 
 pub(crate) use tab_bar::Dragging;
 pub(crate) use toolbar::ToolbarUi;

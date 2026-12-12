@@ -285,6 +285,9 @@ pub(crate) struct Node {
     /// Glass inside it samples only its area (`Builder::backdrop_clip`): the bars' glass never
     /// takes on what lies beside them (the page).
     pub backdrop_clip: bool,
+    /// Its glass shows this face (`Some(true)`: light) whatever the app's scheme and the
+    /// backdrop, and content on it takes that face's colours (`Builder::glass_face`).
+    pub glass_face: Option<bool>,
     /// Absolute layout rect in pt (after layout).
     pub rect: Rect,
 }
@@ -329,6 +332,7 @@ impl Node {
             over_media: false,
             glass_appearance: false,
             backdrop_clip: false,
+            glass_face: None,
             rect: Rect::default(),
         }
     }

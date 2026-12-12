@@ -2029,3 +2029,24 @@
 "Your extensions." = "Deine Erweiterungen."
 "Your saved passwords." = "Deine gesicherten Passwörter."
 "Zoom out and in, in one capsule." = "Verkleinern und Vergrößern in einer Kapsel."
+
+# crates/axion-app/src/browser/screens/find.rs
+"Match Case" = "Groß-/Kleinschreibung beachten"
+"Next Match" = "Nächster Treffer"
+"Previous Match" = "Vorheriger Treffer"
+
+# crates/axion-app/src/browser/screens/history.rs
+"Remove from History" = "Aus dem Verlauf entfernen"
+
+# crates/axion-app/src/browser/screens/popovers/reader.rs
+"Decrease" = "Verringern"
+"Increase" = "Erhöhen"
+
+# crates/axion-app/src/browser/screens/toolbar.rs
+"Reload Page" = "Seite neu laden"
+"Stop Loading" = "Laden stoppen"
+"Translate Page" = "Seite übersetzen"
+
+# crates/axion-app/src/doc_pip.rs
+"Back to Tab" = "Zurück zum Tab"
+"Close Picture in Picture" = "Bild-in-Bild schließen"

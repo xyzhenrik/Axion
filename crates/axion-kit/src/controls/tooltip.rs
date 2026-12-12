@@ -13,7 +13,8 @@
 //! - Pressing the widget hides it until the pointer leaves and comes back.
 //! - It fades in and out (`motion.tooltip.fade`). A small capsule of regular glass (top floating
 //!   level, the standard rim; its text follows the glass face), 11 pt text (`controls.tooltip`),
-//!   at most `max_chars` characters. Flat mode: a solid card with a hairline and a small shadow.
+//!   at most `max_chars` characters. Flat mode: a solid card (`radius`) with a hairline and a
+//!   small shadow.
 
 use axion_anim::MotionToken;
 use taffy::{FlexDirection, LengthPercentage};
@@ -45,6 +46,13 @@ impl<M, W: Widget<M>> Builder<'_, M, W> {
         let ui = self.ui();
         ui.node_mut(node).sense |= Sense::HOVER;
         tooltip(ui, node, key, text);
+        self
+    }
+
+    /// Marks an icon-only button that deliberately has no tooltip (a decorative preview, a
+    /// button whose label sits right beside it). Every other icon-only button needs one:
+    /// a test in `axion-app` reads the sources for it.
+    pub fn no_tooltip(self) -> Self {
         self
     }
 }
@@ -159,7 +167,7 @@ fn tooltip<M>(ui: &mut Ui<M>, owner: NodeId, key: KeyId, text: &str) {
             let n = ui.node_mut(tip);
             n.floating = Some(pos);
             n.opacity = shown.clamp(0.0, 1.0);
-            n.corner = Corner::Capsule;
+            n.corner = if liquid { Corner::Capsule } else { Corner::Radius(t.radius) };
             n.role = Role::Label;
             // Glass above everything floating (a tooltip in a popover too); Flat mode draws
             // the glass's solid card.

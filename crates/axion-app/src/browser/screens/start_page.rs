@@ -108,6 +108,9 @@ pub(crate) struct State {
     pub thumbs: Vec<Picture>,
     /// The colour of the plain ground (the "no picture" thumbnail).
     pub ground: [f32; 4],
+    /// The user's appearance is light (private browsing forces the window dark; the private
+    /// start page's search field keeps the appearance all the same).
+    pub light_appearance: bool,
 }
 
 fn send(msg: Msg) -> ScreenMsg {
@@ -334,45 +337,38 @@ fn search_field(
     let placeholder = tr_fmt!("Search with {engine} or enter website", engine = name);
     let engine_icon = s.engine_icon;
     let host = model.search.icon_host().to_owned();
-    ui.search_field("search", &mut s.query)
-        .glass_capsule(t.search_height)
-        .glass_appearance()
-        .no_magnifier()
-        .placeholder(&placeholder)
-        .on_submit(send(Msg::Search))
-        .width(width)
-        .children(|ui| {
-            ui.row("engine", |ui| {
-                match engine_icon {
-                    Some((id, size)) => {
-                        let [w, h] = contain(t.engine_icon, size);
-                        ui.picture("icon", Some(id))
-                            .width(w)
-                            .height(h)
-                            .corner(Corner::Radius(t.engine_radius));
-                    }
-                    None => monogram(ui, &host, t.engine_icon, t.engine_radius, TextRole::Callout),
+    let field = ui.search_field("search", &mut s.query).glass_capsule(t.search_height);
+    // Private tabs force the window dark; the field follows the user's appearance anyway.
+    let field = if model.private { field.glass_face(s.light_appearance) } else { field.glass_appearance() };
+    field.no_magnifier().placeholder(&placeholder).on_submit(send(Msg::Search)).width(width).children(|ui| {
+        ui.row("engine", |ui| {
+            match engine_icon {
+                Some((id, size)) => {
+                    let [w, h] = contain(t.engine_icon, size);
+                    ui.picture("icon", Some(id)).width(w).height(h).corner(Corner::Radius(t.engine_radius));
                 }
-                glyph(
-                    ui,
-                    "chevron",
-                    Icon::ChevronDown,
-                    Weight::Bold,
-                    t.chevron,
-                    ColorRole::SecondaryLabel.into(),
-                );
-            })
-            .height(t.search_height - 2.0 * t.engine_padding)
-            .padding_x(t.engine_padding)
-            .gap(t.engine_padding)
-            .align(Align::Center)
-            .capsule()
-            .shrink(0.0)
-            .sense(Sense::CLICK | Sense::FOCUS)
-            .shine(Shine::Container)
-            .tooltip(tr("Search engine"))
-            .on_click(send(Msg::Engine));
-        });
+                None => monogram(ui, &host, t.engine_icon, t.engine_radius, TextRole::Callout),
+            }
+            glyph(
+                ui,
+                "chevron",
+                Icon::ChevronDown,
+                Weight::Bold,
+                t.chevron,
+                ColorRole::SecondaryLabel.into(),
+            );
+        })
+        .height(t.search_height - 2.0 * t.engine_padding)
+        .padding_x(t.engine_padding)
+        .gap(t.engine_padding)
+        .align(Align::Center)
+        .capsule()
+        .shrink(0.0)
+        .sense(Sense::CLICK | Sense::FOCUS)
+        .shine(Shine::Container)
+        .tooltip(tr("Search engine"))
+        .on_click(send(Msg::Engine));
+    });
 }
 
 /// A site's letter on a plate of its colour.

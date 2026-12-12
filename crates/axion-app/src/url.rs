@@ -107,7 +107,8 @@ pub fn search_query(url: &str, templates: &[&str]) -> Option<String> {
         } else {
             parts.host == *host || parts.host.ends_with(&format!(".{host}"))
         };
-        (host_ok && path.is_none_or(|p| parts.path == p)).then(|| params.iter().find_map(|p| parts.param(p)))?
+        (host_ok && path.is_none_or(|p| parts.path == p))
+            .then(|| params.iter().find_map(|p| parts.param(p)))?
     });
     let query = known.or_else(|| {
         templates.iter().find_map(|t| {
@@ -167,7 +168,9 @@ fn decode_query(value: &str) -> String {
         match bytes[i] {
             b'+' => out.push(b' '),
             b'%' if i + 2 < bytes.len() => {
-                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok());
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3])
+                    .ok()
+                    .and_then(|h| u8::from_str_radix(h, 16).ok());
                 match hex {
                     Some(b) => {
                         out.push(b);
@@ -191,7 +194,10 @@ mod tests {
     fn search_queries_of_result_pages() {
         let q = |u| search_query(u, &[]);
         assert_eq!(q("https://www.google.com/search?q=10%2B10&sca_esv=1").as_deref(), Some("10+10"));
-        assert_eq!(q("https://www.google.de/search?client=x&q=liquid+glass").as_deref(), Some("liquid glass"));
+        assert_eq!(
+            q("https://www.google.de/search?client=x&q=liquid+glass").as_deref(),
+            Some("liquid glass")
+        );
         assert_eq!(q("https://duckduckgo.com/?q=%C3%A4pfel&ia=web").as_deref(), Some("äpfel"));
         assert_eq!(q("https://www.bing.com/search?q=rust+lang&form=QBLH").as_deref(), Some("rust lang"));
         assert_eq!(q("https://search.brave.com/search?q=c%2B%2B&source=web").as_deref(), Some("c++"));
@@ -210,9 +216,13 @@ mod tests {
 
     #[test]
     fn search_queries_of_the_users_engines() {
-        let templates = ["https://de.wikipedia.org/w/index.php?search=%s&title=Spezial", "https://s.example/find?x={}"];
+        let templates =
+            ["https://de.wikipedia.org/w/index.php?search=%s&title=Spezial", "https://s.example/find?x={}"];
         let q = |u| search_query(u, &templates);
-        assert_eq!(q("https://de.wikipedia.org/w/index.php?title=Spezial&search=Glas").as_deref(), Some("Glas"));
+        assert_eq!(
+            q("https://de.wikipedia.org/w/index.php?title=Spezial&search=Glas").as_deref(),
+            Some("Glas")
+        );
         assert_eq!(q("https://s.example/find?x=a+b").as_deref(), Some("a b"));
         assert_eq!(q("https://s.example/other?x=a"), None);
         assert_eq!(q("https://de.wikipedia.org/wiki/Glas"), None);

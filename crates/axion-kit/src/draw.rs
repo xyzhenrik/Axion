@@ -681,6 +681,7 @@ impl Emitter<'_> {
             0 if node.over_media => Some(false),
             0 => ctx.face,
             _ if clear => Some(false),
+            _ if node.glass_face.is_some() => node.glass_face,
             1 if node.glass_appearance => None,
             1 if self.theme.liquid() => self.faces.get(&container_key).copied(),
             _ => None,
@@ -733,6 +734,9 @@ impl Emitter<'_> {
                 let lensing = shape_alpha;
                 let glass_face = match glass_layer {
                     _ if clear => Face::Fixed(0.0),
+                    _ if node.glass_face.is_some() => {
+                        Face::Fixed(if node.glass_face == Some(true) { 1.0 } else { 0.0 })
+                    }
                     1 if node.glass_appearance => Face::Appearance,
                     1 => Face::Auto,
                     _ => Face::Appearance,
@@ -766,12 +770,14 @@ impl Emitter<'_> {
             } else {
                 // Opaque, so content on it stays readable over anything: a translucent fill
                 // role is composited over the window background.
-                let fill = self.theme.color(glass.flat);
+                // A fixed face (`Builder::glass_face`) takes that face's colours.
+                let fixed = node.glass_face;
+                let fill = self.theme.color_on(glass.flat, fixed);
                 let mut color = if clear {
                     // Over media: a dark veil the picture shows through (`controls.media`).
                     [0.0, 0.0, 0.0, self.theme.theme.controls.media.flat_opacity]
                 } else {
-                    tinted_fill(self.theme.color(ColorRole::WindowBackground), fill, fill[3])
+                    tinted_fill(self.theme.color_on(ColorRole::WindowBackground, fixed), fill, fill[3])
                 };
                 if let Some((ink, prominence)) = glass.tint {
                     let on = if clear { face } else { None };

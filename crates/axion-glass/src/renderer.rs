@@ -693,7 +693,8 @@ impl Renderer {
         }
         if bounds.len() <= 1 {
             let bound = bounds.first().copied().flatten();
-            return self.draw_group(device, queue, encoder, target, level, scene, params, dirty, timer, bound);
+            return self
+                .draw_group(device, queue, encoder, target, level, scene, params, dirty, timer, bound);
         }
         let mut report: Option<LevelReport> = None;
         for (g, bound) in bounds.iter().enumerate().take(MAX_GROUPS) {
@@ -702,13 +703,25 @@ impl Renderer {
             for (i, c) in scene.containers.iter().enumerate().filter(|(_, c)| c.backdrop == *bound) {
                 map[i] = sub.container(*c);
             }
-            for shape in scene.shapes.iter().filter(|s| map.get(s.container).is_some_and(|&m| m != usize::MAX)) {
+            for shape in
+                scene.shapes.iter().filter(|s| map.get(s.container).is_some_and(|&m| m != usize::MAX))
+            {
                 sub.add(GlassShape { container: map[shape.container], ..*shape });
             }
             // Each group keeps its own backdrop cache.
             let key = LevelId(level.0.wrapping_add((g as u8) << 4));
-            let drawn =
-                self.draw_group(device, queue, encoder, target, key, &sub, params, dirty, timer.as_deref_mut(), *bound);
+            let drawn = self.draw_group(
+                device,
+                queue,
+                encoder,
+                target,
+                key,
+                &sub,
+                params,
+                dirty,
+                timer.as_deref_mut(),
+                *bound,
+            );
             if let Some(d) = drawn {
                 report = Some(match report {
                     None => d,
@@ -1242,6 +1255,21 @@ mod tests {
         let clipped = align_region(Rect::new(990.0, 990.0, 50.0, 50.0), (1000, 1000)).expect("clipped");
         assert_eq!((clipped.x + clipped.w, clipped.y + clipped.h), (1000, 1000));
         assert!(align_region(Rect::new(-50.0, -50.0, 10.0, 10.0), (100, 100)).is_none());
+    }
+
+    /// A backdrop bound cuts the region inward: nothing past the bar's bottom is read.
+    #[test]
+    fn regions_clip_inward_to_a_bound() {
+        let region = align_region(Rect::new(0.0, 0.0, 400.0, 150.0), (1000, 1000)).expect("region");
+        let bar = Rect::new(0.0, 0.0, 1000.0, 104.0);
+        let r = clip_region(region, bar, (1000, 1000)).expect("clipped");
+        assert_eq!((r.x, r.y, r.x + r.w, r.y + r.h), (0, 0, 400, 96));
+        // A bound reaching the frame's edge keeps an unaligned end there.
+        let r =
+            clip_region(Region { x: 0, y: 0, w: 1000, h: 50 }, Rect::new(0.0, 0.0, 1000.0, 50.0), (1000, 50))
+                .expect("clipped");
+        assert_eq!((r.w, r.h), (1000, 50));
+        assert!(clip_region(region, Rect::new(0.0, 500.0, 10.0, 10.0), (1000, 1000)).is_none());
     }
 
     #[test]

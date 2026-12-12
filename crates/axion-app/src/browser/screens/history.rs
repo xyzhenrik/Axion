@@ -307,11 +307,13 @@ fn row_line(ui: &mut Ui<ScreenMsg>, line: usize, row: &Row, selecting: bool, hov
                 ui.button("select")
                     .icon(Icon::Check)
                     .borderless()
+                    .tooltip(tr("Select"))
                     .on_click(send(Msg::Click(Click::Check(row.index))));
             }
             ui.button("delete")
                 .icon(Icon::Close)
                 .borderless()
+                .tooltip(tr("Remove from History"))
                 .on_click(send(Msg::Click(Click::Delete(row.index))));
         });
     }

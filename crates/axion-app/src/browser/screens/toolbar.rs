@@ -924,6 +924,13 @@ pub(crate) fn address(ui: &mut Ui<ScreenMsg>, a: &mut Address, width: f32, favic
         .address_field("address", &mut a.text)
         .url(&a.url)
         .idle_text(a.query.as_deref())
+        .tooltips(axion_kit::controls::address_field::AddressTips {
+            reader: tr("Show Reader"),
+            page_menu: tr("Page Menu"),
+            translate: tr("Translate Page"),
+            reload: tr("Reload Page"),
+            stop: tr("Stop Loading"),
+        })
         .placeholder(tr("Search or enter website name"))
         .progress(a.progress)
         .translate(a.translate.is_some())
@@ -1742,8 +1749,17 @@ mod tests {
         use axion_kit::{FrameInfo, InputEvent, KitTheme, PointerButton};
         let mut ui: Ui<ScreenMsg> =
             Ui::new(KitTheme::from_config(&Config::default(), axion_config::Scheme::Light));
-        let row = |t: &str| Row { kind: Kind::Search, title: t.into(), url: format!("https://s/?q={t}"), favicon: None };
-        let mut a = Address { url: "https://example.com/".into(), rows: vec![row("x"), row("y")], ..Address::default() };
+        let row = |t: &str| Row {
+            kind: Kind::Search,
+            title: t.into(),
+            url: format!("https://s/?q={t}"),
+            favicon: None,
+        };
+        let mut a = Address {
+            url: "https://example.com/".into(),
+            rows: vec![row("x"), row("y")],
+            ..Address::default()
+        };
         let build = |ui: &mut Ui<ScreenMsg>, a: &mut Address| {
             ui.row("toolbar", |ui| {
                 ui.row("content", |ui| address(ui, a, 600.0, None));
