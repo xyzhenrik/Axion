@@ -1,9 +1,13 @@
 //! Gallery page `values` (WP-C2): switches, sliders, check boxes, radio buttons, steppers,
 //! progress bars and spinners.
 //!
-//! Variants (`--variant`): `switch` holds the large switch pressed and drags its glass knob
-//! half way; `slider` does the same with the volume slider; `keys` tabs to the first switch and
-//! steps the controls from the keyboard.
+//! Variants (`--variant`): `switch` holds the large switch pressed and drags its lens knob a
+//! third of the way; `switch-hold` presses the regular switch that is on and holds it still;
+//! `slider` drags the volume slider's knob and holds it; `slider-stops` drags the quality
+//! slider's knob 0.6 of the way to the next stop (smoothly, between the stops) and holds it;
+//! `cycle` (for `--capture-sequence --frames 160`) presses the regular switch that is off,
+//! holds it, drags it 60 % across, holds again and lets go (frames 5, 40-70, 110); `keys` tabs
+//! to the first switch and steps the controls from the keyboard.
 
 use axion_kit::{ColorRole, ControlSize, InputEvent, PointerButton, TextRole, Ui};
 
@@ -138,6 +142,13 @@ fn press_and_drag(ui: &mut Ui<Msg>, from: [f32; 2], dx: f32, start: usize, frame
     }
 }
 
+/// The centre of the knob of the slider at `path` with `share` of its range (last frame).
+fn slider_knob(ui: &Ui<Msg>, path: &str, share: f32) -> Option<[f32; 2]> {
+    let r = ui.rect_of(Ui::<Msg>::key_for(path)).filter(|r| r.w > 0.0)?;
+    let kw = ui.theme().theme.controls.slider.knob_width;
+    Some([r.x + 0.5 * kw + share * (r.w - kw), r.center()[1]])
+}
+
 pub fn script(ui: &mut Ui<Msg>, state: &mut State, frame: usize) {
     match state.variant.as_str() {
         "switch" => {
@@ -149,11 +160,46 @@ pub fn script(ui: &mut Ui<Msg>, state: &mut State, frame: usize) {
                 }
             }
         }
+        "switch-hold" => {
+            if frame == 5
+                && let Some(p) = center(ui, "page/switches/regular-1/knob")
+            {
+                ui.push_input(InputEvent::PointerMoved(p));
+                ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+            }
+        }
+        "cycle" => {
+            if let Some(r) = ui.rect_of(Ui::<Msg>::key_for("page/switches/regular-0")).filter(|r| r.w > 0.0) {
+                let size = ui.theme().theme.controls.switch.regular;
+                let travel = size.width - size.knob_width - 2.0 * size.margin();
+                let knob = [r.x + size.margin() + 0.5 * size.knob_width, r.center()[1]];
+                if frame == 5 {
+                    ui.push_input(InputEvent::PointerMoved(knob));
+                    ui.push_input(InputEvent::PointerButton {
+                        button: PointerButton::Primary,
+                        pressed: true,
+                    });
+                } else if (40..=70).contains(&frame) {
+                    let t = (frame - 40) as f32 / 30.0;
+                    ui.push_input(InputEvent::PointerMoved([knob[0] + 0.6 * travel * t, knob[1]]));
+                } else if frame == 110 {
+                    ui.push_input(InputEvent::PointerButton {
+                        button: PointerButton::Primary,
+                        pressed: false,
+                    });
+                }
+            }
+        }
         "slider" => {
-            if let Some(p) = center(ui, "page/sliders-1/volume") {
-                let r = ui.rect_of(Ui::<Msg>::key_for("page/sliders-1/volume")).unwrap_or_default();
-                let knob = [r.x + 12.0 + 0.6 * (r.w - 24.0), p[1]];
+            if let Some(knob) = slider_knob(ui, "page/sliders-1/volume", 0.6) {
                 press_and_drag(ui, knob, -60.0, 5, frame);
+            }
+        }
+        "slider-stops" => {
+            if let Some(knob) = slider_knob(ui, "page/sliders-2/quality", 0.5) {
+                let r = ui.rect_of(Ui::<Msg>::key_for("page/sliders-2/quality")).unwrap_or_default();
+                let stop = 0.25 * (r.w - ui.theme().theme.controls.slider.knob_width);
+                press_and_drag(ui, knob, 0.6 * stop, 5, frame);
             }
         }
         "keys" => match frame {

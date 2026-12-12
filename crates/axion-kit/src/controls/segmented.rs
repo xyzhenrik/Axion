@@ -257,7 +257,7 @@ impl<M> Widget<M> for Segmented<'_> {
                 // The hover shine on segments that are not selected: on the toolbar the glass
                 // lights up around the pointer.
                 let selected = i == *self.value;
-                if !selected {
+                if !selected && !dragging {
                     shine(ui, seg, if toolbar { Shine::Container } else { Shine::Own });
                 }
                 let (icon, label) = (self.icons.get(i).copied(), self.labels.get(i).copied());

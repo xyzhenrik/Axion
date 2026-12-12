@@ -261,7 +261,7 @@ fn the_thumb_lens_is_sharp_and_minifies_only_under_itself() {
     );
     let crisp = (x0..x1).filter(|&x| {
         let g = pic.pixel(x, y)[1];
-        g < 50 || g > 205
+        !(50..=205).contains(&g)
     });
     let share = crisp.count() as f32 / (x1 - x0) as f32;
     eprintln!("sharp share under the lens: {share:.2}");
