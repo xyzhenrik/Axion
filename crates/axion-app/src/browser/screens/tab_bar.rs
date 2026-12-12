@@ -1,7 +1,8 @@
 //! The tab bars on the kit (E2; design spec §4.3, safari-chrome §4–5).
 //!
 //! - **Separate** (the default): a strip under the toolbar (`Chrome::kit_slot(KitSlot::TabBar)`,
-//!   hidden with a lone tab) on the plain window background, no track: the tabs share the
+//!   hidden with a lone tab) that is its own bar (Safari): a shade over the window colour edge
+//!   to edge with a hairline above and below (`controls.tab_bar.bar_*`). The tabs share the
 //!   width equally and are flat, a hairline between neighbours (gone next to the selected and
 //!   the hovered tab); only the selected tab is a glass pill (chrome level, a solid card in
 //!   Flat mode) inset in its cell. Favicon and title are centred as a group.
@@ -13,10 +14,15 @@
 //! a tab too narrow to centre its title between the buttons' room, in the icon's place), a
 //! speaker at its right while it plays; pinned tabs are favicon squares at the left. Below
 //! `layout.tab_min_width` tabs show their icon only (unless `layout.always_show_tab_titles`);
-//! below `layout.tab_icon_width` the row scrolls sideways (wheel or touchpad). Tabs drag to
-//! reorder with the others sliding aside (no stretch); a drop among the pinned tabs pins, out
-//! of them unpins; dragged out of the window the tab becomes a system drag (another window or
-//! a new one, `Browser::drag_tab_out`).
+//! below `layout.tab_icon_width` the row scrolls sideways (wheel or touchpad).
+//!
+//! Dragging a tab (macOS): it lifts off the bar as floating glass at its own size and follows
+//! the pointer sideways; the others keep their order and a gap the dragged tab's width opens
+//! where it would land, moving on only once the tab's leading edge passes a neighbour's
+//! midpoint (with `drag_hysteresis`, [`landing_slot`]). Let go, the tab slides into the gap and
+//! everything settles with `motion.reorder`. A drop among the pinned tabs pins, out of them
+//! unpins; Esc puts it back; dragged out of the window the tab becomes a system drag (another
+//! window or a new one, `Browser::drag_tab_out`).
 
 use axion_compositor::Rect as Frame;
 use axion_config::{Config, TabBarStyle};
@@ -29,7 +35,7 @@ use axion_ui::taffy;
 use super::toolbar::{self, Address};
 use super::{Browser, Msg as ScreenMsg, WindowView};
 use crate::chrome::{KitSlot, SidebarRow};
-use crate::tabdrag::{Target, bar_target};
+use crate::tabdrag::{Target, bar_target_at, landing_slot};
 
 /// The tab bar's own messages.
 #[derive(Clone, Debug, PartialEq)]
@@ -44,15 +50,18 @@ pub(crate) enum Msg {
     Menu(ViewId, Frame),
     ToggleGroup(u32),
     GroupMenu(u32, Frame),
-    /// A tab is dragged: how far from where it was pressed, and where it would drop.
+    /// A tab is dragged: how far from where it was pressed, and where it would drop (its
+    /// landing slot among the other tabs, and the index and tab group that means).
     Drag {
         view: ViewId,
         dx: f32,
-        target: (usize, Option<u32>),
+        landing: Landing,
         released: bool,
     },
     /// The pointer left the strip: closed tabs' widths are free again.
     ReleaseHold,
+    /// The tab let go has started sliding into its place (`false`) or is there (`true`).
+    Settled(bool),
 }
 
 /// One tab as shown.
@@ -87,6 +96,16 @@ pub(crate) struct Chip {
 pub(crate) struct Dragging {
     pub view: ViewId,
     pub dx: f32,
+    /// The landing slot shown last (the gap's place among the other tabs).
+    pub slot: usize,
+}
+
+/// Where a dragged tab would land: the gap's slot among the other tabs (see
+/// [`landing_slot`]) and the drop target that is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Landing {
+    pub slot: usize,
+    pub target: (usize, Option<u32>),
 }
 
 /// The tab bar's widths (pt), from `[layout]` and `controls.tab_bar`.
@@ -113,6 +132,9 @@ pub(crate) struct State {
     pub narrow: bool,
     pub editing: bool,
     pub drag: Option<Dragging>,
+    /// The tab let go, sliding into its place (lifted until it is there); `true`: let go
+    /// just now (its slide starts with this frame).
+    pub settling: Option<(ViewId, bool)>,
     /// Closed with the pointer on the tabs: they keep this width until it leaves.
     pub hold: Option<f32>,
     pub metrics: Metrics,
@@ -136,6 +158,7 @@ pub(crate) fn state(b: &Browser) -> State {
         narrow: bar.narrow,
         editing: b.address_editing(),
         drag: b.toolbar_ui_drag(),
+        settling: b.bar_settling,
         hold: b.tab_hold,
         metrics: metrics(config),
         ..State::default()
@@ -249,6 +272,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
     // Clipped to the slot: while the sidebar slides, the tabs' layout animation must not draw
     // them over it.
     let area = ui.row("tabbar", |ui| {
+        bar_background(ui, slot, &t);
         ui.element("lead").width(t.inset_x).height(0.0);
         let track_key = Ui::<ScreenMsg>::key_for("tabbar/track");
         let offset = ui.state(track_key).map_or(0.0, |st| st.slots[0]);
@@ -259,7 +283,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
             ui.row("tabs", |ui| tab_row(ui, s, w, cell_h, offset, slot))
                 .height(cell_h)
                 .scroll_offset([offset, 0.0])
-                .animate_layout();
+                .animate_layout_with(axion_kit::MotionToken::Reorder);
         });
         let track = track.response();
         // Wheel and touchpad scroll the row sideways (a vertical wheel too).
@@ -300,6 +324,34 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
         .clip();
 }
 
+/// The strip as its own bar: the shade edge to edge and a hairline at its top and bottom.
+fn bar_background(ui: &mut Ui<ScreenMsg>, slot: Frame, t: &axion_config::TabBar) {
+    let dark = ui.theme().theme.scheme == axion_kit::Scheme::Dark;
+    let (fill, border) =
+        if dark { (t.bar_fill_dark, t.bar_border_dark) } else { (t.bar_fill_light, t.bar_border_light) };
+    let line = t.bar_border_width.max(0.0);
+    let parts = [
+        ("fill", 0.0, slot.size.y, fill),
+        ("top-line", 0.0, line, border),
+        ("bottom-line", slot.size.y - line, line, border),
+    ];
+    for (key, top, height, color) in parts {
+        if color[3] <= 0.0 || height <= 0.0 {
+            continue;
+        }
+        let n = ui.add_node(&key);
+        let st = ui.style_mut(n);
+        st.position = taffy::Position::Absolute;
+        st.inset.left = taffy::LengthPercentageAuto::length(0.0);
+        st.inset.top = taffy::LengthPercentageAuto::length(top);
+        st.size = taffy::Size {
+            width: taffy::Dimension::length(slot.size.x),
+            height: taffy::Dimension::length(height),
+        };
+        ui.paint(n, PaintOp::Fill { color: Ink::Rgba(color), inset: 0.0 });
+    }
+}
+
 /// Where tab `i` starts in the row (pt, before scrolling).
 fn tab_x(s: &State, w: Widths, chips_w: f32, i: usize) -> Option<f32> {
     if i >= s.tabs.len() {
@@ -326,16 +378,10 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, cell_h: f32, offset: f3
     let chip_w = chip_width(ui, s);
     let chips_w = chip_w * s.chips.len() as f32;
     let dragging = s.drag.and_then(|d| s.tabs.iter().position(|t| t.view == d.view).map(|i| (i, d)));
-    // Where the dragged tab would drop, and the row with a gap there.
-    let mut target = None;
-    if let Some((i, d)) = dragging {
-        let x0 = tab_x(s, w, chips_w, i).unwrap_or(0.0);
-        let tab_w = if s.tabs[i].pinned { w.pinned } else { w.tab };
-        let centre = x0 + d.dx + tab_w / 2.0;
-        let rows = rows_of(s, w, chips_w);
-        target = Some(bar_target(&rows, d.view, s.tabs[i].group, centre));
-    }
-    let gap_at = target.map(|(index, _)| index);
+    // Where the dragged tab would land, and the row with a gap there.
+    let hysteresis = ui.theme().theme.controls.tab_bar.drag_hysteresis;
+    let landing = dragging.map(|(i, d)| landing_of(s, w, chips_w, i, d, hysteresis));
+    let gap_at = landing.map(|l| l.slot);
     let mut shown = 0;
     let neighbours_quiet = quiet_neighbours(ui, s, "tabbar/track/tabs");
     for (k, tab) in s.tabs.iter().enumerate() {
@@ -351,7 +397,16 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, cell_h: f32, offset: f3
         }
         let width = if tab.pinned { w.pinned } else { w.tab };
         let separator = k > 0 && neighbours_quiet.get(k).copied().unwrap_or(false);
-        tab_widget(ui, s, tab, width, cell_h, w.titles, separator, None, target);
+        // The tab let go stays lifted (above the selected tab's glass) until it is in place.
+        let mut lifted = false;
+        if let Some((view, fresh)) = s.settling.filter(|(view, _)| *view == tab.view) {
+            let key = Ui::<ScreenMsg>::key_for(&format!("tabbar/track/tabs/tab-{}", view.0));
+            lifted = fresh || ui.state(key).is_some_and(|st| st.is_sliding());
+            if fresh || !lifted {
+                ui.send(ScreenMsg::TabBar(Msg::Settled(!lifted)));
+            }
+        }
+        tab_widget(ui, s, tab, width, cell_h, w.titles, separator, None, lifted, landing);
         shown += 1;
     }
     if let Some((i, d)) = dragging {
@@ -367,11 +422,23 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, cell_h: f32, offset: f3
         let x =
             (slot.origin.x + inset + x0 + d.dx - offset).clamp(slot.origin.x, slot.origin.x + inset + room);
         let y = slot.origin.y + (slot.size.y - cell_h) / 2.0;
-        tab_widget(ui, s, &s.tabs[i], width, cell_h, w.titles, false, Some([x, y]), target);
+        tab_widget(ui, s, &s.tabs[i], width, cell_h, w.titles, false, Some([x, y]), true, landing);
     }
 }
 
-/// The tabs' rows for [`bar_target`] (positions in the row, before scrolling).
+/// The landing of tab `i` dragged by `d`: its slot among the others (from the slot shown last)
+/// and the drop target.
+fn landing_of(s: &State, w: Widths, chips_w: f32, i: usize, d: Dragging, hysteresis: f32) -> Landing {
+    let width_of = |t: &Tab| if t.pinned { w.pinned } else { w.tab };
+    let others: Vec<f32> =
+        s.tabs.iter().enumerate().filter(|&(k, _)| k != i).map(|(_, t)| width_of(t)).collect();
+    let left = tab_x(s, w, chips_w, i).unwrap_or(0.0) + d.dx;
+    let slot = landing_slot(&others, width_of(&s.tabs[i]), left, d.slot, hysteresis);
+    let rows = rows_of(s, w, chips_w);
+    Landing { slot, target: bar_target_at(&rows, d.view, s.tabs[i].group, slot) }
+}
+
+/// The tabs' rows for [`bar_target_at`] (positions in the row, before scrolling).
 fn rows_of(s: &State, w: Widths, chips_w: f32) -> Vec<SidebarRow> {
     s.tabs
         .iter()
@@ -434,7 +501,8 @@ fn tab_widget(
     titles: bool,
     separator: bool,
     at: Option<[f32; 2]>,
-    target: Option<(usize, Option<u32>)>,
+    lifted: bool,
+    landing: Option<Landing>,
 ) {
     let t = ui.theme().theme.controls.tab_bar.clone();
     // The cell (`width` x `height`) takes the pointer and carries the hairline; the face, inset
@@ -452,7 +520,8 @@ fn tab_widget(
         .align(axion_kit::Align::Center)
         .justify(axion_kit::Justify::Center);
     if let Some(at) = at {
-        b = b.at(at);
+        // Lifted: it follows the pointer at once; let go, it slides into its slot.
+        b = b.at(at).snap_layout();
     }
     let node = b.node();
     let look = interaction(b.ui(), node);
@@ -505,7 +574,9 @@ fn tab_widget(
             .sense(Sense::HOVER)
             .shine(axion_kit::Shine::Own);
         let face_node = face.node();
-        if tab.active {
+        if lifted {
+            face = face.glass(Level::FLOATING);
+        } else if tab.active {
             face = face.glass(Level::CHROME);
         }
         let face = face.children(|ui| {
@@ -591,7 +662,7 @@ fn tab_widget(
     });
     let b = if tab.pinned { b.tooltip(&tab.title) } else { b };
     let r = b.response();
-    tab_events(ui, s, tab, &r, width, target);
+    tab_events(ui, s, tab, &r, width, landing);
 }
 
 /// What a tab's press, drag, clicks and right click do.
@@ -601,12 +672,16 @@ fn tab_events(
     tab: &Tab,
     r: &Response,
     width: f32,
-    target: Option<(usize, Option<u32>)>,
+    landing: Option<Landing>,
 ) {
     if let Some(d) = r.drag().filter(|d| d.active) {
         let dx = d.pos[0] - d.start[0];
-        let target = target.unwrap_or((tab.index, tab.group));
-        ui.send(ScreenMsg::TabBar(Msg::Drag { view: tab.view, dx, target, released: d.released }));
+        // The first frame: it lands where it is.
+        let landing = landing.unwrap_or_else(|| Landing {
+            slot: s.tabs.iter().position(|t| t.view == tab.view).unwrap_or(0),
+            target: (tab.index, tab.group),
+        });
+        ui.send(ScreenMsg::TabBar(Msg::Drag { view: tab.view, dx, landing, released: d.released }));
     } else if r.clicked() && !tab.active {
         ui.send(ScreenMsg::TabBar(Msg::Select(tab.view)));
     }
@@ -616,7 +691,6 @@ fn tab_events(
     if r.context_click().is_some() {
         ui.send(ScreenMsg::TabBar(Msg::Menu(tab.view, frame(r))));
     }
-    let _ = s;
 }
 
 /// A tab's title, cut with an ellipsis to `room` pt (its box clips what is left over).
@@ -751,7 +825,7 @@ pub(crate) fn compact(ui: &mut Ui<ScreenMsg>, s: &State, address: &mut Address, 
     ui.row("tabs-before", |ui| {
         for (k, tab) in s.tabs.iter().enumerate().take(active).skip(first) {
             let w = if tab.pinned { height } else { each };
-            tab_widget(ui, s, tab, w, height, titles, k > first && quiet_before[k], None, None);
+            tab_widget(ui, s, tab, w, height, titles, k > first && quiet_before[k], None, false, None);
         }
     })
     .gap(t.compact_gap)
@@ -766,7 +840,7 @@ pub(crate) fn compact(ui: &mut Ui<ScreenMsg>, s: &State, address: &mut Address, 
     ui.row("tabs-after", |ui| {
         for (k, tab) in s.tabs.iter().enumerate().take(last + 1).skip(active + 1) {
             let w = if tab.pinned { height } else { each };
-            tab_widget(ui, s, tab, w, height, titles, k > active + 1 && quiet_after[k], None, None);
+            tab_widget(ui, s, tab, w, height, titles, k > active + 1 && quiet_after[k], None, false, None);
         }
     })
     .gap(t.compact_gap)
@@ -808,15 +882,19 @@ impl Browser {
             Msg::Menu(view, anchor) => self.open_tab_menu_at(view, self.private_mode, anchor),
             Msg::ToggleGroup(id) => self.toggle_tab_group(id),
             Msg::GroupMenu(id, anchor) => self.open_tab_group_menu_at(id, anchor, false),
-            Msg::Drag { view, dx, target, released } => self.bar_drag(view, dx, target, released),
+            Msg::Drag { view, dx, landing, released } => self.bar_drag(view, dx, landing, released),
             Msg::ReleaseHold => {
                 self.tab_hold = None;
+            }
+            Msg::Settled(done) => {
+                self.bar_settling =
+                    if done { None } else { self.bar_settling.map(|(view, _)| (view, false)) };
             }
         }
     }
 
     /// A tab of the bar is dragged (or let go).
-    fn bar_drag(&mut self, view: ViewId, dx: f32, target: (usize, Option<u32>), released: bool) {
+    fn bar_drag(&mut self, view: ViewId, dx: f32, landing: Landing, released: bool) {
         self.tab_hold = None;
         if self.bar_drag_out == Some(view) {
             // It left the window as a system drag: the release is not a drop.
@@ -829,10 +907,12 @@ impl Browser {
             if self.bar_drag.is_none() {
                 tracing::debug!(?view, "tab drag started (bar)");
             }
-            self.bar_drag = Some(Dragging { view, dx });
+            self.bar_drag = Some(Dragging { view, dx, slot: landing.slot });
             return;
         }
         self.bar_drag = None;
+        self.bar_settling = Some((view, true));
+        let target = landing.target;
         let private = self.private_mode;
         let Some(from) = self.tabs.index_of(view) else { return };
         let (index, tab_group) = target;

@@ -414,6 +414,21 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
         self
     }
 
+    /// Like [`Self::animate_layout`], with `motion` instead of `motion.layout`.
+    pub fn animate_layout_with(self, motion: MotionToken) -> Self {
+        let node = self.ui.node_mut(self.node);
+        node.animate_layout = true;
+        node.layout_motion = Some(motion);
+        self
+    }
+
+    /// In an `animate_layout` container: at its place at once this frame (it follows the
+    /// pointer while dragged); without the flag it slides on from there.
+    pub fn snap_layout(self) -> Self {
+        self.ui.node_mut(self.node).snap_layout = true;
+        self
+    }
+
     /// Clips children to the outline.
     pub fn clip(self) -> Self {
         self.ui.node_mut(self.node).clip = true;
