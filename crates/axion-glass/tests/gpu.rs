@@ -228,3 +228,42 @@ fn edge_band_is_blurred_like_the_interior() {
     eprintln!("largest step down the edge band: {step}");
     assert!(step <= 4, "the edge band shows the sharp backdrop: a step of {step}");
 }
+
+/// Transitions across mid grey per px along row `y` from `x0` to `x1` (green channel).
+fn stripe_rate(pic: &Picture, y: u32, x0: u32, x1: u32) -> f32 {
+    let dark: Vec<bool> = (x0..x1).map(|x| pic.pixel(x, y)[1] < 128).collect();
+    dark.windows(2).filter(|w| w[0] != w[1]).count() as f32 / (x1 - x0) as f32
+}
+
+/// The thumb lens is clear: the stripes under it stay sharp (no blur), they look smaller (more
+/// stripes per px than outside) and nothing outside the lens is minified.
+#[test]
+fn the_thumb_lens_is_sharp_and_minifies_only_under_itself() {
+    let Some(gpu) = gpu() else { return };
+    let mut glass = Glass::new();
+    let mut case = lab::cases().into_iter().find(|c| c.name == "lens-stripes").expect("lab case");
+    case.ink.clear();
+    let pic = lab::render(&gpu, &mut glass, &case, Style::Liquid).expect("render");
+    // The switch-knob lens: 46 × 31 pt at x = 60 pt, centred on y = 120 pt; the next lens starts
+    // at x = 180 pt.
+    let y = (120.0 * SCALE) as u32;
+    let (x0, x1) = (((60.0 + 10.0) * SCALE) as u32, ((60.0 + 36.0) * SCALE) as u32);
+    let inside = stripe_rate(&pic, y, x0, x1);
+    let outside = stripe_rate(&pic, y, (120.0 * SCALE) as u32, (170.0 * SCALE) as u32);
+    eprintln!("stripes per px: inside {inside:.4}, outside {outside:.4}");
+    assert!(inside > outside * 1.08, "the lens does not minify: {inside} vs {outside}");
+    let plain = Backdrop::Stripes.rgba(pic.width, pic.height);
+    let backdrop = Picture { width: pic.width, height: pic.height, rgba: plain };
+    let same = (120.0 * SCALE) as u32..(170.0 * SCALE) as u32;
+    assert!(
+        same.clone().all(|x| pic.pixel(x, y) == backdrop.pixel(x, y)),
+        "outside the lens nothing changes"
+    );
+    let crisp = (x0..x1).filter(|&x| {
+        let g = pic.pixel(x, y)[1];
+        !(50..=205).contains(&g)
+    });
+    let share = crisp.count() as f32 / (x1 - x0) as f32;
+    eprintln!("sharp share under the lens: {share:.2}");
+    assert!(share > 0.75, "the lens blurs: only {share:.2} of its pixels are near black or white");
+}

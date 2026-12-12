@@ -109,6 +109,19 @@ pub struct GlassTokens {
     pub flip_light_above: f32,
     /// Smoothing of continuous corners (Apple ≈ 0.6).
     pub corner_smoothing: f32,
+    /// The thumb lens ([`crate::Variant::Lens`]): how much smaller the content under it looks
+    /// (0.12 = the lens shows 12 % more of the backdrop than its own size; 0 = no minification).
+    pub lens_minify: f32,
+    /// Width of the lens's refracting rim (pt).
+    pub lens_band: f32,
+    /// Displacement at the lens's outer edge as a fraction of `lens_band`.
+    pub lens_refraction: f32,
+    /// Chromatic split at the lens's rim, px at scale 1 (0 = off).
+    pub lens_dispersion: f32,
+    /// Specular rim of the lens: lift in OKLab lightness facing the light.
+    pub lens_rim: f32,
+    /// Brightening of the lens body (OKLab lightness share toward white; 0 = untouched).
+    pub lens_lift: f32,
 }
 
 impl Default for GlassTokens {
@@ -154,6 +167,12 @@ impl Default for GlassTokens {
             flip_dark_below: 0.45,
             flip_light_above: 0.6,
             corner_smoothing: 0.6,
+            lens_minify: 0.15,
+            lens_band: 6.0,
+            lens_refraction: 0.8,
+            lens_dispersion: 1.0,
+            lens_rim: 0.45,
+            lens_lift: 0.03,
         }
     }
 }
@@ -213,6 +232,14 @@ pub struct GlassParams {
     /// Draw the flat interior from the half-resolution precomputed material (default). Off only
     /// for tests and diagnostics: the result must look the same.
     pub fast_interior: bool,
+    /// The thumb lens: minification (share), rim band (px), edge displacement (share of the
+    /// band), dispersion (px), rim lift and body lift (OKLab lightness).
+    pub lens_minify: f32,
+    pub lens_band: f32,
+    pub lens_refraction: f32,
+    pub lens_dispersion: f32,
+    pub lens_rim: f32,
+    pub lens_lift: f32,
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -301,7 +328,19 @@ impl GlassParams {
             flip_light_above: tokens.flip_light_above,
             corner_smoothing: tokens.corner_smoothing,
             fast_interior: true,
+            lens_minify: tokens.lens_minify.max(0.0),
+            lens_band: tokens.lens_band.max(0.0) * scale,
+            lens_refraction: tokens.lens_refraction.max(0.0),
+            lens_dispersion: tokens.lens_dispersion.max(0.0) * scale,
+            lens_rim: tokens.lens_rim,
+            lens_lift: tokens.lens_lift,
         }
+    }
+
+    /// How far outside its own outline a lens with the half size `half` (px) samples the
+    /// backdrop (px): minification, rim displacement and dispersion.
+    pub fn lens_reach(&self, half: [f32; 2]) -> f32 {
+        self.lens_minify * half[0].max(half[1]) + self.lens_band * self.lens_refraction + self.lens_dispersion
     }
 
     /// The face the appearance asks for: 1 = light, 0 = dark.

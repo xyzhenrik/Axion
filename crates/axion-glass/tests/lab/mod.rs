@@ -193,6 +193,9 @@ pub enum Backdrop {
     Busy,
     /// A near-black page with a bright red/black logo and white text (the popover bug report).
     DarkLogo,
+    /// Black and white vertical stripes over a colour ramp, with a grid of thin lines: shows
+    /// minification and edge refraction of the thumb lens plainly.
+    Stripes,
 }
 
 pub const ORANGE: [u8; 3] = [0xFF, 0x8D, 0x28];
@@ -289,6 +292,16 @@ fn dark_logo(x: f32, y: f32) -> [f32; 3] {
     c
 }
 
+fn stripes(x: f32, y: f32) -> [f32; 3] {
+    let ramp = mix3(hex(0xFF383C), hex(0x0088FF), smooth(0.0, W_PT, x));
+    let band = ((x / 6.0).floor() as i32).rem_euclid(2) == 0;
+    let mut c = if y < H_PT / 2.0 { if band { hex(0x1D1D1F) } else { hex(0xFFFFFF) } } else { ramp };
+    if (y % 12.0) < 1.0 && y >= H_PT / 2.0 {
+        c = hex(0xFFFFFF);
+    }
+    c
+}
+
 fn photo(x: f32, y: f32) -> [f32; 3] {
     let (w, h) = (W_PT, H_PT);
     let horizon = 0.6 * h;
@@ -340,6 +353,7 @@ impl Backdrop {
                     Self::Orange => ORANGE.map(|v| f32::from(v) / 255.0),
                     Self::Busy => busy(x, y),
                     Self::DarkLogo => dark_logo(x, y),
+                    Self::Stripes => stripes(x, y),
                 };
                 out.extend(c.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8));
                 out.push(255);
@@ -759,6 +773,29 @@ pub fn cases() -> Vec<Case> {
         let r = c.scene.container(GlassContainer::new(121, 0.0));
         c.scene.add(GlassShape::rounded(pt(300.0, 60.0, 180.0, 240.0), 16.0 * SCALE, r));
         all.push(c);
+    }
+    // Thumb lenses (pressed switch knob, slider knob, segmented selection): clear, unblurred,
+    // minified, refracting and splitting colour at the rim; `-half` is halfway into the lens.
+    for (name, bd, ap) in [
+        ("lens-stripes", Backdrop::Stripes, Appearance::Light),
+        ("lens-text", Backdrop::PageLight, Appearance::Light),
+        ("lens-photo", Backdrop::Photo, Appearance::Dark),
+    ] {
+        for (suffix, lensing) in [("", 1.0f32), ("-half", 0.5)] {
+            let mut c = Case::new(format!("{name}{suffix}"), bd, ap);
+            let lens = |s: GlassShape| s.variant(Variant::Lens).lensing(lensing);
+            let y = if bd == Backdrop::PageLight { 186.0 } else { 120.0 };
+            for (i, (x, w, h)) in [(60.0f32, 46.0f32, 31.0f32), (180.0, 48.0, 34.0), (300.0, 110.0, 36.0)]
+                .into_iter()
+                .enumerate()
+            {
+                let k = c.scene.container(GlassContainer::new(130 + i as u64, 0.0));
+                c.scene.add(lens(GlassShape::capsule(pt(x, y - 0.5 * h, w, h), k)));
+            }
+            let k = c.scene.container(GlassContainer::new(135, 0.0));
+            c.scene.add(lens(GlassShape::capsule(pt(60.0, 60.0 + y.min(150.0), 80.0, 80.0), k)));
+            all.push(c);
+        }
     }
     all
 }

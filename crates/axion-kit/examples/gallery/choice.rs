@@ -4,7 +4,8 @@
 //! Variants (`--variant`): `context` (a context menu with a submenu open), `popup` (a form
 //! pop-up open over its button), `toolbar` (a toolbar pop-up open over its glass),
 //! `pulldown` (a pull-down menu under a glass button), `drag` (the toolbar segmented lens
-//! being dragged), `keys` (a context menu driven from the keyboard, type-select), `open`
+//! being dragged), `form-drag` (the form segmented control's selection pressed and dragged:
+//! the lens over the labels), `form-hold` (pressed and held still), `keys` (a context menu driven from the keyboard, type-select), `open`
 //! (`--capture-sequence`: the context menu popping in about the click, then the toolbar menu
 //! about its button).
 
@@ -212,6 +213,16 @@ pub fn script(ui: &mut Ui<Msg>, state: &mut State, frame: usize) {
             let seg = rect(ui, "toolbar/layout");
             let t = (frame - 4) as f32 / 36.0;
             move_to(ui, [seg.x + 22.0 + t * 30.0, seg.center()[1]]);
+        }
+        ("form-drag" | "form-hold", 2) => {
+            let seg = rect(ui, "body/form/view/control/segment-0");
+            move_to(ui, seg.center());
+            ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+        }
+        ("form-drag", 4..=40) => {
+            let seg = rect(ui, "body/form/view/control/segment-0");
+            let t = (frame - 4) as f32 / 36.0;
+            move_to(ui, [seg.center()[0] + t * 0.6 * seg.w, seg.center()[1]]);
         }
         // Shift+F10 in the app; the page opens it with a secondary click.
         ("keys", 2) => click(ui, PointerButton::Secondary, context_at),

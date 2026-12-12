@@ -995,20 +995,27 @@ fn screen(
     submitted: Option<&'static str>,
 ) {
     let tokens = ui.theme().theme.controls.settings.clone();
-    let capsule = ui.theme().layout.capsule_height;
     let searching = !shell.query.trim().is_empty();
     ui.split_view("settings", |ui| {
         ui.sidebar("sidebar", |ui| {
-            // Where a window's buttons would be: the round glass close button, as far from the
-            // panel's left edge as from its top.
+            // Where a window's buttons would be: the round glass close button, on the header's
+            // centre line and as far from the panel's left edge as from its top
+            // (`controls.settings.x_size`, `x_inset`).
+            // The sidebar's top padding: moved up by it onto that line (the rows stay put).
+            let lift = ui.theme().theme.controls.sidebar.padding_top;
             ui.row("top", |ui| {
-                ui.toolbar_button("close", Icon::X)
+                let mut close = ui
+                    .toolbar_button("close", Icon::X)
+                    .diameter(tokens.x_size)
                     .glass(Level::FLOATING)
                     .tooltip(tr("Close"))
                     .on_click(Msg::Close);
+                let node = close.node();
+                close.ui().style_mut(node).margin.bottom =
+                    axion_ui::taffy::LengthPercentageAuto::length(2.0 * lift);
             })
             .height(tokens.toolbar_height)
-            .padding_x(0.5 * (tokens.toolbar_height - capsule));
+            .padding_x(tokens.x_inset);
             ui.row("find", |ui| {
                 ui.search_field("search", &mut shell.query).placeholder(tr("Search")).grow(1.0);
             })
