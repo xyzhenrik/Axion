@@ -829,12 +829,27 @@ impl Browser {
     fn remove_item_download(&mut self, id: i64) {
         let Some(item) = self.playlist.item(id).cloned() else { return };
         self.delete_item_file(&item);
-        let source = item.media_url.as_deref().map_or(Source::Streaming("stream"), playlist::classify);
-        let (state, note) = match source {
-            Source::Streaming(why) => (dl::STREAMING, why),
-            _ => (dl::NONE, ""),
+        // Downloadable again when it was (also a `blob:` player's captured file).
+        let (state, note) = match playlist::plan_download(&PlaylistItem { dl_state: dl::NONE.into(), ..item })
+        {
+            DownloadPlan::Unavailable(why) => (dl::STREAMING, why),
+            _ => (dl::NONE, String::new()),
         };
-        self.set_item_download(id, state, "", 0, note);
+        self.set_item_download(id, state, "", 0, &note);
+    }
+
+    /// Removes the downloaded files `playlist.keep_downloads_days` and
+    /// `playlist.remove_watched_downloads` let go (the items stay).
+    pub(super) fn prune_playlist_downloads(&mut self) {
+        let expired = playlist::expired_downloads(
+            &self.playlist.items,
+            &self.config.playlist,
+            std::time::SystemTime::now(),
+        );
+        for id in expired {
+            tracing::info!(id, "a Playlist download is removed (old or watched)");
+            self.remove_item_download(id);
+        }
     }
 
     // ---- the page ----
@@ -856,6 +871,7 @@ impl Browser {
         self.close_overview_instantly();
         self.close_find();
         self.playlist.reload(self.store.as_ref(), &self.config);
+        self.prune_playlist_downloads();
         self.playlist.editing = false;
         self.playlist.selected.clear();
         self.playlist_ui.query.clear();
@@ -1300,12 +1316,18 @@ impl Browser {
         {
             tracing::warn!("saving the playback position failed: {e}");
         }
+        let mut now_watched = false;
         if let Some(i) = self.playlist.items.iter_mut().find(|i| i.id == id) {
             if i.watched != watched {
                 self.playlist.dirty = true;
+                now_watched = watched;
             }
             i.position = position;
             i.watched = watched;
+        }
+        // `playlist.remove_watched_downloads`: its file goes once it was watched.
+        if now_watched && self.config.playlist.remove_watched_downloads {
+            self.prune_playlist_downloads();
         }
     }
 

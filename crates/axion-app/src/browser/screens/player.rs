@@ -399,6 +399,26 @@ impl Browser {
         self.kit.invalidate();
     }
 
+    /// `media.auto_pip_on_tab_switch`: when another tab is shown, the video playing in the one
+    /// left goes into Picture in Picture (unless a PiP window is up already).
+    pub(crate) fn sync_auto_pip(&mut self) {
+        let now = self.active_view();
+        let before = std::mem::replace(&mut self.auto_pip_last, now);
+        if !self.config.media.auto_pip_on_tab_switch || before == now || self.pip_view().is_some() {
+            return;
+        }
+        let Some(old) = before else { return };
+        let player = crate::browser::find_tab(&self.tabs, &self.parked, old)
+            .and_then(|t| t.media.as_ref())
+            .and_then(|m| m.primary())
+            .filter(|p| p.is_playing() && p.kind == axion_media::Kind::Video)
+            .cloned();
+        if let Some(player) = player {
+            tracing::info!(?old, "the tab left plays a video: Picture in Picture");
+            self.start_pip(old, player);
+        }
+    }
+
     /// Registers the cover the player shows (sound without a picture) with the kit.
     pub(crate) fn sync_player_cover(&mut self) {
         let cover = self.player.cover().map(|(view, _)| view.clone());

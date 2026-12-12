@@ -155,8 +155,11 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
             ui.label(&s.elapsed).text_role(TextRole::Caption1).secondary();
             let mut value = s.timeline;
             let before = value;
-            let slider =
-                ui.media_slider("track", &mut value).track(t.card_track).knob(t.card_knob).height(t.card_timeline);
+            let slider = ui
+                .media_slider("track", &mut value)
+                .track(t.card_track)
+                .knob(t.card_knob)
+                .height(t.card_timeline);
             let key = slider.id();
             let slider = slider.enabled(s.seekable);
             drop(slider);

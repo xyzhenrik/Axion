@@ -30,7 +30,9 @@ impl Cleaned {
     /// episode's name after " - " when known), or the year; empty when there is nothing.
     pub fn secondary(&self) -> String {
         let mut line = match (self.season, self.episode) {
-            (Some(season), Some(episode)) => tr_fmt!("Season {season}, Episode {episode}", season = season, episode = episode),
+            (Some(season), Some(episode)) => {
+                tr_fmt!("Season {season}, Episode {episode}", season = season, episode = episode)
+            }
             (Some(season), None) => tr_fmt!("Season {season}", season = season),
             (None, Some(episode)) => tr_fmt!("Episode {episode}", episode = episode),
             (None, None) => String::new(),
@@ -67,18 +69,14 @@ const EXTENSIONS: &[&str] = &[
 const TAGS: &[&str] = &[
     // Resolutions.
     "480p", "540p", "576p", "720p", "1080p", "1080i", "1440p", "2160p", "4320p", "4k", "uhd", "fhd", "hd",
-    "sd", "8k",
-    // Video codecs and formats.
+    "sd", "8k", // Video codecs and formats.
     "x264", "x265", "h264", "h265", "hevc", "avc", "xvid", "divx", "av1", "vp9", "10bit", "8bit", "hdr",
-    "hdr10", "dv", "sdr", "hi10p",
-    // Audio.
-    "aac", "aac2", "ac3", "eac3", "dd", "dd2", "dd5", "ddp", "ddp5", "dts", "dtshd", "truehd", "atmos", "flac",
-    "mp3", "opus", "dolby",
-    // Sources.
+    "hdr10", "dv", "sdr", "hi10p", // Audio.
+    "aac", "aac2", "ac3", "eac3", "dd", "dd2", "dd5", "ddp", "ddp5", "dts", "dtshd", "truehd", "atmos",
+    "flac", "mp3", "opus", "dolby", // Sources.
     "webrip", "webdl", "web", "bluray", "bdrip", "brrip", "bd", "hdtv", "pdtv", "dvdrip", "dvd", "hdrip",
     "remux", "amzn", "nf", "dsnp", "hmax", "atvp", "cr", "proper", "repack", "internal", "uncut", "extended",
-    "complete", "rerip",
-    // Languages and subtitles.
+    "complete", "rerip", // Languages and subtitles.
     "german", "deutsch", "ger", "english", "eng", "multi", "dual", "dl", "subbed", "dubbed", "gersub",
     "engsub", "sub", "subs", "dub", "vostfr", "ita", "jap", "japanese", "french", "spanish",
 ];
@@ -134,7 +132,8 @@ pub fn clean(raw: &str) -> Cleaned {
         let title = fallback();
         return Cleaned { title, ..Cleaned::default() };
     };
-    let mut out = Cleaned { title: tokens[..at].join(" ").trim_matches(TRIM).to_owned(), ..Cleaned::default() };
+    let mut out =
+        Cleaned { title: tokens[..at].join(" ").trim_matches(TRIM).to_owned(), ..Cleaned::default() };
     match marker {
         Marker::Stop => {}
         Marker::Year(year) => {
@@ -145,7 +144,8 @@ pub fn clean(raw: &str) -> Cleaned {
             out.episode = episode;
             // A second marker right after ("Staffel 1 Folge 11", "S01 E11").
             let mut next = at + len;
-            if let Some(Marker::Episode { season: s2, episode: e2, len: l2 }) = episode_marker(&tokens, next, file_like)
+            if let Some(Marker::Episode { season: s2, episode: e2, len: l2 }) =
+                episode_marker(&tokens, next, file_like)
                 && (out.season.is_none() || s2.is_none())
                 && (out.episode.is_none() || e2.is_none())
             {
@@ -182,7 +182,11 @@ pub fn clean(raw: &str) -> Cleaned {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Marker {
     /// Season and/or episode, spanning `len` tokens.
-    Episode { season: Option<u32>, episode: Option<u32>, len: usize },
+    Episode {
+        season: Option<u32>,
+        episode: Option<u32>,
+        len: usize,
+    },
     /// A tag: the title ends here.
     Stop,
     Year(u32),
@@ -247,7 +251,9 @@ fn is_tag(token: &str) -> bool {
 
 /// A checksum like `ABCD1234`.
 fn is_hex_id(token: &str) -> bool {
-    token.len() == 8 && token.chars().all(|c| c.is_ascii_hexdigit()) && token.chars().any(|c| c.is_ascii_digit())
+    token.len() == 8
+        && token.chars().all(|c| c.is_ascii_hexdigit())
+        && token.chars().any(|c| c.is_ascii_digit())
 }
 
 /// A film year (1900–2099) as a whole token.
@@ -336,7 +342,9 @@ fn sxxeyy(lower: &str) -> Option<(Option<u32>, Option<u32>)> {
         if rest.is_empty() {
             return Some((Some(season), None));
         }
-        let rest = rest.strip_prefix('e').or_else(|| rest.strip_prefix(['.', ' ']).and_then(|r| r.strip_prefix('e')))?;
+        let rest = rest
+            .strip_prefix('e')
+            .or_else(|| rest.strip_prefix(['.', ' ']).and_then(|r| r.strip_prefix('e')))?;
         let (episode, n) = digits(rest)?;
         let tail = &rest[n..];
         // Nothing, or more episodes ("e12", "-e12").
@@ -369,7 +377,11 @@ fn nxnn(lower: &str) -> Option<(u32, u32)> {
 /// An episode number after " - ": up to four digits, no year, an optional version ("11v2").
 fn episode_number(token: &str) -> Option<u32> {
     let core = token.split(['v', 'V']).next().unwrap_or(token);
-    if core.is_empty() || core.len() > 4 || !core.chars().all(|c| c.is_ascii_digit()) || year_of(core).is_some() {
+    if core.is_empty()
+        || core.len() > 4
+        || !core.chars().all(|c| c.is_ascii_digit())
+        || year_of(core).is_some()
+    {
         return None;
     }
     core.parse().ok()
@@ -422,7 +434,10 @@ mod tests {
 
     #[test]
     fn scene_names() {
-        assert_eq!(se("Breaking.Bad.S05E14.720p.HDTV.x264-IMMERSE.mkv"), t("Breaking Bad", Some(5), Some(14)));
+        assert_eq!(
+            se("Breaking.Bad.S05E14.720p.HDTV.x264-IMMERSE.mkv"),
+            t("Breaking Bad", Some(5), Some(14))
+        );
         assert_eq!(se("the.office.us.s02e01.1080p.web-dl.mkv"), t("the office us", Some(2), Some(1)));
         assert_eq!(se("Dark_S01E01_German_DL_1080p_WEB_x265.mkv"), t("Dark", Some(1), Some(1)));
         assert_eq!(se("Show.Name.S1E1.mp4"), t("Show Name", Some(1), Some(1)));

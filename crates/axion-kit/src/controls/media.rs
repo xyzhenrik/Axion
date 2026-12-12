@@ -61,7 +61,8 @@ pub struct MediaButton {
 }
 
 /// The badge's text sizes, largest first.
-const BADGE_ROLES: [TextRole; 4] = [TextRole::Subheadline, TextRole::Footnote, TextRole::Caption1, TextRole::Caption2];
+const BADGE_ROLES: [TextRole; 4] =
+    [TextRole::Subheadline, TextRole::Footnote, TextRole::Caption1, TextRole::Caption2];
 
 /// A media track bound to an `f32` in 0–1 (see the module docs).
 pub struct MediaSlider<'a, M> {
@@ -459,7 +460,9 @@ mod tests {
             .draw_list()
             .prims()
             .filter_map(|p| match p {
-                Prim::Rect { rect, .. } if (rect.w - 9.0).abs() < 0.5 && (rect.h - 9.0).abs() < 0.5 => Some(*rect),
+                Prim::Rect { rect, .. } if (rect.w - 9.0).abs() < 0.5 && (rect.h - 9.0).abs() < 0.5 => {
+                    Some(*rect)
+                }
                 _ => None,
             })
             .next()

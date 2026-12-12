@@ -406,6 +406,8 @@ pub struct Browser {
     player_cover_shown: Option<wgpu::TextureView>,
     /// The page that holds the window's fullscreen, and when it ends (`page_fullscreen`).
     page_fs: page_fullscreen::PageFullscreen,
+    /// The view shown last frame (`media.auto_pip_on_tab_switch`).
+    auto_pip_last: Option<ViewId>,
     /// The Now Playing artwork generation the kit was given (`screens::now_playing::ART_IMAGE`).
     now_art_registered: u64,
     /// Reader view and page translation: buttons, popovers, backends.
@@ -1055,7 +1057,8 @@ impl Browser {
             Arc::new(crate::network::NetworkPages),
             reading.engine_pages(),
         ]))));
-        let playlist = crate::playlist::Playlist::new(&profile);
+        let mut playlist = crate::playlist::Playlist::new(&profile);
+        playlist.rate = f64::from(config.media.default_playback_speed.clamp(0.25, 4.0));
         let playlist_ui = playlist::PlaylistUi::build(device.clone(), queue.clone());
         let start_ui = start::StartUi::build(device.clone(), queue.clone());
         let add_account = AddAccountSheet::default();
@@ -1178,6 +1181,7 @@ impl Browser {
             player: PlayerModel::default(),
             player_cover_shown: None,
             page_fs: Default::default(),
+            auto_pip_last: None,
             now_art_registered: 0,
             playlist,
             playlist_ui,
@@ -2722,7 +2726,8 @@ impl Browser {
             })
         });
         let private_shown = self.private_mode && !self.private_locked();
-        let card = info.as_ref().filter(|i| !i.private || private_shown).map(|i| NowPlaying {
+        let card_on = self.config.media.now_playing_card;
+        let card = info.as_ref().filter(|i| card_on && (!i.private || private_shown)).map(|i| NowPlaying {
             title: i.title.clone(),
             subtitle: if i.artist.is_empty() { i.host.clone() } else { i.artist.clone() },
             playing: i.player.is_playing(),
@@ -3196,6 +3201,11 @@ impl Browser {
         if let Some((view, command)) = self.player.takeover_command() {
             self.media_command(view, &command);
         }
+        if let Some((view, command)) = self.player.caption_command(&self.config) {
+            self.media_command(view, &command);
+        }
+        // `media.auto_pip_on_tab_switch`: the video playing in the tab left goes into PiP.
+        self.sync_auto_pip();
     }
 
     // ---- session ----

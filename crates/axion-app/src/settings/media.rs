@@ -1,0 +1,99 @@
+//! Settings › Media: how videos play (skip interval, speed, resuming, the next video, the
+//! volume), the Playlist's downloads, Picture in Picture and captions, and the system side
+//! (hardware decoding, playing on in background tabs, the Now Playing card).
+
+use axion_i18n::tr_mark;
+use axion_kit::Icon;
+use axion_kit::controls::picker::Hue;
+
+use super::schema::{Pane, PaneId, bind, popup, section, switch, text};
+
+pub fn pane() -> Pane {
+    Pane::new(
+        PaneId::Media,
+        tr_mark("Media"),
+        Icon::Media,
+        Hue::Pink,
+        vec![
+            section(
+                "playback",
+                "",
+                vec![
+                    popup(
+                        tr_mark("Skip interval"),
+                        bind!(media.skip_seconds),
+                        vec![
+                            (10.0, tr_mark("10 Seconds")),
+                            (15.0, tr_mark("15 Seconds")),
+                            (30.0, tr_mark("30 Seconds")),
+                        ],
+                    )
+                    .words("skip seek jump springen spulen"),
+                    popup(
+                        tr_mark("Default speed"),
+                        bind!(media.default_playback_speed),
+                        vec![
+                            (0.75, tr_mark("0.75×")),
+                            (1.0, tr_mark("Normal")),
+                            (1.25, tr_mark("1.25×")),
+                            (1.5, tr_mark("1.5×")),
+                            (2.0, tr_mark("2×")),
+                        ],
+                    )
+                    .words("playback speed rate geschwindigkeit tempo"),
+                    switch(tr_mark("Resume where you left off"), bind!(playlist.resume_playback))
+                        .words("resume continue position fortsetzen"),
+                    switch(tr_mark("Play next video automatically"), bind!(playlist.autoadvance))
+                        .words("autoplay next weiter automatisch"),
+                    switch(tr_mark("Remember volume"), bind!(playlist.remember_volume))
+                        .words("volume mute lautstärke"),
+                ],
+            ),
+            section(
+                "playlist",
+                tr_mark("Playlist"),
+                vec![
+                    switch(tr_mark("Download playlist items"), bind!(playlist.auto_download))
+                        .words("offline download auto herunterladen"),
+                    popup(
+                        tr_mark("Remove downloads"),
+                        bind!(playlist.keep_downloads_days),
+                        vec![
+                            (0, tr_mark("Never")),
+                            (7, tr_mark("After One Week")),
+                            (30, tr_mark("After One Month")),
+                        ],
+                    )
+                    .words("delete keep storage löschen speicher"),
+                    switch(tr_mark("Remove watched downloads"), bind!(playlist.remove_watched_downloads))
+                        .words("watched delete gesehen löschen"),
+                ],
+            )
+            .note(tr_mark("Streams (HLS, DASH) can only be watched online.")),
+            section(
+                "picture",
+                "",
+                vec![
+                    switch(tr_mark("Picture in Picture on tab switch"), bind!(media.auto_pip_on_tab_switch))
+                        .words("pip picture in picture bild im bild tab"),
+                    text(tr_mark("Caption language"), bind!(media.caption_language))
+                        .placeholder(tr_mark("Off"))
+                        .words("captions subtitles language untertitel sprache"),
+                ],
+            )
+            .note(tr_mark("Captions turn on when a track's name matches, like “Deutsch” or “en”.")),
+            section(
+                "system",
+                "",
+                vec![
+                    switch(tr_mark("Hardware video decoding"), bind!(media.hardware_decoding))
+                        .words("gpu vaapi hardware decoding"),
+                    switch(tr_mark("Keep playing in background tabs"), bind!(tabs.keep_media_awake))
+                        .words("background audio freeze hintergrund"),
+                    switch(tr_mark("Show Now Playing in the sidebar"), bind!(media.now_playing_card))
+                        .words("now playing card sidebar seitenleiste"),
+                ],
+            ),
+        ],
+    )
+}

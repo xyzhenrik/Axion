@@ -109,7 +109,11 @@ impl Browser {
                 if let Some(view) = owner
                     && !matches!(event, Event::Gone(_) | Event::Requested { on: false, .. })
                 {
-                    self.engine.run_script(view, "document.fullscreenElement && document.exitFullscreen();", false);
+                    self.engine.run_script(
+                        view,
+                        "document.fullscreenElement && document.exitFullscreen();",
+                        false,
+                    );
                 }
                 self.set_page_fullscreen_window(false);
             }

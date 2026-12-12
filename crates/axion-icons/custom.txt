@@ -306,10 +306,10 @@ f line=2.6 M18.4 5.6v12.8
 # when tapped, so it must stay round and centred.
 @SkipBack
 rbf line M5.29 7.28A8.2 8.2 0 1 0 12 3.8h-1.2
-rbf line M12.8 1 10 3.8l2.8 2.8
+rbf line M12.5 1.3 10 3.8l2.5 2.5
 @SkipForward
 rbf line M18.71 7.28A8.2 8.2 0 1 1 12 3.8h1.2
-rbf line M11.2 1l2.8 2.8-2.8 2.8
+rbf line M11.5 1.3l2.5 2.5-2.5 2.5
 
 # Two beamed notes (media).
 @Media

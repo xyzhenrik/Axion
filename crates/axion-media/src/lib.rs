@@ -11,8 +11,8 @@
 
 use serde::{Deserialize, Serialize};
 
-mod source;
 pub mod release;
+mod source;
 pub mod title;
 pub use source::{
     Capture, MediaSource, Sniffed, StreamKind, WHY_BLOB, WHY_DASH, capture, classify_response, origin_of,

@@ -43,6 +43,7 @@ mod general;
 mod import;
 mod keyboard;
 mod languages;
+mod media;
 mod network;
 mod passwords;
 mod performance;
@@ -135,11 +136,10 @@ impl Category {
             Category::Tabs => PaneId::Tabs,
             Category::Shields | Category::Privacy | Category::Data => PaneId::Privacy,
             Category::Passwords => PaneId::Passwords,
-            Category::Media
-            | Category::Reading
-            | Category::Keyboard
-            | Category::Network
-            | Category::Hardware => PaneId::Advanced,
+            Category::Media => PaneId::Media,
+            Category::Reading | Category::Keyboard | Category::Network | Category::Hardware => {
+                PaneId::Advanced
+            }
             Category::About => PaneId::About,
         }
     }
@@ -985,7 +985,7 @@ const GROUPS: [&[PaneId]; 3] = [
         PaneId::Search,
         PaneId::Keyboard,
     ],
-    &[PaneId::Privacy, PaneId::Passwords, PaneId::Websites],
+    &[PaneId::Privacy, PaneId::Passwords, PaneId::Websites, PaneId::Media],
     &[PaneId::Advanced, PaneId::About],
 ];
 

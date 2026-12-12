@@ -997,7 +997,10 @@ mod tests {
 
     fn click(ui: &mut Ui<ScreenMsg>, s: &mut State, p: [f32; 2], time: f32) -> Vec<ScreenMsg> {
         ui.push_input(axion_kit::InputEvent::PointerMoved(p));
-        ui.push_input(axion_kit::InputEvent::PointerButton { button: axion_kit::PointerButton::Primary, pressed: true });
+        ui.push_input(axion_kit::InputEvent::PointerButton {
+            button: axion_kit::PointerButton::Primary,
+            pressed: true,
+        });
         let mut sent = run(ui, s, time);
         ui.push_input(axion_kit::InputEvent::PointerButton {
             button: axion_kit::PointerButton::Primary,
@@ -1050,12 +1053,15 @@ mod tests {
         run(&mut ui, &mut s, 0.3);
         let disc = format!("{FLASH}/disc");
         assert!(ui.rect_of(Ui::<ScreenMsg>::key_for(&disc)).is_some(), "the flash shows");
-        let glyph = ui.draw_list().prims().any(|p| matches!(p, axion_kit::Prim::Icon { icon: Icon::Pause, .. }));
+        let glyph =
+            ui.draw_list().prims().any(|p| matches!(p, axion_kit::Prim::Icon { icon: Icon::Pause, .. }));
         assert!(glyph, "the pause glyph");
         run(&mut ui, &mut s, 2.0);
         run(&mut ui, &mut s, 2.1);
-        let paused_glyph =
-            ui.draw_list().prims().any(|p| matches!(p, axion_kit::Prim::Icon { icon: Icon::Pause, rect, .. } if rect.w > 30.0));
+        let paused_glyph = ui
+            .draw_list()
+            .prims()
+            .any(|p| matches!(p, axion_kit::Prim::Icon { icon: Icon::Pause, rect, .. } if rect.w > 30.0));
         assert!(!paused_glyph, "faded");
     }
 

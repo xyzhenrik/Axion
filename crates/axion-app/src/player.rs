@@ -113,6 +113,8 @@ pub struct PlayerModel {
     volume: Option<f32>,
     /// The site player whose video was asked to cover the site's own fullscreen UI.
     takeover: Option<String>,
+    /// The player whose captions were switched on by `media.caption_language` (once each).
+    captioned: Option<String>,
 }
 
 impl Default for PlayerModel {
@@ -134,6 +136,7 @@ impl Default for PlayerModel {
             scrub: None,
             volume: None,
             takeover: None,
+            captioned: None,
         }
     }
 }
@@ -414,6 +417,25 @@ impl PlayerModel {
         Some((*view, Command::new(&player.id, Action::Takeover(true))))
     }
 
+    /// In fullscreen, a player whose captions are off gets the track named like
+    /// `media.caption_language` switched on, once (choosing "Off" afterwards stays off).
+    pub fn caption_command(&mut self, config: &Config) -> Option<(ViewId, Command)> {
+        let wanted = config.media.caption_language.trim();
+        if self.mode != Mode::Fullscreen || wanted.is_empty() {
+            return None;
+        }
+        let (view, player) = self.target.as_ref()?;
+        if self.captioned.as_deref() == Some(player.id.as_str()) || player.captions.is_empty() {
+            return None;
+        }
+        self.captioned = Some(player.id.clone());
+        if player.caption >= 0 {
+            return None;
+        }
+        let index = caption_for(&player.captions, wanted)?;
+        Some((*view, Command::new(&player.id, Action::Caption(index))))
+    }
+
     /// The timeline moved: seek there.
     pub fn seek_command(&mut self, value: f32) -> Option<(ViewId, Command)> {
         let (view, player) = self.target.as_ref()?;
@@ -638,6 +660,26 @@ fn step_rate(speeds: &[f32], rate: f64, faster: bool) -> f64 {
 }
 
 /// Off → first track → … → last → off.
+/// The track whose name holds `wanted` (any case; "de" also finds "Deutsch", "German" and
+/// "de-DE" through the language's names).
+fn caption_for(captions: &[axion_media::Caption], wanted: &str) -> Option<i32> {
+    let wanted = wanted.to_lowercase();
+    let names: &[&str] = match wanted.as_str() {
+        "de" | "deutsch" | "german" => &["deutsch", "german", "de"],
+        "en" | "english" | "englisch" => &["english", "englisch", "en"],
+        _ => &[],
+    };
+    let matches = |label: &str| {
+        let label = label.to_lowercase();
+        let words: Vec<&str> =
+            label.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        label.contains(&wanted) && wanted.len() > 2
+            || words.contains(&wanted.as_str())
+            || names.iter().any(|n| if n.len() <= 2 { words.contains(n) } else { label.contains(n) })
+    };
+    captions.iter().find(|c| matches(&c.label)).map(|c| c.index)
+}
+
 fn next_caption(player: &Player) -> i32 {
     let pos = player.captions.iter().position(|c| c.index == player.caption);
     match pos {
@@ -649,6 +691,20 @@ fn next_caption(player: &Player) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn captions_are_found_by_language() {
+        let tracks: Vec<axion_media::Caption> = ["English", "Deutsch (automatisch)", "Français"]
+            .iter()
+            .enumerate()
+            .map(|(i, l)| axion_media::Caption { index: i as i32, label: (*l).to_owned() })
+            .collect();
+        assert_eq!(caption_for(&tracks, "de"), Some(1));
+        assert_eq!(caption_for(&tracks, "German"), Some(1));
+        assert_eq!(caption_for(&tracks, "english"), Some(0));
+        assert_eq!(caption_for(&tracks, "Fran"), Some(2));
+        assert_eq!(caption_for(&tracks, "es"), None);
+    }
     use axion_media::Caption;
 
     #[test]
