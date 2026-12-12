@@ -8,8 +8,8 @@
 //!   the pointer is over either (`media.volume_grace` after it left). **Top centre:** a capsule
 //!   with "Title - Channel - Site" when there is room.
 //! - **Middle:** skip back, play/pause (a spinner while it loads), skip forward.
-//! - **Bottom:** the timeline, no glass: elapsed, a thin white line (a dot while hovered or
-//!   dragged), remaining or "Live", on a soft dark gradient; above its right end the audio,
+//! - **Bottom:** the timeline in a glass capsule: elapsed, a thin line (a dot while hovered or
+//!   dragged), remaining or "Live"; above its right end the audio,
 //!   quality, captions and speed circles, each only when the page's player offers it, each
 //!   opening a kit menu.
 //! - **Under the controls** (and not hidden with them): the cover for sound without a picture,
@@ -22,7 +22,7 @@
 use axion_i18n::tr;
 use axion_kit::controls::media::MediaSize;
 use axion_kit::controls::menu::MenuPlacement;
-use axion_kit::{Icon, Ink, Justify, KeyId, PaintOp, TextRole, Transition, Ui};
+use axion_kit::{Icon, Justify, KeyId, TextRole, Transition, Ui};
 use axion_media::format_time;
 
 use super::{Browser, Frame, Msg as ScreenMsg, WindowView};
@@ -180,7 +180,6 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
 
     let Some(c) = &s.controls else { return };
     let corner = side;
-    shade(ui, area, &t);
 
     // Top left: close, Picture in Picture, Playlist.
     ui.row("player-top-left", |ui| {
@@ -347,10 +346,11 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
         }
     }
 
-    // Bottom: elapsed, the timeline, remaining: no glass, a thin white line on the video.
+    // Bottom: a glass capsule (appearance glass over the blurred video) with the elapsed time,
+    // the thin timeline (a dot while hovered or dragged) and the time left.
     let [thickness, grab] = s.progress;
-    ui.row("player-bar", |ui| {
-        ui.label(&c.elapsed).text_role(TextRole::Footnote);
+    ui.media_capsule("player-bar", |ui| {
+        ui.label(&c.elapsed).text_role(TextRole::Footnote).secondary();
         let mut value = c.timeline;
         let before = value;
         let slider = ui
@@ -365,36 +365,13 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
         if value != before {
             send(ui, Msg::Seek(value));
         }
-        ui.label(&c.remaining).text_role(TextRole::Footnote);
+        ui.label(&c.remaining).text_role(TextRole::Footnote).secondary();
     })
-    .over_media()
     .at([x + t.margin, y + h - t.margin - t.bar_height])
     .width(w - 2.0 * t.margin)
     .height(t.bar_height)
     .padding_x(t.bar_padding)
     .gap(t.bar_gap)
-    .transition(Transition::Fade);
-}
-
-/// The soft dark gradient behind the timeline (`media.shade_height`, `shade_opacity`): bands of
-/// growing black, so the white line and the times read over any frame.
-fn shade(ui: &mut Ui<ScreenMsg>, area: Frame, t: &axion_config::MediaControls) {
-    const BANDS: u32 = 30;
-    let height = t.shade_height.min(area.size.y).max(1.0);
-    if t.shade_opacity <= 0.0 {
-        return;
-    }
-    ui.column("player-shade", |ui| {
-        for i in 0..BANDS {
-            let f = (i + 1) as f32 / BANDS as f32;
-            let alpha = t.shade_opacity * f * f;
-            let band = ui.element(("band", i)).width(area.size.x).height(height / BANDS as f32).node();
-            ui.paint(band, PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, alpha]), inset: 0.0 });
-        }
-    })
-    .at([area.origin.x, area.origin.y + area.size.y - height])
-    .width(area.size.x)
-    .height(height)
     .transition(Transition::Fade);
 }
 
