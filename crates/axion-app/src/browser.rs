@@ -7954,16 +7954,21 @@ impl Browser {
                         self.open_group_sheet(crate::group_sheet::GroupSheetPurpose::New(Some(view)));
                     }
                 }
-                // Capture aids for tab sets: "group:NAME:COLOUR:N" moves the shown set's last N
-                // tabs into a new group (not shown), "show-set:I" shows the Ith group's tabs
-                // ("show-set:0": the tabs outside every group).
+                // Capture aids for tab sets: "group:NAME:COLOUR:N[:ICON]" moves the shown set's
+                // last N tabs into a new group (not shown) with that icon (`star`, …),
+                // "show-set:I" shows the Ith group's tabs ("show-set:0": the tabs outside every
+                // group).
                 group if group.starts_with("group:") => {
                     let mut parts = group["group:".len()..].split(':');
                     let name = parts.next().unwrap_or_default().to_owned();
                     let color = parts.next().and_then(crate::tabs::GroupColor::from_key);
                     let count: usize = parts.next().and_then(|n| n.parse().ok()).unwrap_or(1);
                     let color = color.unwrap_or_else(|| self.tabs.next_group_color());
+                    let icon = crate::tabs::GroupIcon::from_key(parts.next().unwrap_or_default());
                     let id = self.tabs.create_group(&name, color);
+                    if let Some(g) = self.tabs.group_mut(id) {
+                        g.icon = icon;
+                    }
                     for _ in 0..count.min(self.tabs.len().saturating_sub(1)) {
                         let last = self.tabs.len() - 1;
                         self.move_tab_to_set(last, Some(id));

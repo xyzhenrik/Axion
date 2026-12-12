@@ -42,6 +42,8 @@ pub enum TabCommand {
 pub enum GroupCommand {
     NewTab,
     Rename,
+    /// Opens the group sheet to pick another icon.
+    ChangeIcon,
     SetColor(GroupColor),
     Ungroup,
     Close,
@@ -52,6 +54,8 @@ pub enum GroupCommand {
 pub struct GroupChoice {
     pub id: u32,
     pub name: String,
+    /// The group's icon.
+    pub icon: Icon,
     /// The tab is in it already.
     pub current: bool,
 }
@@ -147,7 +151,7 @@ fn tab_rows(info: TabMenuInfo, groups: &[GroupChoice], keymap: &Keymap) -> Vec<M
                 .iter()
                 .map(|g| {
                     let name = if g.name.trim().is_empty() { tr("Untitled Group") } else { g.name.as_str() };
-                    MenuItem::new(Icon::TabGroup, name, MenuAction::Tab(TabCommand::MoveToGroup(g.id)))
+                    MenuItem::new(g.icon, name, MenuAction::Tab(TabCommand::MoveToGroup(g.id)))
                         .checked(g.current)
                 })
                 .collect();
@@ -238,15 +242,16 @@ pub fn tab_group_items(group: &crate::tabs::TabGroup) -> Vec<MenuItem> {
     let colors = GroupColor::ALL
         .iter()
         .map(|&c| {
-            MenuItem::new(Icon::TabGroup, tr(c.label()), MenuAction::Group(GroupCommand::SetColor(c)))
+            MenuItem::new(group.icon.icon(), tr(c.label()), MenuAction::Group(GroupCommand::SetColor(c)))
                 .checked(c == group.color)
         })
         .collect();
     vec![
         item(Icon::Plus, tr("New Tab in Group"), GroupCommand::NewTab),
         item(Icon::Pencil, tr("Rename Group"), GroupCommand::Rename),
-        MenuItem::new(Icon::TabGroup, tr("Colour"), MenuAction::Group(GroupCommand::Rename))
+        MenuItem::new(group.icon.icon(), tr("Colour"), MenuAction::Group(GroupCommand::Rename))
             .with_submenu(colors),
+        item(group.icon.icon(), tr("Change Icon…"), GroupCommand::ChangeIcon),
         item(Icon::TabGroup, tr("Ungroup Tabs"), GroupCommand::Ungroup).separated(),
         item(Icon::Close, tr("Close Group"), GroupCommand::Close).destructive(),
     ]

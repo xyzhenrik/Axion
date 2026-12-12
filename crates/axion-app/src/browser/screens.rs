@@ -1091,6 +1091,7 @@ mod tests {
             open: true,
             area,
             title: format!("{tabs} Tabs"),
+            icon: None,
             private: false,
             private_window: false,
             query: dark_query.unwrap_or_default().to_owned(),

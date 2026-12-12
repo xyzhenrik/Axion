@@ -771,6 +771,14 @@ tokens! {
         /// The tab group sheet's colour dots.
         color_dot: f32 = 20.0,
         color_check: f32 = 12.0,
+        /// Its icon picker: cells per row, a cell (rounded square), its glyph, its corner, the
+        /// gap between cells and the ring around the chosen one.
+        icon_columns: u32 = 7,
+        icon_cell: f32 = 28.0,
+        icon_glyph: f32 = 17.0,
+        icon_radius: f32 = 7.0,
+        icon_gap: f32 = 2.0,
+        icon_ring: f32 = 2.0,
         /// The command palette's content width and a row's height.
         palette_width: f32 = 520.0,
         palette_row_height: f32 = 28.0,

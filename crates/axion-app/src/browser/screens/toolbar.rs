@@ -144,6 +144,8 @@ pub(crate) struct GroupButton {
     pub name: String,
     /// The group's colour, a small accent on the glyph (none for the ungrouped tabs).
     pub color: Option<Color>,
+    /// The group's icon (the default two pages for the ungrouped tabs).
+    pub icon: Icon,
     /// The name's width (pt, cut at `layout.tab_group_name_max_width`), measured by [`view`].
     pub name_w: f32,
 }
@@ -218,6 +220,7 @@ pub(crate) fn state(b: &Browser) -> State {
                 None => tr_n("{n} Tab", "{n} Tabs", b.tabs.set_tabs(None).len()),
             },
             color: current.map(|g| g.color.color()),
+            icon: current.map_or(Icon::TabGroup, |g| g.icon.icon()),
             name_w: 0.0,
         });
     }
@@ -618,10 +621,7 @@ fn group_button(ui: &mut Ui<ScreenMsg>, g: &GroupButton, m: &Metrics, with_name:
         .on_click(ScreenMsg::Toolbar(Msg::TabGroups))
         .children(|ui| {
             let n = ui.element("glyph").width(size).height(size).shrink(0.0).node();
-            ui.paint(
-                n,
-                PaintOp::Icon { icon: Icon::TabGroup, weight: Weight::Regular, size, color: glyph_ink },
-            );
+            ui.paint(n, PaintOp::Icon { icon: g.icon, weight: Weight::Regular, size, color: glyph_ink });
             if let Some(w) = name_w {
                 ui.label(&g.name).text_role(TextRole::Chrome).width(w).clip();
             }
@@ -1268,7 +1268,12 @@ mod tests {
     fn with_group(name_w: f32) -> State {
         State {
             has_groups: true,
-            group: Some(GroupButton { name: "School".into(), color: Some(Color::rgb(0x34C759)), name_w }),
+            group: Some(GroupButton {
+                name: "School".into(),
+                color: Some(Color::rgb(0x34C759)),
+                icon: Icon::GraduationCap,
+                name_w,
+            }),
             ..state(false)
         }
     }
@@ -1458,7 +1463,8 @@ mod tests {
     fn the_field_keeps_its_minimum_and_nothing_overlaps() {
         let config = Config::default();
         let l = &config.layout;
-        let group = |name: &str| GroupButton { name: name.into(), color: None, name_w: 0.0 };
+        let group =
+            |name: &str| GroupButton { name: name.into(), color: None, icon: Icon::TabGroup, name_w: 0.0 };
         type Setup = fn(&mut State);
         let setups: [(&str, Setup); 5] = [
             ("plain, sidebar open", |_| {}),
@@ -1522,7 +1528,12 @@ mod tests {
                     s.sidebar_toggle = true;
                     s.has_groups = groups;
                     if groups {
-                        s.group = Some(GroupButton { name: "9 Tabs".into(), color: None, name_w: 0.0 });
+                        s.group = Some(GroupButton {
+                            name: "9 Tabs".into(),
+                            color: None,
+                            icon: Icon::TabGroup,
+                            name_w: 0.0,
+                        });
                     }
                 });
                 let field = rect_at(&ui, ADDRESS).expect("field");

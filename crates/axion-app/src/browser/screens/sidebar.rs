@@ -69,6 +69,8 @@ pub(crate) struct SetRow {
     pub id: Option<u32>,
     pub name: String,
     pub color: Option<Color>,
+    /// The group's icon (the tabs outside every group: the overview's pages).
+    pub icon: Icon,
     pub count: usize,
     pub current: bool,
     /// The set's tabs are listed under its row.
@@ -169,6 +171,7 @@ pub(crate) fn state(b: &Browser) -> State {
             id: None,
             name: tr_n("{n} Tab", "{n} Tabs", count(None)),
             color: None,
+            icon: Icon::TabOverview,
             count: count(None),
             current: none_current,
             expanded: none_current,
@@ -181,6 +184,7 @@ pub(crate) fn state(b: &Browser) -> State {
                 id: Some(g.id),
                 name: crate::chrome::group_title(g),
                 color: Some(g.color.color()),
+                icon: g.icon.icon(),
                 count: count(Some(g.id)),
                 current,
                 expanded,
@@ -342,7 +346,7 @@ fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
     } else {
         ui.sidebar_section("tabs", |ui| {
             if let Some(set) = s.sets.first() {
-                let spec = SetSpec::new(&set.name).lead(Lead::Tinted(Icon::TabOverview)).current(set.current);
+                let spec = SetSpec::new(&set.name).lead(Lead::Tinted(set.icon)).current(set.current);
                 let r = set_row(ui, ("set", 0), spec, width);
                 set_clicks(ui, r, None);
                 if set.expanded {
@@ -356,7 +360,7 @@ fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
                 for set in groups {
                     let key = ("set", u64::from(set.id.unwrap_or(0)) + 1);
                     let spec = SetSpec::new(&set.name)
-                        .lead(Lead::Tinted(Icon::TabGroup))
+                        .lead(Lead::Tinted(set.icon))
                         .current(set.current)
                         .fold(set.id.map(|id| (id, set.expanded)));
                     let r = set_row(ui, key, spec, width);
@@ -508,11 +512,10 @@ fn set_row(
 }
 
 /// The room (pt) a row `width` wide leaves its label: less the highlight's inset and padding,
-/// the indent (and the gap after it), the lead glyph, `trailing` glyphs and the badge, each
+/// the indent, the lead glyph, `trailing` glyphs and the badge, each
 /// with the gap before it.
 fn label_room(ui: &mut Ui<ScreenMsg>, width: f32, indent: f32, trailing: usize, badge: Option<&str>) -> f32 {
     let t = ui.theme().theme.controls.sidebar.clone();
-    let indent = if indent > 0.0 { indent + t.icon_gap } else { 0.0 };
     let badge = badge.map_or(0.0, |b| ui.measure_text(b, TextRole::Chrome, false, None)[0] + t.icon_gap);
     let glyphs = (1 + trailing) as f32 * (t.icon_tile_size + t.icon_gap);
     (width - 2.0 * (t.selection_inset + t.item_padding) - indent - glyphs - badge).max(0.0)
@@ -643,10 +646,12 @@ fn row_with(
     let tooltip = spec.tooltip.then(|| spec.label.to_owned());
     let row = ui
         .row(key, |ui| {
+            // The indent goes before the highlight: a set's tab rows have the set row's shape,
+            // their left edge moved in by the indent.
+            if spec.indent > 0.0 {
+                ui.element("indent").width(spec.indent).height(0.0).shrink(0.0);
+            }
             let mut cell = ui.row("cell", |ui| {
-                if spec.indent > 0.0 {
-                    ui.element("indent").width(spec.indent).height(0.0).shrink(0.0);
-                }
                 match (close, spec.lead) {
                     (Some(msg), _) => {
                         glyph_button(ui, "close", Icon::X, tr("Close Tab"), msg);
@@ -960,6 +965,7 @@ mod tests {
             id: None,
             name: format!("{tabs} Tabs"),
             color: None,
+            icon: Icon::TabOverview,
             count: tabs,
             current: true,
             expanded: true,
@@ -971,6 +977,7 @@ mod tests {
                 id: Some(id),
                 name: format!("Group {g}"),
                 color: Some(Color::rgb(0x34C759)),
+                icon: Icon::TabGroup,
                 count: 2,
                 current: false,
                 expanded: g == 0,
@@ -1026,9 +1033,10 @@ mod tests {
         cells
     }
 
-    /// Every row's highlight is inset equally from both sides of the sidebar, as tall as the
-    /// others, a row pitch apart with a gap between neighbouring fills; the glyph columns of
-    /// set, tab and Saved rows line up (tabs one indent in), under the section headers' text.
+    /// Every row's highlight is inset equally from both sides of the sidebar (a set's tab rows
+    /// start one indent further in: the same shape, moved), as tall as the others, a row pitch
+    /// apart with a gap between neighbouring fills; the glyph columns of set, tab and Saved rows
+    /// line up (tabs one indent in), under the section headers' text.
     #[test]
     fn rows_are_inset_equally_and_line_up() {
         let t = Config::default().controls.sidebar;
@@ -1038,8 +1046,10 @@ mod tests {
                 let case = format!("{width} pt, {tabs} tabs, {groups} groups, {scheme:?}");
                 let cells = cells(&ui);
                 assert!(cells.len() > tabs + 6, "{case}: {}", cells.len());
+                let indent_of = |path: &str| if path.contains("/tab-") { t.child_indent } else { 0.0 };
                 for (path, c) in &cells {
-                    assert_eq!(c.x, t.selection_inset, "{case}: {path} left inset");
+                    let offset = c.x - t.selection_inset;
+                    assert_eq!(offset, indent_of(path), "{case}: {path} left inset");
                     assert_eq!(width - (c.x + c.w), t.selection_inset, "{case}: {path} right inset");
                     assert_eq!(c.h, t.selection_height - t.row_gap, "{case}: {path} height");
                 }
@@ -1051,8 +1061,14 @@ mod tests {
                 let set_icon = rect(&ui, "sidebar-body/list/viewport/content/tabs/set-0/cell/icon");
                 for (path, _) in &cells {
                     let icon = rect(&ui, &format!("{path}/icon"));
-                    let indent = if path.contains("/tab-") { t.child_indent + t.icon_gap } else { 0.0 };
-                    assert_eq!(icon.x, set_icon.x + indent, "{case}: {path} icon column");
+                    let cell = rect(&ui, path);
+                    let set_cell = rect(&ui, "sidebar-body/list/viewport/content/tabs/set-0/cell");
+                    assert_eq!(
+                        icon.x - cell.x,
+                        set_icon.x - set_cell.x,
+                        "{case}: {path} padding as the set's"
+                    );
+                    assert_eq!(icon.x, set_icon.x + indent_of(path), "{case}: {path} icon column");
                     let text = rect(&ui, &format!("{path}/text"));
                     assert_eq!(text.x, icon.x + icon.w + t.icon_gap, "{case}: {path} text column");
                     assert!(text.x + text.w <= width - t.selection_inset, "{case}: {path} text inside");
