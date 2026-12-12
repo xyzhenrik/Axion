@@ -24,7 +24,8 @@ use axion_kit::controls::picture::fit_size;
 use axion_kit::controls::playlist::RoundSize;
 use axion_kit::controls::scroll::scroll_offset_of;
 use axion_kit::{
-    Align, ColorRole, Corner, Icon, Ink, Justify, PaintOp, Rect, Sense, TextAlign, TextRole, Ui, Weight,
+    Align, ColorRole, ControlSize, Corner, Icon, Ink, Justify, PaintOp, Rect, Sense, TextAlign, TextRole, Ui,
+    Weight,
 };
 
 use super::{Browser, Msg as ScreenMsg, WindowView};
@@ -306,11 +307,11 @@ fn list_column(ui: &mut Ui<ScreenMsg>, s: &mut State) {
         let (selected, all) = (s.selected, s.all_selected);
         ui.row("edit-bar", |ui| {
             let label = if all { tr("Deselect All") } else { tr("Select All") };
-            ui.button("select-all").label(label).on_click(send(Msg::SelectAll));
+            ui.button("select-all").label(label).size(ControlSize::Small).on_click(send(Msg::SelectAll));
             ui.spacer();
             ui.button("download")
-                .icon(Icon::Download)
                 .label(tr("Download"))
+                .size(ControlSize::Small)
                 .enabled(selected > 0)
                 .on_click(send(Msg::DownloadSelected));
             let remove = if selected > 0 {
@@ -320,6 +321,7 @@ fn list_column(ui: &mut Ui<ScreenMsg>, s: &mut State) {
             };
             ui.button("remove")
                 .label(&remove)
+                .size(ControlSize::Small)
                 .destructive()
                 .enabled(selected > 0)
                 .on_click(send(Msg::DeleteSelected));
@@ -586,6 +588,14 @@ fn player_column(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool) {
     .align(Align::Center);
 }
 
+/// The play button over the video area: opens the fullscreen player (and starts the video).
+/// A grey disc on the empty black area, a dark one over a picture.
+fn play_button(ui: &mut Ui<ScreenMsg>, over_picture: bool) {
+    let button = ui.round_button("play", Icon::Play, RoundSize::Overlay).transport();
+    let button = if over_picture { button.veil() } else { button.filled() };
+    button.tooltip(tr("Play in Fullscreen")).on_click(send(Msg::Fullscreen));
+}
+
 /// Black, with the picture fitted into it, or a note; the loading ring and the play button over
 /// it.
 fn video_area(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool) {
@@ -604,7 +614,12 @@ fn video_area(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool) {
                 }
                 _ => {
                     ui.column("note", |ui| {
-                        if !p.loading {
+                        if p.loading {
+                            ui.spinner("loading");
+                        } else if !empty && !p.open_page {
+                            // Nothing shows yet: the button that plays it in the fullscreen player.
+                            play_button(ui, false);
+                        } else {
                             let size = t.note_glyph;
                             let n = ui.element("glyph").width(size).height(size).node();
                             let ink = ColorRole::SecondaryLabel.into();
@@ -617,8 +632,6 @@ fn video_area(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool) {
                                     color: ink,
                                 },
                             );
-                        } else {
-                            ui.spinner("loading");
                         }
                         let note = match &p.note {
                             Some(note) => note.as_str(),
@@ -653,17 +666,11 @@ fn video_area(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool) {
                 .align(Align::Center)
                 .justify(Justify::Center);
             }
-            if !p.playing && !p.loading && !p.open_page && !empty {
-                ui.column("overlay", |ui| {
-                    ui.round_button("play", Icon::Play, RoundSize::Overlay)
-                        .transport()
-                        .veil()
-                        .tooltip(tr("Play in Fullscreen"))
-                        .on_click(send(Msg::Fullscreen));
-                })
-                .overlay()
-                .align(Align::Center)
-                .justify(Justify::Center);
+            if p.video.is_some() && !p.playing && !p.loading {
+                ui.column("overlay", |ui| play_button(ui, true))
+                    .overlay()
+                    .align(Align::Center)
+                    .justify(Justify::Center);
             }
         })
         .grow(1.0)

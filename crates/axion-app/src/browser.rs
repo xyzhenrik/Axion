@@ -7237,6 +7237,16 @@ impl Browser {
                     self.playlist_action(PlaylistMsg::Add(self.kit_rect_of("playlist-page/list/head/add")));
                 }
                 "playlist-select-all" => self.playlist_action(PlaylistMsg::SelectAll),
+                select if select.starts_with("playlist-select:") => {
+                    let shown = &self.playlist_ui.shown;
+                    let ids: Vec<i64> = select["playlist-select:".len()..]
+                        .split('+')
+                        .filter_map(|i| shown.get(i.parse::<usize>().ok()?).copied())
+                        .collect();
+                    for id in ids {
+                        self.playlist_action(PlaylistMsg::RowSelect(id));
+                    }
+                }
                 sort if sort.starts_with("playlist-sort:") => {
                     let sort = match &sort["playlist-sort:".len()..] {
                         "oldest" => axion_config::PlaylistSort::Oldest,
@@ -7299,6 +7309,10 @@ impl Browser {
                 query if query.starts_with("playlist-search:") => {
                     self.playlist_ui.query = query["playlist-search:".len()..].to_owned();
                     self.playlist.dirty = true;
+                }
+                seed if seed.starts_with("playlist-seed:") => {
+                    let n = seed["playlist-seed:".len()..].parse().unwrap_or(12);
+                    self.capture_playlist_seed(n);
                 }
                 "playlist-download" => {
                     let ids: Vec<i64> = self.playlist.items.iter().map(|i| i.id).collect();

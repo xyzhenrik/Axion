@@ -1658,6 +1658,66 @@ impl Browser {
         }
     }
 
+    /// Capture aid (`playlist-seed:N`): N made-up videos with painted thumbnails (some
+    /// downloaded, watched or half seen), for pictures of the page.
+    pub(super) fn capture_playlist_seed(&mut self, n: usize) {
+        const TITLES: [&str; 6] = [
+            "Morning light over the harbour",
+            "How a mechanical watch works",
+            "Ten minutes of rain on a tin roof",
+            "Cooking risotto the slow way",
+            "The night train to the north",
+            "A short history of typefaces",
+        ];
+        const SITES: [&str; 4] =
+            ["video.example.com", "media.example.org", "clips.example.net", "example.com"];
+        let Some(store) = &self.store else { return };
+        let mut added = Vec::new();
+        for i in 0..n {
+            let site = SITES[i % SITES.len()];
+            let url = format!("https://{site}/watch/{i}");
+            let c = Candidate {
+                player: format!("capture:{i}"),
+                title: format!("{} {}", TITLES[i % TITLES.len()], i / TITLES.len() + 1),
+                page_url: url.clone(),
+                media_url: Some(format!("{url}.mp4")),
+                source: playlist::classify(&format!("{url}.mp4")),
+                thumb_url: None,
+                duration: 95.0 + 211.0 * i as f64,
+                position: 0.0,
+                rect: (0.0, 0.0, 1.0, 1.0),
+                dpr: 1.0,
+                capture: Capture::Nothing,
+            };
+            if let Added::New(id) = playlist::add(store, &self.config, &c, i as i64 + 1) {
+                if i % 4 == 1 {
+                    let _ = store.set_playlist_progress(id, c.duration * 0.4, i % 8 == 1);
+                }
+                if i % 5 == 2 {
+                    let _ =
+                        store.set_playlist_download(id, dl::DONE, "", 48_000_000 + i as i64 * 1_000_000, "");
+                }
+                added.push((id, i));
+            }
+        }
+        for (id, i) in added {
+            // A diagonal gradient in a colour of its own, with a lighter disc.
+            let hue = i as f32 / n.max(1) as f32;
+            let base = |shift: f32| ((hue + shift).fract() * std::f32::consts::TAU).cos() * 0.5 + 0.5;
+            let (r, g, b) = (base(0.0), base(1.0 / 3.0), base(2.0 / 3.0));
+            let image = image::RgbaImage::from_fn(320, 180, |x, y| {
+                let t = (x as f32 / 320.0 + y as f32 / 180.0) / 2.0;
+                let d = ((x as f32 - 200.0).powi(2) + (y as f32 - 80.0).powi(2)).sqrt();
+                let light = if d < 46.0 { 0.35 } else { 0.0 };
+                let px = |c: f32| (((c * (0.55 + 0.45 * t)) + light).min(1.0) * 255.0) as u8;
+                image::Rgba([px(r), px(g), px(b), 255])
+            });
+            self.save_thumbnail(id, image);
+        }
+        self.playlist.reload(self.store.as_ref(), &self.config);
+        self.playlist.dirty = true;
+    }
+
     /// The item can't play in the player area; it says why, with a button to open the page.
     pub(super) fn playlist_fail(&mut self, item: i64, message: &str) {
         self.cancel_resolve();
