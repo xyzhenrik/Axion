@@ -35,13 +35,17 @@ impl Browser {
     /// had any (the kit builds again).
     pub(super) fn onboarding_after_kit(&mut self) -> bool {
         let messages = self.onboarding.take_posted();
-        let handled = !messages.is_empty();
+        let mut handled = !messages.is_empty();
         for msg in messages {
             for outcome in self.onboarding.message(msg) {
                 self.onboarding_outcome(outcome);
             }
         }
+        // A change made while the card was built (the layout cards write the config at once)
+        // must lay the chrome behind the modal out again and rebuild the kit in this frame:
+        // without the pass the old bars stay until something else wakes the window.
         for outcome in self.onboarding.take_outcomes() {
+            handled = true;
             self.onboarding_outcome(outcome);
         }
         handled

@@ -3248,6 +3248,12 @@ impl Browser {
     /// Reopens the last session's tabs: the active one loads, the others stay unloaded until
     /// they are shown. Returns false if there was nothing to restore.
     fn restore_session(&mut self) -> bool {
+        let private_folded = self
+            .store
+            .as_ref()
+            .and_then(|s| s.meta(PRIVATE_FOLDED_META).ok().flatten())
+            .is_some_and(|v| v == "1");
+        self.group_mut(true).ungrouped_collapsed = private_folded;
         let Some((saved, active)) = self.store.as_ref().and_then(|s| s.session().ok()) else { return false };
         if saved.is_empty() {
             return false;
@@ -3341,11 +3347,14 @@ impl Browser {
         let (tabs, active) = Self::session_tabs(normal);
         let groups = Self::session_groups(normal);
         let folded = normal.ungrouped_collapsed.then_some("1");
+        let private_folded =
+            (if self.private_mode { &self.tabs } else { &self.parked }).ungrouped_collapsed.then_some("1");
         if let Some(store) = &mut self.store
             && let Err(e) = store
                 .save_session(&tabs, active)
                 .and_then(|()| store.save_session_groups(&groups))
                 .and_then(|()| store.set_meta(UNGROUPED_FOLDED_META, folded))
+                .and_then(|()| store.set_meta(PRIVATE_FOLDED_META, private_folded))
         {
             tracing::warn!("saving the session failed: {e}");
         }
@@ -9337,6 +9346,8 @@ fn bridge_secret() -> String {
 /// Milliseconds since `started` (frame timings).
 /// The meta key of the fold of "N Tabs" (the tabs outside every group) in the sidebar.
 const UNGROUPED_FOLDED_META: &str = "sidebar.ungrouped_folded";
+/// The meta key of the fold of the sidebar's "Private" section.
+const PRIVATE_FOLDED_META: &str = "sidebar.private_folded";
 
 fn ms_since(started: Instant) -> f32 {
     started.elapsed().as_secs_f32() * 1000.0

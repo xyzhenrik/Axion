@@ -2476,6 +2476,57 @@ mod tests {
         assert!(!chrome.set_sidebar_reveal(0.0), "unchanged");
     }
 
+    /// Switching the tab bar layout on a live chrome (Settings, the welcome tour) lays everything
+    /// out again at once and as a fresh chrome would: the strip exists exactly in the Separate
+    /// layout, below the toolbar and above the page, and the page's top follows.
+    #[test]
+    fn a_live_tab_bar_switch_lays_out_like_a_fresh_chrome() {
+        let window = Vec2::new(1280.0, 800.0);
+        let settle = |chrome: &mut Chrome, ui: &mut Ui, config: &Config| {
+            for _ in 0..3 {
+                chrome.update(ui);
+                chrome.apply_layout(ui, config, window);
+                ui.layout();
+            }
+        };
+        let mut config = Config::default();
+        config.layout.tab_bar = TabBarStyle::Separate;
+        let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
+        let mut chrome = Chrome::build(&mut ui, &config);
+        ui.set_viewport(window, 1.0);
+        settle(&mut chrome, &mut ui, &config);
+        let order = [
+            TabBarStyle::Compact,
+            TabBarStyle::Separate,
+            TabBarStyle::Compact,
+            TabBarStyle::Compact,
+            TabBarStyle::Separate,
+        ];
+        for tab_bar in order {
+            config.layout.tab_bar = tab_bar;
+            settle(&mut chrome, &mut ui, &config);
+            let mut fresh_ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
+            let mut fresh = Chrome::build(&mut fresh_ui, &config);
+            fresh_ui.set_viewport(window, 1.0);
+            settle(&mut fresh, &mut fresh_ui, &config);
+            let case = format!("{tab_bar:?}");
+            assert_eq!(chrome.page_rect(&config, window), fresh.page_rect(&config, window), "{case}: page");
+            assert_eq!(
+                chrome.kit_slot(&ui, KitSlot::Toolbar),
+                fresh.kit_slot(&fresh_ui, KitSlot::Toolbar),
+                "{case}: toolbar"
+            );
+            let strip = chrome.kit_slot(&ui, KitSlot::TabBar);
+            assert_eq!(strip, fresh.kit_slot(&fresh_ui, KitSlot::TabBar), "{case}: strip");
+            assert_eq!(strip.is_some(), tab_bar == TabBarStyle::Separate, "{case}: strip present once");
+            if let (Some(t), Some(s)) = (chrome.kit_slot(&ui, KitSlot::Toolbar), strip) {
+                let page = chrome.page_rect(&config, window);
+                assert!(t.origin.y + t.size.y <= s.origin.y + 0.5, "{case}: strip below the toolbar");
+                assert!(s.origin.y + s.size.y <= page.origin.y + 0.5, "{case}: page below the strip");
+            }
+        }
+    }
+
     /// Toolbar, tab bar, page and sidebar never overlap: Separate and Compact, the sidebar open,
     /// closed and mid-slide, docked and floating (the window's width decides), fullscreen,
     /// 800 to 1920 px wide.
