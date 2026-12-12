@@ -27,6 +27,11 @@ pub fn pane() -> Pane {
                     switch(tr_mark("Search field"), bind!(home.show_search)).words("suche"),
                     switch(tr_mark("Favourites"), bind!(home.show_top_sites))
                         .words("favorites top sites most visited tiles favoriten"),
+                    switch(tr_mark("Show bookmarks"), bind!(home.show_bookmarks))
+                        .words("bookmarks tiles favorites lesezeichen"),
+                    custom("home.bookmark_count", tr_mark("Number of bookmarks"), bookmark_count)
+                        .words("bookmarks count how many tiles anzahl lesezeichen")
+                        .when(|c, _| c.home.show_bookmarks),
                     switch(tr_mark("Shields statistics"), bind!(home.show_stats))
                         .words("stats blocked trackers"),
                     switch(tr_mark("Clock"), bind!(home.show_clock)).words("time uhr"),
@@ -63,6 +68,20 @@ pub fn pane() -> Pane {
             ),
         ],
     )
+}
+
+/// The bookmark tiles' count: its value and a stepper (1 to 10).
+fn bookmark_count(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let max = crate::home::BOOKMARKS_MAX;
+    let current = ctx.config.home.bookmark_count.clamp(1, max);
+    let mut value = current as f32;
+    ui.label(&current.to_string()).secondary();
+    ui.stepper("count", &mut value, 1.0..=max as f32, 1.0);
+    let value = value.round() as u32;
+    if value != current {
+        ctx.config.home.bookmark_count = value;
+        ui.mark_changed();
+    }
 }
 
 fn has_background(c: &axion_config::Config, _: &SettingsData) -> bool {

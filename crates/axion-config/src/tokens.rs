@@ -1509,6 +1509,12 @@ tokens! {
         label_gap: f32 = 8.0,
         /// A column of the paging math (tile plus gap, the HTML page's 118).
         column_estimate: f32 = 118.0,
+        /// The small caption over a row of tiles ("Top Sites", "Bookmarks"): the text's opacity
+        /// on the picture (white) and its distance to the tiles, and the gap between the two
+        /// blocks.
+        caption_opacity: f32 = 0.7,
+        caption_gap: f32 = 0.0,
+        block_gap: f32 = 18.0,
         /// The buttons a hovered tile shows (pin, edit, remove): dark translucent circles.
         mini: f32 = 22.0,
         mini_glyph: f32 = 10.0,

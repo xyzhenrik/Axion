@@ -56,6 +56,16 @@ pub struct SitesModel {
     pub hidden: usize,
 }
 
+/// The bookmark tiles under the top sites.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BookmarksModel {
+    pub show: bool,
+    /// How many tiles at most (`home.bookmark_count`, 1-10).
+    pub count: u32,
+    /// The tiles (never pinned; `title` may be empty).
+    pub bookmarks: Vec<Site>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StatsModel {
     pub show: bool,
@@ -103,6 +113,7 @@ pub struct StartModel {
     pub greeting_name: String,
     pub search: SearchModel,
     pub sites: SitesModel,
+    pub bookmarks: BookmarksModel,
     pub stats: StatsModel,
     pub background: BackgroundModel,
 }
@@ -132,7 +143,19 @@ impl StartModel {
         let sites = store.filter(|_| !private).map(|store| {
             super::top_sites(store, home.top_sites_count as usize, home.top_sites_window_days, now)
         });
-        Self::with_sites(config, sites, blocked, account_name, private, backgrounds)
+        let bookmarks = store
+            .filter(|_| !private)
+            .map(|store| super::bookmark_tiles(store, home.bookmark_count))
+            .unwrap_or_default();
+        Self::with_sites(config, sites, blocked, account_name, private, backgrounds).with_bookmarks(bookmarks)
+    }
+
+    /// The model with the bookmark tiles (none on private start pages).
+    pub fn with_bookmarks(mut self, bookmarks: Vec<Site>) -> Self {
+        if !self.private {
+            self.bookmarks.bookmarks = bookmarks;
+        }
+        self
     }
 
     /// The model with the top sites read already (and how many were removed). Private start
@@ -189,6 +212,11 @@ impl StartModel {
                 count: home.top_sites_count,
                 sites,
                 hidden,
+            },
+            bookmarks: BookmarksModel {
+                show: home.show_bookmarks && !private,
+                count: home.bookmark_count.clamp(1, super::BOOKMARKS_MAX),
+                bookmarks: Vec::new(),
             },
             stats: StatsModel {
                 show: home.show_stats && !private,
