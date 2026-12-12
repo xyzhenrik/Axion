@@ -621,7 +621,8 @@ impl Renderer {
                 continue;
             }
             let k = container.spacing.max(0.0);
-            let quad = union.outset(0.25 * k + params.dark_edge_width.max(1.0) + 2.0);
+            let quad =
+                union.outset(0.25 * k + params.dark_edge_width.max(params.lens_edge_width).max(1.0) + 2.0);
             // The sharp backdrop is read only where the glass fades (lensing < 1: mixed with the
             // untouched backdrop) and, with edge clarity on, in the edge band.
             // A thumb lens shows the sharp backdrop, minified: all of it and around it.

@@ -737,7 +737,8 @@ tokens! {
         header_top: f32 = 8.0,
         header_gap: f32 = 8.0,
         box_radius: f32 = 24.0,
-        /// The least height of a row (fits the iOS-size switch with room above and below).
+        /// The least height of a row (iPadOS: 4.4 title cap heights; the switch is about half
+        /// of it).
         row_height: f32 = 54.0,
         row_padding_x: f32 = 20.0,
         /// Above and below the content of tall rows (pictures, subtitles), and the least room

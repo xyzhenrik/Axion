@@ -5,12 +5,13 @@
 //! ui.switch("dark", &mut dark).control_size(ControlSize::Mini).on_change(Msg::Theme);
 //! ```
 //!
-//! iOS 26 proportions (`controls.switch.*`). The track is a capsule: `quaternaryLabel` off, the
-//! accent on (grey in an inactive window), cross-faded with a smoothstep of the knob position.
-//! The knob is a solid white horizontal capsule. Pressed and held, or dragged, it grows
-//! (`controls.switch.press_scale_x/_y`, `motion.knob_lift`) and turns into the clear thumb lens
-//! (`axion_glass::Variant::Lens`: no blur; the track under it looks a little smaller and bends
-//! at its rim); dragging moves it with the pointer at that fixed size (it never stretches with
+//! iPadOS 26 proportions, measured against the row title (`controls.switch.*`). The track is a
+//! capsule: `quaternaryLabel` off, the accent on (grey in an inactive window), cross-faded with
+//! a smoothstep of the knob position. The knob is a solid white horizontal capsule. Pressed and
+//! held, or dragged, it grows (`controls.switch.press_scale_x/_y`, `motion.knob_lift`) past the
+//! track's top and bottom, leans toward the end it rests at (`press_lean`) and turns into the
+//! clear thumb lens (`axion_glass::Variant::Lens`: no blur; the track under it looks smaller
+//! and wraps round the lens's ends at its rim); dragging moves it with the pointer at that fixed size (it never stretches with
 //! speed). A released drag flips the switch once the knob is at least half way
 //! (`controls.switch.drag_tracking`) across, else it springs back; then it settles with
 //! `motion.toggle` and turns solid again. A click, Space or Enter toggles; Left and Right turn
@@ -186,7 +187,12 @@ impl<M> Widget<M> for Switch<'_, M> {
 
 /// The knob of a switch of `size` (and the slider's, which is the regular one), grown by `lift`
 /// (0 = rest, 1 = held: `controls.switch.press_scale_x/_y`, none under Reduce Motion).
-pub(crate) fn knob_size<M>(ui: &Ui<M>, tokens: &axion_config::Switch, size: SwitchSize, lift: f32) -> [f32; 2] {
+pub(crate) fn knob_size<M>(
+    ui: &Ui<M>,
+    tokens: &axion_config::Switch,
+    size: SwitchSize,
+    lift: f32,
+) -> [f32; 2] {
     let motion = &ui.theme().motion;
     let scale_x = 1.0 + (motion.scale(tokens.press_scale_x) - 1.0) * lift;
     let scale_y = 1.0 + (motion.scale(tokens.press_scale_y) - 1.0) * lift;

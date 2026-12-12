@@ -380,7 +380,9 @@ impl GlassParams {
     /// How far outside its own outline a lens with the half size `half` (px) samples the
     /// backdrop (px): minification, rim displacement and dispersion.
     pub fn lens_reach(&self, half: [f32; 2]) -> f32 {
-        self.lens_minify * half[0].min(half[1]) + self.lens_band * self.lens_refraction.abs() + self.lens_dispersion
+        self.lens_minify * half[0].min(half[1])
+            + self.lens_band * self.lens_refraction.abs()
+            + self.lens_dispersion
     }
 
     /// The face the appearance asks for: 1 = light, 0 = dark.
