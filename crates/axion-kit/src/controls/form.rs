@@ -74,6 +74,7 @@ struct Metrics {
     row_height: f32,
     pad_x: f32,
     pad_y: f32,
+    min_pad_y: f32,
     label_gap: f32,
     control_gap: f32,
     separator_width: f32,
@@ -99,6 +100,7 @@ fn metrics<M>(ui: &Ui<M>) -> Metrics {
         row_height: if inset { t.row_height } else { t.compact_row_height },
         pad_x: if inset { t.row_padding_x } else { t.compact_padding_x },
         pad_y: if inset { t.row_padding_y } else { t.compact_padding_y },
+        min_pad_y: if inset { t.min_padding_y } else { 0.0 },
         label_gap: t.label_gap,
         control_gap: t.control_gap,
         separator_width: t.separator_width,
@@ -426,11 +428,10 @@ impl<M> Widget<M> for FormRow {
         if self.top {
             style.align_items = AlignItems::FLEX_START;
         }
-        if self.top || self.subtitle || self.centered {
-            let pad = LengthPercentage::length(m.pad_y);
-            style.padding.top = pad;
-            style.padding.bottom = pad;
-        }
+        let pad = if self.top || self.subtitle || self.centered { m.pad_y } else { m.min_pad_y };
+        let pad = LengthPercentage::length(pad);
+        style.padding.top = pad;
+        style.padding.bottom = pad;
     }
 }
 

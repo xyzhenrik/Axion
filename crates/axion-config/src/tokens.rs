@@ -682,8 +682,10 @@ tokens! {
         /// The least height of a row (fits the iOS-size switch with room above and below).
         row_height: f32 = 54.0,
         row_padding_x: f32 = 20.0,
-        /// Above and below the content of tall rows (pictures, subtitles).
+        /// Above and below the content of tall rows (pictures, subtitles), and the least room
+        /// above and below any row's content (a tall custom control).
         row_padding_y: f32 = 14.0,
+        min_padding_y: f32 = 8.0,
         /// Between a row's title and its subtitle, and between its controls.
         label_gap: f32 = 2.0,
         control_gap: f32 = 10.0,
@@ -1129,7 +1131,7 @@ tokens! {
         header_bottom: f32 = 6.0,
         /// The pane's header strip over the scrolled content: its fill's opacity and the soft
         /// fade under it (height, in that many steps).
-        header_opacity: f32 = 0.94,
+        header_opacity: f32 = 0.96,
         header_fade: f32 = 12.0,
         header_fade_steps: u32 = 6,
         /// Search results shown at most (labelled settings and config keys).

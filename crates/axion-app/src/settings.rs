@@ -648,6 +648,8 @@ pub struct SettingsPanel {
     pictures: u64,
     /// Messages of the last build, for the browser to hand to [`SettingsPanel::message`].
     posted: Vec<Msg>,
+    /// Capture aid: scroll the pane by this much (pt) once it is laid out.
+    scroll_later: Option<f32>,
 }
 
 impl Deref for SettingsPanel {
@@ -686,6 +688,7 @@ impl SettingsPanel {
             images: HashMap::new(),
             pictures: u64::MAX,
             posted: Vec::new(),
+            scroll_later: None,
         }
     }
 
@@ -762,6 +765,16 @@ impl SettingsPanel {
         self.shell.drafts.insert(draft, String::new());
         self.select(pane);
         true
+    }
+
+    /// Capture aid: scroll the pane by `by` pt once it is laid out (the browser asks with
+    /// [`SettingsPanel::take_scroll_later`] after a kit frame).
+    pub fn scroll_later(&mut self, by: f32) {
+        self.scroll_later = Some(by);
+    }
+
+    pub fn take_scroll_later(&mut self) -> Option<f32> {
+        self.scroll_later.take()
     }
 
     /// Types `text` into the search field (capture aid).

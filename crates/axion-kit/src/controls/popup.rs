@@ -92,7 +92,11 @@ impl<M> Widget<M> for Popup<'_> {
         let medium = theme.size(ControlSize::Medium);
         let raised = rgba(theme.theme.colors.segment_selection);
         let contact = theme.theme.controls.switch.contact_shadow;
-        let glyph = theme.text_style(TextRole::Footnote).size;
+        let glyph = if self.plain.is_some() {
+            theme.theme.controls.form.chevron_size
+        } else {
+            theme.text_style(TextRole::Footnote).size
+        };
         let toolbar = ui.node(node).glass.is_some();
         let height = ui.style_mut(node).size.height.into_option().unwrap_or(medium.height);
         let radius = match ui.node(node).corner {

@@ -144,7 +144,7 @@ fn software_update(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
         AboutState::Checking => {
             ui.spinner("spinner");
         }
-        AboutState::NoSource => {}
+        AboutState::NoSource | AboutState::NeverChecked => {}
         _ => value_label(ui, &last),
     });
     if matches!(about.state, AboutState::NoSource) {
