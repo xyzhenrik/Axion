@@ -129,6 +129,19 @@ tokens! {
         /// turns light again.
         flip_dark_below: f32 = 0.45,
         flip_light_above: f32 = 0.6,
+        /// The lens a pressed or dragged thumb turns into (switch and slider knobs, a segmented
+        /// control's selection): clear, never blurred. How much smaller the content under it
+        /// looks (0.15 = it shows 15 % more of what lies behind it; 0 = none).
+        lens_minify: f32 = 0.15,
+        /// Width of the lens's refracting rim.
+        lens_band: f32 = 6.0,
+        /// Displacement at the lens's outer edge as a share of `lens_band`.
+        lens_refraction: f32 = 0.8,
+        /// Colour split at the lens's rim (px); 0 is off.
+        lens_dispersion: f32 = 1.0,
+        /// Lightness of the lens's specular rim, and the slight brightening of its body.
+        lens_rim: f32 = 0.45,
+        lens_lift: f32 = 0.03,
     }
 }
 
