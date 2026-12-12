@@ -18,28 +18,48 @@ pub enum Transition {
     None,
     /// Fades (`motion.menu_plain`).
     Fade,
-    /// Fades while scaling from `Tuning::scale_from` (`motion.morph_open` / `morph_close`).
+    /// Fades while scaling from `Tuning::scale_from` (`motion.morph_open` / `morph_close`):
+    /// alerts and toasts.
     Scale,
-    /// Grows out of another key's shape and shrinks back into it (popover/menu/sheet morphs,
-    /// plan §4.3). Content fades in from `motion.morph_content_from`, easing in, so it is
-    /// legible about when the shape settles (spec §2.2: ≈ 0.40 s). While the morph is below
-    /// `motion.morph_merge_until` the panel's glass joins its anchor's container (the blob
-    /// leaves the bar), and it stays round until it nears its own corner radius.
-    MorphFrom(KeyId),
+    /// Popovers and menus, like on macOS: they appear almost at once "out of nothing", a quick
+    /// ease-out fade (`motion.popover_in`) with a tiny scale from `motion.popover_scale_from`
+    /// about `origin` (absolute pt: the arrow's tip, or the anchor point), and leave with an
+    /// even quicker fade (`motion.popover_out`). Reduce Motion: the fade alone.
+    Pop {
+        /// The point the panel scales about (absolute pt).
+        origin: [f32; 2],
+    },
+    /// A cell that splits off its neighbour `from` (the cell before it, or after it for a first
+    /// cell): it emerges from `from`'s place and slides to its own (`motion.split`); when it
+    /// goes it slides back into `from` and fades. Reduce Motion: at once. Set by
+    /// [`crate::Ui::glass_group`] and `.splits()` containers on their cells.
+    Split { from: KeyId },
 }
 
 impl Transition {
     pub(crate) fn enter_motion(self) -> MotionToken {
         match self {
             Transition::Fade | Transition::None => MotionToken::MenuIn,
-            Transition::Scale | Transition::MorphFrom(_) => MotionToken::MorphOpen,
+            Transition::Scale => MotionToken::MorphOpen,
+            Transition::Pop { .. } => MotionToken::PopoverIn,
+            Transition::Split { .. } => MotionToken::Split,
         }
     }
 
     pub(crate) fn exit_motion(self) -> MotionToken {
         match self {
             Transition::Fade | Transition::None => MotionToken::MenuOut,
-            Transition::Scale | Transition::MorphFrom(_) => MotionToken::MorphClose,
+            Transition::Scale => MotionToken::MorphClose,
+            Transition::Pop { .. } => MotionToken::PopoverOut,
+            Transition::Split { .. } => MotionToken::Split,
+        }
+    }
+
+    /// The point a scaling transition scales about (absolute pt), when it has a fixed one.
+    pub(crate) fn origin(self) -> Option<[f32; 2]> {
+        match self {
+            Transition::Pop { origin } => Some(origin),
+            _ => None,
         }
     }
 }
@@ -51,35 +71,26 @@ pub(crate) struct Look {
     pub shape_alpha: f32,
     /// Opacity of the content on it.
     pub content_alpha: f32,
-    /// Scale about the centre.
+    /// Scale about the centre (or the transition's origin).
     pub scale: f32,
 }
 
 impl Look {
     pub const FULL: Look = Look { shape_alpha: 1.0, content_alpha: 1.0, scale: 1.0 };
 
-    /// `moves`: false under Reduce Motion (no scaling). `content_from`: presence at which
-    /// morph content starts to fade in. `scale_from`: [`Transition::Scale`]'s start scale.
-    pub fn at(transition: Transition, p: f32, moves: bool, content_from: f32, scale_from: f32) -> Look {
+    /// `moves`: false under Reduce Motion (no scaling). `scale_from`: [`Transition::Scale`]'s
+    /// start scale; `pop_from`: [`Transition::Pop`]'s.
+    pub fn at(transition: Transition, p: f32, moves: bool, scale_from: f32, pop_from: f32) -> Look {
         let a = p.clamp(0.0, 1.0);
+        // A spring may overshoot: let the scale follow it, the alpha may not.
+        let grow = |from: f32| if moves { from + (1.0 - from) * p.max(0.0) } else { 1.0 };
         match transition {
             Transition::None => Look::FULL,
             Transition::Fade => Look { shape_alpha: a, content_alpha: a, scale: 1.0 },
-            Transition::Scale => Look {
-                shape_alpha: a,
-                content_alpha: a,
-                // A spring may overshoot: let the scale follow it, the alpha may not.
-                scale: if moves { scale_from + (1.0 - scale_from) * p.max(0.0) } else { 1.0 },
-            },
-            Transition::MorphFrom(_) => {
-                let content = if moves {
-                    let t = ((a - content_from) / (1.0 - content_from).max(f32::EPSILON)).clamp(0.0, 1.0);
-                    t * t
-                } else {
-                    a
-                };
-                Look { shape_alpha: a, content_alpha: content, scale: 1.0 }
-            }
+            Transition::Scale => Look { shape_alpha: a, content_alpha: a, scale: grow(scale_from) },
+            Transition::Pop { .. } => Look { shape_alpha: a, content_alpha: a, scale: grow(pop_from) },
+            // The shape slides (see the emitter); the content shows as it comes out.
+            Transition::Split { .. } => Look { shape_alpha: 1.0, content_alpha: a, scale: 1.0 },
         }
     }
 }
@@ -161,9 +172,13 @@ pub(crate) fn fade(mut c: [f32; 4], alpha: f32) -> [f32; 4] {
     c
 }
 
-/// The prim at `alpha` and scale `k` about `(cx, cy)`.
-pub(crate) fn transform_prim(prim: Prim, alpha: f32, k: f32, cx: f32, cy: f32) -> Prim {
-    let s = |r: Rect| scale_rect(r, k, cx, cy);
+/// The prim at `alpha` and scale `k` about `c`, then moved by `d`.
+pub(crate) fn transform_prim(prim: Prim, alpha: f32, k: f32, c: [f32; 2], d: [f32; 2]) -> Prim {
+    let [cx, cy] = c;
+    let s = |r: Rect| {
+        let r = scale_rect(r, k, cx, cy);
+        Rect::new(r.x + d[0], r.y + d[1], r.w, r.h)
+    };
     match prim {
         Prim::Rect { rect, radius, color } => {
             Prim::Rect { rect: s(rect), radius: radius * k, color: fade(color, alpha) }
@@ -184,8 +199,8 @@ pub(crate) fn transform_prim(prim: Prim, alpha: f32, k: f32, cx: f32, cy: f32) -
         Prim::Icon { rect, icon, weight, color } => {
             Prim::Icon { rect: s(rect), icon, weight, color: fade(color, alpha) }
         }
-        Prim::Image { rect, radius, id, opacity } => {
-            Prim::Image { rect: s(rect), radius: radius * k, id, opacity: opacity * alpha }
+        Prim::Image { rect, radius, id, opacity, uv } => {
+            Prim::Image { rect: s(rect), radius: radius * k, id, opacity: opacity * alpha, uv }
         }
         Prim::Shadow { rect, radius, offset_y, blur, color } => Prim::Shadow {
             rect: s(rect),
@@ -197,7 +212,10 @@ pub(crate) fn transform_prim(prim: Prim, alpha: f32, k: f32, cx: f32, cy: f32) -
         Prim::Callout { rect, radius, arrow, paint, color } => Prim::Callout {
             rect: s(rect),
             radius: radius * k,
-            arrow: scale_arrow(arrow, k, cx),
+            arrow: {
+                let a = scale_arrow(arrow, k, cx);
+                Arrow { x: a.x + d[0], ..a }
+            },
             paint: paint.scaled(k),
             color: fade(color, alpha),
         },
@@ -212,15 +230,20 @@ mod tests {
 
     #[test]
     fn looks() {
-        assert_eq!(Look::at(Transition::None, 0.0, true, 0.35, 0.9), Look::FULL);
-        let fade = Look::at(Transition::Fade, 0.25, true, 0.35, 0.9);
+        assert_eq!(Look::at(Transition::None, 0.0, true, 0.9, 0.97), Look::FULL);
+        let fade = Look::at(Transition::Fade, 0.25, true, 0.9, 0.97);
         assert_eq!((fade.shape_alpha, fade.content_alpha, fade.scale), (0.25, 0.25, 1.0));
-        let scale = Look::at(Transition::Scale, 0.5, true, 0.35, 0.9);
+        let scale = Look::at(Transition::Scale, 0.5, true, 0.9, 0.97);
         assert!((scale.scale - 0.95).abs() < 1e-6);
-        assert_eq!(Look::at(Transition::Scale, 0.5, false, 0.35, 0.9).scale, 1.0);
-        let morph = Look::at(Transition::MorphFrom(KeyId(5)), 0.3, true, 0.35, 0.9);
-        assert_eq!(morph.content_alpha, 0.0);
-        assert!(Look::at(Transition::MorphFrom(KeyId(5)), 0.9, true, 0.35, 0.9).content_alpha > 0.5);
-        assert!(Look::at(Transition::MorphFrom(KeyId(5)), 0.6, true, 0.35, 0.9).content_alpha < 0.2);
+        assert_eq!(Look::at(Transition::Scale, 0.5, false, 0.9, 0.97).scale, 1.0);
+        // A popover: a fade with a tiny scale, both from the first frame (no blob phase).
+        let pop = Transition::Pop { origin: [10.0, 20.0] };
+        let early = Look::at(pop, 0.3, true, 0.9, 0.97);
+        assert_eq!((early.shape_alpha, early.content_alpha), (0.3, 0.3));
+        assert!((early.scale - 0.979).abs() < 1e-5, "{early:?}");
+        let reduced = Look::at(pop, 0.3, false, 0.9, 0.97);
+        assert_eq!((reduced.content_alpha, reduced.scale), (0.3, 1.0));
+        let split = Look::at(Transition::Split { from: KeyId(5) }, 0.4, true, 0.9, 0.97);
+        assert_eq!((split.shape_alpha, split.content_alpha, split.scale), (1.0, 0.4, 1.0));
     }
 }

@@ -454,8 +454,8 @@ struct Packed {
     glass: Rect,
     /// Union of composite and shadow quads (px).
     drawn: Rect,
-    /// Where the composite samples the sharp backdrop: the edge bands (a ring per single-member
-    /// container at full lensing), else the whole container.
+    /// Where the composite samples the sharp backdrop: fading containers whole; with edge clarity
+    /// the edge bands (a ring per single-member container), else nothing.
     sharp: Vec<Rect>,
 }
 
@@ -609,8 +609,12 @@ impl Renderer {
             }
             let k = container.spacing.max(0.0);
             let quad = union.outset(0.25 * k + params.dark_edge_width.max(1.0) + 2.0);
+            // The sharp backdrop is read only where the glass fades (lensing < 1: mixed with the
+            // untouched backdrop) and, with edge clarity on, in the edge band.
             match single {
-                Some((r, extent)) if count == 1 && lensing_min >= 1.0 => {
+                _ if lensing_min < 1.0 => packed.sharp.push(quad.outset(reach)),
+                _ if params.edge_clarity <= 0.0 => {}
+                Some((r, extent)) if count == 1 => {
                     sharp_ring(&mut packed.sharp, r, reach, extent.max(band_max) + DEEP_MARGIN + 2.0);
                 }
                 _ => packed.sharp.push(quad.outset(reach)),

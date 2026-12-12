@@ -340,7 +340,12 @@ impl TextEngine {
         }
         let style = self.style(role);
         let weight = if emphasized { style.emphasized_weight } else { style.weight };
-        // Back to pt: the same shaping as layout measured (a scale transition shapes its size).
+        // Back to pt: the same shaping as layout measured. Text in a scale transition (a popover
+        // popping in) is shaped at its own size and drawn scaled, so it wraps exactly as it
+        // will at rest instead of reflowing while it grows.
+        let k = size / scale / style.size;
+        let k = if (k - 1.0).abs() > 1e-4 && k > 0.0 { k } else { 1.0 };
+        let scale = scale * k;
         let size_pt = size / scale;
         let leading_pt = line_height / scale;
         let tracking = self.tracking(size_pt, role == TextRole::Body);

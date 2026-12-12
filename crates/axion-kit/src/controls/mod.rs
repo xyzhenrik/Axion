@@ -15,6 +15,8 @@ pub mod list;
 pub mod media;
 pub mod menu;
 pub mod picker;
+pub mod picture;
+pub mod playlist;
 pub mod popover;
 pub mod popup;
 pub mod progress;

@@ -891,18 +891,10 @@ impl KitCompositor {
                         };
                         Some(Item { stage: 0, kind: Kind::Quad, bounds: r, payload: Payload::Quad(quad) })
                     }
-                    Prim::Image { rect, radius, id, opacity } => {
+                    Prim::Image { rect, radius, id, opacity, uv } => {
                         let Some((_, srgb_view)) = self.images.get(&id) else { continue };
                         let (extent, exp) = self.corner(radius, rect);
-                        let uniform = image_uniform(
-                            rect,
-                            Rect::new(0.0, 0.0, 1.0, 1.0),
-                            [extent, exp],
-                            opacity,
-                            *srgb_view,
-                            clip,
-                            full,
-                        );
+                        let uniform = image_uniform(rect, uv, [extent, exp], opacity, *srgb_view, clip, full);
                         let image = ImageItem { source: ImageSource::Registered(id), uniform };
                         Some(Item {
                             stage: 0,

@@ -700,7 +700,6 @@
 "{n} minutes" = "{n} dakika"
 
 # crates/axion-app/src/playlist_page.rs
-"All" = "Tümü"
 "Choose a video" = "Bir video seçin"
 "Close Playlist" = "Playlist'i Kapat"
 "Done" = "Bitti"
@@ -708,7 +707,6 @@
 "More" = "Daha Fazla"
 "Next" = "Sonraki"
 "No Videos" = "Video Yok"
-"Open page" = "Sayfayı aç"
 "Play All" = "Tümünü Oynat"
 "Play or Pause" = "Oynat veya Duraklat"
 "Previous" = "Önceki"
@@ -1382,3 +1380,4 @@
 "Links from other apps" = ""
 "Media options" = ""
 "New window" = ""
+"All" = "Tümü"

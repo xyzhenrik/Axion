@@ -18,6 +18,7 @@
 //! | every context menu (page, tabs, registry, account, start page, Playlist) | `menus.rs` | E8 |
 //! | fullscreen media player (clear glass controls over the video, captions, cover) | `player.rs` | E9 |
 //! | the sidebar's Now Playing card (in the old sidebar's footer room) | `now_playing.rs` | E9 |
+//! | the Playlist page (flat grouped list and the player area) | `playlist_page.rs` | E9 |
 //!
 //! An area file has four parts:
 //!
@@ -72,6 +73,7 @@ pub(crate) mod overview;
 pub(crate) mod palette;
 pub(crate) mod permission;
 pub(crate) mod player;
+pub(crate) mod playlist_page;
 pub(crate) mod popovers;
 pub(crate) mod print;
 mod sidebar;
@@ -118,6 +120,7 @@ pub(crate) enum Msg {
     Permission(permission::Msg),
     Player(player::Msg),
     NowPlaying(now_playing::Msg),
+    Playlist(playlist_page::Msg),
 }
 
 /// A plain Escape.
@@ -160,6 +163,7 @@ pub(crate) struct View {
     pub dialog: dialogs::State,
     pub player: player::State,
     pub now_playing: now_playing::State,
+    pub playlist: playlist_page::State,
     /// `Favicons::generation`: the site icons the screens show changed.
     pub icons: u64,
 }
@@ -192,6 +196,7 @@ impl View {
             dialog: dialogs::state(b),
             player: player::state(b),
             now_playing: now_playing::state(b),
+            playlist: playlist_page::state(b),
             icons: b.favicons.generation(),
         }
     }
@@ -204,6 +209,8 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     lock::cover(ui, &view.lock, &view.window);
     // Then the fullscreen player over the page, under everything else of the kit.
     player::view(ui, &view.player, &view.window);
+    // The Playlist page under the toolbar's window and sidebar buttons and the sidebar.
+    playlist_page::view(ui, &mut view.playlist, &view.window);
     toolbar::view(ui, &mut view.toolbar, &view.tab_bar, &view.window);
     tab_bar::view(ui, &view.tab_bar, &view.window);
     sidebar::view(ui, &view.sidebar, &view.window);
@@ -342,6 +349,7 @@ impl Browser {
         self.kit_capture_pointer();
         self.sync_now_playing_art();
         self.sync_overview_images();
+        self.sync_playlist_images();
         for _ in 0..SETTLE_PASSES {
             let mut view = View::gather(self);
             if self.kit_view.as_ref() != Some(&view) {
@@ -355,6 +363,7 @@ impl Browser {
             self.dialog_after_kit(&view.dialog);
             self.lock_after_kit(&view.lock);
             self.history_after_kit(&view.history);
+            self.playlist_page_after_kit(&view.playlist);
             self.group_after_kit(&view.group);
             self.account_after_kit(&view.account);
             self.palette_after_kit(&view.palette);
@@ -409,6 +418,7 @@ impl Browser {
             Msg::Dialog(m) => self.dialog_message(m),
             Msg::Player(m) => self.player_message(m),
             Msg::NowPlaying(m) => self.now_playing_message(m),
+            Msg::Playlist(m) => self.playlist_page_message(m),
         }
     }
 
@@ -430,6 +440,9 @@ impl Browser {
                 continue;
             }
             if chord == escape() && self.overview_escape() {
+                continue;
+            }
+            if chord == escape() && self.playlist_escape() {
                 continue;
             }
             if self.list_sheet_chord(&chord) {
@@ -562,6 +575,11 @@ impl Browser {
     /// The kit's cursor while it has the pointer.
     pub(super) fn kit_cursor(&self) -> Option<winit::window::CursorIcon> {
         self.kit.cursor()
+    }
+
+    /// The frame (pt) a kit widget was laid out at last (capture aids anchor menus to it).
+    pub(super) fn kit_rect_of(&self, path: &str) -> axion_kit::Rect {
+        self.kit.ui_ref().rect_of(Ui::<Msg>::key_for(path)).unwrap_or_default()
     }
 
     /// The kit image of `url`'s site icon, when one is known (`sync_kit_images` registers it).
@@ -865,6 +883,7 @@ mod tests {
                 dialog: dialogs::State::default(),
                 player: self.player.clone(),
                 now_playing: now_playing::State::default(),
+                playlist: playlist_page::State::default(),
                 icons: 0,
             }
         }

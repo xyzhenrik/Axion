@@ -176,6 +176,9 @@ pub enum PaintOp {
     Icon { icon: Icon, weight: Weight, size: f32, color: Ink },
     /// An image registered with the compositor (favicons, thumbnails), filling the outline.
     Image { id: u64, opacity: f32 },
+    /// Part of a registered image filling the outline: `uv` is that part, in 0–1 of the image
+    /// (see `controls::picture` for cover-fitted thumbnails and letterboxed video).
+    ImagePart { id: u64, opacity: f32, uv: Rect },
     /// A soft shadow under the outline.
     Shadow { offset_y: f32, blur: f32, color: Ink },
 }
@@ -243,6 +246,12 @@ pub(crate) struct Node {
     pub opacity: f32,
     pub clip: bool,
     pub animate_layout: bool,
+    /// Its children split off each other (`motion.split`): a new child emerges from its
+    /// neighbour, a removed one slides back into it, and its own frame follows (glass groups,
+    /// `.splits()`).
+    pub split: bool,
+    /// Extra scale about its centre (a glyph swap's swell; 1 at rest).
+    pub swell: f32,
     pub transition: Transition,
     pub dismissable: bool,
     /// A press outside this dismissable layer dismisses it.
@@ -289,6 +298,8 @@ impl Node {
             opacity: 1.0,
             clip: false,
             animate_layout: false,
+            split: false,
+            swell: 1.0,
             transition: Transition::None,
             dismissable: false,
             light_dismiss: false,
