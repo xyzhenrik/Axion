@@ -922,7 +922,13 @@ fn thumb(
         let inner_h = t.thumb_height - 2.0 * g.inset;
         match (index, picture) {
             (None, _) => {
-                plate(ui, "picture", [inner_w, inner_h], Corner::Radius(g.radius), Ink::Rgba(ground))
+                // The plain ground, with a hairline so it reads on a ground of its own colour.
+                let mut e =
+                    ui.element("picture").width(inner_w).height(inner_h).corner(Corner::Radius(g.radius));
+                let n = e.node();
+                e.ui().paint(n, PaintOp::Fill { color: Ink::Rgba(ground), inset: 0.0 });
+                let hairline = PaintOp::Stroke { color: ColorRole::Separator.into(), width: 1.0, inset: 0.5 };
+                e.ui().paint(n, hairline);
             }
             (Some(_), Some((id, size))) => {
                 ui.picture("picture", Some(id))

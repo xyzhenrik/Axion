@@ -1263,7 +1263,7 @@ tokens! {
         /// inset from the picture's top right corner, the black's opacity.
         delete_size: f32 = 16.0,
         delete_glyph: f32 = 7.0,
-        delete_inset: f32 = 3.0,
+        delete_inset: f32 = 2.0,
         delete_opacity: f32 = 0.6,
         /// The private tab's card.
         private_width: f32 = 520.0,
