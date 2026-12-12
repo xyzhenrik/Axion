@@ -50,6 +50,10 @@ fn vs_shadow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -
 @fragment
 fn fs_shadow(v: Varyings) -> @location(0) vec4f {
     let c = containers[v.container];
+    let cover = clip_cover(v.pos.xy, c);
+    if cover <= 0.0 {
+        discard;
+    }
     let size = c.geo.z;
     let offset_y = mix(globals.shadow_s.x, globals.shadow_l.x, size);
     let sigma = mix(globals.shadow_s.y, globals.shadow_l.y, size);
@@ -68,5 +72,5 @@ fn fs_shadow(v: Varyings) -> @location(0) vec4f {
     let busy = smoothstep(0.02, 0.12, sqrt(max(s.y, 0.0)));
     let plain_light = smoothstep(0.85, 0.98, s.x) * (1.0 - busy);
     a *= (1.0 + globals.shadow_s.w * busy) * (1.0 - 0.3 * plain_light) * c.geo.w;
-    return vec4f(0.0, 0.0, 0.0, clamp(a, 0.0, 1.0));
+    return vec4f(0.0, 0.0, 0.0, clamp(a, 0.0, 1.0) * cover);
 }

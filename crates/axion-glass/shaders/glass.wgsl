@@ -332,6 +332,15 @@ fn fs_interior(v: Varyings) -> @location(0) vec4f {
 
 @fragment
 fn fs_glass(v: Varyings) -> @location(0) vec4f {
+    let c = containers[v.container];
+    let cover = clip_cover(v.pos.xy, c);
+    if cover <= 0.0 {
+        discard;
+    }
+    return glass_pixel(v) * cover;
+}
+
+fn glass_pixel(v: Varyings) -> vec4f {
     let p = v.pos.xy;
     let c = containers[v.container];
     let face = c.geo.y;
