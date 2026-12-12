@@ -290,6 +290,9 @@ pub struct Browser {
     /// A tab of the kit tab bar being dragged, and one that left the window as a system drag.
     bar_drag: Option<screens::Dragging>,
     bar_drag_out: Option<ViewId>,
+    /// A tab of the kit tab bar let go (or put back): it stays lifted while it slides into
+    /// place (`true`: let go just now, its slide starts with the next frame).
+    bar_settling: Option<(ViewId, bool)>,
     /// Closed with the pointer on the tab bar: the tabs keep this width until it leaves
     /// (`tabs.keep_width_while_closing`).
     tab_hold: Option<f32>,
@@ -1104,6 +1107,7 @@ impl Browser {
             kit_address_seen_focus: false,
             bar_drag: None,
             bar_drag_out: None,
+            bar_settling: None,
             tab_hold: None,
             kit_images: (u64::MAX, std::collections::HashSet::new()),
             sidebar_images: Default::default(),
@@ -6771,6 +6775,7 @@ impl Browser {
         {
             // The tab goes back; the kit's release that follows is no drop.
             self.bar_drag_out = Some(drag.view);
+            self.bar_settling = Some((drag.view, true));
             self.tabs_changed = true;
             return false;
         }

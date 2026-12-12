@@ -60,6 +60,8 @@ pub(crate) enum Msg {
     },
     /// The pointer left the strip: closed tabs' widths are free again.
     ReleaseHold,
+    /// The tab let go has started sliding into its place (`false`) or is there (`true`).
+    Settled(bool),
 }
 
 /// One tab as shown.
@@ -130,6 +132,9 @@ pub(crate) struct State {
     pub narrow: bool,
     pub editing: bool,
     pub drag: Option<Dragging>,
+    /// The tab let go, sliding into its place (lifted until it is there); `true`: let go
+    /// just now (its slide starts with this frame).
+    pub settling: Option<(ViewId, bool)>,
     /// Closed with the pointer on the tabs: they keep this width until it leaves.
     pub hold: Option<f32>,
     pub metrics: Metrics,
@@ -153,6 +158,7 @@ pub(crate) fn state(b: &Browser) -> State {
         narrow: bar.narrow,
         editing: b.address_editing(),
         drag: b.toolbar_ui_drag(),
+        settling: b.bar_settling,
         hold: b.tab_hold,
         metrics: metrics(config),
         ..State::default()
@@ -384,7 +390,16 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, cell_h: f32, offset: f3
         }
         let width = if tab.pinned { w.pinned } else { w.tab };
         let separator = k > 0 && neighbours_quiet.get(k).copied().unwrap_or(false);
-        tab_widget(ui, s, tab, width, cell_h, w.titles, separator, None, landing);
+        // The tab let go stays lifted (above the selected tab's glass) until it is in place.
+        let mut lifted = false;
+        if let Some((view, fresh)) = s.settling.filter(|(view, _)| *view == tab.view) {
+            let key = Ui::<ScreenMsg>::key_for(&format!("tabbar/track/tabs/tab-{}", view.0));
+            lifted = fresh || ui.state(key).is_some_and(|st| st.is_sliding());
+            if fresh || !lifted {
+                ui.send(ScreenMsg::TabBar(Msg::Settled(!lifted)));
+            }
+        }
+        tab_widget(ui, s, tab, width, cell_h, w.titles, separator, None, lifted, landing);
         shown += 1;
     }
     if let Some((i, d)) = dragging {
@@ -400,7 +415,7 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, cell_h: f32, offset: f3
         let x =
             (slot.origin.x + inset + x0 + d.dx - offset).clamp(slot.origin.x, slot.origin.x + inset + room);
         let y = slot.origin.y + (slot.size.y - cell_h) / 2.0;
-        tab_widget(ui, s, &s.tabs[i], width, cell_h, w.titles, false, Some([x, y]), landing);
+        tab_widget(ui, s, &s.tabs[i], width, cell_h, w.titles, false, Some([x, y]), true, landing);
     }
 }
 
@@ -479,6 +494,7 @@ fn tab_widget(
     titles: bool,
     separator: bool,
     at: Option<[f32; 2]>,
+    lifted: bool,
     landing: Option<Landing>,
 ) {
     let t = ui.theme().theme.controls.tab_bar.clone();
@@ -551,7 +567,7 @@ fn tab_widget(
             .sense(Sense::HOVER)
             .shine(axion_kit::Shine::Own);
         let face_node = face.node();
-        if at.is_some() {
+        if lifted {
             face = face.glass(Level::FLOATING);
         } else if tab.active {
             face = face.glass(Level::CHROME);
@@ -802,7 +818,7 @@ pub(crate) fn compact(ui: &mut Ui<ScreenMsg>, s: &State, address: &mut Address, 
     ui.row("tabs-before", |ui| {
         for (k, tab) in s.tabs.iter().enumerate().take(active).skip(first) {
             let w = if tab.pinned { height } else { each };
-            tab_widget(ui, s, tab, w, height, titles, k > first && quiet_before[k], None, None);
+            tab_widget(ui, s, tab, w, height, titles, k > first && quiet_before[k], None, false, None);
         }
     })
     .gap(t.compact_gap)
@@ -817,7 +833,7 @@ pub(crate) fn compact(ui: &mut Ui<ScreenMsg>, s: &State, address: &mut Address, 
     ui.row("tabs-after", |ui| {
         for (k, tab) in s.tabs.iter().enumerate().take(last + 1).skip(active + 1) {
             let w = if tab.pinned { height } else { each };
-            tab_widget(ui, s, tab, w, height, titles, k > active + 1 && quiet_after[k], None, None);
+            tab_widget(ui, s, tab, w, height, titles, k > active + 1 && quiet_after[k], None, false, None);
         }
     })
     .gap(t.compact_gap)
@@ -863,6 +879,10 @@ impl Browser {
             Msg::ReleaseHold => {
                 self.tab_hold = None;
             }
+            Msg::Settled(done) => {
+                self.bar_settling =
+                    if done { None } else { self.bar_settling.map(|(view, _)| (view, false)) };
+            }
         }
     }
 
@@ -884,6 +904,7 @@ impl Browser {
             return;
         }
         self.bar_drag = None;
+        self.bar_settling = Some((view, true));
         let target = landing.target;
         let private = self.private_mode;
         let Some(from) = self.tabs.index_of(view) else { return };
