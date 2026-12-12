@@ -1,11 +1,28 @@
-//! Settings › Account (the row on top of the sidebar): name, photo, colour dots, password,
-//! switch account, delete (docs/macos plan §6.2). E6d fills it in.
+//! Settings › Account (the row on top of the sidebar, docs/macos plan §6.2): the current
+//! account's name, photo and colour, its password, the accounts on this computer (switch,
+//! add) and deleting it. Everything here is the browser's state, not `config.toml`: the rows
+//! hand it an [`Outcome`].
 
-use axion_i18n::tr_mark;
-use axion_kit::Icon;
-use axion_kit::controls::picker::Hue;
+use axion_config::{ACCENT_SWATCHES, Color};
+use axion_i18n::{tr, tr_fmt, tr_mark};
+use axion_kit::controls::picker::{Hue, Swatch};
+use axion_kit::{Align, ColorRole, Icon, Ink, Justify, PaintOp, TextRole, Ui, rgba};
+use zeroize::Zeroizing;
 
-use super::schema::{Pane, PaneId};
+use super::schema::{Ctx, Pane, PaneId, custom, section};
+use super::{Msg, Outcome};
+use crate::passwords::MIN_MASTER_LENGTH;
+
+/// One account as the list shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccountEntry {
+    pub id: String,
+    pub name: String,
+    pub initials: String,
+    pub color: Color,
+    /// The account this window belongs to.
+    pub current: bool,
+}
 
 pub fn pane() -> Pane {
     Pane::new(
@@ -14,6 +31,299 @@ pub fn pane() -> Pane {
         Icon::Person,
         Hue::Blue,
         tr_mark("Your name, picture and password on this device."),
-        vec![],
+        vec![
+            section(
+                "profile",
+                "",
+                vec![
+                    custom("account-header", "", header),
+                    custom("account-name", tr_mark("Name"), name).words("rename konto"),
+                    custom("account-photo", tr_mark("Photo"), photo).words("picture avatar bild"),
+                    custom("account-color", tr_mark("Colour"), colour).words("color farbe"),
+                ],
+            )
+            .note(tr_mark(
+                "Each account has its own tabs, history, bookmarks, passwords, website data and settings.",
+            )),
+            section(
+                "password",
+                tr_mark("Password"),
+                vec![custom("account-password", "", password).words("password lock passwort")],
+            )
+            .note(tr_mark(
+                "One password for the whole account: it unlocks Passwords and private tabs. Axion can't \
+                 recover it if you forget it.",
+            )),
+            section(
+                "accounts",
+                tr_mark("Accounts on This Computer"),
+                vec![custom("account-list", "", list).words("switch add accounts profile wechseln")],
+            )
+            .note(tr_mark("Switching opens Axion again in the other account.")),
+            section("delete", "", vec![custom("account-delete", "", delete).words("remove account löschen")]),
+        ],
     )
+}
+
+/// The colours an account can have, with their names.
+const COLOURS: [&str; 6] = [
+    tr_mark("Blue"),
+    tr_mark("Indigo"),
+    tr_mark("Pink"),
+    tr_mark("Orange"),
+    tr_mark("Green"),
+    tr_mark("Graphite"),
+];
+
+/// A round avatar: the initials on the account's colour.
+fn avatar(ui: &mut Ui<Msg>, key: &'static str, initials: &str, color: Color, side: f32, role: TextRole) {
+    let node = ui
+        .row(key, |ui| {
+            ui.label(initials).text_role(role).color(ColorRole::OnAccent).emphasized();
+        })
+        .width(side)
+        .height(side)
+        .shrink(0.0)
+        .circle()
+        .align(Align::Center)
+        .justify(Justify::Center)
+        .node();
+    ui.paint(node, PaintOp::Fill { color: Ink::Rgba(rgba(color)), inset: 0.0 });
+}
+
+/// The account's avatar, name and how many accounts there are.
+fn header(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let account = &ctx.data.account;
+    let tokens = ui.theme().theme.controls.settings.clone();
+    let form = ui.theme().theme.controls.form.clone();
+    let name = if account.name.is_empty() { tr("Account") } else { account.name.as_str() };
+    let detail = match account.count {
+        0 | 1 => tr("The only account on this computer").to_owned(),
+        n => tr_fmt!("One of {count} accounts on this computer", count = n),
+    };
+    ui.row("header", |ui| {
+        let side = tokens.profile_avatar;
+        if account.picture.is_some() {
+            let photo = ui.element("photo").width(side).height(side).shrink(0.0).circle().node();
+            ui.paint(photo, PaintOp::Image { id: super::ACCOUNT_PHOTO_IMAGE, opacity: 1.0 });
+        } else {
+            avatar(ui, "avatar", &account.initials, account.color, side, TextRole::Title1);
+        }
+        ui.column("text", |ui| {
+            ui.label(name).text_role(TextRole::Title2).emphasized();
+            ui.label(&detail).secondary();
+        })
+        .shrink(1.0);
+    })
+    .align(Align::Center)
+    .gap(tokens.header_gap)
+    .padding_x(form.row_padding_x)
+    .padding_y(form.row_padding_y);
+}
+
+const NAME_DRAFT: &str = "account-name";
+
+fn name(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let field_width = ui.theme().theme.controls.settings.field_width;
+    let current = ctx.data.account.name.clone();
+    let draft = ctx.drafts.entry(NAME_DRAFT).or_insert_with(|| current.clone());
+    let mut save = false;
+    ui.text_field("field", draft).width(field_width).on_submit(Msg::Submit(NAME_DRAFT));
+    if draft.trim() != current {
+        save = ui.button("save").label(tr("Rename")).clicked();
+    }
+    if (save || ctx.submitted == Some(NAME_DRAFT)) && !draft.trim().is_empty() && draft.trim() != current {
+        let name = draft.trim().to_owned();
+        ctx.drafts.remove(NAME_DRAFT);
+        ui.send(Msg::Run(Outcome::RenameAccount(name)));
+    }
+}
+
+fn photo(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    if let Some(status) = &ctx.data.photo_status {
+        ui.label(status).secondary().shrink(1.0);
+    } else if ctx.data.account.picture.is_some() {
+        ui.label(tr("Photo set")).secondary();
+    }
+    if ctx.data.account.picture.is_some() {
+        ui.button("remove").label(tr("Remove")).on_click(Msg::Run(Outcome::RemoveAccountPhoto));
+    }
+    ui.button("choose").label(tr("Choose…")).on_click(Msg::Run(Outcome::ChooseAccountPhoto));
+}
+
+fn colour(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let before = ACCENT_SWATCHES.iter().position(|c| *c == ctx.data.account.color).unwrap_or(usize::MAX);
+    let mut i = before;
+    let mut dots = ui.accent_dots("dots", &mut i);
+    for (n, (color, label)) in ACCENT_SWATCHES.iter().zip(COLOURS).enumerate() {
+        dots = dots.dot(n, Swatch::Color(*color), tr(label));
+    }
+    drop(dots);
+    if i != before
+        && let Some(&color) = ACCENT_SWATCHES.get(i)
+    {
+        ui.send(Msg::Run(Outcome::AccountColor(color)));
+    }
+}
+
+/// The password fields' drafts.
+const CURRENT: &str = "account-password-current";
+const NEW: &str = "account-password-new";
+const REPEAT: &str = "account-password-repeat";
+/// What was wrong with the last try (shown until the next one).
+const PROBLEM: &str = "account-password-problem";
+
+/// Set the password (or change it): the fields, the button and the last result.
+fn password(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let field_width = ui.theme().theme.controls.settings.field_width;
+    let has_password = ctx.data.account.has_password;
+    let field = |ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>, key: &'static str, label: &str, hint: &str| {
+        let text = ctx.drafts.entry(key).or_default();
+        ui.form_row(key, label, |ui| {
+            ui.secure_field("field", text).placeholder(hint).width(field_width);
+        });
+    };
+    if has_password {
+        field(ui, ctx, CURRENT, tr("Current password"), tr("Required"));
+    }
+    let hint = tr_fmt!("At least {count} characters", count = MIN_MASTER_LENGTH);
+    field(ui, ctx, NEW, tr("New password"), &hint);
+    field(ui, ctx, REPEAT, tr("Repeat new password"), tr("Repeat it"));
+    let status = ctx.drafts.get(PROBLEM).cloned().or_else(|| ctx.data.account_status.clone());
+    let mut set = false;
+    ui.form_row("set", "", |ui| {
+        if let Some(status) = &status {
+            ui.label(status).secondary().shrink(1.0);
+        }
+        ui.spacer();
+        let title = if has_password { tr("Change Password") } else { tr("Set Password") };
+        set = ui.button("set").label(title).clicked();
+    });
+    if !set {
+        return;
+    }
+    let take = |ctx: &mut Ctx<'_>, key| Zeroizing::new(ctx.drafts.remove(key).unwrap_or_default());
+    let current = has_password.then(|| take(ctx, CURRENT));
+    let (new, repeat) = (take(ctx, NEW), take(ctx, REPEAT));
+    let problem = password_problem(current.as_deref().map(String::as_str), &new, &repeat);
+    match problem {
+        Some(problem) => {
+            ctx.drafts.insert(PROBLEM, problem);
+        }
+        None => {
+            ctx.drafts.remove(PROBLEM);
+            ui.send(Msg::Run(Outcome::SetAccountPassword { current, new }));
+        }
+    }
+    ui.invalidate();
+}
+
+/// What is wrong with a new password (`current`: `None` when there is none yet).
+fn password_problem(current: Option<&str>, new: &str, repeat: &str) -> Option<String> {
+    if current.is_some_and(str::is_empty) {
+        Some(tr("Enter the current password first.").to_owned())
+    } else if new.chars().count() < MIN_MASTER_LENGTH {
+        Some(tr_fmt!("Use at least {count} characters.", count = MIN_MASTER_LENGTH))
+    } else if new != repeat {
+        Some(tr("The new passwords don't match.").to_owned())
+    } else {
+        None
+    }
+}
+
+const ADD_DRAFT: &str = "account-add";
+
+/// Every account (this one marked, the others with Switch), then a row to add one.
+fn list(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let tokens = ui.theme().theme.controls.settings.clone();
+    let form = ui.theme().theme.controls.form.clone();
+    for (i, account) in ctx.data.accounts.iter().enumerate() {
+        ui.row(("account", i), |ui| {
+            avatar(ui, "avatar", &account.initials, account.color, tokens.list_avatar, TextRole::Footnote);
+            ui.label(&account.name).grow(1.0).shrink(1.0);
+            if account.current {
+                ui.label(tr("This account")).secondary();
+            } else {
+                ui.button("switch")
+                    .label(tr("Switch"))
+                    .on_click(Msg::Run(Outcome::SwitchAccount(account.id.clone())));
+            }
+        })
+        .align(Align::Center)
+        .min_height(form.row_height)
+        .padding_x(form.row_padding_x)
+        .padding_y(form.row_padding_y)
+        .gap(form.control_gap);
+    }
+    let draft = ctx.drafts.entry(ADD_DRAFT).or_default();
+    let mut add = false;
+    ui.form_row("add", tr("New account"), |ui| {
+        ui.text_field("field", draft)
+            .placeholder(tr("Name"))
+            .width(tokens.field_width)
+            .on_submit(Msg::Submit(ADD_DRAFT));
+        add = ui.button("add").label(tr("Add Account")).clicked();
+    });
+    if (add || ctx.submitted == Some(ADD_DRAFT)) && !draft.trim().is_empty() {
+        let name = draft.trim().to_owned();
+        ctx.drafts.remove(ADD_DRAFT);
+        ui.send(Msg::Run(Outcome::AddAccount(name)));
+    }
+}
+
+const DELETE_DRAFT: &str = "account-delete";
+
+/// Delete this account (asks first); the only one can't be.
+fn delete(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    if ctx.data.account.count <= 1 {
+        ui.form_row("only", tr("The only account can't be deleted."), |_| {});
+        return;
+    }
+    let mut ask = ctx.drafts.contains_key(DELETE_DRAFT);
+    ui.form_row("delete", tr("Delete this account and its data"), |ui| {
+        if ui.button("delete").label(tr("Delete Account…")).destructive().clicked() {
+            ask = true;
+        }
+    });
+    let mut confirmed = false;
+    let name = ctx.data.account.name.clone();
+    ui.alert("confirm-delete", &mut ask, |alert| {
+        alert.icon(Icon::Warning);
+        alert.title(&tr_fmt!("Delete “{name}”?", name = name.as_str()));
+        alert.message(tr(
+            "Its tabs, history, bookmarks, passwords, website data and settings are removed. Axion then opens another account.",
+        ));
+        if alert.button(tr("Delete")).destructive().clicked() {
+            confirmed = true;
+        }
+        alert.button(tr("Cancel")).cancel();
+    });
+    if confirmed {
+        ask = false;
+        ui.send(Msg::Run(Outcome::DeleteAccount));
+    }
+    if ask {
+        ctx.drafts.insert(DELETE_DRAFT, String::new());
+    } else {
+        ctx.drafts.remove(DELETE_DRAFT);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn password_problems() {
+        assert!(password_problem(Some(""), "longenough", "longenough").is_some());
+        assert!(password_problem(None, "short", "short").is_some());
+        assert!(password_problem(None, "longenough", "different").is_some());
+        assert!(password_problem(None, "longenough", "longenough").is_none());
+        assert!(password_problem(Some("old"), "longenough", "longenough").is_none());
+    }
+
+    #[test]
+    fn every_colour_has_a_name() {
+        assert_eq!(COLOURS.len(), ACCENT_SWATCHES.len());
+    }
 }

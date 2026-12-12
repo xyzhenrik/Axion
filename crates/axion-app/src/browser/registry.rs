@@ -24,7 +24,7 @@ impl Browser {
         if let Some(setting) = self.settings.setting_at(&self.ui, p) {
             return Some(MenuTarget::Setting(setting));
         }
-        if self.passwords.is_open() || self.overview.is_open() {
+        if self.overview.is_open() {
             return None;
         }
         // A tile of the native start page.

@@ -1,8 +1,46 @@
-//! Performance and Secure DNS: the Memory Saver exceptions and Energy Saver (a section of
-//! Settings › Tabs & Memory), Secure DNS (a section of Settings › Privacy) and the reset of all
-//! of these preferences (Settings › General).
+//! Settings › Advanced › Performance: Energy Saver, and the way to Memory Saver (it is in
+//! Settings › Tabs). Also the logic of Energy Saver and Secure DNS (its rows are in Advanced ›
+//! Network & VPN).
 
 use axion_config::{DnsMode, EnergySaver, SecureDns};
+use axion_i18n::{tr, tr_mark};
+use axion_kit::Ui;
+
+use super::Msg;
+use super::advanced::PERFORMANCE;
+use super::schema::{Ctx, PaneId, Section, bind, custom, popup, section};
+
+/// The sections of the Performance page.
+pub fn sections() -> Vec<Section> {
+    vec![
+        section(
+            "energy",
+            "",
+            vec![
+                popup(
+                    tr_mark("Energy Saver"),
+                    bind!(preferences.performance.energy_saver),
+                    vec![
+                        (EnergySaver::Off, tr_mark("Off")),
+                        (EnergySaver::OnBattery, tr_mark("On Battery")),
+                        (EnergySaver::Always, tr_mark("Always")),
+                    ],
+                )
+                .help(tr_mark("Pages draw fewer frames a second. Videos keep their own frame rate."))
+                .words("battery power fps akku"),
+                custom("memory-saver-link", tr_mark("Memory Saver"), memory_saver)
+                    .help(tr_mark("Pauses and unloads tabs you are not using."))
+                    .words("memory freeze unload ram"),
+            ],
+        )
+        .page(PERFORMANCE),
+    ]
+}
+
+/// Memory Saver lives with the tabs: a button leads there.
+fn memory_saver(ui: &mut Ui<Msg>, _ctx: &mut Ctx<'_>) {
+    ui.button("show").label(tr("Tabs Settings…")).on_click(Msg::Select(PaneId::Tabs));
+}
 
 /// Whether Energy Saver is working now. `on_battery` is `None` where the computer has no
 /// battery information (a desktop): "on battery" is then never true.

@@ -175,7 +175,10 @@ impl Arrow {
         // The rounded tip's circle touches both sides: its centre lies r / sin below the tip.
         let shift = r / sin.max(1e-3);
         let [tx, ty] = self.tip(rect);
-        let into = (0.5 * self.height).min(0.5 * rect.h);
+        // Deep enough that the triangle's base (not part of the outline) lies past the refraction
+        // band: nearer the edge its distance would bend the band's normals into a visible seam
+        // under the arrow.
+        let into = (2.0 * self.height + r).min(0.5 * rect.h);
         let (sign, apex) = match self.edge {
             ArrowEdge::Top => (1.0, ty + shift),
             ArrowEdge::Bottom => (-1.0, ty - shift),

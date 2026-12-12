@@ -192,10 +192,12 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
     }
 
     // Refraction: the edge band bends the backdrop beyond the edge into the rim (spec §1.2: the
-    // wallpaper is lensed into the rim band); the centre stays calm and only frosted.
+    // wallpaper is lensed into the rim band); the centre stays calm. The band bends the *blurred*
+    // backdrop, so the glass is frosted the same all the way to the rim: one material, no sharper
+    // or lighter ring. `crisp` eases out to the band's end with zero slope (no Mach band there).
     let band = max(min(mix(globals.optics.x, globals.optics.y, f.size), 0.6 * f.half), 1.0);
     let t = clamp(-d / band, 0.0, 1.0);
-    let crisp = 1.0 - t;
+    let crisp = 1.0 - t * t * (3.0 - 2.0 * t);
     var col: vec3f;
     if t < 1.0 {
         // refract_offset at the very edge (slope -> infinity) is sqrt(eta² - 1): normalised, so
@@ -203,14 +205,20 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
         let eta = globals.lens.x;
         let reach = globals.optics.z * band * lensing / sqrt(eta * eta - 1.0);
         let q = p + n * (reach * refract_offset(bevel_slope(t), eta));
-        var sharp_c: vec3f;
         let disp = globals.optics2.x * crisp * lensing;
         if disp > 0.01 {
-            sharp_c = vec3f(sharp_at(q + n * disp).r, sharp_at(q).g, sharp_at(q - n * disp).b);
+            // Dispersion splits the blurred backdrop's channels, never the sharp one.
+            let r = oklab_to_linear(frost_at(q + n * disp)).r;
+            let b = oklab_to_linear(frost_at(q - n * disp)).b;
+            col = frost_at(q);
+            col = oklab(vec3f(r, oklab_to_linear(col).g, b));
         } else {
-            sharp_c = sharp_at(q);
+            col = frost_at(q);
         }
-        col = mix(frost_at(q), oklab(sharp_c), globals.optics.w * crisp);
+        // Optional edge clarity (`glass.edge_clarity`, default 0): some of the sharp backdrop.
+        if globals.optics.w > 0.0 {
+            col = mix(col, oklab(sharp_at(q)), globals.optics.w * crisp);
+        }
     } else {
         col = frost_at(p);
     }

@@ -48,6 +48,15 @@
 //!    hue, summary, vec![sections…]) }`, add `mod <name>;` in `settings.rs` and list it in
 //!    [`build`].
 //!
+//! # Sub-pages
+//!
+//! A pane with many parts (Advanced) splits them into sub-pages, like System Settings'
+//! "General › About": list them with `.pages(vec![page("network", tr_mark("Network & VPN"),
+//! Icon::Globe, Hue::Blue, tr_mark("…"))])` and put a section on one with
+//! `section(…).page("network")`. The pane shows its own sections (those without a page) and
+//! then a row per sub-page; a click opens the sub-page (Back returns). Search finds the
+//! settings of sub-pages as any other.
+//!
 //! # Keys only in `config.toml`
 //!
 //! Settings that have no row (power-user details, see docs/macos plan §6.3) are listed in
@@ -133,6 +142,8 @@ pub struct Pane {
     /// The header's one line under the title.
     pub summary: &'static str,
     pub sections: Vec<Section>,
+    /// Its sub-pages (see the module docs), listed under its own sections.
+    pub pages: Vec<Page>,
 }
 
 impl Pane {
@@ -145,8 +156,39 @@ impl Pane {
         summary: &'static str,
         sections: Vec<Section>,
     ) -> Pane {
-        Pane { id, title, icon, hue, summary, sections }
+        Pane { id, title, icon, hue, summary, sections, pages: Vec::new() }
     }
+
+    /// Its sub-pages, in the order the pane lists them.
+    pub fn pages(mut self, pages: Vec<Page>) -> Self {
+        self.pages = pages;
+        self
+    }
+
+    /// The sub-page `key`.
+    pub fn page(&self, key: &str) -> Option<&Page> {
+        self.pages.iter().find(|p| p.key == key)
+    }
+
+    /// The sub-page a setting is on (`None`: the pane itself).
+    pub fn page_of(&self, setting: &Setting) -> Option<&Page> {
+        let section = self.sections.iter().find(|s| s.settings.iter().any(|s| std::ptr::eq(s, setting)))?;
+        self.page(section.page?)
+    }
+}
+
+/// A sub-page of a pane: its row in the pane and its header.
+pub struct Page {
+    pub key: &'static str,
+    pub title: &'static str,
+    pub icon: Icon,
+    pub hue: Hue,
+    pub summary: &'static str,
+}
+
+/// A sub-page (see the module docs).
+pub fn page(key: &'static str, title: &'static str, icon: Icon, hue: Hue, summary: &'static str) -> Page {
+    Page { key, title, icon, hue, summary }
 }
 
 /// One grouped box of rows, with an optional header above and note below it.
@@ -155,17 +197,25 @@ pub struct Section {
     pub title: Option<&'static str>,
     pub note: Option<&'static str>,
     pub settings: Vec<Setting>,
+    /// The sub-page it is on (`None`: the pane itself).
+    pub page: Option<&'static str>,
 }
 
 /// A section; `title` "" for none.
 pub fn section(key: &'static str, title: &'static str, settings: Vec<Setting>) -> Section {
-    Section { key, title: (!title.is_empty()).then_some(title), note: None, settings }
+    Section { key, title: (!title.is_empty()).then_some(title), note: None, settings, page: None }
 }
 
 impl Section {
     /// A grey note under the box.
     pub fn note(mut self, note: &'static str) -> Self {
         self.note = Some(note);
+        self
+    }
+
+    /// Puts it on the pane's sub-page `key`.
+    pub fn page(mut self, key: &'static str) -> Self {
+        self.page = Some(key);
         self
     }
 }
@@ -523,6 +573,16 @@ pub const CONFIG_ONLY: &[ConfigKey] = &[
     key("media.detect_previews", tr_mark("Ignore video previews"), ""),
     key("media.hide_controls_after_seconds", tr_mark("Hide the player's controls after"), ""),
     key("hardware.gpu_rasterization", tr_mark("GPU rasterization"), ""),
+    key(
+        "hardware.page_frames",
+        tr_mark("Page frames"),
+        tr_mark("How pages reach the window: auto, gpu or software. gpu can crash AMD graphics drivers."),
+    ),
+    key(
+        "updates.repository",
+        tr_mark("Update repository"),
+        tr_mark("Where Axion looks for new versions, as owner/name. Empty: the default."),
+    ),
     key("media.hardware_decoding", tr_mark("Hardware video decoding"), ""),
     key("translation.prompt", tr_mark("Open the translation offer by itself"), ""),
     key("translation.translate_changes", tr_mark("Translate text that appears later"), ""),
@@ -709,23 +769,28 @@ pub fn search(query: &str, max: usize) -> Results {
 
 /// The pane header: its icon tile, title and summary.
 pub fn draw_header(ui: &mut Ui<Msg>, pane: &Pane) {
+    header(ui, pane.icon, pane.hue, pane.title, pane.summary);
+}
+
+/// A coloured squircle with a white glyph (the sidebar's and the headers' icons).
+pub fn icon_tile(ui: &mut Ui<Msg>, key: &'static str, icon: Icon, hue: Hue, side: f32, radius: f32) {
+    let colors = ui.theme().theme.colors;
+    let share = ui.theme().theme.controls.sidebar.icon_glyph_share;
+    let tile = ui.element(key).width(side).height(side).shrink(0.0).corner(Corner::Radius(radius)).node();
+    ui.paint(tile, PaintOp::Fill { color: Ink::Rgba(rgba(hue.color(&colors))), inset: 0.0 });
+    let white = Ink::Rgba(rgba(colors.on_accent));
+    ui.paint(tile, PaintOp::Icon { icon, weight: Weight::Fill, size: side * share, color: white });
+}
+
+/// A header: icon tile, title and summary (texts `tr_mark`ed).
+fn header(ui: &mut Ui<Msg>, icon: Icon, hue: Hue, title: &'static str, summary: &'static str) {
     let tokens = ui.theme().theme.controls.settings.clone();
     let margin = ui.theme().theme.controls.form.margin;
-    let colors = ui.theme().theme.colors;
     ui.row("header", |ui| {
-        let tile = ui
-            .element("icon")
-            .width(tokens.header_icon)
-            .height(tokens.header_icon)
-            .corner(Corner::Radius(tokens.header_icon_radius))
-            .node();
-        ui.paint(tile, PaintOp::Fill { color: Ink::Rgba(rgba(pane.hue.color(&colors))), inset: 0.0 });
-        let glyph = tokens.header_icon * ui.theme().theme.controls.sidebar.icon_glyph_share;
-        let white = Ink::Rgba(rgba(colors.on_accent));
-        ui.paint(tile, PaintOp::Icon { icon: pane.icon, weight: Weight::Fill, size: glyph, color: white });
+        icon_tile(ui, "icon", icon, hue, tokens.header_icon, tokens.header_icon_radius);
         ui.column("text", |ui| {
-            ui.label(tr(pane.title)).text_role(TextRole::Title2).emphasized();
-            ui.label(tr(pane.summary)).secondary();
+            ui.label(tr(title)).text_role(TextRole::Title2).emphasized();
+            ui.label(tr(summary)).secondary();
         })
         .shrink(1.0)
         .gap(ui_gap(&tokens));
@@ -740,17 +805,45 @@ fn ui_gap(tokens: &axion_config::SettingsWindow) -> f32 {
     tokens.search_gap * 0.5
 }
 
-/// A whole pane: header and sections.
-pub fn draw_pane(ui: &mut Ui<Msg>, pane: &Pane, ctx: &mut Ctx<'_>) {
-    draw_header(ui, pane);
+/// A whole pane: header and sections, then its sub-pages; or, with `page`, that sub-page.
+pub fn draw_pane(ui: &mut Ui<Msg>, pane: &Pane, page: Option<&str>, ctx: &mut Ctx<'_>) {
+    let page = page.and_then(|key| pane.page(key));
+    match page {
+        Some(p) => header(ui, p.icon, p.hue, p.title, p.summary),
+        None => draw_header(ui, pane),
+    }
+    let key = page.map(|p| p.key);
     ui.form("form", |ui| {
-        for section in &pane.sections {
+        for section in pane.sections.iter().filter(|s| s.page == key) {
             draw_section(ui, section, ctx, &section.settings.iter().collect::<Vec<_>>());
         }
-        if pane.sections.is_empty() {
+        if page.is_none() && !pane.pages.is_empty() {
+            ui.form_section("pages", |ui| {
+                for p in &pane.pages {
+                    page_row(ui, pane.id, p);
+                }
+            });
+        }
+        if pane.sections.is_empty() && pane.pages.is_empty() {
             draw_stub(ui);
         }
     });
+}
+
+/// A row that opens a sub-page: its icon, title and a chevron.
+fn page_row(ui: &mut Ui<Msg>, pane: PaneId, page: &Page) {
+    let form = ui.theme().theme.controls.form.clone();
+    let sidebar = ui.theme().theme.controls.sidebar.clone();
+    ui.row(page.key, |ui| {
+        icon_tile(ui, "icon", page.icon, page.hue, sidebar.icon_tile_size, sidebar.icon_tile_radius);
+        ui.label(tr(page.title)).grow(1.0).shrink(1.0);
+        ui.icon(Icon::ChevronRight).color(axion_kit::ColorRole::SecondaryLabel);
+    })
+    .align(Align::Center)
+    .min_height(form.row_height)
+    .padding_x(form.row_padding_x)
+    .gap(form.control_gap)
+    .on_click(Msg::Page(pane, page.key));
 }
 
 /// A pane that is still being rebuilt (E6b–d fill it in).
@@ -916,18 +1009,37 @@ pub fn draw_results(ui: &mut Ui<Msg>, query: &str, ctx: &mut Ctx<'_>) {
             return;
         }
         for (pane, settings) in &results.settings {
-            // Each pane's hits in one box under the pane's name, which opens the pane.
-            let mut b = ui.form_section(pane.id.key(), |ui| {
-                for s in settings {
-                    draw_setting(ui, s, ctx);
+            // Each pane's (or sub-page's) hits in one box under its name, which opens it.
+            let mut groups: Vec<(Option<&Page>, Vec<&Setting>)> = Vec::new();
+            for &s in settings {
+                let page = pane.page_of(s);
+                match groups.iter_mut().find(|(p, _)| p.map(|p| p.key) == page.map(|p| p.key)) {
+                    Some((_, list)) => list.push(s),
+                    None => groups.push((page, vec![s])),
                 }
-                ui.form_row("open", "", |ui| {
-                    ui.spacer();
-                    ui.link("show", &tr_fmt_show(pane)).on_click(Msg::Select(pane.id));
+            }
+            for (page, settings) in groups {
+                let key = match page {
+                    Some(p) => format!("{}-{}", pane.id.key(), p.key),
+                    None => pane.id.key().to_owned(),
+                };
+                let (title, open) = match page {
+                    Some(p) => (format!("{} › {}", tr(pane.title), tr(p.title)), Msg::Page(pane.id, p.key)),
+                    None => (tr(pane.title).to_owned(), Msg::Select(pane.id)),
+                };
+                let mut b = ui.form_section(key, |ui| {
+                    for s in settings {
+                        draw_setting(ui, s, ctx);
+                    }
+                    ui.form_row("open", "", |ui| {
+                        ui.spacer();
+                        ui.link("show", &axion_i18n::tr_fmt!("Show in {pane}", pane = title.as_str()))
+                            .on_click(open);
+                    });
                 });
-            });
-            b = b.header(tr(pane.title));
-            drop(b);
+                b = b.header(&title);
+                drop(b);
+            }
         }
         if !results.config_keys.is_empty() {
             ui.form_section("config-file", |ui| draw_config_keys(ui, &results.config_keys, ctx))
@@ -940,10 +1052,6 @@ pub fn draw_results(ui: &mut Ui<Msg>, query: &str, ctx: &mut Ctx<'_>) {
 /// The header and note of the config-only keys.
 pub const CONFIG_FILE: &str = tr_mark("Config File");
 pub const CONFIG_FILE_NOTE: &str = tr_mark("Only in config.toml. Axion applies a saved change at once.");
-
-fn tr_fmt_show(pane: &Pane) -> String {
-    axion_i18n::tr_fmt!("Show in {pane}", pane = tr(pane.title))
-}
 
 /// Rows of config-only keys with their values and "Open in Config File".
 pub fn draw_config_keys(
