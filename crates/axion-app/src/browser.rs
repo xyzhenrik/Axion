@@ -7473,7 +7473,13 @@ impl Browser {
                 "sheet-stats" => self.sheet_stats_for_test(),
                 // Capture aids: the History sheet's clear form, and the pointer resting on
                 // suggestion row N ("suggest-hover:N").
-                "history-clear" => self.history_clear = Some(screens::history::ClearForm::default()),
+                "history-clear" => {
+                    // Opens the History sheet first (it drops any clear form while opening).
+                    if !self.history_sheet.is_open() {
+                        self.open_list_sheet(crate::list_sheet::SheetKind::History);
+                    }
+                    self.history_clear = Some(screens::history::ClearForm::default());
+                }
                 row if row.starts_with("suggest-hover:") => {
                     let n = row["suggest-hover:".len()..].trim().parse::<usize>().unwrap_or(0);
                     let key = axion_kit::Ui::<screens::Msg>::key_for("toolbar/content/address/suggestions")

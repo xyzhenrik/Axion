@@ -760,6 +760,13 @@ impl SettingsPanel {
                 self.select(PaneId::Keyboard);
                 return true;
             }
+            // Network & VPN: the "New Proxy" form (has a segmented control).
+            "network-proxy" => {
+                self.shell.open(PaneId::Advanced, Some(advanced::NETWORK));
+                self.shell.drafts.insert("net.form", "proxy".into());
+                self.shell.drafts.insert("net.saves", "0".into());
+                return true;
+            }
             _ => return false,
         };
         self.shell.drafts.insert(draft, String::new());
