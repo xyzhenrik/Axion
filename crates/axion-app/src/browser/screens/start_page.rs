@@ -526,6 +526,7 @@ fn tile(
             }
         })
         .height(t.mini)
+        .shrink(0.0)
         .gap(t.mini_gap)
         .justify(Justify::Center);
         let face = ui

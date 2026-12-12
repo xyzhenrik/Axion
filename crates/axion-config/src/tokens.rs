@@ -1291,7 +1291,7 @@ tokens! {
         /// The tiles: the area they use, one tile's cell, its glass face and the site icon on it.
         sites_width: f32 = 880.0,
         tile_width: f32 = 112.0,
-        tile_height: f32 = 108.0,
+        tile_height: f32 = 128.0,
         tile_gap_x: f32 = 14.0,
         tile_gap_y: f32 = 16.0,
         face: f32 = 72.0,
