@@ -426,7 +426,7 @@ fn progress_fill_is_a_share_of_the_bar() {
 }
 
 /// Renders a switch that is on and a slider on the GPU and measures them in the pixels: the
-/// accent track is 63 x 30 pt.
+/// accent track is 72 x 44 pt (`controls.switch.regular`: most of a 54 pt settings row).
 #[test]
 fn pixels_of_an_on_switch() {
     use axion_compositor::headless::HeadlessGpu;
@@ -447,7 +447,7 @@ fn pixels_of_an_on_switch() {
     let mut on = true;
     let mut level = 1.0;
     for frame in 0..3 {
-        let info = FrameInfo { viewport: [200.0, 100.0], scale: SCALE, time: frame as f32 * DT };
+        let info = FrameInfo { viewport: [200.0, 140.0], scale: SCALE, time: frame as f32 * DT };
         ui.frame(info, |ui| {
             ui.column("page", |ui| {
                 ui.switch("s", &mut on);
@@ -470,20 +470,59 @@ fn pixels_of_an_on_switch() {
         (0..3).all(|c| (f32::from(rgba[i + c]) / 255.0 - accent[c]).abs() < 0.06)
     };
     // Switch: at pt (20, 20); its middle row, left of the knob, is accent from the left edge.
-    let y = ((20.0 + 15.0) * SCALE) as u32;
+    let y = ((20.0 + 22.0) * SCALE) as u32;
     let row: Vec<u32> = (0..w).filter(|&x| is_accent(x, y)).collect();
     let (first, last) = (row[0], *row.last().expect("accent pixels"));
     assert!((first as f32 - 20.0 * SCALE).abs() <= 2.0, "track starts at 20 pt: {first} px");
     // The knob covers the right part: the track's height is measured on a column near the left.
-    // Past the rounded end (radius 15), before the knob.
-    let x = ((20.0 + 16.0) * SCALE) as u32;
-    let below_switch = ((20.0 + 30.0 + 10.0) * SCALE) as u32;
+    // Past the rounded end (radius 22), before the knob.
+    let x = ((20.0 + 23.0) * SCALE) as u32;
+    let below_switch = ((20.0 + 44.0 + 10.0) * SCALE) as u32;
     let col: Vec<u32> = (0..h.min(below_switch)).filter(|&y| is_accent(x, y)).collect();
     let height = col.len() as f32 / SCALE;
-    assert!((height - 30.0).abs() <= 1.5, "track 30 pt high: {height}");
-    // The knob's right edge plus the margin is the track's right edge (63 pt).
+    assert!((height - 44.0).abs() <= 1.5, "track 44 pt high: {height}");
+    // The knob's right edge plus the margin is the track's right edge (72 pt).
     let right = (first..w).rev().find(|&x| is_accent(x, ((20.0 + 1.0) * SCALE) as u32));
     let right = right.map_or(last, |r| r.max(last));
     let width = (right + 1 - first) as f32 / SCALE;
-    assert!((width - 63.0).abs() <= 1.5, "track 63 pt wide: {width}");
+    assert!((width - 72.0).abs() <= 1.5, "track 72 pt wide: {width}");
+}
+
+/// A held switch at the end of its travel, in a settings row (the form's box clips its rows):
+/// the grown lens reaches past the track and is drawn whole, never cut at the track's end or
+/// the box (the report: the lens cut off at the right).
+#[test]
+fn the_lens_is_not_clipped_at_the_end_of_travel() {
+    let mut ui: Ui<()> = Ui::new(theme(false));
+    let mut on = true;
+    let mut time = 0.0;
+    let mut frame = |ui: &mut Ui<()>, on: &mut bool| {
+        let info = FrameInfo { viewport: [400.0, 200.0], scale: SCALE, time };
+        ui.frame(info, |ui| {
+            ui.inset_form("form", |ui| {
+                ui.form_section("section", |ui| {
+                    ui.form_switch("row", "Title", on);
+                });
+            });
+        });
+        time += DT;
+    };
+    frame(&mut ui, &mut on);
+    frame(&mut ui, &mut on);
+    let path = "form/section/box/row/controls/switch";
+    let track = ui.rect_of(Ui::<()>::key_for(path)).expect("switch");
+    let row = ui.rect_of(Ui::<()>::key_for("form/section/box/row")).expect("row");
+    let knob = ui.rect_of(Ui::<()>::key_for(&format!("{path}/knob"))).expect("knob");
+    assert!(track.h >= 0.75 * row.h, "the switch fills most of the row: {track:?} in {row:?}");
+    ui.push_input(InputEvent::PointerMoved(knob.center()));
+    ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+    for _ in 0..90 {
+        frame(&mut ui, &mut on);
+    }
+    let shapes = &ui.draw_list().layer(Level::CHROME).glass.shapes;
+    assert_eq!(shapes.len(), 1, "the held knob is the lens");
+    let lens = pt(shapes[0].rect);
+    assert_size(lens, knob.w * 1.2, knob.h * 1.2, "the whole grown lens");
+    assert!(lens.right() > track.right(), "the lens reaches past the track's end: {lens:?} {track:?}");
+    assert!(lens.y < track.y && lens.bottom() > track.bottom(), "and past its top and bottom");
 }
