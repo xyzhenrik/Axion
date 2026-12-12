@@ -34,7 +34,9 @@ pub enum Phase {
     Torn,
     /// Off the strip, the window is shown and follows the pointer ([`Platform::Follow`]).
     Following,
-    /// Over another window's strip: letting go re-attaches the tab there.
+    /// Over another window's strip: letting go re-attaches the tab there (the machine is
+    /// ready for it; the browser does not know where other windows' strips are yet).
+    #[allow(dead_code)]
     Merging,
     /// The button went up; the window stays where it is.
     Released,
@@ -71,11 +73,6 @@ impl Tear {
 
     pub fn phase(&self) -> Phase {
         self.phase
-    }
-
-    /// Whether the window process exists (started and not cancelled).
-    pub fn prepared(&self) -> bool {
-        self.prepared
     }
 
     /// A tab drag started on the strip.
@@ -122,6 +119,7 @@ impl Tear {
 
     /// The pointer is over another window's strip (or left it): only a shown window follows,
     /// and only it can be handed back.
+    #[allow(dead_code)]
     pub fn over_strip_of_another_window(&mut self, over: bool) {
         match (self.phase, over) {
             (Phase::Following, true) => self.phase = Phase::Merging,
@@ -156,28 +154,11 @@ impl Tear {
         }
     }
 
-    /// The drag is over and its window was dealt with: ready for the next drag.
-    pub fn finished(&mut self) {
-        self.phase = Phase::Idle;
-        self.prepared = false;
-    }
-
     fn idle(&mut self, cancel: bool) -> Vec<Action> {
         let prepared = std::mem::replace(&mut self.prepared, false);
         self.phase = Phase::Idle;
         if cancel && prepared { vec![Action::Cancel] } else { Vec::new() }
     }
-}
-
-/// Where a window follows the pointer: the source window's top-left (physical px) moved by how
-/// far the pointer went from where the tab was pressed (`start` to `now`, logical px).
-pub fn follow_position(
-    source_origin: (i32, i32),
-    start: glam::Vec2,
-    now: glam::Vec2,
-    scale: f32,
-) -> (i32, i32) {
-    crate::tabdrag::torn_off_origin(source_origin, start, now, scale)
 }
 
 /// Where a following window goes given the pointer's place on the screen (physical px) and the
@@ -207,8 +188,6 @@ mod tests {
         assert_eq!(t.phase(), Phase::Following);
         assert!(t.released().is_empty(), "let go: the window stays where it is");
         assert_eq!(t.phase(), Phase::Released);
-        t.finished();
-        assert_eq!(t.phase(), Phase::Idle);
     }
 
     #[test]
@@ -251,12 +230,10 @@ mod tests {
     fn without_prewarming_the_process_starts_at_the_tear() {
         let mut t = Tear::new(Platform::Follow, false);
         assert!(t.drag_started().is_empty());
-        assert!(!t.prepared());
         assert!(t.released().is_empty(), "a reorder starts and cancels nothing");
-        t.finished();
+        let mut t = Tear::new(Platform::Follow, false);
         t.drag_started();
         assert_eq!(t.zone(true), [Action::Prepare, Action::Adopt, Action::Go]);
-        assert!(t.prepared());
     }
 
     #[test]
@@ -285,7 +262,7 @@ mod tests {
         let start = Vec2::new(300.0, 70.0);
         // The pointer is dragged 200 pt right and 400 pt down inside the source's coordinates.
         let now = Vec2::new(500.0, 470.0);
-        let origin = follow_position(source, start, now, 2.0);
+        let origin = crate::tabdrag::torn_off_origin(source, start, now, 2.0);
         assert_eq!(origin, (500, 850));
         // The pointer on the screen: the source's origin plus the pointer in it.
         let pointer = (source.0 + (now.x * 2.0) as i32, source.1 + (now.y * 2.0) as i32);

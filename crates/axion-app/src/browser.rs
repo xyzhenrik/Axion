@@ -7760,9 +7760,10 @@ impl Browser {
                         }]);
                     }
                 }
-                // Capture aids: a real mouse press at window position "press:X:Y" (logical px),
-                // and letting go ("release") - with "sweep:" in between they drag (tabs).
-                press if press.starts_with("press:") => {
+                // Capture aids: a mouse press that stays down at window position "pressdown:X:Y"
+                // (logical px), and letting go ("release") - with "sweep:" in between they drag
+                // (tabs). ("press:X:Y" above is a whole click.)
+                press if press.starts_with("pressdown:") => {
                     let n: Vec<f32> = press.split(':').skip(1).filter_map(|v| v.parse().ok()).collect();
                     if let [x, y] = n[..] {
                         self.pointer_moved(Vec2::new(x, y));

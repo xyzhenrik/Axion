@@ -711,7 +711,12 @@ fn tab_widget(
     // in it, is what shows: glass when selected, flat otherwise; hover is the shine on it (`controls.hover_shine`).
     let face_w = (width - 2.0 * t.pill_inset).max(0.0);
     // The selected tab's glass is a widget of its own while it fades in (`selection_pills`).
-    let pill_fading = s.slot.is_some() && at.is_none() && pill_k(ui, tab.view) < PILL_DONE;
+    let in_row = s.slot.is_some() && at.is_none();
+    let k = if in_row { pill_k(ui, tab.view) } else { 1.0 };
+    let pill_fading = in_row && k < PILL_DONE;
+    // Its glass shows under it (fading in, or out on a tab no longer selected): the tab's content
+    // goes on the glass's layer, above it (content of the base layer lies below all glass).
+    let on_glass = in_row && if tab.active { k < PILL_DONE } else { k > PILL_GONE };
     let face_h = (height - 2.0 * t.pill_inset).max(0.0);
     let mut b = ui
         .element(("tab", tab.view.0))
@@ -727,6 +732,9 @@ fn tab_widget(
     if let Some(at) = at {
         // Lifted: it follows the pointer at once; let go, it slides into its slot.
         b = b.at(at).snap_layout();
+    }
+    if on_glass {
+        b = b.layer(Level::CHROME);
     }
     let node = b.node();
     let look = interaction(b.ui(), node);
