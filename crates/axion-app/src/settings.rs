@@ -781,6 +781,12 @@ impl SettingsPanel {
                 self.select(PaneId::Keyboard);
                 return true;
             }
+            // Toolbar: the left side's "Add Item" popover.
+            "toolbar-add" => {
+                self.shell.drafts.insert(toolbar::ADDING, "left".into());
+                self.select(PaneId::Toolbar);
+                return true;
+            }
             "keyboard-swap" => {
                 self.shell.drafts.insert(keyboard::SWAP_SHEET, "new_tab|Ctrl+W".into());
                 self.select(PaneId::Keyboard);

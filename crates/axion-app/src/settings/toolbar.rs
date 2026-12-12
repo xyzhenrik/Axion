@@ -11,6 +11,7 @@ use axion_config::{Toolbar, ToolbarEntry, ToolbarItem, ToolbarZone};
 use axion_i18n::{tr, tr_mark};
 use axion_kit::controls::picker::Hue;
 use axion_kit::{Align, ColorRole, Corner, Icon, Response, TextRole, Ui};
+use axion_ui::taffy::LengthPercentageAuto;
 
 use super::Msg;
 use super::schema::{Ctx, Pane, PaneId, bind, custom, section, switch};
@@ -20,7 +21,7 @@ use crate::toolbar_items::{self, Group};
 const WORDS: &str = "customize toolbar buttons capsule pill symbolleiste anpassen schaltflächen";
 
 /// The draft that holds which side's "Add Item" popover is open (`left`, `right`).
-const ADDING: &str = "toolbar.adding";
+pub const ADDING: &str = "toolbar.adding";
 
 pub fn pane() -> Pane {
     Pane::new(
@@ -163,6 +164,7 @@ fn zone_list(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>, zone: ToolbarZone) {
     let mut edit = None;
     let mut any = false;
     let indent = 2.0 * ui.theme().layout.capsule_gap;
+    let form = ui.theme().theme.controls.form.clone();
     for (i, slot) in slots.iter().enumerate().filter(|(_, s)| s.zone == zone) {
         any = true;
         let info = toolbar_items::info(slot.item);
@@ -174,7 +176,8 @@ fn zone_list(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>, zone: ToolbarZone) {
         } else {
             tr("Standalone button").to_owned()
         };
-        ui.form_row(("slot", i as u64), "", |ui| {
+        // A row like the form's (`form_row` puts everything but its title at the right).
+        let row = ui.row(("slot", i as u64), |ui| {
             // A capsule's later cells are indented under its first.
             if slot.joined {
                 ui.element("indent").width(indent).height(0.0);
@@ -203,6 +206,8 @@ fn zone_list(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>, zone: ToolbarZone) {
                 edit = Some(Edit::Remove(i));
             }
         });
+        let node = row.gap(form.control_gap).padding_x(form.row_padding_x).align(Align::Center).node();
+        ui.style_mut(node).min_size.height = LengthPercentageAuto::length(form.row_height);
     }
     if !any {
         ui.form_row("empty", tr("No items"), |_| {});
