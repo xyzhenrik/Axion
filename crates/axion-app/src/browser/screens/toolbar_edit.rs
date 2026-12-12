@@ -7,8 +7,9 @@
 //! - **The toolbar** shows every configured item (also the ones that show only sometimes, such
 //!   as Downloads), no "»" menu, flexible spaces as placeholders `flexible_space_width` wide;
 //!   the address field is a fixed placeholder in the middle (never dragged or removed). Each
-//!   item wiggles slightly (`controls.toolbar_edit.wiggle_*`; never with Reduce Motion) and has
-//!   a round remove badge at its top left. Clicks select instead of acting.
+//!   entry (each button, each capsule as a whole) has a thin outline that breathes in sync
+//!   (`controls.toolbar_edit.outline_*`; still at mid opacity with Reduce Motion; solid while
+//!   dragged) and each item has a round remove badge at its top left. Clicks select instead of acting.
 //! - **The tray** hangs under the toolbar (floating glass): every item not on the toolbar
 //!   (spaces always), grouped as in Settings' "Add Item", with "Reset to Default" and "Done".
 //!   It scrolls when it is taller than `tray_max_height`; a hint shows when the window is too
@@ -652,8 +653,8 @@ struct CellLook {
     /// The remove badge (the real slot it removes).
     badge: Option<usize>,
     selected: bool,
-    /// The wiggle's offset of the glyph.
-    wiggle: [f32; 2],
+    /// The breathing outline's colour (None: none, e.g. inside a capsule).
+    pulse: Option<Ink>,
     opacity: f32,
 }
 
@@ -697,16 +698,13 @@ fn edit_cell(
     if look.selected {
         let color = ColorRole::Accent.into();
         b.ui().paint(node, PaintOp::Stroke { color, width: t.outline_width, inset: 0.0 });
+    } else if let Some(color) = look.pulse {
+        b.ui().paint(node, PaintOp::Stroke { color, width: t.pulse_width, inset: 0.0 });
     }
-    let wiggle = look.wiggle;
     let badge = look.badge;
     let b = b.children(|ui| {
         let ink: Ink = if space { ColorRole::SecondaryLabel.into() } else { ColorRole::Label.into() };
         let n = ui.element("glyph").width(glyph).height(glyph).shrink(0.0).node();
-        let st = ui.style_mut(n);
-        st.position = Position::Relative;
-        st.inset.left = LengthPercentageAuto::length(wiggle[0]);
-        st.inset.top = LengthPercentageAuto::length(wiggle[1]);
         ui.paint(n, PaintOp::Icon { icon: info.icon, weight: Weight::Regular, size: glyph, color: ink });
         if let Some(slot) = badge {
             remove_badge(ui, item, slot, &t);
@@ -742,6 +740,11 @@ fn remove_badge(ui: &mut Ui<ScreenMsg>, item: ToolbarItem, slot: usize, t: &Toke
     }
 }
 
+/// The outlines' shared breath, 0-1 (a smooth cosine; 0.5 and still without motion).
+fn breath(moves: bool, now: f32, period: f32) -> f32 {
+    if moves && period > 0.0 { 0.5 - 0.5 * (std::f32::consts::TAU * now / period).cos() } else { 0.5 }
+}
+
 /// The toolbar in edit mode, and the tray under it.
 pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, e: &EditView, window: &WindowView) {
     let Some(slot) = s.slot else { return };
@@ -770,17 +773,20 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, e: &EditView, window: &Win
     let ctx = DragCtx { geo: &geo, slot, tray: tray_rect, prev, current: drag, t: &t, metrics: m };
     let moves = ui.theme().motion.moves();
     let now = ui.time();
-    let wiggles = moves && t.wiggle_amplitude > 0.0 && t.wiggle_period > 0.0;
-    if wiggles {
-        ui.request_wake(now + 1.0 / t.wiggle_rate.max(1.0));
+    // One shared phase for every outline: breathing between the two opacities, still at the
+    // middle with Reduce Motion. Frames come only while edit mode is open (this view runs).
+    let (lo, hi) = (t.outline_opacity_min, t.outline_opacity_max.max(t.outline_opacity_min));
+    let breath = breath(moves, now, t.outline_period);
+    if moves && t.outline_period > 0.0 {
+        ui.request_wake(now + 1.0 / t.outline_rate.max(1.0));
     }
-    let wiggle = |n: usize| {
-        if !wiggles {
-            return [0.0, 0.0];
-        }
-        let phase = std::f32::consts::TAU * now / t.wiggle_period + n as f32 * 1.7;
-        [t.wiggle_amplitude * phase.cos(), t.wiggle_amplitude * phase.sin()]
-    };
+    let outline_base: Ink = Ink::Rgba(if ui.theme().theme.scheme == axion_kit::Scheme::Dark {
+        t.outline_color_dark
+    } else {
+        t.outline_color_light
+    });
+    let outline = outline_base.opacity(lo + (hi - lo) * breath);
+    let outline_solid = outline_base.opacity(hi);
     let selected = e.mode.selected;
     let glyph = ui.theme().theme.controls.toolbar.glyph_size;
     // The field's glyph sits where a button's would.
@@ -809,6 +815,8 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, e: &EditView, window: &Win
                         if u.target {
                             let color = ColorRole::Accent.into();
                             ui.paint(n, PaintOp::Stroke { color, width: t.outline_width, inset: 0.0 });
+                        } else {
+                            ui.paint(n, PaintOp::Stroke { color: outline, width: t.pulse_width, inset: 0.0 });
                         }
                     }
                     Kind::Single | Kind::Space => {}
@@ -820,7 +828,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, e: &EditView, window: &Win
                         glass: (u.kind == Kind::Single).then_some(Level::CHROME),
                         badge: drag.is_none().then_some(real_slot),
                         selected: selected == Some(Selection::Slot(real_slot)),
-                        wiggle: wiggle(real_slot),
+                        pulse: (u.kind != Kind::Pill).then_some(outline),
                         opacity: 1.0,
                     };
                     let key = cell_key(item, real_slot);
@@ -865,7 +873,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, e: &EditView, window: &Win
                     glass: Some(Level::FLOATING),
                     badge: None,
                     selected: false,
-                    wiggle: [0.0; 2],
+                    pulse: Some(outline_solid),
                     opacity,
                 };
                 match &d.source {
@@ -1638,6 +1646,17 @@ mod tests {
 
     /// The edit mode as built: every configured item with a badge, the field placeholder, the
     /// tray with the unused items; no "»".
+    /// The outline breathes smoothly between its ends and stands still with Reduce Motion.
+    #[test]
+    fn the_outline_breathes_and_stands_still_without_motion() {
+        assert!(breath(true, 0.0, 1.8).abs() < 1e-5);
+        assert!((breath(true, 0.9, 1.8) - 1.0).abs() < 1e-5);
+        assert!((breath(true, 1.8, 1.8)).abs() < 1e-5);
+        for now in [0.0, 0.4, 0.9] {
+            assert_eq!(breath(false, now, 1.8), 0.5);
+        }
+    }
+
     #[test]
     fn the_edit_mode_shows_every_item_badges_and_the_tray() {
         let mut h = Harness::new(1200.0, false);
@@ -1651,7 +1670,7 @@ mod tests {
         assert!(h.has("toolbar/content/edit-field"));
         assert!(h.has("tile-copy_link") && h.has("tile-flexible_space"), "the tray offers what is missing");
         assert!(!h.has("tile-print"), "but not what is on the toolbar");
-        // Wiggling keeps frames coming; Reduce Motion: still.
+        // The breathing outline keeps frames coming; Reduce Motion: still.
         assert!(h.ui.next_wake().is_some());
         let mut still = Harness::new(1200.0, true);
         still.frame();
