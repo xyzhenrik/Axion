@@ -52,7 +52,7 @@ pub fn load_config(paths: &ConfigPaths) -> Result<Config, ConfigError> {
 /// Token sections whose unknown keys are dropped with a warning instead of refusing the file:
 /// the old effects and animation settings lived under some of these names, and tokens come and
 /// go while the interface is rebuilt. The next save no longer writes them.
-const TOKEN_SECTIONS: &[&str] = &["glass", "motion", "theme", "controls", "notifications"];
+const TOKEN_SECTIONS: &[&str] = &["glass", "motion", "theme", "controls"];
 
 /// Old `[glass]` switches that live on under `[preferences.accessibility]`.
 const MOVED_TO_ACCESSIBILITY: &[&str] = &["reduce_transparency", "reduce_motion", "increase_contrast"];
@@ -111,7 +111,20 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("ui", "onboarding_max_width"),
     ("ui", "onboarding_max_height"),
     ("ui", "onboarding_dim"),
+    // No notifications, toasts, hint pills or banners: see `REMOVED_TABLES`.
+    ("general", "restart_hint_pill"),
+    ("general", "default_browser_hint"),
+    ("updates", "desktop_notification"),
+    ("updates", "notified_version"),
+    ("network", "notify_changes"),
+    // The translate offer no longer opens by itself: the address field's button is the way in.
+    ("translation", "prompt"),
+    ("translation", "offer_once_per_page"),
 ];
+
+/// Whole tables that no longer exist (dotted paths for nested ones): Axion shows no
+/// notifications of its own, so `[notifications]` and `[toast]` are gone with their tokens.
+const REMOVED_TABLES: &[&str] = &["notifications", "toast", "controls.toast"];
 
 /// Renamed keys, as `(section, old, new)`.
 const RENAMED_KEYS: &[(&str, &str, &str)] = &[("home", "glass_ground", "neutral_ground")];
@@ -138,6 +151,19 @@ fn drop_removed_keys(user: &mut toml::Table) -> Result<(), ConfigError> {
             && table.remove(*key).is_some()
         {
             tracing::warn!("ignoring the removed setting {section}.{key}");
+        }
+    }
+    for path in REMOVED_TABLES {
+        let mut parts: Vec<&str> = path.split('.').collect();
+        let last = parts.pop().unwrap_or_default();
+        let mut table = Some(&mut *user);
+        for part in parts {
+            table = table.and_then(|t| t.get_mut(part)).and_then(toml::Value::as_table_mut);
+        }
+        if let Some(table) = table
+            && table.remove(last).is_some()
+        {
+            tracing::warn!("ignoring the removed settings table {path}");
         }
     }
     for (section, old, new) in RENAMED_KEYS {
@@ -540,7 +566,6 @@ mod tests {
         config.motion.press.bounce = 0.1;
         config.theme.dark.hues.blue = crate::Color::rgb(0x123456);
         config.controls.menu.row_height = 26.0;
-        config.notifications.system = crate::SystemNotifications::Never;
         save_config(&paths, &config).unwrap();
         assert_eq!(load_config(&paths).unwrap(), config);
         std::fs::write(

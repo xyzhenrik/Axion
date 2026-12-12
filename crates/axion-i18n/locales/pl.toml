@@ -28,17 +28,13 @@
 "Clear List" = "Wyczyść listę"
 "Click Again to Clear" = "Kliknij ponownie, aby wyczyścić"
 "Copy Link" = "Kopiuj link"
-"Could not install the extension: {why}" = "Nie udało się zainstalować rozszerzenia: {why}"
 "Developer Tools" = "Narzędzia deweloperskie"
-"Diagnostics copied" = "Skopiowano diagnostykę"
 "Downloads" = "Pobrane"
 "Find on Page" = "Znajdź na stronie"
-"Getting the extension…" = "Pobieranie rozszerzenia…"
 "Later" = "Później"
 "Lock" = "Zablokuj"
 "No results for “{query}”" = "Brak wyników dla “{query}”"
 "Nothing here yet" = "Na razie pusto"
-"Nothing to update right now." = "Brak aktualizacji."
 "On AMD graphics (RADV) this can crash the graphics driver and freeze the screen until it recovers. Pages may also turn black." = "W grafice AMD (RADV) może to spowodować awarię sterownika grafiki i zawieszenie ekranu do czasu jego odzyskania. Strony mogą też zrobić się czarne."
 "Only continue if you know that it works on this computer. It applies after restarting Axion." = "Kontynuuj tylko wtedy, gdy wiesz, że na tym komputerze to działa. Zmiana obowiązuje po ponownym uruchomieniu Axion."
 "Password changed." = "Zmieniono hasło."
@@ -63,18 +59,9 @@
 "“Private Browsing” is locked" = "“Prywatne przeglądanie” jest zablokowane"
 
 # crates/axion-app/src/browser/capture.rs
-"Couldn’t copy the screenshot" = "Nie udało się skopiować zrzutu ekranu"
-"Couldn’t save the PDF" = "Nie udało się zapisać PDF"
-"Couldn’t save the screenshot" = "Nie udało się zapisać zrzutu ekranu"
-"Couldn’t take the screenshot" = "Nie udało się wykonać zrzutu ekranu"
-"PDF saved" = "Zapisano PDF"
 "Save Screenshot" = "Zapisz zrzut ekranu"
 "Save as PDF" = "Zapisz jako PDF"
-"Saving PDF…" = "Zapisywanie PDF…"
 "Screenshot" = "Zrzut ekranu"
-"Screenshot copied" = "Skopiowano zrzut ekranu"
-"Screenshot saved" = "Zapisano zrzut ekranu"
-"This page can’t be printed" = "Tej strony nie można wydrukować"
 
 # crates/axion-app/src/browser/circuit.rs
 "Circuit for {host}" = "Obwód dla {host}"
@@ -82,7 +69,6 @@
 "Exit" = "Wyjście"
 "Guard" = "Strażnik"
 "Middle" = "Środkowy"
-"New Tor circuit for {host}" = "Nowy obwód Tor dla {host}"
 "New Tor identity" = "Nowa tożsamość Tor"
 "No circuit for this site yet. It appears once the page connects." = "Brak obwodu dla tej strony. Pojawi się po połączeniu strony."
 "Onion service" = "Usługa onion"
@@ -92,13 +78,8 @@
 "{country} ({role})" = "{country} ({role})"
 
 # crates/axion-app/src/browser/default_browser.rs
-"Axion is not your default browser" = "Axion nie jest domyślną przeglądarką"
-"Axion is now your default browser" = "Axion jest teraz domyślną przeglądarką"
-"Don’t ask again" = "Nie pytaj ponownie"
-"Make Default" = "Ustaw jako domyślną"
 
 # crates/axion-app/src/browser/ext_popup.rs
-"Relaunch Axion to use this extension." = "Uruchom ponownie Axion, aby używać tego rozszerzenia."
 
 # crates/axion-app/src/browser/import.rs
 "Bookmarks" = "Zakładki"
@@ -108,8 +89,6 @@
 
 # crates/axion-app/src/browser/network.rs
 "Connected via {name}" = "Połączono przez {name}"
-"Connection to {name} is down. Requests are blocked." = "Brak połączenia z {name}. Żądania są blokowane."
-"Connection to {name} is down. Requests go directly." = "Brak połączenia z {name}. Żądania idą bezpośrednio."
 
 # crates/axion-app/src/browser/network_popup.rs
 "Connecting to {name}…" = "Łączenie z {name}…"
@@ -118,10 +97,8 @@
 "Direct" = "Bezpośrednio"
 "Direct connection" = "Połączenie bezpośrednie"
 "Direct for this site" = "Bezpośrednio dla tej strony"
-"Direct for {site}" = "Bezpośrednio dla {site}"
 "Not using {name}" = "Nie używa {name}"
 "Requests are blocked." = "Żądania są blokowane."
-"Using {name} for {site}" = "Używa {name} dla {site}"
 
 # crates/axion-app/src/browser/network_requests.rs
 "That file couldn't be read." = "Nie udało się odczytać tego pliku."
@@ -129,23 +106,12 @@
 "The clipboard holds no text." = "Schowek nie zawiera tekstu."
 
 # crates/axion-app/src/browser/page_context.rs
-"Address copied" = "Skopiowano adres"
-"Couldn’t copy the image" = "Nie udało się skopiować obrazu"
-"Downloading…" = "Pobieranie…"
-"Image copied" = "Skopiowano obraz"
-"Link copied" = "Skopiowano link"
-"No video to add" = "Brak wideo do dodania"
-"Private tabs are locked" = "Karty prywatne są zablokowane"
 
 # crates/axion-app/src/browser/playlist.rs
-"Added to Playlist" = "Dodano do playlisty"
-"Already downloaded" = "Już pobrano"
-"Already in your Playlist" = "Już jest na Twojej playliście"
 "Audio only" = "Tylko dźwięk"
 "Couldn’t find a video on this page." = "Nie znaleziono wideo na tej stronie."
 "Couldn’t open this video." = "Nie udało się otworzyć tego wideo."
 "Couldn’t open this video’s page." = "Nie udało się otworzyć strony tego wideo."
-"Couldn’t save to the Playlist" = "Nie udało się zapisać na playliście"
 "Download failed" = "Pobieranie nie powiodło się"
 "Downloading" = "Pobieranie"
 "Downloading {percent} %" = "Pobieranie {percent} %"
@@ -156,23 +122,16 @@
 "Off" = "Wył."
 "Open Page" = "Otwórz stronę"
 "Play" = "Odtwórz"
-"Playlist is full ({count} videos)" = "Playlista jest pełna ({count} wideo)"
-"Private tabs can’t add to the Playlist" = "Karty prywatne nie mogą dodawać do playlisty"
 "Remove" = "Usuń"
 "Remove Download" = "Usuń pobrany plik"
-"Removed from Playlist" = "Usunięto z playlisty"
-"Shields blocked this download" = "Shields zablokowało to pobieranie"
 "Shields blocked this download." = "Shields zablokowało to pobieranie."
 "Show in Folder" = "Pokaż w folderze"
 "This video has no address to play from." = "To wideo nie ma adresu do odtworzenia."
 "Watched" = "Obejrzane"
 
 # crates/axion-app/src/browser/reading.rs
-"Couldn’t tell which language this page is in" = "Nie udało się ustalić języka tej strony"
 "No translation server is set up. Set translation.endpoint_url in the settings file." = "Nie skonfigurowano serwera tłumaczeń. Ustaw translation.endpoint_url w pliku ustawień."
 "This language isn’t available." = "Ten język jest niedostępny."
-"This page has no article to show in Reader View" = "Ta strona nie ma artykułu do pokazania w widoku czytnika"
-"Won’t offer to translate this site" = "Nie proponuj tłumaczenia tej strony"
 
 # crates/axion-app/src/chrome.rs
 "Back" = "Wstecz"
@@ -643,7 +602,6 @@
 "Playback Speed" = "Prędkość odtwarzania"
 
 # crates/axion-app/src/playlist.rs
-"Can’t be downloaded - it can only be streamed" = "Nie można pobrać - można tylko oglądać strumieniowo"
 "Custom Order" = "Własna kolejność"
 "DASH streams can only be watched online for now." = "Strumienie DASH można na razie oglądać tylko online."
 "Download" = "Pobierz"
@@ -794,7 +752,6 @@
 "Show bookmarks" = "Pokaż zakładki"
 "Show history" = "Pokaż historię"
 "Standard" = "Standardowe"
-"Suggest making Axion the default browser" = "Proponuj ustawienie Axion jako domyślnej przeglądarki"
 "Tab overview" = "Przegląd kart"
 "Toggle fullscreen" = "Przełącz pełny ekran"
 "Toggle network connection" = "Przełącz połączenie sieciowe"
@@ -986,11 +943,8 @@
 "Secure Notes" = "Bezpieczne notatki"
 
 # crates/axion-app/src/browser/network.rs
-"The connection's secrets couldn't be stored. They work until Axion quits." = "Nie udało się zapisać danych uwierzytelniających połączenia. Działają do zamknięcia Axion."
 
 # crates/axion-app/src/browser/network_popup.rs
-"Session route off" = "Trasa sesji wyłączona"
-"Using {name} for this session" = "Używa {name} w tej sesji"
 
 # crates/axion-app/src/context_registry.rs
 "Add Page to Playlist" = "Dodaj stronę do playlisty"
@@ -1047,8 +1001,6 @@
 "Minimize window" = "Minimalizuj okno"
 
 # crates/axion-app/src/browser/restart.rs
-"Restart Axion to apply this change" = "Uruchom Axion ponownie, aby zastosować tę zmianę"
-"Your tabs come back after the restart." = "Twoje karty wrócą po ponownym uruchomieniu."
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "Usunąć wpisy historii: {count}?"
@@ -1086,7 +1038,6 @@
 "This connection is not encrypted: your login can be read by others." = ""
 "This page says" = ""
 "This site doesn't support HTTPS" = ""
-"This site has no HTTPS: opened over HTTP" = ""
 "User Name" = ""
 "{host} asks for a certificate" = ""
 "{host} can only be loaded without encryption. Anything you send to it, passwords included, can be read by others on the network." = ""
@@ -1153,9 +1104,6 @@
 "Add a page" = ""
 
 # crates/axion-app/src/browser/internal_pages.rs
-"Not available in private browsing." = ""
-"That address is already bookmarked." = ""
-"That is not a valid web address." = ""
 
 # crates/axion-app/src/internal/about.rs
 "A web browser built on Chromium." = "Przeglądarka internetowa oparta na Chromium."

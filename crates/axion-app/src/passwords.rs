@@ -1,5 +1,6 @@
-//! Passwords: the vault (owned here for the whole session), and the small prompt under the
-//! address bar that offers to fill a saved login or to save a new one. The window that
+//! Passwords: the vault (owned here for the whole session), and the state of the prompt under
+//! the address bar that offers to fill a saved login or to save a new one (the kit draws it:
+//! `browser/screens/passwords_prompt.rs`). The window that
 //! manages the vault is [`crate::passwords_window`]; it reads and edits the vault through
 //! [`Passwords::vault`] and the methods below.
 //!
@@ -10,40 +11,15 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axion_compositor::{Icon, Rect as Frame};
-use axion_config::{Color, Config};
+use axion_config::Config;
 use axion_engine::ViewId;
 use axion_i18n::{tr, tr_fmt, tr_mark, tr_n};
-use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, UiEvent, Widget};
 use axion_vault::autofill::{PageEvent, Submission, Targets};
 use axion_vault::formparse::FormKind;
 use axion_vault::submission::{self, Candidate, Plan, Signals, Stored, Verdict};
 use axion_vault::{DeviceKey, ItemData, Kind, Login, Vault, VaultError, site};
 use zeroize::Zeroizing;
 
-use crate::popover::Popover;
-
-/// Clear of the chrome's ranges (its other-group tab rows start at 12 000 and its panel
-/// buttons at 13 000, which this range used to swallow).
-const BASE: u32 = 20_000;
-const PROMPT_CLOSE: ActionId = ActionId(BASE + 1000);
-const PROMPT_SAVE: ActionId = ActionId(BASE + 1001);
-const PROMPT_UNLOCK: ActionId = ActionId(BASE + 1002);
-const PROMPT_FILL_BASE: u32 = BASE + 1010;
-const LAST: u32 = BASE + 1100;
-
-const PROMPT_WIDTH: f32 = 320.0;
-const PROMPT_RADIUS: f32 = 22.0;
-const PROMPT_GAP: f32 = 10.0;
-const PROMPT_PADDING: f32 = 10.0;
-const PROMPT_GAP_ROWS: f32 = 8.0;
-const PROMPT_MARGIN: f32 = 8.0;
-/// Fixed row heights, so the prompt's size is known before layout.
-const PROMPT_HEADER: f32 = 44.0;
-const PROMPT_ROW: f32 = 46.0;
-const PROMPT_LINE: f32 = 44.0;
-const PROMPT_ERROR: f32 = 18.0;
 /// Most logins the fill prompt lists.
 const PROMPT_LOGINS: usize = 3;
 /// Vault secrets with this prefix belong to network connections (the rest of the name is the
@@ -55,7 +31,6 @@ pub const MIN_MASTER_LENGTH: usize = 8;
 /// The password capture aids give throwaway test accounts.
 pub const TEST_PASSWORD: &str = "test-only-pass";
 pub const HIDDEN: &str = "••••••••••";
-const ERROR: Color = Color::rgb(0xD0362B);
 
 pub const LOGIN_FIELDS: &[(&str, bool)] = &[
     (tr_mark("Website"), false),
@@ -126,8 +101,6 @@ pub fn field(data: &ItemData, i: usize) -> &str {
 /// What the browser has to do after an event.
 pub enum Outcome {
     Nothing,
-    /// Events of focusing a field, for the browser to handle.
-    Events(Vec<UiEvent>),
     /// Run this script in the view's top frame (fills a login the user picked).
     Fill {
         view: ViewId,
@@ -167,18 +140,66 @@ enum PromptState {
     Save(PendingSave),
 }
 
-/// The prompt that opens below the address field (see [`Popover`]).
+/// What the prompt shows, for the kit.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PromptView {
+    /// The saved logins of the site: their user names.
+    Fill {
+        host: String,
+        users: Vec<String>,
+    },
+    Unlock {
+        host: String,
+        error: Option<String>,
+        revealed: bool,
+    },
+    Save {
+        host: String,
+        username: String,
+        update: bool,
+        unlocked: bool,
+    },
+}
+
+/// What a click in the prompt asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptAction {
+    /// The close button, Esc, "Not Now".
+    Close,
+    Save,
+    Unlock,
+    /// The login at this row.
+    Fill(usize),
+}
+
+/// The prompt that opens below the address field, as the kit shows it (the state machine is
+/// [`PromptState`]; the rest is what its unlock field needs).
+#[derive(Default)]
 struct Prompt {
-    popover: Popover,
-    root: NodeId,
     state: Option<PromptState>,
-    /// The master password field and its error line (unlock prompt only).
-    field: Option<NodeId>,
-    error: Option<NodeId>,
-    /// The content's height (fixed rows, so its target is known before layout).
-    height: f32,
-    /// The address field it opens below (logical px), as of the last frame.
-    address: Frame,
+    /// What is typed in the unlock prompt's password field.
+    password: Zeroizing<String>,
+    /// The unlock prompt's last error.
+    error: Option<String>,
+    /// The unlock prompt shows what is typed.
+    revealed: bool,
+    /// The unlock field has yet to take the keyboard (the prompt just came up).
+    focus: bool,
+}
+
+impl Prompt {
+    fn hide(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Shows `state` (the unlock field starts empty, hidden and focused).
+    fn show(&mut self, state: PromptState) {
+        *self = Self {
+            focus: matches!(state, PromptState::Unlock { .. }),
+            state: Some(state),
+            ..Self::default()
+        };
+    }
 }
 
 /// The vault and the autofill prompt.
@@ -292,128 +313,10 @@ impl Declines {
     }
 }
 
-fn padding(h: f32, v: f32) -> Rect<LengthPercentage> {
-    Rect { left: length(h), right: length(h), top: length(v), bottom: length(v) }
-}
-
-fn row(gap: f32) -> Style {
-    Style {
-        flex_direction: FlexDirection::Row,
-        align_items: AlignItems::CENTER,
-        gap: Size { width: length(gap), height: length(0.0) },
-        ..Default::default()
-    }
-}
-
-fn column(gap: f32) -> Style {
-    Style {
-        flex_direction: FlexDirection::Column,
-        gap: Size { width: length(0.0), height: length(gap) },
-        ..Default::default()
-    }
-}
-
-/// A row of fixed height.
-fn fixed(height: f32, padding: Rect<LengthPercentage>, gap: f32) -> Style {
-    Style { size: Size { width: auto(), height: length(height) }, flex_shrink: 0.0, padding, ..row(gap) }
-}
-
-fn grow() -> Style {
-    Style {
-        flex_grow: 1.0,
-        flex_shrink: 1.0,
-        min_size: Size { width: length(0.0), height: auto() },
-        ..Default::default()
-    }
-}
-
-fn painted(ui: &mut Ui, parent: NodeId, text: &str, style: TextStyle, paint: Paint) -> NodeId {
-    let label = ui.add_label(parent, text, style, Style::default());
-    if let Some(w) = ui.widget_mut(label) {
-        w.set_paint(paint);
-    }
-    label
-}
-
-fn secondary(ui: &mut Ui, parent: NodeId, text: &str, style: TextStyle) -> NodeId {
-    let label = painted(ui, parent, text, style, Paint::Secondary);
-    ui.set_label_lines(label, 3);
-    label
-}
-
-fn capsule_button(ui: &mut Ui, parent: NodeId, action: ActionId, text: &str, primary: bool) -> NodeId {
-    let background = if primary {
-        Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
-    } else {
-        Background::Surface(SurfaceLevel::Thin)
-    };
-    let button = ui.add(
-        parent,
-        Widget::container().with_action(action).with_radius(CAPSULE).with_background(background),
-        Style {
-            flex_grow: 1.0,
-            size: Size { width: auto(), height: length(40.0) },
-            padding: padding(22.0, 0.0),
-            justify_content: JustifyContent::CENTER,
-            align_items: AlignItems::CENTER,
-            ..Default::default()
-        },
-    );
-    let paint = if primary { Paint::OnAccent } else { Paint::Label };
-    painted(ui, button, text, TextStyle::BodyEmphasis, paint)
-}
-
-/// A round icon button.
-fn icon_button(ui: &mut Ui, parent: NodeId, action: ActionId, icon: Icon, size: f32) -> NodeId {
-    let button = ui.add(
-        parent,
-        Widget::container()
-            .with_action(action)
-            .with_radius(CAPSULE)
-            .with_background(Background::Surface(SurfaceLevel::Thin)),
-        Style {
-            size: Size { width: length(size), height: length(size) },
-            flex_shrink: 0.0,
-            justify_content: JustifyContent::CENTER,
-            ..row(0.0)
-        },
-    );
-    ui.add(button, Widget::icon(icon, size * 0.5).with_paint(Paint::Accent), Style::default())
-}
-
-/// A grey rounded box holding a text field; returns the field.
-/// Makes a field of `field_box` a password field with the shared eye.
-fn add_eye(ui: &mut Ui, field: NodeId) {
-    if let Some(boxed) = ui.parent(field) {
-        crate::eye::add(ui, boxed, field);
-    }
-}
-
-fn field_box(ui: &mut Ui, parent: NodeId, placeholder: &str, layout: Style) -> NodeId {
-    let boxed = ui.add(
-        parent,
-        Widget::container().with_background(Background::Fill(Paint::Label, 0.07)).with_radius(12.0),
-        Style {
-            size: Size { width: auto(), height: length(38.0) },
-            padding: padding(12.0, 0.0),
-            flex_direction: FlexDirection::Row,
-            align_items: AlignItems::CENTER,
-            ..layout
-        },
-    );
-    ui.add_text_field(
-        boxed,
-        placeholder,
-        TextStyle::Body,
-        Style { flex_grow: 1.0, size: Size { width: auto(), height: length(22.0) }, ..Default::default() },
-    )
-}
-
 impl Passwords {
-    /// Builds the prompt and opens the vault at `path` (locked), bound to this device's key.
+    /// Opens the vault at `path` (locked), bound to this device's key.
     /// The vault's master password is the password of the account named `account`.
-    /// The prompt lives in `bar` (the toolbar), below the address field.
-    pub fn build(ui: &mut Ui, bar: NodeId, path: &Path, device: Arc<dyn DeviceKey>, account: &str) -> Self {
+    pub fn new(path: &Path, device: Arc<dyn DeviceKey>, account: &str) -> Self {
         let vault =
             Vault::open(path, device).inspect_err(|e| tracing::error!("passwords unavailable: {e}")).ok();
         // Sign-in forms are checked against the vault's site index with the device key: have
@@ -421,12 +324,11 @@ impl Passwords {
         if let Some(vault) = vault.as_ref().filter(|v| v.is_set_up()) {
             vault.load_device_key_in_background();
         }
-        let prompt = Prompt::build(ui, bar);
         Self {
             vault,
             copied: None,
             pending: None,
-            prompt,
+            prompt: Prompt::default(),
             unlock_dismissed: HashSet::new(),
             account: account.to_owned(),
             step_user: None,
@@ -512,12 +414,12 @@ impl Passwords {
 
     /// Unlocks with the account password (the Passwords panel, the private tabs' lock
     /// screen): a waiting unlock prompt and a pending save carry on as if unlocked there.
-    pub fn unlock_with(&mut self, ui: &mut Ui, config: &Config, password: &str) -> Result<(), VaultError> {
+    pub fn unlock_with(&mut self, config: &Config, password: &str) -> Result<(), VaultError> {
         self.sync_related(config);
         let vault = self.vault.as_mut().ok_or(VaultError::NotSetUp)?;
         vault.unlock(password)?;
         tracing::info!("account unlocked");
-        self.after_unlock(ui, config);
+        self.after_unlock(config);
         Ok(())
     }
 
@@ -528,59 +430,32 @@ impl Passwords {
     }
 
     /// Creates the account password (sets up the vault, which leaves it unlocked).
-    pub fn set_up_password(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        password: &str,
-    ) -> Result<(), VaultError> {
+    pub fn set_up_password(&mut self, config: &Config, password: &str) -> Result<(), VaultError> {
         let vault = self.vault.as_mut().ok_or(VaultError::NotSetUp)?;
         vault.setup(password)?;
         tracing::info!("account password set");
-        self.after_unlock(ui, config);
+        self.after_unlock(config);
         Ok(())
     }
 
     /// Changes the account password: the vault is re-encrypted with it (and left unlocked).
-    pub fn change_password(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        old: &str,
-        new: &str,
-    ) -> Result<(), VaultError> {
+    pub fn change_password(&mut self, config: &Config, old: &str, new: &str) -> Result<(), VaultError> {
         let vault = self.vault.as_mut().ok_or(VaultError::NotSetUp)?;
         vault.change_password(old, new)?;
         tracing::info!("account password changed");
-        self.after_unlock(ui, config);
+        self.after_unlock(config);
         Ok(())
     }
 
-    fn after_unlock(&mut self, ui: &mut Ui, config: &Config) {
+    fn after_unlock(&mut self, config: &Config) {
         if let Some(pending) = self.pending.take() {
             self.save_login(pending);
         }
         if let Some(PromptState::Unlock { view, url }) = &self.prompt.state {
             let (view, url) = (*view, url.clone());
-            if !self.show_fill(ui, config, view, &url) {
+            if !self.show_fill(config, view, &url) {
                 self.prompt.hide();
             }
-        }
-    }
-
-    /// Whether a click with `action` belongs to the passwords UI.
-    pub fn owns_action(action: ActionId) -> bool {
-        (BASE..LAST).contains(&action.0)
-    }
-
-    /// Whether this event belongs to the passwords UI.
-    pub fn wants(&self, event: &UiEvent) -> bool {
-        match event {
-            UiEvent::Clicked { action, .. } => Self::owns_action(*action),
-            UiEvent::Submitted { node, .. } | UiEvent::ValueChanged { node, .. } => {
-                self.prompt.field == Some(*node)
-            }
-            _ => false,
         }
     }
 
@@ -607,24 +482,69 @@ impl Passwords {
             .then(|| (Instant::now() + Duration::from_secs_f32(after), Zeroizing::new(text.to_owned())));
     }
 
-    /// A click or Enter in the prompt (see [`Self::wants`]).
-    pub fn event(&mut self, ui: &mut Ui, config: &Config, event: UiEvent) -> Outcome {
+    /// The prompt as the kit shows it (`None`: closed).
+    pub fn prompt_view(&self) -> Option<PromptView> {
+        let vault = self.vault.as_ref();
+        Some(match self.prompt.state.as_ref()? {
+            PromptState::Fill { url, ids, .. } => PromptView::Fill {
+                host: site::display_host(url),
+                users: ids
+                    .iter()
+                    .filter_map(|id| match &vault?.get(id)?.data {
+                        ItemData::Login(l) => Some(l.username.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+            },
+            PromptState::Unlock { url, .. } => PromptView::Unlock {
+                host: site::display_host(url),
+                error: self.prompt.error.clone(),
+                revealed: self.prompt.revealed,
+            },
+            PromptState::Save(pending) => PromptView::Save {
+                host: site::display_host(&pending.url),
+                username: pending.username.clone(),
+                update: pending.update.is_some(),
+                unlocked: self.is_unlocked(),
+            },
+        })
+    }
+
+    /// What is typed in the unlock prompt's field.
+    pub fn prompt_password(&self) -> &str {
+        &self.prompt.password
+    }
+
+    /// The kit's field was edited.
+    pub fn set_prompt_password(&mut self, text: &str) {
+        if *self.prompt.password != *text {
+            self.prompt.password = Zeroizing::new(text.to_owned());
+        }
+    }
+
+    /// Whether the unlock field has yet to take the keyboard.
+    pub fn prompt_wants_focus(&self) -> bool {
+        self.prompt.focus
+    }
+
+    /// The unlock field took the keyboard.
+    pub fn prompt_focused(&mut self) {
+        self.prompt.focus = false;
+    }
+
+    /// The unlock prompt's eye: shows or hides what is typed.
+    pub fn toggle_prompt_reveal(&mut self) {
+        self.prompt.revealed = !self.prompt.revealed;
+    }
+
+    /// A button, row or key of the prompt.
+    pub fn prompt_action(&mut self, config: &Config, action: PromptAction) -> Outcome {
         self.sync_related(config);
         if let Some(vault) = &mut self.vault {
             vault.touch();
         }
-        match event {
-            UiEvent::Submitted { node, .. } if self.prompt.field == Some(node) => {
-                self.unlock_from_prompt(ui, config)
-            }
-            UiEvent::Clicked { action, .. } => self.click(ui, config, action),
-            _ => Outcome::Nothing,
-        }
-    }
-
-    fn click(&mut self, ui: &mut Ui, config: &Config, action: ActionId) -> Outcome {
         match action {
-            PROMPT_CLOSE => {
+            PromptAction::Close => {
                 match &self.prompt.state {
                     Some(PromptState::Unlock { url, .. }) => {
                         self.unlock_dismissed.insert(site::display_host(url));
@@ -642,8 +562,8 @@ impl Passwords {
                 }
                 self.prompt.hide();
             }
-            PROMPT_UNLOCK => return self.unlock_from_prompt(ui, config),
-            PROMPT_SAVE => {
+            PromptAction::Unlock => return self.unlock_from_prompt(config),
+            PromptAction::Save => {
                 if let Some(PromptState::Save(pending)) = self.prompt.state.take() {
                     self.prompt.hide();
                     if self.is_unlocked() {
@@ -655,10 +575,8 @@ impl Passwords {
                     }
                 }
             }
-            ActionId(n) if (PROMPT_FILL_BASE..PROMPT_FILL_BASE + PROMPT_LOGINS as u32).contains(&n) => {
-                return self.fill((n - PROMPT_FILL_BASE) as usize);
-            }
-            _ => {}
+            PromptAction::Fill(i) if i < PROMPT_LOGINS => return self.fill(i),
+            PromptAction::Fill(_) => {}
         }
         Outcome::Nothing
     }
@@ -756,7 +674,7 @@ impl Passwords {
 
     /// The autofill script in the active tab's top frame reported something. `url` is the
     /// tab's own address (never one the page claims).
-    pub fn page_event(&mut self, ui: &mut Ui, config: &Config, view: ViewId, url: &str, event: PageEvent) {
+    pub fn page_event(&mut self, config: &Config, view: ViewId, url: &str, event: PageEvent) {
         self.sync_related(config);
         match event {
             PageEvent::Form { targets, fillable } => {
@@ -765,7 +683,7 @@ impl Passwords {
                 form.step = Some(Step::Password);
                 self.form_visible(view, config);
                 if fillable {
-                    self.offer_fill(ui, config, view, url, Step::Password, false);
+                    self.offer_fill(config, view, url, Step::Password, false);
                 }
             }
             PageEvent::IdentifierForm { targets } => {
@@ -773,7 +691,7 @@ impl Passwords {
                 form.targets = targets;
                 form.step = Some(Step::Identifier);
                 self.form_visible(view, config);
-                self.offer_fill(ui, config, view, url, Step::Identifier, false);
+                self.offer_fill(config, view, url, Step::Identifier, false);
             }
             PageEvent::NoForm => {
                 self.form_state(view, url).step = None;
@@ -798,7 +716,7 @@ impl Passwords {
                 if let Some(step) = form.step
                     && (form.targets.password == Some(index) || form.targets.username == Some(index))
                 {
-                    self.offer_fill(ui, config, view, url, step, true);
+                    self.offer_fill(config, view, url, step, true);
                 }
             }
             PageEvent::Typing { index } => {
@@ -835,7 +753,6 @@ impl Passwords {
                 }
             }
         }
-        let _ = ui;
     }
 
     /// A sign-in form is on screen: after a submit and a navigation, the page we landed on
@@ -857,15 +774,7 @@ impl Passwords {
 
     /// The fill (or unlock) offer for a sign-in form. `explicit`: the user focused a field of
     /// it (otherwise the form was just detected, and is offered once per page and step).
-    fn offer_fill(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        view: ViewId,
-        url: &str,
-        step: Step,
-        explicit: bool,
-    ) {
+    fn offer_fill(&mut self, config: &Config, view: ViewId, url: &str, step: Step, explicit: bool) {
         let form = self.form_state(view, url);
         if form.dismissed.contains(&step) || (!explicit && form.offered.contains(&step)) {
             return;
@@ -893,14 +802,13 @@ impl Passwords {
                 && vault.site_known(url) != Some(false)
                 && !self.unlock_dismissed.contains(&site::display_host(url))
             {
-                self.prompt.state = Some(PromptState::Unlock { view, url: url.to_owned() });
-                self.build_prompt(ui);
+                self.prompt.show(PromptState::Unlock { view, url: url.to_owned() });
                 true
             } else {
                 false
             }
         } else {
-            self.show_fill(ui, config, view, url)
+            self.show_fill(config, view, url)
         };
         if shown {
             self.form_state(view, url).offered.insert(step);
@@ -953,7 +861,7 @@ impl Passwords {
 
     /// Per frame: a submit whose page showed the login worked is offered; one that failed (or
     /// showed nothing) is forgotten, so a wrong password is never saved or offered as a change.
-    fn settle(&mut self, ui: &mut Ui, config: &Config) {
+    fn settle(&mut self, config: &Config) {
         let Some(p) = &self.provisional else { return };
         let window = Duration::from_secs_f32(config.passwords.login_check_seconds.max(0.0));
         match submission::judge(p.kind, &p.signals, p.at.elapsed(), window) {
@@ -964,13 +872,13 @@ impl Passwords {
             }
             Verdict::Success => {
                 let Some(p) = self.provisional.take() else { return };
-                self.offer_save(ui, config, p);
+                self.offer_save(config, p);
             }
         }
     }
 
     /// The login worked: "Save password?" or "Change Password?" (or nothing, if it is saved).
-    fn offer_save(&mut self, ui: &mut Ui, config: &Config, p: Provisional) {
+    fn offer_save(&mut self, config: &Config, p: Provisional) {
         if matches!(self.prompt.state, Some(PromptState::Save(_))) {
             return;
         }
@@ -1014,12 +922,11 @@ impl Passwords {
             _ => p.username.clone(),
         };
         let pending = PendingSave { url: p.url.clone(), username, password: p.password.clone(), update };
-        self.prompt.state = Some(PromptState::Save(pending));
-        self.build_prompt(ui);
+        self.prompt.show(PromptState::Save(pending));
     }
 
     /// Offers the logins saved for `url`. Returns false when there are none.
-    fn show_fill(&mut self, ui: &mut Ui, config: &Config, view: ViewId, url: &str) -> bool {
+    fn show_fill(&mut self, config: &Config, view: ViewId, url: &str) -> bool {
         let ids: Vec<String> = match &self.vault {
             Some(vault) if vault.is_unlocked() => {
                 let logins = vault.logins_for(url);
@@ -1044,132 +951,37 @@ impl Passwords {
         if ids.is_empty() {
             return false;
         }
-        self.prompt.state = Some(PromptState::Fill { view, url: url.to_owned(), ids });
-        self.build_prompt(ui);
+        self.prompt.show(PromptState::Fill { view, url: url.to_owned(), ids });
         true
     }
 
     /// The unlock prompt's password was entered: unlock, then offer this site's logins.
-    fn unlock_from_prompt(&mut self, ui: &mut Ui, config: &Config) -> Outcome {
-        let (Some(PromptState::Unlock { view, url }), Some(field)) = (&self.prompt.state, self.prompt.field)
-        else {
+    fn unlock_from_prompt(&mut self, config: &Config) -> Outcome {
+        let Some(PromptState::Unlock { view, url }) = &self.prompt.state else {
             return Outcome::Nothing;
         };
         let (view, url) = (*view, url.clone());
         let Some(vault) = &mut self.vault else { return Outcome::Nothing };
-        let password = Zeroizing::new(ui.field_text(field).unwrap_or_default().to_owned());
-        ui.set_field_text(field, "");
+        let password = std::mem::take(&mut self.prompt.password);
         match vault.unlock(&password) {
             Ok(()) => {
                 tracing::info!("passwords unlocked");
                 if let Some(pending) = self.pending.take() {
                     self.save_login(pending);
                 }
-                if !self.show_fill(ui, config, view, &url) {
+                if !self.show_fill(config, view, &url) {
                     self.prompt.hide();
                 }
-                Outcome::Nothing
             }
             Err(e) => {
                 if !matches!(e, VaultError::WrongPassword) {
                     tracing::error!("unlocking passwords failed: {e}");
                 }
-                self.prompt.set_error(ui, Some(&describe(&e)));
-                Outcome::Events(ui.focus(field))
+                self.prompt.error = Some(describe(&e));
+                self.prompt.focus = true;
             }
         }
-    }
-
-    fn build_prompt(&mut self, ui: &mut Ui) {
-        let root = self.prompt.root;
-        ui.clear_children(root);
-        self.prompt.field = None;
-        self.prompt.error = None;
-        let header = ui.add(root, Widget::container(), fixed(PROMPT_HEADER, padding(6.0, 0.0), 10.0));
-        let mut height = PROMPT_HEADER;
-        ui.add(header, Widget::icon(Icon::Key, 20.0).with_paint(Paint::Accent), Style::default());
-        let titles = ui.add(header, Widget::container(), Style { ..column(0.0) });
-        let mut style = ui.style(titles);
-        style.flex_grow = 1.0;
-        style.min_size = Size { width: length(0.0), height: auto() };
-        ui.set_style(titles, style);
-        match &self.prompt.state {
-            Some(PromptState::Fill { url, ids, .. }) => {
-                ui.add_label(titles, tr("Fill with Axion"), TextStyle::BodyEmphasis, Style::default());
-                secondary(ui, titles, &site::display_host(url), TextStyle::Footnote);
-                icon_button(ui, header, PROMPT_CLOSE, Icon::Close, 28.0);
-                for (i, id) in ids.iter().enumerate() {
-                    let Some(ItemData::Login(login)) =
-                        self.vault.as_ref().and_then(|v| v.get(id)).map(|i| &i.data)
-                    else {
-                        continue;
-                    };
-                    // Rows directly on the; the hovered one gets a capsule highlight.
-                    let row_node = ui.add(
-                        root,
-                        Widget::container()
-                            .with_action(ActionId(PROMPT_FILL_BASE + i as u32))
-                            .with_radius(CAPSULE),
-                        fixed(PROMPT_ROW, padding(12.0, 0.0), 10.0),
-                    );
-                    height += PROMPT_GAP_ROWS + PROMPT_ROW;
-                    ui.add(
-                        row_node,
-                        Widget::icon(Icon::Key, 16.0).with_paint(Paint::Secondary),
-                        Style::default(),
-                    );
-                    let name =
-                        if login.username.is_empty() { tr("No user name") } else { login.username.as_str() };
-                    ui.add_label(row_node, name, TextStyle::Body, grow());
-                    secondary(ui, row_node, HIDDEN, TextStyle::Footnote);
-                }
-            }
-            Some(PromptState::Unlock { url, .. }) => {
-                ui.add_label(titles, tr("Unlock to fill"), TextStyle::BodyEmphasis, Style::default());
-                secondary(ui, titles, &site::display_host(url), TextStyle::Footnote);
-                icon_button(ui, header, PROMPT_CLOSE, Icon::Close, 28.0);
-                let line = ui.add(root, Widget::container(), fixed(PROMPT_LINE, padding(2.0, 0.0), 8.0));
-                height += PROMPT_GAP_ROWS + PROMPT_LINE;
-                let field = field_box(ui, line, tr("Account password"), Style { flex_grow: 1.0, ..row(0.0) });
-                add_eye(ui, field);
-                // The field takes the room; the button keeps its natural width.
-                let label = capsule_button(ui, line, PROMPT_UNLOCK, tr("Unlock"), true);
-                if let Some(button) = ui.parent(label) {
-                    let mut style = ui.style(button);
-                    style.flex_grow = 0.0;
-                    ui.set_style(button, style);
-                }
-                let error = painted(ui, root, "", TextStyle::Footnote, Paint::Fixed(ERROR));
-                ui.set_style(error, fixed(PROMPT_ERROR, padding(6.0, 0.0), 0.0));
-                ui.set_visible(error, false);
-                self.prompt.field = Some(field);
-                self.prompt.error = Some(error);
-            }
-            Some(PromptState::Save(pending)) => {
-                let update = pending.update.is_some();
-                let title = if update { tr("Change Password?") } else { tr("Save password?") };
-                ui.add_label(titles, title, TextStyle::BodyEmphasis, Style::default());
-                let host = site::display_host(&pending.url);
-                let who = if pending.username.is_empty() {
-                    host
-                } else {
-                    format!("{} · {host}", pending.username)
-                };
-                secondary(ui, titles, &who, TextStyle::Footnote);
-                let buttons = ui.add(root, Widget::container(), fixed(PROMPT_LINE, padding(2.0, 0.0), 8.0));
-                height += PROMPT_GAP_ROWS + PROMPT_LINE;
-                capsule_button(ui, buttons, PROMPT_CLOSE, tr("Not Now"), false);
-                let save = if self.is_unlocked() {
-                    if update { tr("Update") } else { tr("Save") }
-                } else {
-                    tr("Save…")
-                };
-                capsule_button(ui, buttons, PROMPT_SAVE, save, true);
-            }
-            None => return,
-        }
-        self.prompt.height = height;
-        self.prompt.show(ui);
+        Outcome::Nothing
     }
 
     /// Hides the prompt (another tab was selected, or the page navigated away).
@@ -1189,11 +1001,9 @@ impl Passwords {
         }
     }
 
-    /// Per frame: whether a submitted login worked, and the prompt's place under the address
-    /// bar.
-    pub fn update(&mut self, ui: &mut Ui, config: &Config, address: Frame) {
-        self.settle(ui, config);
-        self.prompt.update(ui, address);
+    /// Per frame: whether a submitted login worked.
+    pub fn update(&mut self, config: &Config) {
+        self.settle(config);
     }
 
     /// Every loop iteration: clipboard clearing. (No auto-lock: an unlock lasts for the
@@ -1235,7 +1045,7 @@ impl Passwords {
     /// vault, or, while the account has no password yet, as a new vault whose password (and so
     /// the account's) becomes the export's. Returns a status line and whether the account
     /// got its password just now.
-    pub fn restore(&mut self, ui: &mut Ui, config: &Config, path: &Path, password: &str) -> (String, bool) {
+    pub fn restore(&mut self, config: &Config, path: &Path, password: &str) -> (String, bool) {
         let Some(vault) = self.vault.as_mut() else {
             return (tr("Passwords are unavailable.").to_owned(), false);
         };
@@ -1258,7 +1068,7 @@ impl Passwords {
             Ok(n) => {
                 tracing::info!(items = n, "passwords restored from an export");
                 if !set_up {
-                    self.after_unlock(ui, config);
+                    self.after_unlock(config);
                 }
                 let mut status = match n {
                     0 => tr("Nothing new to restore.").to_owned(),
@@ -1371,95 +1181,39 @@ impl Passwords {
 
     /// Capture aids of the prompt: "fill" picks its first login, "unlock" unlocks it with the
     /// test vault's password.
-    pub fn capture_step(&mut self, ui: &mut Ui, config: &Config, what: &str) -> Outcome {
+    pub fn capture_step(&mut self, config: &Config, what: &str) -> Outcome {
         let action = match what {
-            "fill" => ActionId(PROMPT_FILL_BASE),
+            "fill" => PromptAction::Fill(0),
             "unlock" => {
-                if let Some(field) = self.prompt.field {
-                    ui.set_field_text(field, TEST_PASSWORD);
-                }
-                PROMPT_UNLOCK
+                self.prompt.password = Zeroizing::new(TEST_PASSWORD.to_owned());
+                PromptAction::Unlock
             }
             _ => return Outcome::Nothing,
         };
-        self.click(ui, config, action)
+        self.prompt_action(config, action)
     }
 
-    /// Capture aid: the save prompt as after signing in with new credentials.
-    pub fn show_save_prompt_for_test(&mut self, ui: &mut Ui, view: ViewId, url: &str) {
-        let _ = view;
-        let pending = PendingSave {
-            url: url.to_owned(),
-            username: "new.tester".into(),
-            password: Zeroizing::new("test-only-pass-2".into()),
-            update: None,
+    /// Capture aid: the prompt `what` ("save", "update", "unlock", "unlock-error") for `view`'s
+    /// page at `url`, as after the page showed a form or a sign-in worked.
+    pub fn show_prompt_for_test(&mut self, what: &str, view: ViewId, url: &str) {
+        let save = |update: Option<String>| {
+            PromptState::Save(PendingSave {
+                url: url.to_owned(),
+                username: "new.tester".into(),
+                password: Zeroizing::new("test-only-pass-2".into()),
+                update,
+            })
         };
-        self.prompt.state = Some(PromptState::Save(pending));
-        self.build_prompt(ui);
-    }
-}
-
-impl Prompt {
-    fn build(ui: &mut Ui, bar: NodeId) -> Self {
-        let popover = Popover::build(
-            ui,
-            bar,
-            PROMPT_RADIUS,
-            Style {
-                size: Size { width: length(PROMPT_WIDTH), height: auto() },
-                padding: padding(PROMPT_PADDING, PROMPT_PADDING),
-                ..column(PROMPT_GAP_ROWS)
-            },
-        );
-        let root = popover.root();
-        Self { popover, root, state: None, field: None, error: None, height: 0.0, address: Frame::default() }
-    }
-
-    fn hide(&mut self) {
-        self.state = None;
-    }
-
-    /// Centred under the address field, flowing out of it (or gliding to a new size).
-    fn show(&mut self, ui: &mut Ui) {
-        let a = self.address;
-        if a.size.x <= 0.0 {
-            return;
-        }
-        let height = self.height + 2.0 * PROMPT_PADDING;
-        let left = (a.origin.x + (a.size.x - PROMPT_WIDTH) / 2.0).max(PROMPT_MARGIN);
-        let target = Frame::new(left, a.origin.y + a.size.y + PROMPT_GAP, PROMPT_WIDTH, height);
-        self.popover.open(ui, target);
-    }
-
-    /// Shows or hides the error line under the password field (the prompt grows or shrinks).
-    fn set_error(&mut self, ui: &mut Ui, text: Option<&str>) {
-        let Some(error) = self.error else { return };
-        let shown = ui.is_visible(error);
-        if let Some(text) = text {
-            ui.set_text(error, text);
-        }
-        if shown != text.is_some() {
-            ui.set_visible(error, text.is_some());
-            let delta = PROMPT_GAP_ROWS + PROMPT_ERROR;
-            self.height += if text.is_some() { delta } else { -delta };
-            self.show(ui);
-        }
-    }
-
-    fn update(&mut self, ui: &mut Ui, address: Frame) {
-        let moved = address != self.address;
-        self.address = address;
-        if self.state.is_none() {
-            if self.popover.is_open() {
-                self.popover.close(ui);
+        match what {
+            "save" => self.prompt.show(save(None)),
+            "update" => self.prompt.show(save(Some("test".into()))),
+            "unlock" | "unlock-error" => {
+                self.prompt.show(PromptState::Unlock { view, url: url.to_owned() });
+                if what == "unlock-error" {
+                    self.prompt.error = Some(describe(&VaultError::WrongPassword));
+                }
             }
-        } else if moved && self.popover.is_open() {
-            self.show(ui);
-        }
-        if !self.popover.is_open() && self.state.is_none() {
-            ui.clear_children(self.root);
-            self.field = None;
-            self.error = None;
+            _ => {}
         }
     }
 }
@@ -1497,6 +1251,67 @@ mod tests {
                 assert!(!asks_every_time(kind, secret));
             }
         }
+    }
+
+    fn passwords() -> Passwords {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let device: Arc<dyn DeviceKey> = Arc::new(axion_vault::MemoryDeviceKey::random());
+        let passwords = Passwords::new(&dir.path().join("vault.sqlite"), device, "Test");
+        std::mem::forget(dir);
+        passwords
+    }
+
+    /// The prompt's state machine: what it shows, what Not Now remembers, how an unlock ends.
+    #[test]
+    fn the_prompt_shows_closes_and_unlocks() {
+        let config = Config::default();
+        let mut p = passwords();
+        assert_eq!(p.prompt_view(), None);
+        let (view, url) = (ViewId(1), "https://example.com/login");
+        p.show_prompt_for_test("save", view, url);
+        assert!(matches!(p.prompt_view(), Some(PromptView::Save { update: false, unlocked: false, .. })));
+        // Not Now: closed, and these exact credentials are not offered again.
+        assert!(matches!(p.prompt_action(&config, PromptAction::Close), Outcome::Nothing));
+        assert_eq!(p.prompt_view(), None);
+        assert!(p.declines.contains(
+            "example.com",
+            "new.tester",
+            "test-only-pass-2",
+            Instant::now(),
+            Duration::from_secs(60)
+        ));
+        // Saving while locked opens the Passwords panel, which unlocks and saves.
+        p.show_prompt_for_test("save", view, url);
+        assert!(matches!(p.prompt_action(&config, PromptAction::Save), Outcome::OpenWindow));
+        assert_eq!(p.prompt_view(), None);
+        // The unlock prompt starts empty and hidden, wants the keyboard, and a wrong password
+        // keeps it open with the error and the keyboard again.
+        p.show_prompt_for_test("unlock", view, url);
+        assert!(p.prompt_wants_focus());
+        assert!(matches!(p.prompt_view(), Some(PromptView::Unlock { error: None, revealed: false, .. })));
+        p.toggle_prompt_reveal();
+        assert!(matches!(p.prompt_view(), Some(PromptView::Unlock { revealed: true, .. })));
+        p.prompt_focused();
+        // Set up and locked again, the prompt comes back; a wrong password keeps it open with
+        // the error, the keyboard again and the field empty.
+        assert!(p.set_up_password(&config, TEST_PASSWORD).is_ok());
+        p.lock();
+        p.show_prompt_for_test("unlock", view, url);
+        p.set_prompt_password("not the password");
+        p.prompt_action(&config, PromptAction::Unlock);
+        assert!(matches!(p.prompt_view(), Some(PromptView::Unlock { error: Some(_), .. })));
+        assert!(p.prompt_wants_focus() && p.prompt_password().is_empty());
+        // The right one unlocks. The login waiting from "Save" while locked is saved, and the
+        // prompt offers it for the site; a click on its row hands the login to the page.
+        p.set_prompt_password(TEST_PASSWORD);
+        p.prompt_action(&config, PromptAction::Unlock);
+        assert!(p.is_unlocked());
+        assert_eq!(
+            p.prompt_view(),
+            Some(PromptView::Fill { host: "example.com".into(), users: vec!["new.tester".into()] })
+        );
+        assert!(matches!(p.prompt_action(&config, PromptAction::Fill(0)), Outcome::Fill { .. }));
+        assert_eq!(p.prompt_view(), None);
     }
 
     #[test]

@@ -6,7 +6,6 @@ use axion_net::{ConnectionStatus, NetEvent, Target};
 
 use super::*;
 use crate::network::{self as net, BlockedAction, Chip};
-use crate::platform::notify::Message;
 
 impl Browser {
     /// Every loop iteration: follow the vault, the connections and the engine's settings.
@@ -62,10 +61,6 @@ impl Browser {
                 }
                 net::SecretsEvent::WriteFailed(reason) => {
                     tracing::error!(%reason, "storing connection secrets failed");
-                    self.show_toast(
-                        Icon::WifiOff,
-                        tr("The connection's secrets couldn't be stored. They work until Axion quits."),
-                    );
                 }
             }
         }
@@ -88,24 +83,6 @@ impl Browser {
     }
 
     fn network_event(&mut self, event: &NetEvent) {
-        let name = event.name.clone();
-        let was_up = event.was.is_up();
-        if self.config.network.notify_changes {
-            match &event.status {
-                // Coming up is routine (no notification); only a connection that drops is told.
-                ConnectionStatus::Failed(_) | ConnectionStatus::Blocked(_) if was_up => {
-                    let text = if self.config.network.kill_switch {
-                        tr_fmt!("Connection to {name} is down. Requests are blocked.", name = name)
-                    } else {
-                        tr_fmt!("Connection to {name} is down. Requests go directly.", name = name)
-                    };
-                    self.announce(
-                        Message::new(text, "", "network.disconnected").slot(format!("axion-network-{name}")),
-                    );
-                }
-                _ => {}
-            }
-        }
         match &event.status {
             ConnectionStatus::Up { .. } => {
                 // Pages waiting behind the kill-switch page load again by themselves.

@@ -55,8 +55,7 @@ impl Browser {
         let messages = self.passwords_panel.take_posted();
         let handled = !messages.is_empty();
         for msg in messages {
-            let outcomes =
-                self.passwords_panel.message(msg, &mut self.passwords, &mut self.ui, &mut self.config);
+            let outcomes = self.passwords_panel.message(msg, &mut self.passwords, &mut self.config);
             for outcome in outcomes {
                 self.passwords_panel_outcome(outcome);
             }

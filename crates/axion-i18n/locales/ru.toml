@@ -28,17 +28,13 @@
 "Clear List" = "Очистить список"
 "Click Again to Clear" = "Нажмите ещё раз, чтобы очистить"
 "Copy Link" = "Копировать ссылку"
-"Could not install the extension: {why}" = "Не удалось установить расширение: {why}"
 "Developer Tools" = "Инструменты разработчика"
-"Diagnostics copied" = "Диагностика скопирована"
 "Downloads" = "Загрузки"
 "Find on Page" = "Найти на странице"
-"Getting the extension…" = "Получаем расширение…"
 "Later" = "Позже"
 "Lock" = "Заблокировать"
 "No results for “{query}”" = "Нет результатов для “{query}”"
 "Nothing here yet" = "Пока пусто"
-"Nothing to update right now." = "Обновлений пока нет."
 "On AMD graphics (RADV) this can crash the graphics driver and freeze the screen until it recovers. Pages may also turn black." = "На графике AMD (RADV) это может вызвать сбой драйвера и зависание экрана до восстановления. Страницы также могут стать чёрными."
 "Only continue if you know that it works on this computer. It applies after restarting Axion." = "Продолжайте, только если знаете, что это работает на этом компьютере. Изменение применится после перезапуска Axion."
 "Password changed." = "Пароль изменён."
@@ -63,18 +59,9 @@
 "“Private Browsing” is locked" = "“Приватный режим” заблокирован"
 
 # crates/axion-app/src/browser/capture.rs
-"Couldn’t copy the screenshot" = "Не удалось скопировать снимок экрана"
-"Couldn’t save the PDF" = "Не удалось сохранить PDF"
-"Couldn’t save the screenshot" = "Не удалось сохранить снимок экрана"
-"Couldn’t take the screenshot" = "Не удалось сделать снимок экрана"
-"PDF saved" = "PDF сохранён"
 "Save Screenshot" = "Сохранить снимок экрана"
 "Save as PDF" = "Сохранить как PDF"
-"Saving PDF…" = "Сохранение PDF…"
 "Screenshot" = "Снимок экрана"
-"Screenshot copied" = "Снимок экрана скопирован"
-"Screenshot saved" = "Снимок экрана сохранён"
-"This page can’t be printed" = "Эту страницу нельзя напечатать"
 
 # crates/axion-app/src/browser/circuit.rs
 "Circuit for {host}" = "Цепочка для {host}"
@@ -82,7 +69,6 @@
 "Exit" = "Выход"
 "Guard" = "Вход"
 "Middle" = "Промежуточный"
-"New Tor circuit for {host}" = "Новая цепочка Tor для {host}"
 "New Tor identity" = "Новая личность Tor"
 "No circuit for this site yet. It appears once the page connects." = "Цепочки для этого сайта пока нет. Она появится, когда страница подключится."
 "Onion service" = "Сервис onion"
@@ -92,13 +78,8 @@
 "{country} ({role})" = "{country} ({role})"
 
 # crates/axion-app/src/browser/default_browser.rs
-"Axion is not your default browser" = "Axion не является браузером по умолчанию"
-"Axion is now your default browser" = "Axion теперь браузер по умолчанию"
-"Don’t ask again" = "Больше не спрашивать"
-"Make Default" = "Сделать по умолчанию"
 
 # crates/axion-app/src/browser/ext_popup.rs
-"Relaunch Axion to use this extension." = "Перезапустите Axion, чтобы использовать это расширение."
 
 # crates/axion-app/src/browser/import.rs
 "Bookmarks" = "Закладки"
@@ -108,8 +89,6 @@
 
 # crates/axion-app/src/browser/network.rs
 "Connected via {name}" = "Подключено через {name}"
-"Connection to {name} is down. Requests are blocked." = "Подключение к {name} недоступно. Запросы блокируются."
-"Connection to {name} is down. Requests go directly." = "Подключение к {name} недоступно. Запросы идут напрямую."
 
 # crates/axion-app/src/browser/network_popup.rs
 "Connecting to {name}…" = "Подключение к {name}…"
@@ -118,10 +97,8 @@
 "Direct" = "Напрямую"
 "Direct connection" = "Прямое подключение"
 "Direct for this site" = "Напрямую для этого сайта"
-"Direct for {site}" = "Напрямую для {site}"
 "Not using {name}" = "Не используется {name}"
 "Requests are blocked." = "Запросы блокируются."
-"Using {name} for {site}" = "Используется {name} для {site}"
 
 # crates/axion-app/src/browser/network_requests.rs
 "That file couldn't be read." = "Не удалось прочитать этот файл."
@@ -129,23 +106,12 @@
 "The clipboard holds no text." = "В буфере обмена нет текста."
 
 # crates/axion-app/src/browser/page_context.rs
-"Address copied" = "Адрес скопирован"
-"Couldn’t copy the image" = "Не удалось скопировать изображение"
-"Downloading…" = "Загрузка…"
-"Image copied" = "Изображение скопировано"
-"Link copied" = "Ссылка скопирована"
-"No video to add" = "Нет видео для добавления"
-"Private tabs are locked" = "Приватные вкладки заблокированы"
 
 # crates/axion-app/src/browser/playlist.rs
-"Added to Playlist" = "Добавлено в плейлист"
-"Already downloaded" = "Уже загружено"
-"Already in your Playlist" = "Уже есть в вашем плейлисте"
 "Audio only" = "Только аудио"
 "Couldn’t find a video on this page." = "Не удалось найти видео на этой странице."
 "Couldn’t open this video." = "Не удалось открыть это видео."
 "Couldn’t open this video’s page." = "Не удалось открыть страницу этого видео."
-"Couldn’t save to the Playlist" = "Не удалось сохранить в плейлист"
 "Download failed" = "Загрузка не удалась"
 "Downloading" = "Загрузка"
 "Downloading {percent} %" = "Загрузка {percent} %"
@@ -156,23 +122,16 @@
 "Off" = "Выкл."
 "Open Page" = "Открыть страницу"
 "Play" = "Воспроизвести"
-"Playlist is full ({count} videos)" = "Плейлист заполнен ({count} видео)"
-"Private tabs can’t add to the Playlist" = "Приватные вкладки не могут добавлять в плейлист"
 "Remove" = "Удалить"
 "Remove Download" = "Удалить загрузку"
-"Removed from Playlist" = "Удалено из плейлиста"
-"Shields blocked this download" = "Shields заблокировал эту загрузку"
 "Shields blocked this download." = "Shields заблокировал эту загрузку."
 "Show in Folder" = "Показать в папке"
 "This video has no address to play from." = "У этого видео нет адреса для воспроизведения."
 "Watched" = "Просмотрено"
 
 # crates/axion-app/src/browser/reading.rs
-"Couldn’t tell which language this page is in" = "Не удалось определить язык этой страницы"
 "No translation server is set up. Set translation.endpoint_url in the settings file." = "Сервер перевода не настроен. Укажите translation.endpoint_url в файле настроек."
 "This language isn’t available." = "Этот язык недоступен."
-"This page has no article to show in Reader View" = "На этой странице нет статьи для режима чтения"
-"Won’t offer to translate this site" = "Больше не предлагать перевод для этого сайта"
 
 # crates/axion-app/src/chrome.rs
 "Back" = "Назад"
@@ -643,7 +602,6 @@
 "Playback Speed" = "Скорость воспроизведения"
 
 # crates/axion-app/src/playlist.rs
-"Can’t be downloaded - it can only be streamed" = "Нельзя загрузить - только потоковое воспроизведение"
 "Custom Order" = "Свой порядок"
 "DASH streams can only be watched online for now." = "Потоки DASH пока можно смотреть только онлайн."
 "Download" = "Загрузить"
@@ -794,7 +752,6 @@
 "Show bookmarks" = "Показать закладки"
 "Show history" = "Показать историю"
 "Standard" = "Стандартная"
-"Suggest making Axion the default browser" = "Предлагать сделать Axion браузером по умолчанию"
 "Tab overview" = "Обзор вкладок"
 "Toggle fullscreen" = "Переключить полноэкранный режим"
 "Toggle network connection" = "Переключить сетевое подключение"
@@ -986,11 +943,8 @@
 "Secure Notes" = "Заметки"
 
 # crates/axion-app/src/browser/network.rs
-"The connection's secrets couldn't be stored. They work until Axion quits." = "Секретные данные подключения не удалось сохранить. Они работают до выхода из Axion."
 
 # crates/axion-app/src/browser/network_popup.rs
-"Session route off" = "Маршрут сеанса выключен"
-"Using {name} for this session" = "Используется {name} для этого сеанса"
 
 # crates/axion-app/src/context_registry.rs
 "Add Page to Playlist" = "Добавить страницу в плейлист"
@@ -1047,8 +1001,6 @@
 "Minimize window" = "Свернуть окно"
 
 # crates/axion-app/src/browser/restart.rs
-"Restart Axion to apply this change" = "Перезапустите Axion, чтобы применить это изменение"
-"Your tabs come back after the restart." = "Ваши вкладки вернутся после перезапуска."
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "Удалить записей истории: {count}?"
@@ -1086,7 +1038,6 @@
 "This connection is not encrypted: your login can be read by others." = ""
 "This page says" = ""
 "This site doesn't support HTTPS" = ""
-"This site has no HTTPS: opened over HTTP" = ""
 "User Name" = ""
 "{host} asks for a certificate" = ""
 "{host} can only be loaded without encryption. Anything you send to it, passwords included, can be read by others on the network." = ""
@@ -1153,9 +1104,6 @@
 "Add a page" = ""
 
 # crates/axion-app/src/browser/internal_pages.rs
-"Not available in private browsing." = ""
-"That address is already bookmarked." = ""
-"That is not a valid web address." = ""
 
 # crates/axion-app/src/internal/about.rs
 "A web browser built on Chromium." = "Веб-браузер на основе Chromium."
@@ -1286,7 +1234,6 @@
 "Utility process" = ""
 
 # crates/axion-app/src/browser/notices.rs
-"Download complete" = ""
 
 # crates/axion-app/src/browser/screens/popovers/page_info.rs
 "Site Settings…" = ""

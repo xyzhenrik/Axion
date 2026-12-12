@@ -2,7 +2,7 @@
 //! once and hidden at once.
 //!
 //! The page menu, account menu (and its submenus), Shields and downloads popovers, address
-//! suggestions and the password prompt are built on it.
+//! suggestions are built on it.
 
 use axion_compositor::Rect as Frame;
 use axion_ui::taffy::prelude::*;
@@ -45,11 +45,6 @@ impl Popover {
         children.retain(|&n| n != self.root);
         children.push(self.root);
         ui.set_children(self.parent, &children);
-    }
-
-    /// The card's frame (`None` while closed).
-    pub fn frame(&self) -> Option<Frame> {
-        self.open.then_some(self.target)
     }
 
     pub fn is_open(&self) -> bool {

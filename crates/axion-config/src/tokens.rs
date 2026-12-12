@@ -719,20 +719,6 @@ tokens! {
     }
 }
 
-tokens! {
-    /// The in-window toast: only used when no notification server answers (plan §7.1).
-    ToastBanner {
-        height: f32 = 36.0,
-        padding_x: f32 = 16.0,
-        /// Between icon, text and action.
-        gap: f32 = 10.0,
-        /// Distance from the window's bottom edge.
-        margin: f32 = 24.0,
-        /// Seconds it stays (the pointer resting on it pauses the clock).
-        duration: f32 = 4.0,
-    }
-}
-
 /// Text size and row height of one sidebar size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -1571,7 +1557,6 @@ tokens! {
         sheet: Sheet = Sheet::default(),
         alert: Alert = Alert::default(),
         tooltip: Tooltip = Tooltip::default(),
-        toast: ToastBanner = ToastBanner::default(),
         sidebar: SidebarRows = SidebarRows::default(),
         form: Form = Form::default(),
         list: List = List::default(),
@@ -1590,34 +1575,5 @@ tokens! {
         passwords: PasswordsWindow = PasswordsWindow::default(),
         onboarding: OnboardingWindow = OnboardingWindow::default(),
         start_page: StartPage = StartPage::default(),
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// [notifications]
-
-/// Whether messages go to the desktop's notification service.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SystemNotifications {
-    /// Use it when a notification server answers, else show them in the window.
-    #[default]
-    Auto,
-    Always,
-    Never,
-}
-
-/// `[notifications]`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Notifications {
-    pub system: SystemNotifications,
-    /// Say when a download finished or failed.
-    pub downloads: bool,
-}
-
-impl Default for Notifications {
-    fn default() -> Self {
-        Self { system: SystemNotifications::default(), downloads: true }
     }
 }

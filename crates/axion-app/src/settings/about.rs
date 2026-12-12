@@ -47,7 +47,6 @@ pub fn pane() -> Pane {
                         ],
                     )
                     .words("beta prerelease"),
-                    switch(tr_mark("Notify me about updates"), bind!(updates.desktop_notification)),
                 ],
             )
             .note(tr_mark("Checking sends only a request for the newest release.")),

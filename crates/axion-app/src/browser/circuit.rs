@@ -131,10 +131,6 @@ impl Browser {
                 if let Some(view) = self.active_view() {
                     self.engine.reload(view, true);
                 }
-                self.show_toast(
-                    Icon::Route,
-                    &tr_fmt!("New Tor circuit for {host}", host = site_label(&target.host)),
-                );
             }
             CircuitAction::NewIdentity => {
                 self.net.manager.new_identity(&target.connection);
@@ -153,7 +149,6 @@ impl Browser {
                 for view in views {
                     self.engine.reload(view, true);
                 }
-                self.show_toast(Icon::Route, tr("New Tor identity"));
             }
         }
     }

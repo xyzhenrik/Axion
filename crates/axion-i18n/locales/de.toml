@@ -29,7 +29,6 @@
 "Downloads" = "Downloads"
 "Find on Page" = "Auf Seite suchen"
 "History" = "Verlauf"
-"Link copied" = "Link kopiert"
 "Lock" = "Sperren"
 "No results for “{query}”" = "Keine Ergebnisse für “{query}”"
 "Nothing here yet" = "Noch nichts vorhanden"
@@ -48,17 +47,12 @@
 "“Private Browsing” is locked" = "“Privates Surfen” ist gesperrt"
 
 # crates/axion-app/src/browser/playlist.rs
-"Added to Playlist" = "Zur Playlist hinzugefügt"
-"Already downloaded" = "Bereits heruntergeladen"
-"Already in your Playlist" = "Schon in der Playlist"
 "Couldn’t find a video on this page." = "Auf dieser Seite wurde kein Video gefunden."
 "Couldn’t open this video." = "Dieses Video konnte nicht geöffnet werden."
 "Couldn’t open this video’s page." = "Die Seite dieses Videos konnte nicht geöffnet werden."
-"Couldn’t save to the Playlist" = "Konnte nicht in der Playlist speichern"
 "Download failed" = "Download fehlgeschlagen"
 "Downloading" = "Wird geladen"
 "Downloading {percent} %" = "Lädt {percent} %"
-"Downloading…" = "Wird geladen…"
 "End of video" = "Ende des Videos"
 "Finding video…" = "Video wird gesucht…"
 "Loading…" = "Wird geladen…"
@@ -66,12 +60,8 @@
 "Off" = "Aus"
 "Open Page" = "Seite öffnen"
 "Play" = "Abspielen"
-"Playlist is full ({count} videos)" = "Playlist ist voll ({count} Videos)"
-"Private tabs can’t add to the Playlist" = "Private Tabs können nicht zur Playlist hinzugefügt werden"
 "Remove" = "Entfernen"
 "Remove Download" = "Download entfernen"
-"Removed from Playlist" = "Aus der Playlist entfernt"
-"Shields blocked this download" = "Shields hat diesen Download blockiert"
 "Shields blocked this download." = "Shields hat diesen Download blockiert."
 "Show in Folder" = "Im Ordner zeigen"
 "This video has no address to play from." = "Dieses Video hat keine Adresse zum Abspielen."
@@ -303,7 +293,6 @@
 "Speed" = "Tempo"
 
 # crates/axion-app/src/playlist.rs
-"Can’t be downloaded - it can only be streamed" = "Kann nicht heruntergeladen werden – nur Streaming möglich"
 "Custom Order" = "Eigene Reihenfolge"
 "DASH streams can only be watched online for now." = "DASH-Streams können derzeit nur online angesehen werden."
 "Download" = "Herunterladen"
@@ -471,11 +460,6 @@
 "Developer Tools" = "Entwicklertools"
 
 # crates/axion-app/src/browser/page_context.rs
-"Address copied" = "Adresse kopiert"
-"Couldn’t copy the image" = "Bild konnte nicht kopiert werden"
-"Image copied" = "Bild kopiert"
-"No video to add" = "Kein Video zum Hinzufügen"
-"Private tabs are locked" = "Private Tabs sind gesperrt"
 
 # crates/axion-app/src/downloads.rs
 "{n} bytes" = "{n} Byte"
@@ -562,7 +546,6 @@
 "the AppImage" = "das AppImage"
 
 # crates/axion-app/src/browser.rs
-"Diagnostics copied" = "Diagnose kopiert"
 "On AMD graphics (RADV) this can crash the graphics driver and freeze the screen until it recovers. Pages may also turn black." = "Mit AMD-Grafik (RADV) kann das den Grafiktreiber abstürzen lassen und den Bildschirm einfrieren, bis er sich erholt. Seiten können auch schwarz werden."
 "Only continue if you know that it works on this computer. It applies after restarting Axion." = "Nur fortfahren, wenn es auf diesem Computer nachweislich funktioniert. Gilt nach einem Neustart von Axion."
 "Use Anyway" = "Trotzdem nutzen"
@@ -665,7 +648,6 @@
 "Sepia" = "Sepia"
 "Remembered for this site." = "Für diese Website gemerkt."
 "Used on every site." = "Gilt für alle Websites."
-"This page has no article to show in Reader View" = "Diese Seite hat keinen Artikel für die Leseansicht"
 "Toggle reader view" = "Leseansicht umschalten"
 "Translate page" = "Seite übersetzen"
 "Translate" = "Übersetzen"
@@ -685,10 +667,8 @@
 "Show Original" = "Original anzeigen"
 "Couldn’t translate" = "Übersetzung fehlgeschlagen"
 "Try Again" = "Erneut versuchen"
-"Couldn’t tell which language this page is in" = "Die Sprache dieser Seite ist unbekannt"
 "This language isn’t available." = "Diese Sprache ist nicht verfügbar."
 "No translation server is set up. Set translation.endpoint_url in the settings file." = "Es ist kein Übersetzungsserver eingerichtet. Setze translation.endpoint_url in der Einstellungsdatei."
-"Won’t offer to translate this site" = "Für diese Website wird keine Übersetzung mehr angeboten"
 "Translate text that appears later" = "Später erscheinenden Text mit übersetzen"
 "English" = "Englisch"
 "German" = "Deutsch"
@@ -728,7 +708,6 @@
 "All Screens" = "Alle Bildschirme"
 "Entire Screen" = "Ganzer Bildschirm"
 # crates/axion-app/src/browser.rs
-"Could not install the extension: {why}" = "Die Erweiterung konnte nicht installiert werden: {why}"
 
 # crates/axion-app/src/downloads.rs
 "Extension packages" = "Erweiterungspakete"
@@ -829,18 +808,9 @@
 "Screenshot…" = "Bildschirmfoto…"
 
 # crates/axion-app/src/browser/capture.rs
-"Couldn’t copy the screenshot" = "Bildschirmfoto konnte nicht kopiert werden"
-"Couldn’t save the PDF" = "PDF konnte nicht gesichert werden"
-"Couldn’t save the screenshot" = "Bildschirmfoto konnte nicht gesichert werden"
-"Couldn’t take the screenshot" = "Bildschirmfoto konnte nicht aufgenommen werden"
-"PDF saved" = "PDF gesichert"
 "Save Screenshot" = "Bildschirmfoto sichern"
 "Save as PDF" = "Als PDF sichern"
-"Saving PDF…" = "PDF wird gesichert…"
 "Screenshot" = "Bildschirmfoto"
-"Screenshot copied" = "Bildschirmfoto kopiert"
-"Screenshot saved" = "Bildschirmfoto gesichert"
-"This page can’t be printed" = "Diese Seite lässt sich nicht drucken"
 
 # crates/axion-app/src/print_dialog.rs
 "Backgrounds" = "Hintergründe"
@@ -872,8 +842,6 @@
 
 # crates/axion-app/src/browser.rs
 "Add to Axion" = "Zu Axion hinzufügen"
-"Getting the extension…" = "Erweiterung wird geholt…"
-"Nothing to update right now." = "Im Moment gibt es nichts zu aktualisieren."
 "Remove from Axion" = "Aus Axion entfernen"
 
 # crates/axion-app/src/extensions.rs
@@ -916,7 +884,6 @@
 "Network request APIs are off in Axion" = "Netzwerk-Request-APIs sind in Axion aus"
 
 # crates/axion-app/src/browser/ext_popup.rs, extensions_popover.rs, settings.rs
-"Relaunch Axion to use this extension." = "Starte Axion neu, um diese Erweiterung zu verwenden."
 "Audio only" = "Nur Ton"
 
 # crates/axion-app/src/network.rs, settings/network.rs, network_popover.rs, browser/network*.rs
@@ -930,13 +897,10 @@
 "Connecting…" = "Verbinde…"
 "Connection is down" = "Verbindung unterbrochen"
 "Connection to {name} is down" = "Verbindung zu {name} ist unterbrochen"
-"Connection to {name} is down. Requests are blocked." = "Verbindung zu {name} ist unterbrochen. Anfragen werden blockiert."
-"Connection to {name} is down. Requests go directly." = "Verbindung zu {name} ist unterbrochen. Anfragen gehen direkt raus."
 "Default ({name})" = "Standard ({name})"
 "Direct" = "Direkt"
 "Direct connection" = "Direkte Verbindung"
 "Direct for this site" = "Direkt für diese Seite"
-"Direct for {site}" = "Direkt für {site}"
 "Import WireGuard Config" = "WireGuard-Konfiguration importieren"
 "Load this site without {name}? The site will see your real IP address, and this is remembered for the site until you change it in the network settings." = "Diese Seite ohne {name} laden? Die Seite sieht deine echte IP-Adresse. Das wird für die Seite gemerkt, bis du es in den Netzwerk-Einstellungen änderst."
 "Network connection" = "Netzwerkverbindung"
@@ -949,13 +913,11 @@
 "That file couldn't be read." = "Diese Datei konnte nicht gelesen werden."
 "That file is too large for a WireGuard config." = "Diese Datei ist zu groß für eine WireGuard-Konfiguration."
 "The clipboard holds no text." = "Die Zwischenablage enthält keinen Text."
-"The connection's secrets couldn't be stored. They work until Axion quits." = "Die Geheimnisse der Verbindung konnten nicht gespeichert werden. Sie funktionieren, bis Axion beendet wird."
 "This connection was removed." = "Diese Verbindung wurde entfernt."
 "This site has its own route. Choose Default to remove it." = "Diese Seite hat eine eigene Route. Wähle Standard, um sie zu entfernen."
 "Toggle network connection" = "Netzwerkverbindung umschalten"
 "Unknown connection" = "Unbekannte Verbindung"
 "Use direct connection" = "Direkte Verbindung verwenden"
-"Using {name} for {site}" = "{name} für {site}"
 "WireGuard configs" = "WireGuard-Konfigurationen"
 "Bootstrapping {percent}%: {stage}" = "Starte {percent}%: {stage}"
 "Bootstrapping {percent}%: {why}" = "Starte {percent}%: {why}"
@@ -965,7 +927,6 @@
 "Guard" = "Wächter"
 "Middle" = "Mitte"
 "New Tor circuit for this site" = "Neuer Tor-Kanal für diese Seite"
-"New Tor circuit for {host}" = "Neuer Tor-Kanal für {host}"
 "New Tor identity" = "Neue Tor-Identität"
 "No circuit for this site yet. It appears once the page connects." = "Für diese Seite gibt es noch keinen Kanal. Er erscheint, sobald die Seite verbindet."
 "Onion service" = "Onion-Dienst"
@@ -983,8 +944,6 @@
 "Use {name} for this session" = "Sitzung über {name}"
 "Stop using {name} for this session" = "Sitzung nicht mehr über {name}"
 "Session route: every tab goes through {name} until you switch it off. Site routes are set aside meanwhile." = "Sitzungsroute: Jeder Tab läuft über {name}, bis du sie ausschaltest. Routen pro Seite ruhen in der Zwischenzeit."
-"Session route off" = "Sitzungsroute aus"
-"Using {name} for this session" = "{name} wird für diese Sitzung verwendet"
 
 # crates/axion-app/src/onboarding.rs
 "System default" = "Systemstandard"
@@ -1027,13 +986,8 @@
 "Vietnamese" = "Vietnamesisch"
 # Default browser, single instance (default_browser.rs, settings.rs, onboarding.rs)
 "Default browser" = "Standardbrowser"
-"Make Default" = "Als Standard festlegen"
 "Links from other apps" = "Links aus anderen Apps"
 "Axion could not be made the default browser: {reason}" = "Axion konnte nicht als Standardbrowser festgelegt werden: {reason}"
-"Suggest making Axion the default browser" = "Vorschlagen, Axion zum Standardbrowser zu machen"
-"Axion is now your default browser" = "Axion ist jetzt Ihr Standardbrowser"
-"Axion is not your default browser" = "Axion ist nicht Ihr Standardbrowser"
-"Don’t ask again" = "Nicht mehr fragen"
 
 # Updater: progress page, tarball installs, notifications
 "Axion can't write to {path}, so it can't replace this installation." = "Axion kann nicht in {path} schreiben und diese Installation daher nicht ersetzen."
@@ -1108,8 +1062,6 @@
 "Minimize window" = "Fenster minimieren"
 
 # crates/axion-app/src/browser/restart.rs
-"Restart Axion to apply this change" = "Axion neu starten, um diese Änderung anzuwenden"
-"Your tabs come back after the restart." = "Deine Tabs kommen nach dem Neustart zurück."
 
 # crates/axion-app/src/browser/sheets.rs
 "Delete {count} history entries?" = "{count} Verlaufseinträge löschen?"
@@ -1151,7 +1103,6 @@
 "This connection is not encrypted: your login can be read by others." = "Diese Verbindung ist nicht verschlüsselt: Deine Anmeldedaten können von anderen mitgelesen werden."
 "This page says" = "Diese Seite meldet"
 "This site doesn't support HTTPS" = "Diese Website unterstützt kein HTTPS"
-"This site has no HTTPS: opened over HTTP" = "Diese Website hat kein HTTPS: über HTTP geöffnet"
 "User Name" = "Benutzername"
 "{host} asks for a certificate" = "{host} verlangt ein Zertifikat"
 "{host} can only be loaded without encryption. Anything you send to it, passwords included, can be read by others on the network." = "{host} lässt sich nur unverschlüsselt laden. Alles, was du dorthin sendest, auch Passwörter, kann von anderen im Netzwerk mitgelesen werden."
@@ -1216,9 +1167,6 @@
 "Add a page" = "Seite hinzufügen"
 
 # crates/axion-app/src/browser/internal_pages.rs
-"Not available in private browsing." = "Im privaten Modus nicht verfügbar."
-"That address is already bookmarked." = "Diese Adresse ist bereits als Lesezeichen gespeichert."
-"That is not a valid web address." = "Das ist keine gültige Webadresse."
 
 # crates/axion-app/src/internal/about.rs
 "A web browser built on Chromium." = "Ein Webbrowser auf Basis von Chromium."
@@ -1349,7 +1297,6 @@
 "Utility process" = "Dienstprogramm-Prozess"
 
 # crates/axion-app/src/browser/notices.rs
-"Download complete" = "Download abgeschlossen"
 "More Toolbar Items" = "Weitere Symbolleistenobjekte"
 "New Tab Group with This Tab" = "Neue Tabgruppe mit diesem Tab"
 "Not Secure" = "Nicht sicher"
@@ -1358,7 +1305,6 @@
 # crates/axion-app/src/browser/screens/downloads.rs
 "Clear" = "Leeren"
 "Copy Address" = "Adresse kopieren"
-"Could not move the file to the Trash" = "Die Datei konnte nicht in den Papierkorb gelegt werden"
 "Delete File" = "Datei löschen"
 "Move to Trash?" = "In den Papierkorb?"
 
@@ -1432,7 +1378,6 @@
 "Only in config.toml. Axion applies a saved change at once." = "Nur in config.toml. Axion übernimmt eine gespeicherte Änderung sofort."
 "Open in Config File" = "In der Konfigurationsdatei öffnen"
 "Open links in the running window" = "Links im laufenden Fenster öffnen"
-"Open the translation offer by itself" = "Übersetzungsangebot von selbst öffnen"
 "Page colour mode" = "Seitenfarbmodus"
 "Reader in the page menu" = "Reader im Seitenmenü"
 "Remember the Reader look per site" = "Reader-Darstellung pro Website merken"
@@ -1463,7 +1408,6 @@
 "Never" = "Nie"
 "No update source is set" = "Keine Update-Quelle festgelegt"
 "Not checked yet" = "Noch nicht geprüft"
-"Notify me about updates" = "Über Updates benachrichtigen"
 "Open Release Page" = "Release-Seite öffnen"
 "Release Page" = "Release-Seite"
 "Releases" = "Versionen"
@@ -1555,7 +1499,6 @@
 "New WireGuard Connection" = "Neue WireGuard-Verbindung"
 "No connections yet" = "Noch keine Verbindungen"
 "No site rules" = "Keine Website-Regeln"
-"Notify when a connection drops" = "Benachrichtigen, wenn eine Verbindung abbricht"
 "Open it in a tab, through this tab's route" = "In einem Tab öffnen, über die Route dieses Tabs"
 "Optional" = "Optional"
 "Or a path" = "Oder ein Pfad"

@@ -289,7 +289,7 @@ impl Browser {
                 Verb::Player(control) => self.player_control(control),
                 Verb::CopyPlayerAddress => {
                     let src = self.player.target().map(|(_, p)| p.src.clone()).unwrap_or_default();
-                    self.copy_text(&src, tr("Address copied"));
+                    self.copy_text(&src);
                 }
                 _ => {}
             },
@@ -373,7 +373,7 @@ impl Browser {
             }
             Verb::OpenInNewTab => self.open_in_tab(url, false, false),
             Verb::OpenInPrivateTab => self.open_in_tab(url, true, false),
-            Verb::CopyLink => self.copy_text(url, tr("Link copied")),
+            Verb::CopyLink => self.copy_text(url),
             Verb::Delete => {
                 if let Some(store) = &self.store {
                     let result = if list == ListKind::History {
@@ -445,7 +445,7 @@ impl Browser {
             Verb::Open => self.navigate_to(url.to_owned()),
             Verb::OpenInNewTab => self.open_in_tab(url, false, false),
             Verb::OpenInPrivateTab => self.open_in_tab(url, true, false),
-            Verb::CopyLink => self.copy_text(url, tr("Link copied")),
+            Verb::CopyLink => self.copy_text(url),
             Verb::PinTile | Verb::UnpinTile => {
                 let kind = if pinned { "unpinSite" } else { "pinSite" };
                 self.internal_message(view, "home", &message(kind));

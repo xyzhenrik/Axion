@@ -623,7 +623,6 @@ pub const CONFIG_ONLY: &[ConfigKey] = &[
         tr_mark("Update repository"),
         tr_mark("Where Axion looks for new versions, as owner/name. Empty: the default."),
     ),
-    key("translation.prompt", tr_mark("Open the translation offer by itself"), ""),
     key("translation.translate_changes", tr_mark("Translate text that appears later"), ""),
     key("reader.button", tr_mark("Reader in the page menu"), ""),
     key("reader.remember_per_site", tr_mark("Remember the Reader look per site"), ""),
@@ -635,7 +634,6 @@ pub const CONFIG_ONLY: &[ConfigKey] = &[
         tr_mark("Add Axion to the application menu"),
         tr_mark("Gives Axion its icon in the taskbar and the application menu."),
     ),
-    key("general.default_browser_hint", tr_mark("Suggest making Axion the default browser"), ""),
     key("general.single_instance", tr_mark("Open links in the running window"), ""),
     key("shields.hide_ad_elements", tr_mark("Hide ad placeholders"), ""),
     key(

@@ -33,6 +33,5 @@ pub mod stepper;
 pub mod switch;
 pub mod text_field;
 pub mod tiles;
-pub mod toast;
 pub mod tooltip;
 pub mod window_buttons;

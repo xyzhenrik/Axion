@@ -115,7 +115,6 @@ impl Browser {
         }
         let Some(tab) = self.tabs.active() else { return };
         if !printable(&tab.url) {
-            self.show_toast(Icon::Close, tr("This page can’t be printed"));
             return;
         }
         let title = tab.label();
@@ -169,15 +168,12 @@ impl Browser {
         self.close_print();
         tracing::info!(path = %path.display(), "printing to PDF");
         self.engine.print_to_pdf(view, path, &pdf_options(&self.config));
-        self.show_toast(Icon::Download, tr("Saving PDF…"));
     }
 
     pub(super) fn pdf_saved(&mut self, path: &Path, ok: bool) {
         if !ok {
-            self.show_toast(Icon::Close, tr("Couldn’t save the PDF"));
             return;
         }
-        self.show_toast(Icon::Check, tr("PDF saved"));
         if self.config.print.open_after_saving
             && let Err(e) = self.open_tab(&file_uri(path), true)
         {
@@ -328,7 +324,6 @@ impl Browser {
         let decoded = image::load_from_memory_with_format(png, image::ImageFormat::Png);
         let Ok(decoded) = decoded.map(|d| d.to_rgba8()) else {
             self.close_screenshot();
-            self.show_toast(Icon::Close, tr("Couldn’t take the screenshot"));
             return;
         };
         if let Some(y) = job.tile_y {
@@ -379,7 +374,6 @@ impl Browser {
     pub(super) fn screenshot_failed(&mut self, view: ViewId, id: u32) {
         if self.snap.job.take_if(|j| j.view == view && j.id == id).is_some() {
             self.close_screenshot();
-            self.show_toast(Icon::Close, tr("Couldn’t take the screenshot"));
         }
     }
 
@@ -407,7 +401,6 @@ impl Browser {
     fn copy_shot(&mut self) {
         let Some(image) = self.snap.result.clone() else { return };
         let Some(clipboard) = &mut self.clipboard else {
-            self.show_toast(Icon::Close, tr("Couldn’t copy the screenshot"));
             return;
         };
         let data = arboard::ImageData {
@@ -416,10 +409,9 @@ impl Browser {
             bytes: std::borrow::Cow::Owned(image.into_raw()),
         };
         match clipboard.set_image(data) {
-            Ok(()) => self.show_toast(Icon::Check, tr("Screenshot copied")),
+            Ok(()) => {}
             Err(e) => {
                 tracing::warn!("copying the screenshot failed: {e}");
-                self.show_toast(Icon::Close, tr("Couldn’t copy the screenshot"));
             }
         }
     }
@@ -489,7 +481,6 @@ impl Browser {
         if let Some(stitch) = self.snap.stitch.as_mut() {
             if !stitch.metrics && now >= stitch.deadline {
                 self.close_screenshot();
-                self.show_toast(Icon::Close, tr("Couldn’t take the screenshot"));
             } else if self.snap.job.is_none()
                 && let Some(at) = stitch.capture_at
                 && now >= at
@@ -520,8 +511,8 @@ impl Browser {
                         None => {}
                     }
                 }
-                Mail::Written(true) => self.show_toast(Icon::Check, tr("Screenshot saved")),
-                Mail::Written(false) => self.show_toast(Icon::Close, tr("Couldn’t save the screenshot")),
+                Mail::Written(true) => {}
+                Mail::Written(false) => {}
             }
         }
     }

@@ -409,7 +409,6 @@ impl Browser {
                 {
                     self.close_popover(PopoverKind::Playlist);
                     self.remove_playlist_items(&[id]);
-                    self.show_toast(Icon::Trash, tr("Removed from Playlist"));
                 }
             }
             AddAction::OpenPlaylist => {
@@ -423,12 +422,11 @@ impl Browser {
     pub(super) fn playlist_add_action(&mut self) {
         let Some(tab) = self.tabs.active() else { return };
         if tab.private {
-            self.show_toast(Icon::Lock, tr("Private tabs can’t add to the Playlist"));
             return;
         }
         let Some(view) = self.active_view() else { return };
         match self.playlist_ui.candidates.len() {
-            0 => self.show_toast(Icon::Playlist, tr("No video on this page")),
+            0 => {}
             1 => {
                 let c = self.playlist_ui.candidates[0].clone();
                 self.add_to_playlist(view, c, false);
@@ -464,10 +462,9 @@ impl Browser {
         match playlist::add(store, &self.config, &c, unix_now()) {
             Added::New(id) => {
                 self.playlist.reload(self.store.as_ref(), &self.config);
-                self.show_toast(Icon::PlaylistAdd, tr("Added to Playlist"));
                 self.start_thumbnail(id, view, &c);
                 if download || self.config.playlist.auto_download {
-                    self.playlist_download(id, true);
+                    self.playlist_download(id);
                 }
             }
             Added::Existing(id) => {
@@ -477,17 +474,11 @@ impl Browser {
                 {
                     self.set_item_source(id, source);
                 }
-                self.show_toast(Icon::Playlist, tr("Already in your Playlist"));
                 if download {
-                    self.playlist_download(id, true);
+                    self.playlist_download(id);
                 }
             }
-            Added::Full => {
-                let text =
-                    tr_fmt!("Playlist is full ({count} videos)", count = self.config.playlist.max_items);
-                self.show_toast(Icon::Playlist, &text);
-            }
-            Added::Failed => self.show_toast(Icon::Playlist, tr("Couldn’t save to the Playlist")),
+            Added::Full | Added::Failed => {}
         }
         self.playlist_ui.button = None;
     }
@@ -686,21 +677,14 @@ impl Browser {
 
     // ---- downloads ----
 
-    /// Downloads an item's file for offline use (a toast says why when it can't).
-    pub(super) fn playlist_download(&mut self, id: i64, announce: bool) {
+    /// Downloads an item's file for offline use (the item's row says why when it can't).
+    pub(super) fn playlist_download(&mut self, id: i64) {
         let Some(item) = self.playlist.item(id).cloned() else { return };
         match playlist::plan_download(&item) {
-            DownloadPlan::Done => {
-                if announce {
-                    self.show_toast(Icon::Download, tr("Already downloaded"));
-                }
-            }
+            DownloadPlan::Done => {}
             DownloadPlan::Unavailable(note) => {
                 tracing::info!(id, %note, "a Playlist item can't be downloaded");
                 self.set_item_download(id, dl::STREAMING, "", 0, &note);
-                if announce {
-                    self.show_toast(Icon::Playlist, tr(playlist::DOWNLOAD_UNAVAILABLE_TOAST));
-                }
             }
             DownloadPlan::Start(url) => {
                 // Shields decide as they do for the page's own requests.
@@ -711,9 +695,6 @@ impl Browser {
                 });
                 if verdict != axion_engine::RequestVerdict::Allow {
                     self.set_item_download(id, dl::FAILED, "", 0, tr_mark("Shields blocked this download."));
-                    if announce {
-                        self.show_toast(Icon::Shield, tr("Shields blocked this download"));
-                    }
                     return;
                 }
                 // The view playing this very item carries it best: its requests take the
@@ -738,9 +719,6 @@ impl Browser {
                 self.playlist.progress.insert(id, None);
                 self.set_item_download(id, dl::QUEUED, "", 0, "");
                 self.engine.start_download(view, &url, directory);
-                if announce {
-                    self.show_toast(Icon::Download, tr("Downloading…"));
-                }
             }
         }
     }
@@ -2031,7 +2009,7 @@ impl Browser {
                 let selected: Vec<i64> =
                     ids.iter().copied().filter(|i| self.playlist.selected.contains(i)).collect();
                 for id in selected {
-                    self.playlist_download(id, false);
+                    self.playlist_download(id);
                 }
                 self.playlist.selected.clear();
                 self.playlist.dirty = true;
@@ -2174,7 +2152,7 @@ impl Browser {
     pub(super) fn playlist_command(&mut self, command: Command) {
         match command {
             Command::Play(id) => self.playlist_play(id),
-            Command::Download(id) => self.playlist_download(id, true),
+            Command::Download(id) => self.playlist_download(id),
             Command::RemoveDownload(id) => self.remove_item_download(id),
             Command::OpenPage(id) => self.playlist_open_in_tab(id, false),
             Command::Reveal(id) => {

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Color, Controls, Glass, Motion, Notifications, ThemeTokens};
+use crate::{Color, Controls, Glass, Motion, ThemeTokens};
 
 /// All of Axion's settings. Every section and key is optional in `config.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -17,7 +17,6 @@ pub struct Config {
     pub motion: Motion,
     pub controls: Controls,
     pub radii: Radii,
-    pub notifications: Notifications,
     pub layout: Layout,
     /// The toolbar's buttons and their order.
     pub toolbar: crate::Toolbar,
@@ -44,7 +43,6 @@ pub struct Config {
     pub screenshot: Screenshot,
     pub devtools: DevTools,
     pub clipboard: Clipboard,
-    pub toast: Toast,
     pub link_preview: LinkPreview,
     pub sidebar: Sidebar,
     pub history: History,
@@ -137,13 +135,6 @@ pub struct General {
     /// icon set in `$XDG_DATA_HOME`), which is what gives the window its icon on Wayland.
     /// Off: Axion leaves the desktop entry alone (and removes nothing).
     pub desktop_integration: bool,
-    /// Linux: at start, offer to make Axion the default browser when it is not (a toast with
-    /// "Make default" and "Don't ask again"). "Don't ask again" turns this off.
-    pub default_browser_hint: bool,
-    /// When a setting that needs a restart changed and "Later" was chosen in the restart
-    /// notice, a small "Restart" pill stays in the window until Axion restarts (a click
-    /// reopens the notice). Off: the notice appears once and the settings page keeps its row.
-    pub restart_hint_pill: bool,
     /// A second `axion` launch (a link opened from another app, `axion URL`) hands its URLs to
     /// the running window of the same account and exits, instead of starting a second browser
     /// on the same profile. Off: every launch tries to start its own browser.
@@ -271,8 +262,6 @@ impl Default for General {
             language: UiLanguage::System,
             onboarding_done: false,
             desktop_integration: true,
-            default_browser_hint: true,
-            restart_hint_pill: true,
             single_instance: true,
             fullscreen_link_new_window: true,
             launch_new_window: false,
@@ -1816,15 +1805,10 @@ pub struct Updates {
     pub max_extracted_mb: u32,
     /// While an update runs, its progress lines and bar refresh this often (ms).
     pub progress_interval_ms: u32,
-    /// Also announce a found update with a desktop notification (freedesktop Notifications),
-    /// instead of the in-app toast, besides the badge. Once per version.
-    pub desktop_notification: bool,
     /// When the last check ran (Unix seconds; 0: never). Written by Axion.
     pub last_checked: u64,
     /// A version the user chose to skip: no automatic notice for it. Written by Axion.
     pub skipped_version: String,
-    /// The version the toast already announced (once per version). Written by Axion.
-    pub notified_version: String,
     /// No automatic notice before this time (Unix seconds). Written by Axion.
     pub remind_until: u64,
 }
@@ -1845,10 +1829,8 @@ impl Default for Updates {
             max_download_mb: 1024,
             max_extracted_mb: 4096,
             progress_interval_ms: 250,
-            desktop_notification: true,
             last_checked: 0,
             skipped_version: String::new(),
-            notified_version: String::new(),
             remind_until: 0,
         }
     }
@@ -1888,24 +1870,6 @@ impl Updates {
     /// [`Self::has_source`] with another default repository.
     pub fn has_source_or(&self, default: &str) -> bool {
         !self.effective_repository_or(default).is_empty() || !self.manifest_url.trim().is_empty()
-    }
-}
-
-/// Short notifications ("Link copied").
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Toast {
-    /// How long a toast stays before it goes away (seconds).
-    pub duration_seconds: f32,
-    /// How long a toast with a button ("Axion 0.2.0 is available" – Update) stays (seconds).
-    pub action_duration_seconds: f32,
-    /// Gap kept between a toast and a popover, menu or sheet it would otherwise overlap (px).
-    pub clearance: f32,
-}
-
-impl Default for Toast {
-    fn default() -> Self {
-        Self { duration_seconds: 2.0, action_duration_seconds: 8.0, clearance: 12.0 }
     }
 }
 
@@ -2179,8 +2143,6 @@ pub struct Network {
     pub connect_at_start: bool,
     /// Show the connection button in the address field while a route is active.
     pub show_chip: bool,
-    /// Tell the user when a connection goes down (coming up is routine and not announced).
-    pub notify_changes: bool,
     /// Keep the session route ("Use X for this session", from the address field's chip) across
     /// restarts. Off: it is a pure session setting and Axion starts with the normal routes.
     pub session_route_persist: bool,
@@ -2212,7 +2174,6 @@ impl Default for Network {
             tor_worker_threads: 2,
             connect_at_start: true,
             show_chip: true,
-            notify_changes: true,
             session_route_persist: false,
             session_route: None,
         }
@@ -3042,14 +3003,6 @@ pub enum TranslationScope {
 pub struct Translation {
     /// Offer to translate pages written in another language than `target_language`.
     pub offer: bool,
-    /// The offer opens by itself once such a page has loaded (otherwise only the Translate
-    /// button appears in the address field).
-    pub prompt: bool,
-    /// The offer opens by itself at most once per page load (per tab and navigation), and
-    /// closing it is final for that page: a repeated language report (dynamic page changes)
-    /// or other popovers closing never bring it back. Off: it may open again whenever the
-    /// page reports its language anew.
-    pub offer_once_per_page: bool,
     /// ISO 639-1 code pages are translated into; empty: the interface language.
     pub target_language: String,
     pub backend: TranslationBackend,
@@ -3101,8 +3054,6 @@ impl Default for Translation {
     fn default() -> Self {
         Self {
             offer: true,
-            prompt: true,
-            offer_once_per_page: true,
             target_language: String::new(),
             backend: TranslationBackend::Local,
             endpoint_url: String::new(),

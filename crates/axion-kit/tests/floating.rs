@@ -1,5 +1,5 @@
 //! Floating controls (WP-C5): the popover's quick appearance timed on rendered frames, the
-//! Reduce Motion fade, sheets, alerts, tooltips and the toast. The GPU test passes
+//! Reduce Motion fade, sheets, alerts, tooltips The GPU test passes
 //! (skipped) without a GPU adapter.
 
 use axion_compositor::headless::HeadlessGpu;
@@ -7,7 +7,6 @@ use axion_compositor::kit::{KitCompositor, KitFrame};
 use axion_compositor::kit_glass::glass_params;
 use axion_config::GlassStyle;
 use axion_config::{Config, Scheme};
-use axion_kit::controls::toast::ToastMessage;
 use axion_kit::{
     Arrow, ArrowEdge, CalloutPaint, ColorRole, FrameInfo, InputEvent, KeyId, KitTheme, Level, PaintOp,
     PointerButton, Prim, Rect, Response, Sense, SharedText, TextEngine, Ui,
@@ -24,7 +23,6 @@ enum Msg {
     Canvas,
     Primary,
     Cancel,
-    Show,
 }
 
 #[derive(Default)]
@@ -32,7 +30,6 @@ struct World {
     popover: bool,
     sheet: bool,
     alert: bool,
-    toast: Option<ToastMessage<Msg>>,
     /// Space before the anchor in its bar (pt).
     lead: f32,
     /// The bar at the window's bottom (the popover opens above).
@@ -92,7 +89,6 @@ fn screen(ui: &mut Ui<Msg>, w: &mut World) {
         a.button("Delete").on_click(Msg::Primary);
         a.button("Cancel").cancel().on_click(Msg::Cancel);
     });
-    ui.toast("toast", &mut w.toast);
 }
 
 struct Run {
@@ -470,31 +466,6 @@ fn alerts_stack_full_width_buttons_with_the_primary_on_top() {
     run.frames(2);
     assert_eq!(run.sent, [Msg::Primary, Msg::Cancel]);
     assert!(!run.world.alert);
-}
-
-#[test]
-fn toasts_leave_on_their_own_unless_the_pointer_rests_on_them() {
-    let mut run = Run::new(&Config::default());
-    let t = run.ui.theme().theme.controls.toast.clone();
-    run.world.toast = Some(ToastMessage::new("Download finished").action("Show", Msg::Show));
-    run.frames(30);
-    let toast = run.rect("toast");
-    assert_eq!(toast.bottom(), VIEW[1] - t.margin);
-    assert_eq!(toast.center()[0], 0.5 * VIEW[0]);
-    // Resting on it holds it.
-    run.move_to(toast.center());
-    run.frames((t.duration / DT) as usize + 30);
-    assert!(run.world.toast.is_some(), "paused while hovered");
-    run.move_to([10.0, 300.0]);
-    run.frames((t.duration / DT) as usize);
-    assert!(run.world.toast.is_none(), "gone after its time");
-    // The action sends its message and closes it.
-    run.world.toast = Some(ToastMessage::new("Download finished").action("Show", Msg::Show));
-    run.frames(30);
-    run.click(run.rect("toast/action").center());
-    run.frames(2);
-    assert_eq!(run.sent, [Msg::Show]);
-    assert!(run.world.toast.is_none());
 }
 
 // ---------------------------------------------------------------------------------------------
