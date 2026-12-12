@@ -6,8 +6,9 @@
 #![allow(dead_code)] // each user takes a different part
 
 use axion_glass::{
-    Accessibility, Appearance, ContainerId, Dirty, Face, Glass, GlassContainer, GlassParams, GlassScene,
-    GlassShape, GlassTokens, LevelId, Morph, Rect, Style, TIMER_FEATURES, Target, Variant,
+    Accessibility, Appearance, Arrow, ArrowEdge, ContainerId, Dirty, Face, Glass, GlassContainer,
+    GlassParams, GlassScene, GlassShape, GlassTokens, LevelId, Morph, Rect, Style, TIMER_FEATURES, Target,
+    Variant,
 };
 
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -190,6 +191,8 @@ pub enum Backdrop {
     Orange,
     /// Text lines and image blocks: busy content.
     Busy,
+    /// A near-black page with a bright red/black logo and white text (the popover bug report).
+    DarkLogo,
 }
 
 pub const ORANGE: [u8; 3] = [0xFF, 0x8D, 0x28];
@@ -258,6 +261,34 @@ fn busy(x: f32, y: f32) -> [f32; 3] {
     mix3(c, mix3(hex(0x34C759), hex(0x00C3D0), smooth(170.0, 270.0, y)), block2)
 }
 
+/// A dark page (pt): a red disc logo with a black bar through it, a white headline and grey
+/// text lines, under a dark toolbar.
+fn dark_logo(x: f32, y: f32) -> [f32; 3] {
+    if y < TOOLBAR_PT {
+        return hex(0x1E1E20);
+    }
+    let mut c = hex(0x0B0B0C);
+    let (lx, ly) = (240.0, 120.0);
+    let d = (x - lx).hypot(y - ly);
+    let disc = (0.5 - (d - 46.0) * SCALE).clamp(0.0, 1.0);
+    c = mix3(c, hex(0xE3262D), disc);
+    let bar = rounded_inside(x, y, Rect::new(lx - 50.0, ly - 9.0, 100.0, 18.0), 3.0);
+    c = mix3(c, hex(0x000000), bar * disc);
+    // White headline and grey text lines below the logo.
+    if (186.0..198.0).contains(&y) && (150.0..330.0).contains(&x) {
+        c = hex(0xF5F5F7);
+    }
+    let line = ((y - 214.0) / 14.0).floor();
+    let in_line = (y - 214.0) - line * 14.0;
+    if y > 214.0 && (2.0..8.0).contains(&in_line) && x > 40.0 && x < 40.0 + 200.0 + 180.0 * hash(line, 5.0) {
+        let word = ((x - 40.0) / 7.0).floor();
+        if hash(word, line + 9.0) > 0.2 {
+            c = hex(0xA1A1A6);
+        }
+    }
+    c
+}
+
 fn photo(x: f32, y: f32) -> [f32; 3] {
     let (w, h) = (W_PT, H_PT);
     let horizon = 0.6 * h;
@@ -308,6 +339,7 @@ impl Backdrop {
                     Self::Photo => photo(x * W_PT / (w as f32 / SCALE), y * H_PT / (h as f32 / SCALE)),
                     Self::Orange => ORANGE.map(|v| f32::from(v) / 255.0),
                     Self::Busy => busy(x, y),
+                    Self::DarkLogo => dark_logo(x, y),
                 };
                 out.extend(c.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8));
                 out.push(255);
@@ -680,6 +712,52 @@ pub fn cases() -> Vec<Case> {
         c.scene.add(GlassShape::capsule(pt(300.0, 130.0, 90.0, 36.0), b));
         c.ink(b, Glyph::ChevronLeft([325.0, 148.0]));
         c.ink(b, Glyph::ChevronRight([365.0, 148.0]));
+        all.push(c);
+    }
+
+    // Edge scenes (the "blur missing at the sides" report): a popover with its arrow over a dark
+    // page with a bright logo (dark and light) and over a photo, its anchor capsule in the bar.
+    for (name, bd, ap) in [
+        ("popover-logo-dark", Backdrop::DarkLogo, Appearance::Dark),
+        ("popover-logo-light", Backdrop::DarkLogo, Appearance::Light),
+        ("popover-photo", Backdrop::Photo, Appearance::Light),
+    ] {
+        let mut c = Case::new(name, bd, ap);
+        let a = c.scene.container(GlassContainer::new(100, 0.0).face(Face::Auto));
+        c.scene.add(GlassShape::capsule(pt(222.0, 8.0, 36.0, 36.0), a));
+        c.ink(a, Glyph::Plus([240.0, 26.0]));
+        let p = c.scene.container(GlassContainer::new(101, 0.0));
+        let arrow = Arrow {
+            x: 240.0 * SCALE,
+            edge: ArrowEdge::Top,
+            width: 20.0 * SCALE,
+            height: 10.0 * SCALE,
+            tip_radius: 2.5 * SCALE,
+            base_radius: 4.0 * SCALE,
+        };
+        c.scene.add(GlassShape::rounded(pt(150.0, 62.0, 200.0, 150.0), 12.0 * SCALE, p).arrow(arrow));
+        for i in 0..5 {
+            let len = 60.0 + 70.0 * hash(i as f32, 7.0);
+            c.ink(p, Glyph::Row([168.0, 84.0 + 24.0 * i as f32], len));
+        }
+        all.push(c);
+    }
+    {
+        // A narrow capsule (an address-field-sized pill) over text.
+        let mut c = Case::new("capsule-narrow-text", Backdrop::PageLight, Appearance::Light);
+        let k = c.scene.container(GlassContainer::new(110, 0.0).face(Face::Auto));
+        c.scene.add(GlassShape::capsule(pt(30.0, 182.0, 150.0, 24.0), k));
+        let d = c.scene.container(GlassContainer::new(111, 0.0).face(Face::Auto));
+        c.scene.add(GlassShape::capsule(pt(200.0, 186.0, 28.0, 28.0), d));
+        all.push(c);
+    }
+    {
+        // A large panel touching the window's left and top edges, over busy content.
+        let mut c = Case::new("panel-window-edge", Backdrop::Busy, Appearance::Light);
+        let k = c.scene.container(GlassContainer::new(120, 0.0));
+        c.scene.add(GlassShape::rounded(pt(0.0, 0.0, 260.0, 200.0), 16.0 * SCALE, k));
+        let r = c.scene.container(GlassContainer::new(121, 0.0));
+        c.scene.add(GlassShape::rounded(pt(300.0, 60.0, 180.0, 240.0), 16.0 * SCALE, r));
         all.push(c);
     }
     all

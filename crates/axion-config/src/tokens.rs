@@ -92,9 +92,9 @@ tokens! {
         band_large: f32 = 7.0,
         band_small: f32 = 4.0,
         /// How much of the backdrop's lightness (never its hue) shows in the edge band.
-        band_reveal: f32 = 0.5,
+        band_reveal: f32 = 0.2,
         /// Share of the sharp backdrop in the edge band (0 = all frosted).
-        edge_clarity: f32 = 0.75,
+        edge_clarity: f32 = 0.0,
         /// Displacement at the outer edge as a share of the band width.
         refraction_strength: f32 = 0.5,
         /// Index of refraction of the glass.
