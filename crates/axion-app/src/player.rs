@@ -390,6 +390,7 @@ impl PlayerModel {
             K::MediaVolumeDown => Action::Volume((player.volume - step).max(0.0)),
             K::MediaMute => mute_action(player, config),
             K::MediaFullscreen => Action::Fullscreen(self.mode != Mode::Fullscreen),
+            K::MediaExitFullscreen if self.mode == Mode::Fullscreen => Action::Fullscreen(false),
             K::MediaCaptions => Action::Caption(next_caption(player)),
             K::MediaSlower => Action::Rate(step_rate(speeds, player.rate, false)),
             K::MediaFaster => Action::Rate(step_rate(speeds, player.rate, true)),

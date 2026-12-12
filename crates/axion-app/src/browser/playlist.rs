@@ -2314,6 +2314,7 @@ impl Browser {
         match action {
             Action::MediaPlayPause => self.playlist_action(PageAction::PlayPause),
             Action::MediaFullscreen => self.playlist_set_fullscreen(!self.playlist.fullscreen),
+            Action::MediaExitFullscreen if self.playlist.fullscreen => self.playlist_set_fullscreen(false),
             Action::MediaSeekBack => self.playlist_media(MediaAction::Skip(-skip)),
             Action::MediaSeekForward => self.playlist_media(MediaAction::Skip(skip)),
             Action::MediaMute => {

@@ -1,6 +1,6 @@
 //! Pieces of the old (`axion-ui`) Settings sheet that other screens still use: the avatar, the
-//! segmented control, and the names of the keyboard shortcuts (the command palette and the
-//! shortcuts page list them).
+//! segmented control, and the names and groups of the keyboard shortcuts (Settings › Keyboard,
+//! the command palette and the shortcuts page list them).
 
 use axion_config::{Action as KeyAction, Color};
 use axion_i18n::{tr, tr_mark};
@@ -115,44 +115,55 @@ pub fn segmented(ui: &mut Ui, parent: NodeId, options: &[(&str, ActionId)], curr
 const SEGMENTED_HEIGHT: f32 = 36.0;
 const SEGMENTED_INSET: f32 = 3.0;
 
+/// Every action in the order Settings › Keyboard and the shortcuts page list them; consecutive
+/// actions with the same [`shortcut_group`] share one section.
 pub(crate) fn shortcut_actions() -> Vec<KeyAction> {
     use KeyAction::*;
-    vec![
-        NewTab,
-        NewWindow,
-        CloseTab,
-        ReopenClosedTab,
-        SearchTabs,
-        NextTab,
-        PreviousTab,
-        PinTab,
+    let mut actions = vec![NewTab, CloseTab, ReopenClosedTab, NextTab, PreviousTab];
+    actions.extend((1..=8).map(SelectTab));
+    actions.extend([
+        SelectLastTab,
         TabOverview,
+        SearchTabs,
+        PinTab,
         FocusAddressBar,
         Back,
         Forward,
         Reload,
         HardReload,
+        Stop,
+        GoHome,
         Find,
         FindNext,
         FindPrevious,
         ZoomIn,
         ZoomOut,
         ZoomReset,
+        ToggleReader,
+        TranslatePage,
         Print,
         Screenshot,
+        Paste,
+        PastePlainText,
         MediaMenu,
         BookmarkPage,
         ShowBookmarks,
         ShowHistory,
+        ShowDownloads,
         OpenPlaylist,
         PlaylistAdd,
-        OpenPasswords,
+        NewWindow,
+        NewPrivateWindow,
+        CloseWindow,
+        MinimizeWindow,
+        ToggleMaximize,
+        ToggleFullscreen,
         ToggleSidebar,
         OpenSettings,
-        ContextMenu,
         CommandPalette,
-        ToggleFullscreen,
+        ContextMenu,
         Quit,
+        OpenPasswords,
         Lock,
         ToggleNetwork,
         DevTools,
@@ -166,29 +177,48 @@ pub(crate) fn shortcut_actions() -> Vec<KeyAction> {
         MediaVolumeDown,
         MediaMute,
         MediaFullscreen,
+        MediaExitFullscreen,
         MediaCaptions,
         MediaSlower,
         MediaFaster,
-    ]
+    ]);
+    actions
 }
 
-/// The heading a shortcut is listed under on the Keyboard page; consecutive actions in
-/// `shortcut_actions` with the same heading share one section.
+/// The heading a shortcut is listed under (translated).
 pub(crate) fn shortcut_group(action: KeyAction) -> &'static str {
+    tr(shortcut_source_group(action))
+}
+
+/// The heading's English text.
+pub(crate) fn shortcut_source_group(action: KeyAction) -> &'static str {
     use KeyAction::*;
     match action {
-        NewTab | NewWindow | CloseTab | ReopenClosedTab | SearchTabs | NextTab | PreviousTab | PinTab
-        | TabOverview | SelectTab(_) | SelectLastTab => tr("Tabs"),
-        FocusAddressBar | Back | Forward | Reload | HardReload => tr("Navigation"),
-        Find | FindNext | FindPrevious | ZoomIn | ZoomOut | ZoomReset | Paste | PastePlainText | Print
-        | Screenshot | MediaMenu => tr("Page"),
-        BookmarkPage | ShowBookmarks | ShowHistory | OpenPlaylist | PlaylistAdd | OpenPasswords
-        | ToggleSidebar => tr("Panels"),
-        Lock | ToggleNetwork => tr("Privacy"),
-        DevTools | DevToolsConsole | ViewSource | TaskManager => tr("Developer"),
-        OpenSettings | ContextMenu | CommandPalette | ToggleFullscreen | Quit | CloseWindow
-        | MinimizeWindow | ToggleMaximize => tr("Window"),
-        _ => tr("Media (fullscreen video)"),
+        NewTab | CloseTab | ReopenClosedTab | SearchTabs | NextTab | PreviousTab | PinTab | TabOverview
+        | SelectTab(_) | SelectLastTab => tr_mark("Tabs"),
+        FocusAddressBar | Back | Forward | Reload | HardReload | Stop | GoHome => tr_mark("Navigation"),
+        Find | FindNext | FindPrevious | ZoomIn | ZoomOut | ZoomReset | ToggleReader | TranslatePage | Paste
+        | PastePlainText | Print | Screenshot | MediaMenu => tr_mark("Page"),
+        BookmarkPage | ShowBookmarks | ShowHistory | ShowDownloads | OpenPlaylist | PlaylistAdd => {
+            tr_mark("Bookmarks & History")
+        }
+        NewWindow | NewPrivateWindow | CloseWindow | MinimizeWindow | ToggleMaximize | ToggleFullscreen
+        | ToggleSidebar | OpenSettings | CommandPalette | ContextMenu | Quit => tr_mark("Windows"),
+        OpenPasswords | Lock | ToggleNetwork => tr_mark("Privacy"),
+        DevTools | DevToolsConsole | ViewSource | TaskManager => tr_mark("Developer"),
+        MediaPlayPause | MediaSeekBack | MediaSeekForward | MediaVolumeUp | MediaVolumeDown | MediaMute
+        | MediaFullscreen | MediaExitFullscreen | MediaCaptions | MediaSlower | MediaFaster => {
+            tr_mark("Media (fullscreen video)")
+        }
+    }
+}
+
+/// The name a row of Settings › Keyboard shows: [`shortcut_name`], with the tab's number for
+/// "Select tab n".
+pub(crate) fn shortcut_title(action: KeyAction) -> String {
+    match action {
+        KeyAction::SelectTab(n) => axion_i18n::format_named(tr("Select tab {n}"), &[("n", &n)]),
+        other => shortcut_name(other).to_owned(),
     }
 }
 
@@ -209,6 +239,10 @@ fn shortcut_source_name(action: KeyAction) -> &'static str {
         SearchTabs => tr_mark("Search tabs"),
         NextTab => tr_mark("Next tab"),
         PreviousTab => tr_mark("Previous tab"),
+        Stop => tr_mark("Stop loading"),
+        GoHome => tr_mark("Go to homepage"),
+        ShowDownloads => tr_mark("Show downloads"),
+        MediaExitFullscreen => tr_mark("Media exit fullscreen"),
         PinTab => tr_mark("Pin tab"),
         TabOverview => tr_mark("Tab overview"),
         SelectTab(_) => tr_mark("Select tab"),

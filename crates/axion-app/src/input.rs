@@ -50,6 +50,27 @@ pub fn chord(event: &KeyEvent, modifiers: Modifiers) -> Option<Chord> {
     Some(Chord { modifiers, key: key(event)? })
 }
 
+/// What the key's position types on a US layout, for its punctuation keys: Safari's chords
+/// with `\\`, `[`… are found by position on layouts that need AltGr for those characters
+/// (`Keymap::action_for_key`).
+pub fn us_char(event: &KeyEvent) -> Option<char> {
+    let PhysicalKey::Code(code) = event.physical_key else { return None };
+    Some(match code {
+        KeyCode::Backquote => '`',
+        KeyCode::Minus => '-',
+        KeyCode::Equal => '=',
+        KeyCode::BracketLeft => '[',
+        KeyCode::BracketRight => ']',
+        KeyCode::Backslash => '\\',
+        KeyCode::Semicolon => ';',
+        KeyCode::Quote => '\'',
+        KeyCode::Comma => ',',
+        KeyCode::Period => '.',
+        KeyCode::Slash => '/',
+        _ => return None,
+    })
+}
+
 /// Turns winit clicks into click counts (double/triple click) for the page.
 #[derive(Default)]
 pub struct ClickCounter {

@@ -30,9 +30,10 @@ pub struct Group {
 /// chords, then one group per extension that suggests keys.
 pub fn groups(keymap: &Keymap, extensions: &[(String, Vec<Command>)]) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
-    for action in crate::settings::shortcut_actions() {
+    // Selecting a tab by number is eight actions that share one row (added below).
+    for action in crate::settings::shortcut_actions().into_iter().filter(|a| !matches!(a, Action::SelectTab(_))) {
         let title = crate::settings::shortcut_group(action).to_owned();
-        let chords = keymap.chords_for(action).iter().map(ToString::to_string).collect();
+        let chords = keymap.chords_for(action).iter().map(axion_config::Chord::label).collect();
         let item = (crate::settings::shortcut_name(action).to_owned(), chords);
         match groups.last_mut().filter(|g| g.title == title) {
             Some(group) => group.items.push(item),
@@ -42,7 +43,7 @@ pub fn groups(keymap: &Keymap, extensions: &[(String, Vec<Command>)]) -> Vec<Gro
     // Selecting a tab by number is eight actions that share one row.
     if let Some(tabs) = groups.iter_mut().find(|g| g.title == tr("Tabs")) {
         let numbers: Vec<String> = (1..=8u8)
-            .filter_map(|n| keymap.chords_for(Action::SelectTab(n)).first().map(ToString::to_string))
+            .filter_map(|n| keymap.chord_for(Action::SelectTab(n)).map(axion_config::Chord::label))
             .collect();
         if let (Some(first), Some(last)) = (numbers.first(), numbers.last()) {
             let range = if numbers.len() > 1 { format!("{first} \u{2026} {last}") } else { first.clone() };
@@ -105,8 +106,9 @@ mod tests {
     fn lists_the_live_bindings_including_the_task_manager() {
         let groups = groups(&Keymap::default(), &[]);
         let find = |name: &str| groups.iter().flat_map(|g| g.items.iter()).find(|(n, _)| n == name).cloned();
-        assert_eq!(find("New tab").map(|(_, c)| c), Some(vec!["Alt+T".to_owned()]));
-        assert_eq!(find("Task manager").map(|(_, c)| c), Some(vec!["Shift+Escape".to_owned()]));
+        assert_eq!(find("New tab").map(|(_, c)| c), Some(vec!["Ctrl+T".to_owned()]));
+        assert_eq!(find("Task manager").map(|(_, c)| c), Some(Vec::new()));
+        assert_eq!(find("Select tab 1\u{2013}8").map(|(_, c)| c), Some(vec!["Ctrl+1 \u{2026} Ctrl+8".to_owned()]));
         assert!(find("Select tab 1\u{2013}8").is_some());
         // Media keys are listed too, under their own heading.
         assert!(groups.iter().any(|g| g.title == "Media (fullscreen video)"));

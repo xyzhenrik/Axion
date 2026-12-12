@@ -170,12 +170,44 @@ fn merge(base: &mut toml::Table, over: toml::Table) {
     }
 }
 
-/// Loads `keymap.toml` merged over the default shortcuts.
-pub fn load_keymap(paths: &ConfigPaths) -> Result<Keymap, ConfigError> {
+/// The effective shortcuts of `config`: its `[keymap]` over the default shortcuts.
+pub fn load_keymap(config: &Config) -> Keymap {
+    Keymap::with_overrides(&config.keymap)
+}
+
+/// Moves an older `keymap.toml` (`action = ["Chord", …]`, before the shortcuts moved into
+/// `config.toml`) into `config.keymap`: each action keeps its first chord (none for an empty
+/// list), unless `[keymap]` already names the action; removed and unknown actions are
+/// dropped. The file is renamed to `keymap.toml.migrated`. Returns whether `config` changed
+/// (then the caller saves it).
+pub fn migrate_keymap_file(paths: &ConfigPaths, config: &mut Config) -> Result<bool, ConfigError> {
     let text = read_optional(&paths.keymap)?;
-    let overrides: BTreeMap<String, Vec<String>> =
+    if text.trim().is_empty() {
+        return Ok(false);
+    }
+    let old: BTreeMap<String, toml::Value> =
         toml::from_str(&text).map_err(|source| ConfigError::Parse { path: paths.keymap.clone(), source })?;
-    Keymap::with_overrides(&overrides)
+    let mut changed = false;
+    for (name, value) in old {
+        if crate::keymap::REMOVED_ACTIONS.contains(&name.as_str()) || name.parse::<crate::Action>().is_err() {
+            tracing::warn!("dropping the shortcut of the removed action {name:?} from keymap.toml");
+            continue;
+        }
+        let chord = match &value {
+            toml::Value::String(s) => s.clone(),
+            toml::Value::Array(list) => list.iter().find_map(toml::Value::as_str).unwrap_or("").to_owned(),
+            _ => continue,
+        };
+        if !config.keymap.contains_key(&name) {
+            config.keymap.insert(name, chord);
+            changed = true;
+        }
+    }
+    let target = paths.keymap.with_extension("toml.migrated");
+    std::fs::rename(&paths.keymap, &target)
+        .map_err(|source| ConfigError::Write { path: paths.keymap.clone(), source })?;
+    tracing::info!("moved the shortcuts of keymap.toml into config.toml");
+    Ok(changed)
 }
 
 /// Writes `config.toml` atomically (temp file + rename), creating the directory if needed.
@@ -224,7 +256,51 @@ mod tests {
     fn missing_files_give_defaults() {
         let paths = ConfigPaths::in_dir(temp_dir("missing"));
         assert_eq!(load_config(&paths).unwrap(), Config::default());
-        assert_eq!(load_keymap(&paths).unwrap(), Keymap::default());
+        assert_eq!(load_keymap(&load_config(&paths).unwrap()), Keymap::default());
+    }
+
+    #[test]
+    fn shortcuts_are_saved_in_config_toml() {
+        let paths = ConfigPaths::in_dir(temp_dir("keymap-save"));
+        let mut config = Config::default();
+        config.keymap.insert("new_tab".into(), "Ctrl+Alt+T".into());
+        config.keymap.insert("tab_overview".into(), String::new());
+        save_config(&paths, &config).unwrap();
+        let text = std::fs::read_to_string(&paths.config).unwrap();
+        assert!(text.contains("[keymap]") && text.contains("new_tab = \"Ctrl+Alt+T\""), "{text}");
+        let loaded = load_config(&paths).unwrap();
+        assert_eq!(loaded, config);
+        let keymap = load_keymap(&loaded);
+        assert_eq!(keymap.action_for(&"Ctrl+Alt+T".parse().unwrap()), Some(crate::Action::NewTab));
+        assert!(keymap.chords_for(crate::Action::TabOverview).is_empty());
+        std::fs::remove_dir_all(&paths.dir).unwrap();
+    }
+
+    #[test]
+    fn an_old_keymap_toml_moves_into_the_config() {
+        let paths = ConfigPaths::in_dir(temp_dir("keymap-migrate"));
+        std::fs::create_dir_all(&paths.dir).unwrap();
+        std::fs::write(
+            &paths.keymap,
+            "find = [\"Alt+T\", \"Ctrl+F\"]\ntab_overview = []\nno_longer_there = [\"Ctrl+J\"]\nreload = [\"F5\"]\n",
+        )
+        .unwrap();
+        let mut config = Config::default();
+        // An entry already in config.toml wins over the old file.
+        config.keymap.insert("reload".into(), "Ctrl+R".into());
+        assert!(migrate_keymap_file(&paths, &mut config).unwrap());
+        assert_eq!(config.keymap.get("find").map(String::as_str), Some("Alt+T"));
+        assert_eq!(config.keymap.get("tab_overview").map(String::as_str), Some(""));
+        assert_eq!(config.keymap.get("reload").map(String::as_str), Some("Ctrl+R"));
+        assert!(!config.keymap.contains_key("no_longer_there"));
+        assert!(!paths.keymap.exists() && paths.keymap.with_extension("toml.migrated").exists());
+        // Kept actions stay valid: Alt+T finds, and the default Ctrl+T still opens a tab.
+        let keymap = load_keymap(&config);
+        assert_eq!(keymap.action_for(&"Alt+T".parse().unwrap()), Some(crate::Action::Find));
+        assert_eq!(keymap.action_for(&"Ctrl+T".parse().unwrap()), Some(crate::Action::NewTab));
+        // Once moved, nothing happens again.
+        assert!(!migrate_keymap_file(&paths, &mut config).unwrap());
+        std::fs::remove_dir_all(&paths.dir).unwrap();
     }
 
     #[test]

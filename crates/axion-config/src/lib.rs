@@ -3,8 +3,8 @@
 //! Everything user-facing is a key here, with defaults taken from the design system
 //! (`docs/design/Main.dc.html`, "Foundations"). Each account has its own directory for them
 //! (`~/.config/axion/accounts/<id>/`, see `axion-accounts`): `config.toml` for settings and
-//! `keymap.toml` for shortcuts. Both are optional and partial — anything missing falls back to
-//! the default — and both are reloaded live when edited.
+//! shortcuts (`[keymap]`; an older `keymap.toml` is moved in once). It is optional and partial
+//! — anything missing falls back to the default — and reloaded live when edited.
 
 mod color;
 mod flags;
@@ -21,11 +21,14 @@ mod window_state;
 pub use color::{ACCENT_SWATCHES, Color};
 pub use flags::{CATALOG as FLAG_CATALOG, Change as FlagChange, Flag, FlagState, Internal};
 pub use flags::{parse_raw_switches, raw_switch_allowed, switches as flag_switches};
-pub use keymap::{Action, Chord, Key, Keymap, KeymapConflict, Modifiers};
+pub use keymap::{
+    Action, CaptureInput, Captured, Chord, Key, Keymap, KeymapConflict, Modifiers, REMOVED_ACTIONS,
+    RESERVED_CHORDS, Refusal, capture, check_binding, default_chord,
+};
 pub use preferences::*;
 pub use schema::*;
 pub use security::{HttpsMode, Security};
-pub use store::{ConfigPaths, load_config, load_keymap, save_config};
+pub use store::{ConfigPaths, load_config, load_keymap, migrate_keymap_file, save_config};
 pub use theme::*;
 pub use tokens::*;
 pub use watch::{Changed, ConfigWatcher};
