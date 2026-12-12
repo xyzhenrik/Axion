@@ -1936,7 +1936,6 @@
 "Standalone button" = "Einzelne Schaltfläche"
 "The address field stays in the middle. Items that do not fit move into the » menu." = "Das Adressfeld bleibt in der Mitte. Was nicht passt, wandert ins »-Menü."
 "Toolbar" = "Symbolleiste"
-"Which buttons the toolbar shows, in which order and which share a capsule." = "Welche Schaltflächen die Symbolleiste zeigt, in welcher Reihenfolge und welche sich eine Kapsel teilen."
 
 # crates/axion-app/src/toolbar_items.rs
 "A gap one button wide." = "Eine Lücke, eine Schaltfläche breit."
