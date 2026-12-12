@@ -11,7 +11,7 @@ use axion_kit::controls::picker::Hue;
 use axion_kit::{Align, Icon, Ui};
 
 use super::privacy::{draft_sheet, key_of, open_sheet, sheet_title};
-use super::schema::{Ctx, Pane, PaneId, bind, custom, section, switch};
+use super::schema::{Ctx, Pane, PaneId, bind, custom, row_link, section, switch, value_label};
 use super::search_engines::{BUILTIN_KEYWORDS, engine_problem, normalize_keyword, normalize_url};
 use super::{Msg, SEARCH_ENGINES};
 
@@ -28,29 +28,20 @@ pub fn pane() -> Pane {
         tr_mark("Search"),
         Icon::Search,
         Hue::Teal,
-        tr_mark("The search engine, keywords and suggestions."),
         vec![
             section(
                 "engine",
                 "",
                 vec![
                     custom("general.search_url", tr_mark("Search engine"), engine)
-                        .help(tr_mark("Searches typed in the address field go here."))
                         .words("duckduckgo google brave startpage ecosia suchmaschine default"),
+                    switch(tr_mark("Search with keywords"), bind!(preferences.search_engines.keywords))
+                        .words("keyword shortcut @ schlüsselwort kürzel"),
                 ],
             )
             .note(tr_mark(
-                "Suggestions come from your history and bookmarks. Nothing you type is sent before you press Return.",
+                "A keyword searches one engine: @google cats. Suggestions come only from your history and bookmarks.",
             )),
-            section(
-                "keywords",
-                "",
-                vec![
-                    switch(tr_mark("Search with keywords"), bind!(preferences.search_engines.keywords))
-                        .help(tr_mark("Type a keyword before the words, like @google cats."))
-                        .words("keyword shortcut @ schlüsselwort kürzel"),
-                ],
-            ),
             section(
                 "engines",
                 tr_mark("Search Engines"),
@@ -82,7 +73,7 @@ fn engine(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     };
     let names: Vec<&str> = list.iter().map(|(n, _)| n.as_str()).collect();
     let mut i = current;
-    ui.popup("popup", &mut i, &names);
+    ui.popup("popup", &mut i, &names).plain(axion_kit::TextRole::Title2);
     if i != current
         && let Some((_, url)) = list.get(i)
     {
@@ -95,15 +86,15 @@ fn engine(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
 fn engine_list(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     for (i, (name, _)) in SEARCH_ENGINES.iter().enumerate() {
         ui.form_row(("builtin", i as u64), name, |ui| {
-            ui.label(BUILTIN_KEYWORDS.get(i).copied().unwrap_or_default()).secondary();
+            value_label(ui, BUILTIN_KEYWORDS.get(i).copied().unwrap_or_default());
         });
     }
     let mut remove = None;
     for (i, e) in ctx.config.preferences.search_engines.custom.iter().enumerate() {
         let key = key_of(&format!("{}\n{}", e.name, e.url));
         ui.form_row(("custom", key), &e.name, |ui| {
-            ui.label(&e.keyword).secondary();
-            if ui.button("remove").label(tr("Remove")).clicked() {
+            value_label(ui, &e.keyword);
+            if row_link(ui, "remove", tr("Remove")) {
                 remove = Some(i);
             }
         })
@@ -115,13 +106,10 @@ fn engine_list(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     }
     let engines = &ctx.config.preferences.search_engines;
     let full = engines.custom.len() >= engines.max_custom as usize;
-    ui.form_row("add", "", |ui| {
-        ui.spacer();
-        if ui.button("add").label(tr("Add…")).enabled(!full).clicked() {
-            open_sheet(ui, ctx, ADD_SHEET, String::new());
-        }
-        draft_sheet(ui, ctx, ADD_SHEET, add_sheet);
-    });
+    if !full && ui.form_action_row("add", tr("Add Search Engine…")).clicked() {
+        open_sheet(ui, ctx, ADD_SHEET, String::new());
+    }
+    draft_sheet(ui, ctx, ADD_SHEET, add_sheet);
 }
 
 /// Removes the user's engine `i`; if it was the search engine, the default one takes over.

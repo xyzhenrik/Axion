@@ -7,7 +7,9 @@ use axion_i18n::{tr, tr_fmt, tr_mark};
 use axion_kit::controls::picker::Hue;
 use axion_kit::{Align, Icon, PaintOp, TextRole, Ui};
 
-use super::schema::{Ctx, Pane, PaneId, bind, button, custom, icon_tile, page, popup, section, switch};
+use super::schema::{
+    Ctx, Pane, PaneId, bind, button, custom, icon_tile, page, popup, section, switch, value_label,
+};
 use super::{Msg, Outcome};
 use crate::update::{AboutInfo, AboutState, InstallMode, Phase, RunInfo};
 
@@ -24,7 +26,6 @@ pub fn pane() -> Pane {
         tr_mark("About Axion"),
         Icon::Info,
         Hue::Graphite,
-        tr_mark("Version, updates and release notes."),
         vec![
             section("version", "", vec![custom("about-version", "", version).words("version build about")]),
             section(
@@ -45,12 +46,11 @@ pub fn pane() -> Pane {
                             (UpdateChannel::Prerelease, tr_mark("Releases and Pre-releases")),
                         ],
                     )
-                    .help(tr_mark("Pre-releases bring new features sooner and may have more bugs."))
                     .words("beta prerelease"),
                     switch(tr_mark("Notify me about updates"), bind!(updates.desktop_notification)),
                 ],
             )
-            .note(tr_mark("Looking for an update sends nothing but a request for the newest release.")),
+            .note(tr_mark("Checking sends only a request for the newest release.")),
             section(
                 "tour",
                 "",
@@ -66,13 +66,7 @@ pub fn pane() -> Pane {
             .page(LICENCES),
         ],
     )
-    .pages(vec![page(
-        LICENCES,
-        tr_mark("Licences"),
-        Icon::Book,
-        Hue::Graphite,
-        tr_mark("Axion's licence and the notices of code it builds on."),
-    )])
+    .pages(vec![page(LICENCES, tr_mark("Licences"))])
 }
 
 /// The app's icon, name, version and how it is installed.
@@ -86,13 +80,7 @@ fn version(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     } else {
         tr_fmt!("Version {version} ({build})", version = about.version.as_str(), build = about.build.as_str())
     };
-    let install = match about.mode {
-        InstallMode::AppImage => tr("Installed as an AppImage"),
-        InstallMode::Tarball => tr("Installed from a tarball (portable folder)"),
-        InstallMode::Source => tr("Built from a Git checkout"),
-        InstallMode::Other => tr("Installed with a package manager or by hand"),
-    };
-    ui.row("about", |ui| {
+    ui.column("about", |ui| {
         let side = tokens.about_icon;
         if about.icon.is_some() {
             // The logo stands free, with its own glow: no plate behind it.
@@ -101,22 +89,18 @@ fn version(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
         } else {
             icon_tile(ui, "icon", Icon::Globe, Hue::Blue, side, tokens.header_icon_radius);
         }
-        ui.column("text", |ui| {
-            ui.label("Axion").text_role(TextRole::Title2).emphasized();
-            ui.label(&version).secondary();
-            ui.label(install).secondary();
-            if let Some(newer) = &about.pending_restart {
-                ui.label(&tr_fmt!(
-                    "Axion {version} is installed. Restart Axion to finish the update.",
-                    version = newer.as_str()
-                ))
-                .secondary();
-            }
-        })
-        .shrink(1.0);
+        ui.label("Axion").text_role(TextRole::Title1).emphasized();
+        ui.label(&version).text_role(TextRole::Title3).secondary();
+        if let Some(newer) = &about.pending_restart {
+            ui.label(&tr_fmt!(
+                "Axion {version} is installed. Restart Axion to finish the update.",
+                version = newer.as_str()
+            ))
+            .secondary();
+        }
     })
     .align(Align::Center)
-    .gap(tokens.header_gap)
+    .gap(form.label_gap)
     .padding_x(form.row_padding_x)
     .padding_y(form.row_padding_y);
 }
@@ -156,28 +140,28 @@ fn software_update(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     }
     let last =
         if about.last_checked.is_empty() { tr("Never").to_owned() } else { about.last_checked.clone() };
-    let mut row = ui.form_row("status", &status_text(&about.state), |ui| match &about.state {
+    let row = ui.form_row("status", &status_text(&about.state), |ui| match &about.state {
         AboutState::Checking => {
             ui.spinner("spinner");
         }
-        AboutState::NoSource => {}
+        AboutState::NoSource | AboutState::NeverChecked => {}
+        _ => value_label(ui, &last),
+    });
+    if matches!(about.state, AboutState::NoSource) {
+        drop(row.subtitle(tr("Set updates.repository in the config file to look for updates.")));
+    } else {
+        drop(row);
+    }
+    match &about.state {
+        AboutState::Checking | AboutState::NoSource => {}
         AboutState::Installed { .. } => {
-            ui.button("restart")
-                .label(tr("Restart Axion"))
-                .default_button()
-                .on_click(Msg::Run(Outcome::RelaunchNow));
+            ui.form_action_row("restart", tr("Restart Axion")).on_click(Msg::Run(Outcome::RelaunchNow));
         }
         _ if about.busy => {}
         _ => {
-            ui.button("check").label(tr("Check Now")).on_click(Msg::Run(Outcome::CheckForUpdates));
+            ui.form_action_row("check", tr("Check Now")).on_click(Msg::Run(Outcome::CheckForUpdates));
         }
-    });
-    if !matches!(about.state, AboutState::NoSource) {
-        row = row.subtitle(&tr_fmt!("Last checked: {when}", when = last.as_str()));
-    } else {
-        row = row.subtitle(tr("Axion never contacts an update server until updates.repository is set."));
     }
-    drop(row);
     if let Some(path) = &about.read_only {
         ui.form_row("read-only", "", |_| {}).subtitle(&tr_fmt!(
             "Axion is installed in {path}, which it can't write to. Download the new version from the release page.",
@@ -193,29 +177,22 @@ fn software_update(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
         })
         .align_top();
     }
-    if about.skipped {
-        ui.form_row("skipped", "", |_| {})
-            .subtitle(tr("You skipped this version: Axion won't announce it again."));
-    }
     if about.busy {
         return;
     }
-    ui.form_row("actions", "", |ui| {
-        ui.spacer();
-        if !about.skipped {
-            ui.button("skip").label(tr("Skip This Version")).on_click(Msg::Run(Outcome::SkipUpdate));
-            ui.button("later").label(tr("Remind Me Later")).on_click(Msg::Run(Outcome::RemindLater));
-        }
-        let (text, outcome) = match about.mode {
-            InstallMode::AppImage | InstallMode::Tarball => (tr("Update Now"), Outcome::InstallUpdate),
-            InstallMode::Source => (tr("Update from Git"), Outcome::InstallUpdate),
-            InstallMode::Other => (tr("Open Release Page"), Outcome::OpenReleasePage),
-        };
-        if about.mode != InstallMode::Other {
-            ui.button("page").label(tr("Release Page")).on_click(Msg::Run(Outcome::OpenReleasePage));
-        }
-        ui.button("update").label(text).default_button().on_click(Msg::Run(outcome));
-    });
+    let (text, outcome) = match about.mode {
+        InstallMode::AppImage | InstallMode::Tarball => (tr("Update Now"), Outcome::InstallUpdate),
+        InstallMode::Source => (tr("Update from Git"), Outcome::InstallUpdate),
+        InstallMode::Other => (tr("Open Release Page"), Outcome::OpenReleasePage),
+    };
+    ui.form_action_row("update", text).on_click(Msg::Run(outcome));
+    if about.mode != InstallMode::Other {
+        ui.form_action_row("page", tr("Release Page")).on_click(Msg::Run(Outcome::OpenReleasePage));
+    }
+    if !about.skipped {
+        ui.form_action_row("later", tr("Remind Me Later")).on_click(Msg::Run(Outcome::RemindLater));
+        ui.form_action_row("skip", tr("Skip This Version")).on_click(Msg::Run(Outcome::SkipUpdate));
+    }
 }
 
 /// The install that is running (a bar, the step and the newest output line) or has just ended.
@@ -224,7 +201,9 @@ fn run_rows(ui: &mut Ui<Msg>, run: &RunInfo) {
         Phase::Running => {
             ui.form_row("run", &run.title, |ui| {
                 if run.cancellable {
-                    ui.button("cancel").label(tr("Cancel")).on_click(Msg::Run(Outcome::CancelUpdate));
+                    ui.link("cancel", tr("Cancel"))
+                        .text_role(TextRole::Title2)
+                        .on_click(Msg::Run(Outcome::CancelUpdate));
                 }
             });
             ui.form_row("progress", "", |ui| {
@@ -237,25 +216,27 @@ fn run_rows(ui: &mut Ui<Msg>, run: &RunInfo) {
         }
         Phase::Done => {
             ui.form_row("run", &run.title, |ui| {
-                ui.button("later").label(tr("Later")).on_click(Msg::Run(Outcome::DismissUpdate));
-                ui.button("restart")
-                    .label(tr("Restart Axion"))
-                    .default_button()
+                ui.link("later", tr("Later"))
+                    .text_role(TextRole::Title2)
+                    .on_click(Msg::Run(Outcome::DismissUpdate));
+                ui.link("restart", tr("Restart Axion"))
+                    .text_role(TextRole::Title2)
                     .on_click(Msg::Run(Outcome::RelaunchNow));
             })
             .subtitle(&run.status);
         }
         Phase::Failed => {
             ui.form_row("run", &run.title, |ui| {
-                ui.button("close").label(tr("Close")).on_click(Msg::Run(Outcome::DismissUpdate));
+                ui.link("close", tr("Close"))
+                    .text_role(TextRole::Title2)
+                    .on_click(Msg::Run(Outcome::DismissUpdate));
                 if run.release_page {
-                    ui.button("page")
-                        .label(tr("Open Release Page"))
+                    ui.link("page", tr("Open Release Page"))
+                        .text_role(TextRole::Title2)
                         .on_click(Msg::Run(Outcome::OpenReleasePage));
                 }
-                ui.button("retry")
-                    .label(tr("Try Again"))
-                    .default_button()
+                ui.link("retry", tr("Try Again"))
+                    .text_role(TextRole::Title2)
                     .on_click(Msg::Run(Outcome::RetryUpdate));
             });
             for (i, line) in run.lines.iter().chain(&run.log).enumerate() {

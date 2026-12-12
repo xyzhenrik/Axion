@@ -763,8 +763,6 @@
 "Axion could not be made the default browser: {reason}" = "Не удалось сделать Axion браузером по умолчанию: {reason}"
 "Blocked" = "Заблокировано"
 "Bookmark page" = "Добавить страницу в закладки"
-"Change…" = "Изменить…"
-"Checking which browser is the default…" = "Проверка, какой браузер используется по умолчанию…"
 "Close tab" = "Закрыть вкладку"
 "Command palette" = "Панель команд"
 "Default browser" = "Браузер по умолчанию"
@@ -799,7 +797,6 @@
 "Navigation" = "Навигация"
 "New tab" = "Новая вкладка"
 "Next tab" = "Следующая вкладка"
-"No default browser is set. Links open in whatever the system picks." = "Браузер по умолчанию не задан. Ссылки открываются в том, который выберет система."
 "No shortcuts match." = "Нет подходящих сочетаний."
 "Open passwords" = "Открыть пароли"
 "Open playlist" = "Открыть плейлист"
@@ -821,14 +818,12 @@
 "Search tabs" = "Поиск по вкладкам"
 "Select last tab" = "Выбрать последнюю вкладку"
 "Select tab" = "Выбрать вкладку"
-"Setting Axion as the default browser…" = "Делаем Axion браузером по умолчанию…"
 "Show Welcome Tour" = "Показать знакомство с Axion"
 "Show bookmarks" = "Показать закладки"
 "Show history" = "Показать историю"
 "Standard" = "Стандартная"
 "Suggest making Axion the default browser" = "Предлагать сделать Axion браузером по умолчанию"
 "Tab overview" = "Обзор вкладок"
-"This system cannot say which browser is the default (xdg-settings is missing)." = "Система не может определить браузер по умолчанию (отсутствует xdg-settings)."
 "Toggle fullscreen" = "Переключить полноэкранный режим"
 "Toggle network connection" = "Переключить сетевое подключение"
 "Toggle reader view" = "Переключить режим чтения"
@@ -839,7 +834,6 @@
 "View source" = "Показать код"
 "Welcome tour" = "Знакомство с Axion"
 "When Axion Quits" = "При выходе из Axion"
-"Your default browser is {name}. Links from other apps open there." = "Браузер по умолчанию: {name}. Ссылки из других приложений открываются там."
 "Zoom in" = "Увеличить"
 "Zoom out" = "Уменьшить"
 "Zoom reset" = "Сбросить масштаб"
@@ -1050,7 +1044,6 @@
 "Remove from Start Page" = "Удалить со стартовой страницы"
 "Reset to Default" = "Сбросить по умолчанию"
 "Resume" = "Продолжить"
-"Show Hidden Buttons" = "Показать скрытые кнопки"
 "Turn Off" = "Выключить"
 "Turn On" = "Включить"
 "Turn On or Off for This Site" = "Включить или выключить для этого сайта"
@@ -1075,10 +1068,6 @@
 
 # crates/axion-app/src/browser.rs
 "Restart" = "Перезапустить"
-
-# crates/axion-app/src/settings.rs
-"Languages Axion has no translation for yet show English." = "Языки, на которые Axion ещё не переведён, показываются на английском."
-"Restart to switch language." = "Перезапустите, чтобы сменить язык."
 
 # crates/axion-app/src/settings.rs
 "Close window" = "Закрыть окно"

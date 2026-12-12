@@ -15,7 +15,6 @@ pub fn pane() -> Pane {
         tr_mark("Passwords"),
         Icon::Key,
         Hue::Graphite,
-        tr_mark("Saving and filling in passwords."),
         vec![
             section(
                 "open",
@@ -27,7 +26,6 @@ pub fn pane() -> Pane {
                         tr_mark("Open Passwords…"),
                         || Outcome::OpenPasswords,
                     )
-                    .help(tr_mark("See, edit, import and export your passwords."))
                     .words("passwörter kennwörter logins import export vault"),
                 ],
             ),
@@ -38,7 +36,6 @@ pub fn pane() -> Pane {
                     switch(tr_mark("Offer to save passwords"), bind!(passwords.offer_to_save))
                         .words("speichern save login"),
                     switch(tr_mark("Fill in passwords"), bind!(passwords.autofill))
-                        .help(tr_mark("Offers saved logins in sign-in forms."))
                         .words("autofill ausfüllen automatisch"),
                 ],
             ),

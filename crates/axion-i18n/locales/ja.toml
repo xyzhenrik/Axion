@@ -763,8 +763,6 @@
 "Axion could not be made the default browser: {reason}" = "Axion をデフォルトのブラウザに設定できませんでした: {reason}"
 "Blocked" = "ブロック"
 "Bookmark page" = "ページをブックマーク"
-"Change…" = "変更…"
-"Checking which browser is the default…" = "デフォルトのブラウザを確認しています…"
 "Close tab" = "タブを閉じる"
 "Command palette" = "コマンドパレット"
 "Default browser" = "デフォルトのブラウザ"
@@ -799,7 +797,6 @@
 "Navigation" = "ナビゲーション"
 "New tab" = "新規タブ"
 "Next tab" = "次のタブ"
-"No default browser is set. Links open in whatever the system picks." = "デフォルトのブラウザが設定されていません。リンクはシステムが選んだアプリで開きます。"
 "No shortcuts match." = "一致するショートカットはありません。"
 "Open passwords" = "パスワードを開く"
 "Open playlist" = "プレイリストを開く"
@@ -821,14 +818,12 @@
 "Search tabs" = "タブを検索"
 "Select last tab" = "最後のタブを選択"
 "Select tab" = "タブを選択"
-"Setting Axion as the default browser…" = "Axion をデフォルトのブラウザに設定しています…"
 "Show Welcome Tour" = "ようこそツアーを表示"
 "Show bookmarks" = "ブックマークを表示"
 "Show history" = "履歴を表示"
 "Standard" = "標準"
 "Suggest making Axion the default browser" = "Axion をデフォルトのブラウザにすることを提案"
 "Tab overview" = "タブ一覧"
-"This system cannot say which browser is the default (xdg-settings is missing)." = "このシステムではデフォルトのブラウザを判別できません（xdg-settings が見つかりません）。"
 "Toggle fullscreen" = "フルスクリーンを切り替え"
 "Toggle network connection" = "ネットワーク接続を切り替え"
 "Toggle reader view" = "リーダー表示を切り替え"
@@ -839,7 +834,6 @@
 "View source" = "ソースを表示"
 "Welcome tour" = "ようこそツアー"
 "When Axion Quits" = "Axion の終了時"
-"Your default browser is {name}. Links from other apps open there." = "デフォルトのブラウザは {name} です。他のアプリからのリンクはそこで開きます。"
 "Zoom in" = "拡大"
 "Zoom out" = "縮小"
 "Zoom reset" = "ズームをリセット"
@@ -1050,7 +1044,6 @@
 "Remove from Start Page" = "スタートページから削除"
 "Reset to Default" = "デフォルトに戻す"
 "Resume" = "再開"
-"Show Hidden Buttons" = "隠したボタンを表示"
 "Turn Off" = "オフにする"
 "Turn On" = "オンにする"
 "Turn On or Off for This Site" = "このサイトでオンまたはオフ"
@@ -1075,10 +1068,6 @@
 
 # crates/axion-app/src/browser.rs
 "Restart" = "再起動"
-
-# crates/axion-app/src/settings.rs
-"Languages Axion has no translation for yet show English." = "Axion がまだ翻訳していない言語は英語で表示されます。"
-"Restart to switch language." = "言語を切り替えるには再起動してください。"
 
 # crates/axion-app/src/settings.rs
 "Close window" = "ウインドウを閉じる"

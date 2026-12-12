@@ -19,6 +19,8 @@ pub struct Config {
     pub radii: Radii,
     pub notifications: Notifications,
     pub layout: Layout,
+    /// The toolbar's buttons and their order (Settings › Toolbar).
+    pub toolbar: crate::Toolbar,
     pub privacy: Privacy,
     pub permissions: Permissions,
     pub shields: Shields,
@@ -878,16 +880,11 @@ pub struct Layout {
     /// Separate tab bar: the row of tabs is hidden while exactly one tab is open and there are
     /// no tab groups or pinned tabs (like Safari); it comes back with the second tab.
     pub hide_single_tab_bar: bool,
-    /// A home button (opens `general.homepage`) after the back and forward capsule.
-    pub home_button: bool,
     /// The widest the tab group capsule's name gets (pt); longer names are cut. The capsule
     /// (the shown tab group's glyph, name and a chevron; it opens the tab groups popover) exists
     /// only while the window has tab groups, and its name is the first thing to go when the
     /// toolbar is narrow.
     pub tab_group_name_max_width: f32,
-    /// Toolbar buttons hidden from their right-click menu ("Hide Button"): any of `share`,
-    /// `new_tab`, `extensions`, `downloads`. "Show Hidden Buttons" empties the list.
-    pub hidden_toolbar_buttons: Vec<String>,
     /// F11 fullscreen: resting the pointer at the window's top edge brings the toolbar, tab
     /// row and bookmarks bar back over the page (it keeps its size) until the pointer leaves
     /// them. Off: they only come back when fullscreen ends.
@@ -964,9 +961,7 @@ impl Default for Layout {
             toolbar_cell_width: 42.0,
             tab_bar: TabBarStyle::Separate,
             hide_single_tab_bar: true,
-            home_button: true,
             tab_group_name_max_width: 120.0,
-            hidden_toolbar_buttons: Vec::new(),
             fullscreen_reveal_chrome: true,
             fullscreen_reveal_delay: 0.35,
             fullscreen_reveal_edge: 3.0,

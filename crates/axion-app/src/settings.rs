@@ -24,7 +24,8 @@ use axion_config::{Action as KeyAction, Color, Config};
 use axion_engine::PermissionKind;
 use axion_i18n::{tr, tr_fmt};
 use axion_kit::controls::picker::Swatch;
-use axion_kit::{ColorRole, Icon, Level, Ui};
+use axion_kit::{Align, ColorRole, Icon, Ink, Justify, Level, PaintOp, TextRole, Ui};
+use axion_ui::taffy::{FlexDirection, LengthPercentageAuto, Position};
 use glam::Vec2;
 use zeroize::Zeroizing;
 
@@ -55,6 +56,7 @@ mod site_settings;
 mod start_page;
 mod startup;
 mod tabs;
+mod toolbar;
 
 pub use accessibility::startup_switches;
 pub use accounts::AccountEntry;
@@ -108,6 +110,7 @@ pub enum Category {
     Account,
     General,
     Appearance,
+    Toolbar,
     Tabs,
     Media,
     Reading,
@@ -128,6 +131,7 @@ impl Category {
             Category::Account => PaneId::Account,
             Category::General => PaneId::General,
             Category::Appearance => PaneId::Appearance,
+            Category::Toolbar => PaneId::Toolbar,
             Category::Tabs => PaneId::Tabs,
             Category::Shields | Category::Privacy | Category::Data => PaneId::Privacy,
             Category::Passwords => PaneId::Passwords,
@@ -259,33 +263,6 @@ pub struct DefaultBrowserView {
     pub busy: bool,
     /// Why the last change did not work.
     pub error: Option<String>,
-}
-
-impl DefaultBrowserView {
-    /// The line beside the row's button.
-    pub fn status(&self) -> String {
-        if self.busy {
-            return tr("Setting Axion as the default browser…").to_owned();
-        }
-        if let Some(error) = &self.error {
-            return tr_fmt!("Axion could not be made the default browser: {reason}", reason = error);
-        }
-        match &self.state {
-            None => tr("Checking which browser is the default…").to_owned(),
-            Some(DefaultState::Axion) => tr("Axion is your default browser.").to_owned(),
-            Some(DefaultState::Other(id)) if id.is_empty() => {
-                tr("No default browser is set. Links open in whatever the system picks.").to_owned()
-            }
-            Some(DefaultState::Other(id)) => tr_fmt!(
-                "Your default browser is {name}. Links from other apps open there.",
-                name = crate::default_browser::display_name(id)
-            ),
-            Some(DefaultState::Unavailable) => {
-                tr("This system cannot say which browser is the default (xdg-settings is missing).")
-                    .to_owned()
-            }
-        }
-    }
 }
 
 /// The current account as Settings shows it.
@@ -674,6 +651,8 @@ pub struct SettingsPanel {
     pictures: u64,
     /// Messages of the last build, for the browser to hand to [`SettingsPanel::message`].
     posted: Vec<Msg>,
+    /// Capture aid: scroll the pane by this much (pt) once it is laid out.
+    scroll_later: Option<f32>,
 }
 
 impl Deref for SettingsPanel {
@@ -712,6 +691,7 @@ impl SettingsPanel {
             images: HashMap::new(),
             pictures: u64::MAX,
             posted: Vec::new(),
+            scroll_later: None,
         }
     }
 
@@ -778,6 +758,12 @@ impl SettingsPanel {
                 self.select(PaneId::Keyboard);
                 return true;
             }
+            // Toolbar: the left side's "Add Item" popover.
+            "toolbar-add" => {
+                self.shell.drafts.insert(toolbar::ADDING, "left".into());
+                self.select(PaneId::Toolbar);
+                return true;
+            }
             "keyboard-swap" => {
                 self.shell.drafts.insert(keyboard::SWAP_SHEET, "new_tab|Ctrl+W".into());
                 self.select(PaneId::Keyboard);
@@ -788,6 +774,16 @@ impl SettingsPanel {
         self.shell.drafts.insert(draft, String::new());
         self.select(pane);
         true
+    }
+
+    /// Capture aid: scroll the pane by `by` pt once it is laid out (the browser asks with
+    /// [`SettingsPanel::take_scroll_later`] after a kit frame).
+    pub fn scroll_later(&mut self, by: f32) {
+        self.scroll_later = Some(by);
+    }
+
+    pub fn take_scroll_later(&mut self) -> Option<f32> {
+        self.scroll_later.take()
     }
 
     /// Types `text` into the search field (capture aid).
@@ -980,7 +976,15 @@ fn pane_opened(pane: PaneId) -> Vec<Outcome> {
 
 /// The sidebar's groups of panes (the account row is above them).
 const GROUPS: [&[PaneId]; 3] = [
-    &[PaneId::General, PaneId::Appearance, PaneId::Tabs, PaneId::StartPage, PaneId::Search, PaneId::Keyboard],
+    &[
+        PaneId::General,
+        PaneId::Appearance,
+        PaneId::Toolbar,
+        PaneId::Tabs,
+        PaneId::StartPage,
+        PaneId::Search,
+        PaneId::Keyboard,
+    ],
     &[PaneId::Privacy, PaneId::Passwords, PaneId::Websites],
     &[PaneId::Advanced, PaneId::About],
 ];
@@ -1014,20 +1018,27 @@ fn screen(
     submitted: Option<&'static str>,
 ) {
     let tokens = ui.theme().theme.controls.settings.clone();
-    let capsule = ui.theme().layout.capsule_height;
     let searching = !shell.query.trim().is_empty();
     ui.split_view("settings", |ui| {
         ui.sidebar("sidebar", |ui| {
-            // Where a window's buttons would be: the round glass close button, as far from the
-            // panel's left edge as from its top.
+            // Where a window's buttons would be: the round glass close button, on the header's
+            // centre line and as far from the panel's left edge as from its top
+            // (`controls.settings.x_size`, `x_inset`).
+            // The sidebar's top padding: moved up by it onto that line (the rows stay put).
+            let lift = ui.theme().theme.controls.sidebar.padding_top;
             ui.row("top", |ui| {
-                ui.toolbar_button("close", Icon::X)
+                let mut close = ui
+                    .toolbar_button("close", Icon::X)
+                    .diameter(tokens.x_size)
                     .glass(Level::FLOATING)
                     .tooltip(tr("Close"))
                     .on_click(Msg::Close);
+                let node = close.node();
+                close.ui().style_mut(node).margin.bottom =
+                    axion_ui::taffy::LengthPercentageAuto::length(2.0 * lift);
             })
             .height(tokens.toolbar_height)
-            .padding_x(0.5 * (tokens.toolbar_height - capsule));
+            .padding_x(tokens.x_inset);
             ui.row("find", |ui| {
                 ui.search_field("search", &mut shell.query).placeholder(tr("Search")).grow(1.0);
             })
@@ -1067,44 +1078,109 @@ fn screen(
     })
     .trailing(|ui| {
         let pane = schema::get(shell.pane);
-        let (back, forward) = (shell.can_go(-1), shell.can_go(1));
-        ui.row("toolbar", |ui| {
-            // One level above the panel's card, so the glass sees the card under it.
-            ui.glass_group("nav", |ui| {
-                ui.toolbar_button("back", Icon::ChevronLeft).enabled(back).on_click(Msg::Back);
-                ui.toolbar_button("forward", Icon::ChevronRight).enabled(forward).on_click(Msg::Forward);
+        let background = ui.grouped_background();
+        let page = shell.page.and_then(|key| pane.page(key));
+        let title = match page {
+            _ if searching => tr("Search Results"),
+            Some(page) => tr(page.title),
+            None => tr(pane.title),
+        };
+        let nav = (shell.can_go(-1), shell.can_go(1));
+        // The scroll view first (drawn under), the header after it (drawn over); the column is
+        // reversed so the header sits on top, and the scroll view reaches up under it.
+        let stack = ui
+            .column("stack", |ui| {
+                // The content scrolls under the header: room for it at the top of the content.
+                let room = |ui: &mut Ui<Msg>| {
+                    drop(ui.element("header-room").height(tokens.toolbar_height).shrink(0.0));
+                };
+                let mut drafts = std::mem::take(&mut shell.drafts);
+                let mut ctx = schema::Ctx { config, data, drafts: &mut drafts, submitted };
+                let view = if searching {
+                    ui.scroll_view("results", |ui| {
+                        room(ui);
+                        schema::draw_results(ui, shell.query.trim(), &mut ctx);
+                    })
+                } else {
+                    let key = format!("pane-{}-{}", shell.pane.key(), shell.page.unwrap_or(""));
+                    ui.scroll_view(key, |ui| {
+                        room(ui);
+                        schema::draw_pane(ui, pane, shell.page, &mut ctx);
+                    })
+                };
+                let view = view.grow(1.0).fill(background).node();
+                let under = tokens.toolbar_height + tokens.header_fade;
+                ui.style_mut(view).margin.top = LengthPercentageAuto::length(-under);
+                shell.drafts = drafts;
+                header(ui, &tokens, background, title, nav);
             })
-            .glass(Level::FLOATING)
-            .dividers();
-            let page = shell.page.and_then(|key| pane.page(key));
-            let title = match page {
-                _ if searching => tr("Search Results"),
-                Some(page) => tr(page.title),
-                None => tr(pane.title),
-            };
-            ui.label(title).emphasized();
-        })
-        .height(tokens.toolbar_height)
-        .padding_x(tokens.header_gap)
-        .gap(tokens.header_gap)
-        .fill(ColorRole::ContentBackground);
-        let mut drafts = std::mem::take(&mut shell.drafts);
-        let mut ctx = schema::Ctx { config, data, drafts: &mut drafts, submitted };
-        if searching {
-            ui.scroll_view("results", |ui| schema::draw_results(ui, shell.query.trim(), &mut ctx))
-                .hard_edge()
-                .grow(1.0)
-                .fill(ColorRole::ContentBackground);
-        } else {
-            let key = format!("pane-{}-{}", shell.pane.key(), shell.page.unwrap_or(""));
-            ui.scroll_view(key, |ui| schema::draw_pane(ui, pane, shell.page, &mut ctx))
-                .hard_edge()
-                .grow(1.0)
-                .fill(ColorRole::ContentBackground);
-        }
-        shell.drafts = drafts;
+            .grow(1.0)
+            .node();
+        let style = ui.style_mut(stack);
+        style.flex_direction = FlexDirection::ColumnReverse;
+        style.min_size.height = LengthPercentageAuto::length(0.0);
     })
     .grow(1.0);
+}
+
+/// The pane's header over the top of its scrolled content (iOS): a strip in the pane's colour
+/// that the content slides under, fading out below; the round glass Back button at its left
+/// (Forward beside it while there is somewhere to go) and the title centred.
+fn header(
+    ui: &mut Ui<Msg>,
+    tokens: &axion_config::SettingsWindow,
+    background: ColorRole,
+    title: &str,
+    (back, forward): (bool, bool),
+) {
+    let height = tokens.toolbar_height;
+    let capsule = ui.theme().layout.capsule_height;
+    let steps = tokens.header_fade_steps.max(1);
+    let step = tokens.header_fade / steps as f32;
+    let fill = |opacity: f32| PaintOp::Fill { color: Ink::from(background).opacity(opacity), inset: 0.0 };
+    ui.column("header", |ui| {
+        let bar = ui
+            .row("bar", |ui| {
+                ui.row("title", |ui| {
+                    ui.label(title).text_role(TextRole::Title2).emphasized();
+                })
+                .grow(1.0)
+                .justify(Justify::Center);
+                // As far from the pane's left edge as the close button is from the panel's.
+                let nav = ui
+                    .row("nav", |ui| {
+                        ui.toolbar_button("back", Icon::ChevronLeft)
+                            .glass(Level::FLOATING)
+                            .enabled(back)
+                            .tooltip(tr("Back"))
+                            .on_click(Msg::Back);
+                        if forward {
+                            ui.toolbar_button("forward", Icon::ChevronRight)
+                                .glass(Level::FLOATING)
+                                .tooltip(tr("Forward"))
+                                .on_click(Msg::Forward);
+                        }
+                    })
+                    .height(height)
+                    .padding_x(0.5 * (height - capsule))
+                    .gap(tokens.search_gap)
+                    .align(Align::Center)
+                    .node();
+                let style = ui.style_mut(nav);
+                style.position = Position::Absolute;
+                style.inset.left = LengthPercentageAuto::length(0.0);
+                style.inset.top = LengthPercentageAuto::length(0.0);
+            })
+            .height(height)
+            .align(Align::Center)
+            .node();
+        ui.paint(bar, fill(tokens.header_opacity));
+        for i in 0..steps {
+            let fade = ui.element(("fade", u64::from(i))).height(step).shrink(0.0).node();
+            ui.paint(fade, fill(tokens.header_opacity * (1.0 - (i + 1) as f32 / (steps + 1) as f32)));
+        }
+    })
+    .shrink(0.0);
 }
 
 #[cfg(test)]
@@ -1138,14 +1214,43 @@ mod tests {
     fn click(ui: &mut Ui<Msg>, suffix: &str, shell: &mut Shell, config: &mut Config, data: &SettingsData) {
         let path = ui.key_paths().into_iter().find(|p| p.ends_with(suffix));
         let path = path.unwrap_or_else(|| panic!("no {suffix} in {:?}", ui.key_paths()));
-        let rect = ui.rect_of(Ui::<Msg>::key_for(&path)).expect("laid out");
+        let mut rect = shown_rect(ui, &path);
         let mut time = 0.1;
+        // Below the pane's fold: scroll it up to the middle of the panel first.
+        let panel = ui.rect_of(Ui::<Msg>::key_for(PANEL)).expect("panel");
+        if rect.y + rect.h > panel.y + panel.h {
+            let by = rect.y - (panel.y + 0.5 * panel.h);
+            scroll(ui, [rect.center()[0], panel.y + 0.5 * panel.h], by, shell, config, data, &mut time);
+            rect = shown_rect(ui, &path);
+        }
         for pressed in [true, false] {
             ui.push_input(InputEvent::PointerMoved(rect.center()));
             ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed });
             frame(ui, shell, config, data, time);
             time += 0.1;
         }
+    }
+
+    /// Scrolls the view under `at` by `by` pt, as a touchpad would, and lets it settle.
+    #[allow(clippy::too_many_arguments)]
+    fn scroll(
+        ui: &mut Ui<Msg>,
+        at: [f32; 2],
+        by: f32,
+        shell: &mut Shell,
+        config: &mut Config,
+        data: &SettingsData,
+        time: &mut f32,
+    ) {
+        ui.push_input(InputEvent::PointerMoved(at));
+        frame(ui, shell, config, data, *time);
+        ui.push_input(InputEvent::Scroll([0.0, by]));
+        frame(ui, shell, config, data, *time + 0.01);
+        ui.push_input(InputEvent::ScrollEnd);
+        for step in 1..=4 {
+            frame(ui, shell, config, data, *time + step as f32);
+        }
+        *time += 5.0;
     }
 
     #[test]
@@ -1203,6 +1308,90 @@ mod tests {
                 assert_eq!(shell.page, None, "Back returns to the pane");
             }
         }
+    }
+
+    /// Where the node whose key path ends with `suffix` shows (scrolled with its pane).
+    fn rect(ui: &Ui<Msg>, suffix: &str) -> axion_kit::Rect {
+        let path = ui.key_paths().into_iter().find(|p| p.ends_with(suffix));
+        let path = path.unwrap_or_else(|| panic!("no {suffix}"));
+        shown_rect(ui, &path)
+    }
+
+    /// The rect of the node at `path` as it shows: moved by the scroll offset of the pane's
+    /// scroll view it is in (layout rects are unscrolled).
+    fn shown_rect(ui: &Ui<Msg>, path: &str) -> axion_kit::Rect {
+        let mut rect = ui.rect_of(Ui::<Msg>::key_for(path)).expect("laid out");
+        let view = path.find("/viewport/").map(|end| &path[..end]);
+        if let Some(view) = view {
+            rect.y -= axion_kit::controls::scroll::scroll_offset_of(ui, Ui::<Msg>::key_for(view));
+        }
+        rect
+    }
+
+    #[test]
+    fn rows_are_ios_tall_and_the_title_is_centred_with_no_pane_header() {
+        let mut config = Config::default();
+        let form = config.controls.form.clone();
+        let data = SettingsData::default();
+        let mut shell = Shell::new();
+        shell.select(PaneId::Tabs);
+        let ui = build(&mut shell, &mut config, &data);
+        let paths = ui.key_paths();
+        // Rows: at least the row height, and as tall as it when they hold one line.
+        let row = rect(&ui, "/box/tabs.open_links_in_background");
+        assert_eq!(row.h, form.row_height);
+        for path in paths.iter().filter(|p| p.contains("/pane-tabs-/") && p.matches("/box/").count() == 1) {
+            let tail = path.rsplit("/box/").next().unwrap_or_default();
+            if !tail.contains('/') {
+                let r = ui.rect_of(Ui::<Msg>::key_for(path)).expect("laid out");
+                assert!(r.h >= form.row_height, "{path}: {r:?}");
+            }
+        }
+        // The cards are inset by the margin and as wide as the content less it.
+        let content = rect(&ui, "/pane-tabs-");
+        let card = rect(&ui, "/form/layout/box");
+        assert_eq!(card.x - content.x, form.margin);
+        assert_eq!(card.w, content.w - 2.0 * form.margin);
+        // Picture cards fill their row, centred, with round marks and no title of their own.
+        assert!(paths.iter().any(|p| p.ends_with("layout.tab_bar/controls/pictures/option-0/radio")));
+        let picker = rect(&ui, "layout.tab_bar/controls/pictures");
+        assert!((picker.x + 0.5 * picker.w - (card.x + 0.5 * card.w)).abs() < 1.0, "{picker:?} in {card:?}");
+        // No icon, summary or pane header in the content; the title is centred in the header.
+        assert!(!paths.iter().any(|p| p.contains("/form/") && p.ends_with("/icon")));
+        let title = rect(&ui, "/header/bar/title");
+        assert!((title.x + 0.5 * title.w - (content.x + 0.5 * content.w)).abs() < 1.0);
+    }
+
+    #[test]
+    fn the_header_stays_while_the_content_scrolls_under_it() {
+        let mut config = Config::default();
+        let tokens = config.controls.settings.clone();
+        let data = SettingsData::default();
+        let mut shell = Shell::new();
+        shell.select(PaneId::General);
+        let mut ui = build(&mut shell, &mut config, &data);
+        let header = rect(&ui, "/stack/header/bar");
+        let back = rect(&ui, "/header/bar/nav/back");
+        let first = rect(&ui, "/form/startup/box");
+        // The first card starts below the header.
+        assert!(first.y >= header.y + header.h, "{first:?} under {header:?}");
+        assert_eq!(header.h, tokens.toolbar_height);
+        let content = rect(&ui, "/pane-general-");
+        let mut time = 0.5;
+        scroll(&mut ui, content.center(), 200.0, &mut shell, &mut config, &data, &mut time);
+        let moved = rect(&ui, "/form/startup/box");
+        assert!(moved.y < first.y - 100.0, "the content scrolled: {first:?} -> {moved:?}");
+        assert_eq!(rect(&ui, "/stack/header/bar"), header, "the header stays");
+        assert_eq!(rect(&ui, "/header/bar/nav/back"), back, "and so does Back");
+        // The header is drawn over the content: later in the tree than the scroll view.
+        let paths = ui.key_paths();
+        let at = |suffix: &str| paths.iter().position(|p| p.ends_with(suffix)).expect(suffix);
+        assert!(at("/stack/header/bar") > at("/pane-general-"));
+        // Back still takes a click there (the pane opened from General goes back).
+        shell.select(PaneId::Tabs);
+        frame(&mut ui, &mut shell, &mut config, &data, 2.0);
+        click(&mut ui, "/header/bar/nav/back", &mut shell, &mut config, &data);
+        assert!(ui.drain_messages().any(|m| matches!(m, Msg::Back)));
     }
 
     #[test]

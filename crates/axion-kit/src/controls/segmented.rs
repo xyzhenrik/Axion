@@ -4,25 +4,29 @@
 //! // In a form: a track with a white raised pill on the selected segment.
 //! ui.segmented("view", &mut state.view, &["Day", "Week", "Month"]);
 //!
-//! // In the toolbar: its own glass capsule; the selection turns into a glass lens while
-//! // it is dragged.
+//! // In the toolbar: its own glass capsule with a fill on the selected segment.
 //! ui.segmented("layout", &mut state.layout, &[]).icons(&[Icon::SquaresFour, Icon::List]).toolbar();
 //! ```
 //!
 //! A click selects a segment; the selection slides there (`motion.selection`). The selection
-//! can also be dragged. With keyboard focus, Left and Right select the neighbouring segment.
-//! `.size(ControlSize::Large)` picks another control size (large and extra large are capsules).
+//! can also be dragged. Pressed and held, or dragged, it grows (`controls.segmented.drag_scale`)
+//! and turns into the clear thumb lens like a switch knob: no blur, the segments under it look
+//! a little smaller and bend at its rim; on release it settles on the nearest segment and turns
+//! solid again. With keyboard focus, Left and Right select the neighbouring segment. Forms use
+//! `controls.segmented.height`; `.size(ControlSize::Large)` picks a control size instead (large
+//! and extra large are capsules).
 
 use axion_config::{Chord, Key};
 use axion_icons::{Icon, Weight};
 use taffy::{Dimension, LengthPercentageAuto, Position};
 
 use crate::controls::common::{center, shine};
+use crate::controls::switch::{held, knob_level};
 use crate::draw::{Level, MAX_GLASS_LEVEL};
 use crate::key::IntoKey;
 use crate::node::{Corner, GlassSpec, Ink, NodeId, PaintOp, Role, Sense, Shine};
 use crate::response::{Builder, Label, Response, Widget};
-use crate::theme::{ColorRole, ControlSize, TextRole};
+use crate::theme::{ColorRole, TextRole};
 use crate::ui::Ui;
 use crate::{MotionToken, rgba};
 
@@ -48,7 +52,11 @@ impl<M> Ui<M> {
         let node = self.add_node(&key);
         self.node_mut(node).role = Role::Custom;
         self.node_mut(node).sense |= Sense::DRAG | Sense::FOCUS;
-        Builder::new(self, node, Segmented { value, labels, icons: &[] }).size(ControlSize::Medium)
+        let tokens = &self.theme().theme.controls.segmented;
+        let (height, radius) = (tokens.height, tokens.radius);
+        self.node_mut(node).corner = Corner::Radius(radius);
+        self.style_mut(node).size.height = Dimension::length(height);
+        Builder::new(self, node, Segmented { value, labels, icons: &[] })
     }
 }
 
@@ -115,12 +123,11 @@ impl<M> Widget<M> for Segmented<'_> {
         let theme = ui.theme();
         let tokens = theme.theme.controls.segmented.clone();
         let body = theme.text_style(TextRole::Body);
-        let medium = theme.size(ControlSize::Medium);
         let glyph = theme.theme.controls.toolbar.glyph_size;
         let cell = theme.layout.toolbar_cell_width;
         let glass = ui.node(node).glass;
         let toolbar = glass.is_some();
-        let height = ui.style_mut(node).size.height.into_option().unwrap_or(medium.height);
+        let height = ui.style_mut(node).size.height.into_option().unwrap_or(tokens.height);
         let corner = match ui.node(node).corner {
             Corner::Square => Corner::Radius(tokens.radius),
             c => c,
@@ -169,6 +176,8 @@ impl<M> Widget<M> for Segmented<'_> {
         // Input: click, drag the selection, arrows.
         let press_point = ui.node_state(node).press_point();
         let old = *self.value;
+        // Held on the selection: it lifts into the lens (also before the pointer moves).
+        let on_selection = held(ui, response.key) && g.index_at(response.rect.x, press_point[0]) == old;
         let mut dragging = ui.node_state(node).slots[SLOT_DRAGGING] > 0.5;
         let rect = response.rect;
         if let Some(drag) = response.events.drag {
@@ -233,11 +242,7 @@ impl<M> Widget<M> for Segmented<'_> {
         }
 
         ui.with_parent(node, |ui| {
-            let near = (at.round() as usize).min(count - 1);
-            let shown = (self.icons.get(near).copied(), self.labels.get(near).copied());
-            selection(ui, &g, at, dragging, glass, |ui| {
-                segment_content(ui, shown.0, shown.1, icon_size, true)
-            });
+            selection(ui, node, &g, at, dragging || on_selection, glass);
             dividers(ui, &g, at);
             for i in 0..count {
                 let seg = ui.add_node(&("segment", i as u32));
@@ -252,7 +257,7 @@ impl<M> Widget<M> for Segmented<'_> {
                 // The hover shine on segments that are not selected: on the toolbar the glass
                 // lights up around the pointer.
                 let selected = i == *self.value;
-                if !selected {
+                if !selected && !dragging {
                     shine(ui, seg, if toolbar { Shine::Container } else { Shine::Own });
                 }
                 let (icon, label) = (self.icons.get(i).copied(), self.labels.get(i).copied());
@@ -262,44 +267,62 @@ impl<M> Widget<M> for Segmented<'_> {
     }
 }
 
-/// The selection: a raised pill in forms; in the toolbar a fill, or a glass lens that
-/// swells (`controls.segmented.drag_scale`) while it is dragged.
+/// The selection: a raised pill in forms, a fill in the toolbar. Lifted (pressed or dragged) it
+/// grows (`controls.segmented.drag_scale`, `motion.knob_lift`) and turns into the clear thumb
+/// lens one glass level above the track (frosted glass under Reduce Transparency; Flat mode
+/// keeps the solid pill, which still grows).
 fn selection<M>(
     ui: &mut Ui<M>,
+    track: NodeId,
     g: &Geometry,
     at: f32,
-    dragging: bool,
+    lifted: bool,
     glass: Option<GlassSpec>,
-    lens_content: impl FnOnce(&mut Ui<M>),
 ) {
-    let liquid = ui.theme().liquid();
-    let drag_scale = ui.theme().theme.controls.segmented.drag_scale;
-    let lens = glass.is_some() && liquid && dragging;
-    let swell = if glass.is_some() && dragging { drag_scale } else { 1.0 };
-    let scale = ui.animated("swell", swell, MotionToken::KnobLift);
+    let theme = ui.theme();
+    let liquid = theme.liquid();
+    let frosted = theme.theme.reduce_transparency;
+    let grow = theme.motion.scale(theme.theme.controls.segmented.drag_scale);
+    let lift = ui.animated("lift", if lifted { 1.0 } else { 0.0 }, MotionToken::KnobLift);
+    let scale = 1.0 + (grow - 1.0) * lift;
+    let level = match glass {
+        Some(track) => Some((track.level + 1).min(MAX_GLASS_LEVEL)),
+        None => knob_level(ui, track),
+    }
+    .filter(|_| liquid);
+    let lens = level.map_or(0.0, |_| lift.clamp(0.0, 1.0));
     let (w, h) = (g.segment, g.height - 2.0 * g.inset);
     let (sw, sh) = (w * scale, h * scale);
     let x = g.inset + at * g.segment - 0.5 * (sw - w);
     let y = g.inset - 0.5 * (sh - h);
-    let pill = ui.add_node(&"selection");
-    let style = ui.style_mut(pill);
-    style.position = Position::Absolute;
-    style.inset = taffy::Rect {
-        left: LengthPercentageAuto::length(x),
-        top: LengthPercentageAuto::length(y),
-        right: LengthPercentageAuto::auto(),
-        bottom: LengthPercentageAuto::auto(),
+    let place = |ui: &mut Ui<M>, key: &str| {
+        let node = ui.add_node(&key);
+        let style = ui.style_mut(node);
+        style.position = Position::Absolute;
+        style.inset = taffy::Rect {
+            left: LengthPercentageAuto::length(x),
+            top: LengthPercentageAuto::length(y),
+            right: LengthPercentageAuto::auto(),
+            bottom: LengthPercentageAuto::auto(),
+        };
+        style.size = taffy::Size::from_lengths(sw, sh);
+        ui.node_mut(node).corner = g.inner_corner();
+        node
     };
-    style.size = taffy::Size::from_lengths(sw, sh);
-    ui.node_mut(pill).corner = g.inner_corner();
+    let pill = place(ui, "selection");
+    ui.node_mut(pill).opacity = 1.0 - lens;
+    if let Some(level) = level
+        && lens > 0.0
+    {
+        // The lens shows the segments under it (minified): nothing is drawn on it.
+        let glass = place(ui, "selection-lens");
+        let mut spec = GlassSpec::new(level);
+        spec.variant = if frosted { axion_glass::Variant::Regular } else { axion_glass::Variant::Lens };
+        let n = ui.node_mut(glass);
+        n.glass = Some(spec);
+        n.opacity = lens;
+    }
     match glass {
-        Some(track) if lens => {
-            let level = (track.level + 1).min(MAX_GLASS_LEVEL);
-            ui.node_mut(pill).glass = Some(GlassSpec::new(level));
-            // The lens hides what is under it: it shows the nearest segment itself.
-            center(ui, pill);
-            ui.with_parent(pill, lens_content);
-        }
         Some(_) => ui.paint(pill, PaintOp::Fill { color: ColorRole::Fill1.into(), inset: 0.0 }),
         None => {
             let theme = &ui.theme().theme;
@@ -427,21 +450,41 @@ mod tests {
         let mut run = Run::new(false);
         run.frames(1);
         let track = run.rect("view");
-        assert_eq!(track.h, 24.0);
+        assert_eq!(track.h, 32.0, "controls.segmented.height");
         let segs: Vec<_> = (0..3).map(|i| run.rect(&format!("view/segment-{i}"))).collect();
         assert!(segs.iter().all(|s| (s.w - segs[0].w).abs() < 1e-3));
         let pill = run.rect("view/selection");
-        assert_eq!((pill.x - track.x, pill.y - track.y, pill.h), (2.0, 2.0, 20.0));
+        assert_eq!((pill.x - track.x, pill.y - track.y, pill.h), (2.0, 2.0, 28.0));
         let pills: Vec<f32> = run
             .ui
             .draw_list()
             .prims()
             .filter_map(|p| match p {
-                Prim::Rect { rect, radius, .. } if (rect.h - 40.0).abs() < 1e-3 => Some(*radius),
+                Prim::Rect { rect, radius, .. } if (rect.h - 56.0).abs() < 1e-3 => Some(*radius),
                 _ => None,
             })
             .collect();
-        assert!(pills.contains(&8.0), "selection radius = track radius − inset: {pills:?}");
+        assert!(pills.contains(&12.0), "selection radius = track radius − inset: {pills:?}");
+    }
+
+    #[test]
+    fn a_held_selection_grows_into_the_lens_and_settles_back() {
+        let mut run = Run::new(false);
+        run.frames(1);
+        let rest = run.rect("view/selection");
+        let day = run.rect("view/segment-0").center();
+        run.pointer(day, Some(true));
+        run.frames(60);
+        let glass = &run.ui.draw_list().layer(Level::CHROME).glass.shapes;
+        assert_eq!(glass.len(), 1, "a lens while held");
+        assert_eq!(glass[0].variant, axion_glass::Variant::Lens);
+        let lens = run.rect("view/selection-lens");
+        assert!(lens.w > rest.w * 1.1 && lens.h > rest.h * 1.1, "it grows: {lens:?} from {rest:?}");
+        run.pointer(day, Some(false));
+        run.frames(60);
+        assert_eq!(run.value, 0);
+        assert!(run.ui.draw_list().layer(Level::CHROME).glass.shapes.is_empty(), "solid again");
+        assert_eq!(run.rect("view/selection"), rest);
     }
 
     #[test]

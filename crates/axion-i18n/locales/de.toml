@@ -366,7 +366,6 @@
 "Automatic" = "Automatisch"
 "Ignore video previews" = "Video-Vorschauen ignorieren"
 "Bookmark page" = "Seite als Lesezeichen"
-"Change…" = "Ändern…"
 "Click Again to Remove" = "Zum Entfernen erneut klicken"
 "Close tab" = "Tab schließen"
 "Colour" = "Farbe"
@@ -1053,13 +1052,8 @@
 "Default browser" = "Standardbrowser"
 "Make Default" = "Als Standard festlegen"
 "Links from other apps" = "Links aus anderen Apps"
-"Setting Axion as the default browser…" = "Axion wird als Standardbrowser festgelegt…"
 "Axion could not be made the default browser: {reason}" = "Axion konnte nicht als Standardbrowser festgelegt werden: {reason}"
-"Checking which browser is the default…" = "Prüfe, welcher Browser der Standard ist…"
 "Axion is your default browser." = "Axion ist Ihr Standardbrowser."
-"No default browser is set. Links open in whatever the system picks." = "Es ist kein Standardbrowser festgelegt. Links öffnen sich in dem, was das System auswählt."
-"Your default browser is {name}. Links from other apps open there." = "Ihr Standardbrowser ist {name}. Links aus anderen Apps öffnen sich dort."
-"This system cannot say which browser is the default (xdg-settings is missing)." = "Dieses System kann nicht sagen, welcher Browser der Standard ist (xdg-settings fehlt)."
 "Suggest making Axion the default browser" = "Vorschlagen, Axion zum Standardbrowser zu machen"
 "Axion is now your default browser" = "Axion ist jetzt Ihr Standardbrowser"
 "Axion is not your default browser" = "Axion ist nicht Ihr Standardbrowser"
@@ -1108,7 +1102,6 @@
 "Manage Extensions…" = "Erweiterungen verwalten…"
 "Hide Button" = "Schaltfläche ausblenden"
 "Customize Toolbar…" = "Symbolleiste anpassen…"
-"Show Hidden Buttons" = "Ausgeblendete Schaltflächen zeigen"
 "Details…" = "Details…"
 "Turn Off" = "Ausschalten"
 "Turn On" = "Einschalten"
@@ -1136,10 +1129,6 @@
 
 # crates/axion-app/src/browser.rs
 "Restart" = "Neu starten"
-
-# crates/axion-app/src/settings.rs
-"Languages Axion has no translation for yet show English." = "Sprachen, in die Axion noch nicht übersetzt ist, zeigen Englisch."
-"Restart to switch language." = "Neustart für den Sprachwechsel."
 
 # crates/axion-app/src/settings.rs
 "Close window" = "Fenster schließen"
@@ -1443,19 +1432,8 @@
 "Done Selecting" = "Auswahl beenden"
 "Search History" = "Verlauf durchsuchen"
 
-# crates/axion-app/src/settings.rs
-
-# crates/axion-app/src/settings/about.rs
-"Version, updates and release notes." = "Version, Updates und Versionshinweise."
-
-# crates/axion-app/src/settings/accounts.rs
-"Your name, picture and password on this device." = "Dein Name, Bild und Passwort auf diesem Gerät."
-
 # crates/axion-app/src/settings/advanced.rs
 "Advanced" = "Erweitert"
-
-# crates/axion-app/src/settings/appearance.rs
-"Light or dark, Liquid Glass, accent colour and the window frame." = "Hell oder dunkel, Liquid Glass, Akzentfarbe und Fensterrahmen."
 
 # crates/axion-app/src/settings/general.rs
 "Always in a Tab" = "Immer in einem Tab"
@@ -1463,17 +1441,11 @@
 "Axion opens with" = "Axion öffnet mit"
 "In a Tab, a Window in Fullscreen" = "In einem Tab, im Vollbild in einem Fenster"
 "Last Session" = "Letzte Sitzung"
-"Links opened from other apps always open as well." = "Links aus anderen Apps öffnen sich immer zusätzlich."
-"New windows and the Home button open it." = "Neue Fenster und die Home-Taste öffnen sie."
 "Save downloads to" = "Downloads speichern in"
 "Specific Pages" = "Bestimmte Seiten"
-"What Axion opens with, the default browser, language and downloads." = "Womit Axion startet, Standardbrowser, Sprache und Downloads."
-
-# crates/axion-app/src/settings/passwords.rs
 
 # crates/axion-app/src/settings/privacy.rs
 "Privacy & Shields" = "Datenschutz & Shields"
-"Shields, tracking, cookies and your browsing data." = "Shields, Tracking, Cookies und deine Browserdaten."
 
 # crates/axion-app/src/settings/schema.rs
 "Chrome colour as background" = "Fensterfarbe als Hintergrund"
@@ -1503,18 +1475,9 @@
 "These settings are being rebuilt. Until then, they are in config.toml." = "Diese Einstellungen werden neu gebaut. Bis dahin stehen sie in config.toml."
 "Title in fullscreen" = "Titel im Vollbild"
 
-# crates/axion-app/src/settings/search.rs
-"The search engine, keywords and suggestions." = "Suchmaschine, Kürzel und Vorschläge."
-
 # crates/axion-app/src/settings/site_settings.rs
 "Websites" = "Websites"
-"What websites may do, and sites with settings of their own." = "Was Websites dürfen, und Websites mit eigenen Einstellungen."
 
-# crates/axion-app/src/settings/start_page.rs
-"What the start page shows and its background." = "Was die Startseite zeigt und ihr Hintergrund."
-
-# crates/axion-app/src/settings/tabs.rs
-"How tabs look, open and close, and how they save memory." = "Wie Tabs aussehen, öffnen und schließen, und wie sie Speicher sparen."
 # crates/axion-app/src/browser/screens/player.rs
 "In Playlist" = "In der Playlist"
 "Skip Back" = "Zurückspulen"
@@ -1523,27 +1486,18 @@
 # crates/axion-app/src/settings/about.rs
 "Axion is installed in {path}, which it can't write to. Download the new version from the release page." = "Axion ist in {path} installiert und kann dort nicht schreiben. Lade die neue Version von der Release-Seite."
 "Axion is up to date" = "Axion ist auf dem neuesten Stand"
-"Axion never contacts an update server until updates.repository is set." = "Axion kontaktiert keinen Update-Server, solange updates.repository nicht gesetzt ist."
 "Axion {version} (pre-release) is available" = "Axion {version} (Vorabversion) ist verfügbar"
 "Axion {version} is installed. Restart Axion to finish the update." = "Axion {version} ist installiert. Starte Axion neu, um das Update abzuschließen."
 "Axion {version} is installed. Restart to use it." = "Axion {version} ist installiert. Starte neu, um es zu verwenden."
-"Axion's licence and the notices of code it builds on." = "Die Lizenz von Axion und die Hinweise zu Code, auf dem es aufbaut."
-"Built from a Git checkout" = "Aus einem Git-Checkout gebaut"
 "Check Now" = "Jetzt prüfen"
 "Check for updates automatically" = "Automatisch nach Updates suchen"
 "Checking for updates…" = "Suche nach Updates …"
-"Installed as an AppImage" = "Als AppImage installiert"
-"Installed from a tarball (portable folder)" = "Aus einem Tarball installiert (portabler Ordner)"
-"Installed with a package manager or by hand" = "Mit einem Paketmanager oder von Hand installiert"
-"Last checked: {when}" = "Zuletzt geprüft: {when}"
 "Licences" = "Lizenzen"
-"Looking for an update sends nothing but a request for the newest release." = "Die Suche nach Updates sendet nur eine Anfrage nach der neuesten Version."
 "Never" = "Nie"
 "No update source is set" = "Keine Update-Quelle festgelegt"
 "Not checked yet" = "Noch nicht geprüft"
 "Notify me about updates" = "Über Updates benachrichtigen"
 "Open Release Page" = "Release-Seite öffnen"
-"Pre-releases bring new features sooner and may have more bugs." = "Vorabversionen bringen neue Funktionen früher und können mehr Fehler haben."
 "Release Page" = "Release-Seite"
 "Releases" = "Versionen"
 "Releases and Pre-releases" = "Versionen und Vorabversionen"
@@ -1554,7 +1508,6 @@
 "Update channel" = "Update-Kanal"
 "Version {version}" = "Version {version}"
 "Version {version} ({build})" = "Version {version} ({build})"
-"You skipped this version: Axion won't announce it again." = "Du hast diese Version übersprungen: Axion meldet sie nicht mehr."
 
 # crates/axion-app/src/settings/accounts.rs
 "Accounts on This Computer" = "Konten auf diesem Computer"
@@ -1563,28 +1516,21 @@
 "Choose…" = "Auswählen …"
 "Current password" = "Aktuelles Passwort"
 "Delete Account…" = "Konto löschen …"
-"Delete this account and its data" = "Dieses Konto und seine Daten löschen"
 "Delete “{name}”?" = "„{name}“ löschen?"
-"Each account has its own tabs, history, bookmarks, passwords, website data and settings." = "Jedes Konto hat eigene Tabs, einen eigenen Verlauf, Lesezeichen, Passwörter, Websitedaten und Einstellungen."
 "Enter the current password first." = "Gib zuerst das aktuelle Passwort ein."
 "Graphite" = "Graphit"
 "Indigo" = "Indigo"
 "Its tabs, history, bookmarks, passwords, website data and settings are removed. Axion then opens another account." = "Seine Tabs, der Verlauf, Lesezeichen, Passwörter, Websitedaten und Einstellungen werden entfernt. Axion öffnet danach ein anderes Konto."
 "New account" = "Neues Konto"
 "New password" = "Neues Passwort"
-"One of {count} accounts on this computer" = "Eines von {count} Konten auf diesem Computer"
-"One password for the whole account: it unlocks Passwords and private tabs. Axion can't recover it if you forget it." = "Ein Passwort für das ganze Konto: Es entsperrt die Passwörter und private Tabs. Axion kann es nicht wiederherstellen, wenn du es vergisst."
 "Photo" = "Foto"
-"Photo set" = "Foto festgelegt"
 "Rename" = "Umbenennen"
 "Repeat it" = "Wiederholen"
 "Repeat new password" = "Neues Passwort wiederholen"
 "Required" = "Erforderlich"
 "Set Password" = "Passwort festlegen"
 "Switch" = "Wechseln"
-"Switching opens Axion again in the other account." = "Beim Wechseln öffnet sich Axion neu im anderen Konto."
 "The only account can't be deleted." = "Das einzige Konto kann nicht gelöscht werden."
-"The only account on this computer" = "Das einzige Konto auf diesem Computer"
 "This account" = "Dieses Konto"
 
 # crates/axion-app/src/settings/advanced.rs
@@ -1596,22 +1542,14 @@
 "Hardware" = "Hardware"
 "Hardware (VA-API)" = "Hardware (VA-API)"
 "In Use" = "In Verwendung"
-"Inspect pages with Chromium's developer tools." = "Seiten mit den Entwicklertools von Chromium untersuchen."
 "Integrated" = "Integriert"
-"Integrated saves power, Dedicated is the fastest. Automatic prefers the dedicated card." = "Integriert spart Strom, Dediziert ist am schnellsten. Automatisch bevorzugt die dedizierte Karte."
-"Memory Saver and Energy Saver." = "Speichersparer und Energiesparmodus."
 "Network & VPN" = "Netzwerk & VPN"
-"Off: pages, video and canvas are drawn in software." = "Aus: Seiten, Videos und Canvas werden in Software gezeichnet."
 "Page frames" = "Seitenbilder"
 "Performance" = "Leistung"
-"Proxies, WireGuard and Tor, routes per site, and Secure DNS." = "Proxys, WireGuard und Tor, Routen pro Website und sicheres DNS."
 "Set by the environment" = "Von der Umgebung gesetzt"
-"Settings that are only in config.toml." = "Einstellungen, die nur in config.toml stehen."
 "Shared GPU memory" = "Gemeinsamer GPU-Speicher"
 "Software" = "Software"
 "System memory" = "Arbeitsspeicher"
-"The graphics card and hardware acceleration." = "Die Grafikkarte und Hardwarebeschleunigung."
-"Tools for web developers." = "Werkzeuge für Webentwickler."
 "Use hardware acceleration" = "Hardwarebeschleunigung verwenden"
 "Video decoding" = "Videodekodierung"
 "{name} ({backend}, {kind})" = "{name} ({backend}, {kind})"
@@ -1625,9 +1563,7 @@
 "Add WireGuard…" = "WireGuard hinzufügen …"
 "Add a site" = "Website hinzufügen"
 "Address that shows your IP" = "Adresse, die deine IP zeigt"
-"Addresses on this computer (localhost, 192.168.x.x) never go through a connection." = "Adressen auf diesem Computer (localhost, 192.168.x.x) laufen nie über eine Verbindung."
 "Any (or a code such as de)" = "Beliebig (oder ein Code wie de)"
-"Axion never contacts it by itself. Enter a service you trust." = "Axion ruft sie nie von selbst auf. Gib einen Dienst ein, dem du vertraust."
 "Bridges" = "Bridges"
 "Check My IP" = "Meine IP prüfen"
 "Circuits" = "Circuits"
@@ -1639,15 +1575,12 @@
 "Disconnect" = "Trennen"
 "Edit Connection" = "Verbindung bearbeiten"
 "Edit…" = "Bearbeiten …"
-"Encrypts the lookup of site names so your network can't read it." = "Verschlüsselt die Namensauflösung, damit dein Netzwerk sie nicht mitlesen kann."
 "Exit country" = "Ausgangsland"
 "Host" = "Host"
-"If a connection goes down, its requests are blocked, never sent directly." = "Fällt eine Verbindung aus, werden ihre Anfragen blockiert und nie direkt gesendet."
 "Ignored: {items}." = "Ignoriert: {items}."
 "Import a WireGuard config first." = "Importiere zuerst eine WireGuard-Konfiguration."
 "Import…" = "Importieren …"
 "Keep a tab's chosen route after a restart" = "Gewählte Route eines Tabs nach einem Neustart behalten"
-"Keeps WebRTC from using your real address and stops Chromium's background services." = "Verhindert, dass WebRTC deine echte Adresse nutzt, und stoppt die Hintergrunddienste von Chromium."
 "Keys are stored encrypted with this device's key. Scripts in the config (PostUp and the like) are never run." = "Schlüssel werden mit dem Schlüssel dieses Geräts verschlüsselt gespeichert. Skripte in der Konfiguration (PostUp und Ähnliche) werden nie ausgeführt."
 "Kill switch" = "Kill Switch"
 "Leak protection" = "Leckschutz"
@@ -1679,7 +1612,6 @@
 "Separated by ;" = "Getrennt durch ;"
 "Show the route in the address field" = "Route im Adressfeld anzeigen"
 "Site Rules" = "Website-Regeln"
-"Sites with a rule below use their own route in every tab. Everything else follows these." = "Websites mit einer Regel unten nutzen in jedem Tab ihre eigene Route. Alles andere folgt diesen Einstellungen."
 "Some connections still keep a password or key in your password vault. Unlock Passwords once and they connect." = "Einige Verbindungen haben noch ein Passwort oder einen Schlüssel im Passwort-Tresor. Entsperre die Passwörter einmal, dann verbinden sie sich."
 "Tabs of this account" = "Tabs dieses Kontos"
 "The password is stored encrypted with this device's key, not in the settings file. Names are always resolved by the proxy." = "Das Passwort wird mit dem Schlüssel dieses Geräts verschlüsselt gespeichert, nicht in der Einstellungsdatei. Namen löst immer der Proxy auf."
@@ -1693,7 +1625,6 @@
 "Always" = "Immer"
 "Energy Saver" = "Energiesparmodus"
 "On Battery" = "Im Akkubetrieb"
-"Pages draw fewer frames a second. Videos keep their own frame rate." = "Seiten zeichnen weniger Bilder pro Sekunde. Videos behalten ihre eigene Bildrate."
 
 # crates/axion-app/src/settings/schema.rs
 "How pages reach the window: auto, gpu or software. gpu can crash AMD graphics drivers." = "Wie Seiten ins Fenster gelangen: auto, gpu oder software. gpu kann AMD-Grafiktreiber abstürzen lassen."
@@ -1705,25 +1636,18 @@
 # crates/axion-app/src/settings/passwords.rs
 "Fill in passwords" = "Passwörter ausfüllen"
 "Offer to save passwords" = "Sichern von Passwörtern anbieten"
-"Offers saved logins in sign-in forms." = "Bietet gesicherte Logins in Anmeldeformularen an."
 "Open Passwords…" = "Passwörter öffnen …"
 "Saved passwords" = "Gesicherte Passwörter"
-"Saving and filling in passwords." = "Passwörter sichern und ausfüllen."
-"See, edit, import and export your passwords." = "Passwörter ansehen, bearbeiten, importieren und exportieren."
 
 # crates/axion-app/src/settings/privacy.rs
 "A time range clears cookies only of the sites visited in it; the cache is cleared completely." = "Ein Zeitraum löscht nur die Cookies der darin besuchten Websites; der Cache wird ganz geleert."
 "Add a list" = "Liste hinzufügen"
 "Allow extensions" = "Erweiterungen erlauben"
-"Applies after a restart." = "Gilt nach einem Neustart."
 "Ask sites not to sell or share my data" = "Websites bitten, meine Daten nicht zu verkaufen oder weiterzugeben"
 "Block pop-ups" = "Pop-ups blockieren"
 "Block third-party cookies" = "Cookies von Drittanbietern blockieren"
-"Blocks ads and trackers on every site without a level of its own." = "Blockiert Werbung und Tracker auf jeder Website ohne eigene Stufe."
-"Browsing data" = "Browserdaten"
 "Cached images and files" = "Zwischengespeicherte Bilder und Dateien"
 "Cached images and files ({size})" = "Zwischengespeicherte Bilder und Dateien ({size})"
-"Change the level for one site in the Shields popover in the toolbar." = "Die Stufe einer einzelnen Website lässt sich im Shields-Popover in der Symbolleiste ändern."
 "Clear Browsing Data" = "Browserdaten löschen"
 "Clear Browsing Data…" = "Browserdaten löschen …"
 "Clearing can be undone for a moment from its notification." = "Das Löschen lässt sich kurz über seine Mitteilung widerrufen."
@@ -1733,38 +1657,24 @@
 "Filter Lists" = "Filterlisten"
 "HTTPS" = "HTTPS"
 "Install from the Chrome Web Store" = "Aus dem Chrome Web Store installieren"
-"Lists are refreshed in the background." = "Listen werden im Hintergrund aktualisiert."
-"Lists in Adblock Plus or uBlock Origin syntax." = "Listen in Adblock-Plus- oder uBlock-Origin-Syntax."
-"Loads sites over a secure connection when they have one." = "Lädt Websites über eine sichere Verbindung, wenn sie eine haben."
 "Lock private tabs" = "Private Tabs sperren"
-"Locking needs an account password." = "Zum Sperren braucht der Account ein Passwort."
-"Looking for websites with data…" = "Websites mit Daten werden gesucht …"
-"Manage…" = "Verwalten …"
 "No site has a level of its own." = "Keine Website hat eine eigene Stufe."
 "No websites store data" = "Keine Website speichert Daten"
-"Private tabs ask for the account password once per session." = "Private Tabs fragen einmal pro Sitzung nach dem Account-Passwort."
 "Remove All" = "Alle entfernen"
 "Remove cookies and website data when Axion quits" = "Cookies und Websitedaten beim Beenden von Axion entfernen"
 "Remove tracking from links" = "Tracking aus Links entfernen"
-"Sends Global Privacy Control with every request." = "Sendet Global Privacy Control mit jeder Anfrage."
-"Set Password…" = "Passwort festlegen …"
-"Sign-in services keep their cookies." = "Anmeldedienste behalten ihre Cookies."
 "Sites with Their Own Shields Level" = "Websites mit eigener Shields-Stufe"
 "These websites store cookies or other data on this computer." = "Diese Websites speichern Cookies oder andere Daten auf diesem Computer."
 "Tracking" = "Tracking"
 "Upgrade" = "Upgraden"
 "Upgrade and Warn" = "Upgraden und warnen"
 "Website Data" = "Websitedaten"
-"Website data" = "Websitedaten"
-"Windows a page opens without a click." = "Fenster, die eine Seite ohne Klick öffnet."
 "all history" = "gesamten Verlauf"
 "the last hour" = "letzte Stunde"
 "the last week" = "letzte Woche"
 "today" = "heute"
 "{n} cookie" = "{n} Cookie"
 "{n} cookies" = "{n} Cookies"
-"{n} website stores data" = "{n} Website speichert Daten"
-"{n} websites store data" = "{n} Websites speichern Daten"
 
 # crates/axion-app/src/settings/schema.rs
 "Ask for the password when private tabs open" = "Beim Öffnen privater Tabs nach dem Passwort fragen"
@@ -1783,22 +1693,15 @@
 "Other" = "Andere"
 "Search Engines" = "Suchmaschinen"
 "Search with keywords" = "Mit Schlüsselwörtern suchen"
-"Searches typed in the address field go here." = "Suchen aus dem Adressfeld gehen hierhin."
-"Suggestions come from your history and bookmarks. Nothing you type is sent before you press Return." = "Vorschläge stammen aus Verlauf und Lesezeichen. Was du tippst, wird erst mit dem Zeilenschalter gesendet."
-"Type a keyword before the words, like @google cats." = "Ein Schlüsselwort vor die Suchwörter tippen, etwa @google Katzen."
 "Use %s in the address where the search words go." = "%s in der Adresse steht für die Suchwörter."
 
 # crates/axion-app/src/settings/site_settings.rs
 "Add a website" = "Website hinzufügen"
 "Ask" = "Fragen"
-"Ask shows a prompt under the address field. Screen sharing asks every time." = "„Fragen“ zeigt eine Anfrage unter dem Adressfeld. Bildschirmfreigabe fragt jedes Mal."
 "Block" = "Blockieren"
-"Block: Shields decides; a pop-up opened with a click always opens." = "Blockieren: Shields entscheidet; ein per Klick geöffnetes Pop-up öffnet immer."
 "Default ({choice})" = "Standard ({choice})"
 "Default ({level})" = "Standard ({level})"
 "Forget" = "Vergessen"
-"HTTP content in secure pages." = "HTTP-Inhalte in sicheren Seiten."
-"MIDI, local network, window placement, fonts, sensors, several downloads." = "MIDI, lokales Netzwerk, Fensterplatzierung, Schriften, Sensoren, mehrere Downloads."
 "No website has settings of its own." = "Keine Website hat eigene Einstellungen."
 "Pop-ups and redirects" = "Pop-ups und Weiterleitungen"
 "Remembered Permissions" = "Gemerkte Berechtigungen"
@@ -1814,34 +1717,24 @@
 # crates/axion-app/src/settings/appearance.rs
 "Accessibility" = "Bedienungshilfen"
 "Axion" = "Axion"
-"Borders around controls, and opaque glass." = "Ränder um Bedienelemente und deckendes Glas."
-"Calm animations; shapes fade instead of moving." = "Ruhige Animationen; Formen blenden über, statt sich zu bewegen."
 "Colour in tab bar" = "Farbe in der Tableiste"
 "Effects" = "Effekte"
 "Flat" = "Flach"
-"Flat draws no glass at all: the fastest on slow graphics." = "Flach zeichnet kein Glas: am schnellsten auf langsamer Grafik."
-"Frosted, opaque glass." = "Mattes, deckendes Glas."
 "Increase contrast" = "Kontrast erhöhen"
 "Liquid Glass" = "Liquid Glass"
 "Reduce Transparency makes the glass opaque." = "„Transparenz reduzieren“ macht das Glas deckend."
 "Reduce motion" = "Bewegung reduzieren"
 "Reduce transparency" = "Transparenz reduzieren"
 "System" = "System"
-"System uses the desktop's title bar and window buttons." = "System nutzt die Titelleiste und Fensterknöpfe des Desktops."
-"The window around the page takes on the page's colour." = "Das Fenster um die Seite nimmt die Farbe der Seite an."
 "Window frame" = "Fensterrahmen"
 
 # crates/axion-app/src/settings/start_page.rs
 "12-Hour" = "12 Stunden"
 "24-Hour" = "24 Stunden"
 "Favourites" = "Favoriten"
-"Pinned and most visited sites." = "Angeheftete und meistbesuchte Websites."
 "Show on Start Page" = "Auf der Startseite zeigen"
-"Trackers and ads blocked, time saved." = "Blockierte Tracker und Werbung, gesparte Zeit."
-"“Good morning” with your name." = "„Guten Morgen“ mit deinem Namen."
 
 # crates/axion-app/src/settings/tabs.rs
-"A link opened in a new tab does not take you there." = "Ein Link, der in einem neuen Tab öffnet, wechselt nicht dorthin."
 "After One Month" = "Nach einem Monat"
 "After One Week" = "Nach einer Woche"
 "Always keep these sites active" = "Diese Websites immer aktiv lassen"
@@ -1855,29 +1748,17 @@
 "Memory in use" = "Belegter Speicher"
 "Open links in the background" = "Links im Hintergrund öffnen"
 "Pause tabs after" = "Tabs pausieren nach"
-"Pauses and unloads tabs you are not using. Tabs playing sound keep running." = "Pausiert und entlädt Tabs, die du nicht nutzt. Tabs mit Ton laufen weiter."
 "Tab layout" = "Tab-Layout"
-"Tabs you have not looked at for this long close by themselves." = "Tabs, die du so lange nicht angesehen hast, schließen sich selbst."
-"Their tabs are never paused or unloaded, and neither are their subdomains'." = "Ihre Tabs und die ihrer Subdomains werden nie pausiert oder entladen."
 "Unload tabs after" = "Tabs entladen nach"
-"Unloads tabs while Axion uses more memory than the budget." = "Entlädt Tabs, solange Axion mehr Speicher als das Budget braucht."
 "{n} GB" = "{n} GB"
-
-# crates/axion-app/src/settings/performance.rs
-"Pauses and unloads tabs you are not using." = "Pausiert und entlädt Tabs, die du nicht verwendest."
-"Tabs Settings…" = "Tab-Einstellungen …"
 
 # crates/axion-app/src/settings/advanced.rs
 "Languages" = "Sprachen"
-"Network, languages, fonts, performance, hardware and the config file." = "Netzwerk, Sprachen, Schriften, Leistung, Hardware und die Konfigurationsdatei."
-"The fonts and text sizes of web pages." = "Die Schriften und Textgrößen von Webseiten."
-"The languages sites show, and spelling." = "Die Sprachen, in denen Websites erscheinen, und die Rechtschreibung."
 
 # crates/axion-app/src/settings/fonts.rs
 "Fixed-width font" = "Schrift mit fester Breite"
 "Fixed-width text size" = "Textgröße mit fester Breite"
 "Fonts of Web Pages" = "Schriften von Webseiten"
-"For pages that don't name theirs, such as windows-1252." = "Für Seiten, die ihre nicht angeben, etwa windows-1252."
 "Minimum text size" = "Minimale Textgröße"
 "Sans-serif font" = "Serifenlose Schrift"
 "Serif font" = "Serifenschrift"
@@ -1946,7 +1827,6 @@
 "Also used by {actions}." = "Auch belegt von {actions}."
 "Bookmarks & History" = "Lesezeichen & Verlauf"
 "Click a shortcut, then press the new keys. Esc cancels; Backspace removes the shortcut." = "Auf ein Tastenkürzel klicken, dann die neuen Tasten drücken. Esc bricht ab, Rücktaste entfernt das Kürzel."
-"Every keyboard shortcut, and the keys to press for it." = "Alle Tastenkürzel und die Tasten dafür."
 "Every shortcut goes back to its default. Your own shortcuts are removed." = "Alle Kürzel erhalten wieder ihre Standardbelegung. Eigene Kürzel werden entfernt."
 "Keyboard" = "Tastatur"
 "Press a key…" = "Taste drücken…"
@@ -1998,3 +1878,114 @@
 # crates/axion-app/src/settings/site_settings.rs
 "No results" = "Keine Ergebnisse"
 "Search Websites" = "Websites durchsuchen"
+
+# crates/axion-app/src/settings/about.rs
+"Checking sends only a request for the newest release." = "Beim Prüfen wird nur die neueste Version abgefragt."
+"Set updates.repository in the config file to look for updates." = "Für Updates updates.repository in der Konfigurationsdatei setzen."
+
+# crates/axion-app/src/settings/accounts.rs
+"Each account has its own tabs, history, passwords and settings." = "Jeder Account hat eigene Tabs, Verlauf, Passwörter und Einstellungen."
+"Switching opens Axion again in that account." = "Beim Wechseln öffnet sich Axion neu in diesem Account."
+"Unlocks Passwords and private tabs. It can't be recovered if you forget it." = "Entsperrt Passwörter und private Tabs. Vergessen lässt es sich nicht wiederherstellen."
+
+# crates/axion-app/src/settings/general.rs
+"Changing…" = "Wird geändert …"
+"Checking…" = "Wird geprüft …"
+"Make Axion the Default Browser" = "Axion als Standardbrowser festlegen"
+"Restart to switch language" = "Zum Sprachwechsel neu starten"
+
+# crates/axion-app/src/settings/network.rs
+"Kill switch blocks requests while a connection is down. Leak protection keeps WebRTC from showing your address." = "Der Kill Switch blockiert Anfragen, solange eine Verbindung getrennt ist. Der Leckschutz hindert WebRTC daran, deine Adresse zu zeigen."
+"Sites with a rule below use their own route in every tab." = "Websites mit einer Regel unten nutzen in jedem Tab ihre eigene Route."
+
+# crates/axion-app/src/settings/privacy.rs
+"Change a site's level in the Shields popover." = "Die Stufe einer Website änderst du im Shields-Popover."
+"Set Account Password…" = "Account-Passwort festlegen …"
+"Turning extensions on or off applies after a restart." = "Das Ein- oder Ausschalten wirkt nach einem Neustart."
+"{n} website" = "{n} Website"
+"{n} websites" = "{n} Websites"
+
+# crates/axion-app/src/settings/search.rs
+"A keyword searches one engine: @google cats. Suggestions come only from your history and bookmarks." = "Ein Schlüsselwort sucht mit einer Suchmaschine: @google Katzen. Vorschläge kommen nur aus Verlauf und Lesezeichen."
+"Add Search Engine…" = "Suchmaschine hinzufügen …"
+
+# crates/axion-app/src/settings/site_settings.rs
+"Screen sharing always asks." = "Bildschirmfreigabe fragt immer nach."
+
+# crates/axion-app/src/settings/tabs.rs
+"Axion can close tabs you have not looked at for a while." = "Axion kann Tabs schließen, die du länger nicht angesehen hast."
+"Includes their subdomains." = "Gilt auch für ihre Subdomains."
+"Pauses and unloads unused tabs. Tabs playing sound keep running." = "Pausiert und entlädt ungenutzte Tabs. Tabs mit Ton laufen weiter."
+# crates/axion-app/src/context_registry.rs
+"Reset Toolbar" = "Symbolleiste zurücksetzen"
+
+# crates/axion-app/src/settings/toolbar.rs
+"Add Item" = "Element hinzufügen"
+"Add Item…" = "Element hinzufügen…"
+"Always show Downloads" = "Downloads immer zeigen"
+"Default toolbar" = "Standard-Symbolleiste"
+"In a capsule with {items}" = "In einer Kapsel mit {items}"
+"Left of the Address Field" = "Links vom Adressfeld"
+"Make Standalone" = "Einzeln stellen"
+"Move Left" = "Nach links"
+"Move Right" = "Nach rechts"
+"No items" = "Keine Elemente"
+"Otherwise the button shows only while there are downloads." = "Sonst erscheint die Schaltfläche nur, solange es Downloads gibt."
+"Put in Capsule" = "In Kapsel legen"
+"Right of the Address Field" = "Rechts vom Adressfeld"
+"Standalone button" = "Einzelne Schaltfläche"
+"The address field stays in the middle. Items that do not fit move into the » menu." = "Das Adressfeld bleibt in der Mitte. Was nicht passt, wandert ins »-Menü."
+"Toolbar" = "Symbolleiste"
+"Which buttons the toolbar shows, in which order and which share a capsule." = "Welche Schaltflächen die Symbolleiste zeigt, in welcher Reihenfolge und welche sich eine Kapsel teilen."
+
+# crates/axion-app/src/toolbar_items.rs
+"A gap one button wide." = "Eine Lücke, eine Schaltfläche breit."
+"A window that leaves no history." = "Ein Fenster, das keinen Verlauf hinterlässt."
+"All tabs of the window at a glance." = "Alle Tabs des Fensters auf einen Blick."
+"Back and Forward in one capsule." = "Zurück und Vorwärts in einer Kapsel."
+"Back/Forward" = "Zurück/Vorwärts"
+"Bookmarks the page." = "Setzt ein Lesezeichen für die Seite."
+"Copies the page's address." = "Kopiert die Adresse der Seite."
+"Fills the screen with the window." = "Füllt den Bildschirm mit dem Fenster."
+"Flexible Space" = "Flexibler Abstand"
+"Full Screen" = "Vollbild"
+"Inspects the page's code and network." = "Untersucht Code und Netzwerk der Seite."
+"Library" = "Mediathek"
+"Makes the page larger." = "Zeigt die Seite größer."
+"Makes the page smaller." = "Zeigt die Seite kleiner."
+"Opens Settings." = "Öffnet die Einstellungen."
+"Opens a new tab." = "Öffnet einen neuen Tab."
+"Opens a new window." = "Öffnet ein neues Fenster."
+"Opens your homepage." = "Öffnet deine Startseite."
+"Page Menu" = "Seitenmenü"
+"Pages saved to read later." = "Seiten, gespeichert zum späteren Lesen."
+"Print" = "Drucken"
+"Prints the page or saves it as PDF." = "Druckt die Seite oder sichert sie als PDF."
+"Reader" = "Reader"
+"Reader, zoom, translation and more." = "Reader, Zoom, Übersetzung und mehr."
+"Reloads the page; stops it while it loads." = "Lädt die Seite neu; stoppt sie, während sie lädt."
+"Searches the page's text." = "Durchsucht den Text der Seite."
+"Shares the page's address." = "Teilt die Adresse der Seite."
+"Shows or hides the sidebar." = "Blendet die Seitenleiste ein oder aus."
+"Shows the article without clutter." = "Zeigt den Artikel ohne Ablenkung."
+"Shows the pages you visited." = "Zeigt die besuchten Seiten."
+"Shows your bookmarks." = "Zeigt deine Lesezeichen."
+"Silences or unmutes the shown tab." = "Schaltet den angezeigten Tab stumm oder wieder laut."
+"Space" = "Abstand"
+"Spaces" = "Abstände"
+"Tab Overview" = "Tab-Übersicht"
+"Tabs & Windows" = "Tabs & Fenster"
+"Takes a picture of the page." = "Macht ein Bild der Seite."
+"Takes the free room, pushing items apart." = "Nimmt den freien Platz ein und schiebt Elemente auseinander."
+"The next page." = "Die nächste Seite."
+"The previous page." = "Die vorige Seite."
+"The shown tab group, or a menu to make one." = "Die angezeigte Tab-Gruppe oder ein Menü, um eine anzulegen."
+"This Page" = "Diese Seite"
+"Tools" = "Werkzeuge"
+"Translates the page on this device." = "Übersetzt die Seite auf diesem Gerät."
+"Videos and audio saved to play later." = "Videos und Audio, gespeichert zum späteren Abspielen."
+"What was blocked on this site, and the site's protection." = "Was auf dieser Website blockiert wurde, und ihr Schutz."
+"Your downloads, while there are any." = "Deine Downloads, solange es welche gibt."
+"Your extensions." = "Deine Erweiterungen."
+"Your saved passwords." = "Deine gesicherten Passwörter."
+"Zoom out and in, in one capsule." = "Verkleinern und Vergrößern in einer Kapsel."

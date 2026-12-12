@@ -210,6 +210,69 @@ rbf line M10 20.2H3.8V14M3.8 20.2l6-6
 @LoaderCircle
 rbf line M12 3.2A8.8 8.8 0 1 1 3.2 12
 
+# Zoom out: the zoom lens with a minus.
+@ZoomOut
+rb line circle 10.5 10.5 6.9
+rbf line M15.6 15.6l4.8 4.8
+rb line M7.6 10.5h5.8
+f fill circle 10.5 10.5 7.85
+f cut rect 7.6 9.6 5.8 1.8 0.9
+
+# Add bookmark: the bookmark ribbon with a plus inside.
+@BookmarkAdd
+rb line M6.4 5.2c0-1.2 1-2.2 2.2-2.2h6.8c1.2 0 2.2 1 2.2 2.2v15c0 .8-.9 1.2-1.5.7L12 17.4l-4.1 3.5c-.6.5-1.5.1-1.5-.7z
+rb line M12 6.9v6M9 9.9h6
+f fill M6.4 5.2c0-1.2 1-2.2 2.2-2.2h6.8c1.2 0 2.2 1 2.2 2.2v15c0 .8-.9 1.2-1.5.7L12 17.4l-4.1 3.5c-.6.5-1.5.1-1.5-.7z
+f cutline=1.6 M12 7.2v5.4M9.3 9.9h5.4
+
+# Print: a printer body, the sheet going in at the top and coming out at the front.
+@Printer
+rb line M7 8.6V4.6C7 3.7 7.7 3 8.6 3h6.8c.9 0 1.6.7 1.6 1.6v4
+rb line M7 17H5.4C4.1 17 3 15.9 3 14.6V11c0-1.3 1.1-2.4 2.4-2.4h13.2c1.3 0 2.4 1.1 2.4 2.4v3.6c0 1.3-1.1 2.4-2.4 2.4H17
+rb line rect 7 13.6 10 7.4 1.4
+
+# Link: two chain links across the diagonal.
+@Link
+rbf line M8.39 19.99 L12.79 15.59 A3.10 3.10 0 0 0 8.41 11.21 L4.01 15.61 A3.10 3.10 0 0 0 8.39 19.99z
+rbf line M15.59 12.79 L19.99 8.39 A3.10 3.10 0 0 0 15.61 4.01 L11.21 8.41 A3.10 3.10 0 0 0 15.59 12.79z
+
+# New window: a window with a title band and a plus.
+@NewWindow
+rb line rect 2.7 4.5 18.6 15 3.6
+rb line M2.7 9h18.6
+rb line M12 11.6v5.4M9.3 14.3h5.4
+f fill rect 1.85 3.65 20.3 16.7 4.4
+f cutline=1.6 M12 11.4v5.8M9.1 14.3h5.8
+
+# Screenshot: viewfinder corners around a small frame.
+@Screenshot
+rbf line M3.5 8.5V6.2c0-1.5 1.2-2.7 2.7-2.7h2.3M15.5 3.5h2.3c1.5 0 2.7 1.2 2.7 2.7v2.3
+rbf line M20.5 15.5v2.3c0 1.5-1.2 2.7-2.7 2.7h-2.3M8.5 20.5H6.2c-1.5 0-2.7-1.2-2.7-2.7v-2.3
+rb line rect 8 8.5 8 7 1.6
+f fill rect 7.1 7.6 9.8 8.8 2.2
+
+# Flexible space (Customize Toolbar): a double arrow between two bars.
+@SpaceFlexible
+rbf line M3.5 6v12M20.5 6v12
+rbf line M7.2 12h9.6
+rbf line M9.4 9.6 7 12l2.4 2.4M14.6 9.6 17 12l-2.4 2.4
+
+# Fixed space (Customize Toolbar): two bars with a short gap mark between them.
+@SpaceFixed
+rbf line M6 6v12M18 6v12
+rbf line M9.8 12h4.4
+
+# Toolbar (Settings › Toolbar): a window whose top band holds buttons and a field.
+@Toolbar
+rb line rect 2.7 4.5 18.6 15 3.6
+rb line M2.7 10h18.6
+rb line=1.35 M5.8 7.25h1M8.6 7.25h1M12.2 7.25h6
+f fill rect 1.85 3.65 20.3 16.7 4.4
+f cut rect 3.6 10.8 16.8 7.8 2.2
+f cutline=1.35 M5.8 7.25h1
+f cutline=1.35 M8.6 7.25h1
+f cutline=1.35 M12.2 7.25h6
+
 # ---------------------------------------------------------------------------------------------
 # Media
 

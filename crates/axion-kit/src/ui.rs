@@ -110,6 +110,9 @@ pub struct Ui<M = ()> {
     /// Where sheets and alerts built now go (pt): a modal panel's frame while its content is
     /// built ([`Ui::modal_panel`]), else the window.
     pub(crate) sheet_area: Option<(Rect, f32)>,
+    /// Form sections built now are iOS inset grouped cards on the grouped background
+    /// ([`Ui::inset_form`]); sheets clear it for their content.
+    pub(crate) inset_form: bool,
 }
 
 impl<M> Ui<M> {
@@ -144,6 +147,7 @@ impl<M> Ui<M> {
             ime_area: None,
             clipboard: Box::new(LocalClipboard::default()),
             sheet_area: None,
+            inset_form: false,
         }
     }
 
@@ -387,6 +391,7 @@ impl<M> Ui<M> {
             ime_area,
             clipboard,
             sheet_area,
+            inset_form,
         } = self;
         let ui = Ui {
             theme,
@@ -418,6 +423,7 @@ impl<M> Ui<M> {
             ime_area,
             clipboard,
             sheet_area,
+            inset_form,
         };
         (ui, old)
     }

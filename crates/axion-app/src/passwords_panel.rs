@@ -996,9 +996,23 @@ fn screen(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, config: &mut Confi
 }
 
 /// The round glass close button, where a window's buttons would be (one level above the
-/// panel's card, so the glass sees the card under it).
-fn close_button(ui: &mut Ui<Msg>) {
-    ui.toolbar_button("close", Icon::X).glass(Level::FLOATING).tooltip(tr("Close")).on_click(Msg::Close);
+/// panel's card, so the glass sees the card under it): Settings' size and place
+/// (`controls.settings.x_size`, `x_inset`), its centre on the header's centre line and as far
+/// from the panel's left edge as from its top. `left` is how far from the panel's left edge
+/// its row puts it, `down` how far below the header's centre line; it moves by the difference
+/// (by its margins; the row and its other items stay put).
+fn close_button(ui: &mut Ui<Msg>, left: f32, down: f32) {
+    let t = ui.theme().theme.controls.settings.clone();
+    let mut close = ui
+        .toolbar_button("close", Icon::X)
+        .diameter(t.x_size)
+        .glass(Level::FLOATING)
+        .tooltip(tr("Close"))
+        .on_click(Msg::Close);
+    let node = close.node();
+    let style = close.ui().style_mut(node);
+    style.margin.left = axion_ui::taffy::LengthPercentageAuto::length(t.x_inset - left);
+    style.margin.bottom = axion_ui::taffy::LengthPercentageAuto::length(2.0 * down);
 }
 
 fn sidebar(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>) {
@@ -1006,7 +1020,9 @@ fn sidebar(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>) {
     ui.column("sidebar", |ui| {
         ui.column("card", |ui| {
             ui.row("top", |ui| {
-                close_button(ui);
+                // The card is inset by `sidebar_inset`: this row's centre lies half of it below
+                // the header's centre line.
+                close_button(ui, t.sidebar_inset + t.tile_padding, 0.5 * t.sidebar_inset);
                 ui.spacer();
                 ui.button("toggle")
                     .icon(Icon::Sidebar)
@@ -1060,7 +1076,7 @@ fn list(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>) {
     ui.column("list", |ui| {
         ui.row("header", |ui| {
             if s.sidebar_hidden {
-                close_button(ui);
+                close_button(ui, t.header_padding, 0.0);
                 ui.button("toggle")
                     .icon(Icon::Sidebar)
                     .borderless()
@@ -1561,7 +1577,9 @@ fn locked(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>) {
     let t = ui.theme().theme.controls.passwords.clone();
     let set_up = model.vault.is_some_and(Vault::is_set_up);
     ui.column("locked", |ui| {
-        ui.row("top", close_button).height(t.toolbar_height).padding_x(t.header_padding);
+        ui.row("top", |ui| close_button(ui, t.header_padding, 0.0))
+            .height(t.toolbar_height)
+            .padding_x(t.header_padding);
         ui.column("card", |ui| {
             glyph(ui, Icon::Lock, t.unlock_icon, ColorRole::SecondaryLabel);
             let Some(_) = model.vault else {

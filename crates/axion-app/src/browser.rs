@@ -7816,8 +7816,13 @@ impl Browser {
                 }
                 // Capture aid: open Settings on a pane ("settings:tabs", see `PaneId::key`) or
                 // one of its sub-pages ("settings:advanced/network").
+                // "settings:general@300" scrolls the pane by 300 pt once it is laid out.
                 pane if pane.starts_with("settings:") => {
                     let place = &pane["settings:".len()..];
+                    let (place, scroll) = place.split_once('@').unwrap_or((place, ""));
+                    if let Ok(by) = scroll.parse::<f32>() {
+                        self.settings.scroll_later(by);
+                    }
                     let (pane, page) = place.split_once('/').unwrap_or((place, ""));
                     if let Some(pane) = PaneId::from_key(pane) {
                         let page = crate::settings::schema::get(pane).page(page).map(|p| p.key);

@@ -104,6 +104,7 @@ mod tabs;
 mod texture_views;
 mod tile_icons;
 mod toast;
+mod toolbar_items;
 mod tooltip;
 mod typing_probe;
 mod update;
