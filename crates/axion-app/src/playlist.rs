@@ -176,8 +176,11 @@ pub fn add(store: &Store, config: &Config, c: &Candidate, now: i64) -> Added {
             return Added::Failed;
         }
     }
+    // A `blob:` player whose real file was captured can still be downloaded (`plan_download`).
+    let captured_file = matches!(&c.capture, Capture::Found(s) if s.kind == axion_media::StreamKind::File && !s.live);
     let (dl_state, dl_path, dl_note) = match &c.source {
         Source::Direct(_) => (dl::NONE, String::new(), String::new()),
+        Source::Streaming(_) if captured_file => (dl::NONE, String::new(), String::new()),
         Source::Local(path) => (dl::DONE, path.to_string_lossy().into_owned(), String::new()),
         Source::Streaming(why) => (dl::STREAMING, String::new(), (*why).to_owned()),
     };
@@ -253,9 +256,36 @@ pub enum DownloadPlan {
     Unavailable(String),
 }
 
+/// What a download of an item would be. The page's own media address decides first (a plain
+/// file is fetched as it is); when that is a stream the page assembles itself (`blob:`, MSE)
+/// the source captured behind it decides: a plain file it fetched (the common case on video
+/// hosters: the player streams an mp4 in ranges) is downloadable, an HLS or DASH manifest is
+/// not (its segments would have to be joined), and without a capture there is nothing to save.
 pub fn plan_download(item: &PlaylistItem) -> DownloadPlan {
     if item.dl_state == dl::DONE && Path::new(&item.dl_path).exists() {
         return DownloadPlan::Done;
+    }
+    let direct = item.media_url.as_deref().map(classify);
+    if let Some(Source::Direct(url)) = direct {
+        return DownloadPlan::Start(url);
+    }
+    if let Some(Source::Local(_)) = direct {
+        return DownloadPlan::Done;
+    }
+    if let Some(captured) = axion_media::MediaSource::from_json(&item.source).filter(|s| !s.live) {
+        return match captured.kind {
+            axion_media::StreamKind::File => match classify(&captured.url) {
+                Source::Direct(url) => DownloadPlan::Start(url),
+                Source::Local(_) => DownloadPlan::Done,
+                Source::Streaming(why) => DownloadPlan::Unavailable(why.to_owned()),
+            },
+            axion_media::StreamKind::Hls => DownloadPlan::Unavailable(
+                tr_mark("HLS streams (.m3u8) can only be watched online for now.").to_owned(),
+            ),
+            axion_media::StreamKind::Dash => {
+                DownloadPlan::Unavailable(tr_mark("DASH streams can only be watched online for now.").to_owned())
+            }
+        };
     }
     let Some(media) = item.media_url.as_deref() else {
         let note = if item.dl_note.is_empty() {
@@ -890,6 +920,41 @@ mod tests {
         assert!(matches!(classify("blob:https://x.org/uuid"), Source::Streaming(_)));
         assert!(matches!(classify(""), Source::Streaming(_)));
         assert_eq!(classify("file:///tmp/a%20b.mp4"), Source::Local(PathBuf::from("/tmp/a b.mp4")));
+    }
+
+    #[test]
+    fn a_blob_player_downloads_the_file_captured_behind_it() {
+        use axion_media::{MediaSource, StreamKind};
+        // The hoster's player plays a `blob:`; the network showed the mp4 it streams.
+        let mut item = item(1, None, "https://aniworld.example/serie/1");
+        item.dl_state = dl::STREAMING.into();
+        item.source = MediaSource::new(
+            "https://cdn.hoster.example/v/abc/Magic.Repo.Man.S01E11.mp4?t=1",
+            StreamKind::File,
+            "https://hoster.example/e/abc",
+        )
+        .to_json();
+        assert_eq!(
+            plan_download(&item),
+            DownloadPlan::Start("https://cdn.hoster.example/v/abc/Magic.Repo.Man.S01E11.mp4?t=1".into())
+        );
+        // An HLS or DASH capture is a stream: no file to save, and the reason says so.
+        item.source =
+            MediaSource::new("https://cdn.hoster.example/v/master.m3u8", StreamKind::Hls, "").to_json();
+        let DownloadPlan::Unavailable(why) = plan_download(&item) else { panic!("hls") };
+        assert!(why.contains("HLS"), "{why}");
+        item.source = MediaSource::new("https://cdn.hoster.example/v/m.mpd", StreamKind::Dash, "").to_json();
+        assert!(matches!(plan_download(&item), DownloadPlan::Unavailable(_)));
+        // A live capture is never saved.
+        item.source =
+            MediaSource::new("https://cdn.hoster.example/v.mp4", StreamKind::File, "").with_live(true).to_json();
+        assert!(matches!(plan_download(&item), DownloadPlan::Unavailable(_)));
+        // Nothing captured: nothing to save.
+        item.source = String::new();
+        assert!(matches!(plan_download(&item), DownloadPlan::Unavailable(_)));
+        // The page's own plain file still comes first.
+        let direct = super::tests::item(2, Some("https://x/v.webm"), "https://x/");
+        assert_eq!(plan_download(&direct), DownloadPlan::Start("https://x/v.webm".into()));
     }
 
     #[test]
