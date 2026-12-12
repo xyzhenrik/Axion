@@ -3,7 +3,7 @@
 //! messages (`Ui::with_own_messages`). While it is open the kit has the keyboard
 //! (`Browser::kit_modal`); the page keeps playing under it, and an idle panel builds nothing.
 
-use axion_config::{Action, Chord, Config};
+use axion_config::{Action, CaptureInput, Chord, Config, Modifiers};
 use axion_kit::Ui;
 
 use super::{Browser, Msg, WindowView};
@@ -54,6 +54,52 @@ impl Browser {
             self.settings.register_images(&mut self.kit);
         }
         handled
+    }
+
+    /// A key while a row of Settings › Keyboard waits for keys: it becomes the binding (see
+    /// `settings/keyboard.rs`), before any widget or shortcut sees it. Returns whether it was
+    /// taken.
+    pub(in crate::browser) fn settings_capture(&mut self, event: &winit::event::KeyEvent) -> bool {
+        use winit::keyboard::{Key as WKey, NamedKey};
+        if !self.settings.capturing() {
+            return false;
+        }
+        let pressed = event.state.is_pressed();
+        let modifier = match &event.logical_key {
+            WKey::Named(NamedKey::Control) => Some(Modifiers { ctrl: true, ..Modifiers::default() }),
+            WKey::Named(NamedKey::Shift) => Some(Modifiers { shift: true, ..Modifiers::default() }),
+            WKey::Named(NamedKey::Alt | NamedKey::AltGraph) => {
+                Some(Modifiers { alt: true, ..Modifiers::default() })
+            }
+            WKey::Named(NamedKey::Super | NamedKey::Meta | NamedKey::Hyper) => {
+                Some(Modifiers { logo: true, ..Modifiers::default() })
+            }
+            _ => None,
+        };
+        let input = match modifier {
+            Some(_) if pressed => CaptureInput::ModifierDown,
+            Some(released) => {
+                let m = self.modifiers;
+                let others = Modifiers {
+                    ctrl: m.ctrl && !released.ctrl,
+                    shift: m.shift && !released.shift,
+                    alt: m.alt && !released.alt,
+                    logo: m.logo && !released.logo,
+                };
+                CaptureInput::ModifierUp { others_held: !others.is_empty() }
+            }
+            // Releases of other keys and keys without a name of ours are swallowed.
+            None if !pressed => return true,
+            None => match crate::input::chord(event, self.modifiers) {
+                Some(chord) => CaptureInput::Key(chord),
+                None => return true,
+            },
+        };
+        if self.settings.capture_key(&input, &mut self.config) {
+            self.settings_outcome(settings::Outcome::Changed);
+        }
+        self.kit.invalidate();
+        true
     }
 
     /// A key no kit widget used while Settings is open: Settings' own, or (but for Quit)

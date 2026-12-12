@@ -1,24 +1,30 @@
 //! Keyboard shortcuts.
 //!
-//! `keymap.toml` maps action names to lists of chords, e.g.
+//! Every action has at most one chord. The defaults are Safari's shortcuts (Apple's Safari User
+//! Guide, "Keyboard and other shortcuts", plus the shortcuts of Safari's menus) moved to Linux:
+//! Command becomes Ctrl, Option becomes Alt, Shift stays; Safari's Control+Command chords become
+//! Ctrl+Alt. A few chords keep their Linux browser form where Safari's has none that works here
+//! (see `docs/keyboard-shortcuts.md` for the whole table and each deviation).
+//!
+//! The user's own chords live in `config.toml`, one string per action:
 //!
 //! ```toml
-//! focus_address_bar = ["Alt+D", "Ctrl+E"]
-//! toggle_sidebar = ["Ctrl+Shift+L"]
-//! tab_overview = []          # unbind
+//! [keymap]
+//! new_tab = "Ctrl+T"
+//! tab_overview = ""          # no shortcut
 //! ```
 //!
-//! An action listed there replaces its default bindings; actions not listed keep theirs,
-//! except that a chord the user bound explicitly is taken away from the defaults of other
-//! actions (so an old `keymap.toml` never collides with newer defaults).
-//!
-//! Default scheme: everything about tabs is `Alt+key` (or an F key); browser and system
-//! things (address bar, reload, sidebar, bookmarks, history, passwords, find, zoom) are
-//! `Ctrl+key`. `Alt+Left/Right` stay back/forward.
+//! An action listed there replaces its default; actions not listed keep theirs, except that a
+//! chord the user bound explicitly is taken away from the default of any other action (so old
+//! files never collide with newer defaults). Names of actions that no longer exist
+//! ([`REMOVED_ACTIONS`]) and unknown names are skipped with a warning; an older `keymap.toml`
+//! (lists of chords per action) is moved into `config.toml` once (`store::migrate_keymap_file`).
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::str::FromStr;
+
+use axion_i18n::tr;
 
 use crate::ConfigError;
 
@@ -40,11 +46,15 @@ pub enum Action {
     SelectLastTab,
     Reload,
     HardReload,
+    /// Stop loading the page.
+    Stop,
     Back,
     Forward,
+    /// Open the homepage in the current tab.
+    GoHome,
     ToggleSidebar,
     TabOverview,
-    /// Search open tabs, recently closed tabs and history.
+    /// Search open tabs (the overview's search field).
     SearchTabs,
     /// Pin or unpin the current tab.
     PinTab,
@@ -52,6 +62,8 @@ pub enum Action {
     BookmarkPage,
     ShowBookmarks,
     ShowHistory,
+    /// The downloads popover (or the Downloads list).
+    ShowDownloads,
     /// Open the Axion Playlist page.
     OpenPlaylist,
     /// Add the page's video to the Playlist.
@@ -77,7 +89,7 @@ pub enum Action {
     ZoomOut,
     ZoomReset,
     OpenSettings,
-    /// Opens the context menu of what the pointer is over (the Menu key, Shift+F10).
+    /// Opens the context menu of what the pointer is over (the Menu key).
     ContextMenu,
     /// The command palette: fuzzy search over every other action.
     CommandPalette,
@@ -113,6 +125,8 @@ pub enum Action {
     MediaVolumeDown,
     MediaMute,
     MediaFullscreen,
+    /// Leaves the video's fullscreen (Safari: Esc exits full-screen view).
+    MediaExitFullscreen,
     MediaCaptions,
     MediaSlower,
     MediaFaster,
@@ -123,6 +137,12 @@ impl Action {
     /// the registry the command palette lists, so a new action appears there by itself.
     pub fn all() -> impl Iterator<Item = Action> {
         SIMPLE_ACTIONS.iter().map(|(a, _)| *a)
+    }
+
+    /// Every action including the eight `SelectTab(n)`, in the order the Keyboard settings
+    /// list them within their group (the tab numbers after "Select last tab"'s neighbours).
+    pub fn every() -> impl Iterator<Item = Action> {
+        Action::all().chain((1..=8).map(Action::SelectTab))
     }
 
     /// Media keys apply only while a video is fullscreen (see the enum).
@@ -136,6 +156,7 @@ impl Action {
                 | Action::MediaVolumeDown
                 | Action::MediaMute
                 | Action::MediaFullscreen
+                | Action::MediaExitFullscreen
                 | Action::MediaCaptions
                 | Action::MediaSlower
                 | Action::MediaFaster
@@ -155,8 +176,10 @@ const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::SelectLastTab, "select_last_tab"),
     (Action::Reload, "reload"),
     (Action::HardReload, "hard_reload"),
+    (Action::Stop, "stop"),
     (Action::Back, "back"),
     (Action::Forward, "forward"),
+    (Action::GoHome, "go_home"),
     (Action::ToggleSidebar, "toggle_sidebar"),
     (Action::TabOverview, "tab_overview"),
     (Action::SearchTabs, "search_tabs"),
@@ -164,6 +187,7 @@ const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::BookmarkPage, "bookmark_page"),
     (Action::ShowBookmarks, "show_bookmarks"),
     (Action::ShowHistory, "show_history"),
+    (Action::ShowDownloads, "show_downloads"),
     (Action::OpenPlaylist, "open_playlist"),
     (Action::PlaylistAdd, "playlist_add"),
     (Action::ToggleReader, "toggle_reader"),
@@ -201,11 +225,18 @@ const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::MediaVolumeDown, "media_volume_down"),
     (Action::MediaMute, "media_mute"),
     (Action::MediaFullscreen, "media_fullscreen"),
+    (Action::MediaExitFullscreen, "media_exit_fullscreen"),
     (Action::MediaCaptions, "media_captions"),
     (Action::MediaSlower, "media_slower"),
     (Action::MediaFaster, "media_faster"),
 ];
 const SELECT_TAB_PREFIX: &str = "select_tab_";
+
+/// Action names that existed once: a `[keymap]` entry for one is dropped quietly (with a
+/// warning in the log) instead of making the whole keymap invalid. Add a name here when an
+/// action is removed.
+/// (None so far: the Safari defaults of 2026-12 kept every action and added some.)
+pub const REMOVED_ACTIONS: &[&str] = &[];
 
 impl fmt::Display for Action {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -239,8 +270,15 @@ pub struct Modifiers {
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
-    /// The Super / Windows / Command key.
+    /// The Super / Windows key.
     pub logo: bool,
+}
+
+impl Modifiers {
+    /// Whether none is held.
+    pub fn is_empty(self) -> bool {
+        self == Modifiers::default()
+    }
 }
 
 /// A key independent of modifiers: a character (lower-case) or a named key.
@@ -276,6 +314,9 @@ const NAMED_KEYS: &[&str] = &[
     "PageUp",
     "PageDown",
     "ContextMenu",
+    "Pause",
+    "PrintScreen",
+    "ScrollLock",
 ];
 
 impl Key {
@@ -298,6 +339,7 @@ impl Key {
             "plus" => return Some(Key::Char('+')),
             "minus" => return Some(Key::Char('-')),
             "comma" => return Some(Key::Char(',')),
+            "period" => return Some(Key::Char('.')),
             "backslash" => return Some(Key::Char('\\')),
             _ => "",
         };
@@ -310,6 +352,86 @@ impl Key {
         let n = lower.strip_prefix('f').and_then(|n| n.parse::<u8>().ok())?;
         (1..=24).contains(&n).then(|| Key::Named(format!("F{n}")))
     }
+
+    /// An F key (`F1`…`F24`).
+    pub fn is_function_key(&self) -> bool {
+        matches!(self, Key::Named(n) if n.len() > 1 && n.starts_with('F') && n[1..].parse::<u8>().is_ok())
+    }
+
+    fn is_named(&self, name: &str) -> bool {
+        matches!(self, Key::Named(n) if n == name)
+    }
+
+    /// A key that types or moves the caret in a text field: a character, Space, Return, Tab,
+    /// Backspace, Delete, the arrows, Home/End and Page Up/Down.
+    pub fn is_typing(&self) -> bool {
+        match self {
+            Key::Char(_) => true,
+            Key::Named(n) => matches!(
+                n.as_str(),
+                "Space"
+                    | "Enter"
+                    | "Tab"
+                    | "Backspace"
+                    | "Delete"
+                    | "Left"
+                    | "Right"
+                    | "Up"
+                    | "Down"
+                    | "Home"
+                    | "End"
+                    | "PageUp"
+                    | "PageDown"
+            ),
+        }
+    }
+
+    /// The key's name as the user reads it, in the interface language (`Strg`, `Leertaste`,
+    /// `Bild auf`…). No symbols: words and the key's character.
+    pub fn label(&self) -> String {
+        self.label_with(tr)
+    }
+
+    /// [`Key::label`] with the catalog lookup `tr` (tests read another language's catalog).
+    pub fn label_with(&self, tr: impl Fn(&'static str) -> &'static str) -> String {
+        match self {
+            Key::Char('+') => key_word(tr("Plus (key)")),
+            Key::Char('-') => key_word(tr("Minus (key)")),
+            Key::Char(c) => c.to_uppercase().collect(),
+            Key::Named(n) => {
+                let word = match n.as_str() {
+                    "Left" => tr("Left Arrow (key)"),
+                    "Right" => tr("Right Arrow (key)"),
+                    "Up" => tr("Up Arrow (key)"),
+                    "Down" => tr("Down Arrow (key)"),
+                    "Tab" => tr("Tab (key)"),
+                    "Enter" => tr("Enter (key)"),
+                    "Escape" => tr("Esc (key)"),
+                    "Space" => tr("Space (key)"),
+                    "Backspace" => tr("Backspace (key)"),
+                    "Delete" => tr("Delete (key)"),
+                    "Insert" => tr("Insert (key)"),
+                    "Home" => tr("Home (key)"),
+                    "End" => tr("End (key)"),
+                    "PageUp" => tr("Page Up (key)"),
+                    "PageDown" => tr("Page Down (key)"),
+                    "ContextMenu" => tr("Menu (key)"),
+                    "Pause" => tr("Pause (key)"),
+                    "PrintScreen" => tr("Print Screen (key)"),
+                    "ScrollLock" => tr("Scroll Lock (key)"),
+                    // F keys read the same everywhere.
+                    other => return other.to_owned(),
+                };
+                key_word(word)
+            }
+        }
+    }
+}
+
+/// A key name from the catalog: its English source carries a " (key)" note (so "Home" the key
+/// and "Home" the page are separate entries) that an untranslated name drops.
+fn key_word(translated: &str) -> String {
+    translated.strip_suffix(" (key)").unwrap_or(translated).to_owned()
 }
 
 impl FromStr for Chord {
@@ -337,6 +459,7 @@ impl FromStr for Chord {
     }
 }
 
+/// The stable form written to `config.toml` (`Ctrl+Alt+Shift+Super+Key`, English names).
 impl fmt::Display for Chord {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let m = self.modifiers;
@@ -352,6 +475,155 @@ impl fmt::Display for Chord {
     }
 }
 
+impl Chord {
+    /// The chord as menus, tooltips and Settings show it, in the interface language:
+    /// `Strg+Umschalt+T` in German, `Ctrl+Shift+T` in English (modifiers in a fixed order,
+    /// joined with "+").
+    pub fn label(&self) -> String {
+        self.label_with(tr)
+    }
+
+    /// [`Chord::label`] with the catalog lookup `tr`.
+    pub fn label_with(&self, tr: impl Fn(&'static str) -> &'static str) -> String {
+        let m = self.modifiers;
+        let mut parts: Vec<String> = Vec::with_capacity(5);
+        for (on, word) in [
+            (m.ctrl, tr("Ctrl (key)")),
+            (m.alt, tr("Alt (key)")),
+            (m.shift, tr("Shift (key)")),
+            (m.logo, tr("Super (key)")),
+        ] {
+            if on {
+                parts.push(key_word(word));
+            }
+        }
+        parts.push(self.key.label_with(tr));
+        parts.join("+")
+    }
+
+    /// A chord that only types (no Ctrl, Alt or Super; Shift alone still types).
+    pub fn is_plain(&self) -> bool {
+        !self.modifiers.ctrl && !self.modifiers.alt && !self.modifiers.logo
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// What the user may bind
+
+/// Why a chord can't be bound to an action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The desktop, the session or text editing own it (Alt+F4, Ctrl+Alt+Delete, Ctrl+C…).
+    Reserved,
+    /// A key that types (a letter, Space, an arrow…) without Ctrl, Alt or Super: pages and
+    /// fields need it. Only the fullscreen video's keys may be such keys.
+    Typing,
+}
+
+impl Refusal {
+    /// The message Settings shows, translated.
+    pub fn message(self) -> &'static str {
+        match self {
+            Refusal::Reserved => tr("This key combination is reserved for the system or for editing text."),
+            Refusal::Typing => {
+                tr("Keys that type need Ctrl, Alt or Super. Only the video player's keys can be single keys.")
+            }
+        }
+    }
+}
+
+/// Chords nobody can bind: the session's and desktop's (closing a window, switching windows
+/// and virtual terminals, logging out), and the editing keys every text field relies on.
+pub const RESERVED_CHORDS: &[&str] = &[
+    "Escape",
+    "Enter",
+    "Tab",
+    "Shift+Tab",
+    "Alt+Tab",
+    "Alt+Shift+Tab",
+    "Super+Tab",
+    "Alt+F4",
+    "Ctrl+Alt+Delete",
+    "Ctrl+Alt+Backspace",
+    "Ctrl+C",
+    "Ctrl+X",
+    "Ctrl+A",
+    "Ctrl+Z",
+    "Ctrl+Shift+Z",
+    "Super+L",
+];
+
+/// Whether `chord` may be bound to `action` (see [`Refusal`]).
+pub fn check_binding(action: Action, chord: &Chord) -> Result<(), Refusal> {
+    let reserved = RESERVED_CHORDS.iter().filter_map(|c| c.parse::<Chord>().ok()).any(|c| c == *chord);
+    // Ctrl+Alt+F1…F12 switch virtual terminals.
+    let terminal = chord.modifiers.ctrl && chord.modifiers.alt && chord.key.is_function_key();
+    if reserved || terminal {
+        return Err(Refusal::Reserved);
+    }
+    if chord.is_plain() && chord.key.is_typing() && !action.is_media() {
+        return Err(Refusal::Typing);
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Capturing a key in Settings
+
+/// One key event while Settings waits for a new chord.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CaptureInput {
+    /// A key that is not a modifier went down, with the modifiers held.
+    Key(Chord),
+    /// A modifier went down (nothing to do yet).
+    ModifierDown,
+    /// A modifier went up; `others_held`: another one is still down.
+    ModifierUp { others_held: bool },
+}
+
+/// What a key event does to the capture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Captured {
+    /// Still waiting (only modifiers so far).
+    Waiting,
+    /// Esc, or modifiers released without a key: the binding stays as it was.
+    Cancel,
+    /// Backspace or Delete alone: the action gets no shortcut.
+    Clear,
+    /// This chord is the new binding (it may still be another action's: see
+    /// [`Keymap::action_for`]).
+    Bind(Chord),
+    /// This chord can't be bound; the capture goes on.
+    Refused(Refusal),
+}
+
+/// The capture logic of the Keyboard settings: Esc cancels, Backspace/Delete alone clear,
+/// modifiers alone are no binding (releasing them all cancels), anything else is checked with
+/// [`check_binding`].
+pub fn capture(action: Action, input: &CaptureInput) -> Captured {
+    match input {
+        CaptureInput::ModifierDown => Captured::Waiting,
+        CaptureInput::ModifierUp { others_held: true } => Captured::Waiting,
+        CaptureInput::ModifierUp { others_held: false } => Captured::Cancel,
+        CaptureInput::Key(chord) if chord.modifiers.is_empty() && chord.key.is_named("Escape") => {
+            Captured::Cancel
+        }
+        CaptureInput::Key(chord)
+            if chord.modifiers.is_empty()
+                && (chord.key.is_named("Backspace") || chord.key.is_named("Delete")) =>
+        {
+            Captured::Clear
+        }
+        CaptureInput::Key(chord) => match check_binding(action, chord) {
+            Ok(()) => Captured::Bind(chord.clone()),
+            Err(refusal) => Captured::Refused(refusal),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The keymap
+
 /// Two actions bound to the same chord; the later one (in action order) is ignored.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeymapConflict {
@@ -360,9 +632,10 @@ pub struct KeymapConflict {
     pub ignored: Action,
 }
 
-/// The effective shortcuts: defaults merged with the user's `keymap.toml`.
+/// The effective shortcuts: defaults merged with the user's `[keymap]`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Keymap {
+    /// Zero or one chord per action.
     bindings: BTreeMap<Action, Vec<Chord>>,
     lookup: HashMap<Chord, Action>,
     conflicts: Vec<KeymapConflict>,
@@ -375,13 +648,33 @@ impl Default for Keymap {
 }
 
 impl Keymap {
-    /// Merges user overrides (`action name → chords`) over the defaults.
-    pub fn with_overrides(overrides: &BTreeMap<String, Vec<String>>) -> Result<Self, ConfigError> {
+    /// Merges user overrides (`action name → chord`, `""` for none) over the defaults. Unknown
+    /// and removed action names and chords that don't parse are skipped with a warning.
+    pub fn with_overrides(overrides: &BTreeMap<String, String>) -> Self {
         let mut bindings = default_bindings();
         let mut explicit: Vec<Action> = Vec::new();
-        for (name, chords) in overrides {
-            let action: Action = name.parse()?;
-            let chords = chords.iter().map(|c| c.parse()).collect::<Result<Vec<Chord>, _>>()?;
+        for (name, chord) in overrides {
+            let action: Action = match name.parse() {
+                Ok(action) => action,
+                Err(_) => {
+                    if !REMOVED_ACTIONS.contains(&name.as_str()) {
+                        tracing::warn!("ignoring the unknown shortcut action {name:?}");
+                    }
+                    continue;
+                }
+            };
+            let chord = chord.trim();
+            let chords = if chord.is_empty() {
+                Vec::new()
+            } else {
+                match chord.parse::<Chord>() {
+                    Ok(c) => vec![c],
+                    Err(e) => {
+                        tracing::warn!("ignoring the shortcut of {name}: {e}");
+                        continue;
+                    }
+                }
+            };
             bindings.insert(action, chords);
             explicit.push(action);
         }
@@ -392,7 +685,7 @@ impl Keymap {
                 chords.retain(|c| !taken.contains(c));
             }
         }
-        Ok(Self::from_bindings(bindings))
+        Self::from_bindings(bindings)
     }
 
     fn from_bindings(bindings: BTreeMap<Action, Vec<Chord>>) -> Self {
@@ -413,12 +706,42 @@ impl Keymap {
         Self { bindings, lookup, conflicts }
     }
 
+    /// The action of `chord`. `Ctrl+Shift+=` (the plus key of US layouts, where "+" is Shift+=)
+    /// also finds a `Ctrl++` binding.
     pub fn action_for(&self, chord: &Chord) -> Option<Action> {
-        self.lookup.get(chord).copied()
+        if let Some(action) = self.lookup.get(chord) {
+            return Some(*action);
+        }
+        if chord.key == Key::Char('=') && chord.modifiers.shift {
+            let plus =
+                Chord { modifiers: Modifiers { shift: false, ..chord.modifiers }, key: Key::Char('+') };
+            return self.lookup.get(&plus).copied();
+        }
+        None
     }
 
+    /// The action of `chord`, else (for keyboard layouts where a punctuation key of Safari's
+    /// chords needs AltGr) of the same key position on a US layout, `us_char`.
+    pub fn action_for_key(&self, chord: &Chord, us_char: Option<char>) -> Option<Action> {
+        self.action_for(chord).or_else(|| {
+            let c = us_char.filter(|c| c.is_ascii_punctuation() && Key::Char(*c) != chord.key)?;
+            self.action_for(&Chord { modifiers: chord.modifiers, key: Key::Char(c) })
+        })
+    }
+
+    /// The action's chords: none or one.
     pub fn chords_for(&self, action: Action) -> &[Chord] {
         self.bindings.get(&action).map_or(&[], Vec::as_slice)
+    }
+
+    /// The action's chord, if it has one.
+    pub fn chord_for(&self, action: Action) -> Option<&Chord> {
+        self.chords_for(action).first()
+    }
+
+    /// Every action bound to `chord` (more than one is a conflict).
+    pub fn actions_with(&self, chord: &Chord) -> Vec<Action> {
+        self.bindings.iter().filter(|(_, c)| c.contains(chord)).map(|(a, _)| *a).collect()
     }
 
     pub fn conflicts(&self) -> &[KeymapConflict] {
@@ -426,73 +749,87 @@ impl Keymap {
     }
 }
 
-/// Defaults: tabs on `Alt` / F keys, browser and system things on `Ctrl`.
+/// The default chord of `action` (Safari's, moved to Linux), if it has one.
+pub fn default_chord(action: Action) -> Option<Chord> {
+    default_bindings().remove(&action).and_then(|c| c.into_iter().next())
+}
+
+/// The defaults: Safari's shortcuts on Linux (see the module docs and
+/// `docs/keyboard-shortcuts.md`). Actions Safari has no shortcut for start without one; the
+/// video player's keys are Axion's own.
 fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
     let mut map = BTreeMap::new();
-    let mut bind = |action: Action, chords: &[&str]| {
-        let parsed = chords.iter().filter_map(|c| c.parse().ok()).collect();
-        map.insert(action, parsed);
-    };
-    bind(Action::FocusAddressBar, &["Alt+D", "F6"]);
-    bind(Action::CommandPalette, &["Ctrl+K"]);
-    bind(Action::NewTab, &["Alt+T"]);
-    bind(Action::NewWindow, &["Ctrl+N"]);
-    bind(Action::NewPrivateWindow, &["Ctrl+Shift+N"]);
-    bind(Action::CloseTab, &["Alt+Q"]);
-    bind(Action::ReopenClosedTab, &["Alt+Shift+T"]);
-    bind(Action::NextTab, &["Alt+Down", "Alt+PageDown", "Ctrl+Tab"]);
-    bind(Action::PreviousTab, &["Alt+Up", "Alt+PageUp", "Ctrl+Shift+Tab"]);
-    for n in 1..=8u8 {
-        let chord = format!("Alt+{n}");
-        bind(Action::SelectTab(n), &[chord.as_str()]);
+    for action in Action::every() {
+        map.insert(action, Vec::new());
     }
-    bind(Action::SelectLastTab, &["Alt+9"]);
-    bind(Action::PinTab, &["Alt+P"]);
-    bind(Action::Reload, &["Ctrl+R", "F5"]);
-    bind(Action::HardReload, &["Ctrl+Shift+R", "Ctrl+F5"]);
-    bind(Action::Back, &["Alt+Left", "Ctrl+["]);
-    bind(Action::Forward, &["Alt+Right", "Ctrl+]"]);
-    bind(Action::ToggleSidebar, &["Ctrl+Shift+L"]);
-    bind(Action::TabOverview, &["Alt+O", "F9", "Ctrl+Shift+\\"]);
-    bind(Action::SearchTabs, &["Ctrl+Shift+A"]);
-    bind(Action::BookmarkPage, &["Ctrl+D"]);
-    bind(Action::ShowBookmarks, &["Ctrl+B"]);
-    bind(Action::ShowHistory, &["Ctrl+H"]);
-    bind(Action::OpenPlaylist, &["Ctrl+Shift+P"]);
-    bind(Action::PlaylistAdd, &["Ctrl+Shift+D"]);
-    bind(Action::ToggleReader, &["Ctrl+Alt+R"]);
-    bind(Action::OpenPasswords, &["Ctrl+Alt+P"]);
-    bind(Action::Lock, &["Ctrl+L"]);
-    bind(Action::Find, &["Ctrl+F"]);
-    bind(Action::FindNext, &["Ctrl+G", "F3"]);
-    bind(Action::FindPrevious, &["Ctrl+Shift+G", "Shift+F3"]);
-    bind(Action::Paste, &["Ctrl+V", "Shift+Insert"]);
-    bind(Action::PastePlainText, &["Ctrl+Shift+V"]);
-    bind(Action::ZoomIn, &["Ctrl++", "Ctrl+="]);
-    bind(Action::ZoomOut, &["Ctrl+-"]);
-    bind(Action::ZoomReset, &["Ctrl+0"]);
-    bind(Action::OpenSettings, &["Ctrl+S", "Ctrl+,"]);
-    bind(Action::ContextMenu, &["ContextMenu", "Shift+F10"]);
-    bind(Action::ToggleFullscreen, &["F11"]);
-    bind(Action::DevTools, &["F12", "Ctrl+Shift+I"]);
-    bind(Action::DevToolsConsole, &["Ctrl+Shift+J"]);
-    bind(Action::MediaMenu, &["Ctrl+Shift+M"]);
-    bind(Action::ViewSource, &["Ctrl+U"]);
-    bind(Action::Print, &["Ctrl+P"]);
-    bind(Action::Screenshot, &["Ctrl+Shift+S"]);
-    bind(Action::TaskManager, &["Shift+Escape"]);
-    bind(Action::Quit, &["Ctrl+Q"]);
-    bind(Action::CloseWindow, &["Ctrl+Shift+W"]);
-    bind(Action::MediaPlayPause, &["Space", "K"]);
-    bind(Action::MediaSeekBack, &["Left", "J"]);
-    bind(Action::MediaSeekForward, &["Right", "L"]);
-    bind(Action::MediaVolumeUp, &["Up"]);
-    bind(Action::MediaVolumeDown, &["Down"]);
-    bind(Action::MediaMute, &["M"]);
-    bind(Action::MediaFullscreen, &["F", "Escape"]);
-    bind(Action::MediaCaptions, &["C"]);
-    bind(Action::MediaSlower, &["Shift+,"]);
-    bind(Action::MediaFaster, &["Shift+."]);
+    let mut bind = |action: Action, chord: &str| {
+        if let Ok(chord) = chord.parse() {
+            map.insert(action, vec![chord]);
+        }
+    };
+    // Tabs
+    bind(Action::NewTab, "Ctrl+T"); // ⌘T
+    bind(Action::CloseTab, "Ctrl+W"); // ⌘W
+    bind(Action::ReopenClosedTab, "Ctrl+Shift+T"); // ⇧⌘T
+    bind(Action::NextTab, "Ctrl+Tab"); // ⌃Tab (also ⇧⌘])
+    bind(Action::PreviousTab, "Ctrl+Shift+Tab"); // ⌃⇧Tab (also ⇧⌘[)
+    for n in 1..=8u8 {
+        bind(Action::SelectTab(n), &format!("Ctrl+{n}")); // ⌘1…⌘8
+    }
+    bind(Action::SelectLastTab, "Ctrl+9"); // ⌘9
+    bind(Action::TabOverview, "Ctrl+Shift+\\"); // ⇧⌘\
+    // Navigation
+    bind(Action::FocusAddressBar, "Ctrl+L"); // ⌘L
+    bind(Action::Back, "Alt+Left"); // ⌘[ (Linux form: works on every layout)
+    bind(Action::Forward, "Alt+Right"); // ⌘]
+    bind(Action::Reload, "Ctrl+R"); // ⌘R
+    bind(Action::HardReload, "Ctrl+Alt+R"); // ⌥⌘R, Reload Page From Origin
+    bind(Action::Stop, "Ctrl+."); // ⌘.
+    bind(Action::GoHome, "Ctrl+Shift+H"); // ⇧⌘H
+    // Page
+    bind(Action::Find, "Ctrl+F"); // ⌘F
+    bind(Action::FindNext, "Ctrl+G"); // ⌘G
+    bind(Action::FindPrevious, "Ctrl+Shift+G"); // ⇧⌘G
+    bind(Action::ZoomIn, "Ctrl++"); // ⌘+
+    bind(Action::ZoomOut, "Ctrl+-"); // ⌘-
+    bind(Action::ZoomReset, "Ctrl+0"); // ⌘0, Actual Size
+    bind(Action::Print, "Ctrl+P"); // ⌘P
+    bind(Action::Paste, "Ctrl+V"); // ⌘V
+    bind(Action::PastePlainText, "Ctrl+Alt+Shift+V"); // ⌥⇧⌘V, Paste and Match Style
+    bind(Action::ToggleReader, "Ctrl+Shift+R"); // ⇧⌘R
+    // Bookmarks & history
+    bind(Action::BookmarkPage, "Ctrl+D"); // ⌘D
+    bind(Action::ShowBookmarks, "Ctrl+Alt+1"); // ⌃⌘1, Bookmarks sidebar
+    bind(Action::ShowHistory, "Ctrl+Y"); // ⌘Y
+    bind(Action::OpenPlaylist, "Ctrl+Alt+2"); // ⌃⌘2, Reading List sidebar
+    bind(Action::PlaylistAdd, "Ctrl+Shift+D"); // ⇧⌘D, Add to Reading List
+    bind(Action::ShowDownloads, "Ctrl+Super+L"); // ⌥⌘L (Ctrl+Alt+L locks many desktops)
+    // Windows
+    bind(Action::NewWindow, "Ctrl+N"); // ⌘N
+    bind(Action::NewPrivateWindow, "Ctrl+Shift+N"); // ⇧⌘N
+    bind(Action::CloseWindow, "Ctrl+Shift+W"); // ⇧⌘W
+    bind(Action::MinimizeWindow, "Ctrl+M"); // ⌘M
+    bind(Action::ToggleSidebar, "Ctrl+Shift+L"); // ⇧⌘L
+    bind(Action::ToggleFullscreen, "F11"); // ⌃⌘F (F11: the Linux key for it)
+    bind(Action::OpenSettings, "Ctrl+,"); // ⌘,
+    bind(Action::Quit, "Ctrl+Q"); // ⌘Q
+    bind(Action::ContextMenu, "ContextMenu"); // the PC Menu key (Safari: Control-click)
+    // Developer
+    bind(Action::DevTools, "Ctrl+Alt+I"); // ⌥⌘I, Web Inspector
+    bind(Action::DevToolsConsole, "Ctrl+Alt+C"); // ⌥⌘C, JavaScript Console
+    bind(Action::ViewSource, "Ctrl+Alt+U"); // ⌥⌘U, Page Source
+    // The fullscreen video player (Axion's own; Safari: Esc exits full-screen view).
+    bind(Action::MediaPlayPause, "Space");
+    bind(Action::MediaSeekBack, "Left");
+    bind(Action::MediaSeekForward, "Right");
+    bind(Action::MediaVolumeUp, "Up");
+    bind(Action::MediaVolumeDown, "Down");
+    bind(Action::MediaMute, "M");
+    bind(Action::MediaFullscreen, "F");
+    bind(Action::MediaExitFullscreen, "Escape");
+    bind(Action::MediaCaptions, "C");
+    bind(Action::MediaSlower, "Shift+,");
+    bind(Action::MediaFaster, "Shift+.");
     map
 }
 
@@ -504,36 +841,197 @@ mod tests {
         s.parse().unwrap()
     }
 
+    fn overrides(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs.iter().map(|(a, c)| ((*a).to_owned(), (*c).to_owned())).collect()
+    }
+
     #[test]
-    fn media_defaults_all_parse() {
-        let keymap = Keymap::default();
-        for (action, _) in SIMPLE_ACTIONS.iter().filter(|(a, _)| a.is_media()) {
-            let expected =
-                if *action == Action::MediaPlayPause || *action == Action::MediaFullscreen { 2 } else { 1 };
-            assert!(keymap.chords_for(*action).len() >= expected, "{action}");
+    fn every_default_round_trips_through_its_text() {
+        for action in Action::every() {
+            if let Some(c) = default_chord(action) {
+                let text = c.to_string();
+                assert_eq!(text.parse::<Chord>().unwrap(), c, "{action}: {text}");
+            }
         }
-        assert_eq!(keymap.action_for(&chord("Space")), Some(Action::MediaPlayPause));
-        assert_eq!(keymap.action_for(&chord("Shift+.")), Some(Action::MediaFaster));
-    }
-
-    /// The Menu key and Shift+F10 open the context menu; the key's name survives a round trip.
-    #[test]
-    fn the_menu_key_and_shift_f10_open_the_context_menu() {
-        let keymap = Keymap::default();
-        assert_eq!(keymap.action_for(&chord("ContextMenu")), Some(Action::ContextMenu));
-        assert_eq!(keymap.action_for(&chord("Menu")), Some(Action::ContextMenu));
-        assert_eq!(keymap.action_for(&chord("Shift+F10")), Some(Action::ContextMenu));
-        assert_eq!(chord("Menu").to_string(), "ContextMenu");
-        assert_eq!("context_menu".parse::<Action>().ok(), Some(Action::ContextMenu));
+        assert_eq!(chord("ctrl+shift+t").to_string(), "Ctrl+Shift+T");
+        assert_eq!(chord("Shift+Ctrl+Alt+v").to_string(), "Ctrl+Alt+Shift+V");
+        assert_eq!(chord("Ctrl++").to_string(), "Ctrl++");
+        assert_eq!(chord("Ctrl+Super+l").to_string(), "Ctrl+Super+L");
     }
 
     #[test]
-    fn shift_escape_opens_the_task_manager() {
+    fn defaults_have_no_duplicates() {
         let keymap = Keymap::default();
-        assert_eq!(keymap.action_for(&chord("Shift+Esc")), Some(Action::TaskManager));
-        assert_eq!("task_manager".parse::<Action>().ok(), Some(Action::TaskManager));
-        // The plain Escape of the media keys is not taken.
-        assert_eq!(keymap.action_for(&chord("Escape")), Some(Action::MediaFullscreen));
+        assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
+        for action in Action::every() {
+            assert!(keymap.chords_for(action).len() <= 1, "{action}");
+        }
+    }
+
+    #[test]
+    fn defaults_are_safaris_on_linux() {
+        let keymap = Keymap::default();
+        for (keys, action) in [
+            ("Ctrl+T", Action::NewTab),
+            ("Ctrl+W", Action::CloseTab),
+            ("Ctrl+Shift+T", Action::ReopenClosedTab),
+            ("Ctrl+Tab", Action::NextTab),
+            ("Ctrl+Shift+Tab", Action::PreviousTab),
+            ("Ctrl+3", Action::SelectTab(3)),
+            ("Ctrl+9", Action::SelectLastTab),
+            ("Ctrl+Shift+\\", Action::TabOverview),
+            ("Ctrl+L", Action::FocusAddressBar),
+            ("Ctrl+R", Action::Reload),
+            ("Ctrl+Shift+R", Action::ToggleReader),
+            ("Ctrl+,", Action::OpenSettings),
+            ("Ctrl+Y", Action::ShowHistory),
+            ("Ctrl+Alt+1", Action::ShowBookmarks),
+            ("Ctrl+Alt+I", Action::DevTools),
+            ("Ctrl+Q", Action::Quit),
+            ("Escape", Action::MediaExitFullscreen),
+            ("ContextMenu", Action::ContextMenu),
+        ] {
+            assert_eq!(keymap.action_for(&chord(keys)), Some(action), "{keys}");
+        }
+        // The old Alt scheme is gone.
+        assert_eq!(keymap.action_for(&chord("Alt+T")), None);
+        assert!(keymap.chords_for(Action::Lock).is_empty());
+    }
+
+    #[test]
+    fn the_plus_key_of_us_layouts_zooms_in() {
+        let keymap = Keymap::default();
+        assert_eq!(keymap.action_for(&chord("Ctrl+Shift+=")), Some(Action::ZoomIn));
+        assert_eq!(keymap.action_for(&chord("Ctrl++")), Some(Action::ZoomIn));
+    }
+
+    #[test]
+    fn a_us_punctuation_position_is_the_fallback() {
+        let keymap = Keymap::default();
+        // German layout: the key at the US "\" position types "#".
+        assert_eq!(keymap.action_for_key(&chord("Ctrl+Shift+#"), Some('\\')), Some(Action::TabOverview));
+        // Letters never fall back (Ctrl+Z on a German layout is not Ctrl+Y).
+        assert_eq!(keymap.action_for_key(&chord("Ctrl+Z"), Some('y')), None);
+    }
+
+    #[test]
+    fn every_action_parses_back_from_its_name() {
+        for action in Action::every() {
+            assert_eq!(action.to_string().parse::<Action>().unwrap(), action);
+        }
+        assert!("select_tab_9".parse::<Action>().is_err());
+    }
+
+    #[test]
+    fn labels_use_words_not_symbols() {
+        for action in Action::every() {
+            if let Some(c) = default_chord(action) {
+                let label = c.label();
+                assert!(!label.chars().any(|ch| "⌘⌥⇧⌃↩⎋⇥⌫⌦←→↑↓".contains(ch)), "{label}");
+                assert!(!label.contains("Cmd") && !label.contains("Command") && !label.contains("Option"));
+                assert!(!label.contains("(key)"), "{label}");
+            }
+        }
+        assert_eq!(chord("Ctrl+Shift+T").label(), "Ctrl+Shift+T");
+        assert_eq!(chord("Ctrl+Alt+Shift+V").label(), "Ctrl+Alt+Shift+V");
+        assert_eq!(chord("Ctrl++").label(), "Ctrl+Plus");
+        assert_eq!(chord("Alt+Left").label(), "Alt+Left Arrow");
+        assert_eq!(chord("Space").label(), "Space");
+        assert_eq!(chord("Escape").label(), "Esc");
+        assert_eq!(chord("F11").label(), "F11");
+        assert_eq!(chord("Ctrl+Super+L").label(), "Ctrl+Super+L");
+    }
+
+    #[test]
+    fn labels_in_german() {
+        let german = axion_i18n::Language::from_code("de").unwrap();
+        let catalog = |english: &str| axion_i18n::translation(german, english).map(key_word);
+        assert_eq!(catalog("Ctrl (key)").as_deref(), Some("Strg"));
+        assert_eq!(catalog("Shift (key)").as_deref(), Some("Umschalt"));
+        assert_eq!(catalog("Enter (key)").as_deref(), Some("Eingabe"));
+        assert_eq!(catalog("Delete (key)").as_deref(), Some("Entf"));
+        assert_eq!(catalog("Home (key)").as_deref(), Some("Pos1"));
+        assert_eq!(catalog("End (key)").as_deref(), Some("Ende"));
+        assert_eq!(catalog("Page Up (key)").as_deref(), Some("Bild auf"));
+        assert_eq!(catalog("Page Down (key)").as_deref(), Some("Bild ab"));
+        assert_eq!(catalog("Space (key)").as_deref(), Some("Leertaste"));
+        assert_eq!(catalog("Esc (key)").as_deref(), Some("Esc"));
+        assert_eq!(catalog("Tab (key)").as_deref(), Some("Tab"));
+        // Whole chords, as the German interface shows them.
+        let de = |english: &'static str| axion_i18n::translation(german, english).unwrap_or(english);
+        assert_eq!(chord("Ctrl+Shift+T").label_with(de), "Strg+Umschalt+T");
+        assert_eq!(chord("Alt+PageDown").label_with(de), "Alt+Bild ab");
+        assert_eq!(chord("Ctrl+Alt+Delete").label_with(de), "Strg+Alt+Entf");
+    }
+
+    #[test]
+    fn capture_turns_key_events_into_bindings() {
+        let a = Action::NewTab;
+        assert_eq!(capture(a, &CaptureInput::ModifierDown), Captured::Waiting);
+        assert_eq!(capture(a, &CaptureInput::ModifierUp { others_held: true }), Captured::Waiting);
+        assert_eq!(capture(a, &CaptureInput::ModifierUp { others_held: false }), Captured::Cancel);
+        assert_eq!(capture(a, &CaptureInput::Key(chord("Escape"))), Captured::Cancel);
+        assert_eq!(capture(a, &CaptureInput::Key(chord("Backspace"))), Captured::Clear);
+        assert_eq!(capture(a, &CaptureInput::Key(chord("Delete"))), Captured::Clear);
+        assert_eq!(
+            capture(a, &CaptureInput::Key(chord("Ctrl+Shift+T"))),
+            Captured::Bind(chord("Ctrl+Shift+T"))
+        );
+        assert_eq!(capture(a, &CaptureInput::Key(chord("F5"))), Captured::Bind(chord("F5")));
+        assert_eq!(
+            capture(a, &CaptureInput::Key(chord("Ctrl+Backspace"))),
+            Captured::Bind(chord("Ctrl+Backspace"))
+        );
+        assert_eq!(capture(a, &CaptureInput::Key(chord("Super+K"))), Captured::Bind(chord("Super+K")));
+        // Typing keys alone: only for the video player.
+        assert_eq!(capture(a, &CaptureInput::Key(chord("K"))), Captured::Refused(Refusal::Typing));
+        assert_eq!(capture(a, &CaptureInput::Key(chord("Shift+K"))), Captured::Refused(Refusal::Typing));
+        assert_eq!(capture(a, &CaptureInput::Key(chord("Space"))), Captured::Refused(Refusal::Typing));
+        assert_eq!(
+            capture(Action::MediaPlayPause, &CaptureInput::Key(chord("K"))),
+            Captured::Bind(chord("K"))
+        );
+        // Reserved chords.
+        for reserved in ["Alt+F4", "Ctrl+C", "Ctrl+Z", "Ctrl+Alt+Delete", "Ctrl+Alt+F2", "Shift+Tab"] {
+            assert_eq!(
+                capture(a, &CaptureInput::Key(chord(reserved))),
+                Captured::Refused(Refusal::Reserved),
+                "{reserved}"
+            );
+        }
+    }
+
+    #[test]
+    fn conflicts_are_found_and_reported() {
+        let keymap = Keymap::with_overrides(&overrides(&[("find", "Ctrl+B"), ("print", "Ctrl+B")]));
+        assert_eq!(keymap.actions_with(&chord("Ctrl+B")), vec![Action::Find, Action::Print]);
+        assert_eq!(keymap.conflicts().len(), 1);
+        assert_eq!(keymap.conflicts()[0].kept, Action::Find);
+        assert_eq!(keymap.action_for(&chord("Ctrl+B")), Some(Action::Find));
+    }
+
+    #[test]
+    fn explicit_user_chords_win_over_new_defaults() {
+        let keymap = Keymap::with_overrides(&overrides(&[("find", "Ctrl+T")]));
+        assert_eq!(keymap.action_for(&chord("Ctrl+T")), Some(Action::Find));
+        assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
+        assert!(keymap.chords_for(Action::NewTab).is_empty());
+    }
+
+    #[test]
+    fn overrides_replace_clear_and_skip_bad_entries() {
+        let keymap = Keymap::with_overrides(&overrides(&[
+            ("toggle_sidebar", "Ctrl+B"),
+            ("tab_overview", ""),
+            ("no_such_action", "Ctrl+J"),
+            ("reload", "Hyper+R"),
+        ]));
+        assert_eq!(keymap.action_for(&chord("Ctrl+B")), Some(Action::ToggleSidebar));
+        assert_eq!(keymap.action_for(&chord("Ctrl+Shift+L")), None);
+        assert!(keymap.chords_for(Action::TabOverview).is_empty());
+        assert_eq!(keymap.action_for(&chord("Ctrl+J")), None);
+        // A chord that doesn't parse keeps the default.
+        assert_eq!(keymap.chord_for(Action::Reload), Some(&chord("Ctrl+R")));
     }
 
     #[test]
@@ -544,98 +1042,8 @@ mod tests {
         assert_eq!(chord("ctrl++").key, Key::Char('+'));
         assert_eq!(chord("Alt+ArrowLeft").key, Key::Named("Left".into()));
         assert_eq!(chord("F11").key, Key::Named("F11".into()));
-        assert_eq!(chord("Ctrl+Shift+\\").to_string(), "Ctrl+Shift+\\");
+        assert_eq!(chord("Menu").to_string(), "ContextMenu");
         assert!("Hyper+X".parse::<Chord>().is_err());
         assert!("Ctrl+Bogus".parse::<Chord>().is_err());
-    }
-
-    #[test]
-    fn actions_round_trip() {
-        for (action, name) in SIMPLE_ACTIONS {
-            assert_eq!(action.to_string(), *name);
-            assert_eq!(name.parse::<Action>().unwrap(), *action);
-        }
-        assert_eq!("select_tab_3".parse::<Action>().unwrap(), Action::SelectTab(3));
-        assert!("select_tab_9".parse::<Action>().is_err());
-    }
-
-    #[test]
-    fn defaults_have_no_conflicts() {
-        let keymap = Keymap::default();
-        assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
-        assert_eq!(keymap.action_for(&chord("Ctrl+L")), Some(Action::Lock));
-        for keys in ["Alt+D", "F6"] {
-            assert_eq!(keymap.action_for(&chord(keys)), Some(Action::FocusAddressBar), "{keys}");
-        }
-        assert_eq!(keymap.action_for(&chord("Alt+3")), Some(Action::SelectTab(3)));
-        assert_eq!(keymap.action_for(&chord("Alt+T")), Some(Action::NewTab));
-        assert_eq!(keymap.action_for(&chord("Alt+Q")), Some(Action::CloseTab));
-        assert_eq!(keymap.action_for(&chord("Ctrl+P")), Some(Action::Print));
-        assert_eq!(keymap.action_for(&chord("Ctrl+Alt+P")), Some(Action::OpenPasswords));
-        assert_eq!(keymap.action_for(&chord("Ctrl+F")), Some(Action::Find));
-        assert_eq!(keymap.action_for(&chord("Alt+Left")), Some(Action::Back));
-        for (keys, action) in [
-            ("Ctrl+H", Action::ShowHistory),
-            ("Ctrl+B", Action::ShowBookmarks),
-            ("Ctrl+D", Action::BookmarkPage),
-            ("Alt+P", Action::PinTab),
-            ("Ctrl+Tab", Action::NextTab),
-            ("Ctrl+Shift+Tab", Action::PreviousTab),
-            ("Ctrl+S", Action::OpenSettings),
-            ("Ctrl+,", Action::OpenSettings),
-            ("F12", Action::DevTools),
-            ("Ctrl+Shift+I", Action::DevTools),
-            ("Ctrl+Shift+J", Action::DevToolsConsole),
-            ("Ctrl+U", Action::ViewSource),
-        ] {
-            assert_eq!(keymap.action_for(&chord(keys)), Some(action), "{keys}");
-        }
-    }
-
-    #[test]
-    fn tab_actions_use_alt_and_browser_actions_use_ctrl() {
-        let keymap = Keymap::default();
-        let tab_actions = [Action::NewTab, Action::CloseTab, Action::ReopenClosedTab, Action::NextTab]
-            .into_iter()
-            .chain([Action::PreviousTab, Action::PinTab, Action::TabOverview, Action::SelectTab(2)]);
-        for action in tab_actions {
-            assert!(keymap.chords_for(action).iter().any(|c| c.modifiers.alt), "{action}");
-        }
-        for action in [
-            Action::OpenPasswords,
-            Action::ShowHistory,
-            Action::ShowBookmarks,
-            Action::Find,
-            Action::OpenPlaylist,
-            Action::PlaylistAdd,
-        ] {
-            assert!(keymap.chords_for(action).iter().all(|c| c.modifiers.ctrl), "{action}");
-        }
-    }
-
-    #[test]
-    fn explicit_user_chords_win_over_new_defaults() {
-        // An old keymap.toml that put Find on Alt+T: the untouched NewTab default yields.
-        let mut overrides = BTreeMap::new();
-        overrides.insert("find".to_owned(), vec!["Alt+T".to_owned()]);
-        let keymap = Keymap::with_overrides(&overrides).unwrap();
-        assert_eq!(keymap.action_for(&chord("Alt+T")), Some(Action::Find));
-        assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
-        assert!(keymap.chords_for(Action::NewTab).is_empty());
-    }
-
-    #[test]
-    fn overrides_replace_and_report_conflicts() {
-        let mut overrides = BTreeMap::new();
-        overrides.insert("toggle_sidebar".to_owned(), vec!["Ctrl+B".to_owned()]);
-        overrides.insert("find".to_owned(), vec!["Alt+T".to_owned()]);
-        overrides.insert("new_tab".to_owned(), vec!["Alt+T".to_owned()]);
-        overrides.insert("tab_overview".to_owned(), vec![]);
-        let keymap = Keymap::with_overrides(&overrides).unwrap();
-        assert_eq!(keymap.action_for(&chord("Ctrl+B")), Some(Action::ToggleSidebar));
-        assert_eq!(keymap.action_for(&chord("Ctrl+Shift+L")), None);
-        assert!(keymap.chords_for(Action::TabOverview).is_empty());
-        assert_eq!(keymap.conflicts().len(), 1);
-        assert_eq!(keymap.conflicts()[0].kept, Action::NewTab);
     }
 }

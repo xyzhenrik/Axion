@@ -867,35 +867,10 @@ fn root_pause<M>(ui: &Ui<M>) -> f32 {
     ui.theme().theme.controls.menu.type_select_pause
 }
 
-/// A chord in macOS menu notation: modifiers as ⌃⌥⇧⌘, then the key (`⌃⇧T`, `⌘↩`).
+/// A chord as menus show it: words joined with "+" in the interface language (`Ctrl+Shift+T`,
+/// German `Strg+Umschalt+T`), never macOS symbols.
 pub fn chord_text(chord: &Chord) -> String {
-    use axion_config::Key;
-    let m = chord.modifiers;
-    let mut out = String::new();
-    for (on, symbol) in [(m.ctrl, '⌃'), (m.alt, '⌥'), (m.shift, '⇧'), (m.logo, '⌘')] {
-        if on {
-            out.push(symbol);
-        }
-    }
-    match &chord.key {
-        Key::Char(c) => out.extend(c.to_uppercase()),
-        Key::Named(name) => {
-            let symbol = match name.as_str() {
-                "Enter" => "↩",
-                "Escape" => "⎋",
-                "Tab" => "⇥",
-                "Backspace" => "⌫",
-                "Delete" => "⌦",
-                "Left" => "←",
-                "Right" => "→",
-                "Up" => "↑",
-                "Down" => "↓",
-                other => other,
-            };
-            out.push_str(symbol);
-        }
-    }
-    out
+    chord.label()
 }
 
 /// Case-insensitive prefix test without allocating.
@@ -1062,7 +1037,7 @@ impl<M> Builder<'_, M, MenuItem<'_, M>> {
         self
     }
 
-    /// The shortcut of a keymap chord, written the macOS way (`⌃⇧T`).
+    /// The shortcut of a keymap chord, in words (`Ctrl+Shift+T`, see [`chord_text`]).
     pub fn chord(self, chord: &Chord) -> Self {
         let text = chord_text(chord);
         self.shortcut(&text)
@@ -1267,11 +1242,11 @@ mod tests {
     }
 
     #[test]
-    fn chords_read_like_macos() {
+    fn chords_read_as_words() {
         let chord = |s: &str| s.parse::<Chord>().expect("chord");
-        assert_eq!(chord_text(&chord("Ctrl+Shift+t")), "⌃⇧T");
-        assert_eq!(chord_text(&chord("Super+Enter")), "⌘↩");
-        assert_eq!(chord_text(&chord("Alt+F4")), "⌥F4");
+        assert_eq!(chord_text(&chord("Ctrl+Shift+t")), "Ctrl+Shift+T");
+        assert_eq!(chord_text(&chord("Super+Enter")), "Super+Enter");
+        assert_eq!(chord_text(&chord("Alt+F4")), "Alt+F4");
     }
 
     #[test]
@@ -1310,7 +1285,7 @@ mod tests {
     fn screen(ui: &mut Ui<Msg>, w: &mut World) {
         let target = ui.element("target").width(800.0).height(600.0).sense(Sense::CLICK).response();
         ui.context_menu("menu", &target, |m| {
-            m.item("Open").shortcut("⌘O").on_click(Msg::Open);
+            m.item("Open").shortcut("Ctrl+O").on_click(Msg::Open);
             m.item("Copy").on_click(Msg::Copy);
             m.item("Cut").enabled(false);
             m.separator();
