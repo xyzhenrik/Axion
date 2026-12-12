@@ -203,6 +203,12 @@ impl<M> Ui<M> {
         changed
     }
 
+    /// The face chrome glass `key` is drawn with, as last reported (`Some(true)`: light), for
+    /// content that picks a colour of its own for it.
+    pub fn glass_face(&self, key: KeyId) -> Option<bool> {
+        self.faces.get(&key).copied()
+    }
+
     /// Whether kit rule violations panic (default: in debug builds).
     pub fn set_strict(&mut self, strict: bool) {
         self.strict = strict;

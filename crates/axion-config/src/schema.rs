@@ -415,6 +415,10 @@ pub struct Home {
     pub clock_format: ClockFormat,
     /// "Good morning, <account name>" under the clock.
     pub show_greeting: bool,
+    /// The greeting varies beyond the time of day: weekdays and weekends, the first visit of
+    /// the day, very early and very late hours, New Year and Christmas. Off: only "Good
+    /// morning / afternoon / evening / night". It stays the same within an hour.
+    pub greeting_variety: bool,
     pub show_search: bool,
     /// Most visited sites (and pinned ones) as tiles.
     pub show_top_sites: bool,
@@ -501,6 +505,7 @@ impl Default for Home {
             show_clock: true,
             clock_format: ClockFormat::Auto,
             show_greeting: true,
+            greeting_variety: true,
             show_search: true,
             show_top_sites: true,
             top_sites_count: 5,

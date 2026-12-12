@@ -33,11 +33,6 @@ impl Popover {
         Self { parent, root, open: false, target: Frame::default() }
     }
 
-    /// Where it opens to (logical px).
-    pub fn target(&self) -> Frame {
-        self.target
-    }
-
     /// The card: the popover's content goes in here.
     pub fn root(&self) -> NodeId {
         self.root

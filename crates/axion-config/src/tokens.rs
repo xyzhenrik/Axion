@@ -1180,6 +1180,100 @@ tokens! {
 }
 
 tokens! {
+    /// The start page (`axion://home/`) on the kit: the clock and greeting as plain text over
+    /// the wallpaper, the search field, the tiles, the Shields pill and the gear as glass, the
+    /// gear's popover with the background thumbnails.
+    StartPage {
+        /// Free space at the page's sides; the content starts `top_share` of the window's height
+        /// from the top, at least `top_min`.
+        side_margin: f32 = 24.0,
+        top_share: f32 = 0.09,
+        top_min: f32 = 56.0,
+        /// Between the clock block, the search field and the tiles; between clock and greeting.
+        gap: f32 = 28.0,
+        clock_gap: f32 = 2.0,
+        /// Between the clock's digits and its AM/PM mark.
+        ampm_gap: f32 = 8.0,
+        /// The search field (a glass capsule) and the engine button at its start.
+        search_width: f32 = 600.0,
+        search_height: f32 = 48.0,
+        engine_icon: f32 = 22.0,
+        engine_radius: f32 = 6.0,
+        engine_padding: f32 = 6.0,
+        chevron: f32 = 9.0,
+        /// The tiles: the area they use, one tile's cell, its glass face and the site icon on it.
+        sites_width: f32 = 880.0,
+        tile_width: f32 = 112.0,
+        tile_height: f32 = 108.0,
+        tile_gap_x: f32 = 14.0,
+        tile_gap_y: f32 = 16.0,
+        face: f32 = 72.0,
+        face_radius: f32 = 20.0,
+        icon: f32 = 40.0,
+        icon_radius: f32 = 10.0,
+        /// Between a face and the site's name.
+        label_gap: f32 = 8.0,
+        /// A column of the paging math (tile plus gap, the HTML page's 118).
+        column_estimate: f32 = 118.0,
+        /// The buttons a hovered tile shows (pin, edit, remove): dark translucent circles.
+        mini: f32 = 22.0,
+        mini_glyph: f32 = 10.0,
+        mini_gap: f32 = 4.0,
+        mini_opacity: f32 = 0.55,
+        /// The accent dot of a pinned site.
+        pin_dot: f32 = 7.0,
+        /// The page dots under the tiles (the current one wider) and the room each takes.
+        dot: f32 = 7.0,
+        dot_wide: f32 = 18.0,
+        dot_gap: f32 = 6.0,
+        dot_hit: f32 = 18.0,
+        /// The gear button's distance from the page's top right corner.
+        gear_margin: f32 = 16.0,
+        /// The Shields pill: distance from the bottom, height, side padding, gap between the
+        /// stats and between a number and its label. It hides when the content above comes
+        /// closer than `stats_clearance`.
+        stats_bottom: f32 = 18.0,
+        stats_height: f32 = 40.0,
+        stats_padding_x: f32 = 20.0,
+        stats_gap: f32 = 24.0,
+        stat_gap: f32 = 6.0,
+        stats_clearance: f32 = 12.0,
+        /// The "bandwidth saved" number (the tracker count is the accent, the time saved the
+        /// label colour): on a dark glass face and on a light one.
+        bandwidth_dark: Color = Color::rgb(0x8C8BFF),
+        bandwidth_light: Color = Color::rgb(0x5E5CE6),
+        /// The gear's popover: its width, a row's height, the sliders' width.
+        panel_width: f32 = 300.0,
+        panel_row: f32 = 32.0,
+        slider_width: f32 = 150.0,
+        /// The largest dim (0-1) and blur (px) its sliders reach.
+        dim_max: f32 = 0.8,
+        blur_max: f32 = 30.0,
+        /// The background thumbnails: size, corner radius (the selection ring's outside), the
+        /// ring's width and its gap to the picture (the picture's corner follows the ring's), the
+        /// gap between thumbnails, the glyph of the Add tile.
+        thumb_width: f32 = 62.0,
+        thumb_height: f32 = 40.0,
+        thumb_radius: f32 = 10.0,
+        thumb_ring: f32 = 2.0,
+        thumb_ring_gap: f32 = 2.0,
+        thumb_gap: f32 = 8.0,
+        thumb_glyph: f32 = 16.0,
+        /// The X on a hovered thumbnail (a dark translucent circle, no glass): diameter, glyph,
+        /// inset from the picture's top right corner, the black's opacity.
+        delete_size: f32 = 16.0,
+        delete_glyph: f32 = 7.0,
+        delete_inset: f32 = 3.0,
+        delete_opacity: f32 = 0.6,
+        /// The private tab's card.
+        private_width: f32 = 520.0,
+        private_padding: f32 = 20.0,
+        private_radius: f32 = 20.0,
+        private_glyph: f32 = 22.0,
+    }
+}
+
+tokens! {
     /// How pointer input is read: what counts as a long press, a double click or a drag.
     Interaction {
         /// Seconds a press is held to count as a long press.
@@ -1229,6 +1323,7 @@ tokens! {
         interaction: Interaction = Interaction::default(),
         settings: SettingsWindow = SettingsWindow::default(),
         passwords: PasswordsWindow = PasswordsWindow::default(),
+        start_page: StartPage = StartPage::default(),
     }
 }
 

@@ -1,0 +1,1205 @@
+//! The start page (`axion://home/`) on the kit, in the page's place: the clock and the greeting as
+//! plain text over the wallpaper, the search field (with the engine picker at its start), the
+//! top site tiles, the Shields pill at the bottom and the gear button as glass. The gear opens a
+//! popover with the page's switches, the clock format, the background thumbnails (a click picks
+//! one, the X on a hovered one deletes it, "+" opens the system's file chooser), dim and blur.
+//!
+//! The wallpaper (or the plain ground) and its dim are drawn by the browser under the kit (see
+//! `browser/start.rs`), so the glass refracts the picture. Text that lies on the picture itself
+//! takes the light colours of media ([`axion_kit::Builder::over_media`]); content on glass takes
+//! its glass's face. Private tabs get the dark ground, the search field and a card about private
+//! browsing.
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use axion_compositor::Rect as Frame;
+use axion_config::ClockFormat;
+use axion_i18n::{tr, tr_fmt};
+use axion_kit::controls::common::interaction;
+use axion_kit::{
+    Align, ColorRole, ControlSize, Corner, Icon, Ink, Justify, KeyId, Level, PaintOp, Sense, Shine,
+    TextAlign, TextRole, Ui, Weight, rgba,
+};
+use axion_ui::taffy;
+use glam::Vec2;
+
+use super::{Browser, Msg as ScreenMsg, WindowView};
+use crate::home::{self, Kind, StartModel, Widget as HomeWidget};
+
+/// Key paths the browser looks up.
+pub(crate) const ROOT: &str = "start";
+pub(crate) const SEARCH: &str = "start/main/search";
+pub(crate) const ENGINE: &str = "start/main/search/engine";
+pub(crate) const SITES: &str = "start/main/sites";
+#[cfg(test)]
+pub(crate) const GEAR: &str = "start-gear/gear";
+pub(crate) const PANEL: &str = "start-gear/panel";
+const EDITOR: &str = "start-editor";
+
+/// What the page sends.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Msg {
+    /// The engine button: the engine menu.
+    Engine,
+    /// Return in the search field (the text is the state's `query`).
+    Search,
+    /// A tile: open its site (`true`: in a background tab).
+    Open(usize, bool),
+    /// A right click on a tile (where, pt).
+    TileMenu(usize, Vec2),
+    Pin(usize),
+    Edit(usize),
+    Remove(usize),
+    AddSite,
+    /// A page dot.
+    Page(usize),
+    /// A switch of the gear's popover.
+    Widget(HomeWidget, bool),
+    Format(ClockFormat),
+    Restore,
+    MoreSettings,
+    /// "+" among the backgrounds: the system's file chooser.
+    ChooseBackground,
+    /// A thumbnail (`None`: the plain ground).
+    SelectBackground(Option<usize>),
+    /// The X on a hovered thumbnail.
+    RemoveBackground(usize),
+    Dim(f32),
+    Blur(f32),
+    EditorSave,
+    EditorCancel,
+}
+
+/// A registered picture and its size (px).
+pub(crate) type Picture = Option<(u64, [f32; 2])>;
+
+/// The Add / Edit Site dialog.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Editor {
+    /// The site's address before the edit (empty: a new site).
+    pub old: String,
+    pub name: String,
+    pub url: String,
+}
+
+/// What the page shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct State {
+    /// The page's place (pt); `None`: not shown.
+    pub area: Option<Frame>,
+    pub model: Option<StartModel>,
+    /// The clock's digits and AM/PM mark.
+    pub clock: (String, Option<String>),
+    pub greeting: String,
+    /// Text on the page lies on a picture (a wallpaper, or the dark private ground): it takes
+    /// the light colours.
+    pub over_picture: bool,
+    /// The search field's text (the view edits it; the browser takes it back).
+    pub query: String,
+    /// The top sites' page.
+    pub page: usize,
+    /// The gear's popover (the view closes it on Esc or a click outside).
+    pub panel: bool,
+    pub editor: Option<Editor>,
+    /// Each tile's site icon.
+    pub tile_icons: Vec<Picture>,
+    pub engine_icon: Picture,
+    /// Each background's thumbnail.
+    pub thumbs: Vec<Picture>,
+    /// The colour of the plain ground (the "no picture" thumbnail).
+    pub ground: [f32; 4],
+}
+
+fn send(msg: Msg) -> ScreenMsg {
+    ScreenMsg::Start(msg)
+}
+
+fn image_id(kind: &str, name: &str) -> u64 {
+    let mut h = DefaultHasher::new();
+    kind.hash(&mut h);
+    name.hash(&mut h);
+    h.finish()
+}
+
+/// The kit image of a tile's site icon.
+pub(crate) fn tile_image(url: &str) -> u64 {
+    image_id("start-tile", url)
+}
+
+/// The kit image of a search engine's icon.
+pub(crate) fn engine_image(host: &str) -> u64 {
+    image_id("start-engine", host)
+}
+
+/// The kit image of a background's thumbnail.
+pub(crate) fn thumb_image(name: &str) -> u64 {
+    image_id("start-thumb", name)
+}
+
+/// Where a thumbnail's picture lies in its cell: inset by the ring and its gap on every side, its
+/// corner concentric with the ring's (so the picture is clipped to the selection's shape).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ThumbGeometry {
+    pub inset: f32,
+    pub radius: f32,
+}
+
+pub(crate) fn thumb_geometry(t: &axion_config::StartPage) -> ThumbGeometry {
+    let inset = (t.thumb_ring + t.thumb_ring_gap).max(0.0);
+    ThumbGeometry { inset, radius: (t.thumb_radius - inset).max(0.0) }
+}
+
+/// What a thumbnail stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThumbKind {
+    /// The plain ground (no picture): cannot be deleted.
+    Plain,
+    /// An added picture.
+    Picture,
+}
+
+/// Whether a thumbnail shows its delete X: added pictures only, while hovered.
+pub(crate) fn delete_visible(kind: ThumbKind, hovered: bool) -> bool {
+    kind == ThumbKind::Picture && hovered
+}
+
+/// The size of an icon of `pixels` shown inside a `side` square without distortion: the longer
+/// edge is `side`.
+fn contain(side: f32, pixels: [f32; 2]) -> [f32; 2] {
+    let (w, h) = (pixels[0].max(1.0), pixels[1].max(1.0));
+    let scale = side / w.max(h);
+    [(w * scale).round().max(1.0), (h * scale).round().max(1.0)]
+}
+
+/// Text in a colour of its own (the Shields numbers): measured, then painted.
+fn ink_text(
+    ui: &mut Ui<ScreenMsg>,
+    key: &'static str,
+    text: &str,
+    role: TextRole,
+    emphasized: bool,
+    ink: Ink,
+) {
+    let [w, h] = ui.measure_text(text, role, emphasized, None);
+    let (start, end) = ui.push_text(text);
+    let mut e = ui.element(key).width(w.ceil()).height(h.ceil()).shrink(0.0);
+    let n = e.node();
+    e.ui().paint(n, PaintOp::Text { start, end, role, emphasized, color: ink, align: TextAlign::Start });
+}
+
+/// A glyph `size` pt square in `ink`.
+fn glyph(ui: &mut Ui<ScreenMsg>, key: &'static str, icon: Icon, weight: Weight, size: f32, ink: Ink) {
+    let mut e = ui.element(key).width(size).height(size).shrink(0.0);
+    let n = e.node();
+    e.ui().paint(n, PaintOp::Icon { icon, weight, size, color: ink });
+}
+
+/// Whether the widget at `key` was hovered last frame.
+fn hovered(ui: &Ui<ScreenMsg>, key: KeyId) -> bool {
+    ui.state(key).is_some_and(|s| s.is_hovered())
+}
+
+pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) {
+    let (Some(area), Some(model)) = (s.area, s.model.clone()) else { return };
+    let t = ui.theme().theme.controls.start_page.clone();
+    let top = ((area.origin.y + area.size.y) * t.top_share).max(t.top_min);
+    let over = s.over_picture;
+    let root = ui.column(ROOT, |ui| {
+        ui.column("main", |ui| {
+            if model.clock_show || model.greeting_show {
+                clock_block(ui, s, &model, &t, over);
+            }
+            if model.private {
+                private_card(ui, &t, area);
+            }
+            if model.search.show {
+                search_field(ui, s, &model, &t, area);
+            }
+            if model.sites.show {
+                sites(ui, s, &model, &t, area, over);
+            }
+        })
+        .align(Align::Center)
+        .gap(t.gap)
+        .fill_width();
+    });
+    let mut root = root
+        .at([area.origin.x, area.origin.y])
+        .width(area.size.x)
+        .height(area.size.y)
+        .padding_x(t.side_margin)
+        .align(Align::Center)
+        .clip()
+        .sense(Sense::CLICK);
+    // The content starts a share of the window's height down.
+    let n = root.node();
+    root.ui().style_mut(n).padding.top = taffy::LengthPercentage::length(top);
+    drop(root);
+    if model.stats.show {
+        stats(ui, &model, &t, area);
+    }
+    if !model.private {
+        gear(ui, s, &model, &t, area);
+    }
+    editor(ui, s);
+}
+
+/// A plain box filled with `ink`.
+fn plate(ui: &mut Ui<ScreenMsg>, key: &'static str, size: [f32; 2], corner: Corner, ink: Ink) {
+    let mut e = ui.element(key).width(size[0]).height(size[1]).shrink(0.0).corner(corner);
+    let n = e.node();
+    e.ui().paint(n, PaintOp::Fill { color: ink, inset: 0.0 });
+}
+
+/// The clock and the greeting, plain text on the page.
+fn clock_block(
+    ui: &mut Ui<ScreenMsg>,
+    s: &State,
+    model: &StartModel,
+    t: &axion_config::StartPage,
+    over: bool,
+) {
+    ui.column("clock", |ui| {
+        if model.clock_show {
+            ui.row("time", |ui| {
+                let digits = ui.label(&s.clock.0).text_role(TextRole::Clock);
+                if over {
+                    digits.over_media();
+                } else {
+                    drop(digits);
+                }
+                if let Some(mark) = &s.clock.1 {
+                    let mark = ui.label(mark).text_role(TextRole::Title2).secondary();
+                    if over {
+                        mark.over_media();
+                    } else {
+                        drop(mark);
+                    }
+                }
+            })
+            .gap(t.ampm_gap)
+            .align(Align::Center);
+        }
+        if model.greeting_show && !s.greeting.is_empty() {
+            let g =
+                ui.label(&s.greeting).text_role(TextRole::Title1).emphasized().align_text(TextAlign::Center);
+            if over {
+                g.over_media();
+            } else {
+                drop(g);
+            }
+        }
+    })
+    .gap(t.clock_gap)
+    .align(Align::Center);
+}
+
+/// The private tab's card: what private browsing keeps and what not.
+fn private_card(ui: &mut Ui<ScreenMsg>, t: &axion_config::StartPage, area: Frame) {
+    let width = t.private_width.min(area.size.x - 2.0 * t.side_margin).max(1.0);
+    let text_width = (width - 2.0 * t.private_padding).max(1.0);
+    ui.column("private", |ui| {
+        ui.row("title", |ui| {
+            glyph(ui, "glyph", Icon::EyeOff, Weight::Regular, t.private_glyph, ColorRole::Label.into());
+            ui.label(tr("Private Browsing")).text_role(TextRole::Title2).emphasized();
+        })
+        .gap(t.ampm_gap)
+        .align(Align::Center);
+        ui.label(tr(
+            "Axion doesn't remember the pages you visit in private tabs, your searches or what you type into forms. Their cookies and site data are gone when the private tabs close. Downloads and bookmarks you save are kept.",
+        ))
+        .text_role(TextRole::Callout)
+        .secondary()
+        .width(text_width);
+    })
+    .width(width)
+    .padding(t.private_padding)
+    .gap(t.ampm_gap)
+    .corner(Corner::Radius(t.private_radius))
+    .glass(Level::CHROME);
+}
+
+/// The search field: a glass capsule with the engine button at its start.
+fn search_field(
+    ui: &mut Ui<ScreenMsg>,
+    s: &mut State,
+    model: &StartModel,
+    t: &axion_config::StartPage,
+    area: Frame,
+) {
+    let width = t.search_width.min(area.size.x - 2.0 * t.side_margin).max(1.0);
+    let name = model.search.engine_name().unwrap_or_else(|| tr("your search engine").to_owned());
+    let placeholder = tr_fmt!("Search with {engine} or enter website", engine = name);
+    let engine_icon = s.engine_icon;
+    let host = model.search.icon_host().to_owned();
+    ui.search_field("search", &mut s.query)
+        .glass_capsule(t.search_height)
+        .no_magnifier()
+        .placeholder(&placeholder)
+        .on_submit(send(Msg::Search))
+        .width(width)
+        .children(|ui| {
+            ui.row("engine", |ui| {
+                match engine_icon {
+                    Some((id, size)) => {
+                        let [w, h] = contain(t.engine_icon, size);
+                        ui.picture("icon", Some(id))
+                            .width(w)
+                            .height(h)
+                            .corner(Corner::Radius(t.engine_radius));
+                    }
+                    None => monogram(ui, &host, t.engine_icon, t.engine_radius, TextRole::Callout),
+                }
+                glyph(
+                    ui,
+                    "chevron",
+                    Icon::ChevronDown,
+                    Weight::Bold,
+                    t.chevron,
+                    ColorRole::SecondaryLabel.into(),
+                );
+            })
+            .height(t.search_height - 2.0 * t.engine_padding)
+            .padding_x(t.engine_padding)
+            .gap(t.engine_padding)
+            .align(Align::Center)
+            .capsule()
+            .shrink(0.0)
+            .sense(Sense::CLICK | Sense::FOCUS)
+            .shine(Shine::Container)
+            .tooltip(tr("Search engine"))
+            .on_click(send(Msg::Engine));
+        });
+}
+
+/// A site's letter on a plate of its colour.
+fn monogram(ui: &mut Ui<ScreenMsg>, host: &str, side: f32, radius: f32, role: TextRole) {
+    let color = rgba(home::monogram_color(host));
+    let letter = home::monogram(host);
+    let mut b = ui
+        .row("letter", |ui| {
+            ink_text(ui, "glyph", &letter, role, true, Ink::Rgba([1.0, 1.0, 1.0, 1.0]));
+        })
+        .width(side)
+        .height(side)
+        .shrink(0.0)
+        .corner(Corner::Radius(radius))
+        .align(Align::Center)
+        .justify(Justify::Center);
+    let n = b.node();
+    b.ui().paint(n, PaintOp::Fill { color: Ink::Rgba(color), inset: 0.0 });
+}
+
+/// The top sites: the page of tiles that fits, and dots when there are more pages.
+fn sites(
+    ui: &mut Ui<ScreenMsg>,
+    s: &State,
+    model: &StartModel,
+    t: &axion_config::StartPage,
+    area: Frame,
+    over: bool,
+) {
+    let width = t.sites_width.min(area.size.x - 2.0 * t.side_margin).max(1.0);
+    let layout = SitesLayout::new(model, t, width);
+    let page = s.page.min(layout.pages - 1);
+    let first = page * layout.per_page;
+    let last = (first + layout.per_page).min(layout.items);
+    let sites = &model.sites.sites;
+    ui.column("sites", |ui| {
+        ui.column("grid", |ui| {
+            for (r, row) in (first..last).collect::<Vec<_>>().chunks(layout.columns).enumerate() {
+                ui.row(("row", r), |ui| {
+                    for &i in row {
+                        match sites.get(i) {
+                            Some(site) => {
+                                let icon = s.tile_icons.get(i).copied().flatten();
+                                tile(ui, i, site, icon, t, layout.tile_width, over);
+                            }
+                            None => add_tile(ui, t, layout.tile_width, over),
+                        }
+                    }
+                })
+                .gap(t.tile_gap_x);
+            }
+        })
+        .gap(t.tile_gap_y)
+        .align(Align::Start);
+        if layout.pages > 1 {
+            ui.row("dots", |ui| {
+                for p in 0..layout.pages {
+                    let on = p == page;
+                    let w = if on { t.dot_wide } else { t.dot };
+                    let ink = if on {
+                        Ink::from(ColorRole::Accent)
+                    } else if over {
+                        Ink::Rgba([1.0, 1.0, 1.0, 0.45])
+                    } else {
+                        Ink::Role(ColorRole::SecondaryLabel, 0.45)
+                    };
+                    ui.row(("dot", p), |ui| plate(ui, "dot", [w, t.dot], Corner::Capsule, ink))
+                        .width(w + t.dot_gap)
+                        .height(t.dot_hit)
+                        .align(Align::Center)
+                        .justify(Justify::Center)
+                        .sense(Sense::CLICK)
+                        .tooltip(&tr_fmt!("Page {n}", n = p + 1))
+                        .on_click(send(Msg::Page(p)));
+                }
+            })
+            .align(Align::Center);
+        }
+    })
+    .width(layout.grid_width)
+    .gap(t.tile_gap_y)
+    .align(Align::Center);
+}
+
+/// How the top sites are laid out in `width`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SitesLayout {
+    pub columns: usize,
+    pub per_page: usize,
+    /// Sites plus the Add Site tile.
+    pub items: usize,
+    pub pages: usize,
+    pub tile_width: f32,
+    pub grid_width: f32,
+}
+
+impl SitesLayout {
+    pub(crate) fn new(model: &StartModel, t: &axion_config::StartPage, width: f32) -> Self {
+        let sites = model.sites.sites.len();
+        let with_add = sites < model.sites.count as usize;
+        let items = sites + usize::from(with_add);
+        let mut columns = home::columns_for(width, t.column_estimate, model.sites.columns) as usize;
+        let per_page = (columns * model.sites.rows.max(1) as usize).max(1);
+        let pages = home::page_count(items, per_page);
+        // A single page with fewer tiles than columns is as wide as its tiles (centred).
+        if pages == 1 {
+            columns = items.clamp(1, columns);
+        }
+        let gaps = (columns as f32 - 1.0) * t.tile_gap_x;
+        let tile_width = t.tile_width.min((width - gaps) / columns as f32).max(t.face);
+        let grid_width = columns as f32 * tile_width + gaps;
+        Self { columns, per_page, items, pages, tile_width, grid_width }
+    }
+}
+
+/// A site's tile: its glass face with the icon, the name under it, and (hovered or focused) the
+/// pin, edit and remove buttons above it.
+fn tile(
+    ui: &mut Ui<ScreenMsg>,
+    i: usize,
+    site: &home::Site,
+    icon: Picture,
+    t: &axion_config::StartPage,
+    width: f32,
+    over: bool,
+) {
+    let key = ui.parent_key().child(&("tile", i as u64));
+    let face_key = key.child(&"face");
+    let actions = key.child(&"actions");
+    let show = hovered(ui, key)
+        || hovered(ui, face_key)
+        || ["pin", "edit", "remove"].iter().any(|b| hovered(ui, actions.child(b)))
+        || ui.focused() == Some(face_key);
+    let name = if site.title.is_empty() {
+        site.host.trim_start_matches("www.").to_owned()
+    } else {
+        site.title.clone()
+    };
+    let mut response = None;
+    ui.column(("tile", i as u64), |ui| {
+        ui.row("actions", |ui| {
+            if !show {
+                return;
+            }
+            let pin = if site.pinned { tr("Unpin") } else { tr("Pin") };
+            for (b, glyph_icon, tip, msg) in [
+                ("pin", Icon::Pin, pin, Msg::Pin(i)),
+                ("edit", Icon::Pencil, tr("Edit"), Msg::Edit(i)),
+                ("remove", Icon::X, tr("Remove"), Msg::Remove(i)),
+            ] {
+                mini_button(ui, b, glyph_icon, tip, msg, t);
+            }
+        })
+        .height(t.mini)
+        .gap(t.mini_gap)
+        .justify(Justify::Center);
+        let face = ui
+            .element("face")
+            .width(t.face)
+            .height(t.face)
+            .shrink(0.0)
+            .corner(Corner::Radius(t.face_radius))
+            .glass(Level::CHROME)
+            .shine(Shine::Own)
+            .bounce()
+            .sense(Sense::CLICK | Sense::FOCUS)
+            .align(Align::Center)
+            .justify(Justify::Center)
+            .tooltip(&tile_tip(site))
+            .children(|ui| match icon {
+                Some((id, size)) => {
+                    let [w, h] = contain(t.icon, size);
+                    ui.picture("icon", Some(id)).width(w).height(h).corner(Corner::Radius(t.icon_radius));
+                }
+                None => monogram(ui, &site.host, t.icon, t.icon_radius, TextRole::Title1),
+            });
+        response = Some(face.response());
+        if site.pinned {
+            let mut dot = ui.element("pinned").width(t.pin_dot).height(t.pin_dot).circle();
+            let n = dot.node();
+            dot.ui().paint(n, PaintOp::Fill { color: ColorRole::Accent.into(), inset: 0.0 });
+            let st = dot.ui().style_mut(n);
+            st.position = taffy::Position::Absolute;
+            st.inset.left = taffy::LengthPercentageAuto::length(0.5 * (width - t.face) - 1.5 * t.pin_dot);
+            st.inset.top = taffy::LengthPercentageAuto::length(t.mini + t.mini_gap);
+        }
+        let label =
+            ui.label(&name).text_role(TextRole::Callout).align_text(TextAlign::Center).width(width).clip();
+        if over {
+            label.over_media();
+        } else {
+            drop(label);
+        }
+    })
+    .width(width)
+    .height(t.tile_height)
+    .shrink(0.0)
+    .gap(t.label_gap)
+    .align(Align::Center)
+    .sense(Sense::HOVER);
+    let Some(r) = response else { return };
+    if r.clicked() {
+        let background = ui.modifiers().ctrl;
+        ui.send(send(Msg::Open(i, background)));
+    }
+    if r.middle_click().is_some() {
+        ui.send(send(Msg::Open(i, true)));
+    }
+    if let Some([x, y]) = r.context_click() {
+        ui.send(send(Msg::TileMenu(i, Vec2::new(x, y))));
+    }
+}
+
+/// "Title · host" for a tile's tooltip.
+fn tile_tip(site: &home::Site) -> String {
+    let host = site.host.trim_start_matches("www.");
+    if site.title.is_empty() || site.title == site.host || site.title == host {
+        host.to_owned()
+    } else {
+        format!("{} \u{b7} {host}", site.title)
+    }
+}
+
+/// A small dark translucent circle with a white glyph (a tile's hover buttons).
+fn mini_button(
+    ui: &mut Ui<ScreenMsg>,
+    key: &'static str,
+    icon: Icon,
+    tip: &str,
+    msg: Msg,
+    t: &axion_config::StartPage,
+) {
+    let mut b = ui.element(key).width(t.mini).height(t.mini).circle().shrink(0.0).sense(Sense::CLICK);
+    let n = b.node();
+    let look = interaction(b.ui(), n);
+    let opacity = (t.mini_opacity + 0.25 * look.hover + 0.15 * look.press.clamp(0.0, 1.0)).min(1.0);
+    b.ui().paint(n, PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, opacity]), inset: 0.0 });
+    b.ui().paint(
+        n,
+        PaintOp::Icon {
+            icon,
+            weight: Weight::Bold,
+            size: t.mini_glyph,
+            color: Ink::Rgba([1.0, 1.0, 1.0, 0.95]),
+        },
+    );
+    drop(b.tooltip(tip).on_click(send(msg)));
+}
+
+/// The Add Site tile: a glass face with a plus.
+fn add_tile(ui: &mut Ui<ScreenMsg>, t: &axion_config::StartPage, width: f32, over: bool) {
+    ui.column("add", |ui| {
+        ui.element("actions").height(t.mini).shrink(0.0);
+        ui.element("face")
+            .width(t.face)
+            .height(t.face)
+            .shrink(0.0)
+            .corner(Corner::Radius(t.face_radius))
+            .glass(Level::CHROME)
+            .shine(Shine::Own)
+            .bounce()
+            .sense(Sense::CLICK | Sense::FOCUS)
+            .align(Align::Center)
+            .justify(Justify::Center)
+            .tooltip(tr("Add Site"))
+            .on_click(send(Msg::AddSite))
+            .children(|ui| {
+                glyph(
+                    ui,
+                    "plus",
+                    Icon::Plus,
+                    Weight::Regular,
+                    t.thumb_glyph * 1.5,
+                    ColorRole::SecondaryLabel.into(),
+                );
+            });
+        let label =
+            ui.label(tr("Add Site")).text_role(TextRole::Callout).secondary().align_text(TextAlign::Center);
+        if over {
+            label.over_media();
+        } else {
+            drop(label);
+        }
+    })
+    .width(width)
+    .height(t.tile_height)
+    .shrink(0.0)
+    .gap(t.label_gap)
+    .align(Align::Center);
+}
+
+/// The Shields pill at the bottom: trackers and ads blocked (accent), bandwidth saved (purple),
+/// time saved (the label colour); numbers semibold, labels secondary. It hides while the
+/// content above reaches into it.
+fn stats(ui: &mut Ui<ScreenMsg>, model: &StartModel, t: &axion_config::StartPage, area: Frame) {
+    let pill_key = Ui::<ScreenMsg>::key_for("start-stats/pill");
+    let top = area.origin.y + area.size.y - t.stats_bottom - t.stats_height;
+    let main = ui.rect_of(Ui::<ScreenMsg>::key_for("start/main"));
+    if main.is_some_and(|m| m.y + m.h > top - t.stats_clearance) {
+        return;
+    }
+    let tag = axion_i18n::language().tag().to_owned();
+    let light = ui.glass_face(pill_key).unwrap_or(ui.theme().theme.scheme != axion_config::Scheme::Dark);
+    let bandwidth = if light { t.bandwidth_light } else { t.bandwidth_dark };
+    let numbers = [
+        (
+            home::format_count(model.stats.blocked, &tag),
+            Ink::from(ColorRole::Accent),
+            tr("trackers & ads blocked"),
+        ),
+        (
+            tr_fmt!("≈ {value}", value = home::format_bytes(model.stats.bytes, &tag)),
+            Ink::Rgba(rgba(bandwidth)),
+            tr("bandwidth saved"),
+        ),
+        (
+            tr_fmt!("≈ {value}", value = home::format_seconds(model.stats.seconds, &tag)),
+            Ink::from(ColorRole::Label),
+            tr("time saved"),
+        ),
+    ];
+    ui.row("start-stats", |ui| {
+        ui.row("pill", |ui| {
+            for (i, (number, ink, label)) in numbers.iter().enumerate() {
+                ui.row(("stat", i as u64), |ui| {
+                    ink_text(ui, "number", number, TextRole::Body, true, *ink);
+                    ui.label(label).text_role(TextRole::Callout).secondary();
+                })
+                .gap(t.stat_gap)
+                .align(Align::Center);
+            }
+        })
+        .height(t.stats_height)
+        .padding_x(t.stats_padding_x)
+        .gap(t.stats_gap)
+        .align(Align::Center)
+        .capsule()
+        .glass(Level::CHROME);
+    })
+    .at([area.origin.x, top])
+    .width(area.size.x)
+    .height(t.stats_height)
+    .justify(Justify::Center);
+}
+
+/// The gear button (top right) and its popover.
+fn gear(ui: &mut Ui<ScreenMsg>, s: &mut State, model: &StartModel, t: &axion_config::StartPage, area: Frame) {
+    let size = ui.theme().size(ControlSize::ExtraLarge).height;
+    let at = [area.origin.x + area.size.x - t.gear_margin - size, area.origin.y + t.gear_margin];
+    let mut open = s.panel;
+    ui.row("start-gear", |ui| {
+        let gear = ui
+            .button("gear")
+            .icon(Icon::Gear)
+            .size(ControlSize::ExtraLarge)
+            .glass(Level::CHROME)
+            .tooltip(tr("Customize Start Page"))
+            .response();
+        if gear.clicked() {
+            open = !open;
+        }
+        ui.popover("panel", &mut open, &gear, |ui| panel(ui, s, model, t));
+    })
+    .at(at);
+    s.panel = open;
+}
+
+/// The gear's popover: compact rows of switches, the clock format, the backgrounds, dim and
+/// blur, and a link to Settings.
+fn panel(ui: &mut Ui<ScreenMsg>, s: &State, m: &StartModel, t: &axion_config::StartPage) {
+    let width = t.panel_width;
+    let switch_row = |ui: &mut Ui<ScreenMsg>, key: &'static str, text: &str, widget: HomeWidget, on: bool| {
+        ui.row(key, |ui| {
+            ui.label(text).grow(1.0).shrink(1.0).min_width(0.0);
+            let mut value = on;
+            ui.switch("switch", &mut value);
+            if value != on {
+                ui.send(send(Msg::Widget(widget, value)));
+            }
+        })
+        .height(t.panel_row)
+        .align(Align::Center)
+        .fill_width();
+    };
+    ui.column("rows", |ui| {
+        switch_row(ui, "clock", tr("Clock"), HomeWidget::Clock, m.clock_show);
+        if m.clock_show {
+            let current = match m.clock_format {
+                ClockFormat::Auto => 0,
+                ClockFormat::H12 => 1,
+                ClockFormat::H24 => 2,
+            };
+            let mut chosen = current;
+            let labels = [tr("Auto"), tr("12 h"), tr("24 h")];
+            ui.row("format", |ui| {
+                ui.segmented("segments", &mut chosen, &labels).fill_width();
+            })
+            .height(t.panel_row)
+            .align(Align::Center)
+            .fill_width();
+            if chosen != current {
+                let format = [ClockFormat::Auto, ClockFormat::H12, ClockFormat::H24][chosen.min(2)];
+                ui.send(send(Msg::Format(format)));
+            }
+        }
+        switch_row(ui, "greeting", tr("Greeting"), HomeWidget::Greeting, m.greeting_show);
+        switch_row(ui, "search", tr("Search field"), HomeWidget::Search, m.search.show);
+        switch_row(ui, "sites", tr("Top sites"), HomeWidget::TopSites, m.sites.show);
+        if m.sites.hidden > 0 {
+            ui.row("removed", |ui| {
+                let text = tr_fmt!("{n} removed sites", n = m.sites.hidden);
+                ui.label(&text).secondary().grow(1.0).shrink(1.0).min_width(0.0);
+                ui.link("restore", tr("Restore")).on_click(send(Msg::Restore));
+            })
+            .height(t.panel_row)
+            .align(Align::Center)
+            .fill_width();
+        }
+        switch_row(ui, "stats", tr("Shields statistics"), HomeWidget::Stats, m.stats.show);
+        separator(ui, "line");
+        backgrounds(ui, s, m, t);
+        if let Some(entry) = &m.background.selected {
+            if entry.kind != Kind::Image {
+                switch_row(
+                    ui,
+                    "live",
+                    tr("Live wallpaper"),
+                    HomeWidget::LiveWallpapers,
+                    m.background.live_setting,
+                );
+            }
+            let rows = [
+                ("dim", tr("Dim"), m.background.dim, t.dim_max, true),
+                ("blur", tr("Blur"), m.background.blur, t.blur_max, false),
+            ];
+            for (key, text, value, max, dim) in rows {
+                ui.row(key, |ui| {
+                    ui.label(text).grow(1.0).shrink(1.0).min_width(0.0);
+                    let mut v = value.clamp(0.0, max);
+                    let before = v;
+                    ui.slider("slider", &mut v, 0.0..=max).width(t.slider_width);
+                    if (v - before).abs() > f32::EPSILON {
+                        let v = if dim { v } else { v.round() };
+                        ui.send(send(if dim { Msg::Dim(v) } else { Msg::Blur(v) }));
+                    }
+                })
+                .height(t.panel_row)
+                .align(Align::Center)
+                .fill_width();
+            }
+        }
+        if !m.background.error.is_empty() {
+            ui.label(&m.background.error).text_role(TextRole::Footnote).secondary().width(width);
+        }
+        separator(ui, "line-2");
+        ui.row("more", |ui| {
+            ui.link("settings", tr("More Settings…")).on_click(send(Msg::MoreSettings));
+        })
+        .height(t.panel_row)
+        .align(Align::Center);
+    })
+    .width(width);
+}
+
+fn separator(ui: &mut Ui<ScreenMsg>, key: &'static str) {
+    ui.element(key).height(1.0).fill_width().fill(ColorRole::Separator);
+}
+
+/// The background thumbnails: the plain ground, every added picture, and "+" (the file chooser).
+fn backgrounds(ui: &mut Ui<ScreenMsg>, s: &State, m: &StartModel, t: &axion_config::StartPage) {
+    let columns = (((t.panel_width + t.thumb_gap) / (t.thumb_width + t.thumb_gap)).floor() as usize).max(1);
+    let selected = m.background.selected.as_ref().map(|e| e.name.as_str());
+    // Cells: None (the plain ground), Some(i) a picture, then the Add cell.
+    let mut cells: Vec<Option<Option<usize>>> = vec![Some(None)];
+    cells.extend((0..m.background.list.len()).map(|i| Some(Some(i))));
+    if m.background.can_add {
+        cells.push(None);
+    }
+    ui.column("backgrounds", |ui| {
+        for (r, row) in cells.chunks(columns).enumerate() {
+            ui.row(("row", r as u64), |ui| {
+                for cell in row {
+                    match cell {
+                        Some(None) => thumb(ui, s, m, t, None, selected.is_none()),
+                        Some(Some(i)) => {
+                            let on = selected == m.background.list.get(*i).map(|e| e.name.as_str());
+                            thumb(ui, s, m, t, Some(*i), on);
+                        }
+                        None => add_thumb(ui, t),
+                    }
+                }
+            })
+            .gap(t.thumb_gap);
+        }
+    })
+    .gap(t.thumb_gap)
+    .padding_y(t.thumb_gap / 2.0);
+}
+
+/// One thumbnail: its picture (or the plain ground) clipped to the ring's shape, the accent ring
+/// when selected, and the delete X while hovered (pictures only).
+fn thumb(
+    ui: &mut Ui<ScreenMsg>,
+    s: &State,
+    m: &StartModel,
+    t: &axion_config::StartPage,
+    index: Option<usize>,
+    selected: bool,
+) {
+    let g = thumb_geometry(t);
+    let kind = if index.is_some() { ThumbKind::Picture } else { ThumbKind::Plain };
+    let key_name: (&str, u64) = match index {
+        Some(i) => ("thumb", i as u64),
+        None => ("thumb-plain", 0),
+    };
+    let key = ui.parent_key().child(&key_name);
+    let show_x = delete_visible(kind, hovered(ui, key) || hovered(ui, key.child(&"delete")));
+    let tip = match index.and_then(|i| m.background.list.get(i).map(|e| (i, e))) {
+        None => tr("No picture").to_owned(),
+        Some((i, e)) if e.kind == Kind::Image => tr_fmt!("Background {n}", n = i + 1),
+        Some((i, _)) => tr_fmt!("{label} (animated)", label = tr_fmt!("Background {n}", n = i + 1)),
+    };
+    let picture = index.and_then(|i| s.thumbs.get(i).copied().flatten());
+    let ground = s.ground;
+    let mut cell = ui
+        .element(key_name)
+        .width(t.thumb_width)
+        .height(t.thumb_height)
+        .shrink(0.0)
+        .corner(Corner::Radius(t.thumb_radius))
+        .padding(g.inset)
+        .sense(Sense::CLICK | Sense::HOVER | Sense::FOCUS)
+        .tooltip(&tip)
+        .on_click(send(Msg::SelectBackground(index)));
+    let n = cell.node();
+    if selected {
+        cell.ui().paint(
+            n,
+            PaintOp::Stroke {
+                color: ColorRole::Accent.into(),
+                width: t.thumb_ring,
+                inset: 0.5 * t.thumb_ring,
+            },
+        );
+    }
+    cell.ui().with_parent(n, |ui| {
+        let inner_w = t.thumb_width - 2.0 * g.inset;
+        let inner_h = t.thumb_height - 2.0 * g.inset;
+        match (index, picture) {
+            (None, _) => {
+                plate(ui, "picture", [inner_w, inner_h], Corner::Radius(g.radius), Ink::Rgba(ground))
+            }
+            (Some(_), Some((id, size))) => {
+                ui.picture("picture", Some(id))
+                    .cover(size)
+                    .width(inner_w)
+                    .height(inner_h)
+                    .corner(Corner::Radius(g.radius));
+            }
+            (Some(_), None) => {
+                // Not made yet: a quiet plate in the picture's shape.
+                ui.element("picture")
+                    .width(inner_w)
+                    .height(inner_h)
+                    .corner(Corner::Radius(g.radius))
+                    .fill(ColorRole::Fill3);
+            }
+        }
+        if show_x && let Some(i) = index {
+            delete_x(ui, t, g, i);
+        }
+    });
+}
+
+/// The X on a hovered thumbnail: a small dark translucent circle with a white x, at the
+/// picture's top right corner. No glass.
+fn delete_x(ui: &mut Ui<ScreenMsg>, t: &axion_config::StartPage, g: ThumbGeometry, i: usize) {
+    let mut b = ui.element("delete").width(t.delete_size).height(t.delete_size).circle().sense(Sense::CLICK);
+    let n = b.node();
+    let look = interaction(b.ui(), n);
+    let opacity = (t.delete_opacity + 0.25 * look.hover + 0.15 * look.press.clamp(0.0, 1.0)).min(1.0);
+    {
+        let ui = b.ui();
+        let st = ui.style_mut(n);
+        st.position = taffy::Position::Absolute;
+        st.inset.left =
+            taffy::LengthPercentageAuto::length(t.thumb_width - g.inset - t.delete_inset - t.delete_size);
+        st.inset.top = taffy::LengthPercentageAuto::length(g.inset + t.delete_inset);
+        ui.paint(n, PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, opacity]), inset: 0.0 });
+        ui.paint(
+            n,
+            PaintOp::Icon {
+                icon: Icon::X,
+                weight: Weight::Bold,
+                size: t.delete_glyph,
+                color: Ink::Rgba([1.0, 1.0, 1.0, 0.95]),
+            },
+        );
+    }
+    drop(b.tooltip(tr("Remove background")).on_click(send(Msg::RemoveBackground(i))));
+}
+
+/// The Add cell: "+" in the thumbnails' shape; opens the system's file chooser.
+fn add_thumb(ui: &mut Ui<ScreenMsg>, t: &axion_config::StartPage) {
+    let g = thumb_geometry(t);
+    ui.element("thumb-add")
+        .width(t.thumb_width)
+        .height(t.thumb_height)
+        .shrink(0.0)
+        .padding(g.inset)
+        .corner(Corner::Radius(t.thumb_radius))
+        .sense(Sense::CLICK | Sense::FOCUS)
+        .shine(Shine::Own)
+        .tooltip(tr("Add Background Image…"))
+        .on_click(send(Msg::ChooseBackground))
+        .children(|ui| {
+            ui.row("plate", |ui| {
+                glyph(
+                    ui,
+                    "plus",
+                    Icon::Plus,
+                    Weight::Regular,
+                    t.thumb_glyph,
+                    ColorRole::SecondaryLabel.into(),
+                );
+            })
+            .width(t.thumb_width - 2.0 * g.inset)
+            .height(t.thumb_height - 2.0 * g.inset)
+            .corner(Corner::Radius(g.radius))
+            .fill(ColorRole::Fill3)
+            .align(Align::Center)
+            .justify(Justify::Center);
+        });
+}
+
+/// The Add / Edit Site dialog.
+fn editor(ui: &mut Ui<ScreenMsg>, s: &mut State) {
+    let Some(editor) = &mut s.editor else { return };
+    let title = if editor.old.is_empty() { tr("Add Site") } else { tr("Edit Site") };
+    let a = ui.theme().theme.controls.alert.clone();
+    let width = a.width - 2.0 * a.text_inset;
+    let mut open = true;
+    let mut save = false;
+    let new = editor.old.is_empty();
+    ui.alert(EDITOR, &mut open, |al| {
+        al.title(title);
+        al.accessory(|ui| {
+            ui.column("accessory", |ui| {
+                ui.text_field("name", &mut editor.name)
+                    .placeholder(tr("Name"))
+                    .on_submit(send(Msg::EditorSave))
+                    .fill_width();
+                ui.text_field("url", &mut editor.url)
+                    .placeholder(tr("Address"))
+                    .on_submit(send(Msg::EditorSave))
+                    .fill_width();
+            })
+            .width(width)
+            .gap(a.text_gap * 2.0);
+        });
+        save = al.button(tr("Save")).clicked();
+        al.button(tr("Cancel")).cancel();
+    });
+    if save {
+        ui.send(send(Msg::EditorSave));
+    } else if !open {
+        ui.send(send(Msg::EditorCancel));
+    }
+    let field =
+        Ui::<ScreenMsg>::key_for(&format!("{EDITOR}/text/accessory/{}", if new { "url" } else { "name" }));
+    if ui.focused().is_none() && ui.rect_of(field).is_some() {
+        ui.set_focus(Some(field));
+    }
+}
+
+impl Browser {
+    pub(in crate::browser) fn start_page_message(&mut self, msg: Msg) {
+        self.start_message(msg);
+        self.kit.invalidate();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axion_config::Config;
+    use axion_kit::controls::window_buttons::WindowButtonColors;
+    use axion_kit::{FrameInfo, InputEvent, KitTheme};
+
+    use super::*;
+    use crate::home::{BackgroundEntry, BackgroundFacts};
+
+    fn window() -> WindowView {
+        let config = Config::default();
+        WindowView {
+            size: Vec2::new(1200.0, 800.0),
+            fullscreen: false,
+            button_colors: WindowButtonColors::from_config(&config.window),
+        }
+    }
+
+    fn state(sites: usize, backgrounds: usize) -> State {
+        let config = Config::default();
+        let entries: Vec<BackgroundEntry> = (0..backgrounds)
+            .map(|i| BackgroundEntry { name: format!("bg-{i}.png"), kind: Kind::Image })
+            .collect();
+        let facts = BackgroundFacts { selected: Some("bg-0.png"), entries, live: true, error: "" };
+        let mut model = StartModel::build(&config, None, 1234, "Ada Lovelace", false, &facts, 0);
+        model.sites.sites = (0..sites)
+            .map(|i| home::Site {
+                url: format!("https://site{i}.example/"),
+                title: format!("Site {i}"),
+                host: format!("site{i}.example"),
+                pinned: i == 0,
+            })
+            .collect();
+        State {
+            area: Some(Frame::new(0.0, 52.0, 1200.0, 748.0)),
+            model: Some(model),
+            clock: ("09:41".into(), None),
+            greeting: "Good morning, Ada".into(),
+            thumbs: (0..backgrounds).map(|i| Some((100 + i as u64, [320.0, 200.0]))).collect(),
+            ..State::default()
+        }
+    }
+
+    fn frames(ui: &mut Ui<ScreenMsg>, s: &mut State, from: f32) {
+        let w = window();
+        for k in 0..4 {
+            let time = from + k as f32 * 0.3;
+            ui.frame(FrameInfo { viewport: [1200.0, 800.0], scale: 1.0, time }, |ui| view(ui, s, &w));
+        }
+    }
+
+    fn kit() -> Ui<ScreenMsg> {
+        let mut ui = Ui::new(KitTheme::from_config(&Config::default(), axion_config::Scheme::Dark));
+        ui.set_strict(false);
+        ui
+    }
+
+    #[test]
+    fn the_thumbnail_picture_is_clipped_to_the_rings_shape() {
+        let t = axion_config::StartPage::default();
+        let g = thumb_geometry(&t);
+        // Concentric: the picture's corner is the ring's, less the inset.
+        assert_eq!(g.inset, t.thumb_ring + t.thumb_ring_gap);
+        assert!((g.radius + g.inset - t.thumb_radius).abs() < 1e-4);
+        assert!(g.radius > 0.0, "the picture is rounded too");
+        // In the built popover the picture lies inset in its cell by that much on every side.
+        let mut ui = kit();
+        let mut s = state(3, 2);
+        s.panel = true;
+        frames(&mut ui, &mut s, 0.0);
+        let paths = ui.key_paths();
+        let cell = paths.iter().find(|p| p.ends_with("/thumb-1")).expect("thumbnail").clone();
+        let outer = ui.rect_of(Ui::<ScreenMsg>::key_for(&cell)).expect("cell");
+        let inner = ui.rect_of(Ui::<ScreenMsg>::key_for(&format!("{cell}/picture"))).expect("picture");
+        assert!((inner.x - outer.x - g.inset).abs() < 0.5, "{outer:?} {inner:?}");
+        assert!((inner.y - outer.y - g.inset).abs() < 0.5, "{outer:?} {inner:?}");
+        assert!((outer.x + outer.w - inner.x - inner.w - g.inset).abs() < 0.5, "{outer:?} {inner:?}");
+        assert!((outer.y + outer.h - inner.y - inner.h - g.inset).abs() < 0.5, "{outer:?} {inner:?}");
+    }
+
+    #[test]
+    fn the_delete_x_shows_on_hovered_pictures_only() {
+        assert!(delete_visible(ThumbKind::Picture, true));
+        assert!(!delete_visible(ThumbKind::Picture, false));
+        assert!(!delete_visible(ThumbKind::Plain, true), "the plain ground cannot be deleted");
+        let mut ui = kit();
+        let mut s = state(3, 2);
+        s.panel = true;
+        frames(&mut ui, &mut s, 0.0);
+        let paths = ui.key_paths();
+        assert!(!paths.iter().any(|p| p.ends_with("/delete")), "no X without the pointer");
+        for (name, expect) in [("/thumb-1", true), ("/thumb-plain-0", false)] {
+            let cell = ui.key_paths().into_iter().find(|p| p.ends_with(name)).expect("thumbnail");
+            let r = ui.rect_of(Ui::<ScreenMsg>::key_for(&cell)).expect("cell");
+            ui.push_input(InputEvent::PointerMoved([r.x + r.w / 2.0, r.y + r.h / 2.0]));
+            frames(&mut ui, &mut s, 2.0);
+            let x = format!("{cell}/delete");
+            assert_eq!(
+                ui.rect_of(Ui::<ScreenMsg>::key_for(&x)).is_some(),
+                expect,
+                "{name}: {:?}",
+                ui.key_paths()
+            );
+        }
+    }
+
+    #[test]
+    fn tiles_fill_a_row_and_page() {
+        let t = axion_config::StartPage::default();
+        let s = state(30, 0);
+        let model = s.model.as_ref().expect("model");
+        let mut m = model.clone();
+        m.sites.count = 40;
+        let layout = SitesLayout::new(&m, &t, 880.0);
+        assert_eq!(layout.columns, 6);
+        assert_eq!(layout.per_page, 12);
+        assert_eq!(layout.pages, 3);
+        // Few sites: as wide as the tiles, Add Site included.
+        m.sites.sites.truncate(3);
+        m.sites.count = 5;
+        let few = SitesLayout::new(&m, &t, 880.0);
+        assert_eq!((few.columns, few.items, few.pages), (4, 4, 1));
+        assert!(few.grid_width < 880.0);
+        // A narrow page uses fewer columns.
+        assert!(SitesLayout::new(&m, &t, 300.0).columns <= 3);
+    }
+
+    #[test]
+    fn the_page_builds_its_parts_and_a_click_on_a_tile_opens_it() {
+        let mut ui = kit();
+        let mut s = state(3, 1);
+        frames(&mut ui, &mut s, 0.0);
+        for path in [SEARCH, ENGINE, SITES, GEAR] {
+            assert!(ui.rect_of(Ui::<ScreenMsg>::key_for(path)).is_some(), "{path}: {:?}", ui.key_paths());
+        }
+        let face = ui.key_paths().into_iter().find(|p| p.ends_with("tile-1/face")).expect("a tile");
+        let r = ui.rect_of(Ui::<ScreenMsg>::key_for(&face)).expect("face");
+        let p = [r.x + r.w / 2.0, r.y + r.h / 2.0];
+        ui.push_input(InputEvent::PointerMoved(p));
+        ui.push_input(InputEvent::PointerButton { button: axion_kit::PointerButton::Primary, pressed: true });
+        ui.push_input(InputEvent::PointerButton {
+            button: axion_kit::PointerButton::Primary,
+            pressed: false,
+        });
+        frames(&mut ui, &mut s, 2.0);
+        let messages: Vec<ScreenMsg> = ui.drain_messages().collect();
+        assert!(messages.contains(&send(Msg::Open(1, false))), "{messages:?}");
+        // The hovered tile shows its buttons.
+        assert!(ui.key_paths().iter().any(|p| p.ends_with("tile-1/actions/remove")));
+    }
+}

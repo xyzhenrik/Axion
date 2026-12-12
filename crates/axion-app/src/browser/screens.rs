@@ -81,6 +81,7 @@ pub(crate) mod popovers;
 pub(crate) mod print;
 pub(crate) mod settings;
 mod sidebar;
+pub(crate) mod start_page;
 pub(crate) mod tab_bar;
 pub(crate) mod toolbar;
 
@@ -125,6 +126,7 @@ pub(crate) enum Msg {
     Player(player::Msg),
     NowPlaying(now_playing::Msg),
     Playlist(playlist_page::Msg),
+    Start(start_page::Msg),
 }
 
 /// A plain Escape.
@@ -170,6 +172,7 @@ pub(crate) struct View {
     pub settings: settings::State,
     pub passwords: passwords::State,
     pub playlist: playlist_page::State,
+    pub start: start_page::State,
     /// `Favicons::generation`: the site icons the screens show changed.
     pub icons: u64,
 }
@@ -205,6 +208,7 @@ impl View {
             settings: settings::state(b),
             passwords: passwords::state(b),
             playlist: playlist_page::state(b),
+            start: b.start_view_state(),
             icons: b.favicons.generation(),
         }
     }
@@ -221,6 +225,8 @@ pub(crate) struct Modals<'a> {
 }
 
 fn build(ui: &mut Ui<Msg>, view: &mut View, modals: Option<Modals<'_>>) {
+    // The start page in the page's place, under everything else of the kit.
+    start_page::view(ui, &mut view.start, &view.window);
     // First: the lock screen's cover over a locked page, under the bars and the sidebar.
     lock::cover(ui, &view.lock, &view.window);
     // Then the fullscreen player over the page, under everything else of the kit.
@@ -403,6 +409,7 @@ impl Browser {
             self.account_after_kit(&view.account);
             self.palette_after_kit(&view.palette);
             self.find_after_kit(&view.find);
+            self.start_after_kit(&view.start);
             self.kit_view = Some(view);
             let typed = text != self.toolbar_ui.address;
             self.address_changed(text);
@@ -455,6 +462,7 @@ impl Browser {
             Msg::Player(m) => self.player_message(m),
             Msg::NowPlaying(m) => self.now_playing_message(m),
             Msg::Playlist(m) => self.playlist_page_message(m),
+            Msg::Start(m) => self.start_page_message(m),
         }
     }
 
@@ -485,6 +493,9 @@ impl Browser {
                 continue;
             }
             if self.list_sheet_chord(&chord) {
+                continue;
+            }
+            if self.start_kit_key(&chord) {
                 continue;
             }
             if self.find.is_open()
@@ -934,6 +945,7 @@ mod tests {
                 settings: settings::State { open: self.settings.is_open(), version: self.settings.version() },
                 passwords: passwords::State::default(),
                 playlist: playlist_page::State::default(),
+                start: start_page::State::default(),
                 icons: 0,
             }
         }

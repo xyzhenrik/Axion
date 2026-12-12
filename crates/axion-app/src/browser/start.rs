@@ -1,6 +1,6 @@
-//! The browser's side of the native start page (`start_page`): when it is shown instead of the
-//! tab's web page, the model it shows, the wallpaper under it, what its buttons do, and its
-//! keyboard.
+//! The browser's side of the start page on the kit (`screens/start_page.rs`): when it is shown
+//! instead of the tab's web page, the model it shows, the clock and greeting, the wallpaper under
+//! it, the pictures it registers with the kit, what its buttons do, and its keyboard.
 //!
 //! The tab keeps its web view navigated to `axion://home/` (URL, history, session restore and
 //! the discard/freeze lifecycle stay the engine's); while the native page is shown that view is
@@ -11,9 +11,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::SystemTime;
 
+use axion_kit::Ui as KitUi;
+
+use super::screens::Msg as ScreenMsg;
+use super::screens::start_page::{self, Editor, Msg as StartMsg, Picture};
 use super::*;
-use crate::home::{HomeCommand, SiteEdit, StartModel, Widget as HomeWidget};
-use crate::start_page::{Focus, StartAction, StartPage};
+use crate::home::{GreetingFacts, HomeCommand, SiteEdit, StartModel, Widget as HomeWidget};
 use crate::start_wallpaper::{self, Wallpaper};
 
 /// What the page's model was last built from; a change builds it again.
@@ -27,6 +30,7 @@ struct Inputs {
     accent: axion_config::Color,
     language: u32,
     icons: u64,
+    favicons: u64,
     backgrounds: u64,
     blocked: u64,
     add_error: Option<String>,
@@ -39,17 +43,31 @@ struct Handoff {
     since: Instant,
 }
 
+/// A time the capture aid `home-time:` shows instead of now: the hour, and the date if given.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TimeOverride {
+    hour: u32,
+    date: Option<(i16, u8, u8)>,
+}
+
 pub(super) struct StartUi {
-    pub page: StartPage,
+    /// The page is shown (in the page's place, over its hidden web view).
+    pub open: bool,
     wallpaper: Wallpaper,
     inputs: Option<Inputs>,
+    model: Option<StartModel>,
     /// The view this page hid (the active tab's, while it shows the start page).
     pub hidden_view: Option<ViewId>,
     /// The page each view last committed (the engine's word, not the optimistic `Tab::url`),
     /// so a tab that was sent elsewhere keeps showing the start page until the site commits.
     pub engine_urls: HashMap<ViewId, String>,
     handoff: Option<Handoff>,
+    /// The minute the clock shows, and the hour the greeting was chosen for.
     time: Option<(u32, u32)>,
+    clock: (String, Option<String>),
+    greeting: String,
+    /// The page opened for the first time today (the greeting says so).
+    first_visit: bool,
     blocked: (u64, Option<Instant>),
     shown_view: Option<ViewId>,
     pub stale: bool,
@@ -60,6 +78,24 @@ pub(super) struct StartUi {
     /// Hosts whose icon was asked for this session (a miss is not asked again before the retry
     /// interval, see `tile_icons`).
     tile_asked: HashSet<String>,
+    /// What the view edits: the search text, the sites' page, the gear's popover, the dialog.
+    query: String,
+    page: usize,
+    panel: bool,
+    editor: Option<Editor>,
+    /// Each tile's icon and the engine's (kit image ids), looked up when the model changed.
+    tile_icons: Vec<Picture>,
+    engine_icon: Picture,
+    /// Pictures registered with the kit.
+    images: HashMap<u64, wgpu::TextureView>,
+    /// The dark ground of private start pages.
+    private_ground: [f32; 4],
+    /// A horizontal swipe over the sites so far, and when the next may flip a page.
+    swipe: f32,
+    swipe_locked_until: Option<Instant>,
+    /// Capture aids: the time shown, and the thumbnail the pointer rests on.
+    time_override: Option<TimeOverride>,
+    hover_aid: Option<usize>,
 }
 
 /// Tile icons being fetched on a thread.
@@ -70,24 +106,19 @@ struct TileFetch {
 }
 
 impl StartUi {
-    pub fn build(ui: &mut Ui, config: &Config, device: wgpu::Device, queue: wgpu::Queue) -> Self {
-        let page = StartPage::build(ui, config);
-        // The page lies under the chrome's planes (the sidebar, the toolbar), like a web page:
-
-        let root = ui.root();
-        let mut planes = ui.children(root);
-        let own = page.planes();
-        planes.retain(|n| !own.contains(n));
-        planes.splice(0..0, own);
-        ui.set_children(root, &planes);
+    pub fn build(device: wgpu::Device, queue: wgpu::Queue) -> Self {
         Self {
-            page,
+            open: false,
             wallpaper: Wallpaper::new(device, queue),
             inputs: None,
+            model: None,
             hidden_view: None,
             engine_urls: HashMap::new(),
             handoff: None,
             time: None,
+            clock: (String::new(), None),
+            greeting: String::new(),
+            first_visit: false,
             blocked: (0, None),
             shown_view: None,
             stale: true,
@@ -95,6 +126,18 @@ impl StartUi {
             engine_icons_asked: false,
             tile_fetch: None,
             tile_asked: HashSet::new(),
+            query: String::new(),
+            page: 0,
+            panel: false,
+            editor: None,
+            tile_icons: Vec::new(),
+            engine_icon: None,
+            images: HashMap::new(),
+            private_ground: [0.0, 0.0, 0.0, 1.0],
+            swipe: 0.0,
+            swipe_locked_until: None,
+            time_override: None,
+            hover_aid: None,
         }
     }
 }
@@ -102,6 +145,29 @@ impl StartUi {
 /// `axion://home/?html=1` always opens the HTML page.
 pub(super) fn wants_html(url: &str) -> bool {
     url.split_once('?').is_some_and(|(_, q)| q.split('&').any(|p| p == "html=1"))
+}
+
+/// The store's note of the day the start page was last shown.
+const LAST_VISIT_META: &str = "home.last_visit_day";
+
+/// `home-time:HH` or `home-time:YYYY-MM-DDTHH`.
+fn parse_time_override(text: &str) -> Option<TimeOverride> {
+    let (date, hour) = match text.split_once('T') {
+        Some((date, hour)) => (Some(date), hour),
+        None => (None, text),
+    };
+    let hour = hour.parse::<u32>().ok().filter(|h| *h < 24)?;
+    let date = match date {
+        Some(d) => {
+            let mut parts = d.split('-');
+            let y = parts.next()?.parse::<i16>().ok()?;
+            let m = parts.next()?.parse::<u8>().ok().filter(|m| (1..=12).contains(m))?;
+            let day = parts.next()?.parse::<u8>().ok().filter(|d| (1..=31).contains(d))?;
+            Some((y, m, day))
+        }
+        None => None,
+    };
+    Some(TimeOverride { hour, date })
 }
 
 impl Browser {
@@ -121,57 +187,64 @@ impl Browser {
         self.overview.is_open() || self.playlist_open()
     }
 
-    /// A sheet lies over the page (Passwords, History, ...). The start page stays
-    /// under it like any tab's page, but takes no pointer or keys.
-    fn start_sheet_open(&self) -> bool {
-        self.any_list_sheet_open()
-    }
-
     /// The active tab's web view is the one hidden under (or instead of) the native page: its
     /// last frame is another page's (the tab navigated here from a site) and is never drawn.
     pub(super) fn start_view_hidden(&self, view: ViewId) -> bool {
         self.start_ui.hidden_view == Some(view)
     }
 
-    /// The native start page is on screen and takes input (or is handing over to the site that
-    /// replaces it).
+    /// The native start page is on screen and takes input (no sheet lies over it).
     pub(super) fn start_shown(&self) -> bool {
-        self.start_ui.page.is_open() && !self.start_sheet_open()
+        self.start_ui.open && !self.any_list_sheet_open()
     }
 
-    /// Every frame: shows or hides the page, keeps its model and wallpaper current, animates.
+    /// Every frame: shows or hides the page, keeps its model, clock, pictures and wallpaper
+    /// current.
     pub(super) fn update_start_page(&mut self, dt: f32) {
         let home_view = self.start_home_view();
         self.sync_start_view(home_view);
-        let covered = self.start_covered();
-        let visible = home_view.is_some() && !covered && !self.is_locked();
-        let open = self.start_ui.page.is_open();
-        if visible && !open {
-            let rect = self.page_rect();
-            self.start_ui.page.open(&mut self.ui, &self.config, rect);
+        let visible = home_view.is_some() && !self.start_covered() && !self.is_locked();
+        if visible && !self.start_ui.open {
+            self.start_ui.open = true;
             self.start_ui.stale = true;
             if self.start_ui.shown_view != home_view {
                 self.start_ui.shown_view = home_view;
-                self.start_ui.page.set_page(&mut self.ui, 0);
+                self.start_ui.page = 0;
+                self.start_ui.query.clear();
             }
-        } else if !visible && open {
+            self.start_ui.first_visit = self.note_start_visit();
+            self.start_ui.time = None;
+        } else if !visible && self.start_ui.open {
             self.finish_handoff();
         }
-        if !self.start_ui.page.is_open() {
+        if !self.start_ui.open {
             return;
         }
-        let rect = self.page_rect();
-        self.start_ui.page.place(&mut self.ui, &self.config, rect);
         if let Some(view) = home_view {
             self.update_start_model(view);
         }
         self.update_start_clock();
-        let pointer = self.pointer.filter(|_| !self.start_sheet_open());
-        self.start_ui.page.update(&mut self.ui, pointer);
         self.update_wallpaper(dt);
-        // The panel's thumbnails arrive from the thumbnail thread.
-        let home = &self.home;
-        self.start_ui.page.sync_thumbnails(&mut self.ui, &|name| home.thumbnail(name).flatten());
+        self.sync_start_images();
+        self.start_hover_aid();
+    }
+
+    /// Whether this is the first time today the start page shows (and notes today). Private
+    /// tabs keep no note.
+    fn note_start_visit(&mut self) -> bool {
+        if self.tabs.active().is_some_and(|t| t.private) {
+            return false;
+        }
+        let Some(store) = &self.store else { return false };
+        let today = jiff::Zoned::now().date().to_string();
+        let last = store.meta(LAST_VISIT_META).ok().flatten();
+        if last.as_deref() == Some(today.as_str()) {
+            return false;
+        }
+        if let Err(e) = store.set_meta(LAST_VISIT_META, Some(&today)) {
+            tracing::debug!("noting the start page visit failed: {e}");
+        }
+        true
     }
 
     /// Hides the web view of the start tab while the native page stands in for it, and hands
@@ -205,17 +278,33 @@ impl Browser {
 
     /// Closes the page unless a handoff to a site is still waiting for its frame.
     fn finish_handoff(&mut self) {
-        let Some(h) = &self.start_ui.handoff else {
-            self.start_ui.page.close(&mut self.ui);
-            return;
-        };
-        let arrived = self.engine.frame(h.view).is_some_and(|f| f.serial > h.serial);
-        let waited =
-            h.since.elapsed() >= Duration::from_millis(u64::from(self.config.home.native_handoff_ms));
-        let gone = Some(h.view) != self.active_view();
-        if arrived || waited || gone {
-            self.start_ui.handoff = None;
-            self.start_ui.page.close(&mut self.ui);
+        if let Some(h) = &self.start_ui.handoff {
+            let arrived = self.engine.frame(h.view).is_some_and(|f| f.serial > h.serial);
+            let waited =
+                h.since.elapsed() >= Duration::from_millis(u64::from(self.config.home.native_handoff_ms));
+            let gone = Some(h.view) != self.active_view();
+            if !(arrived || waited || gone) {
+                return;
+            }
+        }
+        self.start_ui.handoff = None;
+        self.close_start_page();
+    }
+
+    fn close_start_page(&mut self) {
+        let s = &mut self.start_ui;
+        s.open = false;
+        s.panel = false;
+        s.editor = None;
+        s.hover_aid = None;
+        if self.context_menus.is_open_for(MenuOwner::StartPage) {
+            self.context_menus.close();
+        }
+        // The keyboard leaves the page's widgets (a half-typed query stays with the page).
+        if let Some(focused) = self.kit.ui_ref().focused()
+            && self.kit.ui_ref().key_path(focused).is_some_and(|p| p.starts_with(start_page::ROOT))
+        {
+            self.kit.set_focus(None);
         }
     }
 
@@ -228,7 +317,7 @@ impl Browser {
             self.start_ui.blocked = (total, Some(Instant::now()));
         }
         if !self.start_ui.gpu {
-            // The picker's thumbnails are textures from the home page's thumbnail thread.
+            // The thumbnails are textures from the home page's thumbnail thread.
             self.start_ui.gpu = true;
             self.home.set_gpu(crate::home::Textures::new(self.device.clone(), self.queue.clone()));
         }
@@ -245,6 +334,7 @@ impl Browser {
             accent: self.config.appearance.accent,
             language: axion_i18n::generation(),
             icons: self.home.icons_version(),
+            favicons: self.favicons.generation(),
             backgrounds: self.home.backgrounds_generation(),
             blocked: self.start_ui.blocked.0,
             add_error: self.home.add_error().map(str::to_owned),
@@ -256,11 +346,103 @@ impl Browser {
         let store = if private { None } else { self.store.as_ref() };
         let model: StartModel =
             self.home.start_model(&self.config, store, inputs.blocked, &inputs.name, private);
-        self.start_ui.page.set_private(&mut self.ui, private);
-        self.start_ui.page.set_model(&mut self.ui, &self.config, model, &self.favicons, inputs.icons);
+        if private {
+            self.start_ui.private_ground = axion_ui::Theme::new(&self.config, true).color(Paint::Ground);
+        }
+        // The pictures: each tile's site icon and the engine's.
+        let mut views = Vec::new();
+        self.start_ui.tile_icons = model
+            .sites
+            .sites
+            .iter()
+            .map(|site| {
+                let (view, (w, h)) = self.favicons.get_site(&site.url)?;
+                let id = start_page::tile_image(&site.url);
+                views.push((id, view));
+                Some((id, [w as f32, h as f32]))
+            })
+            .collect();
+        let host = model.search.icon_host().to_owned();
+        self.start_ui.engine_icon = (!host.is_empty())
+            .then(|| self.favicons.get(&format!("https://{host}/")))
+            .flatten()
+            .map(|(view, (w, h))| {
+                let id = start_page::engine_image(&host);
+                views.push((id, view));
+                (id, [w as f32, h as f32])
+            });
+        for (id, view) in views {
+            self.register_start_image(id, view);
+        }
+        let pages = start_page::SitesLayout::new(
+            &model,
+            &self.config.controls.start_page,
+            self.config.controls.start_page.sites_width,
+        )
+        .pages;
+        self.start_ui.page = self.start_ui.page.min(pages.saturating_sub(1));
+        self.start_ui.model = Some(model);
         self.start_ui.time = None;
         self.start_ui.inputs = Some(inputs);
         self.schedule_tile_icons();
+    }
+
+    /// Hands a picture to the kit (again only when it changed).
+    fn register_start_image(&mut self, id: u64, view: wgpu::TextureView) {
+        if self.start_ui.images.get(&id) != Some(&view) {
+            // Site icons and thumbnails hold sRGB-encoded values in a linear format.
+            self.kit.set_image(id, view.clone(), false);
+            self.start_ui.images.insert(id, view);
+        }
+    }
+
+    /// The background thumbnails that are ready go to the kit (they arrive from the thumbnail
+    /// thread).
+    fn sync_start_images(&mut self) {
+        let Some(model) = &self.start_ui.model else { return };
+        let ready: Vec<(u64, wgpu::TextureView)> = model
+            .background
+            .list
+            .iter()
+            .filter_map(|e| {
+                let (view, _) = self.home.thumbnail(&e.name).flatten()?;
+                Some((start_page::thumb_image(&e.name), view))
+            })
+            .collect();
+        for (id, view) in ready {
+            self.register_start_image(id, view);
+        }
+    }
+
+    /// The thumbnails as the view shows them.
+    pub(super) fn start_thumbs(&self) -> Vec<Picture> {
+        let Some(model) = &self.start_ui.model else { return Vec::new() };
+        model
+            .background
+            .list
+            .iter()
+            .map(|e| {
+                let id = start_page::thumb_image(&e.name);
+                let (_, (w, h)) = self.home.thumbnail(&e.name).flatten()?;
+                self.start_ui.images.contains_key(&id).then_some((id, [w as f32, h as f32]))
+            })
+            .collect()
+    }
+
+    /// The hosts of the tiles that show a letter because no icon is cached for them.
+    fn sites_without_icon(&self) -> Vec<String> {
+        let Some(model) = &self.start_ui.model else { return Vec::new() };
+        if !model.sites.show {
+            return Vec::new();
+        }
+        model
+            .sites
+            .sites
+            .iter()
+            .zip(&self.start_ui.tile_icons)
+            .filter(|(_, icon)| icon.is_none())
+            .map(|(s, _)| crate::url::display_host(&s.url))
+            .collect()
     }
 
     /// Fetches the icons of the tiles that show a letter because no cache has theirs: off the UI
@@ -274,8 +456,6 @@ impl Browser {
         }
         let Some(dir) = self.favicons.dir().map(std::path::Path::to_path_buf) else { return };
         let missing: Vec<String> = self
-            .start_ui
-            .page
             .sites_without_icon()
             .into_iter()
             .filter(|host| self.net.route_of(&self.config, &format!("https://{host}/"), false).is_direct())
@@ -332,21 +512,51 @@ impl Browser {
         self.schedule_tile_icons();
     }
 
+    /// The clock's text and the greeting, again when the minute (or the hour) changes.
     fn update_start_clock(&mut self) {
         let now = jiff::Zoned::now();
-        let time = (now.hour() as u32, now.minute() as u32);
-        if self.start_ui.time != Some(time) {
-            self.start_ui.time = Some(time);
-            self.start_ui.page.set_time(&mut self.ui, time.0, time.1);
+        let o = self.start_ui.time_override;
+        let hour = o.map_or(now.hour() as u32, |o| o.hour);
+        let minute = if o.is_some() { 0 } else { now.minute() as u32 };
+        if self.start_ui.time == Some((hour, minute)) {
+            return;
         }
+        self.start_ui.time = Some((hour, minute));
+        let Some(model) = &self.start_ui.model else { return };
+        let (digits, mark) = crate::home::clock_text(hour, minute, model.clock_24h);
+        self.start_ui.clock = (digits, mark.map(str::to_owned));
+        let date = now.date();
+        let (year, month, day, weekday) = match o.and_then(|o| o.date) {
+            Some((y, m, d)) => {
+                let weekday = jiff::civil::Date::new(y, m as i8, d as i8)
+                    .map_or(date.weekday(), |d| d.weekday())
+                    .to_monday_one_offset() as u8;
+                (y, m, d, weekday)
+            }
+            None => (
+                date.year(),
+                date.month() as u8,
+                date.day() as u8,
+                date.weekday().to_monday_one_offset() as u8,
+            ),
+        };
+        let facts = GreetingFacts {
+            year,
+            month,
+            day,
+            hour,
+            weekday,
+            first_visit: self.start_ui.first_visit,
+            variety: model.greeting_variety,
+        };
+        self.start_ui.greeting = crate::home::choose_greeting(&facts).text(&model.greeting_name);
     }
 
-    /// Asks for the selected wallpaper, takes what was baked, plays an animated one, and lets the
-    /// page know.
+    /// Asks for the selected wallpaper, takes what was baked, plays an animated one.
     fn update_wallpaper(&mut self, dt: f32) {
-        let selected = self.start_ui.page.model().and_then(|m| m.background.selected.clone());
-        let (blur, live) =
-            self.start_ui.page.model().map_or((0.0, false), |m| (m.background.blur, m.background.live));
+        let model = self.start_ui.model.as_ref();
+        let selected = model.and_then(|m| m.background.selected.clone());
+        let (blur, live) = model.map_or((0.0, false), |m| (m.background.blur, m.background.live));
         let animated_kind = selected.as_ref().is_some_and(|e| e.kind == crate::home::Kind::Animated);
         match selected.and_then(|e| self.home.background_files(&e.name).map(|f| (e.name, e.kind, f))) {
             Some((name, kind, (source, thumb))) => {
@@ -374,32 +584,79 @@ impl Browser {
         let play = start_wallpaper::should_play(start_wallpaper::PlayInputs {
             live: live && animated_kind,
             // A minimized window pauses it (capture runs are minimized on purpose: they play).
-            shown: self.start_ui.page.is_open()
+            shown: self.start_ui.open
                 && (self.capture.is_some() || !self.window.is_minimized().unwrap_or(false)),
             media_playing,
             frozen: false,
         });
         self.start_ui.wallpaper.set_playing(play);
         self.start_ui.wallpaper.advance(Duration::from_secs_f32(dt.clamp(0.0, 0.25)));
-        let shown = self.start_ui.wallpaper.view().is_some();
-        self.start_ui.page.set_wallpaper(&mut self.ui, shown);
     }
 
-    /// What the compositor draws under the page's plane: the wallpaper (cover-fitted, with the
-    /// page card's corners) and its dim. `None` without a wallpaper (the page's own ground shows).
-    pub(super) fn start_wallpaper_layers(&self) -> Option<(wgpu::TextureView, (u32, u32), f32)> {
-        if !self.start_ui.page.is_open() {
+    /// The colour under the start page: the chrome's ground, or the dark one in private tabs.
+    pub(super) fn start_ground(&self) -> [f32; 4] {
+        if self.start_ui.model.as_ref().is_some_and(|m| m.private) {
+            self.start_ui.private_ground
+        } else {
+            self.ui.theme().color(Paint::Ground)
+        }
+    }
+
+    /// What the compositor draws under the page's kit widgets: the ground, and over it the
+    /// wallpaper (cover-fitted, with the page card's corners) and its dim. `None` while the page
+    /// is not shown.
+    pub(super) fn start_backdrop(&self) -> Option<([f32; 4], Option<(wgpu::TextureView, (u32, u32), f32)>)> {
+        if !self.start_ui.open {
             return None;
         }
-        let (view, size) = self.start_ui.wallpaper.view()?;
-        let dim = self.start_ui.page.model().map_or(0.0, |m| m.background.dim);
-        Some((view.clone(), size, dim))
+        let picture = self.start_ui.wallpaper.view().map(|(view, size)| {
+            let dim = self.start_ui.model.as_ref().map_or(0.0, |m| m.background.dim);
+            (view.clone(), size, dim)
+        });
+        Some((self.start_ground(), picture))
     }
 
     /// The wallpaper as the overview's card for a start tab (the web view behind it is hidden).
     pub(super) fn start_card_picture(&self) -> Option<(wgpu::TextureView, (u32, u32))> {
         let (view, size) = self.start_ui.wallpaper.view()?;
         Some((view.clone(), size))
+    }
+
+    /// What the kit view shows (see `screens::start_page::state`).
+    pub(super) fn start_view_state(&self) -> start_page::State {
+        let s = &self.start_ui;
+        if !s.open {
+            return start_page::State::default();
+        }
+        let private = s.model.as_ref().is_some_and(|m| m.private);
+        start_page::State {
+            area: Some(self.page_rect()),
+            model: s.model.clone(),
+            clock: s.clock.clone(),
+            greeting: s.greeting.clone(),
+            over_picture: private || s.wallpaper.view().is_some(),
+            query: s.query.clone(),
+            page: s.page,
+            panel: s.panel,
+            editor: s.editor.clone(),
+            tile_icons: s.tile_icons.clone(),
+            engine_icon: s.engine_icon,
+            thumbs: self.start_thumbs(),
+            ground: self.ui.theme().color(Paint::Ground),
+        }
+    }
+
+    /// What the view edited in a kit frame: the search text, the popover, the dialog's fields.
+    pub(super) fn start_after_kit(&mut self, s: &start_page::State) {
+        if !self.start_ui.open || s.area.is_none() {
+            return;
+        }
+        self.start_ui.query.clone_from(&s.query);
+        self.start_ui.panel = s.panel;
+        if let (Some(mine), Some(theirs)) = (&mut self.start_ui.editor, &s.editor) {
+            mine.name.clone_from(&theirs.name);
+            mine.url.clone_from(&theirs.url);
+        }
     }
 
     // ---- commands ----
@@ -415,67 +672,37 @@ impl Browser {
         self.home_action(view, private, action);
     }
 
-    /// Runs one of the page's actions.
-    pub(super) fn start_action(&mut self, action: StartAction) {
-        let page = &self.start_ui.page;
-        let site = |i: usize| page.site(i).cloned();
-        match action {
-            StartAction::Gear => {
-                self.context_menus.close_for(MenuOwner::StartPage);
-                self.start_ui.page.toggle_panel(&mut self.ui, &self.config);
-            }
-            StartAction::Engine => {
-                if self.context_menus.is_open_for(MenuOwner::StartPage) {
-                    self.context_menus.close();
-                } else {
-                    self.start_ui.page.close_panel(&mut self.ui);
-                    if let Some((anchor, items)) = self.start_ui.page.engine_menu(&self.ui) {
-                        self.context_menus.open(MenuAnchor::Below(anchor), items, MenuOwner::StartPage);
-                    }
+    fn start_site(&self, i: usize) -> Option<crate::home::Site> {
+        self.start_ui.model.as_ref().and_then(|m| m.sites.sites.get(i)).cloned()
+    }
+
+    /// What a widget of the page asked for.
+    pub(super) fn start_message(&mut self, msg: StartMsg) {
+        match msg {
+            StartMsg::Engine => self.start_engine_menu(),
+            StartMsg::Search => {
+                let text = std::mem::take(&mut self.start_ui.query);
+                if !text.trim().is_empty() {
+                    self.start_command(HomeCommand::Go(text));
                 }
             }
-            StartAction::Format(format) => self.start_command(HomeCommand::ClockFormat(format)),
-            StartAction::Restore => self.start_command(HomeCommand::Site(SiteEdit::Restore)),
-            StartAction::MoreSettings => {
-                self.start_ui.page.close_panel(&mut self.ui);
-                self.start_command(HomeCommand::OpenSettings);
-            }
-            StartAction::ChooseBackground => self.start_command(HomeCommand::ChooseBackground),
-            StartAction::AddPath => {
-                let field = self.start_ui.page.path_field();
-                let path = self.ui.field_text(field).unwrap_or_default().trim().to_owned();
-                if !path.is_empty() {
-                    self.ui.set_field_text(field, "");
-                    self.start_command(HomeCommand::BackgroundPath(path));
-                }
-            }
-            StartAction::BackgroundNone => self.start_command(HomeCommand::SelectBackground(String::new())),
-            StartAction::Background(i) | StartAction::BackgroundRemove(i) => {
-                let name =
-                    self.start_ui.page.model().and_then(|m| m.background.list.get(i)).map(|e| e.name.clone());
-                if let Some(name) = name {
-                    self.start_command(if matches!(action, StartAction::Background(_)) {
-                        HomeCommand::SelectBackground(name)
-                    } else {
-                        HomeCommand::RemoveBackground(name)
-                    });
-                }
-            }
-            StartAction::AddSite => {
-                self.start_ui.page.close_panel(&mut self.ui);
-                self.start_ui.page.open_editor(&mut self.ui, None);
-            }
-            StartAction::Tile(i) => {
-                if let Some(site) = site(i) {
-                    if self.modifiers.ctrl {
+            StartMsg::Open(i, background) => {
+                if let Some(site) = self.start_site(i) {
+                    if background {
                         self.start_open_background(&site.url);
                     } else {
                         self.navigate_to(site.url);
                     }
                 }
             }
-            StartAction::TilePin(i) => {
-                if let Some(site) = site(i) {
+            StartMsg::TileMenu(i, at) => {
+                if let Some(site) = self.start_site(i) {
+                    let target = crate::context_registry::Target::Tile { url: site.url, pinned: site.pinned };
+                    self.open_registry_menu(target, at);
+                }
+            }
+            StartMsg::Pin(i) => {
+                if let Some(site) = self.start_site(i) {
                     let url = site.url;
                     self.start_command(HomeCommand::Site(if site.pinned {
                         SiteEdit::Unpin { url }
@@ -484,29 +711,89 @@ impl Browser {
                     }));
                 }
             }
-            StartAction::TileEdit(i) => {
-                if let Some(site) = site(i) {
-                    self.start_ui.page.close_panel(&mut self.ui);
-                    self.start_ui.page.open_editor(&mut self.ui, Some(&site));
+            StartMsg::Edit(i) => {
+                if let Some(site) = self.start_site(i) {
+                    self.start_ui.panel = false;
+                    self.start_ui.editor =
+                        Some(Editor { old: site.url.clone(), name: site.title, url: site.url });
                 }
             }
-            StartAction::TileRemove(i) => {
-                if let Some(site) = site(i) {
+            StartMsg::Remove(i) => {
+                if let Some(site) = self.start_site(i) {
                     self.start_command(HomeCommand::Site(SiteEdit::Remove { url: site.url }));
                 }
             }
-            StartAction::EditorSave => {
-                let (old, title, url) = self.start_ui.page.editor_values(&self.ui);
-                if !url.is_empty() {
-                    self.start_command(HomeCommand::Site(SiteEdit::Edit { old, url, title }));
-                    self.start_ui.page.close_editor(&mut self.ui);
+            StartMsg::AddSite => {
+                self.start_ui.panel = false;
+                self.start_ui.editor = Some(Editor::default());
+            }
+            StartMsg::Page(p) => self.start_ui.page = p,
+            StartMsg::Widget(widget, on) => self.start_command(HomeCommand::Widget(widget, on)),
+            StartMsg::Format(format) => self.start_command(HomeCommand::ClockFormat(format)),
+            StartMsg::Restore => self.start_command(HomeCommand::Site(SiteEdit::Restore)),
+            StartMsg::MoreSettings => {
+                self.start_ui.panel = false;
+                self.start_command(HomeCommand::OpenSettings);
+            }
+            StartMsg::ChooseBackground => self.start_command(HomeCommand::ChooseBackground),
+            StartMsg::SelectBackground(index) => {
+                let name = match index {
+                    None => Some(String::new()),
+                    Some(i) => self.start_background_name(i),
+                };
+                if let Some(name) = name {
+                    self.start_command(HomeCommand::SelectBackground(name));
                 }
             }
-            StartAction::EditorCancel => self.start_ui.page.close_editor(&mut self.ui),
-            StartAction::Dot(i) => self.start_ui.page.set_page(&mut self.ui, i),
-            StartAction::Widget(widget, on) => self.start_command(HomeCommand::Widget(widget, on)),
-            StartAction::Look { dim, blur } => self.start_command(HomeCommand::BackgroundLook { dim, blur }),
+            StartMsg::RemoveBackground(i) => {
+                if let Some(name) = self.start_background_name(i) {
+                    self.start_command(HomeCommand::RemoveBackground(name));
+                }
+            }
+            StartMsg::Dim(dim) => {
+                self.start_command(HomeCommand::BackgroundLook { dim: Some(dim), blur: None })
+            }
+            StartMsg::Blur(blur) => {
+                self.start_command(HomeCommand::BackgroundLook { dim: None, blur: Some(blur) })
+            }
+            StartMsg::EditorSave => {
+                if let Some(e) = self.start_ui.editor.clone() {
+                    let (url, title) = (e.url.trim().to_owned(), e.name.trim().to_owned());
+                    if !url.is_empty() {
+                        self.start_command(HomeCommand::Site(SiteEdit::Edit { old: e.old, url, title }));
+                        self.start_ui.editor = None;
+                    }
+                }
+            }
+            StartMsg::EditorCancel => self.start_ui.editor = None,
         }
+    }
+
+    fn start_background_name(&self, i: usize) -> Option<String> {
+        self.start_ui.model.as_ref().and_then(|m| m.background.list.get(i)).map(|e| e.name.clone())
+    }
+
+    /// The engine menu under the engine button (a second click closes it).
+    fn start_engine_menu(&mut self) {
+        if self.context_menus.is_open_for(MenuOwner::StartPage) {
+            self.context_menus.close();
+            return;
+        }
+        self.start_ui.panel = false;
+        let Some(model) = &self.start_ui.model else { return };
+        let items: Vec<MenuItem> = model
+            .search
+            .engines
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                MenuItem::new(axion_compositor::Icon::Globe, e.name, MenuAction::StartEngine(i))
+                    .checked(model.search.current == Some(i))
+            })
+            .collect();
+        let r = self.kit_rect_of(start_page::ENGINE);
+        let anchor = Rect::new(r.x, r.y, r.w, r.h);
+        self.context_menus.open(MenuAnchor::Below(anchor), items, MenuOwner::StartPage);
     }
 
     /// A tile opened in a new background tab (Ctrl+click, middle click).
@@ -516,216 +803,174 @@ impl Browser {
         }
     }
 
-    /// A UI event that belongs to the page. Returns whether it did.
-    pub(super) fn start_event(&mut self, event: &UiEvent) -> bool {
-        if !self.start_ui.page.is_open() {
-            return false;
-        }
-        match event {
-            UiEvent::Clicked { action, .. } => {
-                if let Some(action) = StartAction::from_id(*action) {
-                    self.start_action(action);
-                    return true;
-                }
-                false
-            }
-            UiEvent::ValueChanged { node, value } => match self.start_ui.page.value_changed(*node, *value) {
-                Some(action) => {
-                    self.start_action(action);
-                    true
-                }
-                None => false,
-            },
-            UiEvent::Submitted { node, text } => {
-                if *node == self.start_ui.page.query_field() {
-                    self.start_command(HomeCommand::Go(text.clone()));
-                    true
-                } else if let Some(action) = self.start_ui.page.submitted(*node) {
-                    self.start_action(action);
-                    true
-                } else {
-                    false
-                }
-            }
-            UiEvent::Cancelled { node } => {
-                let (name, url) = self.start_ui.page.editor_fields();
-                if *node == name || *node == url {
-                    self.start_ui.page.close_editor(&mut self.ui);
-                    return true;
-                }
-                false
-            }
-            _ => false,
-        }
-    }
-
-    /// Esc: closes the dialog, the engine menu or the panel. Returns whether it closed any.
+    /// Esc: closes the dialog, the engine menu or the popover, or takes the keyboard from the
+    /// page. Returns whether it did any.
     pub(super) fn start_escape(&mut self) -> bool {
         if !self.start_shown() {
             return false;
         }
-        let page = &mut self.start_ui.page;
-        if page.editor_open() {
-            page.close_editor(&mut self.ui);
+        if self.start_ui.editor.is_some() {
+            self.start_ui.editor = None;
         } else if self.context_menus.is_open_for(MenuOwner::StartPage) {
             self.context_menus.close();
-        } else if page.panel_open() {
-            page.close_panel(&mut self.ui);
-        } else if page.focus() != Focus::None {
-            page.set_focus(&mut self.ui, Focus::None);
+        } else if self.start_ui.panel {
+            self.start_ui.panel = false;
         } else {
             return false;
         }
+        self.kit.invalidate();
         true
-    }
-
-    /// A press outside the panel or the engine menu closes it (the press goes no further).
-    pub(super) fn start_press(&mut self, p: Vec2) -> bool {
-        if !self.start_shown() {
-            return false;
-        }
-        let page = &mut self.start_ui.page;
-        if page.panel_open() && !page.panel_contains(&self.ui, p) && !page.gear_frame(&self.ui).contains(p) {
-            page.close_panel(&mut self.ui);
-            return true;
-        }
-        false
-    }
-
-    /// A middle click on a tile opens it in a background tab.
-    pub(super) fn start_middle_click(&mut self, p: Vec2) -> bool {
-        if !self.start_shown() {
-            return false;
-        }
-        match self.start_ui.page.tile_at(&self.ui, p).and_then(|i| self.start_ui.page.site(i).cloned()) {
-            Some(site) => {
-                self.start_open_background(&site.url);
-                true
-            }
-            None => false,
-        }
     }
 
     /// A horizontal swipe over the top sites flips a page. Returns whether it was used.
     pub(super) fn start_wheel(&mut self, p: Vec2, delta: Vec2) -> bool {
-        if !self.start_shown() || !self.start_ui.page.sites_contain(&self.ui, p) {
+        if !self.start_shown() || delta.x.abs() <= delta.y.abs() {
             return false;
         }
-        if delta.x.abs() <= delta.y.abs() {
+        let r = self.kit_rect_of(start_page::SITES);
+        if !(p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h) {
             return false;
         }
-        self.start_ui.page.swipe(&mut self.ui, &self.config, delta.x)
-    }
-
-    /// The registry menu target of the tile under `p`.
-    pub(super) fn start_tile_target(&self, p: Vec2) -> Option<crate::context_registry::Target> {
-        if !self.start_shown() {
-            return None;
+        let Some(model) = &self.start_ui.model else { return false };
+        let t = &self.config.controls.start_page;
+        let pages = start_page::SitesLayout::new(model, t, r.w.max(t.face)).pages;
+        if pages < 2 {
+            return false;
         }
-        let site = self.start_ui.page.tile_at(&self.ui, p).and_then(|i| self.start_ui.page.site(i))?;
-        Some(crate::context_registry::Target::Tile { url: site.url.clone(), pinned: site.pinned })
+        let now = Instant::now();
+        if self.start_ui.swipe_locked_until.is_some_and(|t| now < t) {
+            return true;
+        }
+        self.start_ui.swipe += delta.x;
+        if self.start_ui.swipe.abs() > self.config.home.top_sites_swipe_px {
+            let forward = self.start_ui.swipe < 0.0;
+            self.start_ui.swipe = 0.0;
+            self.start_ui.swipe_locked_until =
+                Some(now + Duration::from_millis(u64::from(self.config.home.top_sites_swipe_lock_ms)));
+            let page = self.start_ui.page;
+            self.start_ui.page = if forward { (page + 1).min(pages - 1) } else { page.saturating_sub(1) };
+        }
+        true
     }
 
-    /// Keys for the page while nothing in the UI has the keyboard: Tab walks the controls,
-    /// arrows the tiles, Enter and Space press, Esc closes, a typed character goes to the search
-    /// field. Returns whether the key was used.
+    /// Keys for the page while no kit widget has the keyboard: Tab goes to the search field, a
+    /// typed character starts a search with it. Returns whether the key was used.
     pub(super) fn start_key(&mut self, event: &winit::event::KeyEvent) -> bool {
-        if !self.start_shown() || !event.state.is_pressed() || self.start_ui.page.editor_open() {
-            return false;
-        }
-        let key = input::key(event);
-        let focused = self.ui.focused();
-        let in_query = focused == Some(self.start_ui.page.query_field());
-        if focused.is_some() && !in_query {
-            return false;
-        }
-        let shift = self.modifiers.shift;
-        match key {
-            Some(Key::Named(name)) if name == "Tab" => {
-                self.start_ui.page.move_focus(&mut self.ui, !shift);
-                true
-            }
-            Some(Key::Named(name)) if in_query => {
-                let _ = name;
-                false
-            }
-            Some(Key::Named(name)) if name == "Enter" || name == "Space" => {
-                match self.start_ui.page.activate_focus() {
-                    Some(action) => {
-                        self.start_action(action);
-                        true
-                    }
-                    None => false,
-                }
-            }
-            Some(Key::Named(name)) if matches!(name.as_str(), "Left" | "Right" | "Up" | "Down") => {
-                let (dx, dy) = match name.as_str() {
-                    "Left" => (-1, 0),
-                    "Right" => (1, 0),
-                    "Up" => (0, -1),
-                    _ => (0, 1),
-                };
-                if matches!(self.start_ui.page.focus(), Focus::Tile(_)) {
-                    self.start_ui.page.move_tile_focus(&mut self.ui, dx, dy);
-                    return true;
-                }
-                false
-            }
-            Some(Key::Char(_))
-                if !in_query && !self.modifiers.ctrl && !self.modifiers.alt && !self.modifiers.logo =>
-            {
-                let Some(text) = event.text.as_ref().filter(|t| !t.chars().all(char::is_control)) else {
-                    return false;
-                };
-                if !self.start_ui.page.model().is_some_and(|m| m.search.show) {
-                    return false;
-                }
-                // Typing on the page starts the search, with this key as its first character.
-                self.start_ui.page.set_focus(&mut self.ui, Focus::Query);
-                let (_, events) = self.ui.handle(UiInput::Text(text.to_string()));
-                self.handle_ui_events(events);
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// Tab out of the search field moves on to the next control.
-    pub(super) fn start_field_tab(&mut self, event: &winit::event::KeyEvent) -> bool {
         if !self.start_shown()
             || !event.state.is_pressed()
-            || self.ui.focused() != Some(self.start_ui.page.query_field())
+            || self.start_ui.editor.is_some()
+            || self.kit.ui_ref().focused().is_some()
+            || self.ui.focused().is_some()
         {
             return false;
         }
-        match input::key(event) {
-            Some(Key::Named(name)) if name == "Tab" => {
-                let shift = self.modifiers.shift;
-                self.start_ui.page.move_focus(&mut self.ui, !shift);
-                true
+        let Some(model) = &self.start_ui.model else { return false };
+        if !model.search.show {
+            return false;
+        }
+        let tab = input::key(event) == Some(Key::Named("Tab".into()));
+        let typed = matches!(input::key(event), Some(Key::Char(_)))
+            && !self.modifiers.ctrl
+            && !self.modifiers.alt
+            && !self.modifiers.logo
+            && event.text.as_ref().is_some_and(|t| !t.chars().all(char::is_control));
+        if !tab && !typed {
+            return false;
+        }
+        self.kit.set_focus(Some(KitUi::<ScreenMsg>::key_for(start_page::SEARCH)));
+        if typed && let Some(chord) = crate::input::chord(event, self.modifiers) {
+            self.kit.key(chord, true, event.text.as_deref());
+        }
+        self.idle_redraw_at = None;
+        true
+    }
+
+    /// Arrow keys move the keyboard between the tiles (a key no kit widget used). Returns
+    /// whether it did.
+    pub(super) fn start_kit_key(&mut self, chord: &axion_config::Chord) -> bool {
+        if !self.start_shown() || chord.modifiers != Default::default() {
+            return false;
+        }
+        let axion_config::Key::Named(name) = &chord.key else { return false };
+        if name == "Escape" {
+            if self.start_escape() {
+                return true;
             }
-            _ => false,
+            // Esc in the search field takes the keyboard from the page.
+            let ui = self.kit.ui_ref();
+            let in_page =
+                ui.focused().and_then(|k| ui.key_path(k)).is_some_and(|p| p.starts_with(start_page::ROOT));
+            if in_page {
+                self.kit.set_focus(None);
+            }
+            return in_page;
+        }
+        let (dx, dy): (i64, i64) = match name.as_str() {
+            "Left" => (-1, 0),
+            "Right" => (1, 0),
+            "Up" => (0, -1),
+            "Down" => (0, 1),
+            _ => return false,
+        };
+        let Some(focused) = self.kit.ui_ref().focused() else { return false };
+        let Some(path) = self.kit.ui_ref().key_path(focused) else { return false };
+        let Some(index) = tile_of(&path) else { return false };
+        let Some(model) = &self.start_ui.model else { return false };
+        let t = &self.config.controls.start_page;
+        let width = self.kit_rect_of(start_page::SITES).w.max(t.face);
+        let layout = start_page::SitesLayout::new(model, t, width);
+        let sites = model.sites.sites.len() as i64;
+        let next = (index as i64 + dx + dy * layout.columns as i64).clamp(0, (sites - 1).max(0)) as usize;
+        if next == index {
+            return true;
+        }
+        self.start_ui.page = next / layout.per_page.max(1);
+        let row = (next % layout.per_page.max(1)) / layout.columns.max(1);
+        let path = format!("{}/grid/row-{row}/tile-{next}/face", start_page::SITES);
+        self.kit_focus_after_build = Some(path);
+        self.kit.invalidate();
+        true
+    }
+
+    /// Capture aid `start-hover-thumb:N`: the pointer rests on background thumbnail N.
+    fn start_hover_aid(&mut self) {
+        let Some(n) = self.start_ui.hover_aid else { return };
+        let suffix = format!("/thumb-{n}");
+        let ui = self.kit.ui_ref();
+        let Some(rect) = ui
+            .key_paths()
+            .into_iter()
+            .find(|p| p.starts_with(start_page::PANEL) && p.ends_with(&suffix))
+            .and_then(|p| ui.rect_of(KitUi::<ScreenMsg>::key_for(&p)))
+        else {
+            self.kit.invalidate();
+            return;
+        };
+        let p = Vec2::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        if self.kit.ui_ref().pointer() != Some([p.x, p.y]) {
+            self.kit.pointer_moved(p, true);
         }
     }
 
-    /// Capture aids (`--open=…`): `start-panel`, `start-edit`, `start-engine`, `start-seed:N`
-    /// (N visited sites in the throwaway profile) and `start-do:NAME`.
+    /// Capture aids (`--open=…`): `start-panel`, `start-edit`, `start-engine`, `start-focus`,
+    /// `start-page-next`, `start-seed:N` (N visited sites in the throwaway profile),
+    /// `start-hover-thumb:N`, `start-do:NAME`, and `home-time:HH` / `home-time:YYYY-MM-DDTHH`
+    /// (the clock and greeting at that time).
     pub(super) fn start_aid(&mut self, aid: &str) -> bool {
         tracing::info!(aid, shown = self.start_shown(), "start page aid");
         match aid {
-            "start-panel" => {
-                if self.start_shown() {
-                    self.start_ui.page.open_panel(&mut self.ui, &self.config);
-                }
+            "start-panel" => self.start_ui.panel = true,
+            "start-edit" => self.start_message(StartMsg::AddSite),
+            "start-engine" => self.start_message(StartMsg::Engine),
+            "start-focus" => self.kit.set_focus(Some(KitUi::<ScreenMsg>::key_for(start_page::SEARCH))),
+            "start-page-next" => self.start_ui.page += 1,
+            time if time.starts_with("home-time:") => {
+                self.start_ui.time_override = parse_time_override(&time["home-time:".len()..]);
+                self.start_ui.time = None;
             }
-            "start-edit" => self.start_action(StartAction::AddSite),
-            "start-engine" => self.start_action(StartAction::Engine),
-            "start-focus" => {
-                self.start_ui.page.move_focus(&mut self.ui, true);
-            }
-            "start-page-next" => {
-                let next = self.start_ui.page.current_page() + 1;
-                self.start_ui.page.set_page(&mut self.ui, next);
+            hover if hover.starts_with("start-hover-thumb:") => {
+                self.start_ui.panel = true;
+                self.start_ui.hover_aid = hover["start-hover-thumb:".len()..].parse().ok();
             }
             seed if seed.starts_with("start-seed:") && std::env::var_os("AXION_PROFILE_DIR").is_some() => {
                 let n = seed["start-seed:".len()..].parse::<usize>().unwrap_or(0);
@@ -740,23 +985,23 @@ impl Browser {
                 }
                 self.start_ui.stale = true;
             }
-            "start-pin-first" => self.start_action(StartAction::TilePin(0)),
+            "start-pin-first" => self.start_message(StartMsg::Pin(0)),
             // `start-do:KIND:N` runs a page action as a click on it would (hover buttons and
-            // panel controls have no real click aid): pin, edit, remove, dot, tile.
+            // popover controls have no real click aid): pin, edit, remove, dot, tile.
             act if act.starts_with("start-do:") => {
                 let mut parts = act["start-do:".len()..].split(':');
                 let (kind, n) = (
                     parts.next().unwrap_or(""),
                     parts.next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0),
                 );
-                let action = match kind {
-                    "pin" => StartAction::TilePin(n),
-                    "edit" => StartAction::TileEdit(n),
-                    "remove" => StartAction::TileRemove(n),
-                    "dot" => StartAction::Dot(n),
-                    "tile" => StartAction::Tile(n),
-                    "restore" => StartAction::Restore,
-                    "save" => StartAction::EditorSave,
+                let msg = match kind {
+                    "pin" => StartMsg::Pin(n),
+                    "edit" => StartMsg::Edit(n),
+                    "remove" => StartMsg::Remove(n),
+                    "dot" => StartMsg::Page(n),
+                    "tile" => StartMsg::Open(n, false),
+                    "restore" => StartMsg::Restore,
+                    "save" => StartMsg::EditorSave,
                     "widget" => {
                         let on = parts.next() == Some("1");
                         let widget = match n {
@@ -766,19 +1011,27 @@ impl Browser {
                             3 => HomeWidget::TopSites,
                             _ => HomeWidget::Stats,
                         };
-                        StartAction::Widget(widget, on)
+                        StartMsg::Widget(widget, on)
                     }
-                    "dim" => StartAction::Look { dim: Some(n as f32 / 10.0), blur: None },
-                    "blur" => StartAction::Look { dim: None, blur: Some(n as f32) },
+                    "dim" => StartMsg::Dim(n as f32 / 10.0),
+                    "blur" => StartMsg::Blur(n as f32),
                     _ => return false,
                 };
-                self.start_action(action);
+                self.start_message(msg);
             }
-            "start-clock-off" => self.start_action(StartAction::Widget(HomeWidget::Clock, false)),
+            "start-clock-off" => self.start_message(StartMsg::Widget(HomeWidget::Clock, false)),
             _ => return false,
         }
+        self.kit.invalidate();
         true
     }
+}
+
+/// The site index of a tile's face path (`…/tile-N/face`).
+fn tile_of(path: &str) -> Option<usize> {
+    let rest = path.strip_prefix(start_page::SITES)?;
+    let face = rest.strip_suffix("/face")?;
+    face.rsplit('/').next()?.strip_prefix("tile-")?.parse().ok()
 }
 
 #[cfg(test)]
@@ -791,5 +1044,23 @@ mod tests {
         assert!(wants_html("axion://home/?a=2&html=1"));
         assert!(!wants_html("axion://home/"));
         assert!(!wants_html("axion://home/?panel=1"));
+    }
+
+    #[test]
+    fn time_override_aid() {
+        assert_eq!(parse_time_override("7"), Some(TimeOverride { hour: 7, date: None }));
+        assert_eq!(
+            parse_time_override("2026-12-24T18"),
+            Some(TimeOverride { hour: 18, date: Some((2026, 12, 24)) })
+        );
+        assert_eq!(parse_time_override("25"), None);
+        assert_eq!(parse_time_override("2026-13-01T10"), None);
+    }
+
+    #[test]
+    fn tile_paths() {
+        assert_eq!(tile_of("start/main/sites/grid/row-1/tile-7/face"), Some(7));
+        assert_eq!(tile_of("start/main/sites/grid/row-0/add/face"), None);
+        assert_eq!(tile_of("start/main/search"), None);
     }
 }

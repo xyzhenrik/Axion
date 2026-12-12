@@ -46,6 +46,10 @@ pub fn pane() -> Pane {
                     switch(tr_mark("Greeting"), bind!(home.show_greeting))
                         .help(tr_mark("“Good morning” with your name."))
                         .words("hello greeting begrüßung"),
+                    switch(tr_mark("Varied greetings"), bind!(home.greeting_variety))
+                        .help(tr_mark("By weekday, the first visit of the day and holidays."))
+                        .words("greeting variety weekday holiday abwechslung")
+                        .when(|c, _| c.home.show_greeting),
                 ],
             ),
             section(

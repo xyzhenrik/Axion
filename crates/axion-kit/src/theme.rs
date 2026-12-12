@@ -38,6 +38,8 @@ pub enum TextRole {
     Caption2,
     /// The browser chrome (address field, tabs, sidebar rows): `theme.text.chrome`.
     Chrome,
+    /// The start page's clock: `theme.text.clock`.
+    Clock,
 }
 
 /// Named colours of the current scheme.
@@ -187,6 +189,7 @@ impl KitTheme {
             TextRole::Caption1 => t.caption1,
             TextRole::Caption2 => t.caption2,
             TextRole::Chrome => t.chrome,
+            TextRole::Clock => t.clock,
         };
         if self.text_scale != 1.0 {
             let ratio = style.leading / style.size.max(f32::EPSILON);

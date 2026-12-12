@@ -38,7 +38,7 @@ const MEASURE_CACHE_LIMIT: usize = 8192;
 const WRAP_SLACK: f32 = 0.01;
 
 /// All roles, in [`TextRole`] order.
-const ROLES: [TextRole; 12] = [
+const ROLES: [TextRole; 13] = [
     TextRole::LargeTitle,
     TextRole::Title1,
     TextRole::Title2,
@@ -51,6 +51,7 @@ const ROLES: [TextRole; 12] = [
     TextRole::Caption1,
     TextRole::Caption2,
     TextRole::Chrome,
+    TextRole::Clock,
 ];
 
 /// What a shaped buffer depends on. Lengths in pt (bits of the f32).
@@ -93,7 +94,7 @@ pub struct PlacedText {
 pub struct TextEngine {
     fonts: FontSystem,
     family: String,
-    styles: [TextStyle; 12],
+    styles: [TextStyle; ROLES.len()],
     tracking: Vec<[f32; 2]>,
     body_extra: f32,
     min_size: f32,
@@ -148,7 +149,7 @@ impl TextEngine {
         let mut engine = Self {
             fonts,
             family,
-            styles: [TextStyle::default(); 12],
+            styles: [TextStyle::default(); ROLES.len()],
             tracking: defaults.tracking.clone(),
             body_extra: defaults.body_extra_tracking,
             min_size: defaults.min_size,
@@ -171,6 +172,7 @@ impl TextEngine {
                 TextRole::Caption1 => t.caption1,
                 TextRole::Caption2 => t.caption2,
                 TextRole::Chrome => t.chrome,
+                TextRole::Clock => t.clock,
             }
         });
         engine

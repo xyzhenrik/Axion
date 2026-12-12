@@ -17,6 +17,7 @@
 //! serve nothing but listed files from that directory.
 
 mod backgrounds;
+mod greeting;
 mod model;
 
 use std::path::{Path, PathBuf};
@@ -31,9 +32,10 @@ use serde_json::{Value, json};
 
 pub use backgrounds::{Arrived, Image, Kind, Textures};
 use backgrounds::{LEGACY_FILE, Library, Thumbnails, valid_name};
+pub use greeting::{GreetingFacts, choose as choose_greeting};
 pub use model::{
     BackgroundEntry, BackgroundFacts, StartModel, clock_text, columns_for, format_bytes, format_count,
-    format_seconds, greeting_for_hour, monogram, monogram_color, page_count,
+    format_seconds, monogram, monogram_color, page_count,
 };
 
 use crate::downloads::{Choose, choose_portal, spawn};
