@@ -255,7 +255,18 @@ impl Browser {
     /// Runs the chosen row of the registry's menu on the target it was opened for.
     pub(super) fn context_command(&mut self, verb: Verb) {
         let Some(target) = self.menu_target.take() else { return };
+        match (&target, verb) {
+            (
+                MenuTarget::Toolbar(ToolbarButton::NewTab) | MenuTarget::TabBar | MenuTarget::PrivateSet,
+                Verb::NewPrivateTab,
+            ) => {
+                return self.run(Action::NewPrivateTab);
+            }
+            (MenuTarget::TabBar, Verb::NewTab) => return self.run(Action::NewTab),
+            _ => {}
+        }
         match target {
+            MenuTarget::TabBar | MenuTarget::PrivateSet => {}
             MenuTarget::Sidebar(entry) => self.sidebar_command(entry, verb),
             MenuTarget::Row { list, index, url } => self.row_command(list, index, &url, verb),
             MenuTarget::Toolbar(button) => self.toolbar_command(Some(button), verb),

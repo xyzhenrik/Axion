@@ -8,7 +8,7 @@ use axion_i18n::{tr, tr_mark};
 /// actions with the same [`shortcut_group`] share one section.
 pub(crate) fn shortcut_actions() -> Vec<KeyAction> {
     use KeyAction::*;
-    let mut actions = vec![NewTab, CloseTab, ReopenClosedTab, NextTab, PreviousTab];
+    let mut actions = vec![NewTab, NewPrivateTab, CloseTab, ReopenClosedTab, NextTab, PreviousTab];
     actions.extend((1..=8).map(SelectTab));
     actions.extend([
         SelectLastTab,
@@ -83,8 +83,8 @@ pub(crate) fn shortcut_group(action: KeyAction) -> &'static str {
 pub(crate) fn shortcut_source_group(action: KeyAction) -> &'static str {
     use KeyAction::*;
     match action {
-        NewTab | CloseTab | ReopenClosedTab | SearchTabs | NextTab | PreviousTab | PinTab | TabOverview
-        | SelectTab(_) | SelectLastTab => tr_mark("Tabs"),
+        NewTab | NewPrivateTab | CloseTab | ReopenClosedTab | SearchTabs | NextTab | PreviousTab | PinTab
+        | TabOverview | SelectTab(_) | SelectLastTab => tr_mark("Tabs"),
         FocusAddressBar | Back | Forward | Reload | HardReload | Stop | GoHome => tr_mark("Navigation"),
         Find | FindNext | FindPrevious | ZoomIn | ZoomOut | ZoomReset | ToggleReader | TranslatePage
         | Paste | PastePlainText | Print | Screenshot | MediaMenu => tr_mark("Page"),
@@ -121,6 +121,7 @@ fn shortcut_source_name(action: KeyAction) -> &'static str {
     use KeyAction::*;
     match action {
         NewTab => tr_mark("New tab"),
+        NewPrivateTab => tr_mark("New private tab"),
         NewWindow => tr_mark("New window"),
         NewPrivateWindow => tr_mark("New private window"),
         CloseTab => tr_mark("Close tab"),

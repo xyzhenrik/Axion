@@ -1,7 +1,7 @@
 //! The tab groups popover, from the tab group capsule in the toolbar (Safari's tab group
 //! button): the tab sets (the tabs outside every group and each group, the shown one
 //! checked, its icon in its colour, its tab count at the right), then "New Tab Group", "New Tab Group with This Tab",
-//! "New Window" and "New Private Window".
+//! "New Window", "New Private Window" and "New Private Tab".
 
 use axion_config::Action as KeyAction;
 use axion_i18n::{tr, tr_n};
@@ -42,6 +42,7 @@ pub(crate) enum Action {
     New(bool),
     NewWindow,
     NewPrivateWindow,
+    NewPrivateTab,
 }
 
 pub(super) fn state(b: &Browser) -> State {
@@ -106,6 +107,7 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, s: &State) {
                 false,
                 send(Action::NewPrivateWindow),
             );
+            row(ui, "new-private-tab", None, tr("New Private Tab"), None, false, send(Action::NewPrivateTab));
         });
     })
     .width(WIDTH)
@@ -157,6 +159,7 @@ impl Browser {
             }
             Action::NewWindow => self.run(KeyAction::NewWindow),
             Action::NewPrivateWindow => self.run(KeyAction::NewPrivateWindow),
+            Action::NewPrivateTab => self.run(KeyAction::NewPrivateTab),
         }
     }
 }

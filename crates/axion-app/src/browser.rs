@@ -1763,7 +1763,7 @@ impl Browser {
         let view = self.active_view();
         if self.is_locked() && !allowed_while_locked(action) {
             // A new tab in locked private browsing asks for the password first.
-            if action == Action::NewTab {
+            if matches!(action, Action::NewTab | Action::NewPrivateTab) {
                 self.show_unlock_alert();
             }
             return;
@@ -1793,6 +1793,7 @@ impl Browser {
                 }
                 self.edit_address();
             }
+            Action::NewPrivateTab => self.new_private_tab(),
             Action::NewWindow => {
                 self.open_new_window(&[], None);
             }
@@ -6825,6 +6826,16 @@ impl Browser {
             && self.chrome.kit_slot(&self.ui, crate::chrome::KitSlot::Toolbar).is_some_and(|s| s.contains(p))
         {
             self.open_registry_menu(crate::context_registry::Target::ToolbarBar, p);
+            return;
+        }
+        // A right click on the tab bar's free space: New Tab, New Private Tab.
+        if pressed
+            && button == winit::event::MouseButton::Right
+            && !self.is_locked()
+            && self.config.layout.tab_bar == axion_config::TabBarStyle::Separate
+            && self.chrome.kit_slot(&self.ui, crate::chrome::KitSlot::TabBar).is_some_and(|s| s.contains(p))
+        {
+            self.open_registry_menu(crate::context_registry::Target::TabBar, p);
             return;
         }
         // Free toolbar space: a drag moves the window, a double click maximizes it, a right

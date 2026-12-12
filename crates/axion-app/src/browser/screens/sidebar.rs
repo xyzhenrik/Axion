@@ -73,6 +73,8 @@ pub(crate) enum Msg {
     TabMenu(ViewId, Frame),
     /// A right click on a set's row: `None` "N Tabs", else a group's.
     SetMenu(Option<u32>, Frame),
+    /// A right click on the Private row (at the pointer): its menu.
+    PrivateMenu([f32; 2]),
     NewGroup,
     /// One of the Saved rows, the account row: what the old chrome's button did.
     Entry(ChromeAction),
@@ -460,6 +462,9 @@ fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
                 let r = set_row(ui, ("private", 0), spec, width);
                 if r.clicked() {
                     ui.send(ScreenMsg::Sidebar(Msg::TogglePrivate));
+                }
+                if let Some(p) = r.context_click() {
+                    ui.send(ScreenMsg::Sidebar(Msg::PrivateMenu(p)));
                 }
                 if s.private_expanded {
                     tabs(ui, &s.private_tabs);
@@ -1061,6 +1066,21 @@ pub(crate) fn register_images(b: &mut Browser) -> bool {
 }
 
 impl Browser {
+    /// New Private Tab: the homepage in a new tab of the window's private set (created with the
+    /// tab), shown and selected. In a private window it is an ordinary new tab.
+    pub(crate) fn new_private_tab(&mut self) {
+        if self.private_locked() {
+            self.show_unlock_alert();
+            return;
+        }
+        let home = self.config.general.effective_homepage().to_owned();
+        self.open_private_tab(&home);
+        if let Some(view) = self.group(true).all().last().map(|t| t.view) {
+            self.sidebar_message(Msg::SelectPrivateTab(view));
+            self.edit_address();
+        }
+    }
+
     pub(super) fn sidebar_message(&mut self, msg: Msg) {
         match msg {
             Msg::ShowSet(set) => self.show_tab_set(set),
@@ -1087,6 +1107,12 @@ impl Browser {
                 }
             }
             Msg::TabMenu(view, anchor) => self.open_sidebar_tab_menu(view, anchor),
+            Msg::PrivateMenu(p) => {
+                self.open_registry_menu(
+                    crate::context_registry::Target::PrivateSet,
+                    glam::Vec2::new(p[0], p[1]),
+                );
+            }
             Msg::SetMenu(None, anchor) => self.open_group_menu(false, anchor),
             Msg::SetMenu(Some(id), anchor) => self.open_tab_group_menu_at(id, anchor, true),
             Msg::NewGroup => self.open_group_sheet(crate::group_sheet::GroupSheetPurpose::New(None)),
