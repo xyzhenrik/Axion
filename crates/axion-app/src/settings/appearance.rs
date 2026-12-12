@@ -7,7 +7,7 @@
 use axion_config::{Color, Config, ControlsSide, GlassStyle, Hues, ThemeMode, TintMode, WindowDecorations};
 use axion_i18n::{tr, tr_mark};
 use axion_kit::controls::picker::{Hue, Picture, Swatch};
-use axion_kit::{Align, ColorRole, Corner, Icon, Ink, IntoKey, Justify, NodeId, PaintOp, TextRole, Ui, rgba};
+use axion_kit::{Align, ColorRole, Corner, Icon, Ink, IntoKey, Justify, Level, NodeId, PaintOp, TextRole, Ui, rgba};
 use axion_ui::taffy::{Dimension, LengthPercentageAuto, Position};
 
 use super::Msg;
@@ -293,7 +293,7 @@ fn preview(ui: &mut Ui<Msg>, tokens: &axion_config::SettingsWindow) {
         .height(h)
         .corner(Corner::Radius(tokens.glass_preview_radius))
         .clip()
-        .fill(ColorRole::ContentBackground)
+        .fill(ColorRole::WindowBackground)
         .children(|ui| {
             for (i, (hue, x, y, d)) in BLOBS.into_iter().enumerate() {
                 let node = place(ui, ("blob", i as u64), [x * h, y * h, d * h, d * h], Corner::Circle);
@@ -303,11 +303,12 @@ fn preview(ui: &mut Ui<Msg>, tokens: &axion_config::SettingsWindow) {
             let bar = place(ui, "bar", [inset, inset, w - 2.0 * inset, h - 2.0 * inset], Corner::Square);
             ui.with_parent(bar, |ui| {
                 ui.row("toolbar", |ui| {
-                    ui.toolbar_button("share", Icon::Share);
+                    // One glass level over the panel, so the glass sees the colour under it.
+                    ui.toolbar_button("share", Icon::Share).glass(Level::FLOATING);
                     ui.spacer();
                     ui.glass_container("tools", |ui| {
-                        ui.toolbar_button("more", Icon::More);
-                        ui.toolbar_button("search", Icon::Search).label(tr("Search"));
+                        ui.toolbar_button("more", Icon::More).glass(Level::FLOATING);
+                        ui.toolbar_button("search", Icon::Search).label(tr("Search")).glass(Level::FLOATING);
                     });
                 })
                 .fill_width();

@@ -24,7 +24,7 @@ use axion_config::{Action as KeyAction, Color, Config};
 use axion_engine::PermissionKind;
 use axion_i18n::{tr, tr_fmt};
 use axion_kit::controls::picker::Swatch;
-use axion_kit::{Align, ColorRole, Icon, Ink, Justify, Level, PaintOp, TextRole, Ui};
+use axion_kit::{Align, ColorRole, Corner, Icon, Ink, Justify, Level, PaintOp, TextRole, Ui};
 use axion_ui::taffy::{FlexDirection, LengthPercentageAuto, Position};
 use glam::Vec2;
 use zeroize::Zeroizing;
@@ -1178,16 +1178,18 @@ fn header(
         if ramp > 0.0 {
             let frost = ui
                 .element("frost")
+                // Round like the panel's corner it reaches into (glass is not clipped).
+                .corner(Corner::Radius(tokens.radius))
                 .glass(Level::FLOATING)
                 .flat_fill(background)
                 .opacity(ramp * tokens.header_blur_max)
                 .node();
+            // In the flow (as wide as the header) but taking no room: the bar lies on it.
+            let tall = height + tokens.header_fade;
             let style = ui.style_mut(frost);
-            style.position = Position::Absolute;
-            style.inset.left = LengthPercentageAuto::length(0.0);
-            style.inset.right = LengthPercentageAuto::length(0.0);
-            style.inset.top = LengthPercentageAuto::length(0.0);
-            style.size.height = axion_ui::taffy::Dimension::length(height);
+            style.size.height = axion_ui::taffy::Dimension::length(tall);
+            style.flex_shrink = 0.0;
+            style.margin.bottom = LengthPercentageAuto::length(-tall);
         }
         let bar = ui
             .row("bar", |ui| {
@@ -1238,7 +1240,10 @@ fn header(
             }
         }
     })
-    .shrink(0.0);
+    .shrink(0.0)
+    // Over the glass of the frost (one level over the panel, so it sees the content): the
+    // veil and the title are drawn after it.
+    .layer(Level::FLOATING);
 }
 
 #[cfg(test)]
@@ -1440,6 +1445,11 @@ mod tests {
         let moved = rect(&ui, "/form/startup/box");
         assert!(moved.y < first.y - 100.0, "the content scrolled: {first:?} -> {moved:?}");
         assert_eq!(rect(&ui, "/stack/header/bar"), header, "the header stays");
+        // Scrolled: the frost is there, inside the panel.
+        let frost = rect(&ui, "/stack/header/frost");
+        let panel = ui.rect_of(Ui::<Msg>::key_for(PANEL)).expect("panel");
+        let bar = rect(&ui, "/stack/header/bar");
+        assert!(frost.x >= panel.x && frost.x + frost.w <= panel.x + panel.w + 0.5, "{frost:?} in {panel:?} bar {bar:?}");
         assert_eq!(rect(&ui, "/header/bar/nav/pill/back"), back, "and so does Back");
         // The header is drawn over the content: later in the tree than the scroll view.
         let paths = ui.key_paths();

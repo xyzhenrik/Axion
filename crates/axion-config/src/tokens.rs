@@ -1211,7 +1211,7 @@ tokens! {
         /// to these at `header_blur_ramp` pt of scrolling, so the content never shows sharp
         /// behind the title.
         header_blur_max: f32 = 1.0,
-        header_veil_max: f32 = 0.72,
+        header_veil_max: f32 = 0.9,
         header_blur_ramp: f32 = 40.0,
         /// The back/forward pill beside the title: its height (the close button's size).
         nav_size: f32 = 30.0,
