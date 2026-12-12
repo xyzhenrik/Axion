@@ -208,14 +208,17 @@ pub struct FadeToken {
 tokens! {
     /// When tooltips appear.
     TooltipTiming {
-        /// Wait before the first tooltip.
-        delay: f32 = 0.8,
-        /// Wait while moving on to a neighbouring item.
+        /// Wait before a tooltip, for every tooltip (buttons, tabs, the sidebar, page elements):
+        /// the pointer must rest this long (seconds). Page tooltips never skip it.
+        delay: f32 = 0.6,
+        /// Wait while moving on to a neighbouring toolbar button (not for page tooltips).
         repeat_delay: f32 = 0.0,
         /// After a tooltip hid, the next one counts as "moving between items" (`repeat_delay`)
         /// for this many seconds.
         warm_window: f32 = 0.5,
         fade: f32 = 0.12,
+        /// A page tooltip restarts its wait when the pointer moves further than this (pt).
+        page_move_slop: f32 = 4.0,
     }
 }
 

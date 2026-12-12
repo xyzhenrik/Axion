@@ -8397,7 +8397,8 @@ impl Browser {
         self.poll_updates();
         let blocked = self.tooltips_blocked();
         let window = self.logical_size();
-        self.tooltip.update(&mut self.ui, &self.config, &self.keymap, window, blocked, dt);
+        let pointer = self.pointer;
+        self.tooltip.update(&mut self.ui, &self.config, &self.keymap, window, pointer, blocked, dt);
         let (active, pointer) = (self.active_view(), self.pointer);
         // The find bar and the address suggestions do not take the pointer from the page.
         let link_blocked = blocked && !self.find.is_open() && !self.suggestions.is_visible();
@@ -8594,6 +8595,10 @@ impl Browser {
             if let Some(at) = self.kit.wake_at() {
                 // A kit timer (tooltip delay, long press) is due before the next idle check.
                 next = next.min(at.max(now));
+            }
+            if let Some(wait) = self.tooltip.wake_in(self.config.motion.tooltip.delay) {
+                // A page tooltip's wait or fade runs.
+                next = next.min(now + Duration::from_secs_f32(wait.min(0.05)));
             }
             if let Some(at) = self.player.hide_at(&self.config) {
                 // The fullscreen player's controls hide then (a paused page sends no frames).
