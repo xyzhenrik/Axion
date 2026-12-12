@@ -194,7 +194,8 @@ fn zone_list(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>, zone: ToolbarZone) {
             if ui.button("pill").label(pill).enabled(toolbar.can_toggle_pill(i)).clicked() {
                 edit = Some(Edit::Pill(i));
             }
-            let up = ui.button("up").icon(Icon::ChevronUp).borderless().enabled(i > 0);
+            let first = i == 0;
+            let up = ui.button("up").icon(Icon::ChevronUp).borderless().enabled(!first);
             if up.tooltip(tr("Move Left")).clicked() {
                 edit = Some(Edit::Move(i, true));
             }
