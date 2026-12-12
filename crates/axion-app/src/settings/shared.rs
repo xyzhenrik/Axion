@@ -1,26 +1,13 @@
-//! Pieces of the old (`axion-ui`) Settings sheet that other screens still use: the avatar, the
-//! segmented control, and the names and groups of the keyboard shortcuts (Settings › Keyboard,
+//! Pieces of the old (`axion-ui`) Settings sheet that other screens still use: the avatar and
+//! the names and groups of the keyboard shortcuts (Settings › Keyboard,
 //! the command palette and the shortcuts page list them).
 
 use axion_config::{Action as KeyAction, Color};
 use axion_i18n::{tr, tr_mark};
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, Paint, TextStyle, Ui, Widget};
+use axion_ui::{Background, CAPSULE, Paint, TextStyle, Ui, Widget};
 
 use crate::home::Image;
-
-fn row(gap: f32) -> Style {
-    Style {
-        flex_direction: FlexDirection::Row,
-        align_items: AlignItems::CENTER,
-        gap: Size { width: length(gap), height: length(0.0) },
-        ..Default::default()
-    }
-}
-
-fn padding(h: f32, v: f32) -> Rect<LengthPercentage> {
-    Rect { left: length(h), right: length(h), top: length(v), bottom: length(v) }
-}
 
 /// A round avatar: the account's picture (clipped to a circle) or, without one, its initials
 /// on its colour.
@@ -70,50 +57,6 @@ fn picture_fill(ui: &mut Ui, circle: NodeId, picture: &Image, side: f32) -> Node
     ui.set_image(node, Some(picture.clone()));
     node
 }
-
-/// A segmented control: options as capsules, the current one filled.
-pub fn segmented(ui: &mut Ui, parent: NodeId, options: &[(&str, ActionId)], current: Option<usize>) {
-    let style = Style {
-        size: Size { width: auto(), height: length(SEGMENTED_HEIGHT) },
-        // Squeezed, the segments' labels end in an ellipsis instead of running out of the pill.
-        min_size: Size { width: length(0.0), height: auto() },
-        // Gives way after the row's label, which wraps instead.
-        flex_shrink: 0.25,
-        padding: padding(SEGMENTED_INSET, SEGMENTED_INSET),
-        ..row(2.0)
-    };
-    let background = Background::Fill(Paint::Label, 0.07);
-    // With a selection, the segmented control of the tab overview carries the pill (a tap
-    // reports the segment's action); without one the segments are plain.
-    let widget = match current {
-        Some(i) => Widget::segmented(i),
-        None => Widget::container(),
-    };
-    let group = ui.add(parent, widget.with_background(background).with_radius(CAPSULE), style);
-    for (i, (label, action)) in options.iter().enumerate() {
-        let segment = ui.add(
-            group,
-            Widget::container().with_action(*action).with_radius(CAPSULE),
-            Style {
-                size: Size { width: auto(), height: length(SEGMENTED_HEIGHT - 2.0 * SEGMENTED_INSET) },
-                min_size: Size { width: length(0.0), height: auto() },
-                padding: padding(14.0, 0.0),
-                ..row(0.0)
-            },
-        );
-        let style = if Some(i) == current { TextStyle::BodyEmphasis } else { TextStyle::Body };
-        ui.add_label(
-            segment,
-            label,
-            style,
-            Style { min_size: Size { width: length(0.0), height: auto() }, ..Default::default() },
-        );
-    }
-}
-
-/// Height of a settings segmented control and the gap between its edge and the pill.
-const SEGMENTED_HEIGHT: f32 = 36.0;
-const SEGMENTED_INSET: f32 = 3.0;
 
 /// Every action in the order Settings › Keyboard and the shortcuts page list them; consecutive
 /// actions with the same [`shortcut_group`] share one section.

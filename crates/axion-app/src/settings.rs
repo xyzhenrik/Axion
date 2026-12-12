@@ -68,7 +68,7 @@ pub use performance::{capped_rate, dns_prefs, energy_saver_active, on_battery, r
 pub use prefs::PrefsRequest;
 pub use schema::PaneId;
 pub use search_engines::keyword_url;
-pub use shared::{avatar, segmented};
+pub use shared::avatar;
 pub(crate) use shared::{shortcut_actions, shortcut_group, shortcut_name};
 pub use site_settings::{
     CONTENT_PREFIX, SHIELDS_KEY, SiteKind, SiteRow, SiteSources, ZOOM_KEY, build_rows, choice_value, origins,

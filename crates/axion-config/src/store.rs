@@ -73,6 +73,8 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("layout", "profile_name_max_width"),
     ("tabs", "close_animation"),
     ("home", "live_wallpapers_ignore_reduce_motion"),
+    // The start page's cards are kit glass now (its face follows the wallpaper).
+    ("home", "light_card_opacity"),
     ("media", "now_playing_marquee"),
     ("media", "now_playing_marquee_speed"),
     ("appearance", "accent_tint"),

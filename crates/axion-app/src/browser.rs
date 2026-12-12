@@ -1054,7 +1054,7 @@ impl Browser {
         ]))));
         let playlist = crate::playlist::Playlist::new(&profile);
         let playlist_ui = playlist::PlaylistUi::build(device.clone(), queue.clone());
-        let start_ui = start::StartUi::build(&mut ui, &config, device.clone(), queue.clone());
+        let start_ui = start::StartUi::build(device.clone(), queue.clone());
         let add_account = AddAccountSheet::default();
         let group_sheet = GroupSheet::default();
         let dialogs = dialogs::DialogsUi::build(https_state.clone(), options.waker.clone());
@@ -4140,7 +4140,6 @@ impl Browser {
                 event if self.onboarding.is_open() && self.onboarding.wants(&event) => {
                     self.onboarding_event(event);
                 }
-                event if self.start_event(&event) => {}
                 event if self.passwords.wants(&event) => {
                     let outcome = self.passwords.event(&mut self.ui, &self.config, event);
                     self.passwords_outcome(outcome);
@@ -6221,6 +6220,10 @@ impl Browser {
                     MouseScrollDelta::PixelDelta(p) => Vec2::new(p.x as f32, p.y as f32) / self.scale(),
                 };
                 let ended = phase == winit::event::TouchPhase::Ended;
+                if !ended && self.pointer.is_some_and(|p| self.start_wheel(p, kit_delta)) {
+                    // The start page's top sites flipped a page.
+                    return Ok(true);
+                }
                 if self.kit_scroll((!ended).then_some(kit_delta)) {
                     return Ok(true);
                 }
@@ -6248,8 +6251,6 @@ impl Browser {
                     }
                 } else if self.pointer.is_some_and(|p| self.ext_popup_wheel(p, delta)) {
                     // The extension popup scrolled.
-                } else if self.pointer.is_some_and(|p| self.start_wheel(p, delta)) {
-                    // The start page's top sites flipped a page.
                 } else if self.playlist_open()
                     && self.pointer.is_some_and(|p| self.playlist_ui.rect.contains(p))
                 {
@@ -6635,12 +6636,6 @@ impl Browser {
         {
             return;
         }
-        if pressed && self.start_press(p) {
-            return;
-        }
-        if pressed && button == winit::event::MouseButton::Middle && self.start_middle_click(p) {
-            return;
-        }
         // A left button-up always reaches the UI: a slider/button held in the fullscreen player
         // is let go wherever the pointer is.
         let left_up = button == winit::event::MouseButton::Left && !pressed;
@@ -6886,7 +6881,7 @@ impl Browser {
             return false;
         }
 
-        if self.start_field_tab(event) || self.start_key(event) {
+        if self.start_key(event) {
             return false;
         }
         if self.ui.focused().is_some() {
@@ -7156,7 +7151,8 @@ impl Browser {
                         self.pointer_moved(Vec2::new(x, y));
                     }
                 }
-                aid if aid.starts_with("start-") && self.start_aid(aid) => {}
+                aid if (aid.starts_with("start-") || aid.starts_with("home-time:"))
+                    && self.start_aid(aid) => {}
                 "back" => self.run(Action::Back),
                 "overview-open" => self.open_overview(),
                 // Capture aids: the page menu with its zoom submenu open, a zoom step in it,
@@ -7418,8 +7414,8 @@ impl Browser {
                         self.playlist_command(crate::playlist::Command::Download(id));
                     }
                 }
-                // Capture aid: what the start page's path field sends ("home-background:PATH"),
-                // and picking a background in its gear panel ("home-select:N", 0: none).
+                // Capture aids: adding a background from a path ("home-background:PATH", as the
+                // HTML start page sends it) and picking one ("home-select:N", 0: none).
                 path if path.starts_with("home-background:") => {
                     let message = serde_json::json!({ "type": "backgroundPath", "path": &path["home-background:".len()..] });
                     if let Some(view) = self.active_view() {
@@ -8238,7 +8234,7 @@ impl Browser {
         // The native start page stands in for its tab's (hidden) web view.
         // Its view stays hidden while the page is covered too, and then has nothing to draw: its
         // last frame belongs to the page the tab came from.
-        let native = (self.start_ui.page.is_open() && !self.is_locked())
+        let native = (self.start_ui.open && !self.is_locked())
             || self.display_view().is_some_and(|v| self.start_view_hidden(v));
         if let Some(view) = self.display_view().filter(|_| !native) {
             self.engine.request_frame(view);
@@ -8263,8 +8259,8 @@ impl Browser {
         });
         let s = self.scale();
         let page = self.page_rect();
-        let wallpaper = self.start_wallpaper_layers();
-        let wallpaper_view = wallpaper.as_ref().map(|w| w.0.clone());
+        let backdrop = self.start_backdrop();
+        let wallpaper_view = backdrop.as_ref().and_then(|(_, w)| w.as_ref()).map(|w| w.0.clone());
         self.adapt_appearance(page_view.as_ref().or(wallpaper_view.as_ref()));
         let page_px = Rect { origin: page.origin * s, size: page.size * s };
 
@@ -8311,15 +8307,17 @@ impl Browser {
             page.radius = radius;
             layers.push(Layer::Image(page));
         }
-        // The native start page's wallpaper lies under its plane: the
-        // picture covers the page card, then the dim.
-        if native && let Some((view, size, dim)) = &wallpaper {
+        // The start page's ground and wallpaper lie under its kit widgets (their glass refracts
+        // them): the ground fills the page card, the picture covers it, then the dim.
+        if native && let Some((ground, _)) = &backdrop {
             let radius = self.chrome.page_corner_radius(&self.config) * s;
-            let ground = theme.color(Paint::Ground);
             layers.push(Layer::Content(axion_compositor::Content {
-                quads: vec![axion_compositor::Quad::fill(page_px, radius, ground)],
+                quads: vec![axion_compositor::Quad::fill(page_px, radius, *ground)],
                 ..Default::default()
             }));
+        }
+        if native && let Some((_, Some((view, size, dim)))) = &backdrop {
+            let radius = self.chrome.page_corner_radius(&self.config) * s;
             let mut image = ImageDraw::new(view, page_px);
             let uv =
                 axion_kit::controls::picture::cover_uv([size.0 as f32, size.1 as f32], page_px.size.into());

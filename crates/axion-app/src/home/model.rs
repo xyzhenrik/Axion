@@ -1,6 +1,6 @@
 //! What the start page shows, as plain data: the model both front ends (the HTML page's JSON and
-//! the native page) are built from, plus the pure helpers the native page needs (greeting,
-//! clock text, Shields number formats, paging).
+//! the native page) are built from, plus the pure helpers the native page needs (clock
+//! text, Shields number formats, paging).
 
 use axion_config::{ClockFormat, Color, Config};
 use axion_store::site_host;
@@ -97,6 +97,8 @@ pub struct StartModel {
     pub clock_24h: bool,
     pub clock_format: ClockFormat,
     pub greeting_show: bool,
+    /// `home.greeting_variety`.
+    pub greeting_variety: bool,
     /// The first word of the account's name.
     pub greeting_name: String,
     pub search: SearchModel,
@@ -172,6 +174,7 @@ impl StartModel {
             clock_24h,
             clock_format: home.clock_format,
             greeting_show: home.show_greeting && !private,
+            greeting_variety: home.greeting_variety,
             greeting_name: account_name.split_whitespace().next().unwrap_or_default().to_owned(),
             search: SearchModel {
                 show: home.show_search,
@@ -209,22 +212,6 @@ impl StartModel {
 }
 
 // ---- clock and greeting ----
-
-/// "Good morning" (5-12 h), "Good afternoon" (12-18 h) or "Good evening", with the name when
-/// there is one.
-pub fn greeting_for_hour(hour: u32, name: &str) -> String {
-    use axion_i18n::{tr, tr_fmt};
-    let named = !name.is_empty();
-    if (5..12).contains(&hour) {
-        if named { tr_fmt!("Good morning, {name}", name = name) } else { tr("Good morning").to_owned() }
-    } else if (12..18).contains(&hour) {
-        if named { tr_fmt!("Good afternoon, {name}", name = name) } else { tr("Good afternoon").to_owned() }
-    } else if named {
-        tr_fmt!("Good evening, {name}", name = name)
-    } else {
-        tr("Good evening").to_owned()
-    }
-}
 
 /// The clock's digits for `hour:minute`, and the AM/PM mark in 12-hour mode.
 pub fn clock_text(hour: u32, minute: u32, h24: bool) -> (String, Option<&'static str>) {
@@ -352,16 +339,6 @@ pub fn monogram(host: &str) -> String {
 mod tests {
     use super::*;
     use axion_store::Store;
-
-    #[test]
-    fn greeting_follows_the_hour() {
-        assert_eq!(greeting_for_hour(4, ""), "Good evening");
-        assert_eq!(greeting_for_hour(5, ""), "Good morning");
-        assert_eq!(greeting_for_hour(11, "Ada"), "Good morning, Ada");
-        assert_eq!(greeting_for_hour(12, ""), "Good afternoon");
-        assert_eq!(greeting_for_hour(17, ""), "Good afternoon");
-        assert_eq!(greeting_for_hour(18, "Ada"), "Good evening, Ada");
-    }
 
     #[test]
     fn clock_text_in_both_formats() {

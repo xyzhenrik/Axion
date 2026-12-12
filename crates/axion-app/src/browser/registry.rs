@@ -27,10 +27,6 @@ impl Browser {
         if self.overview.is_open() {
             return None;
         }
-        // A tile of the native start page.
-        if let Some(target) = self.start_tile_target(p) {
-            return Some(target);
-        }
         // The media player: the video behind its controls while it is fullscreen.
         let fullscreen_video = self.player.mode() == PlayerMode::Fullscreen
             && self.player.is_shown()

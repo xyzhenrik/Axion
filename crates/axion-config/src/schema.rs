@@ -417,6 +417,10 @@ pub struct Home {
     pub clock_format: ClockFormat,
     /// "Good morning, <account name>" under the clock.
     pub show_greeting: bool,
+    /// The greeting varies beyond the time of day: weekdays and weekends, the first visit of
+    /// the day, very early and very late hours, New Year and Christmas. Off: only "Good
+    /// morning / afternoon / evening / night". It stays the same within an hour.
+    pub greeting_variety: bool,
     pub show_search: bool,
     /// Most visited sites (and pinned ones) as tiles.
     pub show_top_sites: bool,
@@ -449,10 +453,6 @@ pub struct Home {
     pub live_wallpapers: bool,
     /// Darkens the background image for legibility (0–1).
     pub background_dim: f32,
-    /// In the light scheme the start page's cards (search field, tiles, Shields numbers, the
-    /// gear) over a background image are this opaque white: the image's colour shows through
-    /// them (a red wallpaper tints them red) and their text is dark (0–1).
-    pub light_card_opacity: f32,
     /// Blurs the background image (CSS px).
     pub background_blur: f32,
     /// An open start page refreshes its Shields numbers at most this often.
@@ -507,6 +507,7 @@ impl Default for Home {
             show_clock: true,
             clock_format: ClockFormat::Auto,
             show_greeting: true,
+            greeting_variety: true,
             show_search: true,
             show_top_sites: true,
             top_sites_count: 5,
@@ -521,7 +522,6 @@ impl Default for Home {
             max_background_mb: 200,
             live_wallpapers: true,
             background_dim: 0.2,
-            light_card_opacity: 0.6,
             background_blur: 0.0,
             stats_refresh_seconds: 2.0,
             top_sites_refresh_seconds: 30.0,

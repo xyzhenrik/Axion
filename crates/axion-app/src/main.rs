@@ -93,7 +93,6 @@ mod settings;
 mod shields;
 mod shutdown;
 mod stall;
-mod start_page;
 mod start_wallpaper;
 mod suggest_worker;
 mod suggestions;

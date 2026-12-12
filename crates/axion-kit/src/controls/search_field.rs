@@ -29,6 +29,9 @@ pub struct SearchField<'a, M> {
     placeholder: Option<(u32, u32)>,
     size: ControlSize,
     toolbar: bool,
+    /// A glass capsule of this height without the hover shine (`glass_capsule`).
+    glass: Option<f32>,
+    magnifier: bool,
     on_submit: Option<M>,
     on_change: Option<M>,
 }
@@ -52,6 +55,8 @@ impl<M> Ui<M> {
             placeholder: None,
             size: ControlSize::Medium,
             toolbar: false,
+            glass: None,
+            magnifier: true,
             on_submit: None,
             on_change: None,
         };
@@ -79,6 +84,20 @@ impl<M> Builder<'_, M, SearchField<'_, M>> {
         self
     }
 
+    /// A chrome glass capsule `height` pt tall that shows its rim and no hover shine (a long
+    /// field over a picture, like the start page's).
+    pub fn glass_capsule(mut self, height: f32) -> Self {
+        self.widget_mut().glass = Some(height);
+        self
+    }
+
+    /// No magnifier: the app puts a control of its own at the start (added with
+    /// `.children(..)`, before the text).
+    pub fn no_magnifier(mut self) -> Self {
+        self.widget_mut().magnifier = false;
+        self
+    }
+
     /// Pushes `msg` when Return is pressed in the field.
     pub fn on_submit(mut self, msg: M) -> Self {
         self.widget_mut().on_submit = Some(msg);
@@ -96,8 +115,11 @@ impl<M> Widget<M> for SearchField<'_, M> {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
         let tokens = ui.theme().theme.controls.text_field.clone();
         let search = tokens.search.clone();
-        let height =
-            if self.toolbar { ui.theme().layout.capsule_height } else { field_metrics(ui, self.size).0 };
+        let height = match self.glass {
+            Some(height) => height,
+            None if self.toolbar => ui.theme().layout.capsule_height,
+            None => field_metrics(ui, self.size).0,
+        };
         let style = ui.style_mut(node);
         style.flex_direction = FlexDirection::Row;
         style.align_items = AlignItems::CENTER;
@@ -110,7 +132,9 @@ impl<M> Widget<M> for SearchField<'_, M> {
         // The magnifier and the clear button sit as far from the ends as the cap is round.
         let inset = search.padding_x.max(0.5 * (height - search.clear_size));
         editor::padding_x(ui, node, inset, inset);
-        if self.toolbar {
+        if self.glass.is_some() {
+            ui.node_mut(node).glass = Some(GlassSpec::new(1));
+        } else if self.toolbar {
             let n = ui.node_mut(node);
             n.glass = Some(GlassSpec::new(1));
             let look = interaction(ui, node);
@@ -120,7 +144,11 @@ impl<M> Widget<M> for SearchField<'_, M> {
         }
 
         let icon_size = search.icon_size;
+        let magnifier = self.magnifier;
         ui.with_parent(node, |ui| {
+            if !magnifier {
+                return;
+            }
             let n = ui.add_node(&"magnifier");
             let s = ui.style_mut(n);
             s.size =
