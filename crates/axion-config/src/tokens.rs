@@ -370,6 +370,8 @@ tokens! {
         /// The round remove badge at an item's top left, and how far it sticks out past it.
         badge_size: f32 = 18.0,
         badge_offset: f32 = 5.0,
+        /// The minus glyph's share of the badge.
+        badge_glyph_share: f32 = 0.6,
         /// A flexible space's width while editing (it shows as a placeholder, not stretched).
         flexible_space_width: f32 = 64.0,
         /// The room at a capsule's ends (pt) where a drop lands beside it, not in it.

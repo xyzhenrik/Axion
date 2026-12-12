@@ -14,8 +14,8 @@ use axion_kit::controls::picker::Hue;
 use axion_kit::{Align, ColorRole, Corner, Icon, Response, TextRole, Ui};
 use axion_ui::taffy::LengthPercentageAuto;
 
-use super::{Msg, Outcome};
 use super::schema::{Ctx, Pane, PaneId, bind, button, custom, section, switch};
+use super::{Msg, Outcome};
 use crate::toolbar_items::{self, Group};
 
 /// Words search finds the pane's rows by.

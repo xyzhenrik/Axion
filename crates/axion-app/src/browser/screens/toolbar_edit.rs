@@ -39,8 +39,8 @@ use axion_config::{
 };
 use axion_i18n::{tr, tr_fmt};
 use axion_kit::{
-    Align, ColorRole, Corner, Icon, Ink, Level, MotionToken, PaintOp, Response, Sense, TextAlign, TextRole, Ui,
-    Weight,
+    Align, ColorRole, Corner, Icon, Ink, Level, MotionToken, PaintOp, Response, Sense, TextAlign, TextRole,
+    Ui, Weight,
 };
 use taffy::{Dimension, LengthPercentageAuto, Position};
 
@@ -243,7 +243,13 @@ impl EditMode {
 /// The slot of `item` after an edit: the one nearest to `near` (spaces repeat).
 fn slot_near(toolbar: &Toolbar, item: ToolbarItem, near: Option<usize>) -> Option<usize> {
     let near = near.unwrap_or(0);
-    toolbar.slots().iter().enumerate().filter(|(_, s)| s.item == item).map(|(i, _)| i).min_by_key(|i| i.abs_diff(near))
+    toolbar
+        .slots()
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.item == item)
+        .map(|(i, _)| i)
+        .min_by_key(|i| i.abs_diff(near))
 }
 
 // ---- geometry ----
@@ -266,10 +272,16 @@ pub(crate) struct Metrics {
 impl Metrics {
     pub(crate) fn of(s: &State, t: &Tokens) -> Self {
         let m = &s.metrics;
-        let lead =
-            if s.lights && !m.lights_right { m.lights_lead + m.lights_width + m.lights_margin } else { m.inset };
-        let trail =
-            if s.lights && m.lights_right { m.lights_margin + m.lights_width + m.lights_trail } else { m.inset };
+        let lead = if s.lights && !m.lights_right {
+            m.lights_lead + m.lights_width + m.lights_margin
+        } else {
+            m.inset
+        };
+        let trail = if s.lights && m.lights_right {
+            m.lights_margin + m.lights_width + m.lights_trail
+        } else {
+            m.inset
+        };
         Self {
             cell: m.cell,
             gap: m.gap,
@@ -342,7 +354,12 @@ pub(crate) struct Geometry {
 
 /// Lays `toolbar` out in a slot `width` wide, with a drop gap `gap.1` wide at `gap.0`. The
 /// zones pack towards the window's edges as outside edit mode; the field is centred between.
-pub(crate) fn geometry(toolbar: &Toolbar, m: &Metrics, width: f32, gap: Option<(DropTarget, f32)>) -> Geometry {
+pub(crate) fn geometry(
+    toolbar: &Toolbar,
+    m: &Metrics,
+    width: f32,
+    gap: Option<(DropTarget, f32)>,
+) -> Geometry {
     let left_slots = toolbar.zone(Zone::Left).iter().map(|e| e.items().len()).sum::<usize>();
     let mut left = zone_units(toolbar, Zone::Left, 0, m, gap);
     let mut right = zone_units(toolbar, Zone::Right, left_slots, m, gap);
@@ -390,7 +407,9 @@ fn zone_units(
     let mut x = 0.0;
     let mut slot = first_slot;
     let gap_before = |i: usize| match gap {
-        Some((DropTarget::Between { zone: z, index }, w)) if z == zone && index.min(entries.len()) == i => Some(w),
+        Some((DropTarget::Between { zone: z, index }, w)) if z == zone && index.min(entries.len()) == i => {
+            Some(w)
+        }
         _ => None,
     };
     for (i, entry) in entries.iter().enumerate() {
@@ -433,7 +452,15 @@ fn zone_units(
         x = cx + m.gap;
     }
     if let Some(w) = gap_before(entries.len()).filter(|_| units.last().is_none_or(|u| u.kind != Kind::Gap)) {
-        units.push(Unit { zone, entry: entries.len(), kind: Kind::Gap, x, w, cells: Vec::new(), target: false });
+        units.push(Unit {
+            zone,
+            entry: entries.len(),
+            kind: Kind::Gap,
+            x,
+            w,
+            cells: Vec::new(),
+            target: false,
+        });
     }
     units
 }
@@ -441,7 +468,13 @@ fn zone_units(
 /// Where a drop at `x` (pt from the slot's left edge; the dragged item's centre) lands in
 /// `geo` (laid out with the gap at `prev`). `joins`: the dragged item may join a capsule (not
 /// a space). See the module docs.
-pub(crate) fn landing_at(geo: &Geometry, x: f32, prev: Option<DropTarget>, joins: bool, t: &Tokens) -> DropTarget {
+pub(crate) fn landing_at(
+    geo: &Geometry,
+    x: f32,
+    prev: Option<DropTarget>,
+    joins: bool,
+    t: &Tokens,
+) -> DropTarget {
     let half = geo.gap / 2.0;
     for u in &geo.units {
         if x < u.x - half || x >= u.x + u.w + half {
@@ -575,7 +608,8 @@ impl DragCtx<'_> {
         let centre = d.pos[0] - grab[0] + w / 2.0;
         let p = d.pos;
         let s = self.slot;
-        let in_tray = self.tray.is_some_and(|t| p[0] >= t.x && p[0] < t.x + t.w && p[1] >= t.y && p[1] < t.y + t.h);
+        let in_tray =
+            self.tray.is_some_and(|t| p[0] >= t.x && p[0] < t.x + t.w && p[1] >= t.y && p[1] < t.y + t.h);
         let in_bar = p[1] >= s.origin.y - self.t.drop_reach
             && p[1] < s.origin.y + s.size.y + self.t.drop_reach
             && p[0] >= s.origin.x
@@ -602,11 +636,7 @@ fn place(ui: &mut Ui<ScreenMsg>, node: axion_kit::NodeId, x: f32, y: f32, w: f32
 
 /// The kit key of a cell: stable per item (spaces by their slot), so a dropped item slides.
 fn cell_key(item: ToolbarItem, real_slot: usize) -> String {
-    if item.is_space() {
-        format!("edit-space-{real_slot}")
-    } else {
-        format!("edit-cell-{}", item.id())
-    }
+    if item.is_space() { format!("edit-space-{real_slot}") } else { format!("edit-cell-{}", item.id()) }
 }
 
 /// The tooltip of an item in edit mode.
@@ -652,9 +682,11 @@ fn edit_cell(
         .tooltip(&cell_tooltip(item))
         .opacity(look.opacity);
     b = if space || w > h { b.capsule() } else { b.circle() };
-    if let Some(level) = look.glass {
-        b = b.glass(level);
-    }
+    b = match look.glass {
+        Some(level) => b.glass(level),
+        // In a capsule: drawn above the capsule's glass (a sibling of it).
+        None => b.layer(Level::CHROME),
+    };
     if let Some(at) = at {
         b = b.at(at).snap_layout();
     }
@@ -700,7 +732,7 @@ fn remove_badge(ui: &mut Ui<ScreenMsg>, item: ToolbarItem, slot: usize, t: &Toke
     let node = b.node();
     place(b.ui(), node, -t.badge_offset, -t.badge_offset, size, size);
     let b = b.children(|ui| {
-        let glyph = 0.6 * size;
+        let glyph = t.badge_glyph_share * size;
         let n = ui.element("minus").width(glyph).height(glyph).shrink(0.0).node();
         let color = ColorRole::OnAccent.into();
         ui.paint(n, PaintOp::Icon { icon: Icon::Minus, weight: Weight::Bold, size: glyph, color });
@@ -801,7 +833,11 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, e: &EditView, window: &Win
             let field = ui
                 .row("edit-field", |ui| {
                     ui.icon(Icon::Search).color(ColorRole::SecondaryLabel);
-                    ui.label(tr("Search or enter website name")).secondary().clip().shrink(1.0).min_width(0.0);
+                    ui.label(tr("Search or enter website name"))
+                        .secondary()
+                        .clip()
+                        .shrink(1.0)
+                        .min_width(0.0);
                 })
                 .capsule()
                 .glass(Level::CHROME)
@@ -825,7 +861,13 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, e: &EditView, window: &Win
             if let Some(d) = drag {
                 let at = [d.pos[0] - d.grab[0], d.pos[1] - d.grab[1]];
                 let opacity = if d.landing == Landing::Remove { t.removing_opacity } else { 1.0 };
-                let look = CellLook { glass: Some(Level::FLOATING), badge: None, selected: false, wiggle: [0.0; 2], opacity };
+                let look = CellLook {
+                    glass: Some(Level::FLOATING),
+                    badge: None,
+                    selected: false,
+                    wiggle: [0.0; 2],
+                    opacity,
+                };
                 match &d.source {
                     Source::Slot(i, item) => {
                         let key = cell_key(*item, *i);
@@ -864,12 +906,20 @@ fn cell_events(msgs: &mut Vec<ScreenMsg>, ctx: &DragCtx<'_>, r: &Response, sourc
 }
 
 /// The tray under the toolbar: the items not on it, grouped, with Reset and Done.
-fn tray(ui: &mut Ui<ScreenMsg>, s: &State, e: &EditView, geo: &Geometry, ctx: &DragCtx<'_>, window: &WindowView) {
+fn tray(
+    ui: &mut Ui<ScreenMsg>,
+    s: &State,
+    e: &EditView,
+    geo: &Geometry,
+    ctx: &DragCtx<'_>,
+    window: &WindowView,
+) {
     let Some(slot) = s.slot else { return };
     let t = ctx.t;
     let popover = ui.theme().theme.controls.popover.clone();
-    let width = (window.size.x - 2.0 * t.tray_margin).min(t.tray_max_width).max(0.0);
-    let x = ((window.size.x - width) / 2.0).max(0.0);
+    // Centred under the toolbar (beside a docked sidebar too), inside the window.
+    let width = (slot.size.x - 2.0 * t.tray_margin).min(t.tray_max_width).max(0.0);
+    let x = (slot.origin.x + (slot.size.x - width) / 2.0).clamp(0.0, (window.size.x - width).max(0.0));
     let y = slot.origin.y + slot.size.y + t.tray_gap;
     let inner = (width - 2.0 * popover.padding).max(t.tile_width);
     let per_row = (((inner + t.tile_gap) / (t.tile_width + t.tile_gap)).floor() as usize).max(1);
@@ -896,7 +946,8 @@ fn tray(ui: &mut Ui<ScreenMsg>, s: &State, e: &EditView, geo: &Geometry, ctx: &D
                 if reset.clicked() {
                     msgs.push(ScreenMsg::ToolbarEdit(Msg::Reset));
                 }
-                let done = ui.button("done").label(tr("Done")).prominent().tooltip(tr("Leave Customize Toolbar"));
+                let done =
+                    ui.button("done").label(tr("Done")).prominent().tooltip(tr("Leave Customize Toolbar"));
                 if done.clicked() {
                     msgs.push(ScreenMsg::ToolbarEdit(Msg::Done));
                 }
@@ -931,7 +982,8 @@ fn tray(ui: &mut Ui<ScreenMsg>, s: &State, e: &EditView, geo: &Geometry, ctx: &D
             // Taller than `tray_max_height`: it scrolls.
             let line = ui.measure_text("Ag", TextRole::Footnote, false, None)[1];
             let cap_h = ui.theme().layout.capsule_height;
-            let tile_h = cap_h + 1.5 * t.tile_gap + line;
+            // Names may take two lines.
+            let tile_h = cap_h + 1.5 * t.tile_gap + 2.0 * line;
             let groups = Group::ALL.iter().filter(|g| e.choices.iter().any(|c| c.group == **g));
             let height: f32 = groups
                 .map(|g| {
@@ -954,7 +1006,10 @@ fn tray(ui: &mut Ui<ScreenMsg>, s: &State, e: &EditView, geo: &Geometry, ctx: &D
     let node = panel.node();
     drop(panel);
     if removing {
-        ui.paint(node, PaintOp::Stroke { color: ColorRole::Accent.into(), width: t.outline_width, inset: 0.0 });
+        ui.paint(
+            node,
+            PaintOp::Stroke { color: ColorRole::Accent.into(), width: t.outline_width, inset: 0.0 },
+        );
     }
     for msg in msgs {
         ui.send(msg);
@@ -962,7 +1017,14 @@ fn tray(ui: &mut Ui<ScreenMsg>, s: &State, e: &EditView, geo: &Geometry, ctx: &D
 }
 
 /// One item of the tray: its glyph on a small capsule, its name under it.
-fn tile(ui: &mut Ui<ScreenMsg>, msgs: &mut Vec<ScreenMsg>, ctx: &DragCtx<'_>, choice: &Choice, selected: bool, i: usize) {
+fn tile(
+    ui: &mut Ui<ScreenMsg>,
+    msgs: &mut Vec<ScreenMsg>,
+    ctx: &DragCtx<'_>,
+    choice: &Choice,
+    selected: bool,
+    i: usize,
+) {
     let t = ctx.t;
     let cap_h = ui.theme().layout.capsule_height;
     let glyph = ui.theme().theme.controls.toolbar.glyph_size;
@@ -981,8 +1043,12 @@ fn tile(ui: &mut Ui<ScreenMsg>, msgs: &mut Vec<ScreenMsg>, ctx: &DragCtx<'_>, ch
                     ui.with_parent(n, |ui| {
                         let g = ui.element("glyph").width(glyph).height(glyph).shrink(0.0).node();
                         let icon = toolbar_items::info(*item).icon;
-                        let color = if item.is_space() { ColorRole::SecondaryLabel } else { ColorRole::Label };
-                        ui.paint(g, PaintOp::Icon { icon, weight: Weight::Regular, size: glyph, color: color.into() });
+                        let color =
+                            if item.is_space() { ColorRole::SecondaryLabel } else { ColorRole::Label };
+                        ui.paint(
+                            g,
+                            PaintOp::Icon { icon, weight: Weight::Regular, size: glyph, color: color.into() },
+                        );
                     });
                 }
             });
@@ -990,8 +1056,7 @@ fn tile(ui: &mut Ui<ScreenMsg>, msgs: &mut Vec<ScreenMsg>, ctx: &DragCtx<'_>, ch
             ui.label(tr(choice.label))
                 .text_role(TextRole::Footnote)
                 .align_text(TextAlign::Center)
-                .width(t.tile_width)
-                .clip();
+                .width(t.tile_width);
         })
         .width(t.tile_width)
         .align(Align::Center)
@@ -999,11 +1064,18 @@ fn tile(ui: &mut Ui<ScreenMsg>, msgs: &mut Vec<ScreenMsg>, ctx: &DragCtx<'_>, ch
         .padding_y(0.5 * t.tile_gap)
         .corner(Corner::Radius(t.tile_gap))
         .sense(Sense::DRAG)
-        .tooltip(&tr_fmt!("{item}: {description} Drag it into the toolbar.", item = tr(choice.label), description = tr(choice.description)));
+        .tooltip(&tr_fmt!(
+            "{item}: {description} Drag it into the toolbar.",
+            item = tr(choice.label),
+            description = tr(choice.description)
+        ));
     let node = b.node();
     let r = b.response();
     if selected {
-        ui.paint(node, PaintOp::Stroke { color: ColorRole::Accent.into(), width: t.outline_width, inset: 0.0 });
+        ui.paint(
+            node,
+            PaintOp::Stroke { color: ColorRole::Accent.into(), width: t.outline_width, inset: 0.0 },
+        );
     }
     // The pointer's place on the glyph capsule (centred in the tile).
     let origin = [r.rect.x + (r.rect.w - w) / 2.0, r.rect.y + 0.5 * t.tile_gap];
@@ -1122,7 +1194,10 @@ impl Browser {
     /// The edit mode as the toolbar's view shows it.
     pub(crate) fn toolbar_edit_view(&self) -> Option<EditView> {
         let mode = self.toolbar_edit.as_ref()?;
-        let default = Toolbar { always_show_downloads: self.config.toolbar.always_show_downloads, ..Toolbar::default() };
+        let default = Toolbar {
+            always_show_downloads: self.config.toolbar.always_show_downloads,
+            ..Toolbar::default()
+        };
         Some(EditView {
             mode: mode.clone(),
             choices: toolbar_items::choices(&self.config.toolbar),
@@ -1137,7 +1212,15 @@ mod tests {
     use ToolbarItem as I;
 
     fn metrics() -> Metrics {
-        Metrics { cell: 36.0, gap: 8.0, lead: 8.0, trail: 8.0, address_max: 600.0, address_min: 200.0, flex: 64.0 }
+        Metrics {
+            cell: 36.0,
+            gap: 8.0,
+            lead: 8.0,
+            trail: 8.0,
+            address_max: 600.0,
+            address_min: 200.0,
+            flex: 64.0,
+        }
     }
 
     fn tokens() -> Tokens {
@@ -1197,7 +1280,10 @@ mod tests {
         assert_eq!(at(90.0), DropTarget::Between { zone: Zone::Left, index: 1 });
         assert_eq!(at(122.0), DropTarget::Between { zone: Zone::Left, index: 2 });
         // A space never joins: halves.
-        assert_eq!(landing_at(&g, 104.0, None, false, &t), DropTarget::Between { zone: Zone::Left, index: 1 });
+        assert_eq!(
+            landing_at(&g, 104.0, None, false, &t),
+            DropTarget::Between { zone: Zone::Left, index: 1 }
+        );
         assert_eq!(landing_at(&g, 50.0, None, false, &t), DropTarget::Between { zone: Zone::Left, index: 1 });
     }
 
@@ -1254,7 +1340,12 @@ mod tests {
         assert_eq!(settled_landing(&g, 146.0, Some(here), true, &t), here, "within the hysteresis");
         assert_eq!(settled_landing(&g, 149.0, Some(here), true, &t), join, "past it");
         // A join target capsule shows the gap cell inside it, outlined.
-        let g = geometry(&toolbar(), &m, 1200.0, Some((DropTarget::Into { zone: Zone::Left, entry: 0, at: 1 }, 36.0)));
+        let g = geometry(
+            &toolbar(),
+            &m,
+            1200.0,
+            Some((DropTarget::Into { zone: Zone::Left, entry: 0, at: 1 }, 36.0)),
+        );
         let nav = unit(&g, Zone::Left, 0);
         assert!(nav.target && nav.w == 108.0 && nav.cells[1].item.is_none(), "{nav:?}");
     }
@@ -1266,7 +1357,12 @@ mod tests {
         let mut mode = EditMode::default();
         let mut t = toolbar();
         let target = DropTarget::Between { zone: Zone::Right, index: 0 };
-        let drag = Drag { source: Source::Slot(2, I::Home), pos: [600.0, 20.0], grab: [10.0, 10.0], landing: Landing::Toolbar(target) };
+        let drag = Drag {
+            source: Source::Slot(2, I::Home),
+            pos: [600.0, 20.0],
+            grab: [10.0, 10.0],
+            landing: Landing::Toolbar(target),
+        };
         assert!(!mode.dragged(&mut t, drag.clone(), false));
         assert_eq!(t, toolbar(), "nothing changes while dragging");
         assert!(mode.drag.is_some());
@@ -1304,7 +1400,12 @@ mod tests {
         let mut mode = EditMode::default();
         let mut t = toolbar();
         let into = DropTarget::Into { zone: Zone::Right, entry: 1, at: 1 };
-        let drag = Drag { source: Source::Tray(ToolbarEntry::Item(I::Print)), pos: [0.0; 2], grab: [0.0; 2], landing: Landing::Toolbar(into) };
+        let drag = Drag {
+            source: Source::Tray(ToolbarEntry::Item(I::Print)),
+            pos: [0.0; 2],
+            grab: [0.0; 2],
+            landing: Landing::Toolbar(into),
+        };
         assert!(mode.dragged(&mut t, drag, true));
         assert_eq!(t.right[1], ToolbarEntry::Pill(vec![I::NewTab, I::Print, I::TabOverview]));
         // Return on a tray item: the end of the right zone.
@@ -1334,5 +1435,212 @@ mod tests {
         mode.selected = None;
         assert_eq!(mode.key(&mut t, &tab, &tiles), KeyOutcome::Used);
         assert_eq!(mode.selected, Some(Selection::Slot(0)));
+    }
+
+    // ---- the built view, driven with the pointer ----
+
+    use axion_config::Config;
+    use axion_kit::{FrameInfo, InputEvent, KitTheme, PointerButton};
+
+    /// The browser's side in small: edit mode and the toolbar, fed the view's messages.
+    struct Harness {
+        ui: Ui<ScreenMsg>,
+        mode: EditMode,
+        toolbar: Toolbar,
+        time: f32,
+        width: f32,
+        reduce_motion: bool,
+    }
+
+    impl Harness {
+        fn new(width: f32, reduce_motion: bool) -> Self {
+            let mut config = Config::default();
+            config.preferences.accessibility.reduce_motion = reduce_motion;
+            let ui = Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Light));
+            Self {
+                ui,
+                mode: EditMode::default(),
+                toolbar: Toolbar::default(),
+                time: 0.0,
+                width,
+                reduce_motion,
+            }
+        }
+
+        fn state(&self) -> State {
+            let config = Config::default();
+            let l = &config.layout;
+            State {
+                slot: Some(Frame::new(0.0, 0.0, self.width, l.bar_height)),
+                metrics: toolbar::Metrics {
+                    gap: l.capsule_gap,
+                    inset: l.margin,
+                    cell: l.toolbar_cell_width,
+                    address_max: l.address_max_width,
+                    address_min: l.address_min_width,
+                    capsule_height: l.capsule_height,
+                    ..toolbar::Metrics::default()
+                },
+                items: self.toolbar.clone(),
+                edit: Some(EditView {
+                    mode: self.mode.clone(),
+                    choices: toolbar_items::choices(&self.toolbar),
+                    is_default: self.toolbar == Toolbar::default(),
+                }),
+                ..State::default()
+            }
+        }
+
+        /// One frame; its messages go where the browser sends them. Returns them.
+        fn frame(&mut self) -> Vec<Msg> {
+            self.time += 1.0 / 60.0;
+            let window = WindowView {
+                size: glam::Vec2::new(self.width, 700.0),
+                fullscreen: false,
+                button_colors: axion_kit::controls::window_buttons::WindowButtonColors::from_config(
+                    &Config::default().window,
+                ),
+            };
+            let s = self.state();
+            let edit = s.edit.clone().expect("editing");
+            let info = FrameInfo { viewport: [self.width, 700.0], scale: 1.0, time: self.time };
+            self.ui.frame(info, |ui| view(ui, &s, &edit, &window));
+            let msgs: Vec<Msg> = self
+                .ui
+                .drain_messages()
+                .filter_map(|m| if let ScreenMsg::ToolbarEdit(m) = m { Some(m) } else { None })
+                .collect();
+            for m in &msgs {
+                match m.clone() {
+                    Msg::Drag(d, released) => {
+                        let _ = self.mode.dragged(&mut self.toolbar, d, released);
+                    }
+                    Msg::Remove(slot) => self.mode.remove(&mut self.toolbar, slot),
+                    Msg::Select(sel) => self.mode.selected = sel,
+                    _ => {}
+                }
+            }
+            msgs
+        }
+
+        fn rect(&self, end: &str) -> axion_kit::Rect {
+            let path = self.ui.key_paths().into_iter().find(|p| p.ends_with(end)).expect(end);
+            self.ui.rect_of(Ui::<ScreenMsg>::key_for(&path)).expect("laid out")
+        }
+
+        fn has(&self, end: &str) -> bool {
+            self.ui.key_paths().iter().any(|p| p.ends_with(end))
+        }
+
+        fn pointer(&mut self, p: [f32; 2]) {
+            self.ui.push_input(InputEvent::PointerMoved(p));
+        }
+
+        fn button(&mut self, pressed: bool) {
+            self.ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed });
+        }
+
+        /// Drags from `from` to `to` in `steps` frames and lets go; returns the last drag shown
+        /// before letting go.
+        fn drag(&mut self, from: [f32; 2], to: [f32; 2], steps: usize) -> Option<Drag> {
+            self.pointer(from);
+            self.frame();
+            self.button(true);
+            self.frame();
+            for k in 1..=steps {
+                let f = k as f32 / steps as f32;
+                self.pointer([from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f]);
+                self.frame();
+            }
+            let shown = self.mode.drag.clone();
+            self.button(false);
+            self.frame();
+            shown
+        }
+    }
+
+    fn centre(r: axion_kit::Rect) -> [f32; 2] {
+        [r.x + r.w / 2.0, r.y + r.h / 2.0]
+    }
+
+    /// The edit mode as built: every configured item with a badge, the field placeholder, the
+    /// tray with the unused items; no "»".
+    #[test]
+    fn the_edit_mode_shows_every_item_badges_and_the_tray() {
+        let mut h = Harness::new(1200.0, false);
+        h.toolbar.right.push(ToolbarEntry::Item(I::Print));
+        h.frame();
+        h.frame();
+        for item in [I::Sidebar, I::TabGroups, I::Back, I::Downloads, I::Extensions, I::Print] {
+            assert!(h.has(&format!("edit-cell-{}/remove", item.id())), "{item:?} and its badge");
+        }
+        assert!(!h.has("overflow"), "no » in edit mode");
+        assert!(h.has("toolbar/content/edit-field"));
+        assert!(h.has("tile-copy_link") && h.has("tile-flexible_space"), "the tray offers what is missing");
+        assert!(!h.has("tile-print"), "but not what is on the toolbar");
+        // Wiggling keeps frames coming; Reduce Motion: still.
+        assert!(h.ui.next_wake().is_some());
+        let mut still = Harness::new(1200.0, true);
+        still.frame();
+        assert!(still.reduce_motion && still.ui.next_wake().is_none());
+        // The badge removes.
+        let badge = h.rect("edit-cell-print/remove");
+        h.pointer(centre(badge));
+        h.frame();
+        h.button(true);
+        h.frame();
+        h.button(false);
+        let msgs = h.frame();
+        assert!(msgs.iter().any(|m| matches!(m, Msg::Remove(_))), "{msgs:?}");
+        assert!(!h.toolbar.contains(I::Print));
+    }
+
+    /// Dragging Home over Share: a gap opens there while dragging (the floating Home at the
+    /// pointer), and letting go moves it; a press on an item without moving only selects it.
+    #[test]
+    fn dragging_an_item_moves_it_with_a_gap_on_the_way() {
+        let mut h = Harness::new(1200.0, false);
+        h.frame();
+        h.frame();
+        let home = centre(h.rect("edit-cell-home"));
+        let share = h.rect("edit-cell-share");
+        // A click selects.
+        h.pointer(home);
+        h.frame();
+        h.button(true);
+        h.frame();
+        h.button(false);
+        h.frame();
+        let home_slot = Toolbar::default().slots().iter().position(|s| s.item == I::Home).expect("home");
+        assert_eq!(h.mode.selected, Some(Selection::Slot(home_slot)));
+        // Over the gap between Extensions and the capsule (just left of Downloads).
+        let downloads = h.rect("edit-cell-downloads");
+        let to = [downloads.x - 0.5 * share.w, home[1]];
+        let shown = h.drag(home, to, 30).expect("a drag was shown");
+        assert!(matches!(shown.landing, Landing::Toolbar(_)), "{shown:?}");
+        assert_eq!(h.toolbar.right[1], ToolbarEntry::Item(I::Home), "{:?}", h.toolbar);
+        assert!(h.mode.drag.is_none());
+    }
+
+    /// A tray item dragged into a capsule joins it; dragged onto the tray, a toolbar item goes.
+    #[test]
+    fn tray_items_join_capsules_and_the_tray_takes_items_away() {
+        let mut h = Harness::new(1200.0, false);
+        h.frame();
+        h.frame();
+        let tile = centre(h.rect("tile-copy_link/face"));
+        let share = centre(h.rect("edit-cell-share"));
+        h.drag(tile, share, 30);
+        let pill = h.toolbar.right.iter().find_map(|e| match e {
+            ToolbarEntry::Pill(items) if items.contains(&I::CopyLink) => Some(items.clone()),
+            _ => None,
+        });
+        assert!(pill.is_some_and(|p| p.contains(&I::Share)), "{:?}", h.toolbar);
+        h.frame();
+        h.frame();
+        let home = centre(h.rect("edit-cell-home"));
+        let tray = centre(h.rect(TRAY));
+        h.drag(home, tray, 30);
+        assert!(!h.toolbar.contains(I::Home), "{:?}", h.toolbar);
     }
 }
