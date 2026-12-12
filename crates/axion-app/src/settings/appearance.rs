@@ -191,7 +191,7 @@ const TINT_FROM_PAGE: Bind<bool> = Bind {
     set: |c, on| {
         c.appearance.tint_from_page = on;
         if on && c.appearance.tint_mode == TintMode::Neutral {
-            c.appearance.tint_mode = TintMode::Extreme;
+            c.appearance.tint_mode = TintMode::Top;
         }
     },
 };

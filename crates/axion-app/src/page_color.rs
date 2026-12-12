@@ -1,6 +1,11 @@
 //! One stable colour per page for the window around it (`appearance.tint_from_page`, Safari's
 //! "colour in tab bar") and for flipping the chrome light or dark (`appearance.adapt_to_page`).
 //!
+//! In `top` mode (`appearance.tint_mode`, the default) the toolbar and tab bar take a muted
+//! colour of the page's top edge: the average of a thin strip measured on the GPU
+//! ([`chrome_tint`] mixes it into the chrome's grey, [`TintFade`] fades between pages and
+//! tabs). Grey, white and black pages leave the chrome neutral.
+//!
 //! In `neutral` mode (`appearance.tint_mode`, the default) the page's colour is never used.
 //! In `extreme` mode the colour is the page's darkest
 //! prominent colour on a dark page and its lightest on a light page, taken from the top region
@@ -160,13 +165,83 @@ impl PageTint {
         let page = self.pages.get(&view)?;
         let theme = theme_color(&page.theme, self.dark);
         match params.mode {
-            TintMode::Neutral => None,
+            // `top` tints the bars, not the window (see `chrome_tint`).
+            TintMode::Neutral | TintMode::Top => None,
             TintMode::Dominant => Some(in_scheme(theme.or(page.measured.map(|m| m.dominant))?, self.dark)),
             TintMode::Extreme => {
                 let theme = theme.filter(|_| params.prefer_theme_color);
                 Some(cap_saturation(theme.or(page.measured.map(|m| m.extreme))?))
             }
         }
+    }
+}
+
+/// Page colours with less chroma than this (max - min of sRGB) count as grey: no tint.
+const GREY_CHROMA: f32 = 0.06;
+/// From this chroma on the page's colour mixes in fully (`tint_strength`).
+const FULL_CHROMA: f32 = 0.22;
+/// The page's hue goes into the chrome at most this saturated (HSL), so it stays a dull tone.
+const TINT_SATURATION: f32 = 0.5;
+/// The page's colour is lightened to at least this (HSL lightness) before it goes into a light
+/// chrome, darkened to at most `TINT_DARK_MAX` for a dark one: the chrome keeps its side.
+const TINT_LIGHT_MIN: f32 = 0.75;
+const TINT_DARK_MAX: f32 = 0.3;
+
+/// The chrome's surface colour (`chrome`, the neutral grey of the scheme, sRGB 0-1) with a
+/// muted version of the page's top colour (`page`) mixed in, `strength` (0-1) of it: the
+/// page's colour desaturated and lightened (light chrome) or darkened (dark chrome) toward the
+/// chrome's side, so light stays light and dark stays dark.
+/// Grey, white and black pages leave the chrome as it is; weakly coloured ones tint it less.
+pub fn chrome_tint(chrome: [f32; 3], page: [f32; 3], strength: f32) -> [f32; 3] {
+    let chroma = page.iter().copied().fold(0.0f32, f32::max) - page.iter().copied().fold(1.0f32, f32::min);
+    let t = ((chroma - GREY_CHROMA) / (FULL_CHROMA - GREY_CHROMA)).clamp(0.0, 1.0);
+    let weight = strength.clamp(0.0, 1.0) * t * t * (3.0 - 2.0 * t);
+    if weight <= 0.0 {
+        return chrome;
+    }
+    let (h, s, l) = to_hsl(page);
+    let light_chrome = lightness(chrome) >= 0.5;
+    let l = if light_chrome { l.max(TINT_LIGHT_MIN) } else { l.min(TINT_DARK_MAX) };
+    let muted = from_hsl(h, s.min(TINT_SATURATION), l);
+    std::array::from_fn(|i| chrome[i] + (muted[i] - chrome[i]) * weight)
+}
+
+/// The bars' colour moving to a new target: a fade of `seconds` (eased) from wherever it is,
+/// so a page or tab change never jumps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TintFade {
+    from: [f32; 3],
+    to: [f32; 3],
+    /// Seconds into the fade.
+    t: f32,
+}
+
+impl TintFade {
+    pub fn new(color: [f32; 3]) -> Self {
+        Self { from: color, to: color, t: 0.0 }
+    }
+
+    /// The colour now, `seconds` being the fade's length.
+    pub fn value(&self, seconds: f32) -> [f32; 3] {
+        let k = if seconds <= 0.0 { 1.0 } else { (self.t / seconds).clamp(0.0, 1.0) };
+        let k = k * k * (3.0 - 2.0 * k);
+        std::array::from_fn(|i| self.from[i] + (self.to[i] - self.from[i]) * k)
+    }
+
+    /// Aims at `target`: a new target starts a fade from the colour shown now.
+    pub fn aim(&mut self, target: [f32; 3], seconds: f32) {
+        let close = self.to.iter().zip(&target).all(|(a, b)| (a - b).abs() < 1.0 / 512.0);
+        if !close {
+            self.from = self.value(seconds);
+            self.to = target;
+            self.t = 0.0;
+        }
+    }
+
+    /// Advances by `dt` seconds; returns whether it is still moving.
+    pub fn step(&mut self, dt: f32, seconds: f32) -> bool {
+        self.t += dt.max(0.0);
+        self.t < seconds && self.from != self.to
     }
 }
 
@@ -403,6 +478,74 @@ mod tests {
         let neon = in_scheme([255, 0, 255], false);
         let (_, s, _) = to_hsl(neon);
         assert!(s <= MAX_SATURATION + 1e-3);
+    }
+
+    const LIGHT_CHROME: [f32; 3] = [0.949, 0.949, 0.969];
+    const DARK_CHROME: [f32; 3] = [0.110, 0.110, 0.118];
+
+    fn close(a: [f32; 3], b: [f32; 3], eps: f32) -> bool {
+        a.iter().zip(&b).all(|(x, y)| (x - y).abs() <= eps)
+    }
+
+    #[test]
+    fn grey_pages_leave_the_chrome_neutral() {
+        for page in [[1.0, 1.0, 1.0], [0.0, 0.0, 0.0], [0.5, 0.5, 0.52], [0.13, 0.13, 0.14]] {
+            for chrome in [LIGHT_CHROME, DARK_CHROME] {
+                assert_eq!(chrome_tint(chrome, page, 0.35), chrome, "{page:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn coloured_pages_tint_the_chrome_a_muted_third() {
+        let red = [0.85, 0.1, 0.1];
+        for chrome in [LIGHT_CHROME, DARK_CHROME] {
+            let tinted = chrome_tint(chrome, red, 0.35);
+            // Reddish, but a dull tone of the chrome: red leads, the chrome keeps its side.
+            assert!(tinted[0] > tinted[1] + 0.03 && tinted[0] > tinted[2], "{tinted:?}");
+            assert!((lightness(tinted) - lightness(chrome)).abs() < 0.12, "{tinted:?}");
+            assert_eq!(lightness(tinted) > 0.5, lightness(chrome) > 0.5);
+            let (_, s, _) = to_hsl(tinted);
+            assert!(s <= TINT_SATURATION, "muted: {s}");
+            // Stronger: more of it; none: the chrome.
+            let more = chrome_tint(chrome, red, 0.7);
+            assert!(more[0] - more[1] > tinted[0] - tinted[1]);
+            assert_eq!(chrome_tint(chrome, red, 0.0), chrome);
+        }
+        // Green stays green.
+        for chrome in [LIGHT_CHROME, DARK_CHROME] {
+            let green = chrome_tint(chrome, [0.1, 0.7, 0.2], 0.35);
+            assert!(green[1] > green[0] && green[1] > green[2], "{green:?}");
+        }
+        // A faint colour tints less than a strong one.
+        let faint = chrome_tint(LIGHT_CHROME, [0.9, 0.82, 0.82], 0.35);
+        let strong = chrome_tint(LIGHT_CHROME, red, 0.35);
+        assert!(faint[0] - faint[1] < strong[0] - strong[1]);
+    }
+
+    #[test]
+    fn the_bar_colour_fades_to_a_new_page() {
+        let fade_s = 0.25;
+        let mut fade = TintFade::new(LIGHT_CHROME);
+        assert!(!fade.step(0.0, fade_s));
+        let red = chrome_tint(LIGHT_CHROME, [0.85, 0.1, 0.1], 0.35);
+        fade.aim(red, fade_s);
+        assert_eq!(fade.value(fade_s), LIGHT_CHROME, "starts where it was");
+        assert!(fade.step(0.125, fade_s));
+        let half = fade.value(fade_s);
+        assert!(close(half, std::array::from_fn(|i| 0.5 * (LIGHT_CHROME[i] + red[i])), 1e-4), "{half:?}");
+        // A new target mid-way fades on from the colour shown, no jump.
+        let green = chrome_tint(LIGHT_CHROME, [0.1, 0.7, 0.2], 0.35);
+        fade.aim(green, fade_s);
+        assert!(close(fade.value(fade_s), half, 1e-5));
+        assert!(!fade.step(0.3, fade_s));
+        assert!(close(fade.value(fade_s), green, 1e-6));
+        // The same target again changes nothing.
+        fade.aim(green, fade_s);
+        assert!(!fade.step(0.0, fade_s));
+        // No fade time: at once.
+        fade.aim(LIGHT_CHROME, 0.0);
+        assert_eq!(fade.value(0.0), LIGHT_CHROME);
     }
 
     #[test]
