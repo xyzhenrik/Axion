@@ -2054,3 +2054,18 @@
 # crates/axion-app/src/doc_pip.rs
 "Back to Tab" = "Zurück zum Tab"
 "Close Picture in Picture" = "Bild-in-Bild schließen"
+
+# crates/axion-app/src/browser/screens/toolbar_edit.rs
+"Customize Toolbar" = "Symbolleiste anpassen"
+"Drag items into the toolbar, or drag them here to remove them." = "Elemente in die Symbolleiste ziehen oder zum Entfernen hierher zurückziehen."
+"Leave Customize Toolbar" = "Anpassen beenden"
+"Put the default toolbar back" = "Die Standard-Symbolleiste wiederherstellen"
+"Remove {item}" = "{item} entfernen"
+"The address field stays in the middle" = "Das Adressfeld bleibt in der Mitte"
+"The window is too narrow for every item. Widen it to see the whole toolbar." = "Das Fenster ist zu schmal für alle Elemente. Zum Anzeigen der ganzen Symbolleiste verbreitern."
+"{item}: drag to move it, or onto the tray to remove it" = "{item}: Zum Verschieben ziehen, zum Entfernen auf die Ablage ziehen"
+"{item}: {description} Drag it into the toolbar." = "{item}: {description} In die Symbolleiste ziehen."
+
+# crates/axion-app/src/settings/toolbar.rs
+"Customize in Toolbar…" = "In der Symbolleiste anpassen…"
+"Edit in the toolbar" = "In der Symbolleiste bearbeiten"

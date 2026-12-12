@@ -29,8 +29,9 @@
 //!   first the tab group capsule loses its name, then items move into the "»" menu one by one,
 //!   nearest to the field first, the left zone before the right one; the sidebar toggle, Back,
 //!   Forward, Shields, Downloads, Tab Overview and spaces stay; the group capsule goes last.
-//! - Right click on an item: its menu with "Hide Button", "Customize Toolbar…" (Settings ›
-//!   Toolbar) and "Settings…".
+//! - Right click on an item: its menu with "Hide Button", "Customize Toolbar…" (the edit mode
+//!   in the toolbar itself, `super::toolbar_edit`) and "Settings…". The "»" menu ends with
+//!   "Customize Toolbar…" too. In edit mode [`view`] hands the whole row to the edit mode.
 //! - Kit keys: an item's cell is [`key`]; a pill is `side` (with the sidebar toggle), `nav`
 //!   (Back or Forward), `actions` (Tab Overview) or `pill-<first cell>`. The pills built last
 //!   are remembered for [`super::popovers::button_paths`] (popover anchors).
@@ -216,6 +217,8 @@ pub(crate) struct State {
     pub loading: bool,
     /// The shown tab is muted (the Mute item shows Unmute).
     pub muted: bool,
+    /// Customize Toolbar: the edit mode (`super::toolbar_edit`).
+    pub edit: Option<super::toolbar_edit::EditView>,
 }
 
 /// The toolbar's geometry (pt), from `[layout]`.
@@ -277,6 +280,7 @@ pub(crate) fn state(b: &Browser) -> State {
         });
     }
     s.can_group = !b.private_mode && tab.is_some_and(|t| !t.pinned);
+    s.edit = if s.bare { None } else { b.toolbar_edit_view() };
     let url = tab.map(|t| t.url.as_str()).unwrap_or_default();
     let home = crate::home::is_home_url(url) || url == "about:blank";
     let favicon_url = match &t.icon_override {
@@ -719,6 +723,12 @@ pub(crate) fn centred(left: f32, right: f32, centre: f32, max: f32, min: f32) ->
 
 pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State, window: &WindowView) {
     let Some(slot) = s.slot else { return };
+    if let Some(edit) = &s.edit {
+        // Customize Toolbar: no popovers point at its buttons.
+        PILLS.with(|p| p.borrow_mut().clear());
+        super::toolbar_edit::view(ui, s, edit, window);
+        return;
+    }
     if let Some(g) = &mut s.group {
         let max = s.metrics.group_name_max;
         g.name_w = ui.measure_text(&g.name, TextRole::Chrome, false, None)[0].ceil().min(max);
@@ -931,6 +941,10 @@ fn overflow_menu(ui: &mut Ui<ScreenMsg>, s: &State, overflow: &Overflow) {
                 m.item(tr(info.label)).menu_icon(info.icon).on_click(msg);
             }
         }
+        m.separator();
+        m.item(tr("Customize Toolbar…"))
+            .menu_icon(Icon::Toolbar)
+            .on_click(ScreenMsg::ToolbarEdit(super::toolbar_edit::Msg::Enter));
     });
 }
 

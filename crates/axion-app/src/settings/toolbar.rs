@@ -1,11 +1,12 @@
-//! Settings › Toolbar: Safari's Customize Toolbar without dragging (UI elements are never
-//! draggable, plan §1.6). On top a preview of the toolbar (not interactive), below it one list
-//! per side of the address field. Each row is one item: move it left or right (↑/↓; past the
+//! Settings › Toolbar: the second way to edit the toolbar, without dragging (the first is the
+//! toolbar's own edit mode, `browser/screens/toolbar_edit.rs`, which "Customize in Toolbar…"
+//! here opens). On top a preview of the toolbar (not interactive), below it one list per side
+//! of the address field. Each row is one item: move it left or right (↑/↓; past the
 //! field it changes sides), put it in a capsule with its neighbour or make it standalone again,
 //! remove it. "Add Item…" opens a popover of every item not on the toolbar (grouped, with glyph
 //! and description; the spaces always), "Reset to Default" puts the default back. Changes apply
 //! at once. The model and its operations are `axion-config/src/toolbar.rs`; the items' looks
-//! `crate::toolbar_items`. The toolbar's right click "Customize Toolbar…" opens this pane.
+//! `crate::toolbar_items`.
 
 use axion_config::{Toolbar, ToolbarEntry, ToolbarItem, ToolbarZone};
 use axion_i18n::{tr, tr_mark};
@@ -13,8 +14,8 @@ use axion_kit::controls::picker::Hue;
 use axion_kit::{Align, ColorRole, Corner, Icon, Response, TextRole, Ui};
 use axion_ui::taffy::LengthPercentageAuto;
 
-use super::Msg;
-use super::schema::{Ctx, Pane, PaneId, bind, custom, section, switch};
+use super::{Msg, Outcome};
+use super::schema::{Ctx, Pane, PaneId, bind, button, custom, section, switch};
 use crate::toolbar_items::{self, Group};
 
 /// Words search finds the pane's rows by.
@@ -30,7 +31,21 @@ pub fn pane() -> Pane {
         Icon::Toolbar,
         Hue::Graphite,
         vec![
-            section("preview", "", vec![custom("toolbar.preview", "", preview).words(WORDS)]).note(tr_mark(
+            section(
+                "preview",
+                "",
+                vec![
+                    custom("toolbar.preview", "", preview).words(WORDS),
+                    button(
+                        "toolbar.customize",
+                        tr_mark("Edit in the toolbar"),
+                        tr_mark("Customize in Toolbar…"),
+                        || Outcome::CustomizeToolbar,
+                    )
+                    .words(WORDS),
+                ],
+            )
+            .note(tr_mark(
                 "The address field stays in the middle. Items that do not fit move into the » menu.",
             )),
             section(

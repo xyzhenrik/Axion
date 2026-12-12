@@ -295,6 +295,8 @@ pub struct Browser {
     /// A tab of the kit tab bar let go (or put back): it stays lifted while it slides into
     /// place (`true`: let go just now, its slide starts with the next frame).
     bar_settling: Option<(ViewId, bool)>,
+    /// Customize Toolbar: the toolbar's edit mode while it is on.
+    toolbar_edit: Option<screens::toolbar_edit::EditMode>,
     /// Closed with the pointer on the tab bar: the tabs keep this width until it leaves
     /// (`tabs.keep_width_while_closing`).
     tab_hold: Option<f32>,
@@ -1120,6 +1122,7 @@ impl Browser {
             sidebar_drag: None,
             bar_drag_out: None,
             bar_settling: None,
+            toolbar_edit: None,
             tab_hold: None,
             kit_images: (u64::MAX, std::collections::HashSet::new()),
             file_icons: Default::default(),
@@ -4991,6 +4994,7 @@ impl Browser {
             }
             Outcome::OpenConfigFile => self.open_config_file(),
             Outcome::ShowWelcomeTour => self.open_onboarding(0),
+            Outcome::CustomizeToolbar => self.enter_toolbar_edit(),
             Outcome::MakeDefaultBrowser => self.make_default_browser(),
             Outcome::CheckForUpdates => {
                 self.updater.check(&self.config, true);
@@ -5813,7 +5817,13 @@ impl Browser {
 
     fn save_config_if_due(&mut self) {
         if self.config_dirty_since.is_some_and(|t| t.elapsed() >= CONFIG_SAVE_DELAY) {
-            self.config_dirty_since = None;
+            self.save_config_now();
+        }
+    }
+
+    /// Writes unsaved settings now (instead of a moment later).
+    pub(crate) fn save_config_now(&mut self) {
+        if self.config_dirty_since.take().is_some() {
             match axion_config::save_config(&self.paths, &self.config) {
                 Ok(()) => self.last_saved_config = std::fs::read_to_string(&self.paths.config).ok(),
                 Err(e) => tracing::error!("saving settings failed: {e}"),
@@ -6800,6 +6810,14 @@ impl Browser {
         if self.settings_capture(event) {
             return false;
         }
+        // Customize Toolbar: Esc, the arrows, Delete, Return and Tab are the edit mode's.
+        if pressed
+            && self.toolbar_editing()
+            && let Some(chord) = input::chord(event, self.modifiers)
+            && self.toolbar_edit_key(&chord)
+        {
+            return false;
+        }
         if self.kit_keyboard(event) {
             return false;
         }
@@ -7373,6 +7391,8 @@ impl Browser {
                 // Capture aid: "go:TEXT" commits TEXT as if typed into the address field + Enter.
                 go if go.starts_with("go:") => self.navigate_from_address(&go["go:".len()..]),
                 "settings" => self.run(Action::OpenSettings),
+                // Capture aid: the toolbar's edit mode (Customize Toolbar).
+                "toolbar-edit" => self.enter_toolbar_edit(),
                 // Capture aids for the updater: Settings › About (and checking), the install
                 // asking for confirmation, and answering it.
                 "about" => self.open_about(false),

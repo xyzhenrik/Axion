@@ -110,7 +110,6 @@ pub enum Category {
     Account,
     General,
     Appearance,
-    Toolbar,
     Tabs,
     Media,
     Reading,
@@ -131,7 +130,6 @@ impl Category {
             Category::Account => PaneId::Account,
             Category::General => PaneId::General,
             Category::Appearance => PaneId::Appearance,
-            Category::Toolbar => PaneId::Toolbar,
             Category::Tabs => PaneId::Tabs,
             Category::Shields | Category::Privacy | Category::Data => PaneId::Privacy,
             Category::Passwords => PaneId::Passwords,
@@ -173,6 +171,8 @@ impl SettingRef {
 pub enum Outcome {
     /// Close Settings and run the first-run introduction.
     ShowWelcomeTour,
+    /// Close Settings and customize the toolbar in place (its edit mode).
+    CustomizeToolbar,
     /// Make Axion the system's default browser.
     MakeDefaultBrowser,
     /// The configuration changed; save and apply it.

@@ -409,7 +409,7 @@ impl Browser {
                 self.settings_outcome(Outcome::Changed);
             }
             (_, Verb::OpenSettings) => self.run(Action::OpenSettings),
-            (_, Verb::CustomiseToolbar) => self.open_settings_page(Category::Toolbar),
+            (_, Verb::CustomiseToolbar) => self.enter_toolbar_edit(),
             _ => {}
         }
     }

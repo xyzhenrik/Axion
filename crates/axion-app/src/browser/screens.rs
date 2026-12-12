@@ -10,6 +10,7 @@
 //!
 //! | Area | File | Package |
 //! |---|---|---|
+//! | toolbar edit mode (Customize Toolbar: draggable items, the tray) | `toolbar_edit.rs` | - |
 //! | toolbar (window buttons, sidebar and tab group menu, back/forward, Shields, the address field and its suggestions, the buttons, the overflow menu; the compact tabs) | `toolbar.rs` | E1 |
 //! | separate tab bar, and the compact bar's tabs (`tab_bar::compact`) | `tab_bar.rs` | E2 |
 //! | sidebar (header, tab sets, Saved, account row; slides with `motion.layout`) | `sidebar.rs` | E3 |
@@ -84,6 +85,7 @@ pub(in crate::browser) mod sidebar;
 pub(crate) mod start_page;
 pub(crate) mod tab_bar;
 pub(crate) mod toolbar;
+pub(crate) mod toolbar_edit;
 #[cfg(test)]
 mod tooltip_lint;
 
@@ -108,6 +110,7 @@ pub(crate) enum Msg {
     Run(Action),
     // An area's own messages (its `Msg` has no variants until the area needs one).
     Toolbar(toolbar::Msg),
+    ToolbarEdit(toolbar_edit::Msg),
     TabBar(tab_bar::Msg),
     Sidebar(sidebar::Msg),
     Popover(popovers::Msg),
@@ -452,6 +455,7 @@ impl Browser {
         match msg {
             Msg::Run(action) => self.run(action),
             Msg::Toolbar(m) => self.toolbar_message(m),
+            Msg::ToolbarEdit(m) => self.toolbar_edit_message(m),
             Msg::TabBar(m) => self.tab_bar_message(m),
             Msg::Sidebar(m) => self.sidebar_message(m),
             Msg::Overview(m) => self.overview_message(m),
