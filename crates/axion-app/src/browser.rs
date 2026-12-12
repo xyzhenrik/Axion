@@ -51,7 +51,7 @@ use crate::menu::{ContextMenus, MenuAction, MenuAnchor, MenuItem, MenuOwner};
 use crate::mpris::{Mpris, MprisCommand, Track};
 use crate::now_playing::{Art, ArtStore, first_web_url};
 use crate::onboarding::Onboarding;
-use crate::page_color::{PageTint, TintFade, TintParams, chrome_tint, lightness};
+use crate::page_color::{BandFade, PageTint, TintParams, band_columns, chrome_tint, lightness};
 use crate::palette::CommandPalette;
 use crate::passwords::{Outcome as PasswordsOutcome, Passwords};
 use crate::passwords_panel::{Outcome as WindowOutcome, PasswordsPanel};
@@ -225,6 +225,52 @@ pub(crate) const LINE_SCROLL: f32 = 100.0;
 
 /// The chrome turns dark on pages whose colour is darker than this.
 const DARK_BELOW: f32 = 0.5;
+
+/// Rows the page's top band is measured in for the bars' tint (the rows next to the bar weigh
+/// more, see `page_color::band_columns`): more samples per column, so small text scrolling
+/// through the band does not flicker the colour.
+const BAND_PROBE_ROWS: u32 = 4;
+
+/// The toolbar's and tab bar's tint from the page's top band (see `Browser::tint_bars`).
+struct BarTint {
+    /// The colours shown (per band column), easing toward the page's.
+    fade: BandFade,
+    /// The page's top band as last measured (per column), on the tab `view`.
+    page: Option<Vec<[f32; 3]>>,
+    view: Option<ViewId>,
+    /// The tab, frame and column count last sent to the probe (measured again when it changes).
+    measured: Option<(ViewId, u64, u32)>,
+    /// The tab a measurement is in flight for.
+    probing: Option<ViewId>,
+    /// When the colours last stepped.
+    stepped: Instant,
+    /// The colours in the texture (sRGB bytes), and the texture (none while all neutral).
+    shown: Vec<[u8; 3]>,
+    texture: Option<wgpu::TextureView>,
+    /// Counts changes of `shown`: the frame skip compares it (the texture keeps its identity).
+    version: u64,
+    /// `shown` changed since the glass last captured beside it; `settled`: it stopped changing.
+    changed: bool,
+    settled: bool,
+}
+
+impl BarTint {
+    fn new() -> Self {
+        Self {
+            fade: BandFade::default(),
+            page: None,
+            view: None,
+            measured: None,
+            probing: None,
+            stepped: Instant::now(),
+            shown: Vec::new(),
+            texture: None,
+            version: 0,
+            changed: false,
+            settled: false,
+        }
+    }
+}
 
 pub struct Options {
     /// Tabs to open; the first one is active. Empty opens the homepage.
@@ -616,14 +662,8 @@ pub struct Browser {
     window_tint: Option<[f32; 4]>,
     /// Each page's own colour (theme colour or measured once per load).
     page_colors: PageTint,
-    /// The toolbar's and tab bar's colour (`appearance.tint_mode = top`): the chrome's grey
-    /// with a muted colour of the page's top edge, fading between pages and tabs.
-    bar_tint: TintFade,
-    /// When the bar colour last stepped, and the tab it was measured on.
-    bar_tint_at: Instant,
-    bar_tint_view: Option<ViewId>,
-    /// Frames still drawn after a tab change so the top-edge measurement (a frame late) lands.
-    bar_tint_frames: u8,
+    /// The toolbar's and tab bar's colours (`appearance.tint_mode = top`; see `tint_bars`).
+    bar_tint: BarTint,
     /// The start page (`axion://home/`).
     home: HomePage,
     /// The Playlist's media view page (`axion://media/`) and its sources.
@@ -1249,19 +1289,7 @@ impl Browser {
             last_frame: Instant::now(),
             window_tint: None,
             page_colors: PageTint::new(dark),
-            bar_tint: TintFade::new(
-                if dark {
-                    config.theme.dark.toolbar_background
-                } else {
-                    config.theme.light.toolbar_background
-                }
-                .to_f32()[..3]
-                    .try_into()
-                    .unwrap_or([0.5; 3]),
-            ),
-            bar_tint_at: Instant::now(),
-            bar_tint_view: None,
-            bar_tint_frames: 0,
+            bar_tint: BarTint::new(),
             home,
             media_service,
             home_thumbnails: false,
@@ -5886,57 +5914,180 @@ impl Browser {
         Duration::from_secs_f32(self.config.appearance.page_color_delay_ms.max(0.0) / 1000.0)
     }
 
-    /// The toolbar and tab bar take a muted colour of the page's top edge (`appearance.tint_mode
-    /// = top`, Safari's "colour in tab bar"): the average of a thin strip at the top of the page
-    /// (`tint_top_strip`), mixed into the chrome's grey (`tint_strength`) and faded in over
-    /// `tint_fade_ms`. Start pages, grey pages, the overview and locked windows stay neutral, and
-    /// private windows only take dark colours (their chrome stays dark). Only the flat bar
-    /// surface takes it: glass never does.
-    fn tint_bars(&mut self, page: Option<&wgpu::TextureView>) {
+    /// The toolbar and tab bar show a soft, muted hint of what lies at the top of the page
+    /// (`appearance.tint_mode = top`, Safari's "colour in tab bar"), like content scrolling
+    /// under a frosted bar: whenever the page's frame changes (a scroll, a new page) its top
+    /// band (`tint_top_strip`) is averaged on the GPU into a row of cells (`tint_band_cells`,
+    /// read back a frame later without a stall), blurred sideways into a gradient, each column
+    /// mixed into the chrome's grey (`tint_strength`) and eased toward (`tint_fade_ms`). A
+    /// static page costs nothing: no probe, no frame. Start pages, grey pages, the overview and
+    /// locked windows stay neutral, and private windows only take dark colours (their chrome
+    /// stays dark). Only the flat bar surface takes it: glass never does (see `bar_tint_layers`).
+    fn tint_bars(&mut self, page: Option<&wgpu::TextureView>, frame: Option<&axion_engine::Frame>) {
         let appearance = &self.config.appearance;
         let dark = self.ui.theme().dark;
         let colors = if dark { &self.config.theme.dark } else { &self.config.theme.light };
         let [r, g, b, _] = colors.toolbar_background.to_f32();
         let grey = [r, g, b];
+        let band = self.chrome.bar_band(&self.ui);
         let on = appearance.tint_from_page
             && appearance.tint_mode == axion_config::TintMode::Top
+            && band.is_some()
             && !self.overview.is_open()
             && !self.is_locked();
-        let (strength, strip) = (appearance.tint_strength, appearance.tint_top_strip.max(1.0));
+        let strength = appearance.tint_strength;
+        let strip = appearance.tint_top_strip.max(1.0);
+        let cols = appearance.tint_band_cells.clamp(2, 64);
         let seconds = appearance.tint_fade_ms.max(0.0) / 1000.0;
         let view = self.active_view().filter(|_| on);
-        let page_h = self.page_rect().size.y.max(1.0);
-        let measured = match (view, page) {
-            (Some(_), Some(page)) => {
-                let region = Rect::new(0.0, 0.0, 1.0, (strip / page_h).min(1.0));
-                self.compositor.probe_color(page, region)
-            }
-            _ => None,
-        };
-        // A new tab: draw a few more frames for its first measurement (it arrives a frame late).
-        if view != self.bar_tint_view {
-            self.bar_tint_view = view;
-            self.bar_tint_frames = 4;
-        }
+        let s = self.scale();
+        let page_rect = self.page_rect();
         let private = self.private_mode || self.private_window;
-        let target = measured
-            .filter(|_| view.is_some())
-            .filter(|c| !private || lightness(*c) < DARK_BELOW)
-            .map_or(grey, |c| chrome_tint(grey, c, strength));
-        self.bar_tint.aim(target, seconds);
+        let t = &mut self.bar_tint;
+        // A finished measurement counts for the tab it was taken on.
+        if let Some((width, cells)) = self.compositor.take_band()
+            && t.probing.take().is_some_and(|v| Some(v) == view)
+        {
+            t.page = Some(band_columns(&cells, width as usize));
+        }
+        if view != t.view {
+            t.view = view;
+            t.page = None;
+            t.measured = None;
+        }
+        // Measure again only when the page's frame changed (scrolling, loading).
+        if let (Some(view), Some(texture), Some(frame)) = (view, page, frame) {
+            let key = (view, frame.serial, cols);
+            if t.measured != Some(key) {
+                let tex =
+                    Vec2::new(frame.texture.width() as f32, frame.texture.height() as f32).max(Vec2::ONE);
+                // Left of the page's scrollbar, down `strip` from the page's top.
+                let width = ((page_rect.size.x * s).min(tex.x) - EDGE_SAMPLE_INSET * s).max(1.0) / tex.x;
+                let height = (strip * s / tex.y).min(1.0);
+                let region = Rect::new(0.0, 0.0, width, height);
+                if self.compositor.probe_band(texture, region, cols, BAND_PROBE_ROWS) {
+                    t.measured = Some(key);
+                    t.probing = Some(view);
+                }
+            }
+        }
+        let target: Vec<[f32; 3]> = match t.page.as_ref().filter(|_| view.is_some()) {
+            Some(columns) => columns
+                .iter()
+                .map(|c| {
+                    if private && lightness(*c) >= DARK_BELOW {
+                        grey
+                    } else {
+                        chrome_tint(grey, *c, strength)
+                    }
+                })
+                .collect(),
+            None => vec![grey; cols as usize],
+        };
+        t.fade.aim(target);
         let now = Instant::now();
-        let dt = now.duration_since(self.bar_tint_at).as_secs_f32().min(0.1);
-        self.bar_tint_at = now;
-        let moving = self.bar_tint.step(dt, seconds);
-        let [r, g, b] = self.bar_tint.value(seconds).map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8);
-        let color = axion_config::Color { r, g, b, a: 255 };
-        if self.chrome.set_bar_tint((color != colors.toolbar_background).then_some(color)) {
+        let dt = now.duration_since(t.stepped).as_secs_f32().min(0.1);
+        t.stepped = now;
+        let moving = t.fade.step(dt, seconds);
+        let bytes: Vec<[u8; 3]> =
+            t.fade.colors().iter().map(|c| c.map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8)).collect();
+        let neutral = [colors.toolbar_background.r, colors.toolbar_background.g, colors.toolbar_background.b];
+        let painted = bytes.iter().any(|c| *c != neutral);
+        if bytes != t.shown {
+            t.texture = if painted { self.compositor.band_texture(&bytes) } else { None };
+            t.shown = bytes;
+            t.version += 1;
+            t.changed = true;
+        } else if t.changed && !moving {
+            // Settled: glass captures what lies beside it once more (see `bar_tint_damage`), in
+            // a frame drawn for it.
+            t.settled = true;
+            t.changed = false;
+            t.version += 1;
+        }
+        if self.chrome.set_bar_painted(painted) {
             self.chrome.sync_bar_backgrounds(&mut self.ui, &self.config);
         }
-        if moving || self.bar_tint_frames > 0 {
-            self.bar_tint_frames = self.bar_tint_frames.saturating_sub(1);
+        let t = &self.bar_tint;
+        // Draw on while gliding, and until the latest page frame is measured and back.
+        let waiting = t
+            .measured
+            .is_some_and(|(v, serial, _)| frame.is_some_and(|f| f.serial != serial) && Some(v) == view)
+            || self.compositor.band_pending();
+        if moving || waiting || t.changed {
             self.request_redraw();
         }
+    }
+
+    /// The bars' tint under the toolbar surface (see `tint_bars`): its gradient stretched over
+    /// the band, then the chrome's grey again under and around glass (`tint_glass_clearance`),
+    /// so glass, which samples what lies under it, never takes on the page's colour.
+    fn bar_tint_layers<'a>(&self, texture: &'a wgpu::TextureView, layers: &mut Vec<Layer<'a>>) {
+        let Some(band) = self.chrome.bar_band(&self.ui) else { return };
+        let s = self.scale();
+        let rect = Rect { origin: band.origin * s, size: band.size * s };
+        let mut image = ImageDraw::new(texture, rect);
+        // Texel centres at the band's ends: a smooth gradient with no flat ends.
+        let n = self.bar_tint.shown.len().max(1) as f32;
+        image.uv = Rect::new(0.5 / n, 0.0, (n - 1.0).max(0.0) / n, 1.0);
+        layers.push(Layer::Image(image));
+        let dark = self.ui.theme().dark;
+        let colors = if dark { &self.config.theme.dark } else { &self.config.theme.light };
+        let grey = colors.toolbar_background.to_f32();
+        let clearance = self.config.appearance.tint_glass_clearance.max(0.0) * s;
+        let mut quads = Vec::new();
+        let band_kit = axion_kit::Rect::new(rect.origin.x, rect.origin.y, rect.size.x, rect.size.y);
+        let list = self.kit.ui_ref().draw_list();
+        for layer in list.layers() {
+            for shape in layer.glass.shapes.iter().filter(|g| g.lensing > 0.0) {
+                let mut r = shape.rect;
+                if !r.intersects(&band_kit) {
+                    continue;
+                }
+                let radius = match shape.kind {
+                    axion_kit::ShapeKind::RoundedRect { radius } => radius,
+                    axion_kit::ShapeKind::Capsule => 0.5 * r.w.min(r.h),
+                    axion_kit::ShapeKind::Circle => {
+                        // Inscribed in the shorter side, centred.
+                        let side = r.w.min(r.h);
+                        r = axion_kit::Rect::new(
+                            r.x + 0.5 * (r.w - side),
+                            r.y + 0.5 * (r.h - side),
+                            side,
+                            side,
+                        );
+                        0.5 * side
+                    }
+                };
+                // Solid grey under the glass (crisp by default; with a clearance it reaches past
+                // the edge and fades out there).
+                if clearance > 0.0 {
+                    let grow = 0.5 * clearance;
+                    let hole = Rect::new(r.x - grow, r.y - grow, r.w + 2.0 * grow, r.h + 2.0 * grow);
+                    quads.push(axion_compositor::Quad::shadow(hole, radius + grow, 0.0, clearance, grey));
+                } else {
+                    quads.push(axion_compositor::Quad::fill(Rect::new(r.x, r.y, r.w, r.h), radius, grey));
+                }
+            }
+        }
+        if !quads.is_empty() {
+            layers.push(Layer::Content(axion_compositor::Content {
+                quads,
+                clip: Some(rect),
+                ..Default::default()
+            }));
+        }
+    }
+
+    /// The bars' tint settled after changing: the toolbar's glass captures its backdrop again
+    /// (while it glides, glass keeps the one it has: only its clearance's outer edge differs).
+    fn bar_tint_damage(&self) -> Option<axion_kit::Rect> {
+        if !self.bar_tint.settled {
+            return None;
+        }
+        let band = self.chrome.bar_band(&self.ui)?;
+        let s = self.scale();
+        Some(axion_kit::Rect::new(band.origin.x * s, band.origin.y * s, band.size.x * s, band.size.y * s))
     }
 
     /// Tints the window around the page with the page's colour (like Safari) and flips the
@@ -8403,7 +8554,9 @@ impl Browser {
         let page = self.page_rect();
         let backdrop = self.start_backdrop();
         let wallpaper_view = backdrop.as_ref().and_then(|(_, w)| w.as_ref()).map(|w| w.0.clone());
-        self.tint_bars(page_view.as_ref());
+        self.tint_bars(page_view.as_ref(), frame.as_ref());
+        let bar_tint = self.bar_tint.texture.clone();
+        let bar_damage = self.bar_tint_damage();
         self.adapt_appearance(page_view.as_ref().or(wallpaper_view.as_ref()));
         let page_px = Rect { origin: page.origin * s, size: page.size * s };
 
@@ -8474,6 +8627,10 @@ impl Browser {
                 }));
             }
         }
+        // The bars' tint lies under the toolbar surface (which then draws no fill).
+        if let Some(texture) = &bar_tint {
+            self.bar_tint_layers(texture, &mut layers);
+        }
         let started = Instant::now();
         // The kit draws between the bars (and what lies under them) and the old popovers.
         let mut over = Vec::new();
@@ -8516,6 +8673,8 @@ impl Browser {
             size.hash(&mut h);
             self.frame.shape.to_bits().hash(&mut h);
             self.engine.counters().page_frames.hash(&mut h);
+            // The bars' tint changes its texture's content, not its identity.
+            self.bar_tint.version.hash(&mut h);
             h.finish()
         };
         let capture_due = self.capture.as_ref().is_some_and(|(_, at)| Instant::now() >= *at);
@@ -8574,7 +8733,11 @@ impl Browser {
             log.gpu_begin(&self.device, &self.queue);
         }
         self.compositor.render_offscreen(&scene, &mut self.ui.fonts(), size);
-        let damage = self.under.damage(&scene, page_px, self.engine.counters().page_frames);
+        let mut damage = self.under.damage(&scene, page_px, self.engine.counters().page_frames);
+        if let Some(rect) = bar_damage {
+            damage = damage.chrome(rect);
+            self.bar_tint.settled = false;
+        }
         screens::present(
             &mut self.compositor,
             &mut self.kit,

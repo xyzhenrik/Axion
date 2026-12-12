@@ -412,9 +412,10 @@ pub struct Chrome {
     kit_bar: KitBar,
     /// Flat mode: the one surface the toolbar rows lie on (and its bottom rule).
     toolbar_band: NodeId,
-    /// The bars' colour with the page's tint in it (`appearance.tint_mode = top`), instead of
-    /// `theme.*.toolbar_background`; see [`Chrome::bar_surface`].
-    bar_tint: Option<axion_config::Color>,
+    /// The browser paints the bars' surface itself (the page's tint as a gradient,
+    /// `appearance.tint_mode = top`): the band draws no fill of its own; see
+    /// [`Chrome::set_bar_painted`].
+    bar_painted: bool,
     now_playing: NowPlayingCard,
     mode: Mode,
     docked: bool,
@@ -875,7 +876,7 @@ impl Chrome {
             toolbar_slot,
             kit_bar: KitBar::default(),
             toolbar_band,
-            bar_tint: None,
+            bar_painted: false,
             now_playing,
             mode: Mode::Wide,
             docked: true,
@@ -1799,26 +1800,39 @@ impl Chrome {
         }
     }
 
-    /// Sets the bars' tinted colour (`None`: the theme's grey). Returns whether it changed (then
-    /// call [`Chrome::sync_bar_backgrounds`]).
-    pub fn set_bar_tint(&mut self, tint: Option<axion_config::Color>) -> bool {
-        let changed = self.bar_tint != tint;
-        self.bar_tint = tint;
+    /// Whether the browser paints the bars' surface itself (the page's tint as a gradient under
+    /// the band; the band then draws no fill). Returns whether it changed (then call
+    /// [`Chrome::sync_bar_backgrounds`]).
+    pub fn set_bar_painted(&mut self, painted: bool) -> bool {
+        let changed = self.bar_painted != painted;
+        self.bar_painted = painted;
         changed
     }
 
-    /// The colour the toolbar and tab bar lie on: `theme.*.toolbar_background`, or that with the
-    /// page's tint in it. The hook for whatever draws on the bars (the tab bar's translucent
-    /// `controls.tab_bar.bar_fill_*` shades it, so the strip follows the tint by itself).
+    /// The colour the toolbar and tab bar lie on: `theme.*.toolbar_background` (the page's tint,
+    /// when shown, is painted under the band by the browser: whatever draws on the bars is
+    /// translucent or glass, so the tab bar's `controls.tab_bar.bar_fill_*` shade follows it).
     pub fn bar_surface(&self, config: &Config, dark: bool) -> axion_config::Color {
         let colors = if dark { &config.theme.dark } else { &config.theme.light };
-        self.bar_tint.unwrap_or(colors.toolbar_background)
+        colors.toolbar_background
+    }
+
+    /// Where the toolbar surface lies (logical px), while it is shown.
+    pub fn bar_band(&self, ui: &Ui) -> Option<Frame> {
+        ui.is_visible(self.toolbar_band)
+            .then(|| ui.frame(self.toolbar_band))
+            .filter(|f| f.size.x > 0.0 && f.size.y > 0.0)
     }
 
     /// The toolbar surface's colour ([`Chrome::bar_surface`]) in the scheme the chrome is drawn
-    /// in (the tab bar shades its row on it, `controls.tab_bar.bar_fill_*`). Cheap.
+    /// in (the tab bar shades its row on it, `controls.tab_bar.bar_fill_*`), or none while the
+    /// browser paints it ([`Chrome::set_bar_painted`]). Cheap.
     pub fn sync_bar_backgrounds(&self, ui: &mut Ui, config: &Config) {
-        let background = Background::Fill(Paint::Fixed(self.bar_surface(config, ui.theme().dark)), 1.0);
+        let background = if self.bar_painted {
+            Background::None
+        } else {
+            Background::Fill(Paint::Fixed(self.bar_surface(config, ui.theme().dark)), 1.0)
+        };
         if let Some(w) = ui.widget_mut(self.toolbar_band)
             && w.background != background
         {
