@@ -496,7 +496,9 @@ fn tab_widget(
             .justify(axion_kit::Justify::Center)
             // The face takes the hover too, so the shine stays inside it (also while pressed).
             .sense(Sense::HOVER)
-            .shine(axion_kit::Shine::Own);
+            .shine(axion_kit::Shine::Own)
+            // The selected tab's glass pill is long: its rim alone, no shine (flat tabs keep the fill).
+            .no_shine();
         let face_node = face.node();
         if tab.active {
             face = face.glass(Level::CHROME);

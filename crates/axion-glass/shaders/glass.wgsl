@@ -95,7 +95,9 @@ fn material(lab_in: vec3f, crisp: f32, size: f32, tint: vec4f, clear: f32, face:
         let under_l = lab.x;
         lab = vec3f(lab.x, lab.yz * sat);
         lab = mix(lab, floor.xyz, weight);
-        lab.x = mix(lab.x, under_l, globals.blur.w * crisp * weight);
+        // Light glass reveals less (none by default): it reads as one piece up to its rim.
+        let reveal = mix(globals.blur.w, globals.face_edge.x, face);
+        lab.x = mix(lab.x, under_l, reveal * crisp * weight);
         // Dark glass: any hue left at low lightness reads as brown, so chroma fades out there.
         let keep = mix(globals.shadow_l.w, 1.0, smoothstep(0.3, 0.65, lab.x));
         lab = vec3f(lab.x, lab.yz * mix(keep, 1.0, face));
@@ -235,7 +237,7 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
         // A crisp line about `rim_w` wide: flat across its width, then a quick falloff.
         let rim = (1.0 - smoothstep(0.35 * rim_w, rim_w, -d)) * dir * mix(1.0, contour, 0.7);
         let rim_lift = mix(globals.face_misc.w, globals.face_misc.z, face) * rim;
-        let spec = globals.optics2.z * pow(max(facing, 0.0), 3.0) * crisp * crisp * contour;
+        let spec = mix(globals.optics2.z, globals.face_edge.y, face) * pow(max(facing, 0.0), 3.0) * crisp * crisp * contour;
         let lift = clamp(rim_lift + spec, 0.0, 1.0);
         lab = vec3f(lab.x + (1.0 - lab.x) * lift, lab.yz * (1.0 - min(lift * 2.0, 0.8)));
     }

@@ -16,6 +16,7 @@ struct Globals {
     shadow_l: vec4f,   // large shadow: offset y (px), sigma (px), opacity; dark glass chroma at low lightness
     blur: vec4f,       // blurred texels per px, probe texels per px, fast interior on (1/0), band lightness reveal
     lens: vec4f,       // index of refraction, bevel profile exponent, unused, unused
+    face_edge: vec4f,  // light glass: band lightness reveal, specular; unused, unused
 };
 
 struct Shape {

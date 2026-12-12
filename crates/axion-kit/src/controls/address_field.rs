@@ -20,7 +20,7 @@
 //!   offered), the **domain centred on the field** (no scheme, no `www.`), Translate (when
 //!   offered) and Reload at the right. Without a URL: a magnifier and the placeholder, centred.
 //!   `.not_secure(label)` puts a warning and the label before the domain.
-//! - **Hover:** the glass lights up around the pointer (`controls.hover_shine`).
+//! - **Hover:** no shine (a field, `Builder::no_shine`): the glass keeps its plain rim.
 //! - **Loading:** a thin accent line along the bottom grows with the progress; Stop replaces
 //!   Reload.
 //! - **Focus** (a click, Tab, or `ui.set_focus`): the full URL, left aligned after a magnifier,
@@ -85,6 +85,8 @@ impl<M> Ui<M> {
         n.role = Role::TextInput;
         n.corner = Corner::Capsule;
         n.glass = Some(GlassSpec::new(1));
+        // A field: its glass keeps the plain rim on hover, no shine.
+        n.no_shine = true;
         let widget = AddressField {
             text,
             url: None,

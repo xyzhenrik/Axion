@@ -460,8 +460,9 @@ pub(crate) struct Ctx {
     scope: KeyId,
     /// The split container around changed its children this frame: cells slide.
     split_changed: bool,
-    /// The Liquid Glass shape this lies on (layer, index): what a cell's hover shine lights.
-    lit: Option<(usize, usize)>,
+    /// The Liquid Glass shape this lies on (layer, index, whether it may shine): what a cell's
+    /// hover shine lights. A field's glass (`no_shine`) or long glass never lights up.
+    lit: Option<(usize, usize, bool)>,
 }
 
 pub(crate) struct Emitter<'a> {
@@ -634,6 +635,8 @@ impl Emitter<'_> {
         let (shine_amount, shine_at) = state.shine();
         let fill_amount = state.fill();
         let shine = node.shine.filter(|_| shine_amount > 0.0);
+        // Only small, button-like glass shines; fields and long glass keep the plain rim.
+        let shines = !node.no_shine && target.w <= self.theme.theme.controls.hover_shine.max_width;
 
         let base = ctx.opacity * node.opacity;
         let shape_alpha = base * look.shape_alpha;
@@ -734,12 +737,14 @@ impl Emitter<'_> {
                 }
                 // Hovered glass lights up around the pointer (the renderer's press glow).
                 if shine.is_some() {
-                    shape = shape.press([shine_at[0] * s, shine_at[1] * s], shine_amount * shape_alpha);
+                    if shines {
+                        shape = shape.press([shine_at[0] * s, shine_at[1] * s], shine_amount * shape_alpha);
+                    }
                     shine_drawn = true;
                 }
                 let l = self.draw.layer_mut(glass_layer);
                 l.push_glass(shape, owner);
-                lit = Some((glass_layer, l.glass.shapes.len() - 1));
+                lit = Some((glass_layer, l.glass.shapes.len() - 1, shines));
             } else {
                 // Opaque, so content on it stays readable over anything: a translucent fill
                 // role is composited over the window background.
@@ -786,11 +791,11 @@ impl Emitter<'_> {
         // The hover shine of a cell lights the glass it lies on.
         if shine == Some(Shine::Container)
             && !shine_drawn
-            && let Some((l, i)) = ctx.lit
+            && let Some((l, i, lit_shines)) = ctx.lit
             && let Some(glass) = self.draw.layer_mut(l).glass.shapes.get_mut(i)
         {
             let strength = shine_amount * shape_alpha;
-            if glass.press.is_none_or(|p| p.strength < strength) {
+            if shines && lit_shines && glass.press.is_none_or(|p| p.strength < strength) {
                 *glass = glass.press([shine_at[0] * s, shine_at[1] * s], strength);
             }
             shine_drawn = true;

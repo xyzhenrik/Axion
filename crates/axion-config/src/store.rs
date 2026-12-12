@@ -62,6 +62,8 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     // The flat hover is a fill now (`controls.hover_fill`), not a shine.
     ("controls.hover_shine", "flat_opacity"),
     ("controls.hover_shine", "flat_reach"),
+    // Split by scheme (`opacity_light`, `opacity_dark`).
+    ("controls.hover_shine", "opacity"),
     ("layout", "sidebar_slide_resize"),
     ("layout", "sidebar_slide_resize_step"),
     ("layout", "sidebar_slide_lead"),

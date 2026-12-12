@@ -45,8 +45,10 @@ pub struct GlassTokens {
     pub floor_weight_dark: [f32; 3],
     /// Large glass is more opaque (spec §1.1): extra share of the remaining way to the floor.
     pub large_opacity: f32,
-    /// In the refraction band, how much of the backdrop's lightness (never its hue) shows.
+    /// In the refraction band, how much of the backdrop's lightness (never its hue) shows: on
+    /// dark glass, and on light glass (0: one piece up to the rim, no band).
     pub band_reveal: f32,
+    pub band_reveal_light: f32,
     /// Backdrop saturation before tinting (`glass.backdrop_saturation`).
     pub backdrop_saturation_light: f32,
     pub backdrop_saturation_dark: f32,
@@ -79,8 +81,9 @@ pub struct GlassTokens {
     pub rim_light: f32,
     pub rim_dark: f32,
     pub rim_width: f32,
-    /// Broad specular on the lit edge band (OKLab lightness).
+    /// Broad specular on the lit edge band (OKLab lightness), dark and light glass.
     pub specular: f32,
+    pub specular_light: f32,
     /// Direction of the fixed key light: degrees from straight up, negative toward the left
     /// (−50 = upper left, spec §1.3).
     pub key_light_deg: f32,
@@ -116,11 +119,12 @@ impl Default for GlassTokens {
         Self {
             floor_light: [246, 246, 248],
             floor_dark: [30, 30, 32],
-            floor_weight_light: [0.35, 0.65, 0.92],
+            floor_weight_light: [0.30, 0.58, 0.90],
             floor_weight_dark: [0.30, 0.55, 0.88],
             large_opacity: 0.4,
             band_reveal: 0.2,
-            backdrop_saturation_light: 0.4,
+            band_reveal_light: 0.0,
+            backdrop_saturation_light: 0.55,
             backdrop_saturation_dark: 0.35,
             dark_low_chroma: 0.4,
             blur_sigma: 10.0,
@@ -139,6 +143,7 @@ impl Default for GlassTokens {
             rim_dark: 0.22,
             rim_width: 1.0,
             specular: 0.06,
+            specular_light: 0.0,
             key_light_deg: -50.0,
             dark_edge_light: 0.12,
             dark_edge_dark: 0.35,
@@ -147,7 +152,7 @@ impl Default for GlassTokens {
             shadow_large: ShadowTokens { offset_y: 2.0, sigma: 8.0, opacity: 0.18 },
             shadow_busy_gain: 0.4,
             large_size: 120.0,
-            press_glow: 0.25,
+            press_glow: 0.18,
             press_reach: 1.6,
             border_width: 1.0,
             reduce_transparency_blur: 1.5,
@@ -180,7 +185,9 @@ pub struct GlassParams {
     pub light: FaceParams,
     pub dark: FaceParams,
     pub large_opacity: f32,
+    /// Edge band lightness reveal of dark and of light glass.
     pub band_reveal: f32,
+    pub band_reveal_light: f32,
     pub dark_low_chroma: f32,
     /// Blur σ in px for regular and clear glass.
     pub blur_sigma: f32,
@@ -195,7 +202,9 @@ pub struct GlassParams {
     pub profile_exponent: f32,
     pub dispersion: f32,
     pub rim_width: f32,
+    /// Broad specular of dark and of light glass.
     pub specular: f32,
+    pub specular_light: f32,
     /// Unit vector toward the key light (screen space, y down).
     pub light_dir: [f32; 2],
     pub dark_edge_width: f32,
@@ -274,6 +283,7 @@ impl GlassParams {
             ),
             large_opacity: tokens.large_opacity,
             band_reveal: if reduce { 0.0 } else { tokens.band_reveal },
+            band_reveal_light: if reduce { 0.0 } else { tokens.band_reveal_light },
             dark_low_chroma: tokens.dark_low_chroma,
             blur_sigma: tokens.blur_sigma * scale * blur_gain,
             clear_blur_sigma: tokens.clear_blur_sigma * scale * if reduce { blur_gain } else { 1.0 },
@@ -288,6 +298,7 @@ impl GlassParams {
             dispersion: tokens.dispersion * scale,
             rim_width: tokens.rim_width * scale,
             specular: tokens.specular,
+            specular_light: tokens.specular_light,
             light_dir: [rad.sin(), -rad.cos()],
             dark_edge_width: tokens.dark_edge_width * scale,
             shadow_small: px(tokens.shadow_small),
@@ -326,9 +337,9 @@ mod tests {
     fn amount_follows_the_spec_table() {
         let tokens = GlassTokens::default();
         let p = |t| GlassParams::resolve(&tokens, Appearance::Light, t, Accessibility::default(), 1.0);
-        assert!((p(0.0).light.weight - 0.35).abs() < 1e-6);
-        assert!((p(0.5).light.weight - 0.65).abs() < 1e-6);
-        assert!((p(1.0).light.weight - 0.92).abs() < 1e-6);
+        assert!((p(0.0).light.weight - 0.30).abs() < 1e-6);
+        assert!((p(0.5).light.weight - 0.58).abs() < 1e-6);
+        assert!((p(1.0).light.weight - 0.90).abs() < 1e-6);
         assert!((p(0.5).dark.weight - 0.55).abs() < 1e-6);
         assert!((p(0.0).blur_sigma - 7.0).abs() < 1e-4);
         assert!((p(1.0).blur_sigma - 13.0).abs() < 1e-4);
