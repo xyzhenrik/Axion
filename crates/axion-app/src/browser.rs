@@ -7988,6 +7988,8 @@ impl Browser {
                     let id = i.checked_sub(1).and_then(|i| self.tabs.groups().get(i)).map(|g| g.id);
                     self.show_tab_set(id);
                 }
+                // Capture aid: the tab group capsule's popover.
+                "tab-groups" => self.open_popover(PopoverKind::TabGroups),
                 "group-menu" => {
                     if let Some((id, node, sidebar)) = self.chrome.first_group_header() {
                         self.open_tab_group_menu(id, node, sidebar);
