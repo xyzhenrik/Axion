@@ -47,8 +47,6 @@ pub enum Intent {
     Update,
     /// A downloaded file.
     File(PathBuf),
-    /// Something that can be taken back, by the browser's number for it.
-    Undo(u64),
 }
 
 /// One notification. Texts are already translated.
@@ -504,14 +502,14 @@ mod tests {
     #[test]
     fn only_our_ids_are_answered() {
         let mut table: Table<u32> = Table::default();
-        table.register(7, Intent::Undo(1), Some("tab".into()));
+        table.register(7, Intent::Update, Some("tab".into()));
         assert_eq!(table.signal(Signal::Action(8, "undo".into())), None, "another program's");
         assert_eq!(table.signal(Signal::Token(8, "x".into())), None);
         assert_eq!(table.signal(Signal::Token(7, "token-1".into())), None);
         assert_eq!(
             table.signal(Signal::Action(7, "undo".into())),
             Some(Event::Invoked {
-                intent: Intent::Undo(1),
+                intent: Intent::Update,
                 action: "undo".into(),
                 token: Some("token-1".into())
             })
@@ -523,12 +521,12 @@ mod tests {
     #[test]
     fn a_slot_replaces_its_earlier_notification() {
         let mut table: Table<u32> = Table::default();
-        table.register(1, Intent::Undo(1), Some("tab".into()));
+        table.register(1, Intent::Update, Some("tab".into()));
         assert_eq!(table.replaces(Some("tab")), Some(1));
         assert_eq!(table.replaces(Some("network")), None);
         assert_eq!(table.replaces(None), None);
         // The server may hand out a new id: the old one is forgotten either way.
-        table.register(2, Intent::Undo(2), Some("tab".into()));
+        table.register(2, Intent::Info, Some("tab".into()));
         assert_eq!(table.open.len(), 1);
         assert_eq!(table.replaces(Some("tab")), Some(2));
     }
@@ -590,13 +588,13 @@ mod tests {
         let mut notifier = Notifier::new(None);
         let mut message = Message::new("Tab closed", "Example", "x-axion.undo")
             .action("undo", "Undo")
-            .intent(Intent::Undo(3));
+            .intent(Intent::Update);
         message.needs_action = true;
         notifier.send(message.clone(), SystemNotifications::Auto);
         let event = notifier.events.recv_timeout(Duration::from_secs(5)).expect("an answer");
         assert_eq!(
             event,
-            Event::Invoked { intent: Intent::Undo(3), action: "undo".into(), token: Some("token-9".into()) }
+            Event::Invoked { intent: Intent::Update, action: "undo".into(), token: Some("token-9".into()) }
         );
         // "never" comes back for the window to show.
         notifier.send(message.clone(), SystemNotifications::Never);

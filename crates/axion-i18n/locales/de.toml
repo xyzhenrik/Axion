@@ -750,7 +750,6 @@
 "Entire Screen" = "Ganzer Bildschirm"
 # crates/axion-app/src/browser.rs
 "Could not install the extension: {why}" = "Die Erweiterung konnte nicht installiert werden: {why}"
-"Installed {name}. Relaunch to use it." = "{name} installiert. Zum Verwenden Axion neu starten."
 
 # crates/axion-app/src/downloads.rs
 "Extension packages" = "Erweiterungspakete"
@@ -897,7 +896,6 @@
 "Getting the extension…" = "Erweiterung wird geholt…"
 "Nothing to update right now." = "Im Moment gibt es nichts zu aktualisieren."
 "Remove from Axion" = "Aus Axion entfernen"
-"Updated {names}. Relaunch to use the new version." = "{names} aktualisiert. Zum Verwenden der neuen Version Axion neu starten."
 
 # crates/axion-app/src/extensions.rs
 "Another extension is being installed." = "Es wird gerade eine andere Erweiterung installiert."
@@ -1377,12 +1375,7 @@
 "Utility process" = "Dienstprogramm-Prozess"
 
 # crates/axion-app/src/browser/notices.rs
-"Clearing browsing data" = "Browserdaten werden gelöscht"
 "Download complete" = "Download abgeschlossen"
-"Removing website data" = "Website-Daten werden entfernt"
-"Tab closed" = "Tab geschlossen"
-"You have {seconds} seconds to undo this." = "Du hast {seconds} Sekunden, um das zu widerrufen."
-"{count} tabs closed" = "{count} Tabs geschlossen"
 "More Toolbar Items" = "Weitere Symbolleistenobjekte"
 "New Tab Group with This Tab" = "Neue Tabgruppe mit diesem Tab"
 "Not Secure" = "Nicht sicher"
@@ -1591,7 +1584,7 @@
 "New WireGuard Connection" = "Neue WireGuard-Verbindung"
 "No connections yet" = "Noch keine Verbindungen"
 "No site rules" = "Keine Website-Regeln"
-"Notify when a connection changes" = "Benachrichtigen, wenn sich eine Verbindung ändert"
+"Notify when a connection drops" = "Benachrichtigen, wenn eine Verbindung abbricht"
 "Open it in a tab, through this tab's route" = "In einem Tab öffnen, über die Route dieses Tabs"
 "Optional" = "Optional"
 "Or a path" = "Oder ein Pfad"

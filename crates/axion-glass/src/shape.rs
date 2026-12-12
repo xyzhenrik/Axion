@@ -219,7 +219,7 @@ pub struct Tint {
 pub struct Press {
     /// Press point in px.
     pub point: [f32; 2],
-    /// 0 = none, 1 = a fully held press.
+    /// 0 = none, 1 = the full hover shine; up to 2 while a button is held (the click pulse).
     pub strength: f32,
 }
 
@@ -361,14 +361,22 @@ impl GlassShape {
     }
 }
 
+/// How close (px) to half the shorter side a radius must be to count as fully rounded.
+pub const ROUND_SNAP: f32 = 0.5;
+
 /// Maps an Apple continuous ("smoothed") corner of `radius` to a superellipse corner: returns
 /// the corner's extent along each edge and its exponent. Figma's smoothed-corner geometry is
 /// matched within 0.74 % of the radius (fit carried over from axion-liquid). Smoothing shrinks
 /// when the corner would not fit in `budget` (half the shorter side), so capsules stay round.
+/// A fully rounded shape (the radius within `ROUND_SNAP` px of the budget: circles, capsules)
+/// gets exact circular ends with no smoothing at all; smoothing on those read as flat sides.
 pub fn continuous_corner(radius: f32, smoothing: f32, budget: f32) -> (f32, f32) {
     let r = radius.min(budget).max(0.0);
     if r <= 0.0 {
         return (0.0, 2.0);
+    }
+    if budget - r <= ROUND_SNAP {
+        return (budget, 2.0);
     }
     let s = smoothing.clamp(0.0, 1.0).min((budget / r - 1.0).max(0.0));
     (r * (1.0 + 0.42 * s + 0.18 * s * s), 2.0 + 0.95 * s + 0.6 * s * s)
@@ -423,6 +431,27 @@ mod tests {
         assert_eq!((extent, n), (18.0, 2.0));
         let (extent, n) = continuous_corner(10.0, 0.6, 50.0);
         assert!(extent > 10.0 && n > 2.5);
+    }
+
+    #[test]
+    fn fully_rounded_shapes_are_exact_circles() {
+        // Circles and capsules: a circular arc (exponent 2) of exactly half the shorter side,
+        // also when the radius asked for falls a fraction of a pixel short of it.
+        for (radius, budget) in [(20.0, 20.0), (19.6, 20.0), (99.0, 18.0), (17.5, 17.75)] {
+            assert_eq!(continuous_corner(radius, 0.6, budget), (budget, 2.0), "{radius} of {budget}");
+        }
+        // A smaller radius keeps its continuous corner.
+        let (extent, n) = continuous_corner(12.0, 0.6, 20.0);
+        assert!(extent > 12.0 && n > 2.5, "{extent} {n}");
+        // Glass shapes: circles and capsules come out exact.
+        for shape in [
+            GlassShape::circle(Rect::new(0.0, 0.0, 40.0, 40.0), 0),
+            GlassShape::capsule(Rect::new(0.0, 0.0, 120.0, 36.0), 0),
+            GlassShape::rounded(Rect::new(0.0, 0.0, 36.0, 36.0), 18.0, 0),
+        ] {
+            let half = 0.5 * shape.outline().w.min(shape.outline().h);
+            assert_eq!(continuous_corner(shape.radius(), 0.6, half), (half, 2.0), "{shape:?}");
+        }
     }
 
     #[test]

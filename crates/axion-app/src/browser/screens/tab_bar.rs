@@ -865,7 +865,6 @@ impl Browser {
                     self.tab_hold = Some(width);
                 }
                 if let Some(i) = self.tabs.index_of(view) {
-                    self.note_closed_tab(i);
                     self.close_tab(i);
                 }
             }

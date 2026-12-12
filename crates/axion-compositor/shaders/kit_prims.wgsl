@@ -154,7 +154,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         if kind < 0.5 {
             coverage = clamp(0.5 - d, 0.0, 1.0);
         } else if kind < 1.5 {
-            coverage = clamp(0.5 - (abs(d) - 0.5 * in.shape.w), 0.0, 1.0);
+            // The share of the pixel (one px across the edge, box filter) the stroke's band
+            // [-w/2, w/2] covers: exact for hairlines thinner than a pixel too.
+            let hw = 0.5 * in.shape.w;
+            coverage = max(min(d + 0.5, hw) - max(d - 0.5, -hw), 0.0);
         } else {
             // A Gaussian-blurred shape: the share of the kernel inside.
             let sigma = max(in.shape.w, 1e-3);

@@ -360,7 +360,6 @@ pub struct Browser {
     /// Desktop notifications (an update was found while the window is in the background).
     notifier: crate::platform::notify::Notifier,
     /// What can still be taken back (see `notices`).
-    undos: notices::Undos,
     /// The running update's progress lines are refreshed on this schedule (and the bar moves).
     update_progress_at: Instant,
     update_progress_tick: u32,
@@ -1151,7 +1150,6 @@ impl Browser {
             hardware_status,
             update_check_at,
             notifier: crate::platform::notify::Notifier::new(options.waker.clone()),
-            undos: notices::Undos::default(),
             update_progress_at: Instant::now(),
             update_progress_tick: 0,
             update_phase: Phase::Idle,
@@ -1746,7 +1744,6 @@ impl Browser {
             // Private browsing has windows of its own (decision 5 of docs/macos).
             Action::NewPrivateWindow => self.open_private_window(),
             Action::CloseTab => {
-                self.note_closed_tab(self.tabs.active_index());
                 self.close_tab(self.tabs.active_index());
             }
             Action::ReopenClosedTab => {
@@ -4240,7 +4237,6 @@ impl Browser {
                         self.select_tab(i);
                     }
                     Some(ChromeAction::CloseTab(i)) => {
-                        self.note_closed_tab(i);
                         self.close_tab(i);
                     }
                     Some(ChromeAction::OpenBookmark(i)) => {
@@ -5157,12 +5153,12 @@ impl Browser {
             }
             Outcome::ClearBrowsingData => {
                 let config = Box::new(self.config.clone());
-                self.clear_with_undo(notices::ClearJob::Browsing { config, now: unix_now() });
+                self.clear_data(notices::ClearJob::Browsing { config, now: unix_now() });
                 self.settings_outcome(Outcome::DataPage);
             }
             Outcome::RemoveSiteData(site) => {
                 let sites = site.map(|s| vec![s]).unwrap_or_default();
-                self.clear_with_undo(notices::ClearJob::Sites(sites));
+                self.clear_data(notices::ClearJob::Sites(sites));
             }
             Outcome::ForgetPermissions(which) => self.forget_site_permissions(which),
         }
@@ -5376,8 +5372,8 @@ impl Browser {
         use crate::extensions::Event;
         match event {
             Event::Installed(name) => {
-                let text = axion_i18n::tr_fmt!("Installed {name}. Relaunch to use it.", name = name);
-                self.announce(Message::new(text, "", "x-axion.extension"));
+                // Routine: the extensions popover lists it (no notification).
+                tracing::info!(%name, "extension installed; used after a relaunch");
                 self.web_store_configure_all();
             }
             Event::Failed(why) => {
@@ -5401,11 +5397,8 @@ impl Browser {
                 self.open_popover(PopoverKind::Extensions);
             }
             Event::Updated(names) => {
-                let text = axion_i18n::tr_fmt!(
-                    "Updated {names}. Relaunch to use the new version.",
-                    names = names.join(", ")
-                );
-                self.announce(Message::new(text, "", "x-axion.extension"));
+                // Routine: no notification.
+                tracing::info!(names = %names.join(", "), "extensions updated; used after a relaunch");
             }
         }
     }
@@ -8595,10 +8588,6 @@ impl Browser {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        let pump = match (pump, self.undos.next_due()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
         // An open file chooser of Passwords is looked at now and then.
         let pump = match (pump, self.passwords_panel.wake_at()) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -8768,7 +8757,6 @@ impl Drop for Browser {
         let started = Instant::now();
         // The window goes at once; the rest of the shutdown happens unseen.
         self.window.set_visible(false);
-        self.flush_clears();
         self.track_window_state(true);
         self.playlist_flush_all();
         if self.config_dirty_since.take().is_some()

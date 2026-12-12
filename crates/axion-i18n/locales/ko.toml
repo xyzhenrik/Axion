@@ -34,7 +34,6 @@
 "Downloads" = "다운로드"
 "Find on Page" = "페이지에서 찾기"
 "Getting the extension…" = "확장 프로그램 가져오는 중…"
-"Installed {name}. Relaunch to use it." = "{name} 설치됨. 사용하려면 다시 실행하세요."
 "Later" = "나중에"
 "Lock" = "잠그기"
 "No results for “{query}”" = "“{query}”에 대한 결과 없음"
@@ -58,7 +57,6 @@
 "The current password is wrong." = "현재 암호가 잘못되었습니다."
 "The picture couldn't be saved." = "사진을 저장할 수 없습니다."
 "Update" = "업데이트"
-"Updated {names}. Relaunch to use the new version." = "{names} 업데이트됨. 새 버전을 사용하려면 다시 실행하세요."
 "Use Anyway" = "그래도 사용"
 "Use shared GPU memory on AMD graphics?" = "AMD 그래픽에서 공유 GPU 메모리를 사용할까요?"
 "Zoom" = "확대/축소"
@@ -1314,12 +1312,7 @@
 "Utility process" = ""
 
 # crates/axion-app/src/browser/notices.rs
-"Clearing browsing data" = ""
 "Download complete" = ""
-"Removing website data" = ""
-"Tab closed" = ""
-"You have {seconds} seconds to undo this." = ""
-"{count} tabs closed" = ""
 
 # crates/axion-app/src/browser/screens/popovers/page_info.rs
 "Site Settings…" = ""

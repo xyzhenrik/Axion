@@ -34,7 +34,6 @@
 "Downloads" = "下载"
 "Find on Page" = "在页面中查找"
 "Getting the extension…" = "正在获取扩展…"
-"Installed {name}. Relaunch to use it." = "已安装 {name}。重新启动以使用。"
 "Later" = "稍后"
 "Lock" = "锁定"
 "No results for “{query}”" = "没有与“{query}”匹配的结果"
@@ -58,7 +57,6 @@
 "The current password is wrong." = "当前密码不正确。"
 "The picture couldn't be saved." = "无法保存该图片。"
 "Update" = "更新"
-"Updated {names}. Relaunch to use the new version." = "已更新 {names}。重新启动以使用新版本。"
 "Use Anyway" = "仍然使用"
 "Use shared GPU memory on AMD graphics?" = "在 AMD 显卡上使用共享 GPU 内存？"
 "Zoom" = "缩放"
@@ -1314,12 +1312,7 @@
 "Utility process" = ""
 
 # crates/axion-app/src/browser/notices.rs
-"Clearing browsing data" = ""
 "Download complete" = ""
-"Removing website data" = ""
-"Tab closed" = ""
-"You have {seconds} seconds to undo this." = ""
-"{count} tabs closed" = ""
 
 # crates/axion-app/src/browser/screens/popovers/page_info.rs
 "Site Settings…" = ""

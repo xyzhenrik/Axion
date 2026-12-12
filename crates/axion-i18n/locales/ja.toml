@@ -34,7 +34,6 @@
 "Downloads" = "ダウンロード"
 "Find on Page" = "ページ内を検索"
 "Getting the extension…" = "拡張機能を取得しています…"
-"Installed {name}. Relaunch to use it." = "{name} をインストールしました。使うには Axion を再起動してください。"
 "Later" = "あとで"
 "Lock" = "ロック"
 "No results for “{query}”" = "“{query}”の検索結果はありません"
@@ -58,7 +57,6 @@
 "The current password is wrong." = "現在のパスワードが正しくありません。"
 "The picture couldn't be saved." = "画像を保存できませんでした。"
 "Update" = "アップデート"
-"Updated {names}. Relaunch to use the new version." = "{names} を更新しました。新しいバージョンを使うには再起動してください。"
 "Use Anyway" = "そのまま使用"
 "Use shared GPU memory on AMD graphics?" = "AMD グラフィックスで共有 GPU メモリを使用しますか？"
 "Zoom" = "ズーム"
@@ -1314,12 +1312,7 @@
 "Utility process" = ""
 
 # crates/axion-app/src/browser/notices.rs
-"Clearing browsing data" = ""
 "Download complete" = ""
-"Removing website data" = ""
-"Tab closed" = ""
-"You have {seconds} seconds to undo this." = ""
-"{count} tabs closed" = ""
 
 # crates/axion-app/src/browser/screens/popovers/page_info.rs
 "Site Settings…" = ""

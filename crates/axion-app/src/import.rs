@@ -329,12 +329,6 @@ pub fn summary(report: &Report, wanted: Wanted) -> String {
     }
 }
 
-/// The short form for a toast (no "already existed" part).
-pub fn toast_text(report: &Report, wanted: Wanted) -> String {
-    let short = Report { bookmarks_existing: 0, history_existing: 0, ..report.clone() };
-    summary(&short, wanted)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,7 +371,6 @@ mod tests {
         assert_eq!(summary(&report(0, 2, 0), history_only), "Imported 2 history entries");
         assert_eq!(summary(&report(0, 0, 0), both), "Nothing to import");
         assert_eq!(summary(&report(0, 0, 7), both), "Nothing new to import; 7 already existed");
-        assert_eq!(toast_text(&report(3, 4, 9), both), "Imported 3 bookmarks and 4 history entries");
         let with_icons = |r: Report, icons| Report { icons_added: icons, ..r };
         assert_eq!(
             summary(&with_icons(report(312, 8450, 40), 120), both),

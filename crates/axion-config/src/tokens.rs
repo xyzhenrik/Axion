@@ -244,8 +244,10 @@ tokens! {
         /// overshoot.
         reorder: SpringToken = SpringToken::new(0.28, 0.0),
         tooltip: TooltipTiming = TooltipTiming::default(),
-        bounce_click: SpringToken = SpringToken::new(0.30, 0.35),
-        bounce_click_scale: f32 = 1.04,
+        /// The click feedback of buttons: a quick swell when pressed that springs back.
+        bounce_click: SpringToken = SpringToken::new(0.26, 0.3),
+        /// Peak scale of the click swell (none under Reduce Motion).
+        bounce_click_scale: f32 = 1.08,
         /// Duration factor of springs under Reduce Motion.
         reduce_duration_scale: f32 = 0.6,
         /// Morphs become cross-fades of this length under Reduce Motion.
@@ -291,8 +293,12 @@ tokens! {
         /// A hovered (or pressed) accent button gets this much lighter.
         prominent_hover_lighten: f32 = 0.06,
         disabled_opacity: f32 = 0.5,
-        /// Glass buttons and toolbar capsules bounce when clicked (`motion.bounce_click`).
-        click_bounce: bool = false,
+        /// Buttons (glass buttons, toolbar capsules, the buttons inside fields) swell briefly
+        /// when pressed (`motion.bounce_click`); never a text field itself.
+        click_bounce: bool = true,
+        /// How much brighter the glass shine gets while a button is held: the shine pulses on
+        /// a click (0 = the hover shine only). Fields light up only around their buttons.
+        click_shine: f32 = 0.8,
     }
 }
 
@@ -1449,15 +1455,10 @@ pub struct Notifications {
     pub system: SystemNotifications,
     /// Say when a download finished or failed.
     pub downloads: bool,
-    /// Say when a tab was closed, with an "Undo" button.
-    pub closed_tab: bool,
-    /// How long clearing data waits so that "Undo" can still call it off (seconds); 0 clears
-    /// at once, with no "Undo". Quitting clears what is still waiting.
-    pub undo_seconds: u32,
 }
 
 impl Default for Notifications {
     fn default() -> Self {
-        Self { system: SystemNotifications::default(), downloads: true, closed_tab: true, undo_seconds: 10 }
+        Self { system: SystemNotifications::default(), downloads: true }
     }
 }

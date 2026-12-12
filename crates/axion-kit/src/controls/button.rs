@@ -227,7 +227,7 @@ impl<M> Widget<M> for Button {
         if glass {
             // `.glass(..)` came after the builder read `.bounce()`: bounce here.
             ui.node_mut(node).bounce = true;
-            if response.clicked() {
+            if response.press_began() {
                 bounce(ui, node);
             }
             if filled {
@@ -268,8 +268,9 @@ impl<M> Widget<M> for Button {
     }
 }
 
-/// Starts the click bounce (`motion.bounce_click`) of a glass node (which must have
-/// `bounce` set to draw it), if `controls.buttons.click_bounce` is on.
+/// Starts the click swell (`motion.bounce_click`) of a button (which must have `bounce` set to
+/// draw it), if `controls.buttons.click_bounce` is on. None under Reduce Motion (the motion is
+/// instant there).
 pub(crate) fn bounce<M>(ui: &mut Ui<M>, node: NodeId) {
     let peak = ui.theme().motion.bounce_scale - 1.0;
     if ui.theme().theme.controls.buttons.click_bounce
@@ -467,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn glass_buttons_shine_on_hover_and_do_not_bounce_by_default() {
+    fn glass_buttons_shine_on_hover_and_swell_when_pressed() {
         let mut ui = ui(Scheme::Light);
         let screen = |ui: &mut Ui<Msg>| {
             ui.row("r", |ui| {
@@ -493,11 +494,11 @@ mod tests {
         ui.frame(info(1.15), screen);
         let w = ui.draw_list().layer(Level::CHROME).glass.shapes[0].rect.w;
         let rest = ui.rect_of(key("r/g")).expect("rect").w;
-        assert_eq!(w, rest, "no click bounce (controls.buttons.click_bounce is off)");
+        assert!(w > rest, "swells when pressed: {w} > {rest}");
 
-        // Turned on, it bounces.
+        // Turned off (or under Reduce Motion), it does not.
         let mut config = Config::default();
-        config.controls.buttons.click_bounce = true;
+        config.controls.buttons.click_bounce = false;
         let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, Scheme::Light));
         ui.frame(info(0.0), screen);
         ui.push_input(InputEvent::PointerMoved([20.0, 18.0]));
@@ -506,7 +507,17 @@ mod tests {
         ui.frame(info(0.1), screen);
         ui.frame(info(0.15), screen);
         let w = ui.draw_list().layer(Level::CHROME).glass.shapes[0].rect.w;
-        assert!(w > rest, "bounces: {w} > {rest}");
+        assert_eq!(w, rest, "no swell with controls.buttons.click_bounce off");
+        let mut config = Config::default();
+        config.preferences.accessibility.reduce_motion = true;
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, Scheme::Light));
+        ui.frame(info(0.0), screen);
+        ui.push_input(InputEvent::PointerMoved([20.0, 18.0]));
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+        ui.frame(info(0.1), screen);
+        ui.frame(info(0.15), screen);
+        let w = ui.draw_list().layer(Level::CHROME).glass.shapes[0].rect.w;
+        assert_eq!(w, rest, "no swell under Reduce Motion");
     }
 
     #[test]

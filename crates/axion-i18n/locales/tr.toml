@@ -34,7 +34,6 @@
 "Downloads" = "İndirilenler"
 "Find on Page" = "Sayfada Bul"
 "Getting the extension…" = "Uzantı alınıyor…"
-"Installed {name}. Relaunch to use it." = "{name} yüklendi. Kullanmak için yeniden başlatın."
 "Later" = "Sonra"
 "Lock" = "Kilitle"
 "No results for “{query}”" = "“{query}” için sonuç yok"
@@ -58,7 +57,6 @@
 "The current password is wrong." = "Mevcut parola yanlış."
 "The picture couldn't be saved." = "Resim kaydedilemedi."
 "Update" = "Güncelle"
-"Updated {names}. Relaunch to use the new version." = "{names} güncellendi. Yeni sürümü kullanmak için yeniden başlatın."
 "Use Anyway" = "Yine de Kullan"
 "Use shared GPU memory on AMD graphics?" = "AMD grafik kartında paylaşımlı GPU belleği kullanılsın mı?"
 "Zoom" = "Yakınlaştır"
@@ -1314,12 +1312,7 @@
 "Utility process" = ""
 
 # crates/axion-app/src/browser/notices.rs
-"Clearing browsing data" = ""
 "Download complete" = ""
-"Removing website data" = ""
-"Tab closed" = ""
-"You have {seconds} seconds to undo this." = ""
-"{count} tabs closed" = ""
 
 # crates/axion-app/src/browser/screens/popovers/page_info.rs
 "Site Settings…" = ""

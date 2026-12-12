@@ -21,6 +21,8 @@ use crate::timer::GpuTimer;
 
 /// At most this many shapes merge in one container (the shader's union loop).
 pub const MAX_MEMBERS: usize = 16;
+/// The strongest press glow: 1 is a hovered button's shine, above it the pulse of a held one.
+const MAX_PRESS: f32 = 2.0;
 /// Format of the intermediate blur levels: linear RGB at 10 bits, half the bandwidth of 16-bit
 /// float (the iGPU budget is bandwidth-bound).
 const PYRAMID_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb10a2Unorm;
@@ -583,7 +585,7 @@ impl Renderer {
                     [l, a, b, t.prominence.clamp(0.0, 1.0)]
                 });
                 let press = shape.press.map_or([0.0; 4], |p| {
-                    [p.point[0], p.point[1], p.strength.clamp(0.0, 1.0), params.press_reach * min_half]
+                    [p.point[0], p.point[1], p.strength.clamp(0.0, MAX_PRESS), params.press_reach * min_half]
                 });
                 let [cx, cy] = outline.center();
                 let arrow = shape

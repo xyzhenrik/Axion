@@ -40,6 +40,12 @@ impl Response {
         self.events.clicks > 0
     }
 
+    /// A press began on it this frame (or the keyboard activated it): when a button's click
+    /// feedback starts.
+    pub fn press_began(&self) -> bool {
+        self.events.pressed || self.events.activated
+    }
+
     pub fn double_clicked(&self) -> bool {
         self.events.double_clicked
     }
@@ -258,7 +264,7 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
         let mut response = Response { key, rect, hovered, pressed, focused, enabled, events };
         self.widget.finish(self.ui, self.node, &mut response);
 
-        if response.clicked() && bounce && self.ui.theme().theme.controls.buttons.click_bounce {
+        if response.press_began() && bounce && self.ui.theme().theme.controls.buttons.click_bounce {
             let bounce_motion = self.ui.motion(MotionToken::BounceClick);
             let peak = self.ui.theme().motion.bounce_scale - 1.0;
             if let Motion::Spring(spring) = bounce_motion
@@ -393,7 +399,7 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
         self
     }
 
-    /// Bounces (`motion.bounce_click`) when clicked: glass controls.
+    /// Swells briefly (`motion.bounce_click`) when pressed: buttons.
     pub fn bounce(self) -> Self {
         self.ui.node_mut(self.node).bounce = true;
         self

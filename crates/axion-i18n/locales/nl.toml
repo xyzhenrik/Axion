@@ -34,7 +34,6 @@
 "Downloads" = "Downloads"
 "Find on Page" = "Zoeken op pagina"
 "Getting the extension…" = "Extensie ophalen…"
-"Installed {name}. Relaunch to use it." = "{name} is geïnstalleerd. Start opnieuw om het te gebruiken."
 "Later" = "Later"
 "Lock" = "Vergrendelen"
 "No results for “{query}”" = "Geen resultaten voor “{query}”"
@@ -58,7 +57,6 @@
 "The current password is wrong." = "Het huidige wachtwoord is onjuist."
 "The picture couldn't be saved." = "De afbeelding kon niet worden opgeslagen."
 "Update" = "Bijwerken"
-"Updated {names}. Relaunch to use the new version." = "{names} bijgewerkt. Start opnieuw om de nieuwe versie te gebruiken."
 "Use Anyway" = "Toch gebruiken"
 "Use shared GPU memory on AMD graphics?" = "Gedeeld GPU-geheugen gebruiken op AMD-grafische kaarten?"
 "Zoom" = "Zoomen"
@@ -1314,12 +1312,7 @@
 "Utility process" = ""
 
 # crates/axion-app/src/browser/notices.rs
-"Clearing browsing data" = ""
 "Download complete" = ""
-"Removing website data" = ""
-"Tab closed" = ""
-"You have {seconds} seconds to undo this." = ""
-"{count} tabs closed" = ""
 
 # crates/axion-app/src/browser/screens/popovers/page_info.rs
 "Site Settings…" = ""

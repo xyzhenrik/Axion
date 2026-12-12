@@ -92,12 +92,7 @@ impl Browser {
         let was_up = event.was.is_up();
         if self.config.network.notify_changes {
             match &event.status {
-                ConnectionStatus::Up { .. } if !was_up => {
-                    let text = tr_fmt!("Connected via {name}", name = name);
-                    self.announce(
-                        Message::new(text, "", "network.connected").slot(format!("axion-network-{name}")),
-                    );
-                }
+                // Coming up is routine (no notification); only a connection that drops is told.
                 ConnectionStatus::Failed(_) | ConnectionStatus::Blocked(_) if was_up => {
                     let text = if self.config.network.kill_switch {
                         tr_fmt!("Connection to {name} is down. Requests are blocked.", name = name)

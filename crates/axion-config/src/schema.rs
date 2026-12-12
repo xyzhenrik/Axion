@@ -2149,7 +2149,7 @@ pub struct Network {
     pub connect_at_start: bool,
     /// Show the connection button in the address field while a route is active.
     pub show_chip: bool,
-    /// Tell the user in a toast when a connection comes up or goes down.
+    /// Tell the user when a connection goes down (coming up is routine and not announced).
     pub notify_changes: bool,
     /// Keep the session route ("Use X for this session", from the address field's chip) across
     /// restarts. Off: it is a pure session setting and Axion starts with the normal routes.

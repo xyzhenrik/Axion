@@ -91,6 +91,10 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     // The Shields pill's stat colours are `stat_*_light/dark` now.
     ("controls.start_page", "bandwidth_dark"),
     ("controls.start_page", "bandwidth_light"),
+    // Routine events are not announced: no closed-tab notification (Ctrl+Shift+T reopens) and
+    // clearing data happens at once, without an "Undo" to wait for.
+    ("notifications", "closed_tab"),
+    ("notifications", "undo_seconds"),
 ];
 
 /// Renamed keys, as `(section, old, new)`.
