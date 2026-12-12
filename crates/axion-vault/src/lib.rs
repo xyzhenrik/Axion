@@ -32,6 +32,7 @@
 //! While unlocked, the key and the decrypted items live only in memory; locking wipes both.
 //! Nothing secret is ever logged.
 
+pub mod audit;
 pub mod autofill;
 mod crypto;
 pub mod device;

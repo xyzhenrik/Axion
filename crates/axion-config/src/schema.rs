@@ -1246,6 +1246,11 @@ pub struct Passwords {
     pub fetch_missing_icons: bool,
     /// At most this many icons are fetched each time the list opens.
     pub icon_fetch_limit: u32,
+    /// Passwords › Security: a password shorter than this is weak.
+    pub weak_length: u32,
+    /// A password shorter than this is weak unless it mixes at least three kinds of characters
+    /// (lower case, upper case, digits, symbols).
+    pub strong_length: u32,
 }
 
 impl Default for Passwords {
@@ -1284,6 +1289,8 @@ impl Default for Passwords {
             submit_settle_ms: 800,
             fetch_missing_icons: true,
             icon_fetch_limit: 40,
+            weak_length: 8,
+            strong_length: 12,
         }
     }
 }

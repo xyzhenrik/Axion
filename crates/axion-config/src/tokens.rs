@@ -1000,6 +1000,13 @@ tokens! {
         value_width: f32 = 180.0,
         /// Width of text fields in a form row.
         field_width: f32 = 260.0,
+        /// The state dot of a network connection's row.
+        status_dot: f32 = 10.0,
+        /// Account: the large avatar of the account's header, the small ones of the list.
+        profile_avatar: f32 = 64.0,
+        list_avatar: f32 = 28.0,
+        /// About: the app icon beside the version.
+        about_icon: f32 = 64.0,
         /// A pane's sheets (Clear Browsing Data, a website's details): their content width and
         /// the most a list in them grows before it scrolls.
         sheet_width: f32 = 460.0,
@@ -1010,6 +1017,58 @@ tokens! {
         glass_preview_height: f32 = 108.0,
         glass_preview_radius: f32 = 10.0,
         glass_preview_inset: f32 = 12.0,
+    }
+}
+
+tokens! {
+    /// The Passwords window (Apple's Passwords app): a rounded sidebar column of category tiles,
+    /// the list of items and the details of the selected one.
+    PasswordsWindow {
+        /// The window's size when it opens, and the smallest it can be made.
+        width: f32 = 1040.0,
+        height: f32 = 680.0,
+        min_width: f32 = 760.0,
+        min_height: f32 = 460.0,
+        /// The sidebar column: its width, its distance to the window's edges and its corners.
+        sidebar_width: f32 = 248.0,
+        sidebar_inset: f32 = 8.0,
+        sidebar_radius: f32 = 16.0,
+        /// The row of the window buttons and the toolbars.
+        toolbar_height: f32 = 52.0,
+        /// The middle column (the list of items).
+        list_width: f32 = 300.0,
+        /// The list's header: room at its sides, above and below.
+        header_padding: f32 = 16.0,
+        /// A list row: its height, its site icon (and that icon's corner radius as a share of
+        /// it), the gap between icon and text, its room at the sides and its corners.
+        row_height: f32 = 52.0,
+        row_icon: f32 = 30.0,
+        icon_radius_share: f32 = 0.24,
+        row_gap: f32 = 10.0,
+        row_padding: f32 = 10.0,
+        /// Room around the rows inside the list.
+        list_padding: f32 = 5.0,
+        row_radius: f32 = 8.0,
+        /// The category tiles: their height, the gap between them, the glyph circle, the corner
+        /// radius and the room inside.
+        tile_height: f32 = 66.0,
+        tile_gap: f32 = 8.0,
+        tile_icon: f32 = 26.0,
+        tile_radius: f32 = 12.0,
+        tile_padding: f32 = 8.0,
+        /// The tiles' fill (the label colour at this opacity) when not selected.
+        tile_fill: f32 = 0.06,
+        /// The details: the big site icon, the content's widest extent, the room around it and
+        /// between its cards.
+        detail_icon: f32 = 64.0,
+        detail_max_width: f32 = 560.0,
+        detail_padding: f32 = 24.0,
+        detail_gap: f32 = 16.0,
+        /// The lock screen's field and its glyph.
+        unlock_width: f32 = 260.0,
+        unlock_icon: f32 = 48.0,
+        /// Width of the value column of an edited row (its text field).
+        field_width: f32 = 260.0,
     }
 }
 
@@ -1060,6 +1119,7 @@ tokens! {
         overview: Overview = Overview::default(),
         interaction: Interaction = Interaction::default(),
         settings: SettingsWindow = SettingsWindow::default(),
+        passwords: PasswordsWindow = PasswordsWindow::default(),
     }
 }
 

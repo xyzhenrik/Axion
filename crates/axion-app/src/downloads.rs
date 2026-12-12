@@ -876,6 +876,8 @@ pub enum Choose {
     ExtensionPackage,
     /// A WireGuard config (`.conf`).
     WireGuardConfig,
+    /// Passwords to import: another browser's CSV export or an Axion export (`.json`).
+    PasswordFile,
 }
 
 /// The XDG desktop portal's file chooser (`FileChooser.OpenFile`, for a folder with
@@ -915,6 +917,18 @@ pub fn choose_portal(title: &str, what: Choose) -> zbus::Result<Option<PathBuf>>
                     (0, "*.htm".to_owned()),
                     (0, "*.json".to_owned()),
                     (0, "Bookmarks".to_owned()),
+                ],
+            )];
+            options.insert("filters", Value::from(filters));
+        }
+        Choose::PasswordFile => {
+            let filters = vec![(
+                tr("Password exports").to_owned(),
+                vec![
+                    (0u32, "*.csv".to_owned()),
+                    (0, "*.json".to_owned()),
+                    (1, "text/csv".to_owned()),
+                    (1, "application/json".to_owned()),
                 ],
             )];
             options.insert("filters", Value::from(filters));

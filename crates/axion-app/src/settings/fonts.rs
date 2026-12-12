@@ -1,9 +1,11 @@
 //! Settings › Languages & Fonts › Fonts: the families, sizes and fallback encoding of web pages
 //! (Chromium's `webkit.webprefs.*` preferences).
 
-#![allow(dead_code)] // Logic of a pane E6b–d rebuild on the kit: unused until they do.
-
 use axion_config::Fonts;
+use axion_i18n::{tr, tr_mark};
+
+use super::advanced::FONTS;
+use super::schema::{Bind, Section, bind, section, slider, text};
 
 /// Smallest and largest text size the page accepts (px).
 pub const SIZE_RANGE: (u32, u32) = (9, 72);
@@ -44,6 +46,90 @@ pub fn valid_encoding(name: &str) -> bool {
     name.is_empty()
         || (name.len() <= 32
             && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.')))
+}
+
+// ---------------------------------------------------------------------------------------------
+// The page
+
+/// The sections of Advanced › Fonts.
+pub fn sections() -> Vec<Section> {
+    vec![
+        section(
+            "families",
+            tr_mark("Fonts of Web Pages"),
+            vec![
+                text(tr_mark("Standard font"), bind!(preferences.fonts.standard))
+                    .placeholder(tr_mark("Default"))
+                    .words("font schrift"),
+                text(tr_mark("Serif font"), bind!(preferences.fonts.serif)).placeholder(tr_mark("Default")),
+                text(tr_mark("Sans-serif font"), bind!(preferences.fonts.sans_serif))
+                    .placeholder(tr_mark("Default")),
+                text(tr_mark("Fixed-width font"), bind!(preferences.fonts.fixed))
+                    .placeholder(tr_mark("Default"))
+                    .words("monospace"),
+            ],
+        )
+        .note(tr_mark("Type a font's name as the system knows it. Empty: Chromium's choice."))
+        .page(FONTS),
+        section(
+            "sizes",
+            "",
+            vec![
+                slider(tr_mark("Text size"), SIZE, SIZE_RANGE.0 as f32..=SIZE_RANGE.1 as f32, 1.0)
+                    .value(pixels)
+                    .words("font size schriftgröße"),
+                slider(
+                    tr_mark("Fixed-width text size"),
+                    FIXED_SIZE,
+                    SIZE_RANGE.0 as f32..=SIZE_RANGE.1 as f32,
+                    1.0,
+                )
+                .value(pixels),
+                slider(tr_mark("Minimum text size"), MINIMUM_SIZE, 0.0..=MINIMUM_MAX as f32, 1.0)
+                    .value(minimum)
+                    .words("smallest"),
+                text(tr_mark("Text encoding"), ENCODING)
+                    .placeholder(tr_mark("Default"))
+                    .help(tr_mark("For pages that don't name theirs, such as windows-1252."))
+                    .words("charset encoding"),
+            ],
+        )
+        .page(FONTS),
+    ]
+}
+
+/// A size in px as a slider moves it.
+macro_rules! size_bind {
+    ($field:ident) => {
+        Bind {
+            key: concat!("preferences.fonts.", stringify!($field)),
+            get: |c| c.preferences.fonts.$field as f32,
+            set: |c, v| c.preferences.fonts.$field = v.round().max(0.0) as u32,
+        }
+    };
+}
+
+const SIZE: Bind<f32> = size_bind!(size);
+const FIXED_SIZE: Bind<f32> = size_bind!(fixed_size);
+const MINIMUM_SIZE: Bind<f32> = size_bind!(minimum_size);
+
+/// The encoding takes only what an encoding name can be.
+const ENCODING: Bind<String> = Bind {
+    key: "preferences.fonts.encoding",
+    get: |c| c.preferences.fonts.encoding.clone(),
+    set: |c, v| {
+        if valid_encoding(&v) {
+            c.preferences.fonts.encoding = v;
+        }
+    },
+};
+
+fn pixels(v: f32) -> String {
+    format!("{v:.0} px")
+}
+
+fn minimum(v: f32) -> String {
+    if v <= 0.0 { tr("None").to_owned() } else { pixels(v) }
 }
 
 #[cfg(test)]
