@@ -108,7 +108,8 @@ pub(crate) fn state(b: &Browser) -> State {
             },
             seekable: !player.live && player.duration > 0.0,
             heading: model.heading().map(|h| {
-                let mut text = h.title.clone();
+                // A file name reads as "Magic Repo Man - Season 1, Episode 11".
+                let mut text = axion_media::release::one_line(&h.title);
                 for part in [&h.channel, &h.site] {
                     if !part.is_empty() {
                         text.push_str(" - ");
@@ -226,8 +227,16 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
     let room = w - 2.0 * reserve;
     if let Some(heading) = c.heading.as_deref().filter(|_| room >= t.heading_min_width) {
         ui.row("player-heading", |ui| {
+            let text = super::media_text::clamped(
+                ui,
+                heading,
+                TextRole::Callout,
+                true,
+                room - 2.0 * t.heading_padding,
+                1,
+            );
             ui.media_capsule("pill", |ui| {
-                ui.label(heading).text_role(TextRole::Callout).emphasized();
+                ui.label(&text).text_role(TextRole::Callout).emphasized();
             })
             .height(corner)
             .max_width(room)
@@ -246,6 +255,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
         ui.media_button("back", Icon::SkipBack, MediaSize::Skip)
             .transport()
             .badge(&c.skip)
+            .turns(false)
             .tooltip(tr("Skip Back"))
             .on_click(control(Control::SkipBack));
         if c.loading {
@@ -265,6 +275,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
         ui.media_button("forward", Icon::SkipForward, MediaSize::Skip)
             .transport()
             .badge(&c.skip)
+            .turns(true)
             .tooltip(tr("Skip Forward"))
             .on_click(control(Control::SkipForward));
     })

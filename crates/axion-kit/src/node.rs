@@ -175,6 +175,8 @@ pub enum PaintOp {
     Text { start: u32, end: u32, role: TextRole, emphasized: bool, color: Ink, align: TextAlign },
     /// An icon centred in the node, `size` pt square.
     Icon { icon: Icon, weight: Weight, size: f32, color: Ink },
+    /// An icon like `Icon`, turned `degrees` clockwise about its centre (quantized).
+    IconTurned { icon: Icon, weight: Weight, size: f32, color: Ink, degrees: f32 },
     /// An image registered with the compositor (favicons, thumbnails), filling the outline.
     Image { id: u64, opacity: f32 },
     /// Part of a registered image filling the outline: `uv` is that part, in 0–1 of the image

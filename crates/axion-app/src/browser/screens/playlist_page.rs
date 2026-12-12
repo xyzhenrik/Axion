@@ -28,6 +28,7 @@ use axion_kit::{
     Weight,
 };
 
+use super::media_text::{MediaTitle, fit};
 use super::{Browser, Msg as ScreenMsg, WindowView};
 use crate::playlist::Repeat;
 
@@ -393,9 +394,19 @@ fn list_row(ui: &mut Ui<ScreenMsg>, row: &Row, editing: bool) {
             }
             thumbnail(ui, row);
             ui.column("text", |ui| {
+                // The cleaned title and its second line, each one line with an ellipsis (the
+                // row's tooltip has the whole name).
+                let name = MediaTitle::new(&row.title);
                 let color = if row.playing { ColorRole::Accent } else { ColorRole::Label };
-                ui.label(&row.title).color(color).shrink(1.0);
-                ui.label(&row.detail).text_role(TextRole::Subheadline).secondary().shrink(1.0);
+                let title = fit(ui, &name.title, TextRole::Body, false, 1);
+                ui.label(&title).color(color).shrink(1.0);
+                let detail = if name.secondary.is_empty() {
+                    row.detail.clone()
+                } else {
+                    format!("{} · {}", name.secondary, row.detail)
+                };
+                let detail = fit(ui, &detail, TextRole::Subheadline, false, 1);
+                ui.label(&detail).text_role(TextRole::Subheadline).secondary().shrink(1.0);
                 if let Some(p) = row.progress {
                     ui.progress("download", p).height(t.progress_height).fill_width();
                 }
@@ -432,6 +443,7 @@ fn list_row(ui: &mut Ui<ScreenMsg>, row: &Row, editing: bool) {
         })
         .separator(!first)
         .selected(editing && row.selected)
+        .tooltip(&row.title)
         .on_click(send(if editing { Msg::RowSelect(id) } else { Msg::Row(id) }))
         .response();
     if let Some(p) = r.context_click() {
@@ -505,11 +517,16 @@ fn player_column(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool) {
     .align(Align::Center);
     video_area(ui, p, empty);
     ui.column("info", |ui| {
-        ui.label(&p.title).text_role(TextRole::Title3).emphasized().shrink(1.0);
-        ui.label(&p.site).text_role(TextRole::Subheadline).secondary().shrink(1.0);
+        // The cleaned title on at most two lines, then "Season 1, Episode 11 - site".
+        let name = MediaTitle::new(&p.title);
+        let title = fit(ui, &name.title, TextRole::Title3, true, 2);
+        ui.label(&title).text_role(TextRole::Title3).emphasized().shrink(1.0);
+        let second = fit(ui, &name.secondary_with(&p.site), TextRole::Subheadline, false, 1);
+        ui.label(&second).text_role(TextRole::Subheadline).secondary().shrink(1.0);
     })
     .min_width(0.0)
-    .clip();
+    .clip()
+    .tooltip(&p.title);
     // The timeline.
     ui.row("timeline", |ui| {
         ui.label(&p.elapsed).text_role(TextRole::Caption1).secondary();

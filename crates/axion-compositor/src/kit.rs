@@ -889,9 +889,9 @@ impl KitCompositor {
                             item
                         })
                     }
-                    Prim::Icon { rect, icon, weight, color } => {
+                    Prim::Icon { rect, icon, weight, color, rotation } => {
                         let px = IconCache::raster_px(rect.w.min(rect.h));
-                        let Some(slot) = self.icons.get(icon, weight, px) else { continue };
+                        let Some(slot) = self.icons.get_turned(icon, weight, px, rotation) else { continue };
                         let [cx, cy] = rect.center();
                         let side = px as f32;
                         let r = Rect::new((cx - 0.5 * side).round(), (cy - 0.5 * side).round(), side, side);

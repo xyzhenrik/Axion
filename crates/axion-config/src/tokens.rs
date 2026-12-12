@@ -246,6 +246,8 @@ tokens! {
         tooltip: TooltipTiming = TooltipTiming::default(),
         bounce_click: SpringToken = SpringToken::new(0.30, 0.35),
         bounce_click_scale: f32 = 1.04,
+        /// The skip buttons' circular arrow turning in the skip direction when tapped.
+        skip_turn: SpringToken = SpringToken::new(0.30, 0.0),
         /// Duration factor of springs under Reduce Motion.
         reduce_duration_scale: f32 = 0.6,
         /// Morphs become cross-fades of this length under Reduce Motion.
@@ -864,6 +866,9 @@ tokens! {
         gap: f32 = 16.0,
         /// The glyph's share of its circle.
         glyph_share: f32 = 0.5,
+        /// The width the skip buttons' seconds may take, as a share of the glyph (the ring's
+        /// opening).
+        badge_share: f32 = 0.5,
         /// The volume capsule at the top right, and its track's thickness.
         volume_width: f32 = 184.0,
         volume_track: f32 = 4.0,
@@ -898,6 +903,9 @@ tokens! {
         card_timeline: f32 = 18.0,
         card_button: f32 = 40.0,
         card_button_gap: f32 = 22.0,
+        /// The card's timeline: a thin line (no glass) and the dot where it has played to.
+        card_track: f32 = 3.0,
+        card_knob: f32 = 9.0,
     }
 }
 

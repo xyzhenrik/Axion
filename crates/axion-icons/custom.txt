@@ -301,13 +301,15 @@ f fill M6.4 6.5v11c0 .9 1 1.4 1.7.9l7.7-5.5c.6-.4.6-1.4 0-1.8L8.1 5.6c-.7-.5-1.7
 f line M6.4 6.5v11c0 .9 1 1.4 1.7.9l7.7-5.5c.6-.4.6-1.4 0-1.8L8.1 5.6c-.7-.5-1.7 0-1.7.9z
 f line=2.6 M18.4 5.6v12.8
 
-# Skip back and forward: an open ring around the player's "10".
+# Skip back and forward: an open ring centred on (12, 12) around the player's "10" (the
+# seconds are drawn over it, centred), the arrow at its top. The ring turns about its centre
+# when tapped, so it must stay round and centred.
 @SkipBack
-rbf line M5.45 8.4A8 8 0 1 0 12 5h-1.2
-rbf line M13 2 10 5l3 3
+rbf line M5.29 7.28A8.2 8.2 0 1 0 12 3.8h-1.2
+rbf line M12.8 1 10 3.8l2.8 2.8
 @SkipForward
-rbf line M18.55 8.4A8 8 0 1 1 12 5h1.2
-rbf line M11 2l3 3-3 3
+rbf line M18.71 7.28A8.2 8.2 0 1 1 12 3.8h1.2
+rbf line M11.2 1l2.8 2.8-2.8 2.8
 
 # Two beamed notes (media).
 @Media
