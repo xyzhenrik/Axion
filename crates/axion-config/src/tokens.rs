@@ -1103,6 +1103,13 @@ tokens! {
         sidebar_width: f32 = 232.0,
         /// The row of the window buttons and the pane's title bar.
         toolbar_height: f32 = 52.0,
+        /// The round glass close button (X) in the top left corner of Settings and Passwords:
+        /// its diameter, and its distance from the panel's left edge. Its centre lies on the
+        /// header's centre line (`toolbar_height / 2` down), so with `x_inset + x_size / 2 =
+        /// toolbar_height / 2` it is as far from the left edge as from the top, and with that
+        /// equal to `radius` it sits concentric with the panel's rounded corner.
+        x_size: f32 = 30.0,
+        x_inset: f32 = 11.0,
         /// The sidebar's search field: its room at the sides and below.
         search_inset: f32 = 10.0,
         search_gap: f32 = 6.0,
