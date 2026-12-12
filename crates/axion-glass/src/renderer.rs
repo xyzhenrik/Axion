@@ -894,7 +894,7 @@ impl Renderer {
             valid: [region.w as f32, region.h as f32, blurred_valid.0 as f32, blurred_valid.1 as f32],
             light_face: [lf.floor[0], lf.floor[1], lf.floor[2], lf.weight],
             dark_face: [df.floor[0], df.floor[1], df.floor[2], df.weight],
-            face_misc: [lf.saturation, df.saturation, lf.rim, df.rim],
+            face_misc: [lf.chroma, df.chroma, lf.rim, df.rim],
             edge: [lf.dark_edge, df.dark_edge, params.dark_edge_width, params.border],
             optics: [params.band_small, params.band_large, params.refraction, params.edge_clarity],
             optics2: [params.dispersion, params.rim_width, params.specular, params.clear_dim],
@@ -914,7 +914,12 @@ impl Renderer {
             blur: [0.5, 0.5, if params.fast_interior { 1.0 } else { 0.0 }, params.band_reveal],
             lens: [params.ior, params.profile_exponent, params.lens_minify, params.lens_rim],
             lens2: [params.lens_band, params.lens_refraction, params.lens_dispersion, params.lens_lift],
-            face_edge: [params.band_reveal_light, params.specular_light, params.lift_light, 0.0],
+            face_edge: [
+                params.band_reveal_light,
+                params.specular_light,
+                params.lift_light,
+                params.text_contrast,
+            ],
             lens3: [params.lens_shade, params.lens_edge, params.lens_edge_width, 0.0],
         };
         queue.write_buffer(&slot.globals, 0, bytemuck::bytes_of(&globals));

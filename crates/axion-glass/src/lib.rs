@@ -20,7 +20,7 @@ mod shape;
 mod timer;
 
 pub use color::{
-    chroma_u8, linear_to_srgb, neutral_material, oklab, oklab_srgb, oklab_to_linear, rgb_u8, srgb_to_linear,
+    chroma_u8, glass_material, linear_to_srgb, oklab, oklab_srgb, oklab_to_linear, rgb_u8, srgb_to_linear,
 };
 pub use flip::{FlipState, LumaStats};
 pub use morph::{Morph, MorphFrame};

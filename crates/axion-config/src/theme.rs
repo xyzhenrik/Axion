@@ -302,7 +302,7 @@ pub struct GlassLook {
     pub floor: Color,
     pub floor_weight: f32,
     pub menu_floor_weight: f32,
-    pub backdrop_saturation: f32,
+    pub colour_transmission: f32,
     pub blur_sigma: f32,
     pub clear_blur_sigma: f32,
     /// Factor on `optics.refraction_strength`.
@@ -385,11 +385,7 @@ impl Theme {
             floor: if dark { optics.floor_dark } else { optics.floor_light },
             floor_weight,
             menu_floor_weight: (floor_weight + (1.0 - floor_weight) * optics.large_opacity).min(1.0),
-            backdrop_saturation: if dark {
-                optics.backdrop_saturation_dark
-            } else {
-                optics.backdrop_saturation_light
-            },
+            colour_transmission: optics.colour_transmission,
             blur_sigma: optics.blur_sigma * blur,
             clear_blur_sigma: optics.clear_blur_sigma * blur,
             refraction_scale: at_notches(optics.refraction_scale, amount),

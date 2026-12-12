@@ -59,6 +59,9 @@ const MOVED_TO_ACCESSIBILITY: &[&str] = &["reduce_transparency", "reduce_motion"
 
 /// Single keys that no longer exist, as `(section, key)`.
 const REMOVED_KEYS: &[(&str, &str)] = &[
+    // Replaced by `glass.colour_transmission` (colour passes through glass instead of grey).
+    ("glass", "backdrop_saturation_light"),
+    ("glass", "backdrop_saturation_dark"),
     // The flat hover is a fill now (`controls.hover_fill`), not a shine.
     ("controls.hover_shine", "flat_opacity"),
     ("controls.hover_shine", "flat_reach"),

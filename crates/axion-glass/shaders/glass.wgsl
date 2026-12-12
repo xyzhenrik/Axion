@@ -102,6 +102,57 @@ fn rim_line(d: f32, rim_w: f32) -> f32 {
     return select(1.0, sum / inside, inside > 0.0);
 }
 
+// Large glass keeps this much less of the colour per unit of its extra opacity.
+const LARGE_CHROMA_LOSS: f32 = 0.3;
+// How much less light glass is pulled toward its white floor over a vivid colour (share).
+const LIGHT_VIVID_RELIEF: f32 = 0.35;
+// Relative luminance of the dark label colour on light glass (about #1D1D1F).
+const INK_LIGHT_LUMA: f32 = 0.012;
+
+// The colour with its chroma scaled down (hue and lightness kept) until it fits sRGB: a vivid
+// colour at high lightness fades toward a pastel instead of clipping channel by channel.
+fn gamut_fit(lab_in: vec3f) -> vec3f {
+    let lab = vec3f(clamp(lab_in.x, 0.0, 1.0), lab_in.yz);
+    let eps = 0.002;
+    var rgb = oklab_to_linear(lab);
+    if all(rgb >= vec3f(-eps)) && all(rgb <= vec3f(1.0 + eps)) {
+        return lab;
+    }
+    var lo = 0.0;
+    var hi = 1.0;
+    for (var i = 0; i < 6; i++) {
+        let mid = 0.5 * (lo + hi);
+        rgb = oklab_to_linear(vec3f(lab.x, lab.yz * mid));
+        if all(rgb >= vec3f(-eps)) && all(rgb <= vec3f(1.0 + eps)) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return vec3f(lab.x, lab.yz * lo);
+}
+
+// Moves the lightness (chroma kept) until the face's luminance meets the contrast ratio against
+// its labels: dark labels on light glass need at least `ratio * (ink + 0.05) - 0.05`, white
+// labels on dark glass at most `1.05 / ratio - 0.05`.
+fn keep_contrast(lab_in: vec3f, face: f32) -> vec3f {
+    var lab = lab_in;
+    let ratio = max(globals.face_edge.w, 1.0);
+    // The limits fade with the flip (`face` between 0 and 1), so the guard never pops.
+    let y_min = face * (ratio * (INK_LIGHT_LUMA + 0.05) - 0.05);
+    let y_max = mix(1.0, 1.05 / ratio - 0.05, 1.0 - face);
+    for (var i = 0; i < 2; i++) {
+        // Luminance of the colour as shown (out-of-gamut channels clip).
+        let y = max(luminance(clamp(oklab_to_linear(lab), vec3f(0.0), vec3f(1.0))), 1e-4);
+        if y < y_min {
+            lab.x = min(lab.x * pow(y_min / y, 0.33), 1.0);
+        } else if y > y_max {
+            lab.x = lab.x * pow(y_max / y, 0.33);
+        }
+    }
+    return lab;
+}
+
 // The material (spec §1.2) for a backdrop colour `lab` (OKLab), `crisp` = 1 at the very edge,
 // 0 from the end of the edge band inward.
 fn material(lab_in: vec3f, crisp: f32, size: f32, tint: vec4f, clear: f32, face: f32) -> vec3f {
@@ -111,15 +162,20 @@ fn material(lab_in: vec3f, crisp: f32, size: f32, tint: vec4f, clear: f32, face:
         return lab;
     }
     if clear < 0.5 {
-        // Regular: neutral rule. Desaturate, then mix toward the cool-neutral floor; large glass
-        // is more opaque (spec §1.1). In the edge band the lightness (never the hue) of the
-        // refracted backdrop shows through more: a luminance-only reveal of the lensing.
-        let sat = mix(globals.face_misc.y, globals.face_misc.x, face);
+        // Regular: colour passes through. Lightness mixes toward the face's neutral floor (the
+        // tint), chroma is the backdrop's own scaled by the colour transmission, so the hue is
+        // exact (no desaturate-to-grey, no blend toward black: darkening lowers OKLab L only).
+        // Large glass is more opaque (spec §1.1). In the edge band the lightness of the refracted
+        // backdrop shows through more: a luminance-only reveal of the lensing.
+        let kept = mix(globals.face_misc.y, globals.face_misc.x, face) * (1.0 - LARGE_CHROMA_LOSS * globals.light.w * size);
         let floor = mix(globals.dark_face, globals.light_face, face);
         let weight = floor.w + (1.0 - floor.w) * globals.light.w * size;
         let under_l = lab.x;
-        lab = vec3f(lab.x, lab.yz * sat);
-        lab = mix(lab, floor.xyz, weight);
+        // Light glass over a vivid colour is pulled less toward white: near white sRGB has no room
+        // for chroma, so the colour would fade to a pale grey tint instead of showing.
+        let vivid = smoothstep(0.0, 0.15, length(lab.yz) * kept);
+        let weight_l = weight * (1.0 - LIGHT_VIVID_RELIEF * vivid * face);
+        lab = vec3f(mix(lab.x, floor.x, weight_l), lab.yz * kept + floor.yz * weight);
         // Light glass reveals less (none by default): it reads as one piece up to its rim.
         // The shift is capped: a bright line of content beyond a dark panel's edge lit a band
         // along that edge, and a dark page beyond it dug a dark one just inside the rim (most
@@ -131,9 +187,10 @@ fn material(lab_in: vec3f, crisp: f32, size: f32, tint: vec4f, clear: f32, face:
         // much more as the glass is tinted (the slider): lighter than the grey chrome it lies
         // on, clear glass stays clear. Large glass (menus, popovers) keeps the colour behind.
         lab.x += (1.0 - lab.x) * globals.face_edge.z * floor.w * (1.0 - size) * face;
-        // Dark glass: any hue left at low lightness reads as brown, so chroma fades out there.
-        let keep = mix(globals.shadow_l.w, 1.0, smoothstep(0.3, 0.65, lab.x));
-        lab = vec3f(lab.x, lab.yz * mix(keep, 1.0, face));
+        // Dark glass: a vivid colour at low lightness turns muddy, so its chroma is compressed
+        // there (the hue is untouched).
+        let compress = mix(globals.shadow_l.w, 1.0, smoothstep(0.15, 0.6, lab.x));
+        lab = vec3f(lab.x, lab.yz * mix(compress, 1.0, face));
     } else {
         // Clear: highly translucent, hue kept but never boosted; dimmed over bright content and
         // lifted a little over dark (Control Center: brighter, hue kept).
@@ -147,7 +204,12 @@ fn material(lab_in: vec3f, crisp: f32, size: f32, tint: vec4f, clear: f32, face:
         let l = clamp(tint.x + (lab.x - TINT_FOLLOW_AT) * TINT_FOLLOW, 0.2, 0.95);
         lab = mix(lab, vec3f(l, tint.yz), prom);
     }
-    return lab;
+    // Labels stay readable: if the face's contrast against its label colour fell below the
+    // threshold, the lightness moves (never the chroma), then the chroma is fitted into sRGB.
+    if clear < 0.5 {
+        lab = keep_contrast(lab, face);
+    }
+    return gamut_fit(lab);
 }
 
 // Press glow: light from within at the press point, spreading over the container.

@@ -64,12 +64,16 @@ tokens! {
         style: GlassStyle = GlassStyle::Liquid,
         /// The one user-facing glass control, from clear (0) to tinted (1).
         amount: f32 = 0.5,
-        /// Saturation the blurred backdrop is reduced to before tinting (no warm cast). Light
-        /// glass keeps more of the colour behind it (a red wallpaper shows red, never brown).
-        backdrop_saturation_light: f32 = 0.55,
-        backdrop_saturation_dark: f32 = 0.35,
-        /// Share of its chroma dark glass keeps at low lightness (any hue there reads as brown).
-        dark_low_chroma: f32 = 0.4,
+        /// Share of the backdrop's chroma (OKLCh, hue exact) the glass keeps at the slider's
+        /// middle: a red wallpaper shows red, blue shows blue. The slider scales it from clear
+        /// (more) to tinted (less); lightness is darkened or lightened separately, never the hue.
+        colour_transmission: f32 = 0.65,
+        /// Share of its chroma dark glass keeps at the lowest lightness (a dark, vivid colour
+        /// reads as muddy): chroma is compressed there, never the hue changed.
+        dark_low_chroma: f32 = 0.55,
+        /// Contrast ratio the glass face keeps against its label colour (dark labels on light
+        /// glass, white on dark glass): below it the glass's lightness moves, never its chroma.
+        text_contrast: f32 = 4.5,
         /// Neutral grey the backdrop is mixed towards. Light glass's is nearly white, so it stays
         /// clearly lighter than the light-grey chrome it lies on (`theme.light.toolbar_background`).
         floor_light: Color = Color::rgb(0xFCFCFD),
