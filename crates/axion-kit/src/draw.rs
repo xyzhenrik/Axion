@@ -674,6 +674,7 @@ impl Emitter<'_> {
             0 if node.over_media => Some(false),
             0 => ctx.face,
             _ if clear => Some(false),
+            1 if node.glass_appearance => None,
             1 if self.theme.liquid() => self.faces.get(&container_key).copied(),
             _ => None,
         };
@@ -721,6 +722,7 @@ impl Emitter<'_> {
                 let lensing = shape_alpha;
                 let glass_face = match glass_layer {
                     _ if clear => Face::Fixed(0.0),
+                    1 if node.glass_appearance => Face::Appearance,
                     1 => Face::Auto,
                     _ => Face::Appearance,
                 };

@@ -88,6 +88,9 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("layout", "hidden_toolbar_buttons"),
     // "Do Not Track" is deprecated and a fingerprinting bit; GPC stays (docs/macos plan §6.3).
     ("security", "send_dnt"),
+    // The Shields pill's stat colours are `stat_*_light/dark` now.
+    ("controls.start_page", "bandwidth_dark"),
+    ("controls.start_page", "bandwidth_light"),
 ];
 
 /// Renamed keys, as `(section, old, new)`.

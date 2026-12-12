@@ -317,7 +317,8 @@ fn private_card(ui: &mut Ui<ScreenMsg>, t: &axion_config::StartPage, area: Frame
     .padding(t.private_padding)
     .gap(t.ampm_gap)
     .corner(Corner::Radius(t.private_radius))
-    .glass(Level::CHROME);
+    .glass(Level::CHROME)
+.glass_appearance();
 }
 
 /// The search field: a glass capsule with the engine button at its start.
@@ -335,6 +336,7 @@ fn search_field(
     let host = model.search.icon_host().to_owned();
     ui.search_field("search", &mut s.query)
         .glass_capsule(t.search_height)
+        .glass_appearance()
         .no_magnifier()
         .placeholder(&placeholder)
         .on_submit(send(Msg::Search))
@@ -536,6 +538,7 @@ fn tile(
             .shrink(0.0)
             .corner(Corner::Radius(t.face_radius))
             .glass(Level::CHROME)
+            .glass_appearance()
             .shine(Shine::Own)
             .bounce()
             .sense(Sense::CLICK | Sense::FOCUS)
@@ -632,6 +635,7 @@ fn add_tile(ui: &mut Ui<ScreenMsg>, t: &axion_config::StartPage, width: f32, ove
             .shrink(0.0)
             .corner(Corner::Radius(t.face_radius))
             .glass(Level::CHROME)
+            .glass_appearance()
             .shine(Shine::Own)
             .bounce()
             .sense(Sense::CLICK | Sense::FOCUS)
@@ -664,33 +668,32 @@ fn add_tile(ui: &mut Ui<ScreenMsg>, t: &axion_config::StartPage, width: f32, ove
     .align(Align::Center);
 }
 
-/// The Shields pill at the bottom: trackers and ads blocked (accent), bandwidth saved (purple),
-/// time saved (the label colour); numbers semibold, labels secondary. It hides while the
+/// The Shields pill at the bottom: trackers and ads blocked (orange), bandwidth saved (blue),
+/// time saved (white; grey on light glass); numbers semibold, labels secondary. It hides while the
 /// content above reaches into it.
 fn stats(ui: &mut Ui<ScreenMsg>, model: &StartModel, t: &axion_config::StartPage, area: Frame) {
-    let pill_key = Ui::<ScreenMsg>::key_for("start-stats/pill");
     let top = area.origin.y + area.size.y - t.stats_bottom - t.stats_height;
     let main = ui.rect_of(Ui::<ScreenMsg>::key_for("start/main"));
     if main.is_some_and(|m| m.y + m.h > top - t.stats_clearance) {
         return;
     }
     let tag = axion_i18n::language().tag().to_owned();
-    let light = ui.glass_face(pill_key).unwrap_or(ui.theme().theme.scheme != axion_config::Scheme::Dark);
-    let bandwidth = if light { t.bandwidth_light } else { t.bandwidth_dark };
+    let light = ui.theme().theme.scheme != axion_config::Scheme::Dark;
+    let pick = |light_ink, dark_ink| Ink::Rgba(rgba(if light { light_ink } else { dark_ink }));
     let numbers = [
         (
             home::format_count(model.stats.blocked, &tag),
-            Ink::from(ColorRole::Accent),
+            pick(t.stat_blocked_light, t.stat_blocked_dark),
             tr("trackers & ads blocked"),
         ),
         (
             tr_fmt!("≈ {value}", value = home::format_bytes(model.stats.bytes, &tag)),
-            Ink::Rgba(rgba(bandwidth)),
+            pick(t.stat_bandwidth_light, t.stat_bandwidth_dark),
             tr("bandwidth saved"),
         ),
         (
             tr_fmt!("≈ {value}", value = home::format_seconds(model.stats.seconds, &tag)),
-            Ink::from(ColorRole::Label),
+            pick(t.stat_time_light, t.stat_time_dark),
             tr("time saved"),
         ),
     ];
@@ -710,7 +713,8 @@ fn stats(ui: &mut Ui<ScreenMsg>, model: &StartModel, t: &axion_config::StartPage
         .gap(t.stats_gap)
         .align(Align::Center)
         .capsule()
-        .glass(Level::CHROME);
+        .glass(Level::CHROME)
+        .glass_appearance();
     })
     .at([area.origin.x, top])
     .width(area.size.x)
@@ -729,6 +733,7 @@ fn gear(ui: &mut Ui<ScreenMsg>, s: &mut State, model: &StartModel, t: &axion_con
             .icon(Icon::Gear)
             .size(ControlSize::ExtraLarge)
             .glass(Level::CHROME)
+            .glass_appearance()
             .tooltip(tr("Customize Start Page"))
             .response();
         if gear.clicked() {

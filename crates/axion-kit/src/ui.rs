@@ -1589,6 +1589,29 @@ mod tests {
     }
 
     #[test]
+    fn glass_appearance_ignores_the_backdrop_flip() {
+        let config = Config::default();
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, Scheme::Dark));
+        let dark_label = ui.theme().color(ColorRole::Label);
+        let build = |ui: &mut Ui<Msg>| {
+            ui.element("a")
+                .width(80.0)
+                .height(36.0)
+                .capsule()
+                .glass(Level::CHROME)
+                .glass_appearance()
+                .children(|ui| {
+                    ui.label("A");
+                });
+        };
+        ui.frame(info(0.0), build);
+        ui.sync_glass_faces(|_| Some(true));
+        ui.frame(info(0.1), build);
+        let c = text_colors(ui.draw_list()).into_iter().find(|(t, _)| t == "A").map(|(_, c)| c);
+        assert_eq!(c, Some(dark_label), "a light backdrop does not turn the label dark");
+    }
+
+    #[test]
     fn flat_mode_keeps_the_tint_of_prominent_glass() {
         let mut config = Config::default();
         config.glass.style = axion_config::GlassStyle::Flat;

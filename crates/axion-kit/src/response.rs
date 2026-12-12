@@ -477,6 +477,14 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
         self
     }
 
+    /// Its small glass does not flip light or dark with the backdrop: it keeps the face of the
+    /// app's appearance (light glass in light mode, dark in dark mode) and what is drawn on it
+    /// takes that face's colours.
+    pub fn glass_appearance(self) -> Self {
+        self.ui.node_mut(self.node).glass_appearance = true;
+        self
+    }
+
     /// Clear glass (only over media).
     pub fn clear_glass(self) -> Self {
         if let Some(g) = &mut self.ui.node_mut(self.node).glass {
