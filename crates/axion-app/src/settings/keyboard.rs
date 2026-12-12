@@ -44,10 +44,14 @@ const WORDS: &str = "keyboard shortcuts keys hotkeys keybindings tastatur tasten
 
 pub fn pane() -> Pane {
     let mut sections = vec![
-        section("keys", "", vec![custom("keymap-reset", tr_mark("Keyboard shortcuts"), reset_all).words(WORDS)])
-            .note(tr_mark(
-                "Click a shortcut, then press the new keys. Esc cancels; Backspace removes the shortcut.",
-            )),
+        section(
+            "keys",
+            "",
+            vec![custom("keymap-reset", tr_mark("Keyboard shortcuts"), reset_all).words(WORDS)],
+        )
+        .note(tr_mark(
+            "Click a shortcut, then press the new keys. Esc cancels; Backspace removes the shortcut.",
+        )),
     ];
     sections.extend(GROUPS.iter().map(|(key, title, draw)| group_section(key, title, *draw)));
     Pane::new(
@@ -61,7 +65,7 @@ pub fn pane() -> Pane {
 }
 
 fn group_section(key: &'static str, title: &'static str, draw: super::schema::Draw) -> Section {
-    section(key, title, vec![custom(key, "", draw).words(WORDS)])
+    section(title, title, vec![custom(key, "", draw).words(WORDS)])
 }
 
 /// The groups in the order of [`shortcut_actions`]: section key, heading, the rows' draw.
@@ -87,47 +91,51 @@ fn rows(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>, group: &'static str) {
         let chord = keymap.chord_for(action);
         let others = chord.map(|c| other_actions(&keymap, c, action)).unwrap_or_default();
         let waiting = capturing == Some(action);
-        let row = ui.form_row(("key", super::privacy::key_of(&action.to_string())), &shortcut_title(action), |ui| {
-            if !others.is_empty() && !waiting {
-                let tip = conflict_text(&others);
-                let side = tokens.key_warning;
-                let node = ui.element("warning").width(side).height(side).tooltip(&tip).node();
-                ui.paint(
-                    node,
-                    PaintOp::Icon {
-                        icon: Icon::Warning,
-                        weight: axion_kit::Weight::Regular,
-                        size: tokens.key_warning,
-                        color: ColorRole::Destructive.into(),
-                    },
-                );
-            }
-            let text = if waiting {
-                tr("Press a key…").to_owned()
-            } else {
-                chord.map_or_else(|| tr("None").to_owned(), Chord::label)
-            };
-            let mut button = ui.button("chord").label(&text).min_width(tokens.key_button_width);
-            if waiting {
-                button = button.prominent();
-            } else if !others.is_empty() {
-                button = button.destructive().tooltip(&conflict_text(&others));
-            }
-            if button.clicked() {
-                clicked = Some(action);
-            }
-            let changed = ctx.config.keymap.contains_key(&action.to_string());
-            if ui
-                .button("reset")
-                .icon(Icon::Reload)
-                .borderless()
-                .enabled(changed)
-                .tooltip(tr("Reset to Default"))
-                .clicked()
-            {
-                reset = Some(action);
-            }
-        });
+        let row = ui.form_row(
+            ("key", super::privacy::key_of(&action.to_string())),
+            &shortcut_title(action),
+            |ui| {
+                if !others.is_empty() && !waiting {
+                    let tip = conflict_text(&others);
+                    let side = tokens.key_warning;
+                    let node = ui.element("warning").width(side).height(side).tooltip(&tip).node();
+                    ui.paint(
+                        node,
+                        PaintOp::Icon {
+                            icon: Icon::Warning,
+                            weight: axion_kit::Weight::Regular,
+                            size: tokens.key_warning,
+                            color: ColorRole::Destructive.into(),
+                        },
+                    );
+                }
+                let text = if waiting {
+                    tr("Press a key…").to_owned()
+                } else {
+                    chord.map_or_else(|| tr("None").to_owned(), Chord::label)
+                };
+                let mut button = ui.button("chord").label(&text).min_width(tokens.key_button_width);
+                if waiting {
+                    button = button.prominent();
+                } else if !others.is_empty() {
+                    button = button.destructive().tooltip(&conflict_text(&others));
+                }
+                if button.clicked() {
+                    clicked = Some(action);
+                }
+                let changed = ctx.config.keymap.contains_key(&action.to_string());
+                if ui
+                    .button("reset")
+                    .icon(Icon::Reload)
+                    .borderless()
+                    .enabled(changed)
+                    .tooltip(tr("Reset to Default"))
+                    .clicked()
+                {
+                    reset = Some(action);
+                }
+            },
+        );
         match ctx.drafts.get(NOTICE).filter(|_| waiting) {
             Some(notice) => drop(row.subtitle(notice)),
             None => drop(row),
@@ -211,7 +219,9 @@ fn swap_sheet(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
                 tr("Swap: “{other}” gets {keys} instead."),
                 &[("other", &names.join(", ")), ("keys", &old.label())],
             ),
-            None => format_named(tr("Swap: “{other}” will have no shortcut."), &[("other", &names.join(", "))]),
+            None => {
+                format_named(tr("Swap: “{other}” will have no shortcut."), &[("other", &names.join(", "))])
+            }
         };
         super::privacy::sheet_title(ui, &title, &message);
         let mut close = false;

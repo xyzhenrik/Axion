@@ -484,7 +484,7 @@ fn player_items(facts: &Facts, keymap: &Keymap) -> Vec<MenuItem> {
                 Icon::Close,
                 tr("Exit Fullscreen"),
                 Verb::Player(Control::Fullscreen),
-                Action::MediaFullscreen,
+                Action::MediaExitFullscreen,
             )
             .separated(),
         );
@@ -622,7 +622,7 @@ mod tests {
     fn shortcuts_come_from_the_keymap() {
         let items = items(&Target::Sidebar(SidebarEntry::History), &Facts::default(), &Keymap::default());
         let keys = |i: &MenuItem| i.shortcut.as_ref().map(ToString::to_string);
-        assert_eq!(keys(&items[0]).as_deref(), Some("Ctrl+H"));
+        assert_eq!(keys(&items[0]).as_deref(), Some("Ctrl+Y"));
         let facts = Facts {
             player: Some(PlayerFacts { fullscreen: true, ..PlayerFacts::default() }),
             playback_speeds: vec![1.0, 2.0],

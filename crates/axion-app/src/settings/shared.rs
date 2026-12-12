@@ -197,8 +197,8 @@ pub(crate) fn shortcut_source_group(action: KeyAction) -> &'static str {
         NewTab | CloseTab | ReopenClosedTab | SearchTabs | NextTab | PreviousTab | PinTab | TabOverview
         | SelectTab(_) | SelectLastTab => tr_mark("Tabs"),
         FocusAddressBar | Back | Forward | Reload | HardReload | Stop | GoHome => tr_mark("Navigation"),
-        Find | FindNext | FindPrevious | ZoomIn | ZoomOut | ZoomReset | ToggleReader | TranslatePage | Paste
-        | PastePlainText | Print | Screenshot | MediaMenu => tr_mark("Page"),
+        Find | FindNext | FindPrevious | ZoomIn | ZoomOut | ZoomReset | ToggleReader | TranslatePage
+        | Paste | PastePlainText | Print | Screenshot | MediaMenu => tr_mark("Page"),
         BookmarkPage | ShowBookmarks | ShowHistory | ShowDownloads | OpenPlaylist | PlaylistAdd => {
             tr_mark("Bookmarks & History")
         }

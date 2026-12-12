@@ -351,7 +351,7 @@ mod tests {
             .iter()
             .find(|i| i.label == "Close Tab")
             .and_then(|i| i.shortcut.as_ref().map(ToString::to_string));
-        assert_eq!(close.as_deref(), Some("Alt+Q"));
+        assert_eq!(close.as_deref(), Some("Ctrl+W"));
         assert!(items.iter().find(|i| i.label == "Duplicate").is_some_and(|i| i.shortcut.is_none()));
     }
 }

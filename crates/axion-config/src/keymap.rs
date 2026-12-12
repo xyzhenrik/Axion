@@ -609,7 +609,8 @@ pub fn capture(action: Action, input: &CaptureInput) -> Captured {
             Captured::Cancel
         }
         CaptureInput::Key(chord)
-            if chord.modifiers.is_empty() && (chord.key.is_named("Backspace") || chord.key.is_named("Delete")) =>
+            if chord.modifiers.is_empty()
+                && (chord.key.is_named("Backspace") || chord.key.is_named("Delete")) =>
         {
             Captured::Clear
         }
@@ -712,7 +713,8 @@ impl Keymap {
             return Some(*action);
         }
         if chord.key == Key::Char('=') && chord.modifiers.shift {
-            let plus = Chord { modifiers: Modifiers { shift: false, ..chord.modifiers }, key: Key::Char('+') };
+            let plus =
+                Chord { modifiers: Modifiers { shift: false, ..chord.modifiers }, key: Key::Char('+') };
             return self.lookup.get(&plus).copied();
         }
         None
@@ -943,7 +945,7 @@ mod tests {
     #[test]
     fn labels_in_german() {
         let german = axion_i18n::Language::from_code("de").unwrap();
-        let catalog = |english: &str| axion_i18n::translation(german, english).map(|t| key_word(t));
+        let catalog = |english: &str| axion_i18n::translation(german, english).map(key_word);
         assert_eq!(catalog("Ctrl (key)").as_deref(), Some("Strg"));
         assert_eq!(catalog("Shift (key)").as_deref(), Some("Umschalt"));
         assert_eq!(catalog("Enter (key)").as_deref(), Some("Eingabe"));
@@ -971,9 +973,15 @@ mod tests {
         assert_eq!(capture(a, &CaptureInput::Key(chord("Escape"))), Captured::Cancel);
         assert_eq!(capture(a, &CaptureInput::Key(chord("Backspace"))), Captured::Clear);
         assert_eq!(capture(a, &CaptureInput::Key(chord("Delete"))), Captured::Clear);
-        assert_eq!(capture(a, &CaptureInput::Key(chord("Ctrl+Shift+T"))), Captured::Bind(chord("Ctrl+Shift+T")));
+        assert_eq!(
+            capture(a, &CaptureInput::Key(chord("Ctrl+Shift+T"))),
+            Captured::Bind(chord("Ctrl+Shift+T"))
+        );
         assert_eq!(capture(a, &CaptureInput::Key(chord("F5"))), Captured::Bind(chord("F5")));
-        assert_eq!(capture(a, &CaptureInput::Key(chord("Ctrl+Backspace"))), Captured::Bind(chord("Ctrl+Backspace")));
+        assert_eq!(
+            capture(a, &CaptureInput::Key(chord("Ctrl+Backspace"))),
+            Captured::Bind(chord("Ctrl+Backspace"))
+        );
         assert_eq!(capture(a, &CaptureInput::Key(chord("Super+K"))), Captured::Bind(chord("Super+K")));
         // Typing keys alone: only for the video player.
         assert_eq!(capture(a, &CaptureInput::Key(chord("K"))), Captured::Refused(Refusal::Typing));

@@ -68,7 +68,9 @@ impl Browser {
         let modifier = match &event.logical_key {
             WKey::Named(NamedKey::Control) => Some(Modifiers { ctrl: true, ..Modifiers::default() }),
             WKey::Named(NamedKey::Shift) => Some(Modifiers { shift: true, ..Modifiers::default() }),
-            WKey::Named(NamedKey::Alt | NamedKey::AltGraph) => Some(Modifiers { alt: true, ..Modifiers::default() }),
+            WKey::Named(NamedKey::Alt | NamedKey::AltGraph) => {
+                Some(Modifiers { alt: true, ..Modifiers::default() })
+            }
             WKey::Named(NamedKey::Super | NamedKey::Meta | NamedKey::Hyper) => {
                 Some(Modifiers { logo: true, ..Modifiers::default() })
             }

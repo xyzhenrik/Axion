@@ -198,8 +198,8 @@ pub fn migrate_keymap_file(paths: &ConfigPaths, config: &mut Config) -> Result<b
             toml::Value::Array(list) => list.iter().find_map(toml::Value::as_str).unwrap_or("").to_owned(),
             _ => continue,
         };
-        if !config.keymap.contains_key(&name) {
-            config.keymap.insert(name, chord);
+        if let std::collections::btree_map::Entry::Vacant(entry) = config.keymap.entry(name) {
+            entry.insert(chord);
             changed = true;
         }
     }
