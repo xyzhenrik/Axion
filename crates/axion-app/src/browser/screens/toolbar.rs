@@ -1371,6 +1371,63 @@ mod tests {
         assert!(ui.key_path(Ui::<ScreenMsg>::key_for("toolbar/content/address/suggestions")).is_some());
     }
 
+    /// The toolbar as the kit lays it out in a slot `width` wide, from the default config.
+    fn laid_out(width: f32, s: impl FnOnce(&mut State)) -> Ui<ScreenMsg> {
+        use axion_kit::{FrameInfo, KitTheme};
+        let config = Config::default();
+        let l = &config.layout;
+        let mut st = State {
+            slot: Some(Frame::new(0.0, 0.0, width, l.bar_height)),
+            back: true,
+            forward: true,
+            home: l.home_button,
+            share: true,
+            new_tab: true,
+            extensions: true,
+            metrics: Metrics {
+                gap: l.capsule_gap,
+                inset: l.margin,
+                cell: l.toolbar_cell_width,
+                lights_lead: l.traffic_light_center_x - l.traffic_light_size / 2.0,
+                lights_width: 3.0 * l.traffic_light_size + 2.0 * l.traffic_light_gap,
+                lights_margin: l.traffic_light_margin,
+                address_max: l.address_max_width,
+                address_min: l.address_min_width,
+                group_glyph: 0.5 * l.capsule_height,
+                group_name_max: l.tab_group_name_max_width,
+                capsule_height: l.capsule_height,
+            },
+            address: Address { url: "https://www.youtube.com/".into(), ..Address::default() },
+            ..State::default()
+        };
+        s(&mut st);
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Dark));
+        let window = WindowView {
+            size: Vec2::new(width, 700.0),
+            fullscreen: false,
+            button_colors: axion_kit::controls::window_buttons::WindowButtonColors::from_config(&config.window),
+        };
+        let tabs = tab_bar::State::default();
+        let info = FrameInfo { viewport: [width + 400.0, 700.0], scale: 1.0, time: 0.0 };
+        for t in [0.0, 0.1, 2.0] {
+            let mut st = st.clone();
+            ui.frame(FrameInfo { time: t, ..info }, |ui| view(ui, &mut st, &tabs, &window));
+        }
+        ui
+    }
+
+    #[test]
+    fn dump_toolbar() {
+        let ui = laid_out(728.0, |s| {
+            s.has_groups = true;
+            s.group = Some(GroupButton { name: "Henrik".into(), color: None, name_w: 0.0 });
+        });
+        for p in ui.key_paths() {
+            let r = ui.rect_of(Ui::<ScreenMsg>::key_for(&p));
+            eprintln!("{p}: {r:?}");
+        }
+    }
+
     #[test]
     fn centring_shifts_when_one_side_is_short() {
         // Symmetric room 2 × 100 < min 300: as close to the centre as the room allows.

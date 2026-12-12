@@ -885,3 +885,89 @@ impl Browser {
         self.kit.scroll(Some(glam::Vec2::new(0.0, -dy)));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use axion_config::{Config, Scheme};
+    use axion_kit::controls::window_buttons::WindowButtonColors;
+    use axion_kit::{FrameInfo, KitTheme};
+    use glam::Vec2;
+
+    use super::*;
+
+    fn tab(view: u64, title: &str, active: bool) -> TabRow {
+        TabRow {
+            set: None,
+            live: true,
+            view: ViewId(view as _),
+            title: title.into(),
+            icon: None,
+            active,
+            pinned: false,
+            playing: false,
+            muted: false,
+        }
+    }
+
+    fn state(width: f32, tabs: usize, groups: usize) -> State {
+        let rows: Vec<TabRow> = (0..tabs).map(|i| tab(i as u64 + 1, "(100) YouTube", i == 0)).collect();
+        let mut sets = vec![SetRow {
+            id: None,
+            name: format!("{tabs} Tabs"),
+            color: None,
+            count: tabs,
+            current: true,
+            expanded: true,
+            tabs: rows.clone(),
+        }];
+        for g in 0..groups {
+            let id = g as u32 + 1;
+            sets.push(SetRow {
+                id: Some(id),
+                name: format!("Group {g}"),
+                color: Some(Color::rgb(0x34C759)),
+                count: 2,
+                current: false,
+                expanded: g == 0,
+                tabs: vec![
+                    TabRow { set: Some(id), live: false, ..tab(100 + 2 * g as u64, "A tab", false) },
+                    TabRow { set: Some(id), live: false, ..tab(101 + 2 * g as u64, "B tab", false) },
+                ],
+            });
+        }
+        State {
+            header: Some(Frame::new(0.0, 0.0, width, 60.0)),
+            body: Some(Frame::new(0.0, 60.0, width, 600.0)),
+            account_slot: Some(Frame::new(0.0, 700.0, width, 52.0)),
+            open: true,
+            lights: true,
+            lights_lead: 18.0,
+            sets,
+            tabs: rows,
+            account: AccountRow { name: "Henrik".into(), initials: "H".into(), ..AccountRow::default() },
+            ..State::default()
+        }
+    }
+
+    fn build(s: &State, scheme: Scheme) -> Ui<ScreenMsg> {
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&Config::default(), scheme));
+        let window = WindowView {
+            size: Vec2::new(1000.0, 760.0),
+            fullscreen: false,
+            button_colors: WindowButtonColors::from_config(&Config::default().window),
+        };
+        let info = FrameInfo { viewport: [1000.0, 760.0], scale: 1.0, time: 0.0 };
+        ui.frame(info, |ui| view(ui, s, &window));
+        ui.frame(FrameInfo { time: 0.1, ..info }, |ui| view(ui, s, &window));
+        ui
+    }
+
+    #[test]
+    fn dump() {
+        let ui = build(&state(272.0, 1, 1), Scheme::Dark);
+        for p in ui.key_paths() {
+            let r = ui.rect_of(Ui::<ScreenMsg>::key_for(&p));
+            eprintln!("{p}: {r:?}");
+        }
+    }
+}
