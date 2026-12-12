@@ -54,6 +54,10 @@ pub struct Config {
     pub security: crate::Security,
     pub preferences: crate::Preferences,
     pub internal: crate::Internal,
+    /// The user's keyboard shortcuts: action name → chord (`new_tab = "Ctrl+T"`, `""` for
+    /// none). Actions not listed keep their default (see `keymap.rs`); Settings › Keyboard
+    /// writes them.
+    pub keymap: std::collections::BTreeMap<String, String>,
 }
 
 /// Importing bookmarks and history from other browsers (Settings › Data & Downloads).

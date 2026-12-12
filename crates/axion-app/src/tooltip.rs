@@ -183,7 +183,7 @@ impl Tooltip {
 
     fn show(&mut self, ui: &mut Ui, keymap: &Keymap, node: NodeId) {
         let Some(tip) = ui.widget(node).and_then(|w| w.tooltip.clone()) else { return };
-        let keys = tip.action.and_then(|a| keymap.chords_for(a).first().map(ToString::to_string));
+        let keys = tip.action.and_then(|a| keymap.chord_for(a).map(axion_config::Chord::label));
         ui.set_text(self.label, &tip.label);
         ui.set_text(self.shortcut, keys.as_deref().unwrap_or(""));
         ui.set_visible(self.shortcut, keys.is_some());

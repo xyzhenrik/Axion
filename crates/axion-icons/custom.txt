@@ -486,6 +486,33 @@ rb line=1.5 M13.4 18.6l2.3-5.4 2.3 5.4M14.3 16.7h2.8
 rbf line M8 7l-5 5 5 5M16 7l5 5-5 5
 rbf line M13.6 4.8l-3.2 14.4
 
+# Keyboard: a wide slab with two rows of keys and a space bar (Settings › Keyboard).
+@Keyboard
+rb line rect 2.2 5.8 19.6 12.4 3
+rb fill rect 5.4 8.7 1.9 1.9 0.5
+rb fill rect 8.4 8.7 1.9 1.9 0.5
+rb fill rect 11.05 8.7 1.9 1.9 0.5
+rb fill rect 13.7 8.7 1.9 1.9 0.5
+rb fill rect 16.7 8.7 1.9 1.9 0.5
+rb fill rect 5.4 11.6 1.9 1.9 0.5
+rb fill rect 8.4 11.6 1.9 1.9 0.5
+rb fill rect 11.05 11.6 1.9 1.9 0.5
+rb fill rect 13.7 11.6 1.9 1.9 0.5
+rb fill rect 16.7 11.6 1.9 1.9 0.5
+rb line M8.4 15.4h7.2
+f fill rect 1.9 5.5 20.2 13 3.2
+f cut rect 5.4 8.7 1.9 1.9 0.5
+f cut rect 8.4 8.7 1.9 1.9 0.5
+f cut rect 11.05 8.7 1.9 1.9 0.5
+f cut rect 13.7 8.7 1.9 1.9 0.5
+f cut rect 16.7 8.7 1.9 1.9 0.5
+f cut rect 5.4 11.6 1.9 1.9 0.5
+f cut rect 8.4 11.6 1.9 1.9 0.5
+f cut rect 11.05 11.6 1.9 1.9 0.5
+f cut rect 13.7 11.6 1.9 1.9 0.5
+f cut rect 16.7 11.6 1.9 1.9 0.5
+f cutline=1.7 M8.4 15.4h7.2
+
 # ---------------------------------------------------------------------------------------------
 # People, places, security
 

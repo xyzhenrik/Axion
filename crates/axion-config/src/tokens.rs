@@ -1103,6 +1103,9 @@ tokens! {
         value_width: f32 = 180.0,
         /// Width of text fields in a form row.
         field_width: f32 = 260.0,
+        /// Keyboard: the width of a shortcut's key button and of its conflict warning glyph.
+        key_button_width: f32 = 170.0,
+        key_warning: f32 = 16.0,
         /// The state dot of a network connection's row.
         status_dot: f32 = 10.0,
         /// Account: the large avatar of the account's header, the small ones of the list.
