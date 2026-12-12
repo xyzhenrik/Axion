@@ -24,8 +24,8 @@ use axion_config::{Action as KeyAction, Color, Config};
 use axion_engine::PermissionKind;
 use axion_i18n::{tr, tr_fmt};
 use axion_kit::controls::picker::Swatch;
-use axion_kit::{Align, ColorRole, ControlSize, Corner, Icon, Ink, Justify, Level, PaintOp, TextRole, Ui};
-use axion_ui::taffy::{FlexDirection, LengthPercentageAuto, Position};
+use axion_kit::{Align, ColorRole, ControlSize, Icon, Ink, Justify, Level, PaintOp, TextRole, Ui};
+use axion_ui::taffy::{LengthPercentageAuto, Position};
 use glam::Vec2;
 use zeroize::Zeroizing;
 
@@ -49,14 +49,15 @@ mod network;
 mod passwords;
 mod performance;
 mod prefs;
-mod privacy;
+pub(crate) mod privacy;
 pub mod schema;
 mod search;
 mod search_engines;
 mod shared;
-mod site_settings;
+pub(crate) mod site_settings;
 mod start_page;
 mod startup;
+pub mod status;
 mod tabs;
 
 pub use accessibility::startup_switches;
@@ -196,6 +197,8 @@ pub enum Outcome {
     /// Make an account with this name and open it.
     AddAccount(String),
     UpdateFilterLists,
+    /// Settings opened the filter lists: tell it where the update is.
+    RefreshFilterLists,
     /// The browsing data part opened: measure the cache and list the sites with data.
     DataPage,
     ChooseDownloadFolder,
@@ -305,6 +308,10 @@ pub struct SettingsData {
     pub photo_status: Option<String>,
     /// The last import/export result of Passwords.
     pub passwords_status: Option<String>,
+    /// The filter lists' update state and times (Privacy > Filter Lists).
+    pub filter_lists: status::FilterListsView,
+    /// When a button's action last ran (unix seconds), by the row's name: its inline result.
+    pub action_done: HashMap<&'static str, u64>,
     pub default_browser: DefaultBrowserView,
     /// The browser's memory use (Tabs › Memory Saver).
     pub memory_used: Option<u64>,
@@ -364,6 +371,19 @@ impl SettingsData {
 
     pub fn set_photo_status(&mut self, status: Option<String>) {
         self.photo_status = status;
+        self.touch();
+    }
+
+    pub fn set_filter_lists(&mut self, view: status::FilterListsView) {
+        if self.filter_lists != view {
+            self.filter_lists = view;
+            self.touch();
+        }
+    }
+
+    /// A button's action just ran: its row says so.
+    pub fn set_action_done(&mut self, row: &'static str, at: u64) {
+        self.action_done.insert(row, at);
         self.touch();
     }
 
@@ -991,7 +1011,9 @@ pub fn panel_frame_within(
 /// settings of their own, website data and the cache's size).
 fn pane_opened(pane: PaneId) -> Vec<Outcome> {
     match pane {
-        PaneId::Privacy => vec![Outcome::DataPage, Outcome::Prefs(PrefsRequest::Refresh)],
+        PaneId::Privacy => {
+            vec![Outcome::DataPage, Outcome::Prefs(PrefsRequest::Refresh), Outcome::RefreshFilterLists]
+        }
         PaneId::Websites => vec![Outcome::Prefs(PrefsRequest::Refresh)],
         _ => Vec::new(),
     }
@@ -1111,14 +1133,10 @@ fn screen(
             None => tr(pane.title),
         };
         let nav = (shell.can_go(-1), shell.can_go(1));
-        // The scroll view first (drawn under), the header after it (drawn over); the column is
-        // reversed so the header sits on top, and the scroll view reaches up under it.
+        // The header on top (opaque, in the pane's colour), the scroll view below it: scrolled
+        // content is clipped at the header's lower edge and never shows under it.
         let stack = ui
             .column("stack", |ui| {
-                // The content scrolls under the header: room for it at the top of the content.
-                let room = |ui: &mut Ui<Msg>| {
-                    drop(ui.element("header-room").height(tokens.toolbar_height).shrink(0.0));
-                };
                 let mut drafts = std::mem::take(&mut shell.drafts);
                 let mut ctx = schema::Ctx { config, data, drafts: &mut drafts, submitted };
                 let view_key = if searching {
@@ -1126,76 +1144,49 @@ fn screen(
                 } else {
                     format!("pane-{}-{}", shell.pane.key(), shell.page.unwrap_or(""))
                 };
-                // How far the content has scrolled under the header (the frost follows it).
+                // How far the content has scrolled (the header's hairline shows from 0 up).
                 let view_id = ui.parent_key().child(&view_key.as_str());
                 let scrolled = axion_kit::controls::scroll::scroll_offset_of(ui, view_id);
+                header(ui, &tokens, background, title, nav, scrolled > 0.0);
                 let view = if searching {
                     ui.scroll_view("results", |ui| {
-                        room(ui);
                         schema::draw_results(ui, shell.query.trim(), &mut ctx);
                     })
                 } else {
                     ui.scroll_view(view_key, |ui| {
-                        room(ui);
                         schema::draw_pane(ui, pane, shell.page, &mut ctx);
                     })
                 };
-                let view = view.grow(1.0).fill(background).node();
-                let under = tokens.toolbar_height + tokens.header_fade;
-                ui.style_mut(view).margin.top = LengthPercentageAuto::length(-under);
+                view.grow(1.0).fill(background).clip();
                 shell.drafts = drafts;
-                header(ui, &tokens, background, title, nav, scrolled);
             })
             .grow(1.0)
             .node();
         let style = ui.style_mut(stack);
-        style.flex_direction = FlexDirection::ColumnReverse;
         style.min_size.height = LengthPercentageAuto::length(0.0);
     })
     .grow(1.0);
 }
 
-/// The pane's header over the top of its scrolled content (iOS): a strip the content slides
-/// under, frosted more the further it scrolled (`scrolled` pt; real glass under a veil of the
-/// pane's colour, both from nothing at the top to `header_blur_max` / `header_veil_max` at
-/// `header_blur_ramp` pt), fading out below; the back/forward pill at its left (one glass
-/// capsule like the toolbar's, as tall as the close button) and the title centred.
+/// The pane's header above its scrolled content: an opaque flat strip in the pane's colour (no
+/// blur, no transparency; the panel's clip rounds its top corner), the back/forward pill at its
+/// left (one glass capsule like the toolbar's, as tall as the close button) and the title
+/// centred. Its lower edge has a hairline while the content is `scrolled` (fading in).
 fn header(
     ui: &mut Ui<Msg>,
     tokens: &axion_config::SettingsWindow,
     background: ColorRole,
     title: &str,
     (back, forward): (bool, bool),
-    scrolled: f32,
+    scrolled: bool,
 ) {
     let height = tokens.toolbar_height;
-    let ramp = (scrolled / tokens.header_blur_ramp.max(1.0)).clamp(0.0, 1.0);
-    let veil = tokens.header_veil_max * ramp;
-    let steps = tokens.header_fade_steps.max(1);
-    let step = tokens.header_fade / steps as f32;
-    let fill = |opacity: f32| PaintOp::Fill { color: Ink::from(background).opacity(opacity), inset: 0.0 };
+    let line = ui.animated_with(
+        "line",
+        if scrolled { 1.0 } else { 0.0 },
+        axion_kit::Motion::linear(tokens.header_line_fade),
+    );
     ui.column("header", |ui| {
-        // The frost: a flat strip as wide as the pane, square against the sidebar and the panel's
-        // top (its right corner follows the panel's), with a progressive blur - full at the top,
-        // none at its lower edge - whose strength follows the scroll (the pane colour in Flat
-        // mode). No rim, edge or shadow.
-        if ramp > 0.0 {
-            let frost = ui
-                .element("frost")
-                // Its right corners follow the panel's (glass is not clipped).
-                .corner(Corner::Radius(tokens.radius))
-                .glass(Level::FLOATING)
-                .frost()
-                .flat_fill(background)
-                .opacity(ramp * tokens.header_blur_max)
-                .node();
-            // In the flow (as wide as the header) but taking no room: the bar lies on it.
-            let tall = height + tokens.header_fade;
-            let style = ui.style_mut(frost);
-            style.size.height = axion_ui::taffy::Dimension::length(tall);
-            style.flex_shrink = 0.0;
-            style.margin.bottom = LengthPercentageAuto::length(-tall);
-        }
         let bar = ui
             .row("bar", |ui| {
                 ui.row("title", |ui| {
@@ -1235,19 +1226,16 @@ fn header(
             .height(height)
             .align(Align::Center)
             .node();
-        if veil > 0.0 {
-            ui.paint(bar, fill(veil));
-        }
-        for i in 0..steps {
-            let fade = ui.element(("fade", u64::from(i))).height(step).shrink(0.0).node();
-            if veil > 0.0 {
-                ui.paint(fade, fill(veil * (1.0 - (i + 1) as f32 / (steps + 1) as f32)));
-            }
+        ui.paint(bar, PaintOp::Fill { color: background.into(), inset: 0.0 });
+        let rule = ui.element("rule").height(tokens.header_line_width).shrink(0.0).node();
+        if line > 0.0 {
+            ui.paint(
+                rule,
+                PaintOp::Fill { color: Ink::from(ColorRole::Separator).opacity(line), inset: 0.0 },
+            );
         }
     })
     .shrink(0.0)
-    // Over the glass of the frost (one level over the panel, so it sees the content): the
-    // veil and the title are drawn after it.
     .layer(Level::FLOATING);
 }
 
@@ -1338,6 +1326,22 @@ mod tests {
         click(&mut ui, "downloads.ask_where_to_save/controls/switch", &mut shell, &mut config, &data);
         assert_eq!(config.downloads.ask_where_to_save, !before);
         assert!(ui.take_changed(), "a change makes the browser apply and save");
+    }
+
+    #[test]
+    fn the_sidebar_account_item_opens_the_account_pane() {
+        let mut config = Config::default();
+        let data = SettingsData::default();
+        let mut shell = Shell::new();
+        let mut ui = build(&mut shell, &mut config, &data);
+        assert_ne!(shell.pane, PaneId::Account);
+        click(&mut ui, "/items/viewport/content/account/account", &mut shell, &mut config, &data);
+        assert_eq!(shell.pane, PaneId::Account);
+        // From another pane too.
+        shell.select(PaneId::Tabs);
+        frame(&mut ui, &mut shell, &mut config, &data, 1.0);
+        click(&mut ui, "/items/viewport/content/account/account", &mut shell, &mut config, &data);
+        assert_eq!(shell.pane, PaneId::Account);
     }
 
     #[test]
@@ -1452,19 +1456,24 @@ mod tests {
         let moved = rect(&ui, "/form/startup/box");
         assert!(moved.y < first.y - 100.0, "the content scrolled: {first:?} -> {moved:?}");
         assert_eq!(rect(&ui, "/stack/header/bar"), header, "the header stays");
-        // Scrolled: the frost is there, inside the panel.
-        let frost = rect(&ui, "/stack/header/frost");
+        // Scrolled: the content view starts at the header's lower edge (nothing of it lies under
+        // the header, the view clips there) and the hairline is there, inside the panel.
         let panel = ui.rect_of(Ui::<Msg>::key_for(PANEL)).expect("panel");
-        let bar = rect(&ui, "/stack/header/bar");
+        let strip = rect(&ui, "/stack/header");
+        let view = rect(&ui, "/pane-general-");
+        assert!(view.y >= strip.y + strip.h - 0.01, "{view:?} under {strip:?}");
+        assert!(strip.x >= panel.x && strip.x + strip.w <= panel.x + panel.w + 0.5, "{strip:?} in {panel:?}");
+        let rule = rect(&ui, "/stack/header/rule");
+        assert_eq!(rule.h, tokens.header_line_width);
         assert!(
-            frost.x >= panel.x && frost.x + frost.w <= panel.x + panel.w + 0.5,
-            "{frost:?} in {panel:?} bar {bar:?}"
+            (rule.y + rule.h - (strip.y + strip.h)).abs() < 0.01,
+            "the hairline is the header's lower edge"
         );
         assert_eq!(rect(&ui, "/header/bar/nav/pill/back"), back, "and so does Back");
-        // The header is drawn over the content: later in the tree than the scroll view.
+        // The header comes before the scroll view and is opaque: the content never lies under it.
         let paths = ui.key_paths();
         let at = |suffix: &str| paths.iter().position(|p| p.ends_with(suffix)).expect(suffix);
-        assert!(at("/stack/header/bar") > at("/pane-general-"));
+        assert!(at("/stack/header/bar") < at("/pane-general-"));
         // Back still takes a click there (the pane opened from General goes back).
         shell.select(PaneId::Tabs);
         frame(&mut ui, &mut shell, &mut config, &data, 2.0);
@@ -1672,6 +1681,47 @@ mod tests {
         assert!(has_pencil(&ui));
         click(&mut ui, "/avatar-button", &mut shell, &mut config, &data);
         assert!(ui.drain_messages().any(|m| matches!(m, Msg::Run(Outcome::ChooseAccountPhoto))));
+    }
+
+    /// The Privacy pane built for `data`, scrolled so the filter list update row is in view.
+    fn privacy_with(data: &SettingsData) -> (Shell, Config, Ui<Msg>) {
+        let mut config = Config::default();
+        let mut shell = Shell::new();
+        shell.select(PaneId::Privacy);
+        let mut ui = build(&mut shell, &mut config, data);
+        frame(&mut ui, &mut shell, &mut config, data, 0.5);
+        let _ = ui.drain_messages().count();
+        (shell, config, ui)
+    }
+
+    #[test]
+    fn a_click_on_update_now_in_the_scrolled_privacy_pane_starts_one_update() {
+        let data = SettingsData::default();
+        let (mut shell, mut config, mut ui) = privacy_with(&data);
+        click(&mut ui, "update-lists/controls/update", &mut shell, &mut config, &data);
+        let runs = ui.drain_messages().filter(|m| matches!(m, Msg::Run(Outcome::UpdateFilterLists))).count();
+        assert_eq!(runs, 1, "one click, one update job");
+    }
+
+    #[test]
+    fn while_the_update_runs_the_link_is_a_spinner_and_cannot_start_another() {
+        let mut data = SettingsData::default();
+        data.filter_lists.status = axion_shields::UpdateStatus::Running;
+        let (_shell, _config, ui) = privacy_with(&data);
+        let paths = ui.key_paths();
+        assert!(paths.iter().any(|p| p.ends_with("update-lists/controls/spinner")));
+        assert!(!paths.iter().any(|p| p.ends_with("update-lists/controls/update")), "no link while running");
+    }
+
+    #[test]
+    fn after_an_error_the_link_comes_back_as_try_again() {
+        let mut data = SettingsData::default();
+        data.filter_lists.status =
+            axion_shields::UpdateStatus::Failed { failed: vec!["https://easylist.to/x.txt".into()] };
+        let (mut shell, mut config, mut ui) = privacy_with(&data);
+        click(&mut ui, "update-lists/controls/update", &mut shell, &mut config, &data);
+        let runs = ui.drain_messages().filter(|m| matches!(m, Msg::Run(Outcome::UpdateFilterLists))).count();
+        assert_eq!(runs, 1);
     }
 
     #[test]

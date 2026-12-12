@@ -1447,6 +1447,33 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The bookmarks for the start page, `limit` at most: the most visited first (the visit
+    /// counts of their addresses in the history), then bookmarks on the bookmarks bar before
+    /// others, then the most recently added; so bookmarks never visited fill up the rest. Only
+    /// http(s) addresses.
+    pub fn top_bookmarks(&self, limit: usize) -> Result<Vec<Bookmark>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT b.id, b.url, b.title, b.folder, b.position, b.folder_path
+             FROM bookmarks b LEFT JOIN urls u ON u.url = b.url
+             WHERE b.url LIKE 'http%'
+             ORDER BY COALESCE(u.visit_count, 0) DESC,
+                      (b.folder IS NULL AND b.folder_path = '') DESC,
+                      b.created DESC, b.id DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |r| {
+            Ok(Bookmark {
+                id: r.get(0)?,
+                url: r.get(1)?,
+                title: r.get(2)?,
+                folder: r.get(3)?,
+                position: r.get(4)?,
+                folder_path: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn search_bookmarks(&self, query: &str, limit: usize) -> Result<Vec<Bookmark>> {
         let pattern = format!("%{}%", like_escape(query.trim()));
         let mut stmt = self.conn.prepare_cached(
@@ -1686,6 +1713,35 @@ mod tests {
         assert_eq!(s.bookmarks().unwrap().len(), 1, "bookmarks stay");
         s.clear_history_since(0).unwrap();
         assert!(urls(&s).is_empty(), "everything");
+    }
+
+    #[test]
+    fn top_bookmarks_rank_by_visits_then_bar_then_newest() {
+        let s = Store::in_memory().unwrap();
+        let add = |url: &str, created: i64| s.add_bookmark(url, url, created).unwrap();
+        let old = add("https://old.example/", 10);
+        let new = add("https://new.example/", 30);
+        let mid = add("https://mid.example/", 20);
+        let loved = add("https://loved.example/", 5);
+        let filed = add("https://filed.example/", 40);
+        s.update_bookmark(filed, "filed", "https://filed.example/", "Dev").unwrap();
+        for _ in 0..3 {
+            s.record_visit("https://loved.example/", "L", NOW).unwrap();
+        }
+        s.record_visit("https://old.example/", "O", NOW).unwrap();
+        let ids = |n| s.top_bookmarks(n).unwrap().into_iter().map(|b| b.id).collect::<Vec<_>>();
+        // Visits first; unvisited ones: bar before folders, then newest first.
+        assert_eq!(ids(10), [loved, old, new, mid, filed]);
+        assert_eq!(ids(2), [loved, old], "limit");
+        assert_eq!(ids(0), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn top_bookmarks_empty_and_non_web() {
+        let s = Store::in_memory().unwrap();
+        assert!(s.top_bookmarks(5).unwrap().is_empty());
+        s.add_bookmark("javascript:alert(1)", "bad", 1).unwrap();
+        assert!(s.top_bookmarks(5).unwrap().is_empty());
     }
 
     #[test]

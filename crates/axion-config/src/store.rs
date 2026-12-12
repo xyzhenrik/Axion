@@ -59,6 +59,8 @@ const MOVED_TO_ACCESSIBILITY: &[&str] = &["reduce_transparency", "reduce_motion"
 
 /// Single keys that no longer exist, as `(section, key)`.
 const REMOVED_KEYS: &[(&str, &str)] = &[
+    // Every tooltip waits `motion.tooltip.delay`.
+    ("ui", "tooltip_delay_ms"),
     // Replaced by `glass.colour_transmission` (colour passes through glass instead of grey).
     ("glass", "backdrop_saturation_light"),
     ("glass", "backdrop_saturation_dark"),
@@ -120,6 +122,13 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     // The translate offer no longer opens by itself: the address field's button is the way in.
     ("translation", "prompt"),
     ("translation", "offer_once_per_page"),
+    // The settings header is an opaque strip with a hairline, not a frost over the content.
+    ("controls.settings", "header_opacity"),
+    ("controls.settings", "header_fade"),
+    ("controls.settings", "header_fade_steps"),
+    ("controls.settings", "header_blur_max"),
+    ("controls.settings", "header_veil_max"),
+    ("controls.settings", "header_blur_ramp"),
 ];
 
 /// Whole tables that no longer exist (dotted paths for nested ones): Axion shows no

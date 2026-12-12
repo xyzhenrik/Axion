@@ -38,7 +38,7 @@ mod transition;
 mod ui;
 
 pub use atlas::{AtlasSlot, MaskAtlas};
-pub use axion_anim::MotionToken;
+pub use axion_anim::{Motion, MotionToken};
 pub use axion_config::{Chord, Modifiers, Scheme};
 pub use axion_glass::{Arrow, ArrowEdge, Rect, ShapeKind};
 pub use axion_icons::{Icon, Weight};

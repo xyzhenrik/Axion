@@ -683,7 +683,10 @@ impl Emitter<'_> {
         let (container_key, spacing) =
             if ctx.container != KeyId::NONE { (ctx.container, ctx.spacing) } else { (key, 0.0) };
         // Clear glass lies only over media and never adapts (spec §1): its face is dark.
-        let clear = glass_level > 0 && node.glass.is_some_and(|g| g.variant == Variant::Clear);
+        // (A node that follows the appearance keeps its face, even as the pressed lens.)
+        let clear = glass_level > 0
+            && !node.glass_appearance
+            && node.glass.is_some_and(|g| g.variant == Variant::Clear);
         let face = match glass_level {
             0 if node.over_media => Some(false),
             0 => ctx.face,

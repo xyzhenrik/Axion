@@ -18,8 +18,9 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(45);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ListError {
+    /// No list could be downloaded or read from the cache; `failed` are their addresses.
     #[error("no filter list could be loaded")]
-    NothingLoaded,
+    NothingLoaded { failed: Vec<String> },
     #[error("writing the filter cache failed: {0}")]
     Write(#[from] std::io::Error),
 }
@@ -37,7 +38,7 @@ fn lists_hash(lists: &[String]) -> u64 {
     fnv(lists.iter().flat_map(|l| l.bytes().chain([0])))
 }
 
-fn now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -86,14 +87,19 @@ impl ListCache {
     /// Whether these lists should be downloaded again.
     pub fn is_stale(&self, lists: &[String], max_age: Duration) -> bool {
         match self.stamp() {
-            Some((at, hash)) => hash != lists_hash(lists) || now().saturating_sub(at) > max_age.as_secs(),
+            Some((at, hash)) => {
+                hash != lists_hash(lists) || unix_now().saturating_sub(at) > max_age.as_secs()
+            }
             None => true,
         }
     }
 
     /// Downloads every list (falling back to the cached copy of any that fails), compiles
     /// them and caches the result.
-    pub fn update(&self, lists: &[String]) -> Result<Engines, ListError> {
+    ///
+    /// Besides the engines it returns the lists whose download failed (a cached copy may still
+    /// have stood in for them).
+    pub fn update(&self, lists: &[String]) -> Result<(Engines, Vec<String>), ListError> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(DOWNLOAD_TIMEOUT))
             .user_agent(concat!("Axion/", env!("CARGO_PKG_VERSION")))
@@ -103,6 +109,7 @@ impl ListCache {
         let mut set = FilterSet::new(false);
         let mut popups = FilterSet::new(false);
         let mut loaded = 0;
+        let mut failed = Vec::new();
         for url in lists {
             let path = self.list_path(url);
             let text = match download(&agent, url) {
@@ -112,6 +119,7 @@ impl ListCache {
                 }
                 Err(e) => {
                     tracing::warn!(%url, "filter list download failed: {e}");
+                    failed.push(url.clone());
                     std::fs::read_to_string(&path).ok()
                 }
             };
@@ -122,7 +130,7 @@ impl ListCache {
             }
         }
         if loaded == 0 {
-            return Err(ListError::NothingLoaded);
+            return Err(ListError::NothingLoaded { failed });
         }
         let engines = Engines {
             network: adblock::Engine::new_with_filter_set(set),
@@ -132,10 +140,26 @@ impl ListCache {
         write_atomic(&self.dir.join("popups.dat"), &engines.popups.serialize())?;
         write_atomic(
             &self.dir.join("engine.stamp"),
-            format!("{}\n{}\n", now(), lists_hash(lists)).as_bytes(),
+            format!("{}\n{}\n", unix_now(), lists_hash(lists)).as_bytes(),
         )?;
         tracing::info!(lists = loaded, "filter lists updated");
-        Ok(engines)
+        Ok((engines, failed))
+    }
+
+    /// When the lists were last compiled (unix seconds), whatever lists that was.
+    pub fn updated_at(&self) -> Option<u64> {
+        self.stamp().map(|(at, _)| at)
+    }
+
+    /// When each list was last downloaded (unix seconds; `None`: never).
+    pub fn list_times(&self, lists: &[String]) -> Vec<Option<u64>> {
+        lists
+            .iter()
+            .map(|url| {
+                let modified = std::fs::metadata(self.list_path(url)).and_then(|m| m.modified()).ok()?;
+                Some(modified.duration_since(UNIX_EPOCH).ok()?.as_secs())
+            })
+            .collect()
     }
 }
 

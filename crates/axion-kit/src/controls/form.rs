@@ -437,9 +437,41 @@ impl<M> Builder<'_, M, FormRow> {
         self
     }
 
+    /// A second line under the title in `color` (a status: red for an error).
+    pub fn subtitle_colored(mut self, text: &str, color: ColorRole) -> Self {
+        let title = self.widget_mut().title;
+        let m = metrics(self.ui());
+        self.ui().with_parent(title, |ui| {
+            ui.label(text).text_role(m.note).color(color);
+        });
+        self.widget_mut().subtitle = true;
+        self
+    }
+
+    /// The title text in `color` (a status that is no fixed label, red for an error), for a row
+    /// made with an empty title.
+    pub fn title_colored(mut self, text: &str, color: ColorRole) -> Self {
+        let title = self.widget_mut().title;
+        let m = metrics(self.ui());
+        self.ui().with_parent(title, |ui| {
+            ui.label(text).text_role(m.title).color(color);
+        });
+        self
+    }
+
     /// Title at the top left, the controls top right (lists).
     pub fn align_top(mut self) -> Self {
         self.widget_mut().top = true;
+        self
+    }
+
+    /// The controls may shrink (to their own minimum) when the row is narrow, instead of
+    /// pushing out of the box: a row of dots.
+    pub fn shrinking_controls(mut self) -> Self {
+        let controls = self.widget_mut().controls;
+        let style = self.ui().style_mut(controls);
+        style.flex_shrink = 1.0;
+        style.min_size.width = LengthPercentageAuto::length(0.0);
         self
     }
 

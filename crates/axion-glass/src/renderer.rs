@@ -603,7 +603,6 @@ impl Renderer {
                     misc: [
                         match shape.variant {
                             Variant::Clear => 1.0,
-                            Variant::Frost => 2.0,
                             _ => 0.0,
                         },
                         min_half,
@@ -784,7 +783,6 @@ impl Renderer {
             Variant::Regular => sigma.max(params.blur_sigma),
             Variant::Clear => sigma.max(params.clear_blur_sigma),
             Variant::Lens => sigma,
-            Variant::Frost => sigma.max(params.blur_sigma),
         });
         let plan = BlurPlan::for_sigma(sigma);
         let band = params.band_small.max(params.band_large);

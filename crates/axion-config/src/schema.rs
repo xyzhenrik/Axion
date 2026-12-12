@@ -423,6 +423,11 @@ pub struct Home {
     /// Removed (`top_sites_count` limits the tiles now); still accepted in old files.
     #[serde(skip_serializing)]
     top_sites_pages: Option<u32>,
+    /// The most visited bookmarks as tiles under the top sites.
+    pub show_bookmarks: bool,
+    /// How many bookmark tiles at most (1-10): the most visited bookmarks, filled up with the
+    /// most recently added ones.
+    pub bookmark_count: u32,
     /// Trackers & ads blocked, bandwidth and time saved.
     pub show_stats: bool,
     /// The selected background image: a file name in the account's backgrounds directory
@@ -504,6 +509,8 @@ impl Default for Home {
             top_sites_columns: 6,
             top_sites_rows: 2,
             top_sites_pages: None,
+            show_bookmarks: true,
+            bookmark_count: 5,
             show_stats: true,
             background: String::new(),
             neutral_ground: true,
@@ -1698,8 +1705,6 @@ impl Default for Lists {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ui {
-    /// How long the pointer must rest on a button before its tooltip appears (milliseconds).
-    pub tooltip_delay_ms: u32,
     /// A page element's tooltip (its `title`) shows at most this many characters (cut with an
     /// ellipsis).
     pub page_tooltip_max_chars: u32,
@@ -1748,7 +1753,6 @@ pub struct Ui {
 impl Default for Ui {
     fn default() -> Self {
         Self {
-            tooltip_delay_ms: 700,
             page_tooltip_max_chars: 300,
             page_tooltip_offset: 22.0,
             page_context_menu_label_chars: 14,
@@ -3283,6 +3287,14 @@ mod tests {
         let c: Config = toml::from_str("[layout]\nhide_bar_on_scroll = true").unwrap();
         assert_eq!(c.layout.tab_bar, TabBarStyle::Separate);
         assert!(!toml::to_string(&c).unwrap().contains("hide_bar_on_scroll"));
+    }
+
+    #[test]
+    fn bookmark_tiles_default_to_five_and_load_from_a_file() {
+        let d = Home::default();
+        assert_eq!((d.show_bookmarks, d.bookmark_count), (true, 5));
+        let c: Config = toml::from_str("[home]\nshow_bookmarks = false\nbookmark_count = 8").unwrap();
+        assert_eq!((c.home.show_bookmarks, c.home.bookmark_count), (false, 8));
     }
 
     #[test]

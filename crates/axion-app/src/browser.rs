@@ -401,6 +401,8 @@ pub struct Browser {
     /// The running update's progress lines are refreshed on this schedule (and the bar moves).
     update_progress_at: Instant,
     update_progress_tick: u32,
+    /// The filter list update state last given to Settings (to see when it changes).
+    filter_status: axion_shields::UpdateStatus,
     /// Where the install stood when the About page was last drawn.
     update_phase: Phase,
     /// The app icon as a texture for the About page (made when first needed, per tile).
@@ -1188,6 +1190,7 @@ impl Browser {
             update_check_at,
             update_progress_at: Instant::now(),
             update_progress_tick: 0,
+            filter_status: axion_shields::UpdateStatus::Idle,
             update_phase: Phase::Idle,
             about_icon: None,
             app_icon: crate::app_icon::Variant::startup(config.appearance.app_icon),
@@ -5092,7 +5095,11 @@ impl Browser {
                 }
                 Err(e) => tracing::error!("adding the account failed: {e}"),
             },
-            Outcome::UpdateFilterLists => self.shields.update_lists(),
+            Outcome::UpdateFilterLists => {
+                self.shields.update_lists();
+                self.sync_filter_lists();
+            }
+            Outcome::RefreshFilterLists => self.sync_filter_lists(),
             Outcome::OpenPasswords => self.open_passwords(),
             Outcome::ImportPasswords(path) => {
                 let status = self.passwords.import_csv(&path);
@@ -5172,6 +5179,10 @@ impl Browser {
             Outcome::ClearBrowsingData => {
                 let config = Box::new(self.config.clone());
                 self.clear_data(clear::ClearJob::Browsing { config, now: unix_now() });
+                self.settings.set_action_done(
+                    crate::settings::privacy::CLEARED,
+                    u64::try_from(unix_now()).unwrap_or(0),
+                );
                 self.settings_outcome(Outcome::DataPage);
             }
             Outcome::RemoveSiteData(site) => {
@@ -5499,6 +5510,7 @@ impl Browser {
             self.refresh_about();
         }
         self.tick_update_progress();
+        self.tick_filter_lists();
         let notices = self.updater.poll();
         if notices.is_empty() {
             return;
@@ -5519,6 +5531,24 @@ impl Browser {
         // The page redraws when the install starts or ends, not for every progress line.
         if checked || self.updater.phase() != self.update_phase {
             self.refresh_about();
+        }
+    }
+
+    /// Tells the open Privacy pane where the filter list update is and when the lists were
+    /// downloaded.
+    fn sync_filter_lists(&mut self) {
+        let view = self.shields.lists_view();
+        self.filter_status = view.status.clone();
+        self.settings.set_filter_lists(view);
+    }
+
+    /// While Privacy is open: follows the filter list update (it ends on its own thread).
+    fn tick_filter_lists(&mut self) {
+        if !(self.settings.is_open() && self.settings.pane() == PaneId::Privacy) {
+            return;
+        }
+        if self.shields.update_status() != self.filter_status {
+            self.sync_filter_lists();
         }
     }
 
@@ -6180,6 +6210,10 @@ impl Browser {
                 self.refresh_settings();
             }
             HomeAction::Refresh if !private => self.update_home(),
+            HomeAction::BookmarksChanged if !private => {
+                self.bookmarks_changed = true;
+                self.update_home();
+            }
             HomeAction::OpenSettings if !private => {
                 self.settings.set_category(Category::General);
                 if self.settings.is_open() {
@@ -6188,7 +6222,10 @@ impl Browser {
                     self.run(Action::OpenSettings);
                 }
             }
-            HomeAction::ConfigChanged | HomeAction::Refresh | HomeAction::OpenSettings => {}
+            HomeAction::ConfigChanged
+            | HomeAction::Refresh
+            | HomeAction::BookmarksChanged
+            | HomeAction::OpenSettings => {}
         }
     }
 
@@ -8396,7 +8433,8 @@ impl Browser {
         self.poll_updates();
         let blocked = self.tooltips_blocked();
         let window = self.logical_size();
-        self.tooltip.update(&mut self.ui, &self.config, &self.keymap, window, blocked, dt);
+        let pointer = self.pointer;
+        self.tooltip.update(&mut self.ui, &self.config, &self.keymap, window, pointer, blocked, dt);
         let (active, pointer) = (self.active_view(), self.pointer);
         // The find bar and the address suggestions do not take the pointer from the page.
         let link_blocked = blocked && !self.find.is_open() && !self.suggestions.is_visible();
@@ -8593,6 +8631,10 @@ impl Browser {
             if let Some(at) = self.kit.wake_at() {
                 // A kit timer (tooltip delay, long press) is due before the next idle check.
                 next = next.min(at.max(now));
+            }
+            if let Some(wait) = self.tooltip.wake_in(self.config.motion.tooltip.delay) {
+                // A page tooltip's wait or fade runs.
+                next = next.min(now + Duration::from_secs_f32(wait.min(0.05)));
             }
             if let Some(at) = self.player.hide_at(&self.config) {
                 // The fullscreen player's controls hide then (a paused page sends no frames).

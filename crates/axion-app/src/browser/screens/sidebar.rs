@@ -1541,6 +1541,31 @@ mod tests {
         assert_eq!(cell.y + cell.h / 2.0, slot.y + slot.h / 2.0, "centred in its slot");
     }
 
+    /// A click on the account row (the footer switcher) sends the account entry.
+    #[test]
+    fn a_click_on_the_account_row_sends_the_account_action() {
+        let s = state(272.0, 1, 0);
+        let mut ui = build(&s, Scheme::Light);
+        let window = WindowView {
+            size: Vec2::new(1000.0, 760.0),
+            fullscreen: false,
+            button_colors: WindowButtonColors::from_config(&Config::default().window),
+        };
+        let c = rect(&ui, "sidebar-account/row-0").center();
+        for (pressed, time) in [(true, 0.2), (false, 0.3)] {
+            ui.push_input(axion_kit::InputEvent::PointerMoved(c));
+            ui.push_input(axion_kit::InputEvent::PointerButton {
+                button: axion_kit::PointerButton::Primary,
+                pressed,
+            });
+            let info = FrameInfo { viewport: [1000.0, 760.0], scale: 1.0, time };
+            ui.frame(info, |ui| view(ui, &s, &window));
+        }
+        assert!(
+            ui.drain_messages().any(|m| matches!(m, ScreenMsg::Sidebar(Msg::Entry(ChromeAction::Account))))
+        );
+    }
+
     /// Site icons are centred in the glyph column; long titles end in "…" inside the row.
     #[test]
     fn site_icons_centre_and_long_titles_are_cut() {

@@ -859,6 +859,8 @@ mod tests {
         overview: overview::State,
         /// The fullscreen player's state (shown when `on`).
         player: player::State,
+        /// The Now Playing card (the mini player), shown when it has a frame.
+        now_playing: now_playing::State,
         /// Settings (shown when open).
         settings: crate::settings::SettingsPanel,
     }
@@ -914,6 +916,7 @@ mod tests {
                 popover: None,
                 overview: overview::State::default(),
                 player: player::State::default(),
+                now_playing: now_playing::State::default(),
                 settings: crate::settings::SettingsPanel::new(),
             };
             rig.paint_page(0);
@@ -977,7 +980,7 @@ mod tests {
                 passwords_prompt: passwords_prompt::State::default(),
                 dialog: dialogs::State::default(),
                 player: self.player.clone(),
-                now_playing: now_playing::State::default(),
+                now_playing: self.now_playing.clone(),
                 settings: settings::State { open: self.settings.is_open(), version: self.settings.version() },
                 passwords: passwords::State::default(),
                 onboarding: onboarding::State::default(),
@@ -1414,7 +1417,9 @@ mod tests {
     /// The fullscreen player over a video filling the window: its controls (`shown`), the
     /// captions.
     fn player_rig(rig: &mut Rig, shown: bool) {
-        let area = Frame::new(0.0, 0.0, rig.window.x, rig.window.y);
+        // Below the toolbar, which the rig draws as well.
+        let top = 100.0;
+        let area = Frame::new(0.0, top, rig.window.x, rig.window.y - top);
         let controls = player::Controls {
             playing: true,
             loading: false,
@@ -1448,7 +1453,8 @@ mod tests {
     }
 
     /// The player's states, light and dark (`AXION_KIT_HOST_CAPTURE=DIR` keeps the frames): the
-    /// controls are clear glass with white glyphs in both; a click on play sends its control;
+    /// controls are glass that follows the appearance (white glyphs on dark glass, dark glyphs on
+    /// light glass); a click on play sends its control; the volume pill opens on hover;
     /// hidden controls build nothing more once they faded out.
     #[test]
     fn the_player_shows_its_controls_and_hides_them_for_free() {
@@ -1465,10 +1471,36 @@ mod tests {
             rig.layout();
             rig.draw();
             rig.save(&format!("player-{scheme}.png"));
-            // The play glyph is white on the clear circle in both schemes.
+            // The play glyph is white on dark glass and dark on light glass.
             let play = rig.centre("player-centre/play");
             let [r, g, b, _] = rig.pixel(play + Vec2::new(-4.0, 0.0));
-            assert!(r > 200 && g > 200 && b > 200, "{scheme}: white glyph, got {r} {g} {b}");
+            if dark {
+                assert!(r > 200 && g > 200 && b > 200, "{scheme}: white glyph, got {r} {g} {b}");
+            } else {
+                assert!(r < 120 && g < 120 && b < 120, "{scheme}: dark glyph, got {r} {g} {b}");
+            }
+            // The volume: hovering the round button opens the pill and leaves the size alone.
+            let key = Ui::<Msg>::key_for("player-volume/mute");
+            let before = rig.kit.ui().rect_of(key).expect("volume button");
+            assert_eq!((before.w, before.h), (30.0, 30.0));
+            assert!(rig.kit.ui().rect_of(Ui::<Msg>::key_for("player-volume-pill")).is_none());
+            let volume = rig.centre("player-volume/mute");
+            rig.kit.pointer_moved(volume, true);
+            rig.layout();
+            settle(&mut rig);
+            rig.layout();
+            rig.draw();
+            rig.save(&format!("player-volume-{scheme}.png"));
+            let after = rig.kit.ui().rect_of(key).expect("volume button");
+            assert_eq!((after.w, after.h), (30.0, 30.0), "{scheme}: no growth on hover");
+            assert!(
+                rig.kit.ui().rect_of(Ui::<Msg>::key_for("player-volume-pill")).is_some(),
+                "{scheme}: the slider pill is open"
+            );
+            rig.kit.pointer_left();
+            rig.layout();
+            settle(&mut rig);
+            rig.layout();
             rig.kit.pointer_moved(play, true);
             assert!(rig.kit.button(axion_kit::PointerButton::Primary, true, play, true));
             assert!(rig.kit.button(axion_kit::PointerButton::Primary, false, play, true));
@@ -1529,6 +1561,38 @@ mod tests {
                 rig.draw();
             }
             assert_eq!(rig.kit.version(), version, "{scheme}: page frames cost the hidden player nothing");
+        }
+    }
+
+    /// The mini player (the sidebar's Now Playing card) is glass that follows the appearance,
+    /// with a thin line for its timeline (`AXION_KIT_HOST_CAPTURE=DIR` keeps the frames).
+    #[test]
+    fn the_mini_player_is_appearance_glass_with_a_thin_timeline() {
+        for dark in [false, true] {
+            let Some(mut rig) = Rig::new(dark, true, Vec2::new(1280.0, 720.0), 2.0) else {
+                eprintln!("no GPU: skipped");
+                return;
+            };
+            let scheme = if dark { "dark" } else { "light" };
+            rig.now_playing = now_playing::State {
+                frame: Some(Frame::new(500.0, 520.0, 260.0, 150.0)),
+                title: "Big Buck Bunny".into(),
+                subtitle: "Blender Foundation".into(),
+                playing: true,
+                timeline: 0.4,
+                elapsed: "3:12".into(),
+                remaining: "\u{2212}5:40".into(),
+                seekable: true,
+                can_next: true,
+                tile: now_playing::Tile::Glyph,
+                art: 0,
+                art_side: 56.0,
+            };
+            rig.layout();
+            settle(&mut rig);
+            rig.layout();
+            rig.draw();
+            rig.save(&format!("mini-{scheme}.png"));
         }
     }
 

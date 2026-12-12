@@ -13,7 +13,7 @@ pub mod tracking;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 pub use lists::ListError;
@@ -119,7 +119,23 @@ pub struct Navigation<'a> {
     pub browser_initiated: bool,
 }
 
+/// Where the filter list update is, for the settings row that starts it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum UpdateStatus {
+    /// Nothing running, nothing to report.
+    #[default]
+    Idle,
+    /// Downloading and compiling.
+    Running,
+    /// Finished at this time (unix seconds); `failed` are the lists that could not be
+    /// downloaded (their cached copy was used, if any).
+    Done { at: u64, failed: Vec<String> },
+    /// Not a single list could be loaded.
+    Failed { failed: Vec<String> },
+}
+
 pub struct Shields {
+    status: Mutex<UpdateStatus>,
     engines: RwLock<Arc<lists::Engines>>,
     ready: AtomicBool,
     updating: AtomicBool,
@@ -136,6 +152,7 @@ impl Shields {
         let cache = lists::ListCache::new(dir);
         let cached = cache.load(&settings.lists);
         let shields = Arc::new(Self {
+            status: Mutex::new(UpdateStatus::Idle),
             ready: AtomicBool::new(cached.is_some()),
             engines: RwLock::new(Arc::new(cached.unwrap_or_else(lists::Engines::empty))),
             updating: AtomicBool::new(false),
@@ -150,6 +167,7 @@ impl Shields {
     /// A Shields with these filter rules and no cache, for tests.
     pub fn with_rules(rules: &str, settings: Settings) -> Arc<Self> {
         Arc::new(Self {
+            status: Mutex::new(UpdateStatus::Idle),
             engines: RwLock::new(Arc::new(lists::Engines::from_rules(rules))),
             ready: AtomicBool::new(true),
             updating: AtomicBool::new(false),
@@ -182,22 +200,53 @@ impl Shields {
         if self.updating.swap(true, Ordering::AcqRel) {
             return;
         }
+        *lock(&self.status) = UpdateStatus::Running;
         let shields = Arc::clone(self);
         let spawned = std::thread::Builder::new().name("shields-update".into()).spawn(move || {
-            let lists = read(&shields.settings).lists.clone();
-            match shields.cache.update(&lists) {
-                Ok(engines) => {
-                    *write(&shields.engines) = Arc::new(engines);
-                    shields.ready.store(true, Ordering::Relaxed);
-                }
-                Err(e) => tracing::warn!("Shields could not update its filter lists: {e}"),
-            }
-            shields.updating.store(false, Ordering::Release);
+            shields.run_update();
         });
         if let Err(e) = spawned {
             tracing::warn!("could not start the filter list update: {e}");
+            *lock(&self.status) = UpdateStatus::Failed { failed: read(&self.settings).lists.clone() };
             self.updating.store(false, Ordering::Release);
         }
+    }
+
+    /// The update itself (on its thread): ends in `Done` or `Failed`.
+    fn run_update(&self) {
+        let lists = read(&self.settings).lists.clone();
+        let status = match self.cache.update(&lists) {
+            Ok((engines, failed)) => {
+                *write(&self.engines) = Arc::new(engines);
+                self.ready.store(true, Ordering::Relaxed);
+                UpdateStatus::Done { at: lists::unix_now(), failed }
+            }
+            Err(e) => {
+                tracing::warn!("Shields could not update its filter lists: {e}");
+                match e {
+                    ListError::NothingLoaded { failed } => UpdateStatus::Failed { failed },
+                    ListError::Write(_) => UpdateStatus::Failed { failed: Vec::new() },
+                }
+            }
+        };
+        *lock(&self.status) = status;
+        self.updating.store(false, Ordering::Release);
+    }
+
+    /// Where the update is (see [`UpdateStatus`]).
+    pub fn update_status(&self) -> UpdateStatus {
+        lock(&self.status).clone()
+    }
+
+    /// When the lists were last compiled (unix seconds), also by an earlier run.
+    pub fn updated_at(&self) -> Option<u64> {
+        self.cache.updated_at()
+    }
+
+    /// When each configured list was last downloaded (unix seconds), in the lists' order.
+    pub fn list_times(&self) -> Vec<Option<u64>> {
+        let lists = read(&self.settings).lists.clone();
+        self.cache.list_times(&lists)
     }
 
     pub fn settings(&self) -> Settings {
@@ -400,6 +449,10 @@ fn read<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
     lock.read().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn write<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
     lock.write().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -433,6 +486,77 @@ mod tests {
 
     fn shields() -> Arc<Shields> {
         Shields::with_rules(RULES, Settings::default())
+    }
+
+    /// A Shields caching in a fresh directory, for these lists, without a background update.
+    fn with_lists(name: &str, lists: Vec<String>) -> Arc<Shields> {
+        let dir = std::env::temp_dir().join(format!("axion-shields-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let shields = Shields::with_rules(RULES, Settings { lists, ..Settings::default() });
+        // Same cache, other directory.
+        let Ok(mut shields) = Arc::try_unwrap(shields) else { unreachable!("just made") };
+        shields.cache = lists::ListCache::new(dir);
+        Arc::new(shields)
+    }
+
+    /// Serves a list once over HTTP on a local port; the list's address.
+    fn serve_once(body: &'static str) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0_u8; 1024];
+                let _ = stream.read(&mut buf);
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+        format!("http://127.0.0.1:{port}/list.txt")
+    }
+
+    #[test]
+    fn the_update_goes_idle_running_done() {
+        let url = serve_once("||ads.example^\n");
+        let shields = with_lists("done", vec![url.clone()]);
+        assert_eq!(shields.update_status(), UpdateStatus::Idle);
+        assert_eq!(shields.updated_at(), None);
+        // What update_now does on its thread, in steps.
+        assert!(!shields.updating.swap(true, Ordering::AcqRel));
+        *lock(&shields.status) = UpdateStatus::Running;
+        assert_eq!(shields.update_status(), UpdateStatus::Running);
+        shields.run_update();
+        let UpdateStatus::Done { at, failed } = shields.update_status() else { panic!("not done") };
+        assert!(failed.is_empty());
+        assert!(at > 0);
+        assert!(shields.updated_at().is_some());
+        assert!(shields.list_times()[0].is_some(), "the list has its own time");
+        assert!(!shields.updating.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn an_unreachable_list_ends_in_failed_with_its_address() {
+        // A port nothing listens on.
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+            l.local_addr().expect("addr").port()
+        };
+        let url = format!("http://127.0.0.1:{port}/none.txt");
+        let shields = with_lists("failed", vec![url.clone()]);
+        shields.run_update();
+        assert_eq!(shields.update_status(), UpdateStatus::Failed { failed: vec![url] });
+    }
+
+    #[test]
+    fn update_now_while_one_runs_starts_no_second_job() {
+        let shields = with_lists("twice", vec!["http://127.0.0.1:9/x.txt".into()]);
+        shields.updating.store(true, Ordering::Release);
+        shields.update_now();
+        // It returned early: no second job set the status.
+        assert_eq!(shields.update_status(), UpdateStatus::Idle);
     }
 
     #[test]
