@@ -59,6 +59,9 @@ const MOVED_TO_ACCESSIBILITY: &[&str] = &["reduce_transparency", "reduce_motion"
 
 /// Single keys that no longer exist, as `(section, key)`.
 const REMOVED_KEYS: &[(&str, &str)] = &[
+    // The flat hover is a fill now (`controls.hover_fill`), not a shine.
+    ("controls.hover_shine", "flat_opacity"),
+    ("controls.hover_shine", "flat_reach"),
     ("layout", "sidebar_slide_resize"),
     ("layout", "sidebar_slide_resize_step"),
     ("layout", "sidebar_slide_lead"),
@@ -95,7 +98,12 @@ fn drop_removed_keys(user: &mut toml::Table) -> Result<(), ConfigError> {
         }
     }
     for (section, key) in REMOVED_KEYS {
-        if let Some(table) = user.get_mut(*section).and_then(toml::Value::as_table_mut)
+        // A dotted section names a nested table (`controls.hover_shine`).
+        let mut table = Some(&mut *user);
+        for part in section.split('.') {
+            table = table.and_then(|t| t.get_mut(part)).and_then(toml::Value::as_table_mut);
+        }
+        if let Some(table) = table
             && table.remove(*key).is_some()
         {
             tracing::warn!("ignoring the removed setting {section}.{key}");
@@ -344,7 +352,8 @@ mod tests {
              [layout]\nsidebar_slide_lead = 0.1\n[tabs]\nclose_animation = false\n\
              [media]\nnow_playing_marquee = true\n[appearance]\naccent_tint = 0.1\n\
              [home]\nglass_ground = false\nlive_wallpapers_ignore_reduce_motion = true\n\
-             [window]\ncontrols_side = \"right\"\n",
+             [window]\ncontrols_side = \"right\"\n\
+             [controls.hover_shine]\nflat_opacity = 0.2\nflat_reach = 1.0\nopacity = 0.3\n",
         )
         .unwrap();
         let config = load_config(&paths).unwrap();

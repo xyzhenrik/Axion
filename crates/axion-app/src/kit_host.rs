@@ -229,6 +229,9 @@ impl<M> KitHost<M> {
     pub fn button(&mut self, button: PointerButton, pressed: bool, p: Vec2, taken: bool) -> bool {
         if pressed {
             if !taken {
+                // The press goes elsewhere (the page, the old UI, a window's own area): no
+                // kit field keeps the keyboard.
+                self.blur();
                 return false;
             }
             self.captured = button == PointerButton::Primary;
@@ -252,8 +255,8 @@ impl<M> KitHost<M> {
     /// takes the kit's keyboard focus away. Returns whether it closed something (then the
     /// press did only that, as a press outside a macOS popover).
     pub fn press_outside(&mut self, p: Vec2) -> bool {
+        self.blur();
         if !self.ui.light_dismiss_open() {
-            self.blur();
             return false;
         }
         // Dismissing takes the press (the kit records no press to release later).
