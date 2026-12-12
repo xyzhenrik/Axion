@@ -45,6 +45,8 @@ use crate::ui::Ui;
 #[derive(Debug, Default)]
 pub struct GlassGroup {
     dividers: bool,
+    /// The capsule's height instead of the toolbar's (`.diameter(..)`).
+    height: Option<f32>,
 }
 
 /// A toolbar button: a cell of a [`GlassGroup`], or alone its own glass (see the module docs).
@@ -102,6 +104,15 @@ impl<M> Builder<'_, M, GlassGroup> {
         self.widget_mut().dividers = true;
         self
     }
+
+    /// A smaller (or larger) capsule `diameter` pt tall; give its buttons the same
+    /// `.diameter(..)` (a panel's back/forward pill beside its round close button).
+    pub fn diameter(mut self, diameter: f32) -> Self {
+        let node = self.node();
+        self.ui().style_mut(node).size.height = Dimension::length(diameter);
+        self.widget_mut().height = Some(diameter);
+        self
+    }
 }
 
 impl<M> Builder<'_, M, ToolbarButton> {
@@ -154,7 +165,8 @@ impl<M> Widget<M> for GlassGroup {
         }
         let t = &ui.theme().theme.controls.toolbar;
         let (width, inset) = (t.divider_width, t.divider_inset);
-        let height = (ui.theme().layout.capsule_height - 2.0 * inset).max(0.0);
+        let capsule = self.height.unwrap_or(ui.theme().layout.capsule_height);
+        let height = (capsule - 2.0 * inset).max(0.0);
         // A divider sits on the left edge of every cell but the first.
         let mut prev = NIL;
         let mut cell = ui.arena.node(node.0).first_child;

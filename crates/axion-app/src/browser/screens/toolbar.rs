@@ -231,6 +231,10 @@ pub(crate) struct Metrics {
     pub lights_lead: f32,
     pub lights_width: f32,
     pub lights_margin: f32,
+    /// The window buttons sit at the bar's right end (`window.controls_side`), mirrored: as far
+    /// from the window's right edge as they are from its left at the left.
+    pub lights_right: bool,
+    pub lights_trail: f32,
     pub address_max: f32,
     pub address_min: f32,
     /// The tab group capsule: glyph size, the widest the name gets, the capsule's height.
@@ -334,6 +338,9 @@ impl State {
                 inset: layout.margin,
                 cell: layout.toolbar_cell_width,
                 lights_lead: slot.map_or(0.0, |s| (first_left - s.origin.x).max(0.0)),
+                lights_right: config.window.controls_side == axion_config::ControlsSide::Right,
+                // The slot ends at the window's right edge.
+                lights_trail: first_left.max(0.0),
                 lights_width: 3.0 * layout.traffic_light_size + 2.0 * layout.traffic_light_gap,
                 lights_margin: layout.traffic_light_margin,
                 address_max: layout.address_max_width,
@@ -619,7 +626,8 @@ impl State {
 
     fn left_width(&self, overflow: &Overflow) -> f32 {
         let m = &self.metrics;
-        let lead = if self.lights { m.lights_lead + m.lights_width + m.lights_margin } else { m.inset };
+        let left_lights = self.lights && !m.lights_right;
+        let lead = if left_lights { m.lights_lead + m.lights_width + m.lights_margin } else { m.inset };
         lead + self
             .blocks(ToolbarZone::Left, overflow)
             .iter()
@@ -629,7 +637,11 @@ impl State {
 
     fn right_width(&self, overflow: &Overflow) -> f32 {
         let m = &self.metrics;
-        let mut w = m.inset;
+        let mut w = if self.lights && m.lights_right {
+            m.lights_margin + m.lights_width + m.lights_trail
+        } else {
+            m.inset
+        };
         w += self
             .blocks(ToolbarZone::Right, overflow)
             .iter()
@@ -726,7 +738,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
         // Free space is the window's: a press there moves it (`Chrome::is_drag_region`).
         ui.row("content", |ui| {
             // ---- left ----
-            if s.lights {
+            if s.lights && !m.lights_right {
                 if m.lights_lead > 0.0 {
                     ui.element("lights-lead").width(m.lights_lead).height(0.0);
                 }
@@ -771,7 +783,15 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
                 ui.element("overflow-gap").width(m.gap).height(0.0);
                 overflow_menu(ui, s, &plan.overflow);
             }
-            ui.element("trail").width(m.inset).height(0.0);
+            if s.lights && m.lights_right {
+                ui.element("lights-gap").width(m.lights_margin).height(0.0);
+                window_buttons(ui, window);
+                if m.lights_trail > 0.0 {
+                    ui.element("lights-trail").width(m.lights_trail).height(0.0);
+                }
+            } else {
+                ui.element("trail").width(m.inset).height(0.0);
+            }
         })
         .width(slot.size.x)
         .height(slot.size.y);
@@ -1483,6 +1503,8 @@ mod tests {
                 lights_lead: 19.0,
                 lights_width: 60.0,
                 lights_margin: 14.0,
+                lights_right: false,
+                lights_trail: 0.0,
                 address_max: 640.0,
                 address_min: 200.0,
                 group_glyph: 24.0,
@@ -1806,6 +1828,8 @@ mod tests {
                 lights_lead: l.traffic_light_center_x - l.traffic_light_size / 2.0,
                 lights_width: 3.0 * l.traffic_light_size + 2.0 * l.traffic_light_gap,
                 lights_margin: l.traffic_light_margin,
+                lights_right: false,
+                lights_trail: 0.0,
                 address_max: l.address_max_width,
                 address_min: l.address_min_width,
                 group_glyph: 0.5 * l.capsule_height,

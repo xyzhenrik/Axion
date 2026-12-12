@@ -252,7 +252,6 @@ fn build(ui: &mut Ui<Msg>, view: &mut View, modals: Option<Modals<'_>>) {
     lock::view(ui, &mut view.lock, &view.window);
     history::view(ui, &mut view.history, &view.window);
     group::view(ui, &mut view.group, &view.window);
-    alerts::view(ui, &view.alert, &view.window);
     account::view(ui, &mut view.account, &view.window);
     palette::view(ui, &mut view.palette, &view.window);
     if !view.settings.open && !view.passwords.open {
@@ -267,6 +266,10 @@ fn build(ui: &mut Ui<Msg>, view: &mut View, modals: Option<Modals<'_>>) {
             passwords::view(ui, &view.passwords, panel, vault, config, &view.window);
         }
     }
+    // The browser's alerts (the restart notice, confirmations) after the modal panels: the
+    // topmost layer, so a press on their buttons is theirs and never dismisses a panel under
+    // them.
+    alerts::view(ui, &view.alert, &view.window);
     // Last: menus open over everything, sheets included.
     menus::view(ui, &view.menus, &view.window);
 }

@@ -1551,6 +1551,10 @@ pub struct WindowBehavior {
     /// (`system`: the usual title bar and frame; the escape hatch for compositors where `custom`
     /// misbehaves).
     pub decorations: WindowDecorations,
+    /// With `decorations = "custom"`: the side of the main window's toolbar (or of the docked
+    /// sidebar's header) the window buttons sit on. Panels (Settings, Passwords) keep their
+    /// close button at the top left.
+    pub controls_side: ControlsSide,
     /// With `decorations = "custom"`: width (logical px) of the strip along the window's edges
     /// that resizes it when dragged (the corners count double).
     pub resize_border_px: f32,
@@ -1579,6 +1583,15 @@ pub enum WindowDecorations {
     System,
 }
 
+/// The side of the toolbar the window buttons sit on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ControlsSide {
+    #[default]
+    Left,
+    Right,
+}
+
 impl Default for WindowBehavior {
     fn default() -> Self {
         Self {
@@ -1590,6 +1603,7 @@ impl Default for WindowBehavior {
             shutdown_timeout_ms: 6000,
             close_pages_timeout_ms: 2500,
             decorations: WindowDecorations::Custom,
+            controls_side: ControlsSide::Left,
             resize_border_px: 6.0,
             light_close: Color::rgb(0xFF5F57),
             light_minimize: Color::rgb(0xFEBC2E),
@@ -3203,11 +3217,14 @@ mod tests {
     fn the_window_is_drawn_by_axion_by_default() {
         let c = Config::default();
         assert_eq!(c.window.decorations, WindowDecorations::Custom);
+        assert_eq!(c.window.controls_side, ControlsSide::Left);
         assert!(c.window.resize_border_px >= 1.0);
         assert!(c.layout.window_corner_radius > 0.0);
         assert!(c.layout.traffic_light_size > 0.0 && c.layout.traffic_light_gap > 0.0);
-        let c: Config = toml::from_str("[window]\ndecorations = \"system\"").unwrap();
+        let c: Config =
+            toml::from_str("[window]\ndecorations = \"system\"\ncontrols_side = \"right\"").unwrap();
         assert_eq!(c.window.decorations, WindowDecorations::System);
+        assert_eq!(c.window.controls_side, ControlsSide::Right);
     }
 
     #[test]

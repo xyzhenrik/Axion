@@ -53,6 +53,10 @@ pub enum Picture {
     FrameAxion,
     /// The desktop's frame: a title bar above the toolbar.
     FrameSystem,
+    /// Axion's window buttons at the left end of the toolbar.
+    ButtonsLeft,
+    /// Axion's window buttons at the right end of the toolbar.
+    ButtonsRight,
     /// An image registered with the compositor under this id, filling the card.
     Image(u64),
     /// A window whose page shows this glyph in the accent colour: for choices without a
@@ -119,6 +123,9 @@ pub enum Swatch {
 
 /// The hues of the multicolour dot, left to right.
 const MULTICOLOR: [Hue; 6] = [Hue::Red, Hue::Orange, Hue::Yellow, Hue::Green, Hue::Blue, Hue::Purple];
+
+/// What [`Builder::option_with`] draws over a card: told whether the card is hovered.
+type Overlay<'o, M> = &'o mut dyn FnMut(&mut Ui<M>, bool);
 
 /// A picker of picture cards bound to a value (see [`Ui::picture_picker`]).
 pub struct PicturePicker<'a, T, M> {
@@ -244,7 +251,30 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, PicturePicker<'a, T, M>> {
     }
 
     /// A card choosing `value`, with its picture and its label below.
-    pub fn option(mut self, value: T, label: &str, picture: Picture) -> Self {
+    pub fn option(self, value: T, label: &str, picture: Picture) -> Self {
+        self.add_option(value, label, picture, None)
+    }
+
+    /// [`Self::option`] with more drawn over the card (a delete button on a hovered card):
+    /// `overlay` builds into the card's frame (`size` pt, place children absolutely) and is told
+    /// whether the pointer is over the card or anything of the overlay.
+    pub fn option_with(
+        self,
+        value: T,
+        label: &str,
+        picture: Picture,
+        mut overlay: impl FnMut(&mut Ui<M>, bool),
+    ) -> Self {
+        self.add_option(value, label, picture, Some(&mut overlay))
+    }
+
+    fn add_option(
+        mut self,
+        value: T,
+        label: &str,
+        picture: Picture,
+        overlay: Option<Overlay<'_, M>>,
+    ) -> Self {
         let parent = self.node();
         let index = self.widget_mut().count;
         self.widget_mut().count += 1;
@@ -263,6 +293,10 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, PicturePicker<'a, T, M>> {
             style.gap = taffy::Size { width: gap, height: gap };
             let clicked = ui.with_parent(item, |ui| {
                 let frame = ui.add_node(&"frame");
+                if overlay.is_some() {
+                    // Hovering the card or the overlay (its children) hovers the frame.
+                    ui.node_mut(frame).sense |= Sense::HOVER;
+                }
                 let style = ui.style_mut(frame);
                 style.position = Position::Relative;
                 style.size.width = Dimension::length(size[0]);
@@ -303,16 +337,15 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, PicturePicker<'a, T, M>> {
                         let accent = Ink::from(ColorRole::Accent);
                         ring(ui, &"ring", size, Some(card.radius), tokens.ring_gap, card.ring_width, accent);
                     } else {
+                        // A hairline just outside the card, round with its corners.
                         let hairline = Ink::from(ColorRole::Separator);
-                        ring(
-                            ui,
-                            &"ring",
-                            size,
-                            Some(card.radius),
-                            -tokens.hairline_width,
-                            tokens.hairline_width,
-                            hairline,
-                        );
+                        let width = tokens.hairline_width;
+                        ring(ui, &"ring", size, Some(card.radius), 0.0, width, hairline);
+                    }
+                    if let Some(overlay) = overlay {
+                        let key = ui.node_key(frame);
+                        let hovered = ui.state(key).is_some_and(|s| s.is_hovered());
+                        overlay(ui, hovered);
                     }
                 });
             }
@@ -522,26 +555,37 @@ fn draw_picture<M>(ui: &mut Ui<M>, picture: Picture, size: [f32; 2], radius: f32
         ui.paint(image, PaintOp::Image { id, opacity: 1.0 });
         return;
     }
-    // The desktop: the accent over a neutral.
-    let desk = fill(ui, &"desktop", [0.0, 0.0, w, h], Corner::Square, ColorRole::WindowBackground.into());
-    ui.paint(desk, PaintOp::Fill { color: Ink::from(ColorRole::Accent).opacity(DESKTOP_TINT), inset: 0.0 });
+    // The desktop (the accent over a neutral) only where the window leaves it: the band above
+    // the window, the band left of it and under the window's rounded corner. Nothing is drawn
+    // twice at the card's rounded edge, so no colour fringes along it.
+    let (x, y, r) = (WINDOW_LEFT * h, WINDOW_TOP * h, WINDOW_RADIUS * h);
+    for (i, rect) in [[0.0, 0.0, w, y], [0.0, y, x, h - y], [x, y, r, r]].into_iter().enumerate() {
+        let desk = fill(ui, &("desktop", i as u32), rect, Corner::Square, ColorRole::WindowBackground.into());
+        ui.paint(
+            desk,
+            PaintOp::Fill { color: Ink::from(ColorRole::Accent).opacity(DESKTOP_TINT), inset: 0.0 },
+        );
+    }
     let current = if ui.theme().theme.scheme == Scheme::Dark { dark } else { light };
+    let whole = w + r;
     match picture {
-        Picture::WindowLight => window(ui, &"window", size, 0.0, &light, Chrome::Sidebar),
-        Picture::WindowDark => window(ui, &"window", size, 0.0, &dark, Chrome::Sidebar),
+        Picture::WindowLight => window(ui, &"window", size, whole, &light, Chrome::Sidebar),
+        Picture::WindowDark => window(ui, &"window", size, whole, &dark, Chrome::Sidebar),
         Picture::WindowAuto => {
-            for (key, x, colors) in [("light", 0.0, &light), ("dark", 0.5 * w, &dark)] {
-                let half = place(ui, &key, [x, 0.0, 0.5 * w, h], Corner::Square);
-                ui.node_mut(half).clip = true;
-                ui.with_parent(half, |ui| window(ui, &"window", size, -x, colors, Chrome::Sidebar));
-            }
+            // The light window's right end hides under the dark half (which starts at the
+            // middle with a straight edge), so the two never overlap at the card's corner.
+            window(ui, &"window", size, 0.5 * w + r, &light, Chrome::Sidebar);
+            dark_half(ui, size, &dark);
         }
-        Picture::TabsSeparate => window(ui, &"window", size, 0.0, &current, Chrome::SeparateTabs),
-        Picture::TabsCompact => window(ui, &"window", size, 0.0, &current, Chrome::CompactTabs),
-        Picture::FrameAxion => window(ui, &"window", size, 0.0, &current, Chrome::Toolbar),
-        Picture::FrameSystem => window(ui, &"window", size, 0.0, &current, Chrome::TitleBar),
+        Picture::TabsSeparate => window(ui, &"window", size, whole, &current, Chrome::SeparateTabs),
+        Picture::TabsCompact => window(ui, &"window", size, whole, &current, Chrome::CompactTabs),
+        Picture::FrameAxion | Picture::ButtonsLeft => {
+            window(ui, &"window", size, whole, &current, Chrome::Toolbar)
+        }
+        Picture::ButtonsRight => window(ui, &"window", size, whole, &current, Chrome::ToolbarRight),
+        Picture::FrameSystem => window(ui, &"window", size, whole, &current, Chrome::TitleBar),
         Picture::Glyph(icon) => {
-            window(ui, &"window", size, 0.0, &current, Chrome::Page);
+            window(ui, &"window", size, whole, &current, Chrome::Page);
             // Centred in the window's page, below its toolbar.
             let top = (WINDOW_TOP + BAR) * h;
             let left = WINDOW_LEFT * h;
@@ -561,27 +605,64 @@ enum Chrome {
     SeparateTabs,
     CompactTabs,
     Toolbar,
+    /// A toolbar with the window buttons at its right end.
+    ToolbarRight,
     TitleBar,
     /// A toolbar over an empty page (a glyph is drawn on it).
     Page,
 }
 
-/// A miniature window in `colors`, shifted by `dx`, cut by the card's edge at the right and
-/// bottom.
+/// The two lines of text in a sidebar window's content: left edge, top and width (card pt).
+fn content_lines(w: f32, h: f32) -> [[f32; 4]; 2] {
+    let bar = BAR * h;
+    let left = WINDOW_LEFT * h + SIDEBAR * w + 0.5 * bar;
+    let line =
+        |i: usize, share: f32| [left, WINDOW_TOP * h + bar * (1.2 + 0.6 * i as f32), share * w, 0.18 * bar];
+    [line(0, 0.45), line(1, 0.3)]
+}
+
+/// Auto's right half: the dark window's content from the card's middle on (its sidebar and
+/// buttons lie in the left half), with a straight edge at the middle.
+fn dark_half<M>(ui: &mut Ui<M>, [w, h]: [f32; 2], colors: &SystemColors) {
+    let (y, r) = (WINDOW_TOP * h, WINDOW_RADIUS * h);
+    let mid = 0.5 * w;
+    fill(ui, &"dark", [mid, y, w + r - mid, h + r - y], Corner::Square, ink(colors.content_background));
+    let grey = ink(colors.label.with_alpha(0.18));
+    for (i, [left, top, width, height]) in content_lines(w, h).into_iter().enumerate() {
+        let start = left.max(mid);
+        if left + width > start {
+            fill(
+                ui,
+                &("dark-line", i as u32),
+                [start, top, left + width - start, height],
+                Corner::Capsule,
+                grey,
+            );
+        }
+    }
+}
+
+/// A miniature window in `colors` from its place near the card's top left corner to `right`
+/// (card pt), cut by the card's edge at the bottom (and at the right). Its own fill is the
+/// colour of its top (the sidebar or the toolbar), so nothing inside it needs clipping: the
+/// parts under its bars start below its rounded corner.
 fn window<M>(
     ui: &mut Ui<M>,
     key: &impl IntoKey,
     [w, h]: [f32; 2],
-    dx: f32,
+    right: f32,
     colors: &SystemColors,
     chrome: Chrome,
 ) {
-    let (x, y) = (WINDOW_LEFT * h + dx, WINDOW_TOP * h);
+    let (x, y) = (WINDOW_LEFT * h, WINDOW_TOP * h);
     let r = WINDOW_RADIUS * h;
-    let win = fill(ui, key, [x, y, w + r, h + r], Corner::Radius(r), ink(colors.content_background));
-    ui.node_mut(win).clip = true;
+    let (ww, wh) = ((right - x).max(0.0), h + r - y);
+    let top_color = match chrome {
+        Chrome::Sidebar => colors.sidebar_background,
+        _ => colors.window_background,
+    };
+    let win = fill(ui, key, [x, y, ww, wh], Corner::Radius(r), ink(top_color));
     let bar = BAR * h;
-    let (ww, wh) = (w + r - x, h + r - y);
     let lights = [colors.hues.red, colors.hues.yellow, colors.hues.green];
     let grey = |a: f32| ink(colors.label.with_alpha(a));
     ui.with_parent(win, |ui| {
@@ -595,28 +676,24 @@ fn window<M>(
         };
         match chrome {
             Chrome::Sidebar => {
+                // The content beside the sidebar (its corner is the sidebar's straight edge).
+                let side = SIDEBAR * w;
                 fill(
                     ui,
-                    &"sidebar",
-                    [0.0, 0.0, SIDEBAR * w, wh],
+                    &"content",
+                    [side, 0.0, (ww - side).max(0.0), wh],
                     Corner::Square,
-                    ink(colors.sidebar_background),
+                    ink(colors.content_background),
                 );
                 draw_lights(ui, 0.5 * bar, 0.5 * bar, lights);
                 // Two lines of text in the content.
-                let left = SIDEBAR * w + 0.5 * bar;
-                for (i, share) in [0.45, 0.3].into_iter().enumerate() {
-                    let top = bar * (1.2 + 0.6 * i as f32);
-                    fill(
-                        ui,
-                        &("line", i as u32),
-                        [left, top, share * w, 0.18 * bar],
-                        Corner::Capsule,
-                        grey(0.18),
-                    );
+                for (i, [left, top, width, height]) in content_lines(w, h).into_iter().enumerate() {
+                    let rect = [left - x, top - y, width.min((right - left).max(0.0)), height];
+                    fill(ui, &("line", i as u32), rect, Corner::Capsule, grey(0.18));
                 }
             }
             Chrome::Toolbar
+            | Chrome::ToolbarRight
             | Chrome::TitleBar
             | Chrome::SeparateTabs
             | Chrome::CompactTabs
@@ -624,19 +701,22 @@ fn window<M>(
                 let mut top = 0.0;
                 if chrome == Chrome::TitleBar {
                     // The desktop's title bar with its buttons at the right.
-                    fill(ui, &"title", [0.0, 0.0, ww, bar], Corner::Square, ink(colors.window_background));
                     let greys = [colors.label.with_alpha(0.3); 3];
-                    draw_lights(ui, ww - r - 2.5 * pitch, 0.5 * bar, greys);
+                    draw_lights(ui, w - x - 2.5 * pitch, 0.5 * bar, greys);
                     fill(ui, &"title-line", [0.0, bar, ww, 0.04 * bar], Corner::Square, grey(0.12));
                     top = bar;
                 }
-                let toolbar =
-                    fill(ui, &"toolbar", [0.0, top, ww, bar], Corner::Square, ink(colors.window_background));
-                let _ = toolbar;
-                if chrome != Chrome::TitleBar {
-                    draw_lights(ui, 0.5 * bar, top + 0.5 * bar, lights);
+                // The visible right end of the bar (the window runs on under the card's edge).
+                let visible = w - x;
+                match chrome {
+                    Chrome::TitleBar => {}
+                    Chrome::ToolbarRight => {
+                        draw_lights(ui, visible - 0.5 * bar - 2.0 * pitch, top + 0.5 * bar, lights)
+                    }
+                    _ => draw_lights(ui, 0.5 * bar, top + 0.5 * bar, lights),
                 }
-                let field_left = 0.5 * bar + 3.0 * pitch;
+                let field_left =
+                    if chrome == Chrome::ToolbarRight { 0.5 * bar } else { 0.5 * bar + 3.0 * pitch };
                 match chrome {
                     Chrome::CompactTabs => {
                         // Tabs in the toolbar row: the active one a light pill.
@@ -660,14 +740,6 @@ fn window<M>(
                 }
                 top += bar;
                 if chrome == Chrome::SeparateTabs {
-                    let tabs = fill(
-                        ui,
-                        &"tabs",
-                        [0.0, top, ww, 0.75 * bar],
-                        Corner::Square,
-                        ink(colors.window_background),
-                    );
-                    let _ = tabs;
                     let tab = 0.3 * w;
                     for i in 0..3u32 {
                         let left = 0.25 * bar + tab * i as f32;
@@ -682,6 +754,14 @@ fn window<M>(
                     }
                     top += 0.75 * bar;
                 }
+                // The page under the bars (it starts below the window's rounded corner).
+                fill(
+                    ui,
+                    &"page",
+                    [0.0, top, ww, (wh - top).max(0.0)],
+                    Corner::Square,
+                    ink(colors.content_background),
+                );
                 fill(ui, &"bar-line", [0.0, top, ww, 0.04 * bar], Corner::Square, grey(0.12));
                 let lines: &[f32] = if chrome == Chrome::Page { &[] } else { &[0.5, 0.35] };
                 for (i, &share) in lines.iter().enumerate() {

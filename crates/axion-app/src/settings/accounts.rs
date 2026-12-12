@@ -6,7 +6,8 @@
 use axion_config::{ACCENT_SWATCHES, Color};
 use axion_i18n::{tr, tr_fmt, tr_mark};
 use axion_kit::controls::picker::{Hue, Swatch};
-use axion_kit::{Align, ColorRole, Icon, Ink, Justify, PaintOp, TextRole, Ui, rgba};
+use axion_kit::{Align, ColorRole, Icon, Ink, Justify, PaintOp, Role, Sense, TextRole, Ui, Weight, rgba};
+use axion_ui::taffy::{LengthPercentageAuto, Position};
 use zeroize::Zeroizing;
 
 use super::schema::{Ctx, Pane, PaneId, custom, row_link, section, value_label};
@@ -35,9 +36,8 @@ pub fn pane() -> Pane {
                 "profile",
                 "",
                 vec![
-                    custom("account-header", "", header),
+                    custom("account-header", "", header).words("photo picture avatar bild foto"),
                     custom("account-name", tr_mark("Name"), name).words("rename konto"),
-                    custom("account-photo", tr_mark("Photo"), photo).words("picture avatar bild"),
                     custom("account-color", tr_mark("Colour"), colour).words("color farbe"),
                 ],
             )
@@ -85,21 +85,65 @@ fn avatar(ui: &mut Ui<Msg>, key: &'static str, initials: &str, color: Color, sid
     ui.paint(node, PaintOp::Fill { color: Ink::Rgba(rgba(color)), inset: 0.0 });
 }
 
-/// The account's avatar with its name under it, centred (iOS).
+/// The account's avatar with its name under it, centred (iOS). Hovering the avatar shows a
+/// pencil on a dark veil: a click picks a photo (the file chooser), a right click offers to
+/// remove the photo there is.
 fn header(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let account = &ctx.data.account;
     let tokens = ui.theme().theme.controls.settings.clone();
     let form = ui.theme().theme.controls.form.clone();
     let name = if account.name.is_empty() { tr("Account") } else { account.name.as_str() };
+    let has_photo = account.picture.is_some();
     ui.column("header", |ui| {
         let side = tokens.profile_avatar;
-        if account.picture.is_some() {
-            let photo = ui.element("photo").width(side).height(side).shrink(0.0).circle().node();
-            ui.paint(photo, PaintOp::Image { id: super::ACCOUNT_PHOTO_IMAGE, opacity: 1.0 });
-        } else {
-            avatar(ui, "avatar", &account.initials, account.color, side, TextRole::Title1);
-        }
+        let key = ui.parent_key().child(&"avatar-button");
+        let hovered = ui.state(key).is_some_and(|s| s.is_hovered());
+        let button = ui
+            .element("avatar-button")
+            .width(side)
+            .height(side)
+            .shrink(0.0)
+            .circle()
+            .clip()
+            .sense(Sense::CLICK | Sense::HOVER | Sense::FOCUS)
+            .role(Role::Button)
+            .tooltip(tr("Choose Photo…"))
+            .children(|ui| {
+                if has_photo {
+                    let photo = ui.element("photo").width(side).height(side).shrink(0.0).circle().node();
+                    ui.paint(photo, PaintOp::Image { id: super::ACCOUNT_PHOTO_IMAGE, opacity: 1.0 });
+                } else {
+                    avatar(ui, "avatar", &account.initials, account.color, side, TextRole::Title1);
+                }
+                if hovered {
+                    let veil = ui.element("edit").width(side).height(side).circle().node();
+                    let style = ui.style_mut(veil);
+                    style.position = Position::Absolute;
+                    style.inset.left = LengthPercentageAuto::length(0.0);
+                    style.inset.top = LengthPercentageAuto::length(0.0);
+                    let dark = Ink::Rgba([0.0, 0.0, 0.0, tokens.avatar_edit_veil]);
+                    ui.paint(veil, PaintOp::Fill { color: dark, inset: 0.0 });
+                    let white = Ink::Rgba([1.0, 1.0, 1.0, 1.0]);
+                    let size = side * tokens.avatar_edit_glyph;
+                    ui.paint(
+                        veil,
+                        PaintOp::Icon { icon: Icon::Pencil, weight: Weight::Regular, size, color: white },
+                    );
+                }
+            })
+            .on_click(Msg::Run(Outcome::ChooseAccountPhoto));
+        let response = button.response();
+        ui.context_menu("avatar-menu", &response, |m| {
+            if has_photo {
+                m.item(tr("Remove Photo")).on_click(Msg::Run(Outcome::RemoveAccountPhoto));
+            } else {
+                m.item(tr("Choose Photo…")).on_click(Msg::Run(Outcome::ChooseAccountPhoto));
+            }
+        });
         ui.label(name).text_role(TextRole::Title1).emphasized();
+        if let Some(status) = &ctx.data.photo_status {
+            ui.label(status).secondary();
+        }
     })
     .align(Align::Center)
     .gap(form.header_gap)
@@ -122,18 +166,6 @@ fn name(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
         let name = draft.trim().to_owned();
         ctx.drafts.remove(NAME_DRAFT);
         ui.send(Msg::Run(Outcome::RenameAccount(name)));
-    }
-}
-
-fn photo(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
-    if let Some(status) = &ctx.data.photo_status {
-        value_label(ui, status);
-    }
-    if ctx.data.account.picture.is_some() && row_link(ui, "remove", tr("Remove")) {
-        ui.send(Msg::Run(Outcome::RemoveAccountPhoto));
-    }
-    if row_link(ui, "choose", tr("Choose…")) {
-        ui.send(Msg::Run(Outcome::ChooseAccountPhoto));
     }
 }
 

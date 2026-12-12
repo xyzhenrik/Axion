@@ -220,7 +220,7 @@ fn language(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let names: Vec<&str> = UiLanguage::ALL.iter().map(|&l| language_name(l)).collect();
     let before = UiLanguage::ALL.iter().position(|&l| l == ctx.config.general.language).unwrap_or(0);
     let mut i = before;
-    ui.popup("popup", &mut i, &names).plain(axion_kit::TextRole::Title2);
+    ui.popup("popup", &mut i, &names).plain(super::schema::VALUE_ROLE);
     if i != before
         && let Some(&language) = UiLanguage::ALL.get(i)
     {

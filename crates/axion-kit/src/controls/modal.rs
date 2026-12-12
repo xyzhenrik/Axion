@@ -216,6 +216,49 @@ mod tests {
         assert!(!open, "outside");
     }
 
+    /// While the panel leaves, what it holds stays clipped to its rounded card: no square
+    /// backgrounds at its corners in the middle of the animation.
+    #[test]
+    fn a_leaving_panel_keeps_its_content_in_its_rounded_shape() {
+        use crate::draw::Prim;
+        let mut ui: Ui<()> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+        ui.set_strict(false);
+        let build = |ui: &mut Ui<()>, open: &mut bool, time: f32| {
+            let info = FrameInfo { viewport: [1200.0, 800.0], scale: 1.0, time };
+            ui.frame(info, |ui| {
+                ui.modal_panel("panel", open, Rect::new(100.0, 50.0, 1000.0, 700.0), 26.0, |ui| {
+                    ui.element("side").width(300.0).fill_height().fill(ColorRole::SidebarBackground);
+                });
+            });
+        };
+        let mut open = true;
+        build(&mut ui, &mut open, 0.0);
+        build(&mut ui, &mut open, 2.0);
+        open = false;
+        build(&mut ui, &mut open, 2.01);
+        build(&mut ui, &mut open, 2.06);
+        for layer in ui.draw_list().layers() {
+            let mut depth = 0i32;
+            for prim in &layer.prims {
+                match prim {
+                    Prim::PushClip { radius, .. } => {
+                        assert!(*radius > 0.0, "the card's clip is rounded");
+                        depth += 1;
+                    }
+                    Prim::PopClip => depth -= 1,
+                    // The side's square fill (the dim, the card's own fill and its shadow are
+                    // rounded or cover the window).
+                    Prim::Rect { radius, rect, .. } if *radius == 0.0 && rect.w < 1100.0 => {
+                        assert!(depth > 0, "a square fill outside the card's clip: {rect:?}");
+                    }
+                    _ => {}
+                }
+                assert!(depth >= 0, "clips stay balanced");
+            }
+            assert_eq!(depth, 0, "clips stay balanced");
+        }
+    }
+
     #[test]
     fn a_panel_without_dismiss_on_outside_press_stays() {
         let mut ui: Ui<()> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));

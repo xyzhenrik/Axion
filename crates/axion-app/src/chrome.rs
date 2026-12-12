@@ -1519,17 +1519,19 @@ impl Chrome {
         band_style.size =
             Size { width: length((window.x - band_left).max(0.0)), height: length(band_height) };
         ui.set_style(self.toolbar_band, band_style);
-        // With the sidebar open, its own header holds the toggle and the window buttons.
+        // With the sidebar open, its own header holds the toggle and the window buttons (at the
+        // left; buttons at the right stay at the toolbar's right end).
         let lights = crate::window_frame::lights_wanted(config, self.is_fullscreen());
+        let right = config.window.controls_side == axion_config::ControlsSide::Right;
         self.kit_bar = KitBar {
-            lights: lights && !show_sidebar,
+            lights: lights && (right || !show_sidebar),
             sidebar_toggle: !show_sidebar,
             back: !bare,
             forward: !bare,
             bare,
             playlist_page: self.playlist_page,
             narrow: self.mode == Mode::Narrow,
-            sidebar_lights: lights && show_sidebar,
+            sidebar_lights: lights && show_sidebar && !right,
             sidebar_floating: show_sidebar && !self.docked,
         };
         ui.set_visible(self.toolbar_slot, true);

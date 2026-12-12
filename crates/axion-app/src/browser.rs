@@ -106,7 +106,7 @@ mod playlist;
 mod reading;
 mod registry;
 mod restart;
-mod screens;
+pub(crate) mod screens;
 mod sheets;
 mod site_settings;
 mod start;

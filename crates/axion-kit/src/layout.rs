@@ -68,6 +68,20 @@ pub(crate) struct LayoutEngine {
     /// Arena indices of floating nodes.
     floats: Vec<u32>,
     pub(crate) computed: u64,
+    /// The text sizes the leaves were measured with (see [`text_sizes`]).
+    text: [f32; 4],
+}
+
+/// What text measures depend on besides its content and role: the text scale and the type
+/// scale. A change measures every text leaf again (taffy keeps leaf sizes until then).
+fn text_sizes(theme: &KitTheme) -> [f32; 4] {
+    use crate::theme::TextRole;
+    [
+        theme.text_scale,
+        theme.text_style(TextRole::Body).size,
+        theme.text_style(TextRole::Title2).size,
+        theme.text_style(TextRole::Chrome).size,
+    ]
 }
 
 impl Default for LayoutEngine {
@@ -83,6 +97,7 @@ impl Default for LayoutEngine {
             children: Vec::new(),
             floats: Vec::new(),
             computed: 0,
+            text: [0.0; 4],
         }
     }
 }
@@ -118,6 +133,14 @@ impl LayoutEngine {
             height: taffy::Dimension::length(viewport[1]),
         };
 
+        // A new text size: every text leaf is measured again.
+        let text = text_sizes(theme);
+        let remeasure = text != self.text;
+        if remeasure {
+            self.text = text;
+            self.dirty = true;
+        }
+
         // Nodes and styles (the arena is in build order: parents before children).
         self.ids.clear();
         self.floats.clear();
@@ -136,7 +159,7 @@ impl LayoutEngine {
                     }
                     let old = self.tree.get_node_context_mut(id).map(|c| *c);
                     match (old, ctx) {
-                        (Some(old), Some(new)) if old.hash == new.hash => {
+                        (Some(old), Some(new)) if old.hash == new.hash && !remeasure => {
                             // Same content, maybe another arena index: no relayout.
                             if let Some(c) = self.tree.get_node_context_mut(id) {
                                 c.node = new.node;
