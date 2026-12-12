@@ -763,8 +763,6 @@
 "Axion could not be made the default browser: {reason}" = "Axion n’a pas pu être défini comme navigateur par défaut : {reason}"
 "Blocked" = "Bloqué"
 "Bookmark page" = "Ajouter la page aux signets"
-"Change…" = "Modifier…"
-"Checking which browser is the default…" = "Vérification du navigateur par défaut…"
 "Close tab" = "Fermer l’onglet"
 "Command palette" = "Palette de commandes"
 "Default browser" = "Navigateur par défaut"
@@ -799,7 +797,6 @@
 "Navigation" = "Navigation"
 "New tab" = "Nouvel onglet"
 "Next tab" = "Onglet suivant"
-"No default browser is set. Links open in whatever the system picks." = "Aucun navigateur par défaut n’est défini. Les liens s’ouvrent dans celui que le système choisit."
 "No shortcuts match." = "Aucun raccourci ne correspond."
 "Open passwords" = "Ouvrir les mots de passe"
 "Open playlist" = "Ouvrir la playlist"
@@ -821,14 +818,12 @@
 "Search tabs" = "Rechercher des onglets"
 "Select last tab" = "Sélectionner le dernier onglet"
 "Select tab" = "Sélectionner l’onglet"
-"Setting Axion as the default browser…" = "Définition d’Axion comme navigateur par défaut…"
 "Show Welcome Tour" = "Afficher la visite de bienvenue"
 "Show bookmarks" = "Afficher les signets"
 "Show history" = "Afficher l’historique"
 "Standard" = "Standard"
 "Suggest making Axion the default browser" = "Proposer de définir Axion comme navigateur par défaut"
 "Tab overview" = "Vue d’ensemble des onglets"
-"This system cannot say which browser is the default (xdg-settings is missing)." = "Ce système ne peut pas indiquer quel navigateur est par défaut (xdg-settings est absent)."
 "Toggle fullscreen" = "Basculer le plein écran"
 "Toggle network connection" = "Activer ou désactiver la connexion réseau"
 "Toggle reader view" = "Activer ou désactiver la vue Lecture"
@@ -839,7 +834,6 @@
 "View source" = "Afficher le code source"
 "Welcome tour" = "Visite de bienvenue"
 "When Axion Quits" = "À la fermeture d’Axion"
-"Your default browser is {name}. Links from other apps open there." = "Votre navigateur par défaut est {name}. Les liens des autres applications s’y ouvrent."
 "Zoom in" = "Zoom avant"
 "Zoom out" = "Zoom arrière"
 "Zoom reset" = "Réinitialiser le zoom"
@@ -1075,10 +1069,6 @@
 
 # crates/axion-app/src/browser.rs
 "Restart" = "Redémarrer"
-
-# crates/axion-app/src/settings.rs
-"Languages Axion has no translation for yet show English." = "Les langues que Axion ne traduit pas encore s’affichent en anglais."
-"Restart to switch language." = "Redémarrez pour changer de langue."
 
 # crates/axion-app/src/settings.rs
 "Close window" = "Fermer la fenêtre"

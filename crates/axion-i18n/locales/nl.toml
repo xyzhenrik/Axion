@@ -763,8 +763,6 @@
 "Axion could not be made the default browser: {reason}" = "Axion kon niet als standaardbrowser worden ingesteld: {reason}"
 "Blocked" = "Geblokkeerd"
 "Bookmark page" = "Pagina als bladwijzer opslaan"
-"Change…" = "Wijzigen…"
-"Checking which browser is the default…" = "Controleren welke browser de standaard is…"
 "Close tab" = "Tabblad sluiten"
 "Command palette" = "Opdrachtenpalet"
 "Default browser" = "Standaardbrowser"
@@ -799,7 +797,6 @@
 "Navigation" = "Navigatie"
 "New tab" = "Nieuw tabblad"
 "Next tab" = "Volgend tabblad"
-"No default browser is set. Links open in whatever the system picks." = "Er is geen standaardbrowser ingesteld. Links openen in wat het systeem kiest."
 "No shortcuts match." = "Geen sneltoetsen komen overeen."
 "Open passwords" = "Wachtwoorden openen"
 "Open playlist" = "Afspeellijst openen"
@@ -821,14 +818,12 @@
 "Search tabs" = "Tabbladen zoeken"
 "Select last tab" = "Laatste tabblad selecteren"
 "Select tab" = "Tabblad selecteren"
-"Setting Axion as the default browser…" = "Axion instellen als standaardbrowser…"
 "Show Welcome Tour" = "Welkomstrondleiding tonen"
 "Show bookmarks" = "Bladwijzers tonen"
 "Show history" = "Geschiedenis tonen"
 "Standard" = "Standaard"
 "Suggest making Axion the default browser" = "Voorstellen Axion als standaardbrowser in te stellen"
 "Tab overview" = "Tabbladoverzicht"
-"This system cannot say which browser is the default (xdg-settings is missing)." = "Dit systeem kan niet zeggen welke browser de standaard is (xdg-settings ontbreekt)."
 "Toggle fullscreen" = "Volledig scherm aan- of uitzetten"
 "Toggle network connection" = "Netwerkverbinding aan- of uitzetten"
 "Toggle reader view" = "Leesweergave aan- of uitzetten"
@@ -839,7 +834,6 @@
 "View source" = "Bron weergeven"
 "Welcome tour" = "Welkomstrondleiding"
 "When Axion Quits" = "Wanneer Axion wordt afgesloten"
-"Your default browser is {name}. Links from other apps open there." = "Je standaardbrowser is {name}. Links uit andere apps openen daar."
 "Zoom in" = "Inzoomen"
 "Zoom out" = "Uitzoomen"
 "Zoom reset" = "Zoom herstellen"
@@ -1075,10 +1069,6 @@
 
 # crates/axion-app/src/browser.rs
 "Restart" = "Herstarten"
-
-# crates/axion-app/src/settings.rs
-"Languages Axion has no translation for yet show English." = "Talen die Axion nog niet vertaalt, worden in het Engels getoond."
-"Restart to switch language." = "Herstart om van taal te wisselen."
 
 # crates/axion-app/src/settings.rs
 "Close window" = "Venster sluiten"

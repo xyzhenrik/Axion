@@ -763,8 +763,6 @@
 "Axion could not be made the default browser: {reason}" = "Não foi possível definir o Axion como navegador padrão: {reason}"
 "Blocked" = "Bloqueados"
 "Bookmark page" = "Favoritar página"
-"Change…" = "Alterar…"
-"Checking which browser is the default…" = "Verificando qual navegador é o padrão…"
 "Close tab" = "Fechar aba"
 "Command palette" = "Paleta de comandos"
 "Default browser" = "Navegador padrão"
@@ -799,7 +797,6 @@
 "Navigation" = "Navegação"
 "New tab" = "Nova aba"
 "Next tab" = "Próxima aba"
-"No default browser is set. Links open in whatever the system picks." = "Nenhum navegador padrão definido. Os links abrem no que o sistema escolher."
 "No shortcuts match." = "Nenhum atalho corresponde."
 "Open passwords" = "Abrir senhas"
 "Open playlist" = "Abrir playlist"
@@ -821,14 +818,12 @@
 "Search tabs" = "Pesquisar abas"
 "Select last tab" = "Selecionar última aba"
 "Select tab" = "Selecionar aba"
-"Setting Axion as the default browser…" = "Definindo o Axion como navegador padrão…"
 "Show Welcome Tour" = "Mostrar tour de boas-vindas"
 "Show bookmarks" = "Mostrar favoritos"
 "Show history" = "Mostrar histórico"
 "Standard" = "Padrão"
 "Suggest making Axion the default browser" = "Sugerir tornar o Axion o navegador padrão"
 "Tab overview" = "Visão geral das abas"
-"This system cannot say which browser is the default (xdg-settings is missing)." = "Este sistema não consegue dizer qual navegador é o padrão (xdg-settings não está instalado)."
 "Toggle fullscreen" = "Alternar tela cheia"
 "Toggle network connection" = "Alternar conexão de rede"
 "Toggle reader view" = "Alternar Modo de Leitura"
@@ -839,7 +834,6 @@
 "View source" = "Ver código-fonte"
 "Welcome tour" = "Tour de boas-vindas"
 "When Axion Quits" = "Ao fechar o Axion"
-"Your default browser is {name}. Links from other apps open there." = "Seu navegador padrão é {name}. Links de outros apps abrem nele."
 "Zoom in" = "Aumentar zoom"
 "Zoom out" = "Diminuir zoom"
 "Zoom reset" = "Redefinir zoom"
@@ -1075,10 +1069,6 @@
 
 # crates/axion-app/src/browser.rs
 "Restart" = "Reiniciar"
-
-# crates/axion-app/src/settings.rs
-"Languages Axion has no translation for yet show English." = "Idiomas que o Axion ainda não traduz aparecem em inglês."
-"Restart to switch language." = "Reinicie para trocar de idioma."
 
 # crates/axion-app/src/settings.rs
 "Close window" = "Fechar janela"

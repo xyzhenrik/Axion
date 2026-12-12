@@ -763,8 +763,6 @@
 "Axion could not be made the default browser: {reason}" = "无法将 Axion 设为默认浏览器：{reason}"
 "Blocked" = "已阻止"
 "Bookmark page" = "为页面添加书签"
-"Change…" = "更改…"
-"Checking which browser is the default…" = "正在检查哪个浏览器是默认浏览器…"
 "Close tab" = "关闭标签页"
 "Command palette" = "命令面板"
 "Default browser" = "默认浏览器"
@@ -799,7 +797,6 @@
 "Navigation" = "导航"
 "New tab" = "新标签页"
 "Next tab" = "下一个标签页"
-"No default browser is set. Links open in whatever the system picks." = "未设置默认浏览器。链接将在系统选择的浏览器中打开。"
 "No shortcuts match." = "没有匹配的快捷键。"
 "Open passwords" = "打开密码"
 "Open playlist" = "打开播放列表"
@@ -821,14 +818,12 @@
 "Search tabs" = "搜索标签页"
 "Select last tab" = "选择最后一个标签页"
 "Select tab" = "选择标签页"
-"Setting Axion as the default browser…" = "正在将 Axion 设为默认浏览器…"
 "Show Welcome Tour" = "显示欢迎导览"
 "Show bookmarks" = "显示书签"
 "Show history" = "显示历史记录"
 "Standard" = "标准"
 "Suggest making Axion the default browser" = "建议将 Axion 设为默认浏览器"
 "Tab overview" = "标签页概览"
-"This system cannot say which browser is the default (xdg-settings is missing)." = "系统无法判断哪个浏览器是默认浏览器（缺少 xdg-settings）。"
 "Toggle fullscreen" = "切换全屏"
 "Toggle network connection" = "切换网络连接"
 "Toggle reader view" = "切换阅读器视图"
@@ -839,7 +834,6 @@
 "View source" = "查看源代码"
 "Welcome tour" = "欢迎导览"
 "When Axion Quits" = "Axion 退出时"
-"Your default browser is {name}. Links from other apps open there." = "您的默认浏览器是 {name}。其他应用中的链接将在其中打开。"
 "Zoom in" = "放大"
 "Zoom out" = "缩小"
 "Zoom reset" = "重置缩放"
@@ -1075,10 +1069,6 @@
 
 # crates/axion-app/src/browser.rs
 "Restart" = "重新启动"
-
-# crates/axion-app/src/settings.rs
-"Languages Axion has no translation for yet show English." = "Axion 尚未翻译的语言将显示英文。"
-"Restart to switch language." = "重新启动以切换语言。"
 
 # crates/axion-app/src/settings.rs
 "Close window" = "关闭窗口"
