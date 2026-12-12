@@ -95,6 +95,9 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("controls.slider", "knob_shadow"),
     ("controls.slider", "press_darken"),
     ("controls.slider", "press_scale"),
+    // The Shields pill's stat colours are `stat_*_light/dark` now.
+    ("controls.start_page", "bandwidth_dark"),
+    ("controls.start_page", "bandwidth_light"),
 ];
 
 /// Renamed keys, as `(section, old, new)`.

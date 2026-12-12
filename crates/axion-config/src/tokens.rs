@@ -1348,10 +1348,14 @@ tokens! {
         stats_gap: f32 = 24.0,
         stat_gap: f32 = 6.0,
         stats_clearance: f32 = 12.0,
-        /// The "bandwidth saved" number (the tracker count is the accent, the time saved the
-        /// label colour): on a dark glass face and on a light one.
-        bandwidth_dark: Color = Color::rgb(0x8C8BFF),
-        bandwidth_light: Color = Color::rgb(0x5E5CE6),
+        /// The Shields pill's numbers on a dark and on a light glass face: trackers blocked
+        /// (orange), bandwidth saved (blue), time saved (white; grey on light glass).
+        stat_blocked_dark: Color = Color::rgb(0xFF9F0A),
+        stat_blocked_light: Color = Color::rgb(0xC93400),
+        stat_bandwidth_dark: Color = Color::rgb(0x64A8FF),
+        stat_bandwidth_light: Color = Color::rgb(0x0A60D0),
+        stat_time_dark: Color = Color::rgb(0xFFFFFF),
+        stat_time_light: Color = Color::rgb(0x55555A),
         /// The gear's popover: its width, a row's height, the sliders' width.
         panel_width: f32 = 300.0,
         panel_row: f32 = 32.0,

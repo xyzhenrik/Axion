@@ -279,6 +279,9 @@ pub(crate) struct Node {
     /// What it and its children draw is on media (video): the dark face, whatever the
     /// appearance (`Builder::over_media`).
     pub over_media: bool,
+    /// Its small glass keeps the face of the app's light/dark appearance instead of flipping
+    /// with the backdrop (`Builder::glass_appearance`).
+    pub glass_appearance: bool,
     /// Absolute layout rect in pt (after layout).
     pub rect: Rect,
 }
@@ -321,6 +324,7 @@ impl Node {
             no_shine: false,
             arrow: None,
             over_media: false,
+            glass_appearance: false,
             rect: Rect::default(),
         }
     }
