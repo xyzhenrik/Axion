@@ -73,6 +73,9 @@ pub fn glass_tokens(glass: &axion_config::Glass, shine: &axion_config::HoverShin
         lens_rim: glass.lens_rim,
         lens_lift: glass.lens_lift,
         lens_lift_dark: glass.lens_lift_dark,
+        lens_shade: glass.lens_shade,
+        lens_edge: glass.lens_edge,
+        lens_edge_width: glass.lens_edge_width,
     }
 }
 

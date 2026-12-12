@@ -88,6 +88,13 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("layout", "hidden_toolbar_buttons"),
     // "Do Not Track" is deprecated and a fingerprinting bit; GPC stays (docs/macos plan §6.3).
     ("security", "send_dnt"),
+    // The slider's knob is the regular switch's knob (`controls.switch.*`).
+    ("controls.slider", "knob_width"),
+    ("controls.slider", "knob_height"),
+    ("controls.slider", "knob_radius"),
+    ("controls.slider", "knob_shadow"),
+    ("controls.slider", "press_darken"),
+    ("controls.slider", "press_scale"),
 ];
 
 /// Renamed keys, as `(section, old, new)`.

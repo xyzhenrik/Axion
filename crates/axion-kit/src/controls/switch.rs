@@ -164,11 +164,12 @@ impl<M> Widget<M> for Switch<'_, M> {
             );
         }
 
-        let motion = &ui.theme().motion;
-        let scale_x = 1.0 + (motion.scale(tokens.press_scale_x) - 1.0) * lift;
-        let scale_y = 1.0 + (motion.scale(tokens.press_scale_y) - 1.0) * lift;
-        let (w, h) = (size.knob_width * scale_x, size.knob_height * scale_y);
-        let cx = margin + pos * travel + 0.5 * size.knob_width;
+        let [w, h] = knob_size(ui, &tokens, size, lift);
+        // The grown lens leans toward the end the knob rests at (none half way, none when it
+        // does not grow).
+        let grows = ui.theme().motion.scale(tokens.press_scale_x) > 1.0;
+        let lean = if grows { (2.0 * t - 1.0) * tokens.press_lean * size.knob_width * lift } else { 0.0 };
+        let cx = margin + pos * travel + 0.5 * size.knob_width + lean;
         let knob = Knob {
             left: LengthPercentageAuto::length(cx - 0.5 * w),
             margin_left: 0.0,
@@ -181,6 +182,15 @@ impl<M> Widget<M> for Switch<'_, M> {
         };
         knob.build(ui, node);
     }
+}
+
+/// The knob of a switch of `size` (and the slider's, which is the regular one), grown by `lift`
+/// (0 = rest, 1 = held: `controls.switch.press_scale_x/_y`, none under Reduce Motion).
+pub(crate) fn knob_size<M>(ui: &Ui<M>, tokens: &axion_config::Switch, size: SwitchSize, lift: f32) -> [f32; 2] {
+    let motion = &ui.theme().motion;
+    let scale_x = 1.0 + (motion.scale(tokens.press_scale_x) - 1.0) * lift;
+    let scale_y = 1.0 + (motion.scale(tokens.press_scale_y) - 1.0) * lift;
+    [size.knob_width * scale_x, size.knob_height * scale_y]
 }
 
 /// Where a released drag leaves a switch that was `on`, with the knob at `pos` (0 = off end,
