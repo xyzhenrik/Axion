@@ -21,6 +21,9 @@ const TINT_FOLLOW_AT: f32 = 0.8;
 const TINT_FOLLOW: f32 = 0.2;
 // The fast interior starts this far (px) past the widest edge band.
 const DEEP_MARGIN: f32 = 2.0;
+// The most the lightness reveal (see `material`) may darken / lighten the glass at its edge.
+const REVEAL_DARKEN_MAX: f32 = 0.006;
+const REVEAL_LIGHTEN_MAX: f32 = 0.012;
 
 struct Varyings {
     @builtin(position) pos: vec4f,
@@ -114,8 +117,12 @@ fn material(lab_in: vec3f, crisp: f32, size: f32, tint: vec4f, clear: f32, face:
         lab = vec3f(lab.x, lab.yz * sat);
         lab = mix(lab, floor.xyz, weight);
         // Light glass reveals less (none by default): it reads as one piece up to its rim.
+        // The shift is capped: a bright line of content beyond a dark panel's edge lit a band
+        // along that edge, and a dark page beyond it dug a dark one just inside the rim (most
+        // visible on the unlit bottom edge, where no specular hides it).
         let reveal = mix(globals.blur.w, globals.face_edge.x, face);
-        lab.x = mix(lab.x, under_l, reveal * crisp * weight);
+        let shift = (under_l - lab.x) * reveal * crisp * weight;
+        lab.x += clamp(shift, -REVEAL_DARKEN_MAX, REVEAL_LIGHTEN_MAX);
         // Small light glass (the toolbar's capsules) is lifted toward white, lightness only, as
         // much more as the glass is tinted (the slider): lighter than the grey chrome it lies
         // on, clear glass stays clear. Large glass (menus, popovers) keeps the colour behind.
@@ -344,9 +351,10 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
     // weaker on the opposite side; a broad soft specular across the lit band.
     if t < 1.0 {
         let facing = dot(n, globals.light.xy);
-        let lit = 0.3 + 0.7 * pow(max(facing, 0.0), 2.0);
-        let back = 0.3 + 0.25 * pow(max(-facing, 0.0), 2.0);
-        let dir = select(back, lit, facing > 0.0);
+        // One continuous weight all round: a faint rim on every edge, stronger toward the key
+        // light. The unlit half has no extra term of its own: one that peaked at the bottom
+        // centre drew a band there, stronger than the rim at the corners either side of it.
+        let dir = 0.3 + 0.7 * pow(max(facing, 0.0), 2.0);
         let rim_w = max(globals.optics2.y, 1.0);
         // A crisp line about `rim_w` wide, filtered over the pixel (`rim_line`).
         let rim = rim_line(d, rim_w) * dir * mix(1.0, contour, 0.7);

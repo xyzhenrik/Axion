@@ -243,6 +243,38 @@ fn edge_band_is_blurred_like_the_interior() {
     assert!(step <= 4, "the edge band shows the sharp backdrop: a step of {step}");
 }
 
+/// The bottom edge of a large panel is one thin rim like the others (the "weird edge at the
+/// bottom" report): down a column through the bottom edge, and along a row through the right edge,
+/// the profile inside the glass has no stripe, band or seam, at 1, 1.25 and 2 px per point.
+#[test]
+fn the_bottom_edge_profile_is_smooth() {
+    let Some(gpu) = gpu() else { return };
+    let mut glass = Glass::new();
+    let cases: Vec<_> = lab::cases().into_iter().filter(|c| c.name.starts_with("edge-")).collect();
+    assert_eq!(cases.len(), 9, "the edge scenes");
+    for mut case in cases {
+        case.ink.clear();
+        let pic = lab::render(&gpu, &mut glass, &case, Style::Liquid).expect("render");
+        let k = case.scale;
+        // The menu (20, 60, 130 x 200 pt): up to the last pixel fully inside its bottom / right edge.
+        let (bottom, right) = (260.0 * k, 150.0 * k);
+        let column: Vec<i32> = (((bottom - 12.0 * k) as u32)..((bottom - 1.0) as u32))
+            .map(|y| i32::from(pic.pixel((85.0 * k) as u32, y)[1]))
+            .collect();
+        let row: Vec<i32> = (((right - 12.0 * k) as u32)..((right - 1.0) as u32))
+            .map(|x| i32::from(pic.pixel(x, (160.0 * k) as u32)[1]))
+            .collect();
+        for (what, line) in [("bottom", &column), ("right", &row)] {
+            let step = line.windows(2).map(|w| (w[1] - w[0]).abs()).max().unwrap_or(0);
+            eprintln!("{} {what}: largest step {step}", case.name);
+            assert!(step <= 8, "{}: a step of {step} down the {what} edge: {line:?}", case.name);
+        }
+        // The rim lifts the bottom edge no more than a bounded amount over the glass just inside.
+        let lift = column[column.len() - 1] - column[column.len() - 6];
+        assert!(lift.abs() <= 30, "{}: the bottom rim is a band, lift {lift}", case.name);
+    }
+}
+
 /// Transitions across mid grey per px along row `y` from `x0` to `x1` (green channel).
 fn stripe_rate(pic: &Picture, y: u32, x0: u32, x1: u32) -> f32 {
     let dark: Vec<bool> = (x0..x1).map(|x| pic.pixel(x, y)[1] < 128).collect();
