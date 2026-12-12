@@ -36,7 +36,7 @@ pub(super) const CAPTURE: &str = "keyboard/capture";
 /// Why the last key was refused (shown under the capturing row).
 const NOTICE: &str = "keyboard/notice";
 /// A binding that needs confirming: `action|chord` of the row that wants a taken chord.
-const SWAP_SHEET: &str = "keyboard/swap";
+pub(super) const SWAP_SHEET: &str = "keyboard/swap";
 const RESET_SHEET: &str = "keyboard/reset-all";
 
 /// More words search finds the pane's rows by (any language).
