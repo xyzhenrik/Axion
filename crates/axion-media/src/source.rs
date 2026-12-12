@@ -177,6 +177,34 @@ pub fn capture(player_src: &str, player_frame: &str, page_url: &str, sniffed: &[
     }
 }
 
+/// The DASH manifest behind a video that can't be played outside its page, for downloading:
+/// the address the element plays when that is a manifest, else the first manifest the page's
+/// network traffic showed. `None` when there is none.
+pub fn capture_dash(
+    player_src: &str,
+    player_frame: &str,
+    page_url: &str,
+    sniffed: &[Sniffed],
+) -> Option<MediaSource> {
+    let src = player_src.trim();
+    let own = src.starts_with("http") && classify_response(src, "") == Some(StreamKind::Dash);
+    let found = sniffed
+        .iter()
+        .find(|s| classify_response(&s.url, &s.mime) == Some(StreamKind::Dash) && (!own || s.url == src));
+    let (url, referer) = if own {
+        let referer = found
+            .map(|s| s.referer.as_str())
+            .filter(|r| !r.is_empty())
+            .or(Some(player_frame).filter(|f| f.starts_with("http")))
+            .unwrap_or(page_url);
+        (src, referer)
+    } else {
+        let s = found?;
+        (s.url.as_str(), if s.referer.is_empty() { page_url } else { s.referer.as_str() })
+    };
+    Some(MediaSource::new(url, StreamKind::Dash, referer))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,6 +269,23 @@ mod tests {
         };
         assert_eq!(s.kind, StreamKind::Hls);
         assert_eq!(capture("https://cdn/m.mpd", "", "https://site/p", &[]), Capture::Unsupported(WHY_DASH));
+    }
+
+    #[test]
+    fn a_dash_manifest_is_kept_for_downloading() {
+        let list = [
+            sniffed("https://cdn/seg.m4s", "video/mp4", ""),
+            sniffed("https://cdn/m.mpd", "", "https://h/e"),
+        ];
+        let s = capture_dash("blob:https://h/1", "", "https://site/p", &list).unwrap();
+        assert_eq!(
+            (s.url.as_str(), s.kind, s.referer.as_str()),
+            ("https://cdn/m.mpd", StreamKind::Dash, "https://h/e")
+        );
+        assert!(!s.playable());
+        let own = capture_dash("https://cdn/own.mpd", "https://frame/", "https://site/p", &[]).unwrap();
+        assert_eq!((own.url.as_str(), own.referer.as_str()), ("https://cdn/own.mpd", "https://frame/"));
+        assert!(capture_dash("blob:x", "", "https://site/p", &[]).is_none());
     }
 
     #[test]

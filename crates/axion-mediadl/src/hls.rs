@@ -166,10 +166,9 @@ fn key_line(attrs: &HashMap<String, String>, base: &str) -> KeyLine {
         return KeyLine::Drm;
     }
     match attrs.get("URI").filter(|u| !u.is_empty()) {
-        Some(uri) => KeyLine::Aes(Key {
-            uri: resolve(base, uri),
-            iv: attrs.get("IV").and_then(|v| parse_iv(v)),
-        }),
+        Some(uri) => {
+            KeyLine::Aes(Key { uri: resolve(base, uri), iv: attrs.get("IV").and_then(|v| parse_iv(v)) })
+        }
         None => KeyLine::Drm,
     }
 }

@@ -125,11 +125,21 @@ pub struct Downloads {
     generation: u64,
     jobs: Arc<Mutex<Jobs>>,
     profile: PathBuf,
+    /// A status line to show instead of the byte count, by running entry (the Playlist's
+    /// stream downloads: "Merging…", "Downloading 40 % - 12 MB").
+    status: HashMap<u32, String>,
 }
 
 impl Downloads {
     pub fn new(profile: PathBuf) -> Self {
-        Self { running: Vec::new(), any_this_session: false, generation: 0, jobs: Arc::default(), profile }
+        Self {
+            running: Vec::new(),
+            any_this_session: false,
+            generation: 0,
+            jobs: Arc::default(),
+            profile,
+            status: HashMap::new(),
+        }
     }
 
     /// Where the engine saves downloads.
@@ -142,7 +152,35 @@ impl Downloads {
     /// `open_when_done` is false for downloads someone else keeps (the Playlist's).
     pub fn update(
         &mut self,
+        info: DownloadInfo,
+        store: Option<&Store>,
+        config: &Config,
+        now: i64,
+        open_when_done: bool,
+    ) {
+        self.update_noted(info, "", store, config, now, open_when_done);
+    }
+
+    /// Shows `text` as the running entry's status line (empty: the usual byte count).
+    pub fn set_status(&mut self, entry: u32, text: String) {
+        if text.is_empty() {
+            self.status.remove(&entry);
+        } else {
+            self.status.insert(entry, text);
+        }
+        self.generation += 1;
+    }
+
+    pub fn clear_status(&mut self, entry: u32) {
+        self.status.remove(&entry);
+    }
+
+    /// [`Downloads::update`] with a note that is kept with the finished entry (why it failed,
+    /// "saved without sound").
+    pub fn update_noted(
+        &mut self,
         mut info: DownloadInfo,
+        note: &str,
         store: Option<&Store>,
         config: &Config,
         now: i64,
@@ -191,8 +229,14 @@ impl Downloads {
                 state: state.into(),
                 finished: now,
             };
-            if let Err(e) = store.add_download(&record) {
-                tracing::error!("saving a download failed: {e}");
+            match store.add_download(&record) {
+                Ok(id) if !note.is_empty() => {
+                    if let Err(e) = store.set_download_note(id, note) {
+                        tracing::error!("saving a download's note failed: {e}");
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => tracing::error!("saving a download failed: {e}"),
             }
         }
         if open_when_done
@@ -244,6 +288,7 @@ impl Downloads {
         let stored_limit =
             (config.downloads.list_limit as usize).min(limit.saturating_sub(self.running.len()));
         let stored = store.and_then(|s| s.downloads(stored_limit).ok()).unwrap_or_default();
+        let notes = store.and_then(|s| s.download_notes().ok()).unwrap_or_default();
         let mut entries = Vec::new();
         let mut current: Option<Option<Date>> = None;
         let mut section = |day: Option<Date>| {
@@ -261,7 +306,7 @@ impl Downloads {
                 path: d.path.clone(),
                 kind: FileIcon::of(&d.file_name, &d.mime_type),
                 status: if d.state == DownloadState::Paused { Status::Paused } else { Status::Running },
-                detail: running_detail(d),
+                detail: self.status.get(&d.id).cloned().unwrap_or_else(|| running_detail(d)),
                 progress: (d.total_bytes > 0).then(|| d.received_bytes as f32 / d.total_bytes as f32),
                 day: section(today),
             });
@@ -274,10 +319,16 @@ impl Downloads {
                 "cancelled" => Status::Cancelled,
                 _ => Status::Failed,
             };
+            let note = notes.get(&d.id).map(String::as_str).unwrap_or_default();
             let detail = match status {
+                Status::Done if !note.is_empty() => {
+                    format!("{} - {note}", tr_fmt!("Done, {size}", size = human_size(d.size)))
+                }
                 Status::Done => tr_fmt!("Done, {size}", size = human_size(d.size)),
                 Status::Missing => tr("Moved or deleted").to_owned(),
                 Status::Cancelled => tr("Cancelled").to_owned(),
+                // Why it failed, when the download knows (DRM, an expired address, a 403 …).
+                _ if !note.is_empty() => tr_fmt!("Failed: {reason}", reason = note),
                 _ => tr("Failed").to_owned(),
             };
             entries.push(Entry {

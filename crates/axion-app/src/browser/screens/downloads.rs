@@ -533,6 +533,14 @@ impl Browser {
                     downloads::show_in_folder(&path);
                 }
             }
+            // The Playlist's own downloads (they run in Axion, not in the engine) can only be
+            // stopped; the item keeps its partial files, so downloading it again continues.
+            Msg::Pause(id) | Msg::Cancel(id) if self.playlist.jobs.item_of_entry(id).is_some() => {
+                if let Some(item) = self.playlist.jobs.item_of_entry(id) {
+                    self.playlist_cancel_download(item);
+                }
+            }
+            Msg::Resume(id) if self.playlist.jobs.item_of_entry(id).is_some() => {}
             Msg::Pause(id) => self.engine.download_action(id, DownloadAction::Pause),
             Msg::Resume(id) => self.engine.download_action(id, DownloadAction::Resume),
             Msg::Cancel(id) => self.engine.download_action(id, DownloadAction::Cancel),

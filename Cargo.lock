@@ -653,6 +653,7 @@ dependencies = [
  "axion-import",
  "axion-kit",
  "axion-media",
+ "axion-mediadl",
  "axion-net",
  "axion-reader",
  "axion-shields",
@@ -817,6 +818,7 @@ name = "axion-media"
 version = "0.4.1"
 dependencies = [
  "axion-i18n",
+ "base64 0.22.1",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

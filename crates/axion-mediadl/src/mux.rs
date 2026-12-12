@@ -40,12 +40,7 @@ pub fn find_on_path(name: &str) -> Option<PathBuf> {
 
 /// Copies the streams of `inputs` into `out`: the first input's video (else everything of it)
 /// and, with two inputs, the second one's audio. Fails with ffmpeg's last message.
-pub fn run(
-    ffmpeg: &Path,
-    inputs: &[&Path],
-    out: &Path,
-    cancel: &Arc<AtomicBool>,
-) -> Result<(), String> {
+pub fn run(ffmpeg: &Path, inputs: &[&Path], out: &Path, cancel: &Arc<AtomicBool>) -> Result<(), String> {
     let mut command = Command::new(ffmpeg);
     command.args(["-nostdin", "-y", "-v", "error"]);
     for input in inputs {
@@ -57,7 +52,11 @@ pub fn run(
         // Data and subtitle streams of a TS don't fit an MP4.
         command.args(["-map", "0:v?", "-map", "0:a?"]);
     }
-    command.args(["-c", "copy", "-movflags", "+faststart"]).arg(out);
+    command.args(["-c", "copy"]);
+    if out.extension().is_some_and(|e| e == "mp4" || e == "m4a") {
+        command.args(["-movflags", "+faststart"]);
+    }
+    command.arg(out);
     command.stdout(Stdio::null()).stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     // Reading stderr after the exit is fine: with `-v error` it stays far below a pipe buffer.

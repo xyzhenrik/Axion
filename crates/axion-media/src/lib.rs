@@ -15,7 +15,8 @@ pub mod release;
 mod source;
 pub mod title;
 pub use source::{
-    Capture, MediaSource, Sniffed, StreamKind, WHY_BLOB, WHY_DASH, capture, classify_response, origin_of,
+    Capture, MediaSource, Sniffed, StreamKind, WHY_BLOB, WHY_DASH, capture, capture_dash, classify_response,
+    origin_of,
 };
 
 /// Console messages starting with this come from the bridge.
@@ -299,6 +300,24 @@ pub enum Message {
         id: String,
         on: bool,
     },
+    /// A buffer the page appended to a `MediaSource` while recording (see
+    /// [`Command::record`]).
+    Record(RecordChunk),
+}
+
+/// One buffer of a recorded `MediaSource` stream (`SourceBuffer.appendBuffer`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordChunk {
+    /// The frame the `MediaSource` lives in.
+    pub frame: String,
+    /// Which `SourceBuffer` of the frame (a video and an audio one, usually).
+    pub buffer: u32,
+    /// What the page said the buffer holds (`video/mp4; codecs="avc1.64001f"`).
+    pub mime: String,
+    /// The buffer's initialisation segment (its first append, resent when recording starts
+    /// later) rather than a media segment.
+    pub init: bool,
+    pub data: Vec<u8>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -323,6 +342,18 @@ enum Wire {
         #[serde(default)]
         message: String,
     },
+    Rec {
+        #[serde(default)]
+        f: String,
+        #[serde(default)]
+        sb: u32,
+        #[serde(default)]
+        mime: String,
+        #[serde(default)]
+        k: String,
+        #[serde(default)]
+        d: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -346,6 +377,14 @@ pub fn parse(console_message: &str) -> Result<Option<Message>, ParseError> {
         Wire::Event { .. } => None,
         Wire::Probe(fields) => Some(Message::Probe(serde_json::Value::Object(fields).to_string())),
         Wire::Failure { code, message } => Some(Message::Failure { code, message }),
+        Wire::Rec { f, sb, mime, k, d } => {
+            use base64::Engine as _;
+            let data =
+                base64::engine::general_purpose::STANDARD.decode(d.as_bytes()).ok().filter(|b| !b.is_empty());
+            data.map(|data| {
+                Message::Record(RecordChunk { frame: f, buffer: sb, mime, init: k == "init", data })
+            })
+        }
     })
 }
 
@@ -397,6 +436,10 @@ pub enum Action {
     NextTrack,
     /// Log the element's loading state from its own frame (debugging).
     Probe,
+    /// Start or stop recording what the page appends to its `MediaSource` buffers (all
+    /// frames). The last resort for a stream the page assembles itself and that has no
+    /// address to download.
+    Record(bool),
     /// Stop: pause and go back to the start (a live stream just pauses).
     Stop,
     /// Pause every playing media element of the page, in all its frames, and check after a
@@ -423,6 +466,11 @@ impl Command {
         Self::new("*", Action::PauseAll)
     }
 
+    /// Start (or stop) recording the page's `MediaSource` buffers, in all its frames.
+    pub fn record(on: bool) -> Self {
+        Self::new("*", Action::Record(on))
+    }
+
     /// Set the volume of every media element of the page, in all its frames (the tab's volume
     /// slider in the address field).
     pub fn page_volume(volume: f64) -> Self {
@@ -441,6 +489,7 @@ impl Command {
                 | Action::Stop
                 | Action::Probe
                 | Action::PipState(_)
+                | Action::Record(_)
         )
     }
 
@@ -466,6 +515,7 @@ impl Command {
             Action::Stop => ("stop", serde_json::Value::Null),
             Action::PauseAll => ("pauseall", serde_json::Value::Null),
             Action::PipState(on) => ("pipstate", on.into()),
+            Action::Record(on) => ("record", on.into()),
         };
         let command = serde_json::json!({ "id": self.player, "action": name, "value": value });
         format!("window.__axionMedia && window.__axionMedia.cmd({command});")
@@ -481,6 +531,23 @@ pub fn format_time(seconds: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn recorded_buffers_are_decoded() {
+        let line =
+            format!("{MARKER}{}", r#"{"t":"rec","f":"abc","sb":1,"mime":"audio/mp4","k":"init","d":"AQID"}"#);
+        let Ok(Some(Message::Record(chunk))) = parse(&line) else { panic!("a record message") };
+        assert_eq!(
+            (chunk.frame.as_str(), chunk.buffer, chunk.mime.as_str(), chunk.init, chunk.data),
+            ("abc", 1, "audio/mp4", true, vec![1, 2, 3])
+        );
+        // A broken or empty payload is no chunk.
+        let empty = format!("{MARKER}{}", r#"{"t":"rec","f":"a","sb":0,"k":"data","d":""}"#);
+        assert!(matches!(parse(&empty), Ok(None)));
+        let command = Command::record(true);
+        assert!(!command.needs_gesture());
+        assert!(command.script().contains(r#""action":"record""#));
+    }
+
     use super::*;
 
     #[test]

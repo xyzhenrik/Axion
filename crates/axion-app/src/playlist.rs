@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use axion_compositor::Icon;
 use axion_config::{Config, Playlist as PlaylistConfig, PlaylistSort};
-use axion_engine::{DownloadInfo, DownloadState, ViewId};
+use axion_engine::ViewId;
 use axion_media::{Capture, Kind, PageMedia, Player, Sniffed, format_time};
 use axion_store::{NewPlaylistItem, PlaylistItem, Store, dl};
 
@@ -75,6 +75,9 @@ pub struct Candidate {
     /// The real media behind the page's player, found by the bridge and the network (what the
     /// Playlist plays instead of the page).
     pub capture: Capture,
+    /// The DASH manifest behind a player that can't play outside its page: it can still be
+    /// downloaded.
+    pub dash: Option<axion_media::MediaSource>,
 }
 
 /// The videos of a page worth saving: every `<video>`, and audio with a known length.
@@ -119,6 +122,10 @@ pub fn candidates(
                 .find(|u| u.starts_with("http"))
                 .map(str::to_owned);
             let title = if many { format!("{base} ({})", i + 1) } else { base.clone() };
+            let capture = match axion_media::capture(&p.src, &p.frame, page_url, sniffed) {
+                Capture::Found(source) => Capture::Found(source.with_live(p.live)),
+                other => other,
+            };
             Candidate {
                 player: p.id.clone(),
                 title: truncate_chars(&title, max_title),
@@ -130,10 +137,10 @@ pub fn candidates(
                 position: p.time,
                 rect: (p.x, p.y, p.w, p.h),
                 dpr: media.dpr,
-                capture: match axion_media::capture(&p.src, &p.frame, page_url, sniffed) {
-                    Capture::Found(source) => Capture::Found(source.with_live(p.live)),
-                    other => other,
-                },
+                dash: matches!(&capture, Capture::Unsupported(why) if *why == axion_media::WHY_DASH)
+                    .then(|| axion_media::capture_dash(&p.src, &p.frame, page_url, sniffed))
+                    .flatten(),
+                capture,
             }
         })
         .collect()
@@ -176,9 +183,9 @@ pub fn add(store: &Store, config: &Config, c: &Candidate, now: i64) -> Added {
             return Added::Failed;
         }
     }
-    // A `blob:` player whose real file was captured can still be downloaded (`plan_download`).
-    let captured_file =
-        matches!(&c.capture, Capture::Found(s) if s.kind == axion_media::StreamKind::File && !s.live);
+    // A `blob:` player whose real file or stream was captured can still be downloaded
+    // (`plan_download`); so can a DASH manifest the page plays itself.
+    let captured_file = matches!(&c.capture, Capture::Found(s) if !s.live) || c.dash.is_some();
     let (dl_state, dl_path, dl_note) = match &c.source {
         Source::Direct(_) => (dl::NONE, String::new(), String::new()),
         Source::Streaming(_) if captured_file => (dl::NONE, String::new(), String::new()),
@@ -201,8 +208,9 @@ pub fn add(store: &Store, config: &Config, c: &Candidate, now: i64) -> Added {
         dl_path,
         dl_size,
         dl_note,
-        source: match &c.capture {
-            Capture::Found(source) => source.to_json(),
+        source: match (&c.capture, &c.dash) {
+            (Capture::Found(source), _) => source.to_json(),
+            (_, Some(dash)) => dash.to_json(),
             _ => String::new(),
         },
     };
@@ -247,8 +255,8 @@ pub const DOWNLOAD_UNAVAILABLE_DETAIL: &str = tr_mark("can’t download");
 /// What a download of an item would be.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DownloadPlan {
-    /// Fetch this file.
-    Start(String),
+    /// Fetch this source (a plain file, an HLS or DASH stream).
+    Start(axion_media::MediaSource),
     /// The file is on disk already.
     Done,
     /// It can't be downloaded; the text says why.
@@ -257,34 +265,29 @@ pub enum DownloadPlan {
 
 /// What a download of an item would be. The page's own media address decides first (a plain
 /// file is fetched as it is); when that is a stream the page assembles itself (`blob:`, MSE)
-/// the source captured behind it decides: a plain file it fetched (the common case on video
-/// hosters: the player streams an mp4 in ranges) is downloadable, an HLS or DASH manifest is
-/// not (its segments would have to be joined), and without a capture there is nothing to save.
+/// the source captured behind it decides: a plain file, an HLS playlist or a DASH manifest it
+/// fetched is downloadable (`axion-mediadl`), a live stream is not, and without a capture
+/// there is nothing to fetch.
 pub fn plan_download(item: &PlaylistItem) -> DownloadPlan {
     if item.dl_state == dl::DONE && Path::new(&item.dl_path).exists() {
         return DownloadPlan::Done;
     }
     let direct = item.media_url.as_deref().map(classify);
     if let Some(Source::Direct(url)) = direct {
-        return DownloadPlan::Start(url);
+        // The captured source of the same address knows the Referer best.
+        let captured = axion_media::MediaSource::from_json(&item.source).filter(|s| s.url == url);
+        return DownloadPlan::Start(captured.unwrap_or_else(|| {
+            axion_media::MediaSource::new(&url, axion_media::StreamKind::File, &item.page_url)
+        }));
     }
     if let Some(Source::Local(_)) = direct {
         return DownloadPlan::Done;
     }
-    if let Some(captured) = axion_media::MediaSource::from_json(&item.source).filter(|s| !s.live) {
-        return match captured.kind {
-            axion_media::StreamKind::File => match classify(&captured.url) {
-                Source::Direct(url) => DownloadPlan::Start(url),
-                Source::Local(_) => DownloadPlan::Done,
-                Source::Streaming(why) => DownloadPlan::Unavailable(why.to_owned()),
-            },
-            axion_media::StreamKind::Hls => DownloadPlan::Unavailable(
-                tr_mark("HLS streams (.m3u8) can only be watched online for now.").to_owned(),
-            ),
-            axion_media::StreamKind::Dash => DownloadPlan::Unavailable(
-                tr_mark("DASH streams can only be watched online for now.").to_owned(),
-            ),
-        };
+    if let Some(captured) = axion_media::MediaSource::from_json(&item.source) {
+        if captured.live {
+            return DownloadPlan::Unavailable(tr_mark("A live stream can't be downloaded.").to_owned());
+        }
+        return DownloadPlan::Start(captured);
     }
     let Some(media) = item.media_url.as_deref() else {
         let note = if item.dl_note.is_empty() {
@@ -295,7 +298,11 @@ pub fn plan_download(item: &PlaylistItem) -> DownloadPlan {
         return DownloadPlan::Unavailable(note.to_owned());
     };
     match classify(media) {
-        Source::Direct(url) => DownloadPlan::Start(url),
+        Source::Direct(url) => DownloadPlan::Start(axion_media::MediaSource::new(
+            &url,
+            axion_media::StreamKind::File,
+            &item.page_url,
+        )),
         Source::Local(_) => DownloadPlan::Done,
         Source::Streaming(why) => DownloadPlan::Unavailable(why.to_owned()),
     }
@@ -326,25 +333,6 @@ pub fn expired_downloads(
         })
         .map(|i| i.id)
         .collect()
-}
-
-/// What an engine download update means for an item: (state, path, size, note).
-pub fn download_update(info: &DownloadInfo) -> (&'static str, String, i64, String) {
-    let path = info.path.to_string_lossy().into_owned();
-    let size = info.total_bytes.max(info.received_bytes).max(0);
-    match info.state {
-        DownloadState::InProgress | DownloadState::Paused => (dl::DOWNLOADING, path, size, String::new()),
-        DownloadState::Complete => (dl::DONE, path, size, String::new()),
-        DownloadState::Cancelled => {
-            (dl::NONE, String::new(), 0, tr_mark("The download was cancelled.").to_owned())
-        }
-        DownloadState::Failed => (
-            dl::FAILED,
-            String::new(),
-            0,
-            tr_mark("The download failed. The site may not allow it.").to_owned(),
-        ),
-    }
 }
 
 /// The folder downloads go to: `playlist.directory`, else `default_dir` (the account's own
@@ -655,6 +643,7 @@ pub struct Pending {
 pub enum Command {
     Play(i64),
     Download(i64),
+    CancelDownload(i64),
     RemoveDownload(i64),
     OpenPage(i64),
     Reveal(i64),
@@ -749,14 +738,26 @@ pub struct ThumbJob {
     pub started: Instant,
 }
 
+/// A download that waits for the profile's cookies (asked of the engine through `view`).
+pub struct WaitingJob {
+    pub item: i64,
+    pub view: ViewId,
+    pub request: axion_mediadl::Request,
+    pub since: Instant,
+}
+
 /// Everything the Playlist keeps in memory.
 pub struct Playlist {
     /// The list's rows, in order.
     pub items: Vec<PlaylistItem>,
     /// Rows changed: the page redraws them.
     pub dirty: bool,
-    /// Downloads we started, by the address they were started with.
-    pub downloads: HashMap<String, i64>,
+    /// The downloads running (one thread each).
+    pub jobs: crate::mediajobs::MediaJobs,
+    /// Downloads that wait for the cookies of the tab they were started from.
+    pub waiting: Vec<WaitingJob>,
+    /// Streams recorded while they play, by item.
+    pub recordings: HashMap<i64, crate::mediajobs::Recording>,
     /// Items downloading now, with their progress (0–1; `None` while unknown).
     pub progress: HashMap<i64, Option<f32>>,
     pub thumb_jobs: Vec<ThumbJob>,
@@ -791,7 +792,9 @@ impl Playlist {
         Self {
             items: Vec::new(),
             dirty: true,
-            downloads: HashMap::new(),
+            jobs: crate::mediajobs::MediaJobs::default(),
+            waiting: Vec::new(),
+            recordings: HashMap::new(),
             progress: HashMap::new(),
             thumb_jobs: Vec::new(),
             tracked: HashMap::new(),
@@ -966,17 +969,17 @@ mod tests {
             "https://hoster.example/e/abc",
         )
         .to_json();
-        assert_eq!(
-            plan_download(&item),
-            DownloadPlan::Start("https://cdn.hoster.example/v/abc/Magic.Repo.Man.S01E11.mp4?t=1".into())
-        );
-        // An HLS or DASH capture is a stream: no file to save, and the reason says so.
+        let DownloadPlan::Start(file) = plan_download(&item) else { panic!("file") };
+        assert_eq!(file.url, "https://cdn.hoster.example/v/abc/Magic.Repo.Man.S01E11.mp4?t=1");
+        assert_eq!((file.kind, file.referer.as_str()), (StreamKind::File, "https://hoster.example/e/abc"));
+        // An HLS or DASH capture is downloaded by the stream downloader.
         item.source =
             MediaSource::new("https://cdn.hoster.example/v/master.m3u8", StreamKind::Hls, "").to_json();
-        let DownloadPlan::Unavailable(why) = plan_download(&item) else { panic!("hls") };
-        assert!(why.contains("HLS"), "{why}");
+        let DownloadPlan::Start(hls) = plan_download(&item) else { panic!("hls") };
+        assert_eq!(hls.kind, StreamKind::Hls);
         item.source = MediaSource::new("https://cdn.hoster.example/v/m.mpd", StreamKind::Dash, "").to_json();
-        assert!(matches!(plan_download(&item), DownloadPlan::Unavailable(_)));
+        let DownloadPlan::Start(dash) = plan_download(&item) else { panic!("dash") };
+        assert_eq!(dash.kind, StreamKind::Dash);
         // A live capture is never saved.
         item.source = MediaSource::new("https://cdn.hoster.example/v.mp4", StreamKind::File, "")
             .with_live(true)
@@ -987,7 +990,8 @@ mod tests {
         assert!(matches!(plan_download(&item), DownloadPlan::Unavailable(_)));
         // The page's own plain file still comes first.
         let direct = super::tests::item(2, Some("https://x/v.webm"), "https://x/");
-        assert_eq!(plan_download(&direct), DownloadPlan::Start("https://x/v.webm".into()));
+        let DownloadPlan::Start(plain) = plan_download(&direct) else { panic!("plain") };
+        assert_eq!((plain.url.as_str(), plain.kind), ("https://x/v.webm", StreamKind::File));
     }
 
     #[test]
@@ -1072,6 +1076,7 @@ mod tests {
             rect: (0.0, 0.0, 1.0, 1.0),
             dpr: 1.0,
             capture: Capture::Nothing,
+            dash: None,
         };
         let Added::New(a) = add(&store, &config, &c("https://x/1.mp4"), 1) else { panic!() };
         // A captured source is stored with the item.
@@ -1102,11 +1107,17 @@ mod tests {
     }
 
     #[test]
-    fn download_plans_and_updates() {
+    fn download_plans() {
         let direct = item(1, Some("https://x/v.mp4"), "https://x/");
-        assert_eq!(plan_download(&direct), DownloadPlan::Start("https://x/v.mp4".into()));
-        let hls = item(2, Some("https://x/v.m3u8"), "https://x/");
-        assert!(matches!(plan_download(&hls), DownloadPlan::Unavailable(_)));
+        let DownloadPlan::Start(source) = plan_download(&direct) else { panic!("direct") };
+        assert_eq!((source.url.as_str(), source.referer.as_str()), ("https://x/v.mp4", "https://x/"));
+        // An HLS playlist as the page's own address is a stream the downloader handles too.
+        let mut hls = item(2, None, "https://x/");
+        hls.source =
+            axion_media::MediaSource::new("https://x/v.m3u8", axion_media::StreamKind::Hls, "https://x/")
+                .to_json();
+        let DownloadPlan::Start(source) = plan_download(&hls) else { panic!("hls") };
+        assert_eq!(source.kind, axion_media::StreamKind::Hls);
         let mut done = item(3, Some("https://x/v.mp4"), "https://x/");
         done.dl_state = dl::DONE.into();
         done.dl_path = std::env::current_exe().unwrap().to_string_lossy().into_owned();
@@ -1114,26 +1125,8 @@ mod tests {
         // A finished download whose file was deleted can be fetched again.
         done.dl_path = "/nonexistent/v.mp4".into();
         assert!(matches!(plan_download(&done), DownloadPlan::Start(_)));
-
-        let info = |state, received, total| DownloadInfo {
-            id: 1,
-            url: "https://x/v.mp4".into(),
-            original_url: "https://x/v.mp4".into(),
-            path: PathBuf::from("/tmp/v.mp4"),
-            file_name: "v.mp4".into(),
-            mime_type: String::new(),
-            received_bytes: received,
-            total_bytes: total,
-            speed: 0,
-            state,
-        };
-        assert_eq!(download_update(&info(DownloadState::InProgress, 5, 10)).0, dl::DOWNLOADING);
-        let (state, path, size, _) = download_update(&info(DownloadState::Complete, 10, 10));
-        assert_eq!((state, path.as_str(), size), (dl::DONE, "/tmp/v.mp4", 10));
-        let (state, _, _, note) = download_update(&info(DownloadState::Failed, 0, -1));
-        assert_eq!(state, dl::FAILED);
-        assert!(!note.is_empty());
-        assert_eq!(download_update(&info(DownloadState::Cancelled, 0, -1)).0, dl::NONE);
+        // Nothing captured behind a stream the page assembles: nothing to fetch.
+        assert!(matches!(plan_download(&item(4, None, "https://x/")), DownloadPlan::Unavailable(_)));
     }
 
     #[test]
@@ -1308,6 +1301,7 @@ mod tests {
             rect: (0.0, 0.0, 1.0, 1.0),
             dpr: 1.0,
             capture: Capture::Nothing,
+            dash: None,
         };
         assert_eq!(p.contains(&copy), Some(1));
         assert_ne!(p.random(), p.random());

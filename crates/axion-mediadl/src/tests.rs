@@ -68,10 +68,18 @@ fn playlist_server() -> Server {
     Server::start(|req: &Req| {
         let path = req.path.split('?').next().unwrap_or_default();
         match path {
-            "/hls/v/index.m3u8" => Resp::text(&fixture_text("hls_v/index.m3u8"), "application/vnd.apple.mpegurl"),
-            "/hls/a/index.m3u8" => Resp::text(&fixture_text("hls_a/index.m3u8"), "application/vnd.apple.mpegurl"),
-            p if p.starts_with("/hls/v/seg") => Resp::ok(fixture(&format!("hls_v/{}", &p[7..])), "video/mp2t"),
-            p if p.starts_with("/hls/a/seg") => Resp::ok(fixture(&format!("hls_a/{}", &p[7..])), "video/mp2t"),
+            "/hls/v/index.m3u8" => {
+                Resp::text(&fixture_text("hls_v/index.m3u8"), "application/vnd.apple.mpegurl")
+            }
+            "/hls/a/index.m3u8" => {
+                Resp::text(&fixture_text("hls_a/index.m3u8"), "application/vnd.apple.mpegurl")
+            }
+            p if p.starts_with("/hls/v/seg") => {
+                Resp::ok(fixture(&format!("hls_v/{}", &p[7..])), "video/mp2t")
+            }
+            p if p.starts_with("/hls/a/seg") => {
+                Resp::ok(fixture(&format!("hls_a/{}", &p[7..])), "video/mp2t")
+            }
             _ => Resp::status(404),
         }
     })
@@ -252,7 +260,10 @@ fn hls_single_track_without_ffmpeg_is_the_ts_concatenation() {
     let out = download(&r, &Arc::new(AtomicBool::new(false)), &move |p| seen2.lock().unwrap().push(p))
         .expect("the download works");
     assert_eq!(out.path, dir.join("Test Video.ts"));
-    assert_eq!(std::fs::read(&out.path).unwrap(), ts_concat(&["hls_v/seg0.ts", "hls_v/seg1.ts", "hls_v/seg2.ts"]));
+    assert_eq!(
+        std::fs::read(&out.path).unwrap(),
+        ts_concat(&["hls_v/seg0.ts", "hls_v/seg1.ts", "hls_v/seg2.ts"])
+    );
     assert!(out.note.is_empty());
     // Progress ran from preparing to merging, with the fraction growing to 1.
     let seen = seen.lock().unwrap();
@@ -296,7 +307,9 @@ fn master_server() -> Server {
             "/a/index.m3u8" => Resp::text(&fixture_text("hls_a/index.m3u8"), "application/x-mpegurl"),
             "/hls_v/index.m3u8" => Resp::text(&fixture_text("hls_v/index.m3u8"), "application/x-mpegurl"),
             p if p.starts_with("/low/seg") => Resp::ok(fixture(&format!("hls_v/{}", &p[5..])), "video/mp2t"),
-            p if p.starts_with("/hls_v/seg") => Resp::ok(fixture(&format!("hls_v/{}", &p[7..])), "video/mp2t"),
+            p if p.starts_with("/hls_v/seg") => {
+                Resp::ok(fixture(&format!("hls_v/{}", &p[7..])), "video/mp2t")
+            }
             p if p.starts_with("/a/seg") => Resp::ok(fixture(&format!("hls_a/{}", &p[3..])), "video/mp2t"),
             _ => Resp::status(404),
         }
@@ -368,7 +381,10 @@ fn hls_aes_128_segments_are_decrypted() {
     let mut r = request(&server.url("/enc.m3u8"), &dir, "k");
     r.ffmpeg = Ffmpeg::Off;
     let out = run(&r).expect("the encrypted stream downloads");
-    assert_eq!(std::fs::read(&out.path).unwrap(), ts_concat(&["hls_v/seg0.ts", "hls_v/seg1.ts", "hls_v/seg2.ts"]));
+    assert_eq!(
+        std::fs::read(&out.path).unwrap(),
+        ts_concat(&["hls_v/seg0.ts", "hls_v/seg1.ts", "hls_v/seg2.ts"])
+    );
     // The key was fetched once per use at most, never once per request storm.
     assert!(server.hits("/key.bin") >= 1);
 }
@@ -410,7 +426,9 @@ fn hls_fragmented_mp4_keeps_init_and_segments() {
 #[test]
 fn hls_drm_and_live_streams_are_refused_before_any_segment() {
     let server = Server::start(|req| match req.path.as_str() {
-        "/drm.m3u8" => Resp::text(include_str!("../tests/fixtures/hls/sample-aes.m3u8"), "application/x-mpegurl"),
+        "/drm.m3u8" => {
+            Resp::text(include_str!("../tests/fixtures/hls/sample-aes.m3u8"), "application/x-mpegurl")
+        }
         "/live.m3u8" => Resp::text("#EXTM3U\n#EXTINF:4,\n/seg.ts\n", "application/x-mpegurl"),
         _ => Resp::ok(vec![0; 10], "video/mp2t"),
     });
@@ -450,7 +468,10 @@ fn hls_segments_are_retried_and_a_stopped_download_resumes() {
     let before = (server.hits("/v/seg0.ts"), server.hits("/v/seg1.ts"));
     broken.store(false, Ordering::Relaxed);
     let out = run(&r).expect("the second try finishes");
-    assert_eq!(std::fs::read(&out.path).unwrap(), ts_concat(&["hls_v/seg0.ts", "hls_v/seg1.ts", "hls_v/seg2.ts"]));
+    assert_eq!(
+        std::fs::read(&out.path).unwrap(),
+        ts_concat(&["hls_v/seg0.ts", "hls_v/seg1.ts", "hls_v/seg2.ts"])
+    );
     assert_eq!((server.hits("/v/seg0.ts"), server.hits("/v/seg1.ts")), before, "nothing fetched twice");
 }
 
@@ -508,10 +529,11 @@ fn dash_without_ffmpeg_saves_the_video_and_says_so() {
     r.ffmpeg = Ffmpeg::Off;
     let out = run(&r).expect("the video is saved");
     assert_eq!(out.note, tr(NOTE_NO_AUDIO));
-    let expected: Vec<u8> = ["init-stream0.m4s", "chunk-stream0-00001.m4s", "chunk-stream0-00002.m4s", "chunk-stream0-00003.m4s"]
-        .iter()
-        .flat_map(|n| fixture(&format!("dash/{n}")))
-        .collect();
+    let expected: Vec<u8> =
+        ["init-stream0.m4s", "chunk-stream0-00001.m4s", "chunk-stream0-00002.m4s", "chunk-stream0-00003.m4s"]
+            .iter()
+            .flat_map(|n| fixture(&format!("dash/{n}")))
+            .collect();
     assert_eq!(std::fs::read(&out.path).unwrap(), expected);
     if ffmpeg_available() {
         assert_eq!(probe(&out.path).0, ["video"]);
@@ -543,4 +565,60 @@ fn names_are_made_safe() {
     assert_eq!(file_extension("https://x/a.WEBM?x=1", ""), "webm");
     assert_eq!(file_extension("https://x/get", "audio/mpeg"), "mp3");
     assert_eq!(file_extension("https://x/get", ""), "mp4");
+}
+
+// ---- recordings ----
+
+fn recorded_track(dir: &Path, file: &str, parts: &[&str], mime: &str) -> RecordedTrack {
+    let bytes: Vec<u8> = parts.iter().flat_map(|p| fixture(&format!("dash/{p}"))).collect();
+    let path = dir.join(file);
+    std::fs::write(&path, bytes).unwrap();
+    RecordedTrack { path, mime: mime.into() }
+}
+
+#[test]
+fn a_recording_of_video_and_audio_buffers_is_joined() {
+    let work = scratch("record-work");
+    let out_dir = scratch("record-out");
+    let video = recorded_track(
+        &work,
+        "sb0.mp4",
+        &[
+            "init-stream0.m4s",
+            "chunk-stream0-00001.m4s",
+            "chunk-stream0-00002.m4s",
+            "chunk-stream0-00003.m4s",
+        ],
+        "video/mp4; codecs=\"avc1.42c00a\"",
+    );
+    let audio = recorded_track(
+        &work,
+        "sb1.mp4",
+        &[
+            "init-stream1.m4s",
+            "chunk-stream1-00001.m4s",
+            "chunk-stream1-00002.m4s",
+            "chunk-stream1-00003.m4s",
+        ],
+        "audio/mp4; codecs=\"mp4a.40.2\"",
+    );
+    let cancel = Arc::new(AtomicBool::new(false));
+    let tracks = [video.clone(), audio];
+    // Without ffmpeg only the video can be saved, and the note says so.
+    let out = finish_recording(&tracks, &out_dir, "Recorded", &work, &Ffmpeg::Off, &cancel).unwrap();
+    assert_eq!(out.note, tr(NOTE_NO_AUDIO));
+    assert_eq!(std::fs::read(&out.path).unwrap(), std::fs::read(&video.path).unwrap());
+    if ffmpeg_available() {
+        let out = finish_recording(&tracks, &out_dir, "Recorded", &work, &Ffmpeg::Auto, &cancel).unwrap();
+        assert!(out.note.is_empty());
+        let (kinds, seconds) = probe(&out.path);
+        assert_eq!(kinds, ["audio", "video"]);
+        assert!((seconds - 3.0).abs() < 0.5, "duration {seconds}");
+    }
+    // Nothing recorded is an error, not an empty file.
+    let empty = RecordedTrack { path: work.join("none"), mime: "video/mp4".into() };
+    assert!(matches!(
+        finish_recording(&[empty], &out_dir, "x", &work, &Ffmpeg::Off, &cancel),
+        Err(Failure::Invalid(_))
+    ));
 }

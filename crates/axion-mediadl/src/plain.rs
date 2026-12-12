@@ -49,12 +49,8 @@ pub fn fetch(
         // The host answered the whole file (no range support), or the range does not continue
         // where the file ends: start over.
         let append = reply.status == 206 && reply.start == have && have > 0;
-        let mut file = if append {
-            OpenOptions::new().append(true).open(part)
-        } else {
-            File::create(part)
-        }
-        .map_err(Failure::from)?;
+        let mut file = if append { OpenOptions::new().append(true).open(part) } else { File::create(part) }
+            .map_err(Failure::from)?;
         let mut received = if append { have } else { 0 };
         let total = reply.total.map(|t| if append || reply.status == 206 { t } else { t.max(received) });
         let mut buffer = vec![0u8; 64 * 1024];
@@ -80,7 +76,9 @@ pub fn fetch(
         }
         failures += 1;
         if failures > retries {
-            return Err(result.err().unwrap_or_else(|| Failure::Network("the connection ended early".into())));
+            return Err(result
+                .err()
+                .unwrap_or_else(|| Failure::Network("the connection ended early".into())));
         }
         tracing::debug!(%url, received, "a download broke off, continuing");
     }

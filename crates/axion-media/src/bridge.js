@@ -55,6 +55,68 @@
     shadowRefs.push(WEAK ? new WeakRef(root) : root);
     return root;
   };
+  // The recorder: the last resort for streams a page assembles itself with MediaSource when
+  // there is no manifest or file address to download. The SourceBuffers' appended data is what
+  // plays, so it is what is saved: while recording, every append is sent to the browser as
+  // marked console messages (base64, in pieces). A buffer's first append (its initialisation
+  // segment) is always remembered, so a recording that starts while the video plays has it.
+  var recording = false;
+  var recBuffers = [];
+  var REC_INIT_MAX = 4 * 1024 * 1024;
+  var REC_PIECE = 384 * 1024;
+  function toBase64(bytes) {
+    var out = '';
+    for (var i = 0; i < bytes.length; i += 0x6000) {
+      out += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(bytes.length, i + 0x6000)));
+    }
+    return btoa(out);
+  }
+  function recEmit(info, kind, bytes) {
+    for (var at = 0; at < bytes.length; at += REC_PIECE) {
+      log(MARK + JSON.stringify({ t: 'rec', f: FRAME, sb: info.id, mime: info.mime,
+        k: at === 0 ? kind : 'data', d: toBase64(bytes.subarray(at, Math.min(bytes.length, at + REC_PIECE))) }));
+    }
+  }
+  function recAppend(info, data) {
+    var bytes = ArrayBuffer.isView(data)
+      ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+      : new Uint8Array(data);
+    var first = !info.seen;
+    info.seen = true;
+    if (first && bytes.length <= REC_INIT_MAX) info.init = bytes.slice();
+    if (!recording) return;
+    if (!info.sent) {
+      info.sent = true;
+      if (!first && info.init) recEmit(info, 'init', info.init);
+    }
+    recEmit(info, first ? 'init' : 'data', bytes);
+  }
+  function setRecording(on) {
+    recording = !!on;
+    recBuffers.forEach(function (b) { b.sent = false; });
+    children.forEach(function (players, win) {
+      try { win.postMessage({ s: SECRET, k: 'cmd', cmd: { id: '*', action: 'record', value: recording } }, '*'); } catch (e) {}
+    });
+  }
+  if (window.MediaSource && window.SourceBuffer && MediaSource.prototype.addSourceBuffer) {
+    var recInfo = new WeakMap();
+    var addSourceBuffer = MediaSource.prototype.addSourceBuffer;
+    MediaSource.prototype.addSourceBuffer = function (mime) {
+      var sb = addSourceBuffer.apply(this, arguments);
+      try {
+        var info = { id: recBuffers.length, mime: String(mime), seen: false, sent: false, init: null };
+        recBuffers.push(info);
+        recInfo.set(sb, info);
+      } catch (e) {}
+      return sb;
+    };
+    var appendBuffer = SourceBuffer.prototype.appendBuffer;
+    SourceBuffer.prototype.appendBuffer = function (data) {
+      var info = recInfo.get(this);
+      if (info) { try { recAppend(info, data); } catch (e) {} }
+      return appendBuffer.apply(this, arguments);
+    };
+  }
   var play = HTMLMediaElement.prototype.play;
   // After Axion paused the page's media on the user's behalf, a `play()` the page itself calls
   // within this long is not carried out: sites that start their element again as soon as it
@@ -1161,6 +1223,7 @@
   function cmd(c) {
     if (c.action === 'pauseall') { pauseAll(1); schedule(); return; }
     if (c.id === '*' && c.action === 'volume') { setAllVolume(c); return; }
+    if (c.id === '*' && c.action === 'record') { setRecording(c.value); return; }
     if (c.action === 'prev' || c.action === 'next') {
       var name = c.action === 'prev' ? 'previoustrack' : 'nexttrack';
       var h = handlers[name];

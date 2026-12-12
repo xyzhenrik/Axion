@@ -2744,6 +2744,20 @@ pub struct Media {
     pub auto_pip_on_tab_switch: bool,
     /// The sidebar shows the Now Playing card while something plays.
     pub now_playing_card: bool,
+    /// The tallest picture (pixels of height) the Playlist downloads from a stream (HLS, DASH):
+    /// the best quality that fits. 0: the best there is.
+    pub download_max_height: u32,
+    /// Segments of a stream the Playlist downloads at the same time.
+    pub download_parallel: u32,
+    /// How often a failed request of a download is tried again.
+    pub download_retries: u32,
+    /// Seconds to wait before the first retry (it grows with each one).
+    pub download_retry_seconds: f32,
+    /// Join the tracks of a downloaded stream with `ffmpeg` when it is installed (an `.mp4`
+    /// with sound). Off, or without ffmpeg: a `.ts` for MPEG-TS, and DASH saves the video only.
+    pub download_use_ffmpeg: bool,
+    /// The `ffmpeg` program to use; empty: the first one on `PATH`.
+    pub ffmpeg_path: String,
 }
 
 impl Media {
@@ -2842,6 +2856,12 @@ impl Default for Media {
             caption_language: String::new(),
             auto_pip_on_tab_switch: false,
             now_playing_card: true,
+            download_max_height: 0,
+            download_parallel: 4,
+            download_retries: 3,
+            download_retry_seconds: 1.0,
+            download_use_ffmpeg: true,
+            ffmpeg_path: String::new(),
         }
     }
 }
@@ -2891,6 +2911,9 @@ pub struct Playlist {
     /// An item saved without its video source gets it found by loading its page hidden; this
     /// is how long that may take before the player says it couldn't (seconds).
     pub resolve_timeout_seconds: f32,
+    /// How long a download waits for the profile's cookies from the engine before it starts
+    /// without them (seconds).
+    pub cookie_wait_seconds: f32,
     /// A page whose videos look unplayable outside it (assembled by the page, DASH) is given
     /// up on after this long (seconds), since the network may still show a source.
     pub resolve_settle_seconds: f32,
@@ -3145,6 +3168,7 @@ impl Default for Playlist {
             thumbnail_frame_after_seconds: 1.0,
             forward_clicks: true,
             resolve_timeout_seconds: 25.0,
+            cookie_wait_seconds: 3.0,
             resolve_settle_seconds: 6.0,
             resolve_click_seconds: 2.0,
             sniff_limit: 40,

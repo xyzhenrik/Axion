@@ -126,7 +126,11 @@ impl Http {
     }
 
     /// One request to `url`, headers for that address.
-    fn hop(&self, url: &str, range: Option<(u64, Option<u64>)>) -> Result<ureq::http::Response<ureq::Body>, Failure> {
+    fn hop(
+        &self,
+        url: &str,
+        range: Option<(u64, Option<u64>)>,
+    ) -> Result<ureq::http::Response<ureq::Body>, Failure> {
         let mut request = self.agent.get(url);
         let ua = if self.identity.user_agent.is_empty() {
             DEFAULT_USER_AGENT

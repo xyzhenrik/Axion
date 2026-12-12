@@ -2519,6 +2519,7 @@ impl Browser {
                 self.update_now_playing();
             }
             axion_media::Message::PictureInPicture { id, on } => self.page_pip_request(view, &id, on),
+            axion_media::Message::Record(chunk) => self.playlist_record_chunk(view, &chunk),
             axion_media::Message::Probe(state) => tracing::info!(%state, "media probe"),
             axion_media::Message::Failure { code, message } => {
                 self.playlist_view_failed(view, &code, &message)
@@ -4858,7 +4859,10 @@ impl Browser {
                         self.tabs_changed = true;
                     }
                 }
-                EngineEvent::Cookies { view, cookies } => self.handoff_cookies(view, cookies),
+                EngineEvent::Cookies { view, cookies } => {
+                    self.playlist_cookies(view, &cookies);
+                    self.handoff_cookies(view, cookies)
+                }
                 EngineEvent::ProfileCookies(cookies) => self.window_sync_read(cookies),
                 EngineEvent::NavHistory { view, entries, current } => {
                     self.handoff_history(view, entries, current);
@@ -4914,19 +4918,13 @@ impl Browser {
                     self.popup_closed(view);
                     self.permissions_closed(view);
                     self.dialogs_closed(view);
+                    self.playlist_recordings_check(view, None, true);
                     self.playlist.sniffed.remove(&view);
                     self.page_colors.closed(view);
                     self.reading_view_closed(view);
                 }
                 EngineEvent::DownloadUpdated(info) => {
-                    let playlist_download = self.playlist_download_update(&info);
-                    self.downloads.update(
-                        info,
-                        self.store.as_ref(),
-                        &self.config,
-                        unix_now(),
-                        !playlist_download,
-                    );
+                    self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), true);
                     downloads_changed = true;
                 }
                 EngineEvent::SiteData(sites) => {
@@ -4942,6 +4940,7 @@ impl Browser {
         self.apply_preferences();
         self.import_pump();
         self.playlist_housekeeping();
+        self.playlist_job_events();
         self.update_home();
         self.update_photos();
         self.network_tick();

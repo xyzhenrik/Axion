@@ -131,6 +131,8 @@ const MIGRATIONS: &[&str] = &[
     DELETE FROM meta WHERE key = 'session_pinned_tabs';",
     // 18: each tab group's icon (its stable key; empty = the default two pages)
     "ALTER TABLE session_groups ADD COLUMN icon TEXT NOT NULL DEFAULT '';",
+    // 19: what a download wants to tell (why it failed, "saved without sound")
+    "ALTER TABLE downloads ADD COLUMN note TEXT NOT NULL DEFAULT '';",
 ];
 
 /// An installed Chrome extension (its manifest is read from `dir`).
@@ -164,6 +166,10 @@ pub mod dl {
     pub const NONE: &str = "none";
     pub const QUEUED: &str = "queued";
     pub const DOWNLOADING: &str = "downloading";
+    /// The parts of a stream are being joined into one file.
+    pub const MERGING: &str = "merging";
+    /// Recorded while the video plays (a stream the page assembles with nothing to fetch).
+    pub const RECORDING: &str = "recording";
     pub const DONE: &str = "done";
     pub const FAILED: &str = "failed";
     /// A stream (HLS, blob) that can only be watched online.
@@ -929,6 +935,19 @@ impl Store {
             params![d.url, d.path, d.file_name, d.mime_type, d.size, d.state, d.finished],
         )?;
         Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Sets what a list entry tells besides its state (why it failed, a remark on the result).
+    pub fn set_download_note(&self, id: i64, note: &str) -> Result<()> {
+        self.conn.execute("UPDATE downloads SET note = ?2 WHERE id = ?1", params![id, note])?;
+        Ok(())
+    }
+
+    /// The notes of the list entries that have one, by entry id.
+    pub fn download_notes(&self) -> Result<std::collections::HashMap<i64, String>> {
+        let mut stmt = self.conn.prepare("SELECT id, note FROM downloads WHERE note != ''")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// The download list, newest first.
@@ -1841,6 +1860,29 @@ mod tests {
         );
         // The count moved into the tabs.
         assert_eq!(s.meta("session_pinned_tabs").unwrap(), None);
+    }
+
+    #[test]
+    fn download_notes_are_kept_per_entry() {
+        let s = store();
+        let d = StoredDownload {
+            id: 0,
+            url: "https://a.example/v".into(),
+            path: String::new(),
+            file_name: "v".into(),
+            mime_type: String::new(),
+            size: 0,
+            state: "failed".into(),
+            finished: 1,
+        };
+        let a = s.add_download(&d).unwrap();
+        let b = s.add_download(&d).unwrap();
+        s.set_download_note(a, "Protected content").unwrap();
+        let notes = s.download_notes().unwrap();
+        assert_eq!(notes.get(&a).map(String::as_str), Some("Protected content"));
+        assert!(!notes.contains_key(&b));
+        s.remove_download(a).unwrap();
+        assert!(s.download_notes().unwrap().is_empty());
     }
 
     #[test]

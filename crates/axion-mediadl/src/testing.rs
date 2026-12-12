@@ -36,7 +36,12 @@ pub struct Resp {
 
 impl Resp {
     pub fn ok(body: Vec<u8>, content_type: &str) -> Self {
-        Self { status: 200, headers: vec![("Content-Type".into(), content_type.into())], body, cut_after: None }
+        Self {
+            status: 200,
+            headers: vec![("Content-Type".into(), content_type.into())],
+            body,
+            cut_after: None,
+        }
     }
 
     pub fn text(body: &str, content_type: &str) -> Self {

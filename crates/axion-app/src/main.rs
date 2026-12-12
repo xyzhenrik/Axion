@@ -63,6 +63,7 @@ mod list_worker;
 mod locale;
 mod lockscreen;
 mod media_view;
+mod mediajobs;
 mod menu;
 mod mpris;
 mod network;

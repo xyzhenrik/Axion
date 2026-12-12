@@ -19,6 +19,7 @@ mod hls;
 mod http;
 mod mux;
 mod plain;
+mod record;
 mod segments;
 
 use std::path::{Path, PathBuf};
@@ -30,11 +31,12 @@ pub use axion_media::StreamKind;
 pub use dash::{Manifest, Rep, TrackKind, expand as expand_template, parse as parse_dash, parse_duration};
 pub use error::Failure;
 pub use hls::{
-    Key, Master, MediaPlaylist, Piece, Playlist, Rendition, Variant, attributes, parse as parse_hls, pick_audio,
-    pick_variant, resolve,
+    Key, Master, MediaPlaylist, Piece, Playlist, Rendition, Variant, attributes, parse as parse_hls,
+    pick_audio, pick_variant, resolve,
 };
 pub use http::{Cookie, Identity};
 pub use mux::{Ffmpeg, find_on_path};
+pub use record::{RecordedTrack, finish as finish_recording};
 pub use segments::{decrypt, iv_of};
 
 use axion_i18n::{tr, tr_mark};
@@ -118,12 +120,11 @@ pub const NOTE_MUX_FAILED: &str =
 
 /// A file name safe on every file system.
 pub fn sanitize(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c })
-        .collect();
+    let cleaned: String =
+        name.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).collect();
     let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    let cleaned: String = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace()).chars().take(120).collect();
+    let cleaned: String =
+        cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace()).chars().take(120).collect();
     if cleaned.is_empty() { "video".to_owned() } else { cleaned }
 }
 
@@ -133,10 +134,7 @@ pub fn unique_path(dir: &Path, name: &str, ext: &str) -> PathBuf {
     if !first.exists() {
         return first;
     }
-    (1..)
-        .map(|n| dir.join(format!("{name} ({n}).{ext}")))
-        .find(|p| !p.exists())
-        .unwrap_or(first)
+    (1..).map(|n| dir.join(format!("{name} ({n}).{ext}"))).find(|p| !p.exists()).unwrap_or(first)
 }
 
 /// The extension a plain file gets: its address's, else its content type's, else `mp4`.
@@ -378,7 +376,9 @@ fn stream_tracks(
         Some(a) => Some(fetch(a, "audio", &format!("audio.{}", ext(a)))?),
         None => None,
     };
-    report(Progress { phase: Phase::Merging, received: fetcher.counter.bytes.load(Ordering::Relaxed),
+    report(Progress {
+        phase: Phase::Merging,
+        received: fetcher.counter.bytes.load(Ordering::Relaxed),
         total: None,
         fraction: None,
     });

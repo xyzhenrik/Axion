@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use axion_config::PlaylistSort;
-use axion_engine::{DownloadInfo, MediaViewOptions, ResourceKind, ResourceRequest};
+use axion_engine::{DownloadInfo, DownloadState, MediaViewOptions, ResourceKind, ResourceRequest};
 use axion_media::{
     Action as MediaAction, Capture, Command as MediaCommand, MediaSource, PageMedia, Sniffed, format_time,
 };
@@ -239,13 +239,32 @@ fn item_detail(item: &PlaylistItem, progress: Option<Option<f32>>) -> String {
     if !length.is_empty() {
         parts.push(length);
     }
+    let reason = first_sentence(&item.dl_note);
     match (item.dl_state.as_str(), progress) {
-        (dl::DOWNLOADING | dl::QUEUED, Some(Some(p))) => {
+        (dl::QUEUED, _) => parts.push(tr("Queued").to_owned()),
+        (dl::DOWNLOADING, Some(Some(p))) => {
             parts.push(tr_fmt!("Downloading {percent} %", percent = format!("{:.0}", p * 100.0)))
         }
-        (dl::DOWNLOADING | dl::QUEUED, _) => parts.push(tr("Downloading").to_owned()),
-        (dl::DONE, _) => parts.push(downloads::human_size(item.dl_size)),
+        (dl::DOWNLOADING, _) => parts.push(tr("Downloading").to_owned()),
+        (dl::MERGING, _) => parts.push(tr("Merging").to_owned()),
+        (dl::RECORDING, _) => parts.push(tr("Recording while playing").to_owned()),
+        (dl::DONE, _) => {
+            parts.push(downloads::human_size(item.dl_size));
+            if !reason.is_empty() {
+                parts.push(reason);
+            }
+        }
+        (dl::FAILED, _) if !reason.is_empty() => {
+            parts.push(tr_fmt!("Download failed: {reason}", reason = reason))
+        }
         (dl::FAILED, _) => parts.push(tr("Download failed").to_owned()),
+        // Protected content and live streams say so; other streams are simply online only.
+        (dl::STREAMING, _)
+            if item.dl_note == axion_mediadl::Failure::Protected.text()
+                || item.dl_note == axion_mediadl::Failure::Live.text() =>
+        {
+            parts.push(reason)
+        }
         (dl::STREAMING, _) => parts.push(tr(playlist::STATE_NOT_DOWNLOADED).to_owned()),
         _ => {}
     }
@@ -256,6 +275,17 @@ fn item_detail(item: &PlaylistItem, progress: Option<Option<f32>>) -> String {
         parts.push(display_host(&item.page_url));
     }
     parts.join(" · ")
+}
+
+/// The address an item's download fetches (for the Downloads list).
+fn item_source_url(item: &PlaylistItem) -> String {
+    MediaSource::from_json(&item.source).map(|s| s.url).or_else(|| item.media_url.clone()).unwrap_or_default()
+}
+
+/// The first sentence of a note (up to a full stop or a colon), without the full stop.
+fn first_sentence(note: &str) -> String {
+    let end = note.find(". ").or_else(|| note.find(": ")).unwrap_or(note.len());
+    note[..end].trim().trim_end_matches('.').to_owned()
 }
 
 fn downloaded_file(item: &PlaylistItem) -> Option<PathBuf> {
@@ -283,6 +313,20 @@ impl Browser {
     pub(super) fn playlist_start(&mut self) {
         self.migrate_list_name();
         self.playlist.reload(self.store.as_ref(), &self.config);
+        // A download that was running when Axion quit is not running now: its partial files
+        // stay, and downloading again continues them.
+        let stale: Vec<i64> = self
+            .playlist
+            .items
+            .iter()
+            .filter(|i| {
+                matches!(i.dl_state.as_str(), dl::QUEUED | dl::DOWNLOADING | dl::MERGING | dl::RECORDING)
+            })
+            .map(|i| i.id)
+            .collect();
+        for id in stale {
+            self.set_item_download(id, dl::NONE, "", 0, "");
+        }
     }
 
     /// The old default list name, from before the list was simply "Playlist".
@@ -464,7 +508,7 @@ impl Browser {
                 self.playlist.reload(self.store.as_ref(), &self.config);
                 self.start_thumbnail(id, view, &c);
                 if download || self.config.playlist.auto_download {
-                    self.playlist_download(id);
+                    self.playlist_download_or_record(id, view, &c);
                 }
             }
             Added::Existing(id) => {
@@ -475,7 +519,7 @@ impl Browser {
                     self.set_item_source(id, source);
                 }
                 if download {
-                    self.playlist_download(id);
+                    self.playlist_download_or_record(id, view, &c);
                 }
             }
             Added::Full | Added::Failed => {}
@@ -677,19 +721,27 @@ impl Browser {
 
     // ---- downloads ----
 
-    /// Downloads an item's file for offline use (the item's row says why when it can't).
+    /// Downloads an item for offline use: a plain file, an HLS or DASH stream (the item's row
+    /// says why when it can't). The download runs on a thread (`axion-mediadl`) with what the
+    /// tab's own requests carried: Referer, Origin and the profile's cookies.
     pub(super) fn playlist_download(&mut self, id: i64) {
         let Some(item) = self.playlist.item(id).cloned() else { return };
+        if self.playlist.jobs.is_running(id)
+            || self.playlist.recordings.contains_key(&id)
+            || self.playlist.waiting.iter().any(|w| w.item == id)
+        {
+            return;
+        }
         match playlist::plan_download(&item) {
             DownloadPlan::Done => {}
             DownloadPlan::Unavailable(note) => {
                 tracing::info!(id, %note, "a Playlist item can't be downloaded");
                 self.set_item_download(id, dl::STREAMING, "", 0, &note);
             }
-            DownloadPlan::Start(url) => {
+            DownloadPlan::Start(source) => {
                 // Shields decide as they do for the page's own requests.
                 let verdict = self.shields.policy().check_request(&ResourceRequest {
-                    url: &url,
+                    url: &source.url,
                     page_url: &item.page_url,
                     kind: ResourceKind::Media,
                 });
@@ -697,28 +749,387 @@ impl Browser {
                     self.set_item_download(id, dl::FAILED, "", 0, tr_mark("Shields blocked this download."));
                     return;
                 }
-                // The view playing this very item carries it best: its requests take the
-                // source's Referer and the host's cookies (hosters refuse a bare request). Any
-                // other shown page of the normal profile otherwise (its network stack; another
-                // item's view would send that item's Referer).
-                let Some(view) = self
+                let directory = playlist::download_directory(&self.config, &self.playlist.download_dir);
+                let request = self.playlist_download_request(&item, &source, &directory);
+                self.playlist.progress.insert(id, None);
+                self.set_item_download(id, dl::QUEUED, "", 0, "");
+                // The cookies of the profile come from the engine; the view playing this very
+                // item (or any shown page of the normal profile) asks for them. Cookies a
+                // site's Shields policy refuses are not sent.
+                let cookies_allowed = self.shields.policy().allow_cookies(&source.url, &item.page_url);
+                let view = self
                     .playlist
                     .playback
                     .as_ref()
                     .filter(|p| p.item == id)
                     .map(|p| p.view)
                     .or_else(|| self.tabs.all().iter().find(|t| !t.private).map(|t| t.view))
-                else {
-                    return;
-                };
-                let directory = playlist::download_directory(&self.config, &self.playlist.download_dir);
-                if let Err(e) = std::fs::create_dir_all(&directory) {
-                    tracing::warn!("creating the Playlist download folder failed: {e}");
+                    .filter(|_| cookies_allowed);
+                match view {
+                    Some(view) => {
+                        self.engine.request_cookies(view);
+                        self.playlist.waiting.push(playlist::WaitingJob {
+                            item: id,
+                            view,
+                            request,
+                            since: Instant::now(),
+                        });
+                    }
+                    None => self.playlist_start_job(id, request),
                 }
-                self.playlist.downloads.insert(url.clone(), id);
-                self.playlist.progress.insert(id, None);
-                self.set_item_download(id, dl::QUEUED, "", 0, "");
-                self.engine.start_download(view, &url, directory);
+            }
+        }
+    }
+
+    /// Downloads an item just added from the tab `view`. A stream the page assembles itself
+    /// with nothing to fetch (`blob:` and no manifest or file seen) is recorded while it plays
+    /// instead.
+    fn playlist_download_or_record(&mut self, id: i64, view: ViewId, c: &Candidate) {
+        let assembled = matches!(&c.capture, Capture::Unsupported(why) if *why == axion_media::WHY_BLOB);
+        let fetchable = self.playlist.item(id).is_some_and(|i| {
+            matches!(playlist::plan_download(i), DownloadPlan::Start(_) | DownloadPlan::Done)
+        });
+        if assembled && !fetchable {
+            self.playlist_start_recording(id, view);
+        } else {
+            self.playlist_download(id);
+        }
+    }
+
+    /// Starts saving what the page's player appends to its `MediaSource`.
+    fn playlist_start_recording(&mut self, id: i64, view: ViewId) {
+        if self.playlist.recordings.contains_key(&id) || self.playlist.jobs.is_running(id) {
+            return;
+        }
+        let Some(item) = self.playlist.item(id).cloned() else { return };
+        let entry = self.playlist.jobs.reserve_entry();
+        let dir = playlist::download_directory(&self.config, &self.playlist.download_dir)
+            .join(format!(".p{id}.rec"));
+        let _ = std::fs::remove_dir_all(&dir);
+        self.playlist.recordings.insert(id, crate::mediajobs::Recording::new(view, dir, entry));
+        self.media_command(view, &axion_media::Command::record(true));
+        tracing::info!(id, ?view, "recording a stream while it plays");
+        let info = self.job_info(&item, entry, &item.page_url, None);
+        self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
+        self.downloads.set_status(entry, tr("Recording while playing").to_owned());
+        self.set_item_download(id, dl::RECORDING, "", 0, "");
+    }
+
+    /// A buffer the page appended while recording arrived.
+    pub(super) fn playlist_record_chunk(&mut self, view: ViewId, chunk: &axion_media::RecordChunk) {
+        let Some((&id, _)) = self.playlist.recordings.iter().find(|(_, r)| r.view == view) else { return };
+        let Some(rec) = self.playlist.recordings.get_mut(&id) else { return };
+        if let Err(e) = rec.write(chunk) {
+            tracing::warn!("writing a recording failed: {e}");
+            self.playlist_finish_recording(id);
+            return;
+        }
+        // The Downloads list follows (not on every buffer).
+        if rec.last_report.elapsed() >= Duration::from_millis(300) {
+            rec.last_report = Instant::now();
+            let (entry, bytes) = (rec.entry, rec.bytes);
+            if let Some(item) = self.playlist.item(id).cloned() {
+                let mut info = self.job_info(&item, entry, &item.page_url, None);
+                info.received_bytes = bytes as i64;
+                self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
+                self.downloads.set_status(
+                    entry,
+                    tr_fmt!("Recording while playing - {size}", size = downloads::human_size(bytes as i64)),
+                );
+            }
+        }
+    }
+
+    /// The recorded video ended, its page went away, or the user stopped it: what was recorded
+    /// is joined into a file (on a thread).
+    pub(super) fn playlist_finish_recording(&mut self, id: i64) {
+        let Some(rec) = self.playlist.recordings.remove(&id) else { return };
+        let view = rec.view;
+        if find_tab(&self.tabs, &self.parked, view).is_some() {
+            self.media_command(view, &axion_media::Command::record(false));
+        }
+        let Some(item) = self.playlist.item(id).cloned() else { return };
+        let entry = rec.entry;
+        let (tracks, scratch) = rec.into_tracks();
+        let directory = playlist::download_directory(&self.config, &self.playlist.download_dir);
+        let ffmpeg = self.playlist_ffmpeg();
+        let name = item.title.clone();
+        let started = self.playlist.jobs.start_task(id, move |cancel, report| {
+            report(axion_mediadl::Progress {
+                phase: axion_mediadl::Phase::Merging,
+                received: 0,
+                total: None,
+                fraction: None,
+            });
+            let result =
+                axion_mediadl::finish_recording(&tracks, &directory, &name, &scratch, &ffmpeg, cancel);
+            let _ = std::fs::remove_dir_all(&scratch);
+            result
+        });
+        // The recording's list entry hands over to the joining job's.
+        let mut gone = self.job_info(&item, entry, &item.page_url, None);
+        gone.state = DownloadState::Cancelled;
+        self.downloads.clear_status(entry);
+        self.downloads.update(gone, self.store.as_ref(), &self.config, unix_now(), false);
+        let info = self.job_info(&item, started, &item.page_url, None);
+        self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
+        self.downloads.set_status(started, tr("Merging…").to_owned());
+        self.set_item_download(id, dl::MERGING, "", 0, "");
+    }
+
+    /// Recordings whose page is gone or whose video ended finish.
+    pub(super) fn playlist_recordings_check(&mut self, view: ViewId, media: Option<&PageMedia>, gone: bool) {
+        let finished: Vec<i64> = self
+            .playlist
+            .recordings
+            .iter()
+            .filter(|(_, r)| r.view == view)
+            .filter(|_| gone || media.and_then(PageMedia::primary).is_some_and(|p| p.ended))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in finished {
+            self.playlist_finish_recording(id);
+        }
+    }
+
+    fn playlist_ffmpeg(&self) -> axion_mediadl::Ffmpeg {
+        let media = &self.config.media;
+        if !media.download_use_ffmpeg {
+            axion_mediadl::Ffmpeg::Off
+        } else if media.ffmpeg_path.trim().is_empty() {
+            axion_mediadl::Ffmpeg::Auto
+        } else {
+            axion_mediadl::Ffmpeg::Path(PathBuf::from(media.ffmpeg_path.trim()))
+        }
+    }
+
+    /// What the downloader needs for an item's source, from the settings.
+    fn playlist_download_request(
+        &self,
+        item: &PlaylistItem,
+        source: &MediaSource,
+        directory: &std::path::Path,
+    ) -> axion_mediadl::Request {
+        let media = &self.config.media;
+        let mut request =
+            axion_mediadl::Request::new(&source.url, directory, &item.title, &format!("p{}", item.id));
+        request.kind = Some(source.kind);
+        request.identity.referer =
+            if source.referer.is_empty() { item.page_url.clone() } else { source.referer.clone() };
+        request.max_height = media.download_max_height;
+        request.parallel = media.download_parallel.max(1) as usize;
+        request.retries = media.download_retries;
+        request.retry_pause = Duration::from_secs_f32(media.download_retry_seconds.max(0.0));
+        request.ffmpeg = self.playlist_ffmpeg();
+        request
+    }
+
+    /// The engine listed the profile's cookies: the downloads that waited for them start.
+    pub(super) fn playlist_cookies(&mut self, view: ViewId, cookies: &[axion_engine::CookieData]) {
+        let (ready, waiting): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.playlist.waiting).into_iter().partition(|w| w.view == view);
+        self.playlist.waiting = waiting;
+        for mut job in ready {
+            let hosts: Vec<String> = [job.request.url.as_str(), job.request.identity.referer.as_str()]
+                .iter()
+                .filter_map(|u| u.split_once("://"))
+                .map(|(_, rest)| {
+                    rest.split(['/', '?', '#', ':']).next().unwrap_or_default().to_ascii_lowercase()
+                })
+                .collect();
+            // Only the cookies of the hosts involved (and their parent domains) travel.
+            job.request.identity.cookies = cookies
+                .iter()
+                .filter(|c| {
+                    let domain = c.domain.trim_start_matches('.').to_ascii_lowercase();
+                    hosts.iter().any(|h| h == &domain || h.ends_with(&format!(".{domain}")))
+                })
+                .map(|c| axion_mediadl::Cookie {
+                    name: c.name.clone(),
+                    value: c.value.clone(),
+                    domain: c.domain.clone(),
+                    path: c.path.clone(),
+                    secure: c.secure,
+                })
+                .collect();
+            self.playlist_start_job(job.item, job.request);
+        }
+    }
+
+    fn playlist_start_job(&mut self, id: i64, request: axion_mediadl::Request) {
+        let Some(item) = self.playlist.item(id).cloned() else { return };
+        let url = request.url.clone();
+        let entry = self.playlist.jobs.start(id, request);
+        let info = self.job_info(&item, entry, &url, None);
+        self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
+        self.downloads.set_status(entry, tr("Preparing…").to_owned());
+    }
+
+    /// The Downloads list's view of a job: the list shows running downloads from engine-style
+    /// infos. A stream has no known size, so its bar runs on a scale of its own.
+    fn job_info(
+        &self,
+        item: &PlaylistItem,
+        entry: u32,
+        url: &str,
+        progress: Option<&axion_mediadl::Progress>,
+    ) -> DownloadInfo {
+        const SCALE: i64 = 1_000_000;
+        let (received, total) = match progress {
+            Some(p) => match (p.total, p.fraction) {
+                (Some(total), _) => (p.received as i64, total as i64),
+                (None, Some(f)) => ((f64::from(f) * SCALE as f64) as i64, SCALE),
+                (None, None) => (p.received as i64, -1),
+            },
+            None => (0, -1),
+        };
+        DownloadInfo {
+            id: entry,
+            url: url.to_owned(),
+            original_url: url.to_owned(),
+            path: PathBuf::new(),
+            file_name: axion_mediadl::sanitize(&item.title),
+            mime_type: "video/mp4".into(),
+            received_bytes: received,
+            total_bytes: total,
+            speed: 0,
+            state: DownloadState::InProgress,
+        }
+    }
+
+    /// Stops an item's download (also one that still waits for the cookies).
+    pub(super) fn playlist_cancel_download(&mut self, id: i64) {
+        // A recording is stopped, not thrown away: what was recorded is saved.
+        if self.playlist.recordings.contains_key(&id) {
+            self.playlist_finish_recording(id);
+            return;
+        }
+        self.playlist.jobs.cancel(id);
+        if self.playlist.waiting.iter().any(|w| w.item == id) {
+            self.playlist.waiting.retain(|w| w.item != id);
+            self.playlist.progress.remove(&id);
+            self.set_item_download(id, dl::NONE, "", 0, "");
+        }
+    }
+
+    /// News of the download threads (once per frame): progress, and how each one ended.
+    pub(super) fn playlist_job_events(&mut self) {
+        for event in self.playlist.jobs.poll() {
+            match event {
+                crate::mediajobs::Event::Progress { item: id, entry, progress } => {
+                    self.playlist_job_progress(id, entry, &progress)
+                }
+                crate::mediajobs::Event::Finished { item: id, entry, result } => {
+                    self.playlist_job_finished(id, entry, *result)
+                }
+            }
+        }
+        // Waiting for cookies the engine never answered: go on without.
+        let patience = Duration::from_secs_f32(self.config.playlist.cookie_wait_seconds.max(0.1));
+        let (late, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.playlist.waiting)
+            .into_iter()
+            .partition(|w| w.since.elapsed() > patience);
+        self.playlist.waiting = waiting;
+        for job in late {
+            tracing::warn!(item = job.item, "no cookies came, downloading without");
+            self.playlist_start_job(job.item, job.request);
+        }
+    }
+
+    fn playlist_job_progress(&mut self, id: i64, entry: u32, p: &axion_mediadl::Progress) {
+        let Some(item) = self.playlist.item(id).cloned() else { return };
+        let state = match p.phase {
+            axion_mediadl::Phase::Merging => dl::MERGING,
+            _ => dl::DOWNLOADING,
+        };
+        let percent = p.fraction.map(|f| format!("{:.0}", f * 100.0));
+        let status = match (p.phase, &percent) {
+            (axion_mediadl::Phase::Preparing, _) => tr("Preparing…").to_owned(),
+            (axion_mediadl::Phase::Merging, _) => tr("Merging…").to_owned(),
+            // A plain file's status is the byte count the list writes by itself.
+            (_, Some(percent)) if p.total.is_none() => tr_fmt!(
+                "Downloading {percent} % - {size}",
+                percent = percent,
+                size = downloads::human_size(p.received as i64)
+            ),
+            _ => String::new(),
+        };
+        let url = item_source_url(&item);
+        let info = self.job_info(&item, entry, &url, Some(p));
+        self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
+        self.downloads.set_status(entry, status);
+        if item.dl_state != state {
+            self.playlist.progress.insert(id, p.fraction);
+            self.set_item_download(id, state, "", 0, "");
+            return;
+        }
+        self.playlist.progress.insert(id, p.fraction);
+        // The row's detail line and bar follow (the page copies the rows every kit frame).
+        if let Some(row) = self.playlist_ui.rows.iter_mut().find(|r| r.id == id) {
+            row.detail = item_detail(&item, Some(p.fraction));
+            row.progress = Some(p.fraction);
+        } else {
+            self.playlist.dirty = true;
+        }
+    }
+
+    fn playlist_job_finished(
+        &mut self,
+        id: i64,
+        entry: u32,
+        result: Result<axion_mediadl::Output, axion_mediadl::Failure>,
+    ) {
+        use axion_mediadl::Failure as F;
+        self.playlist.progress.remove(&id);
+        let Some(item) = self.playlist.item(id).cloned() else {
+            // Removed while it ran: its files are not wanted.
+            if let Ok(out) = &result {
+                let _ = std::fs::remove_file(&out.path);
+            }
+            return;
+        };
+        let url = item_source_url(&item);
+        let mut info = self.job_info(&item, entry, &url, None);
+        self.downloads.clear_status(entry);
+        match result {
+            Ok(out) => {
+                info.state = DownloadState::Complete;
+                info.file_name =
+                    out.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                info.path = out.path.clone();
+                info.received_bytes = out.size as i64;
+                info.total_bytes = out.size as i64;
+                self.downloads.update_noted(
+                    info,
+                    &out.note,
+                    self.store.as_ref(),
+                    &self.config,
+                    unix_now(),
+                    false,
+                );
+                self.set_item_download(id, dl::DONE, &out.path.to_string_lossy(), out.size as i64, &out.note);
+            }
+            Err(F::Cancelled) => {
+                info.state = DownloadState::Cancelled;
+                self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
+                self.set_item_download(id, dl::NONE, "", 0, "");
+            }
+            Err(failure) => {
+                tracing::info!(id, "a Playlist download failed: {failure}");
+                let text = failure.text();
+                info.state = DownloadState::Failed;
+                self.downloads.update_noted(
+                    info,
+                    &text,
+                    self.store.as_ref(),
+                    &self.config,
+                    unix_now(),
+                    false,
+                );
+                // DRM and live streams never work: the item is online only, with the reason.
+                let state =
+                    if matches!(failure, F::Protected | F::Live) { dl::STREAMING } else { dl::FAILED };
+                self.set_item_download(id, state, "", 0, &text);
             }
         }
     }
@@ -732,37 +1143,6 @@ impl Browser {
         self.playlist.reload(self.store.as_ref(), &self.config);
     }
 
-    /// The engine reports a download; returns whether it is one of the Playlist's (those
-    /// don't open by themselves when done).
-    pub(super) fn playlist_download_update(&mut self, info: &DownloadInfo) -> bool {
-        let id =
-            [&info.original_url, &info.url].into_iter().find_map(|u| self.playlist.downloads.get(u).copied());
-        let Some(id) = id else { return false };
-        let (state, path, size, note) = playlist::download_update(info);
-        let progress = (info.total_bytes > 0).then(|| info.received_bytes as f32 / info.total_bytes as f32);
-        if info.state.is_finished() {
-            self.playlist.downloads.retain(|_, v| *v != id);
-            self.playlist.progress.remove(&id);
-            self.set_item_download(id, state, &path, size, &note);
-        } else {
-            self.playlist.progress.insert(id, progress);
-            if let Some(item) = self.playlist.items.iter_mut().find(|i| i.id == id) {
-                item.dl_state = dl::DOWNLOADING.to_owned();
-                item.dl_size = size;
-            }
-            // The row's detail line and bar follow (the page copies the rows every kit frame).
-            if let Some(item) = self.playlist.item(id).cloned()
-                && let Some(row) = self.playlist_ui.rows.iter_mut().find(|r| r.id == id)
-            {
-                row.detail = item_detail(&item, Some(progress));
-                row.progress = Some(progress);
-            } else {
-                self.playlist.dirty = true;
-            }
-        }
-        true
-    }
-
     // ---- removing ----
 
     /// Removes items from the list; their downloaded files go too when
@@ -773,6 +1153,7 @@ impl Browser {
             if self.playlist.playback.as_ref().is_some_and(|p| p.item == id) {
                 self.stop_playlist_playback(false);
             }
+            self.playlist_cancel_download(id);
             if self.config.playlist.delete_files_on_remove {
                 self.delete_item_file(&item);
             }
@@ -958,8 +1339,9 @@ impl Browser {
                     watched: item.watched,
                     playing: playing == Some(item.id),
                     selected: self.playlist.selected.contains(&item.id),
-                    progress: progress
-                        .filter(|_| matches!(item.dl_state.as_str(), dl::DOWNLOADING | dl::QUEUED)),
+                    progress: progress.filter(|_| {
+                        matches!(item.dl_state.as_str(), dl::DOWNLOADING | dl::QUEUED | dl::MERGING)
+                    }),
                 }
             })
             .collect();
@@ -1654,6 +2036,7 @@ impl Browser {
                 rect: (0.0, 0.0, 1.0, 1.0),
                 dpr: 1.0,
                 capture: Capture::Nothing,
+                dash: None,
             };
             playlist::add(store, &self.config, &c, 1);
             self.playlist.reload(self.store.as_ref(), &self.config);
@@ -1698,6 +2081,7 @@ impl Browser {
                 rect: (0.0, 0.0, 1.0, 1.0),
                 dpr: 1.0,
                 capture: Capture::Nothing,
+                dash: None,
             };
             if let Added::New(id) = playlist::add(store, &self.config, &c, i as i64 + 1) {
                 if i % 4 == 1 {
@@ -1773,6 +2157,7 @@ impl Browser {
 
     /// A view starts a new page: what its network showed before is no longer about it.
     pub(super) fn playlist_forget_sniffed(&mut self, view: ViewId) {
+        self.playlist_recordings_check(view, None, true);
         if self.playlist.resolving.as_ref().is_some_and(|r| r.view == view) {
             return;
         }
@@ -2120,12 +2505,29 @@ impl Browser {
                     MenuAction::Playlist(Command::Reveal(id)),
                 ));
             }
-            DownloadPlan::Start(_) => {
+            _ if self.playlist.jobs.is_running(id)
+                || self.playlist.recordings.contains_key(&id)
+                || self.playlist.waiting.iter().any(|w| w.item == id) =>
+            {
+                let label = if self.playlist.recordings.contains_key(&id) {
+                    tr("Stop Recording")
+                } else {
+                    tr("Cancel Download")
+                };
                 items.push(MenuItem::new(
-                    Icon::Download,
-                    tr(playlist::DOWNLOAD_ACTION),
-                    MenuAction::Playlist(Command::Download(id)),
+                    Icon::Close,
+                    label,
+                    MenuAction::Playlist(Command::CancelDownload(id)),
                 ));
+            }
+            DownloadPlan::Start(_) => {
+                // A failed download is tried again (a stopped one continues where it was).
+                let label = if item.dl_state == dl::FAILED {
+                    tr("Retry Download")
+                } else {
+                    tr(playlist::DOWNLOAD_ACTION)
+                };
+                items.push(MenuItem::new(Icon::Download, label, MenuAction::Playlist(Command::Download(id))));
             }
             _ => {
                 // A stream: the row is dimmed (nothing to fetch) and says so at its end; the
@@ -2153,6 +2555,7 @@ impl Browser {
         match command {
             Command::Play(id) => self.playlist_play(id),
             Command::Download(id) => self.playlist_download(id),
+            Command::CancelDownload(id) => self.playlist_cancel_download(id),
             Command::RemoveDownload(id) => self.remove_item_download(id),
             Command::OpenPage(id) => self.playlist_open_in_tab(id, false),
             Command::Reveal(id) => {
@@ -2218,6 +2621,7 @@ impl Browser {
 
     /// A state report from a tab: pending resumes and the saved position of a saved video.
     pub(super) fn playlist_tab_media(&mut self, view: ViewId, media: &PageMedia) {
+        self.playlist_recordings_check(view, Some(media), false);
         let Some(player) = media.primary().cloned() else { return };
         if let Some(pending) = self.playlist.pending.get(&view).copied()
             && (player.duration > 0.0 || !player.src.is_empty())

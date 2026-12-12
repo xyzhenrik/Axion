@@ -188,14 +188,19 @@ fn parse_rep(
         };
         let timescale: f64 = attr("timescale").and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0).max(1.0);
         let start_number: u64 = attr("startNumber").and_then(|v| v.parse().ok()).unwrap_or(1);
-        let sub = |text: &str, number: u64, time: u64| resolve(&base, &expand(text, &id, bandwidth, number, time));
+        let sub =
+            |text: &str, number: u64, time: u64| resolve(&base, &expand(text, &id, bandwidth, number, time));
         if let Some(i) = attr("initialization") {
             init = Some(piece(sub(i, 0, 0), None, 0, 0.0));
         }
         let media = attr("media")
             .ok_or_else(|| Failure::Invalid("a SegmentTemplate without a media address".into()))?;
         if let Some(timeline) = child(t, "SegmentTimeline").or_else(|| {
-            chain.iter().rev().filter_map(|n| child(*n, "SegmentTemplate")).find_map(|t| child(t, "SegmentTimeline"))
+            chain
+                .iter()
+                .rev()
+                .filter_map(|n| child(*n, "SegmentTemplate"))
+                .find_map(|t| child(t, "SegmentTimeline"))
         }) {
             let mut time = 0u64;
             let mut number = start_number;
@@ -243,7 +248,9 @@ fn parse_rep(
             let uri = i.attribute("sourceURL").map_or_else(|| base.clone(), |u| resolve(&base, u));
             init = Some(piece(uri, i.attribute("range").and_then(range_of), 0, 0.0));
         }
-        for (n, s) in l.children().filter(|n| n.is_element() && n.tag_name().name() == "SegmentURL").enumerate() {
+        for (n, s) in
+            l.children().filter(|n| n.is_element() && n.tag_name().name() == "SegmentURL").enumerate()
+        {
             let uri = s.attribute("media").map_or_else(|| base.clone(), |u| resolve(&base, u));
             segments.push(piece(uri, s.attribute("mediaRange").and_then(range_of), n as u64, seconds));
         }
@@ -279,12 +286,13 @@ pub fn parse(text: &str, base: &str) -> Result<Manifest, Failure> {
     let periods: Vec<Node<'_, '_>> =
         mpd.children().filter(|n| n.is_element() && n.tag_name().name() == "Period").collect();
     let period_seconds = |p: &Node<'_, '_>| {
-        p.attribute("duration").and_then(parse_duration).unwrap_or(if periods.len() == 1 { total } else { 0.0 })
+        p.attribute("duration").and_then(parse_duration).unwrap_or(if periods.len() == 1 {
+            total
+        } else {
+            0.0
+        })
     };
-    let Some(period) = periods
-        .iter()
-        .max_by(|a, b| period_seconds(a).total_cmp(&period_seconds(b)))
-        .copied()
+    let Some(period) = periods.iter().max_by(|a, b| period_seconds(a).total_cmp(&period_seconds(b))).copied()
     else {
         return Err(Failure::Invalid("a DASH manifest without a period".into()));
     };
