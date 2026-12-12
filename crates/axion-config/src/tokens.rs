@@ -885,9 +885,10 @@ tokens! {
         gap: f32 = 16.0,
         /// The glyph's share of its circle.
         glyph_share: f32 = 0.5,
-        /// The width the skip buttons' seconds may take, as a share of the glyph (the ring's
-        /// opening).
-        badge_share: f32 = 0.5,
+        /// The skip buttons' glyph (a ring with the seconds inside) as a share of its circle,
+        /// and the width the seconds may take as a share of that glyph (the ring's opening).
+        badge_glyph_share: f32 = 0.64,
+        badge_share: f32 = 0.42,
         /// The volume capsule at the top right, and its track's thickness.
         volume_width: f32 = 184.0,
         volume_track: f32 = 4.0,

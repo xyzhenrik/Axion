@@ -75,10 +75,14 @@ pub(crate) fn room<M>(ui: &mut Ui<M>) -> Option<f32> {
     room
 }
 
+/// How much narrower (pt) than its room a fitted text is cut (layout rounding).
+const FIT_SLACK: f32 = 2.0;
+
 /// `text` fitted to the room of the node being built: `lines` lines, an ellipsis at the end.
 pub(crate) fn fit<M>(ui: &mut Ui<M>, text: &str, role: TextRole, emphasized: bool, lines: usize) -> String {
     match room(ui) {
-        Some(w) => clamped(ui, text, role, emphasized, w, lines),
+        // A little short of the room: a text measured to fit exactly may still wrap in layout.
+        Some(w) => clamped(ui, text, role, emphasized, w - FIT_SLACK, lines),
         None => text.to_owned(),
     }
 }

@@ -185,7 +185,9 @@ impl<M> Builder<'_, M, MediaSlider<'_, M>> {
 impl<M> Widget<M> for MediaButton {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
         let side = ui.media_diameter(self.size);
-        let glyph = side * ui.theme().theme.controls.media.glyph_share;
+        // A glyph with seconds inside (skip) is drawn larger: its ring holds the text.
+        let t = &ui.theme().theme.controls.media;
+        let glyph = side * if self.badge.is_some() { t.badge_glyph_share } else { t.glyph_share };
         let style = ui.style_mut(node);
         style.size = taffy::Size { width: Dimension::length(side), height: Dimension::length(side) };
         style.flex_shrink = 0.0;

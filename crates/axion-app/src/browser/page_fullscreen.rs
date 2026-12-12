@@ -109,6 +109,9 @@ impl Browser {
                 if let Some(view) = owner
                     && !matches!(event, Event::Gone(_) | Event::Requested { on: false, .. })
                 {
+                    // Chromium's own exit (whatever the page's scripts do, shown or not), and
+                    // the page's for a player that keeps a fullscreen state of its own.
+                    self.engine.exit_fullscreen(view);
                     self.engine.run_script(
                         view,
                         "document.fullscreenElement && document.exitFullscreen();",

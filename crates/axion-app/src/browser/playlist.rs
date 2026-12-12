@@ -1705,7 +1705,12 @@ impl Browser {
             let url = format!("https://{site}/watch/{i}");
             let c = Candidate {
                 player: format!("capture:{i}"),
-                title: format!("{} {}", TITLES[i % TITLES.len()], i / TITLES.len() + 1),
+                // The first two carry release-style file names (the title cleaner's case).
+                title: match i {
+                    0 => "Magic.Repo.Man.S01E11.German.Subbed.1080p.AAC.WebRip.x264-GSD.mp4".to_owned(),
+                    1 => "The.Office.S02E01.The.Dundies.720p.WEB-DL.DD5.1.H.264.mkv".to_owned(),
+                    _ => format!("{} {}", TITLES[i % TITLES.len()], i / TITLES.len() + 1),
+                },
                 page_url: url.clone(),
                 media_url: Some(format!("{url}.mp4")),
                 source: playlist::classify(&format!("{url}.mp4")),
