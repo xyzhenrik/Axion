@@ -790,8 +790,15 @@ impl<M> Ui<M> {
     /// A spring value that survives rebuilds: starts at `target`, then follows it with the
     /// token's motion. Returns the current value.
     pub fn animated(&mut self, key: impl IntoKey, target: f32, token: MotionToken) -> f32 {
-        let id = self.parent_key().child(&key);
         let motion = self.theme.motion.resolve(token);
+        self.animated_with(key, target, motion)
+    }
+
+    /// Like [`Self::animated`] with a motion of its own (a token's duration that has no
+    /// [`MotionToken`]). Instant under Reduce Motion.
+    pub fn animated_with(&mut self, key: impl IntoKey, target: f32, motion: Motion) -> f32 {
+        let id = self.parent_key().child(&key);
+        let motion = if self.theme.motion.moves() { motion } else { Motion::Instant };
         let epoch = self.epoch;
         let (state, touch) = self.store.touch(id, epoch, true);
         if touch == Touch::New {
