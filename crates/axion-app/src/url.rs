@@ -81,9 +81,142 @@ pub fn display_host(url: &str) -> String {
     host.strip_prefix("www.").unwrap_or(host).to_owned()
 }
 
+/// Known search engines' result pages: a host (or a host ending in `.domain` when it starts
+/// with `.`), the result path (`None`: any path) and the query parameters to read.
+const KNOWN_ENGINES: [(&str, Option<&str>, &[&str]); 8] = [
+    ("google.", Some("/search"), &["q"]),
+    ("duckduckgo.com", None, &["q"]),
+    ("bing.com", Some("/search"), &["q"]),
+    ("search.brave.com", Some("/search"), &["q"]),
+    ("startpage.com", Some("/sp/search"), &["query", "q"]),
+    ("startpage.com", Some("/do/search"), &["query", "q"]),
+    ("ecosia.org", Some("/search"), &["q"]),
+    ("html.duckduckgo.com", Some("/html"), &["q"]),
+];
+
+/// The search words of a search engine's result page (`https://www.google.com/search?q=10%2B10`
+/// gives `10+10`): the built-in engines, and `templates` (search addresses with `{}` or `%s`
+/// where the query goes, as the user's own engines and the default engine have them). `None`
+/// for any other page, or when the query is empty.
+pub fn search_query(url: &str, templates: &[&str]) -> Option<String> {
+    let parts = UrlParts::of(url)?;
+    let known = KNOWN_ENGINES.iter().find_map(|(host, path, params)| {
+        let host_ok = if let Some(prefix) = host.strip_suffix('.') {
+            // google.com, google.de, google.co.uk: the name before the public suffix.
+            parts.host.split('.').next() == Some(prefix)
+        } else {
+            parts.host == *host || parts.host.ends_with(&format!(".{host}"))
+        };
+        (host_ok && path.is_none_or(|p| parts.path == p)).then(|| params.iter().find_map(|p| parts.param(p)))?
+    });
+    let query = known.or_else(|| {
+        templates.iter().find_map(|t| {
+            let t = t.replace("%s", "{}");
+            let tp = UrlParts::of(&t)?;
+            if tp.host != parts.host || tp.path != parts.path {
+                return None;
+            }
+            let name = tp.pairs().find(|(_, v)| *v == "{}").map(|(k, _)| k)?;
+            parts.param(name)
+        })
+    })?;
+    let query = query.trim().to_owned();
+    (!query.is_empty()).then_some(query)
+}
+
+/// A URL's host (lower case, no `www.` kept), path and query string.
+struct UrlParts<'a> {
+    host: String,
+    path: &'a str,
+    query: &'a str,
+}
+
+impl<'a> UrlParts<'a> {
+    fn of(url: &'a str) -> Option<Self> {
+        let (scheme, rest) = url.split_once("://")?;
+        if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+            return None;
+        }
+        let rest = rest.split('#').next().unwrap_or(rest);
+        let (before, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let (authority, path) = before.find('/').map_or((before, "/"), |i| (&before[..i], &before[i..]));
+        let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+        let host = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
+        let host = host.strip_prefix("www.").map(str::to_owned).unwrap_or(host);
+        let path = if path.len() > 1 { path.trim_end_matches('/') } else { path };
+        Some(Self { host, path, query })
+    }
+
+    fn pairs(&self) -> impl Iterator<Item = (&'a str, &'a str)> {
+        let query: &'a str = self.query;
+        query.split('&').filter(|p| !p.is_empty()).map(|p| p.split_once('=').unwrap_or((p, "")))
+    }
+
+    /// The decoded value of parameter `name`.
+    fn param(&self, name: &str) -> Option<String> {
+        self.pairs().find(|(k, _)| *k == name).map(|(_, v)| decode_query(v))
+    }
+}
+
+/// Undoes [`encode_query`]: `+` is a space, `%XX` a byte (invalid UTF-8 is replaced).
+fn decode_query(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok());
+                match hex {
+                    Some(b) => {
+                        out.push(b);
+                        i += 2;
+                    }
+                    None => out.push(b'%'),
+                }
+            }
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_queries_of_result_pages() {
+        let q = |u| search_query(u, &[]);
+        assert_eq!(q("https://www.google.com/search?q=10%2B10&sca_esv=1").as_deref(), Some("10+10"));
+        assert_eq!(q("https://www.google.de/search?client=x&q=liquid+glass").as_deref(), Some("liquid glass"));
+        assert_eq!(q("https://duckduckgo.com/?q=%C3%A4pfel&ia=web").as_deref(), Some("äpfel"));
+        assert_eq!(q("https://www.bing.com/search?q=rust+lang&form=QBLH").as_deref(), Some("rust lang"));
+        assert_eq!(q("https://search.brave.com/search?q=c%2B%2B&source=web").as_deref(), Some("c++"));
+        assert_eq!(q("https://www.startpage.com/sp/search?query=tea").as_deref(), Some("tea"));
+        assert_eq!(q("https://www.startpage.com/do/search?q=tea").as_deref(), Some("tea"));
+        assert_eq!(q("https://www.ecosia.org/search?method=index&q=trees").as_deref(), Some("trees"));
+        // Not a result page, or no query.
+        assert_eq!(q("https://www.google.com/maps?q=berlin"), None);
+        assert_eq!(q("https://duckduckgo.com/?q="), None);
+        assert_eq!(q("https://example.com/search?q=x"), None);
+        assert_eq!(q("https://www.googleapis.com/search?q=x"), None);
+        assert_eq!(q("about:blank"), None);
+        // A trailing lone `%` stays as it is.
+        assert_eq!(q("https://www.bing.com/search?q=100%").as_deref(), Some("100%"));
+    }
+
+    #[test]
+    fn search_queries_of_the_users_engines() {
+        let templates = ["https://de.wikipedia.org/w/index.php?search=%s&title=Spezial", "https://s.example/find?x={}"];
+        let q = |u| search_query(u, &templates);
+        assert_eq!(q("https://de.wikipedia.org/w/index.php?title=Spezial&search=Glas").as_deref(), Some("Glas"));
+        assert_eq!(q("https://s.example/find?x=a+b").as_deref(), Some("a b"));
+        assert_eq!(q("https://s.example/other?x=a"), None);
+        assert_eq!(q("https://de.wikipedia.org/wiki/Glas"), None);
+    }
 
     const SEARCH: &str = "https://search.example/?q={}";
 

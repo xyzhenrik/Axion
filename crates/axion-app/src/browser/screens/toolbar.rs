@@ -151,6 +151,9 @@ pub(crate) struct Row {
 pub(crate) struct Address {
     /// The page's address (empty for the start page).
     pub url: String,
+    /// The search words when the page is a search engine's results (shown in place of the
+    /// domain while the field is idle).
+    pub query: Option<String>,
     /// The text being edited (bound to the field; written back after the frame).
     pub text: String,
     pub progress: Option<f32>,
@@ -236,6 +239,15 @@ pub(crate) struct Metrics {
     pub capsule_height: f32,
 }
 
+/// The search words of `url` when it is a results page of a known engine, the default engine
+/// or one of the user's own.
+fn search_query(url: &str, config: &axion_config::Config) -> Option<String> {
+    let mut templates: Vec<&str> = vec![config.general.search_url.as_str()];
+    templates.extend(crate::settings::SEARCH_ENGINES.iter().map(|(_, t)| *t));
+    templates.extend(config.preferences.search_engines.custom.iter().map(|e| e.url.as_str()));
+    crate::url::search_query(url, &templates)
+}
+
 pub(crate) fn state(b: &Browser) -> State {
     let tab = b.tabs.active();
     let history = (tab.is_some_and(|t| t.can_go_back), tab.is_some_and(|t| t.can_go_forward));
@@ -269,6 +281,7 @@ pub(crate) fn state(b: &Browser) -> State {
     };
     s.address = Address {
         url: if home { String::new() } else { url.to_owned() },
+        query: if home { None } else { search_query(url, &b.config) },
         text: t.address.clone(),
         progress: tab.filter(|t| t.loading).map(|t| t.progress.max(0.08) as f32),
         translate: t.translate,
@@ -910,6 +923,7 @@ pub(crate) fn address(ui: &mut Ui<ScreenMsg>, a: &mut Address, width: f32, favic
     let field = ui
         .address_field("address", &mut a.text)
         .url(&a.url)
+        .idle_text(a.query.as_deref())
         .placeholder(tr("Search or enter website name"))
         .progress(a.progress)
         .translate(a.translate.is_some())
@@ -1095,6 +1109,9 @@ impl Browser {
         match msg {
             Msg::Submit => self.submit_address(),
             Msg::Suggestion(i) => {
+                // A click on a row: the press kept the field focused (the panel lies inside
+                // it), so editing ends here, as Return ends it.
+                self.kit.set_focus(None);
                 if let Some(url) = self.suggestions.get(i).map(|s| s.url.clone()) {
                     self.navigate_to(url);
                 }
@@ -1661,6 +1678,23 @@ mod tests {
         assert_eq!(keys.len(), ToolbarItem::ALL.len());
     }
 
+    /// A results page shows its search words in the idle field: built-in engines, the default
+    /// engine and the user's own.
+    #[test]
+    fn results_pages_show_the_search_words() {
+        let mut config = Config::default();
+        config.preferences.search_engines.custom.push(axion_config::SearchEngine {
+            name: "Wiki".into(),
+            keyword: "@wiki".into(),
+            url: "https://de.wikipedia.org/w/index.php?search=%s".into(),
+        });
+        let q = |u: &str| search_query(u, &config);
+        assert_eq!(q("https://www.google.com/search?q=10%2B10").as_deref(), Some("10+10"));
+        assert_eq!(q("https://duckduckgo.com/?q=10%2B10&ia=calculator").as_deref(), Some("10+10"));
+        assert_eq!(q("https://de.wikipedia.org/w/index.php?search=Glas").as_deref(), Some("Glas"));
+        assert_eq!(q("https://example.com/"), None);
+    }
+
     /// ↑/↓ in the edited address field are not the field's: they reach the browser, which
     /// moves the suggestions' highlight (`Browser::address_key_pressed`); typing stays the
     /// field's.
@@ -1699,6 +1733,44 @@ mod tests {
         assert_eq!(keys, vec!["Down".parse::<axion_config::Chord>().expect("chord")]);
         assert_eq!(a.text, "a", "typing replaced the selected address");
         assert!(ui.key_path(Ui::<ScreenMsg>::key_for("toolbar/content/address/suggestions")).is_some());
+    }
+
+    /// A mouse click on a suggestion row picks it: the press inside the panel keeps the field
+    /// focused (the panel lies inside the field), so the rows are still there on release.
+    #[test]
+    fn a_click_on_a_suggestion_picks_it() {
+        use axion_kit::{FrameInfo, InputEvent, KitTheme, PointerButton};
+        let mut ui: Ui<ScreenMsg> =
+            Ui::new(KitTheme::from_config(&Config::default(), axion_config::Scheme::Light));
+        let row = |t: &str| Row { kind: Kind::Search, title: t.into(), url: format!("https://s/?q={t}"), favicon: None };
+        let mut a = Address { url: "https://example.com/".into(), rows: vec![row("x"), row("y")], ..Address::default() };
+        let build = |ui: &mut Ui<ScreenMsg>, a: &mut Address| {
+            ui.row("toolbar", |ui| {
+                ui.row("content", |ui| address(ui, a, 600.0, None));
+            });
+        };
+        let info = |t: f32| FrameInfo { viewport: [1000.0, 300.0], scale: 1.0, time: t };
+        let field = Ui::<ScreenMsg>::key_for(ADDRESS);
+        ui.frame(info(0.0), |ui| build(ui, &mut a));
+        ui.set_focus(Some(field));
+        ui.frame(info(0.1), |ui| build(ui, &mut a));
+        ui.frame(info(0.2), |ui| build(ui, &mut a));
+        let _ = ui.drain_messages().count();
+        let second = ui
+            .rect_of(Ui::<ScreenMsg>::key_for("toolbar/content/address/suggestions").child(&("row", 1usize)))
+            .expect("the second row is laid out");
+        let at = [second.x + 0.5 * second.w, second.y + 0.5 * second.h];
+        ui.push_input(InputEvent::PointerMoved(at));
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+        ui.frame(info(0.3), |ui| build(ui, &mut a));
+        assert_eq!(ui.focused(), Some(field), "a press in the panel keeps the field focused");
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
+        ui.frame(info(0.4), |ui| build(ui, &mut a));
+        let msgs: Vec<_> = ui.drain_messages().collect();
+        assert!(
+            msgs.iter().any(|m| matches!(m, ScreenMsg::Toolbar(Msg::Suggestion(1)))),
+            "the click picks the second row: {msgs:?}"
+        );
     }
 
     /// The toolbar as the kit lays it out in a slot `width` wide, from the default config.

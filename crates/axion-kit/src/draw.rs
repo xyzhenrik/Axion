@@ -450,6 +450,9 @@ pub(crate) struct Ctx {
     spacing: f32,
     owner: u32,
     hit_parent: u32,
+    /// The nearest ancestor hit in the build tree, floating nodes included (`hit_parent` is
+    /// NIL under a floating node): what "inside the focused widget" follows.
+    tree_parent: u32,
     /// Hit clip (pt).
     clip: Rect,
     /// Translation of animate_layout ancestors (pt).
@@ -515,6 +518,7 @@ impl Emitter<'_> {
             spacing: 0.0,
             owner: NIL,
             hit_parent: NIL,
+            tree_parent: NIL,
             clip: window,
             delta: [0.0, 0.0],
             face: None,
@@ -681,6 +685,7 @@ impl Emitter<'_> {
         let scope = if node.dismissable { key } else { ctx.scope };
 
         let mut hit_parent = ctx.hit_parent;
+        let mut tree_parent = ctx.tree_parent;
         if node.enabled && node.sense.hits() {
             self.hits.push(Hit {
                 key,
@@ -688,10 +693,12 @@ impl Emitter<'_> {
                 clip: ctx.clip,
                 sense: node.sense,
                 parent: ctx.hit_parent,
+                tree_parent: ctx.tree_parent,
                 rank: layer as u8,
                 scope,
             });
             hit_parent = (self.hits.len() - 1) as u32;
+            tree_parent = hit_parent;
         }
 
         let s = self.scale;
@@ -942,6 +949,7 @@ impl Emitter<'_> {
             spacing,
             owner,
             hit_parent,
+            tree_parent,
             clip,
             delta,
             face,

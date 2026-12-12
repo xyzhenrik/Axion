@@ -19,6 +19,7 @@
 //! - **Idle:** the page-menu button at the left (the Reader button before it while Reader is
 //!   offered), the **domain centred on the field** (no scheme, no `www.`), Translate (when
 //!   offered) and Reload at the right. Without a URL: a magnifier and the placeholder, centred.
+//!   `.idle_text(..)` shows other text in place of the domain (the words of a search).
 //!   `.not_secure(label)` puts a warning and the label before the domain.
 //! - **Hover:** no shine (a field, `Builder::no_shine`): the glass keeps its plain rim.
 //! - **Loading:** a thin accent line along the bottom grows with the progress; Stop replaces
@@ -70,6 +71,7 @@ pub struct AddressField<'a, M> {
     suggestions: Option<Suggestions<'a, M>>,
     trailing: Option<Trailing<'a, M>>,
     favicon: Option<u64>,
+    idle_text: Option<(u32, u32)>,
 }
 
 impl<M> Ui<M> {
@@ -105,6 +107,7 @@ impl<M> Ui<M> {
             suggestions: None,
             trailing: None,
             favicon: None,
+            idle_text: None,
         };
         Builder::new(self, node, widget)
     }
@@ -198,6 +201,14 @@ impl<'a, M> Builder<'_, M, AddressField<'a, M>> {
     /// in Safari's compact tab bar.
     pub fn favicon(mut self, image: Option<u64>) -> Self {
         self.widget_mut().favicon = image;
+        self
+    }
+
+    /// What the idle field shows in place of the domain (a search results page: the search
+    /// words). Editing still starts with the full URL.
+    pub fn idle_text(mut self, text: Option<&str>) -> Self {
+        let range = text.filter(|t| !t.is_empty()).map(|t| self.ui().push_text(t));
+        self.widget_mut().idle_text = range;
         self
     }
 
@@ -419,7 +430,10 @@ impl<M> AddressField<'_, M> {
         let side = cell_w * left.max(right) as f32;
         let addr_pad = ui.theme().theme.controls.text_field.address.padding_x;
         let side = side.max(addr_pad);
-        let host = display_host(url).to_owned();
+        let host = match self.idle_text {
+            Some((a, b)) => ui.arena.text(a, b).to_owned(),
+            None => display_host(url).to_owned(),
+        };
         let label_w = if url.is_empty() { 0.0 } else { editor::text_width(ui, &host, TextRole::Chrome) };
         let overflow = response.rect.w > 0.0 && label_w > response.rect.w - 2.0 * side;
         let (placeholder, not_secure, favicon) = (self.placeholder, self.not_secure, self.favicon);
