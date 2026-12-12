@@ -8,7 +8,7 @@ impl Ui {
     /// Appends this UI's layers, in stacking order, to `layers`.
     pub fn paint<'a>(&'a self, layers: &mut Vec<Layer<'a>>) {
         // Each child of the root is its own plane (sidebar, bar, overlays…), painted completely
-        // before the next one, so later planes cover earlier ones — including their text.
+        // before the next one, so later planes cover earlier ones - including their text.
         for plane in self.tree.children(self.root).unwrap_or_default() {
             let mut stacks: Vec<Stack<'a>> = Vec::new();
             self.painting_dark.set(false);

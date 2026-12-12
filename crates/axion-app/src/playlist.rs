@@ -240,7 +240,7 @@ pub const STATE_NOT_DOWNLOADED: &str = tr_mark("Not downloaded");
 /// The menu row's secondary text when the Download action can't succeed.
 pub const DOWNLOAD_UNAVAILABLE_DETAIL: &str = tr_mark("can’t download");
 /// The toast when Download is chosen for an item that can't be fetched.
-pub const DOWNLOAD_UNAVAILABLE_TOAST: &str = tr_mark("Can’t be downloaded — it can only be streamed");
+pub const DOWNLOAD_UNAVAILABLE_TOAST: &str = tr_mark("Can’t be downloaded - it can only be streamed");
 
 /// What a download of an item would be.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -131,7 +131,7 @@ impl<'a> ImageDraw<'a> {
     }
 }
 
-/// Solid shapes, then images, then icons and text — all above what was drawn before.
+/// Solid shapes, then images, then icons and text - all above what was drawn before.
 #[derive(Default)]
 pub struct Content<'a> {
     pub quads: Vec<Quad>,

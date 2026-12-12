@@ -474,7 +474,7 @@
 "A fast, private browser. A few quick choices and you're ready." = "Быстрый приватный браузер. Несколько быстрых выборов, и всё готово."
 "Accent colour" = "Цвет акцента"
 "Automatic" = "Автоматически"
-"Axion is your default browser." = "Axion — ваш браузер по умолчанию."
+"Axion is your default browser." = "Axion - ваш браузер по умолчанию."
 "Beside the page" = "Рядом со страницей"
 "Bring your bookmarks" = "Перенести ваши закладки"
 "Choose where your tabs live and how the sidebar sits next to the page." = "Выберите, где будут находиться вкладки и как боковая панель расположится рядом со страницей."
@@ -671,7 +671,7 @@
 "Playback Speed" = "Скорость воспроизведения"
 
 # crates/axion-app/src/playlist.rs
-"Can’t be downloaded — it can only be streamed" = "Нельзя загрузить — только потоковое воспроизведение"
+"Can’t be downloaded - it can only be streamed" = "Нельзя загрузить - только потоковое воспроизведение"
 "Custom Order" = "Свой порядок"
 "DASH streams can only be watched online for now." = "Потоки DASH пока можно смотреть только онлайн."
 "Download" = "Загрузить"
@@ -685,7 +685,7 @@
 "The video’s address is no longer available." = "Адрес видео больше недоступен."
 "This stream couldn’t be loaded. Its server may refuse playback outside the page." = "Не удалось загрузить поток. Его сервер может не разрешать воспроизведение вне страницы."
 "This video can’t be played outside its page." = "Это видео нельзя воспроизвести вне его страницы."
-"This video is a stream the page assembles itself, so it can only be watched online." = "Это видео — поток, который страница собирает сама, поэтому его можно смотреть только онлайн."
+"This video is a stream the page assembles itself, so it can only be watched online." = "Это видео - поток, который страница собирает сама, поэтому его можно смотреть только онлайн."
 "This video is assembled by its page and can only be played there." = "Это видео собирается страницей и воспроизводится только там."
 "This video uses a DASH stream, which Axion can only play on its page." = "Это видео использует поток DASH, который Axion может воспроизвести только на его странице."
 "This video’s picture can’t be decoded (unsupported format)." = "Изображение этого видео не может быть декодировано (формат не поддерживается)."

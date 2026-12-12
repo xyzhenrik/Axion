@@ -861,7 +861,7 @@ fn suggestion_rows(ui: &mut Ui<ScreenMsg>, rows: &[Row], selected: Option<usize>
                         .color(if on { ColorRole::OnAccent } else { ColorRole::Label })
                         .shrink(0.0);
                     if let Some(host) = &host {
-                        ui.label(&format!("— {host}"))
+                        ui.label(&format!("- {host}"))
                             .text_role(TextRole::Footnote)
                             .color(if on { ColorRole::OnAccent } else { ColorRole::SecondaryLabel })
                             .shrink(0.0);

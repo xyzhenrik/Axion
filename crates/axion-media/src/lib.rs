@@ -349,8 +349,8 @@ pub fn parse(console_message: &str) -> Result<Option<Message>, ParseError> {
 }
 
 /// The pieces of the dedicated media view (`axion://media/`): a blank page with one `<video>`
-/// that plays a captured [`MediaSource`] — natively for files, with the bundled hls.js
-/// (Apache-2.0, see `media_view/hls.LICENSE`) for HLS — and reports through the bridge.
+/// that plays a captured [`MediaSource`] - natively for files, with the bundled hls.js
+/// (Apache-2.0, see `media_view/hls.LICENSE`) for HLS - and reports through the bridge.
 pub mod media_view {
     /// The page.
     pub const HTML: &str = include_str!("media_view/index.html");

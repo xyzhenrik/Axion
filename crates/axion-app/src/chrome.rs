@@ -1,8 +1,8 @@
 //! The browser chrome:
 //!
 //! - a toolbar: a slot the kit fills (window buttons, sidebar toggle, back and forward; see
-//!   `browser::screens::toolbar`), the home button, one capsule holding all tabs as equal segments — the active tab is the light pill
-//!   with close, Shields, address, reload and page menu — and actions (share, new tab, tab
+//!   `browser::screens::toolbar`), the home button, one capsule holding all tabs as equal segments - the active tab is the light pill
+//!   with close, Shields, address, reload and page menu - and actions (share, new tab, tab
 //!   overview);
 //! - a full-height sidebar: a header slot the kit fills (window buttons, sidebar toggle), the tab list, Private, and a "Saved" section with
 //!   bookmarks, reading list and history; Now Playing and the account button sit at its
@@ -1339,7 +1339,7 @@ impl Chrome {
         self.presentation
     }
 
-    /// Something is fullscreen — the whole page (F11) or an element of it (video): Axion's
+    /// Something is fullscreen - the whole page (F11) or an element of it (video): Axion's
     /// chrome is out of the way, so nothing but transient UI may cover the page.
     pub fn is_fullscreen(&self) -> bool {
         self.presentation || self.page_fullscreen

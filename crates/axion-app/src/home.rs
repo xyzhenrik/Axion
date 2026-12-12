@@ -2,7 +2,7 @@
 //!
 //! The page is served by Axion itself through the engine's `axion://` scheme handler (see
 //! `axion_engine::internal` for the security model): its HTML, CSS and script are embedded
-//! here, and its data — top sites, Shields numbers, search engines, which widgets show — is a
+//! here, and its data - top sites, Shields numbers, search engines, which widgets show - is a
 //! JSON snapshot that [`HomePage::update`] keeps ready for Chromium's network thread
 //! ([`HomeService`]). The page pulls it from `/api/state` and posts what the user does to
 //! `/api/message` (only its own top-level document can; the engine checks), which arrives as

@@ -671,7 +671,7 @@
 "Playback Speed" = "Velocidad de reproducción"
 
 # crates/axion-app/src/playlist.rs
-"Can’t be downloaded — it can only be streamed" = "No se puede descargar: solo se puede reproducir en streaming"
+"Can’t be downloaded - it can only be streamed" = "No se puede descargar: solo se puede reproducir en streaming"
 "Custom Order" = "Orden personalizado"
 "DASH streams can only be watched online for now." = "Por ahora, los streams DASH solo se pueden ver en línea."
 "Download" = "Descargar"

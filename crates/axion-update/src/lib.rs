@@ -57,7 +57,7 @@ pub struct CheckReport {
 
 /// Asks the configured source for the newest release and compares it with `current`.
 ///
-/// `Err(UpdateError::NoSource)` while no repository or manifest is set — nothing is sent then.
+/// `Err(UpdateError::NoSource)` while no repository or manifest is set - nothing is sent then.
 pub fn check(updates: &Updates, current: &Version) -> Result<CheckReport, UpdateError> {
     check_with_default(updates, current, axion_config::DEFAULT_REPOSITORY)
 }

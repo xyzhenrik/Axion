@@ -9,7 +9,7 @@ const DIGITS: &str = "23456789";
 const SYMBOLS: &str = "!#$%&*+-=?@^_~";
 
 /// A password of `length` characters (at least 8) with lower and upper case letters, digits
-/// and — with `symbols` — symbols, each at least once. Look-alikes (l, I, O, 0, 1) are left out.
+/// and - with `symbols` - symbols, each at least once. Look-alikes (l, I, O, 0, 1) are left out.
 pub fn generate(length: usize, symbols: bool) -> String {
     let length = length.max(8);
     let mut sets = vec![LOWER, UPPER, DIGITS];

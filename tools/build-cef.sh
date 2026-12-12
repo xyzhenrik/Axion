@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds CEF with proprietary codecs (H.264/AAC) — the prebuilt CEF lacks them and ffmpeg is
+# Builds CEF with proprietary codecs (H.264/AAC) - the prebuilt CEF lacks them and ffmpeg is
 # linked into libcef.so, so it can't be swapped. Takes hours and ~100 GB; run in the background.
 #
 #   tools/build-cef.sh            # builds into ~/cef-build (override with CEF_BUILD_DIR)

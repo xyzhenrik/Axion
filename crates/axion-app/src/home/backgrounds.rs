@@ -5,8 +5,8 @@
 //! (`<profile>/home/backgrounds/`) under new, unique file names that keep the original's
 //! extension; `home.background` names the selected one. Nothing outside that directory is
 //! ever referenced, and only plain files with a safe name (see [`valid_name`]) count.
-//! Thumbnails are cached in `backgrounds/.thumbs/<name>.png`; they are made — and blurred for
-//! the Settings preview — on a worker thread ([`Worker`]), never on the UI thread.
+//! Thumbnails are cached in `backgrounds/.thumbs/<name>.png`; they are made - and blurred for
+//! the Settings preview - on a worker thread ([`Worker`]), never on the UI thread.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

@@ -140,7 +140,7 @@ pub const WHY_BLOB: &str =
     axion_i18n::tr_mark("This video is assembled by its page and can only be played there.");
 
 /// The source of a video: the address its element plays (`player_src`, from the frame
-/// `player_frame`), else — for `blob:` streams and elements without a source yet — the best
+/// `player_frame`), else - for `blob:` streams and elements without a source yet - the best
 /// of the manifests and files the page's network traffic showed.
 pub fn capture(player_src: &str, player_frame: &str, page_url: &str, sniffed: &[Sniffed]) -> Capture {
     let src = player_src.trim();

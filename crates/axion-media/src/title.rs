@@ -93,7 +93,7 @@ pub fn clean_page_title(title: &str, site: &str) -> String {
         t = after.trim_start();
     }
     if !site.is_empty() {
-        for sep in [" - ", " – ", " — ", " | ", " · ", " • "] {
+        for sep in [" - ", " – ", " - ", " | ", " · ", " • "] {
             if let Some((head, tail)) = t.rsplit_once(sep)
                 && tail.trim().eq_ignore_ascii_case(site)
                 && !head.trim().is_empty()

@@ -16,8 +16,8 @@
 //! | tab overview | `overview.rs` | E4 |
 //! | downloads popover and sheet | `downloads.rs` | E5 |
 //! | every context menu (page, tabs, registry, account, start page, Playlist) | `menus.rs` | E8 |
-//! | Passwords: the same kind of panel (`crate::passwords_panel` builds it) | `passwords.rs` | — |
-//! | Settings: one large modal panel centred in the window (`crate::settings` builds it) | `settings.rs` | — |
+//! | Passwords: the same kind of panel (`crate::passwords_panel` builds it) | `passwords.rs` | - |
+//! | Settings: one large modal panel centred in the window (`crate::settings` builds it) | `settings.rs` | - |
 //! | fullscreen media player (clear glass controls over the video, captions, cover) | `player.rs` | E9 |
 //! | the sidebar's Now Playing card (in the old sidebar's footer room) | `now_playing.rs` | E9 |
 //! | the Playlist page (flat grouped list and the player area) | `playlist_page.rs` | E9 |
@@ -1079,7 +1079,7 @@ mod tests {
         let cards = (0..tabs)
             .map(|i| overview::Card {
                 view: axion_engine::ViewId(i as u32 + 1),
-                title: format!("Tab {} — a page with a fairly long title", i + 1),
+                title: format!("Tab {} - a page with a fairly long title", i + 1),
                 icon: None,
                 image: (i % 3 != 2).then_some(THUMB),
                 blank: i % 7 == 6,

@@ -34,7 +34,7 @@ impl Ui {
         self.edit_field(node, |e| e.set_text(text));
     }
 
-    /// Replaces a field's text and selects `selected` (byte range), caret at its end — an
+    /// Replaces a field's text and selects `selected` (byte range), caret at its end - an
     /// inline completion that the next keystroke replaces.
     pub fn set_field_text_selecting(&mut self, node: NodeId, text: &str, selected: std::ops::Range<usize>) {
         self.edit_field(node, |e| {
