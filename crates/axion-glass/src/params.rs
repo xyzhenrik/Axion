@@ -115,11 +115,13 @@ pub struct GlassTokens {
     /// Smoothing of continuous corners (Apple ≈ 0.6).
     pub corner_smoothing: f32,
     /// The thumb lens ([`crate::Variant::Lens`]): how much smaller the content under it looks
-    /// (0.12 = the lens shows 12 % more of the backdrop than its own size; 0 = no minification).
+    /// (the lens shows this share of its shorter half side more of the backdrop on every side;
+    /// 0 = no minification).
     pub lens_minify: f32,
     /// Width of the lens's refracting rim (pt).
     pub lens_band: f32,
-    /// Displacement at the lens's outer edge as a fraction of `lens_band`.
+    /// Displacement at the lens's outer edge as a fraction of `lens_band`: positive shows content
+    /// from outside the lens there, negative from inside it (a convex rim).
     pub lens_refraction: f32,
     /// Chromatic split at the lens's rim, px at scale 1 (0 = off).
     pub lens_dispersion: f32,
@@ -129,6 +131,11 @@ pub struct GlassTokens {
     /// the light appearance, then in the dark one (a smoky lift over dark content).
     pub lens_lift: f32,
     pub lens_lift_dark: f32,
+    /// Darkening of the lens's rim band (OKLab lightness share at the edge, fading inward).
+    pub lens_shade: f32,
+    /// Opacity and width (pt) of the dark hairline just outside the lens.
+    pub lens_edge: f32,
+    pub lens_edge_width: f32,
 }
 
 impl Default for GlassTokens {
@@ -177,13 +184,16 @@ impl Default for GlassTokens {
             flip_dark_below: 0.45,
             flip_light_above: 0.6,
             corner_smoothing: 0.6,
-            lens_minify: 0.15,
-            lens_band: 6.0,
-            lens_refraction: 0.8,
+            lens_minify: 0.27,
+            lens_band: 9.0,
+            lens_refraction: -0.6,
             lens_dispersion: 0.6,
-            lens_rim: 0.4,
+            lens_rim: 0.25,
             lens_lift: 0.0,
             lens_lift_dark: 0.12,
+            lens_shade: 0.3,
+            lens_edge: 0.5,
+            lens_edge_width: 1.0,
         }
     }
 }
@@ -257,6 +267,9 @@ pub struct GlassParams {
     pub lens_dispersion: f32,
     pub lens_rim: f32,
     pub lens_lift: f32,
+    pub lens_shade: f32,
+    pub lens_edge: f32,
+    pub lens_edge_width: f32,
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -350,7 +363,7 @@ impl GlassParams {
             fast_interior: true,
             lens_minify: tokens.lens_minify.max(0.0),
             lens_band: tokens.lens_band.max(0.0) * scale,
-            lens_refraction: tokens.lens_refraction.max(0.0),
+            lens_refraction: tokens.lens_refraction,
             lens_dispersion: tokens.lens_dispersion.max(0.0) * scale,
             lens_rim: tokens.lens_rim,
             lens_lift: match appearance {
@@ -358,13 +371,18 @@ impl GlassParams {
                 Appearance::Dark => tokens.lens_lift_dark,
             }
             .clamp(0.0, 1.0),
+            lens_shade: tokens.lens_shade.clamp(0.0, 1.0),
+            lens_edge: tokens.lens_edge.clamp(0.0, 1.0),
+            lens_edge_width: tokens.lens_edge_width.max(0.0) * scale,
         }
     }
 
     /// How far outside its own outline a lens with the half size `half` (px) samples the
     /// backdrop (px): minification, rim displacement and dispersion.
     pub fn lens_reach(&self, half: [f32; 2]) -> f32 {
-        self.lens_minify * half[0].max(half[1]) + self.lens_band * self.lens_refraction + self.lens_dispersion
+        self.lens_minify * half[0].min(half[1])
+            + self.lens_band * self.lens_refraction.abs()
+            + self.lens_dispersion
     }
 
     /// The face the appearance asks for: 1 = light, 0 = dark.

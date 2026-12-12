@@ -3,7 +3,8 @@
 //!
 //! Variants (`--variant`): `switch` holds the large switch pressed and drags its lens knob a
 //! third of the way; `switch-hold` presses the regular switch that is on and holds it still;
-//! `slider` drags the volume slider's knob and holds it; `slider-stops` drags the quality
+//! `form-hold` presses the first settings row's switch (on) and holds it; `slider` drags the
+//! volume slider's knob and holds it; `slider-stops` drags the quality
 //! slider's knob 0.6 of the way to the next stop (smoothly, between the stops) and holds it;
 //! `cycle` (for `--capture-sequence --frames 160`) presses the regular switch that is off,
 //! holds it, drags it 60 % across, holds again and lets go (frames 5, 40-70, 110); `keys` tabs
@@ -26,6 +27,8 @@ pub struct PageState {
     pub checks: [bool; 3],
     pub radio: u8,
     pub count: f32,
+    /// The settings rows (an inset form like iPadOS Settings' Safari > Tabs).
+    pub rows: [bool; 3],
 }
 
 impl Default for PageState {
@@ -41,6 +44,7 @@ impl Default for PageState {
             checks: [false, true, false],
             radio: 1,
             count: 3.0,
+            rows: [true; 3],
         }
     }
 }
@@ -99,6 +103,17 @@ pub fn page(ui: &mut Ui<Msg>, state: &mut State) {
         .gap(48.0)
         .align(axion_kit::Align::Start);
 
+        heading(ui, "Settings rows");
+        ui.inset_form("form", |ui| {
+            ui.form_section("tabs", |ui| {
+                let [a, b, c] = &mut v.rows;
+                ui.form_switch("color", "Show Colour in Tab Bar", a);
+                ui.form_switch("hide", "Hide Tab Bar While Scrolling", b);
+                ui.form_switch("background", "Open New Tabs in Background", c);
+            });
+        })
+        .width(560.0);
+
         heading(ui, "Steppers and progress");
         ui.row("progress", |ui| {
             ui.stepper("count", &mut v.count, 1.0..=5.0, 1.0);
@@ -145,7 +160,7 @@ fn press_and_drag(ui: &mut Ui<Msg>, from: [f32; 2], dx: f32, start: usize, frame
 /// The centre of the knob of the slider at `path` with `share` of its range (last frame).
 fn slider_knob(ui: &Ui<Msg>, path: &str, share: f32) -> Option<[f32; 2]> {
     let r = ui.rect_of(Ui::<Msg>::key_for(path)).filter(|r| r.w > 0.0)?;
-    let kw = ui.theme().theme.controls.slider.knob_width;
+    let kw = ui.theme().theme.controls.switch.regular.knob_width;
     Some([r.x + 0.5 * kw + share * (r.w - kw), r.center()[1]])
 }
 
@@ -158,6 +173,14 @@ pub fn script(ui: &mut Ui<Msg>, state: &mut State, frame: usize) {
                 if r.w > 0.0 {
                     press_and_drag(ui, knob, r.w * 0.3, 5, frame);
                 }
+            }
+        }
+        "form-hold" => {
+            if frame == 5
+                && let Some(p) = center(ui, "page/form/tabs/box/color/controls/switch/knob")
+            {
+                ui.push_input(InputEvent::PointerMoved(p));
+                ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
             }
         }
         "switch-hold" => {
@@ -198,7 +221,7 @@ pub fn script(ui: &mut Ui<Msg>, state: &mut State, frame: usize) {
         "slider-stops" => {
             if let Some(knob) = slider_knob(ui, "page/sliders-2/quality", 0.5) {
                 let r = ui.rect_of(Ui::<Msg>::key_for("page/sliders-2/quality")).unwrap_or_default();
-                let stop = 0.25 * (r.w - ui.theme().theme.controls.slider.knob_width);
+                let stop = 0.25 * (r.w - ui.theme().theme.controls.switch.regular.knob_width);
                 press_and_drag(ui, knob, 0.6 * stop, 5, frame);
             }
         }

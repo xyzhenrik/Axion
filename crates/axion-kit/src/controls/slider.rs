@@ -8,9 +8,10 @@
 //!
 //! iOS 26 proportions: a thick capsule track (`controls.slider.track_height`) with the accent
 //! fill from the minimum (or from [`Builder::neutral`]) to the knob; grey in an inactive window,
-//! none with [`Builder::unfilled`]. The knob is a solid white capsule. Pressed and held, or
-//! dragged, it grows uniformly (`controls.slider.press_scale`) and turns into the clear thumb
-//! lens (no blur; the track under it looks a little smaller and bends at its rim).
+//! none with [`Builder::unfilled`]. The knob is the regular switch's knob (`controls.switch`:
+//! the same white capsule, shadows and growth). Pressed and held, or dragged, it grows
+//! (`controls.switch.press_scale_x/_y`) and turns into the same clear thumb lens (no blur; the
+//! track under it looks a little smaller and bends at its rim).
 //!
 //! The knob always follows a drag smoothly, also on a slider with stops (ticks or a step). The
 //! value snaps live to the stop the knob is nearest to, counted from the stop the drag started
@@ -26,8 +27,7 @@ use std::ops::RangeInclusive;
 use axion_anim::MotionToken;
 use taffy::{Dimension, LengthPercentageAuto, Position};
 
-use crate::controls::common::interaction;
-use crate::controls::switch::{DRAG_FROM, DRAGGING, Knob, held, plain_key};
+use crate::controls::switch::{DRAG_FROM, DRAGGING, Knob, held, knob_size, plain_key};
 use crate::key::IntoKey;
 use crate::node::{Corner, NodeId, PaintOp, Role, Sense};
 use crate::response::{Builder, Response, Widget};
@@ -156,7 +156,9 @@ impl<M> Slider<'_, M> {
 impl<M> Widget<M> for Slider<'_, M> {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
         let tokens = ui.theme().theme.controls.slider.clone();
-        let height = ui.theme().size(ControlSize::Medium).height.max(tokens.knob_height);
+        let switch = ui.theme().theme.controls.switch.clone();
+        let (kw, kh) = (switch.regular.knob_width, switch.regular.knob_height);
+        let height = ui.theme().size(ControlSize::Medium).height.max(kh);
         let style = ui.style_mut(node);
         grow_unless_sized(style);
         // The containing block of the track and the rail.
@@ -165,7 +167,6 @@ impl<M> Widget<M> for Slider<'_, M> {
             style.size.height = Dimension::length(height);
         }
         let height = response.rect.h.max(height);
-        let (kw, kh) = (tokens.knob_width, tokens.knob_height);
         let rect = response.rect;
         let travel = (rect.w - kw).max(f32::EPSILON);
 
@@ -239,7 +240,7 @@ impl<M> Widget<M> for Slider<'_, M> {
         let shown = state.value.value().clamp(0.0, 1.0);
         let lift = ui
             .with_parent(node, |ui| ui.animated("lift", if held { 1.0 } else { 0.0 }, MotionToken::KnobLift));
-        let look = interaction(ui, node);
+        let [w, h] = knob_size(ui, &switch, switch.regular, lift);
 
         // Track, fill and ticks.
         let th = tokens.track_height;
@@ -301,17 +302,15 @@ impl<M> Widget<M> for Slider<'_, M> {
                         ui.paint(dot, PaintOp::Fill { color: color.into(), inset: 0.0 });
                     }
                 }
-                let s = 1.0 + (ui.theme().motion.scale(tokens.press_scale) - 1.0) * lift;
-                let (w, h) = (kw * s, kh * s);
                 let knob = Knob {
                     left: LengthPercentageAuto::percent(shown),
                     margin_left: -0.5 * w,
                     top: 0.5 * (height - h),
                     size: [w, h],
-                    corner: Corner::Radius(tokens.knob_radius * s),
+                    corner: Corner::Capsule,
                     lift,
-                    darken: tokens.press_darken * look.press.clamp(0.0, 1.0),
-                    shadows: [tokens.knob_shadow, axion_config::Shadow::default()],
+                    darken: 0.0,
+                    shadows: [switch.contact_shadow, switch.ambient_shadow],
                 };
                 knob.build(ui, rail);
             });
