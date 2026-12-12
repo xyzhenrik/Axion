@@ -144,7 +144,11 @@ impl<M> Widget<M> for Switch<'_, M> {
         if smooth > 0.0 {
             ui.paint(node, PaintOp::Fill { color: Ink::from(on_color).opacity(smooth), inset: 0.0 });
         }
-        let press = look.press.clamp(0.0, 1.0);
+        // While the knob is the clear lens the track keeps its colour: the lens shows it, and
+        // a dimmed track read as a dull, different colour inside and around the lens.
+        let lens = knob_level(ui, node).is_some() && ui.theme().liquid();
+        let lens_share = if lens { lift.clamp(0.0, 1.0) } else { 0.0 };
+        let press = look.press.clamp(0.0, 1.0) * (1.0 - lens_share);
         if press > 0.0 {
             ui.paint(
                 node,

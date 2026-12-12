@@ -138,10 +138,14 @@ tokens! {
         /// Displacement at the lens's outer edge as a share of `lens_band`.
         lens_refraction: f32 = 0.8,
         /// Colour split at the lens's rim (px); 0 is off.
-        lens_dispersion: f32 = 1.0,
-        /// Lightness of the lens's specular rim, and the slight brightening of its body.
-        lens_rim: f32 = 0.45,
-        lens_lift: f32 = 0.03,
+        lens_dispersion: f32 = 0.6,
+        /// Lightness of the lens's specular rim.
+        lens_rim: f32 = 0.4,
+        /// Brightening of the lens body toward white (OKLab lightness share) in the light
+        /// appearance (0: the lens shows the content's own colour) and in the dark one (a
+        /// smoky lift over dark content).
+        lens_lift: f32 = 0.0,
+        lens_lift_dark: f32 = 0.12,
     }
 }
 

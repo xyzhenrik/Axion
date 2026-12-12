@@ -196,9 +196,22 @@ pub enum Backdrop {
     /// Black and white vertical stripes over a colour ramp, with a grid of thin lines: shows
     /// minification and edge refraction of the thumb lens plainly.
     Stripes,
+    /// A blue switch track (capsule [`TRACK_PT`]) on the light window background.
+    TrackLight,
+    /// The same track on the dark window background.
+    TrackDark,
 }
 
 pub const ORANGE: [u8; 3] = [0xFF, 0x8D, 0x28];
+/// The switch track of [`Backdrop::TrackLight`] and [`Backdrop::TrackDark`] (pt) and its colours.
+pub const TRACK_PT: Rect = Rect { x: 40.0, y: 110.0, w: 200.0, h: 30.0 };
+pub const TRACK_BLUE: u32 = 0x0088FF;
+pub const TRACK_WINDOW_LIGHT: u32 = 0xF2F2F7;
+pub const TRACK_WINDOW_DARK: u32 = 0x1C1C1E;
+/// The lenses of the `lens-track-*` cases (pt): in the middle of the track, and at its end
+/// (taller than the track, reaching past its end).
+pub const LENS_TRACK_MID_PT: Rect = Rect { x: 90.0, y: 107.0, w: 60.0, h: 36.0 };
+pub const LENS_TRACK_END_PT: Rect = Rect { x: 185.0, y: 107.0, w: 60.0, h: 36.0 };
 const TOOLBAR_PT: f32 = 52.0;
 
 fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
@@ -354,6 +367,12 @@ impl Backdrop {
                     Self::Busy => busy(x, y),
                     Self::DarkLogo => dark_logo(x, y),
                     Self::Stripes => stripes(x, y),
+                    Self::TrackLight | Self::TrackDark => {
+                        let window =
+                            if self == Self::TrackLight { TRACK_WINDOW_LIGHT } else { TRACK_WINDOW_DARK };
+                        let on = rounded_inside(x, y, TRACK_PT, 0.5 * TRACK_PT.h);
+                        mix3(hex(window), hex(TRACK_BLUE), on)
+                    }
                 };
                 out.extend(c.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8));
                 out.push(255);
@@ -796,6 +815,19 @@ pub fn cases() -> Vec<Case> {
             c.scene.add(lens(GlassShape::capsule(pt(60.0, 60.0 + y.min(150.0), 80.0, 80.0), k)));
             all.push(c);
         }
+    }
+    // A held switch knob on its blue track: one lens in the middle of the track, one at its
+    // end, taller than the track and past it (the colour and fringe report).
+    for (name, bd, ap) in [
+        ("lens-track-light", Backdrop::TrackLight, Appearance::Light),
+        ("lens-track-dark", Backdrop::TrackDark, Appearance::Dark),
+    ] {
+        let mut c = Case::new(name, bd, ap);
+        for (i, rect) in [LENS_TRACK_MID_PT, LENS_TRACK_END_PT].into_iter().enumerate() {
+            let k = c.scene.container(GlassContainer::new(140 + i as u64, 0.0));
+            c.scene.add(GlassShape::capsule(pt(rect.x, rect.y, rect.w, rect.h), k).variant(Variant::Lens));
+        }
+        all.push(c);
     }
     all
 }

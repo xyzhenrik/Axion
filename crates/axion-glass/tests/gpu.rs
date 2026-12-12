@@ -267,3 +267,120 @@ fn the_thumb_lens_is_sharp_and_minifies_only_under_itself() {
     eprintln!("sharp share under the lens: {share:.2}");
     assert!(share > 0.75, "the lens blurs: only {share:.2} of its pixels are near black or white");
 }
+
+/// OKLab of an sRGB-encoded pixel.
+fn lab_u8(c: [u8; 3]) -> [f32; 3] {
+    axion_glass::oklab(c.map(|v| axion_glass::srgb_to_linear(f32::from(v) / 255.0)))
+}
+
+fn rgb_hex(c: u32) -> [u8; 3] {
+    [(c >> 16) as u8, (c >> 8) as u8, c as u8]
+}
+
+fn track_case(dark: bool) -> Case {
+    let name = if dark { "lens-track-dark" } else { "lens-track-light" };
+    lab::cases().into_iter().find(|c| c.name == name).expect("lab case")
+}
+
+/// The pixels (px) at least `inset` px inside the capsule of a lens rectangle given in pt.
+fn lens_pixels(r: Rect, inset: f32) -> Vec<(u32, u32)> {
+    let r = Rect::new(r.x * SCALE, r.y * SCALE, r.w * SCALE, r.h * SCALE);
+    let mut out = Vec::new();
+    for y in r.y as u32..r.bottom() as u32 {
+        for x in r.x as u32..r.right() as u32 {
+            if inside(x as f32 + 0.5, y as f32 + 0.5, r, 0.5 * r.h, inset) {
+                out.push((x, y));
+            }
+        }
+    }
+    out
+}
+
+/// The lens body shows the track's own colour (the report: a duller, different blue inside the
+/// lens). In the light appearance it is the same colour; in the dark one only lighter (the smoky
+/// lift), with the hue kept.
+#[test]
+fn the_lens_body_keeps_the_track_colour() {
+    let Some(gpu) = gpu() else { return };
+    let mut glass = Glass::new();
+    let blue = rgb_hex(lab::TRACK_BLUE);
+    let track = lab_u8(blue);
+    for dark in [false, true] {
+        let case = track_case(dark);
+        let band = case.params().lens_band;
+        let pic = lab::render(&gpu, &mut glass, &case, Style::Liquid).expect("render");
+        let mid = lab::LENS_TRACK_MID_PT;
+        let (cx, cy) = (mid.x + 0.5 * mid.w, mid.y + 0.5 * mid.h);
+        // The body: clear of the rim band, inside the part of the track it shows.
+        let body = lens_pixels(mid, band + 2.0).into_iter().filter(|&(x, y)| {
+            ((y as f32 + 0.5) / SCALE - cy).abs() <= 6.0 && ((x as f32 + 0.5) / SCALE - cx).abs() <= 14.0
+        });
+        let (mut worst, mut worst_hue, mut count) = (0u8, 0.0f32, 0);
+        for (x, y) in body {
+            count += 1;
+            let c = pic.pixel(x, y);
+            if dark {
+                let l = lab_u8(c);
+                assert!(l[0] >= track[0] - 0.005, "the dark lens darkens the track: {c:?}");
+                let hue = (l[2].atan2(l[1]) - track[2].atan2(track[1])).abs().to_degrees();
+                worst_hue = worst_hue.max(hue);
+            } else {
+                worst = worst.max((0..3).map(|i| c[i].abs_diff(blue[i])).max().unwrap_or(0));
+            }
+        }
+        eprintln!("dark {dark}: {count} body px; off by {worst} (light), hue by {worst_hue:.2} deg (dark)");
+        assert!(count > 100, "too few body pixels: {count}");
+        assert!(worst <= 2, "the lens body is not the track's blue: off by {worst}");
+        assert!(worst_hue <= 3.0, "the dark lens body shifts the hue by {worst_hue:.2} deg");
+    }
+}
+
+/// The OKLab (a, b) of the backdrop's hue family: every linear-light mix of `a` and `b` (sRGB
+/// u8), each also faded toward grey (the rim's white lift takes chroma away).
+fn hue_family(a: [u8; 3], b: [u8; 3]) -> Vec<[f32; 2]> {
+    let lin = |c: [u8; 3]| c.map(|v| axion_glass::srgb_to_linear(f32::from(v) / 255.0));
+    let (la, lb) = (lin(a), lin(b));
+    let mut out = Vec::new();
+    for i in 0..=100 {
+        let t = i as f32 / 100.0;
+        let mix = [0, 1, 2].map(|k| la[k] + (lb[k] - la[k]) * t);
+        let lab = axion_glass::oklab(mix);
+        for j in 0..=20 {
+            let s = j as f32 / 20.0;
+            out.push([lab[1] * s, lab[2] * s]);
+        }
+    }
+    out
+}
+
+/// Distance in OKLab (a, b) from `p` to the nearest member of `family`.
+fn family_distance(p: [f32; 3], family: &[[f32; 2]]) -> f32 {
+    family.iter().map(|f| (p[1] - f[0]).hypot(p[2] - f[1])).fold(f32::MAX, f32::min)
+}
+
+/// No colour fringes at the rim: every lens pixel (rim included, also where the lens reaches past
+/// the track and around the capsule's ends) stays in the hue family of the backdrop, the mixes of
+/// the window colour and the track blue (the report: pink lines at the lens's corners).
+#[test]
+fn the_lens_rim_has_no_colour_fringes() {
+    let Some(gpu) = gpu() else { return };
+    let mut glass = Glass::new();
+    let blue = rgb_hex(lab::TRACK_BLUE);
+    for dark in [false, true] {
+        let window = rgb_hex(if dark { lab::TRACK_WINDOW_DARK } else { lab::TRACK_WINDOW_LIGHT });
+        let family = hue_family(window, blue);
+        let pic = lab::render(&gpu, &mut glass, &track_case(dark), Style::Liquid).expect("render");
+        let mut worst = (0.0f32, (0, 0));
+        for rect in [lab::LENS_TRACK_MID_PT, lab::LENS_TRACK_END_PT] {
+            for (x, y) in lens_pixels(rect, 1.0) {
+                let off = family_distance(lab_u8(pic.pixel(x, y)), &family);
+                if off > worst.0 {
+                    worst = (off, (x, y));
+                }
+            }
+        }
+        let (off, (x, y)) = worst;
+        eprintln!("dark {dark}: largest hue fringe {off:.4} at {x},{y}: {:?}", pic.pixel(x, y));
+        assert!(off <= 0.02, "a colour fringe at the lens rim: {off:.4} at {x},{y} {:?}", pic.pixel(x, y));
+    }
+}
