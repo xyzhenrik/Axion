@@ -95,7 +95,13 @@ fn material(lab_in: vec3f, crisp: f32, size: f32, tint: vec4f, clear: f32, face:
         let under_l = lab.x;
         lab = vec3f(lab.x, lab.yz * sat);
         lab = mix(lab, floor.xyz, weight);
-        lab.x = mix(lab.x, under_l, globals.blur.w * crisp * weight);
+        // Light glass reveals less (none by default): it reads as one piece up to its rim.
+        let reveal = mix(globals.blur.w, globals.face_edge.x, face);
+        lab.x = mix(lab.x, under_l, reveal * crisp * weight);
+        // Small light glass (the toolbar's capsules) is lifted toward white, lightness only, as
+        // much more as the glass is tinted (the slider): lighter than the grey chrome it lies
+        // on, clear glass stays clear. Large glass (menus, popovers) keeps the colour behind.
+        lab.x += (1.0 - lab.x) * globals.face_edge.z * floor.w * (1.0 - size) * face;
         // Dark glass: any hue left at low lightness reads as brown, so chroma fades out there.
         let keep = mix(globals.shadow_l.w, 1.0, smoothstep(0.3, 0.65, lab.x));
         lab = vec3f(lab.x, lab.yz * mix(keep, 1.0, face));
@@ -134,6 +140,46 @@ fn interior_color(p: vec2f, c: Container, s: Shape) -> vec3f {
     var lab = material(frost_at(p), 0.0, s.corner.z, s.tint, s.misc.x, c.geo.y);
     lab.x += glow_at(p, c) * (1.0 - lab.x);
     return clamp(oklab_to_linear(lab), vec3f(0.0), vec3f(1.0));
+}
+
+// The thumb lens (Variant::Lens): no blur and no material. The sharp backdrop is minified about
+// the member's centre (the content under the lens looks smaller; outside it nothing changes), the
+// rim band bends it further outward through the bevel and splits its channels, and a thin
+// specular rim lights the edge facing the key light.
+fn lens_pixel(p: vec2f, f: Field, d: f32, n: vec2f, contour: f32, lensing: f32, cov: f32, edge_a: f32) -> vec4f {
+    let band = max(min(globals.lens2.x, 0.8 * f.half), 1.0);
+    let t = clamp(-d / band, 0.0, 1.0);
+    let crisp = 1.0 - t * t * (3.0 - 2.0 * t);
+    // Zoom out: the lens shows (1 + minify) times its own size of the backdrop.
+    var q = f.center + (p - f.center) * (1.0 + globals.lens.z * lensing);
+    if t < 1.0 {
+        let eta = globals.lens.x;
+        let reach = globals.lens2.y * band * lensing / sqrt(eta * eta - 1.0);
+        q += n * (reach * refract_offset(bevel_slope(t), eta));
+    }
+    var rgb = sharp_at(q);
+    let disp = globals.lens2.z * crisp * lensing;
+    if disp > 0.01 {
+        rgb = vec3f(sharp_at(q + n * disp).r, rgb.g, sharp_at(q - n * disp).b);
+    }
+    var lab = oklab(rgb);
+    lab.x += globals.lens2.w * lensing * (1.0 - lab.x);
+    if t < 1.0 {
+        let facing = dot(n, globals.light.xy);
+        let lit = 0.35 + 0.65 * pow(max(facing, 0.0), 2.0);
+        let back = 0.35 + 0.3 * pow(max(-facing, 0.0), 2.0);
+        let dir = select(back, lit, facing > 0.0);
+        let rim_w = max(globals.optics2.y, 1.0);
+        let rim = (1.0 - smoothstep(0.35 * rim_w, rim_w, -d)) * dir * mix(1.0, contour, 0.7);
+        let spec = globals.optics2.z * pow(max(facing, 0.0), 3.0) * crisp * crisp * contour;
+        let lift = clamp((globals.lens.w * rim + spec) * lensing, 0.0, 1.0);
+        lab = vec3f(lab.x + (1.0 - lab.x) * lift, lab.yz * (1.0 - min(lift * 2.0, 0.8)));
+    }
+    rgb = clamp(oklab_to_linear(lab), vec3f(0.0), vec3f(1.0));
+    if lensing < 1.0 {
+        rgb = mix(sharp_at(p), rgb, lensing);
+    }
+    return vec4f(rgb * cov, cov + edge_a * (1.0 - cov));
 }
 
 @fragment
@@ -190,6 +236,9 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
     if cov <= 0.0 {
         return vec4f(0.0, 0.0, 0.0, edge_a);
     }
+    if f.lens > 0.5 {
+        return lens_pixel(p, f, d, n, contour, lensing, cov, edge_a);
+    }
 
     // Refraction: the edge band bends the backdrop beyond the edge into the rim (spec §1.2: the
     // wallpaper is lensed into the rim band); the centre stays calm. The band bends the *blurred*
@@ -235,7 +284,7 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
         // A crisp line about `rim_w` wide: flat across its width, then a quick falloff.
         let rim = (1.0 - smoothstep(0.35 * rim_w, rim_w, -d)) * dir * mix(1.0, contour, 0.7);
         let rim_lift = mix(globals.face_misc.w, globals.face_misc.z, face) * rim;
-        let spec = globals.optics2.z * pow(max(facing, 0.0), 3.0) * crisp * crisp * contour;
+        let spec = mix(globals.optics2.z, globals.face_edge.y, face) * pow(max(facing, 0.0), 3.0) * crisp * crisp * contour;
         let lift = clamp(rim_lift + spec, 0.0, 1.0);
         lab = vec3f(lab.x + (1.0 - lab.x) * lift, lab.yz * (1.0 - min(lift * 2.0, 0.8)));
     }

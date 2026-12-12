@@ -5,13 +5,17 @@
 //! ui.switch("dark", &mut dark).control_size(ControlSize::Mini).on_change(Msg::Theme);
 //! ```
 //!
-//! The track is a capsule: `quaternaryLabel` off, the accent on (grey in an inactive window),
-//! cross-faded with a smoothstep of the knob position. The knob is a white horizontal capsule.
-//! Pressed, it turns into glass (clear in Dark mode) and swells (`controls.switch.press_scale_x/_y`,
-//! `motion.knob_lift`), showing the track refracted through it; dragging moves it with the
-//! pointer at that fixed size (the glass never stretches with speed). On release it settles with
-//! `motion.toggle`. A click, Space or Enter toggles; Left and Right turn it off and on. Flat
-//! mode keeps the white knob (it still swells); Reduce Motion turns only the material.
+//! iOS 26 proportions (`controls.switch.*`). The track is a capsule: `quaternaryLabel` off, the
+//! accent on (grey in an inactive window), cross-faded with a smoothstep of the knob position.
+//! The knob is a solid white horizontal capsule. Pressed and held, or dragged, it grows
+//! (`controls.switch.press_scale_x/_y`, `motion.knob_lift`) and turns into the clear thumb lens
+//! (`axion_glass::Variant::Lens`: no blur; the track under it looks a little smaller and bends
+//! at its rim); dragging moves it with the pointer at that fixed size (it never stretches with
+//! speed). A released drag flips the switch once the knob is at least half way
+//! (`controls.switch.drag_tracking`) across, else it springs back; then it settles with
+//! `motion.toggle` and turns solid again. A click, Space or Enter toggles; Left and Right turn
+//! it off and on. Flat mode keeps the solid knob (it still grows); Reduce Motion changes only
+//! the material; Reduce Transparency uses frosted glass instead of the clear lens.
 
 use axion_anim::MotionToken;
 use axion_config::{Chord, Key, Shadow, SwitchSize};
@@ -99,9 +103,7 @@ impl<M> Widget<M> for Switch<'_, M> {
             state.slots[DRAGGING] = 1.0;
         }
         if state.slots[DRAGGING] > 0.0 && (events.released || !held) {
-            // Past `drag_tracking` of the way towards the other side flips it.
-            let pos = state.value.value();
-            on = if on { pos > 1.0 - tokens.drag_tracking } else { pos >= tokens.drag_tracking };
+            on = released_on(on, state.value.value(), tokens.drag_tracking);
             state.slots[DRAGGING] = 0.0;
         }
         let dragging = state.slots[DRAGGING] > 0.0;
@@ -169,6 +171,13 @@ impl<M> Widget<M> for Switch<'_, M> {
     }
 }
 
+/// Where a released drag leaves a switch that was `on`, with the knob at `pos` (0 = off end,
+/// 1 = on end): it flips once the knob has come `flip` (a share of the travel) or more of the
+/// way from the side it started on, else it springs back.
+pub(crate) fn released_on(on: bool, pos: f32, flip: f32) -> bool {
+    if on { pos > 1.0 - flip } else { pos >= flip }
+}
+
 // Slots of the switch's and the slider's widget state.
 /// The knob position when the press began.
 pub(crate) const DRAG_FROM: usize = 0;
@@ -207,7 +216,8 @@ pub(crate) fn knob_level<M>(ui: &Ui<M>, node: NodeId) -> Option<u8> {
     (above < MAX_GLASS_LEVEL).then_some(above + 1)
 }
 
-/// A knob: a white capsule with its shadows, which turns into glass by `lift`.
+/// A knob: a solid white capsule with its shadows, which turns into the clear thumb lens by
+/// `lift` (frosted glass under Reduce Transparency).
 pub(crate) struct Knob {
     /// Left edge inside the parent (absolute position), plus a margin (pt).
     pub left: LengthPercentageAuto,
@@ -215,7 +225,7 @@ pub(crate) struct Knob {
     pub top: f32,
     pub size: [f32; 2],
     pub corner: Corner,
-    /// 0 = white knob, 1 = glass (may overshoot).
+    /// 0 = solid knob, 1 = the clear lens (may overshoot).
     pub lift: f32,
     /// Black over the white knob (pressed in Flat mode).
     pub darken: f32,
@@ -223,10 +233,10 @@ pub(crate) struct Knob {
 }
 
 impl Knob {
-    /// Adds the knob (key `knob`) and, while lifted, its glass (key `knob-glass`) under `parent`.
+    /// Adds the knob (key `knob`) and, while lifted, its lens (key `knob-glass`) under `parent`.
     pub fn build<M>(self, ui: &mut Ui<M>, parent: NodeId) {
         let level = knob_level(ui, parent).filter(|_| ui.theme().liquid());
-        let dark = ui.theme().theme.scheme == axion_config::Scheme::Dark;
+        let frosted = ui.theme().theme.reduce_transparency;
         let glass = level.map_or(0.0, |_| self.lift.clamp(0.0, 1.0));
         // Opaque, so the track never shows through (the dark knob is white at 85 %): the knob
         // colour over the window background.
@@ -250,9 +260,9 @@ impl Knob {
             {
                 let lens = self.place(ui, &"knob-glass");
                 let mut spec = GlassSpec::new(level);
-                // Clear glass shows the track through it; over a light window its dimming
-                // greys the knob, so light windows use the regular material.
-                spec.variant = if dark { axion_glass::Variant::Clear } else { axion_glass::Variant::Regular };
+                // The lens is clear and sharp; Reduce Transparency asks for frosted glass.
+                spec.variant =
+                    if frosted { axion_glass::Variant::Regular } else { axion_glass::Variant::Lens };
                 let n = ui.node_mut(lens);
                 n.glass = Some(spec);
                 n.opacity = glass;

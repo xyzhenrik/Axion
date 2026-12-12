@@ -64,15 +64,22 @@ tokens! {
         style: GlassStyle = GlassStyle::Liquid,
         /// The one user-facing glass control, from clear (0) to tinted (1).
         amount: f32 = 0.5,
-        /// Saturation the blurred backdrop is reduced to before tinting (no warm cast).
-        backdrop_saturation_light: f32 = 0.4,
+        /// Saturation the blurred backdrop is reduced to before tinting (no warm cast). Light
+        /// glass keeps more of the colour behind it (a red wallpaper shows red, never brown).
+        backdrop_saturation_light: f32 = 0.55,
         backdrop_saturation_dark: f32 = 0.35,
         /// Share of its chroma dark glass keeps at low lightness (any hue there reads as brown).
         dark_low_chroma: f32 = 0.4,
-        /// Neutral grey the backdrop is mixed towards.
-        floor_light: Color = Color::rgb(0xF6F6F8),
+        /// Neutral grey the backdrop is mixed towards. Light glass's is nearly white, so it stays
+        /// clearly lighter than the light-grey chrome it lies on (`theme.light.toolbar_background`).
+        floor_light: Color = Color::rgb(0xFCFCFD),
         floor_dark: Color = Color::rgb(0x1E1E20),
-        floor_weight_light: [f32; 3] = [0.35, 0.65, 0.92],
+        floor_weight_light: [f32; 3] = [0.30, 0.58, 0.90],
+        /// Small light glass (toolbar capsules) is then lifted this share (times its floor
+        /// weight, so the slider's clear end stays clear) of the way to white, its lightness only
+        /// (the colour behind keeps its share): it stays clearly lighter than the grey chrome.
+        /// Large glass is not lifted.
+        lift_light: f32 = 0.4,
         floor_weight_dark: [f32; 3] = [0.30, 0.55, 0.88],
         /// Large glass (menus, sidebars) is more opaque: share of the remaining way to the floor.
         large_opacity: f32 = 0.4,
@@ -91,8 +98,10 @@ tokens! {
         /// Width of the refracting edge band of large panes and of small controls.
         band_large: f32 = 7.0,
         band_small: f32 = 4.0,
-        /// How much of the backdrop's lightness (never its hue) shows in the edge band.
+        /// How much of the backdrop's lightness (never its hue) shows in the edge band of dark
+        /// glass, and of light glass (0: light glass is one piece up to its rim, no band).
         band_reveal: f32 = 0.2,
+        band_reveal_light: f32 = 0.0,
         /// Share of the sharp backdrop in the edge band (0 = all frosted).
         edge_clarity: f32 = 0.0,
         /// Displacement at the outer edge as a share of the band width.
@@ -109,8 +118,10 @@ tokens! {
         /// Lightness the lit rim adds, on light and on dark glass.
         rim_light: f32 = 0.35,
         rim_dark: f32 = 0.22,
-        /// Broad highlight on the lit side of the edge band.
+        /// Broad highlight on the lit side of the edge band, on dark and on light glass (light
+        /// glass: barely, or the band reads as a lighter ring).
         specular: f32 = 0.06,
+        specular_light: f32 = 0.0,
         /// Direction of the fixed key light (degrees).
         light_angle: f32 = -50.0,
         /// The dark outer hairline outside the rim.
@@ -129,6 +140,19 @@ tokens! {
         /// turns light again.
         flip_dark_below: f32 = 0.45,
         flip_light_above: f32 = 0.6,
+        /// The lens a pressed or dragged thumb turns into (switch and slider knobs, a segmented
+        /// control's selection): clear, never blurred. How much smaller the content under it
+        /// looks (0.15 = it shows 15 % more of what lies behind it; 0 = none).
+        lens_minify: f32 = 0.15,
+        /// Width of the lens's refracting rim.
+        lens_band: f32 = 6.0,
+        /// Displacement at the lens's outer edge as a share of `lens_band`.
+        lens_refraction: f32 = 0.8,
+        /// Colour split at the lens's rim (px); 0 is off.
+        lens_dispersion: f32 = 1.0,
+        /// Lightness of the lens's specular rim, and the slight brightening of its body.
+        lens_rim: f32 = 0.45,
+        lens_lift: f32 = 0.03,
     }
 }
 
@@ -212,6 +236,9 @@ tokens! {
         sheet_dim: f32 = 0.20,
         overview: SpringToken = SpringToken::new(0.45, 0.05),
         layout: SpringToken = SpringToken::new(0.5, 0.0),
+        /// Items making room for a dragged one and settling after the drop (tabs): fast, no
+        /// overshoot.
+        reorder: SpringToken = SpringToken::new(0.28, 0.0),
         tooltip: TooltipTiming = TooltipTiming::default(),
         bounce_click: SpringToken = SpringToken::new(0.30, 0.35),
         bounce_click_scale: f32 = 1.04,
@@ -269,9 +296,17 @@ tokens! {
     /// The hover effect of GLASS controls: a soft light under the pointer that follows it while
     /// it moves over the glass (the glass lights up around the pointer). Flat controls (and
     /// everything in Flat mode) use `controls.hover_fill` instead. Pressing changes nothing.
+    ///
+    /// Only small, button-like glass shines (toolbar buttons, capsules, group cells, icon
+    /// buttons): glass wider than `max_width` and fields marked `.no_shine()` (the address and
+    /// search fields, the tab bar's pill) keep their plain rim on hover.
     HoverShine {
-        /// Lightness lift of glass at the pointer.
-        opacity: f32 = 0.25,
+        /// Lightness lift of glass at the pointer, on light and on dark glass (dark glass shines
+        /// less: a bright spot on it reads as a hole).
+        opacity_light: f32 = 0.18,
+        opacity_dark: f32 = 0.12,
+        /// Glass wider than this (pt) never shines.
+        max_width: f32 = 180.0,
         /// Reach of the glass shine as a multiple of the lit shape's shorter half side.
         reach: f32 = 1.6,
         /// Fading in when the pointer enters, out when it leaves (s).
@@ -402,15 +437,17 @@ impl SwitchSize {
 }
 
 tokens! {
-    /// Switches.
+    /// Switches, in iOS 26 proportions (track about 63 × 28 to 30, a wide capsule knob).
     Switch {
-        mini: SwitchSize = SwitchSize::new(36.6, 16.0, 21.7, 13.0),
-        regular: SwitchSize = SwitchSize::new(54.0, 24.0, 32.6, 20.2),
-        large: SwitchSize = SwitchSize::new(64.0, 28.0, 38.0, 24.0),
-        /// Swell of the glass knob while pressed.
-        press_scale_x: f32 = 1.18,
-        press_scale_y: f32 = 1.12,
-        drag_tracking: f32 = 0.4,
+        mini: SwitchSize = SwitchSize::new(44.0, 20.0, 26.4, 17.0),
+        regular: SwitchSize = SwitchSize::new(63.0, 30.0, 38.0, 26.0),
+        large: SwitchSize = SwitchSize::new(72.0, 34.0, 43.5, 30.0),
+        /// Growth of the knob while pressed or dragged (it turns into the clear lens).
+        press_scale_x: f32 = 1.2,
+        press_scale_y: f32 = 1.2,
+        /// Share of the knob's travel a released drag must reach to flip the switch (from either
+        /// side); short of it the knob springs back.
+        drag_tracking: f32 = 0.5,
         disabled_opacity: f32 = 0.5,
         contact_shadow: Shadow = Shadow::new(1.0, 2.0, 0.10),
         ambient_shadow: Shadow = Shadow::new(3.0, 12.0, 0.10),
@@ -418,15 +455,16 @@ tokens! {
 }
 
 tokens! {
-    /// Sliders.
+    /// Sliders, in iOS 26 proportions (a thick track and a large capsule knob).
     Slider {
-        track_height: f32 = 8.0,
-        knob_width: f32 = 24.0,
-        knob_height: f32 = 16.0,
-        knob_radius: f32 = 8.0,
-        knob_shadow: Shadow = Shadow::new(0.0, 2.0, 0.24),
+        track_height: f32 = 10.0,
+        knob_width: f32 = 40.0,
+        knob_height: f32 = 28.0,
+        knob_radius: f32 = 14.0,
+        knob_shadow: Shadow = Shadow::new(2.5, 6.0, 0.16),
         press_darken: f32 = 0.08,
-        press_scale: f32 = 1.15,
+        /// Growth of the knob while pressed or dragged (it turns into the clear lens).
+        press_scale: f32 = 1.2,
         /// Diameter of a tick as a share of the track height.
         tick_share: f32 = 0.25,
         /// An arrow key moves a slider without a step or ticks by this share of its range.
@@ -486,12 +524,14 @@ tokens! {
 tokens! {
     /// Segmented controls.
     Segmented {
-        radius: f32 = 6.0,
+        /// Height of a segmented control in forms (the toolbar look uses `layout.capsule_height`).
+        height: f32 = 32.0,
+        radius: f32 = 8.0,
         /// Gap between the track and the selection.
         inset: f32 = 2.0,
         font_size: f32 = 13.0,
-        /// Swell of the lens while dragged.
-        drag_scale: f32 = 1.08,
+        /// Growth of the selection while it is pressed or dragged (it turns into the clear lens).
+        drag_scale: f32 = 1.15,
     }
 }
 
@@ -666,28 +706,40 @@ tokens! {
 }
 
 tokens! {
-    /// Grouped forms (spec §5.1): System Settings' content panes.
+    /// Grouped forms: iOS-style inset grouped lists (Settings' panes, print, Passwords).
     Form {
         /// Between the pane's edges and the boxes.
         margin: f32 = 20.0,
         /// Between two boxes.
-        section_gap: f32 = 10.0,
-        /// Extra space above a section header after a box, and between the header and its box.
-        header_top: f32 = 10.0,
-        header_gap: f32 = 6.0,
-        box_radius: f32 = 10.0,
-        row_height: f32 = 37.0,
-        row_padding_x: f32 = 10.0,
-        /// Above and below the content of tall rows (pictures, subtitles).
-        row_padding_y: f32 = 8.0,
+        section_gap: f32 = 24.0,
+        /// Extra space above a section caption after a box, and between the caption and its box.
+        header_top: f32 = 8.0,
+        header_gap: f32 = 8.0,
+        box_radius: f32 = 24.0,
+        /// The least height of a row (fits the iOS-size switch with room above and below).
+        row_height: f32 = 54.0,
+        row_padding_x: f32 = 20.0,
+        /// Above and below the content of tall rows (pictures, subtitles), and the least room
+        /// above and below any row's content (a tall custom control).
+        row_padding_y: f32 = 14.0,
+        min_padding_y: f32 = 8.0,
         /// Between a row's title and its subtitle, and between its controls.
         label_gap: f32 = 2.0,
-        control_gap: f32 = 8.0,
+        control_gap: f32 = 10.0,
         separator_width: f32 = 0.5,
         /// The separators between rows stop this far from the box's sides.
-        separator_inset: f32 = 10.0,
+        separator_inset: f32 = 20.0,
         /// The footnote under a box.
-        note_gap: f32 = 6.0,
+        note_gap: f32 = 8.0,
+        /// The chevron at the end of rows that open a sub-page or a menu.
+        chevron_size: f32 = 13.0,
+        /// Compact forms (sheets, print, Passwords: macOS-sized, 13 pt text): their rows,
+        /// box corners, padding (sides, tall rows) and the gap between boxes.
+        compact_row_height: f32 = 37.0,
+        compact_box_radius: f32 = 10.0,
+        compact_padding_x: f32 = 10.0,
+        compact_padding_y: f32 = 8.0,
+        compact_section_gap: f32 = 10.0,
     }
 }
 
@@ -948,16 +1000,21 @@ tokens! {
     /// Picture pickers and accent dots (spec §5.2).
     Picker {
         /// Appearance-style cards.
-        regular: PictureCard = PictureCard::new(68.0, 45.0, 6.5, 3.0),
+        regular: PictureCard = PictureCard::new(104.0, 70.0, 10.0, 3.0),
         /// Tab-layout-style cards.
-        large: PictureCard = PictureCard::new(70.0, 48.0, 7.0, 2.0),
+        large: PictureCard = PictureCard::new(124.0, 82.0, 12.0, 3.0),
         /// Between a card and its selection ring.
         ring_gap: f32 = 1.0,
         /// The outline of cards that are not selected.
         hairline_width: f32 = 1.0,
-        card_gap: f32 = 15.0,
+        card_gap: f32 = 40.0,
         /// Between a card and its label.
-        label_gap: f32 = 6.0,
+        label_gap: f32 = 8.0,
+        /// The round choice mark under a card's label (iOS: an empty ring, or the accent with a
+        /// check), its ring's width and its distance to the label.
+        radio_size: f32 = 22.0,
+        radio_ring_width: f32 = 1.5,
+        radio_gap: f32 = 6.0,
         dot_size: f32 = 24.0,
         dot_pitch: f32 = 36.0,
         dot_ring_width: f32 = 2.0,
@@ -980,10 +1037,18 @@ tokens! {
     /// row's tabs. Widths are in `[layout]`.
     TabBar {
         /// Separate: the strip's height under the toolbar, a tab cell's height in it and the
-        /// strip's inset from the window's sides. The strip has no track: it is the plain window.
+        /// strip's inset from the window's sides.
         strip_height: f32 = 42.0,
         tab_height: f32 = 34.0,
         inset_x: f32 = 9.0,
+        /// Separate: the strip is its own bar (Safari): a shade laid over the window colour
+        /// edge to edge (straight sRGB with alpha; light and dark scheme) and a hairline at its
+        /// top and bottom edges (`bar_border_width` pt).
+        bar_fill_light: [f32; 4] = [0.0, 0.0, 0.0, 0.05],
+        bar_fill_dark: [f32; 4] = [0.0, 0.0, 0.0, 0.22],
+        bar_border_light: [f32; 4] = [0.0, 0.0, 0.0, 0.10],
+        bar_border_dark: [f32; 4] = [0.0, 0.0, 0.0, 0.55],
+        bar_border_width: f32 = 0.5,
         /// The selected tab's glass pill: its inset from its cell's edges.
         pill_inset: f32 = 3.0,
         /// Compact: the gap between tabs (cells are `layout.capsule_height` tall).
@@ -1005,6 +1070,10 @@ tokens! {
         group_marker_share: f32 = 0.6,
         /// Scrolling the overflowing strip with a vertical wheel: pt per wheel pt.
         wheel_factor: f32 = 1.0,
+        /// Dragging a tab: its landing place moves past a neighbour once the dragged tab's
+        /// leading edge is this far (pt) beyond the neighbour's midpoint, and back only as far
+        /// before it (no flicker at the midpoint).
+        drag_hysteresis: f32 = 6.0,
     }
 }
 
@@ -1085,6 +1154,13 @@ tokens! {
         sidebar_width: f32 = 232.0,
         /// The row of the window buttons and the pane's title bar.
         toolbar_height: f32 = 52.0,
+        /// The round glass close button (X) in the top left corner of Settings and Passwords:
+        /// its diameter, and its distance from the panel's left edge. Its centre lies on the
+        /// header's centre line (`toolbar_height / 2` down), so with `x_inset + x_size / 2 =
+        /// toolbar_height / 2` it is as far from the left edge as from the top, and with that
+        /// equal to `radius` it sits concentric with the panel's rounded corner.
+        x_size: f32 = 30.0,
+        x_inset: f32 = 11.0,
         /// The sidebar's search field: its room at the sides and below.
         search_inset: f32 = 10.0,
         search_gap: f32 = 6.0,
@@ -1097,6 +1173,11 @@ tokens! {
         header_icon_radius: f32 = 13.0,
         header_gap: f32 = 14.0,
         header_bottom: f32 = 6.0,
+        /// The pane's header strip over the scrolled content: its fill's opacity and the soft
+        /// fade under it (height, in that many steps).
+        header_opacity: f32 = 0.96,
+        header_fade: f32 = 12.0,
+        header_fade_steps: u32 = 6,
         /// Search results shown at most (labelled settings and config keys).
         max_results: u32 = 40,
         /// Width of the value column of a config-only row.
@@ -1123,6 +1204,12 @@ tokens! {
         glass_preview_height: f32 = 108.0,
         glass_preview_radius: f32 = 10.0,
         glass_preview_inset: f32 = 12.0,
+        /// Toolbar: the preview's room around the buttons, the address field's width in it,
+        /// the width of a column of the "Add Item" popover and the room between its columns.
+        toolbar_preview_inset: f32 = 10.0,
+        toolbar_preview_field: f32 = 170.0,
+        toolbar_add_column: f32 = 230.0,
+        toolbar_add_gap: f32 = 12.0,
     }
 }
 

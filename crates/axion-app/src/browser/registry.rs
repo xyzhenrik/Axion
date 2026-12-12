@@ -77,8 +77,7 @@ impl Browser {
                 .is_some_and(|s| s.downloads(1).is_ok_and(|d| !d.is_empty())),
             has_password: self.passwords.has_password(),
             playlist_ok: self.store.is_some() && self.tabs.active().is_some_and(|t| !t.private),
-            hidden_buttons: self.config.layout.hidden_toolbar_buttons.clone(),
-            home_hidden: !self.config.layout.home_button,
+            toolbar_customised: self.config.toolbar != axion_config::Toolbar::default(),
             playback_speeds: self.config.media.playback_speeds.clone(),
             ..Facts::default()
         };
@@ -402,23 +401,15 @@ impl Browser {
             (Some(ToolbarButton::Extensions), Verb::Open) => self.toggle_extensions_popover(),
             (Some(ToolbarButton::Share), Verb::CopyLink) => self.copy_link(),
             (Some(button), Verb::HideButton) => {
-                match button.config_name() {
-                    Some(name) => {
-                        let hidden = &mut self.config.layout.hidden_toolbar_buttons;
-                        if !hidden.iter().any(|b| b == name) {
-                            hidden.push(name.to_owned());
-                        }
-                    }
-                    None => self.config.layout.home_button = false,
-                }
+                self.config.toolbar.remove_item(button);
                 self.settings_outcome(Outcome::Changed);
             }
-            (_, Verb::ShowHiddenButtons) => {
-                self.config.layout.hidden_toolbar_buttons.clear();
-                self.config.layout.home_button = true;
+            (_, Verb::ResetToolbar) => {
+                self.config.toolbar = axion_config::Toolbar::default();
                 self.settings_outcome(Outcome::Changed);
             }
-            (_, Verb::CustomiseToolbar) => self.open_settings_page(Category::Appearance),
+            (_, Verb::OpenSettings) => self.run(Action::OpenSettings),
+            (_, Verb::CustomiseToolbar) => self.open_settings_page(Category::Toolbar),
             _ => {}
         }
     }

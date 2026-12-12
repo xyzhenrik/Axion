@@ -78,6 +78,8 @@ impl Browser {
         }
         if let Some(g) = set.and_then(|id| self.tabs.group_mut(id)) {
             g.collapsed = false;
+        } else if set.is_none() {
+            self.tabs.ungrouped_collapsed = false;
         }
         if self.tabs.current_set() != set {
             if let Some(index) = view.and_then(|v| self.tabs.set_tabs(set).iter().position(|t| t.view == v)) {

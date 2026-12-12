@@ -26,7 +26,9 @@ pub fn glass_tokens(glass: &axion_config::Glass, shine: &axion_config::HoverShin
         floor_weight_light: glass.floor_weight_light,
         floor_weight_dark: glass.floor_weight_dark,
         large_opacity: glass.large_opacity,
+        lift_light: glass.lift_light,
         band_reveal: glass.band_reveal,
+        band_reveal_light: glass.band_reveal_light,
         backdrop_saturation_light: glass.backdrop_saturation_light,
         backdrop_saturation_dark: glass.backdrop_saturation_dark,
         dark_low_chroma: glass.dark_low_chroma,
@@ -46,6 +48,7 @@ pub fn glass_tokens(glass: &axion_config::Glass, shine: &axion_config::HoverShin
         rim_dark: glass.rim_dark,
         rim_width: glass.rim_width,
         specular: glass.specular,
+        specular_light: glass.specular_light,
         key_light_deg: glass.light_angle,
         dark_edge_light: glass.edge_opacity_light,
         dark_edge_dark: glass.edge_opacity_dark,
@@ -54,14 +57,21 @@ pub fn glass_tokens(glass: &axion_config::Glass, shine: &axion_config::HoverShin
         shadow_large: shadow(glass.shadow_large),
         shadow_busy_gain: glass.shadow_busy_gain,
         large_size: glass.large_size,
-        // The renderer's press glow is the hover shine: the kit sets it on hovered glass.
-        press_glow: shine.opacity,
+        // The renderer's press glow is the hover shine: the kit sets it on hovered glass. The
+        // light scheme's lift; `glass_params` puts in the dark one in Dark mode.
+        press_glow: shine.opacity_light,
         press_reach: shine.reach,
         border_width: glass.contrast_border_width,
         reduce_transparency_blur: glass.reduce_transparency_blur_scale,
         flip_dark_below: glass.flip_dark_below,
         flip_light_above: glass.flip_light_above,
         corner_smoothing: glass.corner_smoothing,
+        lens_minify: glass.lens_minify,
+        lens_band: glass.lens_band,
+        lens_refraction: glass.lens_refraction,
+        lens_dispersion: glass.lens_dispersion,
+        lens_rim: glass.lens_rim,
+        lens_lift: glass.lens_lift,
     }
 }
 
@@ -75,7 +85,11 @@ pub fn glass_params(theme: &KitTheme, scale: f32) -> GlassParams {
         increase_contrast: t.increase_contrast,
         show_borders: t.border.is_some() && !t.increase_contrast,
     };
-    GlassParams::resolve(&tokens, appearance, t.glass.amount, access, scale)
+    let mut params = GlassParams::resolve(&tokens, appearance, t.glass.amount, access, scale);
+    if appearance == Appearance::Dark {
+        params.press_glow = t.controls.hover_shine.opacity_dark;
+    }
+    params
 }
 
 #[cfg(test)]
@@ -125,5 +139,10 @@ mod tests {
         assert_eq!(p.appearance, Appearance::Dark);
         assert_eq!(p.scale, 2.0);
         assert!(p.border > 0.0);
+        let shine = &config.controls.hover_shine;
+        assert_eq!(p.press_glow, shine.opacity_dark);
+        let light = glass_params(&KitTheme::from_config(&config, Scheme::Light), 1.0);
+        assert_eq!(light.press_glow, shine.opacity_light);
+        assert!(shine.opacity_dark < shine.opacity_light, "dark glass shines less");
     }
 }

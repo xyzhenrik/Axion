@@ -19,7 +19,7 @@ use axion_net::{
 
 use super::advanced::NETWORK;
 use super::performance::valid_template;
-use super::schema::{Bind, Ctx, Section, bind, custom, popup, section, switch, text};
+use super::schema::{Bind, Ctx, Section, bind, custom, popup, row_link, section, switch, text};
 use super::{Msg, Outcome, SettingsData};
 
 /// Connections and site rules the page lists.
@@ -87,9 +87,7 @@ pub fn sections() -> Vec<Section> {
                 custom("network.private_connection", tr_mark("Private tabs"), private_route).words("route"),
             ],
         )
-        .note(tr_mark(
-            "Sites with a rule below use their own route in every tab. Everything else follows these.",
-        ))
+        .note(tr_mark("Sites with a rule below use their own route in every tab."))
         .page(NETWORK),
         section(
             "site-rules",
@@ -111,7 +109,6 @@ pub fn sections() -> Vec<Section> {
                         (DnsMode::Custom, tr_mark("A Provider")),
                     ],
                 )
-                .help(tr_mark("Encrypts the lookup of site names so your network can't read it."))
                 .words("doh dns over https"),
                 popup(tr_mark("Provider"), DNS_PROVIDER, dns_options())
                     .when(|c, _| c.preferences.secure_dns.mode == DnsMode::Custom),
@@ -125,16 +122,14 @@ pub fn sections() -> Vec<Section> {
             "network-privacy",
             tr_mark("Privacy"),
             vec![
-                switch(tr_mark("Kill switch"), bind!(network.kill_switch)).help(tr_mark(
-                    "If a connection goes down, its requests are blocked, never sent directly.",
-                )),
-                switch(tr_mark("Leak protection"), bind!(network.leak_protection)).help(tr_mark(
-                    "Keeps WebRTC from using your real address and stops Chromium's background services.",
-                )),
+                switch(tr_mark("Kill switch"), bind!(network.kill_switch)),
+                switch(tr_mark("Leak protection"), bind!(network.leak_protection)),
                 switch(tr_mark("Connect when Axion starts"), bind!(network.connect_at_start)),
             ],
         )
-        .note(tr_mark("Addresses on this computer (localhost, 192.168.x.x) never go through a connection."))
+        .note(tr_mark(
+            "Kill switch blocks requests while a connection is down. Leak protection keeps WebRTC from showing your address.",
+        ))
         .page(NETWORK),
         section(
             "network-advanced",
@@ -149,7 +144,6 @@ pub fn sections() -> Vec<Section> {
                 switch(tr_mark("Resolve names only through the connection"), bind!(network.strict_dns))
                     .words("dns strict"),
                 switch(tr_mark("Turn off QUIC while routed"), bind!(network.disable_quic_when_routed))
-                    .help(tr_mark("Applies after restarting Axion."))
                     .words("http3 udp"),
             ],
         )
@@ -159,8 +153,7 @@ pub fn sections() -> Vec<Section> {
             "",
             vec![
                 text(tr_mark("Address that shows your IP"), bind!(network.check_ip_url))
-                    .placeholder("https://")
-                    .help(tr_mark("Axion never contacts it by itself. Enter a service you trust.")),
+                    .placeholder("https://"),
                 custom("check-ip-button", tr_mark("Open it in a tab, through this tab's route"), check_ip)
                     .when(|c, _| !c.network.check_ip_url.trim().is_empty()),
             ],
@@ -285,8 +278,8 @@ fn connections(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
             })
             .grow(1.0)
             .shrink(1.0);
-            toggle = ui.button("toggle").label(if up { tr("Disconnect") } else { tr("Connect") }).clicked();
-            edit = ui.button("edit").label(tr("Edit…")).clicked();
+            toggle = row_link(ui, "toggle", if up { tr("Disconnect") } else { tr("Connect") });
+            edit = row_link(ui, "edit", tr("Edit…"));
             let title = if remove_now { tr("Click Again to Remove") } else { tr("Remove") };
             let mut b = ui.button("remove").label(title);
             if remove_now {
@@ -738,7 +731,7 @@ fn site_rules(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
         let mut i = *before;
         ui.form_row(("rule", n), host, |ui| {
             ui.popup("route", &mut i, &labels);
-            if ui.button("remove").label(tr("Remove")).clicked() {
+            if row_link(ui, "remove", tr("Remove")) {
                 remove = Some(n);
             }
         });
@@ -772,7 +765,7 @@ fn site_rules(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
             .width(field_width)
             .on_submit(Msg::Submit(field::RULE_HOST));
         ui.popup("route", &mut new_target, &labels);
-        add = ui.button("add").label(tr("Add")).clicked();
+        add = row_link(ui, "add", tr("Add"));
     });
     ctx.drafts.insert(field::RULE_TARGET, new_target.to_string());
     if add || ctx.submitted == Some(field::RULE_HOST) {
@@ -849,7 +842,9 @@ fn dns_address(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
 }
 
 fn check_ip(ui: &mut Ui<Msg>, _ctx: &mut Ctx<'_>) {
-    ui.button("check").label(tr("Check My IP")).on_click(Msg::Run(Outcome::Network(NetRequest::CheckIp)));
+    ui.link("check", tr("Check My IP"))
+        .text_role(TextRole::Title2)
+        .on_click(Msg::Run(Outcome::Network(NetRequest::CheckIp)));
 }
 
 // ---- Helpers ----

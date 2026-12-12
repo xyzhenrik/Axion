@@ -57,6 +57,9 @@ pub struct ToolbarButton {
     ink: Option<crate::node::Ink>,
     /// A thin progress line under the glyph (0-1).
     progress: Option<f32>,
+    /// A round button of this diameter instead of the toolbar's capsule height (the glyph
+    /// scales with it).
+    diameter: Option<f32>,
 }
 
 impl<M> Ui<M> {
@@ -106,6 +109,13 @@ impl<M> Builder<'_, M, ToolbarButton> {
     pub fn label(mut self, text: &str) -> Self {
         let text = self.ui().push_text(text);
         self.widget_mut().label = Some(text);
+        self
+    }
+
+    /// A round glyph button of `diameter` pt instead of the toolbar size; the glyph scales
+    /// with it (the close button of a panel's corner).
+    pub fn diameter(mut self, diameter: f32) -> Self {
+        self.widget_mut().diameter = Some(diameter);
         self
     }
 
@@ -172,8 +182,12 @@ impl<M> Widget<M> for GlassGroup {
 impl<M> Widget<M> for ToolbarButton {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
         let layout = &ui.theme().layout;
-        let (height, cell) = (layout.capsule_height, layout.toolbar_cell_width);
-        let glyph = ui.theme().theme.controls.toolbar.glyph_size;
+        let (mut height, mut cell) = (layout.capsule_height, layout.toolbar_cell_width);
+        let mut glyph = ui.theme().theme.controls.toolbar.glyph_size;
+        if let Some(d) = self.diameter.filter(|d| *d > 0.0) {
+            glyph *= d / height;
+            (height, cell) = (d, d);
+        }
         // Text starts where a glyph would: the glyph's margin in its cell.
         let margin = 0.5 * (cell - glyph);
         let parent = ui.node(node).parent;

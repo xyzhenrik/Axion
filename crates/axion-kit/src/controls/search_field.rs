@@ -48,6 +48,8 @@ impl<M> Ui<M> {
         n.sense |= Sense::TEXT | Sense::DRAG;
         n.role = Role::TextInput;
         n.corner = Corner::Capsule;
+        // A field: its glass keeps the plain rim on hover, no shine.
+        n.no_shine = true;
         let widget = SearchField {
             text,
             placeholder: None,

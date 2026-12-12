@@ -75,6 +75,8 @@ pub struct Events {
     pub middle_click: Option<[f32; 2]>,
     /// Esc on the topmost dismissable layer.
     pub dismissed: bool,
+    /// The dismissal came from a press outside the layer, not from Esc.
+    pub dismissed_by_press: bool,
     pub drag: Option<Drag>,
     pub scroll: [f32; 2],
     /// A touchpad scroll gesture ended.
@@ -319,7 +321,9 @@ impl InputState {
         if let Some(&(layer, true)) = self.layers.last()
             && target.is_none_or(|i| self.hits[i].scope != layer)
         {
-            self.events_mut(layer).dismissed = true;
+            let events = self.events_mut(layer);
+            events.dismissed = true;
+            events.dismissed_by_press = true;
             return;
         }
         // A press that does not land on the focused widget (or something inside it, such as a

@@ -10,7 +10,7 @@ use axion_kit::controls::picker::{Hue, Picture, PictureSize};
 use axion_kit::{Icon, Ui};
 use axion_ui::taffy::{Dimension, FlexWrap};
 
-use super::schema::{Ctx, Pane, PaneId, bind, custom, popup, section, slider, switch};
+use super::schema::{Ctx, Pane, PaneId, bind, custom, popup, row_link, section, slider, switch};
 use super::{ImageSink, Msg, Outcome, SettingsData};
 
 pub fn pane() -> Pane {
@@ -19,7 +19,6 @@ pub fn pane() -> Pane {
         tr_mark("Start Page"),
         Icon::Home,
         Hue::Orange,
-        tr_mark("What the start page shows and its background."),
         vec![
             section(
                 "sections",
@@ -27,10 +26,8 @@ pub fn pane() -> Pane {
                 vec![
                     switch(tr_mark("Search field"), bind!(home.show_search)).words("suche"),
                     switch(tr_mark("Favourites"), bind!(home.show_top_sites))
-                        .help(tr_mark("Pinned and most visited sites."))
                         .words("favorites top sites most visited tiles favoriten"),
                     switch(tr_mark("Shields statistics"), bind!(home.show_stats))
-                        .help(tr_mark("Trackers and ads blocked, time saved."))
                         .words("stats blocked trackers"),
                     switch(tr_mark("Clock"), bind!(home.show_clock)).words("time uhr"),
                     popup(
@@ -43,11 +40,8 @@ pub fn pane() -> Pane {
                         ],
                     )
                     .when(|c, _| c.home.show_clock),
-                    switch(tr_mark("Greeting"), bind!(home.show_greeting))
-                        .help(tr_mark("“Good morning” with your name."))
-                        .words("hello greeting begrüßung"),
+                    switch(tr_mark("Greeting"), bind!(home.show_greeting)).words("hello greeting begrüßung"),
                     switch(tr_mark("Varied greetings"), bind!(home.greeting_variety))
-                        .help(tr_mark("By weekday, the first visit of the day and holidays."))
                         .words("greeting variety weekday holiday abwechslung")
                         .when(|c, _| c.home.show_greeting),
                 ],
@@ -149,10 +143,12 @@ fn backgrounds(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let chosen = ctx.config.home.background.clone();
     let status = ctx.data.background_status.clone();
     ui.form_row("background-actions", status.as_deref().unwrap_or(""), |ui| {
-        if !chosen.is_empty() {
-            ui.button("remove").label(tr("Remove")).on_click(Msg::Run(Outcome::RemoveBackground(chosen)));
+        if !chosen.is_empty() && row_link(ui, "remove", tr("Remove")) {
+            ui.send(Msg::Run(Outcome::RemoveBackground(chosen)));
         }
-        ui.button("add").label(tr("Add Image…")).on_click(Msg::Run(Outcome::ChooseBackground));
+        if row_link(ui, "add", tr("Add Image…")) {
+            ui.send(Msg::Run(Outcome::ChooseBackground));
+        }
     });
 }
 

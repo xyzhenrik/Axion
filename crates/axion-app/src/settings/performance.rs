@@ -26,10 +26,9 @@ pub fn sections() -> Vec<Section> {
                         (EnergySaver::Always, tr_mark("Always")),
                     ],
                 )
-                .help(tr_mark("Pages draw fewer frames a second. Videos keep their own frame rate."))
                 .words("battery power fps akku"),
                 custom("memory-saver-link", tr_mark("Memory Saver"), memory_saver)
-                    .help(tr_mark("Pauses and unloads tabs you are not using."))
+                    .rows()
                     .words("memory freeze unload ram"),
             ],
         )
@@ -39,7 +38,8 @@ pub fn sections() -> Vec<Section> {
 
 /// Memory Saver lives with the tabs: a button leads there.
 fn memory_saver(ui: &mut Ui<Msg>, _ctx: &mut Ctx<'_>) {
-    ui.button("show").label(tr("Tabs Settings…")).on_click(Msg::Select(PaneId::Tabs));
+    ui.form_nav_row("memory-saver-link", tr("Memory Saver"), Some(tr("Tabs")))
+        .on_click(Msg::Select(PaneId::Tabs));
 }
 
 /// Whether Energy Saver is working now. `on_battery` is `None` where the computer has no

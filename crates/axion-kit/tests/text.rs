@@ -153,20 +153,25 @@ fn idle_address_shows_the_domain_centred_on_the_field() {
     assert_eq!(glass.shapes.len(), 1, "only the address field is glass");
 }
 
+/// A field never shines on hover (`Builder::no_shine`), not even under its buttons: the glass
+/// keeps its plain rim, and no flat fill is drawn over it either.
 #[test]
-fn hover_lights_the_capsule_at_the_pointer() {
+fn hovering_the_address_field_keeps_its_plain_rim() {
     let mut h = Harness::new(GlassStyle::Liquid, Scheme::Light);
     let shape = |h: &Harness| h.ui.draw_list().layer(Level::CHROME).glass.shapes[0];
-    assert!(shape(&h).press.is_none(), "no shine at rest");
+    let rects = |h: &Harness| h.ui.draw_list().prims().filter(|p| matches!(p, Prim::Rect { .. })).count();
+    let before = rects(&h);
     let field = h.rect("page/address");
+    for p in [field.center(), h.rect("page/address/reload").center()] {
+        h.ui.push_input(InputEvent::PointerMoved(p));
+        h.frames(60);
+        let s = shape(&h);
+        assert!(s.tint.is_none(), "no hover tint: {:?}", s.tint);
+        assert!(s.press.is_none(), "no shine on a field: {:?}", s.press);
+    }
     h.ui.push_input(InputEvent::PointerMoved(field.center()));
     h.frames(60);
-    let s = shape(&h);
-    assert!(s.tint.is_none(), "no hover tint: {:?}", s.tint);
-    let shine = s.press.expect("hover shine");
-    let k = h.ui.draw_list().scale;
-    let [cx, cy] = field.center().map(|v| v * k);
-    assert!((shine.point[0] - cx).abs() < 0.5 && (shine.point[1] - cy).abs() < 0.5, "{shine:?}");
+    assert_eq!(rects(&h), before, "no hover fill over the glass");
 }
 
 #[test]

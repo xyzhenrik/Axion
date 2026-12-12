@@ -15,7 +15,8 @@
 //!   stacked below: the first is the primary one (accent, on top; `.destructive()` makes it
 //!   red), the others are grey.
 //! - Return chooses the primary button, Esc the `.cancel()` one (or just closes). Choosing any
-//!   button closes the alert. Tab stays inside it; a click outside does nothing.
+//!   button closes the alert. Tab stays inside it; a click outside does nothing, unless the
+//!   alert asks for [`Alert::dismiss_on_outside_press`] (a form in an alert card).
 //! - The window behind it dims like behind a sheet. It enters and leaves with a small scale and
 //!   fade (`motion.morph_open` / `morph_close`); Reduce Motion: a cross-fade.
 
@@ -36,6 +37,8 @@ use crate::ui::Ui;
 /// The content of an open alert (see the module docs).
 pub struct Alert<'u, M> {
     ui: &'u mut Ui<M>,
+    /// The card.
+    panel: NodeId,
     /// The text column (icon, title, message).
     text: NodeId,
     /// The button column.
@@ -116,7 +119,7 @@ impl<M> Ui<M> {
             style.gap = taffy::Size { width: g, height: g };
             (text, buttons)
         });
-        let mut alert = Alert { ui: self, text, buttons, count: 0, close: false, escape, enter };
+        let mut alert = Alert { ui: self, panel, text, buttons, count: 0, close: false, escape, enter };
         content(&mut alert);
         let close = alert.close || escape;
 
@@ -173,6 +176,12 @@ impl<'u, M> Alert<'u, M> {
             let color = color.into();
             ui.paint(n, PaintOp::Icon { icon, weight: Weight::Regular, size: a.icon_size, color });
         });
+    }
+
+    /// Closes the alert like Esc when a press lands outside the card, on the dimmed window.
+    /// Off by default: an alert asks something that needs an answer.
+    pub fn dismiss_on_outside_press(&mut self) {
+        self.ui.node_mut(self.panel).light_dismiss = true;
     }
 
     /// The bold title.

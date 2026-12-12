@@ -106,6 +106,9 @@ pub struct SystemColors {
     pub fill3: Color,
     pub fill4: Color,
     pub window_background: Color,
+    /// The toolbar rows (one surface beside a docked sidebar, down to the page; the Separate
+    /// tab bar shades its row on it, `controls.tab_bar.bar_fill_*`).
+    pub toolbar_background: Color,
     /// Controls, fields and content panes.
     pub content_background: Color,
     /// The boxes of grouped forms.
@@ -143,10 +146,13 @@ impl SystemColors {
             fill2: black(0.08),
             fill3: black(0.05),
             fill4: black(0.03),
-            window_background: Color::rgb(0xF2F2F4),
+            // A light grey, not near-white, like Safari 27 (toolbar measured about #EEEEF0, tab
+            // row about #E2E2E4): the glass capsules on it stand out.
+            window_background: Color::rgb(0xECECEE),
+            toolbar_background: Color::rgb(0xECECEE),
             content_background: WHITE,
-            grouped_box: Color::rgb(0xF7F7F7),
-            sidebar_background: Color::rgb(0xEDEDEF),
+            grouped_box: Color::rgb(0xF2F2F4),
+            sidebar_background: Color::rgb(0xE8E8EA),
             sidebar_hover: black(0.04),
             sidebar_selection: black(0.08),
             switch_off: black(0.10),
@@ -175,6 +181,7 @@ impl SystemColors {
             fill3: white(0.06),
             fill4: white(0.04),
             window_background: Color::rgb(0x1E1E20),
+            toolbar_background: Color::rgb(0x2C2C2E),
             content_background: Color::rgb(0x1C1C1E),
             grouped_box: white(0.05),
             sidebar_background: Color::rgb(0x19191B),
@@ -414,7 +421,7 @@ mod tests {
         let config = Config::default();
         let none = Accessibility::default();
         for (amount, light, dark, blur, refraction) in
-            [(0.0, 0.35, 0.30, 0.7, 1.0), (0.5, 0.65, 0.55, 1.0, 1.0), (1.0, 0.92, 0.88, 1.3, 0.6)]
+            [(0.0, 0.30, 0.30, 0.7, 1.0), (0.5, 0.58, 0.55, 1.0, 1.0), (1.0, 0.90, 0.88, 1.3, 0.6)]
         {
             let l = resolve(&config, Scheme::Light, amount, &none).glass;
             let d = resolve(&config, Scheme::Dark, amount, &none).glass;
@@ -463,12 +470,30 @@ mod tests {
         let config = Config::default();
         let mut greys = vec![config.glass.floor_light, config.glass.floor_dark];
         for colors in [config.theme.light, config.theme.dark] {
-            greys.extend([colors.window_background, colors.content_background, colors.sidebar_background]);
+            greys.extend([
+                colors.window_background,
+                colors.toolbar_background,
+                colors.content_background,
+                colors.sidebar_background,
+            ]);
         }
         greys.push(config.theme.light.grouped_box);
         for grey in greys {
             assert!(grey.r <= grey.b && grey.b - grey.r <= 6, "{grey:?}");
         }
+    }
+
+    /// Light chrome is a light grey like Safari's, not near-white, so the (lighter) glass on it
+    /// stands out: toolbar about #ECECEE, the glass floor lighter.
+    #[test]
+    fn light_chrome_is_darker_than_its_glass() {
+        let config = Config::default();
+        let c = config.theme.light;
+        let floor = config.glass.floor_light;
+        assert!((0xE6..=0xF0).contains(&c.toolbar_background.g), "{:?}", c.toolbar_background);
+        assert!(c.sidebar_background.g <= c.toolbar_background.g);
+        assert!(floor.g >= c.toolbar_background.g + 8, "glass floor {floor:?}");
+        assert!(c.grouped_box.g < c.content_background.g);
     }
 
     /// Every token design-spec §2.3 and §3 name has a key in the default configuration.
@@ -497,7 +522,8 @@ mod tests {
             "layout.capsule_height layout.toolbar_cell_width layout.capsule_gap layout.bar_height",
             "layout.capsule_top controls.toolbar.glyph_size controls.toolbar.glyph_opacity",
             "controls.toolbar.divider_width controls.toolbar.divider_inset",
-            "controls.hover_shine.opacity controls.hover_shine.reach controls.hover_shine.fade_in",
+            "controls.hover_shine.opacity_light controls.hover_shine.opacity_dark",
+            "controls.hover_shine.max_width controls.hover_shine.reach controls.hover_shine.fade_in",
             "controls.hover_fill.opacity_light controls.hover_fill.opacity_dark controls.hover_fill.fade_in",
             // §3.3 switch, §3.4 slider, §3.5 segmented
             "controls.switch.mini controls.switch.regular controls.switch.large",

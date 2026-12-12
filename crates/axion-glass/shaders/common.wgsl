@@ -15,7 +15,9 @@ struct Globals {
     shadow_s: vec4f,   // small shadow: offset y (px), sigma (px), opacity, busy gain
     shadow_l: vec4f,   // large shadow: offset y (px), sigma (px), opacity; dark glass chroma at low lightness
     blur: vec4f,       // blurred texels per px, probe texels per px, fast interior on (1/0), band lightness reveal
-    lens: vec4f,       // index of refraction, bevel profile exponent, unused, unused
+    lens: vec4f,       // index of refraction, bevel profile exponent, thumb lens minify, lens rim lift
+    lens2: vec4f,      // thumb lens: rim band (px), edge displacement (share of band), dispersion (px), body lift
+    face_edge: vec4f,  // light glass: band lightness reveal, specular, lightness lift; unused
 };
 
 struct Shape {
@@ -25,6 +27,7 @@ struct Shape {
     press: vec4f,       // press point (px), strength, reach (px)
     misc: vec4f,        // clear variant (0/1), shorter half side (px), arrow tip radius, arrow fillet (px)
     arrow: vec4f,       // arrow's inner apex (px), tan of its half angle, signed depth to its base (0: none)
+    lens: vec4f,        // thumb lens (0/1), unused, unused, unused
 };
 
 struct Container {
@@ -138,6 +141,8 @@ struct Field {
     tint: vec4f,  // tint, blended
     clear: f32,   // clear variant share
     half: f32,    // shorter half side (px), blended
+    lens: f32,    // thumb lens share
+    center: vec2f, // member centre (px), blended
 };
 
 fn field(p: vec2f, c: Container) -> Field {
@@ -149,6 +154,8 @@ fn field(p: vec2f, c: Container) -> Field {
     f.tint = first.tint;
     f.clear = first.misc.x;
     f.half = first.misc.y;
+    f.lens = first.lens.x;
+    f.center = first.center_half.xy;
     for (var i = 1u; i < c.info.y; i++) {
         let s = shapes[c.info.x + i];
         let b = sdg_shape(p, s);
@@ -159,6 +166,8 @@ fn field(p: vec2f, c: Container) -> Field {
         f.tint = mix(f.tint, s.tint, w.y);
         f.clear = mix(f.clear, s.misc.x, w.y);
         f.half = mix(f.half, s.misc.y, w.y);
+        f.lens = mix(f.lens, s.lens.x, w.y);
+        f.center = mix(f.center, s.center_half.xy, w.y);
     }
     return f;
 }
@@ -169,6 +178,10 @@ fn field(p: vec2f, c: Container) -> Field {
 fn deep_member(p: vec2f, c: Container, margin: f32, grow: f32) -> i32 {
     for (var i = 0u; i < c.info.y; i++) {
         let s = shapes[c.info.x + i];
+        // A thumb lens has no flat interior: it is evaluated everywhere.
+        if s.lens.x > 0.5 {
+            continue;
+        }
         let inner = s.center_half.zw - vec2f(max(s.corner.x, margin) - grow);
         if all(abs(p - s.center_half.xy) < inner) {
             return i32(c.info.x + i);

@@ -43,10 +43,14 @@ pub struct GlassTokens {
     /// Floor weight at Liquid Glass amount 0 / 0.5 / 1.
     pub floor_weight_light: [f32; 3],
     pub floor_weight_dark: [f32; 3],
+    /// Light glass: lightness lift toward white after the floor mix (chroma kept).
+    pub lift_light: f32,
     /// Large glass is more opaque (spec §1.1): extra share of the remaining way to the floor.
     pub large_opacity: f32,
-    /// In the refraction band, how much of the backdrop's lightness (never its hue) shows.
+    /// In the refraction band, how much of the backdrop's lightness (never its hue) shows: on
+    /// dark glass, and on light glass (0: one piece up to the rim, no band).
     pub band_reveal: f32,
+    pub band_reveal_light: f32,
     /// Backdrop saturation before tinting (`glass.backdrop_saturation`).
     pub backdrop_saturation_light: f32,
     pub backdrop_saturation_dark: f32,
@@ -79,8 +83,9 @@ pub struct GlassTokens {
     pub rim_light: f32,
     pub rim_dark: f32,
     pub rim_width: f32,
-    /// Broad specular on the lit edge band (OKLab lightness).
+    /// Broad specular on the lit edge band (OKLab lightness), dark and light glass.
     pub specular: f32,
+    pub specular_light: f32,
     /// Direction of the fixed key light: degrees from straight up, negative toward the left
     /// (−50 = upper left, spec §1.3).
     pub key_light_deg: f32,
@@ -109,18 +114,33 @@ pub struct GlassTokens {
     pub flip_light_above: f32,
     /// Smoothing of continuous corners (Apple ≈ 0.6).
     pub corner_smoothing: f32,
+    /// The thumb lens ([`crate::Variant::Lens`]): how much smaller the content under it looks
+    /// (0.12 = the lens shows 12 % more of the backdrop than its own size; 0 = no minification).
+    pub lens_minify: f32,
+    /// Width of the lens's refracting rim (pt).
+    pub lens_band: f32,
+    /// Displacement at the lens's outer edge as a fraction of `lens_band`.
+    pub lens_refraction: f32,
+    /// Chromatic split at the lens's rim, px at scale 1 (0 = off).
+    pub lens_dispersion: f32,
+    /// Specular rim of the lens: lift in OKLab lightness facing the light.
+    pub lens_rim: f32,
+    /// Brightening of the lens body (OKLab lightness share toward white; 0 = untouched).
+    pub lens_lift: f32,
 }
 
 impl Default for GlassTokens {
     fn default() -> Self {
         Self {
-            floor_light: [246, 246, 248],
+            floor_light: [252, 252, 253],
             floor_dark: [30, 30, 32],
-            floor_weight_light: [0.35, 0.65, 0.92],
+            floor_weight_light: [0.30, 0.58, 0.90],
             floor_weight_dark: [0.30, 0.55, 0.88],
+            lift_light: 0.4,
             large_opacity: 0.4,
             band_reveal: 0.2,
-            backdrop_saturation_light: 0.4,
+            band_reveal_light: 0.0,
+            backdrop_saturation_light: 0.55,
             backdrop_saturation_dark: 0.35,
             dark_low_chroma: 0.4,
             blur_sigma: 10.0,
@@ -139,6 +159,7 @@ impl Default for GlassTokens {
             rim_dark: 0.22,
             rim_width: 1.0,
             specular: 0.06,
+            specular_light: 0.0,
             key_light_deg: -50.0,
             dark_edge_light: 0.12,
             dark_edge_dark: 0.35,
@@ -147,13 +168,19 @@ impl Default for GlassTokens {
             shadow_large: ShadowTokens { offset_y: 2.0, sigma: 8.0, opacity: 0.18 },
             shadow_busy_gain: 0.4,
             large_size: 120.0,
-            press_glow: 0.25,
+            press_glow: 0.18,
             press_reach: 1.6,
             border_width: 1.0,
             reduce_transparency_blur: 1.5,
             flip_dark_below: 0.45,
             flip_light_above: 0.6,
             corner_smoothing: 0.6,
+            lens_minify: 0.15,
+            lens_band: 6.0,
+            lens_refraction: 0.8,
+            lens_dispersion: 1.0,
+            lens_rim: 0.45,
+            lens_lift: 0.03,
         }
     }
 }
@@ -180,7 +207,11 @@ pub struct GlassParams {
     pub light: FaceParams,
     pub dark: FaceParams,
     pub large_opacity: f32,
+    /// Light glass's lightness lift.
+    pub lift_light: f32,
+    /// Edge band lightness reveal of dark and of light glass.
     pub band_reveal: f32,
+    pub band_reveal_light: f32,
     pub dark_low_chroma: f32,
     /// Blur σ in px for regular and clear glass.
     pub blur_sigma: f32,
@@ -195,7 +226,9 @@ pub struct GlassParams {
     pub profile_exponent: f32,
     pub dispersion: f32,
     pub rim_width: f32,
+    /// Broad specular of dark and of light glass.
     pub specular: f32,
+    pub specular_light: f32,
     /// Unit vector toward the key light (screen space, y down).
     pub light_dir: [f32; 2],
     pub dark_edge_width: f32,
@@ -213,6 +246,14 @@ pub struct GlassParams {
     /// Draw the flat interior from the half-resolution precomputed material (default). Off only
     /// for tests and diagnostics: the result must look the same.
     pub fast_interior: bool,
+    /// The thumb lens: minification (share), rim band (px), edge displacement (share of the
+    /// band), dispersion (px), rim lift and body lift (OKLab lightness).
+    pub lens_minify: f32,
+    pub lens_band: f32,
+    pub lens_refraction: f32,
+    pub lens_dispersion: f32,
+    pub lens_rim: f32,
+    pub lens_lift: f32,
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -273,7 +314,9 @@ impl GlassParams {
                 tokens.dark_edge_dark,
             ),
             large_opacity: tokens.large_opacity,
+            lift_light: tokens.lift_light,
             band_reveal: if reduce { 0.0 } else { tokens.band_reveal },
+            band_reveal_light: if reduce { 0.0 } else { tokens.band_reveal_light },
             dark_low_chroma: tokens.dark_low_chroma,
             blur_sigma: tokens.blur_sigma * scale * blur_gain,
             clear_blur_sigma: tokens.clear_blur_sigma * scale * if reduce { blur_gain } else { 1.0 },
@@ -288,6 +331,7 @@ impl GlassParams {
             dispersion: tokens.dispersion * scale,
             rim_width: tokens.rim_width * scale,
             specular: tokens.specular,
+            specular_light: tokens.specular_light,
             light_dir: [rad.sin(), -rad.cos()],
             dark_edge_width: tokens.dark_edge_width * scale,
             shadow_small: px(tokens.shadow_small),
@@ -301,7 +345,19 @@ impl GlassParams {
             flip_light_above: tokens.flip_light_above,
             corner_smoothing: tokens.corner_smoothing,
             fast_interior: true,
+            lens_minify: tokens.lens_minify.max(0.0),
+            lens_band: tokens.lens_band.max(0.0) * scale,
+            lens_refraction: tokens.lens_refraction.max(0.0),
+            lens_dispersion: tokens.lens_dispersion.max(0.0) * scale,
+            lens_rim: tokens.lens_rim,
+            lens_lift: tokens.lens_lift,
         }
+    }
+
+    /// How far outside its own outline a lens with the half size `half` (px) samples the
+    /// backdrop (px): minification, rim displacement and dispersion.
+    pub fn lens_reach(&self, half: [f32; 2]) -> f32 {
+        self.lens_minify * half[0].max(half[1]) + self.lens_band * self.lens_refraction + self.lens_dispersion
     }
 
     /// The face the appearance asks for: 1 = light, 0 = dark.
@@ -326,9 +382,9 @@ mod tests {
     fn amount_follows_the_spec_table() {
         let tokens = GlassTokens::default();
         let p = |t| GlassParams::resolve(&tokens, Appearance::Light, t, Accessibility::default(), 1.0);
-        assert!((p(0.0).light.weight - 0.35).abs() < 1e-6);
-        assert!((p(0.5).light.weight - 0.65).abs() < 1e-6);
-        assert!((p(1.0).light.weight - 0.92).abs() < 1e-6);
+        assert!((p(0.0).light.weight - 0.30).abs() < 1e-6);
+        assert!((p(0.5).light.weight - 0.58).abs() < 1e-6);
+        assert!((p(1.0).light.weight - 0.90).abs() < 1e-6);
         assert!((p(0.5).dark.weight - 0.55).abs() < 1e-6);
         assert!((p(0.0).blur_sigma - 7.0).abs() < 1e-4);
         assert!((p(1.0).blur_sigma - 13.0).abs() < 1e-4);

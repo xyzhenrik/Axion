@@ -6,14 +6,20 @@
 //! ui.slider("quality", &mut q, 0.0..=4.0).ticks(5).on_change(Msg::Quality);
 //! ```
 //!
-//! An 8 pt capsule track (`controls.slider.track_height`) with the accent fill from the minimum
-//! (or from [`Builder::neutral`]) to the knob; grey in an inactive window, none with
-//! [`Builder::unfilled`]. The knob is a white 24 × 16 lozenge. Pressed, it turns into
-//! glass and swells uniformly (`controls.slider.press_scale`), refracting the track; a drag moves
-//! it with the pointer at that size. A press on the track jumps the knob there; a press on the
-//! knob keeps the grab offset. Ticks are dots inside the track, their range inset by half the
-//! knob. Arrow keys step (`step`, the ticks, or `controls.slider.key_step_share` of the
-//! range); Home and End go to the ends.
+//! iOS 26 proportions: a thick capsule track (`controls.slider.track_height`) with the accent
+//! fill from the minimum (or from [`Builder::neutral`]) to the knob; grey in an inactive window,
+//! none with [`Builder::unfilled`]. The knob is a solid white capsule. Pressed and held, or
+//! dragged, it grows uniformly (`controls.slider.press_scale`) and turns into the clear thumb
+//! lens (no blur; the track under it looks a little smaller and bends at its rim).
+//!
+//! The knob always follows a drag smoothly, also on a slider with stops (ticks or a step). The
+//! value snaps live to the stop the knob is nearest to, counted from the stop the drag started
+//! on: short of half way to the next stop it stays, from half way on it is the next one
+//! ([`snap_from`]). On release the knob springs to that stop (`motion.selection`); without stops
+//! it stays where it was let go. A press on the track moves the knob there (to the nearest
+//! stop), animated; a press on the knob keeps the grab offset. Ticks are dots inside the track,
+//! their range inset by half the knob. Arrow keys step (`step`, the ticks, or
+//! `controls.slider.key_step_share` of the range); Home and End go to the ends.
 
 use std::ops::RangeInclusive;
 
@@ -21,7 +27,7 @@ use axion_anim::MotionToken;
 use taffy::{Dimension, LengthPercentageAuto, Position};
 
 use crate::controls::common::interaction;
-use crate::controls::switch::{DRAG_FROM, Knob, held, plain_key};
+use crate::controls::switch::{DRAG_FROM, DRAGGING, Knob, held, plain_key};
 use crate::key::IntoKey;
 use crate::node::{Corner, NodeId, PaintOp, Role, Sense};
 use crate::response::{Builder, Response, Widget};
@@ -120,8 +126,21 @@ impl<M> Slider<'_, M> {
         }
     }
 
-    fn snaps(&self) -> bool {
-        self.ticks > 1 || self.step.is_some()
+    /// The distance between two stops as a share of the range, if the slider has stops.
+    fn stop_share(&self) -> Option<f32> {
+        if self.ticks > 1 {
+            Some(1.0 / (self.ticks - 1) as f32)
+        } else {
+            self.step.map(|step| (step / self.span()).abs()).filter(|s| *s > 0.0)
+        }
+    }
+
+    /// The value a drag from the stop at share `origin` to share `f` gives (see [`snap_from`]).
+    fn dragged_value(&self, origin: f32, f: f32) -> f32 {
+        match self.stop_share() {
+            Some(stop) => self.value_at(snap_from(origin, f, stop)),
+            None => self.value_at(f),
+        }
     }
 
     /// How far an arrow key moves the value.
@@ -165,14 +184,26 @@ impl<M> Widget<M> for Slider<'_, M> {
             if (p[0] - knob_x).abs() <= 0.5 * kw {
                 state.slots[DRAG_FROM] = current;
             } else {
-                let f = (p[0] - rect.x - 0.5 * kw) / travel;
-                state.slots[DRAG_FROM] = f.clamp(0.0, 1.0);
+                // A press on the track: the knob moves there (to the nearest stop), animated.
+                let f = ((p[0] - rect.x - 0.5 * kw) / travel).clamp(0.0, 1.0);
+                state.slots[DRAG_FROM] = f;
                 value = self.value_at(f);
             }
+            state.slots[ORIGIN] = self.fraction(value);
+        }
+        if !held {
+            state.slots[DRAGGING] = 0.0;
         }
         if let Some(drag) = events.drag {
-            let f = state.slots[DRAG_FROM] + (drag.pos[0] - drag.start[0]) / travel;
-            value = self.value_at(f);
+            // The knob follows the pointer smoothly; the value snaps from the origin stop.
+            let f = (state.slots[DRAG_FROM] + (drag.pos[0] - drag.start[0]) / travel).clamp(0.0, 1.0);
+            value = self.dragged_value(state.slots[ORIGIN], f);
+            if held && !drag.released {
+                state.slots[DRAGGING] = 1.0;
+                state.value.set(f);
+            } else {
+                state.slots[DRAGGING] = 0.0;
+            }
         }
         let key_step = self.key_step(tokens.key_step_share);
         let (lo, hi) = (self.min.min(self.max), self.max.max(self.min));
@@ -196,13 +227,13 @@ impl<M> Widget<M> for Slider<'_, M> {
             }
         }
 
-        // The knob position: follows a free drag at once, springs to snapped and keyed values.
+        // The knob position: follows a drag at once (set above), springs to everything else.
         let f = self.fraction(*self.value);
         let motion = ui.theme().motion.resolve(MotionToken::Selection);
         let state = ui.node_state(node);
-        if state.is_new() || (held && !self.snaps()) {
+        if state.is_new() {
             state.value.set(f);
-        } else {
+        } else if state.slots[DRAGGING] <= 0.0 {
             state.value.animate_to(f, motion);
         }
         let shown = state.value.value().clamp(0.0, 1.0);
@@ -288,6 +319,25 @@ impl<M> Widget<M> for Slider<'_, M> {
     }
 }
 
+/// Slot of the slider's widget state: the value's share when the press began (the stop a drag
+/// snaps from).
+const ORIGIN: usize = 2;
+
+/// Where a drag that started on the stop at share `origin` and is now at share `f` lands, with
+/// stops `stop` apart (shares of the range): on the stop nearest to `f`, counted from `origin`.
+/// Short of half way to the next stop it stays on the previous one; from half way on it is the
+/// next one (ties go away from the origin).
+pub fn snap_from(origin: f32, f: f32, stop: f32) -> f32 {
+    if stop <= 0.0 {
+        return f.clamp(0.0, 1.0);
+    }
+    let origin = (origin / stop).round() * stop;
+    let steps = (f - origin) / stop;
+    // A hair of tolerance, so exactly half way counts as half way despite rounding.
+    let k = steps.signum() * (steps.abs() + 0.5 + 1e-4).floor();
+    (origin + k * stop).clamp(0.0, 1.0)
+}
+
 /// An absolutely placed child `key` of the current parent: left edge `left`, top `top`, `h` tall,
 /// as wide as its insets or width make it.
 fn absolute<M>(ui: &mut Ui<M>, key: &impl IntoKey, left: LengthPercentageAuto, top: f32, h: f32) -> NodeId {
@@ -304,5 +354,37 @@ fn absolute<M>(ui: &mut Ui<M>, key: &impl IntoKey, left: LengthPercentageAuto, t
 pub(crate) fn grow_unless_sized(style: &mut taffy::Style) {
     if style.size.width == Dimension::auto() && style.flex_grow == 0.0 {
         style.flex_grow = 1.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::snap_from;
+    use crate::controls::switch::released_on;
+
+    #[test]
+    fn a_drag_snaps_from_its_origin_stop_at_half_way() {
+        let stop = 0.25;
+        // From stop 1 (0.25): short of half way back, from half way on the next stop.
+        assert_eq!(snap_from(0.25, 0.25 + 0.49 * stop, stop), 0.25);
+        assert_eq!(snap_from(0.25, 0.25 + 0.5 * stop, stop), 0.5);
+        assert_eq!(snap_from(0.25, 0.25 - 0.5 * stop, stop), 0.0);
+        assert_eq!(snap_from(0.25, 0.25 - 0.4 * stop, stop), 0.25);
+        // Further: the nearest stop, ties away from the origin.
+        assert_eq!(snap_from(0.25, 0.25 + 1.5 * stop, stop), 0.75);
+        assert_eq!(snap_from(0.25, 0.25 + 1.3 * stop, stop), 0.5);
+        // Clamped to the range; an origin between stops counts from its nearest stop.
+        assert_eq!(snap_from(0.75, 1.4, stop), 1.0);
+        assert_eq!(snap_from(0.26, 0.25 + 0.5 * stop, stop), 0.5);
+        // No stops: the position itself.
+        assert_eq!(snap_from(0.3, 0.42, 0.0), 0.42);
+    }
+
+    #[test]
+    fn a_released_switch_flips_from_half_way() {
+        assert!(!released_on(false, 0.49, 0.5));
+        assert!(released_on(false, 0.5, 0.5));
+        assert!(released_on(true, 0.51, 0.5));
+        assert!(!released_on(true, 0.5, 0.5));
     }
 }

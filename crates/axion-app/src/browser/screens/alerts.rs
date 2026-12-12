@@ -81,7 +81,7 @@ fn sheet(ui: &mut Ui<ScreenMsg>, v: &AlertView, window: &WindowView) {
     let sh = ui.theme().theme.controls.sheet.clone();
     let width = d.wide_width.min(window.size.x - 2.0 * (sh.inset + sh.padding)).max(0.0);
     let mut open = true;
-    ui.sheet(KEY, &mut open, |ui| {
+    ui.sheet_with(KEY, &mut open, false, |ui| {
         ui.column("body", |ui| {
             ui.row("head", |ui| {
                 if let Some(icon) = v.icon {

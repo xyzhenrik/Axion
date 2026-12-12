@@ -54,14 +54,7 @@ pub fn pane() -> Pane {
         )),
     ];
     sections.extend(GROUPS.iter().map(|(key, title, draw)| group_section(key, title, *draw)));
-    Pane::new(
-        PaneId::Keyboard,
-        tr_mark("Keyboard"),
-        Icon::Keyboard,
-        Hue::Graphite,
-        tr_mark("Every keyboard shortcut, and the keys to press for it."),
-        sections,
-    )
+    Pane::new(PaneId::Keyboard, tr_mark("Keyboard"), Icon::Keyboard, Hue::Graphite, sections)
 }
 
 fn group_section(key: &'static str, title: &'static str, draw: super::schema::Draw) -> Section {

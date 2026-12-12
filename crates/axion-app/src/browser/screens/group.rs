@@ -54,6 +54,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
     let mut save = false;
     ui.alert(KEY, &mut open, |al| {
         al.title(&title);
+        al.dismiss_on_outside_press();
         al.accessory(|ui| {
             ui.column("accessory", |ui| {
                 ui.text_field("name", name)

@@ -19,9 +19,15 @@
 //! - Every text goes in `tr_mark("…")` (English). That is how the translation catalog finds
 //!   it: `cargo run -p axion-i18n --example extract`, then fill in German in
 //!   `crates/axion-i18n/locales/de.toml`.
-//! - Optional extras, chained after the control: `.help(tr_mark("…"))` (a grey line under the
-//!   text), `.words("…")` (more words search should find it by, any language),
+//! - Optional extras, chained after the control: `.help(tr_mark("…"))` (words search finds it
+//!   by; rows show one line, like iOS: what needs explaining goes in the section's `.note(..)`),
+//!   `.words("…")` (more words search should find it by, any language),
 //!   `.when(|config, _data| …)` (only shown while that is true).
+//!
+//! How it looks (iOS Settings): sections are rounded cards of tall rows with an optional grey
+//! caption above and footnote below. Picture cards fill their row with no title (a section
+//! without a caption takes their text as one), buttons are rows of accent text, pop-ups show
+//! their value in grey with a chevron. Keep words few: no help lines, short notes.
 //!
 //! The controls:
 //!
@@ -45,14 +51,14 @@
 //! 1. Add a `PaneId` variant (and to `PaneId::ALL`, `key`, the sidebar's groups in
 //!    `settings.rs`).
 //! 2. Make `settings/<name>.rs` with `pub fn pane() -> Pane { Pane::new(PaneId::X, title, icon,
-//!    hue, summary, vec![sections…]) }`, add `mod <name>;` in `settings.rs` and list it in
-//!    [`build`].
+//!    hue, vec![sections…]) }` (icon and hue are its sidebar tile), add `mod <name>;` in
+//!    `settings.rs` and list it in [`build`].
 //!
 //! # Sub-pages
 //!
-//! A pane with many parts (Advanced) splits them into sub-pages, like System Settings'
-//! "General › About": list them with `.pages(vec![page("network", tr_mark("Network & VPN"),
-//! Icon::Globe, Hue::Blue, tr_mark("…"))])` and put a section on one with
+//! A pane with many parts (Advanced) splits them into sub-pages, like iOS' "General › About":
+//! list them with `.pages(vec![page("network", tr_mark("Network & VPN"))])` and put a section
+//! on one with
 //! `section(…).page("network")`. The pane shows its own sections (those without a page) and
 //! then a row per sub-page; a click opens the sub-page (Back returns). Search finds the
 //! settings of sub-pages as any other.
@@ -73,7 +79,7 @@ use std::sync::{Arc, OnceLock};
 use axion_config::Config;
 use axion_i18n::{tr, tr_mark};
 use axion_kit::controls::picker::{Hue, Picture, PictureSize, Swatch};
-use axion_kit::{Align, Corner, Icon, Ink, PaintOp, TextRole, Ui, Weight, rgba};
+use axion_kit::{Corner, Icon, Ink, PaintOp, TextRole, Ui, Weight, rgba};
 
 use super::{Msg, Outcome, SettingsData};
 
@@ -86,6 +92,7 @@ pub enum PaneId {
     Account,
     General,
     Appearance,
+    Toolbar,
     Tabs,
     StartPage,
     Privacy,
@@ -98,10 +105,11 @@ pub enum PaneId {
 }
 
 impl PaneId {
-    pub const ALL: [PaneId; 12] = [
+    pub const ALL: [PaneId; 13] = [
         PaneId::Account,
         PaneId::General,
         PaneId::Appearance,
+        PaneId::Toolbar,
         PaneId::Tabs,
         PaneId::StartPage,
         PaneId::Privacy,
@@ -119,6 +127,7 @@ impl PaneId {
             PaneId::Account => "account",
             PaneId::General => "general",
             PaneId::Appearance => "appearance",
+            PaneId::Toolbar => "toolbar",
             PaneId::Tabs => "tabs",
             PaneId::StartPage => "start-page",
             PaneId::Privacy => "privacy",
@@ -136,14 +145,12 @@ impl PaneId {
     }
 }
 
-/// A pane: its sidebar entry, its header and its sections.
+/// A pane: its sidebar entry (title, icon tile), the header's title and its sections.
 pub struct Pane {
     pub id: PaneId,
     pub title: &'static str,
     pub icon: Icon,
     pub hue: Hue,
-    /// The header's one line under the title.
-    pub summary: &'static str,
     pub sections: Vec<Section>,
     /// Its sub-pages (see the module docs), listed under its own sections.
     pub pages: Vec<Page>,
@@ -151,15 +158,8 @@ pub struct Pane {
 
 impl Pane {
     /// A pane (see the module docs). All texts are `tr_mark`ed English.
-    pub fn new(
-        id: PaneId,
-        title: &'static str,
-        icon: Icon,
-        hue: Hue,
-        summary: &'static str,
-        sections: Vec<Section>,
-    ) -> Pane {
-        Pane { id, title, icon, hue, summary, sections, pages: Vec::new() }
+    pub fn new(id: PaneId, title: &'static str, icon: Icon, hue: Hue, sections: Vec<Section>) -> Pane {
+        Pane { id, title, icon, hue, sections, pages: Vec::new() }
     }
 
     /// Its sub-pages, in the order the pane lists them.
@@ -180,18 +180,15 @@ impl Pane {
     }
 }
 
-/// A sub-page of a pane: its row in the pane and its header.
+/// A sub-page of a pane: its row in the pane (title and chevron) and the header's title.
 pub struct Page {
     pub key: &'static str,
     pub title: &'static str,
-    pub icon: Icon,
-    pub hue: Hue,
-    pub summary: &'static str,
 }
 
 /// A sub-page (see the module docs).
-pub fn page(key: &'static str, title: &'static str, icon: Icon, hue: Hue, summary: &'static str) -> Page {
-    Page { key, title, icon, hue, summary }
+pub fn page(key: &'static str, title: &'static str) -> Page {
+    Page { key, title }
 }
 
 /// One grouped box of rows, with an optional header above and note below it.
@@ -364,10 +361,12 @@ pub struct Setting {
     pub words: &'static str,
     pub control: Control,
     pub when: Option<When>,
+    /// Custom rows: `draw` draws whole rows; the label only names it for search.
+    pub rows: bool,
 }
 
 fn setting(key: &'static str, label: &'static str, control: Control) -> Setting {
-    Setting { key, label, help: "", words: "", control, when: None }
+    Setting { key, label, help: "", words: "", control, when: None, rows: false }
 }
 
 /// A switch.
@@ -449,6 +448,13 @@ impl Setting {
     /// More words search should find it by.
     pub fn words(mut self, words: &'static str) -> Self {
         self.words = words;
+        self
+    }
+
+    /// Custom: `draw` draws whole rows of its own (a nav row, an action row); the label stays
+    /// for search.
+    pub fn rows(mut self) -> Self {
+        self.rows = true;
         self
     }
 
@@ -677,6 +683,7 @@ fn build() -> Vec<Pane> {
         super::accounts::pane(),
         super::general::pane(),
         super::appearance::pane(),
+        super::toolbar::pane(),
         super::tabs::pane(),
         super::start_page::pane(),
         super::privacy::pane(),
@@ -771,11 +778,6 @@ pub fn search(query: &str, max: usize) -> Results {
 // ---------------------------------------------------------------------------------------------
 // Drawing
 
-/// The pane header: its icon tile, title and summary.
-pub fn draw_header(ui: &mut Ui<Msg>, pane: &Pane) {
-    header(ui, pane.icon, pane.hue, pane.title, pane.summary);
-}
-
 /// A coloured squircle with a white glyph (the sidebar's and the headers' icons).
 pub fn icon_tile(ui: &mut Ui<Msg>, key: &'static str, icon: Icon, hue: Hue, side: f32, radius: f32) {
     let colors = ui.theme().theme.colors;
@@ -786,38 +788,12 @@ pub fn icon_tile(ui: &mut Ui<Msg>, key: &'static str, icon: Icon, hue: Hue, side
     ui.paint(tile, PaintOp::Icon { icon, weight: Weight::Fill, size: side * share, color: white });
 }
 
-/// A header: icon tile, title and summary (texts `tr_mark`ed).
-fn header(ui: &mut Ui<Msg>, icon: Icon, hue: Hue, title: &'static str, summary: &'static str) {
-    let tokens = ui.theme().theme.controls.settings.clone();
-    let margin = ui.theme().theme.controls.form.margin;
-    ui.row("header", |ui| {
-        icon_tile(ui, "icon", icon, hue, tokens.header_icon, tokens.header_icon_radius);
-        ui.column("text", |ui| {
-            ui.label(tr(title)).text_role(TextRole::Title2).emphasized();
-            ui.label(tr(summary)).secondary();
-        })
-        .shrink(1.0)
-        .gap(ui_gap(&tokens));
-    })
-    .align(Align::Center)
-    .gap(tokens.header_gap)
-    .padding_x(margin)
-    .padding_y(tokens.header_bottom);
-}
-
-fn ui_gap(tokens: &axion_config::SettingsWindow) -> f32 {
-    tokens.search_gap * 0.5
-}
-
-/// A whole pane: header and sections, then its sub-pages; or, with `page`, that sub-page.
+/// A whole pane: its sections, then its sub-pages; or, with `page`, that sub-page. The title is
+/// the panel's header (`settings.rs`), so the pane starts with its first box.
 pub fn draw_pane(ui: &mut Ui<Msg>, pane: &Pane, page: Option<&str>, ctx: &mut Ctx<'_>) {
     let page = page.and_then(|key| pane.page(key));
-    match page {
-        Some(p) => header(ui, p.icon, p.hue, p.title, p.summary),
-        None => draw_header(ui, pane),
-    }
     let key = page.map(|p| p.key);
-    ui.form("form", |ui| {
+    ui.inset_form("form", |ui| {
         for section in pane.sections.iter().filter(|s| s.page == key) {
             draw_section(ui, section, ctx, &section.settings.iter().collect::<Vec<_>>());
         }
@@ -834,20 +810,19 @@ pub fn draw_pane(ui: &mut Ui<Msg>, pane: &Pane, page: Option<&str>, ctx: &mut Ct
     });
 }
 
-/// A row that opens a sub-page: its icon, title and a chevron.
+/// A grey value at the end of a row (the row text's size, like iOS).
+pub fn value_label(ui: &mut Ui<Msg>, text: &str) {
+    ui.label(text).text_role(TextRole::Title2).secondary().shrink(1.0);
+}
+
+/// An action at the end of a row ("Remove", "Add") as accent text; true when clicked.
+pub fn row_link(ui: &mut Ui<Msg>, key: &'static str, text: &str) -> bool {
+    ui.link(key, text).text_role(TextRole::Title2).clicked()
+}
+
+/// A row that opens a sub-page: its title and a chevron.
 fn page_row(ui: &mut Ui<Msg>, pane: PaneId, page: &Page) {
-    let form = ui.theme().theme.controls.form.clone();
-    let sidebar = ui.theme().theme.controls.sidebar.clone();
-    ui.row(page.key, |ui| {
-        icon_tile(ui, "icon", page.icon, page.hue, sidebar.icon_tile_size, sidebar.icon_tile_radius);
-        ui.label(tr(page.title)).grow(1.0).shrink(1.0);
-        ui.icon(Icon::ChevronRight).color(axion_kit::ColorRole::SecondaryLabel);
-    })
-    .align(Align::Center)
-    .min_height(form.row_height)
-    .padding_x(form.row_padding_x)
-    .gap(form.control_gap)
-    .on_click(Msg::Page(pane, page.key));
+    ui.form_nav_row(page.key, tr(page.title), None).on_click(Msg::Page(pane, page.key));
 }
 
 /// A pane that is still being rebuilt (E6b–d fill it in).
@@ -876,7 +851,12 @@ pub fn draw_section(ui: &mut Ui<Msg>, section: &Section, ctx: &mut Ctx<'_>, sett
             draw_setting(ui, s, ctx);
         }
     });
-    if let Some(title) = section.title {
+    // Picture cards have no row title (iOS): their text is the caption of a section without one.
+    let caption = section.title.or_else(|| {
+        let first = settings.iter().find(|s| s.shown(&*ctx))?;
+        matches!(first.control, Control::Pictures(..)).then_some(first.label)
+    });
+    if let Some(title) = caption.filter(|t| !t.is_empty()) {
         b = b.header(tr(title));
     }
     if let Some(note) = section.note {
@@ -888,7 +868,8 @@ pub fn draw_section(ui: &mut Ui<Msg>, section: &Section, ctx: &mut Ctx<'_>, sett
 /// One setting's row, its control bound to the config.
 pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
     let label = if s.label.is_empty() { "" } else { tr(s.label) };
-    let help = (!s.help.is_empty()).then(|| tr(s.help));
+    // Rows have one line (iOS); a help text only feeds search.
+    let value_role = TextRole::Title2;
     let field_width = ui.theme().theme.controls.settings.field_width;
     let row = match &s.control {
         Control::Switch(bind) => {
@@ -905,7 +886,7 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
             let mut v = (bind.get)(ctx.config);
             let before = v;
             let mut row = ui.form_row(s.key, label, |ui| {
-                ui.label(&value(v)).secondary();
+                ui.label(&value(v)).text_role(value_role).secondary();
                 let mut slider = ui.slider("slider", &mut v, range.clone()).step(*step).width(field_width);
                 if *ticks > 0 {
                     slider = slider.ticks(*ticks);
@@ -924,7 +905,7 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
             let shown = choice.get(ctx.config).unwrap_or(0);
             let mut i = shown;
             let mut row = ui.form_row(s.key, label, |ui| {
-                ui.popup("popup", &mut i, &labels);
+                ui.popup("popup", &mut i, &labels).plain(value_role);
             });
             if i != shown {
                 choice.set(ctx.config, i);
@@ -935,8 +916,9 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
         Control::Pictures(choice, size) => {
             let before = choice.get(ctx.config);
             let mut i = before.unwrap_or(usize::MAX);
-            let mut row = ui.form_row(s.key, label, |ui| {
-                let mut picker = ui.picture_picker("pictures", &mut i).picture_size(*size);
+            // No title: the cards fill the row (the section's caption names them).
+            let mut row = ui.form_row(s.key, "", |ui| {
+                let mut picker = ui.picture_picker("pictures", &mut i).picture_size(*size).radio();
                 for (n, o) in choice.options.iter().enumerate() {
                     let picture = o.picture.unwrap_or(Picture::Glyph(Icon::Settings));
                     picker = picker.option(n, choice.label(n), picture);
@@ -947,7 +929,7 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
                 choice.set(ctx.config, i);
                 row.ui().mark_changed();
             }
-            row.align_top()
+            row.centered()
         }
         Control::Dots(choice) => {
             let before = choice.get(ctx.config);
@@ -964,7 +946,7 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
                 choice.set(ctx.config, i);
                 row.ui().mark_changed();
             }
-            row.align_top()
+            row
         }
         Control::Text { bind, placeholder } => {
             let mut text = (bind.get)(ctx.config);
@@ -982,11 +964,12 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
             }
             row
         }
-        Control::Button { title, action } => ui.form_row(s.key, label, |ui| {
-            ui.button("button").label(tr(title)).on_click(Msg::Run(action()));
-        }),
+        // An action is a row of accent text (iOS), named by its button title.
+        Control::Button { title, action } => {
+            ui.form_action_row(s.key, tr(title)).on_click(Msg::Run(action()))
+        }
         Control::Custom(draw) => {
-            if label.is_empty() {
+            if label.is_empty() || s.rows {
                 // Whole rows of its own, right in the box (so separators run between them); their
                 // keys must not clash with the section's other rows.
                 draw(ui, ctx);
@@ -995,17 +978,14 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
             ui.form_row(s.key, label, |ui| draw(ui, ctx))
         }
     };
-    match help {
-        Some(help) => drop(row.subtitle(help)),
-        None => drop(row),
-    }
+    drop(row);
 }
 
 /// Search results: the settings found (live rows) per pane, then the config-only keys.
 pub fn draw_results(ui: &mut Ui<Msg>, query: &str, ctx: &mut Ctx<'_>) {
     let max = ui.theme().theme.controls.settings.max_results as usize;
     let results = search(query, max);
-    ui.form("results", |ui| {
+    ui.inset_form("results", |ui| {
         if results.is_empty() {
             ui.form_section("none", |ui| {
                 ui.form_row("none", tr("No Results"), |_| {});
@@ -1035,11 +1015,8 @@ pub fn draw_results(ui: &mut Ui<Msg>, query: &str, ctx: &mut Ctx<'_>) {
                     for s in settings {
                         draw_setting(ui, s, ctx);
                     }
-                    ui.form_row("open", "", |ui| {
-                        ui.spacer();
-                        ui.link("show", &axion_i18n::tr_fmt!("Show in {pane}", pane = title.as_str()))
-                            .on_click(open);
-                    });
+                    let show = axion_i18n::tr_fmt!("Show in {pane}", pane = title.as_str());
+                    ui.form_action_row("open", &show).on_click(open);
                 });
                 b = b.header(&title);
                 drop(b);

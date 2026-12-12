@@ -247,6 +247,11 @@ pub(crate) struct Node {
     pub opacity: f32,
     pub clip: bool,
     pub animate_layout: bool,
+    /// The motion of `animate_layout` (`None`: `motion.layout`).
+    pub layout_motion: Option<axion_anim::MotionToken>,
+    /// Under an `animate_layout` parent: jumps to its place this frame (a dragged item that
+    /// follows the pointer), and slides from there once the flag is off.
+    pub snap_layout: bool,
     /// Its children split off each other (`motion.split`): a new child emerges from its
     /// neighbour, a removed one slides back into it, and its own frame follows (glass groups,
     /// `.splits()`).
@@ -265,6 +270,9 @@ pub(crate) struct Node {
     pub bounce: bool,
     /// Hover shine.
     pub shine: Option<Shine>,
+    /// Its glass never shines on hover (fields and other long glass: the rim alone); in Flat
+    /// mode the ordinary hover fill stays (`Builder::no_shine`).
+    pub no_shine: bool,
     /// A popover's arrow (pt; its `x` is the tip's offset from the node's left edge): part of
     /// the surface's outline, glass or the Flat card alike.
     pub arrow: Option<Arrow>,
@@ -299,6 +307,8 @@ impl Node {
             opacity: 1.0,
             clip: false,
             animate_layout: false,
+            layout_motion: None,
+            snap_layout: false,
             split: false,
             swell: 1.0,
             transition: Transition::None,
@@ -308,6 +318,7 @@ impl Node {
             content_offset: [0.0, 0.0],
             bounce: false,
             shine: None,
+            no_shine: false,
             arrow: None,
             over_media: false,
             rect: Rect::default(),
