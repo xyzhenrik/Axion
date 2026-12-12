@@ -43,6 +43,9 @@ struct Handoff {
     since: Instant,
 }
 
+/// The wallpaper under the page: its picture, size (px) and dim.
+pub(super) type WallpaperLayer = (wgpu::TextureView, (u32, u32), f32);
+
 /// A time the capture aid `home-time:` shows instead of now: the hour, and the date if given.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct TimeOverride {
@@ -605,7 +608,7 @@ impl Browser {
     /// What the compositor draws under the page's kit widgets: the ground, and over it the
     /// wallpaper (cover-fitted, with the page card's corners) and its dim. `None` while the page
     /// is not shown.
-    pub(super) fn start_backdrop(&self) -> Option<([f32; 4], Option<(wgpu::TextureView, (u32, u32), f32)>)> {
+    pub(super) fn start_backdrop(&self) -> Option<([f32; 4], Option<WallpaperLayer>)> {
         if !self.start_ui.open {
             return None;
         }

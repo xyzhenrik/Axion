@@ -262,7 +262,8 @@ fn clock_block(
     ui.column("clock", |ui| {
         if model.clock_show {
             ui.row("time", |ui| {
-                let digits = ui.label(&s.clock.0).text_role(TextRole::Clock);
+                let time = s.clock.0.as_str();
+                let digits = ui.label(time).text_role(TextRole::Clock);
                 if over {
                     digits.over_media();
                 } else {
@@ -436,13 +437,14 @@ fn sites(
                     } else {
                         Ink::Role(ColorRole::SecondaryLabel, 0.45)
                     };
+                    let tip = tr_fmt!("Page {n}", n = p + 1);
                     ui.row(("dot", p), |ui| plate(ui, "dot", [w, t.dot], Corner::Capsule, ink))
                         .width(w + t.dot_gap)
                         .height(t.dot_hit)
                         .align(Align::Center)
                         .justify(Justify::Center)
                         .sense(Sense::CLICK)
-                        .tooltip(&tr_fmt!("Page {n}", n = p + 1))
+                        .tooltip(&tip)
                         .on_click(send(Msg::Page(p)));
                 }
             })

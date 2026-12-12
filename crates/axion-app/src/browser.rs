@@ -7401,8 +7401,8 @@ impl Browser {
                         self.playlist_command(crate::playlist::Command::Download(id));
                     }
                 }
-                // Capture aid: what the start page's path field sends ("home-background:PATH"),
-                // and picking a background in its gear panel ("home-select:N", 0: none).
+                // Capture aids: adding a background from a path ("home-background:PATH", as the
+                // HTML start page sends it) and picking one ("home-select:N", 0: none).
                 path if path.starts_with("home-background:") => {
                     let message = serde_json::json!({ "type": "backgroundPath", "path": &path["home-background:".len()..] });
                     if let Some(view) = self.active_view() {

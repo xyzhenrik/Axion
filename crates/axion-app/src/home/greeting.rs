@@ -24,7 +24,7 @@ pub struct GreetingFacts {
 }
 
 /// One greeting, without the name: [`Greeting::text`] puts it in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Greeting {
     Morning,
     Afternoon,
