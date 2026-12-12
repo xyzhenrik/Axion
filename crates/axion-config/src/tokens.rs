@@ -1317,18 +1317,10 @@ tokens! {
         header_icon_radius: f32 = 13.0,
         header_gap: f32 = 14.0,
         header_bottom: f32 = 6.0,
-        /// The pane's header strip over the scrolled content: its fill's opacity and the soft
-        /// fade under it (height, in that many steps).
-        header_opacity: f32 = 0.96,
-        header_fade: f32 = 12.0,
-        header_fade_steps: u32 = 6,
-        /// The frosted strip behind the header once the content scrolls under it: its blur
-        /// (the glass's strength, 0-1) and the pane colour over it grow from nothing at the top
-        /// to these at `header_blur_ramp` pt of scrolling, so the content never shows sharp
-        /// behind the title.
-        header_blur_max: f32 = 1.0,
-        header_veil_max: f32 = 0.9,
-        header_blur_ramp: f32 = 40.0,
+        /// The pane header is an opaque strip; a hairline (width in pt) shows at its lower edge
+        /// while the content is scrolled, fading in over this many seconds.
+        header_line_width: f32 = 0.5,
+        header_line_fade: f32 = 0.12,
         /// The back/forward pill beside the title: its height (the close button's size).
         nav_size: f32 = 34.0,
         /// A search field in a section's caption beside its title (Websites).
