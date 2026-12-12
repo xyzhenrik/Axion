@@ -1146,6 +1146,11 @@ tokens! {
         /// The outline of cards that are not selected.
         hairline_width: f32 = 1.0,
         card_gap: f32 = 36.0,
+        /// Around a card and its label: the cell is one button, this much bigger than its
+        /// content on every side (hover fill, focus ring, hit area).
+        cell_pad: f32 = 10.0,
+        /// The cell's hover fill while pressed, as a multiple of the hover fill.
+        cell_press_fill: f32 = 1.8,
         /// Between a card and its label.
         label_gap: f32 = 8.0,
         /// The round choice mark under a card's label (iOS: an empty ring, or the accent with a

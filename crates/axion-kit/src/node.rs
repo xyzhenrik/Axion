@@ -215,6 +215,8 @@ pub enum Role {
     Label,
     Image,
     Toggle,
+    /// One choice of a group (a picture card): chosen or not.
+    Radio,
     Slider,
     TextInput,
     Menu,
