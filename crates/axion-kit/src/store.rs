@@ -37,6 +37,9 @@ pub struct WidgetState {
     pub(crate) rect_anim_on: bool,
     /// The last layout rect, absolute pt.
     pub(crate) rect: Rect,
+    /// What the ancestors' scroll offsets (`content_offset`) move this node by, pt: add it to
+    /// `rect` for where the node is drawn (floating panels are placed in window coordinates).
+    pub(crate) shift: [f32; 2],
     /// Where its shape was drawn last (pt, absolute, before scaling): a split cell emerges
     /// from its neighbour's.
     pub(crate) drawn: Rect,
@@ -77,6 +80,7 @@ impl WidgetState {
             rect_anim: Animated::new(axion_anim::Rect::default()).with_precision(RECT_PRECISION),
             rect_anim_on: false,
             rect: Rect::default(),
+            shift: [0.0, 0.0],
             drawn: Rect::default(),
             split_sig: 0,
             icon: None,
@@ -149,6 +153,11 @@ impl WidgetState {
     /// The last layout rect (absolute, pt).
     pub fn rect(&self) -> Rect {
         self.rect
+    }
+
+    /// The last layout rect moved by the scroll views around it: where the node is drawn.
+    pub fn visual_rect(&self) -> Rect {
+        Rect::new(self.rect.x + self.shift[0], self.rect.y + self.shift[1], self.rect.w, self.rect.h)
     }
 
     /// Where the last press landed (absolute, pt).

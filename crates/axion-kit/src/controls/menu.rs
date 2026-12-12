@@ -145,8 +145,9 @@ pub enum MenuPlacement {
     /// Under a widget, left edges aligned (pull-down menus).
     Below(KeyId),
     /// Over a widget, with item `row`'s title where the widget's text starts (`text_x` pt from
-    /// its left edge): pop-up buttons.
-    Over { anchor: KeyId, row: usize, text_x: f32 },
+    /// its left edge): pop-up buttons. With `end`, the value is right-aligned (iOS rows): the
+    /// titles end where the widget's text ends instead, and the menu grows to the left.
+    Over { anchor: KeyId, row: usize, text_x: f32, end: bool },
     /// Under a toolbar button like a popover: centred on it, with the popover's arrow
     /// (`controls.popover.arrow_*`) whose tip is on the button's centre.
     Popover(KeyId),
@@ -584,6 +585,18 @@ pub(crate) fn run_menu<M>(
         return true;
     }
 
+    // The anchor moved (a scroll view under it was scrolled, the window was resized): the menu
+    // closes instead of hanging where the button was.
+    let anchor_pos = spec.anchor.and_then(|k| ui.visual_rect_of(k)).map(|r| [r.x, r.y]);
+    let tracked =
+        ui.state(panel_key.child(&"anchor")).filter(|s| s.slots[2] > 0.5).map(|s| [s.slots[0], s.slots[1]]);
+    if let (Some(at), Some(was)) = (anchor_pos, tracked)
+        && (was[0] - at[0]).abs().max((was[1] - at[1]).abs()) > 0.5
+    {
+        *open = false;
+        return true;
+    }
+
     let layer = (ambient_level(ui) + 1).clamp(Level::FLOATING.index() as u8, MAX_GLASS_LEVEL);
     let glass = if liquid { layer } else { 0 };
     let panel = ui.add_node(key);
@@ -632,6 +645,15 @@ pub(crate) fn run_menu<M>(
         };
     }
 
+    // Remember where the anchor is (the state exists once the first frame built it).
+    let tracker = ui.with_parent(panel, |ui| {
+        let _ = ui.animated("anchor", 0.0, crate::MotionToken::Layout);
+        ui.parent_key().child(&"anchor")
+    });
+    if let Some(s) = ui.state_mut(tracker) {
+        s.slots = [anchor_pos.map_or(0.0, |p| p[0]), anchor_pos.map_or(0.0, |p| p[1]), 1.0, 0.0];
+    }
+
     let blinking = blink >= 0.0;
     if blinking {
         let next = blink + if now - blink < m.blink { m.blink } else { 2.0 * m.blink };
@@ -648,7 +670,7 @@ pub(crate) fn run_menu<M>(
     });
 
     // Size and place.
-    let anchor_rect = spec.anchor.and_then(|k| ui.rect_of(k));
+    let anchor_rect = spec.anchor.and_then(|k| ui.visual_rect_of(k));
     let mut min_width = spec.min_width;
     let mut pos = [0.0, 0.0];
     match spec.place {
@@ -685,6 +707,11 @@ pub(crate) fn run_menu<M>(
                 && pos[1] + size[1] > view[1] - margin
             {
                 pos[1] = r.y - ui.theme().layout.capsule_gap - size[1];
+            }
+        }
+        MenuPlacement::Over { end: true, .. } => {
+            if let Some(r) = anchor_rect {
+                pos[0] = r.right() + m.inset + m.trail - size[0];
             }
         }
         MenuPlacement::Over { .. } | MenuPlacement::Popover(_) => {}
