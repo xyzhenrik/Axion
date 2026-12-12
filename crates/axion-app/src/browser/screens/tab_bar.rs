@@ -356,6 +356,8 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
         }
         ui.element("trail").width(t.inset_x).height(0.0);
     });
+    // The strip's shade fades with the square root of its height (it is gone before it is small).
+    let strip_alpha = reveal.clamp(0.0, 1.0).sqrt();
     // Top-anchored, so the shrinking height wipes the strip away upwards (the row keeps its
     // place inside it).
     let node = area.node();
@@ -367,7 +369,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
         .clip()
         // Its glass (the selected tab) shows the tabs under it, never the page beside the bar.
         .backdrop_clip()
-        .opacity(reveal.clamp(0.0, 1.0).sqrt());
+        .opacity(strip_alpha);
     torn_tab(ui, s);
 }
 
