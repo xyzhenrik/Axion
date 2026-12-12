@@ -1083,7 +1083,25 @@ impl Indicators {
     }
 }
 
-/// The suggestions panel's rows: the highlighted one (↑/↓) in the accent.
+/// The fill of a suggestion row: the keyboard-highlighted one (↑/↓) in the accent, the one under
+/// the pointer in the flat hover fill of list rows, the others none.
+fn suggestion_fill(highlighted: bool, hovered: bool) -> Option<ColorRole> {
+    if highlighted {
+        Some(ColorRole::Accent)
+    } else if hovered {
+        Some(ColorRole::Fill2)
+    } else {
+        None
+    }
+}
+
+/// Whether the pointer is over suggestion row `i` of the panel being built (as of the last frame).
+fn suggestion_hovered(ui: &Ui<ScreenMsg>, i: usize) -> bool {
+    let key = ui.parent_key().child(&("row", i));
+    ui.state(key).is_some_and(axion_kit::WidgetState::is_hovered)
+}
+
+/// The suggestions panel's rows: the highlighted one (↑/↓) in the accent, the hovered one filled.
 fn suggestion_rows(ui: &mut Ui<ScreenMsg>, rows: &[Row], selected: Option<usize>) {
     let menu = ui.theme().theme.controls.menu.clone();
     let corner = axion_kit::Corner::Radius(menu.highlight_radius);
@@ -1092,6 +1110,7 @@ fn suggestion_rows(ui: &mut Ui<ScreenMsg>, rows: &[Row], selected: Option<usize>
     ui.element("top").height(inset);
     for (i, row) in rows.iter().enumerate() {
         let on = selected == Some(i);
+        let hovered = suggestion_hovered(ui, i);
         let r = ui
             .row(("row", i), |ui| {
                 let icon = match row.kind {
@@ -1133,8 +1152,15 @@ fn suggestion_rows(ui: &mut Ui<ScreenMsg>, rows: &[Row], selected: Option<usize>
             .padding_x(10.0)
             .sense(Sense::CLICK)
             .corner(corner);
-        let r = if on { r.fill(ColorRole::Accent) } else { r };
-        if r.clicked() {
+        let r = match suggestion_fill(on, hovered) {
+            Some(color) => r.fill(color),
+            None => r,
+        };
+        let response = r.response();
+        if response.hovered {
+            ui.set_cursor(axion_kit::CursorShape::Pointer);
+        }
+        if response.clicked() {
             ui.send(ScreenMsg::Toolbar(Msg::Suggestion(i)));
         }
     }
@@ -1823,6 +1849,53 @@ mod tests {
             msgs.iter().any(|m| matches!(m, ScreenMsg::Toolbar(Msg::Suggestion(1)))),
             "the click picks the second row: {msgs:?}"
         );
+    }
+
+    /// Moving the pointer over a suggestion row marks that row hovered (and fills it); the
+    /// keyboard-highlighted row keeps the accent.
+    #[test]
+    fn hovering_row_n_marks_row_n_hovered() {
+        assert_eq!(suggestion_fill(false, false), None);
+        assert_eq!(suggestion_fill(false, true), Some(ColorRole::Fill2));
+        assert_eq!(suggestion_fill(true, true), Some(ColorRole::Accent));
+        assert_eq!(suggestion_fill(true, false), Some(ColorRole::Accent));
+        use axion_kit::{FrameInfo, InputEvent, KitTheme};
+        let config = Config::default();
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Dark));
+        let row = |i: usize| Row {
+            kind: Kind::History,
+            title: format!("Page {i}"),
+            url: format!("https://example.com/{i}"),
+            favicon: None,
+        };
+        let mut a = Address {
+            url: "https://example.com/".into(),
+            rows: vec![row(0), row(1), row(2)],
+            ..Address::default()
+        };
+        let build = |ui: &mut Ui<ScreenMsg>, a: &mut Address| {
+            ui.row("toolbar", |ui| {
+                ui.row("content", |ui| address(ui, a, 600.0, None));
+            });
+        };
+        let info = |t: f32| FrameInfo { viewport: [1000.0, 300.0], scale: 1.0, time: t };
+        let field = Ui::<ScreenMsg>::key_for(ADDRESS);
+        ui.frame(info(0.0), |ui| build(ui, &mut a));
+        ui.set_focus(Some(field));
+        ui.frame(info(0.1), |ui| build(ui, &mut a));
+        ui.frame(info(0.2), |ui| build(ui, &mut a));
+        let panel = Ui::<ScreenMsg>::key_for("toolbar/content/address/suggestions");
+        for n in 0..3 {
+            let rect = ui.rect_of(panel.child(&("row", n))).expect("row is laid out");
+            ui.push_input(InputEvent::PointerMoved([rect.x + 0.5 * rect.w, rect.y + 0.5 * rect.h]));
+            ui.frame(info(0.3 + n as f32), |ui| build(ui, &mut a));
+            ui.frame(info(0.35 + n as f32), |ui| build(ui, &mut a));
+            for m in 0..3 {
+                let hovered =
+                    ui.state(panel.child(&("row", m))).is_some_and(axion_kit::WidgetState::is_hovered);
+                assert_eq!(hovered, m == n, "pointer over row {n}: row {m} hovered = {hovered}");
+            }
+        }
     }
 
     /// The toolbar as the kit lays it out in a slot `width` wide, from the default config.

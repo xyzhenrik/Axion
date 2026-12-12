@@ -14,7 +14,7 @@ use axion_kit::controls::scroll::scroll_offset_of;
 use axion_kit::{Align, ColorRole, Icon, PaintOp, TextRole, Ui, Weight};
 
 use super::{Browser, Msg as ScreenMsg, WindowView};
-use crate::list_sheet::{Click, LineView, SheetKind, Tri, visible_lines};
+use crate::list_sheet::{Click, LineView, SheetKind, Tri, line_offsets, visible_lines};
 
 /// What the sheet sends.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,6 +61,31 @@ pub(crate) struct State {
     pub lines: Vec<(usize, Line)>,
     /// The checkboxes show on hover (`lists.hover_checkboxes`).
     pub hover_checkboxes: bool,
+    /// The clear form, while it replaces the list.
+    pub clearing: Option<ClearForm>,
+}
+
+/// The ranges the clear form offers, in the order of its segments.
+pub(crate) const CLEAR_RANGES: [axion_config::ClearRange; 3] = [
+    axion_config::ClearRange::LastDay,
+    axion_config::ClearRange::LastWeek,
+    axion_config::ClearRange::AllTime,
+];
+
+/// The clear form (Clear History...): what range goes, and whether cookies and the cache go too.
+/// The segment starts on the least destructive range.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ClearForm {
+    /// The selected segment of `CLEAR_RANGES`.
+    pub segment: usize,
+    pub cookies: bool,
+    pub cache: bool,
+}
+
+impl ClearForm {
+    pub fn range(&self) -> axion_config::ClearRange {
+        CLEAR_RANGES[self.segment.min(CLEAR_RANGES.len() - 1)]
+    }
 }
 
 /// The sheet's key.
@@ -91,16 +116,11 @@ pub(crate) fn state(b: &Browser) -> State {
     // The lines' tops from last frame's scroll and view height.
     let ui = b.kit.ui_ref();
     let key = Ui::<ScreenMsg>::key_for(&scroll_path(epoch));
-    let scroll = scroll_offset_of(ui, key);
+    // The list inside the scroll view starts `row_inset` below its top.
+    let scroll = (scroll_offset_of(ui, key) - b.config.controls.list.row_inset).max(0.0);
     let height = ui.rect_of(key).map_or(b.config.controls.dialogs.list_height, |r| r.h);
-    let count = sheet.line_count();
-    let mut offsets = Vec::with_capacity(count + 1);
-    let mut y = 0.0;
-    for i in 0..count {
-        offsets.push(y);
-        y += if sheet.is_header(i) { header_h } else { row_h };
-    }
-    offsets.push(y);
+    let offsets = line_offsets((0..sheet.line_count()).map(|i| sheet.is_header(i)), header_h, row_h);
+    let y = offsets.last().copied().unwrap_or(0.0);
     let range = visible_lines(&offsets, scroll, height, b.config.lists.overscan_rows as usize, usize::MAX);
     let lines = range
         .clone()
@@ -142,6 +162,7 @@ pub(crate) fn state(b: &Browser) -> State {
         below,
         lines,
         hover_checkboxes: b.config.lists.hover_checkboxes,
+        clearing: b.history_clear,
     }
 }
 
@@ -157,7 +178,12 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, window: &WindowView) {
     let (epoch, above, below, hover_checks) = (s.epoch, s.above, s.below, s.hover_checkboxes);
     let lines = s.lines.clone();
     let search = &mut s.search;
+    let clearing = &mut s.clearing;
     ui.sheet(KEY, &mut open, |ui| {
+        if let Some(form) = clearing {
+            clear_form(ui, form, width);
+            return;
+        }
         ui.column("body", |ui| {
             ui.row("head", |ui| {
                 ui.label(SheetKind::History.title()).text_role(TextRole::Headline);
@@ -234,6 +260,33 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, window: &WindowView) {
     }
 }
 
+/// The clear form: the range as three segments, what else goes, Cancel and Clear History.
+fn clear_form(ui: &mut Ui<ScreenMsg>, form: &mut ClearForm, width: f32) {
+    let d = ui.theme().theme.controls.dialogs.clone();
+    let names = [tr("Last Day"), tr("Last 7 Days"), tr("Everything")];
+    ui.column("clear", |ui| {
+        ui.label(tr("Clear History")).text_role(TextRole::Headline);
+        ui.label(tr("Choose how far back the history goes. Downloads and bookmarks stay.")).secondary();
+        ui.segmented("range", &mut form.segment, &names).fill_width();
+        ui.checkbox("cookies", &mut form.cookies, tr("Also clear cookies and website data"));
+        ui.checkbox("cache", &mut form.cache, tr("Also clear cached images and files"));
+        ui.row("buttons", |ui| {
+            ui.spacer();
+            ui.button("cancel").label(tr("Cancel")).on_click(send(Msg::Click(Click::ClearCancel)));
+            ui.button("confirm")
+                .label(tr("Clear History"))
+                .destructive()
+                .default_button()
+                .on_click(send(Msg::Click(Click::ClearConfirm)));
+        })
+        .gap(d.line_gap * 2.0)
+        .align(Align::Center);
+    })
+    .width(width.min(d.list_width))
+    .gap(d.line_gap * 2.0)
+    .align(Align::Stretch);
+}
+
 /// A day's heading: its checkbox while selecting, the label, a chevron that folds it.
 #[allow(clippy::too_many_arguments)]
 fn header(
@@ -259,7 +312,8 @@ fn header(
         ui.spacer();
         ui.icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }).color(ColorRole::TertiaryLabel);
     })
-    .min_height(height)
+    // An exact height: the windowing counts every line as `height`, so the scroll range is the list.
+    .height(height)
     .on_click(send(Msg::Click(Click::Group(group))));
 }
 
@@ -299,7 +353,7 @@ fn row_line(ui: &mut Ui<ScreenMsg>, line: usize, row: &Row, selecting: bool, hov
             .min_width(0.0)
             .clip();
         })
-        .min_height(d.list_row_height)
+        .height(d.list_row_height)
         .selected(selecting && row.selected);
     if row.deletable && !selecting {
         r = r.hover_actions(|ui| {
@@ -328,6 +382,9 @@ impl Browser {
     pub(super) fn history_after_kit(&mut self, s: &State) {
         if s.open && self.history_sheet.is_open() {
             self.history_sheet.set_search_text(&s.search);
+            if self.history_clear.is_some() {
+                self.history_clear = s.clearing;
+            }
         }
     }
 

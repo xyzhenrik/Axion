@@ -36,7 +36,7 @@ impl Browser {
         self.downloads_ui.sheet = false;
         self.close_popovers();
         self.close_downloads_popover();
-        self.history_confirm = false;
+        self.history_clear = None;
         match kind {
             SheetKind::History => self.history_sheet.open(&self.config),
         }
@@ -89,8 +89,7 @@ impl Browser {
         }
         tracing::debug!(rows = items.len(), ms = took.as_millis(), "history loaded");
         let query = self.history_sheet.query().to_owned();
-        let clear = (!items.is_empty() && query.is_empty())
-            .then(|| if self.history_confirm { tr(CLEAR_HISTORY_CONFIRM) } else { tr(CLEAR_HISTORY) });
+        let clear = (!items.is_empty() && query.is_empty()).then(|| tr(CLEAR_HISTORY));
         let empty = if query.is_empty() {
             tr("Nothing here yet").to_owned()
         } else {
@@ -258,19 +257,16 @@ impl Browser {
             // In selection mode (or with Ctrl or Shift held) a click on a row selects it.
             Click::Open(i) if sheet.is_selecting() || ctrl || shift => sheet.click_row(i, shift),
             Click::Clear => match kind {
-                // The first click asks, the second clears.
-                SheetKind::History if !self.history_confirm => {
-                    self.history_confirm = true;
-                    self.history_sheet.set_clear_label(tr(CLEAR_HISTORY_CONFIRM));
-                }
-                SheetKind::History => {
-                    self.history_confirm = false;
-                    if let Some(worker) = &self.list_worker {
-                        worker.send(crate::list_worker::Job::ClearHistory);
-                    }
+                // The button opens the clear form (range and what else goes).
+                SheetKind::History => self.history_clear = Some(screens::history::ClearForm::default()),
+            },
+            Click::ClearCancel => self.history_clear = None,
+            Click::ClearConfirm => {
+                if let Some(form) = self.history_clear.take() {
+                    self.clear_history_range(&form);
                     self.refresh_sheet(kind, false);
                 }
-            },
+            }
             Click::Open(i) => match kind {
                 SheetKind::History => {
                     if let Some(url) = self.history_sheet.item_url(i).map(str::to_owned) {
@@ -283,6 +279,18 @@ impl Browser {
         }
     }
 
+    /// The clear form's Clear History: the history of its range goes, and the cookies and the
+    /// cache when they are ticked. Downloads and bookmarks stay.
+    fn clear_history_range(&mut self, form: &screens::history::ClearForm) {
+        let mut config = self.config.clone();
+        config.data.clear_history = true;
+        config.data.clear_downloads = false;
+        config.data.clear_cookies = form.cookies;
+        config.data.clear_cache = form.cache;
+        config.data.clear_range = form.range();
+        self.clear_data(notices::ClearJob::Browsing { config: Box::new(config), now: unix_now() });
+    }
+
     /// Every frame: the sheets' flow, the history search, what the worker read, icons that arrived.
     pub(super) fn update_list_sheets(&mut self) {
         let query = self.history_sheet.update();
@@ -291,7 +299,7 @@ impl Browser {
             self.idle_redraw_at = Some(self.idle_redraw_at.map_or(due, |at| at.min(due)));
         }
         if query.is_some() {
-            self.history_confirm = false;
+            self.history_clear = None;
             self.refresh_sheet(SheetKind::History, false);
         }
         let done = self.list_worker.as_ref().map(crate::list_worker::ListWorker::poll).unwrap_or_default();
@@ -369,11 +377,18 @@ impl Browser {
         let now = unix_now();
         let span = 90 * 86_400;
         let items: Vec<axion_store::NewHistory> = (0..count)
-            .map(|i| axion_store::NewHistory {
-                url: format!("https://site{}.example.com/page/{i}", i % 3000),
-                title: format!("Page {i}: an article about topic {}", i % 977),
-                visit_count: 1 + (i % 5) as u32,
-                last_visit: now - i * span / count.max(1) - 30,
+            .map(|i| {
+                // Every seventh day has no visit at all.
+                let mut day = i * span / count.max(1) / 86_400;
+                if day % 7 == 3 {
+                    day += 1;
+                }
+                axion_store::NewHistory {
+                    url: format!("https://site{}.example.com/page/{i}", i % 3000),
+                    title: format!("Page {i}: an article about topic {}", i % 977),
+                    visit_count: 1 + (i % 5) as u32,
+                    last_visit: now - day * 86_400 - (i * 37) % 80_000 - 30,
+                }
             })
             .collect();
         let started = Instant::now();

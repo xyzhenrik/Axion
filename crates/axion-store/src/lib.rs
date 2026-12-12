@@ -601,6 +601,44 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The History sheet's list: one entry per address and day, newest first, at most `limit`
+    /// entries, matching every word of `query` (all when empty). A page visited on several days
+    /// shows under each of them (an entry per address alone would leave out the days whose pages
+    /// were visited again later). `day_of` maps a visit time to its day (any number that is equal
+    /// for the instants of one day); the entry's `last_visit` is the day's latest visit.
+    pub fn history_by_day(
+        &self,
+        query: &str,
+        limit: usize,
+        day_of: &dyn Fn(i64) -> i64,
+    ) -> Result<Vec<HistoryEntry>> {
+        let (filter, words) = Self::history_filter(query);
+        let sql = format!(
+            "SELECT u.id, u.url, u.title, u.visit_count, v.at FROM visits v JOIN urls u ON u.id = v.url_id \
+             WHERE {} ORDER BY v.at DESC, u.id DESC",
+            filter.replace("url LIKE", "u.url LIKE").replace("title LIKE", "u.title LIKE")
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let args: Vec<&dyn rusqlite::ToSql> = words.iter().map(|w| w as &dyn rusqlite::ToSql).collect();
+        let mut rows = stmt.query(args.as_slice())?;
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        while out.len() < limit
+            && let Some(r) = rows.next()?
+        {
+            let (id, at): (i64, i64) = (r.get(0)?, r.get(4)?);
+            if seen.insert((day_of(at), id)) {
+                out.push(HistoryEntry {
+                    url: r.get(1)?,
+                    title: r.get(2)?,
+                    visit_count: r.get(3)?,
+                    last_visit: at,
+                });
+            }
+        }
+        Ok(out)
+    }
+
     /// Deletes the history entries of these addresses in one transaction (their visits go
     /// with them). Returns how many entries existed.
     pub fn delete_history_urls(&self, urls: &[String]) -> Result<usize> {
@@ -1567,6 +1605,68 @@ mod tests {
         s.clear_history_since(NOW - DAY).unwrap();
         let left: Vec<String> = s.recent_history(10).unwrap().into_iter().map(|e| e.url).collect();
         assert_eq!(left, vec!["https://old.example/"]);
+    }
+
+    /// Days (UTC, for the test) as the list groups them.
+    fn utc_day(at: i64) -> i64 {
+        at.div_euclid(DAY)
+    }
+
+    #[test]
+    fn the_day_list_shows_every_day_a_page_was_visited() {
+        let s = store();
+        // A visited on days 0 and 2 (ago), B on day 1, C only on day 5: A's later visit must
+        // not take its earlier day away.
+        let noon = NOW.div_euclid(DAY) * DAY + DAY / 2;
+        s.record_visit("https://a.example/", "A", noon - 2 * DAY).unwrap();
+        s.record_visit("https://b.example/", "B", noon - DAY).unwrap();
+        s.record_visit("https://a.example/", "A", noon - 60).unwrap();
+        s.record_visit("https://a.example/", "A", noon - 120).unwrap();
+        s.record_visit("https://c.example/", "C", noon - 5 * DAY).unwrap();
+        let list = s.history_by_day("", 100, &utc_day).unwrap();
+        let shown: Vec<(&str, i64)> =
+            list.iter().map(|e| (e.url.as_str(), (noon - e.last_visit).div_euclid(DAY))).collect();
+        assert_eq!(
+            shown,
+            [
+                ("https://a.example/", 0),
+                ("https://b.example/", 1),
+                ("https://a.example/", 2),
+                ("https://c.example/", 5)
+            ],
+            "one entry per address and day, newest first"
+        );
+        assert_eq!(list[0].last_visit, noon - 60, "the day's latest visit");
+        // The limit cuts after whole entries, never repeats one, and a query narrows the list.
+        let first_two = s.history_by_day("", 2, &utc_day).unwrap();
+        assert_eq!(first_two, list[..2]);
+        let only_a = s.history_by_day("a.example", 100, &utc_day).unwrap();
+        assert_eq!(only_a.len(), 2);
+        assert!(only_a.iter().all(|e| e.url == "https://a.example/"));
+    }
+
+    /// The 1-day and 7-day cutoffs against a clock the test sets: only visits at or after the
+    /// cutoff go, older ones, bookmarks and downloads stay.
+    #[test]
+    fn clearing_a_range_leaves_older_history_bookmarks_and_downloads() {
+        let s = store();
+        let now = 1_900_000_000;
+        s.record_visit("https://today.example/", "", now - 3_600).unwrap();
+        s.record_visit("https://three.example/", "", now - 3 * DAY).unwrap();
+        s.record_visit("https://old.example/", "", now - 30 * DAY).unwrap();
+        s.add_bookmark("https://today.example/", "Today", now).unwrap();
+        let urls = |s: &Store| -> Vec<String> {
+            let mut v: Vec<String> = s.recent_history(10).unwrap().into_iter().map(|e| e.url).collect();
+            v.sort();
+            v
+        };
+        s.clear_history_since(now - DAY).unwrap();
+        assert_eq!(urls(&s), ["https://old.example/", "https://three.example/"], "1 day");
+        s.clear_history_since(now - 7 * DAY).unwrap();
+        assert_eq!(urls(&s), ["https://old.example/"], "7 days");
+        assert_eq!(s.bookmarks().unwrap().len(), 1, "bookmarks stay");
+        s.clear_history_since(0).unwrap();
+        assert!(urls(&s).is_empty(), "everything");
     }
 
     #[test]
