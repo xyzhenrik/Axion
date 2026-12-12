@@ -16,6 +16,8 @@ pub enum TabCommand {
     NewTabToTheRight,
     Reload,
     Duplicate,
+    /// Moves the tab into a window of its own (with its state, as dragging it out does).
+    OpenInNewWindow,
     Pin,
     Unpin,
     Mute,
@@ -128,6 +130,7 @@ fn tab_rows(info: TabMenuInfo, groups: &[GroupChoice], keymap: &Keymap) -> Vec<M
     let mut items = vec![
         item(Icon::Reload, tr("Reload"), TabCommand::Reload, Some(Action::Reload)),
         item(Icon::Copy, tr("Duplicate"), TabCommand::Duplicate, None),
+        item(Icon::NewWindow, tr("Open Tab in New Window"), TabCommand::OpenInNewWindow, None),
         if info.muted {
             item(Icon::Volume, tr("Unmute Tab"), TabCommand::Unmute, None)
         } else {
@@ -282,11 +285,17 @@ mod tests {
     #[test]
     fn tab_menu_is_short() {
         let all = TabMenuInfo { can_bookmark: true, can_reopen: true, others: true, ..Default::default() };
-        assert_eq!(labels(all), ["Reload", "Duplicate", "Mute Tab", "Bookmark", "Close Tab"]);
+        assert_eq!(
+            labels(all),
+            ["Reload", "Duplicate", "Open Tab in New Window", "Mute Tab", "Bookmark", "Close Tab"]
+        );
         let muted = TabMenuInfo { muted: true, ..all };
         assert!(labels(muted).contains(&"Unmute Tab".to_owned()));
         // No database: nothing to bookmark into.
-        assert_eq!(labels(TabMenuInfo::default()), ["Reload", "Duplicate", "Mute Tab", "Close Tab"]);
+        assert_eq!(
+            labels(TabMenuInfo::default()),
+            ["Reload", "Duplicate", "Open Tab in New Window", "Mute Tab", "Close Tab"]
+        );
     }
 
     fn group_labels(info: TabMenuInfo) -> Vec<String> {

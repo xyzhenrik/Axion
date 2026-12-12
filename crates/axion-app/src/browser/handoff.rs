@@ -22,6 +22,12 @@ pub(super) struct HandoffOut {
     /// The back/forward list and scroll position were read (they arrive a moment after the
     /// drag starts); the record is rewritten with each.
     history_read: bool,
+    /// Where the new window goes (outer top-left, physical px), when known before the drop
+    /// (a tab torn off inside the window).
+    place: Option<(i32, i32)>,
+    /// Where the drag was pressed (window, logical px): a system drag's drop point less this
+    /// is the new window's place.
+    grab: Option<Vec2>,
 }
 
 /// An adopted tab whose back/forward list is being rebuilt.
@@ -85,8 +91,64 @@ impl Browser {
             view,
             new_window,
             history_read: !self.config.tabs.drag_handoff_history,
+            place: None,
+            grab: None,
         });
         Some(path)
+    }
+
+    /// Notes where the tab being handed off was pressed (window, logical px), so the new
+    /// window opens where the drag lets go (where the display server tells).
+    pub(super) fn set_handoff_grab(&mut self, grab: Vec2) {
+        if let Some(h) = &mut self.handoff_out {
+            h.grab = Some(grab);
+        }
+    }
+
+    /// Opens tab `view` (of the private tabs or the normal ones) in a window of its own:
+    /// "Open Tab in New Window", and a tab torn off the tab bar or the sidebar (`place`: the
+    /// new window's outer top-left, physical px). It travels as a drag out of the window
+    /// would: with its state (history, scroll position, cookies) by hand-off, a private tab
+    /// into a private window, and closes here once the new window has it. Without hand-off
+    /// the new window opens its address and the tab closes at once (a private tab stays: it
+    /// never leaves without its state).
+    pub(super) fn open_tab_in_new_window(&mut self, view: ViewId, private: bool, place: Option<(i32, i32)>) {
+        if self.is_locked() {
+            return;
+        }
+        if private != self.private_mode {
+            self.show_group(private);
+        }
+        let Some(tab) = find_tab(&self.tabs, &self.parked, view).cloned() else { return };
+        if self.handoff_out.is_some() {
+            // One hand-off at a time: the earlier one keeps its tab.
+            self.drop_handoff("another tab is opened in a new window");
+        }
+        if self.start_handoff(view, true).is_some() {
+            if let Some(h) = &mut self.handoff_out {
+                h.place = place;
+            }
+            // The back/forward list, scroll position and cookies arrive a moment later.
+            let wait = Duration::from_millis(u64::from(self.config.tabs.new_window_state_wait_ms));
+            self.handoff_aid_at = Some((Instant::now() + wait, crate::platform::dragout::Outcome::NotAccepted));
+            tracing::info!(?view, ?place, "open tab in new window: handing it off");
+            return;
+        }
+        if private {
+            tracing::info!("open tab in new window: private hand-off is off, the tab stays");
+            return;
+        }
+        let mut args = crate::instance::new_window_args(&self.account_id, self.new_window_size(), &[tab.url.clone()]);
+        if let Some((x, y)) = place {
+            args.insert(1, format!("--position={x},{y}"));
+        }
+        match crate::instance::spawn_window(&args, None) {
+            Ok(_) => {
+                tracing::info!(?view, "open tab in new window: opened its address there");
+                self.close_tab_in(private, view);
+            }
+            Err(e) => tracing::error!("open tab in new window: starting the window failed: {e}"),
+        }
     }
 
     fn rewrite_handoff_record(&mut self) {
@@ -144,6 +206,8 @@ impl Browser {
     /// The drag out of the window ended: an empty drop opens a new window that adopts the tab;
     /// any drop waits for the answer of the window it landed on.
     pub(super) fn handoff_drag_ended(&mut self, outcome: crate::platform::dragout::Outcome) {
+        let dropped = self.drag_out.as_ref().and_then(|d| d.drop_point());
+        let (scale, size) = (self.scale(), self.new_window_size());
         let Some(h) = &mut self.handoff_out else { return };
         let delivered = outcome == crate::platform::dragout::Outcome::Delivered;
         let tabs = &self.config.tabs;
@@ -163,7 +227,21 @@ impl Browser {
         if h.record.private {
             extra.push("--private-window".to_owned());
         }
-        let args = self.new_window_args_for(&extra);
+        // Where it goes: known already (torn off), or where the system drag let go (X11).
+        let place = h.place.or_else(|| {
+            let (at, grab) = (dropped?, h.grab?);
+            Some(crate::tabdrag::torn_off_origin(at, grab, Vec2::ZERO, scale))
+        });
+        if let Some((x, y)) = place {
+            extra.push(format!("--position={x},{y}"));
+        }
+        let mut args = self.new_window_args_for(&extra);
+        if place.is_some()
+            && let Some((w, h)) = size
+        {
+            // Placed by the drop, it keeps this window's size (a tab torn off in Safari does).
+            args.push(format!("--size={w:.0}x{h:.0}"));
+        }
         match crate::instance::spawn_window(&args, None) {
             Ok(_) => tracing::info!("tab hand-off: a new window was started for the tab"),
             // No window, so nothing can have adopted it: the tab stays.

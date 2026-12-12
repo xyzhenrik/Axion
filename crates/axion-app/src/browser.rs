@@ -2181,18 +2181,7 @@ impl Browser {
 
     /// [`Self::open_new_window`] with `extra` switches for the new process.
     fn open_window_with(&mut self, urls: &[String], token: Option<&str>, extra: &[&str]) -> Option<u32> {
-        // A window that fills the screen (fullscreen, maximized, tiled to the monitor) must not
-        // hand that size on: the new one is an ordinary window of the default size.
-        let inner = self.window.inner_size();
-        let fills_monitor = self.window.current_monitor().is_some_and(|m| {
-            inner.width >= m.size().width.saturating_sub(2)
-                && inner.height >= m.size().height.saturating_sub(2)
-        });
-        let filling = self.window.fullscreen().is_some() || self.window.is_maximized() || fills_monitor;
-        let size = (!filling).then(|| {
-            let s = inner.to_logical::<f64>(self.window.scale_factor());
-            (s.width, s.height)
-        });
+        let size = self.new_window_size();
         let mut args = crate::instance::new_window_args(&self.account_id, size, urls);
         args.splice(1..1, extra.iter().map(|s| (*s).to_owned()));
         match crate::instance::spawn_window(&args, token) {
@@ -2202,6 +2191,22 @@ impl Browser {
                 None
             }
         }
+    }
+
+    /// The size (logical px) a new window takes over from this one: none for a window that
+    /// fills the screen (fullscreen, maximized, tiled to the monitor), so the new one is an
+    /// ordinary window of the default size.
+    fn new_window_size(&self) -> Option<(f64, f64)> {
+        let inner = self.window.inner_size();
+        let fills_monitor = self.window.current_monitor().is_some_and(|m| {
+            inner.width >= m.size().width.saturating_sub(2)
+                && inner.height >= m.size().height.saturating_sub(2)
+        });
+        let filling = self.window.fullscreen().is_some() || self.window.is_maximized() || fills_monitor;
+        (!filling).then(|| {
+            let s = inner.to_logical::<f64>(self.window.scale_factor());
+            (s.width, s.height)
+        })
     }
 
     /// The relaunch to start once this browser is dropped (Chromium shut down).
