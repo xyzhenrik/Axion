@@ -313,6 +313,7 @@ impl<M> Ui<M> {
                 || s.presence.is_animating()
                 || s.bounce.is_animating()
                 || s.value.is_animating()
+                || s.swap.is_animating()
                 || (s.rect_anim_on && s.rect_anim.is_animating())
         });
         self.report_violations();
@@ -814,8 +815,16 @@ impl<M> Ui<M> {
                         .iter()
                         .any(|o| o.key == key && o.parent != NIL && prev.owned_by(o.parent, other))
             });
+            // A split cell slides back into its neighbour: not when that went too (the whole
+            // group left).
+            let orphan = match self.store.map.get(&key).map(|s| s.transition) {
+                Some(Transition::Split { from }) => {
+                    self.store.map.get(&from).is_none_or(|f| f.epoch != epoch)
+                }
+                _ => false,
+            };
             let Some(state) = self.store.map.get_mut(&key) else { continue };
-            if inside_other {
+            if inside_other || orphan {
                 state.transition = Transition::None;
                 continue;
             }

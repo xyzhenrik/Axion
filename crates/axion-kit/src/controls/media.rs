@@ -26,7 +26,7 @@ use axion_icons::{Icon, Weight};
 use taffy::{AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercentageAuto, Position};
 
 use crate::controls::button::bounce;
-use crate::controls::common::{glass_feedback, interaction};
+use crate::controls::common::{glass_feedback, interaction, swap_glyph};
 use crate::controls::switch::{held, plain_key};
 use crate::key::IntoKey;
 use crate::node::{Corner, GlassSpec, Ink, NodeId, PaintOp, Role, Sense, TextAlign};
@@ -184,7 +184,7 @@ impl<M> Widget<M> for MediaButton {
             s.size = taffy::Size { width: Dimension::length(glyph), height: Dimension::length(glyph) };
             s.flex_shrink = 0.0;
             ui.node_mut(n).role = Role::Image;
-            ui.paint(n, PaintOp::Icon { icon, weight, size: glyph, color: ColorRole::Label.into() });
+            swap_glyph(ui, node, n, icon, weight, glyph, ColorRole::Label.into());
             if let Some((start, end)) = badge {
                 let b = ui.add_auto_node("badge");
                 let s = ui.style_mut(b);

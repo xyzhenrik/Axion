@@ -25,7 +25,7 @@ use taffy::{
 };
 
 use crate::controls::button::bounce;
-use crate::controls::common::{interaction, prominent_glass, shine};
+use crate::controls::common::{interaction, prominent_glass, shine, split_children, swap_glyph};
 use crate::key::IntoKey;
 use crate::node::{Corner, GlassSpec, NIL, NodeId, PaintOp, Role, Sense, Shine, TextAlign};
 use crate::response::{Builder, Label, Response, Widget};
@@ -128,6 +128,8 @@ impl<M> Builder<'_, M, ToolbarButton> {
 
 impl<M> Widget<M> for GlassGroup {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, _response: &mut Response) {
+        // A cell that comes or goes splits off its neighbour (`motion.split`).
+        split_children(ui, node);
         if !self.dividers {
             return;
         }
@@ -225,7 +227,7 @@ impl<M> Widget<M> for ToolbarButton {
                 s.size = taffy::Size { width: Dimension::length(glyph), height: Dimension::length(glyph) };
                 s.flex_shrink = 0.0;
                 ui.node_mut(n).role = Role::Image;
-                ui.paint(n, PaintOp::Icon { icon, weight: Weight::Regular, size: glyph, color: glyph_ink });
+                swap_glyph(ui, node, n, icon, Weight::Regular, glyph, glyph_ink);
             }
             if let Some(p) = progress {
                 // Under the glyph, as wide as the glyph's margin leaves.

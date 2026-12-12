@@ -190,6 +190,23 @@ tokens! {
         morph_open: SpringToken = SpringToken::new(0.48, 0.10),
         morph_close: SpringToken = SpringToken::new(0.38, 0.0),
         menu_plain: FadeToken = FadeToken { fade_in: 0.10, fade_out: 0.20 },
+        /// Popovers and menus appear "out of nothing" like on macOS: a quick ease-out fade
+        /// (critically damped) with a tiny scale from `popover_scale_from` about the arrow tip
+        /// or anchor point.
+        popover_in: SpringToken = SpringToken::new(0.18, 0.0),
+        /// Seconds of the (linear) fade when a popover or menu closes.
+        popover_out: f32 = 0.10,
+        /// Scale a popover or menu starts from (and shrinks back to while it fades out).
+        popover_scale_from: f32 = 0.97,
+        /// A glass button splitting into two: the new one emerges from its neighbour, the
+        /// capsule grows (and the reverse).
+        split: SpringToken = SpringToken::new(0.30, 0.0),
+        /// A button whose glyph changes in place: it swells and cross-swaps the glyph.
+        swap: SpringToken = SpringToken::new(0.32, 0.0),
+        /// Peak scale of the swell during a glyph swap.
+        swap_swell: f32 = 1.1,
+        /// Scale the outgoing glyph shrinks to and the incoming one grows from.
+        swap_glyph_from: f32 = 0.5,
         sheet: SpringToken = SpringToken::new(0.40, 0.0),
         /// Black over the window behind a sheet.
         sheet_dim: f32 = 0.20,
@@ -198,14 +215,6 @@ tokens! {
         tooltip: TooltipTiming = TooltipTiming::default(),
         bounce_click: SpringToken = SpringToken::new(0.30, 0.35),
         bounce_click_scale: f32 = 1.04,
-        /// A morphing panel stays merged with its anchor up to this progress: with
-        /// `morph_open` that is +0.07 s, when the blob detaches in spec §2.2.
-        morph_merge_until: f32 = 0.25,
-        /// The merge eases in over this share of `morph_merge_until` (two equal shapes in a
-        /// smooth union would swell the anchor at the very start and end).
-        morph_merge_ease: f32 = 0.1,
-        /// Panel content starts fading in at this progress.
-        morph_content_from: f32 = 0.35,
         /// Duration factor of springs under Reduce Motion.
         reduce_duration_scale: f32 = 0.6,
         /// Morphs become cross-fades of this length under Reduce Motion.

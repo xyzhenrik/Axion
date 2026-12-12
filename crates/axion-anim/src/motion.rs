@@ -66,10 +66,18 @@ tokens! {
     KnobLift = "knob_lift", Motion::spring(0.25, 0.2);
     /// Segmented lens, sidebar selection, tab pill.
     Selection = "selection", Motion::spring(0.35, 0.12);
-    /// Popover, menu and sheet growing out of glass.
+    /// Sheets, alerts and toasts scaling in.
     MorphOpen = "morph_open", Motion::spring(0.48, 0.10);
     MorphClose = "morph_close", Motion::spring(0.38, 0.0);
-    /// Context menus that do not morph.
+    /// Popovers and menus appearing: a quick ease-out fade with a tiny scale from the anchor.
+    PopoverIn = "popover_in", Motion::spring(0.18, 0.0);
+    /// Popovers and menus leaving: a quicker fade.
+    PopoverOut = "popover_out", Motion::linear(0.10);
+    /// A glass button splitting into two (a new cell emerging from its neighbour) and back.
+    Split = "split", Motion::spring(0.30, 0.0);
+    /// A button swapping its glyph in place (a short swell and a cross-swap).
+    Swap = "swap", Motion::spring(0.32, 0.0);
+    /// Plain fades.
     MenuIn = "menu_in", Motion::linear(0.10);
     MenuOut = "menu_out", Motion::linear(0.20);
     Sheet = "sheet", Motion::spring(0.40, 0.0);
@@ -149,7 +157,8 @@ impl MotionTable {
         if !self.reduce.enabled {
             return motion;
         }
-        if token == MotionToken::BounceClick {
+        // Bounces, splits and glyph swaps happen at once.
+        if matches!(token, MotionToken::BounceClick | MotionToken::Split | MotionToken::Swap) {
             return Motion::Instant;
         }
         if token.is_morph() {
@@ -203,6 +212,10 @@ mod tests {
         assert_eq!(table.resolve(MotionToken::MorphOpen), Motion::linear(0.15));
         assert_eq!(table.resolve(MotionToken::Overview), Motion::linear(0.15));
         assert_eq!(table.resolve(MotionToken::BounceClick), Motion::Instant);
+        assert_eq!(table.resolve(MotionToken::Split), Motion::Instant);
+        assert_eq!(table.resolve(MotionToken::Swap), Motion::Instant);
+        // Popovers still fade (critically damped, shorter); only their scale goes.
+        assert_eq!(table.resolve(MotionToken::PopoverIn), Motion::spring(0.18 * 0.6, 0.0));
         assert_eq!(table.resolve(MotionToken::HoverIn), Motion::linear(0.12));
         assert_eq!(table.scale(1.18), 1.0);
         assert!(!table.moves());
