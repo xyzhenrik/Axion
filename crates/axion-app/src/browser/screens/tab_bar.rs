@@ -152,6 +152,8 @@ pub(crate) struct State {
     /// The strip's shade when the page's colour tints the bar (`None`: the scheme's,
     /// `controls.tab_bar.bar_fill_*`).
     pub bar_fill: Option<[f32; 4]>,
+    /// The separate strip is heading in (not a lone tab).
+    pub strip_in: bool,
     pub metrics: Metrics,
 }
 
@@ -175,6 +177,7 @@ pub(crate) fn state(b: &Browser) -> State {
         drag: b.toolbar_ui_drag(),
         settling: b.bar_settling,
         hold: b.tab_hold,
+        strip_in: b.chrome.strip_aimed_in(),
         metrics: metrics(config),
         ..State::default()
     };
@@ -276,7 +279,14 @@ pub(crate) fn compact_widths(m: &Metrics, room: f32, others: usize, editing: boo
     (active, floor, fit.min(others))
 }
 
+/// The key of the separate strip's reveal spring (0 gone, 1 shown).
+const STRIP_REVEAL: &str = "tabbar-reveal";
+
 pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
+    // The strip slides in and out with `motion.layout` (the page follows: `tab_bar_after_kit`)
+    // and fades with it.
+    let reveal =
+        ui.animated(STRIP_REVEAL, if s.strip_in { 1.0 } else { 0.0 }, axion_kit::MotionToken::Layout);
     let Some(slot) = s.slot else {
         // The compact bar's tabs are the toolbar's; one torn off floats here all the same.
         torn_tab(ui, s);
@@ -341,7 +351,8 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
         .height(slot.size.y)
         .align(axion_kit::Align::Center)
         .width(slot.size.x)
-        .clip();
+        .clip()
+        .opacity(reveal);
     torn_tab(ui, s);
 }
 
@@ -415,6 +426,18 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, cell_h: f32, offset: f3
     let gap_at = landing.filter(|_| !dragging.is_some_and(|(_, d)| d.torn)).map(|l| l.slot);
     let mut shown = 0;
     let neighbours_quiet = quiet_neighbours(ui, s, "tabbar/track/tabs");
+    selection_pill(ui, s, w, chips_w, cell_h, dragging.map(|(i, _)| i), gap_at);
+    // A tab that just opened grows in from nothing (one at a time: a whole set shown at once
+    // just appears); a closed one fades where it was while the others close up.
+    let row_key = ui.parent_key();
+    let row_known = ui.state(row_key).is_some();
+    let fresh: Vec<ViewId> = s
+        .tabs
+        .iter()
+        .filter(|t| ui.state(row_key.child(&("tab", t.view.0))).is_none())
+        .map(|t| t.view)
+        .collect();
+    let grows = (row_known && fresh.len() == 1).then(|| fresh[0]);
     for (k, tab) in s.tabs.iter().enumerate() {
         for chip in s.chips.iter().filter(|c| c.before == k) {
             group_chip(ui, chip, chip_w, cell_h);
@@ -427,6 +450,12 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, cell_h: f32, offset: f3
             ui.element("drop-gap").width(gap_w).height(cell_h);
         }
         let width = if tab.pinned { w.pinned } else { w.tab };
+        let grown = ui.animated(
+            ("grow", tab.view.0),
+            if grows == Some(tab.view) { 0.0 } else { 1.0 },
+            axion_kit::MotionToken::Layout,
+        );
+        let width = width * grown;
         let separator = k > 0 && neighbours_quiet.get(k).copied().unwrap_or(false);
         // The tab let go stays lifted (above the selected tab's glass) until it is in place.
         let mut lifted = false;
@@ -459,6 +488,43 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, cell_h: f32, offset: f3
         let lift = if d.torn { Lift::Hidden } else { Lift::Lifted };
         tab_widget(ui, s, &s.tabs[i], width, cell_h, w.titles, false, Some([x, y]), lift, landing);
     }
+}
+
+/// The selected tab's glass pill, a widget of its own under the tabs so it slides from tab to
+/// tab (`motion.reorder`, the row's) when the selection moves; none while the selected tab is
+/// lifted (dragged, settling), which is glass itself.
+fn selection_pill(
+    ui: &mut Ui<ScreenMsg>,
+    s: &State,
+    w: Widths,
+    chips_w: f32,
+    cell_h: f32,
+    dragged: Option<usize>,
+    gap_at: Option<usize>,
+) {
+    let Some(i) = s.tabs.iter().position(|t| t.active) else { return };
+    let tab = &s.tabs[i];
+    if dragged == Some(i) || s.settling.is_some_and(|(view, _)| view == tab.view) {
+        return;
+    }
+    let width = if tab.pinned { w.pinned } else { w.tab };
+    let mut x = tab_x(s, w, chips_w, i).unwrap_or(0.0);
+    if let Some(d) = dragged {
+        // The dragged tab is out of the row and its gap is elsewhere.
+        let dw = if s.tabs[d].pinned { w.pinned } else { w.tab };
+        let shown = if d < i { i - 1 } else { i };
+        x += if d < i { -dw } else { 0.0 } + if gap_at.is_some_and(|g| g <= shown) { dw } else { 0.0 };
+    }
+    let inset = ui.theme().theme.controls.tab_bar.pill_inset;
+    let n = ui.element("selection").capsule().glass(Level::CHROME).node();
+    let st = ui.style_mut(n);
+    st.position = taffy::Position::Absolute;
+    st.inset.left = taffy::LengthPercentageAuto::length(x + inset);
+    st.inset.top = taffy::LengthPercentageAuto::length(inset);
+    st.size = taffy::Size {
+        width: taffy::Dimension::length((width - 2.0 * inset).max(0.0)),
+        height: taffy::Dimension::length((cell_h - 2.0 * inset).max(0.0)),
+    };
 }
 
 /// The landing of tab `i` dragged by `d`: its slot among the others (from the slot shown last)
@@ -589,6 +655,7 @@ fn tab_widget(
     let face_h = (height - 2.0 * t.pill_inset).max(0.0);
     let mut b = ui
         .element(("tab", tab.view.0))
+        .transition(axion_kit::Transition::Fade)
         .width(width)
         .min_width(width)
         .shrink(0.0)
@@ -662,6 +729,10 @@ fn tab_widget(
         let face_node = face.node();
         if lifted {
             face = face.glass(Level::FLOATING);
+        } else if tab.active && s.slot.is_some() && at.is_none() {
+            // The separate strip's pill is a widget of its own ([`selection_pill`]); the
+            // face's content lies on its level.
+            face = face.layer(Level::CHROME);
         } else if tab.active {
             face = face.glass(Level::CHROME);
         }
@@ -1082,6 +1153,20 @@ impl Browser {
         self.tab_dropped(view, private, Some(Target { private, index, tab_group, on_header: false }));
     }
 
+    /// After a kit frame: the strip's spring gives the page its room (laid out again, as
+    /// the sidebar's does). Returns whether it moved.
+    pub(super) fn tab_bar_after_kit(&mut self) -> bool {
+        let Some(k) = self.kit.ui().state(Ui::<ScreenMsg>::key_for(STRIP_REVEAL)).map(|s| s.value.value())
+        else {
+            return false;
+        };
+        if !self.chrome.set_strip_reveal(k) {
+            return false;
+        }
+        self.update_layout();
+        true
+    }
+
     /// The bar's dragged tab, for the view.
     pub(crate) fn toolbar_ui_drag(&self) -> Option<Dragging> {
         self.bar_drag
@@ -1304,6 +1389,34 @@ mod tests {
             msgs.iter().any(|m| matches!(m, ScreenMsg::TabBar(Msg::Drag { released: true, .. }))),
             "the release reaches the browser: {msgs:?}"
         );
+    }
+
+    /// A new tab grows in from nothing, and the selection's pill slides to the newly selected
+    /// tab (Reduce Motion aside).
+    #[test]
+    fn a_new_tab_grows_in_and_the_pill_slides() {
+        let mut rig = Rig::new(bar_state(2));
+        let pill = Ui::<ScreenMsg>::key_for("tabbar/track/tabs/selection");
+        let first = rig.rect("tabbar/track/tabs/tab-1");
+        assert_eq!(rig.ui.rect_of(pill).map(|r| r.x.round()), Some((first.x + 3.0).round()));
+        rig.s = bar_state(3);
+        rig.frame();
+        let new = rig.rect("tabbar/track/tabs/tab-3");
+        let others = rig.rect("tabbar/track/tabs/tab-1");
+        assert!(new.w < others.w / 2.0, "it starts narrow: {new:?}");
+        for _ in 0..40 {
+            rig.frame();
+        }
+        let new = rig.rect("tabbar/track/tabs/tab-3");
+        assert!((new.w - rig.rect("tabbar/track/tabs/tab-1").w).abs() < 0.5, "then as wide as the others");
+        // Select the third: the pill heads there and slides.
+        for (i, t) in rig.s.tabs.iter_mut().enumerate() {
+            t.active = i == 2;
+        }
+        rig.frame();
+        rig.frame();
+        assert!(rig.ui.state(pill).is_some_and(|st| st.is_sliding()), "the pill slides");
+        assert!(rig.ui.rect_of(pill).is_some_and(|r| r.x > new.x), "towards the selected tab");
     }
 
     /// Compact: the selected tab (the address) is wider and grows while edited; the others

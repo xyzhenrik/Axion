@@ -417,7 +417,7 @@ impl Browser {
             // The zoom back into the page ends the overview; its field and scroll settle.
             let zoomed = self.overview_after_kit();
             // The sidebar's spring moves the old layout (laid out again inside).
-            let slid = self.sidebar_after_kit();
+            let slid = self.sidebar_after_kit() | self.tab_bar_after_kit();
             let set = self.settings_after_kit() | self.passwords_after_kit();
             let handled = !messages.is_empty() || !keys.is_empty() || typed || searched || zoomed || set;
             for msg in messages {

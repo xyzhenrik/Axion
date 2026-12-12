@@ -147,8 +147,11 @@ impl Browser {
             tracing::info!("open tab in new window: private hand-off is off, the tab stays");
             return;
         }
-        let mut args =
-            crate::instance::new_window_args(&self.account_id, self.new_window_size(), &[tab.url.clone()]);
+        let mut args = crate::instance::new_window_args(
+            &self.account_id,
+            self.new_window_size(),
+            std::slice::from_ref(&tab.url),
+        );
         if let Some((x, y)) = place {
             args.insert(1, format!("--position={x},{y}"));
         }
