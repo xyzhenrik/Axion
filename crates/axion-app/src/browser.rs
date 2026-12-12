@@ -7954,6 +7954,12 @@ impl Browser {
                         self.open_group_sheet(crate::group_sheet::GroupSheetPurpose::New(Some(view)));
                     }
                 }
+                // The first group's Change Icon sheet.
+                "group-icon-sheet" => {
+                    if let Some(id) = self.tabs.groups().first().map(|g| g.id) {
+                        self.open_group_sheet_for(crate::group_sheet::GroupSheetPurpose::Edit(id), true);
+                    }
+                }
                 // Capture aids for tab sets: "group:NAME:COLOUR:N[:ICON]" moves the shown set's
                 // last N tabs into a new group (not shown) with that icon (`star`, …),
                 // "show-set:I" shows the Ith group's tabs ("show-set:0": the tabs outside every
