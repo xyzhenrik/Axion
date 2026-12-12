@@ -252,31 +252,9 @@ impl Dropdown {
         self.popover.is_open()
     }
 
-    /// The list's card.
-    pub fn node(&self) -> axion_ui::taffy::NodeId {
-        self.popover.root()
-    }
-
-    /// Whether the next lists are centred on their button (else they start at its left edge).
-    pub fn set_centred(&mut self, centred: bool) {
-        self.centred = centred;
-    }
-
-    /// Draws the list above every other plane (over the welcome tour, a modal plane of its own).
+    /// Draws the list above every other plane.
     pub fn raise(&self, ui: &mut Ui) {
         self.popover.raise(ui);
-    }
-
-    /// Puts the list back below `above` (a plane that must stay over it, like the alert) and
-    /// above the sheets it normally opens over (Settings).
-    pub fn lower_below(&self, ui: &mut Ui, above: axion_ui::taffy::NodeId) {
-        let root = ui.root();
-        let mut planes = ui.children(root);
-        let own = [self.popover.root()];
-        planes.retain(|n| !own.contains(n));
-        let at = planes.iter().position(|&n| n == above).unwrap_or(planes.len());
-        planes.splice(at..at, own);
-        ui.set_children(root, &planes);
     }
 
     pub fn contains(&self, ui: &Ui, p: Vec2) -> bool {
@@ -288,8 +266,10 @@ impl Dropdown {
         self.is_open() && self.items.iter().any(|i| i.selectable() && i.action == action)
     }
 
-    /// Opens the list below `anchor` (the picker button), scrolled to the current choice.
-    /// Returns the focus events of the search field.
+    /// Opens the searchable list below `anchor` (the picker button), scrolled to the current
+    /// choice (nothing but the tests opens it any more: the welcome tour's language list is
+    /// gone). Returns the focus events of the search field.
+    #[cfg(test)]
     pub fn open(
         &mut self,
         ui: &mut Ui,

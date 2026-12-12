@@ -88,16 +88,12 @@ impl Browser {
         self.maybe_show_default_hint();
     }
 
-    /// Passes the state on to the open Settings page and the introduction.
+    /// Passes the state on to the open Settings page.
     fn sync_default_browser_views(&mut self) {
         let view = self.default_browser_view();
         self.settings.set_default_browser(view);
         if self.settings.is_open() && self.settings.pane() == crate::settings::PaneId::General {
             self.settings.invalidate();
-        }
-        if self.onboarding.is_open() {
-            self.onboarding.set_default_state(self.default_browser.state.clone());
-            self.onboarding.rebuild(&mut self.ui, &self.config);
         }
     }
 
@@ -110,7 +106,7 @@ impl Browser {
             self.default_browser.hint_due = false;
             return;
         }
-        // Wait for the answer, and for the introduction (it has its own offer) to be over.
+        // Wait for the answer, and for the welcome tour to be over.
         let Some(state) = &self.default_browser.state else { return };
         if self.onboarding.is_open() || self.update_alert.is_open() {
             return;

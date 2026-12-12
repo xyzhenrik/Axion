@@ -57,7 +57,6 @@ pub const RANGES: &[Block] = &[
     block("chrome panel buttons", 13_000, 17_000),
     block("chrome bookmarks", 18_000, 19_000),
     block("passwords", 20_000, 21_100),
-    block("onboarding", 30_000, 31_000),
     block("web select", crate::web_select::BASE, crate::web_select::BASE + crate::web_select::SPAN),
     block("playlist page", 40_000, 49_000),
     block("eyes", EYES, EYES + 256),

@@ -8,6 +8,13 @@
   animations and physics are gone, ahead of a rebuild modelled on macOS. Popovers, menus and sheets
   appear at once on solid surfaces; switches and sliders change instantly.
 
+- The welcome tour is rebuilt as a large modal panel in the browser window, like Settings and
+  Passwords: Welcome, Look (appearance, accent, glass amount), Layout (tab bar), Privacy (Shields,
+  search engine), Import and a closing page with three tips. Esc or the round X skips it;
+  Settings › About › Welcome tour shows it again. The language and account steps are gone (both
+  live in Settings); `ui.onboarding_max_width`, `onboarding_max_height` and `onboarding_dim` are
+  replaced by `[controls.onboarding]`.
+
 ### Removed
 
 - The Liquid Glass settings page, the glass/flat choice, Reduce Motion / Reduce Transparency, the

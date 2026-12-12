@@ -1,17 +1,19 @@
-//! The browser's side of the first-run introduction (`crate::onboarding`): deciding whether
-//! to show it, applying each choice to the live interface and the account, the keyboard, and
-//! what happens when it ends.
+//! The browser's side of the welcome tour (`crate::onboarding`): deciding whether to show it,
+//! the icon and shortcuts it shows, what its outcomes do, and what happens when it ends.
 
 use super::*;
 use crate::onboarding::{
-    AccountChoice, AccountView, Click, Ending, FirstRun, Launch, Pick, Reaction, decide,
+    Ending, FirstRun, ImportChoice, Launch, Outcome as TourOutcome, Shortcuts, decide, mark_done,
 };
 
-/// The store's note that an introduction was begun and not ended (so it comes back).
+/// The store's note that a tour was begun and not ended (so it comes back).
 const STARTED_META: &str = "onboarding_started";
 
+/// The app icon's id in the window's kit.
+const ICON_IMAGE: u64 = 0x5E77_0000_0000_0003;
+
 impl Browser {
-    /// Decides at the start whether this is a first run, and shows the introduction if so.
+    /// Decides at the start whether this is a first run, and shows the tour if so.
     pub(super) fn start_onboarding(&mut self, options: &Options, accounts_file: bool, config_file: bool) {
         let browsing_data = self.store.as_ref().is_some_and(|store| {
             store.recent_history(1).is_ok_and(|h| !h.is_empty())
@@ -34,319 +36,140 @@ impl Browser {
                     && let Some(store) = &self.store
                     && let Err(e) = store.set_meta(STARTED_META, Some("1"))
                 {
-                    tracing::warn!("noting the introduction failed: {e}");
+                    tracing::warn!("noting the welcome tour failed: {e}");
                 }
-                tracing::info!("showing the first-run introduction");
+                tracing::info!("showing the welcome tour");
                 self.open_onboarding(0);
             }
             Launch::MarkDone => {
-                // Somebody who used Axion before the introduction existed.
-                self.config.general.onboarding_done = true;
+                // Somebody who used Axion before the tour existed.
+                mark_done(&mut self.config);
                 self.config_dirty_since.get_or_insert(Instant::now());
             }
             Launch::Skip => {}
         }
     }
 
-    /// Shows the introduction from `step` (counting from 0).
+    /// Shows the tour from `step` (counting from 0).
     pub(super) fn open_onboarding(&mut self, step: usize) {
         if self.settings.is_open() {
             self.close_settings();
         }
+        self.close_passwords();
         self.close_popovers();
         self.context_menus.close_for(crate::menu::MenuOwner::Account);
         self.close_downloads_popover();
         if let Some(view) = self.active_view() {
             self.engine.set_focus(view, false);
         }
-        if let Some(icon) = crate::app_icon::image(self.app_icon) {
-            self.onboarding.set_icon(Some(self.avatars.upload(&icon)));
+        if self.ui.focused().is_some() {
+            let events = self.ui.blur();
+            self.handle_ui_events(events);
         }
-        let info = self.account_info();
-        self.onboarding.set_account(
-            AccountView {
-                name: info.name,
-                initials: info.initials,
-                color: info.color,
-                picture: info.picture,
-            },
-            info.has_password,
-        );
-        // The import step exists when other browsers are installed.
+        self.register_tour_icon();
+        // The import step lists the browsers found on this computer.
         let choices = if self.importer.available() { self.onboarding_import_choices() } else { Vec::new() };
         self.onboarding.set_sources(choices);
-        // Linux: the introduction offers to make Axion the default browser.
-        self.onboarding.set_default_offer(
-            cfg!(target_os = "linux") && self.config.general.default_browser_hint,
-            self.default_browser_view().state,
-        );
-        let size = self.logical_size();
-        let events = self.onboarding.open(&mut self.ui, &self.config, size, step);
-        self.handle_ui_events(events);
-    }
-
-    /// The account's name, colour or picture changed: the account step shows it.
-    pub(super) fn onboarding_account_changed(&mut self) {
-        let info = self.account_info();
-        self.onboarding.set_account(
-            AccountView {
-                name: info.name,
-                initials: info.initials,
-                color: info.color,
-                picture: info.picture,
-            },
-            info.has_password,
-        );
-        if self.onboarding.is_open() {
-            self.onboarding.rebuild(&mut self.ui, &self.config);
-        }
-    }
-
-    /// A click or Enter in the introduction.
-    pub(super) fn onboarding_event(&mut self, event: UiEvent) {
-        let reaction = match event {
-            UiEvent::Clicked { action, .. } => {
-                if self.dropdown.owns(action) {
-                    // A row of the language dropdown: the list closes, the choice is a pick.
-                    self.dropdown.close(&mut self.ui);
-                }
-                match self.onboarding.click(action) {
-                    Some(click) => self.onboarding.press(&mut self.ui, &self.config, click),
-                    None => Reaction::Nothing,
-                }
-            }
-            UiEvent::Submitted { node, .. } => self.onboarding.submitted(&mut self.ui, &self.config, node),
-            _ => Reaction::Nothing,
+        let label = |action| {
+            self.keymap
+                .chord_for(action)
+                .map_or_else(|| tr("its shortcut").to_owned(), axion_config::Chord::label)
         };
-        self.onboarding_react(reaction);
+        let shortcuts =
+            Shortcuts { address: label(Action::FocusAddressBar), sidebar: label(Action::ToggleSidebar) };
+        self.onboarding.set_shortcuts(shortcuts);
+        self.onboarding.open(step);
+        self.kit.invalidate();
+        self.idle_redraw_at = None;
     }
 
-    fn onboarding_click(&mut self, click: Click) {
-        let reaction = self.onboarding.press(&mut self.ui, &self.config, click);
-        self.onboarding_react(reaction);
-    }
-
-    fn onboarding_react(&mut self, reaction: Reaction) {
-        match reaction {
-            Reaction::Nothing | Reaction::Moved => {}
-            Reaction::Config(pick) => self.onboarding_pick(pick),
-            Reaction::ChoosePhoto => self.photo_chooser.choose(PhotoFor::Current),
-            Reaction::RemovePhoto => self.settings_outcome(Outcome::RemoveAccountPhoto),
-            Reaction::MakeDefault => self.make_default_browser(),
-            Reaction::OpenLanguagePicker => self.open_language_picker(),
-            Reaction::Import(picks) => self.onboarding_import(picks),
-            Reaction::End(ending, choice) => self.finish_onboarding(ending, choice),
-        }
-    }
-
-    /// The language dropdown opens below the language button, over the tour.
-    pub(super) fn open_language_picker(&mut self) {
-        let Some(anchor) = self.onboarding.language_frame(&self.ui) else { return };
-        if self.dropdown.is_open() {
-            // The button again: the list goes away.
-            self.dropdown.close(&mut self.ui);
+    /// Hands the kit the app icon's picture (the first step shows it).
+    pub(super) fn register_tour_icon(&mut self) {
+        let Some(icon) = crate::app_icon::image(self.app_icon) else {
+            self.onboarding.set_icon(None);
             return;
-        }
-        let items = self.onboarding.language_items(&self.config);
-        let window = self.logical_size();
-        self.place_dropdown(true);
-        self.dropdown.set_centred(true);
-        let events = self.dropdown.open(&mut self.ui, &self.config, anchor, window, items);
-        self.handle_ui_events(events);
+        };
+        let (view, _) = self.avatars.upload(&icon);
+        let srgb = view.texture().format().is_srgb();
+        self.kit.set_image(ICON_IMAGE, view, srgb);
+        self.onboarding.set_icon(Some(ICON_IMAGE));
     }
 
-    /// A choice: written into the config and applied to the interface behind the sheet.
-    fn onboarding_pick(&mut self, pick: Pick) {
-        pick.apply(&mut self.config);
-        if let Pick::Language(language) = pick {
-            crate::locale::apply(language);
+    /// What the tour asks of the browser.
+    pub(super) fn onboarding_outcome(&mut self, outcome: TourOutcome) {
+        match outcome {
+            // The usual path of a changed setting: apply, save a moment later.
+            TourOutcome::ConfigChanged => self.settings_outcome(Outcome::Changed),
+            TourOutcome::End(ending) => self.finish_onboarding(ending),
+            TourOutcome::Import(picks) => self.onboarding_import(picks),
+            TourOutcome::ImportFile => self.importer.choose_file(),
         }
-        // The usual path of a changed setting: apply, save a moment later.
-        self.settings_outcome(Outcome::Changed);
-        self.onboarding.rebuild(&mut self.ui, &self.config);
     }
 
-    /// The introduction ended: keep the account's choices, remember that it is done.
-    fn finish_onboarding(&mut self, ending: Ending, choice: Option<AccountChoice>) {
-        self.onboarding.close(&mut self.ui);
-        if let Some(choice) = choice {
-            if self.account().is_none_or(|a| a.name != choice.name) {
-                match self.accounts.rename(&self.account_id, &choice.name) {
-                    Ok(_) => self.show_account(),
-                    Err(e) => tracing::error!("naming the account failed: {e}"),
-                }
-            }
-            if let Some(password) = choice.password
-                && !self.passwords.has_password()
-            {
-                self.settings_outcome(Outcome::SetAccountPassword { current: None, new: password });
-            }
-        }
-        self.config.general.onboarding_done = true;
+    /// The tour ended (finished or skipped): remember that it is done.
+    fn finish_onboarding(&mut self, ending: Ending) {
+        self.onboarding.close();
+        mark_done(&mut self.config);
         self.config_dirty_since.get_or_insert(Instant::now());
         if let Some(store) = &self.store
             && let Err(e) = store.set_meta(STARTED_META, None)
         {
-            tracing::warn!("noting the end of the introduction failed: {e}");
+            tracing::warn!("noting the end of the welcome tour failed: {e}");
         }
-        tracing::info!(?ending, "first-run introduction over");
+        tracing::info!(?ending, "welcome tour over");
         if let Some(view) = self.active_view() {
             self.engine.set_focus(view, true);
         }
-        // The rest of the interface was built in the language it started in.
-        if axion_i18n::language() != self.start_language && self.capture.is_none() {
-            let id = self.account_id.clone();
-            self.relaunch_into(&id);
-        }
+        self.kit.invalidate();
+        self.idle_redraw_at = None;
     }
 
-    /// The keyboard while the introduction is up: Tab and the arrows move over its controls,
-    /// Enter continues (or presses the focused one), Space presses the focused control, Esc
-    /// goes back. Nothing reaches the page or the shortcuts behind it. Returns whether to quit.
-    pub(super) fn onboarding_key(&mut self, event: &winit::event::KeyEvent) -> bool {
-        if !event.state.is_pressed() {
-            return false;
-        }
-        let key = input::key(event);
-        if let Some(chord) = input::chord(event, self.modifiers)
-            && self.keymap.action_for(&chord) == Some(Action::Quit)
-        {
-            return true;
-        }
-        let named = |wanted: &str| matches!(&key, Some(Key::Named(name)) if name == wanted);
-        if self.dropdown.is_open() {
-            return self.onboarding_dropdown_key(event, &key);
-        }
-        if named("Tab") {
-            self.onboarding.move_focus(&mut self.ui, !self.modifiers.shift);
-            return false;
-        }
-        if named("Escape") {
-            let _ = self.ui.blur();
-            self.onboarding_click(Click::Back);
-            return false;
-        }
-        if self.onboarding.editing(&self.ui) {
-            // Typing in a field of the account step.
-            if let Some(key) = key {
-                let is_text = matches!(key, Key::Char(_)) && !self.modifiers.ctrl && !self.modifiers.logo;
-                if !is_text {
-                    let (_, events) = self.ui.handle(UiInput::Key { key, modifiers: self.modifiers });
-                    self.handle_ui_events(events);
-                }
-            }
-            if !self.modifiers.ctrl
-                && !self.modifiers.logo
-                && let Some(text) = event.text.as_ref().filter(|t| !t.chars().all(char::is_control))
-            {
-                let (_, events) = self.ui.handle(UiInput::Text(text.to_string()));
-                self.handle_ui_events(events);
-            }
-            return false;
-        }
-        if named("Enter") || named("Space") {
-            match self.onboarding.focused_action() {
-                Some(action) => {
-                    self.onboarding_event(UiEvent::Clicked { action, node: self.onboarding.root() })
-                }
-                None if named("Enter") => self.onboarding_click(Click::Continue),
-                None => {}
-            }
-        } else if named("Left") || named("Right") {
-            let forward = named("Right");
-            if self.onboarding.has_focus() {
-                self.onboarding.move_focus(&mut self.ui, forward);
-            } else {
-                self.onboarding_click(if forward { Click::Continue } else { Click::Back });
-            }
-        }
-        false
+    /// The browsers the tour offers, found without reading their databases.
+    pub(super) fn onboarding_import_choices(&mut self) -> Vec<ImportChoice> {
+        self.importer
+            .offer()
+            .iter()
+            .map(|s| ImportChoice {
+                label: s.label(),
+                detail: match (s.has_bookmarks, s.has_history) {
+                    (true, true) => tr("Bookmarks and history").to_owned(),
+                    (true, false) => tr("Bookmarks").to_owned(),
+                    _ => tr("History").to_owned(),
+                },
+                selected: s.primary,
+            })
+            .collect()
     }
 
-    /// The keyboard while the language list is open: Up / Down move the highlight, Enter chooses,
-    /// Escape closes the list (not the step), the rest is typed into its search field.
-    fn onboarding_dropdown_key(&mut self, event: &winit::event::KeyEvent, key: &Option<Key>) -> bool {
-        let named = |wanted: &str| matches!(key, Some(Key::Named(name)) if name == wanted);
-        if named("Escape") {
-            self.dropdown.close(&mut self.ui);
-        } else if named("Up") || named("Down") {
-            self.dropdown.move_highlight(&mut self.ui, if named("Up") { -1 } else { 1 });
-        } else if named("Enter") {
-            if let Some(action) = self.dropdown.chosen() {
-                self.onboarding_event(UiEvent::Clicked { action, node: self.onboarding.root() });
-            }
-        } else {
-            if let Some(key) = key.clone() {
-                let is_text = matches!(key, Key::Char(_)) && !self.modifiers.ctrl && !self.modifiers.logo;
-                if !is_text {
-                    let (_, events) = self.ui.handle(UiInput::Key { key, modifiers: self.modifiers });
-                    self.handle_ui_events(events);
-                }
-            }
-            if !self.modifiers.ctrl
-                && !self.modifiers.logo
-                && let Some(text) = event.text.as_ref().filter(|t| !t.chars().all(char::is_control))
-            {
-                let (_, events) = self.ui.handle(UiInput::Text(text.to_string()));
-                self.handle_ui_events(events);
-            }
-        }
-        false
-    }
-
-    /// Capture aids of the introduction (`--open=onb-…`); returns whether `what` was one.
+    /// Capture aids of the tour (`--open=welcome`, `welcome:N` for step N counting from 1,
+    /// `welcome-next`, `welcome-back`, `welcome-skip`); returns whether `what` was one.
     pub(super) fn onboarding_capture_step(&mut self, what: &str) -> bool {
-        let Some(rest) = what.strip_prefix("onb-").or_else(|| what.strip_prefix("onboarding")) else {
-            return false;
-        };
-        let rest = rest.trim_start_matches('-');
+        let Some(rest) = what.strip_prefix("welcome") else { return false };
         let (name, value) = rest.split_once(':').unwrap_or((rest, ""));
-        let step = |this: &mut Self, index: usize| {
-            this.onboarding.goto(&mut this.ui, &this.config, index);
+        let open = |this: &mut Self, index: usize| {
+            if this.onboarding.is_open() {
+                this.onboarding.goto(index);
+            } else {
+                this.open_onboarding(index);
+            }
         };
         match name {
-            "" => self.open_onboarding(0),
-            "step" => {
-                let index = value.parse::<usize>().unwrap_or(1).saturating_sub(1);
-                if !self.onboarding.is_open() {
-                    self.open_onboarding(index);
-                }
-                step(self, index);
+            "" => open(self, value.parse::<usize>().unwrap_or(1).saturating_sub(1)),
+            "-next" => self.onboarding_message(crate::onboarding::Msg::Continue),
+            "-back" => self.onboarding_message(crate::onboarding::Msg::Back),
+            "-skip" => self.onboarding_message(crate::onboarding::Msg::Skip),
+            other => {
+                tracing::warn!("--open=welcome{other} is not a known step");
+                return false;
             }
-            "next" => self.onboarding_click(Click::Continue),
-            "back" => self.onboarding_click(Click::Back),
-            "skip" => self.onboarding_click(Click::Skip),
-            "tab" => {
-                for _ in 0..value.parse::<usize>().unwrap_or(1) {
-                    self.onboarding.move_focus(&mut self.ui, true);
-                }
-            }
-            "lang" => {
-                let language = axion_i18n::Language::from_code(value)
-                    .map_or(UiLanguage::System, crate::locale::setting_for);
-                self.onboarding_pick(Pick::Language(language));
-            }
-            "theme" => {
-                let mode = match value {
-                    "dark" => ThemeMode::Dark,
-                    "light" => ThemeMode::Light,
-                    _ => ThemeMode::Auto,
-                };
-                self.onboarding_pick(Pick::Theme(mode));
-            }
-            "accent" => self.onboarding_pick(Pick::Accent(value.parse().unwrap_or(0))),
-            "tabs" => self.onboarding_pick(Pick::TabBar(if value == "separate" {
-                TabBarStyle::Separate
-            } else {
-                TabBarStyle::Compact
-            })),
-            "sidebar" => self.onboarding_pick(Pick::FloatSidebar(value == "float")),
-            // Toggles the browser at this index in the import step.
-            "import" => self.onboarding_click(Click::Import(value.parse().unwrap_or(0))),
-            "name" => self.onboarding.set_name(&mut self.ui, value),
-            "password" => self.onboarding.set_password(&mut self.ui, value),
-            other => tracing::warn!("--open=onb-{other} is not a known step"),
         }
+        self.kit.invalidate();
         true
+    }
+
+    fn onboarding_message(&mut self, msg: crate::onboarding::Msg) {
+        for outcome in self.onboarding.message(msg) {
+            self.onboarding_outcome(outcome);
+        }
     }
 }

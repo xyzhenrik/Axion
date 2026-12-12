@@ -107,6 +107,10 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("controls.toolbar_edit", "wiggle_amplitude"),
     ("controls.toolbar_edit", "wiggle_period"),
     ("controls.toolbar_edit", "wiggle_rate"),
+    // The welcome tour is a modal panel now (`controls.onboarding`), not a veiled sheet.
+    ("ui", "onboarding_max_width"),
+    ("ui", "onboarding_max_height"),
+    ("ui", "onboarding_dim"),
 ];
 
 /// Renamed keys, as `(section, old, new)`.

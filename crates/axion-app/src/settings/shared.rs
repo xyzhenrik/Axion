@@ -1,62 +1,8 @@
-//! Pieces of the old (`axion-ui`) Settings sheet that other screens still use: the avatar and
-//! the names and groups of the keyboard shortcuts (Settings › Keyboard,
-//! the command palette and the shortcuts page list them).
+//! The names and groups of the keyboard shortcuts (Settings › Keyboard, the command palette and
+//! the shortcuts page list them).
 
-use axion_config::{Action as KeyAction, Color};
+use axion_config::Action as KeyAction;
 use axion_i18n::{tr, tr_mark};
-use axion_ui::taffy::prelude::*;
-use axion_ui::{Background, CAPSULE, Paint, TextStyle, Ui, Widget};
-
-use crate::home::Image;
-
-/// A round avatar: the account's picture (clipped to a circle) or, without one, its initials
-/// on its colour.
-pub fn avatar(
-    ui: &mut Ui,
-    parent: NodeId,
-    initials: &str,
-    color: Color,
-    side: f32,
-    picture: Option<&Image>,
-) -> NodeId {
-    let circle = ui.add(
-        parent,
-        Widget::container().with_background(Background::Fill(Paint::Fixed(color), 1.0)).with_radius(CAPSULE),
-        Style {
-            size: Size { width: length(side), height: length(side) },
-            flex_shrink: 0.0,
-            justify_content: JustifyContent::CENTER,
-            align_items: AlignItems::CENTER,
-            ..Default::default()
-        },
-    );
-    if let Some(picture) = picture {
-        picture_fill(ui, circle, picture, side);
-        return circle;
-    }
-    let style = if side >= 40.0 { TextStyle::Title2 } else { TextStyle::Callout };
-    let label = ui.add_label(circle, initials, style, Style::default());
-    if let Some(w) = ui.widget_mut(label) {
-        w.set_paint(Paint::Fixed(Color::rgb(0xFFFFFF)));
-    }
-    circle
-}
-
-/// A round picture covering `circle` (an avatar of `side` px).
-fn picture_fill(ui: &mut Ui, circle: NodeId, picture: &Image, side: f32) -> NodeId {
-    let node = ui.add(
-        circle,
-        Widget::image().with_radius(side / 2.0),
-        Style {
-            position: Position::Absolute,
-            inset: Rect { left: length(0.0), right: auto(), top: length(0.0), bottom: auto() },
-            size: Size { width: length(side), height: length(side) },
-            ..Default::default()
-        },
-    );
-    ui.set_image(node, Some(picture.clone()));
-    node
-}
 
 /// Every action in the order Settings › Keyboard and the shortcuts page list them; consecutive
 /// actions with the same [`shortcut_group`] share one section.

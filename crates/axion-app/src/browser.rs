@@ -50,7 +50,7 @@ use crate::lockscreen::LockScreen;
 use crate::menu::{ContextMenus, MenuAction, MenuAnchor, MenuItem, MenuOwner};
 use crate::mpris::{Mpris, MprisCommand, Track};
 use crate::now_playing::{Art, ArtStore, first_web_url};
-use crate::onboarding::Onboarding;
+use crate::onboarding::Tour;
 use crate::page_color::{BandFade, PageTint, TintParams, band_columns, chrome_tint, lightness};
 use crate::palette::CommandPalette;
 use crate::passwords::{Outcome as PasswordsOutcome, Passwords};
@@ -556,10 +556,8 @@ pub struct Browser {
     site_prefs: site_settings::SitePrefs,
     /// The tab group whose header menu is open.
     context_group: Option<u32>,
-    /// The first-run introduction (see `crate::onboarding`), and the interface language this
-    /// run started in (a different one at the end relaunches Axion).
-    onboarding: Onboarding,
-    start_language: axion_i18n::Language,
+    /// The welcome tour (see `crate::onboarding`; built in the window's kit).
+    onboarding: Tour,
     /// Profile pictures as textures, and the file chooser to pick one.
     avatars: Avatars,
     photo_chooser: PhotoChooser,
@@ -578,9 +576,6 @@ pub struct Browser {
     pending_move: Option<(ViewId, usize)>,
     /// The plane the sidebar is drawn before (its place while nothing is locked).
     sidebar_before: Option<axion_ui::taffy::NodeId>,
-    /// The plane that lies just above the language dropdown while it opens over Settings (it is
-    /// raised over the welcome tour while that is up).
-    dropdown_below: Option<axion_ui::taffy::NodeId>,
     tab_drag: TabDrag,
     /// Capture aid (`--open=close-burst:N`): the shown tab is closed once per frame, N times.
     close_burst: u32,
@@ -811,7 +806,6 @@ impl Browser {
         let hint_wanted =
             config.general.default_browser_hint && options.capture.is_none() && !options.new_window;
         crate::locale::apply(config.general.language);
-        let start_language = axion_i18n::language();
         migrate_keymap(&paths, &mut config);
         let keymap = load_keymap(&config);
         let watcher = ConfigWatcher::new(&paths)
@@ -1116,7 +1110,7 @@ impl Browser {
         let add_account = AddAccountSheet::default();
         let group_sheet = GroupSheet::default();
         let dialogs = dialogs::DialogsUi::build(https_state.clone(), options.waker.clone());
-        let onboarding = Onboarding::build(&mut ui);
+        let onboarding = Tour::new();
         // Above Settings (and the other sheets), below the alert.
         let dropdown = Dropdown::build(&mut ui);
         let restart_pill = RestartPill::build(&mut ui);
@@ -1133,13 +1127,8 @@ impl Browser {
         let tooltip = Tooltip::build(&mut ui, tooltip_parent);
         let select_list = Dropdown::build(&mut ui);
         let root = ui.root();
-        let mut planes = ui.children(root);
-        // The introduction covers everything, the lock screen's alert included.
-        planes.push(onboarding.root());
-        ui.set_children(root, &planes);
+        let planes = ui.children(root);
         // Where the sidebar goes back to when the lock screen is gone (see `order_lock_planes`).
-        let dropdown_below =
-            planes.iter().position(|&n| n == dropdown.node()).and_then(|i| planes.get(i + 1)).copied();
         let sidebar_before =
             planes.iter().position(|&n| n == chrome.sidebar_node()).and_then(|i| planes.get(i + 1)).copied();
 
@@ -1307,7 +1296,6 @@ impl Browser {
             site_prefs: Default::default(),
             context_group: None,
             onboarding,
-            start_language,
             avatars,
             photo_chooser: PhotoChooser::default(),
             new_account_photo: None,
@@ -1318,7 +1306,6 @@ impl Browser {
             lock_shown: None,
             pending_move: None,
             sidebar_before,
-            dropdown_below,
             tab_drag,
             close_burst: 0,
             context_menus,
@@ -1488,7 +1475,6 @@ impl Browser {
         self.ui.set_viewport(size, self.scale());
         self.chrome.apply_layout(&mut self.ui, &self.config, size);
         self.update_lock();
-        self.onboarding.resize(&mut self.ui, &self.config, size);
         let view_size = self.view_size();
         let shown = self.display_view();
         if let Some(view) = shown {
@@ -2083,7 +2069,6 @@ impl Browser {
         self.settings.set_account(info);
         let accounts = self.account_entries();
         self.settings.set_accounts(accounts);
-        self.onboarding_account_changed();
     }
 
     fn toggle_account_menu(&mut self) {
@@ -2617,14 +2602,6 @@ impl Browser {
         }
         self.kit.invalidate();
         self.idle_redraw_at = None;
-    }
-
-    /// The dropdown lies over the welcome tour (`over_tour`) or just under the alert, over Settings.
-    fn place_dropdown(&mut self, over_tour: bool) {
-        match self.dropdown_below.filter(|_| !over_tour) {
-            Some(above) => self.dropdown.lower_below(&mut self.ui, above),
-            None => self.dropdown.raise(&mut self.ui),
-        }
     }
 
     /// Opens Settings (the panel over the window) with what it shows brought up to date; its
@@ -4210,9 +4187,6 @@ impl Browser {
                         let events = self.ui.focus(field);
                         self.handle_ui_events(events);
                     }
-                }
-                event if self.onboarding.is_open() && self.onboarding.wants(&event) => {
-                    self.onboarding_event(event);
                 }
                 event if self.passwords.wants(&event) => {
                     let outcome = self.passwords.event(&mut self.ui, &self.config, event);
@@ -6147,9 +6121,6 @@ impl Browser {
                     PhotoFor::Current => {
                         self.settings.set_photo_status(Some(text.clone()));
                         self.refresh_settings();
-                        if self.onboarding.is_open() {
-                            self.onboarding.show_error(&mut self.ui, &self.config, &text);
-                        }
                     }
                 }
                 self.show_toast(Icon::Close, &text);
@@ -6380,8 +6351,8 @@ impl Browser {
         self.window.set_window_icon(crate::app_icon::window_icon(variant));
         // The About page makes its texture again from the new tile.
         self.about_icon = None;
-        if let Some(icon) = crate::app_icon::image(variant) {
-            self.onboarding.set_icon(Some(self.avatars.upload(&icon)));
+        if self.onboarding.is_open() {
+            self.register_tour_icon();
         }
     }
 
@@ -6977,9 +6948,6 @@ impl Browser {
                 // Esc ends a held drag (slider, button) before it does anything else.
                 self.release_pointer_holds();
             }
-        }
-        if self.onboarding.is_open() {
-            return self.onboarding_key(event);
         }
         if self.settings_capture(event) {
             return false;
@@ -8438,13 +8406,7 @@ impl Browser {
                     }
                 }
                 "unlock-alert" => self.show_unlock_alert(),
-                "tour-language-dropdown" => {
-                    if !self.onboarding.is_open() {
-                        self.open_onboarding(0);
-                    }
-                    self.open_language_picker();
-                }
-                onboarding if onboarding.starts_with("onb") && self.onboarding_capture_step(onboarding) => {}
+                welcome if welcome.starts_with("welcome") && self.onboarding_capture_step(welcome) => {}
                 other => tracing::warn!("--open={other} is not a known view"),
             }
         }
@@ -8481,7 +8443,6 @@ impl Browser {
         self.sync_page_menu();
         self.dialogs_tick();
         self.ext_popup_tick();
-        self.onboarding.update(&mut self.ui, &self.config);
 
         let address = self.address_frame();
         self.passwords.update(&mut self.ui, &self.config, address);
