@@ -1219,6 +1219,14 @@ impl Browser {
 
     /// A key while editing the toolbar. Returns whether edit mode used it.
     pub(crate) fn toolbar_edit_key(&mut self, chord: &Chord) -> bool {
+        // A focused field (Find on Page, a dialog's) keeps its keys, Esc too unless it puts a
+        // dragged item back.
+        let escape = matches!(&chord.key, Key::Named(k) if k == "Escape");
+        let dragging = self.toolbar_edit.as_ref().is_some_and(|m| m.drag.is_some());
+        let focused = self.kit.ui_ref().focused().is_some() || self.ui.focused().is_some();
+        if focused && !(escape && dragging) {
+            return false;
+        }
         let Some(mut mode) = self.toolbar_edit.take() else { return false };
         let tiles = tray_order(&toolbar_items::choices(&self.config.toolbar));
         let outcome = mode.key(&mut self.config.toolbar, chord, &tiles);
