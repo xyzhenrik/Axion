@@ -2098,7 +2098,8 @@ impl StartPage {
         }
         // The glyph reads on the tint (it is the accent colour on a plain surface, also on a
         // light card).
-        let ink = if on { Paint::OnAccent } else { paint_of(Ink::Accent, self.over_image && !self.light_cards) };
+        let ink =
+            if on { Paint::OnAccent } else { paint_of(Ink::Accent, self.over_image && !self.light_cards) };
         if let Some(glyph) = ui.children(self.gear).first().copied()
             && let Some(g) = ui.widget_mut(glyph)
         {

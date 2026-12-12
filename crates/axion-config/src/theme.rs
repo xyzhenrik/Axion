@@ -106,11 +106,9 @@ pub struct SystemColors {
     pub fill3: Color,
     pub fill4: Color,
     pub window_background: Color,
-    /// The toolbar rows (one surface beside a docked sidebar, down to the page).
+    /// The toolbar rows (one surface beside a docked sidebar, down to the page; the Separate
+    /// tab bar shades its row on it, `controls.tab_bar.bar_fill_*`).
     pub toolbar_background: Color,
-    /// The Separate tab bar's row under the toolbar (Safari: a shade darker than the toolbar,
-    /// so the selected tab's glass pill stands out).
-    pub tab_strip_background: Color,
     /// Controls, fields and content panes.
     pub content_background: Color,
     /// The boxes of grouped forms.
@@ -152,7 +150,6 @@ impl SystemColors {
             // row about #E2E2E4): the glass capsules on it stand out.
             window_background: Color::rgb(0xECECEE),
             toolbar_background: Color::rgb(0xECECEE),
-            tab_strip_background: Color::rgb(0xE3E3E5),
             content_background: WHITE,
             grouped_box: Color::rgb(0xF2F2F4),
             sidebar_background: Color::rgb(0xE8E8EA),
@@ -185,7 +182,6 @@ impl SystemColors {
             fill4: white(0.04),
             window_background: Color::rgb(0x1E1E20),
             toolbar_background: Color::rgb(0x2C2C2E),
-            tab_strip_background: Color::rgb(0x2C2C2E),
             content_background: Color::rgb(0x1C1C1E),
             grouped_box: white(0.05),
             sidebar_background: Color::rgb(0x19191B),
@@ -475,7 +471,6 @@ mod tests {
             greys.extend([
                 colors.window_background,
                 colors.toolbar_background,
-                colors.tab_strip_background,
                 colors.content_background,
                 colors.sidebar_background,
             ]);
@@ -487,14 +482,13 @@ mod tests {
     }
 
     /// Light chrome is a light grey like Safari's, not near-white, so the (lighter) glass on it
-    /// stands out: toolbar about #ECECEE, the tab row a shade darker, the glass floor lighter.
+    /// stands out: toolbar about #ECECEE, the glass floor lighter.
     #[test]
     fn light_chrome_is_darker_than_its_glass() {
         let config = Config::default();
         let c = config.theme.light;
         let floor = config.glass.floor_light;
         assert!((0xE6..=0xF0).contains(&c.toolbar_background.g), "{:?}", c.toolbar_background);
-        assert!(c.tab_strip_background.g < c.toolbar_background.g);
         assert!(c.sidebar_background.g <= c.toolbar_background.g);
         assert!(floor.g >= c.toolbar_background.g + 8, "glass floor {floor:?}");
         assert!(c.grouped_box.g < c.content_background.g);

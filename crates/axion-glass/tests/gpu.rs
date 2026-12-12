@@ -69,7 +69,10 @@ fn neutral_over_orange() {
             };
             let limit = if light { 0.06 } else { 0.03 };
             let c = max_chroma(&pic, shape);
-            eprintln!("{appearance:?} {:?} (light face {light}): max chroma {c:.4} (limit {limit})", shape.kind);
+            eprintln!(
+                "{appearance:?} {:?} (light face {light}): max chroma {c:.4} (limit {limit})",
+                shape.kind
+            );
             assert!(c <= limit, "{appearance:?} glass over orange is not neutral: C = {c:.4} > {limit}");
         }
     }

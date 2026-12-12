@@ -1772,19 +1772,15 @@ impl Chrome {
         }
     }
 
-    /// The toolbar surface's and the tab row's colours (`theme.*.toolbar_background`,
-    /// `tab_strip_background`) in the scheme the chrome is drawn in. Cheap.
+    /// The toolbar surface's colour (`theme.*.toolbar_background`) in the scheme the chrome is
+    /// drawn in (the tab bar shades its row on it, `controls.tab_bar.bar_fill_*`). Cheap.
     pub fn sync_bar_backgrounds(&self, ui: &mut Ui, config: &Config) {
         let colors = if ui.theme().dark { &config.theme.dark } else { &config.theme.light };
-        for (node, color) in
-            [(self.toolbar_band, colors.toolbar_background), (self.tab_strip, colors.tab_strip_background)]
+        let background = Background::Fill(Paint::Fixed(colors.toolbar_background), 1.0);
+        if let Some(w) = ui.widget_mut(self.toolbar_band)
+            && w.background != background
         {
-            let background = Background::Fill(Paint::Fixed(color), 1.0);
-            if let Some(w) = ui.widget_mut(node)
-                && w.background != background
-            {
-                w.background = background;
-            }
+            w.background = background;
         }
     }
 

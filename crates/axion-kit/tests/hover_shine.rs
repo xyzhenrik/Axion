@@ -1,9 +1,9 @@
-//! The hover shine (`controls.hover_shine`) lights only small, button-like glass: a glass group
-//! cell and a small glass button shine, glass wider than `max_width` and `.no_shine()` glass keep
-//! their plain rim (and get no flat fill over them either).
+//! The hover shine (`controls.hover_shine`) lights only small, button-like glass: glass group
+//! cells (also of a wide group) and a small glass button shine; glass wider than `max_width` and
+//! `.no_shine()` glass keep their plain rim (and get no flat fill over them either).
 
 use axion_config::{Config, Scheme};
-use axion_kit::{ControlSize, FrameInfo, Icon, InputEvent, KitTheme, Level, Prim, Ui};
+use axion_kit::{Align, ControlSize, FrameInfo, Icon, InputEvent, KitTheme, Level, Prim, Ui};
 
 const SCALE: f32 = 2.0;
 
@@ -13,12 +13,20 @@ fn screen(ui: &mut Ui<()>) {
             ui.toolbar_button("back", Icon::ChevronLeft);
             ui.toolbar_button("forward", Icon::ChevronRight);
         });
+        // A group wider than `max_width`: its small cells still light it.
+        ui.glass_group("wide-group", |ui| {
+            for key in ["a", "b", "c", "d", "e", "f"] {
+                ui.toolbar_button(key, Icon::Plus);
+            }
+        });
         ui.button("small").label("Go").size(ControlSize::Large).glass(Level::CHROME);
         ui.button("wide").label("Wide").size(ControlSize::Large).glass(Level::CHROME).width(400.0);
         ui.button("marked").label("No").size(ControlSize::Large).glass(Level::CHROME).no_shine();
     })
     .padding(20.0)
-    .gap(16.0);
+    .gap(16.0)
+    // Each at its own width, not stretched across the column.
+    .align(Align::Start);
 }
 
 struct Harness {
@@ -64,7 +72,9 @@ fn only_small_glass_shines() {
     let mut h = Harness::new();
     let rest = h.rects();
     assert!(!h.lit(), "nothing shines at rest");
-    for path in ["page/nav/back", "page/small"] {
+    let group = h.ui.rect_of(Ui::<()>::key_for("page/wide-group")).expect("group");
+    assert!(group.w > h.ui.theme().theme.controls.hover_shine.max_width, "{group:?}");
+    for path in ["page/nav/back", "page/wide-group/a", "page/small"] {
         h.hover(path);
         assert!(h.lit(), "{path} shines");
     }

@@ -461,7 +461,8 @@ pub(crate) struct Ctx {
     /// The split container around changed its children this frame: cells slide.
     split_changed: bool,
     /// The Liquid Glass shape this lies on (layer, index, whether it may shine): what a cell's
-    /// hover shine lights. A field's glass (`no_shine`) or long glass never lights up.
+    /// hover shine lights. A field's glass (`no_shine`) never lights up; a wide group does
+    /// under its (small) cells.
     lit: Option<(usize, usize, bool)>,
 }
 
@@ -747,7 +748,8 @@ impl Emitter<'_> {
                 }
                 let l = self.draw.layer_mut(glass_layer);
                 l.push_glass(shape, owner);
-                lit = Some((glass_layer, l.glass.shapes.len() - 1, shines));
+                // Cells light a wide group (their own width counts), never a field.
+                lit = Some((glass_layer, l.glass.shapes.len() - 1, !node.no_shine));
             } else {
                 // Opaque, so content on it stays readable over anything: a translucent fill
                 // role is composited over the window background.
