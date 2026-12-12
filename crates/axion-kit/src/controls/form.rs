@@ -316,7 +316,7 @@ impl<M> Ui<M> {
         n.role = Role::Button;
         n.sense |= Sense::CLICK | Sense::FOCUS;
         // The text starts where titles start.
-        self.style_mut(row.title).flex_grow = 0.0;
+        self.style_mut(row.title).display = taffy::Display::None;
         self.style_mut(row.controls).flex_grow = 1.0;
         Builder::new(self, node, row)
     }
@@ -416,7 +416,8 @@ impl<M> Widget<M> for FormRow {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, _response: &mut Response) {
         let m = metrics(ui);
         if self.centered {
-            ui.style_mut(self.title).flex_grow = 0.0;
+            // No title column: the controls are centred in the whole row.
+            ui.style_mut(self.title).display = taffy::Display::None;
             let style = ui.style_mut(self.controls);
             style.flex_grow = 1.0;
             style.justify_content = JustifyContent::CENTER;
