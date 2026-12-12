@@ -7883,11 +7883,11 @@ impl Browser {
                     }
                 }
                 "prompt-unlock" => {
-                    let outcome = self.passwords.capture_step(&mut self.ui, &mut self.config, "unlock");
+                    let outcome = self.passwords.capture_step(&mut self.ui, &self.config, "unlock");
                     self.passwords_outcome(outcome);
                 }
                 "prompt-fill" => {
-                    let outcome = self.passwords.capture_step(&mut self.ui, &mut self.config, "fill");
+                    let outcome = self.passwords.capture_step(&mut self.ui, &self.config, "fill");
                     self.passwords_outcome(outcome);
                 }
                 "save-prompt" | "fill-prompt" => {

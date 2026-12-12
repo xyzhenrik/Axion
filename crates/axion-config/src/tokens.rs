@@ -1039,6 +1039,8 @@ tokens! {
         icon_radius_share: f32 = 0.24,
         row_gap: f32 = 10.0,
         row_padding: f32 = 10.0,
+        /// Room around the rows inside the list.
+        list_padding: f32 = 5.0,
         row_radius: f32 = 8.0,
         /// The category tiles: their height, the gap between them, the glyph circle, the corner
         /// radius and the room inside.

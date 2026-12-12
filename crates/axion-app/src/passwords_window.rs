@@ -1174,7 +1174,7 @@ fn list(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, frame: Frame) {
                 row(ui, item, model, on, &t);
             }
         })
-        .content_padding(t.row_padding / 2.0)
+        .content_padding(t.list_padding)
         .grow(1.0);
     })
     .width(t.list_width)
