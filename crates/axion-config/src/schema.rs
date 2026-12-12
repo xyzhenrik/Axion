@@ -1698,8 +1698,6 @@ impl Default for Lists {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ui {
-    /// How long the pointer must rest on a button before its tooltip appears (milliseconds).
-    pub tooltip_delay_ms: u32,
     /// A page element's tooltip (its `title`) shows at most this many characters (cut with an
     /// ellipsis).
     pub page_tooltip_max_chars: u32,
@@ -1748,7 +1746,6 @@ pub struct Ui {
 impl Default for Ui {
     fn default() -> Self {
         Self {
-            tooltip_delay_ms: 700,
             page_tooltip_max_chars: 300,
             page_tooltip_offset: 22.0,
             page_context_menu_label_chars: 14,

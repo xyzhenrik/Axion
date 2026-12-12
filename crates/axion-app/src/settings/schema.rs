@@ -968,8 +968,14 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
         Control::Dots(choice) => {
             let before = choice.get(ctx.config);
             let mut i = before.unwrap_or(usize::MAX);
+            // The chosen dot's name is the row's grey value text, left of the dots: the row keeps
+            // its height and the dots stay right-aligned.
+            let name = before.map(|b| choice.label(b)).unwrap_or_default();
             let mut row = ui.form_row(s.key, label, |ui| {
-                let mut dots = ui.accent_dots("dots", &mut i);
+                if !name.is_empty() {
+                    ui.label(name).text_role(VALUE_ROLE).secondary().shrink(1.0);
+                }
+                let mut dots = ui.accent_dots("dots", &mut i).captions(false);
                 for (n, o) in choice.options.iter().enumerate() {
                     let swatch = o.swatch.unwrap_or(Swatch::Hue(Hue::Graphite));
                     dots = dots.dot(n, swatch, choice.label(n));
@@ -980,7 +986,7 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
                 choice.set(ctx.config, i);
                 row.ui().mark_changed();
             }
-            row
+            row.shrinking_controls()
         }
         Control::Text { bind, placeholder } => {
             let mut text = (bind.get)(ctx.config);

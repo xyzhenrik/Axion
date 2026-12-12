@@ -142,6 +142,8 @@ pub struct AccentDots<'a, T, M> {
     value: &'a mut T,
     on_change: Option<M>,
     count: u32,
+    /// Whether the chosen dot's name shows under it (else the caller shows it elsewhere).
+    captions: bool,
 }
 
 impl<M> Ui<M> {
@@ -176,8 +178,17 @@ impl<M> Ui<M> {
         let style = self.style_mut(node);
         style.flex_direction = FlexDirection::Row;
         style.align_items = AlignItems::FLEX_START;
-        style.flex_shrink = 0.0;
-        Builder::new(self, node, AccentDots { value, on_change: None, count: 0 })
+        style.flex_shrink = 1.0;
+        // A narrow row wraps the dots (right-aligned lines) instead of pushing them out; the
+        // lines are far enough apart for the selection ring.
+        style.flex_wrap = taffy::FlexWrap::Wrap;
+        style.justify_content = JustifyContent::FLEX_END;
+        let t = self.theme().theme.controls.picker.clone();
+        let line_gap = 2.0 * (t.ring_gap + t.dot_ring_width) + 2.0;
+        let style = self.style_mut(node);
+        style.gap =
+            taffy::Size { width: LengthPercentage::length(0.0), height: LengthPercentage::length(line_gap) };
+        Builder::new(self, node, AccentDots { value, on_change: None, count: 0, captions: true })
     }
 }
 
@@ -423,6 +434,13 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, AccentDots<'a, T, M>> {
         self
     }
 
+    /// Whether the chosen dot's name shows under it (default); without, the dots are one
+    /// dot tall and the caller shows the name (a form row's value text). Call before `.dot(..)`.
+    pub fn captions(mut self, on: bool) -> Self {
+        self.widget_mut().captions = on;
+        self
+    }
+
     /// A dot choosing `value`; `label` shows under it while it is chosen.
     pub fn dot(mut self, value: T, swatch: Swatch, label: &str) -> Self {
         let parent = self.node();
@@ -432,12 +450,14 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, AccentDots<'a, T, M>> {
         let caption = self.ui().theme().text_style(TextRole::Subheadline);
         let colors = self.ui().theme().theme.colors;
         let d = tokens.dot_size;
+        let captions = self.widget_mut().captions;
         let (slot, clicked) = self.ui().with_parent(parent, |ui| {
             let slot = ui.add_node(&("dot", index));
             let style = ui.style_mut(slot);
             style.position = Position::Relative;
             style.size.width = Dimension::length(tokens.dot_pitch);
-            style.size.height = Dimension::length(d + tokens.label_gap + caption.leading);
+            let below = if captions { tokens.label_gap + caption.leading } else { 0.0 };
+            style.size.height = Dimension::length(d + below);
             style.flex_shrink = 0.0;
             style.flex_direction = FlexDirection::Row;
             style.justify_content = JustifyContent::CENTER;
@@ -500,12 +520,23 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, AccentDots<'a, T, M>> {
                 Swatch::Multicolor => Ink::from(ColorRole::Accent),
                 other => Ink::Rgba(swatch_color(other, &colors)),
             };
-            let left = 0.5 * (tokens.dot_pitch - d);
             self.ui().with_parent(slot, |ui| {
-                let holder = place(ui, &"ring-holder", [left, 0.0, d, d], Corner::Circle);
+                // Centred in the slot, whatever width the row left it.
+                let holder = ui.add_node(&"ring-holder");
+                let style = ui.style_mut(holder);
+                style.position = Position::Absolute;
+                style.size.width = Dimension::length(d);
+                style.size.height = Dimension::length(d);
+                style.inset.left = LengthPercentageAuto::percent(0.5);
+                style.margin.left = LengthPercentageAuto::length(-0.5 * d);
+                style.inset.top = LengthPercentageAuto::length(0.0);
+                ui.node_mut(holder).corner = Corner::Circle;
                 ui.with_parent(holder, |ui| {
                     ring(ui, &"ring", [d, d], None, tokens.ring_gap, tokens.dot_ring_width, ink)
                 });
+                if !captions {
+                    return;
+                }
                 let w = tokens.dot_label_width;
                 let name = place(
                     ui,

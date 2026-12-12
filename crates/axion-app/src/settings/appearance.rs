@@ -7,9 +7,7 @@
 use axion_config::{Color, Config, ControlsSide, GlassStyle, Hues, ThemeMode, TintMode, WindowDecorations};
 use axion_i18n::{tr, tr_mark};
 use axion_kit::controls::picker::{Hue, Picture, Swatch};
-use axion_kit::{
-    Align, ColorRole, Corner, Icon, Ink, IntoKey, Justify, Level, NodeId, PaintOp, TextRole, Ui, rgba,
-};
+use axion_kit::{ColorRole, Corner, Icon, Ink, IntoKey, Justify, Level, NodeId, PaintOp, Ui, rgba};
 use axion_ui::taffy::{Dimension, LengthPercentageAuto, Position};
 
 use super::Msg;
@@ -57,10 +55,10 @@ pub fn pane() -> Pane {
                         ],
                     )
                     .words("glass performance transparency flat glas"),
-                    custom("glass.amount", tr_mark("Liquid Glass"), glass_amount)
+                    custom("glass.amount", tr_mark("Transparency"), glass_amount)
                         .rows()
                         .when(|c, _| c.glass.style == GlassStyle::Liquid)
-                        .words("glass clear tinted transparency slider glas klar getönt"),
+                        .words("liquid glass clear tinted transparency slider glas transparenz klar getönt"),
                 ],
             ),
             section(
@@ -220,9 +218,6 @@ const TINT_FROM_PAGE: Bind<bool> = Bind {
 
 // ---- Liquid Glass: the live preview and the slider (spec §1.6, §5.2) ----
 
-/// The slider's notches: clear, the default (middle) and tinted (spec §1.6).
-const NOTCHES: u32 = 3;
-
 /// The preview's backdrop: soft hue blobs (x, y, diameter as shares of the card's height).
 const BLOBS: [(Hue, f32, f32, f32); 5] = [
     (Hue::Orange, -0.15, -0.35, 1.1),
@@ -232,9 +227,8 @@ const BLOBS: [(Hue, f32, f32, f32); 5] = [
     (Hue::Yellow, 1.1, 0.6, 0.7),
 ];
 
-/// The Liquid Glass row (iOS): its name, the preview card (live glass over colour) centred
-/// under it, and the slider from clear to tinted under the card with the two glyphs at its
-/// ends, all as wide as the card.
+/// The glass rows: the preview card (live glass over colour) centred in a row of its own, then
+/// a normal form row "Transparency" with the plain slider (clear to tinted) at its right.
 fn glass_amount(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let tokens = ui.theme().theme.controls.settings.clone();
     let locked = ctx.config.preferences.accessibility.reduce_transparency
@@ -242,33 +236,25 @@ fn glass_amount(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let mut amount = if locked { 1.0 } else { ctx.config.glass.amount };
     let before = amount;
     let width = tokens.glass_preview_width;
-    let row = ui.form_row("glass.amount", "", |ui| {
-        ui.column("glass", |ui| {
-            ui.label(tr("Liquid Glass")).text_role(TextRole::FormTitle);
+    drop(
+        ui.form_row("glass.preview", "", |ui| {
             ui.row("card", |ui| preview(ui, &tokens)).fill_width().justify(Justify::Center);
-            ui.row("amount-row", |ui| {
-                ui.row("amount", |ui| {
-                    ui.icon(Icon::GlassClear).color(ColorRole::SecondaryLabel);
-                    drop(
-                        ui.slider("slider", &mut amount, 0.0..=1.0).ticks(NOTCHES).enabled(!locked).grow(1.0),
-                    );
-                    ui.icon(Icon::GlassTinted).color(ColorRole::SecondaryLabel);
-                })
-                .gap(tokens.glass_preview_inset)
-                .align(Align::Center)
-                .width(width);
-            })
-            .fill_width()
-            .justify(Justify::Center);
-            if locked {
-                ui.label(tr("Reduce Transparency makes the glass opaque.")).secondary();
-            }
         })
-        .gap(tokens.glass_preview_inset)
-        .align(Align::Stretch)
-        .fill_width();
+        .centered(),
+    );
+    let mut row = ui.form_row("glass.amount", tr("Transparency"), |ui| {
+        drop(
+            ui.slider("slider", &mut amount, 0.0..=1.0)
+                .enabled(!locked)
+                .width(width)
+                .shrink(1.0)
+                .min_width(60.0),
+        );
     });
-    drop(row.centered());
+    if locked {
+        row = row.subtitle(tr("Reduce Transparency makes the glass opaque."));
+    }
+    drop(row.shrinking_controls());
     if !locked && amount != before {
         ctx.config.glass.amount = amount;
         ui.mark_changed();
@@ -364,5 +350,71 @@ mod tests {
         let mut c = Config::default();
         (TINT_FROM_PAGE.set)(&mut c, true);
         assert!(c.appearance.tint_from_page && c.appearance.tint_mode != TintMode::Neutral);
+    }
+
+    /// The accent row at a pane width and text size: every dot (and its ring) lies inside the
+    /// box, in one line, clear of the title, and the row keeps its height.
+    fn accent_row(
+        width: f32,
+        text_scale: f32,
+        scheme: axion_kit::Scheme,
+    ) -> (Vec<axion_kit::Rect>, [axion_kit::Rect; 3]) {
+        use crate::settings::schema::{Ctx, draw_pane};
+        use axion_kit::{FrameInfo, KitTheme};
+        let mut config = Config::default();
+        config.appearance.text_scale = text_scale;
+        let data = crate::settings::SettingsData::default();
+        let mut drafts = std::collections::HashMap::new();
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, scheme));
+        for t in [0.01, 0.02] {
+            let mut ctx = Ctx { config: &mut config, data: &data, drafts: &mut drafts, submitted: None };
+            ui.frame(FrameInfo { viewport: [width, 900.0], scale: 1.0, time: t }, |ui| {
+                draw_pane(ui, &pane(), None, &mut ctx);
+            });
+        }
+        let rect = |path: &str| ui.rect_of(Ui::<Msg>::key_for(path)).expect(path);
+        let dots = (0..8)
+            .map(|n| rect(&format!("form/look/box/appearance.accent/controls/dots/dot-{n}/swatch")))
+            .collect();
+        let row = rect("form/look/box/appearance.accent");
+        let title = rect("form/look/box/appearance.accent/title");
+        let bx = rect("form/look/box");
+        let slider = rect("form/glass/box/glass.amount/controls/slider");
+        let gbox = rect("form/glass/box");
+        assert!(
+            slider.x >= gbox.x + 16.0 && slider.x + slider.w <= gbox.x + gbox.w - 16.0,
+            "{width} {text_scale}: slider {slider:?} in {gbox:?}"
+        );
+        (dots, [row, title, bx])
+    }
+
+    #[test]
+    fn the_accent_row_fits_at_every_width_and_text_size() {
+        for scheme in [axion_kit::Scheme::Light, axion_kit::Scheme::Dark] {
+            for (width, scale) in [(640.0, 1.0), (420.0, 1.0), (420.0, 1.5), (420.0, 0.8), (700.0, 1.5)] {
+                let (dots, [row, title, bx]) = accent_row(width, scale, scheme);
+                assert!(row.h >= 49.0, "{width} {scale}: row {row:?}");
+                let ring = 4.5;
+                for (n, d) in dots.iter().enumerate() {
+                    assert!(
+                        d.x - ring >= bx.x && d.x + d.w + ring <= bx.x + bx.w + 0.01,
+                        "{width} {scale}: dot {n} {d:?} box {bx:?}"
+                    );
+                    assert!(
+                        d.y - ring >= row.y && d.y + d.h + ring <= row.y + row.h,
+                        "{width} {scale}: dot {n} vertical"
+                    );
+                    assert!(
+                        d.x >= title.x + title.w - 0.01 || d.y + d.h <= title.y || d.y >= title.y + title.h,
+                        "{width} {scale}: dot {n} overlaps the title"
+                    );
+                    for e in &dots[..n] {
+                        let apart =
+                            d.x >= e.x + e.w || e.x >= d.x + d.w || d.y >= e.y + e.h || e.y >= d.y + d.h;
+                        assert!(apart, "{width} {scale}: dots overlap");
+                    }
+                }
+            }
+        }
     }
 }

@@ -443,6 +443,16 @@ impl<M> Builder<'_, M, FormRow> {
         self
     }
 
+    /// The controls may shrink (to their own minimum) when the row is narrow, instead of
+    /// pushing out of the box: a row of dots.
+    pub fn shrinking_controls(mut self) -> Self {
+        let controls = self.widget_mut().controls;
+        let style = self.ui().style_mut(controls);
+        style.flex_shrink = 1.0;
+        style.min_size.width = LengthPercentageAuto::length(0.0);
+        self
+    }
+
     /// The controls centred across the row, padded above and below (picture cards).
     pub fn centered(mut self) -> Self {
         self.widget_mut().centered = true;
