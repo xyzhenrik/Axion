@@ -2029,3 +2029,8 @@
 "Your extensions." = "Deine Erweiterungen."
 "Your saved passwords." = "Deine gesicherten Passwörter."
 "Zoom out and in, in one capsule." = "Verkleinern und Vergrößern in einer Kapsel."
+
+# crates/axion-media/src/release.rs
+"Episode {episode}" = "Folge {episode}"
+"Season {season}" = "Staffel {season}"
+"Season {season}, Episode {episode}" = "Staffel {season} - Folge {episode}"
