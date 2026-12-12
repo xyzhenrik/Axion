@@ -7462,6 +7462,9 @@ impl Browser {
                     self.click_action_for_test(&id["context-action:".len()..], true);
                 }
                 "downloads-popover" => self.toggle_downloads_popover(),
+                // Test aids for the Playlist: "playlist-add" / "playlist-add-download" add the
+                // shown tab's first video (and download it), "playlist-status" logs the items.
+                aid if aid.starts_with("playlist-") => self.playlist_aid(aid),
                 // Capture aids for the downloads list (`browser/screens/downloads.rs`).
                 n if n.starts_with("seed-downloads") && std::env::var_os("AXION_PROFILE_DIR").is_some() => {
                     self.seed_downloads_for_test(n.strip_prefix("seed-downloads:").unwrap_or("0"));

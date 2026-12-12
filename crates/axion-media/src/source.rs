@@ -108,7 +108,14 @@ pub fn classify_response(url: &str, mime: &str) -> Option<StreamKind> {
     let mime = mime.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
     // Pieces of a stream are not the stream.
     const PIECES: [&str; 9] = [".ts", ".m4s", ".aac", ".cmfv", ".cmfa", ".vtt", ".srt", ".m4a.part", ".key"];
-    if PIECES.iter().any(|p| path.ends_with(p)) || mime == "video/mp2t" || mime == "video/iso.segment" {
+    // `init.mp4` and its like are the initialisation segment of a fragmented stream.
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let init_segment = name.starts_with("init") && (name.ends_with(".mp4") || name.ends_with(".m4v"));
+    if PIECES.iter().any(|p| path.ends_with(p))
+        || init_segment
+        || mime == "video/mp2t"
+        || mime == "video/iso.segment"
+    {
         return None;
     }
     if mime.contains("mpegurl") || path.ends_with(".m3u8") || path.ends_with(".m3u") {
@@ -225,6 +232,8 @@ mod tests {
         assert_eq!(classify_response("https://x/m.mpd", ""), Some(StreamKind::Dash));
         assert_eq!(classify_response("https://x/seg1.ts", "video/mp2t"), None);
         assert_eq!(classify_response("https://x/a.m4s", "video/mp4"), None);
+        assert_eq!(classify_response("https://x/v/init.mp4", "video/mp4"), None);
+        assert_eq!(classify_response("https://x/initial-clip.webm", "video/webm"), Some(StreamKind::File));
         assert_eq!(classify_response("https://x/a.png", "image/png"), None);
         assert_eq!(classify_response("https://x/a.js", "application/javascript"), None);
     }

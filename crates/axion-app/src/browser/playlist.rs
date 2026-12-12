@@ -785,7 +785,7 @@ impl Browser {
     /// with nothing to fetch (`blob:` and no manifest or file seen) is recorded while it plays
     /// instead.
     fn playlist_download_or_record(&mut self, id: i64, view: ViewId, c: &Candidate) {
-        let assembled = matches!(&c.capture, Capture::Unsupported(why) if *why == axion_media::WHY_BLOB);
+        let assembled = matches!(&c.capture, Capture::Unsupported(_)) && c.dash.is_none();
         let fetchable = self.playlist.item(id).is_some_and(|i| {
             matches!(playlist::plan_download(i), DownloadPlan::Start(_) | DownloadPlan::Done)
         });
@@ -817,7 +817,16 @@ impl Browser {
 
     /// A buffer the page appended while recording arrived.
     pub(super) fn playlist_record_chunk(&mut self, view: ViewId, chunk: &axion_media::RecordChunk) {
-        let Some((&id, _)) = self.playlist.recordings.iter().find(|(_, r)| r.view == view) else { return };
+        let Some((&id, _)) = self.playlist.recordings.iter().find(|(_, r)| r.view == view) else {
+            tracing::debug!(
+                ?view,
+                buffer = chunk.buffer,
+                init = chunk.init,
+                bytes = chunk.data.len(),
+                "recorded buffer, nobody records"
+            );
+            return;
+        };
         let Some(rec) = self.playlist.recordings.get_mut(&id) else { return };
         if let Err(e) = rec.write(chunk) {
             tracing::warn!("writing a recording failed: {e}");
@@ -884,10 +893,13 @@ impl Browser {
             .recordings
             .iter()
             .filter(|(_, r)| r.view == view)
-            .filter(|_| gone || media.and_then(PageMedia::primary).is_some_and(|p| p.ended))
+            // A video that reports "ended" before anything was recorded has not started yet
+            // (an empty `MediaSource` has no length).
+            .filter(|(_, r)| gone || r.bytes > 0 && media.is_some_and(|m| m.real_players().any(|p| p.ended)))
             .map(|(id, _)| *id)
             .collect();
         for id in finished {
+            tracing::info!(id, gone, "a recording ends");
             self.playlist_finish_recording(id);
         }
     }
@@ -2150,6 +2162,7 @@ impl Browser {
 
     /// A media response passed a view's network stack.
     pub(super) fn playlist_sniffed(&mut self, view: ViewId, url: String, mime: String, referer: String) {
+        tracing::debug!(?view, %url, %mime, %referer, "media response sniffed");
         let limit = self.config.playlist.sniff_limit as usize;
         let list = self.playlist.sniffed.entry(view).or_default();
         playlist::remember_sniffed(list, Sniffed { url, mime, referer }, limit);
@@ -2465,6 +2478,32 @@ impl Browser {
             items.push(none);
         }
         self.context_menus.open(anchor, items, crate::menu::MenuOwner::Playlist);
+    }
+
+    /// Test aids (`--open=playlist-…`): add the shown tab's first video, with or without
+    /// downloading it, or log what the Playlist holds.
+    pub(super) fn playlist_aid(&mut self, aid: &str) {
+        let found =
+            self.tabs.active().map(|t| (self.tab_candidates(t).len(), t.media.is_some(), t.url.clone()));
+        tracing::info!(aid, ?found, "Playlist test aid");
+        match aid {
+            "playlist-add" => self.playlist_add_resting(0, false),
+            "playlist-add-download" => self.playlist_add_resting(0, true),
+            "playlist-status" => {
+                for item in &self.playlist.items {
+                    tracing::info!(
+                        id = item.id,
+                        state = %item.dl_state,
+                        path = %item.dl_path,
+                        size = item.dl_size,
+                        note = %item.dl_note,
+                        detail = %item_detail(item, self.playlist.progress.get(&item.id).copied()),
+                        "playlist item"
+                    );
+                }
+            }
+            other => tracing::warn!("{other} is not a Playlist test aid"),
+        }
     }
 
     /// Adds video `video` of the tab under the page (the Add menu's choice).

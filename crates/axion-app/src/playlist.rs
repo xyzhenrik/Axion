@@ -137,7 +137,8 @@ pub fn candidates(
                 position: p.time,
                 rect: (p.x, p.y, p.w, p.h),
                 dpr: media.dpr,
-                dash: matches!(&capture, Capture::Unsupported(why) if *why == axion_media::WHY_DASH)
+                // (The reason text is translated, so only "unsupported" is looked at.)
+                dash: matches!(&capture, Capture::Unsupported(_))
                     .then(|| axion_media::capture_dash(&p.src, &p.frame, page_url, sniffed))
                     .flatten(),
                 capture,

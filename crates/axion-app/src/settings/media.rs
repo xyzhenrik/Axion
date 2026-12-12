@@ -67,9 +67,22 @@ pub fn pane() -> Pane {
                     .words("delete keep storage löschen speicher"),
                     switch(tr_mark("Remove watched downloads"), bind!(playlist.remove_watched_downloads))
                         .words("watched delete gesehen löschen"),
+                    popup(
+                        tr_mark("Download quality"),
+                        bind!(media.download_max_height),
+                        vec![
+                            (0, tr_mark("Best Available")),
+                            (1080, tr_mark("Up to 1080p")),
+                            (720, tr_mark("Up to 720p")),
+                            (480, tr_mark("Up to 480p")),
+                        ],
+                    )
+                    .words("quality resolution hls dash stream qualität auflösung"),
                 ],
             )
-            .note(tr_mark("Streams (HLS, DASH) can only be watched online.")),
+            .note(tr_mark(
+                "Streams (HLS, DASH) are joined with ffmpeg when it is installed. Protected videos (DRM) can't be downloaded.",
+            )),
             section(
                 "picture",
                 "",

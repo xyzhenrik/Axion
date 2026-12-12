@@ -1949,7 +1949,6 @@
 "Resume where you left off" = "An letzter Stelle fortsetzen"
 "Show Now Playing in the sidebar" = "„Jetzt läuft“ in der Seitenleiste zeigen"
 "Skip interval" = "Sprungweite"
-"Streams (HLS, DASH) can only be watched online." = "Streams (HLS, DASH) lassen sich nur online ansehen."
 
 # crates/axion-app/src/settings/advanced.rs
 "Restart needed" = "Neustart erforderlich"
@@ -2093,3 +2092,11 @@
 "Reset {n} hours ago" = "Vor {n} Stunden zurückgesetzt"
 "Reset {n} day ago" = "Vor {n} Tag zurückgesetzt"
 "Reset {n} days ago" = "Vor {n} Tagen zurückgesetzt"
+
+# crates/axion-app/src/settings/media.rs
+"Download quality" = "Download-Qualität"
+"Best Available" = "Beste verfügbare"
+"Up to 1080p" = "Bis 1080p"
+"Up to 720p" = "Bis 720p"
+"Up to 480p" = "Bis 480p"
+"Streams (HLS, DASH) are joined with ffmpeg when it is installed. Protected videos (DRM) can't be downloaded." = "Streams (HLS, DASH) werden mit ffmpeg zusammengefügt, wenn es installiert ist. Geschützte Videos (DRM) lassen sich nicht herunterladen."
