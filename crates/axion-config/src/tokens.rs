@@ -1061,7 +1061,7 @@ tokens! {
         unlock_width: f32 = 260.0,
         unlock_icon: f32 = 48.0,
         /// Width of the value column of an edited row (its text field).
-        field_width: f32 = 300.0,
+        field_width: f32 = 260.0,
     }
 }
 
