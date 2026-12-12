@@ -33,6 +33,13 @@ impl PointerProbe {
         Some(Self { conn, root })
     }
 
+    /// The pointer on the screen (physical px) and whether the primary button is down.
+    pub fn global(&self) -> Option<((i32, i32), bool)> {
+        let reply = self.conn.query_pointer(self.root).ok()?.reply().ok()?;
+        let down = u16::from(reply.mask) & u16::from(x11rb::protocol::xproto::KeyButMask::BUTTON1) != 0;
+        Some(((i32::from(reply.root_x), i32::from(reply.root_y)), down))
+    }
+
     /// The pointer in the window's logical pixels.
     pub fn position(&self, window: &Window) -> Option<Vec2> {
         let reply = self.conn.query_pointer(self.root).ok()?.reply().ok()?;

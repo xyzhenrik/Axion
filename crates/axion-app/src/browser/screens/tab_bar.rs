@@ -154,6 +154,8 @@ pub(crate) struct State {
     pub bar_fill: Option<[f32; 4]>,
     /// The separate strip is heading in (not a lone tab).
     pub strip_in: bool,
+    /// The torn tab's window shows and follows the pointer: no floating copy here.
+    pub tear_window: bool,
     pub metrics: Metrics,
 }
 
@@ -178,6 +180,7 @@ pub(crate) fn state(b: &Browser) -> State {
         settling: b.bar_settling,
         hold: b.tab_hold,
         strip_in: b.chrome.strip_aimed_in(),
+        tear_window: b.tear_window_shown(),
         metrics: metrics(config),
         ..State::default()
     };
@@ -660,6 +663,9 @@ enum Lift {
 /// The tab torn off the strip, at the pointer where it was grabbed (anywhere in the window,
 /// above everything of the strip).
 fn torn_tab(ui: &mut Ui<ScreenMsg>, s: &State) {
+    if s.tear_window {
+        return;
+    }
     let Some((tab, d)) =
         s.drag.filter(|d| d.torn).and_then(|d| Some((s.tabs.iter().find(|t| t.view == d.view)?, d)))
     else {
@@ -1180,10 +1186,16 @@ impl Browser {
                 tracing::debug!(?view, torn = drag.torn, "tab drag: torn off the bar, or back on it");
             }
             self.bar_drag = Some(drag);
+            self.tear_drag(view, drag.start.into(), drag.pos.into(), drag.torn);
             return;
         }
         self.bar_drag = None;
         self.bar_settling = Some((view, true));
+        if self.tear_released(view) {
+            // A window of its own has the tab (it follows the pointer, or opens now).
+            self.tabs_changed = true;
+            return;
+        }
         if crate::tabdrag::release_action(if drag.torn { Zone::TornOff } else { Zone::Home })
             == crate::tabdrag::Release::NewWindow
         {

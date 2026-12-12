@@ -1221,10 +1221,14 @@ impl Browser {
                 tracing::debug!(?view, "tab drag started (sidebar)");
             }
             self.sidebar_drag = Some(drag);
+            self.tear_drag(view, start, pos, torn);
             return;
         }
         self.sidebar_drag = None;
         self.tabs_changed = true;
+        if self.tear_released(view) {
+            return;
+        }
         if torn {
             let place = self.torn_off_place(start, pos);
             self.open_tab_in_new_window(view, self.private_mode, place);

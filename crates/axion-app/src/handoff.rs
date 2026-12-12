@@ -388,6 +388,45 @@ pub fn is_ready(record: &Path) -> bool {
     ready_path(record).exists()
 }
 
+/// What the source tells a window it started *before* the tab left the strip (the window
+/// boots while the tab is still being dragged), by a marker file beside the record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Marker {
+    /// The tab is off the strip: take it now (hidden).
+    Adopt,
+    /// Show the window (and, where the display server allows, let it follow the pointer).
+    /// The file holds the time (ms since the epoch), for the latency log.
+    Go,
+}
+
+impl Marker {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Adopt => "adopt",
+            Self::Go => "go",
+        }
+    }
+}
+
+pub fn set_marker(record: &Path, marker: Marker) -> io::Result<()> {
+    let ms = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    write_atomic(&record.with_extension(marker.extension()), &ms.to_string())
+}
+
+/// When (ms since the epoch) the source set `marker`.
+pub fn marker_time(record: &Path, marker: Marker) -> Option<u128> {
+    std::fs::read_to_string(record.with_extension(marker.extension())).ok()?.trim().parse().ok()
+}
+
+/// The process that wrote the record at `path` (its name is `tab-PID-VIEW-MS.axiontab`).
+pub fn source_pid(path: &Path) -> Option<u32> {
+    path.file_name()?.to_str()?.strip_prefix("tab-")?.split('-').next()?.parse().ok()
+}
+
+pub fn has_marker(record: &Path, marker: Marker) -> bool {
+    record.with_extension(marker.extension()).exists()
+}
+
 /// Whether the source has what it asked for: the back/forward list (when it reads one), the
 /// scroll position and the cookies (when they travel), or `now` is past the end of the wait.
 pub fn state_complete(
@@ -426,18 +465,26 @@ pub struct Reveal {
     /// The window's own chrome settles (its first frames lay out the toolbar and its springs)
     /// before it shows.
     pub settle: Duration,
+    /// Shows without waiting for the tab's picture (a window that follows the pointer is there
+    /// at once; the page fills in).
+    pub eager: bool,
 }
 
 impl Reveal {
     pub fn new(since: Instant, timeout: Duration, settle: Duration) -> Self {
-        Self { since, timeout, settle }
+        Self { since, timeout, settle, eager: false }
+    }
+
+    /// A window that shows as soon as the chrome has settled, picture or not.
+    pub fn eager(since: Instant, timeout: Duration, settle: Duration) -> Self {
+        Self { since, timeout, settle, eager: true }
     }
 
     /// Whether the window shows now: the chrome has settled and the tab has a picture and is
     /// not loading its first page any more, or the timeout ran out.
     pub fn due(&self, now: Instant, has_picture: bool, loading: bool) -> bool {
         let age = now.duration_since(self.since);
-        (has_picture && !loading && age >= self.settle) || age >= self.timeout
+        ((self.eager || (has_picture && !loading)) && age >= self.settle) || age >= self.timeout
     }
 
     pub fn deadline(&self) -> Instant {
@@ -450,6 +497,9 @@ pub fn remove(record: &Path) {
     let _ = std::fs::remove_file(record);
     let _ = std::fs::remove_file(ack_path(record));
     let _ = std::fs::remove_file(ready_path(record));
+    for marker in [Marker::Adopt, Marker::Go] {
+        let _ = std::fs::remove_file(record.with_extension(marker.extension()));
+    }
 }
 
 /// Takes the cookies out of the record file: the receiver has them, and they (private tabs'
@@ -901,5 +951,36 @@ mod tests {
         prune(&dir, SystemTime::now() + STALE_AFTER + Duration::from_secs(1));
         assert!(!old.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn markers_steer_a_window_that_was_started_early() {
+        let dir = scratch("markers");
+        prepare(&dir).expect("dir");
+        let record = dir.join("tab-4242-7-1000.axiontab");
+        assert_eq!(source_pid(&record), Some(4242));
+        assert_eq!(source_pid(Path::new("/x/other.axiontab")), None);
+        assert!(!has_marker(&record, Marker::Adopt) && !has_marker(&record, Marker::Go));
+        set_marker(&record, Marker::Adopt).expect("adopt");
+        assert!(has_marker(&record, Marker::Adopt) && !has_marker(&record, Marker::Go));
+        set_marker(&record, Marker::Go).expect("go");
+        let at = marker_time(&record, Marker::Go).expect("a time");
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        assert!(now >= at && now - at < 5000, "the go carries its time");
+        std::fs::write(&record, "{}").expect("record");
+        remove(&record);
+        assert!(!has_marker(&record, Marker::Adopt) && !has_marker(&record, Marker::Go), "removed with it");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_eager_window_shows_without_a_picture_once_its_chrome_settled() {
+        let t0 = Instant::now();
+        let (timeout, settle) = (Duration::from_millis(5000), Duration::from_millis(30));
+        let eager = Reveal::eager(t0, timeout, settle);
+        assert!(!eager.due(t0, false, true), "its chrome settles first");
+        assert!(eager.due(t0 + settle, false, true), "then it shows: the page fills in behind it");
+        let plain = Reveal::new(t0, timeout, settle);
+        assert!(!plain.due(t0 + settle, false, true), "the usual window waits for the picture");
     }
 }
