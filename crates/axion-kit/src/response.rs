@@ -458,6 +458,13 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
     // -------------------------------------------------------------------------------------------
     // Look
 
+    /// Draws the widget and its children at `opacity` (0-1). On glass it ramps the lensing and
+    /// the material together (0: exactly the backdrop, 1: the full glass), never a plain fade.
+    pub fn opacity(self, opacity: f32) -> Self {
+        self.ui.node_mut(self.node).opacity = opacity.clamp(0.0, 1.0);
+        self
+    }
+
     /// Draws the widget as glass at `level` ([`Level::CHROME`] or [`Level::FLOATING`]).
     pub fn glass(self, level: Level) -> Self {
         let n = match level {

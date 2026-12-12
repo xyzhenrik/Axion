@@ -6,7 +6,7 @@
 use axion_config::GpuChoice;
 use axion_i18n::{tr, tr_fmt, tr_mark};
 use axion_kit::controls::picker::{Hue, Picture};
-use axion_kit::{Icon, TextRole, Ui};
+use axion_kit::{Icon, Ui};
 
 use super::schema::{
     CONFIG_FILE, CONFIG_FILE_NOTE, Ctx, Pane, PaneId, bind, config_file_rows, custom, page, pictures,
@@ -82,7 +82,7 @@ pub fn pane() -> Pane {
 
 fn restart(ui: &mut Ui<Msg>, _ctx: &mut Ctx<'_>) {
     ui.link("restart", tr("Restart Axion"))
-        .text_role(TextRole::Title2)
+        .text_role(super::schema::VALUE_ROLE)
         .on_click(Msg::Run(Outcome::RestartAxion));
 }
 
@@ -134,7 +134,7 @@ fn gpu_status(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     ui.form_row("diagnostics", "", |ui| {
         ui.spacer();
         ui.link("copy", tr("Copy Diagnostics"))
-            .text_role(TextRole::Title2)
+            .text_role(super::schema::VALUE_ROLE)
             .on_click(Msg::Run(Outcome::CopyDiagnostics));
     });
 }

@@ -342,6 +342,30 @@ impl<M> Builder<'_, M, FormSection> {
         self
     }
 
+    /// Controls in the caption's place (after the caption, if any), centred on its line: a
+    /// search field over a list. A caption before them takes the room they leave.
+    pub fn header_with(mut self, content: impl FnOnce(&mut Ui<M>)) -> Self {
+        let header = self.widget_mut().header;
+        let m = metrics(self.ui());
+        let ui = self.ui();
+        let style = ui.style_mut(header);
+        style.align_items = AlignItems::CENTER;
+        let gap = LengthPercentage::length(m.control_gap);
+        style.gap = taffy::Size { width: gap, height: gap };
+        ui.with_parent(header, |ui| {
+            // A caption already there grows; the controls follow it.
+            let first = ui.arena.node(header.0).first_child;
+            if first != NIL {
+                let style = ui.style_mut(NodeId(first));
+                style.flex_grow = 1.0;
+                style.flex_shrink = 1.0;
+            }
+            content(ui);
+        });
+        self.widget_mut().has_header = true;
+        self
+    }
+
     /// A footnote under the box (grey).
     pub fn note(mut self, text: &str) -> Self {
         let node = self.node();

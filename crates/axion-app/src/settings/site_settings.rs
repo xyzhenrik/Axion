@@ -337,11 +337,11 @@ pub fn pane() -> schema::Pane {
                 "sites",
                 tr_mark("Websites with Their Own Settings"),
                 vec![
-                    custom("site-search", "", site_search).words("suche search filter"),
-                    custom("site-list", "", site_list).words("exceptions ausnahmen per site"),
+                    custom("site-list", "", site_list).words("exceptions ausnahmen per site suche search filter"),
                     custom("add-site", tr_mark("Add a website"), add_site),
                 ],
-            ),
+            )
+            .header_controls(site_search),
             section(
                 "reset",
                 "",
@@ -354,10 +354,11 @@ pub fn pane() -> schema::Pane {
     )
 }
 
-/// The search field above the list: it filters the sites by name while typing.
+/// The search field in the list's caption: it filters the sites by name while typing.
 fn site_search(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) {
+    let width = ui.theme().theme.controls.settings.header_search_width;
     let draft = ctx.drafts.entry(SEARCH_DRAFT).or_default();
-    ui.search_field("search", draft).placeholder(tr("Search Websites")).fill_width();
+    ui.search_field("search", draft).placeholder(tr("Search Websites")).width(width);
 }
 
 /// The sites whose name contains `query` (case-insensitive; an empty query keeps all).
@@ -377,17 +378,64 @@ fn site_list(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) {
     if rows.is_empty() {
         let text = if searching { tr("No results") } else { tr("No website has settings of its own.") };
         ui.form_row("none", text, |_| {});
+        return;
     }
-    for row in rows {
-        let summary = full_summary(&row, &ctx.data.site_permissions);
-        let mut r = ui.form_nav_row(("site", super::privacy::key_of(&row.host)), &row.host, None);
-        if !summary.is_empty() {
-            r = r.subtitle(&summary);
+    let most = ui.theme().theme.controls.settings.site_list_rows as usize;
+    let mut open = None;
+    let mut list = |ui: &mut Ui<Msg>| {
+        for (i, row) in rows.iter().enumerate() {
+            let summary = full_summary(row, &ctx.data.site_permissions);
+            let mut r = ui.form_nav_row(("site", super::privacy::key_of(&row.host)), &row.host, None);
+            if !summary.is_empty() {
+                r = r.subtitle(&summary);
+            }
+            // Inside the scrolling list the box's separators are drawn here.
+            if i > 0 && rows.len() > most {
+                let node = r.node();
+                row_separator(r.ui(), node);
+            }
+            if r.clicked() {
+                open = Some(row.host.clone());
+            }
         }
-        if r.clicked() {
-            super::privacy::open_sheet(ui, ctx, DETAIL, row.host.clone());
-        }
+    };
+    if rows.len() > most {
+        // Longer lists scroll in a window of `most` rows; Add and Reset stay put under it.
+        let height = most as f32 * site_row_height(ui);
+        ui.scroll_view("sites", |ui| {
+            ui.column("rows", list).fill_width();
+        })
+        .max_height(height)
+        .fill_width();
+    } else {
+        list(ui);
     }
+    if let Some(host) = open {
+        super::privacy::open_sheet(ui, ctx, DETAIL, host);
+    }
+}
+
+/// The height of a site's row with its summary line.
+fn site_row_height(ui: &Ui<Msg>) -> f32 {
+    let form = &ui.theme().theme.controls.form;
+    let title = ui.theme().text_style(TextRole::Title2).leading;
+    let note = ui.theme().text_style(TextRole::Body).leading;
+    form.row_height.max(2.0 * form.row_padding_y + title + form.label_gap + note)
+}
+
+/// The hairline at the top of a row, as the form's box draws it between its own rows.
+fn row_separator(ui: &mut Ui<Msg>, row: axion_kit::NodeId) {
+    use axion_ui::taffy::{Dimension, LengthPercentageAuto, Position};
+    let form = ui.theme().theme.controls.form.clone();
+    ui.with_parent(row, |ui| {
+        let sep = ui.element("separator").fill(ColorRole::Separator).node();
+        let style = ui.style_mut(sep);
+        style.position = Position::Absolute;
+        style.inset.top = LengthPercentageAuto::length(0.0);
+        style.inset.left = LengthPercentageAuto::length(form.row_padding_x);
+        style.inset.right = LengthPercentageAuto::length(form.row_padding_x);
+        style.size.height = Dimension::length(form.separator_width);
+    });
 }
 
 /// The rows of the list: sites with their own settings, and sites that only have remembered

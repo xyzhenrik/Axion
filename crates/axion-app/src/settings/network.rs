@@ -843,7 +843,7 @@ fn dns_address(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
 
 fn check_ip(ui: &mut Ui<Msg>, _ctx: &mut Ctx<'_>) {
     ui.link("check", tr("Check My IP"))
-        .text_role(TextRole::Title2)
+        .text_role(super::schema::VALUE_ROLE)
         .on_click(Msg::Run(Outcome::Network(NetRequest::CheckIp)));
 }
 

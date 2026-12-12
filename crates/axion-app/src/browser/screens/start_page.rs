@@ -961,6 +961,13 @@ fn thumb(
 /// The X on a hovered thumbnail: a small dark translucent circle with a white x, at the
 /// picture's top right corner. No glass.
 fn delete_x(ui: &mut Ui<ScreenMsg>, t: &axion_config::StartPage, g: ThumbGeometry, i: usize) {
+    let at = [t.thumb_width - g.inset - t.delete_inset - t.delete_size, g.inset + t.delete_inset];
+    delete_button(ui, t, at, send(Msg::RemoveBackground(i)));
+}
+
+/// The X that deletes a background picture (also Settings › Start Page's): a small dark
+/// translucent circle with a white x at `at` (pt, its top left in the parent). No glass.
+pub(crate) fn delete_button<M>(ui: &mut Ui<M>, t: &axion_config::StartPage, at: [f32; 2], msg: M) {
     let mut b = ui.element("delete").width(t.delete_size).height(t.delete_size).circle().sense(Sense::CLICK);
     let n = b.node();
     let look = interaction(b.ui(), n);
@@ -969,9 +976,8 @@ fn delete_x(ui: &mut Ui<ScreenMsg>, t: &axion_config::StartPage, g: ThumbGeometr
         let ui = b.ui();
         let st = ui.style_mut(n);
         st.position = taffy::Position::Absolute;
-        st.inset.left =
-            taffy::LengthPercentageAuto::length(t.thumb_width - g.inset - t.delete_inset - t.delete_size);
-        st.inset.top = taffy::LengthPercentageAuto::length(g.inset + t.delete_inset);
+        st.inset.left = taffy::LengthPercentageAuto::length(at[0]);
+        st.inset.top = taffy::LengthPercentageAuto::length(at[1]);
         ui.paint(n, PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, opacity]), inset: 0.0 });
         ui.paint(
             n,
@@ -983,36 +989,48 @@ fn delete_x(ui: &mut Ui<ScreenMsg>, t: &axion_config::StartPage, g: ThumbGeometr
             },
         );
     }
-    drop(b.tooltip(tr("Remove background")).on_click(send(Msg::RemoveBackground(i))));
+    drop(b.tooltip(tr("Remove background")).on_click(msg));
 }
 
 /// The Add cell: "+" in the thumbnails' shape; opens the system's file chooser.
 fn add_thumb(ui: &mut Ui<ScreenMsg>, t: &axion_config::StartPage) {
     let g = thumb_geometry(t);
+    add_background_tile(ui, t, [t.thumb_width, t.thumb_height], g.inset, t.thumb_radius, send(Msg::ChooseBackground));
+}
+
+/// A "+" tile (`size` pt, `inset` around its plate, the plate's outer corner `radius`) that adds a
+/// background picture: a plain glyph on a quiet plate, no outline (also Settings › Start
+/// Page's).
+pub(crate) fn add_background_tile<M>(
+    ui: &mut Ui<M>,
+    t: &axion_config::StartPage,
+    size: [f32; 2],
+    inset: f32,
+    radius: f32,
+    msg: M,
+) {
+    let inner = (radius - inset).max(0.0);
     ui.element("thumb-add")
-        .width(t.thumb_width)
-        .height(t.thumb_height)
+        .width(size[0])
+        .height(size[1])
         .shrink(0.0)
-        .padding(g.inset)
-        .corner(Corner::Radius(t.thumb_radius))
+        .padding(inset)
+        .corner(Corner::Radius(radius))
         .sense(Sense::CLICK | Sense::FOCUS)
         .shine(Shine::Own)
         .tooltip(tr("Add Background Image…"))
-        .on_click(send(Msg::ChooseBackground))
+        .on_click(msg)
         .children(|ui| {
             ui.row("plate", |ui| {
-                glyph(
-                    ui,
-                    "plus",
-                    Icon::Plus,
-                    Weight::Regular,
-                    t.thumb_glyph,
-                    ColorRole::SecondaryLabel.into(),
-                );
+                let size = t.thumb_glyph;
+                let mut e = ui.element("plus").width(size).height(size).shrink(0.0);
+                let n = e.node();
+                let color = ColorRole::SecondaryLabel.into();
+                e.ui().paint(n, PaintOp::Icon { icon: Icon::Plus, weight: Weight::Regular, size, color });
             })
-            .width(t.thumb_width - 2.0 * g.inset)
-            .height(t.thumb_height - 2.0 * g.inset)
-            .corner(Corner::Radius(g.radius))
+            .width(size[0] - 2.0 * inset)
+            .height(size[1] - 2.0 * inset)
+            .corner(Corner::Radius(inner))
             .fill(ColorRole::Fill3)
             .align(Align::Center)
             .justify(Justify::Center);

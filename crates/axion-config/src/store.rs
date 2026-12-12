@@ -79,8 +79,6 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("media", "now_playing_marquee_speed"),
     ("appearance", "accent_tint"),
     ("updates", "desktop_notification_when_focused"),
-    // The window buttons are always at the left (docs/macos decision 6).
-    ("window", "controls_side"),
     // Tab search is the overview's Search Tabs field (open tabs only).
     ("tabs", "tab_search_history_results"),
     // The toolbar's buttons are `[toolbar]` now (`migrate_toolbar` carries these over).
@@ -497,7 +495,6 @@ mod tests {
              [layout]\nsidebar_slide_lead = 0.1\n[tabs]\nclose_animation = false\n\
              [media]\nnow_playing_marquee = true\n[appearance]\naccent_tint = 0.1\n\
              [home]\nglass_ground = false\nlive_wallpapers_ignore_reduce_motion = true\n\
-             [window]\ncontrols_side = \"right\"\n\
              [controls.hover_shine]\nflat_opacity = 0.2\nflat_reach = 1.0\nopacity = 0.3\n",
         )
         .unwrap();

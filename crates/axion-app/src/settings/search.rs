@@ -73,7 +73,7 @@ fn engine(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     };
     let names: Vec<&str> = list.iter().map(|(n, _)| n.as_str()).collect();
     let mut i = current;
-    ui.popup("popup", &mut i, &names).plain(axion_kit::TextRole::Title2);
+    ui.popup("popup", &mut i, &names).plain(super::schema::VALUE_ROLE);
     if i != current
         && let Some((_, url)) = list.get(i)
     {

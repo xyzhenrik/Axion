@@ -202,7 +202,7 @@ fn run_rows(ui: &mut Ui<Msg>, run: &RunInfo) {
             ui.form_row("run", &run.title, |ui| {
                 if run.cancellable {
                     ui.link("cancel", tr("Cancel"))
-                        .text_role(TextRole::Title2)
+                        .text_role(super::schema::VALUE_ROLE)
                         .on_click(Msg::Run(Outcome::CancelUpdate));
                 }
             });
@@ -217,10 +217,10 @@ fn run_rows(ui: &mut Ui<Msg>, run: &RunInfo) {
         Phase::Done => {
             ui.form_row("run", &run.title, |ui| {
                 ui.link("later", tr("Later"))
-                    .text_role(TextRole::Title2)
+                    .text_role(super::schema::VALUE_ROLE)
                     .on_click(Msg::Run(Outcome::DismissUpdate));
                 ui.link("restart", tr("Restart Axion"))
-                    .text_role(TextRole::Title2)
+                    .text_role(super::schema::VALUE_ROLE)
                     .on_click(Msg::Run(Outcome::RelaunchNow));
             })
             .subtitle(&run.status);
@@ -228,15 +228,15 @@ fn run_rows(ui: &mut Ui<Msg>, run: &RunInfo) {
         Phase::Failed => {
             ui.form_row("run", &run.title, |ui| {
                 ui.link("close", tr("Close"))
-                    .text_role(TextRole::Title2)
+                    .text_role(super::schema::VALUE_ROLE)
                     .on_click(Msg::Run(Outcome::DismissUpdate));
                 if run.release_page {
                     ui.link("page", tr("Open Release Page"))
-                        .text_role(TextRole::Title2)
+                        .text_role(super::schema::VALUE_ROLE)
                         .on_click(Msg::Run(Outcome::OpenReleasePage));
                 }
                 ui.link("retry", tr("Try Again"))
-                    .text_role(TextRole::Title2)
+                    .text_role(super::schema::VALUE_ROLE)
                     .on_click(Msg::Run(Outcome::RetryUpdate));
             });
             for (i, line) in run.lines.iter().chain(&run.log).enumerate() {

@@ -1096,14 +1096,21 @@ fn screen(
                 };
                 let mut drafts = std::mem::take(&mut shell.drafts);
                 let mut ctx = schema::Ctx { config, data, drafts: &mut drafts, submitted };
+                let view_key = if searching {
+                    "results".to_owned()
+                } else {
+                    format!("pane-{}-{}", shell.pane.key(), shell.page.unwrap_or(""))
+                };
+                // How far the content has scrolled under the header (the frost follows it).
+                let view_id = ui.parent_key().child(&view_key.as_str());
+                let scrolled = axion_kit::controls::scroll::scroll_offset_of(ui, view_id);
                 let view = if searching {
                     ui.scroll_view("results", |ui| {
                         room(ui);
                         schema::draw_results(ui, shell.query.trim(), &mut ctx);
                     })
                 } else {
-                    let key = format!("pane-{}-{}", shell.pane.key(), shell.page.unwrap_or(""));
-                    ui.scroll_view(key, |ui| {
+                    ui.scroll_view(view_key, |ui| {
                         room(ui);
                         schema::draw_pane(ui, pane, shell.page, &mut ctx);
                     })
@@ -1112,7 +1119,7 @@ fn screen(
                 let under = tokens.toolbar_height + tokens.header_fade;
                 ui.style_mut(view).margin.top = LengthPercentageAuto::length(-under);
                 shell.drafts = drafts;
-                header(ui, &tokens, background, title, nav);
+                header(ui, &tokens, background, title, nav, scrolled);
             })
             .grow(1.0)
             .node();
@@ -1123,22 +1130,41 @@ fn screen(
     .grow(1.0);
 }
 
-/// The pane's header over the top of its scrolled content (iOS): a strip in the pane's colour
-/// that the content slides under, fading out below; the round glass Back button at its left
-/// (Forward beside it while there is somewhere to go) and the title centred.
+/// The pane's header over the top of its scrolled content (iOS): a strip the content slides
+/// under, frosted more the further it scrolled (`scrolled` pt; real glass under a veil of the
+/// pane's colour, both from nothing at the top to `header_blur_max` / `header_veil_max` at
+/// `header_blur_ramp` pt), fading out below; the back/forward pill at its left (one glass
+/// capsule like the toolbar's, as tall as the close button) and the title centred.
 fn header(
     ui: &mut Ui<Msg>,
     tokens: &axion_config::SettingsWindow,
     background: ColorRole,
     title: &str,
     (back, forward): (bool, bool),
+    scrolled: f32,
 ) {
     let height = tokens.toolbar_height;
-    let capsule = ui.theme().layout.capsule_height;
+    let ramp = (scrolled / tokens.header_blur_ramp.max(1.0)).clamp(0.0, 1.0);
+    let veil = tokens.header_veil_max * ramp;
     let steps = tokens.header_fade_steps.max(1);
     let step = tokens.header_fade / steps as f32;
     let fill = |opacity: f32| PaintOp::Fill { color: Ink::from(background).opacity(opacity), inset: 0.0 };
     ui.column("header", |ui| {
+        // The frost: glass (the pane colour in Flat mode) whose strength follows the scroll.
+        if ramp > 0.0 {
+            let frost = ui
+                .element("frost")
+                .glass(Level::FLOATING)
+                .flat_fill(background)
+                .opacity(ramp * tokens.header_blur_max)
+                .node();
+            let style = ui.style_mut(frost);
+            style.position = Position::Absolute;
+            style.inset.left = LengthPercentageAuto::length(0.0);
+            style.inset.right = LengthPercentageAuto::length(0.0);
+            style.inset.top = LengthPercentageAuto::length(0.0);
+            style.size.height = axion_ui::taffy::Dimension::length(height);
+        }
         let bar = ui
             .row("bar", |ui| {
                 ui.row("title", |ui| {
@@ -1147,23 +1173,27 @@ fn header(
                 .grow(1.0)
                 .justify(Justify::Center);
                 // As far from the pane's left edge as the close button is from the panel's.
+                let size = tokens.nav_size;
                 let nav = ui
                     .row("nav", |ui| {
-                        ui.toolbar_button("back", Icon::ChevronLeft)
-                            .glass(Level::FLOATING)
-                            .enabled(back)
-                            .tooltip(tr("Back"))
-                            .on_click(Msg::Back);
-                        if forward {
+                        ui.glass_group("pill", |ui| {
+                            ui.toolbar_button("back", Icon::ChevronLeft)
+                                .diameter(size)
+                                .enabled(back)
+                                .tooltip(tr("Back"))
+                                .on_click(Msg::Back);
                             ui.toolbar_button("forward", Icon::ChevronRight)
-                                .glass(Level::FLOATING)
+                                .diameter(size)
+                                .enabled(forward)
                                 .tooltip(tr("Forward"))
                                 .on_click(Msg::Forward);
-                        }
+                        })
+                        .diameter(size)
+                        .dividers()
+                        .glass(Level::FLOATING_TOP);
                     })
                     .height(height)
-                    .padding_x(0.5 * (height - capsule))
-                    .gap(tokens.search_gap)
+                    .padding_x(0.5 * (height - size))
                     .align(Align::Center)
                     .node();
                 let style = ui.style_mut(nav);
@@ -1174,10 +1204,14 @@ fn header(
             .height(height)
             .align(Align::Center)
             .node();
-        ui.paint(bar, fill(tokens.header_opacity));
+        if veil > 0.0 {
+            ui.paint(bar, fill(veil));
+        }
         for i in 0..steps {
             let fade = ui.element(("fade", u64::from(i))).height(step).shrink(0.0).node();
-            ui.paint(fade, fill(tokens.header_opacity * (1.0 - (i + 1) as f32 / (steps + 1) as f32)));
+            if veil > 0.0 {
+                ui.paint(fade, fill(veil * (1.0 - (i + 1) as f32 / (steps + 1) as f32)));
+            }
         }
     })
     .shrink(0.0);
@@ -1371,7 +1405,7 @@ mod tests {
         shell.select(PaneId::General);
         let mut ui = build(&mut shell, &mut config, &data);
         let header = rect(&ui, "/stack/header/bar");
-        let back = rect(&ui, "/header/bar/nav/back");
+        let back = rect(&ui, "/header/bar/nav/pill/back");
         let first = rect(&ui, "/form/startup/box");
         // The first card starts below the header.
         assert!(first.y >= header.y + header.h, "{first:?} under {header:?}");
@@ -1382,7 +1416,7 @@ mod tests {
         let moved = rect(&ui, "/form/startup/box");
         assert!(moved.y < first.y - 100.0, "the content scrolled: {first:?} -> {moved:?}");
         assert_eq!(rect(&ui, "/stack/header/bar"), header, "the header stays");
-        assert_eq!(rect(&ui, "/header/bar/nav/back"), back, "and so does Back");
+        assert_eq!(rect(&ui, "/header/bar/nav/pill/back"), back, "and so does Back");
         // The header is drawn over the content: later in the tree than the scroll view.
         let paths = ui.key_paths();
         let at = |suffix: &str| paths.iter().position(|p| p.ends_with(suffix)).expect(suffix);
@@ -1390,7 +1424,7 @@ mod tests {
         // Back still takes a click there (the pane opened from General goes back).
         shell.select(PaneId::Tabs);
         frame(&mut ui, &mut shell, &mut config, &data, 2.0);
-        click(&mut ui, "/header/bar/nav/back", &mut shell, &mut config, &data);
+        click(&mut ui, "/header/bar/nav/pill/back", &mut shell, &mut config, &data);
         assert!(ui.drain_messages().any(|m| matches!(m, Msg::Back)));
     }
 
