@@ -809,6 +809,71 @@ tokens! {
 }
 
 tokens! {
+    /// The Playlist page (flat, like the Music app's lists): the grouped list of saved videos
+    /// beside the player area. Never glass; the fullscreen player keeps its own controls.
+    PlaylistPage {
+        /// The list column: its width, the least it gets, and its largest share of the page.
+        list_width: f32 = 380.0,
+        list_min_width: f32 = 280.0,
+        list_share: f32 = 0.46,
+        /// Between the page's edges and its content, and between the two columns.
+        margin: f32 = 20.0,
+        /// Between the parts of a column (header, search, list) and of a header row.
+        gap: f32 = 12.0,
+        /// A row of the list: height, side padding, and the gap between its parts.
+        row_height: f32 = 64.0,
+        row_padding_x: f32 = 10.0,
+        row_gap: f32 = 12.0,
+        /// Between a row's title and its detail line.
+        line_gap: f32 = 2.0,
+        /// The thumbnail (filled with the picture's middle, like CSS `cover`) and its radius.
+        thumb_width: f32 = 80.0,
+        thumb_height: f32 = 45.0,
+        thumb_radius: f32 = 6.0,
+        /// The site icon standing in for a missing thumbnail.
+        thumb_icon: f32 = 20.0,
+        /// The badge on a thumbnail (downloaded, watched): height, glyph, inset from the
+        /// thumbnail's corner, side padding, and the black behind it.
+        badge_height: f32 = 16.0,
+        badge_glyph: f32 = 10.0,
+        badge_inset: f32 = 3.0,
+        badge_padding: f32 = 4.0,
+        badge_opacity: f32 = 0.6,
+        /// The list's box: corner radius, the separators between rows (stopping at the text).
+        box_radius: f32 = 10.0,
+        separator_width: f32 = 0.5,
+        /// The speaker at the end of the row that plays.
+        now_playing_glyph: f32 = 16.0,
+        /// A download's bar under a row's detail line.
+        progress_height: f32 = 3.0,
+        /// The video area: corner radius, least height, the glyph over an empty area, and the gap
+        /// between that glyph, the note and its buttons.
+        video_radius: f32 = 12.0,
+        video_min_height: f32 = 160.0,
+        note_glyph: f32 = 40.0,
+        note_gap: f32 = 10.0,
+        /// The player's flat round buttons (diameters): small (shuffle, repeat, sleep, the
+        /// corner buttons), medium (previous, next) and play/pause; the glyph's share of the
+        /// circle, and the gap between transport buttons.
+        small_button: f32 = 32.0,
+        button: f32 = 40.0,
+        play_button: f32 = 52.0,
+        glyph_share: f32 = 0.5,
+        transport_gap: f32 = 18.0,
+        /// The play button over the picture (opens the fullscreen player).
+        overlay_button: f32 = 64.0,
+        /// Black under the overlay button's glyph.
+        overlay_opacity: f32 = 0.5,
+        /// The timeline's and the volume's track thickness, their row's height, the volume's width.
+        track: f32 = 4.0,
+        track_row: f32 = 24.0,
+        volume_width: f32 = 140.0,
+        /// The empty list's glyph.
+        empty_glyph: f32 = 44.0,
+    }
+}
+
+tokens! {
     /// Scroll views: overlay scrollbars, the rubber band and the hard edge (spec §1.4).
     Scroll {
         scrollbar_width: f32 = 7.0,
@@ -1052,6 +1117,7 @@ tokens! {
         downloads: DownloadList = DownloadList::default(),
         dialogs: Dialogs = Dialogs::default(),
         media: MediaControls = MediaControls::default(),
+        playlist: PlaylistPage = PlaylistPage::default(),
         scroll: Scroll = Scroll::default(),
         picker: Picker = Picker::default(),
         split: Split = Split::default(),

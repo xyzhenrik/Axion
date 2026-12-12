@@ -132,6 +132,8 @@ pub enum Prim {
         radius: f32,
         id: u64,
         opacity: f32,
+        /// The part of the image drawn (0–1); the whole image is `(0, 0, 1, 1)`.
+        uv: Rect,
     },
     /// A soft shadow under a rounded rectangle.
     Shadow {
@@ -851,9 +853,20 @@ impl Emitter<'_> {
                     let r = Rect::new(cx - 0.5 * side, cy - 0.5 * side, side, side);
                     Prim::Icon { rect: px(r, s), icon, weight, color: paint(color, content_alpha) }
                 }
-                PaintOp::Image { id, opacity } => {
-                    Prim::Image { rect: rect_px, radius: radius * s, id, opacity: opacity * content_alpha }
-                }
+                PaintOp::Image { id, opacity } => Prim::Image {
+                    rect: rect_px,
+                    radius: radius * s,
+                    id,
+                    opacity: opacity * content_alpha,
+                    uv: Rect::new(0.0, 0.0, 1.0, 1.0),
+                },
+                PaintOp::ImagePart { id, opacity, uv } => Prim::Image {
+                    rect: rect_px,
+                    radius: radius * s,
+                    id,
+                    opacity: opacity * content_alpha,
+                    uv,
+                },
                 PaintOp::Shadow { offset_y, blur, color } => Prim::Shadow {
                     rect: rect_px,
                     radius: radius * s,

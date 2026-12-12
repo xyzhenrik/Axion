@@ -176,6 +176,9 @@ pub enum PaintOp {
     Icon { icon: Icon, weight: Weight, size: f32, color: Ink },
     /// An image registered with the compositor (favicons, thumbnails), filling the outline.
     Image { id: u64, opacity: f32 },
+    /// Part of a registered image filling the outline: `uv` is that part, in 0–1 of the image
+    /// (see `controls::picture` for cover-fitted thumbnails and letterboxed video).
+    ImagePart { id: u64, opacity: f32, uv: Rect },
     /// A soft shadow under the outline.
     Shadow { offset_y: f32, blur: f32, color: Ink },
 }
