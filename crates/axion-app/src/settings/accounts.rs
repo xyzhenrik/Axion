@@ -9,7 +9,7 @@ use axion_kit::controls::picker::{Hue, Swatch};
 use axion_kit::{Align, ColorRole, Icon, Ink, Justify, PaintOp, TextRole, Ui, rgba};
 use zeroize::Zeroizing;
 
-use super::schema::{Ctx, Pane, PaneId, custom, section};
+use super::schema::{Ctx, Pane, PaneId, custom, row_link, section, value_label};
 use super::{Msg, Outcome};
 use crate::passwords::MIN_MASTER_LENGTH;
 
@@ -30,7 +30,6 @@ pub fn pane() -> Pane {
         tr_mark("Account"),
         Icon::Person,
         Hue::Blue,
-        tr_mark("Your name, picture and password on this device."),
         vec![
             section(
                 "profile",
@@ -42,24 +41,19 @@ pub fn pane() -> Pane {
                     custom("account-color", tr_mark("Colour"), colour).words("color farbe"),
                 ],
             )
-            .note(tr_mark(
-                "Each account has its own tabs, history, bookmarks, passwords, website data and settings.",
-            )),
+            .note(tr_mark("Each account has its own tabs, history, passwords and settings.")),
             section(
                 "password",
                 tr_mark("Password"),
                 vec![custom("account-password", "", password).words("password lock passwort")],
             )
-            .note(tr_mark(
-                "One password for the whole account: it unlocks Passwords and private tabs. Axion can't \
-                 recover it if you forget it.",
-            )),
+            .note(tr_mark("Unlocks Passwords and private tabs. It can't be recovered if you forget it.")),
             section(
                 "accounts",
                 tr_mark("Accounts on This Computer"),
                 vec![custom("account-list", "", list).words("switch add accounts profile wechseln")],
             )
-            .note(tr_mark("Switching opens Axion again in the other account.")),
+            .note(tr_mark("Switching opens Axion again in that account.")),
             section("delete", "", vec![custom("account-delete", "", delete).words("remove account löschen")]),
         ],
     )
@@ -91,17 +85,13 @@ fn avatar(ui: &mut Ui<Msg>, key: &'static str, initials: &str, color: Color, sid
     ui.paint(node, PaintOp::Fill { color: Ink::Rgba(rgba(color)), inset: 0.0 });
 }
 
-/// The account's avatar, name and how many accounts there are.
+/// The account's avatar with its name under it, centred (iOS).
 fn header(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let account = &ctx.data.account;
     let tokens = ui.theme().theme.controls.settings.clone();
     let form = ui.theme().theme.controls.form.clone();
     let name = if account.name.is_empty() { tr("Account") } else { account.name.as_str() };
-    let detail = match account.count {
-        0 | 1 => tr("The only account on this computer").to_owned(),
-        n => tr_fmt!("One of {count} accounts on this computer", count = n),
-    };
-    ui.row("header", |ui| {
+    ui.column("header", |ui| {
         let side = tokens.profile_avatar;
         if account.picture.is_some() {
             let photo = ui.element("photo").width(side).height(side).shrink(0.0).circle().node();
@@ -109,14 +99,10 @@ fn header(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
         } else {
             avatar(ui, "avatar", &account.initials, account.color, side, TextRole::Title1);
         }
-        ui.column("text", |ui| {
-            ui.label(name).text_role(TextRole::Title2).emphasized();
-            ui.label(&detail).secondary();
-        })
-        .shrink(1.0);
+        ui.label(name).text_role(TextRole::Title1).emphasized();
     })
     .align(Align::Center)
-    .gap(tokens.header_gap)
+    .gap(form.header_gap)
     .padding_x(form.row_padding_x)
     .padding_y(form.row_padding_y);
 }
@@ -130,7 +116,7 @@ fn name(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let mut save = false;
     ui.text_field("field", draft).width(field_width).on_submit(Msg::Submit(NAME_DRAFT));
     if draft.trim() != current {
-        save = ui.button("save").label(tr("Rename")).clicked();
+        save = row_link(ui, "save", tr("Rename"));
     }
     if (save || ctx.submitted == Some(NAME_DRAFT)) && !draft.trim().is_empty() && draft.trim() != current {
         let name = draft.trim().to_owned();
@@ -141,14 +127,14 @@ fn name(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
 
 fn photo(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     if let Some(status) = &ctx.data.photo_status {
-        ui.label(status).secondary().shrink(1.0);
-    } else if ctx.data.account.picture.is_some() {
-        ui.label(tr("Photo set")).secondary();
+        value_label(ui, status);
     }
-    if ctx.data.account.picture.is_some() {
-        ui.button("remove").label(tr("Remove")).on_click(Msg::Run(Outcome::RemoveAccountPhoto));
+    if ctx.data.account.picture.is_some() && row_link(ui, "remove", tr("Remove")) {
+        ui.send(Msg::Run(Outcome::RemoveAccountPhoto));
     }
-    ui.button("choose").label(tr("Choose…")).on_click(Msg::Run(Outcome::ChooseAccountPhoto));
+    if row_link(ui, "choose", tr("Choose…")) {
+        ui.send(Msg::Run(Outcome::ChooseAccountPhoto));
+    }
 }
 
 fn colour(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
@@ -190,15 +176,11 @@ fn password(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     field(ui, ctx, NEW, tr("New password"), &hint);
     field(ui, ctx, REPEAT, tr("Repeat new password"), tr("Repeat it"));
     let status = ctx.drafts.get(PROBLEM).cloned().or_else(|| ctx.data.account_status.clone());
-    let mut set = false;
-    ui.form_row("set", "", |ui| {
-        if let Some(status) = &status {
-            ui.label(status).secondary().shrink(1.0);
-        }
-        ui.spacer();
-        let title = if has_password { tr("Change Password") } else { tr("Set Password") };
-        set = ui.button("set").label(title).clicked();
-    });
+    if let Some(status) = &status {
+        ui.form_row("status", "", |ui| value_label(ui, status));
+    }
+    let title = if has_password { tr("Change Password") } else { tr("Set Password") };
+    let set = ui.form_action_row("set", title).clicked();
     if !set {
         return;
     }
@@ -240,13 +222,11 @@ fn list(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     for (i, account) in ctx.data.accounts.iter().enumerate() {
         ui.row(("account", i), |ui| {
             avatar(ui, "avatar", &account.initials, account.color, tokens.list_avatar, TextRole::Footnote);
-            ui.label(&account.name).grow(1.0).shrink(1.0);
+            ui.label(&account.name).text_role(TextRole::Title2).grow(1.0).shrink(1.0);
             if account.current {
-                ui.label(tr("This account")).secondary();
-            } else {
-                ui.button("switch")
-                    .label(tr("Switch"))
-                    .on_click(Msg::Run(Outcome::SwitchAccount(account.id.clone())));
+                value_label(ui, tr("This account"));
+            } else if row_link(ui, "switch", tr("Switch")) {
+                ui.send(Msg::Run(Outcome::SwitchAccount(account.id.clone())));
             }
         })
         .align(Align::Center)
@@ -262,7 +242,7 @@ fn list(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
             .placeholder(tr("Name"))
             .width(tokens.field_width)
             .on_submit(Msg::Submit(ADD_DRAFT));
-        add = ui.button("add").label(tr("Add Account")).clicked();
+        add = row_link(ui, "add", tr("Add"));
     });
     if (add || ctx.submitted == Some(ADD_DRAFT)) && !draft.trim().is_empty() {
         let name = draft.trim().to_owned();
@@ -280,11 +260,9 @@ fn delete(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
         return;
     }
     let mut ask = ctx.drafts.contains_key(DELETE_DRAFT);
-    ui.form_row("delete", tr("Delete this account and its data"), |ui| {
-        if ui.button("delete").label(tr("Delete Account…")).destructive().clicked() {
-            ask = true;
-        }
-    });
+    if ui.form_destructive_row("delete", tr("Delete Account…")).clicked() {
+        ask = true;
+    }
     let mut confirmed = false;
     let name = ctx.data.account.name.clone();
     ui.alert("confirm-delete", &mut ask, |alert| {

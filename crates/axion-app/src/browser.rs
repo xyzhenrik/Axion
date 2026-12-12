@@ -7824,6 +7824,21 @@ impl Browser {
                     self.refresh_settings();
                 }
                 "settings-close" => self.close_settings(),
+                // Capture aid: scrolls the open Settings pane by N pt ("settings-scroll:300"),
+                // as a touchpad over the middle of its content would.
+                scroll if scroll.starts_with("settings-scroll:") => {
+                    let by = scroll["settings-scroll:".len()..].parse::<f32>().unwrap_or(0.0);
+                    let key = axion_kit::Ui::<()>::key_for(crate::settings::PANEL);
+                    if let Some(panel) = self.kit.ui().rect_of(key) {
+                        let sidebar = self.config.controls.settings.sidebar_width;
+                        let x = panel.x + sidebar + 0.5 * (panel.w - sidebar);
+                        let p = Vec2::new(x, panel.y + 0.5 * panel.h);
+                        self.kit.pointer_moved(p, true);
+                        self.kit.scroll(Some(Vec2::new(0.0, by)));
+                        self.kit.scroll(None);
+                        self.kit.invalidate();
+                    }
+                }
                 "hardware-confirm" => self.confirm_gpu_frames(),
                 "player-speed" => {
                     self.player_control(PlayerControl::Speed);

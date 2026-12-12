@@ -6,7 +6,7 @@
 use axion_config::GpuChoice;
 use axion_i18n::{tr, tr_fmt, tr_mark};
 use axion_kit::controls::picker::{Hue, Picture};
-use axion_kit::{Icon, Ui};
+use axion_kit::{Icon, TextRole, Ui};
 
 use super::schema::{
     CONFIG_FILE, CONFIG_FILE_NOTE, Ctx, Pane, PaneId, bind, config_file_rows, custom, page, pictures,
@@ -42,13 +42,8 @@ pub fn pane() -> Pane {
                         (GpuChoice::High, tr_mark("Dedicated"), Picture::Glyph(Icon::Gauge)),
                     ],
                 )
-                .help(tr_mark(
-                    "Integrated saves power, Dedicated is the fastest. Automatic prefers the dedicated card.",
-                ))
                 .words("gpu grafikkarte adapter"),
-                switch(tr_mark("Use hardware acceleration"), bind!(hardware.enabled))
-                    .help(tr_mark("Off: pages, video and canvas are drawn in software."))
-                    .words("gpu"),
+                switch(tr_mark("Use hardware acceleration"), bind!(hardware.enabled)).words("gpu"),
                 custom("restart", tr_mark("Applies after restarting Axion."), restart)
                     .when(|c, d| d.hardware.as_ref().is_some_and(|h| h.startup.needs_restart(c))),
             ],
@@ -66,9 +61,7 @@ pub fn pane() -> Pane {
             "developer",
             "",
             vec![
-                switch(tr_mark("Developer tools"), bind!(devtools.enabled))
-                    .help(tr_mark("Inspect pages with Chromium's developer tools."))
-                    .words("devtools inspect console"),
+                switch(tr_mark("Developer tools"), bind!(devtools.enabled)).words("devtools inspect console"),
             ],
         )
         .page(DEVELOPER),
@@ -76,71 +69,20 @@ pub fn pane() -> Pane {
             .note(CONFIG_FILE_NOTE)
             .page(CONFIG),
     ]);
-    Pane::new(
-        PaneId::Advanced,
-        tr_mark("Advanced"),
-        Icon::Settings,
-        Hue::Graphite,
-        tr_mark("Network, languages, fonts, performance, hardware and the config file."),
-        sections,
-    )
-    .pages(vec![
-        page(
-            NETWORK,
-            tr_mark("Network & VPN"),
-            Icon::Network,
-            Hue::Blue,
-            tr_mark("Proxies, WireGuard and Tor, routes per site, and Secure DNS."),
-        ),
-        page(
-            LANGUAGES_PAGE,
-            tr_mark("Languages"),
-            Icon::Translate,
-            Hue::Teal,
-            tr_mark("The languages sites show, and spelling."),
-        ),
-        page(
-            FONTS,
-            tr_mark("Fonts"),
-            Icon::TextSize,
-            Hue::Purple,
-            tr_mark("The fonts and text sizes of web pages."),
-        ),
-        page(
-            PERFORMANCE,
-            tr_mark("Performance"),
-            Icon::Gauge,
-            Hue::Orange,
-            tr_mark("Memory Saver and Energy Saver."),
-        ),
-        page(
-            HARDWARE,
-            tr_mark("Hardware"),
-            Icon::Screen,
-            Hue::Indigo,
-            tr_mark("The graphics card and hardware acceleration."),
-        ),
-        page(
-            DEVELOPER,
-            tr_mark("Developer"),
-            Icon::Code,
-            Hue::Graphite,
-            tr_mark("Tools for web developers."),
-        ),
-        page(
-            CONFIG,
-            CONFIG_FILE,
-            Icon::FileText,
-            Hue::Graphite,
-            tr_mark("Settings that are only in config.toml."),
-        ),
+    Pane::new(PaneId::Advanced, tr_mark("Advanced"), Icon::Settings, Hue::Graphite, sections).pages(vec![
+        page(NETWORK, tr_mark("Network & VPN")),
+        page(LANGUAGES_PAGE, tr_mark("Languages")),
+        page(FONTS, tr_mark("Fonts")),
+        page(PERFORMANCE, tr_mark("Performance")),
+        page(HARDWARE, tr_mark("Hardware")),
+        page(DEVELOPER, tr_mark("Developer")),
+        page(CONFIG, CONFIG_FILE),
     ])
 }
 
 fn restart(ui: &mut Ui<Msg>, _ctx: &mut Ctx<'_>) {
-    ui.button("restart")
-        .label(tr("Restart Axion"))
-        .default_button()
+    ui.link("restart", tr("Restart Axion"))
+        .text_role(TextRole::Title2)
         .on_click(Msg::Run(Outcome::RestartAxion));
 }
 
@@ -191,7 +133,9 @@ fn gpu_status(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     }
     ui.form_row("diagnostics", "", |ui| {
         ui.spacer();
-        ui.button("copy").label(tr("Copy Diagnostics")).on_click(Msg::Run(Outcome::CopyDiagnostics));
+        ui.link("copy", tr("Copy Diagnostics"))
+            .text_role(TextRole::Title2)
+            .on_click(Msg::Run(Outcome::CopyDiagnostics));
     });
 }
 

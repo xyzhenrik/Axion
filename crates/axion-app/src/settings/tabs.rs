@@ -7,7 +7,9 @@ use axion_i18n::{tr, tr_fmt, tr_mark};
 use axion_kit::controls::picker::{Hue, Picture};
 use axion_kit::{Icon, Ui};
 
-use super::schema::{Bind, Ctx, Pane, PaneId, bind, custom, pictures, popup, section, slider, switch};
+use super::schema::{
+    Bind, Ctx, Pane, PaneId, bind, custom, pictures, popup, row_link, section, slider, switch, value_label,
+};
 use super::{Msg, SettingsData};
 
 pub fn pane() -> Pane {
@@ -16,7 +18,6 @@ pub fn pane() -> Pane {
         tr_mark("Tabs"),
         Icon::TabOverview,
         Hue::Blue,
-        tr_mark("How tabs look, open and close, and how they save memory."),
         vec![
             section(
                 "layout",
@@ -32,14 +33,7 @@ pub fn pane() -> Pane {
                     )
                     .large()
                     .words("tab bar compact separate tableiste"),
-                ],
-            ),
-            section(
-                "tabs",
-                "",
-                vec![
                     switch(tr_mark("Open links in the background"), bind!(tabs.open_links_in_background))
-                        .help(tr_mark("A link opened in a new tab does not take you there."))
                         .words("new tab background hintergrund"),
                     popup(
                         tr_mark("Close tabs"),
@@ -51,10 +45,10 @@ pub fn pane() -> Pane {
                             (30, tr_mark("After One Month")),
                         ],
                     )
-                    .help(tr_mark("Tabs you have not looked at for this long close by themselves."))
                     .words("close old tabs automatically schließen"),
                 ],
-            ),
+            )
+            .note(tr_mark("Axion can close tabs you have not looked at for a while.")),
             section(
                 "memory",
                 "",
@@ -69,9 +63,6 @@ pub fn pane() -> Pane {
                             (MemorySaver::Custom, tr_mark("Custom"), Picture::Glyph(Icon::Settings)),
                         ],
                     )
-                    .help(tr_mark(
-                        "Pauses and unloads tabs you are not using. Tabs playing sound keep running.",
-                    ))
                     .words("memory freeze unload discard ram speicher"),
                     slider(tr_mark("Pause tabs after"), bind!(tabs.freeze_after_minutes), 0.0..=120.0, 1.0)
                         .value(minutes)
@@ -81,16 +72,15 @@ pub fn pane() -> Pane {
                         .value(minutes)
                         .words("discard entladen")
                         .when(custom_saver),
-                    switch(tr_mark("Limit memory"), bind!(tabs.limit_memory))
-                        .help(tr_mark("Unloads tabs while Axion uses more memory than the budget."))
-                        .when(custom_saver),
+                    switch(tr_mark("Limit memory"), bind!(tabs.limit_memory)).when(custom_saver),
                     slider(tr_mark("Memory budget"), BUDGET, 0.0..=32_768.0, 512.0)
                         .value(budget)
                         .when(|c, data| custom_saver(c, data) && c.tabs.limit_memory),
                     custom("memory-used", tr_mark("Memory in use"), memory_used)
                         .when(|_, data| data.memory_used.is_some()),
                 ],
-            ),
+            )
+            .note(tr_mark("Pauses and unloads unused tabs. Tabs playing sound keep running.")),
             section(
                 "exceptions",
                 tr_mark("Always keep these sites active"),
@@ -99,7 +89,7 @@ pub fn pane() -> Pane {
                         .words("memory saver exceptions ausnahmen"),
                 ],
             )
-            .note(tr_mark("Their tabs are never paused or unloaded, and neither are their subdomains'.")),
+            .note(tr_mark("Includes their subdomains.")),
         ],
     )
 }
@@ -119,7 +109,7 @@ fn budget(v: f32) -> String {
 fn memory_used(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let used = ctx.data.memory_used.unwrap_or(0);
     let gb = used as f64 / (1024.0 * 1024.0 * 1024.0);
-    ui.label(&tr_fmt!("{n} GB", n = format!("{gb:.1}"))).secondary();
+    value_label(ui, &tr_fmt!("{n} GB", n = format!("{gb:.1}")));
 }
 
 // ---- Memory Saver: a card over three tab rules ----
@@ -179,7 +169,7 @@ fn exceptions(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let mut remove = None;
     for (i, site) in ctx.config.preferences.performance.memory_saver_exceptions.iter().enumerate() {
         ui.form_row(("site", i as u64), site, |ui| {
-            if ui.button("remove").label(tr("Remove")).clicked() {
+            if row_link(ui, "remove", tr("Remove")) {
                 remove = Some(i);
             }
         });
@@ -200,7 +190,7 @@ fn exceptions(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
             .placeholder("example.com")
             .width(field_width)
             .on_submit(Msg::Submit(EXCEPTION_DRAFT));
-        add = ui.button("add").label(tr("Add")).clicked();
+        add = row_link(ui, "add", tr("Add"));
     });
     if add || ctx.submitted == Some(EXCEPTION_DRAFT) {
         let text = ctx.drafts.remove(EXCEPTION_DRAFT).unwrap_or_default();

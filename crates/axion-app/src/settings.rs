@@ -24,7 +24,8 @@ use axion_config::{Action as KeyAction, Color, Config};
 use axion_engine::PermissionKind;
 use axion_i18n::{tr, tr_fmt};
 use axion_kit::controls::picker::Swatch;
-use axion_kit::{ColorRole, Icon, Level, Ui};
+use axion_kit::{Align, ColorRole, Icon, Ink, Justify, Level, NodeId, PaintOp, TextRole, Ui};
+use axion_ui::taffy::{LengthPercentageAuto, Position};
 use glam::Vec2;
 use zeroize::Zeroizing;
 
@@ -259,33 +260,6 @@ pub struct DefaultBrowserView {
     pub busy: bool,
     /// Why the last change did not work.
     pub error: Option<String>,
-}
-
-impl DefaultBrowserView {
-    /// The line beside the row's button.
-    pub fn status(&self) -> String {
-        if self.busy {
-            return tr("Setting Axion as the default browser…").to_owned();
-        }
-        if let Some(error) = &self.error {
-            return tr_fmt!("Axion could not be made the default browser: {reason}", reason = error);
-        }
-        match &self.state {
-            None => tr("Checking which browser is the default…").to_owned(),
-            Some(DefaultState::Axion) => tr("Axion is your default browser.").to_owned(),
-            Some(DefaultState::Other(id)) if id.is_empty() => {
-                tr("No default browser is set. Links open in whatever the system picks.").to_owned()
-            }
-            Some(DefaultState::Other(id)) => tr_fmt!(
-                "Your default browser is {name}. Links from other apps open there.",
-                name = crate::default_browser::display_name(id)
-            ),
-            Some(DefaultState::Unavailable) => {
-                tr("This system cannot say which browser is the default (xdg-settings is missing).")
-                    .to_owned()
-            }
-        }
-    }
 }
 
 /// The current account as Settings shows it.
@@ -1061,44 +1035,108 @@ fn screen(
     })
     .trailing(|ui| {
         let pane = schema::get(shell.pane);
-        let (back, forward) = (shell.can_go(-1), shell.can_go(1));
-        ui.row("toolbar", |ui| {
-            // One level above the panel's card, so the glass sees the card under it.
-            ui.glass_group("nav", |ui| {
-                ui.toolbar_button("back", Icon::ChevronLeft).enabled(back).on_click(Msg::Back);
-                ui.toolbar_button("forward", Icon::ChevronRight).enabled(forward).on_click(Msg::Forward);
-            })
-            .glass(Level::FLOATING)
-            .dividers();
-            let page = shell.page.and_then(|key| pane.page(key));
-            let title = match page {
-                _ if searching => tr("Search Results"),
-                Some(page) => tr(page.title),
-                None => tr(pane.title),
-            };
-            ui.label(title).emphasized();
-        })
-        .height(tokens.toolbar_height)
-        .padding_x(tokens.header_gap)
-        .gap(tokens.header_gap)
-        .fill(ColorRole::ContentBackground);
+        let background = ui.grouped_background();
+        // The content scrolls under the header: room for it at the top of the content.
+        let room =
+            |ui: &mut Ui<Msg>| drop(ui.element("header-room").height(tokens.toolbar_height).shrink(0.0));
         let mut drafts = std::mem::take(&mut shell.drafts);
         let mut ctx = schema::Ctx { config, data, drafts: &mut drafts, submitted };
         if searching {
-            ui.scroll_view("results", |ui| schema::draw_results(ui, shell.query.trim(), &mut ctx))
-                .hard_edge()
-                .grow(1.0)
-                .fill(ColorRole::ContentBackground);
+            ui.scroll_view("results", |ui| {
+                room(ui);
+                schema::draw_results(ui, shell.query.trim(), &mut ctx);
+            })
+            .grow(1.0)
+            .fill(background);
         } else {
             let key = format!("pane-{}-{}", shell.pane.key(), shell.page.unwrap_or(""));
-            ui.scroll_view(key, |ui| schema::draw_pane(ui, pane, shell.page, &mut ctx))
-                .hard_edge()
-                .grow(1.0)
-                .fill(ColorRole::ContentBackground);
+            ui.scroll_view(key, |ui| {
+                room(ui);
+                schema::draw_pane(ui, pane, shell.page, &mut ctx);
+            })
+            .grow(1.0)
+            .fill(background);
         }
         shell.drafts = drafts;
+        let page = shell.page.and_then(|key| pane.page(key));
+        let title = match page {
+            _ if searching => tr("Search Results"),
+            Some(page) => tr(page.title),
+            None => tr(pane.title),
+        };
+        header(ui, &tokens, background, title, (shell.can_go(-1), shell.can_go(1)));
     })
     .grow(1.0);
+}
+
+/// The pane's header over the top of its scrolled content (iOS): a strip in the pane's colour
+/// that the content slides under, fading out below; the round glass Back button at its left
+/// (Forward beside it while there is somewhere to go) and the title centred.
+fn header(
+    ui: &mut Ui<Msg>,
+    tokens: &axion_config::SettingsWindow,
+    background: ColorRole,
+    title: &str,
+    (back, forward): (bool, bool),
+) {
+    let height = tokens.toolbar_height;
+    let capsule = ui.theme().layout.capsule_height;
+    let strip = ui.element("header").height(height).node();
+    pin_top(ui, strip, 0.0);
+    ui.paint(
+        strip,
+        PaintOp::Fill { color: Ink::from(background).opacity(tokens.header_opacity), inset: 0.0 },
+    );
+    let steps = tokens.header_fade_steps.max(1);
+    let step = tokens.header_fade / steps as f32;
+    for i in 0..steps {
+        let fade = ui.element(("header-fade", u64::from(i))).height(step).node();
+        pin_top(ui, fade, height + step * i as f32);
+        let opacity = tokens.header_opacity * (1.0 - (i + 1) as f32 / (steps + 1) as f32);
+        ui.paint(fade, PaintOp::Fill { color: Ink::from(background).opacity(opacity), inset: 0.0 });
+    }
+    let row = ui
+        .row("header-title", |ui| {
+            ui.label(title).text_role(TextRole::Title2).emphasized();
+        })
+        .height(height)
+        .justify(Justify::Center)
+        .align(Align::Center)
+        .node();
+    pin_top(ui, row, 0.0);
+    // As far from the pane's left edge as the close button is from the panel's.
+    let nav = ui
+        .row("header-nav", |ui| {
+            ui.toolbar_button("back", Icon::ChevronLeft)
+                .glass(Level::FLOATING)
+                .enabled(back)
+                .tooltip(tr("Back"))
+                .on_click(Msg::Back);
+            if forward {
+                ui.toolbar_button("forward", Icon::ChevronRight)
+                    .glass(Level::FLOATING)
+                    .tooltip(tr("Forward"))
+                    .on_click(Msg::Forward);
+            }
+        })
+        .height(height)
+        .padding_x(0.5 * (height - capsule))
+        .gap(tokens.search_gap)
+        .align(Align::Center)
+        .node();
+    let style = ui.style_mut(nav);
+    style.position = Position::Absolute;
+    style.inset.left = LengthPercentageAuto::length(0.0);
+    style.inset.top = LengthPercentageAuto::length(0.0);
+}
+
+/// Lays `node` over its parent's full width, `top` pt from the parent's top.
+fn pin_top(ui: &mut Ui<Msg>, node: NodeId, top: f32) {
+    let style = ui.style_mut(node);
+    style.position = Position::Absolute;
+    style.inset.left = LengthPercentageAuto::length(0.0);
+    style.inset.right = LengthPercentageAuto::length(0.0);
+    style.inset.top = LengthPercentageAuto::length(top);
 }
 
 #[cfg(test)]

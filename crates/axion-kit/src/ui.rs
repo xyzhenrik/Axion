@@ -391,6 +391,7 @@ impl<M> Ui<M> {
             ime_area,
             clipboard,
             sheet_area,
+            inset_form,
         } = self;
         let ui = Ui {
             theme,
@@ -422,6 +423,7 @@ impl<M> Ui<M> {
             ime_area,
             clipboard,
             sheet_area,
+            inset_form,
         };
         (ui, old)
     }

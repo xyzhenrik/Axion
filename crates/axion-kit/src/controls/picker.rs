@@ -14,10 +14,12 @@
 //!     .dot(Accent::Blue, Swatch::Hue(Hue::Blue), tr("Blue"));
 //! ```
 //!
-//! - **Picture picker:** cards (`controls.picker.regular` 68 × 45, or `.large` 70 × 48) 15
-//!   apart, each with its label below (11 pt; the chosen one bold in the label colour, the
-//!   others secondary). The chosen card gets an accent ring (`ring_width` 3, 2 for large) with a
+//! - **Picture picker:** cards (`controls.picker.regular` 104 × 70, or `.large` 124 × 82)
+//!   `card_gap` apart, each with its label below (11 pt; the chosen one bold in the label
+//!   colour, the others secondary). The chosen card gets an accent ring (`ring_width` 3) with a
 //!   `ring_gap` (1) gap; the others a light hairline. Click, or Tab and Space, chooses.
+//!   `.radio()` (iOS Settings): 15 pt labels with a round mark under each (an empty ring, or
+//!   the accent with a check).
 //! - **Pictures** are drawn from the theme (miniature windows over an accent-tinted desktop),
 //!   or an image the app registered with the compositor ([`Picture::Image`]).
 //! - **Accent dots:** Ø `dot_size` (24) at `dot_pitch` (36); the chosen dot gets a ring in its
@@ -122,6 +124,8 @@ const MULTICOLOR: [Hue; 6] = [Hue::Red, Hue::Orange, Hue::Yellow, Hue::Green, Hu
 pub struct PicturePicker<'a, T, M> {
     value: &'a mut T,
     size: PictureSize,
+    /// iOS: a round choice mark under each label.
+    radio: bool,
     on_change: Option<M>,
     count: u32,
 }
@@ -151,7 +155,7 @@ impl<M> Ui<M> {
         Builder::new(
             self,
             node,
-            PicturePicker { value, size: PictureSize::Regular, on_change: None, count: 0 },
+            PicturePicker { value, size: PictureSize::Regular, radio: false, on_change: None, count: 0 },
         )
     }
 
@@ -232,6 +236,13 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, PicturePicker<'a, T, M>> {
         self
     }
 
+    /// iOS style: labels in the label colour with a round choice mark under each (an empty
+    /// ring, or the accent with a check); call before the options.
+    pub fn radio(mut self) -> Self {
+        self.widget_mut().radio = true;
+        self
+    }
+
     /// A card choosing `value`, with its picture and its label below.
     pub fn option(mut self, value: T, label: &str, picture: Picture) -> Self {
         let parent = self.node();
@@ -283,6 +294,7 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, PicturePicker<'a, T, M>> {
             changed(self.ui(), msg);
         }
         let selected = *self.widget_mut().value == value;
+        let radio = self.widget_mut().radio;
         self.ui().with_parent(item, |ui| {
             let frame = ui.arena.children(item.0).next().map(NodeId);
             if let Some(frame) = frame {
@@ -304,15 +316,45 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, PicturePicker<'a, T, M>> {
                     }
                 });
             }
-            let mut text = ui.label(label).text_role(TextRole::Subheadline).align_text(TextAlign::Center);
-            text = if selected { text.emphasized() } else { text.secondary() };
-            drop(text);
+            if radio {
+                ui.label(label).text_role(TextRole::Title3).align_text(TextAlign::Center);
+                radio_mark(ui, &tokens, selected);
+            } else {
+                let mut text = ui.label(label).text_role(TextRole::Subheadline).align_text(TextAlign::Center);
+                text = if selected { text.emphasized() } else { text.secondary() };
+                drop(text);
+            }
         });
         self
     }
 }
 
 impl<M, T: PartialEq + Clone> Widget<M> for PicturePicker<'_, T, M> {}
+
+/// The round choice mark under a card's label: an empty ring, or the accent with a check.
+fn radio_mark<M>(ui: &mut Ui<M>, tokens: &axion_config::Picker, selected: bool) {
+    let d = tokens.radio_size;
+    let mark = ui.add_node(&"radio");
+    ui.node_mut(mark).corner = Corner::Circle;
+    let style = ui.style_mut(mark);
+    style.size.width = Dimension::length(d);
+    style.size.height = Dimension::length(d);
+    style.flex_shrink = 0.0;
+    style.margin.top = LengthPercentageAuto::length(tokens.radio_gap - tokens.label_gap);
+    if selected {
+        ui.paint(mark, PaintOp::Fill { color: ColorRole::Accent.into(), inset: 0.0 });
+        let check = Ink::from(ColorRole::OnAccent);
+        let icon = axion_icons::Icon::Check;
+        ui.paint(
+            mark,
+            PaintOp::Icon { icon, weight: axion_icons::Weight::Bold, size: 0.6 * d, color: check },
+        );
+    } else {
+        let width = tokens.radio_ring_width;
+        let ring = Ink::from(ColorRole::TertiaryLabel);
+        ui.paint(mark, PaintOp::Stroke { color: ring, width, inset: 0.5 * width });
+    }
+}
 
 impl<'a, M, T: PartialEq + Clone> Builder<'_, M, AccentDots<'a, T, M>> {
     /// Pushes `msg` when the user picks another dot.
@@ -695,11 +737,13 @@ mod tests {
         frame(&mut ui, &mut mode, &mut dot);
         frame(&mut ui, &mut mode, &mut dot);
         let rect = |ui: &Ui<()>, path: &str| ui.rect_of(Ui::<()>::key_for(path)).expect(path);
+        let t = Config::default().controls.picker;
         let card = rect(&ui, "p/option-1/frame/card");
-        assert_eq!((card.w, card.h), (68.0, 45.0));
-        // The chosen card has a ring 3 wide, 1 away.
+        assert_eq!((card.w, card.h), (t.regular.width, t.regular.height));
+        // The chosen card has its ring around it, `ring_gap` away.
         let ring = rect(&ui, "p/option-0/frame/ring");
-        assert_eq!((ring.w, ring.h), (68.0 + 8.0, 45.0 + 8.0));
+        let out = 2.0 * (t.ring_gap + t.regular.ring_width);
+        assert_eq!((ring.w, ring.h), (t.regular.width + out, t.regular.height + out));
         for pressed in [true, false] {
             ui.push_input(InputEvent::PointerMoved(card.center()));
             ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed });
@@ -707,7 +751,7 @@ mod tests {
         }
         assert_eq!(mode, Mode::Dark);
         let blue = rect(&ui, "d/dot-1/swatch");
-        assert_eq!(blue.w, 24.0);
+        assert_eq!(blue.w, t.dot_size);
         for pressed in [true, false] {
             ui.push_input(InputEvent::PointerMoved(blue.center()));
             ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed });

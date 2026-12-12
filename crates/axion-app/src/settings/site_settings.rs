@@ -293,7 +293,6 @@ pub fn pane() -> schema::Pane {
         tr_mark("Websites"),
         Icon::Globe,
         axion_kit::controls::picker::Hue::Green,
-        tr_mark("What websites may do, and sites with settings of their own."),
         vec![
             section(
                 "permissions",
@@ -311,13 +310,10 @@ pub fn pane() -> schema::Pane {
                     popup(tr_mark("Clipboard"), bind!(permissions.clipboard), ask())
                         .words("zwischenablage paste"),
                     popup(tr_mark("Other permissions"), bind!(permissions.other), ask())
-                        .help(tr_mark(
-                            "MIDI, local network, window placement, fonts, sensors, several downloads.",
-                        ))
                         .words("midi sensors fonts andere"),
                 ],
             )
-            .note(tr_mark("Ask shows a prompt under the address field. Screen sharing asks every time.")),
+            .note(tr_mark("Screen sharing always asks.")),
             section(
                 "content",
                 tr_mark("Website Content"),
@@ -327,12 +323,10 @@ pub fn pane() -> schema::Pane {
                     popup(tr_mark("Images"), bind!(preferences.site.images), allow())
                         .words("bilder pictures"),
                     popup(tr_mark("Pop-ups and redirects"), bind!(preferences.site.popups), allow())
-                        .help(tr_mark("Block: Shields decides; a pop-up opened with a click always opens."))
                         .words("popups weiterleitungen"),
                     popup(tr_mark("Autoplay"), bind!(preferences.site.autoplay), allow())
                         .words("video audio automatisch abspielen"),
                     popup(tr_mark("Insecure content"), bind!(preferences.site.insecure_content), allow())
-                        .help(tr_mark("HTTP content in secure pages."))
                         .words("mixed content unsicher"),
                     popup(tr_mark("Cookies"), bind!(preferences.site.cookies), allow()).words("cookies"),
                 ],
@@ -364,16 +358,12 @@ fn site_list(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) {
         ui.form_row("none", tr("No website has settings of its own."), |_| {});
     }
     for row in rows {
-        let mut open = false;
         let summary = full_summary(&row, &ctx.data.site_permissions);
-        let mut r = ui.form_row(("site", super::privacy::key_of(&row.host)), &row.host, |ui| {
-            open = ui.button("details").label(tr("Details…")).clicked();
-        });
+        let mut r = ui.form_nav_row(("site", super::privacy::key_of(&row.host)), &row.host, None);
         if !summary.is_empty() {
             r = r.subtitle(&summary);
         }
-        drop(r);
-        if open {
+        if r.clicked() {
             super::privacy::open_sheet(ui, ctx, DETAIL, row.host.clone());
         }
     }
@@ -426,7 +416,7 @@ fn add_site(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) {
         .placeholder("example.com")
         .width(field_width)
         .on_submit(Msg::Submit(ADD_DRAFT));
-    let add = ui.button("add").label(tr("Add…")).clicked();
+    let add = super::schema::row_link(ui, "add", tr("Add…"));
     if add || ctx.submitted == Some(ADD_DRAFT) {
         let text = ctx.drafts.get(ADD_DRAFT).cloned().unwrap_or_default();
         if let Some(host) = normalize_host(&text) {
