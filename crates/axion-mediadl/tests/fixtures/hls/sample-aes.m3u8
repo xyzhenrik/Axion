@@ -1,0 +1,6 @@
+#EXTM3U
+#EXT-X-VERSION:5
+#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://abc",KEYFORMAT="com.apple.streamingkeydelivery",KEYFORMATVERSIONS="1"
+#EXTINF:6.0,
+s0.ts
+#EXT-X-ENDLIST
