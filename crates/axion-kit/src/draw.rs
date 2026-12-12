@@ -573,11 +573,14 @@ impl Emitter<'_> {
         let mut split_changed = false;
         if moves && parent_animates {
             let goal = to_anim(node.rect);
-            if !state.rect_anim_on {
+            if !state.rect_anim_on || node.snap_layout {
                 state.rect_anim_on = true;
                 state.rect_anim.set(goal);
             }
-            state.rect_anim.animate_to(goal, layout_motion);
+            let motion = parent
+                .and_then(|p| p.layout_motion)
+                .map_or(layout_motion, |token| self.theme.motion.resolve(token));
+            state.rect_anim.animate_to(goal, motion);
             let a = from_anim(state.rect_anim.value());
             shape = Rect::new(a.x + ctx.delta[0], a.y + ctx.delta[1], a.w, a.h);
         } else if moves && let Some(sig) = split_sig {

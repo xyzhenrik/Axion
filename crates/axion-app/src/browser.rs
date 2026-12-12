@@ -290,11 +290,16 @@ pub struct Browser {
     /// A tab of the kit tab bar being dragged, and one that left the window as a system drag.
     bar_drag: Option<screens::Dragging>,
     bar_drag_out: Option<ViewId>,
+    /// A tab of the kit tab bar let go (or put back): it stays lifted while it slides into
+    /// place (`true`: let go just now, its slide starts with the next frame).
+    bar_settling: Option<(ViewId, bool)>,
     /// Closed with the pointer on the tab bar: the tabs keep this width until it leaves
     /// (`tabs.keep_width_while_closing`).
     tab_hold: Option<f32>,
     /// The site icons registered with the kit, and the `Favicons` generation they are from.
     kit_images: (u64, std::collections::HashSet<u64>),
+    /// The file-type icons registered with the kit (downloads rows).
+    file_icons: crate::file_icons::FileIcons,
     /// The images the kit's sidebar has registered (site icons, the account picture).
     sidebar_images: std::collections::HashSet<u64>,
     /// What the old layers under the kit were when last drawn (see `screens::UnderTracker`).
@@ -1104,8 +1109,10 @@ impl Browser {
             kit_address_seen_focus: false,
             bar_drag: None,
             bar_drag_out: None,
+            bar_settling: None,
             tab_hold: None,
             kit_images: (u64::MAX, std::collections::HashSet::new()),
+            file_icons: Default::default(),
             sidebar_images: Default::default(),
             under: Default::default(),
             engine,
@@ -6771,6 +6778,7 @@ impl Browser {
         {
             // The tab goes back; the kit's release that follows is no drop.
             self.bar_drag_out = Some(drag.view);
+            self.bar_settling = Some((drag.view, true));
             self.tabs_changed = true;
             return false;
         }
@@ -8580,6 +8588,18 @@ impl Browser {
         let mut due = Vec::new();
         while queue.front().is_some_and(|c| c.after <= elapsed) {
             due.extend(queue.pop_front());
+        }
+        // Drags in the chrome go through the window's own pointer handling.
+        let (chrome, due): (Vec<_>, Vec<_>) = due.into_iter().partition(|c| c.chrome.is_some());
+        for step in chrome {
+            self.pointer_moved(Vec2::new(step.x, step.y));
+            let state = match step.chrome {
+                Some(click_probe::Chrome::Press) => ElementState::Pressed,
+                Some(click_probe::Chrome::Release) => ElementState::Released,
+                _ => continue,
+            };
+            tracing::info!(x = step.x, y = step.y, ?state, "chrome drag probe");
+            self.mouse_button(state, winit::event::MouseButton::Left);
         }
         let Some(view) = self.active_view() else { return };
         for click in due {

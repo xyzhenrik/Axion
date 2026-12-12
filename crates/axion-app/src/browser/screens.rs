@@ -652,6 +652,10 @@ impl Browser {
         if view.popovers.open.is_some() {
             popovers::register_images(self);
         }
+        if view.downloads.popover || view.downloads.sheet {
+            let kinds: Vec<_> = view.downloads.rows.entries().iter().map(|e| e.kind).collect();
+            self.file_icons.ensure(kinds, &self.device, &self.queue, &mut self.kit);
+        }
         if view.account.photo.is_some() {
             account::register_images(self);
         }
