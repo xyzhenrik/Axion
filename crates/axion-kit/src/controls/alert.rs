@@ -25,7 +25,7 @@ use taffy::{AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercenta
 use crate::controls::common::{interaction, prominent_color, shine};
 use crate::controls::menu::Tagged;
 use crate::controls::popover::{floating_level, floating_surface, size_or};
-use crate::controls::sheet::dim;
+use crate::controls::sheet::{dim, sheet_area};
 use crate::key::IntoKey;
 use crate::node::{Corner, NodeId, PaintOp, Role, Sense, Shine, TextAlign};
 use crate::response::{Builder, Label, Response, Widget};
@@ -71,7 +71,8 @@ impl<M> Ui<M> {
         let enter = take_return(self);
         let level = floating_level(self);
         let a = self.theme().theme.controls.alert.clone();
-        let view = self.frame_info().viewport;
+        // The window, or the modal panel it is opened in.
+        let area = sheet_area(self);
 
         let shade = dim(self, &Tagged(&key, "dim"), level, 1.0, true);
         self.set_transition(shade, Transition::Fade);
@@ -120,8 +121,8 @@ impl<M> Ui<M> {
         let close = alert.close || escape;
 
         let size = size_or(self, panel_key, [a.width, 0.0]);
-        let x = 0.5 * (view[0] - size[0]);
-        let y = (0.5 * (view[1] - size[1])).max(0.0);
+        let x = area.x + 0.5 * (area.w - size[0]);
+        let y = area.y + (0.5 * (area.h - size[1])).max(0.0);
         self.node_mut(panel).floating = Some([x, y]);
         if close {
             *open = false;

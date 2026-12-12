@@ -198,6 +198,10 @@ pub(crate) fn knob_level<M>(ui: &Ui<M>, node: NodeId) -> Option<u8> {
         if let Some(glass) = n.glass {
             above = above.max(glass.level);
         }
+        // A card drawn in a glass layer (a modal panel): the knob's glass goes above it.
+        if let Some(layer) = n.layer {
+            above = above.max(layer.index().min(usize::from(MAX_GLASS_LEVEL)) as u8);
+        }
         index = n.parent;
     }
     (above < MAX_GLASS_LEVEL).then_some(above + 1)

@@ -14,6 +14,7 @@ pub mod glass_group;
 pub mod list;
 pub mod media;
 pub mod menu;
+pub mod modal;
 pub mod picker;
 pub mod popover;
 pub mod popup;

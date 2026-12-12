@@ -107,6 +107,9 @@ pub struct Ui<M = ()> {
     cursor: CursorShape,
     ime_area: Option<Rect>,
     clipboard: Box<dyn Clipboard>,
+    /// Where sheets and alerts built now go (pt): a modal panel's frame while its content is
+    /// built ([`Ui::modal_panel`]), else the window.
+    pub(crate) sheet_area: Option<Rect>,
 }
 
 impl<M> Ui<M> {
@@ -140,6 +143,7 @@ impl<M> Ui<M> {
             cursor: CursorShape::Default,
             ime_area: None,
             clipboard: Box::new(LocalClipboard::default()),
+            sheet_area: None,
         }
     }
 
@@ -261,6 +265,7 @@ impl<M> Ui<M> {
         // 3. Build.
         self.cursor = CursorShape::Default;
         self.ime_area = None;
+        self.sheet_area = None;
         self.arena.clear();
         self.parents.clear();
         self.violations.clear();
@@ -332,6 +337,88 @@ impl<M> Ui<M> {
     /// Pushes a message (what `.on_click(msg)` does).
     pub fn send(&mut self, msg: M) {
         self.outbox.push(msg);
+    }
+
+    /// Builds `build` with a message type of its own: a screen written for `Ui<N>` (with its
+    /// own `Msg`) hosted in this `Ui<M>`. Its messages come out through `map`; keys, state,
+    /// focus and layout are shared, as if it were built here directly.
+    pub fn map_messages<N, R>(&mut self, map: impl FnMut(N) -> M, build: impl FnOnce(&mut Ui<N>) -> R) -> R {
+        // Lend everything to a `Ui<N>` for the build; a cheap stand-in holds the place.
+        let stand_in = Ui::new(self.theme.clone());
+        let (mut inner, outbox) = std::mem::replace(self, stand_in).retype(Vec::new());
+        let result = build(&mut inner);
+        let (outer, messages) = inner.retype(outbox);
+        *self = outer;
+        self.outbox.extend(messages.into_iter().map(map));
+        result
+    }
+
+    /// The same `Ui` with another message type: `outbox` becomes its outbox, the old one comes
+    /// back.
+    fn retype<N>(self, outbox: Vec<N>) -> (Ui<N>, Vec<M>) {
+        let Ui {
+            theme,
+            tuning,
+            keys,
+            arena,
+            parents,
+            store,
+            input,
+            layout,
+            measure,
+            draw,
+            prev,
+            outbox: old,
+            changed,
+            epoch,
+            time,
+            last_time,
+            info,
+            invalidated,
+            animating,
+            wake,
+            violations,
+            strict,
+            deferred,
+            scratch_keys,
+            faces,
+            cursor,
+            ime_area,
+            clipboard,
+            sheet_area,
+        } = self;
+        let ui = Ui {
+            theme,
+            tuning,
+            keys,
+            arena,
+            parents,
+            store,
+            input,
+            layout,
+            measure,
+            draw,
+            prev,
+            outbox,
+            changed,
+            epoch,
+            time,
+            last_time,
+            info,
+            invalidated,
+            animating,
+            wake,
+            violations,
+            strict,
+            deferred,
+            scratch_keys,
+            faces,
+            cursor,
+            ime_area,
+            clipboard,
+            sheet_area,
+        };
+        (ui, old)
     }
 
     /// Whether a `&mut` binding wrote a value since the last call (config dirty).
