@@ -386,12 +386,17 @@ tokens! {
         drop_reach: f32 = 18.0,
         /// The join target capsule's accent outline width.
         outline_width: f32 = 2.0,
-        /// The buttons' wiggle: its reach (pt, 0 = none) and the time of one turn. Never with
-        /// Reduce Motion.
-        wiggle_amplitude: f32 = 0.7,
-        wiggle_period: f32 = 0.36,
-        /// Frames a second while the buttons wiggle.
-        wiggle_rate: f32 = 30.0,
+        /// The breathing outline around every entry (each button and each capsule as a whole):
+        /// its width, its colour per scheme (the pulse scales the alpha), the opacity range and
+        /// the time of one breath (s), and the frames a second it asks for. With Reduce Motion
+        /// it stays still at the middle opacity.
+        pulse_width: f32 = 1.5,
+        outline_color_light: [f32; 4] = [0.0, 0.0, 0.0, 1.0],
+        outline_color_dark: [f32; 4] = [1.0, 1.0, 1.0, 1.0],
+        outline_opacity_min: f32 = 0.15,
+        outline_opacity_max: f32 = 0.85,
+        outline_period: f32 = 1.8,
+        outline_rate: f32 = 30.0,
         /// The tray: its widest, its tallest (it scrolls past that), its distance under the bar
         /// and from the window's edges.
         tray_max_width: f32 = 820.0,

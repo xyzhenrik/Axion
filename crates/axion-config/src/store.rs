@@ -100,6 +100,10 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     // clearing data happens at once, without an "Undo" to wait for.
     ("notifications", "closed_tab"),
     ("notifications", "undo_seconds"),
+    // The toolbar's edit mode shows a breathing outline instead of wiggling buttons.
+    ("controls.toolbar_edit", "wiggle_amplitude"),
+    ("controls.toolbar_edit", "wiggle_period"),
+    ("controls.toolbar_edit", "wiggle_rate"),
 ];
 
 /// Renamed keys, as `(section, old, new)`.
