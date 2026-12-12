@@ -393,7 +393,7 @@ tokens! {
         /// The tray: its widest, its tallest (it scrolls past that), its distance under the bar
         /// and from the window's edges.
         tray_max_width: f32 = 820.0,
-        tray_max_height: f32 = 340.0,
+        tray_max_height: f32 = 400.0,
         tray_gap: f32 = 6.0,
         tray_margin: f32 = 12.0,
         /// One item of the tray: its width and the gap between items and groups.

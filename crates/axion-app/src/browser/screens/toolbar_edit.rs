@@ -959,24 +959,32 @@ fn tray(
                     .secondary()
                     .text_role(TextRole::Footnote);
             }
+            // The groups side by side, wrapping into lines (a group longer than a line goes on
+            // in the next one).
+            let lines = tray_lines(&e.choices, per_row);
             let items = |ui: &mut Ui<ScreenMsg>| {
-                for group in Group::ALL {
-                    let in_group: Vec<&Choice> = e.choices.iter().filter(|c| c.group == group).collect();
-                    if in_group.is_empty() {
-                        continue;
-                    }
-                    ui.label(tr(group.title())).secondary().text_role(TextRole::Footnote);
-                    for (r, row) in in_group.chunks(per_row).enumerate() {
-                        ui.row(("row", (group as u64) * 100 + r as u64), |ui| {
-                            for choice in row {
-                                let i = order.iter().position(|o| *o == choice.entry).unwrap_or(0);
-                                let on = e.mode.selected == Some(Selection::Tile(i));
-                                tile(ui, &mut msgs, ctx, choice, on, i);
-                            }
-                        })
-                        .gap(t.tile_gap)
-                        .align(Align::Start);
-                    }
+                for (n, line) in lines.iter().enumerate() {
+                    ui.row(("line", n), |ui| {
+                        for (b, block) in line.iter().enumerate() {
+                            ui.column(("block", b), |ui| {
+                                // A group going on keeps the heading's room.
+                                let title = if block.heading { tr(block.group.title()) } else { " " };
+                                ui.label(title).secondary().text_role(TextRole::Footnote);
+                                ui.row("tiles", |ui| {
+                                    for choice in &block.choices {
+                                        let i = order.iter().position(|o| *o == choice.entry).unwrap_or(0);
+                                        let on = e.mode.selected == Some(Selection::Tile(i));
+                                        tile(ui, &mut msgs, ctx, choice, on, i);
+                                    }
+                                })
+                                .gap(t.tile_gap)
+                                .align(Align::Start);
+                            })
+                            .gap(0.5 * t.tile_gap);
+                        }
+                    })
+                    .gap(t.tile_gap + t.tile_width / 2.0)
+                    .align(Align::Start);
                 }
             };
             // Taller than `tray_max_height`: it scrolls.
@@ -984,13 +992,7 @@ fn tray(
             let cap_h = ui.theme().layout.capsule_height;
             // Names may take two lines.
             let tile_h = cap_h + 1.5 * t.tile_gap + 2.0 * line;
-            let groups = Group::ALL.iter().filter(|g| e.choices.iter().any(|c| c.group == **g));
-            let height: f32 = groups
-                .map(|g| {
-                    let n = e.choices.iter().filter(|c| c.group == *g).count().div_ceil(per_row);
-                    line + t.tile_gap + n as f32 * (tile_h + t.tile_gap)
-                })
-                .sum();
+            let height = lines.len() as f32 * (line + 1.5 * t.tile_gap + tile_h);
             if height > t.tray_max_height {
                 ui.scroll_view("items", items).content_gap(t.tile_gap).height(t.tray_max_height).fill_width();
             } else {
@@ -1014,6 +1016,46 @@ fn tray(
     for msg in msgs {
         ui.send(msg);
     }
+}
+
+/// A group's run of tray items in one line.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Block {
+    pub group: Group,
+    pub choices: Vec<Choice>,
+    /// Its first run (the heading shows).
+    pub heading: bool,
+}
+
+/// The tray's lines: the groups in order, side by side in lines of `per_row` items; a group
+/// that does not fit the rest of a line starts the next one, a group longer than a line goes
+/// on in the next. A group takes half an item's room more for the gap after it.
+pub(crate) fn tray_lines(choices: &[Choice], per_row: usize) -> Vec<Vec<Block>> {
+    let per_row = per_row.max(1) as f32;
+    let mut lines: Vec<Vec<Block>> = Vec::new();
+    let mut used = per_row;
+    for group in Group::ALL {
+        let mut rest: Vec<Choice> = choices.iter().filter(|c| c.group == group).cloned().collect();
+        let mut heading = true;
+        while !rest.is_empty() {
+            let room = (per_row - used).max(0.0).floor() as usize;
+            let fits = rest.len() <= room;
+            // A new line unless it fits, or it is longer than a line and the line is empty.
+            if !fits && (room == 0 || (rest.len() as f32) <= per_row || used > 0.0) {
+                lines.push(Vec::new());
+                used = 0.0;
+                continue;
+            }
+            let take = rest.len().min(room);
+            let run: Vec<Choice> = rest.drain(..take).collect();
+            used += take as f32 + 0.5;
+            if let Some(line) = lines.last_mut() {
+                line.push(Block { group, choices: run, heading });
+            }
+            heading = false;
+        }
+    }
+    lines
 }
 
 /// One item of the tray: its glyph on a small capsule, its name under it.
@@ -1435,6 +1477,29 @@ mod tests {
         mode.selected = None;
         assert_eq!(mode.key(&mut t, &tab, &tiles), KeyOutcome::Used);
         assert_eq!(mode.selected, Some(Selection::Slot(0)));
+    }
+
+    /// The tray keeps every choice in group order and no line holds more than it has room for.
+    #[test]
+    fn tray_lines_pack_groups_side_by_side() {
+        let choices =
+            toolbar_items::choices(&Toolbar { left: vec![], right: vec![], always_show_downloads: false });
+        for per_row in [1, 3, 5, 9, 12, 40] {
+            let lines = tray_lines(&choices, per_row);
+            let flat: Vec<ToolbarEntry> =
+                lines.iter().flatten().flat_map(|b| b.choices.iter().map(|c| c.entry.clone())).collect();
+            assert_eq!(flat, tray_order(&choices), "{per_row}");
+            for line in &lines {
+                let n: usize = line.iter().map(|b| b.choices.len()).sum();
+                assert!(n <= per_row && n > 0, "{per_row}: {n}");
+            }
+            // Each group's heading once.
+            for group in Group::ALL {
+                let headings = lines.iter().flatten().filter(|b| b.group == group && b.heading).count();
+                assert!(headings <= 1, "{group:?}");
+            }
+        }
+        assert!(tray_lines(&choices, 40).len() == 1, "a wide tray: one line");
     }
 
     // ---- the built view, driven with the pointer ----
