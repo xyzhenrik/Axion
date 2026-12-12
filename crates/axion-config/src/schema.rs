@@ -1201,6 +1201,8 @@ impl Default for Downloads {
 #[serde(rename_all = "snake_case")]
 pub enum ClearRange {
     LastHour,
+    /// The last 24 hours (1 day).
+    LastDay,
     Today,
     LastWeek,
     #[default]

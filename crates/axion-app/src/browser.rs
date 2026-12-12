@@ -471,7 +471,8 @@ pub struct Browser {
     /// Whether the answer to the newest load keeps the scroll position.
     list_keep_scroll: bool,
     /// The History sheet's clear button was clicked once (the second click clears).
-    history_confirm: bool,
+    /// The History sheet's clear form while it is shown.
+    history_clear: Option<screens::history::ClearForm>,
     /// What the open registry menu is about (see `context_registry`).
     menu_target: Option<crate::context_registry::Target>,
     /// Unsaved settings changes since this time (saving is throttled while dragging).
@@ -1235,7 +1236,7 @@ impl Browser {
             completion_wanted: None,
             list_generation: 0,
             list_keep_scroll: false,
-            history_confirm: false,
+            history_clear: None,
             menu_target: None,
             config_dirty_since: migrated.then(Instant::now),
             last_saved_config: None,
@@ -7337,6 +7338,18 @@ impl Browser {
                     self.sheet_scroll_for_test(&px["sheet-scroll:".len()..])
                 }
                 "sheet-stats" => self.sheet_stats_for_test(),
+                // Capture aids: the History sheet's clear form, and the pointer resting on
+                // suggestion row N ("suggest-hover:N").
+                "history-clear" => self.history_clear = Some(screens::history::ClearForm::default()),
+                row if row.starts_with("suggest-hover:") => {
+                    let n = row["suggest-hover:".len()..].trim().parse::<usize>().unwrap_or(0);
+                    let key = axion_kit::Ui::<screens::Msg>::key_for("toolbar/content/address/suggestions")
+                        .child(&("row", n));
+                    if let Some(r) = self.kit.ui_ref().rect_of(key) {
+                        self.kit.pointer_moved(Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0), true);
+                        self.kit.invalidate();
+                    }
+                }
                 // Real pointer clicks with Shift or Ctrl held ("shift-click-action:N"), Ctrl+A
                 // and the Delete key in the open list sheet.
                 id if id.starts_with("shift-click-action:") => {

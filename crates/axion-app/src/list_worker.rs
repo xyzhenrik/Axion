@@ -25,8 +25,6 @@ pub enum Job {
     /// `keep`, in one transaction ("Select All" in the History sheet: the rows beyond the loaded
     /// ones are deleted too, without ever being listed).
     DeleteHistoryMatching { query: String, keep: Vec<String> },
-    /// Deletes all of the history.
-    ClearHistory,
 }
 
 /// What the worker reports.
@@ -76,15 +74,11 @@ impl ListWorker {
                                 tracing::error!("deleting the matching history entries failed: {e}");
                             }
                         }
-                        Job::ClearHistory => {
-                            if let Err(e) = store.clear_history_since(0) {
-                                tracing::error!("clearing history failed: {e}");
-                            }
-                        }
                         Job::Load { generation, query, limit, now } if Some(i) == newest_load => {
                             let started = Instant::now();
+                            let tz = jiff::tz::TimeZone::system();
                             let entries = store
-                                .search_history_recent(&query, limit)
+                                .history_by_day(&query, limit, &|at| crate::history::day_key(at, &tz))
                                 .inspect_err(|e| tracing::error!("reading history failed: {e}"))
                                 .unwrap_or_default();
                             let total = store

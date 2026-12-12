@@ -338,8 +338,9 @@ fn clear_data(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     draft_sheet(ui, ctx, CLEAR_SHEET, clear_sheet);
 }
 
-const RANGES: [(ClearRange, &str); 4] = [
+const RANGES: [(ClearRange, &str); 5] = [
     (ClearRange::LastHour, tr_mark("the last hour")),
+    (ClearRange::LastDay, tr_mark("the last day")),
     (ClearRange::Today, tr_mark("today")),
     (ClearRange::LastWeek, tr_mark("the last week")),
     (ClearRange::AllTime, tr_mark("all history")),

@@ -47,6 +47,10 @@ pub enum Click {
     Delete(usize),
     /// A row's checkbox.
     Check(usize),
+    /// The clear form's Clear History button.
+    ClearConfirm,
+    /// The clear form's Cancel button.
+    ClearCancel,
     /// A day heading: fold or open it.
     Group(usize),
     /// A day heading's checkbox.
@@ -240,7 +244,20 @@ pub fn visible_lines(offsets: &[f32], scroll: f32, height: f32, overscan: usize,
     let end = offsets[..lines].partition_point(|&o| o < scroll + height).max(first + 1);
     let start = first.saturating_sub(overscan);
     let end = (end + overscan).min(lines);
-    start..end.min(start + max)
+    start..end.min(start.saturating_add(max))
+}
+
+/// The top of every line (and, last, the total height) of a list whose lines are headings
+/// (`true`, `header_h` tall) or rows (`row_h` tall).
+pub fn line_offsets(headers: impl Iterator<Item = bool>, header_h: f32, row_h: f32) -> Vec<f32> {
+    let mut offsets = Vec::new();
+    let mut y = 0.0;
+    for header in headers {
+        offsets.push(y);
+        y += if header { header_h } else { row_h };
+    }
+    offsets.push(y);
+    offsets
 }
 
 /// The days of `items`: a day starts at each item that carries a heading.
@@ -558,11 +575,6 @@ impl ListSheet {
         self.clear_label.as_deref()
     }
 
-    /// Relabels the clear button (its confirming second click).
-    pub fn set_clear_label(&mut self, label: &str) {
-        self.clear_label = Some(label.to_owned());
-    }
-
     // ---- selection ----
 
     pub fn is_selecting(&self) -> bool {
@@ -748,6 +760,78 @@ mod tests {
         sheet.open(config);
         sheet.set_items(items, Some("Clear"), "Nothing here", false);
         sheet
+    }
+
+    /// The height of the list as the History screen counts it.
+    fn height_of(sheet: &ListSheet, header: f32, row: f32) -> f32 {
+        (0..sheet.line_count()).map(|i| if sheet.is_header(i) { header } else { row }).sum()
+    }
+
+    #[test]
+    fn folding_and_unfolding_a_day_changes_the_height_by_its_rows() {
+        let mut config = Config::default();
+        config.history.collapse_older_days = false;
+        let mut sheet = opened(history(5, 4), &config);
+        let (h, r) = (28.0, 36.0);
+        assert_eq!(sheet.line_count(), 5 + 20);
+        assert_eq!(height_of(&sheet, h, r), 5.0 * h + 20.0 * r);
+        sheet.toggle_group(2);
+        assert_eq!(sheet.line_count(), 5 + 16);
+        assert_eq!(height_of(&sheet, h, r), 5.0 * h + 16.0 * r);
+        sheet.toggle_group(0);
+        sheet.toggle_group(4);
+        assert_eq!(height_of(&sheet, h, r), 5.0 * h + 8.0 * r);
+        sheet.toggle_group(2);
+        sheet.toggle_group(0);
+        sheet.toggle_group(4);
+        assert_eq!(height_of(&sheet, h, r), 5.0 * h + 20.0 * r, "unfolding restores the full height");
+        // Every day keeps its heading however it is folded.
+        assert_eq!((0..sheet.line_count()).filter(|&i| sheet.is_header(i)).count(), 5);
+    }
+
+    #[test]
+    fn the_windows_tile_the_whole_list_without_gaps_at_every_scroll() {
+        let mut config = Config::default();
+        config.history.collapse_older_days = false;
+        let sheet = opened(history(40, 7), &config);
+        let (h, r) = (28.0, 36.0);
+        let offsets = line_offsets((0..sheet.line_count()).map(|i| sheet.is_header(i)), h, r);
+        let total = *offsets.last().expect("total");
+        assert_eq!(total, height_of(&sheet, h, r));
+        let view = 600.0;
+        let mut scroll = 0.0;
+        let mut covered_last = false;
+        while scroll <= total - view {
+            let w = visible_lines(&offsets, scroll, view, 0, usize::MAX);
+            assert!(offsets[w.start] <= scroll, "the first line reaches the top edge at {scroll}");
+            assert!(
+                offsets[w.end] >= (scroll + view).min(total),
+                "the last line reaches the bottom edge at {scroll}"
+            );
+            covered_last |= w.end == sheet.line_count();
+            scroll += 17.0;
+        }
+        // At the end of the range the last line is in the window.
+        let w = visible_lines(&offsets, total - view, view, 0, usize::MAX);
+        assert_eq!(w.end, sheet.line_count());
+        assert!(covered_last || w.end == sheet.line_count());
+        // Scrolled past the end (a stale offset after folding): still the last lines, never empty.
+        let w = visible_lines(&offsets, total + 5_000.0, view, 2, usize::MAX);
+        assert!(!w.is_empty() && w.end == sheet.line_count());
+    }
+
+    #[test]
+    fn a_reload_that_keeps_the_scroll_keeps_the_epoch_and_the_folds() {
+        let config = Config::default();
+        let mut sheet = opened(history(6, 3), &config);
+        let epoch = sheet.scroll_epoch();
+        sheet.toggle_group(3);
+        let lines = sheet.line_count();
+        sheet.set_items(history(6, 3), Some("Clear"), "Nothing here", true);
+        assert_eq!(sheet.scroll_epoch(), epoch, "loading again does not jump to the top");
+        assert_eq!(sheet.line_count(), lines, "the folds stay");
+        sheet.set_items(history(6, 3), Some("Clear"), "Nothing here", false);
+        assert_eq!(sheet.scroll_epoch(), epoch + 1);
     }
 
     #[test]

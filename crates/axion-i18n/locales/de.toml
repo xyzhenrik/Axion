@@ -2097,3 +2097,13 @@
 # crates/axion-app/src/settings/toolbar.rs
 "Customize in Toolbar…" = "In der Symbolleiste anpassen…"
 "Edit in the toolbar" = "In der Symbolleiste bearbeiten"
+
+# History clear form
+"Clear History" = "Verlauf löschen"
+"Last Day" = "Letzter Tag"
+"Last 7 Days" = "Letzte 7 Tage"
+"Everything" = "Alles"
+"Choose how far back the history goes. Downloads and bookmarks stay." = "Wähle, wie weit der Verlauf zurückreicht. Downloads und Lesezeichen bleiben erhalten."
+"Also clear cookies and website data" = "Auch Cookies und Websitedaten löschen"
+"Also clear cached images and files" = "Auch zwischengespeicherte Bilder und Dateien löschen"
+"the last day" = "letzter Tag"

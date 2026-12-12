@@ -447,6 +447,7 @@ pub fn clear_browsing_data(config: &Config, store: Option<&Store>, engine: &mut 
 pub fn range_start(range: ClearRange, now: i64) -> i64 {
     match range {
         ClearRange::LastHour => now - 60 * 60,
+        ClearRange::LastDay => now - DAY_SECONDS,
         ClearRange::Today => {
             let tz = TimeZone::system();
             Timestamp::from_second(now)
@@ -1027,6 +1028,8 @@ mod tests {
         let now = 1_800_000_000;
         assert_eq!(range_start(ClearRange::AllTime, now), 0);
         assert_eq!(range_start(ClearRange::LastHour, now), now - 3600);
+        assert_eq!(range_start(ClearRange::LastDay, now), now - 24 * 3600, "1 day is the last 24 hours");
+        assert_eq!(range_start(ClearRange::LastWeek, now), now - 7 * 24 * 3600, "7 days");
         let today = range_start(ClearRange::Today, now);
         assert!(today <= now && now - today < DAY_SECONDS + 3600);
     }
