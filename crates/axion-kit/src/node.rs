@@ -270,6 +270,9 @@ pub(crate) struct Node {
     pub bounce: bool,
     /// Hover shine.
     pub shine: Option<Shine>,
+    /// Its glass never shines on hover (fields and other long glass: the rim alone); in Flat
+    /// mode the ordinary hover fill stays (`Builder::no_shine`).
+    pub no_shine: bool,
     /// A popover's arrow (pt; its `x` is the tip's offset from the node's left edge): part of
     /// the surface's outline, glass or the Flat card alike.
     pub arrow: Option<Arrow>,
@@ -315,6 +318,7 @@ impl Node {
             content_offset: [0.0, 0.0],
             bounce: false,
             shine: None,
+            no_shine: false,
             arrow: None,
             over_media: false,
             rect: Rect::default(),

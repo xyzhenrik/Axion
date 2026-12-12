@@ -64,15 +64,22 @@ tokens! {
         style: GlassStyle = GlassStyle::Liquid,
         /// The one user-facing glass control, from clear (0) to tinted (1).
         amount: f32 = 0.5,
-        /// Saturation the blurred backdrop is reduced to before tinting (no warm cast).
-        backdrop_saturation_light: f32 = 0.4,
+        /// Saturation the blurred backdrop is reduced to before tinting (no warm cast). Light
+        /// glass keeps more of the colour behind it (a red wallpaper shows red, never brown).
+        backdrop_saturation_light: f32 = 0.55,
         backdrop_saturation_dark: f32 = 0.35,
         /// Share of its chroma dark glass keeps at low lightness (any hue there reads as brown).
         dark_low_chroma: f32 = 0.4,
-        /// Neutral grey the backdrop is mixed towards.
-        floor_light: Color = Color::rgb(0xF6F6F8),
+        /// Neutral grey the backdrop is mixed towards. Light glass's is nearly white, so it stays
+        /// clearly lighter than the light-grey chrome it lies on (`theme.light.toolbar_background`).
+        floor_light: Color = Color::rgb(0xFCFCFD),
         floor_dark: Color = Color::rgb(0x1E1E20),
-        floor_weight_light: [f32; 3] = [0.35, 0.65, 0.92],
+        floor_weight_light: [f32; 3] = [0.30, 0.58, 0.90],
+        /// Small light glass (toolbar capsules) is then lifted this share (times its floor
+        /// weight, so the slider's clear end stays clear) of the way to white, its lightness only
+        /// (the colour behind keeps its share): it stays clearly lighter than the grey chrome.
+        /// Large glass is not lifted.
+        lift_light: f32 = 0.4,
         floor_weight_dark: [f32; 3] = [0.30, 0.55, 0.88],
         /// Large glass (menus, sidebars) is more opaque: share of the remaining way to the floor.
         large_opacity: f32 = 0.4,
@@ -91,8 +98,10 @@ tokens! {
         /// Width of the refracting edge band of large panes and of small controls.
         band_large: f32 = 7.0,
         band_small: f32 = 4.0,
-        /// How much of the backdrop's lightness (never its hue) shows in the edge band.
+        /// How much of the backdrop's lightness (never its hue) shows in the edge band of dark
+        /// glass, and of light glass (0: light glass is one piece up to its rim, no band).
         band_reveal: f32 = 0.2,
+        band_reveal_light: f32 = 0.0,
         /// Share of the sharp backdrop in the edge band (0 = all frosted).
         edge_clarity: f32 = 0.0,
         /// Displacement at the outer edge as a share of the band width.
@@ -109,8 +118,10 @@ tokens! {
         /// Lightness the lit rim adds, on light and on dark glass.
         rim_light: f32 = 0.35,
         rim_dark: f32 = 0.22,
-        /// Broad highlight on the lit side of the edge band.
+        /// Broad highlight on the lit side of the edge band, on dark and on light glass (light
+        /// glass: barely, or the band reads as a lighter ring).
         specular: f32 = 0.06,
+        specular_light: f32 = 0.0,
         /// Direction of the fixed key light (degrees).
         light_angle: f32 = -50.0,
         /// The dark outer hairline outside the rim.
@@ -289,9 +300,17 @@ tokens! {
     /// The hover effect of GLASS controls: a soft light under the pointer that follows it while
     /// it moves over the glass (the glass lights up around the pointer). Flat controls (and
     /// everything in Flat mode) use `controls.hover_fill` instead. Pressing changes nothing.
+    ///
+    /// Only small, button-like glass shines (toolbar buttons, capsules, group cells, icon
+    /// buttons): glass wider than `max_width` and fields marked `.no_shine()` (the address and
+    /// search fields, the tab bar's pill) keep their plain rim on hover.
     HoverShine {
-        /// Lightness lift of glass at the pointer.
-        opacity: f32 = 0.25,
+        /// Lightness lift of glass at the pointer, on light and on dark glass (dark glass shines
+        /// less: a bright spot on it reads as a hole).
+        opacity_light: f32 = 0.18,
+        opacity_dark: f32 = 0.12,
+        /// Glass wider than this (pt) never shines.
+        max_width: f32 = 180.0,
         /// Reach of the glass shine as a multiple of the lit shape's shorter half side.
         reach: f32 = 1.6,
         /// Fading in when the pointer enters, out when it leaves (s).

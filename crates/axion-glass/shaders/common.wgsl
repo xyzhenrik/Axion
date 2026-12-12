@@ -17,6 +17,7 @@ struct Globals {
     blur: vec4f,       // blurred texels per px, probe texels per px, fast interior on (1/0), band lightness reveal
     lens: vec4f,       // index of refraction, bevel profile exponent, thumb lens minify, lens rim lift
     lens2: vec4f,      // thumb lens: rim band (px), edge displacement (share of band), dispersion (px), body lift
+    face_edge: vec4f,  // light glass: band lightness reveal, specular, lightness lift; unused
 };
 
 struct Shape {
