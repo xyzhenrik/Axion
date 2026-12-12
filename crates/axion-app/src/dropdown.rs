@@ -14,7 +14,6 @@ use axion_ui::taffy::prelude::*;
 use axion_ui::{ActionId, Background, CAPSULE, Paint, TextStyle, Ui, UiEvent, Widget};
 use glam::Vec2;
 
-use crate::menu::{Placement, target_frame};
 use crate::popover::Popover;
 
 const RADIUS: f32 = 22.0;
@@ -376,7 +375,7 @@ impl Dropdown {
         }
         let field = if self.searchable { FIELD_HEIGHT + FIELD_GAP } else { 0.0 };
         let height = 2.0 * PADDING + field + self.view_height();
-        let mut frame = target_frame(Placement::BelowStart, self.anchor, self.window, width, height, 8.0);
+        let mut frame = below_start(self.anchor, self.window, width, height, GAP_TO_ANCHOR);
         if self.centred {
             let margin = 8.0;
             let left = (self.anchor.center().x - width / 2.0)
@@ -585,6 +584,27 @@ impl Dropdown {
         let target = self.target();
         self.popover.retarget(ui, target);
     }
+}
+
+/// Between the list and its button (logical px).
+const GAP_TO_ANCHOR: f32 = 8.0;
+/// Kept free at the window's edges.
+const WINDOW_MARGIN: f32 = 8.0;
+
+/// Where a list of `width` x `height` goes below `anchor`, left-aligned with it: flipped above it
+/// when it would run off the window's bottom and fits there, else pushed up as far as it must.
+fn below_start(anchor: Frame, window: Vec2, width: f32, height: f32, gap: f32) -> Frame {
+    let max_left = (window.x - width - WINDOW_MARGIN).max(WINDOW_MARGIN);
+    let left = anchor.origin.x.clamp(WINDOW_MARGIN, max_left);
+    let below = anchor.origin.y + anchor.size.y + gap;
+    let above = anchor.origin.y - gap - height;
+    let top = if below + height + WINDOW_MARGIN <= window.y || above < WINDOW_MARGIN {
+        let max_top = (window.y - height - WINDOW_MARGIN).max(WINDOW_MARGIN);
+        below.min(max_top)
+    } else {
+        above
+    };
+    Frame::new(left, top, width, height)
 }
 
 #[cfg(test)]

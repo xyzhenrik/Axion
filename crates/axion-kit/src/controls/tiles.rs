@@ -18,15 +18,15 @@
 //!   secondary). Unselected it is the label colour at `tile_fill`.
 //! - **Selection:** the accent with white text; the circle turns white with the glyph in the
 //!   hue. In a window that is not in front the accent turns the sidebar's grey.
-//! - **Hover and press:** the kit's usual wash (`controls.toolbar.hover_fill`).
+//! - **Hover:** the kit's usual shine (`controls.hover_shine`) on tiles that are not selected.
 
 use axion_icons::{Icon, Weight};
 use taffy::{AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercentage};
 
-use crate::controls::common::{interaction, wash};
+use crate::controls::common::shine;
 use crate::controls::picker::Hue;
 use crate::key::IntoKey;
-use crate::node::{Corner, Ink, NodeId, PaintOp, Role, Sense, TextAlign};
+use crate::node::{Corner, Ink, NodeId, PaintOp, Role, Sense, Shine, TextAlign};
 use crate::response::{Builder, Label, Response, Widget};
 use crate::theme::{ColorRole, TextRole, rgba};
 use crate::ui::Ui;
@@ -109,7 +109,6 @@ impl<M> Widget<M> for CategoryTile {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, _response: &mut Response) {
         let tokens = ui.theme().theme.controls.passwords.clone();
         let colors = ui.theme().theme.colors;
-        let hover_fill = ui.theme().theme.controls.toolbar.hover_fill;
         ui.node_mut(node).corner = Corner::Radius(tokens.tile_radius);
         let style = ui.style_mut(node);
         style.flex_direction = FlexDirection::Column;
@@ -129,8 +128,7 @@ impl<M> Widget<M> for CategoryTile {
         };
         ui.paint(node, PaintOp::Fill { color: fill, inset: 0.0 });
         if !self.selected {
-            let look = interaction(ui, node);
-            wash(ui, node, look, hover_fill);
+            shine(ui, node, Shine::Own);
         }
         let hue = Ink::Rgba(rgba(self.hue.color(&colors)));
         let white = Ink::Rgba(rgba(colors.on_accent));

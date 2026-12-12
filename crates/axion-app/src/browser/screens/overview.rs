@@ -804,10 +804,7 @@ impl Browser {
         self.close_other_menus();
         self.context_tab = Some((view, private));
         self.menu_target = None;
-        let window = self.logical_size();
-        let width = crate::page_menu::menu_width(&items, window);
-        let anchor = crate::page_menu::anchor(at, window, width);
-        self.context_menus.open_overlay(&mut self.ui, &self.config, anchor, window, width, items, false);
+        self.context_menus.open(crate::menu::MenuAnchor::Point(at), items, crate::menu::MenuOwner::Chrome);
     }
 
     /// The search text after a kit frame. Returns whether it changed.

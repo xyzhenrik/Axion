@@ -1047,9 +1047,7 @@ fn row(ui: &mut Ui<Msg>, item: &Item, model: &Model<'_>, selected: bool, t: &axi
     let node = b.node();
     drop(b);
     if !selected {
-        let look = axion_kit::controls::common::interaction(ui, node);
-        let hover = ui.theme().theme.controls.toolbar.hover_fill;
-        axion_kit::controls::common::wash(ui, node, look, hover);
+        axion_kit::controls::common::shine(ui, node, axion_kit::Shine::Own);
     }
 }
 

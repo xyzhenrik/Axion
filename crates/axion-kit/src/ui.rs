@@ -712,11 +712,27 @@ impl<M> Ui<M> {
         let focus = self.input.focus.filter(|_| self.input.focus_visible);
         let pointer = self.input.pointer;
         let time = self.time;
+        let shine = &self.theme.theme.controls.hover_shine;
+        let (shine_in, shine_out) = (Motion::linear(shine.fade_in), Motion::linear(shine.fade_out));
+        // The light trails the pointer (it sticks to it with Reduce Motion).
+        let follow = (motion.moves() && shine.follow > 0.0).then(|| Motion::spring(shine.follow, 0.0));
         for (key, state) in self.store.map.iter_mut() {
             let hovered = self.input.hover_chain.contains(key);
             state
                 .hover
                 .animate_to(if hovered { 1.0 } else { 0.0 }, if hovered { hover_in } else { hover_out });
+            // The shine: where the pointer is while it is over the widget (also while pressed),
+            // fading out where it left.
+            if hovered && let Some(p) = pointer {
+                let p = glam::Vec2::from(p);
+                match follow {
+                    Some(m) if state.shine.value() > 0.0 => state.shine_at.animate_to(p, m),
+                    _ => state.shine_at.set(p),
+                }
+            }
+            state
+                .shine
+                .animate_to(if hovered { 1.0 } else { 0.0 }, if hovered { shine_in } else { shine_out });
             match (hovered, state.hover_since) {
                 (true, None) => state.hover_since = Some(time),
                 (false, Some(_)) => state.hover_since = None,
@@ -1382,7 +1398,10 @@ mod tests {
 
     #[test]
     fn click_bounce_springs_glass() {
-        let mut ui = ui();
+        // Off by default (`controls.buttons.click_bounce`).
+        let mut config = axion_config::Config::default();
+        config.controls.buttons.click_bounce = true;
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Light));
         let screen = |ui: &mut Ui<Msg>| {
             ui.element("b").width(40.0).height(40.0).capsule().glass(Level::CHROME).bounce().on_click(Msg::A);
         };

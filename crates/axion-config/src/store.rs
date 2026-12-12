@@ -72,6 +72,8 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("window", "controls_side"),
     // Tab search is the overview's Search Tabs field (open tabs only).
     ("tabs", "tab_search_history_results"),
+    // "Do Not Track" is deprecated and a fingerprinting bit; GPC stays (docs/macos plan §6.3).
+    ("security", "send_dnt"),
 ];
 
 /// Renamed keys, as `(section, old, new)`.

@@ -26,7 +26,7 @@ use axion_icons::{Icon, Weight};
 
 use crate::input::Hit;
 use crate::key::{KeyId, KeyMap};
-use crate::node::{Arena, Corner, Ink, NIL, PaintOp, TextAlign};
+use crate::node::{Arena, Corner, Ink, NIL, PaintOp, Shine, TextAlign};
 use crate::store::StateStore;
 use crate::theme::{ColorRole, KitTheme, TextRole, Tuning};
 use crate::transition::{GhostItem, Look, Transition, fade, scale_arrow, scale_rect, transform_prim};
@@ -461,6 +461,8 @@ pub(crate) struct Ctx {
     /// The glass (layer, container) this lies on, if any: a morph out of a cell of a glass
     /// group or field merges with that glass.
     glass_at: Option<(u8, KeyId)>,
+    /// The Liquid Glass shape this lies on (layer, index): what a cell's hover shine lights.
+    lit: Option<(usize, usize)>,
 }
 
 pub(crate) struct Emitter<'a> {
@@ -517,6 +519,7 @@ impl Emitter<'_> {
             face: None,
             scope: KeyId::NONE,
             glass_at: None,
+            lit: None,
         };
         self.deferred.clear();
         self.node(0, root);
@@ -587,6 +590,8 @@ impl Emitter<'_> {
         let xf = ctx.xf.then_scale(k, shape.center());
         let visual = xf.rect(shape);
         let focus_amount = state.focus.value();
+        let (shine_amount, shine_at) = state.shine();
+        let shine = node.shine.filter(|_| shine_amount > 0.0);
 
         let base = ctx.opacity * node.opacity;
         let shape_alpha = base * look.shape_alpha;
@@ -652,6 +657,8 @@ impl Emitter<'_> {
         });
 
         // The surface: glass, or its flat stand-in.
+        let mut lit = ctx.lit;
+        let mut shine_drawn = false;
         if glass_level > 0
             && let Some(glass) = node.glass
         {
@@ -697,7 +704,14 @@ impl Emitter<'_> {
                     let [r, g, b, _] = self.theme.ink(ink, face);
                     shape = shape.tint([r, g, b], prominence);
                 }
-                self.draw.layer_mut(glass_layer).push_glass(shape, owner);
+                // Hovered glass lights up around the pointer (the renderer's press glow).
+                if shine.is_some() {
+                    shape = shape.press([shine_at[0] * s, shine_at[1] * s], shine_amount * shape_alpha);
+                    shine_drawn = true;
+                }
+                let l = self.draw.layer_mut(glass_layer);
+                l.push_glass(shape, owner);
+                lit = Some((glass_layer, l.glass.shapes.len() - 1));
             } else {
                 // Opaque, so content on it stays readable over anything: a translucent fill
                 // role is composited over the window background.
@@ -739,6 +753,36 @@ impl Emitter<'_> {
                 };
                 self.draw.layer_mut(layer).push(prim, owner);
             }
+        }
+
+        // The hover shine of a cell lights the glass it lies on.
+        if shine == Some(Shine::Container)
+            && !shine_drawn
+            && let Some((l, i)) = ctx.lit
+            && let Some(glass) = self.draw.layer_mut(l).glass.shapes.get_mut(i)
+        {
+            let strength = shine_amount * shape_alpha;
+            if glass.press.is_none_or(|p| p.strength < strength) {
+                *glass = glass.press([shine_at[0] * s, shine_at[1] * s], strength);
+            }
+            shine_drawn = true;
+        }
+        // Elsewhere (and in Flat mode) a soft radial highlight in the label colour, clipped to
+        // the control's shape.
+        if shine.is_some() && !shine_drawn {
+            let tokens = &self.theme.theme.controls.hover_shine;
+            let reach = tokens.flat_reach * 0.5 * visual.w.min(visual.h);
+            let core = 0.25 * reach;
+            let dot = Rect::new(shine_at[0] - core, shine_at[1] - core, 2.0 * core, 2.0 * core);
+            let ink = Ink::from(ColorRole::Label).opacity(tokens.flat_opacity * shine_amount);
+            let color = fade(self.theme.ink(ink, face), content_alpha);
+            let l = self.draw.layer_mut(layer);
+            l.push(Prim::PushClip { rect: rect_px, radius: radius * s }, owner);
+            l.push(
+                Prim::Shadow { rect: px(dot, s), radius: core * s, offset_y: 0.0, blur: reach * s, color },
+                owner,
+            );
+            l.push(Prim::PopClip, owner);
         }
 
         // What the node draws on it.
@@ -857,6 +901,7 @@ impl Emitter<'_> {
             face,
             scope,
             glass_at,
+            lit,
         };
         if node.clip {
             for l in layer..LAYER_COUNT - 1 {
@@ -875,6 +920,7 @@ impl Emitter<'_> {
                     delta: [0.0, 0.0],
                     face: None,
                     glass_at: None,
+                    lit: None,
                     ..child
                 };
                 self.deferred.push((c, float));

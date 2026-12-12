@@ -22,20 +22,22 @@
 //!   medium). Mini to medium are rounded rectangles, large and extra large capsules; icon-only
 //!   buttons are square (circles in the capsule sizes).
 //! - **Looks:** push (a grey fill), `.prominent()` (accent), `.destructive()`, `.borderless()`,
-//!   or glass with the usual `.glass(Level::CHROME)` (it bounces when clicked). They combine:
+//!   or glass with the usual `.glass(Level::CHROME)`. They combine:
 //!   `.glass(..).prominent()` is tinted accent glass.
-//! - Hover and press follow spec §3.14 by themselves; focus ring, disabled dimming and the
-//!   click bounce of glass are built in.
+//! - Hover is the shine (`controls.hover_shine`): glass lights up around the pointer, other
+//!   buttons get a soft highlight in the label colour; pressing adds nothing. Focus ring,
+//!   disabled dimming and the click bounce of glass (`controls.buttons.click_bounce`) are
+//!   built in.
 
 use axion_anim::{Motion, MotionToken};
 use axion_icons::{Icon, Weight};
 use taffy::{AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercentage, LengthPercentageAuto};
 
 use crate::controls::common::{
-    Interaction, glass_feedback, interaction, prominent_color, prominent_glass, wash,
+    Interaction, glass_feedback, interaction, prominent_color, prominent_glass, shine,
 };
 use crate::key::{IntoKey, KeyHasher};
-use crate::node::{Corner, Measure, NodeId, PaintOp, Role, Sense, TextAlign};
+use crate::node::{Corner, Measure, NodeId, PaintOp, Role, Sense, Shine, TextAlign};
 use crate::response::{Builder, Label, Response, Widget};
 use crate::theme::{ColorRole, ControlSize, TextRole};
 use crate::ui::{CursorShape, Ui};
@@ -129,7 +131,7 @@ impl<M> Builder<'_, M, Button> {
         self
     }
 
-    /// No bezel: only the hover and press wash shows (icon buttons in panels).
+    /// No bezel: only the hover shine shows (icon buttons in panels).
     pub fn borderless(mut self) -> Self {
         self.widget_mut().borderless = true;
         self
@@ -222,7 +224,6 @@ impl<M> Widget<M> for Button {
         } else {
             ColorRole::Label
         };
-        let press_wash = ui.theme().theme.controls.toolbar.hover_fill;
         if glass {
             // `.glass(..)` came after the builder read `.bounce()`: bounce here.
             ui.node_mut(node).bounce = true;
@@ -238,10 +239,10 @@ impl<M> Widget<M> for Button {
             let color = prominent_color(ui, accent, state);
             ui.paint(node, PaintOp::Fill { color, inset: 0.0 });
         } else if self.borderless {
-            wash(ui, node, state, press_wash);
+            shine(ui, node, Shine::Own);
         } else {
             ui.paint(node, PaintOp::Fill { color: ColorRole::Fill2.into(), inset: 0.0 });
-            wash(ui, node, state, press_wash);
+            shine(ui, node, Shine::Own);
         }
 
         // Content.
@@ -268,10 +269,11 @@ impl<M> Widget<M> for Button {
 }
 
 /// Starts the click bounce (`motion.bounce_click`) of a glass node (which must have
-/// `bounce` set to draw it).
+/// `bounce` set to draw it), if `controls.buttons.click_bounce` is on.
 pub(crate) fn bounce<M>(ui: &mut Ui<M>, node: NodeId) {
     let peak = ui.theme().motion.bounce_scale - 1.0;
-    if let Motion::Spring(spring) = ui.motion(MotionToken::BounceClick)
+    if ui.theme().theme.controls.buttons.click_bounce
+        && let Motion::Spring(spring) = ui.motion(MotionToken::BounceClick)
         && peak > 0.0
     {
         ui.node_state(node).bounce.fling(spring.velocity_for_peak(peak), spring);
@@ -410,30 +412,60 @@ mod tests {
         assert_eq!(ui.drain_messages().collect::<Vec<_>>(), [Msg::Save]);
     }
 
+    /// The flat shine: a soft spot (shadow prim) centred on `at`, its alpha.
+    fn shine_at(ui: &Ui<Msg>) -> Option<([f32; 2], f32)> {
+        ui.draw_list().prims().find_map(|p| match p {
+            Prim::Shadow { rect, color, offset_y, .. } if *offset_y == 0.0 => Some((rect.center(), color[3])),
+            _ => None,
+        })
+    }
+
     #[test]
-    fn push_buttons_wash_on_hover_and_press() {
+    fn push_buttons_shine_under_the_pointer_without_a_wash() {
         let mut ui = ui(Scheme::Light);
         let screen = |ui: &mut Ui<Msg>| {
             ui.button("ok").label("OK").on_click(Msg::Ok);
         };
         ui.frame(info(0.0), screen);
         assert_eq!(fills(&ui).len(), 1, "the bezel alone");
+        assert!(shine_at(&ui).is_none(), "no shine at rest");
         ui.push_input(InputEvent::PointerMoved([10.0, 10.0]));
         ui.frame(info(0.1), screen);
         ui.frame(info(1.0), screen);
-        let hover = fills(&ui)[1][3];
-        let t = ui.theme().theme.controls.toolbar.hover_fill;
+        assert_eq!(fills(&ui).len(), 1, "no hover wash");
+        let (at, alpha) = shine_at(&ui).expect("shine");
+        assert!((at[0] - 10.0).abs() < 0.1 && (at[1] - 10.0).abs() < 0.1, "{at:?}");
+        let t = &ui.theme().theme.controls.hover_shine;
         let label = ui.theme().color(ColorRole::Label)[3];
-        assert!((hover - t * label).abs() < 1e-3, "{hover}");
-        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
-        ui.frame(info(1.1), screen);
+        assert!((alpha - t.flat_opacity * label).abs() < 1e-3, "{alpha}");
+
+        // It follows the pointer.
+        ui.push_input(InputEvent::PointerMoved([30.0, 12.0]));
+        ui.frame(info(1.01), screen);
+        ui.frame(info(1.02), screen);
+        let (mid, _) = shine_at(&ui).expect("shine");
+        assert!(mid[0] > 10.0 && mid[0] < 30.0, "trails the pointer: {mid:?}");
         ui.frame(info(2.0), screen);
-        let press = fills(&ui)[1][3];
-        assert!((press - hover).abs() < 1e-2, "press looks like hover: {hover} {press}");
+        let (moved, _) = shine_at(&ui).expect("shine");
+        assert!((moved[0] - 30.0).abs() < 0.1, "{moved:?}");
+
+        // A press changes nothing.
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+        ui.frame(info(2.1), screen);
+        ui.frame(info(3.0), screen);
+        assert_eq!(fills(&ui).len(), 1, "no press wash");
+        assert_eq!(shine_at(&ui), Some((moved, alpha)), "the shine stays as it is");
+
+        // Leaving fades it out.
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
+        ui.push_input(InputEvent::PointerMoved([300.0, 300.0]));
+        ui.frame(info(3.1), screen);
+        ui.frame(info(5.0), screen);
+        assert!(shine_at(&ui).is_none(), "faded out");
     }
 
     #[test]
-    fn glass_buttons_tint_on_hover_and_bounce() {
+    fn glass_buttons_shine_on_hover_and_do_not_bounce_by_default() {
         let mut ui = ui(Scheme::Light);
         let screen = |ui: &mut Ui<Msg>| {
             ui.row("r", |ui| {
@@ -449,15 +481,29 @@ mod tests {
         ui.frame(info(0.1), screen);
         ui.frame(info(1.0), screen);
         let shape = ui.draw_list().layer(Level::CHROME).glass.shapes[0];
-        let tint = ui.theme().theme.controls.toolbar.hover_fill;
-        let got = shape.tint.map_or(0.0, |t| t.prominence);
-        assert!((got - tint).abs() < 1e-3, "{:?}", shape.tint);
+        assert!(shape.tint.is_none(), "no hover tint: {:?}", shape.tint);
+        let shine = shape.press.expect("the glass lights up");
+        assert_eq!((shine.point, shine.strength), ([20.0, 18.0], 1.0));
+        assert!(shine_at(&ui).is_none(), "no flat highlight on glass");
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
         ui.frame(info(1.1), screen);
         ui.frame(info(1.15), screen);
         let w = ui.draw_list().layer(Level::CHROME).glass.shapes[0].rect.w;
         let rest = ui.rect_of(key("r/g")).expect("rect").w;
+        assert_eq!(w, rest, "no click bounce (controls.buttons.click_bounce is off)");
+
+        // Turned on, it bounces.
+        let mut config = Config::default();
+        config.controls.buttons.click_bounce = true;
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, Scheme::Light));
+        ui.frame(info(0.0), screen);
+        ui.push_input(InputEvent::PointerMoved([20.0, 18.0]));
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
+        ui.frame(info(0.1), screen);
+        ui.frame(info(0.15), screen);
+        let w = ui.draw_list().layer(Level::CHROME).glass.shapes[0].rect.w;
         assert!(w > rest, "bounces: {w} > {rest}");
     }
 

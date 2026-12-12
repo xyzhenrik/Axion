@@ -68,16 +68,6 @@ pub fn toggle(ui: &mut Ui, action: ActionId) -> Option<NodeId> {
     })
 }
 
-/// Hides what `field` shows (nothing if it has no eye).
-pub fn hide(ui: &mut Ui, field: NodeId) {
-    EYES.with_borrow_mut(|eyes| {
-        if let Some(eye) = eyes.iter_mut().find(|e| e.field == field) {
-            eye.shown = false;
-            apply(ui, eye);
-        }
-    });
-}
-
 fn apply(ui: &mut Ui, eye: &Eye) {
     ui.set_secure(eye.field, !eye.shown);
     ui.set_icon(eye.icon, if eye.shown { Icon::EyeOff } else { Icon::Eye });

@@ -1,8 +1,5 @@
-//! Settings › Startup & Search › Search engine: the default engine (Axion's built-in ones and
-//! the user's own), and keywords that search one engine from the address field
-//! (`@wiki rust`).
-
-#![allow(dead_code)] // Logic of a pane E6b–d rebuild on the kit: unused until they do.
+//! The search engines' logic (Settings › Search is `search.rs`): checks for the user's own
+//! engines, and keywords that search one engine from the address field (`@wiki rust`).
 
 use axion_config::SearchEngine;
 

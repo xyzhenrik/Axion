@@ -17,10 +17,10 @@ use axion_config::{Chord, Key};
 use axion_icons::{Icon, Weight};
 use taffy::{Dimension, LengthPercentageAuto, Position};
 
-use crate::controls::common::{center, interaction, wash};
+use crate::controls::common::{center, shine};
 use crate::draw::{Level, MAX_GLASS_LEVEL};
 use crate::key::IntoKey;
-use crate::node::{Corner, GlassSpec, Ink, NodeId, PaintOp, Role, Sense};
+use crate::node::{Corner, GlassSpec, Ink, NodeId, PaintOp, Role, Sense, Shine};
 use crate::response::{Builder, Label, Response, Widget};
 use crate::theme::{ColorRole, ControlSize, TextRole};
 use crate::ui::Ui;
@@ -167,7 +167,6 @@ impl<M> Widget<M> for Segmented<'_> {
         };
 
         // Input: click, drag the selection, arrows.
-        let state = interaction(ui, node);
         let press_point = ui.node_state(node).press_point();
         let old = *self.value;
         let mut dragging = ui.node_state(node).slots[SLOT_DRAGGING] > 0.5;
@@ -250,15 +249,12 @@ impl<M> Widget<M> for Segmented<'_> {
                 center(ui, seg);
                 ui.node_mut(seg).sense |= Sense::HOVER;
                 ui.node_mut(seg).corner = g.inner_corner();
-                // Hover and press washes on segments the selection is away from.
-                let mut seg_state = interaction(ui, seg);
-                let away = (at - i as f32).abs().clamp(0.0, 1.0);
-                seg_state.hover *= away;
-                let pressed_here = state.pressed && g.index_at(rect.x, press_point[0]) == i && !dragging;
-                seg_state.press = if pressed_here { state.press * away } else { 0.0 };
-                let press_fill = ui.theme().theme.controls.toolbar.hover_fill;
-                wash(ui, seg, seg_state, press_fill);
+                // The hover shine on segments that are not selected: on the toolbar the glass
+                // lights up around the pointer.
                 let selected = i == *self.value;
+                if !selected {
+                    shine(ui, seg, if toolbar { Shine::Container } else { Shine::Own });
+                }
                 let (icon, label) = (self.icons.get(i).copied(), self.labels.get(i).copied());
                 ui.with_parent(seg, |ui| segment_content(ui, icon, label, icon_size, selected));
             }

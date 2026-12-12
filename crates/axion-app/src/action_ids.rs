@@ -10,8 +10,6 @@
 #[cfg(test)]
 use axion_ui::ActionId;
 
-/// The History sheet: [`crate::list_sheet::SPAN`] ids.
-pub const HISTORY_SHEET: u32 = 90_000;
 /// The password eyes.
 pub const EYES: u32 = 52_000;
 
@@ -36,22 +34,17 @@ pub const RANGES: &[Block] = &[
     block("chrome tab select", 1000, 2000),
     block("chrome tab close", 2000, 3000),
     block("suggestions", 5000, 6000),
-    block("account menu", 6050, 6100),
     block("downloads popover", 6200, 6300),
     block("find", 6400, 6500),
     block("palette", 6500, 6600),
-    block("permission prompt", 6700, 6800),
     block("circuit popover", 6970, 7000),
     block("chrome panel rows", 7000, 8000),
     block("settings", 8000, 9000),
-    block("lock screen", 9000, 9010),
     block("settings import", 9020, 9040),
     block("settings reading", 9100, 9140),
     block("update alert", 9250, 9260),
     block("toast", 9210, 9220),
     block("restart pill", 9260, 9270),
-    block("dialog sheet", 9270, 9300),
-    block("print dialog", 9300, 9400),
     block("screenshot", 9400, 9500),
     block("player", 9500, 9650),
     block("accounts", 9650, 9700),
@@ -62,7 +55,6 @@ pub const RANGES: &[Block] = &[
     block("chrome tab groups", 11_000, 12_000),
     block("chrome other tabs", 12_000, 13_000),
     block("chrome panel buttons", 13_000, 17_000),
-    block("context menus", 17_000, 18_000),
     block("chrome bookmarks", 18_000, 19_000),
     block("passwords", 20_000, 21_100),
     block("onboarding", 30_000, 31_000),
@@ -72,7 +64,6 @@ pub const RANGES: &[Block] = &[
     block("eyes", EYES, EYES + 256),
     block("chrome tab mute", 60_000, 62_000),
     block("group sheet", 70_000, 71_000),
-    block("history sheet", HISTORY_SHEET, HISTORY_SHEET + crate::list_sheet::SPAN),
     block("chrome tab group chips", 100_000, 200_000),
 ];
 

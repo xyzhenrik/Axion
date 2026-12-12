@@ -22,15 +22,16 @@
 //!   (`icon_tile`) or accent glyphs (`icon`).
 //! - **Selection:** the accent with white, semibold text (System Settings), or the neutral grey
 //!   of `.grey_selection()` (Safari). In a window that is not in front the accent turns grey.
-//! - **Hover and press:** the label colour at `controls.toolbar.hover_fill` for both.
+//! - **Hover:** the shine (`controls.hover_shine`) on rows that are not selected; a press adds
+//!   nothing.
 
 use axion_icons::{Icon, Weight};
 use taffy::{AlignItems, Dimension, FlexDirection, LengthPercentage, LengthPercentageAuto};
 
-use crate::controls::common::interaction;
+use crate::controls::common::shine;
 use crate::controls::picker::Swatch;
 use crate::key::IntoKey;
-use crate::node::{Corner, Ink, NodeId, PaintOp, Role, Sense};
+use crate::node::{Corner, Ink, NodeId, PaintOp, Role, Sense, Shine};
 use crate::response::{Builder, Label, Response, Widget};
 use crate::theme::{ColorRole, TextRole, rgba};
 use crate::ui::Ui;
@@ -204,7 +205,6 @@ impl<M> Widget<M> for SidebarItem {
         style.padding.left = LengthPercentage::length(tokens.selection_inset);
         style.padding.right = LengthPercentage::length(tokens.selection_inset);
 
-        let look = interaction(ui, node);
         let accent = self.selected && !self.grey && ui.window_active();
         let fill = if self.selected {
             Some(if accent {
@@ -234,14 +234,11 @@ impl<M> Widget<M> for SidebarItem {
             if let Some(color) = fill {
                 ui.paint(cell, PaintOp::Fill { color, inset: 0.0 });
             }
-            // Hovering shows the pressed wash (not on the selection, which has its own fill).
-            let level = look.press.clamp(0.0, 1.0).max(if selected { 0.0 } else { look.hover });
-            let press = level * ui.theme().theme.controls.toolbar.hover_fill;
-            if press > 0.0 {
-                ui.paint(
-                    cell,
-                    PaintOp::Fill { color: Ink::from(ColorRole::Label).opacity(press), inset: 0.0 },
-                );
+            // The hover shine (not on the selection, which has its own fill); the cell takes the
+            // hover so the light stays inside its rounded shape.
+            if !selected {
+                ui.node_mut(cell).sense |= Sense::HOVER;
+                shine(ui, cell, Shine::Own);
             }
             ui.with_parent(cell, |ui| {
                 if let Some((glyph, tile)) = icon {
@@ -314,7 +311,7 @@ mod tests {
     use axion_config::{Config, Scheme};
 
     use crate::controls::picker::{Hue, Swatch};
-    use crate::{FrameInfo, Icon, InputEvent, KitTheme, PointerButton, Ui};
+    use crate::{FrameInfo, Icon, InputEvent, KitTheme, PointerButton, Prim, Ui};
 
     fn screen(ui: &mut Ui<u32>, selected: u32) {
         ui.sidebar("side", |ui| {
@@ -349,5 +346,46 @@ mod tests {
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
         ui.frame(FrameInfo { time: 0.02, ..info }, |ui| screen(ui, 0));
         assert_eq!(ui.drain_messages().collect::<Vec<_>>(), vec![1]);
+    }
+
+    /// The flat shine (a soft spot) and the clip around it, if any.
+    fn shine(ui: &Ui<u32>) -> Option<(crate::Rect, [f32; 2])> {
+        let prims: Vec<_> = ui.draw_list().prims().copied().collect();
+        let at = prims.iter().position(|p| matches!(p, Prim::Shadow { offset_y, .. } if *offset_y == 0.0))?;
+        match (prims[at - 1], prims[at]) {
+            (Prim::PushClip { rect: clip, .. }, Prim::Shadow { rect, .. }) => Some((clip, rect.center())),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn hovered_rows_shine_in_their_cell_and_keep_it_while_pressed() {
+        let mut ui: Ui<u32> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Dark));
+        let info = |time| FrameInfo { viewport: [400.0, 400.0], scale: 1.0, time };
+        ui.frame(info(0.0), |ui| screen(ui, 0));
+        let cell = ui.rect_of(Ui::<u32>::key_for("side/a/item-1/cell")).expect("cell");
+        let fills = |ui: &Ui<u32>| ui.draw_list().prims().filter(|p| matches!(p, Prim::Rect { .. })).count();
+        let rest = fills(&ui);
+        assert!(shine(&ui).is_none());
+        let p = [cell.x + 30.0, cell.y + 10.0];
+        ui.push_input(InputEvent::PointerMoved(p));
+        ui.frame(info(0.1), |ui| screen(ui, 0));
+        ui.frame(info(1.0), |ui| screen(ui, 0));
+        let (clip, at) = shine(&ui).expect("shine");
+        assert_eq!((clip, at), (cell, p), "under the pointer, clipped to the cell");
+        assert_eq!(fills(&ui), rest, "no wash");
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+        ui.frame(info(1.1), |ui| screen(ui, 0));
+        ui.frame(info(2.0), |ui| screen(ui, 0));
+        assert_eq!(shine(&ui), Some((cell, p)), "pressing keeps the shine");
+        assert_eq!(fills(&ui), rest, "no press wash");
+
+        // The selected row has no shine.
+        let selected = ui.rect_of(Ui::<u32>::key_for("side/a/item-0/cell")).expect("cell");
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
+        ui.push_input(InputEvent::PointerMoved(selected.center()));
+        ui.frame(info(2.1), |ui| screen(ui, 0));
+        ui.frame(info(4.0), |ui| screen(ui, 0));
+        assert!(shine(&ui).is_none());
     }
 }

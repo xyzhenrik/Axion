@@ -15,6 +15,7 @@
 //! | sidebar (header, tab sets, Saved, account row; slides with `motion.layout`) | `sidebar.rs` | E3 |
 //! | tab overview | `overview.rs` | E4 |
 //! | downloads popover and sheet | `downloads.rs` | E5 |
+//! | every context menu (page, tabs, registry, account, start page, Playlist) | `menus.rs` | E8 |
 //! | fullscreen media player (clear glass controls over the video, captions, cover) | `player.rs` | E9 |
 //! | the sidebar's Now Playing card (in the old sidebar's footer room) | `now_playing.rs` | E9 |
 //!
@@ -56,11 +57,23 @@
 //! - **Frames.** The kit builds only when input arrived, an animation runs, a timer is due, the
 //!   theme changed or a `State` changed; an unchanged kit adds no frames.
 
+pub(crate) mod account;
+pub(crate) mod alerts;
+pub(crate) mod circuit;
+pub(crate) mod dialogs;
 pub(crate) mod downloads;
+pub(crate) mod find;
+pub(crate) mod group;
+pub(crate) mod history;
+pub(crate) mod lock;
+pub(crate) mod menus;
 pub(crate) mod now_playing;
 pub(crate) mod overview;
+pub(crate) mod palette;
+pub(crate) mod permission;
 pub(crate) mod player;
 pub(crate) mod popovers;
+pub(crate) mod print;
 mod sidebar;
 pub(crate) mod tab_bar;
 pub(crate) mod toolbar;
@@ -91,6 +104,18 @@ pub(crate) enum Msg {
     Popover(popovers::Msg),
     Downloads(downloads::Msg),
     Overview(overview::Msg),
+    Menu(menus::Msg),
+    Find(find::Msg),
+    Circuit(circuit::Msg),
+    Palette(palette::Msg),
+    Account(account::Msg),
+    Alert(alerts::Msg),
+    Group(group::Msg),
+    History(history::Msg),
+    Lock(lock::Msg),
+    Print(print::Msg),
+    Dialog(dialogs::Msg),
+    Permission(permission::Msg),
     Player(player::Msg),
     NowPlaying(now_playing::Msg),
 }
@@ -121,6 +146,18 @@ pub(crate) struct View {
     pub overview: overview::State,
     pub popovers: popovers::State,
     pub downloads: downloads::State,
+    pub menus: menus::State,
+    pub find: find::State,
+    pub circuit: circuit::State,
+    pub palette: palette::State,
+    pub account: account::State,
+    pub alert: alerts::State,
+    pub group: group::State,
+    pub history: history::State,
+    pub lock: lock::State,
+    pub print: print::State,
+    pub permission: permission::State,
+    pub dialog: dialogs::State,
     pub player: player::State,
     pub now_playing: now_playing::State,
     /// `Favicons::generation`: the site icons the screens show changed.
@@ -141,6 +178,18 @@ impl View {
             overview: overview::state(b),
             popovers: popovers::state(b),
             downloads: downloads::state(b),
+            menus: menus::state(b),
+            find: find::state(b),
+            circuit: circuit::state(b),
+            palette: palette::state(b),
+            account: account::state(b),
+            alert: alerts::state(b),
+            group: group::state(b),
+            history: history::state(b),
+            lock: lock::state(b),
+            print: print::state(b),
+            permission: permission::state(b),
+            dialog: dialogs::state(b),
             player: player::state(b),
             now_playing: now_playing::state(b),
             icons: b.favicons.generation(),
@@ -151,7 +200,9 @@ impl View {
 /// Builds every kit screen. The toolbar's address field edits `view.toolbar.address.text`
 /// (the browser takes it back after the frame).
 fn build(ui: &mut Ui<Msg>, view: &mut View) {
-    // First: the fullscreen player lies over the page, under everything else of the kit.
+    // First: the lock screen's cover over a locked page, under the bars and the sidebar.
+    lock::cover(ui, &view.lock, &view.window);
+    // Then the fullscreen player over the page, under everything else of the kit.
     player::view(ui, &view.player, &view.window);
     toolbar::view(ui, &mut view.toolbar, &view.tab_bar, &view.window);
     tab_bar::view(ui, &view.tab_bar, &view.window);
@@ -161,6 +212,19 @@ fn build(ui: &mut Ui<Msg>, view: &mut View) {
     // After the toolbar: the popovers grow out of its buttons.
     popovers::view(ui, &view.popovers, &view.window);
     downloads::view(ui, &view.downloads, &view.window);
+    dialogs::view(ui, &mut view.dialog, &view.window);
+    permission::view(ui, &view.permission, &view.window);
+    print::view(ui, &view.print, &view.window);
+    lock::view(ui, &mut view.lock, &view.window);
+    history::view(ui, &mut view.history, &view.window);
+    group::view(ui, &mut view.group, &view.window);
+    alerts::view(ui, &view.alert, &view.window);
+    account::view(ui, &mut view.account, &view.window);
+    palette::view(ui, &mut view.palette, &view.window);
+    circuit::view(ui, &view.circuit, &view.window);
+    find::view(ui, &mut view.find, &view.window);
+    // Last: menus open over everything, sheets included.
+    menus::view(ui, &view.menus, &view.window);
 }
 
 /// A row placed at `slot` (pt), its children centred vertically: the root of an area that
@@ -288,6 +352,13 @@ impl Browser {
                 self.kit.frame(self.logical_size(), self.scale(), |ui| build(ui, &mut view));
             let text = view.toolbar.address.text.clone();
             let query = view.overview.query.clone();
+            self.dialog_after_kit(&view.dialog);
+            self.lock_after_kit(&view.lock);
+            self.history_after_kit(&view.history);
+            self.group_after_kit(&view.group);
+            self.account_after_kit(&view.account);
+            self.palette_after_kit(&view.palette);
+            self.find_after_kit(&view.find);
             self.kit_view = Some(view);
             let typed = text != self.toolbar_ui.address;
             self.address_changed(text);
@@ -302,6 +373,7 @@ impl Browser {
             }
             self.kit_keys(keys);
             self.address_focus();
+            self.kit_focus_built();
             if !handled && !slid {
                 break;
             }
@@ -323,8 +395,30 @@ impl Browser {
             Msg::Overview(m) => self.overview_message(m),
             Msg::Popover(m) => self.popover_message(m),
             Msg::Downloads(m) => self.downloads_message(m),
+            Msg::Menu(m) => self.menus_message(m),
+            Msg::Find(m) => self.find_message(m),
+            Msg::Circuit(m) => self.circuit_message(m),
+            Msg::Palette(m) => self.palette_message(m),
+            Msg::Account(m) => self.account_message(m),
+            Msg::Alert(m) => self.alert_message(m),
+            Msg::Group(m) => self.group_message(m),
+            Msg::History(m) => self.history_message(m),
+            Msg::Lock(m) => self.lock_message(m),
+            Msg::Print(m) => self.print_message(m),
+            Msg::Permission(m) => self.permission_message(m),
+            Msg::Dialog(m) => self.dialog_message(m),
             Msg::Player(m) => self.player_message(m),
             Msg::NowPlaying(m) => self.now_playing_message(m),
+        }
+    }
+
+    /// Gives the keyboard to the widget that waited to be built (`kit_focus_after_build`).
+    fn kit_focus_built(&mut self) {
+        let Some(path) = &self.kit_focus_after_build else { return };
+        let key = Ui::<Msg>::key_for(path);
+        if self.kit.ui_ref().rect_of(key).is_some() {
+            self.kit.set_focus(Some(key));
+            self.kit_focus_after_build = None;
         }
     }
 
@@ -336,6 +430,26 @@ impl Browser {
                 continue;
             }
             if chord == escape() && self.overview_escape() {
+                continue;
+            }
+            if self.list_sheet_chord(&chord) {
+                continue;
+            }
+            if self.find.is_open()
+                && chord.modifiers == Default::default()
+                && let axion_config::Key::Named(name) = &chord.key
+                && (name == "Up" || name == "Down")
+            {
+                self.find.step(&mut self.engine, name == "Down");
+                continue;
+            }
+            if self.palette.is_open()
+                && chord.modifiers == Default::default()
+                && let axion_config::Key::Named(name) = &chord.key
+                && (name == "Up" || name == "Down")
+            {
+                self.palette.move_selection(if name == "Up" { -1 } else { 1 });
+                self.kit.invalidate();
                 continue;
             }
             if let Some(action) = self.keymap.action_for(&chord) {
@@ -401,13 +515,26 @@ impl Browser {
 
     /// A key, when the kit has the keyboard (see the module docs). Returns whether it took it.
     pub(super) fn kit_keyboard(&mut self, event: &winit::event::KeyEvent) -> bool {
-        if !self.kit.wants_keys() {
+        if !self.kit.wants_keys() && !self.kit_modal() {
             return false;
         }
         let Some(chord) = input::chord(event, self.modifiers) else { return false };
         let text = (!self.modifiers.ctrl && !self.modifiers.logo).then_some(event.text.as_deref()).flatten();
         self.kit.key(chord, event.state.is_pressed(), text);
         true
+    }
+
+    /// Whether a kit menu, sheet or alert is up: it has the keyboard (arrows, Return, Esc, type
+    /// select), whatever had it before.
+    pub(super) fn kit_modal(&self) -> bool {
+        self.context_menus.is_open()
+            || self.dialogs.is_open()
+            || self.print_dialog.is_open()
+            || self.lock_screen.is_alert_open()
+            || self.history_sheet.is_open()
+            || self.group_sheet.is_open()
+            || self.update_alert.is_open()
+            || self.add_account.is_open()
     }
 
     /// Input method events go to a focused kit text input.
@@ -458,9 +585,19 @@ impl Browser {
             .chain(view.toolbar.address.rows.iter().filter(|r| r.favicon.is_some()).map(|r| r.url.clone()))
             .chain(self.tabs.active().map(|t| t.url.clone()))
             .chain(self.toolbar_ui.icon_override.clone().flatten())
+            .chain(view.history.lines.iter().filter_map(|(_, line)| match line {
+                history::Line::Row(row) => Some(row.url.clone()),
+                history::Line::Header { .. } => None,
+            }))
             .collect();
         if view.popovers.open.is_some() {
             popovers::register_images(self);
+        }
+        if view.account.photo.is_some() {
+            account::register_images(self);
+        }
+        if view.permission.prompt.as_ref().is_some_and(|p| p.picker.is_some()) {
+            permission::register_images(self);
         }
         for url in urls {
             let id = favicon_image_id(&url);
@@ -714,6 +851,18 @@ mod tests {
                 overview: self.overview.clone(),
                 popovers: popovers::State::default(),
                 downloads: downloads::State::default(),
+                menus: menus::State::default(),
+                find: find::State::default(),
+                circuit: circuit::State::default(),
+                palette: palette::State::default(),
+                account: account::State::default(),
+                alert: alerts::State::default(),
+                group: group::State::default(),
+                history: history::State::default(),
+                lock: lock::State::default(),
+                print: print::State::default(),
+                permission: permission::State::default(),
+                dialog: dialogs::State::default(),
                 player: self.player.clone(),
                 now_playing: now_playing::State::default(),
                 icons: 0,

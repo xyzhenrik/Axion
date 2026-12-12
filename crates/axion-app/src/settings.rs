@@ -100,7 +100,6 @@ pub const BACKGROUND_PREVIEW: Vec2 = Vec2::new(336.0, 210.0);
 
 /// A background as the picker shows it.
 #[derive(Clone)]
-#[allow(dead_code)] // The Settings panes E6b–d bring it back into use.
 pub struct BackgroundCard {
     /// Its file name in the backgrounds directory.
     pub name: String,
@@ -336,9 +335,8 @@ pub struct SettingsData {
     pub site_data: Option<Vec<(String, usize)>>,
     /// The remembered permission decisions (origin, kind, allowed).
     pub site_permissions: Vec<(String, PermissionKind, bool)>,
-    /// Sites with settings of their own, and the one whose details show.
+    /// Sites with settings of their own.
     pub site_rows: Vec<SiteRow>,
-    pub site_detail: Option<String>,
     /// This Chromium has no Secure DNS preference to set.
     pub dns_unavailable: bool,
     pub import: ImportView,
@@ -569,6 +567,8 @@ struct Shell {
     at: usize,
     drafts: HashMap<&'static str, String>,
     submitted: Option<&'static str>,
+    /// The pane the browser was last told about (see [`pane_opened`]); `None` while closed.
+    announced: Option<PaneId>,
 }
 
 impl Shell {
@@ -580,6 +580,7 @@ impl Shell {
             at: 0,
             drafts: HashMap::new(),
             submitted: None,
+            announced: None,
         }
     }
 
@@ -618,6 +619,8 @@ struct View {
     ui: Ui<Msg>,
     text: SharedText,
     compositor: KitCompositor,
+    /// The images handed to the compositor (start page backgrounds), by id.
+    images: HashMap<u64, wgpu::TextureView>,
     epoch: Instant,
     modifiers: Modifiers,
     /// The pointer (pt), while it is over the window.
@@ -687,6 +690,7 @@ impl SettingsWindow {
     pub fn close(&mut self) {
         self.wanted = false;
         self.view = None;
+        self.shell.announced = None;
     }
 
     /// The pane that shows (or shows when it opens).
@@ -706,8 +710,23 @@ impl SettingsWindow {
 
     /// Opens on the details of one site (the page info popover's "Site settings").
     pub fn open_site_details(&mut self, host: &str) {
-        self.data.site_detail = Some(host.to_owned());
+        self.shell.drafts.insert(site_settings::DETAIL, host.to_owned());
         self.select(PaneId::Websites);
+    }
+
+    /// Capture aid: shows the pane of the sheet `name` with the sheet open (`clear-data`,
+    /// `website-data`, `add-engine`, `reset-websites`). False for an unknown name.
+    pub fn open_sheet(&mut self, name: &str) -> bool {
+        let (pane, draft) = match name {
+            "clear-data" => (PaneId::Privacy, privacy::CLEAR_SHEET),
+            "website-data" => (PaneId::Privacy, privacy::DATA_SHEET),
+            "add-engine" => (PaneId::Search, search::ADD_SHEET),
+            "reset-websites" => (PaneId::Websites, site_settings::RESET_SHEET),
+            _ => return false,
+        };
+        self.shell.drafts.insert(draft, String::new());
+        self.select(pane);
+        true
     }
 
     /// Types `text` into the search field (capture aid).
@@ -838,6 +857,7 @@ impl SettingsWindow {
             ui,
             text,
             compositor: KitCompositor::new(device, queue),
+            images: HashMap::new(),
             epoch: Instant::now(),
             modifiers: Modifiers::default(),
             pointer: None,
@@ -986,6 +1006,9 @@ impl SettingsWindow {
         }
         let mut outcomes = Vec::new();
         if wanted {
+            if v.built != data.version {
+                start_page::register_images(&mut v.compositor, &mut v.images, data);
+            }
             v.forced = false;
             v.built = data.version;
             v.last_frame = Some(now);
@@ -1038,6 +1061,10 @@ impl SettingsWindow {
                     _ => {}
                 }
             }
+            if shell.announced != Some(shell.pane) {
+                shell.announced = Some(shell.pane);
+                outcomes.extend(pane_opened(shell.pane));
+            }
             sync_cursor_and_ime(v);
             if close {
                 self.close();
@@ -1061,6 +1088,16 @@ impl SettingsWindow {
     /// The window's last frame as sRGB RGBA8 (captures).
     pub fn read_back(&self) -> Option<(u32, u32, Vec<u8>)> {
         self.view.as_ref()?.compositor.read_back()
+    }
+}
+
+/// What the browser sends when a pane opens: the lists it reads only on demand (sites with
+/// settings of their own, website data and the cache's size).
+fn pane_opened(pane: PaneId) -> Vec<Outcome> {
+    match pane {
+        PaneId::Privacy => vec![Outcome::DataPage, Outcome::Prefs(PrefsRequest::Refresh)],
+        PaneId::Websites => vec![Outcome::Prefs(PrefsRequest::Refresh)],
+        _ => Vec::new(),
     }
 }
 

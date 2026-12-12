@@ -3,8 +3,6 @@
 //! `site_settings.rs`, `languages.rs`, `fonts.rs`, `startup.rs`, `search_engines.rs`,
 //! `performance.rs` and `accessibility.rs`.
 
-#![allow(dead_code)] // Logic of a pane E6b–d rebuild on the kit: unused until they do.
-
 use axion_config::ShieldLevel;
 
 use super::site_settings::SiteKind;
@@ -29,6 +27,7 @@ pub enum PrefsRequest {
     /// permissions).
     ResetSite(String),
     /// Add a word to the spell checker's dictionary right now.
+    #[allow(dead_code)] // Languages (E6d) sends it once its pane is rebuilt.
     AddWord(String),
     /// Reset the preferences, the search engine, startup and every site's own choices.
     ResetAll,

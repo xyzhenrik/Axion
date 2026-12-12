@@ -17,12 +17,9 @@ impl Browser {
         if let Some(field) = self.ui.text_field_at(p) {
             return Some(MenuTarget::Field(field));
         }
-        // Sheets lie over everything: their rows, or nothing.
-        let sheet = &self.history_sheet;
-        if sheet.is_open() {
-            let i = sheet.row_at(&self.ui, p)?;
-            let url = sheet.item_url(i).unwrap_or_default().to_owned();
-            return Some(MenuTarget::Row { list: ListKind::History, index: i, url });
+        // The History sheet lies over everything (its rows' menus are the kit's).
+        if self.history_sheet.is_open() {
+            return None;
         }
         if let Some(setting) = self.settings.setting_at(&self.ui, p) {
             return Some(MenuTarget::Setting(setting));
@@ -157,24 +154,12 @@ impl Browser {
         if items.is_empty() {
             return;
         }
-        let keeps_focus = matches!(target, MenuTarget::Field(_));
         self.close_other_menus();
         self.context_tab = None;
         self.page_context = None;
         self.tooltip.cancel(&mut self.ui);
-        let window = self.logical_size();
-        let width = crate::page_menu::menu_width(&items, window);
-        let anchor = crate::page_menu::anchor(at, window, width);
         self.menu_target = Some(target);
-        self.context_menus.open_overlay(
-            &mut self.ui,
-            &self.config,
-            anchor,
-            window,
-            width,
-            items,
-            keeps_focus,
-        );
+        self.context_menus.open(crate::menu::MenuAnchor::Point(at), items, crate::menu::MenuOwner::Chrome);
     }
 
     /// A right click at `p` on something the registry knows. Returns whether it opened a menu.
@@ -224,10 +209,7 @@ impl Browser {
         self.close_other_menus();
         self.context_tab = Some((view, private));
         self.menu_target = None;
-        let window = self.logical_size();
-        let width = crate::page_menu::menu_width(&items, window);
-        let anchor = crate::page_menu::anchor(at, window, width);
-        self.context_menus.open_overlay(&mut self.ui, &self.config, anchor, window, width, items, false);
+        self.context_menus.open(crate::menu::MenuAnchor::Point(at), items, crate::menu::MenuOwner::Chrome);
     }
 
     /// The new tab's address for a row's open commands.
@@ -374,9 +356,8 @@ impl Browser {
         if let Some(kind) = sheet_kind {
             match verb {
                 Verb::Select => {
-                    let sheet = &mut self.history_sheet;
                     // A toggle of this one row.
-                    sheet.click_row(&mut self.ui, index, false);
+                    self.history_sheet.click_row(index, false);
                     return;
                 }
                 Verb::DeleteSelected => {

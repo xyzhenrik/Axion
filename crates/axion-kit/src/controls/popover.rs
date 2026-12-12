@@ -73,10 +73,23 @@ impl<M> Ui<M> {
         content: impl FnOnce(&mut Ui<M>),
     ) -> Popover<'_, M> {
         let was_open = *open;
-        let panel = run_popover(self, &key, open, anchor.key, content);
+        let panel = run_popover(self, &key, open, anchor.key, true, content);
         if was_open && !*open {
             self.set_focus(Some(anchor.key));
         }
+        Popover { ui: self, panel, anchor: anchor.key }
+    }
+
+    /// A popover that a click outside leaves open (only Esc or the app closes it): a question
+    /// the page waits for, such as a permission prompt.
+    pub fn popover_sticky(
+        &mut self,
+        key: impl IntoKey,
+        open: &mut bool,
+        anchor: &Response,
+        content: impl FnOnce(&mut Ui<M>),
+    ) -> Popover<'_, M> {
+        let panel = run_popover(self, &key, open, anchor.key, false, content);
         Popover { ui: self, panel, anchor: anchor.key }
     }
 
@@ -105,6 +118,7 @@ fn run_popover<M>(
     key: &impl IntoKey,
     open: &mut bool,
     anchor: KeyId,
+    light_dismiss: bool,
     content: impl FnOnce(&mut Ui<M>),
 ) -> Option<(NodeId, KeyId)> {
     if !*open {
@@ -127,7 +141,7 @@ fn run_popover<M>(
     {
         let n = ui.node_mut(panel);
         n.dismissable = true;
-        n.light_dismiss = true;
+        n.light_dismiss = light_dismiss;
         n.sense |= Sense::HOVER;
         n.role = Role::Dialog;
         // The content shows only inside the growing shape.

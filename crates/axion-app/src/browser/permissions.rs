@@ -27,6 +27,8 @@ pub(super) struct PermissionsUi {
     clipboard_reads: std::collections::HashMap<PermissionId, (ViewId, String)>,
     /// Ids of those requests count up from `READ_ID_BASE`.
     next_read: u64,
+    /// The picker's thumbnails registered with the kit.
+    pub images: std::collections::HashSet<u64>,
 }
 
 /// A page's `getDisplayMedia()` waiting in the screen picker.
@@ -43,7 +45,7 @@ const PICK_ID_BASE: u64 = 1 << 62;
 const READ_ID_BASE: u64 = 1 << 61;
 
 impl PermissionsUi {
-    pub fn build(ui: &mut Ui, bar: axion_ui::taffy::NodeId, store: Option<&axion_store::Store>) -> Self {
+    pub fn build(store: Option<&axion_store::Store>) -> Self {
         let remembered = store
             .map(|s| {
                 s.site_permissions().inspect_err(|e| tracing::warn!("reading site permissions failed: {e}"))
@@ -54,14 +56,15 @@ impl PermissionsUi {
             .map(|p| (p.origin, p.kind, p.allowed));
         Self {
             model: SitePermissions::new(remembered),
-            prompt: crate::permission_prompt::PermissionPrompt::build(ui, bar),
-            capture: crate::permission_prompt::CapturePopover::build(ui, bar),
+            prompt: crate::permission_prompt::PermissionPrompt::default(),
+            capture: crate::permission_prompt::CapturePopover::default(),
             stops: Vec::new(),
             applied: None,
             picks: std::collections::HashMap::new(),
             own_picker: None,
             clipboard_reads: std::collections::HashMap::new(),
             next_read: 0,
+            images: std::collections::HashSet::new(),
         }
     }
 }
@@ -280,10 +283,16 @@ impl Browser {
                 self.passwords.hide_prompt(Some(request.view), true);
                 let picker = self.engine.screen_share_has_picker();
                 let sources = self.permissions.picks.get(&request.id).map(|p| p.data.clone());
-                self.permissions.prompt.show(&mut self.ui, &request, picker, sources);
+                self.permissions.prompt.show(&request, picker, sources);
+                self.kit.invalidate();
             }
             Some(_) => {}
-            None => self.permissions.prompt.hide(),
+            None if self.permissions.prompt.is_open() => {
+                self.permissions.prompt.hide();
+                self.permissions.images.clear();
+                self.kit.invalidate();
+            }
+            None => {}
         }
     }
 
@@ -363,7 +372,7 @@ impl Browser {
     /// Esc closes the capture popover, else dismisses the prompt. Returns whether it did.
     pub(super) fn permissions_escape(&mut self) -> bool {
         if self.permissions.capture.is_open() {
-            self.permissions.capture.close(&mut self.ui);
+            self.permissions.capture.close();
             return true;
         }
         if self.permissions.prompt.is_open() {
@@ -373,18 +382,9 @@ impl Browser {
         false
     }
 
-    /// A press outside the capture popover closes it (the prompt stays until answered).
-    pub(super) fn permissions_press(&mut self, p: Vec2) -> bool {
-        if self.permissions.capture.is_open() && !self.permissions.capture.contains(&self.ui, p) {
-            self.permissions.capture.close(&mut self.ui);
-            return true;
-        }
-        false
-    }
-
     pub(super) fn toggle_capture_popover(&mut self) {
         if self.permissions.capture.is_open() {
-            self.permissions.capture.close(&mut self.ui);
+            self.permissions.capture.close();
         } else {
             self.open_capture_popover();
         }
@@ -392,10 +392,7 @@ impl Browser {
 
     fn open_capture_popover(&mut self) {
         let Some(tab) = self.tabs.active() else { return };
-        let (view, capture, host) = (tab.view, tab.capture, display_host(&tab.url));
-        let anchor = self.toolbar_frame("capture");
-        let width = self.logical_size().x;
-        self.permissions.capture.open(&mut self.ui, anchor, width, (view, &host, capture));
+        self.permissions.capture.open(tab.view, tab.capture);
     }
 
     pub(super) fn capture_action(&mut self, action: CaptureAction) {
@@ -407,7 +404,7 @@ impl Browser {
             }
         };
         self.stop_capture(view, kinds);
-        self.permissions.capture.close(&mut self.ui);
+        self.permissions.capture.close();
     }
 
     /// Ends the tab's capture of `kinds` (and a visit's grant for them); a page that keeps
@@ -446,10 +443,9 @@ impl Browser {
         }
     }
 
-    pub(super) fn update_permissions(&mut self, address: Rect) {
+    pub(super) fn update_permissions(&mut self) {
         // The shown tab, the lock or Settings may have changed since.
         self.sync_permission_prompt();
-        self.permissions.prompt.update(&mut self.ui, address);
     }
 
     /// Settings › Privacy lists the remembered decisions.
@@ -481,6 +477,38 @@ impl Browser {
 
     /// Test aid (`--open=permission-allow|permission-visit|permission-block|permission-dismiss`).
     pub(super) fn answer_permission_for_test(&mut self, what: &str) {
+        // Capture aids: "permission-ask" raises a microphone and camera prompt for the shown
+        // tab, "permission-ask-picker" the screen picker with three sources (no thumbnails).
+        if let Some(kind) = what.strip_prefix("permission-ask") {
+            let Some(tab) = self.tabs.active() else { return };
+            let (view, private) = (tab.view, tab.private);
+            self.permissions.next_read += 1;
+            let id = PermissionId(PICK_ID_BASE + (1 << 40) + self.permissions.next_read);
+            let origin = "https://meet.example.com".to_owned();
+            let kinds = if kind == "-picker" {
+                let source = |name: &str, screen| crate::permission_prompt::PickerSource {
+                    name: name.to_owned(),
+                    screen,
+                    image: None,
+                };
+                let data = crate::permission_prompt::PickerData {
+                    sources: vec![source("Screen 1", true), source("Screen 2", true), source("Notes", false)],
+                    audio_asked: true,
+                    thumbnail: (160.0, 90.0),
+                };
+                let pick = PendingPick { token: 0, ids: vec!["a".into(), "b".into(), "c".into()], data };
+                self.permissions.picks.insert(id, pick);
+                vec![PermissionKind::ScreenShare, PermissionKind::ScreenAudio]
+            } else {
+                vec![PermissionKind::Microphone, PermissionKind::Camera]
+            };
+            let request = Request { view, id, origin, kinds, private };
+            if let Some(old) = self.permissions.model.enqueue(request) {
+                self.drop_request(&old);
+            }
+            self.sync_permission_prompt();
+            return;
+        }
         let choice = match what {
             "permission-allow" => Choice::Allow,
             "permission-visit" => Choice::AllowWhileVisiting,

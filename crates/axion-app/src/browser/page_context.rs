@@ -67,17 +67,14 @@ impl Browser {
         self.context_tab = None;
         self.tooltip.cancel(&mut self.ui);
         self.page_context = Some(PageContext { view, params, player });
-        let window = self.logical_size();
-        let width = page_menu::menu_width(&items, window);
-        let anchor = page_menu::anchor(pos, window, width);
-        self.context_menus.open_page(&mut self.ui, &self.config, anchor, window, width, items);
+        self.context_menus.open(crate::menu::MenuAnchor::Point(pos), items, crate::menu::MenuOwner::Page);
     }
 
     /// Closes the page's menu when its page is no longer the one shown.
     pub(super) fn sync_page_menu(&mut self) {
         if self.context_menus.page_open() && self.page_context.as_ref().map(|c| c.view) != self.active_view()
         {
-            self.context_menus.close(&mut self.ui);
+            self.context_menus.close();
         }
     }
 
