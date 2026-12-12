@@ -358,6 +358,26 @@ tokens! {
 }
 
 tokens! {
+    /// Plain text buttons and links (blue label, no bezel): the flat hover fill (see
+    /// `controls.hover_fill`) around the label, and the press feedback: the label dims
+    /// (iOS/macOS link press) and the fill gets stronger, then both pulse back on release.
+    TextButton {
+        /// Label opacity while pressed.
+        press_opacity: f32 = 0.55,
+        /// The hover fill's strength while pressed, as a multiple of the hover fill.
+        press_fill: f32 = 1.8,
+        /// Corner radius of the fill (pt).
+        radius: f32 = 5.0,
+        /// How far the fill reaches around the label (pt); the layout does not change.
+        pad_x: f32 = 5.0,
+        pad_y: f32 = 2.0,
+        /// Press in / release pulse (s).
+        press_in: f32 = 0.05,
+        release: f32 = 0.18,
+    }
+}
+
+tokens! {
     /// Toolbar buttons (the capsule geometry is in `[layout]`). The toolbar, the tab bars and the
     /// sidebar are about 15 % larger than macOS's measured sizes (user decision 2026-12-11).
     Toolbar {
@@ -393,12 +413,13 @@ tokens! {
         /// The breathing outline around every entry (each button and each capsule as a whole):
         /// its width, its colour per scheme (the pulse scales the alpha), the opacity range and
         /// the time of one breath (s), and the frames a second it asks for. With Reduce Motion
-        /// it stays still at the middle opacity.
+        /// it stays still at the middle opacity. Kept soft (the label colour at a lower strength,
+        /// at most 0.4): a bright blink distracts.
         pulse_width: f32 = 1.5,
-        outline_color_light: [f32; 4] = [0.0, 0.0, 0.0, 1.0],
-        outline_color_dark: [f32; 4] = [1.0, 1.0, 1.0, 1.0],
-        outline_opacity_min: f32 = 0.15,
-        outline_opacity_max: f32 = 0.85,
+        outline_color_light: [f32; 4] = [0.11, 0.11, 0.118, 0.8],
+        outline_color_dark: [f32; 4] = [0.92, 0.92, 0.96, 0.8],
+        outline_opacity_min: f32 = 0.1,
+        outline_opacity_max: f32 = 0.4,
         outline_period: f32 = 1.8,
         outline_rate: f32 = 30.0,
         /// The tray: its widest, its tallest (it scrolls past that), its distance under the bar
@@ -475,6 +496,10 @@ tokens! {
         /// The suggestions panel: gap under the field and corner radius.
         suggestions_gap: f32 = 7.0,
         suggestions_radius: f32 = 14.0,
+        /// Private browsing: the field is black glass (this colour as the tint, this prominent,
+        /// 0-1) with light text, whatever the appearance.
+        private_tint: [f32; 4] = [0.0, 0.0, 0.0, 1.0],
+        private_prominence: f32 = 0.85,
     }
 }
 
@@ -714,8 +739,8 @@ tokens! {
         padding_y: f32 = 4.0,
         radius: f32 = 6.0,
         max_chars: u32 = 75,
-        /// Distance below the pointer.
-        offset_y: f32 = 18.0,
+        /// Gap between the widget's edge and the tooltip (below it, above when flipped).
+        offset_y: f32 = 6.0,
     }
 }
 
@@ -1559,6 +1584,7 @@ tokens! {
         buttons: Buttons = Buttons::default(),
         hover_shine: HoverShine = HoverShine::default(),
         hover_fill: HoverFill = HoverFill::default(),
+        text_button: TextButton = TextButton::default(),
         toolbar: Toolbar = Toolbar::default(),
         toolbar_edit: ToolbarEdit = ToolbarEdit::default(),
         text_field: TextField = TextField::default(),

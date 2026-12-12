@@ -117,10 +117,14 @@ pub(crate) fn dim<M>(ui: &mut Ui<M>, key: &impl IntoKey, level: u8, amount: f32,
     if let Some(corner) = corner {
         n.corner = corner;
     }
-    // Drawn over everything below the panel's level, under the panel's glass.
-    n.layer = Some(Level::Glass(level.saturating_sub(1).max(1)));
+    // Drawn over everything below the panel's level, under the panel's glass. Inside a modal
+    // panel the sheet is an opaque card on the level itself (drawn after the dim, which was
+    // built first), and the dim reaches over everything the panel built before it, header
+    // controls included: those are below `level`.
+    let layer = if ui.sheet_area.is_some() { level } else { level.saturating_sub(1).max(1) };
+    ui.node_mut(node).layer = Some(Level::Glass(layer));
     if blocking {
-        n.sense |= Sense::CLICK;
+        ui.node_mut(node).sense |= Sense::CLICK;
     }
     ui.paint(node, PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, alpha]), inset: 0.0 });
     node

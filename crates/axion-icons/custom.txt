@@ -28,6 +28,9 @@
 #    that is filled exactly once (a `fill` plus a `line` of the same outline is ink twice within
 #    half a stroke of the edge), must not overlap each other, and stroked ones must not bend
 #    tighter than half their width.
+#    Chevrons: the ink's bounding box (the stroke's round caps and joins included) is centred
+#    on (12, 12), then moved 0.1 unit toward the side the chevron points to: the ink is heavier
+#    on the open side, so this puts its visual mass on the centre. A test in axion-kit measures it.
 #    Metrics: stroke 1.7 / 2.35 units (fill weight 1.9), round caps and joins; squares about 18
 #    units across, circles about 19, upright shapes about 19.5 tall, all centred on (12, 12)
 #    by eye. Fill drawings are the outline filled; inner detail is knocked out of it.
@@ -144,9 +147,9 @@ rbf fill M12 2.9C9.8 4.5 7.3 5.4 4.8 5.6v5.5c0 4.7 2.9 8.1 7.2 9.9z
 
 # Back, forward, disclosure.
 @ChevronLeft
-rbf line M15 4.8 7.9 12l7.1 7.2
+rbf line M15.45 4.8 8.35 12l7.1 7.2
 @ChevronRight
-rbf line M9 4.8l7.1 7.2L9 19.2
+rbf line M8.55 4.8l7.1 7.2L8.55 19.2
 @ChevronDown
 rbf line M5 8.7l7 6.8 7-6.8
 @ChevronUp

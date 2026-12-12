@@ -5,7 +5,8 @@
 //! Variants (`--variant`): `hover-toolbar`, `press-toolbar`, `hover-share` (a cell of a group),
 //! `hover-share-edge` (the shine off centre: it sits under the pointer), `hover-sidebar` (a lone
 //! glass button), `hover-lights`, `option` (hover + Option: zoom shows +), `inactive`,
-//! `hover-push`, `press-prominent`, `hover-glass`, `press-glass`. Hover on glass shows the
+//! `hover-push`, `press-prominent`, `hover-glass`, `press-glass`, `hover-link`, `press-link` and
+//! `press-text` (text buttons dim and fill while pressed). Hover on glass shows the
 //! shine (`controls.hover_shine`), on flat controls (`hover-push`) the fill (`controls.hover_fill`);
 //! a press adds nothing.
 
@@ -177,6 +178,8 @@ fn other_buttons(ui: &mut Ui<Msg>) {
             .on_click(Msg::Clicked("pin"));
         ui.help_button("help").on_click(Msg::Clicked("help"));
         ui.link("learn", "Learn more…").on_click(Msg::Clicked("link"));
+        ui.link("record", "Jetzt aufnehmen").on_click(Msg::Clicked("record"));
+        ui.button("remove").label("Entfernen").borderless().on_click(Msg::Clicked("remove"));
     })
     .gap(12.0);
 }
@@ -234,6 +237,9 @@ fn target(variant: &str) -> Option<(&'static str, bool, [f32; 2])> {
         "press-prominent" => ("content/Large/default", true),
         "hover-glass" => ("content/glass-band/glass", false),
         "press-glass" => ("content/glass-band/glass", true),
+        "hover-link" => ("content/other/record", false),
+        "press-link" => ("content/other/record", true),
+        "press-text" => ("content/other/remove", true),
         _ => return None,
     };
     Some((path, press, [0.0, 0.0]))

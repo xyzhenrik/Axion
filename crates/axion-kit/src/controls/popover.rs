@@ -211,7 +211,15 @@ pub(crate) fn arrow_placement<M>(
 
 /// The glass level of a panel opened here: above anything it is opened from.
 pub(crate) fn floating_level<M>(ui: &Ui<M>) -> u8 {
-    (ambient_level(ui) + 1).clamp(Level::FLOATING.index() as u8, MAX_GLASS_LEVEL)
+    popup_level(ui)
+}
+
+/// The level of a sheet, popover or menu opened here: one above everything it is opened from
+/// and, inside a modal panel, above the panel's header controls too
+/// ([`Level::FLOATING_TOP`]); never the tooltips' level.
+pub(crate) fn popup_level<M>(ui: &Ui<M>) -> u8 {
+    let floor = if ui.sheet_area.is_some() { Level::FLOATING_TOP.index() as u8 } else { 0 };
+    (ambient_level(ui).max(floor) + 1).clamp(Level::FLOATING.index() as u8, MAX_GLASS_LEVEL - 1)
 }
 
 /// The surface of a floating panel (popover, sheet, alert, toast): large glass at `level`, or

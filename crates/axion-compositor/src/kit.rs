@@ -24,7 +24,9 @@ use std::collections::HashMap;
 use axion_glass::{
     ContainerId, Dirty, Face, Glass, GlassParams, GpuTimer, LevelId, Rect, Style, Target, continuous_corner,
 };
-use axion_kit::{CalloutPaint, DrawList, IconCache, Level, MAX_GLASS_LEVEL, Prim, TextEngine, TextHandle};
+use axion_kit::{
+    CalloutPaint, DrawList, IconCache, IconPlace, Level, MAX_GLASS_LEVEL, Prim, TextEngine, TextHandle,
+};
 use bytemuck::{Pod, Zeroable};
 use glyphon::{
     Cache, ColorMode, Resolution, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
@@ -890,11 +892,14 @@ impl KitCompositor {
                         })
                     }
                     Prim::Icon { rect, icon, weight, color, rotation } => {
-                        let px = IconCache::raster_px(rect.w.min(rect.h));
-                        let Some(slot) = self.icons.get_turned(icon, weight, px, rotation) else { continue };
-                        let [cx, cy] = rect.center();
-                        let side = px as f32;
-                        let r = Rect::new((cx - 0.5 * side).round(), (cy - 0.5 * side).round(), side, side);
+                        // Placed to a quarter pixel: the raster is shifted inside its square.
+                        let place = IconPlace::new(rect.center(), rect.w.min(rect.h));
+                        let Some(slot) = self.icons.get_placed(icon, weight, place.px, rotation, place.sub)
+                        else {
+                            continue;
+                        };
+                        let side = place.side as f32;
+                        let r = Rect::new(place.origin[0] as f32, place.origin[1] as f32, side, side);
                         let quad = PrimInstance {
                             rect: [r.x, r.y, r.w, r.h],
                             color,
