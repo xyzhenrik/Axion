@@ -37,12 +37,25 @@ struct Container {
     probe: vec4f,  // members' union min, max (px): where the luma probe looks
     info: vec4u,   // first shape, shape count, unused, unused
     geo: vec4f,    // merge radius k (px), face (0 dark, 1 light), size mix, lensing
+    clip: vec4f,   // clip rectangle min, max (px)
+    clip_info: vec4f, // clip corner radius (px), clip on (1/0), unused, unused
 };
 
 // Bindings 0–2 are shared; each shader declares its own from 3 on (stats, sampler, textures).
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var<storage, read> shapes: array<Shape>;
 @group(0) @binding(2) var<storage, read> containers: array<Container>;
+
+// Coverage (0..1) of the container's clip at p: 1 without a clip, else the rounded rectangle.
+fn clip_cover(p: vec2f, c: Container) -> f32 {
+    if c.clip_info.y < 0.5 {
+        return 1.0;
+    }
+    let half = 0.5 * (c.clip.zw - c.clip.xy);
+    let q = abs(p - 0.5 * (c.clip.xy + c.clip.zw)) - (half - vec2f(c.clip_info.x));
+    let d = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - c.clip_info.x;
+    return clamp(0.5 - d, 0.0, 1.0);
+}
 
 // ---------------------------------------------------------------- distance fields
 

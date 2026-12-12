@@ -29,8 +29,8 @@ pub use renderer::{
     BlurPlan, Dirty, LevelId, LevelReport, MAX_MEMBERS, Renderer, Target, renderers_built, sources,
 };
 pub use shape::{
-    Arrow, ArrowEdge, ContainerId, Face, GlassContainer, GlassScene, GlassShape, Press, Rect, ShapeKind,
-    Tint, Variant, continuous_corner,
+    Arrow, ArrowEdge, ContainerId, Face, GlassClip, GlassContainer, GlassScene, GlassShape, Press, Rect,
+    ShapeKind, Tint, Variant, continuous_corner,
 };
 pub use timer::{GpuTimer, TIMER_FEATURES};
 
