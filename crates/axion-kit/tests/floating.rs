@@ -413,11 +413,14 @@ fn sheets_dim_the_window_and_drop_from_the_top() {
                 && (color[3] - dim).abs() < 1e-4)
     });
     assert!(shade, "dimmed");
-    // Clicks do not reach the window; Esc closes it and it goes back up.
+    // A press on the dim closes it and does not reach the window.
     run.click([300.0, 350.0]);
     run.frames(2);
     assert!(run.sent.is_empty(), "{:?}", run.sent);
-    assert!(run.world.sheet, "not light-dismissed");
+    assert!(!run.world.sheet, "dismissed by a press outside");
+    run.world.sheet = true;
+    run.frames(60);
+    // Esc closes it too and it goes back up.
     run.key("Escape");
     run.frames(3);
     assert!(!run.world.sheet);
