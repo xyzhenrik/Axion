@@ -25,6 +25,7 @@ mod page_menu;
 mod playlist;
 mod reader;
 mod shields;
+mod tab_groups;
 mod translate;
 pub(crate) mod volume;
 
@@ -60,6 +61,8 @@ pub(crate) enum Kind {
     MediaOverlay,
     Playlist,
     PageInfo,
+    /// The tab group capsule's: the tab sets and the ways to make a group or a window.
+    TabGroups,
 }
 
 impl Kind {
@@ -76,6 +79,7 @@ impl Kind {
             Kind::MediaOverlay => "media",
             Kind::Playlist => "playlist",
             Kind::PageInfo => "page-info",
+            Kind::TabGroups => "tab-groups",
         }
     }
 
@@ -89,6 +93,7 @@ impl Kind {
             Kind::Network => "network",
             Kind::Volume => "audio",
             Kind::Playlist => "playlist",
+            Kind::TabGroups => "tab-groups",
             Kind::PageInfo => return info_from.button(Kind::PageMenu),
             Kind::MediaOverlay => return None,
         })
@@ -137,6 +142,7 @@ pub(crate) enum Content {
     Volume(VolumeState),
     Playlist(Vec<VideoInfo>),
     PageInfo(page_info::State),
+    TabGroups(tab_groups::State),
 }
 
 /// The popover layer as shown.
@@ -163,6 +169,7 @@ pub(crate) enum Msg {
     Volume(VolumeAction),
     Playlist(PlaylistAction),
     PageInfo(PageInfoAction),
+    TabGroups(tab_groups::Action),
 }
 
 /// The toolbar paths a button named `name` may have (in a capsule, in the address field,
@@ -187,7 +194,7 @@ pub(crate) fn anchor_path(b: &Browser, kind: Kind, info_from: Kind) -> Option<St
     };
     let name = kind.button(info_from)?;
     let mut paths: Vec<String> = button_paths(name).into();
-    if kind == Kind::Extensions {
+    if matches!(kind, Kind::Extensions | Kind::TabGroups) {
         paths.push("toolbar/content/overflow".into());
     }
     paths.push(super::toolbar::ADDRESS.into());
@@ -217,6 +224,7 @@ pub(crate) fn state(b: &Browser) -> State {
         }),
         Kind::Playlist => Some(b.video_infos()).filter(|v| !v.is_empty()).map(Content::Playlist),
         Kind::PageInfo => page_info::state(b).map(Content::PageInfo),
+        Kind::TabGroups => Some(Content::TabGroups(tab_groups::state(b))),
     };
     let anchor = if kind == Kind::MediaOverlay { None } else { anchor_path(b, kind, p.info_from) };
     State { open: content.map(|c| (kind, c)), anchor, overlay_top }
@@ -251,6 +259,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
                     Content::Volume(c) => volume::view(ui, c),
                     Content::Playlist(c) => playlist::view(ui, c),
                     Content::PageInfo(c) => page_info::view(ui, c),
+                    Content::TabGroups(c) => tab_groups::view(ui, c),
                 });
                 // Hanging from the top of the window, it has no control to point at.
                 if *kind == Kind::MediaOverlay {
@@ -471,6 +480,7 @@ impl Browser {
             Msg::Volume(action) => self.volume_popover_action(action),
             Msg::Playlist(action) => self.playlist_popover_action(action),
             Msg::PageInfo(action) => self.page_info_action(action),
+            Msg::TabGroups(action) => self.tab_groups_action(action),
         }
     }
 }

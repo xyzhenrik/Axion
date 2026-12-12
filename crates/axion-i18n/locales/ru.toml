@@ -700,7 +700,6 @@
 "{n} minutes" = "{n} мин"
 
 # crates/axion-app/src/playlist_page.rs
-"All" = "Все"
 "Choose a video" = "Выберите видео"
 "Close Playlist" = "Закрыть плейлист"
 "Done" = "Готово"
@@ -708,7 +707,6 @@
 "More" = "Ещё"
 "Next" = "Далее"
 "No Videos" = "Нет видео"
-"Open page" = "Открыть страницу"
 "Play All" = "Воспроизвести все"
 "Play or Pause" = "Воспроизведение или пауза"
 "Previous" = "Назад"
@@ -1382,3 +1380,4 @@
 "Links from other apps" = ""
 "Media options" = ""
 "New window" = ""
+"All" = "Все"

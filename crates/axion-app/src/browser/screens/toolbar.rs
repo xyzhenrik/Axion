@@ -2,8 +2,10 @@
 //! row's slot (`Chrome::kit_slot(KitSlot::Toolbar)`), edge to edge beside a docked sidebar.
 //!
 //! Safari's Separate layout, left to right: the window buttons (sidebar closed), the
-//! [sidebar | ⌄] capsule (the chevron opens the tab group menu), the [‹ | ›] capsule (Home
-//! after them when `layout.home_button`), Shields in the privacy-report slot, the Smart Search
+//! [sidebar | ⌄] capsule (the chevron offers "New Tab Group" while the window has no tab
+//! group), the tab group capsule [glyph, name, ⌄] (only while there are tab groups: it opens
+//! the tab groups popover), the [‹ | ›] capsule, Home (`layout.home_button`),
+//! Shields directly left of the Smart Search
 //! field centred on the toolbar, the extensions capsule, and the right capsule [Downloads (while
 //! there are any) · Share · New Tab · Tab Overview]. What does not fit moves into the "»" menu
 //! at the right end (extensions, then Share, then New Tab) before the field shrinks below
@@ -55,10 +57,10 @@ pub(crate) enum Msg {
     Network,
     Circuit,
     ZoomReset,
-    /// The tab group menu's "New Tab Group" (`true`: with the shown tab).
+    /// The chevron menu's "New Tab Group" (`true`: with the shown tab).
     NewTabGroup(bool),
-    /// The tab group menu: shows this tab set (`None`: the tabs outside every group).
-    ShowTabSet(Option<u32>),
+    /// The tab group capsule (or its "»" entry): the tab groups popover.
+    TabGroups,
     /// A right click on a toolbar button at this point ("Hide Button").
     ButtonMenu(ToolbarButton, [f32; 2]),
     /// A right click on the network indicator.
@@ -67,8 +69,6 @@ pub(crate) enum Msg {
     AddressMenu,
     /// The edited field's "Paste and Go".
     PasteAndGo,
-    /// The profile button (or its "»" entry): the account menu.
-    Profile,
 }
 
 /// The browser's toolbar state that is not the chrome's layout (what the indicators show, the
@@ -137,23 +137,15 @@ pub(crate) struct Address {
     pub selected: Option<usize>,
 }
 
-/// The profile button's account (Safari's profile menu: avatar, name, chevron).
+/// The tab group capsule: the shown tab set (Safari's tab group button).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Profile {
+pub(crate) struct GroupButton {
+    /// The group's name ("N Tabs" for the tabs outside every group).
     pub name: String,
-    pub initials: String,
-    pub color: Color,
-    /// The profile picture's kit image id (the initials show without).
-    pub picture: Option<u64>,
-    /// The name's width (pt, cut at `layout.profile_name_max_width`), measured by [`view`].
+    /// The group's colour, a small accent on the glyph (none for the ungrouped tabs).
+    pub color: Option<Color>,
+    /// The name's width (pt, cut at `layout.tab_group_name_max_width`), measured by [`view`].
     pub name_w: f32,
-}
-
-/// A tab group in the chevron's menu.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Group {
-    pub id: u32,
-    pub name: String,
 }
 
 /// What the toolbar shows.
@@ -178,15 +170,13 @@ pub(crate) struct State {
     pub downloads: Option<Option<f32>>,
     pub share: bool,
     pub new_tab: bool,
-    /// The tab group menu.
-    pub tab_count: usize,
-    pub groups: Vec<Group>,
-    /// The tab set shown (`None`: the tabs outside every group).
-    pub current_set: Option<u32>,
+    /// The window has tab groups (the capsule shows; the sidebar's chevron does not).
+    pub has_groups: bool,
+    /// "New Tab Group with This Tab" is offered.
     pub can_group: bool,
     pub metrics: Metrics,
-    /// The profile button, while it is shown.
-    pub profile: Option<Profile>,
+    /// The tab group capsule, while it is shown.
+    pub group: Option<GroupButton>,
 }
 
 /// The toolbar's geometry (pt), from `[layout]`.
@@ -204,9 +194,9 @@ pub(crate) struct Metrics {
     pub lights_margin: f32,
     pub address_max: f32,
     pub address_min: f32,
-    /// The profile button: avatar size, the widest the name gets, the capsule's height.
-    pub profile_avatar: f32,
-    pub profile_name_max: f32,
+    /// The tab group capsule: glyph size, the widest the name gets, the capsule's height.
+    pub group_glyph: f32,
+    pub group_name_max: f32,
     pub capsule_height: f32,
 }
 
@@ -216,26 +206,21 @@ pub(crate) fn state(b: &Browser) -> State {
     let mut s = State::new(&b.chrome, &b.ui, &b.config, history);
     let t = &b.toolbar_ui;
     s.shield_active = t.shield_active;
-    let multiple = b.accounts.all().len() > 1;
-    if !s.bare && (b.config.layout.show_profile_button || multiple) {
-        let look = b.chrome.account_look();
-        s.profile = Some(Profile {
-            name: look.name.clone(),
-            initials: look.initials.clone(),
-            color: look.color,
-            picture: look.picture.as_ref().map(|(view, _)| super::sidebar::image_id(view)),
+    s.extensions = t.extensions && !hidden(&b.config, ToolbarButton::Extensions);
+    s.downloads = t.downloads.filter(|_| !hidden(&b.config, ToolbarButton::Downloads));
+    // Private browsing has no tab groups (the sets are the normal tabs').
+    s.has_groups = !b.private_mode && !b.tabs.groups().is_empty();
+    if s.has_groups && !s.bare {
+        let current = b.tabs.current_set().and_then(|id| b.tabs.groups().iter().find(|g| g.id == id));
+        s.group = Some(GroupButton {
+            name: match current {
+                Some(g) => crate::chrome::group_title(g),
+                None => tr_n("{n} Tab", "{n} Tabs", b.tabs.set_tabs(None).len()),
+            },
+            color: current.map(|g| g.color.color()),
             name_w: 0.0,
         });
     }
-    s.extensions = t.extensions && !hidden(&b.config, ToolbarButton::Extensions);
-    s.downloads = t.downloads.filter(|_| !hidden(&b.config, ToolbarButton::Downloads));
-    s.tab_count = b.tabs.set_tabs(None).len();
-    s.current_set = b.tabs.current_set();
-    s.groups = if b.private_mode {
-        Vec::new()
-    } else {
-        b.tabs.groups().iter().map(|g| Group { id: g.id, name: crate::chrome::group_title(g) }).collect()
-    };
     s.can_group = !b.private_mode && tab.is_some_and(|t| !t.pinned);
     let url = tab.map(|t| t.url.as_str()).unwrap_or_default();
     let home = crate::home::is_home_url(url) || url == "about:blank";
@@ -308,8 +293,8 @@ impl State {
                 lights_margin: layout.traffic_light_margin,
                 address_max: layout.address_max_width,
                 address_min: layout.address_min_width,
-                profile_avatar: layout.profile_avatar_size,
-                profile_name_max: layout.profile_name_max_width,
+                group_glyph: 0.5 * layout.capsule_height,
+                group_name_max: layout.tab_group_name_max_width,
                 capsule_height: layout.capsule_height,
             },
             ..Self::default()
@@ -321,10 +306,12 @@ impl State {
 /// the order they go.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Overflow {
-    /// The profile button lost its name (the first thing to go).
-    pub profile_name: bool,
-    /// The profile button moved into the menu (the last).
-    pub profile: bool,
+    /// The tab group capsule lost its name (the first thing to go).
+    pub group_name: bool,
+    /// The Home button moved into the menu (before the right-hand buttons; Shields stay).
+    pub home: bool,
+    /// The tab group capsule moved into the menu (the last).
+    pub group: bool,
     pub extensions: bool,
     pub share: bool,
     pub new_tab: bool,
@@ -332,7 +319,7 @@ pub(crate) struct Overflow {
 
 impl Overflow {
     fn any(self) -> bool {
-        self.profile || self.extensions || self.share || self.new_tab
+        self.group || self.home || self.extensions || self.share || self.new_tab
     }
 }
 
@@ -353,14 +340,14 @@ pub(crate) struct Plan {
 }
 
 impl State {
-    /// The profile button's width (pt) with or without its name (the name's room is
-    /// `profile.name_w`, at most `profile_name_max`).
-    fn profile_width(&self, with_name: bool) -> f32 {
-        let (Some(p), m) = (&self.profile, &self.metrics) else { return 0.0 };
-        let pad = 0.5 * (m.capsule_height - m.profile_avatar).max(0.0);
-        let mut w = 2.0 * pad + m.profile_avatar + pad + 0.5 * m.profile_avatar;
-        if with_name && p.name_w > 0.0 {
-            w += pad + p.name_w.min(m.profile_name_max);
+    /// The tab group capsule's width (pt) with or without its name (the name's room is
+    /// `group.name_w`, at most `group_name_max`).
+    fn group_width(&self, with_name: bool) -> f32 {
+        let (Some(g), m) = (&self.group, &self.metrics) else { return 0.0 };
+        let pad = 0.5 * (m.capsule_height - m.group_glyph).max(0.0);
+        let mut w = 2.0 * pad + m.group_glyph + pad + 0.5 * m.group_glyph;
+        if with_name && g.name_w > 0.0 {
+            w += pad + g.name_w.min(m.group_name_max);
         }
         w
     }
@@ -371,15 +358,18 @@ impl State {
         if self.sidebar_toggle {
             x += 2.0 * m.cell + m.gap;
         }
-        if self.profile.is_some() && !overflow.profile {
-            x += self.profile_width(!overflow.profile_name) + m.gap;
+        if self.group.is_some() && !overflow.group {
+            x += self.group_width(!overflow.group_name) + m.gap;
         }
         if self.back {
-            let cells = 1 + usize::from(self.forward) + usize::from(self.home);
+            let cells = 1 + usize::from(self.forward);
             x += cells as f32 * m.cell + m.gap;
         }
+        if self.home && !overflow.home {
+            x += m.cell + m.gap;
+        }
         if !self.bare {
-            // Shields, in the privacy report's slot.
+            // Shields, directly left of the field.
             x += m.cell + m.gap;
         }
         x
@@ -420,14 +410,23 @@ impl State {
     pub(crate) fn plan(&self, width: f32, centre: f32) -> Plan {
         let m = &self.metrics;
         let mut overflow = Overflow::default();
-        // The profile's name goes first, then the right-hand buttons, the profile button last.
-        let name = Overflow { profile_name: true, ..overflow };
+        // The group's name goes first, then the right-hand buttons, the group capsule last.
+        let name = Overflow { group_name: true, ..overflow };
+        let home = Overflow { home: true, ..name };
         let steps = [
             name,
-            Overflow { extensions: true, ..name },
-            Overflow { extensions: true, share: true, ..name },
-            Overflow { extensions: true, share: true, new_tab: true, ..name },
-            Overflow { profile: true, extensions: true, share: true, new_tab: true, profile_name: true },
+            home,
+            Overflow { extensions: true, ..home },
+            Overflow { extensions: true, share: true, ..home },
+            Overflow { extensions: true, share: true, new_tab: true, ..home },
+            Overflow {
+                group: true,
+                extensions: true,
+                share: true,
+                new_tab: true,
+                group_name: true,
+                home: true,
+            },
         ];
         let room = |o: Overflow| width - self.right_width(o) - self.left_width(o);
         let wanted = if self.compact { 2.0 * m.address_min } else { m.address_min };
@@ -465,9 +464,9 @@ pub(crate) fn centred(left: f32, right: f32, centre: f32, max: f32, min: f32) ->
 
 pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State, window: &WindowView) {
     let Some(slot) = s.slot else { return };
-    if let Some(p) = &mut s.profile {
-        let max = s.metrics.profile_name_max;
-        p.name_w = ui.measure_text(&p.name, TextRole::Chrome, false, None)[0].ceil().min(max);
+    if let Some(g) = &mut s.group {
+        let max = s.metrics.group_name_max;
+        g.name_w = ui.measure_text(&g.name, TextRole::Chrome, false, None)[0].ceil().min(max);
     }
     // The centre line: the window's, or beside a docked sidebar the content area's (Safari).
     let centre = slot.size.x / 2.0;
@@ -490,9 +489,9 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
                 sidebar_group(ui, s);
                 ui.element("sidebar-gap").width(m.gap).height(0.0);
             }
-            if let Some(p) = s.profile.as_ref().filter(|_| !plan.overflow.profile) {
-                profile_button(ui, p, &m, !plan.overflow.profile_name);
-                ui.element("profile-gap").width(m.gap).height(0.0);
+            if let Some(g) = s.group.as_ref().filter(|_| !plan.overflow.group) {
+                group_button(ui, g, &m, !plan.overflow.group_name);
+                ui.element("tab-groups-gap").width(m.gap).height(0.0);
             }
             if s.back {
                 ui.glass_group("nav", |ui| {
@@ -506,14 +505,17 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
                             .tooltip(tr("Forward"))
                             .on_click(ScreenMsg::Run(Action::Forward));
                     }
-                    if s.home {
-                        let r = ui.toolbar_button("home", Icon::House).tooltip(tr("Home")).response();
-                        button_events(ui, &r, ToolbarButton::Home, Msg::Home);
-                    }
                 })
                 .dividers();
                 ui.element("nav-gap").width(m.gap).height(0.0);
             }
+            if s.home && !plan.overflow.home {
+                let r = ui.toolbar_button("home", Icon::Home).tooltip(tr("Home")).response();
+                button_events(ui, &r, ToolbarButton::Home, Msg::Home);
+                ui.element("home-gap").width(m.gap).height(0.0);
+            }
+            // ---- the field (or the compact tabs), Shields directly left of it ----
+            ui.element("field-lead").width((plan.field_x - plan.left).max(0.0)).height(0.0);
             if !s.bare {
                 let ink = if s.shield_active {
                     Ink::Rgba(shield_green())
@@ -526,11 +528,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
                     .ink(ink)
                     .tooltip(tr("Shields"))
                     .on_click(ScreenMsg::Toolbar(Msg::Shields));
-            }
-            // ---- the field (or the compact tabs) ----
-            let before = (plan.field_x - plan.left).max(0.0) + if s.bare { 0.0 } else { m.gap };
-            ui.element("field-lead").width(before).height(0.0);
-            if !s.bare {
+                ui.element("shields-gap").width(m.gap).height(0.0);
                 if s.compact {
                     tab_bar::compact(ui, tabs, &mut s.address, plan.field_w);
                 } else {
@@ -564,46 +562,37 @@ fn shield_green() -> [f32; 4] {
     axion_kit::rgba(Color::rgb(0x34C759))
 }
 
-/// [sidebar | ⌄]: the toggle and the tab group menu.
+/// [sidebar | ⌄]: the toggle and, while the window has no tab group, the chevron with the way
+/// to make one (with groups, the tab group capsule's popover has it).
 fn sidebar_group(ui: &mut Ui<ScreenMsg>, s: &State) {
     let mut chevron = None;
     ui.glass_group("side", |ui| {
         ui.toolbar_button("sidebar", Icon::Sidebar)
             .tooltip(tr("Show Sidebar"))
             .on_click(ScreenMsg::Run(Action::ToggleSidebar));
-        if !s.bare {
+        if !s.bare && !s.has_groups {
             chevron =
                 Some(ui.toolbar_button("groups", Icon::ChevronDown).tooltip(tr("Tab Groups")).response());
         }
     });
     let Some(chevron) = chevron else { return };
     ui.menu_for("group-menu", &chevron, |m| {
-        // Safari: the tabs outside every group, the groups (tab sets), then new ones.
-        let label = tr_n("{n} Tab", "{n} Tabs", s.tab_count);
-        m.item(&label).checked(s.current_set.is_none()).on_click(ScreenMsg::Toolbar(Msg::ShowTabSet(None)));
-        for g in &s.groups {
-            m.item(&g.name)
-                .checked(s.current_set == Some(g.id))
-                .on_click(ScreenMsg::Toolbar(Msg::ShowTabSet(Some(g.id))));
-        }
-        m.separator();
         m.item(tr("New Tab Group")).on_click(ScreenMsg::Toolbar(Msg::NewTabGroup(false)));
         m.item(tr("New Tab Group with This Tab"))
             .enabled(s.can_group)
             .on_click(ScreenMsg::Toolbar(Msg::NewTabGroup(true)));
-        m.separator();
-        m.item(tr("New Window")).on_click(ScreenMsg::Run(Action::NewWindow));
-        m.item(tr("New private window")).on_click(ScreenMsg::Run(Action::NewPrivateWindow));
     });
 }
 
-/// The profile button: a glass capsule [avatar, name, chevron] that opens the account menu
-/// (Safari's profile button). Without `with_name` only the avatar and the chevron show.
-fn profile_button(ui: &mut Ui<ScreenMsg>, p: &Profile, m: &Metrics, with_name: bool) {
-    let size = m.profile_avatar;
+/// The tab group capsule: a glass capsule [glyph, name, chevron] that opens the tab groups
+/// popover (Safari's tab group button). Without `with_name` only the glyph and the chevron
+/// show.
+fn group_button(ui: &mut Ui<ScreenMsg>, g: &GroupButton, m: &Metrics, with_name: bool) {
+    let size = m.group_glyph;
     let pad = 0.5 * (m.capsule_height - size).max(0.0);
-    let name_w = if with_name && p.name_w > 0.0 { Some(p.name_w.min(m.profile_name_max)) } else { None };
-    ui.element("profile")
+    let name_w = if with_name && g.name_w > 0.0 { Some(g.name_w.min(m.group_name_max)) } else { None };
+    let glyph_ink = g.color.map_or(Ink::from(ColorRole::SecondaryLabel), |c| Ink::Rgba(rgba(c)));
+    ui.element("tab-groups")
         .horizontal()
         .align(Align::Center)
         .padding_x(pad)
@@ -614,45 +603,21 @@ fn profile_button(ui: &mut Ui<ScreenMsg>, p: &Profile, m: &Metrics, with_name: b
         .capsule()
         .bounce()
         .sense(Sense::CLICK | Sense::FOCUS)
-        .tooltip(tr("Profile"))
-        .on_click(ScreenMsg::Toolbar(Msg::Profile))
+        .tooltip(tr("Tab Groups"))
+        .on_click(ScreenMsg::Toolbar(Msg::TabGroups))
         .children(|ui| {
-            let mut avatar = ui.element("avatar").width(size).height(size).shrink(0.0).circle();
-            let node = avatar.node();
-            let ui = avatar.ui();
-            match p.picture {
-                Some(id) => ui.paint(node, PaintOp::Image { id, opacity: 1.0 }),
-                None => {
-                    ui.paint(node, PaintOp::Fill { color: Ink::Rgba(rgba(p.color)), inset: 0.0 });
-                    ui.with_parent(node, |ui| {
-                        ui.row("initials", |ui| {
-                            ui.label(&p.initials)
-                                .text_role(TextRole::Subheadline)
-                                .emphasized()
-                                .color(ColorRole::OnAccent);
-                        })
-                        .width(size)
-                        .height(size)
-                        .align(Align::Center)
-                        .justify(axion_kit::Justify::Center);
-                    });
-                }
-            }
+            let n = ui.element("glyph").width(size).height(size).shrink(0.0).node();
+            ui.paint(
+                n,
+                PaintOp::Icon { icon: Icon::TabGroup, weight: Weight::Regular, size, color: glyph_ink },
+            );
             if let Some(w) = name_w {
-                ui.label(&p.name).text_role(TextRole::Chrome).width(w).clip();
+                ui.label(&g.name).text_role(TextRole::Chrome).width(w).clip();
             }
             let side = 0.5 * size;
-            let mut chevron = ui.element("chevron").width(side).height(side).shrink(0.0);
-            let node = chevron.node();
-            chevron.ui().paint(
-                node,
-                PaintOp::Icon {
-                    icon: Icon::ChevronDown,
-                    weight: Weight::Bold,
-                    size: side,
-                    color: ColorRole::SecondaryLabel.into(),
-                },
-            );
+            let n = ui.element("chevron").width(side).height(side).shrink(0.0).node();
+            let color = ColorRole::SecondaryLabel.into();
+            ui.paint(n, PaintOp::Icon { icon: Icon::ChevronDown, weight: Weight::Bold, size: side, color });
         });
 }
 
@@ -694,10 +659,13 @@ fn overflow_menu(ui: &mut Ui<ScreenMsg>, s: &State, overflow: Overflow) {
     let r =
         ui.toolbar_button("overflow", Icon::ChevronDoubleRight).tooltip(tr("More Toolbar Items")).response();
     ui.menu_for("overflow-menu", &r, |m| {
-        if overflow.profile
-            && let Some(p) = &s.profile
+        if overflow.group
+            && let Some(g) = &s.group
         {
-            m.item(&p.name).on_click(ScreenMsg::Toolbar(Msg::Profile));
+            m.item(&g.name).on_click(ScreenMsg::Toolbar(Msg::TabGroups));
+        }
+        if overflow.home && s.home {
+            m.item(tr("Home")).on_click(ScreenMsg::Toolbar(Msg::Home));
         }
         if overflow.extensions && s.extensions {
             m.item(tr("Extensions")).on_click(ScreenMsg::Toolbar(Msg::Extensions));
@@ -946,7 +914,7 @@ impl Browser {
                 let view = if with_tab { self.active_view() } else { None };
                 self.open_group_sheet(crate::group_sheet::GroupSheetPurpose::New(view));
             }
-            Msg::ShowTabSet(set) => self.show_tab_set(set),
+            Msg::TabGroups => self.toggle_popover(super::popovers::Kind::TabGroups),
             Msg::ButtonMenu(button, p) => {
                 self.open_registry_menu(MenuTarget::Toolbar(button), Vec2::new(p[0], p[1]));
             }
@@ -957,14 +925,6 @@ impl Browser {
                 {
                     self.open_address_menu(active);
                 }
-            }
-            Msg::Profile => {
-                // The menu rises from the button, or from "»" while the button is in there.
-                let anchor = self
-                    .kit_frame_of("toolbar/content/profile")
-                    .unwrap_or_else(|| self.toolbar_frame("overflow"));
-                self.chrome.set_account_frame(anchor);
-                self.toggle_account_menu();
             }
             Msg::PasteAndGo => {
                 let text = self.clipboard.as_mut().and_then(|c| c.get_text().ok());
@@ -1286,46 +1246,68 @@ mod tests {
                 lights_margin: 14.0,
                 address_max: 640.0,
                 address_min: 200.0,
-                profile_avatar: 24.0,
-                profile_name_max: 100.0,
+                group_glyph: 24.0,
+                group_name_max: 100.0,
                 capsule_height: 36.0,
             },
             ..State::default()
         }
     }
 
-    fn with_profile(name_w: f32) -> State {
+    fn with_group(name_w: f32) -> State {
         State {
-            profile: Some(Profile {
-                name: "School".into(),
-                initials: "S".into(),
-                color: Color::rgb(0x34C759),
-                picture: None,
-                name_w,
-            }),
+            has_groups: true,
+            group: Some(GroupButton { name: "School".into(), color: Some(Color::rgb(0x34C759)), name_w }),
             ..state(false)
         }
     }
 
     #[test]
-    fn the_profile_button_takes_room_before_the_back_buttons() {
+    fn no_group_capsule_without_groups() {
+        let plain = state(false);
+        assert!(plain.group.is_none() && !plain.has_groups);
+        assert_eq!(plain.group_width(true), 0.0);
+    }
+
+    #[test]
+    fn the_group_capsule_takes_room_before_the_back_buttons() {
         let plain = state(false).plan(1440.0, 720.0);
-        let s = with_profile(60.0);
+        let s = with_group(60.0);
         let plan = s.plan(1440.0, 720.0);
-        // Padding 6 both sides, avatar 24, chevron 12, gaps 6, name 60, plus the capsule gap.
+        // Padding 6 both sides, glyph 24, chevron 12, gaps 6, name 60, plus the capsule gap.
         assert_eq!(plan.left - plain.left, 6.0 + 24.0 + 6.0 + 12.0 + 6.0 + 6.0 + 60.0 + 8.0);
         assert_eq!(plan.overflow, Overflow::default());
     }
 
     #[test]
-    fn narrow_windows_drop_the_profile_name_first_and_its_button_last() {
-        let s = with_profile(60.0);
+    fn narrow_windows_drop_the_group_name_first_and_its_capsule_last() {
+        let s = with_group(60.0);
         let first = |w: f32| s.plan(w, w / 2.0).overflow;
-        let narrow = (700..1440).rev().find(|w| first(*w as f32).profile_name).expect("the name goes");
+        let narrow = (700..1440).rev().find(|w| first(*w as f32).group_name).expect("the name goes");
         let o = first(narrow as f32);
-        assert!(!o.extensions && !o.profile, "only the name went at {narrow}: {o:?}");
+        assert!(!o.extensions && !o.group, "only the name went at {narrow}: {o:?}");
         let tiny = s.plan(560.0, 280.0);
-        assert!(tiny.overflow.profile && tiny.overflow.new_tab, "{:?}", tiny.overflow);
+        assert!(tiny.overflow.group && tiny.overflow.new_tab, "{:?}", tiny.overflow);
+    }
+
+    #[test]
+    fn home_goes_into_the_overflow_menu_before_the_right_buttons_and_shields_stay() {
+        let s = State { home: true, ..state(false) };
+        let plain = state(false).plan(1440.0, 720.0);
+        let with = s.plan(1440.0, 720.0);
+        assert_eq!(with.left - plain.left, 36.0 + 8.0, "a cell and a gap for Home");
+        let first = |w: f32| s.plan(w, w / 2.0).overflow;
+        let w = (560..1440).rev().find(|w| first(*w as f32).home).expect("home goes");
+        let o = first(w as f32);
+        // The "»" button costs what Home frees, so the first step takes the extensions too.
+        assert!(!o.share && !o.new_tab && !o.group, "only Home and the extensions went at {w}: {o:?}");
+        // Home is always gone before Share, New Tab or the group capsule.
+        for w in 560..1440 {
+            let o = first(w as f32);
+            assert!(o.home || !(o.extensions || o.share || o.new_tab || o.group), "{w}: {o:?}");
+        }
+        // Shields are always counted (they sit directly left of the field).
+        assert_eq!(s.plan(560.0, 280.0).left, s.left_width(s.plan(560.0, 280.0).overflow));
     }
 
     #[test]

@@ -42,6 +42,27 @@ const PNG_ICONS: [(&str, &[u8]); 8] = [
 ];
 const SVG_ICON: &[u8] = include_bytes!("../../../assets/icons/hicolor/scalable/apps/axion.svg");
 
+/// The same set with the dark tile (`tools/make-icons.sh`): what `desktop_icon` writes over the
+/// installed icons while the chrome is dark.
+const PNG_ICONS_DARK: [(&str, &[u8]); 8] = [
+    ("16x16", include_bytes!("../../../assets/icons/hicolor-dark/16x16/apps/axion.png")),
+    ("24x24", include_bytes!("../../../assets/icons/hicolor-dark/24x24/apps/axion.png")),
+    ("32x32", include_bytes!("../../../assets/icons/hicolor-dark/32x32/apps/axion.png")),
+    ("48x48", include_bytes!("../../../assets/icons/hicolor-dark/48x48/apps/axion.png")),
+    ("64x64", include_bytes!("../../../assets/icons/hicolor-dark/64x64/apps/axion.png")),
+    ("128x128", include_bytes!("../../../assets/icons/hicolor-dark/128x128/apps/axion.png")),
+    ("256x256", include_bytes!("../../../assets/icons/hicolor-dark/256x256/apps/axion.png")),
+    ("512x512", include_bytes!("../../../assets/icons/hicolor-dark/512x512/apps/axion.png")),
+];
+const SVG_ICON_DARK: &[u8] = include_bytes!("../../../assets/icons/hicolor-dark/scalable/apps/axion.svg");
+
+/// Which tile the installed icon files hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tile {
+    Light,
+    Dark,
+}
+
 /// Marks an entry as written by Axion (and for which revision, version and launcher).
 const STAMP_KEY: &str = "# X-Axion-Integration:";
 
@@ -83,7 +104,7 @@ impl Target {
         Some(Self { data_home, exe, version: env!("CARGO_PKG_VERSION").to_owned() })
     }
 
-    fn applications(&self) -> PathBuf {
+    pub(crate) fn applications(&self) -> PathBuf {
         self.data_home.join("applications")
     }
 
@@ -91,18 +112,32 @@ impl Target {
         self.applications().join("axion.desktop")
     }
 
-    fn hicolor(&self) -> PathBuf {
+    pub(crate) fn hicolor(&self) -> PathBuf {
         self.data_home.join("icons/hicolor")
     }
 
-    fn icon_files(&self) -> Vec<(PathBuf, &'static [u8])> {
+    /// Every installed icon file with the bytes of `tile`.
+    pub(crate) fn icon_files(&self, tile: Tile) -> Vec<(PathBuf, &'static [u8])> {
         let hicolor = self.hicolor();
-        let mut files: Vec<_> = PNG_ICONS
-            .iter()
-            .map(|(size, bytes)| (hicolor.join(size).join("apps/axion.png"), *bytes))
-            .collect();
-        files.push((hicolor.join("scalable/apps/axion.svg"), SVG_ICON));
+        let (pngs, svg) = match tile {
+            Tile::Light => (&PNG_ICONS, SVG_ICON),
+            Tile::Dark => (&PNG_ICONS_DARK, SVG_ICON_DARK),
+        };
+        let mut files: Vec<_> =
+            pngs.iter().map(|(size, bytes)| (hicolor.join(size).join("apps/axion.png"), *bytes)).collect();
+        files.push((hicolor.join("scalable/apps/axion.svg"), svg));
         files
+    }
+
+    /// The tile the installed icons hold: dark when the 256 px file is the dark one (a flip
+    /// rewrites the whole set, so one file tells), else light.
+    pub(crate) fn installed_tile(&self) -> Tile {
+        let dark = self.icon_files(Tile::Dark);
+        let probe = dark.iter().find(|(p, _)| p.ends_with("256x256/apps/axion.png"));
+        match probe {
+            Some((path, bytes)) if std::fs::read(path).is_ok_and(|have| have == *bytes) => Tile::Dark,
+            _ => Tile::Light,
+        }
     }
 }
 
@@ -174,19 +209,20 @@ pub fn render_desktop_entry(target: &Target) -> String {
 }
 
 /// The entry and every icon are there and the entry is the one this executable and version
-/// would write.
+/// would write. The icons count as current in whichever tile is installed (`desktop_icon`
+/// switches it with the appearance; a start must not flip it back).
 pub fn is_up_to_date(target: &Target) -> bool {
     let Ok(current) = std::fs::read_to_string(target.desktop_file()) else { return false };
     current == render_desktop_entry(target)
         && target
-            .icon_files()
+            .icon_files(target.installed_tile())
             .iter()
             .all(|(path, bytes)| std::fs::read(path).is_ok_and(|have| have == *bytes))
 }
 
 /// Writes `bytes` to `path` (through a temporary file, so a reader never sees half of it)
 /// unless it already holds exactly that. Returns whether it wrote.
-fn write_if_changed(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
+pub(crate) fn write_if_changed(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
     if std::fs::read(path).is_ok_and(|have| have == bytes) {
         return Ok(false);
     }
@@ -203,12 +239,18 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
 /// refresh then).
 pub fn install(target: &Target) -> std::io::Result<bool> {
     let mut changed = false;
-    for (path, bytes) in target.icon_files() {
+    // Keeps the installed tile (dark stays dark until `desktop_icon` flips it).
+    for (path, bytes) in target.icon_files(target.installed_tile()) {
         changed |= write_if_changed(&path, bytes)?;
     }
     // The entry last: a compositor that sees it finds the icons already there.
     changed |= write_if_changed(&target.desktop_file(), render_desktop_entry(target).as_bytes())?;
     Ok(changed)
+}
+
+/// Axion's own entry (the stamp line) is installed for this user.
+pub fn is_installed(target: &Target) -> bool {
+    std::fs::read_to_string(target.desktop_file()).is_ok_and(|t| t.lines().any(|l| l.starts_with(STAMP_KEY)))
 }
 
 /// What `config.general.desktop_integration` asks for at start: installs the entry and icons
@@ -256,7 +298,7 @@ fn refresh_caches_in_background(target: Target) {
 
 /// KDE's "icons changed" broadcast: every KDE process drops its icon caches, rereads the theme
 /// folders and updates the icons of its windows. Harmless where nobody listens.
-fn notify_icons_changed() {
+pub(crate) fn notify_icons_changed() {
     let sent = zbus::blocking::Connection::session().and_then(|bus| {
         bus.emit_signal(None::<&str>, ICON_LOADER_PATH, ICON_LOADER_INTERFACE, "iconChanged", &(0i32,))
     });
@@ -266,7 +308,7 @@ fn notify_icons_changed() {
 }
 
 /// Runs a tool quietly; `false` when it is missing or fails.
-fn run(program: &str, args: &[&std::ffi::OsStr]) -> bool {
+pub(crate) fn run(program: &str, args: &[&std::ffi::OsStr]) -> bool {
     std::process::Command::new(program)
         .args(args)
         .stdin(std::process::Stdio::null())
@@ -422,7 +464,7 @@ mod tests {
 
     #[test]
     fn embedded_icons_are_pngs() {
-        for (size, bytes) in PNG_ICONS {
+        for (size, bytes) in PNG_ICONS.into_iter().chain(PNG_ICONS_DARK) {
             assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']), "{size}");
         }
     }

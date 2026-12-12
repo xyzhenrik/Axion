@@ -199,8 +199,8 @@ pub(crate) fn transform_prim(prim: Prim, alpha: f32, k: f32, c: [f32; 2], d: [f3
         Prim::Icon { rect, icon, weight, color } => {
             Prim::Icon { rect: s(rect), icon, weight, color: fade(color, alpha) }
         }
-        Prim::Image { rect, radius, id, opacity } => {
-            Prim::Image { rect: s(rect), radius: radius * k, id, opacity: opacity * alpha }
+        Prim::Image { rect, radius, id, opacity, uv } => {
+            Prim::Image { rect: s(rect), radius: radius * k, id, opacity: opacity * alpha, uv }
         }
         Prim::Shadow { rect, radius, offset_y, blur, color } => Prim::Shadow {
             rect: s(rect),
