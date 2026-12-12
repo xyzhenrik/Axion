@@ -70,8 +70,9 @@ tokens! {
         backdrop_saturation_dark: f32 = 0.35,
         /// Share of its chroma dark glass keeps at low lightness (any hue there reads as brown).
         dark_low_chroma: f32 = 0.4,
-        /// Neutral grey the backdrop is mixed towards.
-        floor_light: Color = Color::rgb(0xF6F6F8),
+        /// Neutral grey the backdrop is mixed towards. Light glass's is nearly white, so it stays
+        /// clearly lighter than the light-grey chrome it lies on (`theme.light.toolbar_background`).
+        floor_light: Color = Color::rgb(0xFCFCFD),
         floor_dark: Color = Color::rgb(0x1E1E20),
         floor_weight_light: [f32; 3] = [0.30, 0.58, 0.90],
         floor_weight_dark: [f32; 3] = [0.30, 0.55, 0.88],

@@ -117,7 +117,7 @@ pub struct GlassTokens {
 impl Default for GlassTokens {
     fn default() -> Self {
         Self {
-            floor_light: [246, 246, 248],
+            floor_light: [252, 252, 253],
             floor_dark: [30, 30, 32],
             floor_weight_light: [0.30, 0.58, 0.90],
             floor_weight_dark: [0.30, 0.55, 0.88],
