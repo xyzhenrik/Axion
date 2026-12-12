@@ -1479,6 +1479,13 @@ mod tests {
             } else {
                 assert!(r < 120 && g < 120 && b < 120, "{scheme}: dark glyph, got {r} {g} {b}");
             }
+            // The timeline sits in a glass capsule of its own (the mini player's has none):
+            // the glass shows beside the elapsed time, unlike the page just above the bar.
+            let bar = rig.kit.ui().rect_of(Ui::<Msg>::key_for("player-bar")).expect("timeline capsule");
+            assert_eq!(bar.h, 30.0, "{scheme}: the capsule is as tall as the bar");
+            let inside = rig.pixel(Vec2::new(bar.x + 9.0, bar.y + bar.h / 2.0));
+            let above = rig.pixel(Vec2::new(bar.x + 9.0, bar.y - 12.0));
+            assert_ne!(inside, above, "{scheme}: glass behind the timeline");
             // The volume: hovering the round button opens the pill and leaves the size alone.
             let key = Ui::<Msg>::key_for("player-volume/mute");
             let before = rig.kit.ui().rect_of(key).expect("volume button");

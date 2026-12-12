@@ -982,15 +982,12 @@ tokens! {
         volume_track: f32 = 4.0,
         /// A media slider's track thickness unless the caller sets one.
         slider_track: f32 = 10.0,
-        /// The timeline along the bottom (a thin line on the video, no glass): row height, side
+        /// The timeline along the bottom (a glass capsule over the video): row height, side
         /// padding, gap between its parts, the dot that shows while hovered or dragged.
         bar_height: f32 = 30.0,
         bar_padding: f32 = 18.0,
         bar_gap: f32 = 12.0,
         bar_knob: f32 = 12.0,
-        /// The soft dark gradient behind the timeline: height (pt) and the black at its foot.
-        shade_height: f32 = 120.0,
-        shade_opacity: f32 = 0.6,
         /// The heading capsule ("Title - Channel - Site"): side padding, and the least width
         /// worth showing.
         heading_padding: f32 = 16.0,

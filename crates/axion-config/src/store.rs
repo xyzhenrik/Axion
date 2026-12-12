@@ -67,6 +67,9 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("controls.hover_shine", "flat_reach"),
     // Split by scheme (`opacity_light`, `opacity_dark`).
     ("controls.hover_shine", "opacity"),
+    // The fullscreen timeline is a glass capsule again; no dark gradient behind it.
+    ("controls.media", "shade_height"),
+    ("controls.media", "shade_opacity"),
     ("layout", "sidebar_slide_resize"),
     ("layout", "sidebar_slide_resize_step"),
     ("layout", "sidebar_slide_lead"),
