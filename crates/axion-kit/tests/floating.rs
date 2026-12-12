@@ -556,7 +556,11 @@ fn sample(w: u32, rgba: &[u8], x: f32, top: f32, ink: [f32; 2]) -> (Option<f32>,
 /// ≈ 0.2 s (`motion.popover_in`) and it is gone ≈ 0.1 s after Esc (`motion.popover_out`).
 #[test]
 fn popovers_appear_quickly_out_of_nothing() {
-    let mut run = Run::new(&Config::default());
+    // Grey glass (no colour transmission): the edge scan below finds it by its red channel
+    // standing out from the blue canvas, which blue-tinted glass would not do.
+    let mut config = Config::default();
+    config.glass.colour_transmission = 0.0;
+    let mut run = Run::new(&config);
     let Some(mut camera) = Camera::new(&mut run) else {
         eprintln!("no GPU adapter: skipped");
         return;

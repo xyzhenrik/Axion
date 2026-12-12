@@ -57,15 +57,14 @@ pub fn oklab_srgb(rgb: [f32; 3]) -> [f32; 3] {
     oklab(rgb.map(srgb_to_linear))
 }
 
-/// The neutral material (spec §1.2) for one backdrop colour (linear sRGB), without optics:
-/// desaturate the backdrop in OKLab by `saturation`, then mix toward the neutral `floor`
-/// (OKLab) by `weight`. This is the shader's interior colour for a flat backdrop with no rim,
-/// glow or tint.
-pub fn neutral_material(backdrop: [f32; 3], saturation: f32, floor: [f32; 3], weight: f32) -> [f32; 3] {
+/// The material (spec §1.2) for one backdrop colour (linear sRGB), without optics: the
+/// lightness mixes toward the neutral `floor` (OKLab) by `weight`; the chroma is the backdrop's
+/// own times `kept` (colour transmission, the hue stays exact) plus the floor's share. This is
+/// the shader's interior colour for a flat backdrop with no rim, glow, tint, contrast guard or
+/// gamut fit.
+pub fn glass_material(backdrop: [f32; 3], kept: f32, floor: [f32; 3], weight: f32) -> [f32; 3] {
     let [l, a, b] = oklab(backdrop);
-    let (a, b) = (a * saturation, b * saturation);
-    let m = |x: f32, y: f32| x + (y - x) * weight;
-    [m(l, floor[0]), m(a, floor[1]), m(b, floor[2])]
+    [l + (floor[0] - l) * weight, a * kept + floor[1] * weight, b * kept + floor[2] * weight]
 }
 
 #[cfg(test)]

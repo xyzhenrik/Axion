@@ -7,7 +7,7 @@ struct Globals {
     valid: vec4f,      // valid sharp size (px), valid blurred size (texels)
     light_face: vec4f, // light floor OKLab L, a, b; floor weight
     dark_face: vec4f,  // dark floor OKLab L, a, b; floor weight
-    face_misc: vec4f,  // saturation light, saturation dark, rim light, rim dark
+    face_misc: vec4f,  // chroma kept light, chroma kept dark, rim light, rim dark
     edge: vec4f,       // dark edge light, dark edge dark, edge width (px), contrast border (px)
     optics: vec4f,     // band small (px), band large (px), refraction, edge clarity
     optics2: vec4f,    // dispersion (px), rim width (px), specular, clear dim
@@ -17,7 +17,7 @@ struct Globals {
     blur: vec4f,       // blurred texels per px, probe texels per px, fast interior on (1/0), band lightness reveal
     lens: vec4f,       // index of refraction, bevel profile exponent, thumb lens minify, lens rim lift
     lens2: vec4f,      // thumb lens: rim band (px), edge displacement (share of band), dispersion (px), body lift
-    face_edge: vec4f,  // light glass: band lightness reveal, specular, lightness lift; unused
+    face_edge: vec4f,  // light glass: band lightness reveal, specular, lightness lift; text contrast ratio
     lens3: vec4f,      // thumb lens: end shade (OKLab L share), dark hairline opacity, its width (px); unused
 };
 

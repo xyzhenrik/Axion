@@ -223,8 +223,9 @@ fn plain_tokens(sigma_pt: f32) -> GlassTokens {
     GlassTokens {
         floor_weight_light: [0.0; 3],
         floor_weight_dark: [0.0; 3],
-        backdrop_saturation_light: 1.0,
-        backdrop_saturation_dark: 1.0,
+        colour_transmission: 1.0,
+        dark_low_chroma: 1.0,
+        text_contrast: 1.0,
         blur_sigma: sigma_pt,
         blur_scale: [1.0; 3],
         refraction: 0.0,

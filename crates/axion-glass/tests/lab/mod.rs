@@ -205,6 +205,8 @@ pub enum Backdrop {
     TrackLight,
     /// The same track on the dark window background.
     TrackDark,
+    /// One flat sRGB colour (0xRRGGBB): the colour-transmission scenes.
+    Flat(u32),
 }
 
 pub const ORANGE: [u8; 3] = [0xFF, 0x8D, 0x28];
@@ -379,6 +381,7 @@ impl Backdrop {
                         }
                     }
                     Self::Photo => photo(x * W_PT / (w as f32 / SCALE), y * H_PT / (h as f32 / SCALE)),
+                    Self::Flat(c) => hex(c),
                     Self::Orange => ORANGE.map(|v| f32::from(v) / 255.0),
                     Self::Busy => busy(x, y),
                     Self::DarkLogo => dark_logo(x, y),
@@ -616,6 +619,34 @@ fn menu(case: &mut Case, rect: Rect, alpha: f32) {
     }
 }
 
+/// The backdrops of the `col-*` cases.
+pub const COLOUR_BACKDROPS: [(&str, Backdrop); 9] = [
+    ("red", Backdrop::RedWallpaper),
+    ("orange", Backdrop::Orange),
+    ("blue", Backdrop::Flat(0x1E6BE6)),
+    ("green", Backdrop::Flat(0x2EAA4A)),
+    ("purple", Backdrop::Flat(0x8B4FD0)),
+    ("photo", Backdrop::Photo),
+    ("white", Backdrop::Flat(0xFFFFFF)),
+    ("black", Backdrop::Flat(0x000000)),
+    ("grey", Backdrop::Flat(0x808080)),
+];
+
+/// Two Auto capsules, a popover (large, rounded) and a menu.
+fn colour_scene(case: &mut Case) {
+    for (i, y) in [24.0f32, 80.0].into_iter().enumerate() {
+        let k = case.scene.container(GlassContainer::new(60 + i as u64, 0.0).face(Face::Auto));
+        case.scene.add(GlassShape::capsule(pt(24.0, y, 100.0, 36.0), k));
+        case.ink(k, Glyph::ChevronLeft([50.0, y + 18.0]));
+        case.ink(k, Glyph::ChevronRight([96.0, y + 18.0]));
+    }
+    let k = case.scene.container(GlassContainer::new(62, 0.0));
+    case.scene.add(GlassShape::rounded(pt(24.0, 150.0, 120.0, 130.0), 14.0 * SCALE, k));
+    case.ink(k, Glyph::Row([40.0, 176.0], 70.0));
+    case.ink(k, Glyph::Row([40.0, 204.0], 50.0));
+    menu(case, pt(170.0, 24.0, 280.0, 250.0), 1.0);
+}
+
 /// Apple spring (duration d, bounce b) from 0 to 1, at time t (s): the morph's progress.
 pub fn spring(t: f32, d: f32, b: f32) -> f32 {
     let w = std::f32::consts::TAU / d;
@@ -662,6 +693,19 @@ pub fn cases() -> Vec<Case> {
         c.ink(k, Glyph::ChevronLeft([55.0, 48.0]));
         c.ink(k, Glyph::ChevronRight([95.0, 48.0]));
         all.push(c);
+    }
+
+    // Colour transmission: capsules, a popover and a menu over coloured backdrops, light and dark,
+    // at the slider's 0.5 (and 0 and 1 for the `-a0`/`-a1` variants).
+    for (name, bd) in COLOUR_BACKDROPS {
+        for (ap_name, ap) in [("light", Appearance::Light), ("dark", Appearance::Dark)] {
+            for (suffix, amount) in [("", 0.5f32), ("-a0", 0.0), ("-a1", 1.0)] {
+                let mut c = Case::new(format!("col-{name}-{ap_name}{suffix}"), bd, ap);
+                c.amount = amount;
+                colour_scene(&mut c);
+                all.push(c);
+            }
+        }
     }
 
     // Two drops merging (one container) next to a pair that must not (two containers).

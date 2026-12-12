@@ -51,12 +51,12 @@ pub struct GlassTokens {
     /// dark glass, and on light glass (0: one piece up to the rim, no band).
     pub band_reveal: f32,
     pub band_reveal_light: f32,
-    /// Backdrop saturation before tinting (`glass.backdrop_saturation`).
-    pub backdrop_saturation_light: f32,
-    pub backdrop_saturation_dark: f32,
-    /// Dark glass keeps this share of its chroma at low lightness (any hue there reads as brown;
-    /// neutral rule).
+    /// Share of the backdrop's chroma glass keeps at the slider's middle (OKLCh, hue exact).
+    pub colour_transmission: f32,
+    /// Dark glass keeps this share of its chroma at the lowest lightness.
     pub dark_low_chroma: f32,
+    /// Contrast ratio the glass face keeps against its label colour.
+    pub text_contrast: f32,
     /// Regular blur σ.
     pub blur_sigma: f32,
     /// Blur scale at amount 0 / 0.5 / 1.
@@ -149,9 +149,9 @@ impl Default for GlassTokens {
             large_opacity: 0.4,
             band_reveal: 0.2,
             band_reveal_light: 0.0,
-            backdrop_saturation_light: 0.55,
-            backdrop_saturation_dark: 0.35,
-            dark_low_chroma: 0.4,
+            colour_transmission: 0.65,
+            dark_low_chroma: 0.55,
+            text_contrast: 4.5,
             blur_sigma: 10.0,
             blur_scale: [0.7, 1.0, 1.3],
             clear_blur_sigma: 3.0,
@@ -204,7 +204,8 @@ pub struct FaceParams {
     /// Neutral floor in OKLab.
     pub floor: [f32; 3],
     pub weight: f32,
-    pub saturation: f32,
+    /// Share of the backdrop's chroma kept (colour transmission at this slider position).
+    pub chroma: f32,
     /// Rim lift (OKLab L).
     pub rim: f32,
     /// Outer hairline darkening (0–1).
@@ -226,6 +227,8 @@ pub struct GlassParams {
     pub band_reveal: f32,
     pub band_reveal_light: f32,
     pub dark_low_chroma: f32,
+    /// Contrast ratio the face keeps against its labels.
+    pub text_contrast: f32,
     /// Blur σ in px for regular and clear glass.
     pub blur_sigma: f32,
     pub clear_blur_sigma: f32,
@@ -300,10 +303,13 @@ impl GlassParams {
         let border =
             if access.increase_contrast || access.show_borders { tokens.border_width * scale } else { 0.0 };
         let rad = tokens.key_light_deg.to_radians();
-        let face = |floor: [u8; 3], weights: [f32; 3], saturation: f32, rim: f32, edge: f32| FaceParams {
+        // The slider scales the colour kept: clear glass lets more through, tinted less.
+        let tr = tokens.colour_transmission.clamp(0.0, 1.0);
+        let chroma = amount_curve([1.0 - 0.4 * (1.0 - tr), tr, 0.75 * tr], t);
+        let face = |floor: [u8; 3], weights: [f32; 3], rim: f32, edge: f32| FaceParams {
             floor: oklab_srgb(rgb_u8(floor)),
             weight: amount_curve(weights, t),
-            saturation,
+            chroma,
             rim,
             dark_edge: edge,
         };
@@ -318,22 +324,16 @@ impl GlassParams {
             light: face(
                 tokens.floor_light,
                 tokens.floor_weight_light,
-                tokens.backdrop_saturation_light,
                 tokens.rim_light,
                 tokens.dark_edge_light,
             ),
-            dark: face(
-                tokens.floor_dark,
-                tokens.floor_weight_dark,
-                tokens.backdrop_saturation_dark,
-                tokens.rim_dark,
-                tokens.dark_edge_dark,
-            ),
+            dark: face(tokens.floor_dark, tokens.floor_weight_dark, tokens.rim_dark, tokens.dark_edge_dark),
             large_opacity: tokens.large_opacity,
             lift_light: tokens.lift_light,
             band_reveal: if reduce { 0.0 } else { tokens.band_reveal },
             band_reveal_light: if reduce { 0.0 } else { tokens.band_reveal_light },
             dark_low_chroma: tokens.dark_low_chroma,
+            text_contrast: tokens.text_contrast,
             blur_sigma: tokens.blur_sigma * scale * blur_gain,
             clear_blur_sigma: tokens.clear_blur_sigma * scale * if reduce { blur_gain } else { 1.0 },
             clear_dim: tokens.clear_dim,

@@ -5,7 +5,7 @@ mod lab;
 
 use axion_glass::{
     Appearance, Dirty, Face, Glass, GlassContainer, GlassScene, GlassShape, LevelId, Rect, ShadowTokens,
-    Style, Target, chroma_u8,
+    Style, Target, oklab, srgb_to_linear,
 };
 use lab::{Backdrop, Case, Gpu, Picture, SCALE};
 
@@ -26,18 +26,38 @@ fn inside(px: f32, py: f32, r: Rect, radius: f32, inset: f32) -> bool {
     d < -inset
 }
 
-/// Largest OKLCh chroma over the pixels well inside `shape`.
-fn max_chroma(pic: &Picture, shape: &GlassShape) -> f32 {
+/// Mean OKLab (L, a, b) over the pixels well inside `shape`.
+fn mean_lab(pic: &Picture, shape: &GlassShape) -> [f32; 3] {
     let (r, radius) = (shape.outline(), shape.radius());
-    let mut worst = 0.0f32;
+    let (mut sum, mut n) = ([0.0f32; 3], 0.0f32);
     for y in r.y as u32..(r.bottom() as u32).min(pic.height) {
         for x in r.x as u32..(r.right() as u32).min(pic.width) {
-            if inside(x as f32 + 0.5, y as f32 + 0.5, r, radius, 1.5) {
-                worst = worst.max(chroma_u8(pic.pixel(x, y)));
+            if inside(x as f32 + 0.5, y as f32 + 0.5, r, radius, 12.0) {
+                let lab = oklab(pic.pixel(x, y).map(|c| srgb_to_linear(f32::from(c) / 255.0)));
+                (0..3).for_each(|i| sum[i] += lab[i]);
+                n += 1.0;
             }
         }
     }
-    worst
+    sum.map(|v| v / n.max(1.0))
+}
+
+fn chroma_hue(lab: [f32; 3]) -> (f32, f32) {
+    (lab[1].hypot(lab[2]), lab[2].atan2(lab[1]).to_degrees())
+}
+
+/// Smallest angle between two hues (degrees).
+fn hue_gap(a: f32, b: f32) -> f32 {
+    let d = (a - b).rem_euclid(360.0);
+    d.min(360.0 - d)
+}
+
+fn colour_case(name: &str, appearance: Appearance) -> Case {
+    let ap = if appearance == Appearance::Dark { "dark" } else { "light" };
+    let name = format!("col-{name}-{ap}");
+    let mut case = lab::cases().into_iter().find(|c| c.name == name).expect("lab case");
+    case.ink.clear();
+    case
 }
 
 fn orange_case(appearance: Appearance) -> Case {
@@ -47,33 +67,82 @@ fn orange_case(appearance: Appearance) -> Case {
     case
 }
 
-/// Plan WP-A3: glass over pure #FF8D28 stays neutral. Dark-faced glass: OKLCh C <= 0.03.
-/// Light-faced glass lets a little more of the colour behind it through (user feedback
-/// 2026-12-12: over a red wallpaper it must read red-tinted, not white), so its limit is
-/// relaxed from 0.04 to 0.06: still a pale tint, never brown (the dark face keeps 0.03). The
-/// face is the one the glass shows (a small Auto capsule over orange flips light in Dark mode).
+/// Colour transmission (user feedback 2026-12-12: glass must let colours through, not turn them
+/// grey). Over a flat colour (the blurred backdrop is that colour), at the default amount, every
+/// glass shape (menu, popover, capsules; the face is the one the glass shows) keeps 35 to 80
+/// percent of the backdrop's OKLCh chroma, within 6 degrees of its hue.
 #[test]
-fn neutral_over_orange() {
+fn colour_passes_through_glass() {
     let Some(gpu) = gpu() else { return };
     let mut glass = Glass::new();
     for appearance in [Appearance::Dark, Appearance::Light] {
-        let case = orange_case(appearance);
-        let pic = lab::render(&gpu, &mut glass, &case, Style::Liquid).expect("render");
-        assert!(chroma_u8(pic.pixel(2, 2)) > 0.15, "the backdrop itself is orange");
-        for shape in &case.scene.shapes {
-            let container = &case.scene.containers[shape.container];
-            let light = match container.face {
-                Face::Auto => glass.renderer().and_then(|r| r.flip(container.id)).unwrap_or(true),
-                Face::Fixed(f) => f > 0.5,
-                Face::Appearance => appearance == Appearance::Light,
-            };
-            let limit = if light { 0.06 } else { 0.03 };
-            let c = max_chroma(&pic, shape);
-            eprintln!(
-                "{appearance:?} {:?} (light face {light}): max chroma {c:.4} (limit {limit})",
-                shape.kind
-            );
-            assert!(c <= limit, "{appearance:?} glass over orange is not neutral: C = {c:.4} > {limit}");
+        for name in ["orange", "blue", "green", "purple"] {
+            let case = colour_case(name, appearance);
+            let pic = lab::render(&gpu, &mut glass, &case, Style::Liquid).expect("render");
+            let back_lab = oklab(pic.pixel(2, 2).map(|c| srgb_to_linear(f32::from(c) / 255.0)));
+            let (back_c, back_h) = chroma_hue(back_lab);
+            assert!(back_c > 0.1, "{name}: the backdrop itself is coloured");
+            for shape in &case.scene.shapes {
+                let lab = mean_lab(&pic, shape);
+                let (c, h) = chroma_hue(lab);
+                let share = c / back_c;
+                eprintln!(
+                    "{appearance:?} {name} {:?}: chroma {c:.3} ({:.0} % of {back_c:.3}), hue {h:.1} vs {back_h:.1}, L {:.2} vs {:.2}",
+                    shape.kind,
+                    share * 100.0,
+                    lab[0],
+                    back_lab[0]
+                );
+                assert!(
+                    (0.35..=0.80).contains(&share),
+                    "{appearance:?} glass over {name} keeps {:.0} % of the chroma",
+                    share * 100.0
+                );
+                assert!(
+                    hue_gap(h, back_h) <= 6.0,
+                    "{appearance:?} glass over {name}: hue {h:.1} vs {back_h:.1}"
+                );
+            }
+        }
+    }
+}
+
+/// No brown cast: dark glass over orange keeps the backdrop's hue (within 6 degrees) and is
+/// darker than it: the lightness moves, the colour is not blended toward black in sRGB.
+#[test]
+fn dark_glass_over_orange_is_not_brown() {
+    let Some(gpu) = gpu() else { return };
+    let mut glass = Glass::new();
+    let case = colour_case("orange", Appearance::Dark);
+    let pic = lab::render(&gpu, &mut glass, &case, Style::Liquid).expect("render");
+    let back_lab = oklab(pic.pixel(2, 2).map(|c| srgb_to_linear(f32::from(c) / 255.0)));
+    let (_, back_h) = chroma_hue(back_lab);
+    for shape in &case.scene.shapes {
+        let container = &case.scene.containers[shape.container];
+        if container.face == Face::Auto {
+            continue; // small glass over a bright colour flips to the light face
+        }
+        let lab = mean_lab(&pic, shape);
+        let (c, h) = chroma_hue(lab);
+        assert!(lab[0] < back_lab[0] - 0.1, "dark glass is darker: L {:.2} vs {:.2}", lab[0], back_lab[0]);
+        assert!(hue_gap(h, back_h) <= 6.0, "hue {h:.1} vs the backdrop's {back_h:.1}");
+        assert!(c > 0.03, "the colour is still there: C = {c:.3}");
+    }
+}
+
+/// A neutral backdrop (white, black, grey) gives neutral glass: OKLCh chroma < 0.01.
+#[test]
+fn neutral_backdrop_gives_neutral_glass() {
+    let Some(gpu) = gpu() else { return };
+    let mut glass = Glass::new();
+    for appearance in [Appearance::Dark, Appearance::Light] {
+        for name in ["white", "black", "grey"] {
+            let case = colour_case(name, appearance);
+            let pic = lab::render(&gpu, &mut glass, &case, Style::Liquid).expect("render");
+            for shape in &case.scene.shapes {
+                let (c, _) = chroma_hue(mean_lab(&pic, shape));
+                assert!(c < 0.01, "{appearance:?} glass over {name} is tinted: C = {c:.4}");
+            }
         }
     }
 }
