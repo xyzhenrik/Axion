@@ -1417,7 +1417,9 @@ mod tests {
         let window = WindowView {
             size: Vec2::new(width, 700.0),
             fullscreen: false,
-            button_colors: axion_kit::controls::window_buttons::WindowButtonColors::from_config(&config.window),
+            button_colors: axion_kit::controls::window_buttons::WindowButtonColors::from_config(
+                &config.window,
+            ),
         };
         let tabs = tab_bar::State::default();
         let info = FrameInfo { viewport: [width + 400.0, 700.0], scale: 1.0, time: 0.0 };
@@ -1429,7 +1431,8 @@ mod tests {
     }
 
     fn rect_at(ui: &Ui<ScreenMsg>, path: &str) -> Option<axion_kit::Rect> {
-        ui.rect_of(Ui::<ScreenMsg>::key_for(path)).filter(|_| ui.key_path(Ui::<ScreenMsg>::key_for(path)).is_some())
+        ui.rect_of(Ui::<ScreenMsg>::key_for(path))
+            .filter(|_| ui.key_path(Ui::<ScreenMsg>::key_for(path)).is_some())
     }
 
     /// The toolbar's top-level items (path, rect) that take room, left to right.
@@ -1525,7 +1528,11 @@ mod tests {
                 let field = rect_at(&ui, ADDRESS).expect("field");
                 let shields = rect_at(&ui, "toolbar/content/shields").expect("shields");
                 let gap = Config::default().layout.capsule_gap;
-                assert_eq!(field.x - (shields.x + shields.w), gap, "Shields directly left ({groups}, {width})");
+                assert_eq!(
+                    field.x - (shields.x + shields.w),
+                    gap,
+                    "Shields directly left ({groups}, {width})"
+                );
                 if width >= 1200.0 {
                     assert!(
                         (field.x + field.w / 2.0 - width / 2.0).abs() < 0.5,
