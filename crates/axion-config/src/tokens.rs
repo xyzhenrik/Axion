@@ -208,14 +208,17 @@ pub struct FadeToken {
 tokens! {
     /// When tooltips appear.
     TooltipTiming {
-        /// Wait before the first tooltip.
-        delay: f32 = 0.8,
-        /// Wait while moving on to a neighbouring item.
+        /// Wait before a tooltip, for every tooltip (buttons, tabs, the sidebar, page elements):
+        /// the pointer must rest this long (seconds). Page tooltips never skip it.
+        delay: f32 = 0.6,
+        /// Wait while moving on to a neighbouring toolbar button (not for page tooltips).
         repeat_delay: f32 = 0.0,
         /// After a tooltip hid, the next one counts as "moving between items" (`repeat_delay`)
         /// for this many seconds.
         warm_window: f32 = 0.5,
         fade: f32 = 0.12,
+        /// A page tooltip restarts its wait when the pointer moves further than this (pt).
+        page_move_slop: f32 = 4.0,
     }
 }
 
@@ -945,37 +948,52 @@ tokens! {
 }
 
 tokens! {
+    /// The round glass buttons over a picture (the fullscreen player, the playlist page, Picture
+    /// in Picture's base size): about 12 % smaller than the Settings close button (34 pt).
+    OverlayButton {
+        /// Close, Picture in Picture, volume, the small buttons above the timeline.
+        size: f32 = 30.0,
+        /// The glyph's share of the circle.
+        glyph_share: f32 = 0.46,
+        /// The middle row of the player: skip back and forward, and play/pause (bigger).
+        skip: f32 = 44.0,
+        play: f32 = 64.0,
+    }
+}
+
+tokens! {
     /// Axion's own media controls over video (the fullscreen player, Picture in Picture, the
-    /// Playlist's player): clear glass circles and capsules, QuickTime-like. Sizes are those of
-    /// the fullscreen player; Picture in Picture scales them with its window.
+    /// Playlist's player): glass circles that follow the appearance (dark or light) over the
+    /// picture, a thin timeline without glass. Picture in Picture scales the sizes with its window.
     MediaControls {
         /// Between the controls and the picture's edges.
         margin: f32 = 18.0,
-        /// The circles in the top corners (close, Picture in Picture, Playlist).
-        corner: f32 = 38.0,
-        /// The circles above the timeline (captions, speed, quality, audio).
-        small: f32 = 32.0,
-        /// Skip back and forward, and play/pause, in the middle.
-        skip: f32 = 56.0,
-        play: f32 = 82.0,
-        centre_gap: f32 = 46.0,
         /// Between neighbouring circles (they never flow into each other).
         gap: f32 = 16.0,
-        /// The glyph's share of its circle.
-        glyph_share: f32 = 0.5,
+        /// The middle row: the gap between skip and play/pause.
+        centre_gap: f32 = 36.0,
         /// The skip buttons' glyph (a ring with the seconds inside) as a share of its circle,
         /// and the width the seconds may take as a share of that glyph (the ring's opening).
         badge_glyph_share: f32 = 0.64,
         badge_share: f32 = 0.42,
-        /// The volume capsule at the top right, and its track's thickness.
-        volume_width: f32 = 184.0,
+        /// The volume's slider pill (it pops out beside the speaker button, to its left): its
+        /// width, the gap to the button, how long it stays after the pointer left (s), and the
+        /// track's thickness.
+        volume_pill_width: f32 = 132.0,
+        volume_pill_gap: f32 = 8.0,
+        volume_grace: f32 = 0.25,
         volume_track: f32 = 4.0,
         /// A media slider's track thickness unless the caller sets one.
         slider_track: f32 = 10.0,
-        /// The timeline capsule along the bottom: height, side padding, gap between its parts.
-        bar_height: f32 = 40.0,
-        bar_padding: f32 = 16.0,
-        bar_gap: f32 = 10.0,
+        /// The timeline along the bottom (a thin line on the video, no glass): row height, side
+        /// padding, gap between its parts, the dot that shows while hovered or dragged.
+        bar_height: f32 = 30.0,
+        bar_padding: f32 = 18.0,
+        bar_gap: f32 = 12.0,
+        bar_knob: f32 = 12.0,
+        /// The soft dark gradient behind the timeline: height (pt) and the black at its foot.
+        shade_height: f32 = 120.0,
+        shade_opacity: f32 = 0.6,
         /// The heading capsule ("Title - Channel - Site"): side padding, and the least width
         /// worth showing.
         heading_padding: f32 = 16.0,
@@ -1054,7 +1072,7 @@ tokens! {
         /// The player's flat round buttons (diameters): small (shuffle, repeat, sleep, the
         /// corner buttons), medium (previous, next) and play/pause; the glyph's share of the
         /// circle, and the gap between transport buttons.
-        small_button: f32 = 32.0,
+        small_button: f32 = 30.0,
         button: f32 = 40.0,
         play_button: f32 = 52.0,
         glyph_share: f32 = 0.5,
@@ -1593,6 +1611,7 @@ tokens! {
         list: List = List::default(),
         downloads: DownloadList = DownloadList::default(),
         dialogs: Dialogs = Dialogs::default(),
+        overlay_button: OverlayButton = OverlayButton::default(),
         media: MediaControls = MediaControls::default(),
         playlist: PlaylistPage = PlaylistPage::default(),
         scroll: Scroll = Scroll::default(),

@@ -59,6 +59,8 @@ const MOVED_TO_ACCESSIBILITY: &[&str] = &["reduce_transparency", "reduce_motion"
 
 /// Single keys that no longer exist, as `(section, key)`.
 const REMOVED_KEYS: &[(&str, &str)] = &[
+    // Every tooltip waits `motion.tooltip.delay`.
+    ("ui", "tooltip_delay_ms"),
     // Replaced by `glass.colour_transmission` (colour passes through glass instead of grey).
     ("glass", "backdrop_saturation_light"),
     ("glass", "backdrop_saturation_dark"),
