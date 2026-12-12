@@ -1,9 +1,13 @@
 //! Settings › Languages & Fonts: the languages sites are asked for (`Accept-Language`), the
 //! spell checker (dictionaries, custom words) and, in `fonts.rs`, the fonts of web pages.
 
-#![allow(dead_code)] // Logic of a pane E6b–d rebuild on the kit: unused until they do.
-
 use axion_config::Languages;
+use axion_i18n::{tr, tr_mark};
+use axion_kit::Ui;
+
+use super::advanced::LANGUAGES_PAGE;
+use super::schema::{Ctx, Section, bind, custom, section, switch};
+use super::{Msg, Outcome, PrefsRequest};
 
 /// Languages the page offers (tag, name in that language).
 pub const LANGUAGES: [(&str, &str); 28] = [
@@ -170,6 +174,172 @@ pub fn language_label(tag: &str) -> String {
         .iter()
         .find(|(t, _)| t.eq_ignore_ascii_case(tag))
         .map_or_else(|| tag.to_owned(), |(t, name)| format!("{name}  ·  {t}"))
+}
+
+// ---------------------------------------------------------------------------------------------
+// The page
+
+/// The sections of Advanced › Languages.
+pub fn sections() -> Vec<Section> {
+    vec![
+        section(
+            "preferred",
+            tr_mark("Preferred Languages"),
+            vec![custom("preferences.languages.accept", "", preferred).words("accept language sprache")],
+        )
+        .note(tr_mark(
+            "Sites show their content in the first of these they have. Empty: the language of Axion.",
+        ))
+        .page(LANGUAGES_PAGE),
+        section(
+            "spelling",
+            "",
+            vec![
+                switch(tr_mark("Check spelling"), bind!(preferences.languages.spellcheck))
+                    .words("spellcheck rechtschreibung"),
+                custom("preferences.languages.spellcheck_languages", "", dictionaries)
+                    .when(|c, _| c.preferences.languages.spellcheck)
+                    .words("dictionary wörterbuch"),
+            ],
+        )
+        .note(tr_mark("Without dictionaries of their own, the preferred languages' are used."))
+        .page(LANGUAGES_PAGE),
+        section(
+            "words",
+            tr_mark("Words Added to the Dictionary"),
+            vec![custom("preferences.languages.custom_words", "", words).words("custom words dictionary")],
+        )
+        .page(LANGUAGES_PAGE),
+    ]
+}
+
+/// The drafts of the page.
+const LANGUAGE_PICK: &str = "languages-pick";
+const DICTIONARY_PICK: &str = "dictionaries-pick";
+const WORD_DRAFT: &str = "languages-word";
+
+/// A list of entries with Move Up (`reorder`) and Remove; returns whether it changed.
+fn entry_rows(
+    ui: &mut Ui<Msg>,
+    key: &'static str,
+    list: &mut Vec<String>,
+    reorder: bool,
+    label: fn(&str) -> String,
+) -> bool {
+    let (mut up, mut remove) = (None, None);
+    for (i, entry) in list.iter().enumerate() {
+        ui.form_row((key, i), &label(entry), |ui| {
+            if reorder && i > 0 && ui.button("up").label(tr("Move Up")).clicked() {
+                up = Some(i);
+            }
+            if ui.button("remove").label(tr("Remove")).clicked() {
+                remove = Some(i);
+            }
+        });
+    }
+    if let Some(i) = up {
+        move_up(list, i);
+    }
+    if let Some(i) = remove {
+        list.remove(i);
+    }
+    up.is_some() || remove.is_some()
+}
+
+/// A row with a popup of `options` (by index, kept in the draft `pick`) and Add; returns the
+/// option added.
+fn add_row(
+    ui: &mut Ui<Msg>,
+    ctx: &mut Ctx<'_>,
+    pick: &'static str,
+    title: &str,
+    options: &[&str],
+) -> Option<usize> {
+    let mut i: usize = ctx.drafts.get(pick).and_then(|v| v.parse().ok()).unwrap_or(0);
+    let mut add = false;
+    ui.form_row("add", title, |ui| {
+        ui.popup("popup", &mut i, options);
+        add = ui.button("add").label(tr("Add")).clicked();
+    });
+    ctx.drafts.insert(pick, i.to_string());
+    add.then_some(i)
+}
+
+fn preferred(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let langs = &mut ctx.config.preferences.languages;
+    if langs.accept.is_empty() {
+        ui.form_row("none", tr("Language of Axion"), |_| {});
+    }
+    let mut changed = entry_rows(ui, "language", &mut langs.accept, true, language_label);
+    let max = langs.max_languages as usize;
+    if langs.accept.len() < max {
+        let names: Vec<&str> = LANGUAGES.iter().map(|(_, name)| *name).collect();
+        if let Some(i) = add_row(ui, ctx, LANGUAGE_PICK, tr("Add a language"), &names) {
+            let langs = &mut ctx.config.preferences.languages;
+            changed |= add_language(&mut langs.accept, LANGUAGES[i].0, max);
+        }
+    }
+    if changed {
+        ui.mark_changed();
+    }
+}
+
+fn dictionary_label(name: &str) -> String {
+    DICTIONARIES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map_or_else(|| name.to_owned(), |(_, label)| (*label).to_owned())
+}
+
+fn dictionaries(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let langs = &mut ctx.config.preferences.languages;
+    let mut changed = entry_rows(ui, "dictionary", &mut langs.spellcheck_languages, false, dictionary_label);
+    let max = langs.max_languages as usize;
+    if langs.spellcheck_languages.len() < max {
+        let names: Vec<&str> = DICTIONARIES.iter().map(|(_, name)| *name).collect();
+        if let Some(i) = add_row(ui, ctx, DICTIONARY_PICK, tr("Add a dictionary"), &names) {
+            let list = &mut ctx.config.preferences.languages.spellcheck_languages;
+            let name = DICTIONARIES[i].0;
+            if !list.iter().any(|n| n == name) && list.len() < max {
+                list.push(name.to_owned());
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        ui.mark_changed();
+    }
+}
+
+fn words(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let langs = &mut ctx.config.preferences.languages;
+    if langs.custom_words.is_empty() {
+        ui.form_row("none", tr("No words"), |_| {});
+    }
+    if entry_rows(ui, "word", &mut langs.custom_words, false, str::to_owned) {
+        ui.mark_changed();
+    }
+    if langs.custom_words.len() >= langs.max_custom_words as usize {
+        return;
+    }
+    let field_width = ui.theme().theme.controls.settings.field_width;
+    let draft = ctx.drafts.entry(WORD_DRAFT).or_default();
+    let mut add = false;
+    ui.form_row("add", tr("Add a word"), |ui| {
+        ui.text_field("field", draft).width(field_width).on_submit(Msg::Submit(WORD_DRAFT));
+        add = ui.button("add").label(tr("Add")).clicked();
+    });
+    if (add || ctx.submitted == Some(WORD_DRAFT)) && valid_word(draft.trim()) {
+        let word = draft.trim().to_owned();
+        ctx.drafts.remove(WORD_DRAFT);
+        let list = &mut ctx.config.preferences.languages.custom_words;
+        if !list.contains(&word) {
+            list.push(word.clone());
+            ui.mark_changed();
+            // The running spell checker learns it at once.
+            ui.send(Msg::Run(Outcome::Prefs(PrefsRequest::AddWord(word))));
+        }
+    }
 }
 
 #[cfg(test)]

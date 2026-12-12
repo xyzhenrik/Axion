@@ -1589,7 +1589,6 @@
 "Integrated saves power, Dedicated is the fastest. Automatic prefers the dedicated card." = "Integriert spart Strom, Dediziert ist am schnellsten. Automatisch bevorzugt die dedizierte Karte."
 "Memory Saver and Energy Saver." = "Speichersparmodus und Energiesparmodus."
 "Network & VPN" = "Netzwerk & VPN"
-"Network, performance, hardware and the config file." = "Netzwerk, Leistung, Hardware und die Konfigurationsdatei."
 "Off: pages, video and canvas are drawn in software." = "Aus: Seiten, Videos und Canvas werden in Software gezeichnet."
 "Page frames" = "Seitenbilder"
 "Performance" = "Leistung"
@@ -1855,3 +1854,34 @@
 # crates/axion-app/src/settings/performance.rs
 "Pauses and unloads tabs you are not using." = "Pausiert und entlädt Tabs, die du nicht verwendest."
 "Tabs Settings…" = "Tab-Einstellungen …"
+
+# crates/axion-app/src/settings/advanced.rs
+"Languages" = "Sprachen"
+"Network, languages, fonts, performance, hardware and the config file." = "Netzwerk, Sprachen, Schriften, Leistung, Hardware und die Konfigurationsdatei."
+"The fonts and text sizes of web pages." = "Die Schriften und Textgrößen von Webseiten."
+"The languages sites show, and spelling." = "Die Sprachen, in denen Websites erscheinen, und die Rechtschreibung."
+
+# crates/axion-app/src/settings/fonts.rs
+"Fixed-width font" = "Schrift mit fester Breite"
+"Fixed-width text size" = "Textgröße mit fester Breite"
+"Fonts of Web Pages" = "Schriften von Webseiten"
+"For pages that don't name theirs, such as windows-1252." = "Für Seiten, die ihre nicht angeben, etwa windows-1252."
+"Minimum text size" = "Minimale Textgröße"
+"Sans-serif font" = "Serifenlose Schrift"
+"Serif font" = "Serifenschrift"
+"Standard font" = "Standardschrift"
+"Text encoding" = "Textkodierung"
+"Type a font's name as the system knows it. Empty: Chromium's choice." = "Gib den Namen einer Schrift so ein, wie das System sie kennt. Leer: Auswahl von Chromium."
+
+# crates/axion-app/src/settings/languages.rs
+"Add a dictionary" = "Wörterbuch hinzufügen"
+"Add a language" = "Sprache hinzufügen"
+"Add a word" = "Wort hinzufügen"
+"Check spelling" = "Rechtschreibung prüfen"
+"Language of Axion" = "Sprache von Axion"
+"Move Up" = "Nach oben"
+"No words" = "Keine Wörter"
+"Preferred Languages" = "Bevorzugte Sprachen"
+"Sites show their content in the first of these they have. Empty: the language of Axion." = "Websites zeigen ihre Inhalte in der ersten dieser Sprachen, die sie haben. Leer: die Sprache von Axion."
+"Without dictionaries of their own, the preferred languages' are used." = "Ohne eigene Wörterbücher werden die der bevorzugten Sprachen verwendet."
+"Words Added to the Dictionary" = "Zum Wörterbuch hinzugefügte Wörter"

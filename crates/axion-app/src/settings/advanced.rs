@@ -1,7 +1,7 @@
 //! Settings › Advanced (docs/macos plan §6.2): sub-pages for Network & VPN (`network.rs`),
-//! Performance (`performance.rs`: Memory Saver, Energy Saver), Hardware (graphics card cards,
-//! hardware acceleration, what the GPU session uses), Developer, and the keys that are only in
-//! `config.toml`.
+//! Languages (`languages.rs`), Fonts (`fonts.rs`), Performance (`performance.rs`: Energy
+//! Saver, the way to Memory Saver), Hardware (graphics card cards, hardware acceleration, what
+//! the GPU session uses), Developer, and the keys that are only in `config.toml`.
 
 use axion_config::GpuChoice;
 use axion_i18n::{tr, tr_fmt, tr_mark};
@@ -16,6 +16,8 @@ use super::{Msg, Outcome};
 
 /// The sub-pages' keys (`--open=settings:advanced/network`).
 pub const NETWORK: &str = "network";
+pub const LANGUAGES_PAGE: &str = "languages";
+pub const FONTS: &str = "fonts";
 pub const PERFORMANCE: &str = "performance";
 pub const HARDWARE: &str = "hardware";
 pub const DEVELOPER: &str = "developer";
@@ -23,6 +25,8 @@ pub const CONFIG: &str = "config-file";
 
 pub fn pane() -> Pane {
     let mut sections = super::network::sections();
+    sections.extend(super::languages::sections());
+    sections.extend(super::fonts::sections());
     sections.extend(super::performance::sections());
     sections.extend([
         section(
@@ -77,7 +81,7 @@ pub fn pane() -> Pane {
         tr_mark("Advanced"),
         Icon::Settings,
         Hue::Graphite,
-        tr_mark("Network, performance, hardware and the config file."),
+        tr_mark("Network, languages, fonts, performance, hardware and the config file."),
         sections,
     )
     .pages(vec![
@@ -87,6 +91,20 @@ pub fn pane() -> Pane {
             Icon::Network,
             Hue::Blue,
             tr_mark("Proxies, WireGuard and Tor, routes per site, and Secure DNS."),
+        ),
+        page(
+            LANGUAGES_PAGE,
+            tr_mark("Languages"),
+            Icon::Translate,
+            Hue::Teal,
+            tr_mark("The languages sites show, and spelling."),
+        ),
+        page(
+            FONTS,
+            tr_mark("Fonts"),
+            Icon::TextSize,
+            Hue::Purple,
+            tr_mark("The fonts and text sizes of web pages."),
         ),
         page(
             PERFORMANCE,
@@ -215,6 +233,8 @@ mod tests {
         for (query, key, page) in [
             ("graphics card", "hardware.gpu", HARDWARE),
             ("developer tools", "devtools.enabled", DEVELOPER),
+            ("check spelling", "preferences.languages.spellcheck", LANGUAGES_PAGE),
+            ("text size", "preferences.fonts.size", FONTS),
             ("memory saver", "memory-saver-link", PERFORMANCE),
             ("energy saver", "preferences.performance.energy_saver", PERFORMANCE),
             ("kill switch", "network.kill_switch", NETWORK),
