@@ -6181,6 +6181,10 @@ impl Browser {
                 self.refresh_settings();
             }
             HomeAction::Refresh if !private => self.update_home(),
+            HomeAction::BookmarksChanged if !private => {
+                self.bookmarks_changed = true;
+                self.update_home();
+            }
             HomeAction::OpenSettings if !private => {
                 self.settings.set_category(Category::General);
                 if self.settings.is_open() {
@@ -6189,7 +6193,10 @@ impl Browser {
                     self.run(Action::OpenSettings);
                 }
             }
-            HomeAction::ConfigChanged | HomeAction::Refresh | HomeAction::OpenSettings => {}
+            HomeAction::ConfigChanged
+            | HomeAction::Refresh
+            | HomeAction::BookmarksChanged
+            | HomeAction::OpenSettings => {}
         }
     }
 

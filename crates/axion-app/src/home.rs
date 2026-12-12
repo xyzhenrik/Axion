@@ -211,6 +211,8 @@ pub enum HomeAction {
     ConfigChanged,
     /// Top sites or the backgrounds changed: open start pages should refresh.
     Refresh,
+    /// A bookmark was edited or removed: refresh, and the bookmarks bar and lists reload.
+    BookmarksChanged,
     /// Open Settings › General.
     OpenSettings,
 }
@@ -534,7 +536,12 @@ impl HomePage {
             live: config.home.live_wallpapers,
             error: self.add_error.as_deref().unwrap_or_default(),
         };
+        let bookmarks = store
+            .filter(|_| !private && config.home.show_bookmarks)
+            .map(|store| bookmark_tiles(store, config.home.bookmark_count))
+            .unwrap_or_default();
         StartModel::with_sites(config, sites, blocked, account_name, private, &facts)
+            .with_bookmarks(bookmarks)
     }
 
     /// Bumped when site icons arrive or the icon tone changes: tiles ask for their icons again.
@@ -591,6 +598,7 @@ impl HomePage {
                 Widget::Greeting => home.show_greeting = on,
                 Widget::Search => home.show_search = on,
                 Widget::TopSites => home.show_top_sites = on,
+                Widget::Bookmarks => home.show_bookmarks = on,
                 Widget::Stats => home.show_stats = on,
                 Widget::LiveWallpapers => home.live_wallpapers = on,
             },
@@ -638,6 +646,15 @@ impl HomePage {
                 self.stale = true;
                 return HomeAction::Refresh;
             }
+            HomeCommand::Bookmark(edit) => {
+                let Some(store) = store else { return HomeAction::Nothing };
+                let search_url = config.general.search_url.clone();
+                if let Err(e) = edit_bookmark(store, &edit, &search_url) {
+                    tracing::warn!("changing the bookmark failed: {e}");
+                }
+                self.stale = true;
+                return HomeAction::BookmarksChanged;
+            }
             HomeCommand::OpenSettings => return HomeAction::OpenSettings,
         }
         HomeAction::ConfigChanged
@@ -651,6 +668,7 @@ pub enum Widget {
     Greeting,
     Search,
     TopSites,
+    Bookmarks,
     Stats,
     LiveWallpapers,
 }
@@ -677,9 +695,24 @@ pub enum SiteEdit {
     Restore,
 }
 
+/// A change of a bookmark tile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BookmarkEdit {
+    Remove {
+        url: String,
+    },
+    /// `old` is the bookmark's address before the edit.
+    Edit {
+        old: String,
+        url: String,
+        title: String,
+    },
+}
+
 /// What the start page (either front end) asks of the browser.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HomeCommand {
+    Bookmark(BookmarkEdit),
     Go(String),
     /// Index into `SEARCH_ENGINES`.
     Engine(usize),
@@ -854,6 +887,29 @@ fn edit_top_sites(store: &Store, edit: &SiteEdit, search_url: &str) -> axion_sto
     Ok(())
 }
 
+fn edit_bookmark(store: &Store, edit: &BookmarkEdit, search_url: &str) -> axion_store::Result<()> {
+    match edit {
+        BookmarkEdit::Remove { url } => {
+            if let Some(id) = store.bookmark_for(url)? {
+                store.remove_bookmark(id)?;
+            }
+        }
+        BookmarkEdit::Edit { old, url, title } => {
+            let Some(url) =
+                resolve_input(url, search_url).filter(|u| is_address(url) && site_host(u).is_some())
+            else {
+                return Ok(());
+            };
+            let Some(current) = store.bookmarks()?.into_iter().find(|b| b.url == *old) else {
+                return Ok(());
+            };
+            let title = if title.is_empty() { url.clone() } else { title.clone() };
+            store.update_bookmark(current.id, &title, &url, &current.folder_path)?;
+        }
+    }
+    Ok(())
+}
+
 /// One tile of the top sites.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Site {
@@ -888,6 +944,29 @@ pub fn top_sites(store: &Store, limit: usize, window_days: u32, now: i64) -> (Ve
     }
     sites.truncate(limit);
     (sites, hidden)
+}
+
+/// The most bookmarks the start page shows (`home.bookmark_count` is clamped to it).
+pub const BOOKMARKS_MAX: u32 = 10;
+
+/// The start page's bookmark tiles: the most visited bookmarks, filled up with the most recently
+/// added (see [`Store::top_bookmarks`]), `count` at most (1-[`BOOKMARKS_MAX`]).
+pub fn bookmark_tiles(store: &Store, count: u32) -> Vec<Site> {
+    let limit = count.clamp(1, BOOKMARKS_MAX) as usize;
+    store
+        .top_bookmarks(limit)
+        .unwrap_or_else(|e| {
+            tracing::warn!("reading the bookmarks failed: {e}");
+            Vec::new()
+        })
+        .into_iter()
+        .map(|b| Site {
+            host: crate::url::display_host(&b.url),
+            title: if b.title == b.url { String::new() } else { b.title },
+            url: b.url,
+            pinned: false,
+        })
+        .collect()
 }
 
 /// Whether the locale's clock shows 12 hours (en_US and a few others).
@@ -1084,6 +1163,56 @@ mod tests {
         page.handle(&msg(json!({"type": "restoreSites"})), &mut config, Some(&store));
         assert_eq!(top_sites(&store, 10, 90, now).0.len(), 3);
         assert_eq!(top_sites(&store, 1, 90, now).0.len(), 1);
+    }
+
+    #[test]
+    fn bookmark_tiles_follow_the_count_and_fall_back_to_recent() {
+        let store = Store::in_memory().expect("store");
+        assert!(bookmark_tiles(&store, 5).is_empty(), "no bookmarks, no tiles");
+        for i in 0..8 {
+            store.add_bookmark(&format!("https://m{i}.example/"), &format!("M{i}"), 100 + i).expect("add");
+        }
+        store.add_bookmark("https://plain.example/", "https://plain.example/", 1).expect("add");
+        for _ in 0..4 {
+            store.record_visit("https://m2.example/", "M2", 200).expect("visit");
+        }
+        store.record_visit("https://m0.example/", "M0", 200).expect("visit");
+        let tiles = bookmark_tiles(&store, 5);
+        let urls: Vec<&str> = tiles.iter().map(|s| s.url.as_str()).collect();
+        // Visited first (most visits first), then the newest.
+        assert_eq!(
+            urls,
+            [
+                "https://m2.example/",
+                "https://m0.example/",
+                "https://m7.example/",
+                "https://m6.example/",
+                "https://m5.example/"
+            ]
+        );
+        assert_eq!(tiles[0].host, "m2.example");
+        assert!(tiles.iter().all(|s| !s.pinned));
+        // A title equal to its address is no title; the count is clamped to 1-10.
+        assert_eq!(bookmark_tiles(&store, 0).len(), 1);
+        assert_eq!(bookmark_tiles(&store, 99).len(), 9);
+        let last = bookmark_tiles(&store, 10).pop().expect("tile");
+        assert_eq!((last.url.as_str(), last.title.as_str()), ("https://plain.example/", ""));
+    }
+
+    #[test]
+    fn bookmark_edits_change_the_store() {
+        let store = Store::in_memory().expect("store");
+        store.add_bookmark("https://a.example/", "A", 1).expect("add");
+        let edit = BookmarkEdit::Edit {
+            old: "https://a.example/".into(),
+            url: "b.example".into(),
+            title: "B".into(),
+        };
+        edit_bookmark(&store, &edit, "https://duckduckgo.com/?q=%s").expect("edit");
+        let all = store.bookmarks().expect("list");
+        assert_eq!((all[0].url.as_str(), all[0].title.as_str()), ("https://b.example", "B"));
+        edit_bookmark(&store, &BookmarkEdit::Remove { url: "https://b.example".into() }, "").expect("remove");
+        assert!(store.bookmarks().expect("list").is_empty());
     }
 
     #[test]

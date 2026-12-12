@@ -411,6 +411,8 @@ impl Browser {
     pub(super) fn sync_bookmarks_bar(&mut self, tabs_changed: bool) {
         let reload = std::mem::take(&mut self.bookmarks_changed);
         if reload {
+            // The start page's bookmark tiles read them again.
+            self.start_ui.stale = true;
             self.bar_bookmarks = self
                 .store
                 .as_ref()

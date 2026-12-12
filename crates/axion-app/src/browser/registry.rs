@@ -284,6 +284,7 @@ impl Browser {
                 _ => {}
             },
             MenuTarget::Tile { url, pinned } => self.tile_command(&url, pinned, verb),
+            MenuTarget::BookmarkTile { url } => self.bookmark_tile_command(&url, verb),
             MenuTarget::Field(node) => self.field_command(node, verb),
             MenuTarget::Player => match verb {
                 Verb::Player(control) => self.player_control(control),
@@ -436,6 +437,22 @@ impl Browser {
         let target = MenuTarget::Tile { url: site.url.clone(), pinned: site.pinned };
         self.open_registry_menu(target, at);
         true
+    }
+
+    fn bookmark_tile_command(&mut self, url: &str, verb: Verb) {
+        match verb {
+            Verb::Open => self.navigate_to(url.to_owned()),
+            Verb::OpenInNewTab => self.open_in_tab(url, false, false),
+            Verb::OpenInPrivateTab => self.open_in_tab(url, true, false),
+            Verb::CopyLink => self.copy_text(url),
+            Verb::EditBookmarkTile => self.start_bookmark_edit(url),
+            Verb::RemoveBookmarkTile => {
+                self.start_command(crate::home::HomeCommand::Bookmark(crate::home::BookmarkEdit::Remove {
+                    url: url.to_owned(),
+                }))
+            }
+            _ => {}
+        }
     }
 
     fn tile_command(&mut self, url: &str, pinned: bool, verb: Verb) {
