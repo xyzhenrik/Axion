@@ -352,11 +352,22 @@ impl State {
         w
     }
 
+    /// Cells of the [sidebar | ⌄] capsule: the chevron goes with the tab group capsule.
+    fn sidebar_cells(&self) -> usize {
+        1 + usize::from(self.chevron())
+    }
+
+    /// The sidebar capsule's chevron (New Tab Group) is shown.
+    fn chevron(&self) -> bool {
+        !self.bare && !self.has_groups
+    }
+
     fn left_width(&self, overflow: Overflow) -> f32 {
         let m = &self.metrics;
         let mut x = if self.lights { m.lights_lead + m.lights_width + m.lights_margin } else { m.inset };
         if self.sidebar_toggle {
-            x += 2.0 * m.cell + m.gap;
+            // The chevron only while there is no tab group (see `sidebar_group`).
+            x += self.sidebar_cells() as f32 * m.cell + m.gap;
         }
         if self.group.is_some() && !overflow.group {
             x += self.group_width(!overflow.group_name) + m.gap;
@@ -570,7 +581,7 @@ fn sidebar_group(ui: &mut Ui<ScreenMsg>, s: &State) {
         ui.toolbar_button("sidebar", Icon::Sidebar)
             .tooltip(tr("Show Sidebar"))
             .on_click(ScreenMsg::Run(Action::ToggleSidebar));
-        if !s.bare && !s.has_groups {
+        if s.chevron() {
             chevron =
                 Some(ui.toolbar_button("groups", Icon::ChevronDown).tooltip(tr("Tab Groups")).response());
         }
@@ -850,7 +861,7 @@ fn suggestion_rows(ui: &mut Ui<ScreenMsg>, rows: &[Row], selected: Option<usize>
                         .color(if on { ColorRole::OnAccent } else { ColorRole::Label })
                         .shrink(0.0);
                     if let Some(host) = &host {
-                        ui.label(&format!("— {host}"))
+                        ui.label(&format!("- {host}"))
                             .text_role(TextRole::Footnote)
                             .color(if on { ColorRole::OnAccent } else { ColorRole::SecondaryLabel })
                             .shrink(0.0);
@@ -1274,8 +1285,9 @@ mod tests {
         let plain = state(false).plan(1440.0, 720.0);
         let s = with_group(60.0);
         let plan = s.plan(1440.0, 720.0);
-        // Padding 6 both sides, glyph 24, chevron 12, gaps 6, name 60, plus the capsule gap.
-        assert_eq!(plan.left - plain.left, 6.0 + 24.0 + 6.0 + 12.0 + 6.0 + 6.0 + 60.0 + 8.0);
+        // Padding 6 both sides, glyph 24, chevron 12, gaps 6, name 60, plus the capsule gap;
+        // the sidebar capsule's chevron (one cell) goes with it.
+        assert_eq!(plan.left - plain.left, 6.0 + 24.0 + 6.0 + 12.0 + 6.0 + 6.0 + 60.0 + 8.0 - 36.0);
         assert_eq!(plan.overflow, Overflow::default());
     }
 
@@ -1369,6 +1381,166 @@ mod tests {
         assert_eq!(keys, vec!["Down".parse::<axion_config::Chord>().expect("chord")]);
         assert_eq!(a.text, "a", "typing replaced the selected address");
         assert!(ui.key_path(Ui::<ScreenMsg>::key_for("toolbar/content/address/suggestions")).is_some());
+    }
+
+    /// The toolbar as the kit lays it out in a slot `width` wide, from the default config.
+    fn laid_out(width: f32, s: impl FnOnce(&mut State)) -> Ui<ScreenMsg> {
+        use axion_kit::{FrameInfo, KitTheme};
+        let config = Config::default();
+        let l = &config.layout;
+        let mut st = State {
+            slot: Some(Frame::new(0.0, 0.0, width, l.bar_height)),
+            back: true,
+            forward: true,
+            home: l.home_button,
+            share: true,
+            new_tab: true,
+            extensions: true,
+            metrics: Metrics {
+                gap: l.capsule_gap,
+                inset: l.margin,
+                cell: l.toolbar_cell_width,
+                lights_lead: l.traffic_light_center_x - l.traffic_light_size / 2.0,
+                lights_width: 3.0 * l.traffic_light_size + 2.0 * l.traffic_light_gap,
+                lights_margin: l.traffic_light_margin,
+                address_max: l.address_max_width,
+                address_min: l.address_min_width,
+                group_glyph: 0.5 * l.capsule_height,
+                group_name_max: l.tab_group_name_max_width,
+                capsule_height: l.capsule_height,
+            },
+            address: Address { url: "https://www.youtube.com/".into(), ..Address::default() },
+            ..State::default()
+        };
+        s(&mut st);
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Dark));
+        let window = WindowView {
+            size: Vec2::new(width, 700.0),
+            fullscreen: false,
+            button_colors: axion_kit::controls::window_buttons::WindowButtonColors::from_config(
+                &config.window,
+            ),
+        };
+        let tabs = tab_bar::State::default();
+        let info = FrameInfo { viewport: [width + 400.0, 700.0], scale: 1.0, time: 0.0 };
+        for t in [0.0, 0.1, 2.0] {
+            let mut st = st.clone();
+            ui.frame(FrameInfo { time: t, ..info }, |ui| view(ui, &mut st, &tabs, &window));
+        }
+        ui
+    }
+
+    fn rect_at(ui: &Ui<ScreenMsg>, path: &str) -> Option<axion_kit::Rect> {
+        ui.rect_of(Ui::<ScreenMsg>::key_for(path))
+            .filter(|_| ui.key_path(Ui::<ScreenMsg>::key_for(path)).is_some())
+    }
+
+    /// The toolbar's top-level items (path, rect) that take room, left to right.
+    fn items(ui: &Ui<ScreenMsg>) -> Vec<(String, axion_kit::Rect)> {
+        let mut items: Vec<_> = ui
+            .key_paths()
+            .into_iter()
+            .filter(|p| p.matches('/').count() == 2 && p.starts_with("toolbar/content/"))
+            .filter_map(|p| {
+                let r = rect_at(ui, &p)?;
+                (r.w > 0.0 && r.h > 0.0).then_some((p, r))
+            })
+            .collect();
+        items.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+        items
+    }
+
+    /// At every width and with every button (window buttons, sidebar capsule, a tab group
+    /// capsule, Home, Downloads, extensions), the kit lays the field out where the plan has
+    /// it, at least `layout.address_min_width` wide; the buttons that do not fit went into
+    /// "»" first; nothing overlaps or leaves the slot; everything is centred vertically.
+    #[test]
+    fn the_field_keeps_its_minimum_and_nothing_overlaps() {
+        let config = Config::default();
+        let l = &config.layout;
+        let group = |name: &str| GroupButton { name: name.into(), color: None, name_w: 0.0 };
+        type Setup = fn(&mut State);
+        let setups: [(&str, Setup); 5] = [
+            ("plain, sidebar open", |_| {}),
+            ("sidebar closed", |s| {
+                s.lights = true;
+                s.sidebar_toggle = true;
+            }),
+            ("closed with a group", |s| {
+                s.lights = true;
+                s.sidebar_toggle = true;
+                s.has_groups = true;
+            }),
+            ("downloads and a group", |s| {
+                s.downloads = Some(Some(0.5));
+                s.has_groups = true;
+            }),
+            ("compact", |s| {
+                s.lights = true;
+                s.sidebar_toggle = true;
+                s.compact = true;
+            }),
+        ];
+        for (name, setup) in setups {
+            for width in [628.0, 728.0, 900.0, 1000.0, 1168.0, 1200.0, 1440.0] {
+                let ui = laid_out(width, |s| {
+                    setup(s);
+                    if s.has_groups {
+                        s.group = Some(group("A rather long group name"));
+                    }
+                });
+                let case = format!("{name} at {width}");
+                let field = rect_at(&ui, ADDRESS).unwrap_or_else(|| panic!("{case}: field"));
+                // With the sidebar closed the slot is the window: below `layout.narrow_below`
+                // (800) only the field can give way after everything else went into "»".
+                let closed = rect_at(&ui, "toolbar/content/lights").is_some();
+                if !closed || width >= 800.0 {
+                    assert!(field.w >= l.address_min_width, "{case}: field {field:?}");
+                }
+                let items = items(&ui);
+                for pair in items.windows(2) {
+                    let ((a, ra), (b, rb)) = (&pair[0], &pair[1]);
+                    assert!(ra.x + ra.w <= rb.x + 0.01, "{case}: {a} {ra:?} overlaps {b} {rb:?}");
+                }
+                let (last, r) = items.last().expect("items");
+                assert!(r.x + r.w <= width - l.margin + 0.01, "{case}: {last} leaves the slot");
+                for (path, r) in &items {
+                    assert_eq!(r.y + r.h / 2.0, l.bar_height / 2.0, "{case}: {path} centred");
+                }
+            }
+        }
+    }
+
+    /// The plan matches what the kit lays out: with the sidebar closed and a tab group (no
+    /// chevron in the sidebar capsule), the field is centred on the toolbar in a wide window.
+    #[test]
+    fn the_plan_matches_the_laid_out_row() {
+        for groups in [false, true] {
+            for width in [1000.0, 1200.0, 1440.0] {
+                let ui = laid_out(width, |s| {
+                    s.lights = true;
+                    s.sidebar_toggle = true;
+                    s.has_groups = groups;
+                    if groups {
+                        s.group = Some(GroupButton { name: "9 Tabs".into(), color: None, name_w: 0.0 });
+                    }
+                });
+                let field = rect_at(&ui, ADDRESS).expect("field");
+                let shields = rect_at(&ui, "toolbar/content/shields").expect("shields");
+                let gap = Config::default().layout.capsule_gap;
+                assert_eq!(
+                    field.x - (shields.x + shields.w),
+                    gap,
+                    "Shields directly left ({groups}, {width})"
+                );
+                if width >= 1200.0 {
+                    assert!(
+                        (field.x + field.w / 2.0 - width / 2.0).abs() < 0.5,
+                        "centred ({groups}, {width}): {field:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

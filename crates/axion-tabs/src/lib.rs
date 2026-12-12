@@ -1,7 +1,7 @@
 //! Tab lifecycle: which background tabs to freeze or discard, by how long they have been in
 //! the background and by the browser's memory use against the user's budget.
 //!
-//! The planner is pure — the browser describes its tabs, gets [`Transition`]s back and carries
+//! The planner is pure - the browser describes its tabs, gets [`Transition`]s back and carries
 //! them out through the engine. [`MemoryMonitor`] measures what Chromium uses.
 
 mod memory;

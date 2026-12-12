@@ -4,7 +4,7 @@
 //! (`docs/design/Main.dc.html`, "Foundations"). Each account has its own directory for them
 //! (`~/.config/axion/accounts/<id>/`, see `axion-accounts`): `config.toml` for settings and
 //! shortcuts (`[keymap]`; an older `keymap.toml` is moved in once). It is optional and partial
-//! — anything missing falls back to the default — and reloaded live when edited.
+//! (anything missing falls back to the default) and reloaded live when edited.
 
 mod color;
 mod flags;

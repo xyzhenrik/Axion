@@ -1,5 +1,5 @@
 //! MPRIS: tells the desktop what plays in Axion (media widgets, lock screen) and receives its
-//! commands — which is also how media keys reach a Linux app.
+//! commands - which is also how media keys reach a Linux app.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};

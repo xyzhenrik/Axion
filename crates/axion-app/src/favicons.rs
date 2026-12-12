@@ -1,4 +1,4 @@
-//! Site icons, decoded by Chromium and kept as GPU textures per host and colour scheme — and
+//! Site icons, decoded by Chromium and kept as GPU textures per host and colour scheme - and
 //! as PNG files in the profile, so a site's icon shows at once the next time.
 //!
 //! Sites may ship different icons for light and dark pages (`<link rel=icon media=

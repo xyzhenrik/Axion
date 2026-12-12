@@ -58,7 +58,7 @@
   }
 
   function bytes(n) {
-    if (n === null || n === undefined || n < 0) return '—';
+    if (n === null || n === undefined || n < 0) return '-';
     var units = ['B', 'KB', 'MB', 'GB', 'TB'];
     var i = 0;
     var v = n;

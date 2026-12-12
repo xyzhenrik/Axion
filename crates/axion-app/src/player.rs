@@ -601,8 +601,8 @@ fn limit_rows(mut rows: Vec<MenuRow>, max: usize) -> Vec<MenuRow> {
     rows
 }
 
-/// What a volume slider at `value` (0–1) sends for `player`: the volume, and — as the slider
-/// shows 0 while muted — taking it up from there also unmutes.
+/// What a volume slider at `value` (0–1) sends for `player`: the volume, and - as the slider
+/// shows 0 while muted - taking it up from there also unmutes.
 pub fn volume_actions(player: &Player, value: f32) -> Vec<Action> {
     let value = f64::from(value.clamp(0.0, 1.0));
     let mut actions = vec![Action::Volume(value)];

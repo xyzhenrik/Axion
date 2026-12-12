@@ -2,10 +2,10 @@
 //! adblock engine that is itself cached (deserializing it is much faster than parsing).
 //!
 //! Layout of the cache directory:
-//! - `lists/<hash>.txt` — the raw text of each list, kept so a failed download can fall back
-//! - `engine.dat` — the serialized engine
-//! - `popups.dat` — the serialized popup engine (see [`popup_rules`])
-//! - `engine.stamp` — `<unix time of the update>\n<hash of the list URLs>`
+//! - `lists/<hash>.txt` - the raw text of each list, kept so a failed download can fall back
+//! - `engine.dat` - the serialized engine
+//! - `popups.dat` - the serialized popup engine (see [`popup_rules`])
+//! - `engine.stamp` - `<unix time of the update>\n<hash of the list URLs>`
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

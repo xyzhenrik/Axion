@@ -671,7 +671,7 @@
 "Playback Speed" = "播放速度"
 
 # crates/axion-app/src/playlist.rs
-"Can’t be downloaded — it can only be streamed" = "无法下载——仅可在线播放"
+"Can’t be downloaded - it can only be streamed" = "无法下载--仅可在线播放"
 "Custom Order" = "自定义顺序"
 "DASH streams can only be watched online for now." = "目前 DASH 流仅可在线观看。"
 "Download" = "下载"

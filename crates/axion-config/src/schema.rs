@@ -2564,7 +2564,7 @@ pub struct Media {
     #[serde(alias = "own_fullscreen_controls")]
     pub fullscreen_player: bool,
     /// Sites whose own player is kept, also in fullscreen. Just the site's name, like
-    /// "youtube.com" — its subdomains (www., m., …) count too. Edit in Settings › Media.
+    /// "youtube.com" - its subdomains (www., m., …) count too. Edit in Settings › Media.
     pub trusted_player_sites: Vec<String>,
     /// Sites whose `<video>`/`<audio>` elements are not media to play or list: calls and chats
     /// (Discord voice/video, …) where the elements carry live call streams. The bridge does not

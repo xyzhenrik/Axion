@@ -2291,7 +2291,7 @@ impl Browser {
 
     /// Sites' own players (hosters behind JW Player, video.js…) often load their video only
     /// when their play button is clicked, and iframes only play with sound after a click in
-    /// them. So play/pause of such a player is a real click at the video's centre — with the
+    /// them. So play/pause of such a player is a real click at the video's centre - with the
     /// site's UI hidden it lands on the video, which the site player toggles on. Returns false
     /// if this command isn't one (then the bridge carries it out).
     fn click_site_player(&mut self, view: ViewId, command: &axion_media::Command) -> bool {
@@ -7457,7 +7457,7 @@ impl Browser {
                     }
                 }
                 // Capture aid: press at window position X1:Y1 and drag to X2:Y2 without releasing
-                // ("drag:X1:Y1:X2:Y2", logical px) — shows held controls.
+                // ("drag:X1:Y1:X2:Y2", logical px) - shows held controls.
                 drag if drag.starts_with("drag:") => {
                     let n: Vec<f32> = drag.split(':').skip(1).filter_map(|v| v.parse().ok()).collect();
                     if let [x1, y1, x2, y2] = n[..] {
@@ -7496,7 +7496,7 @@ impl Browser {
                     }
                 }
                 // Capture aids: a real mouse press at window position "press:X:Y" (logical px),
-                // and letting go ("release") — with "sweep:" in between they drag (tabs).
+                // and letting go ("release") - with "sweep:" in between they drag (tabs).
                 press if press.starts_with("press:") => {
                     let n: Vec<f32> = press.split(':').skip(1).filter_map(|v| v.parse().ok()).collect();
                     if let [x, y] = n[..] {
@@ -8869,7 +8869,7 @@ fn allowed_while_locked(action: Action) -> bool {
     )
 }
 
-/// Actions that leave the Playlist page open (the others — new tab, address bar, reload … —
+/// Actions that leave the Playlist page open (the others - new tab, address bar, reload … -
 /// are about the tab below it, so the page gives way first).
 fn keeps_playlist(action: Action) -> bool {
     action.is_media()

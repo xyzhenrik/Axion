@@ -47,8 +47,8 @@
           r.shared ? el('span', { class: 'badge', text: t('state.shared') }) : null,
           r.private ? el('span', { class: 'badge accent', text: t('Private') }) : null),
         el('td', { class: 'num', text: ax.bytes(r.mem) }),
-        el('td', { class: 'num', text: r.cpu === null || r.cpu === undefined ? '—' : r.cpu.toFixed(1) + ' %' }),
-        el('td', { class: 'num muted', text: r.pid === null || r.pid === undefined ? '—' : r.pid }));
+        el('td', { class: 'num', text: r.cpu === null || r.cpu === undefined ? '-' : r.cpu.toFixed(1) + ' %' }),
+        el('td', { class: 'num muted', text: r.pid === null || r.pid === undefined ? '-' : r.pid }));
       body.appendChild(tr);
     });
     return el('table', { class: 'grid' },

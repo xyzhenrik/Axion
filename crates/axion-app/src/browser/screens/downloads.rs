@@ -6,7 +6,7 @@
 //!   "Show All Downloads" (Brave's link to the full list) at the bottom.
 //! - **Rows** (`controls.downloads.row_height`): the file kind's glyph, the name (cut in the
 //!   middle so the extension stays), a thin accent progress capsule while it runs, and the
-//!   status ("7.9 of 40.0 MB — 2 s left", "Done, 12.3 MB", "Failed"). Hovering shows plain glyph
+//!   status ("7.9 of 40.0 MB - 2 s left", "Done, 12.3 MB", "Failed"). Hovering shows plain glyph
 //!   buttons at the right (Brave): Pause/Resume and Cancel while running; Show in Folder, Open
 //!   and Delete when done; Remove from List otherwise. Delete asks in the row itself and moves
 //!   the file to the trash. A double click opens the file; a right click has the same commands
@@ -358,7 +358,7 @@ fn text(ui: &mut Ui<ScreenMsg>, e: &Entry, asking: bool, wide: bool) {
     let (first, detail) = if asking {
         (tr("Move to Trash?").to_owned(), name)
     } else if wide && !e.host.is_empty() {
-        (name, format!("{} — {}", e.detail, e.host))
+        (name, format!("{} - {}", e.detail, e.host))
     } else {
         (name, e.detail.clone())
     };

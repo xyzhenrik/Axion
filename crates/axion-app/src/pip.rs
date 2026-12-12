@@ -26,8 +26,8 @@
 //! over it ([`Painter`]).
 //!
 //! The picture is the video's tab's frame: cropped to the video while that tab is shown in the
-//! browser (to the picture itself, not its element's black bars), and — while another tab is
-//! shown — the whole frame of the hidden tab, in which the bridge makes the video cover the
+//! browser (to the picture itself, not its element's black bars), and - while another tab is
+//! shown - the whole frame of the hidden tab, in which the bridge makes the video cover the
 //! page ("takeover").
 //!
 //! The OS window only exists while PiP is on: it is destroyed when PiP ends and made anew for

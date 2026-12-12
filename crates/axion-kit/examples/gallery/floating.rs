@@ -39,9 +39,9 @@ const BLOCKS: &[[f32; 4]] = &[
 const TOOLTIP_RUN: f32 = 1.2;
 
 const FILES: &[(&str, &str)] = &[
-    ("axion-0.4.1-x86_64.tar.zst", "182 MB — Done"),
-    ("Golden Gate wallpaper.heic", "14.2 MB — Done"),
-    ("Liquid Glass notes.pdf", "3.1 of 8.4 MB — 2 s left"),
+    ("axion-0.4.1-x86_64.tar.zst", "182 MB - Done"),
+    ("Golden Gate wallpaper.heic", "14.2 MB - Done"),
+    ("Liquid Glass notes.pdf", "3.1 of 8.4 MB - 2 s left"),
 ];
 
 fn glass_button(ui: &mut Ui<Msg>, key: &'static str, icon: Icon, tip: &str) -> Response {
