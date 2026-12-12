@@ -483,6 +483,11 @@ fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
         if r.clicked() {
             ui.send(ScreenMsg::Sidebar(Msg::Entry(ChromeAction::Passwords)));
         }
+        let r =
+            item_row(ui, ("saved", 10), Lead::Glyph(Icon::Gear, label), tr("Settings"), 0.0, false, false);
+        if r.clicked() {
+            ui.send(ScreenMsg::Run(Action::OpenSettings));
+        }
     })
     .header(tr("Saved"));
 }

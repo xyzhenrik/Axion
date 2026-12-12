@@ -149,6 +149,9 @@ pub(crate) struct State {
     pub settling: Option<(ViewId, bool)>,
     /// Closed with the pointer on the tabs: they keep this width until it leaves.
     pub hold: Option<f32>,
+    /// The strip's shade when the page's colour tints the bar (`None`: the scheme's,
+    /// `controls.tab_bar.bar_fill_*`).
+    pub bar_fill: Option<[f32; 4]>,
     pub metrics: Metrics,
 }
 
@@ -280,6 +283,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
         return;
     };
     let t = ui.theme().theme.controls.tab_bar.clone();
+    let slot = strip_of(slot, &t);
     let cell_h = t.tab_height.min(slot.size.y);
     let room = (slot.size.x - 2.0 * t.inset_x).max(0.0);
     let chips_w = s.chips.len() as f32 * chip_width(ui, s);
@@ -288,7 +292,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
     // Clipped to the slot: while the sidebar slides, the tabs' layout animation must not draw
     // them over it.
     let area = ui.row("tabbar", |ui| {
-        bar_background(ui, slot, &t);
+        bar_background(ui, slot, s.bar_fill, &t);
         ui.element("lead").width(t.inset_x).height(0.0);
         let track_key = Ui::<ScreenMsg>::key_for("tabbar/track");
         let offset = ui.state(track_key).map_or(0.0, |st| st.slots[0]);
@@ -341,31 +345,40 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
     torn_tab(ui, s);
 }
 
-/// The strip as its own bar: the shade edge to edge and a hairline at its top and bottom.
-fn bar_background(ui: &mut Ui<ScreenMsg>, slot: Frame, t: &axion_config::TabBar) {
+/// The strip in its row `slot`: inset by `strip_inset_x` / `strip_inset_y` (Safari's strip
+/// is a capsule clear of the window's edges).
+fn strip_of(slot: Frame, t: &axion_config::TabBar) -> Frame {
+    let (x, y) = (t.strip_inset_x.max(0.0), t.strip_inset_y.max(0.0));
+    Frame::new(
+        slot.origin.x + x,
+        slot.origin.y + y,
+        (slot.size.x - 2.0 * x).max(0.0),
+        (slot.size.y - 2.0 * y).max(0.0),
+    )
+}
+
+/// The strip's capsule: its shade (`fill` when the page tints the bar, else the scheme's) and a
+/// hairline around it.
+fn bar_background(ui: &mut Ui<ScreenMsg>, strip: Frame, fill: Option<[f32; 4]>, t: &axion_config::TabBar) {
     let dark = ui.theme().theme.scheme == axion_kit::Scheme::Dark;
-    let (fill, border) =
+    let (shade, border) =
         if dark { (t.bar_fill_dark, t.bar_border_dark) } else { (t.bar_fill_light, t.bar_border_light) };
+    let fill = fill.unwrap_or(shade);
     let line = t.bar_border_width.max(0.0);
-    let parts = [
-        ("fill", 0.0, slot.size.y, fill),
-        ("top-line", 0.0, line, border),
-        ("bottom-line", slot.size.y - line, line, border),
-    ];
-    for (key, top, height, color) in parts {
-        if color[3] <= 0.0 || height <= 0.0 {
-            continue;
-        }
-        let n = ui.add_node(&key);
-        let st = ui.style_mut(n);
-        st.position = taffy::Position::Absolute;
-        st.inset.left = taffy::LengthPercentageAuto::length(0.0);
-        st.inset.top = taffy::LengthPercentageAuto::length(top);
-        st.size = taffy::Size {
-            width: taffy::Dimension::length(slot.size.x),
-            height: taffy::Dimension::length(height),
-        };
-        ui.paint(n, PaintOp::Fill { color: Ink::Rgba(color), inset: 0.0 });
+    let n = ui.element("strip").capsule().node();
+    let st = ui.style_mut(n);
+    st.position = taffy::Position::Absolute;
+    st.inset.left = taffy::LengthPercentageAuto::length(0.0);
+    st.inset.top = taffy::LengthPercentageAuto::length(0.0);
+    st.size = taffy::Size {
+        width: taffy::Dimension::length(strip.size.x),
+        height: taffy::Dimension::length(strip.size.y),
+    };
+    if fill[3] > 0.0 {
+        ui.paint(n, PaintOp::Fill { color: Ink::Rgba(fill), inset: 0.0 });
+    }
+    if border[3] > 0.0 && line > 0.0 {
+        ui.paint(n, PaintOp::Stroke { color: Ink::Rgba(border), width: line, inset: 0.0 });
     }
 }
 
@@ -535,7 +548,7 @@ fn torn_tab(ui: &mut Ui<ScreenMsg>, s: &State) {
         return;
     };
     let t = ui.theme().theme.controls.tab_bar.clone();
-    let (width, cell_h, titles) = match s.slot {
+    let (width, cell_h, titles) = match s.slot.map(|slot| strip_of(slot, &t)) {
         Some(slot) => {
             let cell_h = t.tab_height.min(slot.size.y);
             let room = (slot.size.x - 2.0 * t.inset_x).max(0.0);
