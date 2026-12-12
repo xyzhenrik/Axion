@@ -92,6 +92,89 @@ impl GroupColor {
     }
 }
 
+/// The icon of a tab group: the two pages by default, or one of the picker's drawings. Stored
+/// in the session by its icon's slug (empty for the default).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct GroupIcon(Option<axion_compositor::Icon>);
+
+impl GroupIcon {
+    /// The default: the two overlapping pages.
+    pub const DEFAULT: GroupIcon = GroupIcon(None);
+
+    /// What the tab group sheet offers, the default first.
+    pub const ALL: [GroupIcon; 21] = {
+        use axion_compositor::Icon as I;
+        [
+            GroupIcon(None),
+            GroupIcon(Some(I::GraduationCap)),
+            GroupIcon(Some(I::Briefcase)),
+            GroupIcon(Some(I::Star)),
+            GroupIcon(Some(I::Heart)),
+            GroupIcon(Some(I::Cart)),
+            GroupIcon(Some(I::Gamepad)),
+            GroupIcon(Some(I::MusicNote)),
+            GroupIcon(Some(I::Airplane)),
+            GroupIcon(Some(I::Sun)),
+            GroupIcon(Some(I::Flame)),
+            GroupIcon(Some(I::Leaf)),
+            GroupIcon(Some(I::Lightbulb)),
+            GroupIcon(Some(I::Wrench)),
+            GroupIcon(Some(I::People)),
+            GroupIcon(Some(I::Gift)),
+            GroupIcon(Some(I::Paw)),
+            GroupIcon(Some(I::Coffee)),
+            GroupIcon(Some(I::Flask)),
+            GroupIcon(Some(I::Palette)),
+            GroupIcon(Some(I::ChartBar)),
+        ]
+    };
+
+    /// The glyph to draw.
+    pub fn icon(self) -> axion_compositor::Icon {
+        self.0.unwrap_or(axion_compositor::Icon::TabGroup)
+    }
+
+    /// The name stored in the session (empty for the default).
+    pub fn key(self) -> &'static str {
+        self.0.map_or("", axion_compositor::Icon::slug)
+    }
+
+    /// The icon stored as `key`; the default for an empty or unknown one.
+    pub fn from_key(key: &str) -> Self {
+        Self::ALL.into_iter().find(|i| i.key() == key).unwrap_or_default()
+    }
+
+    /// The English name (translate with `tr`), for the picker's tooltips.
+    pub fn label(self) -> &'static str {
+        use axion_compositor::Icon as I;
+        use axion_i18n::tr_mark;
+        match self.0 {
+            None => tr_mark("Tabs"),
+            Some(I::GraduationCap) => tr_mark("Graduation Cap"),
+            Some(I::Briefcase) => tr_mark("Briefcase"),
+            Some(I::Star) => tr_mark("Star"),
+            Some(I::Heart) => tr_mark("Heart"),
+            Some(I::Cart) => tr_mark("Shopping Cart"),
+            Some(I::Gamepad) => tr_mark("Game Controller"),
+            Some(I::MusicNote) => tr_mark("Music"),
+            Some(I::Airplane) => tr_mark("Airplane"),
+            Some(I::Sun) => tr_mark("Sun"),
+            Some(I::Flame) => tr_mark("Flame"),
+            Some(I::Leaf) => tr_mark("Leaf"),
+            Some(I::Lightbulb) => tr_mark("Light Bulb"),
+            Some(I::Wrench) => tr_mark("Wrench"),
+            Some(I::People) => tr_mark("People"),
+            Some(I::Gift) => tr_mark("Gift"),
+            Some(I::Paw) => tr_mark("Paw"),
+            Some(I::Coffee) => tr_mark("Coffee"),
+            Some(I::Flask) => tr_mark("Flask"),
+            Some(I::Palette) => tr_mark("Palette"),
+            Some(I::ChartBar) => tr_mark("Chart"),
+            Some(_) => tr_mark("Tabs"),
+        }
+    }
+}
+
 /// A named, coloured tab group: a tab set of its own, like Safari's (decision 4 of
 /// docs/macos). The window shows one set at a time, the tabs outside every group or one
 /// group's; a group lives on without tabs until it is deleted.
@@ -102,6 +185,8 @@ pub struct TabGroup {
     pub color: GroupColor,
     /// Folded in the sidebar: the group's row without its tabs (kept in the session).
     pub collapsed: bool,
+    /// Shown wherever the group is (sidebar, toolbar, menus, overview).
+    pub icon: GroupIcon,
 }
 
 /// The tabs of a set the window doesn't show (see [`Tabs::switch_set`]).
@@ -449,7 +534,13 @@ impl Tabs {
     pub fn create_group(&mut self, name: &str, color: GroupColor) -> u32 {
         let id = self.next_group;
         self.next_group += 1;
-        self.groups.push(TabGroup { id, name: name.to_owned(), color, collapsed: false });
+        self.groups.push(TabGroup {
+            id,
+            name: name.to_owned(),
+            color,
+            collapsed: false,
+            icon: GroupIcon::DEFAULT,
+        });
         id
     }
 

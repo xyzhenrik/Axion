@@ -698,6 +698,7 @@ dependencies = [
 name = "axion-config"
 version = "0.4.1"
 dependencies = [
+ "axion-i18n",
  "axion-net",
  "notify",
  "serde",

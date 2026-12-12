@@ -89,6 +89,8 @@ pub(crate) struct Card {
 pub(crate) struct Section {
     pub title: String,
     pub color: Option<Color>,
+    /// The group's icon (none for the tabs outside every group).
+    pub icon: Option<Icon>,
     pub cards: Vec<Card>,
 }
 
@@ -103,6 +105,8 @@ pub(crate) struct State {
     pub area: Frame,
     /// The normal tabs' segment of the set pill ("8 Tabs", or the group's name).
     pub title: String,
+    /// That segment's icon: the group's (`None`: the pages, for the tabs outside every group).
+    pub icon: Option<Icon>,
     /// The private tabs are shown (their segment is selected); in a private window the pill
     /// has that segment only.
     pub private: bool,
@@ -190,12 +194,12 @@ pub(crate) fn state(b: &Browser) -> State {
     let tabs = &b.tabs;
     let shown = tabs.current_set();
     let normal = if b.private_mode { &b.parked } else { tabs };
-    let title = if b.private_window {
-        tr("Private").to_owned()
+    let (title, icon) = if b.private_window {
+        (tr("Private").to_owned(), None)
     } else {
         match normal.current_set().and_then(|id| normal.group(id)) {
-            Some(g) => crate::chrome::group_title(g),
-            None => tr_n("{n} Tab", "{n} Tabs", normal.len()),
+            Some(g) => (crate::chrome::group_title(g), Some(g.icon.icon())),
+            None => (tr_n("{n} Tab", "{n} Tabs", normal.len()), None),
         }
     };
     let color = shown.and_then(|id| tabs.group(id)).filter(|_| !b.private_mode).map(|g| g.color.color());
@@ -212,15 +216,15 @@ pub(crate) fn state(b: &Browser) -> State {
     if !query.is_empty() && !b.private_mode {
         let sets = std::iter::once(None).chain(tabs.groups().iter().map(|g| Some(g.id)));
         for set in sets.filter(|&s| s != shown) {
-            let (name, color) = match set.and_then(|id| tabs.group(id)) {
-                Some(g) => (crate::chrome::group_title(g), Some(g.color.color())),
-                None => (tr("Tabs").to_owned(), None),
+            let (name, color, icon) = match set.and_then(|id| tabs.group(id)) {
+                Some(g) => (crate::chrome::group_title(g), Some(g.color.color()), Some(g.icon.icon())),
+                None => (tr("Tabs").to_owned(), None, None),
             };
             let group_name = if set.is_some() { name.as_str() } else { "" };
             let cards: Vec<Card> =
                 tabs.set_tabs(set).iter().filter(|t| wanted(t, group_name)).map(|t| card(t, false)).collect();
             if !cards.is_empty() {
-                others.push(Section { title: name, color, cards });
+                others.push(Section { title: name, color, icon, cards });
             }
         }
     }
@@ -231,6 +235,7 @@ pub(crate) fn state(b: &Browser) -> State {
         open: true,
         area: page,
         title,
+        icon,
         private: b.private_mode,
         private_window: b.private_window,
         query: o.query.clone(),
@@ -372,10 +377,11 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
                     }
                     for (i, section) in s.others.iter().enumerate() {
                         ui.row(("set", i as u64), |ui| {
-                            if let Some(c) = section.color {
-                                let mut dot = ui.element("dot").width(8.0).height(8.0).circle().shrink(0.0);
-                                let n = dot.node();
-                                dot.ui().paint(n, PaintOp::Fill { color: Ink::Rgba(rgba(c)), inset: 0.0 });
+                            if let (Some(c), Some(icon)) = (section.color, section.icon) {
+                                let size = t.favicon_size;
+                                let n = ui.element("glyph").width(size).height(size).shrink(0.0).node();
+                                let color = Ink::Rgba(rgba(c));
+                                ui.paint(n, PaintOp::Icon { icon, weight: Weight::Regular, size, color });
                             }
                             ui.label(&section.title).text_role(TextRole::Headline).secondary();
                         })
@@ -418,9 +424,14 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
 fn set_pill(ui: &mut Ui<ScreenMsg>, s: &State) {
     let private = tr("Private");
     let labels: Vec<&str> = if s.private_window { vec![private] } else { vec![private, s.title.as_str()] };
+    let icons: Vec<Icon> = if s.private_window {
+        vec![Icon::Hand]
+    } else {
+        vec![Icon::Hand, s.icon.unwrap_or(Icon::TabOverview)]
+    };
     let current = if s.private_window || s.private { 0 } else { 1 };
     let mut chosen = current;
-    ui.segmented("sets", &mut chosen, &labels).toolbar();
+    ui.segmented("sets", &mut chosen, &labels).icons(&icons).toolbar();
     if chosen != current {
         ui.send(ScreenMsg::Overview(Msg::ShowPrivate(chosen == 0)));
     }

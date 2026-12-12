@@ -752,7 +752,8 @@ impl Browser {
             config.general.default_browser_hint && options.capture.is_none() && !options.new_window;
         crate::locale::apply(config.general.language);
         let start_language = axion_i18n::language();
-        let keymap = load_keymap(&paths);
+        migrate_keymap(&paths, &mut config);
+        let keymap = load_keymap(&config);
         let watcher = ConfigWatcher::new(&paths)
             .inspect_err(|e| tracing::warn!("live config reload unavailable: {e}"))
             .ok();
@@ -1766,6 +1767,17 @@ impl Browser {
                     self.engine.reload(view, action == Action::HardReload);
                 }
             }
+            Action::Stop => {
+                if let Some(view) = view {
+                    self.engine.stop(view);
+                }
+            }
+            Action::GoHome => {
+                // Through the address path: the start page is one of Axion's own addresses.
+                let home = self.config.general.effective_homepage().to_owned();
+                self.navigate_from_address(&home);
+            }
+            Action::ShowDownloads => self.toggle_downloads_popover(),
             Action::Back => {
                 if let Some(view) = view {
                     self.engine.go_back(view);
@@ -4927,6 +4939,7 @@ impl Browser {
             Outcome::Changed => {
                 // Apply at once; write to disk a moment later (sliders send many changes).
                 self.config_dirty_since.get_or_insert(Instant::now());
+                self.keymap = load_keymap(&self.config);
                 self.restart_check();
                 self.settings.invalidate();
                 self.engine.set_download_options(Downloads::options(&self.config));
@@ -5788,6 +5801,7 @@ impl Browser {
                 Ok(config) => {
                     tracing::info!("settings reloaded");
                     self.config = config;
+                    self.keymap = load_keymap(&self.config);
                     self.settings.invalidate();
                     self.restart_check();
                     self.engine.set_download_options(Downloads::options(&self.config));
@@ -5802,8 +5816,11 @@ impl Browser {
                 Err(e) => tracing::error!("{e}; keeping the previous settings"),
             }
         }
-        if changed.keymap {
-            self.keymap = load_keymap(&self.paths);
+        // An old keymap.toml put back into the folder moves into config.toml too.
+        if changed.keymap && self.paths.keymap.exists() {
+            migrate_keymap(&self.paths, &mut self.config);
+            self.keymap = load_keymap(&self.config);
+            self.settings.invalidate();
             tracing::info!("keyboard shortcuts reloaded");
         }
     }
@@ -6690,6 +6707,9 @@ impl Browser {
         if self.onboarding.is_open() {
             return self.onboarding_key(event);
         }
+        if self.settings_capture(event) {
+            return false;
+        }
         if self.kit_keyboard(event) {
             return false;
         }
@@ -6824,7 +6844,7 @@ impl Browser {
         }
         if pressed
             && let Some(chord) = input::chord(event, self.modifiers)
-            && let Some(action) = self.keymap.action_for(&chord)
+            && let Some(action) = self.keymap.action_for_key(&chord, input::us_char(event))
             && action != Action::ContextMenu
             // Media keys (Space, arrows…) are ours only while a video is fullscreen.
             && (!action.is_media()
@@ -7957,16 +7977,27 @@ impl Browser {
                         self.open_group_sheet(crate::group_sheet::GroupSheetPurpose::New(Some(view)));
                     }
                 }
-                // Capture aids for tab sets: "group:NAME:COLOUR:N" moves the shown set's last N
-                // tabs into a new group (not shown), "show-set:I" shows the Ith group's tabs
-                // ("show-set:0": the tabs outside every group).
+                // The first group's Change Icon sheet.
+                "group-icon-sheet" => {
+                    if let Some(id) = self.tabs.groups().first().map(|g| g.id) {
+                        self.open_group_sheet_for(crate::group_sheet::GroupSheetPurpose::Edit(id), true);
+                    }
+                }
+                // Capture aids for tab sets: "group:NAME:COLOUR:N[:ICON]" moves the shown set's
+                // last N tabs into a new group (not shown) with that icon (`star`, …),
+                // "show-set:I" shows the Ith group's tabs ("show-set:0": the tabs outside every
+                // group).
                 group if group.starts_with("group:") => {
                     let mut parts = group["group:".len()..].split(':');
                     let name = parts.next().unwrap_or_default().to_owned();
                     let color = parts.next().and_then(crate::tabs::GroupColor::from_key);
                     let count: usize = parts.next().and_then(|n| n.parse().ok()).unwrap_or(1);
                     let color = color.unwrap_or_else(|| self.tabs.next_group_color());
+                    let icon = crate::tabs::GroupIcon::from_key(parts.next().unwrap_or_default());
                     let id = self.tabs.create_group(&name, color);
+                    if let Some(g) = self.tabs.group_mut(id) {
+                        g.icon = icon;
+                    }
                     for _ in 0..count.min(self.tabs.len().saturating_sub(1)) {
                         let last = self.tabs.len() - 1;
                         self.move_tab_to_set(last, Some(id));
@@ -8813,15 +8844,26 @@ fn place_on_monitor(event_loop: &ActiveEventLoop, window: &Window) {
     window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
 }
 
-fn load_keymap(paths: &ConfigPaths) -> Keymap {
-    let keymap = axion_config::load_keymap(paths).unwrap_or_else(|e| {
-        tracing::error!("{e}; using the default shortcuts");
-        Keymap::default()
-    });
+/// The shortcuts of `config` (its `[keymap]` over the Safari defaults); conflicts are logged.
+fn load_keymap(config: &Config) -> Keymap {
+    let keymap = axion_config::load_keymap(config);
     for c in keymap.conflicts() {
         tracing::warn!("{} is bound to both {} and {}; using {}", c.chord, c.kept, c.ignored, c.kept);
     }
     keymap
+}
+
+/// Moves an older `keymap.toml` into `config.toml` (written at once when something moved).
+fn migrate_keymap(paths: &ConfigPaths, config: &mut Config) {
+    match axion_config::migrate_keymap_file(paths, config) {
+        Ok(true) => {
+            if let Err(e) = axion_config::save_config(paths, config) {
+                tracing::error!("saving the moved shortcuts failed: {e}");
+            }
+        }
+        Ok(false) => {}
+        Err(e) => tracing::error!("{e}; keymap.toml is left as it is"),
+    }
 }
 
 /// Shortcuts that still work while private browsing is shown locked: nothing that shows,

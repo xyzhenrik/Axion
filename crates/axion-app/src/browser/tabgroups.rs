@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use super::*;
 use crate::context_menu::{GroupChoice, GroupCommand, tab_group_items};
 use crate::group_sheet::{GroupSheetAction, GroupSheetPurpose};
-use crate::tabs::GroupColor;
+use crate::tabs::{GroupColor, GroupIcon};
 
 /// The site-settings key of a muted site.
 const MUTED_KEY: &str = "muted";
@@ -45,7 +45,12 @@ impl Browser {
         self.group(false)
             .groups()
             .iter()
-            .map(|g| GroupChoice { id: g.id, name: g.name.clone(), current: current == Some(g.id) })
+            .map(|g| GroupChoice {
+                id: g.id,
+                name: g.name.clone(),
+                icon: g.icon.icon(),
+                current: current == Some(g.id),
+            })
             .collect()
     }
 
@@ -128,32 +133,41 @@ impl Browser {
 
     /// Opens the sheet that names a tab group.
     pub(super) fn open_group_sheet(&mut self, purpose: GroupSheetPurpose) {
-        let (name, color) = match purpose {
-            GroupSheetPurpose::New(_) => (String::new(), self.group(false).next_group_color()),
+        self.open_group_sheet_for(purpose, false);
+    }
+
+    /// [`Self::open_group_sheet`]; `for_icon`: opened by Change Icon.
+    pub(super) fn open_group_sheet_for(&mut self, purpose: GroupSheetPurpose, for_icon: bool) {
+        let (name, color, icon) = match purpose {
+            GroupSheetPurpose::New(_) => {
+                (String::new(), self.group(false).next_group_color(), GroupIcon::DEFAULT)
+            }
             GroupSheetPurpose::Edit(id) => match self.group(false).group(id) {
-                Some(g) => (g.name.clone(), g.color),
+                Some(g) => (g.name.clone(), g.color, g.icon),
                 None => return,
             },
         };
         self.close_other_menus();
         self.context_menus.close();
-        self.group_sheet.open(purpose, &name, color);
+        self.group_sheet.open(purpose, &name, color, icon, for_icon);
         self.kit.invalidate();
     }
 
     pub(super) fn group_sheet_action(&mut self, action: GroupSheetAction) {
         match action {
             GroupSheetAction::Color(color) => self.group_sheet.set_color(color),
+            GroupSheetAction::Icon(icon) => self.group_sheet.set_icon(icon),
             GroupSheetAction::Cancel => self.group_sheet.close(),
             GroupSheetAction::Save => {
                 let Some(purpose) = self.group_sheet.purpose() else { return };
                 let name = self.group_sheet.name();
                 let color = self.group_sheet.color();
+                let icon = self.group_sheet.icon();
                 self.group_sheet.close();
                 match purpose {
                     // A new group with this tab: the group comes up with the tab in it.
                     GroupSheetPurpose::New(Some(view)) => {
-                        let id = self.group_mut(false).create_group(&name, color);
+                        let id = self.create_group_with(&name, color, icon);
                         if let Some(index) = self.group(false).index_of(view) {
                             let active = self.active_view() == Some(view);
                             self.group_mut(false).set_tab_group(index, Some(id));
@@ -162,19 +176,29 @@ impl Browser {
                     }
                     // A new empty group (the sidebar's button): it comes up with a fresh tab.
                     GroupSheetPurpose::New(None) => {
-                        let id = self.group_mut(false).create_group(&name, color);
+                        let id = self.create_group_with(&name, color, icon);
                         self.show_tab_set(Some(id));
                     }
                     GroupSheetPurpose::Edit(id) => {
                         if let Some(group) = self.group_mut(false).group_mut(id) {
                             group.name = name;
                             group.color = color;
+                            group.icon = icon;
                         }
                     }
                 }
                 self.tabs_changed = true;
             }
         }
+    }
+
+    /// A new group of the normal tabs with this name, colour and icon.
+    fn create_group_with(&mut self, name: &str, color: GroupColor, icon: GroupIcon) -> u32 {
+        let id = self.group_mut(false).create_group(name, color);
+        if let Some(g) = self.group_mut(false).group_mut(id) {
+            g.icon = icon;
+        }
+        id
     }
 
     /// A tab group's header or chip was clicked: its tabs come up (they are a set of their own).
@@ -217,6 +241,7 @@ impl Browser {
                 self.edit_address();
             }
             GroupCommand::Rename => self.open_group_sheet(GroupSheetPurpose::Edit(id)),
+            GroupCommand::ChangeIcon => self.open_group_sheet_for(GroupSheetPurpose::Edit(id), true),
             GroupCommand::SetColor(color) => {
                 if let Some(group) = self.group_mut(false).group_mut(id) {
                     group.color = color;
@@ -356,6 +381,7 @@ impl Browser {
                 color: g.color.key().to_owned(),
                 collapsed: g.collapsed,
                 position: i as i64,
+                icon: g.icon.key().to_owned(),
             })
             .collect()
     }
@@ -394,6 +420,7 @@ impl Browser {
                 name: g.name,
                 color: GroupColor::from_key(&g.color).unwrap_or(GroupColor::Blue),
                 collapsed: g.collapsed,
+                icon: crate::tabs::GroupIcon::from_key(&g.icon),
             });
         }
     }
