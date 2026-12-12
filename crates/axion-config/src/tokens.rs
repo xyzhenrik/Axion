@@ -961,10 +961,13 @@ tokens! {
         play_button: f32 = 52.0,
         glyph_share: f32 = 0.5,
         transport_gap: f32 = 18.0,
-        /// The play button over the picture (opens the fullscreen player).
+        /// The play button on the empty video area, and the play/pause glyph that flashes in
+        /// the middle of the picture when a click on it plays or pauses.
         overlay_button: f32 = 64.0,
-        /// Black under the overlay button's glyph.
+        /// Black under the overlay's glyph.
         overlay_opacity: f32 = 0.5,
+        /// How long the play/pause flash takes to fade (s).
+        flash_duration: f32 = 0.6,
         /// The timeline's and the volume's track thickness, their row's height, the volume's width.
         track: f32 = 4.0,
         track_row: f32 = 24.0,

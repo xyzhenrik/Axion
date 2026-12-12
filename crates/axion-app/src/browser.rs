@@ -6608,6 +6608,15 @@ impl Browser {
             self.dropdown.close(&mut self.ui);
             return;
         }
+        // The Playlist page covers the toolbar row: its free header space moves the window
+        // (a double click maximizes), unless a kit menu or popover is open over it.
+        if pressed
+            && matches!(button, winit::event::MouseButton::Left | winit::event::MouseButton::Right)
+            && self.playlist_page_drag_at(p)
+            && self.frame_press(button, p)
+        {
+            return;
+        }
         // The kit's widgets (a press outside an open kit menu closes it: `KitHost::press_outside`) (above the bars and the page, below the old popovers checked above).
         if self.kit_button(button, pressed, p) {
             self.update_cursor();
