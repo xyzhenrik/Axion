@@ -305,6 +305,7 @@ fn list_column(ui: &mut Ui<ScreenMsg>, s: &mut State) {
     ui.search_field("search", &mut s.search).placeholder(tr("Search Videos")).fill_width();
     if editing {
         let (selected, all) = (s.selected, s.all_selected);
+        let any = selected > 0;
         ui.row("edit-bar", |ui| {
             let label = if all { tr("Deselect All") } else { tr("Select All") };
             ui.button("select-all").label(label).size(ControlSize::Small).on_click(send(Msg::SelectAll));
@@ -312,7 +313,7 @@ fn list_column(ui: &mut Ui<ScreenMsg>, s: &mut State) {
             ui.button("download")
                 .label(tr("Download"))
                 .size(ControlSize::Small)
-                .enabled(selected > 0)
+                .enabled(any)
                 .on_click(send(Msg::DownloadSelected));
             let remove = if selected > 0 {
                 tr_fmt!("Remove ({count})", count = selected)
@@ -323,7 +324,7 @@ fn list_column(ui: &mut Ui<ScreenMsg>, s: &mut State) {
                 .label(&remove)
                 .size(ControlSize::Small)
                 .destructive()
-                .enabled(selected > 0)
+                .enabled(any)
                 .on_click(send(Msg::DeleteSelected));
         })
         .gap(t.gap / 2.0)
@@ -378,6 +379,7 @@ fn empty(ui: &mut Ui<ScreenMsg>) {
 
 /// One video: thumbnail, title and detail, the state at the end.
 fn list_row(ui: &mut Ui<ScreenMsg>, row: &Row, editing: bool) {
+    let first = row.index == 0;
     let t = ui.theme().theme.controls.playlist.clone();
     let id = row.id;
     let r = ui
@@ -428,7 +430,7 @@ fn list_row(ui: &mut Ui<ScreenMsg>, row: &Row, editing: bool) {
                 }
             }
         })
-        .separator(row.index > 0)
+        .separator(!first)
         .selected(editing && row.selected)
         .on_click(send(if editing { Msg::RowSelect(id) } else { Msg::Row(id) }))
         .response();
