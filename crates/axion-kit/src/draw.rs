@@ -30,8 +30,10 @@ use crate::theme::{ColorRole, KitTheme, TextRole, Tuning};
 use crate::transition::{GhostItem, Look, Transition, fade, scale_arrow, scale_rect, transform_prim};
 use crate::ui::Violation;
 
-/// Highest glass level (1: chrome, 2: popovers/menus/sheets, 3: menus over popovers).
-pub const MAX_GLASS_LEVEL: u8 = 3;
+/// Highest glass level. The stack, bottom to top: 1 chrome (a modal panel's card and content),
+/// 2 header frost, 3 header controls (also popovers of the main window), 4 sheets and alerts
+/// (and the popups of a modal panel), 5 popups out of those, 6 tooltips ([`Level::TOOLTIP`]).
+pub const MAX_GLASS_LEVEL: u8 = 6;
 /// Content, the glass levels, and the overlay.
 pub const LAYER_COUNT: usize = MAX_GLASS_LEVEL as usize + 2;
 
@@ -54,6 +56,8 @@ impl Level {
     pub const FLOATING: Level = Level::Glass(2);
     /// Floating glass above floating glass (a menu out of a popover).
     pub const FLOATING_TOP: Level = Level::Glass(3);
+    /// Tooltips: above everything else that is glass.
+    pub const TOOLTIP: Level = Level::Glass(MAX_GLASS_LEVEL);
 
     /// Position in [`DrawList::layers`].
     pub fn index(self) -> usize {
@@ -1098,7 +1102,9 @@ mod tests {
 
     #[test]
     fn levels_index_in_compositing_order() {
-        let order = [Level::Content, Level::Glass(1), Level::Glass(2), Level::Glass(3), Level::Overlay];
+        let mut order = vec![Level::Content];
+        order.extend((1..=MAX_GLASS_LEVEL).map(Level::Glass));
+        order.push(Level::Overlay);
         for (i, level) in order.iter().enumerate() {
             assert_eq!(level.index(), i);
             assert_eq!(Level::from_index(i), *level);

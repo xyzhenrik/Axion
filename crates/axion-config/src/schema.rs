@@ -574,9 +574,9 @@ pub enum TintMode {
     /// `#F2F2F7`, dark: `#1C1C1E`), whatever the website looks like. See `Colors`.
     Neutral,
     /// The default: a soft hint of what lies at the page's top, muted into the chrome's grey
-    /// (about a quarter of it, `tint_strength`) on the toolbar and tab bar only, as a blurred
-    /// horizontal gradient that follows the page while it scrolls; white, black and grey pages
-    /// and start pages leave the chrome neutral. Glass never takes it.
+    /// (about 30 %, `tint_strength`) on the toolbar and tab bar only, as a frosted,
+    /// blurred copy of the page's top that follows it while it scrolls (like a translucent
+    /// sticky header); start pages leave the chrome neutral. Glass never takes it.
     #[default]
     Top,
     /// The page's darkest (dark pages) or lightest (light pages) prominent colour.
@@ -627,7 +627,7 @@ pub struct Appearance {
     /// must not be `neutral` for it to show: turning this on in Settings switches `neutral` to
     /// `top`).
     pub tint_from_page: bool,
-    /// `top` mode: how much of the page's (muted) colour goes into the chrome's grey (0-1).
+    /// `top` mode: how much of the blurred page shows through the chrome's grey (0-1).
     pub tint_strength: f32,
     /// `top` mode: how long the chrome takes to glide to a new colour (ms): a new page or tab,
     /// and (smoothed) what scrolls under the bar.
@@ -637,6 +637,11 @@ pub struct Appearance {
     /// `top` mode: the band is measured in this many cells from left to right (then smoothed
     /// into a gradient), so the bars' left reflects the page's left and their right its right.
     pub tint_band_cells: u32,
+    /// `top` mode: the band is measured in this many rows from the page's top down.
+    pub band_rows: u32,
+    /// `top` mode: how often the measured grid is blurred (a [1 2 1] pass in both directions);
+    /// more is softer, 0 shows the cells.
+    pub band_blur_radius: u32,
     /// `top` mode: the bars' grey stays untinted under glass (so glass never takes on the
     /// page's colour from what lies under it) and this far around it (pt, fading out; 0: just
     /// under it, the default: a wider clearance reads as a halo around the buttons).
@@ -699,10 +704,12 @@ impl Default for Appearance {
             icon_stroke_light: None,
             icon_stroke_dark: None,
             tint_from_page: true,
-            tint_strength: 0.28,
+            tint_strength: 0.30,
             tint_fade_ms: 250.0,
             tint_top_strip: 56.0,
-            tint_band_cells: 12,
+            tint_band_cells: 32,
+            band_rows: 6,
+            band_blur_radius: 2,
             tint_glass_clearance: 0.0,
             page_color_delay_ms: 350.0,
             tint_mode: TintMode::Top,
@@ -3162,9 +3169,9 @@ mod tests {
         // A muted colour of the page's top edge, nothing more (neutral on grey pages).
         assert_eq!(a.tint_mode, TintMode::Top);
         assert!(a.tint_from_page && !a.adapt_to_page);
-        assert!(a.tint_strength >= 0.2 && a.tint_strength <= 0.3);
+        assert!(a.tint_strength >= 0.25 && a.tint_strength <= 0.35);
         assert!((48.0..=64.0).contains(&a.tint_top_strip));
-        assert!((8..=16).contains(&a.tint_band_cells));
+        assert!((16..=48).contains(&a.tint_band_cells) && a.band_rows >= 4 && a.band_blur_radius >= 1);
         assert_eq!(a.app_icon, AppIconStyle::Auto);
         assert_eq!(a.theme, ThemeMode::Auto);
         // Apple's system greys, never pure white or black.

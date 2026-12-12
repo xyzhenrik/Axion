@@ -1455,6 +1455,61 @@ mod tests {
         assert!(ui.drain_messages().any(|m| matches!(m, Msg::Back)));
     }
 
+    /// A sheet opened in a pane covers the whole panel, header controls included: they are
+    /// drawn under its dim and take no hover or click while it is open.
+    #[test]
+    fn a_sheet_covers_the_header_and_makes_the_panel_inert() {
+        use axion_kit::{Level, Prim};
+        let mut config = Config::default();
+        let data = SettingsData::default();
+        let mut shell = Shell::new();
+        shell.select(PaneId::Search);
+        let mut ui = build(&mut shell, &mut config, &data);
+        frame(&mut ui, &mut shell, &mut config, &data, 0.5);
+        click(&mut ui, "/box/add", &mut shell, &mut config, &data);
+        for i in 0..40 {
+            frame(&mut ui, &mut shell, &mut config, &data, 1.0 + 0.1 * i as f32);
+        }
+        let paths = ui.key_paths();
+        assert!(paths.iter().any(|p| p.ends_with("/search/add#dim")), "the sheet is open");
+        let panel = ui.rect_of(Ui::<Msg>::key_for(PANEL)).expect("panel");
+
+        // Draw order: the header's controls are on a lower level than the sheet's dim, which
+        // covers the whole panel.
+        let back = rect(&ui, "/header/bar/nav/pill/back");
+        let list = ui.draw_list();
+        let sheet_level = Level::Glass(4);
+        let dim = list.layer(sheet_level).prims.iter().find_map(|p| match p {
+            Prim::Rect { rect, color, .. }
+                if color[3] > 0.0 && color[0] == 0.0 && rect.w >= panel.w * list.scale - 1.0 =>
+            {
+                Some(*rect)
+            }
+            _ => None,
+        });
+        assert!(dim.is_some(), "a dim over the whole panel on the sheet's level");
+        let header_glass = |l: Level| {
+            list.layer(l).glass.shapes.iter().any(|g| {
+                let s = list.scale;
+                (g.rect.x / s - back.x).abs() < 40.0 && (g.rect.y / s - back.y).abs() < 20.0
+            })
+        };
+        assert!(header_glass(Level::FLOATING_TOP), "the capsule lies below the sheet");
+
+        // Inert: the pointer over the capsule hovers nothing of the panel.
+        ui.push_input(InputEvent::PointerMoved(back.center()));
+        frame(&mut ui, &mut shell, &mut config, &data, 6.0);
+        frame(&mut ui, &mut shell, &mut config, &data, 6.5);
+        let key = Ui::<Msg>::key_for(
+            &ui.key_paths().into_iter().find(|p| p.ends_with("/header/bar/nav/pill/back")).expect("back"),
+        );
+        assert!(!ui.state(key).is_some_and(|s| s.is_hovered()), "no hover through the sheet");
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
+        frame(&mut ui, &mut shell, &mut config, &data, 7.0);
+        assert!(!ui.drain_messages().any(|m| matches!(m, Msg::Back | Msg::Close)), "no click through");
+    }
+
     #[test]
     fn network_and_hardware_open_their_sub_pages() {
         let mut settings = SettingsPanel::new();

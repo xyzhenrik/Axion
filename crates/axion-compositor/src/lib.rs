@@ -851,16 +851,21 @@ impl Compositor {
         self.band_probe.as_ref().is_some_and(probe::LuminanceProbe::busy)
     }
 
-    /// A one-pixel-high texture of `colors` (sRGB), for drawing a smooth horizontal gradient
-    /// with [`ImageDraw`] (linear filtering between the texels). The same texture is reused
-    /// while the count stays, so its view keeps its identity: a caller that changes the colours
-    /// must account for that itself (the scene's fingerprint does not see texture contents).
-    pub fn band_texture(&mut self, colors: &[[u8; 3]]) -> Option<wgpu::TextureView> {
-        let width = u32::try_from(colors.len()).ok().filter(|w| *w > 0)?;
-        if self.band.as_ref().is_none_or(|(t, _)| t.width() != width) {
+    /// A `width` x (`colors.len() / width`) texture of `colors` (sRGB, row by row), for drawing
+    /// the bars' blurred band with [`ImageDraw`] (linear filtering between the texels smooths
+    /// it further). The same texture is reused while the size stays, so its view keeps its
+    /// identity: a caller that changes the colours must account for that itself (the scene's
+    /// fingerprint does not see texture contents).
+    pub fn band_texture(&mut self, colors: &[[u8; 3]], width: u32) -> Option<wgpu::TextureView> {
+        let len = u32::try_from(colors.len()).ok()?;
+        if width == 0 || len == 0 || !len.is_multiple_of(width) {
+            return None;
+        }
+        let height = len / width;
+        if self.band.as_ref().is_none_or(|(t, _)| t.width() != width || t.height() != height) {
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("bar tint band"),
-                size: wgpu::Extent3d { width, height: 1, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -879,9 +884,9 @@ impl Compositor {
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(4 * width),
-                rows_per_image: Some(1),
+                rows_per_image: Some(height),
             },
-            wgpu::Extent3d { width, height: 1, depth_or_array_layers: 1 },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         );
         Some(view.clone())
     }

@@ -33,11 +33,9 @@ use axion_anim::{Motion, MotionToken};
 use axion_icons::{Icon, Weight};
 use taffy::{AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercentage, LengthPercentageAuto};
 
-use crate::controls::common::{
-    Interaction, glass_feedback, interaction, prominent_color, prominent_glass, shine,
-};
+use crate::controls::common::{glass_feedback, interaction, prominent_color, prominent_glass, shine};
 use crate::key::{IntoKey, KeyHasher};
-use crate::node::{Corner, Measure, NodeId, PaintOp, Role, Sense, Shine, TextAlign};
+use crate::node::{Corner, Ink, Measure, NodeId, PaintOp, Role, Sense, Shine, TextAlign};
 use crate::response::{Builder, Label, Response, Widget};
 use crate::theme::{ColorRole, ControlSize, TextRole};
 use crate::ui::{CursorShape, Ui};
@@ -245,7 +243,13 @@ impl<M> Widget<M> for Button {
             shine(ui, node, Shine::Own);
         }
 
-        // Content.
+        // Content. A bezel-less text button dims its label while pressed (see `text_press`).
+        let dim = if self.borderless && !filled && self.icon.is_none() && !self.help && !glass {
+            let press = text_press(ui, node, state.pressed);
+            label_opacity(&ui.theme().theme.controls.text_button.clone(), press)
+        } else {
+            1.0
+        };
         let help = self.help;
         let icon = self.icon.filter(|_| !help);
         ui.with_parent(node, |ui| {
@@ -263,6 +267,7 @@ impl<M> Widget<M> for Button {
                 let n = ui.add_auto_node("label");
                 let widget = Label { text, role, color: ink, emphasized: help, align: TextAlign::Center };
                 drop(Builder::new(ui, n, widget));
+                ui.node_mut(n).opacity = dim;
             }
         });
     }
@@ -309,20 +314,70 @@ impl<M> Widget<M> for Link {
         if state.hovered {
             ui.set_cursor(CursorShape::Pointer);
         }
-        // Links do not light up on hover; they darken while pressed.
-        let color = prominent_color(ui, ColorRole::Accent, Interaction { hover: 0.0, ..state });
+        let press = text_press(ui, node, state.pressed);
+        let t = ui.theme().theme.controls.text_button.clone();
         let (start, end) = self.text;
         let mut hash = KeyHasher::default_hasher();
         hash.bytes(ui.arena.text(start, end).as_bytes());
         hash.bytes(&[self.role as u8]);
         let hash = hash.value();
-        let n = ui.node_mut(node);
-        n.measure = Measure::Text { start, end, role: self.role, emphasized: false, hash };
-        n.corner = Corner::Radius(0.0);
-        let op =
-            PaintOp::Text { start, end, role: self.role, emphasized: false, color, align: TextAlign::Start };
-        ui.paint(node, op);
+        // The node reaches `pad` around the label (hit area and fill); the negative margin
+        // keeps the label where it was.
+        let style = ui.style_mut(node);
+        style.padding = taffy::Rect {
+            left: LengthPercentage::length(t.pad_x),
+            right: LengthPercentage::length(t.pad_x),
+            top: LengthPercentage::length(t.pad_y),
+            bottom: LengthPercentage::length(t.pad_y),
+        };
+        style.margin = taffy::Rect {
+            left: LengthPercentageAuto::length(-t.pad_x),
+            right: LengthPercentageAuto::length(-t.pad_x),
+            top: LengthPercentageAuto::length(-t.pad_y),
+            bottom: LengthPercentageAuto::length(-t.pad_y),
+        };
+        ui.node_mut(node).corner = Corner::Radius(t.radius);
+        // The flat hover fill, stronger while pressed. Never a glass shine.
+        let hover = state.hover.clamp(0.0, 1.0);
+        let amount = hover.max(press) * (1.0 + (t.press_fill - 1.0) * press);
+        if amount > 0.0 {
+            let tokens = &ui.theme().theme.controls.hover_fill;
+            let opacity = match ui.theme().theme.scheme {
+                axion_config::Scheme::Dark => tokens.opacity_dark,
+                _ => tokens.opacity_light,
+            };
+            let ink = Ink::from(ColorRole::Label).opacity(opacity * amount);
+            ui.paint(node, PaintOp::Fill { color: ink, inset: 0.0 });
+        }
+        ui.with_parent(node, |ui| {
+            let n = ui.add_auto_node("text");
+            ui.node_mut(n).measure = Measure::Text { start, end, role: self.role, emphasized: false, hash };
+            let ink = Ink::from(ColorRole::Accent).opacity(label_opacity(&t, press));
+            let op = PaintOp::Text {
+                start,
+                end,
+                role: self.role,
+                emphasized: false,
+                color: ink,
+                align: TextAlign::Start,
+            };
+            ui.paint(n, op);
+        });
     }
+}
+
+/// The press amount of a text button (0-1): quick in, a short pulse (`controls.text_button`)
+/// back out on release.
+pub(crate) fn text_press<M>(ui: &mut Ui<M>, node: NodeId, pressed: bool) -> f32 {
+    let t = ui.theme().theme.controls.text_button.clone();
+    let motion = Motion::linear(if pressed { t.press_in } else { t.release });
+    ui.with_parent(node, |ui| ui.animated_with("#press", if pressed { 1.0 } else { 0.0 }, motion))
+        .clamp(0.0, 1.0)
+}
+
+/// Label opacity at a press amount.
+pub(crate) fn label_opacity(t: &axion_config::TextButton, press: f32) -> f32 {
+    1.0 - (1.0 - t.press_opacity) * press
 }
 
 #[cfg(test)]
@@ -532,6 +587,72 @@ mod tests {
         ui.frame(info(0.1), screen);
         assert_eq!(ui.drain_messages().collect::<Vec<_>>(), [Msg::Save]);
         assert_eq!(ui.drain_unhandled_keys().count(), 0, "used");
+    }
+
+    fn text_alpha(ui: &Ui<Msg>) -> f32 {
+        ui.draw_list()
+            .prims()
+            .find_map(|p| match p {
+                Prim::Text { color, .. } => Some(color[3]),
+                _ => None,
+            })
+            .expect("text")
+    }
+
+    fn rect_alpha(ui: &Ui<Msg>) -> f32 {
+        ui.draw_list()
+            .prims()
+            .find_map(|p| match p {
+                Prim::Rect { color, .. } => Some(color[3]),
+                _ => None,
+            })
+            .unwrap_or(0.0)
+    }
+
+    #[test]
+    fn text_buttons_dim_and_fill_while_pressed_and_pulse_back() {
+        for key_name in ["r/l", "r/b"] {
+            let screen = |ui: &mut Ui<Msg>| {
+                ui.row("r", |ui| {
+                    if key_name == "r/l" {
+                        ui.link("l", "Update Now").on_click(Msg::Ok);
+                    } else {
+                        ui.button("b").label("Remove").borderless().on_click(Msg::Ok);
+                    }
+                });
+            };
+            let mut ui = ui(Scheme::Light);
+            ui.frame(info(0.0), screen);
+            ui.frame(info(0.1), screen);
+            let r = ui.rect_of(key(key_name)).expect("rect");
+            let t = ui.theme().theme.controls.text_button.clone();
+            let rest = text_alpha(&ui);
+            ui.push_input(InputEvent::PointerMoved(r.center()));
+            ui.frame(info(0.2), screen);
+            ui.frame(info(1.0), screen);
+            let hover_fill = rect_alpha(&ui);
+            assert!(hover_fill > 0.0, "{key_name}: the flat hover fill shows");
+            assert!(!shine_spot(&ui), "{key_name}: never a glass shine");
+            ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+            ui.frame(info(1.1), screen);
+            ui.frame(info(1.5), screen);
+            let pressed = text_alpha(&ui);
+            assert!(
+                (pressed / rest - t.press_opacity).abs() < 0.02 && pressed < rest,
+                "{key_name}: dims to the token: {rest} -> {pressed}"
+            );
+            if key_name == "r/l" {
+                assert!(rect_alpha(&ui) > hover_fill, "the fill is stronger while pressed");
+            }
+            ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
+            ui.frame(info(1.6), screen);
+            ui.frame(info(1.6 + 0.5 * t.release), screen);
+            let mid = text_alpha(&ui);
+            assert!(mid > pressed && mid < rest, "{key_name}: pulsing back: {pressed} {mid} {rest}");
+            ui.frame(info(1.6 + t.release + 0.2), screen);
+            assert!((text_alpha(&ui) - rest).abs() < 1e-3, "{key_name}: release restores the label");
+            assert_eq!(ui.drain_messages().count(), 1);
+        }
     }
 
     #[test]

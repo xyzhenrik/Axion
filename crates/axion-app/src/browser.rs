@@ -51,7 +51,7 @@ use crate::menu::{ContextMenus, MenuAction, MenuAnchor, MenuItem, MenuOwner};
 use crate::mpris::{Mpris, MprisCommand, Track};
 use crate::now_playing::{Art, ArtStore, first_web_url};
 use crate::onboarding::Tour;
-use crate::page_color::{BandFade, PageTint, TintParams, band_columns, chrome_tint, lightness};
+use crate::page_color::{BandFade, PageTint, TintParams, band_grid, band_mix, lightness};
 use crate::palette::CommandPalette;
 use crate::passwords::{Outcome as PasswordsOutcome, Passwords};
 use crate::passwords_panel::{Outcome as WindowOutcome, PasswordsPanel};
@@ -222,20 +222,17 @@ pub(crate) const LINE_SCROLL: f32 = 100.0;
 /// The chrome turns dark on pages whose colour is darker than this.
 const DARK_BELOW: f32 = 0.5;
 
-/// Rows the page's top band is measured in for the bars' tint (the rows next to the bar weigh
-/// more, see `page_color::band_columns`): more samples per column, so small text scrolling
-/// through the band does not flicker the colour.
-const BAND_PROBE_ROWS: u32 = 4;
-
 /// The toolbar's and tab bar's tint from the page's top band (see `Browser::tint_bars`).
 struct BarTint {
-    /// The colours shown (per band column), easing toward the page's.
+    /// The colours shown (per band cell), easing toward the page's.
     fade: BandFade,
-    /// The page's top band as last measured (per column), on the tab `view`.
+    /// The page's top band as last measured and blurred (per cell), on the tab `view`.
     page: Option<Vec<[f32; 3]>>,
     view: Option<ViewId>,
-    /// The tab, frame and column count last sent to the probe (measured again when it changes).
-    measured: Option<(ViewId, u64, u32)>,
+    /// The tab, frame and grid size last sent to the probe (measured again when it changes).
+    measured: Option<(ViewId, u64, u32, u32)>,
+    /// Columns of the grid in `shown` (its rows follow from the length).
+    cols: u32,
     /// The tab a measurement is in flight for.
     probing: Option<ViewId>,
     /// When the colours last stepped.
@@ -257,6 +254,7 @@ impl BarTint {
             page: None,
             view: None,
             measured: None,
+            cols: 1,
             probing: None,
             stepped: Instant::now(),
             shown: Vec::new(),
@@ -3213,6 +3211,12 @@ impl Browser {
     /// Reopens the last session's tabs: the active one loads, the others stay unloaded until
     /// they are shown. Returns false if there was nothing to restore.
     fn restore_session(&mut self) -> bool {
+        let private_folded = self
+            .store
+            .as_ref()
+            .and_then(|s| s.meta(PRIVATE_FOLDED_META).ok().flatten())
+            .is_some_and(|v| v == "1");
+        self.group_mut(true).ungrouped_collapsed = private_folded;
         let Some((saved, active)) = self.store.as_ref().and_then(|s| s.session().ok()) else { return false };
         if saved.is_empty() {
             return false;
@@ -3306,11 +3310,14 @@ impl Browser {
         let (tabs, active) = Self::session_tabs(normal);
         let groups = Self::session_groups(normal);
         let folded = normal.ungrouped_collapsed.then_some("1");
+        let private_folded =
+            (if self.private_mode { &self.tabs } else { &self.parked }).ungrouped_collapsed.then_some("1");
         if let Some(store) = &mut self.store
             && let Err(e) = store
                 .save_session(&tabs, active)
                 .and_then(|()| store.save_session_groups(&groups))
                 .and_then(|()| store.set_meta(UNGROUPED_FOLDED_META, folded))
+                .and_then(|()| store.set_meta(PRIVATE_FOLDED_META, private_folded))
         {
             tracing::warn!("saving the session failed: {e}");
         }
@@ -5776,9 +5783,11 @@ impl Browser {
     /// The toolbar and tab bar show a soft, muted hint of what lies at the top of the page
     /// (`appearance.tint_mode = top`, Safari's "colour in tab bar"), like content scrolling
     /// under a frosted bar: whenever the page's frame changes (a scroll, a new page) its top
-    /// band (`tint_top_strip`) is averaged on the GPU into a row of cells (`tint_band_cells`,
-    /// read back a frame later without a stall), blurred sideways into a gradient, each column
-    /// mixed into the chrome's grey (`tint_strength`) and eased toward (`tint_fade_ms`). A
+    /// band (`tint_top_strip`) is averaged on the GPU into a grid of cells (`tint_band_cells`
+    /// x `band_rows`, read back a frame later without a stall), blurred (`band_blur_radius`)
+    /// into a soft copy of the page's top, each cell mixed into the chrome's grey
+    /// (`tint_strength`) and eased toward (`tint_fade_ms`); one small texture, stretched over
+    /// the bars and filtered bilinearly, is all that is drawn. A
     /// static page costs nothing: no probe, no frame. Start pages, grey pages, the overview and
     /// locked windows stay neutral, and private windows only take dark colours (their chrome
     /// stays dark). Only the flat bar surface takes it: glass never does (see `bar_tint_layers`).
@@ -5796,7 +5805,9 @@ impl Browser {
             && !self.is_locked();
         let strength = appearance.tint_strength;
         let strip = appearance.tint_top_strip.max(1.0);
-        let cols = appearance.tint_band_cells.clamp(2, 64);
+        let cols = appearance.tint_band_cells.clamp(2, 96);
+        let rows = appearance.band_rows.clamp(1, 24);
+        let radius = appearance.band_blur_radius.min(8);
         let seconds = appearance.tint_fade_ms.max(0.0) / 1000.0;
         let view = self.active_view().filter(|_| on);
         let s = self.scale();
@@ -5807,7 +5818,8 @@ impl Browser {
         if let Some((width, cells)) = self.compositor.take_band()
             && t.probing.take().is_some_and(|v| Some(v) == view)
         {
-            t.page = Some(band_columns(&cells, width as usize));
+            let grid = band_grid(&cells, width as usize, radius);
+            t.page = Some(grid).filter(|g| !g.is_empty());
         }
         if view != t.view {
             t.view = view;
@@ -5816,7 +5828,7 @@ impl Browser {
         }
         // Measure again only when the page's frame changed (scrolling, loading).
         if let (Some(view), Some(texture), Some(frame)) = (view, page, frame) {
-            let key = (view, frame.serial, cols);
+            let key = (view, frame.serial, cols, rows);
             if t.measured != Some(key) {
                 let tex =
                     Vec2::new(frame.texture.width() as f32, frame.texture.height() as f32).max(Vec2::ONE);
@@ -5824,25 +5836,26 @@ impl Browser {
                 let width = ((page_rect.size.x * s).min(tex.x) - EDGE_SAMPLE_INSET * s).max(1.0) / tex.x;
                 let height = (strip * s / tex.y).min(1.0);
                 let region = Rect::new(0.0, 0.0, width, height);
-                if self.compositor.probe_band(texture, region, cols, BAND_PROBE_ROWS) {
+                if self.compositor.probe_band(texture, region, cols, rows) {
                     t.measured = Some(key);
                     t.probing = Some(view);
                 }
             }
         }
-        let target: Vec<[f32; 3]> = match t.page.as_ref().filter(|_| view.is_some()) {
-            Some(columns) => columns
-                .iter()
-                .map(|c| {
-                    if private && lightness(*c) >= DARK_BELOW {
-                        grey
-                    } else {
-                        chrome_tint(grey, *c, strength)
-                    }
-                })
-                .collect(),
-            None => vec![grey; cols as usize],
-        };
+        let target: Vec<[f32; 3]> =
+            match t.page.as_ref().filter(|_| view.is_some()) {
+                Some(columns) => columns
+                    .iter()
+                    .map(|c| {
+                        if private && lightness(*c) >= DARK_BELOW {
+                            grey
+                        } else {
+                            band_mix(grey, *c, strength)
+                        }
+                    })
+                    .collect(),
+                None => vec![grey; (cols * rows) as usize],
+            };
         t.fade.aim(target);
         let now = Instant::now();
         let dt = now.duration_since(t.stepped).as_secs_f32().min(0.1);
@@ -5853,7 +5866,8 @@ impl Browser {
         let neutral = [colors.toolbar_background.r, colors.toolbar_background.g, colors.toolbar_background.b];
         let painted = bytes.iter().any(|c| *c != neutral);
         if bytes != t.shown {
-            t.texture = if painted { self.compositor.band_texture(&bytes) } else { None };
+            t.texture = if painted { self.compositor.band_texture(&bytes, cols) } else { None };
+            t.cols = cols;
             t.shown = bytes;
             t.version += 1;
             t.changed = true;
@@ -5871,7 +5885,7 @@ impl Browser {
         // Draw on while gliding, and until the latest page frame is measured and back.
         let waiting = t
             .measured
-            .is_some_and(|(v, serial, _)| frame.is_some_and(|f| f.serial != serial) && Some(v) == view)
+            .is_some_and(|(v, serial, ..)| frame.is_some_and(|f| f.serial != serial) && Some(v) == view)
             || self.compositor.band_pending();
         if moving || waiting || t.changed {
             self.request_redraw();
@@ -5886,9 +5900,10 @@ impl Browser {
         let s = self.scale();
         let rect = Rect { origin: band.origin * s, size: band.size * s };
         let mut image = ImageDraw::new(texture, rect);
-        // Texel centres at the band's ends: a smooth gradient with no flat ends.
-        let n = self.bar_tint.shown.len().max(1) as f32;
-        image.uv = Rect::new(0.5 / n, 0.0, (n - 1.0).max(0.0) / n, 1.0);
+        // Texel centres at the band's edges: a smooth blur with no flat ends.
+        let nx = self.bar_tint.cols.max(1) as f32;
+        let ny = (self.bar_tint.shown.len() as f32 / nx).max(1.0);
+        image.uv = Rect::new(0.5 / nx, 0.5 / ny, (nx - 1.0).max(0.0) / nx, (ny - 1.0).max(0.0) / ny);
         layers.push(Layer::Image(image));
         let dark = self.ui.theme().dark;
         let colors = if dark { &self.config.theme.dark } else { &self.config.theme.light };
@@ -5974,8 +5989,8 @@ impl Browser {
         let dark = lightness(color) < DARK_BELOW;
         if dark != self.dark {
             self.dark = dark;
-            self.ui.set_theme(Theme::new(&self.config, dark || self.private_mode));
-            self.kit.set_theme(&self.config, dark || self.private_mode);
+            self.ui.set_theme(Theme::new(&self.config, dark));
+            self.kit.set_theme(&self.config, dark);
             self.sync_app_icon();
         }
     }
@@ -6206,9 +6221,9 @@ impl Browser {
             self.tabs_changed = true;
         }
         self.update_lock();
-        // Private browsing is always dark, like Safari's.
-        self.ui.set_theme(Theme::new(&self.config, self.dark || self.private_mode));
-        self.kit.set_theme(&self.config, self.dark || self.private_mode);
+        // Private browsing follows the scheme too (only its address field is black glass).
+        self.ui.set_theme(Theme::new(&self.config, self.dark));
+        self.kit.set_theme(&self.config, self.dark);
         self.sync_app_icon();
     }
 
@@ -9214,6 +9229,8 @@ fn bridge_secret() -> String {
 /// Milliseconds since `started` (frame timings).
 /// The meta key of the fold of "N Tabs" (the tabs outside every group) in the sidebar.
 const UNGROUPED_FOLDED_META: &str = "sidebar.ungrouped_folded";
+/// The meta key of the fold of the sidebar's "Private" section.
+const PRIVATE_FOLDED_META: &str = "sidebar.private_folded";
 
 fn ms_since(started: Instant) -> f32 {
     started.elapsed().as_secs_f32() * 1000.0

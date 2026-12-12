@@ -42,13 +42,16 @@ impl Browser {
     /// shown pane reads, its pictures. Returns whether it had messages (the kit builds again).
     pub(super) fn settings_after_kit(&mut self) -> bool {
         let messages = self.settings.take_posted();
-        let handled = !messages.is_empty();
+        let mut handled = !messages.is_empty();
         for msg in messages {
             for outcome in self.settings.message(msg, &self.config) {
                 self.settings_outcome(outcome);
             }
         }
+        // A setting written while the pane was built (a live layout switch) re-lays out the
+        // chrome behind it and rebuilds the kit in this frame.
         for outcome in self.settings.take_outcomes() {
+            handled = true;
             self.settings_outcome(outcome);
         }
         if self.settings.is_open() {

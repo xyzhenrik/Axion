@@ -44,7 +44,7 @@ pub use axion_glass::{Arrow, ArrowEdge, Rect, ShapeKind};
 pub use axion_icons::{Icon, Weight};
 pub use draw::{CalloutPaint, DrawList, LAYER_COUNT, Layer, Level, MAX_GLASS_LEVEL, Prim, TextRef};
 pub use focus::KitKeys;
-pub use icons::IconCache;
+pub use icons::{IconCache, IconPlace};
 pub use input::{Drag, Events, InputEvent, PointerButton};
 pub use key::{IntoKey, KeyHasher, KeyId};
 pub use layout::{EstimateMeasure, TextMeasure};

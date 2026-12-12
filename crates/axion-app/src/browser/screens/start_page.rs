@@ -108,9 +108,6 @@ pub(crate) struct State {
     pub thumbs: Vec<Picture>,
     /// The colour of the plain ground (the "no picture" thumbnail).
     pub ground: [f32; 4],
-    /// The user's appearance is light (private browsing forces the window dark; the private
-    /// start page's search field keeps the appearance all the same).
-    pub light_appearance: bool,
 }
 
 fn send(msg: Msg) -> ScreenMsg {
@@ -338,8 +335,8 @@ fn search_field(
     let engine_icon = s.engine_icon;
     let host = model.search.icon_host().to_owned();
     let field = ui.search_field("search", &mut s.query).glass_capsule(t.search_height);
-    // Private tabs force the window dark; the field follows the user's appearance anyway.
-    let field = if model.private { field.fixed_face(s.light_appearance) } else { field.glass_appearance() };
+    // Private tabs: the search field is black glass (the rest of the page follows the scheme).
+    let field = if model.private { field.fixed_face(false) } else { field.glass_appearance() };
     field.no_magnifier().placeholder(&placeholder).on_submit(send(Msg::Search)).width(width).children(|ui| {
         ui.row("engine", |ui| {
             match engine_icon {
