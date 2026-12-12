@@ -18,7 +18,6 @@ pub fn pane() -> Pane {
         tr_mark("Appearance"),
         Icon::CircleHalf,
         Hue::Indigo,
-        tr_mark("Light or dark, Liquid Glass, accent colour and the window frame."),
         vec![
             section(
                 "look",
@@ -54,7 +53,6 @@ pub fn pane() -> Pane {
                             (GlassStyle::Flat, tr_mark("Flat"), Picture::Glyph(Icon::Gauge)),
                         ],
                     )
-                    .help(tr_mark("Flat draws no glass at all: the fastest on slow graphics."))
                     .words("glass performance transparency flat glas"),
                     custom("glass.amount", tr_mark("Liquid Glass"), glass_amount)
                         .when(|c, _| c.glass.style == GlassStyle::Liquid)
@@ -73,10 +71,8 @@ pub fn pane() -> Pane {
                             (WindowDecorations::System, tr_mark("System"), Picture::FrameSystem),
                         ],
                     )
-                    .help(tr_mark("System uses the desktop's title bar and window buttons."))
                     .words("title bar decorations titlebar fensterrahmen"),
                     switch(tr_mark("Colour in tab bar"), TINT_FROM_PAGE)
-                        .help(tr_mark("The window around the page takes on the page's colour."))
                         .words("color tint page colour farbe"),
                     slider(tr_mark("Text size"), bind!(appearance.text_scale), 0.8..=1.4, 0.05)
                         .value(percent)
@@ -90,12 +86,9 @@ pub fn pane() -> Pane {
                     switch(
                         tr_mark("Reduce transparency"),
                         bind!(preferences.accessibility.reduce_transparency),
-                    )
-                    .help(tr_mark("Frosted, opaque glass.")),
-                    switch(tr_mark("Increase contrast"), bind!(preferences.accessibility.increase_contrast))
-                        .help(tr_mark("Borders around controls, and opaque glass.")),
+                    ),
+                    switch(tr_mark("Increase contrast"), bind!(preferences.accessibility.increase_contrast)),
                     switch(tr_mark("Reduce motion"), bind!(preferences.accessibility.reduce_motion))
-                        .help(tr_mark("Calm animations; shapes fade instead of moving."))
                         .words("animation bewegung"),
                 ],
             ),

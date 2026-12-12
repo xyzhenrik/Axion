@@ -5,6 +5,7 @@
 
 use axion_config::{Action, CaptureInput, Chord, Config, Modifiers};
 use axion_kit::Ui;
+use glam::Vec2;
 
 use super::{Browser, Msg, WindowView};
 use crate::settings::{self, KeyUse, SettingsPanel};
@@ -52,6 +53,19 @@ impl Browser {
         }
         if self.settings.is_open() {
             self.settings.register_images(&mut self.kit);
+        }
+        // Capture aid (`--open=settings:general@300`): scroll the pane once it is laid out,
+        // as a touchpad over the middle of its content would.
+        let key = axion_kit::Ui::<()>::key_for(settings::PANEL);
+        if let Some(panel) = self.kit.ui_ref().rect_of(key)
+            && let Some(by) = self.settings.take_scroll_later()
+        {
+            let sidebar = self.config.controls.settings.sidebar_width;
+            let p = Vec2::new(panel.x + sidebar + 0.5 * (panel.w - sidebar), panel.y + 0.5 * panel.h);
+            self.kit.pointer_moved(p, true);
+            self.kit.scroll(Some(Vec2::new(0.0, by)));
+            self.kit.invalidate();
+            return true;
         }
         handled
     }

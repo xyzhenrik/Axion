@@ -69,7 +69,10 @@ impl<M> Ui<M> {
         style.min_size.width = LengthPercentageAuto::length(s.min_width);
         style.max_size.width = LengthPercentageAuto::length(area.w - 2.0 * s.inset);
         crate::controls::modal::sheet_surface(self, panel, level, s.radius);
+        // A form in the sheet sits on the sheet's own card, not on a grouped background.
+        let inset = std::mem::replace(&mut self.inset_form, false);
         self.with_parent(panel, content);
+        self.inset_form = inset;
 
         let size = size_or(self, panel_key, [s.min_width, 0.0]);
         let x = area.x + (0.5 * (area.w - size[0])).max(s.inset);

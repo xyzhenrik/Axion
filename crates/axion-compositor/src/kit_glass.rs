@@ -66,6 +66,12 @@ pub fn glass_tokens(glass: &axion_config::Glass, shine: &axion_config::HoverShin
         flip_dark_below: glass.flip_dark_below,
         flip_light_above: glass.flip_light_above,
         corner_smoothing: glass.corner_smoothing,
+        lens_minify: glass.lens_minify,
+        lens_band: glass.lens_band,
+        lens_refraction: glass.lens_refraction,
+        lens_dispersion: glass.lens_dispersion,
+        lens_rim: glass.lens_rim,
+        lens_lift: glass.lens_lift,
     }
 }
 

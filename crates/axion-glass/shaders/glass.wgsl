@@ -142,6 +142,46 @@ fn interior_color(p: vec2f, c: Container, s: Shape) -> vec3f {
     return clamp(oklab_to_linear(lab), vec3f(0.0), vec3f(1.0));
 }
 
+// The thumb lens (Variant::Lens): no blur and no material. The sharp backdrop is minified about
+// the member's centre (the content under the lens looks smaller; outside it nothing changes), the
+// rim band bends it further outward through the bevel and splits its channels, and a thin
+// specular rim lights the edge facing the key light.
+fn lens_pixel(p: vec2f, f: Field, d: f32, n: vec2f, contour: f32, lensing: f32, cov: f32, edge_a: f32) -> vec4f {
+    let band = max(min(globals.lens2.x, 0.8 * f.half), 1.0);
+    let t = clamp(-d / band, 0.0, 1.0);
+    let crisp = 1.0 - t * t * (3.0 - 2.0 * t);
+    // Zoom out: the lens shows (1 + minify) times its own size of the backdrop.
+    var q = f.center + (p - f.center) * (1.0 + globals.lens.z * lensing);
+    if t < 1.0 {
+        let eta = globals.lens.x;
+        let reach = globals.lens2.y * band * lensing / sqrt(eta * eta - 1.0);
+        q += n * (reach * refract_offset(bevel_slope(t), eta));
+    }
+    var rgb = sharp_at(q);
+    let disp = globals.lens2.z * crisp * lensing;
+    if disp > 0.01 {
+        rgb = vec3f(sharp_at(q + n * disp).r, rgb.g, sharp_at(q - n * disp).b);
+    }
+    var lab = oklab(rgb);
+    lab.x += globals.lens2.w * lensing * (1.0 - lab.x);
+    if t < 1.0 {
+        let facing = dot(n, globals.light.xy);
+        let lit = 0.35 + 0.65 * pow(max(facing, 0.0), 2.0);
+        let back = 0.35 + 0.3 * pow(max(-facing, 0.0), 2.0);
+        let dir = select(back, lit, facing > 0.0);
+        let rim_w = max(globals.optics2.y, 1.0);
+        let rim = (1.0 - smoothstep(0.35 * rim_w, rim_w, -d)) * dir * mix(1.0, contour, 0.7);
+        let spec = globals.optics2.z * pow(max(facing, 0.0), 3.0) * crisp * crisp * contour;
+        let lift = clamp((globals.lens.w * rim + spec) * lensing, 0.0, 1.0);
+        lab = vec3f(lab.x + (1.0 - lab.x) * lift, lab.yz * (1.0 - min(lift * 2.0, 0.8)));
+    }
+    rgb = clamp(oklab_to_linear(lab), vec3f(0.0), vec3f(1.0));
+    if lensing < 1.0 {
+        rgb = mix(sharp_at(p), rgb, lensing);
+    }
+    return vec4f(rgb * cov, cov + edge_a * (1.0 - cov));
+}
+
 @fragment
 fn fs_interior(v: Varyings) -> @location(0) vec4f {
     // Back from the half-resolution texel to frame px.
@@ -195,6 +235,9 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
     }
     if cov <= 0.0 {
         return vec4f(0.0, 0.0, 0.0, edge_a);
+    }
+    if f.lens > 0.5 {
+        return lens_pixel(p, f, d, n, contour, lensing, cov, edge_a);
     }
 
     // Refraction: the edge band bends the backdrop beyond the edge into the rim (spec §1.2: the

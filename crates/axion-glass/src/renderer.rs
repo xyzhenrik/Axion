@@ -101,6 +101,7 @@ struct GpuGlobals {
     shadow_l: [f32; 4],
     blur: [f32; 4],
     lens: [f32; 4],
+    lens2: [f32; 4],
     face_edge: [f32; 4],
 }
 
@@ -113,6 +114,7 @@ struct GpuShape {
     press: [f32; 4],
     misc: [f32; 4],
     arrow: [f32; 4],
+    lens: [f32; 4],
 }
 
 #[repr(C)]
@@ -458,6 +460,8 @@ struct Packed {
     /// Where the composite samples the sharp backdrop: fading containers whole; with edge clarity
     /// the edge bands (a ring per single-member container), else nothing.
     sharp: Vec<Rect>,
+    /// How far past the glass the thumb lenses sample (px; 0 without lenses).
+    lens_reach: f32,
 }
 
 impl Renderer {
@@ -543,6 +547,7 @@ impl Renderer {
             glass: Rect::default(),
             drawn: Rect::default(),
             sharp: Vec::new(),
+            lens_reach: 0.0,
         };
         let band_max = params.band_small.max(params.band_large);
         // How far outside its edge the composite samples (refraction reach, dispersion, filter).
@@ -555,6 +560,7 @@ impl Renderer {
             let (mut size_max, mut lensing_max) = (0.0f32, 0.0f32);
             let mut single = None;
             let mut lensing_min = 1.0f32;
+            let mut lens_reach = None::<f32>;
             for shape in
                 scene.shapes.iter().filter(|s| s.container == ci && s.lensing > 0.0 && !s.rect.is_empty())
             {
@@ -596,7 +602,12 @@ impl Renderer {
                         arrow_radii[1],
                     ],
                     arrow: arrow_geo,
+                    lens: [if shape.variant == Variant::Lens { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
                 });
+                if shape.variant == Variant::Lens {
+                    let reach = params.lens_reach(half) + 3.0;
+                    lens_reach = Some(lens_reach.unwrap_or(0.0).max(reach));
+                }
                 let covered = arrow.map_or(outline, |a| outline.union(&a.bounds(outline)));
                 union = union.union(&covered);
                 // An arrow pokes out of the rectangle: no ring-shaped copy for it.
@@ -612,7 +623,13 @@ impl Renderer {
             let quad = union.outset(0.25 * k + params.dark_edge_width.max(1.0) + 2.0);
             // The sharp backdrop is read only where the glass fades (lensing < 1: mixed with the
             // untouched backdrop) and, with edge clarity on, in the edge band.
+            // A thumb lens shows the sharp backdrop, minified: all of it and around it.
+            if let Some(lens) = lens_reach {
+                packed.lens_reach = packed.lens_reach.max(lens);
+                packed.sharp.push(quad.outset(reach.max(lens)));
+            }
             match single {
+                _ if lens_reach.is_some() => {}
                 _ if lensing_min < 1.0 => packed.sharp.push(quad.outset(reach)),
                 _ if params.edge_clarity <= 0.0 => {}
                 Some((r, extent)) if count == 1 => {
@@ -681,15 +698,18 @@ impl Renderer {
             return None;
         }
 
-        let sigma = if scene.shapes.iter().any(|s| s.variant == Variant::Regular) {
-            params.blur_sigma
-        } else {
-            params.clear_blur_sigma
-        };
+        // Thumb lenses are not blurred: a level of lenses only needs the cheapest chain (for the
+        // luma probe).
+        let sigma = scene.shapes.iter().fold(0.0f32, |sigma, s| match s.variant {
+            Variant::Regular => sigma.max(params.blur_sigma),
+            Variant::Clear => sigma.max(params.clear_blur_sigma),
+            Variant::Lens => sigma,
+        });
         let plan = BlurPlan::for_sigma(sigma);
         let band = params.band_small.max(params.band_large);
         // 2.5 σ: beyond it the clamped (edge-repeated) region border changes the blur by under 1 %.
-        let margin = 2.5 * plan.sigma() + band * params.refraction + params.dispersion + 8.0;
+        let margin =
+            (2.5 * plan.sigma() + band * params.refraction + params.dispersion).max(packed.lens_reach) + 8.0;
         let region = align_region(packed.glass.outset(margin), frame_size)?;
 
         if let Some(t) = timer.as_deref_mut() {
@@ -807,7 +827,8 @@ impl Renderer {
                 params.dark_low_chroma,
             ],
             blur: [0.5, 0.5, if params.fast_interior { 1.0 } else { 0.0 }, params.band_reveal],
-            lens: [params.ior, params.profile_exponent, 0.0, 0.0],
+            lens: [params.ior, params.profile_exponent, params.lens_minify, params.lens_rim],
+            lens2: [params.lens_band, params.lens_refraction, params.lens_dispersion, params.lens_lift],
             face_edge: [params.band_reveal_light, params.specular_light, params.lift_light, 0.0],
         };
         queue.write_buffer(&slot.globals, 0, bytemuck::bytes_of(&globals));
@@ -1159,7 +1180,7 @@ mod tests {
     #[test]
     fn gpu_structs_are_vec4_aligned() {
         assert_eq!(std::mem::size_of::<GpuGlobals>() % 16, 0);
-        assert_eq!(std::mem::size_of::<GpuShape>(), 96);
+        assert_eq!(std::mem::size_of::<GpuShape>(), 112);
         assert_eq!(std::mem::size_of::<GpuContainer>(), 80);
     }
 }

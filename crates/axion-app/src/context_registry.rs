@@ -36,34 +36,9 @@ pub enum SidebarEntry {
     Passwords,
 }
 
-/// Toolbar buttons that have a menu, and the config names of the hideable ones
-/// (`layout.hidden_toolbar_buttons`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToolbarButton {
-    Share,
-    NewTab,
-    Extensions,
-    Downloads,
-    Home,
-}
-
-impl ToolbarButton {
-    /// The name in `layout.hidden_toolbar_buttons`; `None` for a button hidden by its own
-    /// setting (`layout.home_button`).
-    pub fn config_name(self) -> Option<&'static str> {
-        match self {
-            ToolbarButton::Share => Some("share"),
-            ToolbarButton::NewTab => Some("new_tab"),
-            ToolbarButton::Extensions => Some("extensions"),
-            ToolbarButton::Downloads => Some("downloads"),
-            ToolbarButton::Home => None,
-        }
-    }
-}
-
-/// Every name `layout.hidden_toolbar_buttons` may hold.
-#[cfg(test)]
-pub const HIDEABLE_BUTTONS: [&str; 4] = ["share", "new_tab", "extensions", "downloads"];
+/// A toolbar item (`[toolbar]`): every one has a menu ("Hide Button", "Customize Toolbar…",
+/// "Settings…"), some with rows of their own first.
+pub use axion_config::ToolbarItem as ToolbarButton;
 
 /// What a context menu is about.
 #[derive(Clone, Debug, PartialEq)]
@@ -115,8 +90,11 @@ pub enum Verb {
     AddToPlaylist,
     LockPasswords,
     HideButton,
-    ShowHiddenButtons,
+    /// The toolbar back to its default (`[toolbar]`).
+    ResetToolbar,
     CustomiseToolbar,
+    /// Opens Settings.
+    OpenSettings,
     ResetSetting,
     ExtensionDetails,
     ExtensionToggle,
@@ -166,10 +144,8 @@ pub struct Facts {
     pub has_password: bool,
     /// The page can be added to the Playlist.
     pub playlist_ok: bool,
-    /// Names of the toolbar buttons hidden now.
-    pub hidden_buttons: Vec<String>,
-    /// The Home button is hidden (`layout.home_button` off).
-    pub home_hidden: bool,
+    /// The toolbar differs from the default (`[toolbar]`).
+    pub toolbar_customised: bool,
     /// The setting under the pointer already has its default value.
     pub setting_is_default: bool,
     /// The extension of a row is switched on, and has options.
@@ -370,28 +346,26 @@ fn toolbar_items(button: ToolbarButton, facts: &Facts) -> Vec<MenuItem> {
         }
         ToolbarButton::Extensions => items.push(row(Icon::Settings, tr("Manage Extensions…"), Verb::Open)),
         ToolbarButton::Share => items.push(row(Icon::Copy, tr("Copy Link"), Verb::CopyLink)),
-        ToolbarButton::NewTab | ToolbarButton::Home => {}
+        _ => {}
     }
     let separated = !items.is_empty();
     let hide = row(Icon::Close, tr("Hide Button"), Verb::HideButton);
     items.push(if separated { hide.separated() } else { hide });
-    items.push(row(Icon::Settings, tr("Customize Toolbar…"), Verb::CustomiseToolbar));
-    if hidden_any(facts) {
-        items.push(row(Icon::Plus, tr("Show Hidden Buttons"), Verb::ShowHiddenButtons));
-    }
+    items.extend(toolbar_bar_items(facts));
     items
 }
 
+/// The bare toolbar's menu (also the end of every item's): Customize Toolbar…, Settings…,
+/// and Reset Toolbar while it differs from the default.
 fn toolbar_bar_items(facts: &Facts) -> Vec<MenuItem> {
-    let mut items = vec![row(Icon::Settings, tr("Customize Toolbar…"), Verb::CustomiseToolbar)];
-    if hidden_any(facts) {
-        items.push(row(Icon::Plus, tr("Show Hidden Buttons"), Verb::ShowHiddenButtons));
+    let mut items = vec![
+        row(Icon::Toolbar, tr("Customize Toolbar…"), Verb::CustomiseToolbar),
+        row(Icon::Settings, tr("Settings…"), Verb::OpenSettings),
+    ];
+    if facts.toolbar_customised {
+        items.push(row(Icon::Reload, tr("Reset Toolbar"), Verb::ResetToolbar));
     }
     items
-}
-
-fn hidden_any(facts: &Facts) -> bool {
-    facts.home_hidden || !facts.hidden_buttons.is_empty()
 }
 
 fn extension_items(facts: &Facts) -> Vec<MenuItem> {
@@ -593,29 +567,19 @@ mod tests {
     }
 
     #[test]
-    fn toolbar_menus_offer_show_hidden_only_when_something_is_hidden() {
+    fn toolbar_menus_offer_settings_and_reset_only_when_customised() {
         let none = Facts::default();
-        assert!(
-            !labels(&Target::Toolbar(ToolbarButton::Share), &none).contains(&"Show Hidden Buttons".into())
+        assert_eq!(labels(&Target::ToolbarBar, &none), ["Customize Toolbar…", "Settings…"]);
+        assert_eq!(
+            labels(&Target::Toolbar(ToolbarButton::Home), &none),
+            ["Hide Button", "Customize Toolbar…", "Settings…"]
         );
-        let hidden = Facts { hidden_buttons: vec!["share".into()], ..Facts::default() };
-        assert!(
-            labels(&Target::Toolbar(ToolbarButton::Share), &hidden).contains(&"Show Hidden Buttons".into())
+        let custom = Facts { toolbar_customised: true, ..Facts::default() };
+        assert_eq!(
+            labels(&Target::ToolbarBar, &custom),
+            ["Customize Toolbar…", "Settings…", "Reset Toolbar"]
         );
-        assert_eq!(labels(&Target::ToolbarBar, &hidden), ["Customize Toolbar…", "Show Hidden Buttons"]);
-        assert_eq!(labels(&Target::ToolbarBar, &none), ["Customize Toolbar…"]);
-        let home_hidden = Facts { home_hidden: true, ..Facts::default() };
-        assert!(labels(&Target::ToolbarBar, &home_hidden).contains(&"Show Hidden Buttons".into()));
-    }
-
-    #[test]
-    fn the_hideable_buttons_match_their_config_names() {
-        for button in
-            [ToolbarButton::Share, ToolbarButton::NewTab, ToolbarButton::Extensions, ToolbarButton::Downloads]
-        {
-            assert!(HIDEABLE_BUTTONS.contains(&button.config_name().unwrap_or("")), "{button:?}");
-        }
-        assert_eq!(ToolbarButton::Home.config_name(), None);
+        assert!(labels(&Target::Toolbar(ToolbarButton::Share), &custom).contains(&"Copy Link".into()));
     }
 
     #[test]

@@ -90,7 +90,6 @@ pub fn sections() -> Vec<Section> {
                     .words("smallest"),
                 text(tr_mark("Text encoding"), ENCODING)
                     .placeholder(tr_mark("Default"))
-                    .help(tr_mark("For pages that don't name theirs, such as windows-1252."))
                     .words("charset encoding"),
             ],
         )

@@ -763,8 +763,6 @@
 "Axion could not be made the default browser: {reason}" = "Axion을 기본 브라우저로 설정할 수 없습니다: {reason}"
 "Blocked" = "차단됨"
 "Bookmark page" = "페이지 북마크"
-"Change…" = "변경…"
-"Checking which browser is the default…" = "기본 브라우저 확인 중…"
 "Close tab" = "탭 닫기"
 "Command palette" = "명령 팔레트"
 "Default browser" = "기본 브라우저"
@@ -799,7 +797,6 @@
 "Navigation" = "탐색"
 "New tab" = "새 탭"
 "Next tab" = "다음 탭"
-"No default browser is set. Links open in whatever the system picks." = "기본 브라우저가 설정되어 있지 않습니다. 링크는 시스템이 선택한 앱에서 열립니다."
 "No shortcuts match." = "일치하는 단축키가 없습니다."
 "Open passwords" = "암호 열기"
 "Open playlist" = "재생목록 열기"
@@ -821,14 +818,12 @@
 "Search tabs" = "탭 검색"
 "Select last tab" = "마지막 탭 선택"
 "Select tab" = "탭 선택"
-"Setting Axion as the default browser…" = "Axion을 기본 브라우저로 설정 중…"
 "Show Welcome Tour" = "환영 둘러보기 보기"
 "Show bookmarks" = "북마크 보기"
 "Show history" = "방문 기록 보기"
 "Standard" = "표준"
 "Suggest making Axion the default browser" = "Axion을 기본 브라우저로 설정하도록 제안"
 "Tab overview" = "탭 개요"
-"This system cannot say which browser is the default (xdg-settings is missing)." = "이 시스템에서는 기본 브라우저를 확인할 수 없습니다(xdg-settings가 없음)."
 "Toggle fullscreen" = "전체 화면 전환"
 "Toggle network connection" = "네트워크 연결 전환"
 "Toggle reader view" = "리더 보기 전환"
@@ -839,7 +834,6 @@
 "View source" = "소스 보기"
 "Welcome tour" = "환영 둘러보기"
 "When Axion Quits" = "Axion 종료 시"
-"Your default browser is {name}. Links from other apps open there." = "기본 브라우저는 {name}입니다. 다른 앱의 링크가 그곳에서 열립니다."
 "Zoom in" = "확대"
 "Zoom out" = "축소"
 "Zoom reset" = "확대/축소 초기화"
@@ -1050,7 +1044,6 @@
 "Remove from Start Page" = "시작 페이지에서 제거"
 "Reset to Default" = "기본값으로 재설정"
 "Resume" = "재개"
-"Show Hidden Buttons" = "숨긴 버튼 표시"
 "Turn Off" = "끄기"
 "Turn On" = "켜기"
 "Turn On or Off for This Site" = "이 사이트에 대해 켜기 또는 끄기"
@@ -1075,10 +1068,6 @@
 
 # crates/axion-app/src/browser.rs
 "Restart" = "다시 시작"
-
-# crates/axion-app/src/settings.rs
-"Languages Axion has no translation for yet show English." = "Axion이 아직 번역하지 않은 언어는 영어로 표시됩니다."
-"Restart to switch language." = "언어를 바꾸려면 다시 시작하세요."
 
 # crates/axion-app/src/settings.rs
 "Close window" = "창 닫기"
