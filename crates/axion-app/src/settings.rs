@@ -791,6 +791,12 @@ impl SettingsPanel {
     }
 
     /// Types `text` into the search field (capture aid).
+    /// Capture aid: the text of Websites' search field.
+    pub fn set_site_search(&mut self, text: &str) {
+        self.shell.drafts.insert(site_settings::SEARCH_DRAFT, text.to_owned());
+        self.invalidate();
+    }
+
     pub fn search_for(&mut self, text: &str) {
         self.shell.query = text.to_owned();
         self.invalidate();

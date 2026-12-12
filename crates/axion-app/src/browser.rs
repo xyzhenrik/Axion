@@ -7497,6 +7497,23 @@ impl Browser {
                         self.scroll_sidebar_by(dy);
                     }
                 }
+                // Capture aid: a real left click on the window at "press:X:Y" (logical px).
+                press if press.starts_with("press:") => {
+                    let mut parts = press.split(':').skip(1).filter_map(|n| n.parse::<f32>().ok());
+                    if let (Some(x), Some(y)) = (parts.next(), parts.next()) {
+                        self.pointer_moved(Vec2::new(x, y));
+                        for state in [ElementState::Pressed, ElementState::Released] {
+                            self.mouse_button(state, winit::event::MouseButton::Left);
+                        }
+                    }
+                }
+                // Capture aid: scroll Settings' pane by "settings-scroll:DY" (negative: down).
+                scroll if scroll.starts_with("settings-scroll:") => {
+                    if let Ok(dy) = scroll["settings-scroll:".len()..].parse::<f32>() {
+                        self.kit.pointer_moved(Vec2::new(800.0, 500.0), true);
+                        self.kit.scroll(Some(Vec2::new(0.0, -dy)));
+                    }
+                }
                 // Capture aid: search Settings for "settings-search:TEXT".
                 query if query.starts_with("settings-search:") => {
                     self.settings.search_for(&query["settings-search:".len()..]);
@@ -8016,6 +8033,23 @@ impl Browser {
                         self.move_tab_to_set(last, Some(id));
                     }
                     self.tabs_changed = true;
+                }
+                // Capture aid: "fold:I" folds or unfolds the Ith set's tabs in the sidebar (0 the tabs
+                // outside every group), "fold-private" the private set's.
+                fold if fold.starts_with("fold:") => {
+                    let i: usize = fold["fold:".len()..].parse().unwrap_or(0);
+                    let which = match i.checked_sub(1).and_then(|i| self.group(false).groups().get(i)) {
+                        Some(g) => crate::browser::screens::sidebar::Fold::Group(g.id),
+                        None => crate::browser::screens::sidebar::Fold::Normal,
+                    };
+                    self.toggle_fold(which);
+                }
+                "fold-private" => self.toggle_fold(crate::browser::screens::sidebar::Fold::Private),
+                // Capture aid: Settings on Websites with this text in its search field.
+                search if search.starts_with("websites-search:") => {
+                    self.settings.set_site_search(&search["websites-search:".len()..]);
+                    self.settings.select_page(PaneId::Websites, None);
+                    self.open_settings();
                 }
                 set if set.starts_with("show-set:") => {
                     let i: usize = set["show-set:".len()..].parse().unwrap_or(0);

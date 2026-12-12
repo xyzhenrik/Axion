@@ -277,7 +277,7 @@ pub const DETAIL: &str = "websites/detail";
 /// The draft of the "Add a website" field, and the Reset All sheet's open flag.
 const ADD_DRAFT: &str = "websites/add";
 /// The draft of the search field above the list of sites.
-const SEARCH_DRAFT: &str = "websites/search";
+pub(super) const SEARCH_DRAFT: &str = "websites/search";
 pub(super) const RESET_SHEET: &str = "websites/reset";
 
 /// Settings › Websites (docs/macos plan §6.2): what sites get when they ask for a permission,

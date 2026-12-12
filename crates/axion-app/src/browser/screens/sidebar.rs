@@ -7,9 +7,11 @@
 //!   Safari's: "N Tabs" (the tabs outside every group) and, under "Tab Groups", each group
 //!   (decision 4: a set of its own), with the plain tab-group glyph. The shown group's row is
 //!   in the accent colour on a faint accent wash. A group's tabs are listed under its row,
-//!   indented, while it is unfolded (the shown group is, by default; a chevron on hover folds
-//!   and unfolds it, remembered per group in the session); a click on another set's row shows
-//!   that set and unfolds it. Under "Saved": Bookmarks, Reading List,
+//!   indented, while it is unfolded. Every set row ("N Tabs", each group and Private) has a
+//!   chevron at its right end that folds and unfolds its list (shown on hover, and always while
+//!   folded, like Safari's); the fold is remembered per set (a group's in the session, "N Tabs"
+//!   in the meta table). A click on a row shows that set and unfolds it; a click on the shown
+//!   set's row does nothing (Private included). Under "Saved": Bookmarks, Reading List,
 //!   History, Playlist, Downloads and Passwords (decision 5). Private browsing has its own
 //!   window; a window that still holds private tabs lists them as one more set.
 //! - **Account** (`KitSlot::SidebarAccount`): avatar and name; opens the account menu.

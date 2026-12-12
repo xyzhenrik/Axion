@@ -80,7 +80,7 @@ pub(crate) mod playlist_page;
 pub(crate) mod popovers;
 pub(crate) mod print;
 pub(crate) mod settings;
-mod sidebar;
+pub(in crate::browser) mod sidebar;
 pub(crate) mod tab_bar;
 pub(crate) mod toolbar;
 
