@@ -134,6 +134,9 @@ pub(crate) struct State {
     pub page: Option<(Rect, f32)>,
     /// How far the list's header keeps clear of the toolbar's sidebar button.
     pub inset: f32,
+    /// How far the window buttons reach in from the window's right edge while they sit there
+    /// (`window.controls_side = right`), else 0: the player's top row keeps clear of them.
+    pub lights_room: f32,
     pub name: String,
     pub summary: String,
     pub editing: bool,
@@ -202,6 +205,11 @@ pub(crate) fn state(b: &Browser) -> State {
     State {
         page: Some((Rect::new(p.rect.origin.x, p.rect.origin.y, p.rect.size.x, p.rect.size.y), p.radius)),
         inset: p.inset,
+        lights_room: if b.chrome.kit_bar().lights {
+            crate::window_frame::right_lights_room(&b.config, false)
+        } else {
+            0.0
+        },
         name: p.name.clone(),
         summary: p.summary.clone(),
         editing: b.playlist.editing,
@@ -231,18 +239,20 @@ pub(crate) fn image_id(kind: &str, view: &wgpu::TextureView) -> u64 {
     h.finish()
 }
 
-pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) {
+pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, window: &WindowView) {
     let Some((page, radius)) = s.page else { return };
     let t = ui.theme().theme.controls.playlist.clone();
     let list_width = t.list_width.min((page.w * t.list_share).max(t.list_min_width));
     ui.row(KEY, |ui| {
-        ui.column("list", |ui| list_column(ui, s))
+        ui.column("list", |ui| list_column(ui, s, list_width))
             .width(list_width)
             .padding(t.margin)
             .gap(t.gap)
             .shrink(0.0)
             .align(Align::Stretch);
-        ui.column("player", |ui| player_column(ui, &s.player, s.total == 0))
+        // The window buttons at the right lie over the player's top row: it ends before them.
+        let trail = top_trail(s.lights_room, window.size.x - (page.x + page.w), t.margin);
+        ui.column("player", |ui| player_column(ui, &s.player, s.total == 0, trail))
             .grow(1.0)
             .shrink(1.0)
             .min_width(0.0)
@@ -260,24 +270,33 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
     .sense(Sense::CLICK);
 }
 
+/// The room the player's top row leaves at its right end for the window buttons: they reach
+/// `lights_room` in from the window's edge, the page ends `edge_gap` before it and the column
+/// pads its content by `padding` (all pt).
+pub(crate) fn top_trail(lights_room: f32, edge_gap: f32, padding: f32) -> f32 {
+    (lights_room - edge_gap - padding).max(0.0)
+}
+
+/// Whether the list's header has no room for the title beside its buttons (a narrow window): the
+/// buttons then take a row of their own above the title. `width` is the list column's width.
+fn header_stacked(ui: &mut Ui<ScreenMsg>, s: &State, width: f32) -> bool {
+    let t = ui.theme().theme.controls.playlist.clone();
+    let title = ui.measure_text(&s.name, TextRole::Title2, true, None)[0];
+    let edit = ui.measure_text(&tr("Edit"), TextRole::Body, false, None)[0]
+        .max(ui.measure_text(&tr("Done"), TextRole::Body, false, None)[0]);
+    // Add, sort and the edit button (its text and padding), with the gaps between them.
+    let buttons = 2.0 * t.small_button + edit + 2.0 * t.margin + 3.0 * (t.gap / 2.0);
+    let room = width - 2.0 * t.margin - s.inset;
+    room < title + buttons
+}
+
 /// The header, the search field, the edit bar and the rows (or the empty list's note).
-fn list_column(ui: &mut Ui<ScreenMsg>, s: &mut State) {
+fn list_column(ui: &mut Ui<ScreenMsg>, s: &mut State, width: f32) {
     let t = ui.theme().theme.controls.playlist.clone();
     let editing = s.editing;
     let inset = s.inset;
-    ui.row("head", |ui| {
-        if inset > 0.0 {
-            // Clear of the toolbar's sidebar button while the sidebar is closed.
-            ui.element("inset").width(inset).shrink(0.0);
-        }
-        ui.column("titles", |ui| {
-            ui.label(&s.name).text_role(TextRole::Title2).emphasized().shrink(1.0);
-            ui.label(&s.summary).text_role(TextRole::Subheadline).secondary().shrink(1.0);
-        })
-        .grow(1.0)
-        .shrink(1.0)
-        .min_width(0.0)
-        .clip();
+    let stacked = header_stacked(ui, s, width);
+    let buttons = |ui: &mut Ui<ScreenMsg>, s: &State| {
         let r = ui.button("add").icon(Icon::Plus).borderless().tooltip(tr("Add Video")).response();
         if r.clicked() {
             ui.send(send(Msg::Add(r.rect)));
@@ -289,10 +308,46 @@ fn list_column(ui: &mut Ui<ScreenMsg>, s: &mut State) {
         if s.total > 0 {
             ui.button("edit").label(if editing { tr("Done") } else { tr("Edit") }).on_click(send(Msg::Edit));
         }
-    })
-    .gap(t.gap / 2.0)
-    .align(Align::Center)
-    .min_height(t.small_button);
+    };
+    let titles = |ui: &mut Ui<ScreenMsg>, s: &State| {
+        ui.column("titles", |ui| {
+            ui.label(&s.name).text_role(TextRole::Title2).emphasized().shrink(1.0);
+            ui.label(&s.summary).text_role(TextRole::Subheadline).secondary().shrink(1.0);
+        })
+        .grow(1.0)
+        .shrink(1.0)
+        .min_width(0.0)
+        .clip();
+    };
+    if stacked {
+        // Narrow: the buttons (clear of the toolbar's sidebar button) above the title.
+        ui.column("head", |ui| {
+            ui.row("buttons", |ui| {
+                if inset > 0.0 {
+                    ui.element("inset").width(inset).shrink(0.0);
+                }
+                ui.spacer();
+                buttons(ui, s);
+            })
+            .gap(t.gap / 2.0)
+            .align(Align::Center)
+            .min_height(t.small_button);
+            titles(ui, s);
+        })
+        .gap(t.gap / 2.0);
+    } else {
+        ui.row("head", |ui| {
+            if inset > 0.0 {
+                // Clear of the toolbar's sidebar button while the sidebar is closed.
+                ui.element("inset").width(inset).shrink(0.0);
+            }
+            titles(ui, s);
+            buttons(ui, s);
+        })
+        .gap(t.gap / 2.0)
+        .align(Align::Center)
+        .min_height(t.small_button);
+    }
     if s.total > 0 && !editing {
         ui.row("actions", |ui| {
             ui.button("play-all")
@@ -502,7 +557,7 @@ fn thumbnail(ui: &mut Ui<ScreenMsg>, row: &Row) {
 }
 
 /// The video area, its title and the controls.
-fn player_column(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool) {
+fn player_column(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool, trail: f32) {
     let t = ui.theme().theme.controls.playlist.clone();
     ui.row("top", |ui| {
         ui.spacer();
@@ -512,6 +567,9 @@ fn player_column(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool) {
         ui.round_button("close", Icon::Close, RoundSize::Small)
             .tooltip(tr("Close Playlist"))
             .on_click(send(Msg::Close));
+        if trail > 0.0 {
+            ui.element("lights-room").width(trail).shrink(0.0);
+        }
     })
     .gap(t.gap / 2.0)
     .align(Align::Center);
@@ -1008,6 +1066,103 @@ mod tests {
         });
         sent.extend(run(ui, s, time + 0.05));
         sent
+    }
+
+    /// The player's top buttons never lie under the window buttons, on either side.
+    #[test]
+    fn the_top_row_keeps_clear_of_the_window_buttons_on_either_side() {
+        use axion_config::ControlsSide;
+        for side in [ControlsSide::Left, ControlsSide::Right] {
+            let mut config = Config::default();
+            config.window.controls_side = side;
+            let room = crate::window_frame::right_lights_room(&config, false);
+            assert_eq!(room > 0.0, side == ControlsSide::Right);
+            let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&config, Scheme::Light));
+            let mut s = page(false, 3);
+            s.page = Some((Rect::new(8.0, 8.0, 1184.0, 784.0), 0.0));
+            s.lights_room = room;
+            run(&mut ui, &mut s, 0.0);
+            run(&mut ui, &mut s, 0.1);
+            let rect = |path: &str| ui.rect_of(Ui::<ScreenMsg>::key_for(path)).expect(path);
+            let (pip, close) = (rect("playlist-page/player/top/pip"), rect("playlist-page/player/top/close"));
+            // The buttons occupy [1200 - room, 1200 - lights_margin] at the right.
+            let lights_left = 1200.0 - room;
+            let right_most = pip.x.max(close.x) + close.w;
+            if side == ControlsSide::Right {
+                assert!(
+                    right_most <= lights_left,
+                    "{right_most} reaches the window buttons at {lights_left}"
+                );
+            } else {
+                assert!(right_most > 1150.0, "left side: the row keeps its normal place");
+            }
+            // The row stays a drag region beside them.
+            let top = rect("playlist-page/player/top");
+            assert!(
+                is_drag_region(&ui, [top.x + 10.0, top.y + top.h / 2.0]),
+                "{side:?} {top:?} {pip:?} {close:?}"
+            );
+        }
+    }
+
+    /// At the smallest window the header's title and buttons never overlap (the buttons take a
+    /// row above the title when they do not fit beside it), with the window buttons on either side.
+    #[test]
+    fn the_header_pieces_do_not_overlap_at_the_smallest_window() {
+        use axion_config::ControlsSide;
+        let overlap = |a: Rect, b: Rect| {
+            a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5
+        };
+        for side in [ControlsSide::Left, ControlsSide::Right] {
+            for inset in [0.0, 150.0] {
+                let mut config = Config::default();
+                config.window.controls_side = side;
+                let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&config, Scheme::Light));
+                let mut s = page(false, 3);
+                s.page = Some((Rect::new(8.0, 8.0, 624.0, 464.0), 0.0));
+                s.inset = inset;
+                s.lights_room = crate::window_frame::right_lights_room(&config, false);
+                let w = WindowView { size: glam::Vec2::new(640.0, 480.0), ..window() };
+                for time in [0.0, 0.1] {
+                    ui.frame(FrameInfo { viewport: [640.0, 480.0], scale: 1.0, time }, |ui| {
+                        view(ui, &mut s, &w)
+                    });
+                    let _ = ui.drain_messages().count();
+                }
+                let rect = |name: &str| {
+                    let direct = format!("playlist-page/list/head/{name}");
+                    let stacked = format!("playlist-page/list/head/buttons/{name}");
+                    ui.rect_of(Ui::<ScreenMsg>::key_for(&direct))
+                        .or_else(|| ui.rect_of(Ui::<ScreenMsg>::key_for(&stacked)))
+                        .unwrap_or_else(|| panic!("no {name}"))
+                };
+                let titles = rect("titles");
+                assert!(titles.w >= 60.0, "{side:?}/{inset}: the title keeps room, {titles:?}");
+                for button in ["add", "sort", "edit"] {
+                    assert!(!overlap(titles, rect(button)), "{side:?}/{inset}: {button} overlaps the title");
+                }
+                let (add, sort, edit) = (rect("add"), rect("sort"), rect("edit"));
+                assert!(!overlap(add, sort) && !overlap(sort, edit), "{side:?}/{inset}: buttons overlap");
+                let page_right = 8.0 + 624.0;
+                assert!(edit.x + edit.w <= page_right, "{side:?}/{inset}: the buttons stay in the page");
+                let (pip, close) = (
+                    rect_of(&ui, "playlist-page/player/top/pip"),
+                    rect_of(&ui, "playlist-page/player/top/close"),
+                );
+                assert!(!overlap(pip, close), "{side:?}/{inset}: pip and close overlap");
+                if side == ControlsSide::Right {
+                    let lights_left = 640.0 - s.lights_room;
+                    assert!(
+                        pip.x.max(close.x) + close.w <= lights_left,
+                        "{side:?}: under the window buttons"
+                    );
+                }
+            }
+        }
+    }
+
+    fn rect_of(ui: &Ui<ScreenMsg>, path: &str) -> Rect {
+        ui.rect_of(Ui::<ScreenMsg>::key_for(path)).unwrap_or_else(|| panic!("no {path}"))
     }
 
     #[test]

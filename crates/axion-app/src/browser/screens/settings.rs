@@ -60,7 +60,8 @@ impl Browser {
         if let Some(panel) = self.kit.ui_ref().rect_of(key)
             && let Some(by) = self.settings.take_scroll_later()
         {
-            let sidebar = settings::scaled_tokens(self.kit.ui_ref().theme()).sidebar_width;
+            let sidebar =
+                settings::sidebar_width_for(&settings::scaled_tokens(self.kit.ui_ref().theme()), panel.w);
             let p = Vec2::new(panel.x + sidebar + 0.5 * (panel.w - sidebar), panel.y + 0.5 * panel.h);
             self.kit.pointer_moved(p, true);
             self.kit.scroll(Some(Vec2::new(0.0, by)));

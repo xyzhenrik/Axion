@@ -2207,6 +2207,63 @@ mod tests {
         }
     }
 
+    /// At the smallest window (`window.min_width` x `window.min_height`) the chrome's pieces
+    /// still lie apart: the toolbar slot, the tab strip (separate bar) and the page never
+    /// overlap, with the sidebar closed or open (a floating card over the page at that width).
+    #[test]
+    fn the_chrome_lays_out_without_overlap_at_the_smallest_window() {
+        let overlap = |a: Frame, b: Frame| {
+            a.origin.x < b.origin.x + b.size.x - 0.5
+                && b.origin.x < a.origin.x + a.size.x - 0.5
+                && a.origin.y < b.origin.y + b.size.y - 0.5
+                && b.origin.y < a.origin.y + a.size.y - 0.5
+        };
+        for style in [TabBarStyle::Separate, TabBarStyle::Compact] {
+            for open in [false, true] {
+                let mut config = Config::default();
+                config.layout.tab_bar = style;
+                let min = crate::window_frame::min_inner_size(&config.window);
+                let window = Vec2::new(min.0 as f32, min.1 as f32);
+                let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
+                let mut chrome = Chrome::build(&mut ui, &config);
+                if open {
+                    chrome.toggle_sidebar();
+                }
+                for _ in 0..4 {
+                    chrome.update(&mut ui);
+                    chrome.apply_layout(&mut ui, &config, window);
+                    ui.layout();
+                }
+                let page = chrome.page_rect(&config, window);
+                let name = format!("{style:?}, sidebar open: {open}");
+                // Everything lies inside the window, and the page is not squeezed to nothing.
+                assert!(page.size.x >= 200.0 && page.size.y >= 200.0, "{name}: page {page:?}");
+                assert!(page.origin.x + page.size.x <= window.x + 0.5, "{name}: page past the window");
+                assert!(page.origin.y + page.size.y <= window.y + 0.5, "{name}: page below the window");
+                let toolbar = chrome.kit_slot(&ui, KitSlot::Toolbar);
+                let strip = chrome.kit_slot(&ui, KitSlot::TabBar);
+                for (piece, frame) in [("toolbar", toolbar), ("tab strip", strip)] {
+                    let Some(frame) = frame else { continue };
+                    assert!(frame.size.x > 0.0, "{name}: {piece} has no width");
+                    assert!(
+                        frame.origin.x + frame.size.x <= window.x + 0.5,
+                        "{name}: {piece} {frame:?} sticks out of the window"
+                    );
+                    assert!(!overlap(frame, page), "{name}: {piece} {frame:?} overlaps the page {page:?}");
+                }
+                if let (Some(t), Some(s)) = (toolbar, strip) {
+                    assert!(!overlap(t, s), "{name}: toolbar {t:?} and tab strip {s:?} overlap");
+                }
+                // The window buttons (left) fit in the toolbar's row, before its content starts.
+                let lights_end = config.layout.traffic_light_center_x
+                    - config.layout.traffic_light_size / 2.0
+                    + 3.0 * config.layout.traffic_light_size
+                    + 2.0 * config.layout.traffic_light_gap;
+                assert!(lights_end < window.x / 2.0, "{name}: the window buttons take over half the width");
+            }
+        }
+    }
+
     #[test]
     fn fullscreen_hides_every_bar() {
         let all =

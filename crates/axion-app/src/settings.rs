@@ -825,7 +825,7 @@ impl SettingsPanel {
         let before = ui.take_changed();
         let mut open = true;
         ui.modal_panel(PANEL, &mut open, frame, tokens.radius, |ui| {
-            screen(ui, shell, config, data, submitted)
+            screen(ui, shell, config, data, submitted, frame.w)
         });
         self.wrote |= ui.take_changed();
         if before {
@@ -947,6 +947,12 @@ pub fn scaled_tokens(theme: &axion_kit::KitTheme) -> axion_config::SettingsWindo
     t
 }
 
+/// The sidebar's width in a panel `panel_width` wide: the token, but at most its share of the
+/// panel (a small window leaves the panes their room).
+pub fn sidebar_width_for(tokens: &axion_config::SettingsWindow, panel_width: f32) -> f32 {
+    tokens.sidebar_width.min((tokens.sidebar_share * panel_width).round()).max(1.0)
+}
+
 /// The panel's frame (pt) in a window of `window`: its share of the window within its
 /// smallest and largest size, never closer than `margin` to the window's edges; centred.
 pub fn panel_frame(tokens: &axion_config::SettingsWindow, window: Vec2) -> axion_kit::Rect {
@@ -1021,8 +1027,10 @@ fn screen(
     config: &mut Config,
     data: &SettingsData,
     submitted: Option<&'static str>,
+    panel_width: f32,
 ) {
     let tokens = scaled_tokens(ui.theme());
+    let sidebar_width = sidebar_width_for(&tokens, panel_width);
     let searching = !shell.query.trim().is_empty();
     ui.split_view("settings", |ui| {
         ui.sidebar("sidebar", |ui| {
@@ -1083,7 +1091,7 @@ fn screen(
             })
             .grow(1.0);
         })
-        .width(tokens.sidebar_width)
+        .width(sidebar_width)
         .fill_height();
     })
     .trailing(|ui| {
@@ -1251,7 +1259,9 @@ mod tests {
         let tokens = config.controls.settings.clone();
         let rect = panel_frame(&tokens, Vec2::from(WINDOW));
         ui.frame(info, |ui| {
-            ui.modal_panel(PANEL, &mut true, rect, tokens.radius, |ui| screen(ui, shell, config, data, None));
+            ui.modal_panel(PANEL, &mut true, rect, tokens.radius, |ui| {
+                screen(ui, shell, config, data, None, rect.w)
+            });
         });
     }
 

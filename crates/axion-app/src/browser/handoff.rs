@@ -28,6 +28,21 @@ pub(super) struct HandoffOut {
     /// Where the drag was pressed (window, logical px): a system drag's drop point less this
     /// is the new window's place.
     grab: Option<Vec2>,
+    /// The scroll position and the cookies were read (like `history_read`), and the end of the
+    /// wait for them: then the record is marked ready for a new window to take.
+    scroll_read: bool,
+    cookies_read: bool,
+    state_deadline: Instant,
+    marked_ready: bool,
+}
+
+/// A window made for a tab that is not shown yet: it shows when `gate` says so, and only then
+/// answers the source (which closes its tab at that moment: the tab seems to have become the
+/// window).
+pub(super) struct PendingReveal {
+    gate: handoff::Reveal,
+    view: ViewId,
+    record: PathBuf,
 }
 
 /// An adopted tab whose back/forward list is being rebuilt.
@@ -93,6 +108,11 @@ impl Browser {
             history_read: !self.config.tabs.drag_handoff_history,
             place: None,
             grab: None,
+            scroll_read: false,
+            cookies_read: !self.config.tabs.drag_handoff_cookies,
+            state_deadline: Instant::now()
+                + Duration::from_millis(u64::from(self.config.tabs.new_window_state_wait_ms)),
+            marked_ready: false,
         });
         Some(path)
     }
@@ -103,6 +123,14 @@ impl Browser {
     pub(in crate::browser) fn torn_off_place(&self, start: Vec2, to: Vec2) -> Option<(i32, i32)> {
         let origin = self.window.outer_position().ok()?;
         Some(crate::tabdrag::torn_off_origin((origin.x, origin.y), start, to, self.scale()))
+    }
+
+    /// The place of a window opened beside this one (outer top-left, physical px): this
+    /// window's, moved right and down by `tabs.new_window_offset`.
+    fn offset_place(&self) -> Option<(i32, i32)> {
+        let origin = self.window.outer_position().ok()?;
+        let d = (self.config.tabs.new_window_offset.max(0.0) * self.scale()).round() as i32;
+        Some((origin.x + d, origin.y + d))
     }
 
     /// Notes where the tab being handed off was pressed (window, logical px), so the new
@@ -132,14 +160,17 @@ impl Browser {
             // One hand-off at a time: the earlier one keeps its tab.
             self.drop_handoff("another tab is opened in a new window");
         }
+        // Without a place (the menu command), the window opens a little right and down from this
+        // one, where the display server lets a window be placed.
+        let place = place.or_else(|| self.offset_place());
         if self.start_handoff(view, true).is_some() {
             if let Some(h) = &mut self.handoff_out {
                 h.place = place;
             }
-            // The back/forward list, scroll position and cookies arrive a moment later.
-            let wait = Duration::from_millis(u64::from(self.config.tabs.new_window_state_wait_ms));
-            self.handoff_aid_at =
-                Some((Instant::now() + wait, crate::platform::dragout::Outcome::NotAccepted));
+            // The new window starts at once (its process takes a while to come up); the back/
+            // forward list, scroll position and cookies arrive meanwhile, and the record is
+            // marked ready for it to take (`poll_handoff`).
+            self.handoff_aid_at = Some((Instant::now(), crate::platform::dragout::Outcome::NotAccepted));
             tracing::info!(?view, ?place, "open tab in new window: handing it off");
             return;
         }
@@ -201,6 +232,7 @@ impl Browser {
         let mut urls: Vec<&str> = h.record.history.iter().map(|e| e.url.as_str()).collect();
         urls.push(&h.record.url);
         h.record.cookies = handoff::relevant_cookies(all, &urls, max);
+        h.cookies_read = true;
         tracing::info!(?view, cookies = h.record.cookies.len(), "tab hand-off: cookies read");
         self.rewrite_handoff_record();
     }
@@ -210,6 +242,7 @@ impl Browser {
         let Some(scroll) = handoff::parse_scroll_report(message) else { return false };
         if let Some(h) = self.handoff_out.as_mut().filter(|h| h.view == view) {
             h.record.scroll = scroll;
+            h.scroll_read = true;
             tracing::info!(?view, ?scroll, "tab hand-off: scroll position read");
             self.rewrite_handoff_record();
         }
@@ -249,11 +282,12 @@ impl Browser {
             extra.push(format!("--position={x},{y}"));
         }
         let mut args = self.new_window_args_for(&extra);
-        if place.is_some()
-            && let Some((w, h)) = size
-        {
-            // Placed by the drop, it keeps this window's size (a tab torn off in Safari does).
+        if let Some((w, h)) = size {
+            // It keeps this window's size (a tab torn off in Safari does).
             args.push(format!("--size={w:.0}x{h:.0}"));
+        } else if place.is_none() && self.window.is_maximized() && self.window.fullscreen().is_none() {
+            // A maximized window's new window is maximized too, where the desktop puts it.
+            args.push("--maximized".to_owned());
         }
         match crate::instance::spawn_window(&args, None) {
             Ok(_) => tracing::info!("tab hand-off: a new window was started for the tab"),
@@ -282,8 +316,23 @@ impl Browser {
             self.handoff_aid_at = None;
             self.handoff_drag_ended(outcome);
         }
-        self.start_pending_adoption();
         self.poll_replays();
+        self.poll_reveal();
+        if let Some(h) = self.handoff_out.as_mut()
+            && !h.marked_ready
+            && handoff::state_complete(
+                h.history_read,
+                h.scroll_read,
+                h.cookies_read,
+                Instant::now(),
+                h.state_deadline,
+            )
+        {
+            h.marked_ready = true;
+            if let Err(e) = handoff::mark_ready(&h.out.path) {
+                tracing::warn!("tab hand-off: marking the record ready failed: {e}");
+            }
+        }
         let Some(h) = &self.handoff_out else { return };
         match h.out.poll(Instant::now()) {
             Wait::Pending => {}
@@ -303,8 +352,11 @@ impl Browser {
     pub(super) fn handoff_wakeup(&self) -> Option<Instant> {
         let from_replay = self.replays.values().map(|r| r.since + STEP_STALL).min();
         let from_aid = self.handoff_aid_at.map(|(at, _)| at);
+        let from_state = self.handoff_out.as_ref().filter(|h| !h.marked_ready).map(|h| h.state_deadline);
+        let from_reveal =
+            self.reveal_pending.as_ref().map(|r| (Instant::now() + ANSWER_POLL).min(r.gate.deadline()));
         let from_out = self.handoff_out.as_ref().and_then(|h| h.out.next_check(Instant::now(), ANSWER_POLL));
-        [from_replay, from_out, from_aid].into_iter().flatten().min()
+        [from_replay, from_out, from_aid, from_state, from_reveal].into_iter().flatten().min()
     }
 
     fn close_handed_off_tab(&mut self, view: ViewId) {
@@ -364,6 +416,7 @@ impl Browser {
             let _ = handoff::write_ack(path, Ack::Reordered);
             return;
         }
+        let startup = replace_blank;
         let ack = match self.open_adopted_tab(&record, index, replace_blank) {
             Ok(()) => Ack::Adopted,
             Err(e) => {
@@ -373,6 +426,19 @@ impl Browser {
         };
         // The cookies are in this window's profile now: off the disk at once.
         handoff::strip_cookies(path);
+        if startup
+            && ack == Ack::Adopted
+            && let Some(view) = self.last_adopted
+        {
+            // The window stays unseen until the tab shows its page; then the source is answered.
+            let timeout = Duration::from_millis(u64::from(self.config.tabs.new_window_reveal_timeout_ms));
+            self.reveal_pending = Some(PendingReveal {
+                gate: handoff::Reveal::new(Instant::now(), timeout),
+                view,
+                record: path.to_path_buf(),
+            });
+            return;
+        }
         if let Err(e) = handoff::write_ack(path, ack) {
             // The source cannot learn that it was adopted: it keeps its tab, and so would we
             // have a duplicate. Take ours back out.
@@ -446,17 +512,52 @@ impl Browser {
         }
     }
 
-    /// A window started with `--adopt-tab=PATH` takes its tab as soon as it is running.
-    fn start_pending_adoption(&mut self) {
-        let Some(path) = self.adopt_pending.take() else { return };
-        if self.private_window && !self.private_mode {
+    /// A window started with `--adopt-tab=PATH` takes its tab while it is created, before its
+    /// first frame: the tab is its only tab. Returns whether it did (else the window starts as
+    /// usual). The source gets its answer once the window shows the tab (`poll_reveal`).
+    pub(super) fn adopt_at_startup(&mut self, path: &std::path::Path) -> bool {
+        if !self.config.tabs.drag_handoff {
+            let _ = handoff::write_ack(path, Ack::Failed);
+            return false;
+        }
+        // The source marks the record when it has the tab's history, scroll position and
+        // cookies (its wait is shorter than a process start in nearly all cases).
+        let wait = Duration::from_millis(u64::from(self.config.tabs.new_window_state_wait_ms) + 1500);
+        if !handoff::wait_ready(path, wait, Duration::from_millis(10)) {
+            tracing::warn!("tab hand-off: the record was not marked ready in time; taking it as it is");
+        }
+        let toggled = self.private_window && !self.private_mode;
+        if toggled {
             self.toggle_private_mode();
         }
-        if !self.config.tabs.drag_handoff {
-            let _ = handoff::write_ack(&path, Ack::Failed);
+        self.adopt_handoff(path, None, true);
+        let adopted = self.reveal_pending.is_some();
+        if !adopted && toggled {
+            self.toggle_private_mode();
+        }
+        adopted
+    }
+
+    /// Shows a window made for a tab once the tab has its page (or the timeout passed), and
+    /// answers the source then: its tab goes at the moment this window appears.
+    pub(super) fn poll_reveal(&mut self) {
+        let Some(pending) = &self.reveal_pending else { return };
+        let view = pending.view;
+        let has_picture = self.engine.frame(view).is_some();
+        let loading = find_tab(&self.tabs, &self.parked, view).is_none_or(|t| t.loading)
+            || self.replays.contains_key(&view);
+        if !pending.gate.due(Instant::now(), has_picture, loading) {
             return;
         }
-        self.adopt_handoff(&path, None, true);
+        let Some(pending) = self.reveal_pending.take() else { return };
+        self.window.set_visible(true);
+        self.tabs_changed = true;
+        self.request_redraw();
+        tracing::info!(?view, "tab hand-off: the new window shows its tab, answering the source");
+        if let Err(e) = handoff::write_ack(&pending.record, Ack::Adopted) {
+            tracing::error!("tab hand-off: the answer could not be written: {e}");
+            self.close_adopted_after_failed_ack();
+        }
     }
 
     /// Where a tab dropped at `p` goes: its place among the bar's or the sidebar's tabs.

@@ -1115,7 +1115,7 @@ impl Browser {
             home,
             self.logical_size(),
             p,
-            tabs.tear_off_distance,
+            crate::tabdrag::tear_distance(tabs, self.sidebar_drag.is_some_and(|d| d.torn)),
             tabs.drag_out_distance,
         )
     }

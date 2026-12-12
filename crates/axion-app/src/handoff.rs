@@ -22,6 +22,8 @@ use serde_json::{Value, json};
 pub const EXTENSION: &str = "axiontab";
 /// Extension of the acknowledgement next to it.
 const ACK_EXTENSION: &str = "ack";
+/// Extension of the marker that says the record is complete.
+const READY_EXTENSION: &str = "ready";
 /// Directory of the records inside the account's profile directory.
 const DIR_NAME: &str = "handoff";
 /// Records older than this are leftovers of a crashed drag.
@@ -372,10 +374,78 @@ pub fn read_ack(record: &Path) -> Option<Ack> {
     Ack::parse(&std::fs::read_to_string(ack_path(record)).ok()?)
 }
 
+fn ready_path(record: &Path) -> PathBuf {
+    record.with_extension(READY_EXTENSION)
+}
+
+/// The source says the record is complete (history, scroll position and cookies are in, or the
+/// wait for them ran out): a window started for the tab may adopt it now.
+pub fn mark_ready(record: &Path) -> io::Result<()> {
+    write_atomic(&ready_path(record), "ready")
+}
+
+pub fn is_ready(record: &Path) -> bool {
+    ready_path(record).exists()
+}
+
+/// Whether the source has what it asked for: the back/forward list (when it reads one), the
+/// scroll position and the cookies (when they travel), or `now` is past the end of the wait.
+pub fn state_complete(
+    history_read: bool,
+    scroll_read: bool,
+    cookies_read: bool,
+    now: Instant,
+    deadline: Instant,
+) -> bool {
+    (history_read && scroll_read && cookies_read) || now >= deadline
+}
+
+/// Waits (blocking, `every` apart) until the record is marked ready, at most `max`. A window
+/// that was started for a tab calls this before it takes it: its process start took longer
+/// than the state's wait in nearly all cases, so it rarely sleeps at all.
+pub fn wait_ready(record: &Path, max: Duration, every: Duration) -> bool {
+    let end = Instant::now() + max;
+    loop {
+        if is_ready(record) {
+            return true;
+        }
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(every);
+    }
+}
+
+/// A new window made for a tab stays unseen until the tab has its first picture (or `timeout`
+/// has passed): it opens showing the tab, as if the tab itself had become the window, and the
+/// answer that closes the source's tab is given at that moment.
+#[derive(Clone, Copy, Debug)]
+pub struct Reveal {
+    pub since: Instant,
+    pub timeout: Duration,
+}
+
+impl Reveal {
+    pub fn new(since: Instant, timeout: Duration) -> Self {
+        Self { since, timeout }
+    }
+
+    /// Whether the window shows now: the tab has a picture and is not loading its first page
+    /// any more, or the timeout ran out.
+    pub fn due(&self, now: Instant, has_picture: bool, loading: bool) -> bool {
+        (has_picture && !loading) || now.duration_since(self.since) >= self.timeout
+    }
+
+    pub fn deadline(&self) -> Instant {
+        self.since + self.timeout
+    }
+}
+
 /// Removes the record and its answer.
 pub fn remove(record: &Path) {
     let _ = std::fs::remove_file(record);
     let _ = std::fs::remove_file(ack_path(record));
+    let _ = std::fs::remove_file(ready_path(record));
 }
 
 /// Takes the cookies out of the record file: the receiver has them, and they (private tabs'
@@ -759,6 +829,40 @@ mod tests {
         assert_eq!(read_ack(&path), None);
         assert_eq!(read_record(&path), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_window_waits_for_the_ready_mark_and_the_source_marks_when_it_has_the_state() {
+        let dir = std::env::temp_dir().join(format!("axion-ready-{}", std::process::id()));
+        prepare(&dir).expect("dir");
+        let path = new_path(&dir, 1, 2, SystemTime::now());
+        write_record(&path, &record()).expect("record");
+        assert!(!is_ready(&path));
+        assert!(!wait_ready(&path, Duration::from_millis(30), Duration::from_millis(5)), "not marked");
+        mark_ready(&path).expect("mark");
+        assert!(wait_ready(&path, Duration::from_millis(30), Duration::from_millis(5)));
+        // Removing the record takes the mark and the answer with it.
+        write_ack(&path, Ack::Adopted).expect("ack");
+        remove(&path);
+        assert!(!is_ready(&path) && read_ack(&path).is_none() && !path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+        // The state is complete when all of it arrived, or the wait ran out.
+        let now = Instant::now();
+        let later = now + Duration::from_millis(600);
+        assert!(!state_complete(true, false, true, now, later), "the scroll position is missing");
+        assert!(state_complete(true, true, true, now, later));
+        assert!(state_complete(false, false, false, later, later), "the wait ran out");
+    }
+
+    #[test]
+    fn a_new_window_shows_with_the_picture_of_its_tab_or_at_the_timeout() {
+        let t0 = Instant::now();
+        let reveal = Reveal::new(t0, Duration::from_millis(5000));
+        assert!(!reveal.due(t0, false, true), "nothing yet: no blank window");
+        assert!(!reveal.due(t0 + Duration::from_millis(100), true, true), "still loading its first page");
+        assert!(!reveal.due(t0 + Duration::from_millis(100), false, false), "loaded but no picture yet");
+        assert!(reveal.due(t0 + Duration::from_millis(100), true, false), "picture there: show");
+        assert!(reveal.due(reveal.deadline(), false, true), "the timeout shows it anyway");
     }
 
     #[test]

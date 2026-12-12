@@ -9,7 +9,7 @@
 //! by `browser::screens`), `browser.rs` routes the pointer to the winit calls.
 
 use axion_compositor::Rect;
-use axion_config::{Config, WindowDecorations};
+use axion_config::{Config, ControlsSide, WindowBehavior, WindowDecorations};
 use glam::Vec2;
 use winit::event::MouseButton;
 use winit::window::{CursorIcon, ResizeDirection};
@@ -31,6 +31,27 @@ impl Light {
             Light::Zoom => "zoom",
         }
     }
+}
+
+/// The smallest inner size (logical px) a window gets: `window.min_width` x `window.min_height`,
+/// never below what the toolbar and the panels need to lay out at all (`HARD_MIN`).
+pub fn min_inner_size(window: &WindowBehavior) -> (f64, f64) {
+    (f64::from(window.min_width.max(HARD_MIN.0)), f64::from(window.min_height.max(HARD_MIN.1)))
+}
+
+/// A floor under the configured minimum, so a typo cannot make the window unusable.
+const HARD_MIN: (f32, f32) = (320.0, 240.0);
+
+/// How far the window buttons reach in from the window's right edge (logical px), or 0 when
+/// they are not at the right (or not drawn): the room a full-window screen keeps free at its
+/// top right so its own controls stay clear of them.
+pub fn right_lights_room(config: &Config, fullscreen: bool) -> f32 {
+    if !lights_wanted(config, fullscreen) || config.window.controls_side != ControlsSide::Right {
+        return 0.0;
+    }
+    let l = &config.layout;
+    let first_left = (l.traffic_light_center_x - l.traffic_light_size / 2.0).max(0.0);
+    first_left + 3.0 * l.traffic_light_size + 2.0 * l.traffic_light_gap + l.traffic_light_margin
 }
 
 /// Whether the lights are drawn at all: only with custom decorations, and never in fullscreen.
@@ -262,6 +283,30 @@ mod tests {
         assert!(!lights_wanted(&config, true));
         config.window.decorations = WindowDecorations::System;
         assert!(!lights_wanted(&config, false));
+    }
+
+    #[test]
+    fn the_smallest_window_follows_the_settings_but_never_goes_below_the_floor() {
+        let mut config = Config::default();
+        assert_eq!(min_inner_size(&config.window), (640.0, 480.0));
+        config.window.min_width = 800.0;
+        assert_eq!(min_inner_size(&config.window).0, 800.0);
+        config.window.min_width = 10.0;
+        config.window.min_height = 0.0;
+        assert_eq!(min_inner_size(&config.window), (f64::from(HARD_MIN.0), f64::from(HARD_MIN.1)));
+    }
+
+    #[test]
+    fn screens_keep_room_at_the_right_only_for_buttons_on_the_right() {
+        let mut config = Config::default();
+        assert_eq!(right_lights_room(&config, false), 0.0, "buttons at the left");
+        config.window.controls_side = ControlsSide::Right;
+        let room = right_lights_room(&config, false);
+        let l = &config.layout;
+        assert!(room > 3.0 * l.traffic_light_size + 2.0 * l.traffic_light_gap, "all three buttons");
+        assert_eq!(right_lights_room(&config, true), 0.0, "no buttons in fullscreen");
+        config.window.decorations = WindowDecorations::System;
+        assert_eq!(right_lights_room(&config, false), 0.0, "the desktop's frame has its own");
     }
 
     #[test]

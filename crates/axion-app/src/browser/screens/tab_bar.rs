@@ -1121,7 +1121,14 @@ impl Browser {
         };
         let Some(home) = self.chrome.kit_slot(&self.ui, slot) else { return Zone::Home };
         let tabs = &self.config.tabs;
-        drag_zone(home, self.logical_size(), p, tabs.tear_off_distance, tabs.drag_out_distance)
+        let torn = self.bar_drag.is_some_and(|d| d.torn);
+        drag_zone(
+            home,
+            self.logical_size(),
+            p,
+            crate::tabdrag::tear_distance(tabs, torn),
+            tabs.drag_out_distance,
+        )
     }
 
     /// A tab of the bar is dragged (or let go).
@@ -1147,7 +1154,9 @@ impl Browser {
         }
         self.bar_drag = None;
         self.bar_settling = Some((view, true));
-        if drag.torn {
+        if crate::tabdrag::release_action(if drag.torn { Zone::TornOff } else { Zone::Home })
+            == crate::tabdrag::Release::NewWindow
+        {
             // Let go off the strip: the tab opens in a window of its own there.
             let place = self.torn_off_place(drag.start.into(), drag.pos.into());
             self.open_tab_in_new_window(view, self.private_mode, place);

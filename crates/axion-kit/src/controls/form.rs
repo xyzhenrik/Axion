@@ -215,14 +215,21 @@ impl<M> Ui<M> {
         style.padding.right = pad;
         let gap = LengthPercentage::length(m.control_gap);
         style.gap = taffy::Size { width: gap, height: gap };
+        let longest_word = title
+            .split_whitespace()
+            .map(|w| self.measure_text(w, m.title, false, None)[0])
+            .fold(0.0_f32, f32::max)
+            .ceil();
         let (title_node, controls_node) = self.with_parent(node, |ui| {
             let column = ui.add_node(&"title");
             let style = ui.style_mut(column);
             style.flex_direction = FlexDirection::Column;
             style.flex_grow = 1.0;
             style.flex_shrink = 1.0;
-            // Long titles wrap instead of pushing the controls out.
-            style.min_size.width = LengthPercentageAuto::length(0.0);
+            // Long titles wrap instead of pushing the controls out, but never inside a word: the
+            // title keeps the room of its longest word (a narrow window squeezes the controls
+            // first).
+            style.min_size.width = LengthPercentageAuto::length(longest_word);
             let gap = LengthPercentage::length(m.label_gap);
             style.gap = taffy::Size { width: gap, height: gap };
             if !title.is_empty() {

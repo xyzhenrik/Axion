@@ -613,6 +613,8 @@ pub struct Browser {
     handoff_aid_at: Option<(Instant, crate::platform::dragout::Outcome)>,
     /// A record to adopt as soon as the window runs (`--adopt-tab`).
     adopt_pending: Option<PathBuf>,
+    /// A window made for a tab stays unseen (nothing is presented) until the tab shows its page.
+    reveal_pending: Option<handoff::PendingReveal>,
     /// A window made for a dragged-out private tab (`--private-window`): it shows private tabs
     /// and closes with the last one.
     private_window: bool,
@@ -825,7 +827,9 @@ impl Browser {
             && !options.maximized;
         let placement =
             if restore { restored_placement(event_loop, &saved_window, &config.window) } else { None };
+        let min_size = crate::window_frame::min_inner_size(&config.window);
         let size = options.size.or(placement.as_ref().map(|p| p.size)).unwrap_or(DEFAULT_WINDOW_SIZE);
+        let size = (size.0.max(min_size.0), size.1.max(min_size.1));
         tracing::info!(?size, restored = ?placement.as_ref().map(|p| p.position), maximized = saved_window.maximized, "opening the window");
         let mut attributes = Window::default_attributes()
             .with_title("Axion")
@@ -833,7 +837,7 @@ impl Browser {
                 config.appearance.app_icon,
             )))
             .with_inner_size(winit::dpi::LogicalSize::<f64>::from(size))
-            .with_min_inner_size(winit::dpi::LogicalSize::new(480.0, 360.0))
+            .with_min_inner_size(winit::dpi::LogicalSize::new(min_size.0, min_size.1))
             // Custom decorations: no title bar from the desktop (Axion draws the window buttons)
             // and a transparent window, so the corners can be rounded.
             .with_decorations(config.window.decorations != axion_config::WindowDecorations::Custom)
@@ -844,6 +848,8 @@ impl Browser {
                     && transparent_windows(event_loop),
             )
             .with_maximized(options.maximized || (restore && saved_window.maximized))
+            // A window made for a tab shows once the tab does (`Browser::poll_reveal`).
+            .with_visible(options.adopt.is_none())
             // Test runs (`--capture`, `AXION_NO_FOCUS=1`) must not steal the focus from the user.
             .with_active(options.capture.is_none() && std::env::var_os("AXION_NO_FOCUS").is_none());
         if let Some((x, y)) = placement.as_ref().and_then(|p| p.position) {
@@ -1327,6 +1333,7 @@ impl Browser {
             handoff_out: None,
             handoff_aid_at: None,
             adopt_pending: options.adopt.clone(),
+            reveal_pending: None,
             private_window: options.private_window,
             replays: std::collections::HashMap::new(),
             last_adopted: None,
@@ -1416,6 +1423,14 @@ impl Browser {
         browser.sync_app_icon();
         if restore && saved_window.fullscreen {
             browser.set_presentation(true);
+        }
+        // A window made for a tab starts with that tab alone (no start page to flash and go):
+        // it takes the tab here, before the first frame, and shows when the tab has its page.
+        if let Some(path) = browser.adopt_pending.take() {
+            if browser.adopt_at_startup(&path) {
+                return Ok(browser);
+            }
+            browser.window.set_visible(true);
         }
         let mut urls = options.urls;
         // A private window (New Private Window) starts in private browsing with its pages
@@ -8682,6 +8697,12 @@ impl Browser {
             tracing::trace!(?changed, count = layers.len(), "frame drawn: layers changed");
             self.shown_layers = layers;
         }
+        if self.reveal_pending.is_some() {
+            // A window made for a tab: nothing is shown before the tab's page is (no blank frame).
+            drop((scene, over));
+            self.idle_redraw_at = Some(Instant::now() + Duration::from_millis(40));
+            return Ok(());
+        }
         let started = Instant::now();
         let _op = crate::stall::op("frame: acquire and render");
         let acquired = self.surface.get_current_texture();
@@ -9133,7 +9154,8 @@ fn restored_placement(
     if max_w > 0.0 && max_h > 0.0 {
         size = (size.0.min(max_w), size.1.min(max_h));
     }
-    size = (size.0.max(480.0), size.1.max(360.0));
+    let min = crate::window_frame::min_inner_size(behavior);
+    size = (size.0.max(min.0), size.1.max(min.1));
     let position = saved.x.zip(saved.y).filter(|&(x, y)| {
         let scale = monitors
             .iter()

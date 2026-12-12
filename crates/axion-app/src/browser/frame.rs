@@ -190,6 +190,8 @@ impl Browser {
         if self.window.is_decorated() == custom {
             self.window.set_decorations(!custom);
         }
+        let (w, h) = window_frame::min_inner_size(&self.config.window);
+        self.window.set_min_inner_size(Some(winit::dpi::LogicalSize::new(w, h)));
     }
 
     /// Capture aids: `unfocused` / `focused` and `window-maximized` / `window-restored` set the

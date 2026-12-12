@@ -1571,6 +1571,11 @@ pub struct WindowBehavior {
     /// With `decorations = "custom"`: width (logical px) of the strip along the window's edges
     /// that resizes it when dragged (the corners count double).
     pub resize_border_px: f32,
+    /// The smallest a browser window gets (logical px; the window manager refuses to shrink it
+    /// further, and the saved geometry is raised to it). Small enough for a narrow side-by-side
+    /// window, large enough that the toolbar, the sidebar card and the panels still lay out.
+    pub min_width: f32,
+    pub min_height: f32,
     /// With `decorations = "custom"`: the flat colours of the window buttons .
     pub light_close: Color,
     pub light_minimize: Color,
@@ -1618,6 +1623,8 @@ impl Default for WindowBehavior {
             decorations: WindowDecorations::Custom,
             controls_side: ControlsSide::Left,
             resize_border_px: 6.0,
+            min_width: 640.0,
+            min_height: 480.0,
             light_close: Color::rgb(0xFF5F57),
             light_minimize: Color::rgb(0xFEBC2E),
             light_zoom: Color::rgb(0x28C840),
@@ -2425,11 +2432,22 @@ pub struct Tabs {
     pub drag_out_distance: f32,
     /// A tab dragged this far (logical px) off the tab bar's strip or the sidebar's list, inside
     /// the window, tears off: let go there, it opens in a window of its own at that place (as
-    /// "Open Tab in New Window"). 0: only dragging it out of the window does.
+    /// "Open Tab in New Window"). From then on the strip shows no gap or landing slot for it.
+    /// 0: only dragging it out of the window does.
     pub tear_off_distance: f32,
+    /// A torn-off tab goes back onto the strip (reordering again) only once it is this much
+    /// closer than `tear_off_distance` (logical px), so it does not flicker at the boundary.
+    pub tear_off_hysteresis: f32,
     /// "Open Tab in New Window" (and a torn-off tab) waits this long (ms) for the tab's
-    /// back/forward list, scroll position and cookies before the new window starts.
+    /// back/forward list, scroll position and cookies: the new window starts at once and
+    /// takes the tab when this has passed or everything arrived, whichever is first.
     pub new_window_state_wait_ms: u32,
+    /// "Open Tab in New Window" without a drag opens the window this far (logical px) right and
+    /// down from this one (where the desktop lets a window be placed).
+    pub new_window_offset: f32,
+    /// A new window made for a tab stays unseen until the tab's first picture is there; it
+    /// shows anyway after this long (ms), and the source window closes the tab at that moment.
+    pub new_window_reveal_timeout_ms: u32,
     /// A tab dragged out of the window carries a small card of the page (a preview with the
     /// site icon and title) beside the pointer, as drag image.
     pub drag_out_image: bool,
@@ -2582,8 +2600,11 @@ impl Default for Tabs {
             drag_handoff_private: true,
             drag_handoff_new_window_ack_ms: 30_000,
             drag_out_distance: 12.0,
-            tear_off_distance: 40.0,
+            tear_off_distance: 24.0,
+            tear_off_hysteresis: 8.0,
             new_window_state_wait_ms: 600,
+            new_window_offset: 30.0,
+            new_window_reveal_timeout_ms: 5000,
             drag_out_image: true,
             drag_out_image_width: 200.0,
             drag_out_image_opacity: 0.9,

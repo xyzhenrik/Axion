@@ -1262,6 +1262,9 @@ tokens! {
         margin: f32 = 12.0,
         radius: f32 = 26.0,
         sidebar_width: f32 = 244.0,
+        /// The sidebar is at most this share of the panel's width: in a small window the panes get
+        /// the room instead of the list.
+        sidebar_share: f32 = 0.3,
         /// The row of the window buttons and the pane's title bar.
         toolbar_height: f32 = 52.0,
         /// The round glass close button (X) in the top left corner of Settings and Passwords:

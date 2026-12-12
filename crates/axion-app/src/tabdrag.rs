@@ -368,6 +368,32 @@ pub fn drag_zone(home: Frame, window: Vec2, p: Vec2, tear_off: f32, out: f32) ->
     if near { Zone::Home } else { Zone::TornOff }
 }
 
+/// The distance (logical px) a tab must be off its strip or list to count as torn off: the
+/// configured one, less the hysteresis while it is torn already (it comes back onto the strip
+/// only once it is that much closer). 0 stays 0 (tearing off inside the window is off).
+pub fn tear_distance(tabs: &axion_config::Tabs, was_torn: bool) -> f32 {
+    let d = tabs.tear_off_distance.max(0.0);
+    if d > 0.0 && was_torn { (d - tabs.tear_off_hysteresis.max(0.0)).max(1.0) } else { d }
+}
+
+/// What letting go of a dragged tab of this window does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Release {
+    /// On its strip or list: it takes the landing slot there (a reorder).
+    Reorder,
+    /// Anywhere else in the window: a new window opens with the tab as its only tab.
+    NewWindow,
+}
+
+/// What a release in `zone` does. (Out of the window ([`Zone::Outside`]) the system drag has
+/// the tab, and a drop there goes to the window under it or opens a new one.)
+pub fn release_action(zone: Zone) -> Release {
+    match zone {
+        Zone::Home => Release::Reorder,
+        Zone::TornOff | Zone::Outside => Release::NewWindow,
+    }
+}
+
 /// Where the window of a tab torn off and let go goes (physical px, its outer top-left): the
 /// source window's place moved by how far the pointer went from its press (`from` to `to`,
 /// logical px), so the tab lands under the pointer where it was grabbed.
@@ -403,6 +429,30 @@ mod tests {
         assert_eq!(zone(-20.0, 300.0), Zone::Outside);
         // No tear-off distance: only leaving the window counts.
         assert_eq!(drag_zone(strip, window, Vec2::new(300.0, 500.0), 0.0, 12.0), Zone::Home);
+    }
+
+    #[test]
+    fn a_torn_off_tab_has_no_landing_slot_and_a_release_makes_a_window() {
+        use super::{Release, Zone, drag_zone, release_action, tear_distance};
+        let mut tabs = axion_config::Tabs::default();
+        assert_eq!(release_action(Zone::Home), Release::Reorder, "on the strip: reorder");
+        assert_eq!(release_action(Zone::TornOff), Release::NewWindow, "off the strip: a window");
+        assert_eq!(release_action(Zone::Outside), Release::NewWindow);
+        let window = Vec2::new(1200.0, 800.0);
+        let strip = Frame::new(0.0, 52.0, 1200.0, 36.0);
+        let zone = |y: f32, torn: bool| {
+            drag_zone(strip, window, Vec2::new(300.0, y), tear_distance(&tabs, torn), tabs.drag_out_distance)
+        };
+        let below = 52.0 + 36.0;
+        assert_eq!(zone(below + tabs.tear_off_distance - 1.0, false), Zone::Home);
+        assert_eq!(zone(below + tabs.tear_off_distance + 1.0, false), Zone::TornOff);
+        // Torn off, it needs to come back by the hysteresis before it reorders again.
+        let y = below + tabs.tear_off_distance - 1.0;
+        assert_eq!(zone(y, true), Zone::TornOff, "hysteresis keeps it torn");
+        assert_eq!(zone(below + tabs.tear_off_distance - tabs.tear_off_hysteresis - 1.0, true), Zone::Home);
+        // Tearing off inside the window can be switched off.
+        tabs.tear_off_distance = 0.0;
+        assert_eq!(tear_distance(&tabs, true), 0.0);
     }
 
     #[test]
