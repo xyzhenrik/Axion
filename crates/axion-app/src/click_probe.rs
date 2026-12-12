@@ -4,6 +4,7 @@
 //! `AXION_CLICK_PROBE=START_S:X,Y;START_S:X,Y;...` clicks the page at X,Y (logical pixels in the
 //! page) START_S seconds after start, once per entry. `START_S:hover:X,Y` only moves the pointer there. `START_S:ctrl+LETTER` presses that key
 //! chord on the page instead (Ctrl+C after a click that selected text).
+//! `START_S:move:X,Y` moves the pointer to X,Y in the window (hovers the chrome there).
 //! `START_S:drag:X0,Y0>X1,Y1@SECS` drags in the window's chrome (logical pixels in the window):
 //! presses at X0,Y0, moves to X1,Y1 in SECS (60 steps a second), lets go there, and keeps
 //! nudging the pointer for a second so frames keep coming for a capture (`AXION_CAPTURE_FRAMES`).
@@ -76,6 +77,13 @@ pub fn parse(value: &str) -> Vec<Click> {
             let after = Duration::from_secs_f32(after.trim().parse().ok()?);
             if let Some(spec) = pos.trim().strip_prefix("drag:") {
                 return drag(after, spec);
+            }
+            if let Some(at) = pos.trim().strip_prefix("move:") {
+                // The pointer moves to X,Y in the window (hovers the chrome there).
+                let (x, y) = at.split_once(',')?;
+                let (x, y) = (x.trim().parse().ok()?, y.trim().parse().ok()?);
+                let chrome = Some(Chrome::Move);
+                return Some(vec![Click { after, x, y, ctrl: None, hover: false, chrome }]);
             }
             let (pos, hover) = match pos.trim().strip_prefix("hover:") {
                 Some(rest) => (rest, true),

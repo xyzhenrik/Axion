@@ -11,7 +11,7 @@ mod x11;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use winit::window::Window;
@@ -53,6 +53,9 @@ pub enum Outcome {
 #[derive(Clone, Default)]
 pub struct Ended {
     state: Arc<AtomicU8>,
+    /// Where the pointer let go, on the screen (physical px), packed by [`pack_point`], when
+    /// the display server tells (X11); 0: unknown.
+    at: Arc<AtomicU64>,
     /// Wakes the window's event loop: it sleeps while the system owns the pointer, and nothing
     /// else would make it look at the outcome.
     waker: Option<axion_engine::cef::Waker>,
@@ -105,7 +108,32 @@ impl Ended {
     /// Forgets an outcome left from an earlier drag.
     pub(crate) fn clear(&self) {
         self.state.store(0, Ordering::SeqCst);
+        self.at.store(0, Ordering::SeqCst);
     }
+
+    /// Notes where the pointer let go (screen, physical px).
+    pub(crate) fn set_point(&self, x: i32, y: i32) {
+        self.at.store(pack_point(x, y), Ordering::SeqCst);
+    }
+
+    /// Where the last drag let go (screen, physical px), if the display server told.
+    pub fn point(&self) -> Option<(i32, i32)> {
+        unpack_point(self.at.load(Ordering::SeqCst))
+    }
+}
+
+/// A screen point in one number (the top bit marks it as set).
+fn pack_point(x: i32, y: i32) -> u64 {
+    (1 << 63) | (u64::from(x as u32 & 0x7FFF_FFFF) << 32) | u64::from(y as u32)
+}
+
+fn unpack_point(v: u64) -> Option<(i32, i32)> {
+    if v & (1 << 63) == 0 {
+        return None;
+    }
+    // The 31-bit x is sign-extended back.
+    let x = (((v >> 32) as u32) << 1) as i32 >> 1;
+    Some((x, v as u32 as i32))
 }
 
 impl Payload {
@@ -286,6 +314,12 @@ impl DragOut {
         self.ended.take()
     }
 
+    /// Where the last drag let go on the screen (physical px), where the display server tells
+    /// (X11 and XWayland; Wayland keeps it to itself).
+    pub fn drop_point(&self) -> Option<(i32, i32)> {
+        self.ended.point()
+    }
+
     /// Starts the drag of `payload` from the button press that is held now, with `image` beside
     /// the pointer if there is one. Returns whether the
     /// system took it (then the pointer belongs to the drag until it ends).
@@ -386,6 +420,13 @@ mod tests {
     #[test]
     fn the_outcome_is_taken_once() {
         let ended = Ended::default();
+        assert_eq!(ended.point(), None);
+        for (x, y) in [(0, 0), (1920, 1080), (-1280, -40), (5000, -1)] {
+            ended.set_point(x, y);
+            assert_eq!(ended.point(), Some((x, y)));
+        }
+        ended.clear();
+        assert_eq!(ended.point(), None);
         assert_eq!(ended.take(), None);
         ended.set(Outcome::NotAccepted);
         assert_eq!(ended.take(), Some(Outcome::NotAccepted));

@@ -307,11 +307,12 @@ fn preview(ui: &mut Ui<Msg>, tokens: &axion_config::SettingsWindow) {
             let bar = place(ui, "bar", [inset, inset, w - 2.0 * inset, h - 2.0 * inset], Corner::Square);
             ui.with_parent(bar, |ui| {
                 ui.row("toolbar", |ui| {
-                    // One glass level over the panel, so the glass sees the colour under it.
-                    ui.toolbar_button("share", Icon::Share).glass(Level::FLOATING);
+                    // A picture of a toolbar: its buttons do nothing. One glass level over the
+                    // panel, so the glass sees the colour under it.
+                    ui.toolbar_button("share", Icon::Share).no_tooltip().glass(Level::FLOATING);
                     ui.spacer();
                     ui.glass_container("tools", |ui| {
-                        ui.toolbar_button("more", Icon::More).glass(Level::FLOATING);
+                        ui.toolbar_button("more", Icon::More).no_tooltip().glass(Level::FLOATING);
                         ui.toolbar_button("search", Icon::Search).label(tr("Search")).glass(Level::FLOATING);
                     });
                 })

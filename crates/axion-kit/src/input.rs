@@ -103,6 +103,9 @@ pub(crate) struct Hit {
     pub sense: Sense,
     /// Index of the nearest ancestor hit (hover goes up this chain), or NIL.
     pub parent: u32,
+    /// Index of the nearest ancestor hit in the build tree, floating nodes included (a
+    /// field's suggestions panel lies inside the field), or NIL.
+    pub tree_parent: u32,
     /// Layer index: higher layers win.
     pub rank: u8,
     /// The innermost dismissable layer this lies in (itself included), or [`KeyId::NONE`].
@@ -381,8 +384,14 @@ impl InputState {
         if let Some(drag) = &mut events.drag {
             drag.released = true;
         } else if press.drag_sense {
-            events.drag =
-                Some(Drag { start: press.start, pos: press.last, released: true, ..Drag::default() });
+            // A release without a move in its frame still ends a drag that was on.
+            events.drag = Some(Drag {
+                start: press.start,
+                pos: press.last,
+                released: true,
+                active: press.dragging,
+                ..Drag::default()
+            });
         }
         if click {
             events.clicks = events.clicks.saturating_add(1);
@@ -451,7 +460,8 @@ impl InputState {
         }
     }
 
-    /// Whether the hit `i` is the focused widget or lies inside it.
+    /// Whether the hit `i` is the focused widget or lies inside it (floating children such as
+    /// an address field's suggestions panel included).
     fn inside_focused(&self, i: usize) -> bool {
         let Some(focus) = self.focus else { return false };
         let mut at = Some(i);
@@ -460,7 +470,7 @@ impl InputState {
             if hit.key == focus {
                 return true;
             }
-            at = (hit.parent != NIL).then_some(hit.parent as usize);
+            at = (hit.tree_parent != NIL).then_some(hit.tree_parent as usize);
         }
         false
     }

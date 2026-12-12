@@ -470,8 +470,11 @@ pub struct Chrome {
     /// Its height (`controls.tab_bar.strip_height`).
     strip_height: f32,
     tab_bar: TabBarStyle,
-    /// Whether the separate tab row is shown (not a lone tab).
+    /// How far the separate tab row is in (0 gone, 1 shown): it follows the kit's spring
+    /// towards `strip_target` ([`Chrome::set_strip_reveal`]).
     strip_k: f32,
+    /// Whether the separate tab row should show (not a lone tab): 1 or 0.
+    strip_target: f32,
     /// The tab row came or went: the page's rectangle changed (see `take_layout_changed`).
     layout_changed: bool,
     /// Exactly one tab is open and it is neither pinned nor in a group (see `sync_tabs`).
@@ -906,6 +909,7 @@ impl Chrome {
             strip_height: config.controls.tab_bar.strip_height,
             tab_bar: TabBarStyle::Compact,
             strip_k: 1.0,
+            strip_target: 1.0,
             layout_changed: false,
             lone_tab: false,
             hide_lone_tab: layout.hide_single_tab_bar,
@@ -1360,11 +1364,28 @@ impl Chrome {
         self.hide_lone_tab && self.lone_tab
     }
 
-    /// Shows or removes the separate tab row by the lone-tab state.
+    /// Aims the separate tab row at shown or gone by the lone-tab state; it slides there with
+    /// the kit's spring ([`Chrome::set_strip_reveal`]).
     fn aim_strip(&mut self) {
-        let target = if self.strip_wanted_away() { 0.0 } else { 1.0 };
-        self.layout_changed |= self.strip_k != target;
-        self.strip_k = target;
+        self.strip_target = if self.strip_wanted_away() { 0.0 } else { 1.0 };
+    }
+
+    /// Whether the separate tab row is heading in (true) or out.
+    pub fn strip_aimed_in(&self) -> bool {
+        self.strip_target > 0.5
+    }
+
+    /// The kit's spring has the separate tab row `reveal` of the way in: the page gives it that
+    /// much of its room. Returns whether that changed (the caller lays out again; pages follow
+    /// as on a window resize).
+    pub fn set_strip_reveal(&mut self, reveal: f32) -> bool {
+        let reveal = reveal.clamp(0.0, 1.0);
+        if (reveal - self.strip_k).abs() < 1e-4 {
+            return false;
+        }
+        self.strip_k = reveal;
+        self.layout_changed = true;
+        true
     }
 
     /// Whether the tab row came or went since the last call (the page's rectangle changed).
@@ -2277,8 +2298,10 @@ mod tests {
             ui.set_viewport(window, 1.0);
             let mut chrome = Chrome::build(&mut ui, &config);
             let other = Tabs::default();
+            // The kit's spring has the row where it is heading (it slides there).
             let settle = |chrome: &mut Chrome, ui: &mut Ui, config: &Config| {
                 for _ in 0..3 {
+                    chrome.set_strip_reveal(if chrome.strip_aimed_in() { 1.0 } else { 0.0 });
                     chrome.update(ui);
                     chrome.apply_layout(ui, config, window);
                     ui.layout();
@@ -2290,10 +2313,11 @@ mod tests {
             let with_row = chrome.page_rect(&config, window);
             assert!(shown(&ui, chrome.tab_strip), "{case}: three tabs show the row");
 
-            // Down to one tab: the row goes at once, the page grows into it.
+            // Down to one tab: the row goes, the page grows into it.
+            chrome.take_layout_changed();
             chrome.sync_tabs(&mut ui, &tabs_of(1, false, None), &other, &favicons);
-            assert!(chrome.take_layout_changed(), "{case}: the page's rectangle changed");
             settle(&mut chrome, &mut ui, &config);
+            assert!(chrome.take_layout_changed(), "{case}: the page's rectangle changed");
             assert!(!shown(&ui, chrome.tab_strip), "{case}: the row is gone");
             let alone = chrome.page_rect(&config, window);
             let gained = alone.size.y - with_row.size.y;

@@ -2407,6 +2407,13 @@ pub struct Tabs {
     /// A dragged tab counts as leaving the window once the pointer is this far outside it
     /// (logical px).
     pub drag_out_distance: f32,
+    /// A tab dragged this far (logical px) off the tab bar's strip or the sidebar's list, inside
+    /// the window, tears off: let go there, it opens in a window of its own at that place (as
+    /// "Open Tab in New Window"). 0: only dragging it out of the window does.
+    pub tear_off_distance: f32,
+    /// "Open Tab in New Window" (and a torn-off tab) waits this long (ms) for the tab's
+    /// back/forward list, scroll position and cookies before the new window starts.
+    pub new_window_state_wait_ms: u32,
     /// A tab dragged out of the window carries a small card of the page (a preview with the
     /// site icon and title) beside the pointer, as drag image.
     pub drag_out_image: bool,
@@ -2559,6 +2566,8 @@ impl Default for Tabs {
             drag_handoff_private: true,
             drag_handoff_new_window_ack_ms: 30_000,
             drag_out_distance: 12.0,
+            tear_off_distance: 40.0,
+            new_window_state_wait_ms: 600,
             drag_out_image: true,
             drag_out_image_width: 200.0,
             drag_out_image_opacity: 0.9,

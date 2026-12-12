@@ -339,8 +339,80 @@ impl TabDrag {
     }
 }
 
+/// Where a dragged tab of the tab bar or the sidebar's list is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    /// Over its strip or list (or near it): it reorders there.
+    Home,
+    /// Pulled off it inside the window: let go, it opens in a window of its own there.
+    TornOff,
+    /// Out of the window: the system drag takes over (another window, or a new one).
+    Outside,
+}
+
+/// The zone of a tab dragged at `p` (window px) out of `home` (the strip or list, window px),
+/// in a window `window` big: it tears off once it is `tear_off` px outside `home` (0: never
+/// inside the window), and leaves the window `out` px past its edge.
+pub fn drag_zone(home: Frame, window: Vec2, p: Vec2, tear_off: f32, out: f32) -> Zone {
+    let out = out.max(0.0);
+    if p.x < -out || p.y < -out || p.x > window.x + out || p.y > window.y + out {
+        return Zone::Outside;
+    }
+    if tear_off <= 0.0 {
+        return Zone::Home;
+    }
+    let near = p.x >= home.origin.x - tear_off
+        && p.x <= home.origin.x + home.size.x + tear_off
+        && p.y >= home.origin.y - tear_off
+        && p.y <= home.origin.y + home.size.y + tear_off;
+    if near { Zone::Home } else { Zone::TornOff }
+}
+
+/// Where the window of a tab torn off and let go goes (physical px, its outer top-left): the
+/// source window's place moved by how far the pointer went from its press (`from` to `to`,
+/// logical px), so the tab lands under the pointer where it was grabbed.
+pub fn torn_off_origin(window_origin: (i32, i32), from: Vec2, to: Vec2, scale: f32) -> (i32, i32) {
+    let d = (to - from) * scale;
+    (window_origin.0 + d.x.round() as i32, window_origin.1 + d.y.round() as i32)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_tab_tears_off_past_the_distance_and_leaves_past_the_edge() {
+        use super::{Zone, drag_zone};
+        let window = Vec2::new(1200.0, 800.0);
+        // The separate tab strip.
+        let strip = Frame::new(0.0, 52.0, 1200.0, 36.0);
+        let zone = |x: f32, y: f32| drag_zone(strip, window, Vec2::new(x, y), 40.0, 12.0);
+        assert_eq!(zone(300.0, 70.0), Zone::Home, "on the strip");
+        assert_eq!(zone(300.0, 52.0 + 36.0 + 39.0), Zone::Home, "just below it");
+        assert_eq!(zone(300.0, 20.0), Zone::Home, "the toolbar above is near");
+        assert_eq!(zone(300.0, 52.0 + 36.0 + 41.0), Zone::TornOff, "pulled down onto the page");
+        assert_eq!(zone(300.0, 500.0), Zone::TornOff);
+        assert_eq!(zone(300.0, -5.0), Zone::TornOff, "pulled up, still inside the margin");
+        assert_eq!(zone(300.0, -13.0), Zone::Outside, "out of the window");
+        assert_eq!(zone(1213.0, 70.0), Zone::Outside);
+        assert_eq!(zone(300.0, 813.0), Zone::Outside);
+        // The sidebar's list: pulled sideways onto the page.
+        let list = Frame::new(0.0, 60.0, 260.0, 700.0);
+        let zone = |x: f32, y: f32| drag_zone(list, window, Vec2::new(x, y), 40.0, 12.0);
+        assert_eq!(zone(120.0, 300.0), Zone::Home);
+        assert_eq!(zone(290.0, 300.0), Zone::Home);
+        assert_eq!(zone(301.0, 300.0), Zone::TornOff);
+        assert_eq!(zone(-20.0, 300.0), Zone::Outside);
+        // No tear-off distance: only leaving the window counts.
+        assert_eq!(drag_zone(strip, window, Vec2::new(300.0, 500.0), 0.0, 12.0), Zone::Home);
+    }
+
+    #[test]
+    fn a_torn_off_window_lands_where_the_tab_was_let_go() {
+        let origin = super::torn_off_origin((100, 50), Vec2::new(300.0, 70.0), Vec2::new(500.0, 400.0), 2.0);
+        assert_eq!(origin, (500, 710));
+        let up = super::torn_off_origin((100, 50), Vec2::new(300.0, 70.0), Vec2::new(250.0, 20.0), 1.0);
+        assert_eq!(up, (50, 0));
+    }
+
     use super::*;
 
     fn rows(views: &[u32], top: f32) -> Vec<SidebarRow> {

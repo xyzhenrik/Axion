@@ -363,6 +363,12 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
         self
     }
 
+    /// Draws the widget and its content at `opacity` (0 to 1) of their own.
+    pub fn opacity(self, opacity: f32) -> Self {
+        self.ui.node_mut(self.node).opacity = opacity.clamp(0.0, 1.0);
+        self
+    }
+
     /// Makes this a dismissable layer without a message (check [`Response::dismissed`]).
     pub fn dismissable(self) -> Self {
         self.ui.node_mut(self.node).dismissable = true;
@@ -458,13 +464,6 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
     // -------------------------------------------------------------------------------------------
     // Look
 
-    /// Draws the widget and its children at `opacity` (0-1). On glass it ramps the lensing and
-    /// the material together (0: exactly the backdrop, 1: the full glass), never a plain fade.
-    pub fn opacity(self, opacity: f32) -> Self {
-        self.ui.node_mut(self.node).opacity = opacity.clamp(0.0, 1.0);
-        self
-    }
-
     /// Draws the widget as glass at `level` ([`Level::CHROME`] or [`Level::FLOATING`]).
     pub fn glass(self, level: Level) -> Self {
         let n = match level {
@@ -489,6 +488,22 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
     /// takes that face's colours.
     pub fn glass_appearance(self) -> Self {
         self.ui.node_mut(self.node).glass_appearance = true;
+        self
+    }
+
+    /// Its glass shows the light (`true`) or dark face whatever the app's scheme: a private
+    /// start page in a dark-forced window keeps its search field in the user's appearance.
+    pub fn fixed_face(self, light: bool) -> Self {
+        self.ui.node_mut(self.node).glass_face = Some(light);
+        self
+    }
+
+    /// The glass inside this node (its own included) samples only what lies inside its area:
+    /// the blur and the refraction repeat its edge instead of reaching past it. For bars beside
+    /// the page (toolbar, tab bar, docked sidebar): their glass shows the bar, never the page.
+    /// Floating glass (popovers, menus) is not affected.
+    pub fn backdrop_clip(self) -> Self {
+        self.ui.node_mut(self.node).backdrop_clip = true;
         self
     }
 

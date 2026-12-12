@@ -144,7 +144,7 @@ mod tests {
         // The rows: Reload … Bookmark, a separator, Close Tab with its shortcut.
         let paths = ui.key_paths();
         assert!(paths.iter().any(|p| p == &format!("{KEY}/menu-1/separator-0")), "{paths:?}");
-        assert!(paths.iter().any(|p| p == &format!("{KEY}/menu-1/row-4/highlight/shortcut")), "{paths:?}");
+        assert!(paths.iter().any(|p| p == &format!("{KEY}/menu-1/row-5/highlight/shortcut")), "{paths:?}");
         // The first row (Reload): a click chooses it.
         let r = ui.rect_of(Ui::<ScreenMsg>::key_for(&format!("{KEY}/menu-1/row-0"))).expect("row");
         let p = [r.x + r.w / 2.0, r.y + r.h / 2.0];
