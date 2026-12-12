@@ -54,6 +54,7 @@ use crate::onboarding::Onboarding;
 use crate::page_color::{PageTint, TintParams, lightness};
 use crate::palette::CommandPalette;
 use crate::passwords::{Outcome as PasswordsOutcome, Passwords};
+use crate::passwords_window::{Host as PasswordsHost, Outcome as WindowOutcome, PasswordsWindow};
 use crate::perf_log::{FrameOutcome, PerfLog};
 use crate::pip::{PipControl, PipOutcome, PipWindow};
 use crate::platform::clipboard::ClipboardReader;
@@ -437,6 +438,8 @@ pub struct Browser {
     session_changed: Instant,
     settings: SettingsWindow,
     passwords: Passwords,
+    /// The Passwords window (its own window; the vault is `passwords`).
+    passwords_window: PasswordsWindow,
     /// History and Downloads as sheets (`general.list_sheets`).
     history_sheet: crate::list_sheet::ListSheet,
     /// Reads, searches and deletes History for its sheet off the UI thread (`list_worker`).
@@ -1186,6 +1189,7 @@ impl Browser {
             session_changed: Instant::now(),
             settings,
             passwords,
+            passwords_window: PasswordsWindow::new(),
             history_sheet,
             list_worker,
             suggest_worker,
@@ -2178,11 +2182,8 @@ impl Browser {
     /// Locks private tabs and Passwords now: the account menu's Lock, or the Passwords
     /// sheet's lock button. Nothing else locks during a session.
     fn lock_account(&mut self) {
-        if self.passwords.is_open() {
-            self.close_passwords();
-        }
-        let outcome = self.passwords.lock(&mut self.ui, &self.config);
-        self.passwords_outcome(outcome);
+        self.passwords.lock();
+        self.passwords_window.locked();
         self.lock.lock_now();
         self.account_unlocked = false;
         self.pending_move = None;
@@ -2462,20 +2463,51 @@ impl Browser {
     fn passwords_outcome(&mut self, outcome: PasswordsOutcome) {
         match outcome {
             PasswordsOutcome::Nothing => {}
-            PasswordsOutcome::ConfigChanged => {
-                self.config_dirty_since.get_or_insert(Instant::now());
-            }
             PasswordsOutcome::Events(events) => self.handle_ui_events(events),
             PasswordsOutcome::Fill { view, script } => self.engine.run_script(view, &script, false),
-            PasswordsOutcome::LockSession => self.lock_account(),
+            PasswordsOutcome::OpenWindow => self.open_passwords(),
+        }
+    }
+
+    /// What the Passwords window asks of the browser.
+    fn passwords_window_outcome(&mut self, outcome: WindowOutcome) {
+        match outcome {
+            WindowOutcome::Copy(text) => self.passwords.copy(&self.config, &mut self.clipboard, &text),
+            WindowOutcome::LockAccount => self.lock_account(),
+            WindowOutcome::ConfigChanged => {
+                self.config_dirty_since.get_or_insert(Instant::now());
+            }
+            WindowOutcome::Unlocked => {
+                // Private tabs follow the vault; Settings shows the account's password state.
+                self.sync_account_lock();
+                let account = self.account_info();
+                self.settings.set_account(account);
+                self.update_lock();
+            }
+            WindowOutcome::FetchIcons(hosts) => {
+                if self.password_icons.is_none() {
+                    self.password_icons = Some(crate::engine_icons::fetch(hosts));
+                }
+            }
+            WindowOutcome::ImportCsv(path) => {
+                let status = self.passwords.import_csv(&path);
+                self.passwords_window.set_status(status);
+            }
+            WindowOutcome::Restore { path, password } => {
+                let (status, _) = self.passwords.restore(&mut self.ui, &self.config, &path, &password);
+                self.passwords_window.set_status(status);
+            }
+            WindowOutcome::Export { path, password } => {
+                let status = self.passwords.export(&path, &password);
+                self.passwords_window.set_status(status);
+            }
         }
     }
 
     fn open_passwords(&mut self) {
         self.close_popover(PopoverKind::Shields);
-        let window = self.logical_size();
-        let outcome = self.passwords.open(&mut self.ui, &self.config, window);
-        self.passwords_outcome(outcome);
+        self.passwords.hide_prompt(None, true);
+        self.passwords_window.open();
     }
 
     /// The dropdown lies over the welcome tour (`over_tour`) or just under the alert, over Settings.
@@ -2511,9 +2543,9 @@ impl Browser {
         self.settings.close();
     }
 
-    /// Closes Passwords: it drains back into where it came from.
+    /// Closes the Passwords window.
     fn close_passwords(&mut self) {
-        self.passwords.close(&mut self.ui);
+        self.passwords_window.close();
     }
 
     /// Capture aid: one log line per video Axion has state for.
@@ -2863,6 +2895,27 @@ impl Browser {
         for outcome in self.settings.tick(&mut self.config, &self.keymap) {
             self.settings_outcome(outcome);
         }
+        if self.passwords_window.needs_window() {
+            let quiet = self.capture.is_some() || std::env::var_os("AXION_NO_FOCUS").is_some();
+            let gpu = (&self.instance, &self.adapter, &self.device, &self.queue);
+            let dark = is_dark(&self.config, &self.window, self.desktop_theme.dark());
+            if let Err(e) =
+                self.passwords_window.create(event_loop, gpu, &self.config, dark, &self.window, quiet)
+            {
+                tracing::error!("Passwords failed to open: {e:#}");
+                self.passwords_window.close();
+            }
+        }
+        let host = PasswordsHost {
+            passwords: &mut self.passwords,
+            old_ui: &mut self.ui,
+            config: &mut self.config,
+            keymap: &self.keymap,
+            favicons: &self.favicons,
+        };
+        for outcome in self.passwords_window.tick(host) {
+            self.passwords_window_outcome(outcome);
+        }
         if let Some(pip) = self.doc_pip.as_mut().filter(|p| p.needs_window()) {
             match pip.open(event_loop, &self.instance, &self.adapter, &self.config) {
                 Ok(()) => {
@@ -2897,6 +2950,17 @@ impl Browser {
 
     pub fn is_settings_window(&self, id: winit::window::WindowId) -> bool {
         self.settings.id() == Some(id)
+    }
+
+    pub fn is_passwords_window(&self, id: winit::window::WindowId) -> bool {
+        self.passwords_window.id() == Some(id)
+    }
+
+    pub fn passwords_window_event(&mut self, event: WindowEvent) {
+        if matches!(event, WindowEvent::ThemeChanged(_)) && self.config.appearance.theme == ThemeMode::Auto {
+            self.apply_theme();
+        }
+        self.passwords_window.window_event(event, &self.config);
     }
 
     pub fn settings_window_event(&mut self, event: WindowEvent) {
@@ -3837,9 +3901,6 @@ impl Browser {
         self.permissions.capture.close();
         self.end_address_editing();
         self.passwords.hide_prompt(None, false);
-        if self.passwords.is_open() {
-            self.close_passwords();
-        }
         if self.history_sheet.is_open() {
             self.close_list_sheet(crate::list_sheet::SheetKind::History);
         }
@@ -4013,8 +4074,8 @@ impl Browser {
         }
     }
 
-    /// While the Passwords sheet is open: shows the icons of its logins' sites, and fetches the
-    /// ones that aren't cached (a few at a time, in the background).
+    /// Takes in the site icons fetched for the Passwords window (it asks for the ones that
+    /// aren't cached, a few at a time, in the background).
     fn sync_password_icons(&mut self) {
         use std::sync::mpsc::TryRecvError;
         let mut finished = false;
@@ -4041,13 +4102,6 @@ impl Browser {
         }
         if finished {
             self.password_icons = None;
-        }
-        if !self.passwords.is_open() {
-            return;
-        }
-        let missing = self.passwords.sync_icons(&mut self.ui, &self.config, &self.favicons);
-        if !missing.is_empty() && self.password_icons.is_none() {
-            self.password_icons = Some(crate::engine_icons::fetch(missing));
         }
     }
 
@@ -4093,8 +4147,7 @@ impl Browser {
                 }
                 event if self.start_event(&event) => {}
                 event if self.passwords.wants(&event) => {
-                    let (ui, config, clipboard) = (&mut self.ui, &mut self.config, &mut self.clipboard);
-                    let outcome = self.passwords.event(ui, config, clipboard, self.pointer, event);
+                    let outcome = self.passwords.event(&mut self.ui, &self.config, event);
                     self.passwords_outcome(outcome);
                 }
                 UiEvent::Clicked { action, .. }
@@ -4904,8 +4957,7 @@ impl Browser {
             stats.events_total += took;
             stats.events_worst = stats.events_worst.max(took);
         }
-        let outcome = self.passwords.tick(&mut self.ui, &self.config, &mut self.clipboard);
-        self.passwords_outcome(outcome);
+        self.passwords.tick(&mut self.clipboard);
         self.reload_config_if_changed();
         self.track_window_state(false);
         self.apply_lifecycle();
@@ -5218,7 +5270,6 @@ impl Browser {
             || self.find.is_open()
             || self.palette.is_open()
             || self.overview.is_open()
-            || self.passwords.is_open()
             || self.any_list_sheet_open()
             || self.add_account.is_open()
             || self.group_sheet.is_open()
@@ -6075,6 +6126,7 @@ impl Browser {
         // Settings follows the chosen appearance (not a page's colour, nor private browsing).
         let settings_dark = is_dark(&self.config, &self.window, self.desktop_theme.dark());
         self.settings.set_theme(&self.config, settings_dark);
+        self.passwords_window.set_theme(&self.config, settings_dark);
         self.sync_app_icon();
     }
 
@@ -6209,8 +6261,6 @@ impl Browser {
                     // The extension popup scrolled.
                 } else if self.pointer.is_some_and(|p| self.start_wheel(p, delta)) {
                     // The start page's top sites flipped a page.
-                } else if self.passwords.is_open() {
-                    self.passwords.scroll_by(&mut self.ui, delta.y);
                 } else if self.playlist_open()
                     && self.pointer.is_some_and(|p| self.playlist_ui.page.list_contains(&self.ui, p))
                 {
@@ -6714,11 +6764,6 @@ impl Browser {
             && input::key(event) == Some(Key::Named("Escape".into()))
         {
             self.close_extension_popup();
-            return false;
-        }
-        if pressed && self.passwords.is_open() && input::key(event) == Some(Key::Named("Escape".into())) {
-            self.close_passwords();
-            let _ = self.ui.blur();
             return false;
         }
         // Escape closes Find on Page wherever the focus is (the page after a click on it too).
@@ -7855,17 +7900,25 @@ impl Browser {
                     self.passwords.seed_test_data();
                     self.capture_wireguard(std::path::Path::new(&wg["wg-test:".len()..]));
                 }
-                step if step.starts_with("passwords-") && self.passwords.is_open() => {
+                step if step.starts_with("passwords-") && self.passwords_window.is_open() => {
                     let step = &step["passwords-".len()..];
-                    let outcome = self.passwords.capture_step(&mut self.ui, &mut self.config, step);
-                    self.passwords_outcome(outcome);
+                    let host = PasswordsHost {
+                        passwords: &mut self.passwords,
+                        old_ui: &mut self.ui,
+                        config: &mut self.config,
+                        keymap: &self.keymap,
+                        favicons: &self.favicons,
+                    };
+                    for outcome in self.passwords_window.capture_step(step, host) {
+                        self.passwords_window_outcome(outcome);
+                    }
                 }
                 "prompt-unlock" => {
-                    let outcome = self.passwords.capture_step(&mut self.ui, &mut self.config, "unlock");
+                    let outcome = self.passwords.capture_step(&mut self.ui, &self.config, "unlock");
                     self.passwords_outcome(outcome);
                 }
                 "prompt-fill" => {
-                    let outcome = self.passwords.capture_step(&mut self.ui, &mut self.config, "fill");
+                    let outcome = self.passwords.capture_step(&mut self.ui, &self.config, "fill");
                     self.passwords_outcome(outcome);
                 }
                 "save-prompt" | "fill-prompt" => {
@@ -8367,6 +8420,12 @@ impl Browser {
             for (i, img) in std::mem::take(&mut self.captured_frames).into_iter().enumerate() {
                 let _ = img.save(path.with_file_name(format!("{stem}-{}.png", i + 1)));
             }
+            // The Passwords window ("shot.png" → "shot-passwords.png").
+            if let Some((w, h, pixels)) = self.passwords_window.read_back()
+                && let Some(img) = image::RgbaImage::from_raw(w, h, pixels)
+            {
+                let _ = img.save(path.with_file_name(format!("{stem}-passwords.png")));
+            }
             // The Settings window too ("shot.png" → "shot-settings.png").
             if let Some((w, h, pixels)) = self.settings.read_back()
                 && let Some(img) = image::RgbaImage::from_raw(w, h, pixels)
@@ -8479,6 +8538,10 @@ impl Browser {
         };
         // The Settings window's next frame (an animation, a kit timer).
         let pump = match (pump, self.settings.wake_at()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let pump = match (pump, self.passwords_window.wake_at(&self.passwords)) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };

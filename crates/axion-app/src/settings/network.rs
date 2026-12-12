@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use axion_config::{Config, DNS_PROVIDERS, DnsMode};
 use axion_i18n::{tr, tr_fmt, tr_mark};
 use axion_kit::controls::picker::Hue;
-use axion_kit::{Align, Corner, Ink, PaintOp, TextRole, Ui, rgba};
+use axion_kit::{Align, Ink, PaintOp, TextRole, Ui, rgba};
 use axion_net::{
     Connection, ConnectionKind, ConnectionStatus, ProxyConfig, ProxyScheme, Secret, Target, TorConfig,
     TorIsolation, WgConfig, WgSecrets,
@@ -277,8 +277,7 @@ fn connections(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
         let remove_now = confirming.as_deref() == Some(c.id.as_str());
         let (mut toggle, mut edit, mut remove) = (false, false, false);
         ui.row(("conn", i), |ui| {
-            let d =
-                ui.element("dot").width(dot).height(dot).shrink(0.0).corner(Corner::Radius(dot * 0.5)).node();
+            let d = ui.element("dot").width(dot).height(dot).shrink(0.0).circle().node();
             ui.paint(d, PaintOp::Fill { color: Ink::Rgba(rgba(hue.color(&colors))), inset: 0.0 });
             ui.column("text", |ui| {
                 ui.label(&format!("{}  ·  {}", c.name, crate::network::describe(c)));

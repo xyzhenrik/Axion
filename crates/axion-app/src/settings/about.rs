@@ -269,19 +269,19 @@ fn run_rows(ui: &mut Ui<Msg>, run: &RunInfo) {
 /// The licence texts, a box each: headings for titled parts, paragraphs as running text.
 fn licences(ui: &mut Ui<Msg>, _ctx: &mut Ctx<'_>) {
     let form = ui.theme().theme.controls.form.clone();
-    for (n, text) in [("Axion", LICENSE), ("", THIRD_PARTY)].into_iter().enumerate() {
+    for (n, (title, body)) in [("Axion", LICENSE), ("", THIRD_PARTY)].into_iter().enumerate() {
         ui.column(("licence", n), |ui| {
-            if !text.0.is_empty() {
-                ui.label(text.0).text_role(TextRole::Headline);
+            if !title.is_empty() {
+                ui.label(title).text_role(TextRole::Headline);
             }
-            for block in blocks(text.1) {
+            for block in blocks(body) {
                 match block {
                     Block::Heading(h) => drop(ui.label(&h).text_role(TextRole::Headline)),
                     Block::Text(t) => drop(ui.label(&t).text_role(TextRole::Subheadline).shrink(1.0)),
                 }
             }
         })
-        .gap(form.label_gap * 4.0)
+        .gap(form.section_gap)
         .padding_x(form.row_padding_x)
         .padding_y(form.row_padding_y);
     }
