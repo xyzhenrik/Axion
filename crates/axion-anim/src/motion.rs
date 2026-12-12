@@ -90,6 +90,8 @@ tokens! {
     TooltipFade = "tooltip_fade", Motion::linear(0.12);
     /// The click bounce of glass controls (see [`MotionTable::bounce_scale`]).
     BounceClick = "bounce_click", Motion::spring(0.26, 0.3);
+    /// The skip buttons' arrow turning once when tapped.
+    SkipTurn = "skip_turn", Motion::spring(0.30, 0.0);
 }
 
 impl MotionToken {

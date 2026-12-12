@@ -117,12 +117,13 @@ pub enum Prim {
         color: [f32; 4],
         align: TextAlign,
     },
-    /// An icon filling `rect` (square).
+    /// An icon filling `rect` (square), turned `rotation` degrees clockwise about its centre.
     Icon {
         rect: Rect,
         icon: Icon,
         weight: Weight,
         color: [f32; 4],
+        rotation: f32,
     },
     /// An image the app registered with the compositor under `id`.
     Image {
@@ -906,7 +907,25 @@ impl Emitter<'_> {
                     let side = size * xf.k;
                     let [cx, cy] = visual.center();
                     let r = Rect::new(cx - 0.5 * side, cy - 0.5 * side, side, side);
-                    Prim::Icon { rect: px(r, s), icon, weight, color: paint(color, content_alpha) }
+                    Prim::Icon {
+                        rect: px(r, s),
+                        icon,
+                        weight,
+                        color: paint(color, content_alpha),
+                        rotation: 0.0,
+                    }
+                }
+                PaintOp::IconTurned { icon, weight, size, color, degrees } => {
+                    let side = size * xf.k;
+                    let [cx, cy] = visual.center();
+                    let r = Rect::new(cx - 0.5 * side, cy - 0.5 * side, side, side);
+                    Prim::Icon {
+                        rect: px(r, s),
+                        icon,
+                        weight,
+                        color: paint(color, content_alpha),
+                        rotation: degrees,
+                    }
                 }
                 PaintOp::Image { id, opacity } => Prim::Image {
                     rect: rect_px,

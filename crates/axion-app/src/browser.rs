@@ -101,6 +101,7 @@ mod network_requests;
 mod notices;
 mod onboarding;
 mod page_context;
+mod page_fullscreen;
 mod permissions;
 mod playlist;
 mod reading;
@@ -406,6 +407,10 @@ pub struct Browser {
     player: PlayerModel,
     /// The cover the kit's player was given (`screens::player::COVER_IMAGE`).
     player_cover_shown: Option<wgpu::TextureView>,
+    /// The page that holds the window's fullscreen, and when it ends (`page_fullscreen`).
+    page_fs: page_fullscreen::PageFullscreen,
+    /// The view shown last frame (`media.auto_pip_on_tab_switch`).
+    auto_pip_last: Option<ViewId>,
     /// The Now Playing artwork generation the kit was given (`screens::now_playing::ART_IMAGE`).
     now_art_registered: u64,
     /// Reader view and page translation: buttons, popovers, backends.
@@ -1063,7 +1068,8 @@ impl Browser {
             Arc::new(crate::network::NetworkPages),
             reading.engine_pages(),
         ]))));
-        let playlist = crate::playlist::Playlist::new(&profile);
+        let mut playlist = crate::playlist::Playlist::new(&profile);
+        playlist.rate = f64::from(config.media.default_playback_speed.clamp(0.25, 4.0));
         let playlist_ui = playlist::PlaylistUi::build(device.clone(), queue.clone());
         let start_ui = start::StartUi::build(device.clone(), queue.clone());
         let add_account = AddAccountSheet::default();
@@ -1186,6 +1192,8 @@ impl Browser {
             page_reads: ClipboardReader::default(),
             player: PlayerModel::default(),
             player_cover_shown: None,
+            page_fs: Default::default(),
+            auto_pip_last: None,
             now_art_registered: 0,
             playlist,
             playlist_ui,
@@ -2747,7 +2755,8 @@ impl Browser {
             })
         });
         let private_shown = self.private_mode && !self.private_locked();
-        let card = info.as_ref().filter(|i| !i.private || private_shown).map(|i| NowPlaying {
+        let card_on = self.config.media.now_playing_card;
+        let card = info.as_ref().filter(|i| card_on && (!i.private || private_shown)).map(|i| NowPlaying {
             title: i.title.clone(),
             subtitle: if i.artist.is_empty() { i.host.clone() } else { i.artist.clone() },
             playing: i.player.is_playing(),
@@ -3171,6 +3180,8 @@ impl Browser {
     }
 
     fn update_player(&mut self) {
+        // Another tab shown (a link from a fullscreen player, a tab switch): fullscreen ends.
+        self.sync_page_fullscreen();
         self.retry_site_click();
         self.verify_pause();
         self.update_pip();
@@ -3219,6 +3230,11 @@ impl Browser {
         if let Some((view, command)) = self.player.takeover_command() {
             self.media_command(view, &command);
         }
+        if let Some((view, command)) = self.player.caption_command(&self.config) {
+            self.media_command(view, &command);
+        }
+        // `media.auto_pip_on_tab_switch`: the video playing in the tab left goes into PiP.
+        self.sync_auto_pip();
     }
 
     // ---- session ----
@@ -4759,14 +4775,7 @@ impl Browser {
                     }
                 }
                 EngineEvent::FullscreenRequested { view, fullscreen } => {
-                    if Some(view) == self.active_view() {
-                        self.release_pointer_holds();
-                        self.chrome.set_page_fullscreen(fullscreen);
-                        // In F11 fullscreen the window stays fullscreen after the video.
-                        let window = fullscreen || self.chrome.presentation();
-                        self.window.set_fullscreen(window.then_some(Fullscreen::Borderless(None)));
-                        self.update_layout();
-                    }
+                    self.page_fullscreen_event(page_fullscreen::Event::Requested { view, on: fullscreen });
                 }
                 // The Playlist's own views open no tabs.
                 EngineEvent::NewViewRequested { opener, .. } if self.playlist_owns_view(opener) => {}
@@ -4873,7 +4882,10 @@ impl Browser {
                     self.handoff_history(view, entries, current);
                 }
                 EngineEvent::PageMessage { view, message } => self.page_message(view, &message),
-                EngineEvent::RendererGone { view, reason } => self.renderer_gone(view, &reason),
+                EngineEvent::RendererGone { view, reason } => {
+                    self.page_fullscreen_event(page_fullscreen::Event::Gone(view));
+                    self.renderer_gone(view, &reason);
+                }
                 EngineEvent::RequestBlocked { view, url } | EngineEvent::NavigationBlocked { view, url } => {
                     self.count_blocked(view, url);
                 }
@@ -4917,6 +4929,7 @@ impl Browser {
                     self.page_clipboard_write(view, text, html)
                 }
                 EngineEvent::Closed { view } => {
+                    self.page_fullscreen_event(page_fullscreen::Event::Gone(view));
                     self.popup_closed(view);
                     self.permissions_closed(view);
                     self.dialogs_closed(view);
@@ -6701,6 +6714,15 @@ impl Browser {
             self.dropdown.close(&mut self.ui);
             return;
         }
+        // The Playlist page covers the toolbar row: its free header space moves the window
+        // (a double click maximizes), unless a kit menu or popover is open over it.
+        if pressed
+            && matches!(button, winit::event::MouseButton::Left | winit::event::MouseButton::Right)
+            && self.playlist_page_drag_at(p)
+            && self.frame_press(button, p)
+        {
+            return;
+        }
         // The kit's widgets (a press outside an open kit menu closes it: `KitHost::press_outside`) (above the bars and the page, below the old popovers checked above).
         if self.kit_button(button, pressed, p) {
             self.update_cursor();
@@ -6941,14 +6963,22 @@ impl Browser {
             self.playlist_set_fullscreen(false);
             return false;
         }
+        // Esc (or what the keymap gives "exit fullscreen") always leaves a page's fullscreen,
+        // whatever the page does or which page is shown now; a menu of the player's open over
+        // it closes first.
         if pressed
-            && self.chrome.page_fullscreen()
-            && self.player.mode() != PlayerMode::Fullscreen
-            && input::key(event) == Some(Key::Named("Escape".into()))
-            && let Some(view) = self.active_view()
+            && self.page_fs.active()
+            && !self.kit.ui_ref().light_dismiss_open()
+            && (input::key(event) == Some(Key::Named("Escape".into()))
+                || input::chord(event, self.modifiers)
+                    .is_some_and(|c| self.keymap.action_for(&c) == Some(Action::MediaExitFullscreen)))
         {
-            // Off-screen pages can't leave fullscreen on Escape by themselves.
-            self.engine.run_script(view, "document.fullscreenElement && document.exitFullscreen();", false);
+            if let Some((view, command)) = self.player.key_command(Action::MediaExitFullscreen, &self.config)
+                && Some(view) == self.page_fs.owner()
+            {
+                self.media_command(view, &command);
+            }
+            self.page_fullscreen_event(page_fullscreen::Event::Leave);
             return false;
         }
         // The Menu key and Shift+F10: the context menu of what the pointer is over (else the key

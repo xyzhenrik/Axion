@@ -134,7 +134,9 @@ impl Browser {
     }
 
     fn is_drag_region(&self, p: Vec2) -> bool {
-        self.frame.drag_regions.contains(p) || self.chrome.is_drag_region(&self.ui, &self.config, p)
+        self.frame.drag_regions.contains(p)
+            || self.chrome.is_drag_region(&self.ui, &self.config, p)
+            || self.playlist_page_drag_at(p)
     }
 
     /// The window buttons' and the matching shortcuts' actions.

@@ -939,6 +939,13 @@ impl Engine for CefEngine {
         *self.net.internal.write().unwrap_or_else(PoisonError::into_inner) = pages;
     }
 
+    fn exit_fullscreen(&mut self, view: ViewId) {
+        if let Some(host) = self.host(view) {
+            // The page area changes size as the bars come back.
+            host.exit_fullscreen(1);
+        }
+    }
+
     fn run_script(&mut self, view: ViewId, script: &str, user_gesture: bool) {
         if !user_gesture {
             if let Some(frame) = self.browser(view).and_then(|b| b.main_frame()) {

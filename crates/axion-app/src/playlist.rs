@@ -176,8 +176,12 @@ pub fn add(store: &Store, config: &Config, c: &Candidate, now: i64) -> Added {
             return Added::Failed;
         }
     }
+    // A `blob:` player whose real file was captured can still be downloaded (`plan_download`).
+    let captured_file =
+        matches!(&c.capture, Capture::Found(s) if s.kind == axion_media::StreamKind::File && !s.live);
     let (dl_state, dl_path, dl_note) = match &c.source {
         Source::Direct(_) => (dl::NONE, String::new(), String::new()),
+        Source::Streaming(_) if captured_file => (dl::NONE, String::new(), String::new()),
         Source::Local(path) => (dl::DONE, path.to_string_lossy().into_owned(), String::new()),
         Source::Streaming(why) => (dl::STREAMING, String::new(), (*why).to_owned()),
     };
@@ -253,9 +257,36 @@ pub enum DownloadPlan {
     Unavailable(String),
 }
 
+/// What a download of an item would be. The page's own media address decides first (a plain
+/// file is fetched as it is); when that is a stream the page assembles itself (`blob:`, MSE)
+/// the source captured behind it decides: a plain file it fetched (the common case on video
+/// hosters: the player streams an mp4 in ranges) is downloadable, an HLS or DASH manifest is
+/// not (its segments would have to be joined), and without a capture there is nothing to save.
 pub fn plan_download(item: &PlaylistItem) -> DownloadPlan {
     if item.dl_state == dl::DONE && Path::new(&item.dl_path).exists() {
         return DownloadPlan::Done;
+    }
+    let direct = item.media_url.as_deref().map(classify);
+    if let Some(Source::Direct(url)) = direct {
+        return DownloadPlan::Start(url);
+    }
+    if let Some(Source::Local(_)) = direct {
+        return DownloadPlan::Done;
+    }
+    if let Some(captured) = axion_media::MediaSource::from_json(&item.source).filter(|s| !s.live) {
+        return match captured.kind {
+            axion_media::StreamKind::File => match classify(&captured.url) {
+                Source::Direct(url) => DownloadPlan::Start(url),
+                Source::Local(_) => DownloadPlan::Done,
+                Source::Streaming(why) => DownloadPlan::Unavailable(why.to_owned()),
+            },
+            axion_media::StreamKind::Hls => DownloadPlan::Unavailable(
+                tr_mark("HLS streams (.m3u8) can only be watched online for now.").to_owned(),
+            ),
+            axion_media::StreamKind::Dash => DownloadPlan::Unavailable(
+                tr_mark("DASH streams can only be watched online for now.").to_owned(),
+            ),
+        };
     }
     let Some(media) = item.media_url.as_deref() else {
         let note = if item.dl_note.is_empty() {
@@ -270,6 +301,33 @@ pub fn plan_download(item: &PlaylistItem) -> DownloadPlan {
         Source::Local(_) => DownloadPlan::Done,
         Source::Streaming(why) => DownloadPlan::Unavailable(why.to_owned()),
     }
+}
+
+/// The items whose downloaded file goes now: older than `keep_downloads_days` (by the file's
+/// time), or watched with `remove_watched_downloads` on. The items themselves stay.
+pub fn expired_downloads(
+    items: &[PlaylistItem],
+    cfg: &PlaylistConfig,
+    now: std::time::SystemTime,
+) -> Vec<i64> {
+    let max_age = (cfg.keep_downloads_days > 0)
+        .then(|| std::time::Duration::from_secs(u64::from(cfg.keep_downloads_days) * 24 * 60 * 60));
+    items
+        .iter()
+        .filter(|i| i.dl_state == dl::DONE && !i.dl_path.is_empty())
+        .filter(|i| {
+            let watched = cfg.remove_watched_downloads && i.watched;
+            let old = max_age.is_some_and(|max| {
+                std::fs::metadata(&i.dl_path)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| now.duration_since(t).ok())
+                    .is_some_and(|age| age > max)
+            });
+            watched || old
+        })
+        .map(|i| i.id)
+        .collect()
 }
 
 /// What an engine download update means for an item: (state, path, size, note).
@@ -307,6 +365,9 @@ pub fn download_directory(config: &Config, default_dir: &Path) -> PathBuf {
 /// A volume control moved on a Playlist video: the Playlist's one shared volume (and mute
 /// state) follows. Returns whether it changed (so it is saved).
 pub fn remember_volume(config: &mut PlaylistConfig, action: &axion_media::Action) -> bool {
+    if !config.remember_volume {
+        return false;
+    }
     match *action {
         axion_media::Action::Volume(v) => {
             let v = (v as f32).clamp(0.0, 1.0);
@@ -325,6 +386,9 @@ pub fn remember_volume(config: &mut PlaylistConfig, action: &axion_media::Action
 
 /// The commands that bring a freshly loaded Playlist video to the shared volume and mute state.
 pub fn volume_actions(config: &PlaylistConfig) -> [axion_media::Action; 2] {
+    if !config.remember_volume {
+        return [axion_media::Action::Volume(1.0), axion_media::Action::Mute(false)];
+    }
     [
         axion_media::Action::Volume(f64::from(config.volume.clamp(0.0, 1.0))),
         axion_media::Action::Mute(config.muted),
@@ -430,7 +494,7 @@ pub fn order_items(mut items: Vec<PlaylistItem>, cfg: &PlaylistConfig) -> Vec<Pl
 /// Where playing an item starts: where it stopped (a little before), unless that is not
 /// worth resuming or the video was finished.
 pub fn resume_position(item: &PlaylistItem, cfg: &PlaylistConfig) -> f64 {
-    if item.position < f64::from(cfg.min_resume_seconds) || is_finished(item, cfg) {
+    if !cfg.resume_playback || item.position < f64::from(cfg.min_resume_seconds) || is_finished(item, cfg) {
         return 0.0;
     }
     (item.position - f64::from(cfg.resume_rewind_seconds)).max(0.0)
@@ -890,6 +954,42 @@ mod tests {
         assert!(matches!(classify("blob:https://x.org/uuid"), Source::Streaming(_)));
         assert!(matches!(classify(""), Source::Streaming(_)));
         assert_eq!(classify("file:///tmp/a%20b.mp4"), Source::Local(PathBuf::from("/tmp/a b.mp4")));
+    }
+
+    #[test]
+    fn a_blob_player_downloads_the_file_captured_behind_it() {
+        use axion_media::{MediaSource, StreamKind};
+        // The hoster's player plays a `blob:`; the network showed the mp4 it streams.
+        let mut item = item(1, None, "https://aniworld.example/serie/1");
+        item.dl_state = dl::STREAMING.into();
+        item.source = MediaSource::new(
+            "https://cdn.hoster.example/v/abc/Magic.Repo.Man.S01E11.mp4?t=1",
+            StreamKind::File,
+            "https://hoster.example/e/abc",
+        )
+        .to_json();
+        assert_eq!(
+            plan_download(&item),
+            DownloadPlan::Start("https://cdn.hoster.example/v/abc/Magic.Repo.Man.S01E11.mp4?t=1".into())
+        );
+        // An HLS or DASH capture is a stream: no file to save, and the reason says so.
+        item.source =
+            MediaSource::new("https://cdn.hoster.example/v/master.m3u8", StreamKind::Hls, "").to_json();
+        let DownloadPlan::Unavailable(why) = plan_download(&item) else { panic!("hls") };
+        assert!(why.contains("HLS"), "{why}");
+        item.source = MediaSource::new("https://cdn.hoster.example/v/m.mpd", StreamKind::Dash, "").to_json();
+        assert!(matches!(plan_download(&item), DownloadPlan::Unavailable(_)));
+        // A live capture is never saved.
+        item.source = MediaSource::new("https://cdn.hoster.example/v.mp4", StreamKind::File, "")
+            .with_live(true)
+            .to_json();
+        assert!(matches!(plan_download(&item), DownloadPlan::Unavailable(_)));
+        // Nothing captured: nothing to save.
+        item.source = String::new();
+        assert!(matches!(plan_download(&item), DownloadPlan::Unavailable(_)));
+        // The page's own plain file still comes first.
+        let direct = super::tests::item(2, Some("https://x/v.webm"), "https://x/");
+        assert_eq!(plan_download(&direct), DownloadPlan::Start("https://x/v.webm".into()));
     }
 
     #[test]

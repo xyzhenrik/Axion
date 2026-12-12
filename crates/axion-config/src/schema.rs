@@ -2739,6 +2739,15 @@ pub struct Media {
     pub caption_bottom_margin: f32,
     /// How many lines one caption line may wrap onto.
     pub caption_max_lines: u32,
+    /// The speed (0.25-4) Playlist videos and Axion's fullscreen player start at.
+    pub default_playback_speed: f32,
+    /// Captions switch on by themselves in Axion's player when a track's name matches this
+    /// (a language: "Deutsch", "English", "de"); empty: they stay as the page has them.
+    pub caption_language: String,
+    /// A playing video goes into Picture in Picture when another tab is shown.
+    pub auto_pip_on_tab_switch: bool,
+    /// The sidebar shows the Now Playing card while something plays.
+    pub now_playing_card: bool,
 }
 
 impl Media {
@@ -2833,6 +2842,10 @@ impl Default for Media {
             caption_max_width: 0.8,
             caption_bottom_margin: 36.0,
             caption_max_lines: 3,
+            default_playback_speed: 1.0,
+            caption_language: String::new(),
+            auto_pip_on_tab_switch: false,
+            now_playing_card: true,
         }
     }
 }
@@ -2905,6 +2918,15 @@ pub struct Playlist {
     pub volume: f32,
     /// Playlist videos are muted (the volume above is kept for when they are not).
     pub muted: bool,
+    /// A video starts where it was left off (see `min_resume_seconds`); off: from the start.
+    pub resume_playback: bool,
+    /// The Playlist keeps its volume and mute state between videos; off: every video starts
+    /// at full volume, unmuted.
+    pub remember_volume: bool,
+    /// Downloaded files older than this many days are removed (the items stay); 0: kept.
+    pub keep_downloads_days: u32,
+    /// A downloaded file is removed once its video was watched (the item stays).
+    pub remove_watched_downloads: bool,
 }
 
 /// The font family of Reader view.
@@ -3146,6 +3168,10 @@ impl Default for Playlist {
             sort: PlaylistSort::Newest,
             volume: 1.0,
             muted: false,
+            resume_playback: true,
+            remember_volume: true,
+            keep_downloads_days: 0,
+            remove_watched_downloads: false,
         }
     }
 }

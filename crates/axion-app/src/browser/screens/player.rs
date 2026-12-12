@@ -108,7 +108,8 @@ pub(crate) fn state(b: &Browser) -> State {
             },
             seekable: !player.live && player.duration > 0.0,
             heading: model.heading().map(|h| {
-                let mut text = h.title.clone();
+                // A file name reads as "Magic Repo Man - Season 1, Episode 11".
+                let mut text = axion_media::release::one_line(&h.title);
                 for part in [&h.channel, &h.site] {
                     if !part.is_empty() {
                         text.push_str(" - ");
@@ -226,8 +227,16 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
     let room = w - 2.0 * reserve;
     if let Some(heading) = c.heading.as_deref().filter(|_| room >= t.heading_min_width) {
         ui.row("player-heading", |ui| {
+            let text = super::media_text::clamped(
+                ui,
+                heading,
+                TextRole::Callout,
+                true,
+                room - 2.0 * t.heading_padding,
+                1,
+            );
             ui.media_capsule("pill", |ui| {
-                ui.label(heading).text_role(TextRole::Callout).emphasized();
+                ui.label(&text).text_role(TextRole::Callout).emphasized();
             })
             .height(corner)
             .max_width(room)
@@ -246,6 +255,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
         ui.media_button("back", Icon::SkipBack, MediaSize::Skip)
             .transport()
             .badge(&c.skip)
+            .turns(false)
             .tooltip(tr("Skip Back"))
             .on_click(control(Control::SkipBack));
         if c.loading {
@@ -265,6 +275,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
         ui.media_button("forward", Icon::SkipForward, MediaSize::Skip)
             .transport()
             .badge(&c.skip)
+            .turns(true)
             .tooltip(tr("Skip Forward"))
             .on_click(control(Control::SkipForward));
     })
@@ -373,13 +384,39 @@ impl Browser {
 
     /// A control of the media player, from its menu or its buttons.
     pub(crate) fn player_control(&mut self, control: Control) {
+        // The close button leaves a page's fullscreen whatever the page does (it may have
+        // navigated away or lost its player).
+        let leave = control == Control::Fullscreen && self.page_fs.active();
         match self.player.click(control, &self.config) {
             Outcome::Command(view, command) => self.media_command(view, &command),
             Outcome::PictureInPicture(view, player) => self.start_pip(view, player),
             Outcome::AddToPlaylist(view, player) => self.playlist_add_player(view, &player),
             Outcome::Nothing => {}
         }
+        if leave {
+            self.page_fullscreen_event(crate::browser::page_fullscreen::Event::Leave);
+        }
         self.kit.invalidate();
+    }
+
+    /// `media.auto_pip_on_tab_switch`: when another tab is shown, the video playing in the one
+    /// left goes into Picture in Picture (unless a PiP window is up already).
+    pub(crate) fn sync_auto_pip(&mut self) {
+        let now = self.active_view();
+        let before = std::mem::replace(&mut self.auto_pip_last, now);
+        if !self.config.media.auto_pip_on_tab_switch || before == now || self.pip_view().is_some() {
+            return;
+        }
+        let Some(old) = before else { return };
+        let player = crate::browser::find_tab(&self.tabs, &self.parked, old)
+            .and_then(|t| t.media.as_ref())
+            .and_then(|m| m.primary())
+            .filter(|p| p.is_playing() && p.kind == axion_media::Kind::Video)
+            .cloned();
+        if let Some(player) = player {
+            tracing::info!(?old, "the tab left plays a video: Picture in Picture");
+            self.start_pip(old, player);
+        }
     }
 
     /// Registers the cover the player shows (sound without a picture) with the kit.

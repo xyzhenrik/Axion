@@ -511,6 +511,9 @@ pub trait Engine {
     /// Runs JavaScript in the view's top frame; with `user_gesture` as if the user had just
     /// clicked (needed for fullscreen and unmuted playback).
     fn run_script(&mut self, view: ViewId, script: &str, user_gesture: bool);
+    /// Takes the view's page out of HTML fullscreen (as Esc does in a browser): works whatever
+    /// the page's scripts do, also on a page that is not shown.
+    fn exit_fullscreen(&mut self, view: ViewId);
     /// Light or dark for pages (`prefers-color-scheme`, form controls, scrollbars), applied to
     /// open pages at once.
     fn set_color_scheme(&mut self, dark: bool);

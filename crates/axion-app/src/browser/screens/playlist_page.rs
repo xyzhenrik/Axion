@@ -28,6 +28,7 @@ use axion_kit::{
     Weight,
 };
 
+use super::media_text::{MediaTitle, fit};
 use super::{Browser, Msg as ScreenMsg, WindowView};
 use crate::playlist::Repeat;
 
@@ -393,9 +394,19 @@ fn list_row(ui: &mut Ui<ScreenMsg>, row: &Row, editing: bool) {
             }
             thumbnail(ui, row);
             ui.column("text", |ui| {
+                // The cleaned title and its second line, each one line with an ellipsis (the
+                // row's tooltip has the whole name).
+                let name = MediaTitle::new(&row.title);
                 let color = if row.playing { ColorRole::Accent } else { ColorRole::Label };
-                ui.label(&row.title).color(color).shrink(1.0);
-                ui.label(&row.detail).text_role(TextRole::Subheadline).secondary().shrink(1.0);
+                let title = fit(ui, &name.title, TextRole::Body, false, 1);
+                ui.label(&title).color(color).shrink(1.0);
+                let detail = if name.secondary.is_empty() {
+                    row.detail.clone()
+                } else {
+                    format!("{} · {}", name.secondary, row.detail)
+                };
+                let detail = fit(ui, &detail, TextRole::Subheadline, false, 1);
+                ui.label(&detail).text_role(TextRole::Subheadline).secondary().shrink(1.0);
                 if let Some(p) = row.progress {
                     ui.progress("download", p).height(t.progress_height).fill_width();
                 }
@@ -432,6 +443,7 @@ fn list_row(ui: &mut Ui<ScreenMsg>, row: &Row, editing: bool) {
         })
         .separator(!first)
         .selected(editing && row.selected)
+        .tooltip(&row.title)
         .on_click(send(if editing { Msg::RowSelect(id) } else { Msg::Row(id) }))
         .response();
     if let Some(p) = r.context_click() {
@@ -505,11 +517,16 @@ fn player_column(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool) {
     .align(Align::Center);
     video_area(ui, p, empty);
     ui.column("info", |ui| {
-        ui.label(&p.title).text_role(TextRole::Title3).emphasized().shrink(1.0);
-        ui.label(&p.site).text_role(TextRole::Subheadline).secondary().shrink(1.0);
+        // The cleaned title on at most two lines, then "Season 1, Episode 11 - site".
+        let name = MediaTitle::new(&p.title);
+        let title = fit(ui, &name.title, TextRole::Title3, true, 2);
+        ui.label(&title).text_role(TextRole::Title3).emphasized().shrink(1.0);
+        let second = fit(ui, &name.secondary_with(&p.site), TextRole::Subheadline, false, 1);
+        ui.label(&second).text_role(TextRole::Subheadline).secondary().shrink(1.0);
     })
     .min_width(0.0)
-    .clip();
+    .clip()
+    .tooltip(&p.title);
     // The timeline.
     ui.row("timeline", |ui| {
         ui.label(&p.elapsed).text_role(TextRole::Caption1).secondary();
@@ -590,12 +607,81 @@ fn player_column(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool) {
     .align(Align::Center);
 }
 
-/// The play button over the video area: opens the fullscreen player (and starts the video).
-/// A grey disc on the empty black area, a dark one over a picture.
-fn play_button(ui: &mut Ui<ScreenMsg>, over_picture: bool) {
-    let button = ui.round_button("play", Icon::Play, RoundSize::Overlay).transport();
-    let button = if over_picture { button.veil() } else { button.filled() };
-    button.tooltip(tr("Play in Fullscreen")).on_click(send(Msg::Fullscreen));
+/// The play button on the empty video area: plays the video here (the fullscreen player only
+/// opens from the Fullscreen button).
+fn play_button(ui: &mut Ui<ScreenMsg>) {
+    ui.round_button("play", Icon::Play, RoundSize::Overlay)
+        .transport()
+        .filled()
+        .tooltip(tr("Play"))
+        .on_click(send(Msg::PlayPause));
+}
+
+/// The key of the play/pause flash over the picture (its state keeps when it was clicked).
+pub(crate) const FLASH: &str = "playlist-page/player/video/flash";
+
+// Slots of the flash's state.
+/// Frame time of the click (`NEG_INFINITY` before any).
+const FLASHED_AT: usize = 0;
+/// 1 when the click paused (the pause glyph flashes), 0 when it played.
+const FLASH_PAUSE: usize = 1;
+/// 1 once a click started a flash (a new state's slots are all 0).
+const FLASH_ARMED: usize = 2;
+
+/// The glyph that flashes in the middle of the picture after a click played or paused it: a
+/// dark disc with play or pause, fading out over `flash_duration`.
+fn flash(ui: &mut Ui<ScreenMsg>) {
+    let t = ui.theme().theme.controls.playlist.clone();
+    let key = Ui::<ScreenMsg>::key_for(FLASH);
+    let now = ui.time();
+    let (at, pause, armed) = ui.state(key).map_or((0.0, false, false), |s| {
+        (s.slots[FLASHED_AT], s.slots[FLASH_PAUSE] > 0.5, s.slots[FLASH_ARMED] > 0.5)
+    });
+    let duration = t.flash_duration.max(0.01);
+    let age = now - at;
+    let shown = armed && (0.0..duration).contains(&age);
+    let opacity = if shown { 1.0 - age / duration } else { 0.0 };
+    let side = t.overlay_button;
+    let glyph = side * t.glyph_share;
+    let icon = if pause { Icon::Pause } else { Icon::Play };
+    ui.column("flash", |ui| {
+        if !shown {
+            return;
+        }
+        let disc = ui
+            .column("disc", |ui| {
+                let n = ui.element("glyph").width(glyph).height(glyph).node();
+                let color = Ink::Rgba([1.0, 1.0, 1.0, opacity]);
+                ui.paint(n, PaintOp::Icon { icon, weight: Weight::Fill, size: glyph, color });
+            })
+            .width(side)
+            .height(side)
+            .circle()
+            .align(Align::Center)
+            .justify(Justify::Center)
+            .node();
+        let veil = Ink::Rgba([0.0, 0.0, 0.0, t.overlay_opacity * opacity]);
+        ui.paint(disc, PaintOp::Fill { color: veil, inset: 0.0 });
+    })
+    .overlay()
+    .align(Align::Center)
+    .justify(Justify::Center);
+    if shown {
+        // The next frame fades it further.
+        ui.request_wake(now + 1.0 / 60.0);
+        ui.invalidate();
+    }
+}
+
+/// A click on the picture played or paused it (`paused`: it was playing): the flash starts.
+fn start_flash(ui: &mut Ui<ScreenMsg>, paused: bool) {
+    let now = ui.time();
+    if let Some(s) = ui.state_mut(Ui::<ScreenMsg>::key_for(FLASH)) {
+        s.slots[FLASHED_AT] = now;
+        s.slots[FLASH_PAUSE] = if paused { 1.0 } else { 0.0 };
+        s.slots[FLASH_ARMED] = 1.0;
+    }
+    ui.invalidate();
 }
 
 /// Black, with the picture fitted into it, or a note; the loading ring and the play button over
@@ -619,8 +705,8 @@ fn video_area(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool) {
                         if p.loading {
                             ui.spinner("loading");
                         } else if !empty && !p.open_page {
-                            // Nothing shows yet: the button that plays it in the fullscreen player.
-                            play_button(ui, false);
+                            // Nothing shows yet: the button that plays it.
+                            play_button(ui);
                         } else {
                             let size = t.note_glyph;
                             let n = ui.element("glyph").width(size).height(size).node();
@@ -668,11 +754,8 @@ fn video_area(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool) {
                 .align(Align::Center)
                 .justify(Justify::Center);
             }
-            if p.video.is_some() && !p.playing && !p.loading {
-                ui.column("overlay", |ui| play_button(ui, true))
-                    .overlay()
-                    .align(Align::Center)
-                    .justify(Justify::Center);
+            if p.video.is_some() {
+                flash(ui);
             }
         })
         .grow(1.0)
@@ -683,9 +766,42 @@ fn video_area(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool) {
         .corner(Corner::Radius(t.video_radius))
         .clip()
         .over_media()
-        .overlay_host()
-        .node();
-    ui.paint(video, PaintOp::Fill { color: Ink::Rgba(BLACK), inset: 0.0 });
+        .overlay_host();
+    // A click on the picture plays or pauses it (never fullscreen: that is the Fullscreen
+    // button's), with a glyph flashing in the middle.
+    let video = if p.video.is_some() { video.sense(Sense::CLICK) } else { video };
+    let node = video.node();
+    let r = video.response();
+    ui.paint(node, PaintOp::Fill { color: Ink::Rgba(BLACK), inset: 0.0 });
+    if r.clicked() && p.video.is_some() {
+        start_flash(ui, p.playing);
+        ui.send(send(Msg::PlayPause));
+    }
+}
+
+/// Whether a press at `p` (pt) on the open page moves the window: the page's free space above
+/// its content (the toolbar gives way to the page, so its header rows are the window's title
+/// bar): the strip along its top, the list's header and actions rows down to the search field,
+/// the player's top row down to the video. Buttons and fields there keep their presses.
+pub(crate) fn is_drag_region(ui: &Ui<ScreenMsg>, p: [f32; 2]) -> bool {
+    let key = |path: &str| Ui::<ScreenMsg>::key_for(path);
+    if ui.hit_test(p) != Some(key(KEY)) {
+        return false;
+    }
+    let rect = |path: &str| ui.rect_of(key(path));
+    let inside = |r: Option<Rect>| r.is_some_and(|r| r.contains(&Rect::new(p[0], p[1], 0.0, 0.0)));
+    let above = |r: Option<Rect>| r.is_some_and(|r| p[1] < r.y);
+    let (list, player) = (rect("playlist-page/list"), rect("playlist-page/player"));
+    // Without a search field (an empty list) the whole header strip down to the note counts.
+    let list_end = rect(SEARCH).or_else(|| rect("playlist-page/list/empty"));
+    if inside(list) {
+        return above(list_end);
+    }
+    if inside(player) {
+        return above(rect(VIDEO));
+    }
+    // The page's own edge (outside both columns): only along its top.
+    above(list_end) && above(rect(VIDEO))
 }
 
 /// The video area's ground in every appearance.
@@ -732,6 +848,16 @@ impl Browser {
             state.value.set(offset.clamp(0.0, max));
             self.kit.invalidate();
         }
+    }
+
+    /// Whether a press at `p` moves the window by the Playlist page's header (see
+    /// [`is_drag_region`]); never while a kit menu, sheet or popover is up.
+    pub(crate) fn playlist_page_drag_at(&self, p: glam::Vec2) -> bool {
+        if !self.playlist_ui.open || self.playlist.fullscreen || self.kit_modal() {
+            return false;
+        }
+        let ui = self.kit.ui_ref();
+        !ui.light_dismiss_open() && is_drag_region(ui, [p.x, p.y])
     }
 
     pub(super) fn playlist_page_message(&mut self, msg: Msg) {
@@ -867,6 +993,76 @@ mod tests {
             assert!(sent.contains(&send(Msg::Row(2))), "{sent:?} hit {hit:?} row {row:?}");
             assert!(ui.rect_of(Ui::<ScreenMsg>::key_for(VIDEO)).is_some());
         }
+    }
+
+    fn click(ui: &mut Ui<ScreenMsg>, s: &mut State, p: [f32; 2], time: f32) -> Vec<ScreenMsg> {
+        ui.push_input(axion_kit::InputEvent::PointerMoved(p));
+        ui.push_input(axion_kit::InputEvent::PointerButton {
+            button: axion_kit::PointerButton::Primary,
+            pressed: true,
+        });
+        let mut sent = run(ui, s, time);
+        ui.push_input(axion_kit::InputEvent::PointerButton {
+            button: axion_kit::PointerButton::Primary,
+            pressed: false,
+        });
+        sent.extend(run(ui, s, time + 0.05));
+        sent
+    }
+
+    #[test]
+    fn the_header_moves_the_window_and_its_buttons_do_not() {
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+        let mut s = page(false, 3);
+        run(&mut ui, &mut s, 0.0);
+        run(&mut ui, &mut s, 0.1);
+        let rect = |path: &str| ui.rect_of(Ui::<ScreenMsg>::key_for(path)).expect(path);
+        let (list, head, search, video) =
+            (rect("playlist-page/list"), rect("playlist-page/list/head"), rect(SEARCH), rect(VIDEO));
+        // Free space: the strip along the top, the header beside its titles, above the video.
+        assert!(is_drag_region(&ui, [list.x + list.w / 2.0, 4.0]), "the top strip");
+        let titles = rect("playlist-page/list/head/titles");
+        assert!(is_drag_region(&ui, [titles.x + titles.w - 2.0, titles.y + titles.h / 2.0]), "the header");
+        assert!(is_drag_region(&ui, [video.x + video.w / 2.0, video.y - 4.0]), "above the video");
+        // Controls and content are not.
+        for button in ["add", "sort", "edit"] {
+            let b = rect(&format!("playlist-page/list/head/{button}"));
+            assert!(!is_drag_region(&ui, [b.x + b.w / 2.0, b.y + b.h / 2.0]), "{button}");
+        }
+        let close = rect("playlist-page/player/top/close");
+        assert!(!is_drag_region(&ui, [close.x + close.w / 2.0, close.y + close.h / 2.0]), "close");
+        assert!(!is_drag_region(&ui, [search.x + 10.0, search.y + search.h / 2.0]), "the search field");
+        assert!(!is_drag_region(&ui, [video.x + video.w / 2.0, video.y + video.h / 2.0]), "the video");
+        assert!(!is_drag_region(&ui, [list.x + list.w / 2.0, search.y + search.h + 30.0]), "the rows");
+        assert!(head.y < search.y);
+    }
+
+    #[test]
+    fn a_click_on_the_picture_plays_or_pauses_and_never_goes_fullscreen() {
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Dark));
+        let mut s = page(false, 3);
+        s.player.video = Some(Video { image: 7, uv: Rect::new(0.0, 0.0, 1.0, 1.0), aspect: 16.0 / 9.0 });
+        s.player.playing = true;
+        run(&mut ui, &mut s, 0.0);
+        run(&mut ui, &mut s, 0.1);
+        let video = ui.rect_of(Ui::<ScreenMsg>::key_for(VIDEO)).expect("video");
+        let sent = click(&mut ui, &mut s, [video.x + video.w / 2.0, video.y + video.h / 2.0], 0.2);
+        assert!(sent.contains(&send(Msg::PlayPause)), "{sent:?}");
+        assert!(!sent.contains(&send(Msg::Fullscreen)), "{sent:?}");
+        // The pause glyph flashes in the middle, then fades away.
+        run(&mut ui, &mut s, 0.3);
+        let disc = format!("{FLASH}/disc");
+        assert!(ui.rect_of(Ui::<ScreenMsg>::key_for(&disc)).is_some(), "the flash shows");
+        let glyph =
+            ui.draw_list().prims().any(|p| matches!(p, axion_kit::Prim::Icon { icon: Icon::Pause, .. }));
+        assert!(glyph, "the pause glyph");
+        run(&mut ui, &mut s, 2.0);
+        run(&mut ui, &mut s, 2.1);
+        let paused_glyph = ui
+            .draw_list()
+            .prims()
+            .any(|p| matches!(p, axion_kit::Prim::Icon { icon: Icon::Pause, rect, .. } if rect.w > 30.0));
+        assert!(!paused_glyph, "faded");
     }
 
     #[test]

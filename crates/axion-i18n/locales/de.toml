@@ -348,7 +348,6 @@
 "Search Videos" = "Videos durchsuchen"
 "Add Video" = "Video hinzufügen"
 "Move Down" = "Nach unten"
-"Play in Fullscreen" = "Im Vollbild abspielen"
 "Repeat One" = "Eins wiederholen"
 "Save videos with the Playlist button in the address field, then watch them here." = "Sichere Videos mit der Playlist-Taste im Adressfeld und sieh sie dir hier an."
 "Shuffle" = "Zufallswiedergabe"
@@ -2019,6 +2018,35 @@
 "Your extensions." = "Deine Erweiterungen."
 "Your saved passwords." = "Deine gesicherten Passwörter."
 "Zoom out and in, in one capsule." = "Verkleinern und Vergrößern in einer Kapsel."
+
+# crates/axion-media/src/release.rs
+"Episode {episode}" = "Folge {episode}"
+"Season {season}" = "Staffel {season}"
+"Season {season}, Episode {episode}" = "Staffel {season} - Folge {episode}"
+
+# crates/axion-app/src/settings/media.rs
+"0.75×" = "0,75×"
+"1.25×" = "1,25×"
+"1.5×" = "1,5×"
+"10 Seconds" = "10 Sekunden"
+"15 Seconds" = "15 Sekunden"
+"2×" = "2×"
+"30 Seconds" = "30 Sekunden"
+"Caption language" = "Untertitelsprache"
+"Captions turn on when a track's name matches, like “Deutsch” or “en”." = "Untertitel schalten sich ein, wenn der Name einer Spur passt, etwa „Deutsch“ oder „en“."
+"Default speed" = "Standardtempo"
+"Keep playing in background tabs" = "In Hintergrund-Tabs weiterspielen"
+"Media" = "Medien"
+"Normal" = "Normal"
+"Picture in Picture on tab switch" = "Bild im Bild beim Tabwechsel"
+"Play next video automatically" = "Nächstes Video automatisch abspielen"
+"Remember volume" = "Lautstärke merken"
+"Remove downloads" = "Downloads entfernen"
+"Remove watched downloads" = "Gesehene Downloads entfernen"
+"Resume where you left off" = "An letzter Stelle fortsetzen"
+"Show Now Playing in the sidebar" = "„Jetzt läuft“ in der Seitenleiste zeigen"
+"Skip interval" = "Sprungweite"
+"Streams (HLS, DASH) can only be watched online." = "Streams (HLS, DASH) lassen sich nur online ansehen."
 
 # crates/axion-app/src/settings/advanced.rs
 "Restart needed" = "Neustart erforderlich"

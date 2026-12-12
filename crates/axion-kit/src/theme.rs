@@ -287,6 +287,7 @@ pub fn motion_table(motion: &Motion, reduce_motion: bool) -> MotionTable {
             "reorder" => spring(motion.reorder),
             "tooltip_fade" => fade(motion.tooltip.fade),
             "bounce_click" => spring(motion.bounce_click),
+            "skip_turn" => spring(motion.skip_turn),
             _ => return None,
         })
     });

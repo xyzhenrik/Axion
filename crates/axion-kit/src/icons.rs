@@ -19,7 +19,12 @@ struct IconKey {
     icon: Icon,
     weight: Weight,
     px: u32,
+    /// Clockwise turn in steps of `TURN_STEP` degrees, 0 up to a whole turn.
+    turn: u16,
 }
+
+/// Turned icons (a skip arrow going round) are rasterised in steps of this many degrees.
+const TURN_STEP: f32 = 4.0;
 
 /// Rasterised icons, packed into one atlas.
 pub struct IconCache {
@@ -47,15 +52,24 @@ impl IconCache {
     /// The icon's slot at `px` × `px`, rasterising it on first use. `None` for an icon that has
     /// no outline (or cannot be placed).
     pub fn get(&mut self, icon: Icon, weight: Weight, px: u32) -> Option<AtlasSlot> {
+        self.get_turned(icon, weight, px, 0.0)
+    }
+
+    /// Like [`IconCache::get`], the icon turned `degrees` clockwise about its centre (in steps
+    /// of 4 degrees; any number of turns).
+    pub fn get_turned(&mut self, icon: Icon, weight: Weight, px: u32, degrees: f32) -> Option<AtlasSlot> {
         if self.atlas.generation() != self.generation {
             self.slots.clear();
             self.generation = self.atlas.generation();
         }
-        let key = IconKey { icon, weight, px: px.clamp(1, MAX_ICON_PX) };
+        let steps = (360.0 / TURN_STEP) as i64;
+        let turn = if degrees.is_finite() { (degrees / TURN_STEP).round() as i64 } else { 0 };
+        let turn = turn.rem_euclid(steps) as u16;
+        let key = IconKey { icon, weight, px: px.clamp(1, MAX_ICON_PX), turn };
         if let Some(slot) = self.slots.get(&key) {
             return *slot;
         }
-        let slot = rasterize(icon, weight, key.px).and_then(|mask| {
+        let slot = rasterize_turned(icon, weight, key.px, f32::from(key.turn) * TURN_STEP).and_then(|mask| {
             let slot = self.atlas.allocate(key.px, key.px)?;
             self.atlas.write(slot, &mask);
             Some(slot)
@@ -109,11 +123,21 @@ fn skia_path(d: &str, scale: f64) -> Option<tiny_skia::Path> {
 
 /// The icon as `px` × `px` coverage values.
 pub fn rasterize(icon: Icon, weight: Weight, px: u32) -> Option<Vec<u8>> {
+    rasterize_turned(icon, weight, px, 0.0)
+}
+
+/// The icon turned `degrees` clockwise about its centre, as `px` × `px` coverage values.
+pub fn rasterize_turned(icon: Icon, weight: Weight, px: u32, degrees: f32) -> Option<Vec<u8>> {
     let mut pixmap = tiny_skia::Pixmap::new(px, px)?;
     let mut paint = tiny_skia::Paint::default();
     paint.set_color_rgba8(255, 255, 255, 255);
     paint.anti_alias = true;
-    let identity = tiny_skia::Transform::identity();
+    let half = px as f32 / 2.0;
+    let identity = if degrees == 0.0 {
+        tiny_skia::Transform::identity()
+    } else {
+        tiny_skia::Transform::from_rotate_at(degrees, half, half)
+    };
     let stroke = |width_units: f32, scale: f64| tiny_skia::Stroke {
         width: width_units * scale as f32,
         line_cap: tiny_skia::LineCap::Round,

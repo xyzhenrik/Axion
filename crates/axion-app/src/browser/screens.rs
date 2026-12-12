@@ -70,6 +70,7 @@ pub(crate) mod find;
 pub(crate) mod group;
 pub(crate) mod history;
 pub(crate) mod lock;
+pub(crate) mod media_text;
 pub(crate) mod menus;
 pub(crate) mod now_playing;
 pub(crate) mod overview;

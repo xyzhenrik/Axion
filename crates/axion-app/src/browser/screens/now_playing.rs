@@ -1,12 +1,14 @@
 //! The sidebar's Now Playing card on the kit (E9; `crate::now_playing` is its model and keeps
 //! its room in the old sidebar). Artwork and titles (a click shows the tab), the timeline with
-//! elapsed and remaining time, and previous / play-pause / next as plain glyph buttons with the
-//! kit's light wash, on a quiet rounded tile.
+//! elapsed and remaining time, and previous / play-pause / next as plain glyph buttons, on a
+//! regular glass card. Only the card is glass: the timeline is a thin line with a dot, the
+//! buttons plain glyphs. Titles are cleaned (`axion_media::release`) and cut to one line each.
 
 use axion_i18n::tr;
-use axion_kit::{Align, ColorRole, Corner, Icon, Justify, PaintOp, Sense, TextRole, Ui};
+use axion_kit::{Align, ColorRole, Corner, Icon, Justify, Level, PaintOp, Sense, TextRole, Ui};
 use axion_media::format_time;
 
+use super::media_text::{MediaTitle, fit};
 use super::{Browser, Frame, Msg as ScreenMsg, WindowView};
 use crate::now_playing::Art;
 
@@ -129,8 +131,11 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
                     .fill(ColorRole::Fill2);
                 drop(tile);
                 ui.column("titles", |ui| {
-                    ui.label(&s.title).text_role(TextRole::Callout).emphasized();
-                    ui.label(&s.subtitle).text_role(TextRole::Footnote).secondary();
+                    let name = MediaTitle::new(&s.title);
+                    let title = fit(ui, &name.title, TextRole::Callout, true, 1);
+                    ui.label(&title).text_role(TextRole::Callout).emphasized().shrink(1.0);
+                    let second = fit(ui, &name.secondary_with(&s.subtitle), TextRole::Footnote, false, 1);
+                    ui.label(&second).text_role(TextRole::Footnote).secondary().shrink(1.0);
                 })
                 .grow(1.0)
                 .shrink(1.0)
@@ -141,6 +146,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
             .height(side)
             .gap(t.card_padding)
             .sense(Sense::CLICK)
+            .tooltip(&s.title)
             .on_click(send(Msg::Show));
         drop(header);
 
@@ -149,7 +155,11 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
             ui.label(&s.elapsed).text_role(TextRole::Caption1).secondary();
             let mut value = s.timeline;
             let before = value;
-            let slider = ui.media_slider("track", &mut value).height(t.card_timeline);
+            let slider = ui
+                .media_slider("track", &mut value)
+                .track(t.card_track)
+                .knob(t.card_knob)
+                .height(t.card_timeline);
             let key = slider.id();
             let slider = slider.enabled(s.seekable);
             drop(slider);
@@ -189,7 +199,8 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
     .padding(t.card_padding)
     .gap(t.card_row_gap)
     .corner(Corner::Radius(t.card_radius))
-    .fill(ColorRole::Fill1);
+    .glass(Level::CHROME)
+    .glass_appearance();
 }
 
 impl Browser {

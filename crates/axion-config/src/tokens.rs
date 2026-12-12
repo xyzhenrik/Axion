@@ -257,6 +257,8 @@ tokens! {
         bounce_click: SpringToken = SpringToken::new(0.26, 0.3),
         /// Peak scale of the click swell (none under Reduce Motion).
         bounce_click_scale: f32 = 1.08,
+        /// The skip buttons' circular arrow turning in the skip direction when tapped.
+        skip_turn: SpringToken = SpringToken::new(0.30, 0.0),
         /// Duration factor of springs under Reduce Motion.
         reduce_duration_scale: f32 = 0.6,
         /// Morphs become cross-fades of this length under Reduce Motion.
@@ -931,6 +933,10 @@ tokens! {
         gap: f32 = 16.0,
         /// The glyph's share of its circle.
         glyph_share: f32 = 0.5,
+        /// The skip buttons' glyph (a ring with the seconds inside) as a share of its circle,
+        /// and the width the seconds may take as a share of that glyph (the ring's opening).
+        badge_glyph_share: f32 = 0.64,
+        badge_share: f32 = 0.42,
         /// The volume capsule at the top right, and its track's thickness.
         volume_width: f32 = 184.0,
         volume_track: f32 = 4.0,
@@ -965,6 +971,9 @@ tokens! {
         card_timeline: f32 = 18.0,
         card_button: f32 = 40.0,
         card_button_gap: f32 = 22.0,
+        /// The card's timeline: a thin line (no glass) and the dot where it has played to.
+        card_track: f32 = 3.0,
+        card_knob: f32 = 9.0,
     }
 }
 
@@ -1020,10 +1029,13 @@ tokens! {
         play_button: f32 = 52.0,
         glyph_share: f32 = 0.5,
         transport_gap: f32 = 18.0,
-        /// The play button over the picture (opens the fullscreen player).
+        /// The play button on the empty video area, and the play/pause glyph that flashes in
+        /// the middle of the picture when a click on it plays or pauses.
         overlay_button: f32 = 64.0,
-        /// Black under the overlay button's glyph.
+        /// Black under the overlay's glyph.
         overlay_opacity: f32 = 0.5,
+        /// How long the play/pause flash takes to fade (s).
+        flash_duration: f32 = 0.6,
         /// The timeline's and the volume's track thickness, their row's height, the volume's width.
         track: f32 = 4.0,
         track_row: f32 = 24.0,

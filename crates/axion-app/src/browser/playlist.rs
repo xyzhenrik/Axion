@@ -696,6 +696,7 @@ impl Browser {
                 }
             }
             DownloadPlan::Unavailable(note) => {
+                tracing::info!(id, %note, "a Playlist item can't be downloaded");
                 self.set_item_download(id, dl::STREAMING, "", 0, &note);
                 if announce {
                     self.show_toast(Icon::Playlist, tr(playlist::DOWNLOAD_UNAVAILABLE_TOAST));
@@ -715,11 +716,15 @@ impl Browser {
                     }
                     return;
                 }
-                // Any shown page of the normal profile carries it (its network stack).
+                // The view playing this very item carries it best: its requests take the
+                // source's Referer and the host's cookies (hosters refuse a bare request). Any
+                // other shown page of the normal profile otherwise (its network stack; another
+                // item's view would send that item's Referer).
                 let Some(view) = self
                     .playlist
                     .playback
                     .as_ref()
+                    .filter(|p| p.item == id)
                     .map(|p| p.view)
                     .or_else(|| self.tabs.all().iter().find(|t| !t.private).map(|t| t.view))
                 else {
@@ -824,12 +829,27 @@ impl Browser {
     fn remove_item_download(&mut self, id: i64) {
         let Some(item) = self.playlist.item(id).cloned() else { return };
         self.delete_item_file(&item);
-        let source = item.media_url.as_deref().map_or(Source::Streaming("stream"), playlist::classify);
-        let (state, note) = match source {
-            Source::Streaming(why) => (dl::STREAMING, why),
-            _ => (dl::NONE, ""),
+        // Downloadable again when it was (also a `blob:` player's captured file).
+        let (state, note) = match playlist::plan_download(&PlaylistItem { dl_state: dl::NONE.into(), ..item })
+        {
+            DownloadPlan::Unavailable(why) => (dl::STREAMING, why),
+            _ => (dl::NONE, String::new()),
         };
-        self.set_item_download(id, state, "", 0, note);
+        self.set_item_download(id, state, "", 0, &note);
+    }
+
+    /// Removes the downloaded files `playlist.keep_downloads_days` and
+    /// `playlist.remove_watched_downloads` let go (the items stay).
+    pub(super) fn prune_playlist_downloads(&mut self) {
+        let expired = playlist::expired_downloads(
+            &self.playlist.items,
+            &self.config.playlist,
+            std::time::SystemTime::now(),
+        );
+        for id in expired {
+            tracing::info!(id, "a Playlist download is removed (old or watched)");
+            self.remove_item_download(id);
+        }
     }
 
     // ---- the page ----
@@ -851,6 +871,7 @@ impl Browser {
         self.close_overview_instantly();
         self.close_find();
         self.playlist.reload(self.store.as_ref(), &self.config);
+        self.prune_playlist_downloads();
         self.playlist.editing = false;
         self.playlist.selected.clear();
         self.playlist_ui.query.clear();
@@ -1295,12 +1316,18 @@ impl Browser {
         {
             tracing::warn!("saving the playback position failed: {e}");
         }
+        let mut now_watched = false;
         if let Some(i) = self.playlist.items.iter_mut().find(|i| i.id == id) {
             if i.watched != watched {
                 self.playlist.dirty = true;
+                now_watched = watched;
             }
             i.position = position;
             i.watched = watched;
+        }
+        // `playlist.remove_watched_downloads`: its file goes once it was watched.
+        if now_watched && self.config.playlist.remove_watched_downloads {
+            self.prune_playlist_downloads();
         }
     }
 
@@ -1678,7 +1705,12 @@ impl Browser {
             let url = format!("https://{site}/watch/{i}");
             let c = Candidate {
                 player: format!("capture:{i}"),
-                title: format!("{} {}", TITLES[i % TITLES.len()], i / TITLES.len() + 1),
+                // The first two carry release-style file names (the title cleaner's case).
+                title: match i {
+                    0 => "Magic.Repo.Man.S01E11.German.Subbed.1080p.AAC.WebRip.x264-GSD.mp4".to_owned(),
+                    1 => "The.Office.S02E01.The.Dundies.720p.WEB-DL.DD5.1.H.264.mkv".to_owned(),
+                    _ => format!("{} {}", TITLES[i % TITLES.len()], i / TITLES.len() + 1),
+                },
                 page_url: url.clone(),
                 media_url: Some(format!("{url}.mp4")),
                 source: playlist::classify(&format!("{url}.mp4")),
@@ -2118,12 +2150,15 @@ impl Browser {
                 ));
             }
             _ => {
+                // A stream: the row is dimmed (nothing to fetch) and says so at its end; the
+                // reason in full is the row's note under the title.
                 let mut stream = MenuItem::new(
                     Icon::Download,
                     tr(playlist::DOWNLOAD_ACTION),
                     MenuAction::Playlist(Command::Download(id)),
                 );
                 stream.detail = Some(tr(playlist::DOWNLOAD_UNAVAILABLE_DETAIL).to_owned());
+                stream.disabled = true;
                 items.push(stream);
             }
         }

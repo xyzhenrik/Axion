@@ -283,7 +283,7 @@ fn build(ui: &mut KitUi<PipMsg>, v: &PipView) {
                 .tooltip(tip)
                 .on_click(send(control));
             match (transport, skip) {
-                (true, true) => drop(b.transport().badge(&v.skip)),
+                (true, true) => drop(b.transport().badge(&v.skip).turns(control == PipControl::SkipForward)),
                 (true, false) => drop(b.transport()),
                 _ => drop(b),
             }

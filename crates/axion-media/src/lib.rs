@@ -11,6 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod release;
 mod source;
 pub mod title;
 pub use source::{

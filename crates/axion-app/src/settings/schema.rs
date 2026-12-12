@@ -98,6 +98,7 @@ pub enum PaneId {
     Privacy,
     Passwords,
     Websites,
+    Media,
     Search,
     Keyboard,
     Advanced,
@@ -105,7 +106,7 @@ pub enum PaneId {
 }
 
 impl PaneId {
-    pub const ALL: [PaneId; 13] = [
+    pub const ALL: [PaneId; 14] = [
         PaneId::Account,
         PaneId::General,
         PaneId::Appearance,
@@ -115,6 +116,7 @@ impl PaneId {
         PaneId::Privacy,
         PaneId::Passwords,
         PaneId::Websites,
+        PaneId::Media,
         PaneId::Search,
         PaneId::Keyboard,
         PaneId::Advanced,
@@ -133,6 +135,7 @@ impl PaneId {
             PaneId::Privacy => "privacy",
             PaneId::Passwords => "passwords",
             PaneId::Websites => "websites",
+            PaneId::Media => "media",
             PaneId::Search => "search",
             PaneId::Keyboard => "keyboard",
             PaneId::Advanced => "advanced",
@@ -617,13 +620,11 @@ pub const CONFIG_ONLY: &[ConfigKey] = &[
         tr_mark("Update repository"),
         tr_mark("Where Axion looks for new versions, as owner/name. Empty: the default."),
     ),
-    key("media.hardware_decoding", tr_mark("Hardware video decoding"), ""),
     key("translation.prompt", tr_mark("Open the translation offer by itself"), ""),
     key("translation.translate_changes", tr_mark("Translate text that appears later"), ""),
     key("reader.button", tr_mark("Reader in the page menu"), ""),
     key("reader.remember_per_site", tr_mark("Remember the Reader look per site"), ""),
     key("playlist.quick_action", tr_mark("Playlist button in the address field"), ""),
-    key("playlist.auto_download", tr_mark("Download playlist items"), ""),
     key("playlist.delete_files_on_remove", tr_mark("Delete files of removed playlist items"), ""),
     key("passwords.clear_clipboard_seconds", tr_mark("Clear the clipboard after copying a password"), ""),
     key(
@@ -714,6 +715,7 @@ fn build() -> Vec<Pane> {
         super::privacy::pane(),
         super::passwords::pane(),
         super::site_settings::pane(),
+        super::media::pane(),
         super::search::pane(),
         super::keyboard::pane(),
         super::advanced::pane(),

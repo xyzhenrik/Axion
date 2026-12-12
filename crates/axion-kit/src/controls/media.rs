@@ -56,13 +56,21 @@ pub struct MediaButton {
     size: MediaSize,
     weight: Weight,
     badge: Option<(u32, u32)>,
+    /// Turns once when clicked: -1 anticlockwise (skip back), 1 clockwise (forward), 0 never.
+    turn: f32,
 }
+
+/// The badge's text sizes, largest first.
+const BADGE_ROLES: [TextRole; 4] =
+    [TextRole::Subheadline, TextRole::Footnote, TextRole::Caption1, TextRole::Caption2];
 
 /// A media track bound to an `f32` in 0–1 (see the module docs).
 pub struct MediaSlider<'a, M> {
     value: &'a mut f32,
     thickness: Option<f32>,
     on_change: Option<M>,
+    /// A dot this wide (pt) at the played end.
+    knob: Option<f32>,
 }
 
 impl<M> Ui<M> {
@@ -82,7 +90,7 @@ impl<M> Ui<M> {
         let mut glass = GlassSpec::new(1);
         glass.variant = axion_glass::Variant::Clear;
         n.glass = Some(glass);
-        Builder::new(self, node, MediaButton { icon, size, weight: Weight::Regular, badge: None })
+        Builder::new(self, node, MediaButton { icon, size, weight: Weight::Regular, badge: None, turn: 0.0 })
     }
 
     /// A clear glass capsule laying its children out in a row, centred.
@@ -116,7 +124,7 @@ impl<M> Ui<M> {
         n.sense |= Sense::DRAG | Sense::FOCUS;
         n.role = Role::Slider;
         n.corner = Corner::Capsule;
-        Builder::new(self, node, MediaSlider { value, thickness: None, on_change: None })
+        Builder::new(self, node, MediaSlider { value, thickness: None, on_change: None, knob: None })
     }
 
     /// The diameter of a media circle of `size` (pt).
@@ -139,6 +147,13 @@ impl<M> Builder<'_, M, MediaButton> {
         self
     }
 
+    /// The glyph turns once about its centre when clicked (`motion.skip_turn`), clockwise for
+    /// `forward`, the other way otherwise; the badge stays upright.
+    pub fn turns(mut self, forward: bool) -> Self {
+        self.widget_mut().turn = if forward { 1.0 } else { -1.0 };
+        self
+    }
+
     /// Short text drawn over the glyph (the seconds inside the skip arrows).
     pub fn badge(mut self, text: &str) -> Self {
         let text = self.ui().push_text(text);
@@ -154,6 +169,12 @@ impl<M> Builder<'_, M, MediaSlider<'_, M>> {
         self
     }
 
+    /// A small dot `diameter` pt wide where the played part ends (the Now Playing card).
+    pub fn knob(mut self, diameter: f32) -> Self {
+        self.widget_mut().knob = Some(diameter.max(1.0));
+        self
+    }
+
     /// Sends `msg` whenever the value changes.
     pub fn on_change(mut self, msg: M) -> Self {
         self.widget_mut().on_change = Some(msg);
@@ -164,7 +185,9 @@ impl<M> Builder<'_, M, MediaSlider<'_, M>> {
 impl<M> Widget<M> for MediaButton {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
         let side = ui.media_diameter(self.size);
-        let glyph = side * ui.theme().theme.controls.media.glyph_share;
+        // A glyph with seconds inside (skip) is drawn larger: its ring holds the text.
+        let t = &ui.theme().theme.controls.media;
+        let glyph = side * if self.badge.is_some() { t.badge_glyph_share } else { t.glyph_share };
         let style = ui.style_mut(node);
         style.size = taffy::Size { width: Dimension::length(side), height: Dimension::length(side) };
         style.flex_shrink = 0.0;
@@ -177,6 +200,23 @@ impl<M> Widget<M> for MediaButton {
         if response.press_began() {
             bounce(ui, node);
         }
+        // The turn after a click: the node's own value counts the turns, its fraction is how far
+        // the glyph is round.
+        let degrees = if self.turn != 0.0 {
+            let motion = ui.motion(MotionToken::SkipTurn);
+            let state = ui.node_state(node);
+            if response.clicked() {
+                let target = state.value.target().round() + 1.0;
+                state.value.animate_to(target, motion);
+            }
+            let (value, moving) = (state.value.value(), state.value.is_animating());
+            if moving {
+                ui.mark_animating();
+            }
+            value.rem_euclid(1.0) * 360.0 * self.turn
+        } else {
+            0.0
+        };
         let (icon, weight, badge) = (self.icon, self.weight, self.badge);
         ui.with_parent(node, |ui| {
             let n = ui.add_auto_node("glyph");
@@ -184,8 +224,21 @@ impl<M> Widget<M> for MediaButton {
             s.size = taffy::Size { width: Dimension::length(glyph), height: Dimension::length(glyph) };
             s.flex_shrink = 0.0;
             ui.node_mut(n).role = Role::Image;
-            swap_glyph(ui, node, n, icon, weight, glyph, ColorRole::Label.into());
-            if let Some((start, end)) = badge {
+            if degrees.abs() > 0.5 {
+                let color = ColorRole::Label.into();
+                ui.paint(n, PaintOp::IconTurned { icon, weight, size: glyph, color, degrees });
+            } else {
+                swap_glyph(ui, node, n, icon, weight, glyph, ColorRole::Label.into());
+            }
+            // The seconds inside the ring: the largest text that fits the ring's opening (its
+            // inner width is about `badge_share` of the glyph), none when even the smallest
+            // does not (a tiny Picture in Picture window).
+            let role = badge.and_then(|(start, end)| {
+                let text = ui.arena.text(start, end).to_owned();
+                let room = glyph * ui.theme().theme.controls.media.badge_share;
+                BADGE_ROLES.into_iter().find(|&role| ui.measure_text(&text, role, true, None)[0] <= room)
+            });
+            if let (Some((start, end)), Some(role)) = (badge, role) {
                 let b = ui.add_auto_node("badge");
                 let s = ui.style_mut(b);
                 // Over the glyph: the whole circle, its text centred.
@@ -199,7 +252,7 @@ impl<M> Widget<M> for MediaButton {
                     let t = ui.add_auto_node("text");
                     let label = Label {
                         text: (start, end),
-                        role: TextRole::Caption2,
+                        role,
                         color: ColorRole::Label,
                         emphasized: true,
                         align: TextAlign::Center,
@@ -290,6 +343,20 @@ impl<M> Widget<M> for MediaSlider<'_, M> {
                 });
             }
         });
+        if let Some(d) = self.knob {
+            ui.with_parent(node, |ui| {
+                let knob = ui.add_auto_node("knob");
+                ui.node_mut(knob).corner = Corner::Circle;
+                let s = ui.style_mut(knob);
+                s.position = Position::Absolute;
+                s.inset.left = LengthPercentageAuto::percent(shown.clamp(0.0, 1.0));
+                s.inset.top = LengthPercentageAuto::percent(0.5);
+                s.margin.left = LengthPercentageAuto::length(-0.5 * d);
+                s.margin.top = LengthPercentageAuto::length(-0.5 * d);
+                s.size = taffy::Size { width: Dimension::length(d), height: Dimension::length(d) };
+                ui.paint(knob, PaintOp::Fill { color: ColorRole::Label.into(), inset: 0.0 });
+            });
+        }
     }
 }
 
@@ -344,6 +411,65 @@ mod tests {
             ui.frame(info(0.2), build);
             assert_eq!(ui.drain_messages().collect::<Vec<_>>(), [Msg::Play]);
         }
+    }
+
+    #[test]
+    fn a_skip_button_turns_once_in_its_direction_and_comes_to_rest() {
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Dark));
+        let build = |ui: &mut Ui<Msg>| {
+            ui.row("bar", |ui| {
+                ui.media_button("back", Icon::SkipBack, MediaSize::Skip).transport().badge("10").turns(false);
+            });
+        };
+        let rotation = |ui: &Ui<Msg>| {
+            ui.draw_list()
+                .prims()
+                .find_map(|p| match p {
+                    Prim::Icon { icon: Icon::SkipBack, rotation, .. } => Some(*rotation),
+                    _ => None,
+                })
+                .expect("glyph")
+        };
+        ui.frame(info(0.0), build);
+        assert_eq!(rotation(&ui), 0.0);
+        assert!(ui.draw_list().prims().any(|p| matches!(p, Prim::Text { .. })), "the badge shows");
+        ui.push_input(InputEvent::PointerMoved([28.0, 28.0]));
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+        ui.frame(info(0.05), build);
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
+        ui.frame(info(0.1), build);
+        ui.frame(info(0.2), build);
+        let mid = rotation(&ui);
+        assert!(mid < -1.0 && mid > -360.0, "anticlockwise while turning: {mid}");
+        for i in 0..20 {
+            ui.frame(info(0.3 + 0.1 * i as f32), build);
+        }
+        assert_eq!(rotation(&ui), 0.0, "at rest upright");
+    }
+
+    #[test]
+    fn a_knob_sits_where_the_track_has_played_to() {
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Dark));
+        let mut value = 0.5;
+        ui.frame(info(0.0), |ui| {
+            ui.row("bar", |ui| {
+                ui.media_slider("track", &mut value).track(3.0).knob(9.0).height(18.0);
+            })
+            .width(200.0);
+        });
+        assert!(ui.draw_list().layers().iter().all(|l| l.glass.shapes.is_empty()), "no glass");
+        let knob = ui
+            .draw_list()
+            .prims()
+            .filter_map(|p| match p {
+                Prim::Rect { rect, .. } if (rect.w - 9.0).abs() < 0.5 && (rect.h - 9.0).abs() < 0.5 => {
+                    Some(*rect)
+                }
+                _ => None,
+            })
+            .next()
+            .expect("knob");
+        assert!((knob.center()[0] - 100.0).abs() < 1.0, "{knob:?}");
     }
 
     #[test]
