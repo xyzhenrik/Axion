@@ -366,10 +366,15 @@ fn photo(x: f32, y: f32) -> [f32; 3] {
 impl Backdrop {
     /// sRGB pixels of a `w × h` px frame.
     pub fn rgba(self, w: u32, h: u32) -> Vec<u8> {
+        self.rgba_at(w, h, SCALE)
+    }
+
+    /// The same at `scale` px per point.
+    pub fn rgba_at(self, w: u32, h: u32, scale: f32) -> Vec<u8> {
         let mut out = Vec::with_capacity((4 * w * h) as usize);
         for py in 0..h {
             for px in 0..w {
-                let (x, y) = ((px as f32 + 0.5) / SCALE, (py as f32 + 0.5) / SCALE);
+                let (x, y) = ((px as f32 + 0.5) / scale, (py as f32 + 0.5) / scale);
                 let c = match self {
                     Self::PageLight | Self::PageDark => {
                         if y < TOOLBAR_PT {
@@ -378,7 +383,7 @@ impl Backdrop {
                             page(x, y - TOOLBAR_PT)
                         }
                     }
-                    Self::Photo => photo(x * W_PT / (w as f32 / SCALE), y * H_PT / (h as f32 / SCALE)),
+                    Self::Photo => photo(x * W_PT / (w as f32 / scale), y * H_PT / (h as f32 / scale)),
                     Self::Orange => ORANGE.map(|v| f32::from(v) / 255.0),
                     Self::Busy => busy(x, y),
                     Self::DarkLogo => dark_logo(x, y),
@@ -549,6 +554,8 @@ pub struct Case {
     /// Give the frame `TEXTURE_BINDING` (the renderer then blurs it directly and copies only the
     /// edge bands); without it the renderer copies the whole region.
     pub sampleable_frame: bool,
+    /// Device pixels per point of this case (the frame is `W_PT × H_PT` points).
+    pub scale: f32,
 }
 
 impl Case {
@@ -564,11 +571,13 @@ impl Case {
             ink: Vec::new(),
             fast_interior: true,
             sampleable_frame: true,
+            scale: SCALE,
         }
     }
 
     pub fn params(&self) -> GlassParams {
-        let mut params = GlassParams::resolve(&self.tokens, self.appearance, self.amount, self.access, SCALE);
+        let mut params =
+            GlassParams::resolve(&self.tokens, self.appearance, self.amount, self.access, self.scale);
         params.fast_interior = self.fast_interior;
         params
     }
@@ -884,20 +893,62 @@ pub fn cases() -> Vec<Case> {
         }
         all.push(c);
     }
+    // The bottom-edge report: a menu and popovers (arrow up and arrow down) and a small capsule
+    // over a dark page and a photo, at 1, 1.25 and 2 px per point, without ink (the edge only).
+    for scale in [1.0f32, 1.25, 2.0] {
+        for (name, bd, ap) in [
+            ("edge-logo-dark", Backdrop::DarkLogo, Appearance::Dark),
+            ("edge-photo-dark", Backdrop::Photo, Appearance::Dark),
+            ("edge-photo-light", Backdrop::Photo, Appearance::Light),
+        ] {
+            let mut c = Case::new(format!("{name}-x{scale}"), bd, ap);
+            c.scale = scale;
+            let r = |x: f32, y: f32, w: f32, h: f32| Rect::new(x * scale, y * scale, w * scale, h * scale);
+            let m = c.scene.container(GlassContainer::new(200, 0.0));
+            c.scene.add(GlassShape::rounded(r(20.0, 60.0, 130.0, 200.0), 12.0 * scale, m));
+            let arrow = |x: f32, edge| Arrow {
+                x: x * scale,
+                edge,
+                width: 20.0 * scale,
+                height: 10.0 * scale,
+                tip_radius: 2.5 * scale,
+                base_radius: 4.0 * scale,
+            };
+            let up = c.scene.container(GlassContainer::new(201, 0.0));
+            c.scene.add(
+                GlassShape::rounded(r(180.0, 40.0, 130.0, 100.0), 12.0 * scale, up)
+                    .arrow(arrow(245.0, ArrowEdge::Top)),
+            );
+            let down = c.scene.container(GlassContainer::new(202, 0.0));
+            c.scene.add(
+                GlassShape::rounded(r(180.0, 170.0, 130.0, 90.0), 12.0 * scale, down)
+                    .arrow(arrow(245.0, ArrowEdge::Bottom)),
+            );
+            let cap = c.scene.container(GlassContainer::new(203, 0.0).face(Face::Auto));
+            c.scene.add(GlassShape::capsule(r(340.0, 120.0, 110.0, 36.0), cap));
+            let cap2 = c.scene.container(GlassContainer::new(204, 0.0));
+            c.scene.add(GlassShape::capsule(r(340.0, 200.0, 110.0, 36.0), cap2));
+            all.push(c);
+        }
+    }
     all
 }
 
 // ------------------------------------------------------------------------------ rendering
 
 pub fn frame_size() -> (u32, u32) {
-    ((W_PT * SCALE) as u32, (H_PT * SCALE) as u32)
+    frame_size_at(SCALE)
+}
+
+pub fn frame_size_at(scale: f32) -> (u32, u32) {
+    ((W_PT * scale).round() as u32, (H_PT * scale).round() as u32)
 }
 
 /// Renders a case: backdrop, glass level 1, then the ink. Auto containers get a second frame so
 /// the luma probe's flip decision is applied (like the browser one frame later).
 pub fn render(gpu: &Gpu, glass: &mut Glass, case: &Case, style: Style) -> Option<Picture> {
-    let size = frame_size();
-    let backdrop = case.backdrop.rgba(size.0, size.1);
+    let size = frame_size_at(case.scale);
+    let backdrop = case.backdrop.rgba_at(size.0, size.1, case.scale);
     let target = gpu.frame_with(size, &backdrop, case.sampleable_frame);
     let view = target.create_view(&Default::default());
     let params = case.params();

@@ -15,7 +15,7 @@ fn flat_mode_never_builds_the_pipeline() {
     for case in lab::cases() {
         let pic = lab::render(&gpu, &mut glass, &case, Style::Flat).expect("render");
         // The frame is the backdrop plus the lab's ink: no glass was drawn.
-        assert_eq!((pic.width, pic.height), lab::frame_size());
+        assert_eq!((pic.width, pic.height), lab::frame_size_at(case.scale));
     }
     assert!(!glass.is_built());
     assert_eq!(renderers_built(), 0, "Flat mode built a glass renderer");
