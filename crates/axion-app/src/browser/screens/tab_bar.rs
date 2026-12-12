@@ -246,7 +246,9 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
     let chips_w = s.chips.len() as f32 * chip_width(ui, s);
     let pinned = s.tabs.iter().filter(|t| t.pinned).count();
     let w = separate_widths(&s.metrics, room - chips_w, s.tabs.len() - pinned, pinned, cell_h, s.hold);
-    super::area(ui, "tabbar", slot, Some(slot.size.x), |ui| {
+    // Clipped to the slot: while the sidebar slides, the tabs' layout animation must not draw
+    // them over it.
+    let area = ui.row("tabbar", |ui| {
         ui.element("lead").width(t.inset_x).height(0.0);
         let track_key = Ui::<ScreenMsg>::key_for("tabbar/track");
         let offset = ui.state(track_key).map_or(0.0, |st| st.slots[0]);
@@ -291,6 +293,11 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
         }
         ui.element("trail").width(t.inset_x).height(0.0);
     });
+    area.at([slot.origin.x, slot.origin.y])
+        .height(slot.size.y)
+        .align(axion_kit::Align::Center)
+        .width(slot.size.x)
+        .clip();
 }
 
 /// Where tab `i` starts in the row (pt, before scrolling).

@@ -1702,8 +1702,20 @@ impl Chrome {
             }
             at = ui.parent(n);
         }
-        let frame = ui.frame(node);
-        (frame.size.y > 0.0).then_some(frame)
+        let mut frame = ui.frame(node);
+        // The kit draws the toolbar and tab bar above every plane, so under a floating sidebar
+        // (which lies over the strip's left end) it would show through: it starts at the
+        // sidebar's right edge instead (page area only).
+        if matches!(slot, KitSlot::TabBar | KitSlot::Toolbar) && !self.docked && ui.is_visible(self.sidebar) {
+            let side = ui.frame(self.sidebar);
+            let edge = side.origin.x + side.size.x;
+            if side.size.x > 0.0 && edge > frame.origin.x {
+                let cut = (edge - frame.origin.x).min(frame.size.x);
+                frame.origin.x += cut;
+                frame.size.x -= cut;
+            }
+        }
+        (frame.size.y > 0.0 && frame.size.x > 0.0).then_some(frame)
     }
 
     /// Keeps the sidebar's menu plane above every anchor plane (after a restack).
@@ -2390,6 +2402,90 @@ mod tests {
             assert_eq!(ui.style(chrome.sidebar).display == Display::None, k == 0.0);
         }
         assert!(!chrome.set_sidebar_reveal(0.0), "unchanged");
+    }
+
+    /// Toolbar, tab bar, page and sidebar never overlap: Separate and Compact, the sidebar open,
+    /// closed and mid-slide, docked and floating (the window's width decides), fullscreen,
+    /// 800 to 1920 px wide.
+    #[test]
+    fn bars_page_and_sidebar_never_overlap() {
+        let disjoint = |a: Frame, b: Frame| {
+            a.origin.x + a.size.x <= b.origin.x + 0.5
+                || b.origin.x + b.size.x <= a.origin.x + 0.5
+                || a.origin.y + a.size.y <= b.origin.y + 0.5
+                || b.origin.y + b.size.y <= a.origin.y + 0.5
+        };
+        let inside = |inner: Frame, outer: Frame| {
+            inner.origin.x >= outer.origin.x - 0.01
+                && inner.origin.y >= outer.origin.y - 0.01
+                && inner.origin.x + inner.size.x <= outer.origin.x + outer.size.x + 0.01
+                && inner.origin.y + inner.size.y <= outer.origin.y + outer.size.y + 0.01
+        };
+        for tab_bar in [TabBarStyle::Separate, TabBarStyle::Compact] {
+            for width in [800.0_f32, 900.0, 1024.0, 1200.0, 1279.0, 1280.0, 1400.0, 1920.0] {
+                for (open, reveal) in [(false, 0.0), (true, 0.3), (true, 0.6), (true, 1.0), (false, 0.5)] {
+                    for fullscreen in [false, true] {
+                        let mut config = Config::default();
+                        config.layout.tab_bar = tab_bar;
+                        let window = Vec2::new(width, 800.0);
+                        let case = format!("{tab_bar:?} {width} open={open} reveal={reveal} fs={fullscreen}");
+                        let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
+                        let mut chrome = Chrome::build(&mut ui, &config);
+                        chrome.docked_open = open;
+                        chrome.overlay_open = open;
+                        chrome.set_sidebar_reveal(reveal);
+                        chrome.set_page_fullscreen(fullscreen);
+                        ui.set_viewport(window, 1.0);
+                        for _ in 0..3 {
+                            chrome.update(&mut ui);
+                            chrome.apply_layout(&mut ui, &config, window);
+                            ui.layout();
+                        }
+                        let page = chrome.page_rect(&config, window);
+                        let toolbar = chrome.kit_slot(&ui, KitSlot::Toolbar);
+                        let strip = chrome.kit_slot(&ui, KitSlot::TabBar);
+                        let side_shown = ui.is_visible(chrome.sidebar);
+                        let side = ui.frame(chrome.sidebar);
+                        if let (Some(t), Some(s)) = (toolbar, strip) {
+                            assert!(disjoint(t, s), "{case}: toolbar {t:?} / tab bar {s:?}");
+                        }
+                        if !fullscreen {
+                            if let Some(s) = strip {
+                                assert!(disjoint(s, page), "{case}: tab bar {s:?} / page {page:?}");
+                            }
+                            if let Some(t) = toolbar {
+                                assert!(disjoint(t, page), "{case}: toolbar {t:?} / page {page:?}");
+                            }
+                        }
+                        if side_shown && side.size.x > 0.0 {
+                            // The sidebar's header and body lie inside it.
+                            for slot in [KitSlot::SidebarHeader, KitSlot::SidebarBody] {
+                                if let Some(f) = chrome.kit_slot(&ui, slot) {
+                                    assert!(inside(f, side), "{case}: {slot:?} {f:?} outside {side:?}");
+                                }
+                            }
+                            // What the kit draws above the planes never lies over the sidebar.
+                            if let Some(s) = strip {
+                                assert!(disjoint(s, side), "{case}: tab bar {s:?} / sidebar {side:?}");
+                            }
+                            if let Some(t) = toolbar {
+                                assert!(disjoint(t, side), "{case}: toolbar {t:?} / sidebar {side:?}");
+                            }
+                            if chrome.docked && !fullscreen {
+                                assert!(disjoint(page, side), "{case}: page {page:?} / sidebar {side:?}");
+                                // Docked: a flush, full-height column.
+                                assert!(
+                                    side.origin.y.abs() < 0.01
+                                        && (side.size.y - window.y).abs() < 0.01
+                                        && side.origin.x <= 0.01,
+                                    "{case}: docked sidebar {side:?} is not edge to edge"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Free toolbar space moves the window; buttons, tabs and the address do not.
