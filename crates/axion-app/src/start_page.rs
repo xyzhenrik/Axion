@@ -320,6 +320,15 @@ pub struct StartPage {
     rect: Frame,
     open: bool,
     over_image: bool,
+    /// Light scheme over a background image: the cards are translucent white (the image's
+    /// colour shows through, `home.light_card_opacity`) and what lies on them is dark.
+    light_cards: bool,
+    /// `home.light_card_opacity`.
+    card_opacity: f32,
+    /// The cards that turn translucent (search, private card, Shields card), and the labels
+    /// lying on cards (they stay dark on light cards; the tiles' own are in `tile_labels`).
+    cards: Vec<(NodeId, SurfaceLevel)>,
+    card_labels: Vec<NodeId>,
     private: bool,
     columns: u32,
     pages: usize,
@@ -393,6 +402,8 @@ impl StartPage {
         });
         let greeting =
             ink_label(ui, &mut labels, clock_block, "", TextStyle::Title2, Ink::Secondary, Style::default());
+        // Every label added from here on lies on a card (private card, search, Shields).
+        let on_wallpaper = labels.len();
 
         // ---- private card ----
         let private_card = ui.add(
@@ -523,7 +534,7 @@ impl StartPage {
                 ..row(0.0)
             },
         );
-        let card = ui.add(
+        let stats_card = ui.add(
             stats,
             // A card of its own, so the numbers stay readable over any wallpaper.
             UiWidget::container()
@@ -541,7 +552,7 @@ impl StartPage {
                 ..Default::default()
             },
         );
-        ui.set_passthrough(card, true);
+        ui.set_passthrough(stats_card, true);
         ui.set_passthrough(stats, true);
         let mut stat_values = [stats; 3];
         for (i, (text, ink)) in [
@@ -552,11 +563,13 @@ impl StartPage {
         .into_iter()
         .enumerate()
         {
-            let stat = ui.add(card, UiWidget::container(), row(7.0));
+            let stat = ui.add(stats_card, UiWidget::container(), row(7.0));
             stat_values[i] =
                 ink_label(ui, &mut labels, stat, "", TextStyle::BodyEmphasis, ink, Style::default());
             ink_label(ui, &mut labels, stat, text, TextStyle::Footnote, Ink::Secondary, Style::default());
         }
+
+        let card_labels: Vec<NodeId> = labels[on_wallpaper..].iter().map(|(node, _)| *node).collect();
 
         // ---- gear, panel, editor, engine menu ----
         let gear = ui.add(
@@ -633,6 +646,14 @@ impl StartPage {
             rect: Frame::default(),
             open: false,
             over_image: false,
+            light_cards: false,
+            card_opacity: config.home.light_card_opacity,
+            cards: vec![
+                (search, SurfaceLevel::Regular),
+                (private_card, SurfaceLevel::Regular),
+                (stats_card, SurfaceLevel::Regular),
+            ],
+            card_labels,
             private: false,
             columns: 1,
             pages: 1,
@@ -829,6 +850,10 @@ impl StartPage {
     pub fn place(&mut self, ui: &mut Ui, config: &Config, rect: Frame) {
         let changed = rect != self.rect;
         self.rect = rect;
+        if self.card_opacity != config.home.light_card_opacity {
+            self.card_opacity = config.home.light_card_opacity;
+            self.apply_cards(ui);
+        }
         let mut style = ui.style(self.root);
         style.inset =
             Rect { left: length(rect.origin.x), right: auto(), top: length(rect.origin.y), bottom: auto() };
@@ -862,15 +887,64 @@ impl StartPage {
     /// Whether the page draws over a wallpaper: its ground is transparent (the wallpaper layer
     /// lies under the plane) and its text turns light.
     pub fn set_wallpaper(&mut self, ui: &mut Ui, wallpaper: bool) {
-        if self.over_image == wallpaper {
+        let light_cards = wallpaper && !ui.theme().dark && !self.private;
+        if self.over_image == wallpaper && self.light_cards == light_cards {
             return;
         }
         self.over_image = wallpaper;
+        self.light_cards = light_cards;
         let alpha = if wallpaper { 0.0 } else { 1.0 };
         if let Some(w) = ui.widget_mut(self.root) {
             w.background = Background::Fill(Paint::Ground, alpha);
         }
+        self.apply_cards(ui);
+    }
+
+    /// The cards' backgrounds and the labels' colours for `over_image` and `light_cards`.
+    fn apply_cards(&mut self, ui: &mut Ui) {
+        for (node, level) in self.cards.clone() {
+            self.set_card(ui, node, level);
+        }
+        for tile in self.tiles.iter().chain(&self.add_tile) {
+            let level = if Some(tile.root) == self.add_tile.as_ref().map(|t| t.root) {
+                SurfaceLevel::Thin
+            } else {
+                SurfaceLevel::Regular
+            };
+            self.set_card(ui, tile.face, level);
+        }
+        self.apply_gear(ui);
         self.repaint_labels(ui);
+    }
+
+    /// A card's background: the themed surface, or over an image in the light scheme the
+    /// translucent white the image shows through (`light_cards`).
+    fn card_background(&self, level: SurfaceLevel) -> Background {
+        if self.light_cards {
+            Background::Fill(Paint::Fixed(WHITE), self.card_opacity)
+        } else {
+            Background::Surface(level)
+        }
+    }
+
+    fn set_card(&self, ui: &mut Ui, node: NodeId, level: SurfaceLevel) {
+        let background = self.card_background(level);
+        if let Some(w) = ui.widget_mut(node)
+            && w.background != background
+        {
+            w.background = background;
+        }
+    }
+
+    /// Whether a label lies on a card (dark on light cards) rather than on the image.
+    fn on_card(&self, ui: &Ui, node: NodeId) -> bool {
+        self.card_labels.contains(&node)
+            || self.add_tile.as_ref().is_some_and(|t| ui.children(t.face).contains(&node))
+    }
+
+    /// A label's paint: light over an image, except on light cards.
+    fn label_paint(&self, ui: &Ui, node: NodeId, ink: Ink) -> Paint {
+        paint_of(ink, self.over_image && !(self.light_cards && self.on_card(ui, node)))
     }
 
     /// The page's ground is the dark one (private tabs).
@@ -884,15 +958,10 @@ impl StartPage {
             if *node == self.gear {
                 continue;
             }
+            let paint = self.label_paint(ui, *node, *ink);
             if let Some(w) = ui.widget_mut(*node) {
-                w.set_paint(paint_of(*ink, self.over_image));
+                w.set_paint(paint);
             }
-        }
-        // The gear's glyph.
-        if let Some(glyph) = ui.children(self.gear).first().copied()
-            && let Some(w) = ui.widget_mut(glyph)
-        {
-            w.set_paint(paint_of(Ink::Accent, self.over_image));
         }
     }
 
@@ -1153,7 +1222,7 @@ impl StartPage {
             UiWidget::container()
                 .with_action(StartAction::Tile(i).id())
                 .with_radius(FACE_RADIUS)
-                .with_background(Background::Surface(SurfaceLevel::Regular))
+                .with_background(self.card_background(SurfaceLevel::Regular))
                 .with_tooltip(&tile_tip(site), None),
             Style {
                 size: square(FACE),
@@ -1278,7 +1347,7 @@ impl StartPage {
             UiWidget::container()
                 .with_action(StartAction::AddSite.id())
                 .with_radius(FACE_RADIUS)
-                .with_background(Background::Surface(SurfaceLevel::Thin))
+                .with_background(self.card_background(SurfaceLevel::Thin))
                 .with_tooltip(tr("Add Site"), None),
             Style {
                 size: square(FACE),
@@ -1289,7 +1358,8 @@ impl StartPage {
         );
         let plus = ui.add(
             face,
-            UiWidget::icon(Icon::Plus, 26.0).with_paint(paint_of(Ink::Secondary, self.over_image)),
+            UiWidget::icon(Icon::Plus, 26.0)
+                .with_paint(paint_of(Ink::Secondary, self.over_image && !self.light_cards)),
             Style::default(),
         );
         self.tile_labels.push((plus, Ink::Secondary));
@@ -1450,11 +1520,11 @@ impl StartPage {
 
     fn apply_focus(&mut self, ui: &mut Ui) {
         let tinted = |on: bool, level: SurfaceLevel| {
-            if on { Background::Tinted(level, Paint::Accent) } else { Background::Surface(level) }
+            if on { Background::Tinted(level, Paint::Accent) } else { self.card_background(level) }
         };
+        let gear = tinted(self.focus == Focus::Gear || self.panel.popover.is_open(), SurfaceLevel::Thin);
         if let Some(w) = ui.widget_mut(self.gear) {
-            w.background =
-                tinted(self.focus == Focus::Gear || self.panel.popover.is_open(), SurfaceLevel::Thin);
+            w.background = gear;
         }
         if let Some(w) = ui.widget_mut(self.engine) {
             w.selected = self.focus == Focus::Engine;
@@ -1462,8 +1532,9 @@ impl StartPage {
         let count = self.tiles.len();
         for (i, tile) in self.tiles.iter().chain(self.add_tile.iter()).enumerate() {
             let level = if i < count { SurfaceLevel::Regular } else { SurfaceLevel::Thin };
+            let background = tinted(self.focus == Focus::Tile(i), level);
             if let Some(w) = ui.widget_mut(tile.face) {
-                w.background = tinted(self.focus == Focus::Tile(i), level);
+                w.background = background;
             }
         }
     }
@@ -2018,15 +2089,16 @@ impl StartPage {
         let wanted = if on {
             Background::Tinted(SurfaceLevel::Thin, Paint::Accent)
         } else {
-            Background::Surface(SurfaceLevel::Thin)
+            self.card_background(SurfaceLevel::Thin)
         };
         if let Some(w) = ui.widget_mut(self.gear)
             && w.background != wanted
         {
             w.background = wanted;
         }
-        // The glyph reads on the tint (it is the accent colour on a plain surface).
-        let ink = if on { Paint::OnAccent } else { paint_of(Ink::Accent, self.over_image) };
+        // The glyph reads on the tint (it is the accent colour on a plain surface, also on a
+        // light card).
+        let ink = if on { Paint::OnAccent } else { paint_of(Ink::Accent, self.over_image && !self.light_cards) };
         if let Some(glyph) = ui.children(self.gear).first().copied()
             && let Some(g) = ui.widget_mut(glyph)
         {

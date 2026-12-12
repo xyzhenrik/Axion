@@ -98,6 +98,10 @@ fn material(lab_in: vec3f, crisp: f32, size: f32, tint: vec4f, clear: f32, face:
         // Light glass reveals less (none by default): it reads as one piece up to its rim.
         let reveal = mix(globals.blur.w, globals.face_edge.x, face);
         lab.x = mix(lab.x, under_l, reveal * crisp * weight);
+        // Small light glass (the toolbar's capsules) is lifted toward white, lightness only, as
+        // much more as the glass is tinted (the slider): lighter than the grey chrome it lies
+        // on, clear glass stays clear. Large glass (menus, popovers) keeps the colour behind.
+        lab.x += (1.0 - lab.x) * globals.face_edge.z * floor.w * (1.0 - size) * face;
         // Dark glass: any hue left at low lightness reads as brown, so chroma fades out there.
         let keep = mix(globals.shadow_l.w, 1.0, smoothstep(0.3, 0.65, lab.x));
         lab = vec3f(lab.x, lab.yz * mix(keep, 1.0, face));

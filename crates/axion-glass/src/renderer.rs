@@ -808,7 +808,7 @@ impl Renderer {
             ],
             blur: [0.5, 0.5, if params.fast_interior { 1.0 } else { 0.0 }, params.band_reveal],
             lens: [params.ior, params.profile_exponent, 0.0, 0.0],
-            face_edge: [params.band_reveal_light, params.specular_light, 0.0, 0.0],
+            face_edge: [params.band_reveal_light, params.specular_light, params.lift_light, 0.0],
         };
         queue.write_buffer(&slot.globals, 0, bytemuck::bytes_of(&globals));
         slot.shapes.write(device, queue, bytemuck::cast_slice(&packed.shapes));

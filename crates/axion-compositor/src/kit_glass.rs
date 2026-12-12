@@ -26,6 +26,7 @@ pub fn glass_tokens(glass: &axion_config::Glass, shine: &axion_config::HoverShin
         floor_weight_light: glass.floor_weight_light,
         floor_weight_dark: glass.floor_weight_dark,
         large_opacity: glass.large_opacity,
+        lift_light: glass.lift_light,
         band_reveal: glass.band_reveal,
         band_reveal_light: glass.band_reveal_light,
         backdrop_saturation_light: glass.backdrop_saturation_light,

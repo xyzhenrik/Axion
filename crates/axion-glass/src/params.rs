@@ -43,6 +43,8 @@ pub struct GlassTokens {
     /// Floor weight at Liquid Glass amount 0 / 0.5 / 1.
     pub floor_weight_light: [f32; 3],
     pub floor_weight_dark: [f32; 3],
+    /// Light glass: lightness lift toward white after the floor mix (chroma kept).
+    pub lift_light: f32,
     /// Large glass is more opaque (spec §1.1): extra share of the remaining way to the floor.
     pub large_opacity: f32,
     /// In the refraction band, how much of the backdrop's lightness (never its hue) shows: on
@@ -121,6 +123,7 @@ impl Default for GlassTokens {
             floor_dark: [30, 30, 32],
             floor_weight_light: [0.30, 0.58, 0.90],
             floor_weight_dark: [0.30, 0.55, 0.88],
+            lift_light: 0.4,
             large_opacity: 0.4,
             band_reveal: 0.2,
             band_reveal_light: 0.0,
@@ -185,6 +188,8 @@ pub struct GlassParams {
     pub light: FaceParams,
     pub dark: FaceParams,
     pub large_opacity: f32,
+    /// Light glass's lightness lift.
+    pub lift_light: f32,
     /// Edge band lightness reveal of dark and of light glass.
     pub band_reveal: f32,
     pub band_reveal_light: f32,
@@ -282,6 +287,7 @@ impl GlassParams {
                 tokens.dark_edge_dark,
             ),
             large_opacity: tokens.large_opacity,
+            lift_light: tokens.lift_light,
             band_reveal: if reduce { 0.0 } else { tokens.band_reveal },
             band_reveal_light: if reduce { 0.0 } else { tokens.band_reveal_light },
             dark_low_chroma: tokens.dark_low_chroma,

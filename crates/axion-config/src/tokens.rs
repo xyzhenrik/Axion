@@ -75,6 +75,11 @@ tokens! {
         floor_light: Color = Color::rgb(0xFCFCFD),
         floor_dark: Color = Color::rgb(0x1E1E20),
         floor_weight_light: [f32; 3] = [0.30, 0.58, 0.90],
+        /// Small light glass (toolbar capsules) is then lifted this share (times its floor
+        /// weight, so the slider's clear end stays clear) of the way to white, its lightness only
+        /// (the colour behind keeps its share): it stays clearly lighter than the grey chrome.
+        /// Large glass is not lifted.
+        lift_light: f32 = 0.4,
         floor_weight_dark: [f32; 3] = [0.30, 0.55, 0.88],
         /// Large glass (menus, sidebars) is more opaque: share of the remaining way to the floor.
         large_opacity: f32 = 0.4,
