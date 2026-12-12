@@ -770,7 +770,7 @@ impl Emitter<'_> {
             } else {
                 // Opaque, so content on it stays readable over anything: a translucent fill
                 // role is composited over the window background.
-                // A fixed face (`Builder::glass_face`) takes that face's colours.
+                // A fixed face (`Builder::fixed_face`) takes that face's colours.
                 let fixed = node.glass_face;
                 let fill = self.theme.color_on(glass.flat, fixed);
                 let mut color = if clear {

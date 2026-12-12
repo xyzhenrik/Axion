@@ -487,7 +487,7 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
 
     /// Its glass shows the light (`true`) or dark face whatever the app's scheme: a private
     /// start page in a dark-forced window keeps its search field in the user's appearance.
-    pub fn glass_face(self, light: bool) -> Self {
+    pub fn fixed_face(self, light: bool) -> Self {
         self.ui.node_mut(self.node).glass_face = Some(light);
         self
     }

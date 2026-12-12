@@ -339,7 +339,7 @@ fn search_field(
     let host = model.search.icon_host().to_owned();
     let field = ui.search_field("search", &mut s.query).glass_capsule(t.search_height);
     // Private tabs force the window dark; the field follows the user's appearance anyway.
-    let field = if model.private { field.glass_face(s.light_appearance) } else { field.glass_appearance() };
+    let field = if model.private { field.fixed_face(s.light_appearance) } else { field.glass_appearance() };
     field.no_magnifier().placeholder(&placeholder).on_submit(send(Msg::Search)).width(width).children(|ui| {
         ui.row("engine", |ui| {
             match engine_icon {

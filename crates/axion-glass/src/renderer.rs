@@ -1074,7 +1074,7 @@ fn clip_region(region: Region, b: Rect, frame: (u32, u32)) -> Option<Region> {
     };
     let x1 = inward(b.right(), frame.0).min(region.x + region.w);
     let y1 = inward(b.bottom(), frame.1).min(region.y + region.h);
-    (x1 > x0 && y1 > y0).then_some(Region { x: x0, y: y0, w: x1 - x0, h: y1 - y0 })
+    (x1 > x0 && y1 > y0).then(|| Region { x: x0, y: y0, w: x1 - x0, h: y1 - y0 })
 }
 
 /// Copies the frame rectangle `part` into the sharp texture (which maps `region`).

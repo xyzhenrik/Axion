@@ -286,7 +286,7 @@ pub(crate) struct Node {
     /// takes on what lies beside them (the page).
     pub backdrop_clip: bool,
     /// Its glass shows this face (`Some(true)`: light) whatever the app's scheme and the
-    /// backdrop, and content on it takes that face's colours (`Builder::glass_face`).
+    /// backdrop, and content on it takes that face's colours (`Builder::fixed_face`).
     pub glass_face: Option<bool>,
     /// Absolute layout rect in pt (after layout).
     pub rect: Rect,
