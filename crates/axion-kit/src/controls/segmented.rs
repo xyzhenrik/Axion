@@ -98,6 +98,7 @@ impl Geometry {
     fn inner_corner(&self) -> Corner {
         match self.corner {
             Corner::Radius(r) => Corner::Radius((r - self.inset).max(0.0)),
+            Corner::Capsule | Corner::Circle => Corner::Capsule,
             other => other,
         }
     }
@@ -129,7 +130,7 @@ impl<M> Widget<M> for Segmented<'_> {
         let toolbar = glass.is_some();
         let height = ui.style_mut(node).size.height.into_option().unwrap_or(tokens.height);
         let corner = match ui.node(node).corner {
-            Corner::Square => Corner::Radius(tokens.radius),
+            Corner::Square | Corner::Radius(_) => Corner::Radius(tokens.radius.min(0.5 * height)),
             c => c,
         };
         ui.node_mut(node).corner = corner;
@@ -464,7 +465,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(pills.contains(&12.0), "selection radius = track radius − inset: {pills:?}");
+        assert!(pills.contains(&28.0), "selection is a capsule (radius 14 pt = 28 px): {pills:?}");
     }
 
     #[test]

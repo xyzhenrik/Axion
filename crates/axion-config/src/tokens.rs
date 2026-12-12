@@ -635,7 +635,9 @@ tokens! {
     Segmented {
         /// Height of a segmented control in forms (the toolbar look uses `layout.capsule_height`).
         height: f32 = 32.0,
-        radius: f32 = 8.0,
+        /// Corner radius of the track; clamped to half the height, so the default is a full capsule
+        /// (the selection is a capsule inset by `inset`).
+        radius: f32 = 16.0,
         /// Gap between the track and the selection.
         inset: f32 = 2.0,
         font_size: f32 = 13.0,
