@@ -22,6 +22,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use axion_config::{Action as KeyAction, Chord, Config, Key, Keymap};
@@ -47,6 +50,8 @@ const UNLOCK_FIELD: &str = "passwords/locked/card/password";
 /// The generator's length slider: its range and step.
 const GENERATOR_RANGE: std::ops::RangeInclusive<f32> = 8.0..=64.0;
 const GENERATOR_STEP: f32 = 1.0;
+/// How often an open file chooser is looked at for its answer.
+const CHOOSER_POLL: Duration = Duration::from_millis(250);
 
 /// What the browser has to do after the window's frame.
 pub enum Outcome {
@@ -60,6 +65,29 @@ pub enum Outcome {
     Unlocked,
     /// Fetch the icons of these sites (saved logins without a cached icon).
     FetchIcons(Vec<String>),
+    /// Import another browser's (or manager's) CSV export.
+    ImportCsv(PathBuf),
+    /// Restore an Axion export made with `password`.
+    Restore { path: PathBuf, password: Zeroizing<String> },
+    /// Write a portable export to `path`; `password` (the account's) encrypts it.
+    Export { path: PathBuf, password: Zeroizing<String> },
+}
+
+/// What the desktop's file chooser was opened for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Chooser {
+    Import,
+    /// A folder for an export (the account password was checked already).
+    Export,
+}
+
+/// The alert asking for a password before an import or export.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum FileAsk {
+    /// The account password, before an export.
+    Export,
+    /// The password an Axion export was made with.
+    Restore(PathBuf),
 }
 
 /// What the browser lends the window while it builds and handles its messages.
@@ -174,6 +202,11 @@ pub enum Msg {
     /// The password alert before card details (Return or its button).
     Reauth,
     Lock,
+    /// The "…" menu: import a CSV or an Axion export, or export a portable copy.
+    Import,
+    Export,
+    /// The import/export password alert's button (or Return in its field).
+    FileAnswer,
     ToggleSidebar,
     CloseWindow,
     MinimizeWindow,
@@ -226,6 +259,17 @@ struct State {
     reauth_error: Option<String>,
     confirm_delete: bool,
     sidebar_hidden: bool,
+    /// The import/export password alert, its field and its last error.
+    file_ask: Option<FileAsk>,
+    file_open: bool,
+    file_password: Zeroizing<String>,
+    file_error: Option<String>,
+    /// The file chooser to open after this frame.
+    choose: Option<Chooser>,
+    /// The account password checked for an export, kept until the folder is chosen.
+    export_password: Option<Zeroizing<String>>,
+    /// The last import/export result, shown as a toast.
+    toast: Option<axion_kit::controls::toast::ToastMessage<Msg>>,
 }
 
 impl State {
@@ -243,6 +287,12 @@ impl State {
         self.reauth_password.zeroize();
         self.reauth_error = None;
         self.confirm_delete = false;
+        self.file_ask = None;
+        self.file_open = false;
+        self.file_password.zeroize();
+        self.file_error = None;
+        self.choose = None;
+        self.export_password = None;
     }
 
     fn select(&mut self, id: Option<String>) {
@@ -270,6 +320,17 @@ pub struct PasswordsWindow {
     images_generation: u64,
     /// Hosts whose icon was asked for since the window opened.
     requested: HashSet<String>,
+    /// A file chooser that is open: what for, and where its answer arrives.
+    chooser: Option<(Chooser, Receiver<PathBuf>)>,
+}
+
+/// Whether the file at `path` is an Axion export (it is restored with its password; anything
+/// else is read as another browser's CSV).
+fn is_axion_export(path: &std::path::Path) -> bool {
+    use std::io::Read as _;
+    let mut head = [0u8; 256];
+    let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
+    String::from_utf8_lossy(&head[..n]).contains(axion_vault::export::FORMAT)
 }
 
 /// The kit image id of a site's icon.
@@ -381,9 +442,76 @@ impl PasswordsWindow {
     }
 
     /// When the window wants to build next.
-    pub fn wake_at(&self, passwords: &Passwords) -> Option<std::time::Instant> {
+    pub fn wake_at(&self, passwords: &Passwords) -> Option<Instant> {
         let view = self.view.as_ref()?;
-        view.wake_at(fingerprint(passwords) != self.seen)
+        let at = view.wake_at(fingerprint(passwords) != self.seen);
+        // A file chooser is open: look for its answer now and then.
+        let poll = self.chooser.as_ref().map(|_| Instant::now() + CHOOSER_POLL);
+        match (at, poll) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// The result of an import or export (a toast in the window).
+    pub fn set_status(&mut self, status: String) {
+        self.state.toast = Some(axion_kit::controls::toast::ToastMessage::new(status));
+        if let Some(view) = &mut self.view {
+            view.invalidate();
+        }
+    }
+
+    /// Opens the desktop's file chooser (off the UI thread) for `what`.
+    fn open_chooser(&mut self, what: Chooser) {
+        use crate::downloads::{Choose, choose_portal, spawn};
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (title, choose) = match what {
+            Chooser::Import => (tr("Import Passwords"), Choose::PasswordFile),
+            Chooser::Export => (tr("Export Passwords"), Choose::Folder),
+        };
+        spawn("choose-passwords-file", move || match choose_portal(title, choose) {
+            Ok(Some(path)) => {
+                let _ = tx.send(path);
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!("file chooser unavailable: {e}"),
+        });
+        self.chooser = Some((what, rx));
+    }
+
+    /// The file chooser's answer, if it came.
+    fn poll_chooser(&mut self, outcomes: &mut Vec<Outcome>) {
+        let Some((what, rx)) = &self.chooser else { return };
+        let what = *what;
+        let path = match rx.try_recv() {
+            Ok(path) => path,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                self.chooser = None;
+                self.state.export_password = None;
+                return;
+            }
+        };
+        self.chooser = None;
+        let s = &mut self.state;
+        match what {
+            Chooser::Import if is_axion_export(&path) => {
+                s.file_ask = Some(FileAsk::Restore(path));
+                s.file_open = true;
+                s.file_error = None;
+            }
+            Chooser::Import => outcomes.push(Outcome::ImportCsv(path)),
+            Chooser::Export => {
+                if let Some(password) = s.export_password.take() {
+                    let date = jiff::Zoned::now().strftime("%Y-%m-%d").to_string();
+                    let name = tr_fmt!("Axion Passwords {date}.json", date = date);
+                    outcomes.push(Outcome::Export { path: path.join(name), password });
+                }
+            }
+        }
+        if let Some(view) = &mut self.view {
+            view.invalidate();
+        }
     }
 
     /// The window's last frame (captures).
@@ -399,6 +527,7 @@ impl PasswordsWindow {
             return outcomes;
         }
         self.sync_icons(&host, &mut outcomes);
+        self.poll_chooser(&mut outcomes);
         let print = fingerprint(host.passwords);
         let dirty = print != self.seen;
         let Some(view) = self.view.as_mut() else { return outcomes };
@@ -461,6 +590,8 @@ impl PasswordsWindow {
         view.finish();
         if close {
             self.close();
+        } else if let Some(what) = self.state.choose.take() {
+            self.open_chooser(what);
         }
         outcomes
     }
@@ -665,6 +796,35 @@ fn handle(
             outcomes.push(Outcome::LockAccount);
         }
         Msg::ToggleSidebar => s.sidebar_hidden = !s.sidebar_hidden,
+        Msg::Import => s.choose = Some(Chooser::Import),
+        Msg::Export => {
+            s.file_ask = Some(FileAsk::Export);
+            s.file_open = true;
+            s.file_error = None;
+            s.file_password.zeroize();
+        }
+        Msg::FileAnswer => {
+            let password = std::mem::take(&mut s.file_password);
+            match s.file_ask.take() {
+                Some(FileAsk::Export) => match passwords.verify(&password) {
+                    Ok(()) => {
+                        s.export_password = Some(password);
+                        s.choose = Some(Chooser::Export);
+                        s.file_open = false;
+                    }
+                    Err(e) => {
+                        s.file_ask = Some(FileAsk::Export);
+                        s.file_error = Some(crate::passwords::describe(&e));
+                        s.file_open = true;
+                    }
+                },
+                Some(FileAsk::Restore(path)) => {
+                    s.file_open = false;
+                    outcomes.push(Outcome::Restore { path, password });
+                }
+                None => {}
+            }
+        }
         Msg::CloseWindow | Msg::MinimizeWindow | Msg::ZoomWindow => {}
     }
 }
@@ -963,6 +1123,11 @@ fn list(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, frame: Frame) {
                 m.item(tr("Date Edited")).checked(s.sort == Sort::Edited).on_click(Msg::Sort(Sort::Edited));
             });
             let add = ui.button("add").icon(Icon::Plus).borderless().tooltip(tr("New")).response();
+            let more = ui.button("more").icon(Icon::More).borderless().tooltip(tr("More")).response();
+            ui.menu_for("more-menu", &more, |m| {
+                m.item(tr("Import Passwords…")).on_click(Msg::Import);
+                m.item(tr("Export Passwords…")).on_click(Msg::Export);
+            });
             ui.menu_for("add-menu", &add, |m| {
                 m.item(tr("New Password")).menu_icon(Icon::Key).on_click(Msg::New(Kind::Login));
                 m.item(tr("New Card")).menu_icon(Icon::Card).on_click(Msg::New(Kind::Card));
@@ -1367,6 +1532,36 @@ fn editor(
 
 /// The delete confirmation and the password alert before card details.
 fn alerts(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>) {
+    let ask = s.file_ask.clone();
+    let (password, error) = (&mut s.file_password, s.file_error.clone());
+    ui.alert("file", &mut s.file_open, |a| {
+        a.icon(Icon::Key);
+        match &ask {
+            Some(FileAsk::Restore(_)) => {
+                a.title(tr("Restore Axion Export"));
+                a.message(tr("Enter the password the export was made with."));
+            }
+            _ => {
+                a.title(tr("Export Passwords"));
+                a.message(&tr_fmt!(
+                    "The export is encrypted with the password of “{name}”. Enter it to continue.",
+                    name = model.account
+                ));
+            }
+        }
+        a.accessory(|ui| {
+            ui.secure_field("password", password)
+                .placeholder(tr("Password"))
+                .on_submit(Msg::FileAnswer)
+                .fill_width();
+            if let Some(error) = &error {
+                ui.label(error).text_role(TextRole::Subheadline).color(ColorRole::Destructive);
+            }
+        });
+        a.button(tr("Continue")).on_click(Msg::FileAnswer);
+        a.button(tr("Cancel")).cancel();
+    });
+    ui.toast("status", &mut s.toast);
     let name = s
         .draft
         .as_ref()
@@ -1392,10 +1587,15 @@ fn alerts(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>) {
             _ => tr("Show Card Details"),
         });
         a.message(&tr_fmt!("Enter the password of “{name}” to continue.", name = account));
-        a.ui().secure_field("password", password).placeholder(tr("Account password")).on_submit(Msg::Reauth);
-        if let Some(error) = &error {
-            a.ui().label(error).text_role(TextRole::Subheadline).color(ColorRole::Destructive);
-        }
+        a.accessory(|ui| {
+            ui.secure_field("password", password)
+                .placeholder(tr("Account password"))
+                .on_submit(Msg::Reauth)
+                .fill_width();
+            if let Some(error) = &error {
+                ui.label(error).text_role(TextRole::Subheadline).color(ColorRole::Destructive);
+            }
+        });
         a.button(tr("Continue")).on_click(Msg::Reauth);
         a.button(tr("Cancel")).cancel();
     });
@@ -1608,6 +1808,46 @@ mod tests {
         rig.state.query.clear();
         rig.click("/tiles/row-0/cards");
         assert_eq!(rig.state.category, Category::Cards);
+    }
+
+    #[test]
+    fn export_checks_the_account_password_before_the_folder_is_chosen() {
+        let mut rig = Rig::new(&[login("https://example.com", "me", "Test-Only-Pass-0001")]);
+        rig.state.verified = true;
+        let mut outcomes = Vec::new();
+        handle(&mut rig.state, Msg::Export, &mut rig.passwords, &mut rig.old, &mut rig.config, &mut outcomes);
+        assert!(rig.state.file_open);
+        *rig.state.file_password = "wrong-pass".into();
+        handle(
+            &mut rig.state,
+            Msg::FileAnswer,
+            &mut rig.passwords,
+            &mut rig.old,
+            &mut rig.config,
+            &mut outcomes,
+        );
+        assert!(rig.state.file_error.is_some() && rig.state.choose.is_none());
+        *rig.state.file_password = crate::passwords::TEST_PASSWORD.into();
+        handle(
+            &mut rig.state,
+            Msg::FileAnswer,
+            &mut rig.passwords,
+            &mut rig.old,
+            &mut rig.config,
+            &mut outcomes,
+        );
+        assert_eq!(rig.state.choose, Some(Chooser::Export));
+        assert!(rig.state.export_password.is_some() && outcomes.is_empty());
+        // An Axion export is told apart from a CSV by its header.
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (export, csv) = (dir.path().join("a.json"), dir.path().join("b.csv"));
+        rig.passwords
+            .vault()
+            .expect("vault")
+            .export_encrypted(&export, crate::passwords::TEST_PASSWORD)
+            .expect("export");
+        std::fs::write(&csv, "name,url,username,password\n").expect("csv");
+        assert!(is_axion_export(&export) && !is_axion_export(&csv));
     }
 
     #[test]

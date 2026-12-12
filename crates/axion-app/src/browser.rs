@@ -2472,6 +2472,18 @@ impl Browser {
                     self.password_icons = Some(crate::engine_icons::fetch(hosts));
                 }
             }
+            WindowOutcome::ImportCsv(path) => {
+                let status = self.passwords.import_csv(&path);
+                self.passwords_window.set_status(status);
+            }
+            WindowOutcome::Restore { path, password } => {
+                let (status, _) = self.passwords.restore(&mut self.ui, &self.config, &path, &password);
+                self.passwords_window.set_status(status);
+            }
+            WindowOutcome::Export { path, password } => {
+                let status = self.passwords.export(&path, &password);
+                self.passwords_window.set_status(status);
+            }
         }
     }
 
