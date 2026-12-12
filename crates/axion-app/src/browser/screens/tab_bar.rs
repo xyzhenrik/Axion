@@ -1484,7 +1484,7 @@ mod tests {
         let mut rig = Rig::new(bar_state(2));
         let built = |rig: &Rig, view: u32| {
             let path = format!("tabbar/track/tabs/selection-{view}");
-            rig.ui.key_paths().iter().any(|p| *p == path)
+            rig.ui.key_paths().contains(&path)
         };
         assert!(!built(&rig, 1), "at rest the selected tab's face is the glass");
         rig.s = bar_state(3);
