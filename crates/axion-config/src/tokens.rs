@@ -363,6 +363,46 @@ tokens! {
 }
 
 tokens! {
+    /// The toolbar's edit mode ("Customize Toolbar…"): its buttons can be dragged (the one place
+    /// where chrome is draggable, by the user's decision), a tray of the items not in use hangs
+    /// under it. Sizes in pt, times in seconds, shares 0-1.
+    ToolbarEdit {
+        /// The round remove badge at an item's top left, and how far it sticks out past it.
+        badge_size: f32 = 18.0,
+        badge_offset: f32 = 5.0,
+        /// A flexible space's width while editing (it shows as a placeholder, not stretched).
+        flexible_space_width: f32 = 64.0,
+        /// The room at a capsule's ends (pt) where a drop lands beside it, not in it.
+        pill_edge: f32 = 10.0,
+        /// The middle share of a standalone button where a drop joins it into a new capsule.
+        join_share: f32 = 0.4,
+        /// How far (pt) the pointer must go past a boundary before the landing place changes.
+        drop_hysteresis: f32 = 6.0,
+        /// How far (pt) below the bar a drop still lands in the toolbar.
+        drop_reach: f32 = 18.0,
+        /// The join target capsule's accent outline width.
+        outline_width: f32 = 2.0,
+        /// The buttons' wiggle: its reach (pt, 0 = none) and the time of one turn. Never with
+        /// Reduce Motion.
+        wiggle_amplitude: f32 = 0.7,
+        wiggle_period: f32 = 0.36,
+        /// Frames a second while the buttons wiggle.
+        wiggle_rate: f32 = 30.0,
+        /// The tray: its widest, its tallest (it scrolls past that), its distance under the bar
+        /// and from the window's edges.
+        tray_max_width: f32 = 820.0,
+        tray_max_height: f32 = 340.0,
+        tray_gap: f32 = 6.0,
+        tray_margin: f32 = 12.0,
+        /// One item of the tray: its width and the gap between items and groups.
+        tile_width: f32 = 84.0,
+        tile_gap: f32 = 6.0,
+        /// The opacity of a dragged item over the tray (letting go removes it).
+        removing_opacity: f32 = 0.45,
+    }
+}
+
+tokens! {
     /// Text and secure fields inside panels; `search` and `address` hold what the search and
     /// address fields add.
     TextField {
@@ -1440,6 +1480,7 @@ tokens! {
         hover_shine: HoverShine = HoverShine::default(),
         hover_fill: HoverFill = HoverFill::default(),
         toolbar: Toolbar = Toolbar::default(),
+        toolbar_edit: ToolbarEdit = ToolbarEdit::default(),
         text_field: TextField = TextField::default(),
         focus_ring: FocusRing = FocusRing::default(),
         switch: Switch = Switch::default(),

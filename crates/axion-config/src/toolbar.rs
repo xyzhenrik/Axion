@@ -329,6 +329,22 @@ pub struct Slot {
     pub joined: bool,
 }
 
+/// Where a dragged item lands (the toolbar's edit mode). Indices count entries of a zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropTarget {
+    /// A standalone entry of its own before entry `index` (`index` = the zone's length: at its
+    /// end).
+    Between { zone: Zone, index: usize },
+    /// Into entry `entry` (a pill, or a standalone button that becomes one) before its cell
+    /// `at`.
+    Into { zone: Zone, entry: usize, at: usize },
+}
+
+/// `items` as one entry: a pill when `pill` and there are several.
+fn rebuild(items: Vec<ToolbarItem>, pill: bool) -> ToolbarEntry {
+    if pill && items.len() > 1 { ToolbarEntry::Pill(items) } else { ToolbarEntry::Item(items[0]) }
+}
+
 /// A place in the sequence: an item, or the field between the zones.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
@@ -502,6 +518,73 @@ impl Toolbar {
         }
     }
 
+    /// The toolbar without slot `index` (what the others look like while it is dragged: the
+    /// indices of a [`DropTarget`] for [`Toolbar::move_slot_to`] count in this one).
+    pub fn without_slot(&self, index: usize) -> Toolbar {
+        let mut t = self.clone();
+        t.remove_slot(index);
+        t
+    }
+
+    /// Puts `entry` at `target` (items already on the toolbar are left out; spaces never join a
+    /// pill: dropped into one, they land beside it). Returns whether something was added.
+    pub fn insert_at(&mut self, entry: ToolbarEntry, target: DropTarget) -> bool {
+        let items: Vec<ToolbarItem> =
+            entry.items().iter().copied().filter(|i| i.is_space() || !self.contains(*i)).collect();
+        if items.is_empty() {
+            return false;
+        }
+        let pill = matches!(entry, ToolbarEntry::Pill(_));
+        let joins = |target: &[ToolbarItem]| {
+            !items.iter().any(|i| i.is_space()) && !target.iter().any(|i| i.is_space())
+        };
+        match target {
+            DropTarget::Between { zone, index } => {
+                let entries = self.zone_mut(zone);
+                let index = index.min(entries.len());
+                let mut group = Vec::new();
+                push_group(&mut group, items, pill);
+                entries.splice(index..index, group);
+            }
+            DropTarget::Into { zone, entry, at } => {
+                let entries = self.zone_mut(zone);
+                let Some(old) = entries.get(entry) else {
+                    let index = entries.len();
+                    return self.insert_at(rebuild(items, pill), DropTarget::Between { zone, index });
+                };
+                if !joins(old.items()) {
+                    let index = if at == 0 { entry } else { entry + 1 };
+                    return self.insert_at(rebuild(items, pill), DropTarget::Between { zone, index });
+                }
+                let mut cells = old.items().to_vec();
+                let at = at.min(cells.len());
+                cells.splice(at..at, items);
+                entries[entry] = ToolbarEntry::Pill(cells);
+            }
+        }
+        true
+    }
+
+    /// Moves slot `index` to `target` (whose indices count in [`Toolbar::without_slot`]).
+    /// Returns whether the toolbar changed.
+    pub fn move_slot_to(&mut self, index: usize, target: DropTarget) -> bool {
+        let Some(slot) = self.slots().get(index).copied() else { return false };
+        let mut moved = self.without_slot(index);
+        moved.insert_at(ToolbarEntry::Item(slot.item), target);
+        if moved == *self {
+            return false;
+        }
+        *self = moved;
+        true
+    }
+
+    fn zone_mut(&mut self, zone: Zone) -> &mut Vec<ToolbarEntry> {
+        match zone {
+            Zone::Left => &mut self.left,
+            Zone::Right => &mut self.right,
+        }
+    }
+
     /// Adds `entry` at the end of `zone` (items already on the toolbar are left out).
     pub fn add(&mut self, zone: Zone, entry: ToolbarEntry) {
         let items: Vec<ToolbarItem> =
@@ -656,6 +739,78 @@ mod tests {
         assert_eq!(t.right[2], ToolbarEntry::Pill(vec![I::ZoomOut, I::ZoomIn]));
         assert_eq!(t.right[3], ToolbarEntry::Item(I::CopyLink), "Back is already there");
         assert!(!t.available().contains(&I::ZoomIn));
+    }
+
+    /// What the edit mode's drops do, and that the result writes and reads back the same.
+    #[test]
+    fn drops_insert_join_split_and_round_trip() {
+        use DropTarget::{Between, Into};
+        let round_trip = |t: &Toolbar| {
+            let text = toml::to_string(t).expect("serializes");
+            assert_eq!(&parse(&format!("[toolbar]\n{text}")), t, "{text}");
+        };
+        let mut t = Toolbar::default();
+        // A new standalone item between two entries, and at the zone's ends.
+        assert!(t.insert_at(ToolbarEntry::Item(I::Print), Between { zone: Zone::Right, index: 1 }));
+        assert_eq!(t.right[1], ToolbarEntry::Item(I::Print));
+        assert!(t.insert_at(ToolbarEntry::Item(I::Find), Between { zone: Zone::Left, index: 0 }));
+        assert_eq!(t.left[0], ToolbarEntry::Item(I::Find));
+        assert!(t.insert_at(ToolbarEntry::Item(I::Reload), Between { zone: Zone::Left, index: 99 }));
+        assert_eq!(t.left.last(), Some(&ToolbarEntry::Item(I::Reload)));
+        round_trip(&t);
+        // Into a pill at a cell, and onto a standalone button (a new pill).
+        assert!(t.insert_at(ToolbarEntry::Item(I::CopyLink), Into { zone: Zone::Left, entry: 2, at: 1 }));
+        assert_eq!(t.left[2], ToolbarEntry::Pill(vec![I::Back, I::CopyLink, I::Forward]));
+        assert!(t.insert_at(ToolbarEntry::Item(I::History), Into { zone: Zone::Right, entry: 0, at: 0 }));
+        assert_eq!(t.right[0], ToolbarEntry::Pill(vec![I::History, I::Extensions]));
+        round_trip(&t);
+        // A pair from the tray joins as two cells; something already there is not added twice.
+        assert!(t.insert_at(
+            ToolbarEntry::Pill(vec![I::ZoomOut, I::ZoomIn]),
+            Into { zone: Zone::Right, entry: 0, at: 2 }
+        ));
+        assert_eq!(t.right[0], ToolbarEntry::Pill(vec![I::History, I::Extensions, I::ZoomOut, I::ZoomIn]));
+        assert!(!t.insert_at(ToolbarEntry::Item(I::Home), Between { zone: Zone::Right, index: 0 }));
+        // Spaces never join: dropped into a pill they land beside it (and nothing joins them).
+        let len = t.left.len();
+        assert!(t.insert_at(ToolbarEntry::Item(I::FixedSpace), Into { zone: Zone::Left, entry: 2, at: 2 }));
+        assert_eq!(t.left.len(), len + 1);
+        assert_eq!(t.left[3], ToolbarEntry::Item(I::FixedSpace));
+        let flex = t.left.iter().position(|e| *e == ToolbarEntry::Item(I::FlexibleSpace)).expect("flex");
+        assert!(t.insert_at(ToolbarEntry::Item(I::Bookmarks), Into { zone: Zone::Left, entry: flex, at: 0 }));
+        assert_eq!(t.left[flex], ToolbarEntry::Item(I::Bookmarks));
+        round_trip(&t);
+    }
+
+    /// Moving by dragging: indices count in the toolbar without the dragged slot; out of a
+    /// pill it becomes standalone, onto a pill it joins, back where it was nothing changes.
+    #[test]
+    fn moves_by_drag_reorder_and_cross_pills() {
+        use DropTarget::{Between, Into};
+        let mut t = Toolbar::default();
+        let slot = |t: &Toolbar, item| t.slots().iter().position(|s| s.item == item).expect("slot");
+        // Share out of its pill to the right zone's start: standalone.
+        assert!(t.move_slot_to(slot(&t, I::Share), Between { zone: Zone::Right, index: 0 }));
+        assert_eq!(t.right[0], ToolbarEntry::Item(I::Share));
+        assert_eq!(t.right[2], ToolbarEntry::Pill(vec![I::Downloads, I::NewTab, I::TabOverview]));
+        // And back into the pill at its old cell.
+        let back = Into { zone: Zone::Right, entry: 1, at: 1 };
+        assert!(t.move_slot_to(slot(&t, I::Share), back));
+        assert_eq!(t, Toolbar::default());
+        // Home (standalone) onto the back/forward pill; then across the field.
+        assert!(t.move_slot_to(slot(&t, I::Home), Into { zone: Zone::Left, entry: 1, at: 2 }));
+        assert_eq!(t.left[1], ToolbarEntry::Pill(vec![I::Back, I::Forward, I::Home]));
+        assert!(t.move_slot_to(slot(&t, I::Home), Between { zone: Zone::Right, index: 2 }));
+        assert_eq!(t.right.last(), Some(&ToolbarEntry::Item(I::Home)));
+        assert_eq!(t.left[1], ToolbarEntry::Pill(vec![I::Back, I::Forward]));
+        // A drop where it already is changes nothing.
+        let same = t.clone();
+        let home = slot(&t, I::Home);
+        assert!(!t.move_slot_to(home, Between { zone: Zone::Right, index: 2 }));
+        assert_eq!(t, same);
+        // Taking the first cell of a two-cell pill leaves the other standalone.
+        let first = slot(&t, I::Back);
+        assert_eq!(t.without_slot(first).left[1], ToolbarEntry::Item(I::Forward));
     }
 
     #[test]
