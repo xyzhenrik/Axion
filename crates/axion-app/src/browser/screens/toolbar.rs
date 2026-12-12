@@ -169,6 +169,9 @@ pub(crate) struct Address {
     pub zoom: Option<String>,
     pub rows: Vec<Row>,
     pub selected: Option<usize>,
+    /// Private browsing is shown: the field is black (dark) glass with light text whatever the
+    /// appearance; nothing else in the chrome goes dark.
+    pub private: bool,
 }
 
 /// The tab group capsule: the shown tab set (Safari's tab group button).
@@ -301,6 +304,7 @@ pub(crate) fn state(b: &Browser) -> State {
         network: t.network,
         circuit: t.circuit,
         zoom: t.zoom.clone(),
+        private: b.private_mode,
         rows: b
             .suggestions
             .items()
@@ -954,6 +958,8 @@ pub(crate) fn address(ui: &mut Ui<ScreenMsg>, a: &mut Address, width: f32, favic
     let rows = a.rows.clone();
     let selected = a.selected;
     let indicators = Indicators::of(a);
+    let tokens = &ui.theme().theme.controls.text_field.address;
+    let (private_tint, private_prominence) = (tokens.private_tint, tokens.private_prominence);
     let field = ui
         .address_field("address", &mut a.text)
         .url(&a.url)
@@ -976,6 +982,11 @@ pub(crate) fn address(ui: &mut Ui<ScreenMsg>, a: &mut Address, width: f32, favic
         .on_translate(ScreenMsg::Toolbar(Msg::Translate))
         .trailing(move |ui| indicators.build(ui))
         .width(width);
+    let field = if a.private {
+        field.fixed_face(false).glass_tint_ink(private_tint, private_prominence)
+    } else {
+        field
+    };
     // The panel only while there is something to suggest.
     let field = if rows.is_empty() {
         field
@@ -1896,6 +1907,45 @@ mod tests {
                 assert_eq!(hovered, m == n, "pointer over row {n}: row {m} hovered = {hovered}");
             }
         }
+    }
+
+    /// Private browsing in the light appearance: the chrome stays light (its labels and icons
+    /// dark), only the address field is black glass with light text.
+    #[test]
+    fn a_private_field_is_dark_glass_in_a_light_toolbar() {
+        use axion_kit::{FrameInfo, KitTheme, Prim};
+        let config = Config::default();
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Light));
+        let light_label = ui.theme().color(ColorRole::Label);
+        let dark_label = KitTheme::from_config(&config, axion_config::Scheme::Dark).color(ColorRole::Label);
+        assert_ne!(light_label, dark_label);
+        let mut field = Address { url: "https://example.com/".into(), private: true, ..Address::default() };
+        let build = |ui: &mut Ui<ScreenMsg>, a: &mut Address| {
+            ui.row("toolbar", |ui| {
+                ui.row("content", |ui| {
+                    ui.label("Beside");
+                    address(ui, a, 600.0, None);
+                });
+            });
+        };
+        let info = FrameInfo { viewport: [1000.0, 300.0], scale: 1.0, time: 0.0 };
+        let colour = |ui: &Ui<ScreenMsg>, text: &str| {
+            ui.draw_list().prims().find_map(|p| match p {
+                Prim::Text { text: t, color, .. } if ui.draw_list().text(*t) == text => Some(*color),
+                _ => None,
+            })
+        };
+        ui.frame(info, |ui| build(ui, &mut field));
+        assert_eq!(colour(&ui, "Beside"), Some(light_label), "the rest of the chrome is light");
+        assert_eq!(
+            colour(&ui, "example.com"),
+            Some(dark_label),
+            "the field's text is light on its black glass"
+        );
+        // The same field in a normal window follows the appearance.
+        field.private = false;
+        ui.frame(info, |ui| build(ui, &mut field));
+        assert_eq!(colour(&ui, "example.com"), Some(light_label));
     }
 
     /// The toolbar as the kit lays it out in a slot `width` wide, from the default config.

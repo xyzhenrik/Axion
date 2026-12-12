@@ -646,7 +646,6 @@ impl Browser {
             engine_icon: s.engine_icon,
             thumbs: self.start_thumbs(),
             ground: self.ui.theme().color(Paint::Ground),
-            light_appearance: !self.dark,
         }
     }
 

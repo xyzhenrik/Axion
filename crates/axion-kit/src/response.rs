@@ -15,7 +15,7 @@ use taffy::{AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercenta
 use crate::draw::Level;
 use crate::input::{Drag, Events};
 use crate::key::KeyId;
-use crate::node::{Corner, GlassSpec, NodeId, PaintOp, Role, Sense, TextAlign};
+use crate::node::{Corner, GlassSpec, Ink, NodeId, PaintOp, Role, Sense, TextAlign};
 use crate::theme::{ColorRole, ControlSize, TextRole};
 use crate::transition::Transition;
 use crate::ui::Ui;
@@ -536,6 +536,15 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
     pub fn glass_tint(self, color: ColorRole) -> Self {
         if let Some(glass) = &mut self.ui.node_mut(self.node).glass {
             glass.tint = Some((color.into(), 1.0));
+        }
+        self
+    }
+
+    /// Tints the glass with any ink at `prominence` (0-1), e.g. black glass. Call after
+    /// [`Builder::glass`].
+    pub fn glass_tint_ink(self, ink: impl Into<Ink>, prominence: f32) -> Self {
+        if let Some(glass) = &mut self.ui.node_mut(self.node).glass {
+            glass.tint = Some((ink.into(), prominence.clamp(0.0, 1.0)));
         }
         self
     }

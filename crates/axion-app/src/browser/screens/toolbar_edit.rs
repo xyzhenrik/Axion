@@ -1657,6 +1657,17 @@ mod tests {
         }
     }
 
+    /// The breathing outline stays soft: a low peak, in the label colour at less than full strength.
+    #[test]
+    fn the_outline_defaults_stay_soft() {
+        let e = Tokens::default();
+        assert!(e.outline_opacity_max <= 0.4 + 1e-6 && e.outline_opacity_min <= 0.1 + 1e-6);
+        assert!(e.outline_opacity_min < e.outline_opacity_max);
+        for c in [e.outline_color_light, e.outline_color_dark] {
+            assert!(c[3] < 1.0, "softer than the full label colour: {c:?}");
+        }
+    }
+
     #[test]
     fn the_edit_mode_shows_every_item_badges_and_the_tray() {
         let mut h = Harness::new(1200.0, false);

@@ -393,12 +393,13 @@ tokens! {
         /// The breathing outline around every entry (each button and each capsule as a whole):
         /// its width, its colour per scheme (the pulse scales the alpha), the opacity range and
         /// the time of one breath (s), and the frames a second it asks for. With Reduce Motion
-        /// it stays still at the middle opacity.
+        /// it stays still at the middle opacity. Kept soft (the label colour at a lower strength,
+        /// at most 0.4): a bright blink distracts.
         pulse_width: f32 = 1.5,
-        outline_color_light: [f32; 4] = [0.0, 0.0, 0.0, 1.0],
-        outline_color_dark: [f32; 4] = [1.0, 1.0, 1.0, 1.0],
-        outline_opacity_min: f32 = 0.15,
-        outline_opacity_max: f32 = 0.85,
+        outline_color_light: [f32; 4] = [0.11, 0.11, 0.118, 0.8],
+        outline_color_dark: [f32; 4] = [0.92, 0.92, 0.96, 0.8],
+        outline_opacity_min: f32 = 0.1,
+        outline_opacity_max: f32 = 0.4,
         outline_period: f32 = 1.8,
         outline_rate: f32 = 30.0,
         /// The tray: its widest, its tallest (it scrolls past that), its distance under the bar
@@ -475,6 +476,10 @@ tokens! {
         /// The suggestions panel: gap under the field and corner radius.
         suggestions_gap: f32 = 7.0,
         suggestions_radius: f32 = 14.0,
+        /// Private browsing: the field is black glass (this colour as the tint, this prominent,
+        /// 0-1) with light text, whatever the appearance.
+        private_tint: [f32; 4] = [0.0, 0.0, 0.0, 1.0],
+        private_prominence: f32 = 0.85,
     }
 }
 
