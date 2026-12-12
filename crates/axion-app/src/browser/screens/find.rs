@@ -62,16 +62,18 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
                 .on_submit(send(Msg::Submit))
                 .grow(1.0);
             ui.label(&count).text_role(TextRole::Subheadline).secondary();
-            let case = ui.button("case").icon(Icon::TextSize).borderless();
+            let case = ui.button("case").icon(Icon::TextSize).borderless().tooltip(tr("Match Case"));
             let case = if match_case { case.prominent() } else { case };
             case.on_click(send(Msg::Action(FindAction::ToggleMatchCase)));
             ui.button("previous")
                 .icon(Icon::ChevronUp)
                 .borderless()
+                .tooltip(tr("Previous Match"))
                 .on_click(send(Msg::Action(FindAction::Previous)));
             ui.button("next")
                 .icon(Icon::ChevronDown)
                 .borderless()
+                .tooltip(tr("Next Match"))
                 .on_click(send(Msg::Action(FindAction::Next)));
             ui.button("done").label(tr("Done")).on_click(send(Msg::Action(FindAction::Close)));
         })

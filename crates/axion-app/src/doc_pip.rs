@@ -17,6 +17,7 @@ use anyhow::Result;
 use axion_compositor::{ImageDraw, Rect as Frame};
 use axion_config::Config;
 use axion_engine::{InputEvent, Modifiers, MouseButton as PageButton, ViewId, ViewSize};
+use axion_i18n::tr;
 use axion_kit::controls::media::MediaSize;
 use axion_kit::{Icon, PointerButton, Transition, Ui as KitUi};
 use glam::Vec2;
@@ -52,11 +53,13 @@ fn build(ui: &mut KitUi<DocMsg>, v: DocView, rects: [(Vec2, Vec2); 3]) {
         return;
     }
     let at = |p: Vec2| [p.x, p.y];
-    let buttons =
-        [(DocMsg::Close, Icon::Close, "close"), (DocMsg::BackToTab, Icon::PictureInPicture, "back")];
-    for ((msg, icon, key), (origin, _)) in buttons.into_iter().zip(rects) {
+    let buttons = [
+        (DocMsg::Close, Icon::Close, "close", tr("Close Picture in Picture")),
+        (DocMsg::BackToTab, Icon::PictureInPicture, "back", tr("Back to Tab")),
+    ];
+    for ((msg, icon, key, tip), (origin, _)) in buttons.into_iter().zip(rects) {
         ui.row(key, |ui| {
-            ui.media_button("button", icon, MediaSize::Custom(v.side)).on_click(msg);
+            ui.media_button("button", icon, MediaSize::Custom(v.side)).tooltip(tip).on_click(msg);
         })
         .at(at(origin))
         .transition(Transition::Fade);

@@ -19,6 +19,7 @@
 //! - **Idle:** the page-menu button at the left (the Reader button before it while Reader is
 //!   offered), the **domain centred on the field** (no scheme, no `www.`), Translate (when
 //!   offered) and Reload at the right. Without a URL: a magnifier and the placeholder, centred.
+//!   `.idle_text(..)` shows other text in place of the domain (the words of a search).
 //!   `.not_secure(label)` puts a warning and the label before the domain.
 //! - **Hover:** no shine (a field, `Builder::no_shine`): the glass keeps its plain rim.
 //! - **Loading:** a thin accent line along the bottom grows with the progress; Stop replaces
@@ -46,6 +47,16 @@ use crate::response::{Builder, Response, Widget};
 use crate::theme::{ColorRole, TextRole};
 use crate::ui::{CursorShape, Ui};
 
+/// The tooltips of the field's own buttons (the kit has no strings of its own).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AddressTips<'a> {
+    pub reader: &'a str,
+    pub page_menu: &'a str,
+    pub translate: &'a str,
+    pub reload: &'a str,
+    pub stop: &'a str,
+}
+
 /// Builds the suggestions panel's rows.
 type Suggestions<'a, M> = Box<dyn FnOnce(&mut Ui<M>) + 'a>;
 /// Builds extra cells at the right end (indicators); returns how many it built.
@@ -70,6 +81,9 @@ pub struct AddressField<'a, M> {
     suggestions: Option<Suggestions<'a, M>>,
     trailing: Option<Trailing<'a, M>>,
     favicon: Option<u64>,
+    idle_text: Option<(u32, u32)>,
+    /// Reader, page menu, Translate, Reload, Stop.
+    tips: [Option<(u32, u32)>; 5],
 }
 
 impl<M> Ui<M> {
@@ -105,6 +119,8 @@ impl<M> Ui<M> {
             suggestions: None,
             trailing: None,
             favicon: None,
+            idle_text: None,
+            tips: [None; 5],
         };
         Builder::new(self, node, widget)
     }
@@ -201,6 +217,22 @@ impl<'a, M> Builder<'_, M, AddressField<'a, M>> {
         self
     }
 
+    /// What the idle field shows in place of the domain (a search results page: the search
+    /// words). Editing still starts with the full URL.
+    pub fn idle_text(mut self, text: Option<&str>) -> Self {
+        let range = text.filter(|t| !t.is_empty()).map(|t| self.ui().push_text(t));
+        self.widget_mut().idle_text = range;
+        self
+    }
+
+    /// The tooltips of the field's buttons.
+    pub fn tooltips(mut self, tips: AddressTips<'_>) -> Self {
+        let texts = [tips.reader, tips.page_menu, tips.translate, tips.reload, tips.stop];
+        let ranges = texts.map(|t| (!t.is_empty()).then(|| self.ui().push_text(t)));
+        self.widget_mut().tips = ranges;
+        self
+    }
+
     /// Rows of the suggestions panel shown under the field while it is edited.
     pub fn suggestions(mut self, rows: impl FnOnce(&mut Ui<M>) + 'a) -> Self {
         self.widget_mut().suggestions = Some(Box::new(rows));
@@ -225,9 +257,14 @@ pub fn display_host(url: &str) -> &str {
     if host.is_empty() { url } else { host }
 }
 
-/// What a button inside the field does.
-fn cell<M>(ui: &mut Ui<M>, key: &'static str, icon: Icon, msg: Option<M>) {
+/// What a button inside the field does; `tip` is its tooltip (a range of the frame's text).
+fn cell<M>(ui: &mut Ui<M>, key: &'static str, icon: Icon, msg: Option<M>, tip: Option<(u32, u32)>) {
+    let tip = tip.map(|(a, b)| ui.arena.text(a, b).to_owned());
     let b = ui.toolbar_button(key, icon);
+    let b = match &tip {
+        Some(text) => b.tooltip(text),
+        None => b.no_tooltip(),
+    };
     match msg {
         Some(msg) => drop(b.on_click(msg)),
         None => drop(b),
@@ -379,20 +416,21 @@ impl<M> AddressField<'_, M> {
     /// The idle look: buttons, and the domain (or the placeholder) centred on the field.
     fn idle(&mut self, ui: &mut Ui<M>, node: NodeId, url: &str, cell_w: f32, response: &Response) {
         let loading = self.progress.is_some();
+        let [reader_tip, menu_tip, translate_tip, reload_tip, stop_tip] = self.tips;
         let reload = if loading {
-            (Icon::X, self.on_stop.take())
+            (Icon::X, self.on_stop.take(), stop_tip)
         } else {
-            (Icon::ArrowClockwise, self.on_reload.take())
+            (Icon::ArrowClockwise, self.on_reload.take(), reload_tip)
         };
         let mut left = 0;
         let mut right = 0;
         ui.with_parent(node, |ui| {
             if self.reader.is_some() {
-                cell(ui, "reader", Icon::BookOpen, self.on_reader.take());
+                cell(ui, "reader", Icon::BookOpen, self.on_reader.take(), reader_tip);
                 left += 1;
             }
             if !url.is_empty() {
-                cell(ui, "page-menu", Icon::PageMenu, self.on_page_menu.take());
+                cell(ui, "page-menu", Icon::PageMenu, self.on_page_menu.take(), menu_tip);
                 left += 1;
             }
             if self.distractions_hidden {
@@ -406,11 +444,11 @@ impl<M> AddressField<'_, M> {
                 right += cells(ui);
             }
             if self.translate {
-                cell(ui, "translate", Icon::Translate, self.on_translate.take());
+                cell(ui, "translate", Icon::Translate, self.on_translate.take(), translate_tip);
                 right += 1;
             }
             if !url.is_empty() {
-                cell(ui, "reload", reload.0, reload.1);
+                cell(ui, "reload", reload.0, reload.1, reload.2);
                 right += 1;
             }
         });
@@ -419,7 +457,10 @@ impl<M> AddressField<'_, M> {
         let side = cell_w * left.max(right) as f32;
         let addr_pad = ui.theme().theme.controls.text_field.address.padding_x;
         let side = side.max(addr_pad);
-        let host = display_host(url).to_owned();
+        let host = match self.idle_text {
+            Some((a, b)) => ui.arena.text(a, b).to_owned(),
+            None => display_host(url).to_owned(),
+        };
         let label_w = if url.is_empty() { 0.0 } else { editor::text_width(ui, &host, TextRole::Chrome) };
         let overflow = response.rect.w > 0.0 && label_w > response.rect.w - 2.0 * side;
         let (placeholder, not_secure, favicon) = (self.placeholder, self.not_secure, self.favicon);

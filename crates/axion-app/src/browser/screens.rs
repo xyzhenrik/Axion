@@ -84,6 +84,8 @@ pub(in crate::browser) mod sidebar;
 pub(crate) mod start_page;
 pub(crate) mod tab_bar;
 pub(crate) mod toolbar;
+#[cfg(test)]
+mod tooltip_lint;
 
 pub(crate) use tab_bar::Dragging;
 pub(crate) use toolbar::ToolbarUi;
@@ -279,8 +281,13 @@ pub(crate) fn area(
     width: Option<f32>,
     children: impl FnOnce(&mut Ui<Msg>),
 ) {
-    let row =
-        ui.row(key, children).at([slot.origin.x, slot.origin.y]).height(slot.size.y).align(Align::Center);
+    // A bar beside the page: its glass samples only the bar (the page is never behind it).
+    let row = ui
+        .row(key, children)
+        .at([slot.origin.x, slot.origin.y])
+        .height(slot.size.y)
+        .align(Align::Center)
+        .backdrop_clip();
     if let Some(width) = width {
         row.width(width);
     }

@@ -450,6 +450,11 @@ pub(crate) struct Ctx {
     spacing: f32,
     owner: u32,
     hit_parent: u32,
+    /// The nearest ancestor hit in the build tree, floating nodes included (`hit_parent` is
+    /// NIL under a floating node): what "inside the focused widget" follows.
+    tree_parent: u32,
+    /// What glass inside may sample (px; `Node::backdrop_clip`), or everything.
+    backdrop: Option<Rect>,
     /// Hit clip (pt).
     clip: Rect,
     /// Translation of animate_layout ancestors (pt).
@@ -515,6 +520,8 @@ impl Emitter<'_> {
             spacing: 0.0,
             owner: NIL,
             hit_parent: NIL,
+            tree_parent: NIL,
+            backdrop: None,
             clip: window,
             delta: [0.0, 0.0],
             face: None,
@@ -674,6 +681,7 @@ impl Emitter<'_> {
             0 if node.over_media => Some(false),
             0 => ctx.face,
             _ if clear => Some(false),
+            _ if node.glass_face.is_some() => node.glass_face,
             1 if node.glass_appearance => None,
             1 if self.theme.liquid() => self.faces.get(&container_key).copied(),
             _ => None,
@@ -681,6 +689,7 @@ impl Emitter<'_> {
         let scope = if node.dismissable { key } else { ctx.scope };
 
         let mut hit_parent = ctx.hit_parent;
+        let mut tree_parent = ctx.tree_parent;
         if node.enabled && node.sense.hits() {
             self.hits.push(Hit {
                 key,
@@ -688,15 +697,18 @@ impl Emitter<'_> {
                 clip: ctx.clip,
                 sense: node.sense,
                 parent: ctx.hit_parent,
+                tree_parent: ctx.tree_parent,
                 rank: layer as u8,
                 scope,
             });
             hit_parent = (self.hits.len() - 1) as u32;
+            tree_parent = hit_parent;
         }
 
         let s = self.scale;
         let radius = node.corner.radius(visual.w, visual.h);
         let rect_px = px(visual, s);
+        let backdrop = if node.backdrop_clip { Some(rect_px) } else { ctx.backdrop };
         // A popover's arrow (px): its tip is on the anchor's centre (the pivot of the panel's
         // scale), on the straight part of the edge.
         let arrow_px = node.arrow.filter(Arrow::is_visible).map(|a| {
@@ -722,13 +734,16 @@ impl Emitter<'_> {
                 let lensing = shape_alpha;
                 let glass_face = match glass_layer {
                     _ if clear => Face::Fixed(0.0),
+                    _ if node.glass_face.is_some() => {
+                        Face::Fixed(if node.glass_face == Some(true) { 1.0 } else { 0.0 })
+                    }
                     1 if node.glass_appearance => Face::Appearance,
                     1 => Face::Auto,
                     _ => Face::Appearance,
                 };
                 let l = self.draw.layer_mut(glass_layer);
                 let container = l.container(glass_container, || {
-                    GlassContainer::new(glass_container.0, glass_spacing).face(glass_face)
+                    GlassContainer::new(glass_container.0, glass_spacing).face(glass_face).backdrop(backdrop)
                 });
                 let c = &mut l.glass.containers[container];
                 c.spacing = c.spacing.max(glass_spacing);
@@ -755,12 +770,14 @@ impl Emitter<'_> {
             } else {
                 // Opaque, so content on it stays readable over anything: a translucent fill
                 // role is composited over the window background.
-                let fill = self.theme.color(glass.flat);
+                // A fixed face (`Builder::fixed_face`) takes that face's colours.
+                let fixed = node.glass_face;
+                let fill = self.theme.color_on(glass.flat, fixed);
                 let mut color = if clear {
                     // Over media: a dark veil the picture shows through (`controls.media`).
                     [0.0, 0.0, 0.0, self.theme.theme.controls.media.flat_opacity]
                 } else {
-                    tinted_fill(self.theme.color(ColorRole::WindowBackground), fill, fill[3])
+                    tinted_fill(self.theme.color_on(ColorRole::WindowBackground, fixed), fill, fill[3])
                 };
                 if let Some((ink, prominence)) = glass.tint {
                     let on = if clear { face } else { None };
@@ -942,6 +959,8 @@ impl Emitter<'_> {
             spacing,
             owner,
             hit_parent,
+            tree_parent,
+            backdrop,
             clip,
             delta,
             face,
@@ -962,6 +981,7 @@ impl Emitter<'_> {
                     container: KeyId::NONE,
                     spacing: 0.0,
                     hit_parent: NIL,
+                    backdrop: None,
                     clip: window,
                     delta: [0.0, 0.0],
                     face: None,

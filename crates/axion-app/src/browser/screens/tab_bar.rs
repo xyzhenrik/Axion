@@ -352,6 +352,8 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
         .align(axion_kit::Align::Center)
         .width(slot.size.x)
         .clip()
+        // Its glass (the selected tab) shows the tabs under it, never the page beside the bar.
+        .backdrop_clip()
         .opacity(reveal);
     torn_tab(ui, s);
 }
