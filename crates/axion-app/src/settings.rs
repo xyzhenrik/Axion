@@ -1341,6 +1341,22 @@ mod tests {
     }
 
     #[test]
+    fn the_sidebar_account_item_opens_the_account_pane() {
+        let mut config = Config::default();
+        let data = SettingsData::default();
+        let mut shell = Shell::new();
+        let mut ui = build(&mut shell, &mut config, &data);
+        assert_ne!(shell.pane, PaneId::Account);
+        click(&mut ui, "/items/viewport/content/account/account", &mut shell, &mut config, &data);
+        assert_eq!(shell.pane, PaneId::Account);
+        // From another pane too.
+        shell.select(PaneId::Tabs);
+        frame(&mut ui, &mut shell, &mut config, &data, 1.0);
+        click(&mut ui, "/items/viewport/content/account/account", &mut shell, &mut config, &data);
+        assert_eq!(shell.pane, PaneId::Account);
+    }
+
+    #[test]
     fn every_pane_builds_and_is_reachable_from_the_sidebar() {
         let mut config = Config::default();
         let data = SettingsData::default();
