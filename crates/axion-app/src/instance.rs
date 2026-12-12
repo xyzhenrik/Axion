@@ -27,8 +27,10 @@
 //! More than one window: Chromium allows one process per profile directory, so every further
 //! window is a process of its own (`--new-window`, see [`new_window_args`]) that gives Chromium
 //! a private cache directory under the profile's `window-profiles/` (removed when it quits) and
-//! shares everything of Axion's own (history, bookmarks, settings, passwords). Logins of the
-//! first window's Chromium profile (cookies) are not shared with it.
+//! shares everything of Axion's own (history, bookmarks, settings, passwords). The windows keep
+//! their cookies (logins) in step over these sockets (`crate::cookie_sync`: an `AXION-SYNC 1`
+//! line, then one line of JSON, answered with `ok`); other site data (localStorage, IndexedDB)
+//! stays per window. See docs/macos/multi-window.md for moving all windows into one process.
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
@@ -40,7 +42,12 @@ use std::time::Duration;
 use axion_engine::cef::Waker;
 
 const HELLO: &str = "AXION-OPEN 1";
+/// A cookie batch between the windows of an account (see `crate::cookie_sync`): this line,
+/// then the batch as one line of JSON.
+const SYNC_HELLO: &str = "AXION-SYNC 1";
 const ANSWER: &str = "ok";
+/// Longest cookie batch accepted (bytes): a whole profile's cookies.
+const MAX_SYNC_LINE: u64 = 64 * 1024 * 1024;
 /// A connection that says nothing for this long is dropped, so one stuck client never blocks
 /// the listener; a client waits this long for the running window's answer.
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
@@ -235,23 +242,49 @@ pub fn encode(request: &Request) -> String {
     out
 }
 
-/// Reads one request; `None` when the peer did not speak this protocol.
-pub fn decode(reader: &mut impl BufRead) -> io::Result<Option<Request>> {
+/// What arrives on a socket.
+#[derive(Debug, PartialEq, Eq)]
+enum Message {
+    Open(Request),
+    /// A cookie batch, still as its line of JSON.
+    Sync(String),
+}
+
+/// One line of at most `max` bytes, without its line break; `None` at the end of the stream.
+fn read_line(reader: &mut impl BufRead, max: u64) -> io::Result<Option<String>> {
     use std::io::Read as _;
+    let mut line = String::new();
+    if reader.by_ref().take(max).read_line(&mut line)? == 0 {
+        return Ok(None);
+    }
+    Ok(Some(line.trim_end_matches(['\r', '\n']).to_owned()))
+}
+
+/// Reads one message; `None` when the peer did not speak this protocol.
+fn decode_message(reader: &mut impl BufRead) -> io::Result<Option<Message>> {
+    match read_line(reader, MAX_LINE)?.as_deref() {
+        Some(HELLO) => Ok(decode_request(reader)?.map(Message::Open)),
+        Some(SYNC_HELLO) => Ok(read_line(reader, MAX_SYNC_LINE)?.map(Message::Sync)),
+        _ => Ok(None),
+    }
+}
+
+/// Reads one request; `None` when the peer did not speak this protocol.
+#[cfg(test)]
+pub fn decode(reader: &mut impl BufRead) -> io::Result<Option<Request>> {
+    match decode_message(reader)? {
+        Some(Message::Open(request)) => Ok(Some(request)),
+        _ => Ok(None),
+    }
+}
+
+/// The lines of a request after its first.
+fn decode_request(reader: &mut impl BufRead) -> io::Result<Option<Request>> {
     let mut request = Request::default();
-    let mut first = true;
     loop {
-        let mut line = String::new();
-        if reader.by_ref().take(MAX_LINE).read_line(&mut line)? == 0 {
-            return Ok(None);
-        }
-        let line = line.trim_end_matches(['\r', '\n']);
-        if first {
-            if line != HELLO {
-                return Ok(None);
-            }
-            first = false;
-        } else if line == "end" {
+        let Some(line) = read_line(reader, MAX_LINE)? else { return Ok(None) };
+        let line = line.as_str();
+        if line == "end" {
             return Ok(Some(request));
         } else if let Some(flag) = line.strip_prefix("focus ") {
             request.focus = flag == "1";
@@ -293,6 +326,8 @@ pub fn socket_path(profile: &Path) -> io::Result<PathBuf> {
 /// Requests that arrived from other launches, waiting for the browser to act on them.
 pub struct Inbox {
     queue: Arc<Mutex<Vec<Request>>>,
+    /// Cookie batches of the account's other windows (lines of JSON, see `crate::cookie_sync`).
+    sync: Arc<Mutex<Vec<String>>>,
     path: PathBuf,
 }
 
@@ -300,6 +335,11 @@ impl Inbox {
     /// Takes what has arrived.
     pub fn drain(&self) -> Vec<Request> {
         std::mem::take(&mut *self.queue.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Takes the cookie batches that have arrived.
+    pub fn drain_sync(&self) -> Vec<String> {
+        std::mem::take(&mut *self.sync.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Stops being the instance (the socket goes) and returns the URLs nobody acted on, from
@@ -420,10 +460,22 @@ impl ClaimLock {
 }
 
 fn send(path: &Path, request: &Request) -> io::Result<()> {
+    send_text(path, &encode(request))
+}
+
+/// Hands a cookie batch (one line of JSON) to the window listening on `socket`.
+pub fn send_sync(socket: &Path, batch: &str) -> io::Result<()> {
+    if batch.contains(['\n', '\r']) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "a batch is one line"));
+    }
+    send_text(socket, &format!("{SYNC_HELLO}\n{batch}\n"))
+}
+
+fn send_text(path: &Path, text: &str) -> io::Result<()> {
     let mut stream = UnixStream::connect(path)?;
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
-    stream.write_all(encode(request).as_bytes())?;
+    stream.write_all(text.as_bytes())?;
     let mut answer = String::new();
     BufReader::new(stream).read_line(&mut answer)?;
     if answer.trim() == ANSWER {
@@ -435,12 +487,18 @@ fn send(path: &Path, request: &Request) -> io::Result<()> {
 
 fn listen(listener: UnixListener, path: &Path, wake: impl Fn() + Send + Sync + 'static) -> Inbox {
     let queue = Arc::new(Mutex::new(Vec::new()));
-    let inbox = Inbox { queue: queue.clone(), path: path.to_owned() };
+    let sync = Arc::new(Mutex::new(Vec::new()));
+    let inbox = Inbox { queue: queue.clone(), sync: sync.clone(), path: path.to_owned() };
     let spawned = std::thread::Builder::new().name("instance-socket".into()).spawn(move || {
         for stream in listener.incoming().flatten() {
             // Queued before the launcher is answered: once it has `ok`, the URLs are ours.
-            serve(stream, |request| {
-                queue.lock().unwrap_or_else(PoisonError::into_inner).push(request);
+            serve(stream, |message| {
+                match message {
+                    Message::Open(request) => {
+                        queue.lock().unwrap_or_else(PoisonError::into_inner).push(request)
+                    }
+                    Message::Sync(batch) => sync.lock().unwrap_or_else(PoisonError::into_inner).push(batch),
+                }
                 wake();
             });
         }
@@ -451,11 +509,11 @@ fn listen(listener: UnixListener, path: &Path, wake: impl Fn() + Send + Sync + '
     inbox
 }
 
-fn serve(stream: UnixStream, accept: impl FnOnce(Request)) -> Option<()> {
+fn serve(stream: UnixStream, accept: impl FnOnce(Message)) -> Option<()> {
     stream.set_read_timeout(Some(IO_TIMEOUT)).ok()?;
     stream.set_write_timeout(Some(IO_TIMEOUT)).ok()?;
-    let request = decode(&mut BufReader::new(&stream)).ok()??;
-    accept(request);
+    let message = decode_message(&mut BufReader::new(&stream)).ok()??;
+    accept(message);
     // The launching process can exit now.
     (&stream).write_all(format!("{ANSWER}\n").as_bytes()).ok()
 }
@@ -538,6 +596,18 @@ mod tests {
         assert!(first.drain().is_empty());
         drop(first);
         assert!(!path.exists(), "the owner removes its socket");
+    }
+
+    #[test]
+    fn cookie_batches_arrive_apart_from_launches() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("w.sock");
+        let inbox = listen_as_window(&path, || {}).expect("listens");
+        send_sync(&path, r#"{"from":7}"#).expect("sent");
+        assert!(send_sync(&path, "two\nlines").is_err(), "a batch is one line");
+        // `send_sync` returns once the batch is queued.
+        assert_eq!(inbox.drain_sync(), [r#"{"from":7}"#]);
+        assert!(inbox.drain().is_empty(), "not a launch");
     }
 
     #[test]

@@ -496,6 +496,7 @@ mod tests {
             "layout.capsule_top controls.toolbar.glyph_size controls.toolbar.glyph_opacity",
             "controls.toolbar.divider_width controls.toolbar.divider_inset",
             "controls.hover_shine.opacity controls.hover_shine.reach controls.hover_shine.fade_in",
+            "controls.hover_fill.opacity_light controls.hover_fill.opacity_dark controls.hover_fill.fade_in",
             // §3.3 switch, §3.4 slider, §3.5 segmented
             "controls.switch.mini controls.switch.regular controls.switch.large",
             "controls.switch.press_scale_x controls.switch.press_scale_y controls.switch.drag_tracking",

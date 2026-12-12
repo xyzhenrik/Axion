@@ -12,7 +12,8 @@
 //! });
 //! ```
 //!
-//! - A glass card on the parent window, centred, `controls.sheet.inset` below the window's top
+//! - A glass card on the parent window (or the [modal panel](crate::controls::modal) it is
+//!   opened in), centred, `controls.sheet.inset` below the window's top
 //!   edge, so its corners (`controls.sheet.radius`) are concentric with the window's.
 //! - It drops in from the top with `motion.sheet` and goes back up when closed; the window
 //!   behind it dims to black at `motion.sheet_dim` and takes no clicks. Reduce Motion: it
@@ -24,7 +25,7 @@ use axion_anim::MotionToken;
 use taffy::{FlexDirection, LengthPercentageAuto};
 
 use crate::controls::menu::Tagged;
-use crate::controls::popover::{floating_level, floating_surface, size_or, sized, uniform};
+use crate::controls::popover::{floating_level, size_or, sized, uniform};
 use crate::draw::Level;
 use crate::key::IntoKey;
 use crate::node::{Ink, NodeId, PaintOp, Role, Sense};
@@ -60,32 +61,45 @@ impl<M> Ui<M> {
                 n.opacity = presence;
             }
         }
-        let view = self.frame_info().viewport;
+        // The window, or the modal panel it is opened in.
+        let area = sheet_area(self);
         let style = self.style_mut(panel);
         style.flex_direction = FlexDirection::Column;
         style.padding = uniform(s.padding);
         style.min_size.width = LengthPercentageAuto::length(s.min_width);
-        style.max_size.width = LengthPercentageAuto::length(view[0] - 2.0 * s.inset);
-        floating_surface(self, panel, level, s.radius);
+        style.max_size.width = LengthPercentageAuto::length(area.w - 2.0 * s.inset);
+        crate::controls::modal::sheet_surface(self, panel, level, s.radius);
         self.with_parent(panel, content);
 
         let size = size_or(self, panel_key, [s.min_width, 0.0]);
-        let x = (0.5 * (view[0] - size[0])).max(s.inset);
-        // Drops from above the window's top edge.
-        let y = if moves { s.inset - (1.0 - shown) * (size[1] + s.inset) } else { s.inset };
+        let x = area.x + (0.5 * (area.w - size[0])).max(s.inset);
+        // Drops from above the area's top edge.
+        let y = area.y + if moves { s.inset - (1.0 - shown) * (size[1] + s.inset) } else { s.inset };
         self.node_mut(panel).floating = Some([x, y]);
     }
 }
 
-/// Dims the window behind a modal panel at `level` (`motion.sheet_dim` × `amount`); while
+/// Where sheets and alerts go (pt): the modal panel being built ([`Ui::modal_panel`]), else
+/// the window.
+pub(crate) fn sheet_area<M>(ui: &Ui<M>) -> axion_glass::Rect {
+    let view = ui.frame_info().viewport;
+    ui.sheet_area.map_or(axion_glass::Rect::new(0.0, 0.0, view[0], view[1]), |(area, _)| area)
+}
+
+/// Dims the window (or the modal panel it lies in) behind a modal panel at `level` (`motion.sheet_dim` × `amount`); while
 /// `blocking`, it takes the clicks meant for what is under it.
 pub(crate) fn dim<M>(ui: &mut Ui<M>, key: &impl IntoKey, level: u8, amount: f32, blocking: bool) -> NodeId {
     let alpha = ui.theme().theme.motion.sheet_dim * amount;
-    let view = ui.frame_info().viewport;
+    let area = sheet_area(ui);
     let node = ui.add_node(key);
-    sized(ui.style_mut(node), view[0], view[1]);
+    sized(ui.style_mut(node), area.w, area.h);
+    // Inside a modal panel: its rounded corners.
+    let corner = ui.sheet_area.map(|(_, radius)| crate::node::Corner::Radius(radius));
     let n = ui.node_mut(node);
-    n.floating = Some([0.0, 0.0]);
+    n.floating = Some([area.x, area.y]);
+    if let Some(corner) = corner {
+        n.corner = corner;
+    }
     // Drawn over everything below the panel's level, under the panel's glass.
     n.layer = Some(Level::Glass(level.saturating_sub(1).max(1)));
     if blocking {

@@ -60,7 +60,7 @@ pub fn center<M>(ui: &mut Ui<M>, node: NodeId) {
 }
 
 /// The hover feedback of an untinted glass button: the glass lights up around the pointer
-/// (`controls.hover_shine`; the flat highlight in Flat mode). Call after `.glass(..)`.
+/// (`controls.hover_shine`; the ordinary fill, `controls.hover_fill`, in Flat mode). Call after `.glass(..)`.
 pub fn glass_feedback<M>(ui: &mut Ui<M>, node: NodeId, _state: Interaction) {
     shine(ui, node, Shine::Own);
 }
@@ -85,8 +85,9 @@ pub fn prominent_glass<M>(ui: &mut Ui<M>, node: NodeId, role: ColorRole, state: 
 }
 
 /// Gives `node` the hover shine (see [`Shine`]): the glass it is (`Own`) or lies on
-/// (`Container`) lights up around the pointer, else a soft highlight in the label colour
-/// clipped to its shape. The kit fades it with `controls.hover_shine`; a press keeps it as it is.
+/// (`Container`) lights up around the pointer; a node without glass (and everything in Flat
+/// mode) gets the ordinary hover instead, a soft label-colour fill in its shape
+/// (`controls.hover_fill`). A press keeps it as it is.
 pub fn shine<M>(ui: &mut Ui<M>, node: NodeId, mode: Shine) {
     ui.node_mut(node).shine = Some(mode);
 }

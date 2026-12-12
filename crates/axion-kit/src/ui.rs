@@ -107,6 +107,9 @@ pub struct Ui<M = ()> {
     cursor: CursorShape,
     ime_area: Option<Rect>,
     clipboard: Box<dyn Clipboard>,
+    /// Where sheets and alerts built now go (pt): a modal panel's frame while its content is
+    /// built ([`Ui::modal_panel`]), else the window.
+    pub(crate) sheet_area: Option<(Rect, f32)>,
 }
 
 impl<M> Ui<M> {
@@ -140,6 +143,7 @@ impl<M> Ui<M> {
             cursor: CursorShape::Default,
             ime_area: None,
             clipboard: Box::new(LocalClipboard::default()),
+            sheet_area: None,
         }
     }
 
@@ -261,6 +265,7 @@ impl<M> Ui<M> {
         // 3. Build.
         self.cursor = CursorShape::Default;
         self.ime_area = None;
+        self.sheet_area = None;
         self.arena.clear();
         self.parents.clear();
         self.violations.clear();
@@ -333,6 +338,88 @@ impl<M> Ui<M> {
     /// Pushes a message (what `.on_click(msg)` does).
     pub fn send(&mut self, msg: M) {
         self.outbox.push(msg);
+    }
+
+    /// Builds `build` with a message type of its own: a screen written for `Ui<N>` (with its
+    /// own `Msg`) hosted in this `Ui<M>`. Its messages come back beside its result, not through
+    /// [`Ui::drain_messages`]; keys, state, focus and layout are shared, as if it were built
+    /// here directly.
+    pub fn with_own_messages<N, R>(&mut self, build: impl FnOnce(&mut Ui<N>) -> R) -> (R, Vec<N>) {
+        // Lend everything to a `Ui<N>` for the build; a cheap stand-in holds the place.
+        let stand_in = Ui::new(self.theme.clone());
+        let (mut inner, outbox) = std::mem::replace(self, stand_in).retype(Vec::new());
+        let result = build(&mut inner);
+        let (outer, messages) = inner.retype(outbox);
+        *self = outer;
+        (result, messages)
+    }
+
+    /// The same `Ui` with another message type: `outbox` becomes its outbox, the old one comes
+    /// back.
+    fn retype<N>(self, outbox: Vec<N>) -> (Ui<N>, Vec<M>) {
+        let Ui {
+            theme,
+            tuning,
+            keys,
+            arena,
+            parents,
+            store,
+            input,
+            layout,
+            measure,
+            draw,
+            prev,
+            outbox: old,
+            changed,
+            epoch,
+            time,
+            last_time,
+            info,
+            invalidated,
+            animating,
+            wake,
+            violations,
+            strict,
+            deferred,
+            scratch_keys,
+            faces,
+            cursor,
+            ime_area,
+            clipboard,
+            sheet_area,
+        } = self;
+        let ui = Ui {
+            theme,
+            tuning,
+            keys,
+            arena,
+            parents,
+            store,
+            input,
+            layout,
+            measure,
+            draw,
+            prev,
+            outbox,
+            changed,
+            epoch,
+            time,
+            last_time,
+            info,
+            invalidated,
+            animating,
+            wake,
+            violations,
+            strict,
+            deferred,
+            scratch_keys,
+            faces,
+            cursor,
+            ime_area,
+            clipboard,
+            sheet_area,
+        };
+        (ui, old)
     }
 
     /// Whether a `&mut` binding wrote a value since the last call (config dirty).
@@ -716,6 +803,8 @@ impl<M> Ui<M> {
         let shine = &self.theme.theme.controls.hover_shine;
         let (shine_in, shine_out) = (Motion::linear(shine.fade_in), Motion::linear(shine.fade_out));
         // The light trails the pointer (it sticks to it with Reduce Motion).
+        let fill = &self.theme.theme.controls.hover_fill;
+        let (fill_in, fill_out) = (Motion::linear(fill.fade_in), Motion::linear(fill.fade_out));
         let follow = (motion.moves() && shine.follow > 0.0).then(|| Motion::spring(shine.follow, 0.0));
         for (key, state) in self.store.map.iter_mut() {
             let hovered = self.input.hover_chain.contains(key);
@@ -734,6 +823,7 @@ impl<M> Ui<M> {
             state
                 .shine
                 .animate_to(if hovered { 1.0 } else { 0.0 }, if hovered { shine_in } else { shine_out });
+            state.fill.animate_to(if hovered { 1.0 } else { 0.0 }, if hovered { fill_in } else { fill_out });
             match (hovered, state.hover_since) {
                 (true, None) => state.hover_since = Some(time),
                 (false, Some(_)) => state.hover_since = None,
@@ -787,6 +877,13 @@ impl<M> Ui<M> {
             && !chain.iter().any(|f| f.key == focus)
         {
             self.input.focus = None;
+        }
+        // A popover, menu or sheet over the window takes the keyboard from what is outside it.
+        if let Some(focus) = self.input.focus
+            && let Some(&(top, _)) = self.input.layers.last()
+            && self.input.focus_chain.iter().any(|f| f.key == focus && f.layer != top)
+        {
+            self.input.set_focus(None);
         }
     }
 

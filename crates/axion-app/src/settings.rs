@@ -1,43 +1,31 @@
-//! Settings: a window of its own, like macOS System Settings (docs/macos plan §6, design spec
-//! §5; user decision 2). A sidebar with a search field, the account row and the panes, the
-//! chosen pane on the right: its header and grouped boxes of rows.
+//! Settings: one large panel centred in the browser window, like a macOS app's big modal panel
+//! holding System Settings (docs/macos plan §6, design spec §5; user decision 2). A sidebar
+//! with a search field, the account row and the panes, the chosen pane on the right: its
+//! header and grouped boxes of rows. The window behind dims; the round glass button in the
+//! panel's top left corner or Esc closes it.
 //!
 //! - **What is shown** is data: every pane, section and setting is written down in
-//!   [`schema`] (how to add one: that module's docs). This file is only the window around it.
-//! - **One process:** the window is a second winit window of the browser's process, like the
-//!   PiP window. It edits the browser's own `Config`, so a change applies at once through the
-//!   browser's usual path ([`Outcome::Changed`]: apply, then save `config.toml` a moment later,
-//!   only the values that differ from the defaults), and buttons hand the browser an
-//!   [`Outcome`] (accounts, passwords, updates need its state). No second Chromium, no IPC.
-//! - **Drawn by the kit** alone: its own `Ui`, text engine and [`KitCompositor`], presenting to
-//!   its own surface; it builds only when something changed and costs nothing while idle.
+//!   [`schema`] (how to add one: that module's docs). This file is only the panel around it.
+//! - **In the browser window's kit:** `browser/screens/settings.rs` builds the panel there (a
+//!   modal screen: the kit has the keyboard while it is open). It edits the browser's own
+//!   `Config`, so a change applies at once through the browser's usual path
+//!   ([`Outcome::Changed`]: apply, then save `config.toml` a moment later, only the values that
+//!   differ from the defaults), and buttons hand the browser an [`Outcome`] (accounts,
+//!   passwords, updates need its state). It builds only when something changed and costs
+//!   nothing while idle; the page under it keeps playing.
 //! - What the browser knows and the panes show (the account, the default browser, update
-//!   state…) arrives through [`SettingsData`]'s setters (the window derefs to it).
+//!   state…) arrives through [`SettingsData`]'s setters (the panel derefs to it).
 
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
 
-use anyhow::{Context as _, Result};
-use axion_compositor::kit::{KitCompositor, KitFrame};
-use axion_compositor::kit_glass::glass_params;
-use axion_config::{
-    Action as KeyAction, Chord, Color, Config, Key, Keymap, Modifiers, Scheme, WindowDecorations,
-};
+use axion_config::{Action as KeyAction, Color, Config};
 use axion_engine::PermissionKind;
 use axion_i18n::{tr, tr_fmt};
 use axion_kit::controls::picker::Swatch;
-use axion_kit::controls::window_buttons::WindowButtonColors;
-use axion_kit::{
-    ColorRole, CursorShape, FrameInfo, Icon, InputEvent, KitTheme, PointerButton, SharedText, TextEngine, Ui,
-};
+use axion_kit::{ColorRole, Icon, Level, Ui};
 use glam::Vec2;
-use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
-use winit::event_loop::ActiveEventLoop;
-use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 use zeroize::Zeroizing;
 
 use crate::default_browser::State as DefaultState;
@@ -565,9 +553,9 @@ impl SettingsData {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The window
+// The panel
 
-/// What the window's widgets send.
+/// What the panel's widgets send.
 pub enum Msg {
     Select(PaneId),
     /// Open a sub-page of a pane.
@@ -582,12 +570,11 @@ pub enum Msg {
     ClearWireGuardImport,
     Back,
     Forward,
-    CloseWindow,
-    MinimizeWindow,
-    ZoomWindow,
+    /// The close button, or Esc.
+    Close,
 }
 
-/// Which pane (and sub-page) shows, what is being searched, and the window's history of them.
+/// Which pane (and sub-page) shows, what is being searched, and the panel's history of them.
 struct Shell {
     pane: PaneId,
     page: Option<&'static str>,
@@ -646,46 +633,49 @@ impl Shell {
     }
 }
 
-/// The open window: its surface and the kit that draws it.
-struct View {
-    window: Arc<Window>,
-    surface: wgpu::Surface<'static>,
-    surface_config: wgpu::SurfaceConfiguration,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    ui: Ui<Msg>,
-    text: SharedText,
-    compositor: KitCompositor,
-    /// The images handed to the compositor (start page backgrounds), by id.
-    images: HashMap<u64, wgpu::TextureView>,
-    epoch: Instant,
-    modifiers: Modifiers,
-    /// The pointer (pt), while it is over the window.
-    pointer: Option<Vec2>,
-    /// The data version the last build showed.
-    built: u64,
-    /// The data version whose pictures the compositor has.
-    pictures: u64,
-    /// Build even if the kit does not ask (the config changed elsewhere, the theme).
-    forced: bool,
-    /// Present the frame again (the surface lost its content: a resize, an expose).
-    stale: bool,
-    last_frame: Option<Instant>,
-    ime_allowed: bool,
-    /// Our own frame: window buttons in the sidebar, the toolbar moves the window.
-    custom_frame: bool,
+/// Where the panes' pictures go (the browser window's kit host).
+pub trait ImageSink {
+    fn set_image(&mut self, id: u64, view: wgpu::TextureView, srgb_view: bool);
+    fn remove_image(&mut self, id: u64);
+}
+
+impl<M> ImageSink for crate::kit_host::KitHost<M> {
+    fn set_image(&mut self, id: u64, view: wgpu::TextureView, srgb_view: bool) {
+        crate::kit_host::KitHost::set_image(self, id, view, srgb_view);
+    }
+
+    fn remove_image(&mut self, id: u64) {
+        crate::kit_host::KitHost::remove_image(self, id);
+    }
+}
+
+/// What a key no widget used does in Settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyUse {
+    /// Settings did something with it.
+    Used,
+    /// The search field should take the keyboard.
+    FocusSearch,
+    /// Not Settings' key (the browser may still quit on it).
+    Unused,
 }
 
 /// Settings (see the module docs).
-pub struct SettingsWindow {
+pub struct SettingsPanel {
     data: SettingsData,
     shell: Shell,
-    /// Settings should be open (the window is made by [`SettingsWindow::create`]).
-    wanted: bool,
-    view: Option<View>,
+    open: bool,
+    /// A binding in the panel wrote the config in its last build.
+    wrote: bool,
+    /// The start page backgrounds registered with the kit, by id.
+    images: HashMap<u64, wgpu::TextureView>,
+    /// The data version whose pictures the kit has.
+    pictures: u64,
+    /// Messages of the last build, for the browser to hand to [`SettingsPanel::message`].
+    posted: Vec<Msg>,
 }
 
-impl Deref for SettingsWindow {
+impl Deref for SettingsPanel {
     type Target = SettingsData;
 
     fn deref(&self) -> &SettingsData {
@@ -693,43 +683,56 @@ impl Deref for SettingsWindow {
     }
 }
 
-impl DerefMut for SettingsWindow {
+impl DerefMut for SettingsPanel {
     fn deref_mut(&mut self) -> &mut SettingsData {
         &mut self.data
     }
 }
 
-impl Default for SettingsWindow {
+impl Default for SettingsPanel {
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// Where the search field is (it takes the keyboard when the window opens).
-const SEARCH_FIELD: &str = "settings/leading/pane/sidebar/find/search";
+/// The panel's key in the browser window's kit.
+pub const PANEL: &str = "settings-panel";
+/// Where the search field is (it takes the keyboard when the panel opens).
+pub const SEARCH_FIELD: &str = "settings-panel/settings/leading/pane/sidebar/find/search";
 
-impl SettingsWindow {
+impl SettingsPanel {
     pub fn new() -> Self {
         let data = SettingsData { start_language: Some(axion_i18n::language()), ..SettingsData::default() };
-        Self { data, shell: Shell::new(), wanted: false, view: None }
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.wanted
-    }
-
-    /// Opens Settings (or brings its window to the front).
-    pub fn open(&mut self) {
-        self.wanted = true;
-        if let Some(view) = &self.view {
-            view.window.focus_window();
+        Self {
+            data,
+            shell: Shell::new(),
+            open: false,
+            wrote: false,
+            images: HashMap::new(),
+            pictures: u64::MAX,
+            posted: Vec::new(),
         }
     }
 
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Opens Settings.
+    pub fn open(&mut self) {
+        self.open = true;
+        self.data.touch();
+    }
+
     pub fn close(&mut self) {
-        self.wanted = false;
-        self.view = None;
+        self.open = false;
         self.shell.announced = None;
+        self.data.touch();
+    }
+
+    /// Changes whenever the panel should build again.
+    pub fn version(&self) -> u64 {
+        self.data.version
     }
 
     /// The pane that shows (or shows when it opens).
@@ -779,7 +782,7 @@ impl SettingsWindow {
         self.invalidate();
     }
 
-    /// Something the window shows changed elsewhere (the config, a reload): it builds again.
+    /// Something the panel shows changed elsewhere (the config, a reload): it builds again.
     pub fn invalidate(&mut self) {
         self.data.touch();
     }
@@ -800,346 +803,132 @@ impl SettingsWindow {
         Some(Outcome::Changed)
     }
 
-    // ---- the window ----
+    // ---- in the browser window's kit (`browser/screens/settings.rs`) ----
 
-    /// The window has to be made (it needs the event loop: [`SettingsWindow::create`]).
-    pub fn needs_window(&self) -> bool {
-        self.wanted && self.view.is_none()
-    }
-
-    pub fn id(&self) -> Option<WindowId> {
-        self.view.as_ref().map(|v| v.window.id())
-    }
-
-    /// Makes the window, centred over `parent`; `quiet` (test runs): it neither takes the
-    /// focus nor shows up on the desktop (it still draws, for captures).
-    #[allow(clippy::too_many_arguments)]
-    pub fn create(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        gpu: (&wgpu::Instance, &wgpu::Adapter, &wgpu::Device, &wgpu::Queue),
-        config: &Config,
-        dark: bool,
-        parent: &Window,
-        quiet: bool,
-    ) -> Result<()> {
-        let (instance, adapter, device, queue) = gpu;
-        let tokens = &config.controls.settings;
-        let custom_frame = config.window.decorations != WindowDecorations::System;
-        let size = LogicalSize::new(tokens.width, tokens.height);
-        let attributes = Window::default_attributes()
-            .with_title(tr("Axion Settings"))
-            .with_window_icon(crate::app_icon::window_icon(crate::app_icon::Variant::Light))
-            .with_decorations(!custom_frame)
-            .with_resizable(true)
-            .with_min_inner_size(LogicalSize::new(tokens.min_width, tokens.min_height))
-            .with_inner_size(size)
-            .with_active(!quiet);
-        #[cfg(target_os = "linux")]
-        let attributes = {
-            use winit::platform::wayland::WindowAttributesExtWayland as _;
-            attributes.with_name("axion", "axion-settings")
-        };
-        let window = Arc::new(event_loop.create_window(attributes).context("opening the Settings window")?);
-        // Centred over the browser window (X11; Wayland places windows itself).
-        if let Ok(at) = parent.outer_position() {
-            let outer = parent.outer_size();
-            let own = window.outer_size();
-            let x = at.x + (outer.width as i32 - own.width as i32) / 2;
-            let y = at.y + (outer.height as i32 - own.height as i32) / 2;
-            window.set_outer_position(PhysicalPosition::new(x, y));
+    /// Builds the panel over a window of `window` (pt) while it is open.
+    pub fn view(&mut self, ui: &mut Ui<Msg>, config: &mut Config, window: Vec2) {
+        if !self.open {
+            return;
         }
-        if quiet {
-            window.set_minimized(true);
-        }
-        let surface = instance.create_surface(window.clone()).context("Settings window surface")?;
-        let caps = surface.get_capabilities(adapter);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| !f.is_srgb())
-            .or_else(|| caps.formats.first().copied())
-            .context("the GPU cannot draw into the Settings window")?;
-        let alpha_mode = if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
-            wgpu::CompositeAlphaMode::Opaque
-        } else {
-            caps.alpha_modes.first().copied().unwrap_or(wgpu::CompositeAlphaMode::Auto)
-        };
-        // Never wait for vsync here: the browser window does, and both draw on one thread.
-        let present_mode = [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate]
-            .into_iter()
-            .find(|m| caps.present_modes.contains(m))
-            .unwrap_or(wgpu::PresentMode::Fifo);
-        let inner = window.inner_size();
-        let surface_config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width: inner.width.max(1),
-            height: inner.height.max(1),
-            present_mode,
-            desired_maximum_frame_latency: 1,
-            alpha_mode,
-            view_formats: vec![],
-            color_space: wgpu::SurfaceColorSpace::Auto,
-        };
-        surface.configure(device, &surface_config);
-        let theme = KitTheme::from_config(config, scheme(dark));
-        let text = SharedText::new(TextEngine::new());
-        text.borrow_mut().set_theme(&theme);
-        let mut ui = Ui::new(theme);
-        ui.set_text_measure(Box::new(text.clone()));
-        ui.set_strict(cfg!(debug_assertions));
-        // Typing right away searches.
-        ui.set_focus(Some(Ui::<Msg>::key_for(SEARCH_FIELD)));
-        self.view = Some(View {
-            window,
-            surface,
-            surface_config,
-            device: device.clone(),
-            queue: queue.clone(),
-            ui,
-            text,
-            compositor: KitCompositor::new(device, queue),
-            images: HashMap::new(),
-            epoch: Instant::now(),
-            modifiers: Modifiers::default(),
-            pointer: None,
-            built: u64::MAX,
-            pictures: u64::MAX,
-            forced: true,
-            stale: true,
-            last_frame: None,
-            ime_allowed: false,
-            custom_frame,
+        let tokens = ui.theme().theme.controls.settings.clone();
+        let frame = panel_frame(&tokens, window);
+        let Self { data, shell, .. } = self;
+        let submitted = shell.submitted.take();
+        // What the panel's bindings write, apart from what other screens' did.
+        let before = ui.take_changed();
+        let mut open = true;
+        ui.modal_panel(PANEL, &mut open, frame, tokens.radius, |ui| {
+            screen(ui, shell, config, data, submitted)
         });
-        Ok(())
-    }
-
-    /// Light or dark changed, or the config's theme tokens.
-    pub fn set_theme(&mut self, config: &Config, dark: bool) {
-        let Some(view) = &mut self.view else { return };
-        let theme = KitTheme::from_config(config, scheme(dark));
-        view.text.borrow_mut().set_theme(&theme);
-        view.ui.set_theme(theme);
-        view.forced = true;
-    }
-
-    /// A winit event of the window; what the browser must do comes back.
-    pub fn window_event(&mut self, event: WindowEvent, config: &Config) {
-        let Some(view) = &mut self.view else { return };
-        let scale = view.window.scale_factor() as f32;
-        match event {
-            WindowEvent::CloseRequested => self.close(),
-            WindowEvent::Resized(size) => {
-                if size.width > 0 && size.height > 0 {
-                    view.surface_config.width = size.width;
-                    view.surface_config.height = size.height;
-                    view.surface.configure(&view.device, &view.surface_config);
-                    view.stale = true;
-                }
-            }
-            WindowEvent::ScaleFactorChanged { .. } | WindowEvent::RedrawRequested => view.stale = true,
-            WindowEvent::ModifiersChanged(m) => {
-                view.modifiers = crate::input::modifiers(m.state());
-                view.ui.push_input(InputEvent::Modifiers(view.modifiers));
-            }
-            WindowEvent::CursorMoved { position, .. } => {
-                let p = Vec2::new(position.x as f32, position.y as f32) / scale;
-                view.pointer = Some(p);
-                view.ui.push_input(InputEvent::PointerMoved([p.x, p.y]));
-                if view.custom_frame
-                    && let Some(direction) = edge(view, p, config)
-                {
-                    view.window.set_cursor(CursorIcon::from(direction));
-                }
-            }
-            WindowEvent::CursorLeft { .. } => {
-                view.pointer = None;
-                view.ui.push_input(InputEvent::PointerLeft);
-            }
-            WindowEvent::MouseInput { state, button, .. } => {
-                let Some(button) = crate::kit_host::pointer_button(button) else { return };
-                let pressed = state == ElementState::Pressed;
-                if pressed
-                    && button == PointerButton::Primary
-                    && view.custom_frame
-                    && let Some(p) = view.pointer
-                {
-                    // Our own frame: the edges resize, free toolbar space moves the window.
-                    if let Some(direction) = edge(view, p, config) {
-                        let _ = view.window.drag_resize_window(direction);
-                        return;
-                    }
-                    let toolbar = view.ui.theme().theme.controls.settings.toolbar_height;
-                    if p.y < toolbar && view.ui.hit_test([p.x, p.y]).is_none() {
-                        let _ = view.window.drag_window();
-                        return;
-                    }
-                }
-                view.ui.push_input(InputEvent::PointerButton { button, pressed });
-            }
-            WindowEvent::MouseWheel { delta, phase, .. } => {
-                let delta = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => Vec2::new(x, y) * crate::browser::LINE_SCROLL,
-                    MouseScrollDelta::PixelDelta(p) => Vec2::new(p.x as f32, p.y as f32) / scale,
-                };
-                // The kit's content moves up for a positive y; a wheel turned down sends negative.
-                view.ui.push_input(InputEvent::Scroll([-delta.x, -delta.y]));
-                if phase == winit::event::TouchPhase::Ended {
-                    view.ui.push_input(InputEvent::ScrollEnd);
-                }
-            }
-            WindowEvent::KeyboardInput { event, .. } => {
-                if let Some(chord) = crate::input::chord(&event, view.modifiers) {
-                    let pressed = event.state.is_pressed();
-                    view.ui.push_input(InputEvent::Key { chord, pressed });
-                    let typing = !view.modifiers.ctrl && !view.modifiers.logo;
-                    if pressed
-                        && typing
-                        && let Some(text) = event.text.as_deref().filter(|t| !t.chars().all(char::is_control))
-                    {
-                        view.ui.push_input(InputEvent::Text(text.to_owned()));
-                    }
-                }
-            }
-            WindowEvent::Ime(ime) => {
-                use winit::event::Ime;
-                match ime {
-                    Ime::Preedit(text, cursor) => view.ui.push_input(InputEvent::Preedit { text, cursor }),
-                    Ime::Commit(text) => {
-                        view.ui.push_input(InputEvent::Preedit { text: String::new(), cursor: None });
-                        view.ui.push_input(InputEvent::Text(text));
-                    }
-                    Ime::Disabled => {
-                        view.ui.push_input(InputEvent::Preedit { text: String::new(), cursor: None })
-                    }
-                    Ime::Enabled => {}
-                }
-            }
-            WindowEvent::Focused(active) => view.ui.push_input(InputEvent::WindowFocused(active)),
-            _ => {}
+        self.wrote |= ui.take_changed();
+        if before {
+            ui.mark_changed();
+        }
+        if !open {
+            ui.send(Msg::Close);
         }
     }
 
-    /// When the window wants to build next (a running animation, a kit timer).
-    pub fn wake_at(&self) -> Option<Instant> {
-        let view = self.view.as_ref()?;
-        let time = view.epoch.elapsed().as_secs_f32();
-        if view.ui.wants_frame(time) || view.forced || view.built != self.data.version {
-            return Some(view.last_frame.map_or_else(Instant::now, |t| t + frame_interval(&view.window)));
-        }
-        let at = view.ui.next_wake()?;
-        Some(view.epoch + Duration::from_secs_f32(at.max(0.0)))
+    /// Keeps the messages of a build (see [`Ui::with_own_messages`]) for the browser.
+    pub fn post(&mut self, messages: Vec<Msg>) {
+        self.posted.extend(messages);
     }
 
-    /// Builds and draws the window when something changed (at most once per display refresh);
-    /// what the browser must do comes back.
-    pub fn tick(&mut self, config: &mut Config, keymap: &Keymap) -> Vec<Outcome> {
-        let Self { data, shell, view, .. } = self;
-        let Some(v) = view else { return Vec::new() };
-        let now = Instant::now();
-        let time = v.epoch.elapsed().as_secs_f32();
-        let size = v.window.inner_size();
-        let scale = v.window.scale_factor() as f32;
-        let viewport = [size.width as f32 / scale, size.height as f32 / scale];
-        let resized = v.ui.frame_info().viewport != viewport || v.ui.frame_info().scale != scale;
-        let wanted = resized || v.forced || v.built != data.version || v.ui.wants_frame(time);
-        if wanted && v.last_frame.is_some_and(|t| now < t + frame_interval(&v.window)) && !resized {
-            // Too soon after the last frame: `wake_at` says when.
-            return Vec::new();
-        }
+    /// The messages kept by [`SettingsPanel::post`].
+    pub fn take_posted(&mut self) -> Vec<Msg> {
+        std::mem::take(&mut self.posted)
+    }
+
+    /// A message of the panel's widgets; what the browser must do comes back.
+    pub fn message(&mut self, msg: Msg, config: &Config) -> Vec<Outcome> {
         let mut outcomes = Vec::new();
-        if wanted {
-            if v.built != data.version {
-                start_page::register_images(&mut v.compositor, &mut v.images, data);
-            }
-            v.forced = false;
-            v.built = data.version;
-            v.last_frame = Some(now);
-            let decorations = v.custom_frame;
-            let colors = WindowButtonColors::from_config(&config.window);
-            let submitted = shell.submitted.take();
-            let info = FrameInfo { viewport, scale, time };
-            v.ui.frame(info, |ui| screen(ui, shell, config, data, submitted, decorations, colors));
-            let messages: Vec<Msg> = v.ui.drain_messages().collect();
-            let keys: Vec<Chord> = v.ui.drain_unhandled_keys().collect();
-            if v.ui.take_changed() {
-                outcomes.push(Outcome::Changed);
-            }
-            let mut close = false;
-            for msg in messages {
-                match msg {
-                    Msg::Select(pane) => shell.select(pane),
-                    Msg::Page(pane, page) => shell.open(pane, Some(page)),
-                    Msg::Run(outcome) => outcomes.push(outcome),
-                    Msg::LanguageLater => data.postpone_language(config),
-                    Msg::Submit(draft) => shell.submitted = Some(draft),
-                    Msg::ClearWireGuardImport => data.wireguard_import = None,
-                    Msg::Back => shell.go(-1),
-                    Msg::Forward => shell.go(1),
-                    Msg::CloseWindow => close = true,
-                    Msg::MinimizeWindow => v.window.set_minimized(true),
-                    Msg::ZoomWindow => v.window.set_maximized(!v.window.is_maximized()),
-                }
-                v.forced = true;
-            }
-            for chord in keys {
-                match keymap.action_for(&chord) {
-                    Some(KeyAction::CloseTab | KeyAction::CloseWindow | KeyAction::OpenSettings) => {
-                        close = true
-                    }
-                    Some(KeyAction::Find | KeyAction::FocusAddressBar) => {
-                        v.ui.set_focus(Some(Ui::<Msg>::key_for(SEARCH_FIELD)));
-                        v.forced = true;
-                    }
-                    Some(KeyAction::Back) => {
-                        shell.go(-1);
-                        v.forced = true;
-                    }
-                    Some(KeyAction::Forward) => {
-                        shell.go(1);
-                        v.forced = true;
-                    }
-                    _ if chord.key == Key::Named("Escape".into()) && !shell.query.is_empty() => {
-                        shell.query.clear();
-                        v.forced = true;
-                    }
-                    _ => {}
-                }
-            }
-            if shell.announced != Some(shell.pane) {
-                shell.announced = Some(shell.pane);
-                outcomes.extend(pane_opened(shell.pane));
-            }
-            sync_cursor_and_ime(v);
-            if close {
-                self.close();
-                return outcomes;
-            }
+        match msg {
+            Msg::Select(pane) => self.shell.select(pane),
+            Msg::Page(pane, page) => self.shell.open(pane, Some(page)),
+            Msg::Run(outcome) => outcomes.push(outcome),
+            Msg::LanguageLater => self.data.postpone_language(config),
+            Msg::Submit(draft) => self.shell.submitted = Some(draft),
+            Msg::ClearWireGuardImport => self.data.wireguard_import = None,
+            Msg::Back => self.shell.go(-1),
+            Msg::Forward => self.shell.go(1),
+            Msg::Close => self.close(),
         }
-        // Idle: no GPU work at all.
-        if !wanted && !v.stale {
-            return outcomes;
+        self.data.touch();
+        outcomes
+    }
+
+    /// After a kit frame: a config written by the panel, the lists a newly shown pane reads.
+    pub fn take_outcomes(&mut self) -> Vec<Outcome> {
+        let mut outcomes = Vec::new();
+        if std::mem::take(&mut self.wrote) {
+            outcomes.push(Outcome::Changed);
         }
-        if v.pictures != data.version {
-            v.pictures = data.version;
-            register_pictures(&mut v.compositor, data);
-        }
-        let list = v.ui.draw_list();
-        let params = glass_params(v.ui.theme(), list.scale);
-        let frame = KitFrame { list, pages: &[], pages_changed: false, glass: Some(&params) };
-        let drew = v.compositor.render(frame, &mut v.text.borrow_mut()).is_some();
-        if drew || v.stale {
-            present(v);
+        if self.open && self.shell.announced != Some(self.shell.pane) {
+            self.shell.announced = Some(self.shell.pane);
+            outcomes.extend(pane_opened(self.shell.pane));
         }
         outcomes
     }
 
-    /// The window's last frame as sRGB RGBA8 (captures).
-    pub fn read_back(&self) -> Option<(u32, u32, Vec<u8>)> {
-        self.view.as_ref()?.compositor.read_back()
+    /// A key no widget of the kit used, while the panel is open (its keymap action, if any).
+    pub fn key(&mut self, action: Option<KeyAction>) -> KeyUse {
+        let used = match action {
+            Some(KeyAction::CloseTab | KeyAction::CloseWindow | KeyAction::OpenSettings) => {
+                self.close();
+                KeyUse::Used
+            }
+            Some(KeyAction::Find | KeyAction::FocusAddressBar) => KeyUse::FocusSearch,
+            Some(KeyAction::Back) => {
+                self.shell.go(-1);
+                KeyUse::Used
+            }
+            Some(KeyAction::Forward) => {
+                self.shell.go(1);
+                KeyUse::Used
+            }
+            _ => KeyUse::Unused,
+        };
+        self.data.touch();
+        used
     }
+
+    /// Hands the kit the pictures the panes show (backgrounds, the account photo, the app
+    /// icon) when they changed.
+    pub fn register_images(&mut self, kit: &mut impl ImageSink) {
+        if self.pictures == self.data.version {
+            return;
+        }
+        self.pictures = self.data.version;
+        start_page::register_images(kit, &mut self.images, &self.data);
+        register_pictures(kit, &self.data);
+    }
+}
+
+/// The panel's frame (pt) in a window of `window`: its share of the window within its
+/// smallest and largest size, never closer than `margin` to the window's edges; centred.
+pub fn panel_frame(tokens: &axion_config::SettingsWindow, window: Vec2) -> axion_kit::Rect {
+    let max = Vec2::new(tokens.width, tokens.height);
+    let min = Vec2::new(tokens.min_width, tokens.min_height);
+    panel_frame_within(tokens, max, min, window)
+}
+
+/// A large panel's frame (pt) between `min` and `max` with Settings' share of the window and
+/// margin (Passwords has its own sizes).
+pub fn panel_frame_within(
+    tokens: &axion_config::SettingsWindow,
+    max: Vec2,
+    min: Vec2,
+    window: Vec2,
+) -> axion_kit::Rect {
+    let room = (window - Vec2::splat(2.0 * tokens.margin)).max(Vec2::ZERO);
+    let share = Vec2::new(tokens.width_share, tokens.height_share);
+    let size = (window * share).max(min).min(max.max(min)).min(room).floor();
+    axion_kit::Rect::new(
+        ((window.x - size.x) / 2.0).round(),
+        ((window.y - size.y) / 2.0).round(),
+        size.x,
+        size.y,
+    )
 }
 
 /// What the browser sends when a pane opens: the lists it reads only on demand (sites with
@@ -1152,85 +941,6 @@ fn pane_opened(pane: PaneId) -> Vec<Outcome> {
     }
 }
 
-fn scheme(dark: bool) -> Scheme {
-    if dark { Scheme::Dark } else { Scheme::Light }
-}
-
-/// One display refresh of the window's monitor.
-fn frame_interval(window: &Window) -> Duration {
-    let millihertz = window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).unwrap_or(60_000);
-    Duration::from_secs_f64(1000.0 / f64::from(millihertz.max(1)))
-}
-
-/// The resize edge under `p` (pt) of a window with our own frame.
-fn edge(view: &View, p: Vec2, config: &Config) -> Option<ResizeDirection> {
-    if view.window.is_maximized() {
-        return None;
-    }
-    let size = view.window.inner_size();
-    let scale = view.window.scale_factor() as f32;
-    let (w, h) = (size.width as f32 / scale, size.height as f32 / scale);
-    let b = config.window.resize_border_px;
-    let (left, right, top, bottom) = (p.x < b, p.x > w - b, p.y < b, p.y > h - b);
-    Some(match (left, right, top, bottom) {
-        (true, _, true, _) => ResizeDirection::NorthWest,
-        (_, true, true, _) => ResizeDirection::NorthEast,
-        (true, _, _, true) => ResizeDirection::SouthWest,
-        (_, true, _, true) => ResizeDirection::SouthEast,
-        (true, ..) => ResizeDirection::West,
-        (_, true, ..) => ResizeDirection::East,
-        (_, _, true, _) => ResizeDirection::North,
-        (_, _, _, true) => ResizeDirection::South,
-        _ => return None,
-    })
-}
-
-fn sync_cursor_and_ime(view: &mut View) {
-    let cursor = match view.ui.cursor() {
-        CursorShape::Default => CursorIcon::Default,
-        CursorShape::Pointer => CursorIcon::Pointer,
-        CursorShape::Text => CursorIcon::Text,
-        CursorShape::Grab => CursorIcon::Grab,
-        CursorShape::Grabbing => CursorIcon::Grabbing,
-        CursorShape::ResizeColumn => CursorIcon::ColResize,
-        CursorShape::ResizeRow => CursorIcon::RowResize,
-    };
-    view.window.set_cursor(cursor);
-    let area = view.ui.ime_area();
-    if area.is_some() != view.ime_allowed {
-        view.ime_allowed = area.is_some();
-        view.window.set_ime_allowed(view.ime_allowed);
-    }
-    if let Some(area) = area {
-        view.window.set_ime_cursor_area(
-            winit::dpi::LogicalPosition::new(area.x, area.y),
-            LogicalSize::new(area.w, area.h),
-        );
-    }
-}
-
-fn present(view: &mut View) {
-    let frame = match view.surface.get_current_texture() {
-        wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-        wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-            view.surface.configure(&view.device, &view.surface_config);
-            view.stale = true;
-            return;
-        }
-        _ => return,
-    };
-    // The compositor's frame has the window's size only when the list was laid out for it.
-    let target = view.compositor.target().map(|t| (t.width(), t.height()));
-    if target != Some((view.surface_config.width, view.surface_config.height)) {
-        view.stale = true;
-        return;
-    }
-    let output = frame.texture.create_view(&Default::default());
-    view.compositor.present(&output, view.surface_config.format);
-    view.queue.present(frame);
-    view.stale = false;
-}
-
 // ---------------------------------------------------------------------------------------------
 // The screen
 
@@ -1241,12 +951,12 @@ const GROUPS: [&[PaneId]; 3] = [
     &[PaneId::Advanced, PaneId::About],
 ];
 
-/// The ids panes draw pictures with (`PaintOp::Image`).
-pub const ACCOUNT_PHOTO_IMAGE: u64 = 1;
-pub const ABOUT_ICON_IMAGE: u64 = 2;
+/// The ids panes draw pictures with (`PaintOp::Image`), apart from the other screens' ids.
+pub const ACCOUNT_PHOTO_IMAGE: u64 = 0x5E77_0000_0000_0001;
+pub const ABOUT_ICON_IMAGE: u64 = 0x5E77_0000_0000_0002;
 
-/// Hands the compositor the pictures the panes show (the account photo, the app icon).
-fn register_pictures(compositor: &mut KitCompositor, data: &SettingsData) {
+/// Hands the kit the pictures the panes show (the account photo, the app icon).
+fn register_pictures(compositor: &mut impl ImageSink, data: &SettingsData) {
     let pictures = [
         (ACCOUNT_PHOTO_IMAGE, data.account.picture.as_ref()),
         (ABOUT_ICON_IMAGE, data.about.as_ref().and_then(|a| a.icon.as_ref())),
@@ -1268,24 +978,22 @@ fn screen(
     config: &mut Config,
     data: &SettingsData,
     submitted: Option<&'static str>,
-    custom_frame: bool,
-    colors: WindowButtonColors,
 ) {
     let tokens = ui.theme().theme.controls.settings.clone();
+    let capsule = ui.theme().layout.capsule_height;
     let searching = !shell.query.trim().is_empty();
     ui.split_view("settings", |ui| {
         ui.sidebar("sidebar", |ui| {
+            // Where a window's buttons would be: the round glass close button, as far from the
+            // panel's left edge as from its top.
             ui.row("top", |ui| {
-                if custom_frame {
-                    ui.window_buttons("lights")
-                        .colors(colors)
-                        .on_close(Msg::CloseWindow)
-                        .on_minimize(Msg::MinimizeWindow)
-                        .on_zoom(Msg::ZoomWindow);
-                }
+                ui.toolbar_button("close", Icon::X)
+                    .glass(Level::FLOATING)
+                    .tooltip(tr("Close"))
+                    .on_click(Msg::Close);
             })
             .height(tokens.toolbar_height)
-            .padding_x(tokens.search_inset * 2.0);
+            .padding_x(0.5 * (tokens.toolbar_height - capsule));
             ui.row("find", |ui| {
                 ui.search_field("search", &mut shell.query).placeholder(tr("Search")).grow(1.0);
             })
@@ -1327,10 +1035,12 @@ fn screen(
         let pane = schema::get(shell.pane);
         let (back, forward) = (shell.can_go(-1), shell.can_go(1));
         ui.row("toolbar", |ui| {
+            // One level above the panel's card, so the glass sees the card under it.
             ui.glass_group("nav", |ui| {
                 ui.toolbar_button("back", Icon::ChevronLeft).enabled(back).on_click(Msg::Back);
                 ui.toolbar_button("forward", Icon::ChevronRight).enabled(forward).on_click(Msg::Forward);
             })
+            .glass(Level::FLOATING)
             .dividers();
             let page = shell.page.and_then(|key| pane.page(key));
             let title = match page {
@@ -1365,16 +1075,27 @@ fn screen(
 
 #[cfg(test)]
 mod tests {
-    use axion_kit::EstimateMeasure;
+    use axion_config::Scheme;
+    use axion_kit::{EstimateMeasure, FrameInfo, InputEvent, KitTheme, PointerButton};
 
     use super::*;
+
+    const WINDOW: [f32; 2] = [1280.0, 800.0];
+
+    /// One frame of the screen in its panel, as the browser window's kit builds it.
+    fn frame(ui: &mut Ui<Msg>, shell: &mut Shell, config: &mut Config, data: &SettingsData, time: f32) {
+        let info = FrameInfo { viewport: WINDOW, scale: 1.0, time };
+        let tokens = config.controls.settings.clone();
+        let rect = panel_frame(&tokens, Vec2::from(WINDOW));
+        ui.frame(info, |ui| {
+            ui.modal_panel(PANEL, &mut true, rect, tokens.radius, |ui| screen(ui, shell, config, data, None));
+        });
+    }
 
     fn build(shell: &mut Shell, config: &mut Config, data: &SettingsData) -> Ui<Msg> {
         let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(config, Scheme::Light));
         ui.set_text_measure(Box::new(EstimateMeasure::default()));
-        let info = FrameInfo { viewport: [860.0, 640.0], scale: 1.0, time: 0.0 };
-        let colors = WindowButtonColors::default();
-        ui.frame(info, |ui| screen(ui, shell, config, data, None, true, colors));
+        frame(&mut ui, shell, config, data, 0.0);
         ui
     }
 
@@ -1384,13 +1105,11 @@ mod tests {
         let path = ui.key_paths().into_iter().find(|p| p.ends_with(suffix));
         let path = path.unwrap_or_else(|| panic!("no {suffix} in {:?}", ui.key_paths()));
         let rect = ui.rect_of(Ui::<Msg>::key_for(&path)).expect("laid out");
-        let colors = WindowButtonColors::default();
         let mut time = 0.1;
         for pressed in [true, false] {
             ui.push_input(InputEvent::PointerMoved(rect.center()));
             ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed });
-            let info = FrameInfo { viewport: [860.0, 640.0], scale: 1.0, time };
-            ui.frame(info, |ui| screen(ui, shell, config, data, None, true, colors));
+            frame(ui, shell, config, data, time);
             time += 0.1;
         }
     }
@@ -1404,9 +1123,7 @@ mod tests {
         click(&mut ui, "/items/viewport/content/group-0/tabs", &mut shell, &mut config, &data);
         assert_eq!(shell.pane, PaneId::Tabs);
         shell.select(PaneId::General);
-        let colors = WindowButtonColors::default();
-        let info = FrameInfo { viewport: [860.0, 640.0], scale: 1.0, time: 1.0 };
-        ui.frame(info, |ui| screen(ui, &mut shell, &mut config, &data, None, true, colors));
+        frame(&mut ui, &mut shell, &mut config, &data, 1.0);
         let before = config.downloads.ask_where_to_save;
         let _ = ui.take_changed();
         click(&mut ui, "downloads.ask_where_to_save/controls/switch", &mut shell, &mut config, &data);
@@ -1456,7 +1173,7 @@ mod tests {
 
     #[test]
     fn network_and_hardware_open_their_sub_pages() {
-        let mut settings = SettingsWindow::new();
+        let mut settings = SettingsPanel::new();
         settings.set_category(Category::Network);
         assert_eq!((settings.shell.pane, settings.shell.page), (PaneId::Advanced, Some(advanced::NETWORK)));
         settings.set_category(Category::Hardware);
@@ -1496,5 +1213,54 @@ mod tests {
     fn places_land_on_panes() {
         assert_eq!(Category::Shields.pane(), PaneId::Privacy);
         assert_eq!(Category::Network.pane(), PaneId::Advanced);
+    }
+
+    #[test]
+    fn the_close_button_closes_the_panel() {
+        let mut config = Config::default();
+        let data = SettingsData::default();
+        let mut shell = Shell::new();
+        let mut ui = build(&mut shell, &mut config, &data);
+        // In the panel's top left corner, where a window's buttons would be.
+        let close = ui.key_paths().into_iter().find(|p| p.ends_with("/top/close")).expect("close button");
+        let close = ui.rect_of(Ui::<Msg>::key_for(&close)).expect("laid out");
+        let panel = ui.rect_of(Ui::<Msg>::key_for(PANEL)).expect("panel");
+        assert!(close.x - panel.x < 20.0 && close.y - panel.y < 20.0, "{close:?} in {panel:?}");
+        click(&mut ui, "/top/close", &mut shell, &mut config, &data);
+        let messages: Vec<Msg> = ui.drain_messages().collect();
+        assert!(messages.iter().any(|m| matches!(m, Msg::Close)));
+        let mut settings = SettingsPanel::new();
+        settings.open();
+        for m in messages {
+            settings.message(m, &config);
+        }
+        assert!(!settings.is_open());
+    }
+
+    #[test]
+    fn the_panel_takes_its_share_of_the_window_within_its_sizes() {
+        let tokens = Config::default().controls.settings;
+        let big = panel_frame(&tokens, Vec2::new(2560.0, 1440.0));
+        assert_eq!((big.w, big.h), (tokens.width, tokens.height));
+        assert_eq!((big.x + big.w / 2.0, big.y + big.h / 2.0), (1280.0, 720.0));
+        let mid = panel_frame(&tokens, Vec2::new(1200.0, 760.0));
+        assert_eq!(mid.w, (1200.0 * tokens.width_share).floor());
+        // A small window: the panel keeps its smallest size while it fits, then shrinks.
+        let small = panel_frame(&tokens, Vec2::new(600.0, 400.0));
+        assert_eq!(small.w, 600.0 - 2.0 * tokens.margin);
+        assert!(small.x >= tokens.margin && small.y >= tokens.margin);
+    }
+
+    #[test]
+    fn keys_close_and_navigate() {
+        let mut settings = SettingsPanel::new();
+        settings.open();
+        settings.select(PaneId::Tabs);
+        assert_eq!(settings.key(Some(KeyAction::Back)), KeyUse::Used);
+        assert_eq!(settings.pane(), PaneId::General);
+        assert_eq!(settings.key(Some(KeyAction::Find)), KeyUse::FocusSearch);
+        assert_eq!(settings.key(Some(KeyAction::NewTab)), KeyUse::Unused);
+        assert_eq!(settings.key(Some(KeyAction::OpenSettings)), KeyUse::Used);
+        assert!(!settings.is_open());
     }
 }

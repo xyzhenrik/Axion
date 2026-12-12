@@ -23,6 +23,7 @@ mod circuit_popover;
 mod click_probe;
 mod context_menu;
 mod context_registry;
+mod cookie_sync;
 mod default_browser;
 mod desktop;
 mod desktop_icon;
@@ -55,7 +56,6 @@ mod instance;
 mod internal;
 mod interstitial;
 mod kit_host;
-mod kit_window;
 mod lifecycle;
 mod link_preview;
 mod list_sheet;
@@ -72,7 +72,7 @@ mod page_color;
 mod page_menu;
 mod palette;
 mod passwords;
-mod passwords_window;
+mod passwords_panel;
 mod perf_log;
 mod permission_prompt;
 mod permissions;
@@ -287,14 +287,6 @@ impl ApplicationHandler for App {
         }
         if browser.is_doc_pip_window(id) {
             browser.doc_pip_window_event(event);
-            return;
-        }
-        if browser.is_passwords_window(id) {
-            browser.passwords_window_event(event);
-            return;
-        }
-        if browser.is_settings_window(id) {
-            browser.settings_window_event(event);
             return;
         }
         // Late events of a closed PiP window: never the browser window's (its CloseRequested

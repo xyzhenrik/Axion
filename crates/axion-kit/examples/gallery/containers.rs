@@ -2,7 +2,7 @@
 //! sidebar, scroll view, grouped form, picture pickers, accent dots and a list with hover
 //! actions.
 //!
-//! Variants (`--variant`): `hover` hovers a list row (its actions show) and a sidebar item;
+//! Variants (`--variant`): `hover` hovers a list row (its actions show), `hover-sidebar` a sidebar row;
 //! `scrolled` scrolls the pane (hard edge, overlay scrollbar); `rubber` pulls the pane past its
 //! top; `select` clicks the Dark card and the Pink dot; `collapsed` slides the sidebar shut;
 //! `drag` drags a list row (the drag source dims, a message is sent).
@@ -338,6 +338,15 @@ pub fn script(ui: &mut Ui<Msg>, state: &mut State, frame: usize) {
             }
             if frame == 120
                 && let Some(p) = center(ui, &rows("news.example.org"))
+            {
+                ui.push_input(InputEvent::PointerMoved(p));
+            }
+        }
+        "hover-sidebar" => {
+            // A flat sidebar row: the ordinary hover fill.
+            if frame == 3
+                && let Some(p) =
+                    center(ui, "settings/leading/pane/sidebar/items/viewport/content/privacy/shields")
             {
                 ui.push_input(InputEvent::PointerMoved(p));
             }

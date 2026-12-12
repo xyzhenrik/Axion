@@ -1,7 +1,9 @@
 //! Reading a profile's cookies and adding cookies to one (for handing a tab to another window,
-//! whose Chromium has a profile of its own).
+//! whose Chromium has a profile of its own, and for keeping the cookies of the windows of one
+//! account in step, see `Engine::request_profile_cookies`).
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use cef::sys::cef_cookie_same_site_t;
 use cef::*;
@@ -38,11 +40,24 @@ fn same_site_from(number: i32) -> CookieSameSite {
     })
 }
 
+fn data_of(c: &Cookie) -> CookieData {
+    CookieData {
+        name: c.name.to_string(),
+        value: c.value.to_string(),
+        domain: c.domain.to_string(),
+        path: c.path.to_string(),
+        secure: c.secure != 0,
+        http_only: c.httponly != 0,
+        same_site: same_site_number(c.same_site),
+        expires: (c.has_expires != 0).then(|| to_unix(c.expires.val)),
+    }
+}
+
 #[derive(Clone)]
 struct Job {
     ctx: ViewContext,
     browser_id: i32,
-    list: std::rc::Rc<RefCell<Vec<CookieData>>>,
+    list: Rc<RefCell<Vec<CookieData>>>,
 }
 
 impl Job {
@@ -69,16 +84,7 @@ wrap_cookie_visitor! {
             _delete_cookie: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
             if let Some(c) = cookie {
-                self.job.list.borrow_mut().push(CookieData {
-                    name: c.name.to_string(),
-                    value: c.value.to_string(),
-                    domain: c.domain.to_string(),
-                    path: c.path.to_string(),
-                    secure: c.secure != 0,
-                    http_only: c.httponly != 0,
-                    same_site: same_site_number(c.same_site),
-                    expires: (c.has_expires != 0).then(|| to_unix(c.expires.val)),
-                });
+                self.job.list.borrow_mut().push(data_of(c));
             }
             if count + 1 >= total {
                 self.job.finish();
@@ -92,7 +98,7 @@ wrap_cookie_visitor! {
 /// when the profile has no cookie store; a store without cookies never calls the visitor, so
 /// nothing arrives then).
 pub(super) fn request(context: Option<&RequestContext>, ctx: ViewContext, browser_id: i32) {
-    let job = Job { ctx, browser_id, list: std::rc::Rc::default() };
+    let job = Job { ctx, browser_id, list: Rc::default() };
     let manager = context.and_then(|c| c.cookie_manager(None));
     let Some(manager) = manager else { return job.finish() };
     if manager.visit_all_cookies(Some(&mut VisitorBuilder::new(job.clone()))) == 0 {
@@ -100,18 +106,85 @@ pub(super) fn request(context: Option<&RequestContext>, ctx: ViewContext, browse
     }
 }
 
+/// Where a profile-wide read delivers its list (see [`request_profile`]).
+pub(super) type ProfileSlot = Rc<RefCell<Option<Vec<CookieData>>>>;
+
+/// A profile-wide read in progress. Chromium releases the visitor once the visit is over, also
+/// when the store is empty and the visitor was never called: the list is delivered then.
+struct ProfileJob {
+    list: RefCell<Vec<CookieData>>,
+    slot: ProfileSlot,
+}
+
+impl Drop for ProfileJob {
+    fn drop(&mut self) {
+        *self.slot.borrow_mut() = Some(std::mem::take(&mut *self.list.borrow_mut()));
+    }
+}
+
+wrap_cookie_visitor! {
+    struct ProfileVisitorBuilder {
+        job: Rc<ProfileJob>,
+    }
+
+    impl CookieVisitor {
+        fn visit(
+            &self,
+            cookie: Option<&Cookie>,
+            _count: ::std::os::raw::c_int,
+            _total: ::std::os::raw::c_int,
+            _delete_cookie: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            if let Some(c) = cookie {
+                self.job.list.borrow_mut().push(data_of(c));
+            }
+            1
+        }
+    }
+}
+
+/// Starts reading every cookie of the profile of `context`; the list lands in `slot` once the
+/// visit is over (an empty one when there is no cookie store or the visit was refused).
+pub(super) fn request_profile(context: Option<&RequestContext>, slot: ProfileSlot) {
+    let job = Rc::new(ProfileJob { list: RefCell::default(), slot });
+    let Some(manager) = context.and_then(|c| c.cookie_manager(None)) else { return };
+    // Refused: the visitor is dropped at once, and with it the job (an empty list).
+    manager.visit_all_cookies(Some(&mut ProfileVisitorBuilder::new(job)));
+}
+
+/// The cookie's place for `CookieManager::set_cookie`: the URL it is set for, and the domain
+/// to pass (empty for a host cookie: a named domain always makes a domain cookie).
+fn target(c: &CookieData) -> Option<(String, String)> {
+    let host = c.domain.trim_start_matches('.');
+    if host.is_empty() || c.name.is_empty() {
+        return None;
+    }
+    let path = if c.path.starts_with('/') { c.path.as_str() } else { "/" };
+    let domain = if c.domain.starts_with('.') { c.domain.clone() } else { String::new() };
+    // Always the secure scheme: a page of either scheme gets a cookie set this way (unless it
+    // is `secure`), and it reaches cookies of both when removing.
+    Some((format!("https://{host}{path}"), domain))
+}
+
+/// Removes the cookies from the profile of `context`: Chromium deletes by address and name, so
+/// this removes every cookie of that name a page at the cookie's domain and path would get.
+pub(super) fn remove(context: &RequestContext, list: &[CookieData]) {
+    let Some(manager) = context.cookie_manager(None) else { return };
+    for c in list {
+        let Some((url, _)) = target(c) else { continue };
+        manager.delete_cookies(Some(&url.as_str().into()), Some(&c.name.as_str().into()), None);
+    }
+}
+
 /// Adds the cookies to the profile of `context`.
 pub(super) fn set(context: &RequestContext, list: &[CookieData]) {
     let Some(manager) = context.cookie_manager(None) else { return };
     for c in list {
-        let host = c.domain.trim_start_matches('.');
-        if host.is_empty() || c.name.is_empty() {
-            continue;
-        }
+        let Some((url, domain)) = target(c) else { continue };
         let cookie = Cookie {
             name: CefString::from(c.name.as_str()),
             value: CefString::from(c.value.as_str()),
-            domain: CefString::from(c.domain.as_str()),
+            domain: CefString::from(domain.as_str()),
             path: CefString::from(if c.path.is_empty() { "/" } else { c.path.as_str() }),
             secure: i32::from(c.secure),
             httponly: i32::from(c.http_only),
@@ -120,7 +193,6 @@ pub(super) fn set(context: &RequestContext, list: &[CookieData]) {
             same_site: same_site_from(c.same_site),
             ..Default::default()
         };
-        let url = format!("https://{host}/");
         manager.set_cookie(Some(&url.as_str().into()), Some(&cookie), None);
     }
 }
@@ -133,5 +205,21 @@ mod tests {
     fn times_convert_both_ways() {
         assert_eq!(to_unix(from_unix(1_700_000_000)), 1_700_000_000);
         assert_eq!(from_unix(0), WINDOWS_TO_UNIX_US);
+    }
+
+    fn cookie(domain: &str, path: &str) -> CookieData {
+        CookieData { name: "sid".into(), domain: domain.into(), path: path.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn host_cookies_stay_host_cookies() {
+        // A named domain would turn the host cookie into a domain cookie (`.a.example`).
+        assert_eq!(target(&cookie("a.example", "/")), Some(("https://a.example/".into(), String::new())));
+        assert_eq!(
+            target(&cookie(".a.example", "/app")),
+            Some(("https://a.example/app".into(), ".a.example".into()))
+        );
+        assert_eq!(target(&cookie("a.example", "")), Some(("https://a.example/".into(), String::new())));
+        assert_eq!(target(&cookie("", "/")), None);
     }
 }

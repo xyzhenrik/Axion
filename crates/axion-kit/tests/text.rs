@@ -329,6 +329,70 @@ fn search_field_clear_button_empties_and_keeps_focus() {
 }
 
 #[test]
+fn a_press_elsewhere_blurs_the_address_field_and_restores_the_url() {
+    let mut h = Harness::new(GlassStyle::Liquid, Scheme::Light);
+    let field = h.rect("page/address");
+    h.click(field.center());
+    h.type_text("rust lang");
+    assert_eq!(h.ui.focused(), Some(key("page/address")));
+    // Inside the field keeps focus.
+    let inside = [field.x + 0.5 * field.w, field.center()[1]];
+    h.click(inside);
+    assert_eq!(h.ui.focused(), Some(key("page/address")), "a press inside keeps focus");
+    // Empty space.
+    h.click([650.0, 280.0]);
+    assert!(h.ui.focused().is_none(), "empty space blurs");
+    assert_eq!(h.model.address, URL, "the URL is back, nothing committed");
+    assert!(h.msgs.is_empty(), "nothing committed: {:?}", h.msgs);
+    assert!(h.built("page/address/centre/domain"), "idle again");
+}
+
+#[test]
+fn a_press_on_another_widget_or_with_another_button_blurs_a_search_field() {
+    let mut h = Harness::new(GlassStyle::Flat, Scheme::Light);
+    let q = h.rect("page/query");
+    h.click(q.center());
+    assert_eq!(h.ui.focused(), Some(key("page/query")));
+    // Another text field takes the focus.
+    let name = h.rect("page/name");
+    h.click(name.center());
+    assert_eq!(h.ui.focused(), Some(key("page/name")));
+    // A right press on empty space blurs too.
+    h.ui.push_input(InputEvent::PointerMoved([650.0, 280.0]));
+    h.ui.push_input(InputEvent::PointerButton { button: PointerButton::Secondary, pressed: true });
+    h.frames(2);
+    assert!(h.ui.focused().is_none());
+    // A press on a non-clickable area (the page column's padding) blurs as well.
+    h.click(q.center());
+    assert_eq!(h.ui.focused(), Some(key("page/query")));
+    h.click([2.0, 2.0]);
+    assert!(h.ui.focused().is_none());
+}
+
+#[test]
+fn the_window_losing_focus_blurs_the_field() {
+    let mut h = Harness::new(GlassStyle::Flat, Scheme::Light);
+    let q = h.rect("page/query");
+    h.click(q.center());
+    assert_eq!(h.ui.focused(), Some(key("page/query")));
+    h.ui.push_input(InputEvent::WindowFocused(false));
+    h.frames(2);
+    assert!(h.ui.focused().is_none());
+}
+
+#[test]
+fn escape_and_tab_still_move_focus_as_before() {
+    let mut h = Harness::new(GlassStyle::Flat, Scheme::Light);
+    let q = h.rect("page/query");
+    h.click(q.center());
+    h.key("Escape");
+    assert!(h.ui.focused().is_none(), "Esc blurs");
+    h.click(q.center());
+    h.key("Tab");
+    assert_ne!(h.ui.focused(), Some(key("page/query")), "Tab moves on");
+}
+
+#[test]
 fn the_caret_blinks_after_a_pause_and_wakes_the_ui() {
     let mut h = Harness::new(GlassStyle::Flat, Scheme::Light);
     let name = h.rect("page/name");

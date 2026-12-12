@@ -1,7 +1,9 @@
-//! The Passwords window, like Apple's Passwords app: a window of its own ([`KitWindow`]) with
-//! three columns.
+//! Passwords, like Apple's Passwords app: one large modal panel centred in the browser window
+//! (built in its kit by `browser/screens/passwords.rs`, sized like Settings) with three columns.
+//! The window behind dims; the round glass X in the panel's top left corner or Esc closes it
+//! (Esc first ends an edit).
 //!
-//! - **Sidebar:** a rounded column with the window buttons, the sidebar toggle and a grid of
+//! - **Sidebar:** a rounded column with the close button, the sidebar toggle and a grid of
 //!   category tiles with counts: All, Cards, Notes, Addresses (the vault's kinds) and Security
 //!   (logins whose password is weak, reused or commonly used, worked out locally by
 //!   [`axion_vault::audit`]).
@@ -13,7 +15,7 @@
 //!   fields (Save, Cancel, Delete with a confirmation; deleting is immediate: the vault keeps
 //!   no deleted items).
 //!
-//! The vault stays the browser's ([`Passwords`]); the window reads it while it builds and edits
+//! The vault stays the browser's ([`Passwords`]); the panel reads it while it builds and edits
 //! it through the messages its widgets send. Opening asks for the account password every time
 //! (also while the session is unlocked; then it is only checked), and a card's number and
 //! security code ask again each time ([`crate::passwords::asks_every_time`]). Closing forgets
@@ -26,34 +28,31 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
-use axion_config::{Action as KeyAction, Chord, Config, Key, Keymap};
+use axion_config::{Action as KeyAction, Config};
 use axion_i18n::{tr, tr_fmt, tr_n};
 use axion_kit::controls::picker::Hue;
-use axion_kit::controls::window_buttons::WindowButtonColors;
-use axion_kit::{Align, ColorRole, Corner, Icon, Ink, Justify, PaintOp, TextAlign, TextRole, Ui};
+use axion_kit::{Align, ColorRole, Corner, Icon, Ink, Justify, Level, PaintOp, TextAlign, TextRole, Ui};
 use axion_vault::audit::{self, Issues, Policy};
 use axion_vault::{Item, ItemData, Kind, Vault, VaultError, site};
-use winit::event::WindowEvent;
-use winit::event_loop::ActiveEventLoop;
-use winit::window::{Window, WindowId};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::favicons::Favicons;
-use crate::kit_window::{KitWindow, WindowSpec};
 use crate::passwords::{HIDDEN, MIN_MASTER_LENGTH, Passwords, asks_every_time, field, field_mut, fields};
+use crate::settings::{ImageSink, KeyUse};
 
+/// The panel's key in the browser window's kit.
+pub const PANEL: &str = "passwords-panel";
 /// Where the search field is (Find puts the keyboard there).
-const SEARCH_FIELD: &str = "passwords/detail/toolbar/search";
+pub const SEARCH_FIELD: &str = "passwords-panel/passwords/detail/toolbar/search";
 /// Where the lock screen's password field is (it takes the keyboard when it shows).
-const UNLOCK_FIELD: &str = "passwords/locked/card/password";
+pub const UNLOCK_FIELD: &str = "passwords-panel/passwords/locked/card/password";
 /// The generator's length slider: its range and step.
 const GENERATOR_RANGE: std::ops::RangeInclusive<f32> = 8.0..=64.0;
 const GENERATOR_STEP: f32 = 1.0;
 /// How often an open file chooser is looked at for its answer.
 const CHOOSER_POLL: Duration = Duration::from_millis(250);
 
-/// What the browser has to do after the window's frame.
+/// What the browser has to do after the panel's frame.
 pub enum Outcome {
     /// Put this on the clipboard (cleared again after `passwords.clear_clipboard_seconds`).
     Copy(Zeroizing<String>),
@@ -88,16 +87,6 @@ enum FileAsk {
     Export,
     /// The password an Axion export was made with.
     Restore(PathBuf),
-}
-
-/// What the browser lends the window while it builds and handles its messages.
-pub struct Host<'a> {
-    pub passwords: &'a mut Passwords,
-    /// The main window's `axion_ui` (an unlock here can show the fill prompt there).
-    pub old_ui: &'a mut axion_ui::Ui,
-    pub config: &'a mut Config,
-    pub keymap: &'a Keymap,
-    pub favicons: &'a Favicons,
 }
 
 /// The sidebar's categories.
@@ -179,7 +168,7 @@ pub enum Sort {
     Edited,
 }
 
-/// What the window's widgets send.
+/// What the panel's widgets send.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
     Category(Category),
@@ -208,12 +197,11 @@ pub enum Msg {
     /// The import/export password alert's button (or Return in its field).
     FileAnswer,
     ToggleSidebar,
-    CloseWindow,
-    MinimizeWindow,
-    ZoomWindow,
+    /// The close button, or Esc.
+    Close,
 }
 
-/// Why the password is asked for again while the window is open: card details.
+/// Why the password is asked for again while the panel is open: card details.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reauth {
     Reveal(usize),
@@ -234,7 +222,7 @@ impl Drop for Draft {
     }
 }
 
-/// What the window shows besides the vault.
+/// What the panel shows besides the vault.
 #[derive(Default)]
 struct State {
     category: Category,
@@ -246,7 +234,7 @@ struct State {
     revealed: HashSet<usize>,
     /// The field whose copy button shows a check mark.
     copied: Option<usize>,
-    /// The password was checked since the window opened (the vault may be unlocked anyway).
+    /// The password was checked since the panel opened (the vault may be unlocked anyway).
     verified: bool,
     /// The lock screen's fields and its last error.
     password: Zeroizing<String>,
@@ -305,20 +293,21 @@ impl State {
     }
 }
 
-/// The Passwords window (see the module docs).
+/// Passwords (see the module docs).
 #[derive(Default)]
-pub struct PasswordsWindow {
+pub struct PasswordsPanel {
     state: State,
-    /// It should be open (the window is made by [`PasswordsWindow::create`]).
-    wanted: bool,
-    view: Option<KitWindow<Msg>>,
-    /// What the vault looked like when the window last built (a change elsewhere rebuilds).
-    seen: u64,
-    /// Site icons registered with the window's compositor, by host, as of a favicon
-    /// generation.
+    open: bool,
+    /// Bumped by everything that changes what the panel shows besides the vault.
+    version: u64,
+    /// A binding in the panel wrote the config (the generator's settings) in its last build.
+    wrote: bool,
+    /// Messages of the last build, for the browser to hand to [`PasswordsPanel::message`].
+    posted: Vec<Msg>,
+    /// Site icons registered with the kit, by host, as of a favicon generation.
     images: HashMap<String, u64>,
     images_generation: u64,
-    /// Hosts whose icon was asked for since the window opened.
+    /// Hosts whose icon was asked for since the panel opened.
     requested: HashSet<String>,
     /// A file chooser that is open: what for, and where its answer arrives.
     chooser: Option<(Chooser, Receiver<PathBuf>)>,
@@ -340,7 +329,7 @@ fn image_id(host: &str) -> u64 {
     h.finish()
 }
 
-/// A fingerprint of what the window shows from the vault.
+/// A fingerprint of what the panel shows from the vault.
 fn fingerprint(passwords: &Passwords) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     match passwords.vault() {
@@ -356,109 +345,58 @@ fn fingerprint(passwords: &Passwords) -> u64 {
     h.finish()
 }
 
-impl PasswordsWindow {
+impl PasswordsPanel {
     pub fn new() -> Self {
         Self::default()
     }
 
     pub fn is_open(&self) -> bool {
-        self.wanted
+        self.open
     }
 
-    /// Opens the window (or brings it to the front). It asks for the password first.
+    /// Opens the panel. It asks for the password first.
     pub fn open(&mut self) {
-        if !self.wanted {
+        if !self.open {
             self.state.forget();
             self.requested.clear();
         }
-        self.wanted = true;
-        if let Some(view) = &mut self.view {
-            view.focus();
-            view.invalidate();
-        }
+        self.open = true;
+        self.touch();
     }
 
     pub fn close(&mut self) {
-        self.wanted = false;
-        self.view = None;
+        self.open = false;
         self.state.forget();
         self.images.clear();
+        self.touch();
     }
 
     /// The vault was locked elsewhere (the account menu): nothing stays in sight.
     pub fn locked(&mut self) {
         self.state.forget();
-        if let Some(view) = &mut self.view {
-            view.invalidate();
-        }
+        self.touch();
     }
 
-    pub fn needs_window(&self) -> bool {
-        self.wanted && self.view.is_none()
+    fn touch(&mut self) {
+        self.version += 1;
     }
 
-    pub fn id(&self) -> Option<WindowId> {
-        self.view.as_ref().map(KitWindow::id)
+    /// Changes whenever the panel should build again (its own state or the vault's).
+    pub fn version(&self, passwords: &Passwords) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.version, fingerprint(passwords)).hash(&mut h);
+        h.finish()
     }
 
-    /// Makes the window, centred over `parent` (`quiet`: test runs, see [`KitWindow::create`]).
-    pub fn create(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        gpu: (&wgpu::Instance, &wgpu::Adapter, &wgpu::Device, &wgpu::Queue),
-        config: &Config,
-        dark: bool,
-        parent: &Window,
-        quiet: bool,
-    ) -> Result<()> {
-        let tokens = &config.controls.passwords;
-        let spec = WindowSpec {
-            title: tr("Axion Passwords"),
-            instance: "axion-passwords",
-            size: (tokens.width, tokens.height),
-            min_size: (tokens.min_width, tokens.min_height),
-            toolbar_height: tokens.toolbar_height,
-        };
-        let mut view = KitWindow::create(event_loop, gpu, config, dark, parent, quiet, &spec)?;
-        // The lock screen's field takes the keyboard (the window opens on it).
-        view.ui().set_focus(Some(Ui::<Msg>::key_for(UNLOCK_FIELD)));
-        self.view = Some(view);
-        self.images.clear();
-        Ok(())
+    /// When the browser should look again for an open file chooser's answer.
+    pub fn wake_at(&self) -> Option<Instant> {
+        self.chooser.as_ref().map(|_| Instant::now() + CHOOSER_POLL)
     }
 
-    pub fn set_theme(&mut self, config: &Config, dark: bool) {
-        if let Some(view) = &mut self.view {
-            view.set_theme(config, dark);
-        }
-    }
-
-    pub fn window_event(&mut self, event: WindowEvent, config: &Config) {
-        let Some(view) = &mut self.view else { return };
-        view.window_event(event, config);
-        if view.take_close_request() {
-            self.close();
-        }
-    }
-
-    /// When the window wants to build next.
-    pub fn wake_at(&self, passwords: &Passwords) -> Option<Instant> {
-        let view = self.view.as_ref()?;
-        let at = view.wake_at(fingerprint(passwords) != self.seen);
-        // A file chooser is open: look for its answer now and then.
-        let poll = self.chooser.as_ref().map(|_| Instant::now() + CHOOSER_POLL);
-        match (at, poll) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
-    }
-
-    /// The result of an import or export (a toast in the window).
+    /// The result of an import or export (a toast in the panel).
     pub fn set_status(&mut self, status: String) {
         self.state.toast = Some(axion_kit::controls::toast::ToastMessage::new(status));
-        if let Some(view) = &mut self.view {
-            view.invalidate();
-        }
+        self.touch();
     }
 
     /// Opens the desktop's file chooser (off the UI thread) for `what`.
@@ -509,103 +447,121 @@ impl PasswordsWindow {
                 }
             }
         }
-        if let Some(view) = &mut self.view {
-            view.invalidate();
-        }
+        self.touch();
     }
 
-    /// The window's last frame (captures).
-    pub fn read_back(&self) -> Option<(u32, u32, Vec<u8>)> {
-        self.view.as_ref()?.read_back()
-    }
-
-    /// Builds and draws the window when something changed; what the browser must do comes
-    /// back.
-    pub fn tick(&mut self, host: Host<'_>) -> Vec<Outcome> {
+    /// Before a kit frame: the site icons it shows, a file chooser's answer.
+    pub fn before_frame(
+        &mut self,
+        kit: &mut impl ImageSink,
+        passwords: &Passwords,
+        favicons: &Favicons,
+        config: &Config,
+    ) -> Vec<Outcome> {
         let mut outcomes = Vec::new();
-        if self.view.is_none() {
-            return outcomes;
+        if self.open {
+            self.sync_icons(kit, passwords, favicons, config, &mut outcomes);
+            self.poll_chooser(&mut outcomes);
         }
-        self.sync_icons(&host, &mut outcomes);
-        self.poll_chooser(&mut outcomes);
-        let print = fingerprint(host.passwords);
-        let dirty = print != self.seen;
-        let Some(view) = self.view.as_mut() else { return outcomes };
-        let Some(info) = view.begin(dirty) else {
-            view.refresh_if_stale();
-            return outcomes;
-        };
-        self.seen = print;
-        let custom_frame = view.custom_frame();
-        let colors = WindowButtonColors::from_config(&host.config.window);
+        outcomes
+    }
+
+    /// Builds the panel over a window of `window` (pt) while it is open.
+    pub fn view(&mut self, ui: &mut Ui<Msg>, passwords: &Passwords, config: &mut Config, window: glam::Vec2) {
+        if !self.open {
+            return;
+        }
+        let settings = ui.theme().theme.controls.settings.clone();
+        let t = &config.controls.passwords;
+        let max = glam::Vec2::new(t.width, t.height);
+        let min = glam::Vec2::new(t.min_width, t.min_height);
+        let frame = crate::settings::panel_frame_within(&settings, max, min, window);
         let policy = Policy {
-            weak_length: host.config.passwords.weak_length as usize,
-            strong_length: host.config.passwords.strong_length as usize,
+            weak_length: config.passwords.weak_length as usize,
+            strong_length: config.passwords.strong_length as usize,
         };
+        let model = Model::new(passwords, policy, &self.images);
         let state = &mut self.state;
-        let images = &self.images;
-        let config = &mut *host.config;
-        {
-            let model = Model::new(host.passwords, policy, images);
-            let frame = Frame { custom_frame, colors };
-            view.ui().frame(info, |ui| screen(ui, state, &model, config, frame));
+        // What the panel's bindings write, apart from what other screens' did.
+        let before = ui.take_changed();
+        let mut open = true;
+        ui.modal_panel(PANEL, &mut open, frame, settings.radius, |ui| screen(ui, state, &model, config));
+        self.wrote |= ui.take_changed();
+        if before {
+            ui.mark_changed();
         }
-        if view.ui().take_changed() {
-            outcomes.push(Outcome::ConfigChanged);
+        if !open {
+            // Esc: it ends an edit first.
+            ui.send(if state.draft.is_some() { Msg::CancelEdit } else { Msg::Close });
         }
-        let messages: Vec<Msg> = view.ui().drain_messages().collect();
-        let keys: Vec<Chord> = view.ui().drain_unhandled_keys().collect();
-        let mut close = false;
-        for msg in messages {
-            match msg {
-                Msg::CloseWindow => close = true,
-                Msg::MinimizeWindow => view.minimize(),
-                Msg::ZoomWindow => view.toggle_maximized(),
-                msg => handle(state, msg, host.passwords, host.old_ui, config, &mut outcomes),
-            }
-            view.invalidate();
+    }
+
+    /// Keeps the messages of a build (see [`Ui::with_own_messages`]) for the browser.
+    pub fn post(&mut self, messages: Vec<Msg>) {
+        self.posted.extend(messages);
+    }
+
+    /// The messages kept by [`PasswordsPanel::post`].
+    pub fn take_posted(&mut self) -> Vec<Msg> {
+        std::mem::take(&mut self.posted)
+    }
+
+    /// A message of the panel's widgets; what the browser must do comes back.
+    pub fn message(
+        &mut self,
+        msg: Msg,
+        passwords: &mut Passwords,
+        old_ui: &mut axion_ui::Ui,
+        config: &mut Config,
+    ) -> Vec<Outcome> {
+        let mut outcomes = Vec::new();
+        match msg {
+            Msg::Close => self.close(),
+            msg => handle(&mut self.state, msg, passwords, old_ui, config, &mut outcomes),
         }
-        for chord in keys {
-            match host.keymap.action_for(&chord) {
-                Some(KeyAction::CloseTab | KeyAction::CloseWindow | KeyAction::OpenPasswords) => close = true,
-                Some(KeyAction::Find | KeyAction::FocusAddressBar) => {
-                    view.ui().set_focus(Some(Ui::<Msg>::key_for(SEARCH_FIELD)));
-                    view.invalidate();
-                }
-                _ if chord.key == Key::Named("Escape".into()) => {
-                    if state.draft.is_some() {
-                        handle(state, Msg::CancelEdit, host.passwords, host.old_ui, config, &mut outcomes);
-                    } else {
-                        state.query.clear();
-                    }
-                    view.invalidate();
-                }
-                _ => {}
-            }
-        }
-        // A screen that changed what it shows (unlocked, a new selection) builds once more.
-        if fingerprint(host.passwords) != self.seen {
-            view.invalidate();
-        }
-        view.finish();
-        if close {
-            self.close();
-        } else if let Some(what) = self.state.choose.take() {
+        self.touch();
+        if let Some(what) = self.state.choose.take() {
             self.open_chooser(what);
         }
         outcomes
     }
 
-    /// Registers the icons of the saved sites with the window's compositor; asks for the ones
-    /// not cached (up to `passwords.icon_fetch_limit` per opening).
-    fn sync_icons(&mut self, host: &Host<'_>, outcomes: &mut Vec<Outcome>) {
-        let Some(view) = self.view.as_mut() else { return };
-        let Some(vault) = host.passwords.vault().filter(|v| v.is_unlocked()) else { return };
-        if host.favicons.generation() != self.images_generation {
-            self.images_generation = host.favicons.generation();
+    /// After a kit frame: a config written by the panel.
+    pub fn take_outcomes(&mut self) -> Vec<Outcome> {
+        if std::mem::take(&mut self.wrote) { vec![Outcome::ConfigChanged] } else { Vec::new() }
+    }
+
+    /// A key no widget of the kit used, while the panel is open (its keymap action, if any).
+    pub fn key(&mut self, action: Option<KeyAction>) -> KeyUse {
+        let used = match action {
+            Some(KeyAction::CloseTab | KeyAction::CloseWindow | KeyAction::OpenPasswords) => {
+                self.close();
+                KeyUse::Used
+            }
+            Some(KeyAction::Find | KeyAction::FocusAddressBar) => KeyUse::FocusSearch,
+            _ => KeyUse::Unused,
+        };
+        self.touch();
+        used
+    }
+
+    /// Registers the icons of the saved sites with the kit; asks for the ones not cached (up to
+    /// `passwords.icon_fetch_limit` per opening).
+    fn sync_icons(
+        &mut self,
+        kit: &mut impl ImageSink,
+        passwords: &Passwords,
+        favicons: &Favicons,
+        config: &Config,
+        outcomes: &mut Vec<Outcome>,
+    ) {
+        let Some(vault) = passwords.vault().filter(|v| v.is_unlocked()) else { return };
+        if favicons.generation() != self.images_generation {
+            self.images_generation = favicons.generation();
             self.images.clear();
         }
-        let config = &host.config.passwords;
+        let config = &config.passwords;
+        let before = self.images.len();
         let mut missing = Vec::new();
         for item in vault.items() {
             let ItemData::Login(l) = &item.data else { continue };
@@ -613,10 +569,10 @@ impl PasswordsWindow {
             if host_name.is_empty() || self.images.contains_key(&host_name) {
                 continue;
             }
-            if let Some((texture, _)) = host.favicons.get(&l.site) {
+            if let Some((texture, _)) = favicons.get(&l.site) {
                 let id = image_id(&host_name);
                 let srgb = texture.texture().format().is_srgb();
-                view.set_image(id, texture, srgb);
+                kit.set_image(id, texture, srgb);
                 self.images.insert(host_name, id);
             } else if config.fetch_missing_icons
                 && missing.len() < config.icon_fetch_limit as usize
@@ -628,16 +584,24 @@ impl PasswordsWindow {
         if !missing.is_empty() {
             outcomes.push(Outcome::FetchIcons(missing));
         }
+        if self.images.len() != before {
+            self.touch();
+        }
     }
 
     /// Capture aids: "first" / "row:N" select an item, "card" the first card, "edit" and
     /// "new" open the editor, "reveal" shows the password, "security" / "cards" pick a
     /// category, "search:TEXT" types into the search field, "unlock" answers the lock screen
     /// with the test password, "sidebar" toggles the sidebar.
-    pub fn capture_step(&mut self, step: &str, host: Host<'_>) -> Vec<Outcome> {
+    pub fn capture_step(
+        &mut self,
+        step: &str,
+        passwords: &mut Passwords,
+        old_ui: &mut axion_ui::Ui,
+        config: &mut Config,
+    ) -> Vec<Outcome> {
         let mut outcomes = Vec::new();
         let state = &mut self.state;
-        let config = &mut *host.config;
         let policy = Policy {
             weak_length: config.passwords.weak_length as usize,
             strong_length: config.passwords.strong_length as usize,
@@ -652,13 +616,13 @@ impl PasswordsWindow {
                 *state.password = crate::passwords::TEST_PASSWORD.to_owned();
                 Some(Msg::Unlock)
             }
-            "first" => pick(state, host.passwords, 0).map(Msg::Select),
+            "first" => pick(state, passwords, 0).map(Msg::Select),
             row if row.starts_with("row:") => {
                 let n = row["row:".len()..].parse().unwrap_or(0);
-                pick(state, host.passwords, n).map(Msg::Select)
+                pick(state, passwords, n).map(Msg::Select)
             }
             "card" => {
-                let card = host.passwords.vault().and_then(|v| {
+                let card = passwords.vault().and_then(|v| {
                     v.items().iter().find(|i| i.data.kind() == Kind::Card).map(|i| i.id.clone())
                 });
                 card.map(Msg::Select)
@@ -678,16 +642,14 @@ impl PasswordsWindow {
             _ => None,
         };
         if let Some(msg) = msg {
-            handle(state, msg, host.passwords, host.old_ui, config, &mut outcomes);
+            handle(state, msg, passwords, old_ui, config, &mut outcomes);
         }
-        if let Some(view) = &mut self.view {
-            view.invalidate();
-        }
+        self.touch();
         outcomes
     }
 }
 
-/// Applies a message of the window's widgets.
+/// Applies a message of the panel's widgets.
 fn handle(
     s: &mut State,
     msg: Msg,
@@ -825,7 +787,7 @@ fn handle(
                 None => {}
             }
         }
-        Msg::CloseWindow | Msg::MinimizeWindow | Msg::ZoomWindow => {}
+        Msg::Close => {}
     }
 }
 
@@ -996,32 +958,25 @@ impl<'a> Model<'a> {
     }
 }
 
-/// The window's frame: whether we draw the window buttons, and their colours.
-#[derive(Clone, Copy)]
-struct Frame {
-    custom_frame: bool,
-    colors: WindowButtonColors,
-}
-
 // ---------------------------------------------------------------------------------------------
 // The screen
 
-fn screen(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, config: &mut Config, frame: Frame) {
+fn screen(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, config: &mut Config) {
     let unlocked = model.vault.is_some_and(Vault::is_unlocked);
     let open = unlocked && s.verified;
     ui.row("passwords", |ui| {
         if open {
             if !s.sidebar_hidden {
-                sidebar(ui, s, model, frame);
+                sidebar(ui, s, model);
             }
-            list(ui, s, model, frame);
+            list(ui, s, model);
             ui.element("divider")
                 .width(config.controls.split.divider_width)
                 .fill_height()
                 .fill(ColorRole::Separator);
             detail(ui, s, model, config);
         } else {
-            locked(ui, s, model, frame);
+            locked(ui, s, model);
         }
     })
     .align(Align::Stretch)
@@ -1033,23 +988,18 @@ fn screen(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, config: &mut Confi
     }
 }
 
-/// The window buttons (our own frame) and the sidebar toggle.
-fn window_controls(ui: &mut Ui<Msg>, frame: Frame) {
-    if frame.custom_frame {
-        ui.window_buttons("lights")
-            .colors(frame.colors)
-            .on_close(Msg::CloseWindow)
-            .on_minimize(Msg::MinimizeWindow)
-            .on_zoom(Msg::ZoomWindow);
-    }
+/// The round glass close button, where a window's buttons would be (one level above the
+/// panel's card, so the glass sees the card under it).
+fn close_button(ui: &mut Ui<Msg>) {
+    ui.toolbar_button("close", Icon::X).glass(Level::FLOATING).tooltip(tr("Close")).on_click(Msg::Close);
 }
 
-fn sidebar(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, frame: Frame) {
+fn sidebar(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>) {
     let t = ui.theme().theme.controls.passwords.clone();
     ui.column("sidebar", |ui| {
         ui.column("card", |ui| {
             ui.row("top", |ui| {
-                window_controls(ui, frame);
+                close_button(ui);
                 ui.spacer();
                 ui.button("toggle")
                     .icon(Icon::Sidebar)
@@ -1097,13 +1047,13 @@ fn sidebar(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, frame: Frame) {
     .fill_height();
 }
 
-fn list(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, frame: Frame) {
+fn list(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>) {
     let t = ui.theme().theme.controls.passwords.clone();
     let items = model.list(s);
     ui.column("list", |ui| {
         ui.row("header", |ui| {
             if s.sidebar_hidden {
-                window_controls(ui, frame);
+                close_button(ui);
                 ui.button("toggle")
                     .icon(Icon::Sidebar)
                     .borderless()
@@ -1292,10 +1242,8 @@ fn detail(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, config: &mut Confi
             } else {
                 ui.button("edit").label(tr("Edit")).enabled(item.is_some()).on_click(Msg::Edit);
             }
-            ui.search_field("search", &mut s.query)
-                .placeholder(tr("Search"))
-                .toolbar()
-                .width(t.list_width * 0.6);
+            // A plain field: toolbar glass would lie on the panel's card at its own level.
+            ui.search_field("search", &mut s.query).placeholder(tr("Search")).width(t.list_width * 0.6);
         })
         .height(t.toolbar_height)
         .padding_x(t.header_padding)
@@ -1602,11 +1550,11 @@ fn alerts(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>) {
 }
 
 /// The lock screen: unlock (or set up) before anything shows.
-fn locked(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, frame: Frame) {
+fn locked(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>) {
     let t = ui.theme().theme.controls.passwords.clone();
     let set_up = model.vault.is_some_and(Vault::is_set_up);
     ui.column("locked", |ui| {
-        ui.row("top", |ui| window_controls(ui, frame)).height(t.toolbar_height).padding_x(t.header_padding);
+        ui.row("top", close_button).height(t.toolbar_height).padding_x(t.header_padding);
         ui.column("card", |ui| {
             glyph(ui, Icon::Lock, t.unlock_icon, ColorRole::SecondaryLabel);
             let Some(_) = model.vault else {
@@ -1705,12 +1653,15 @@ mod tests {
 
         fn build(&mut self) {
             self.time += 0.1;
-            let info = FrameInfo { viewport: [1040.0, 680.0], scale: 1.0, time: self.time };
+            let info = FrameInfo { viewport: [1280.0, 800.0], scale: 1.0, time: self.time };
             let images = HashMap::new();
             let model = Model::new(&self.passwords, Policy::default(), &images);
-            let frame = Frame { custom_frame: true, colors: WindowButtonColors::default() };
             let (state, config) = (&mut self.state, &mut self.config);
-            self.ui.frame(info, |ui| screen(ui, state, &model, config, frame));
+            let tokens = config.controls.settings.clone();
+            let frame = crate::settings::panel_frame(&tokens, glam::Vec2::new(1280.0, 800.0));
+            self.ui.frame(info, |ui| {
+                ui.modal_panel(PANEL, &mut true, frame, tokens.radius, |ui| screen(ui, state, &model, config))
+            });
             let messages: Vec<Msg> = self.ui.drain_messages().collect();
             let mut outcomes = Vec::new();
             for msg in messages {

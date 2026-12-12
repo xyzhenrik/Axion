@@ -66,7 +66,8 @@ pub struct NavEntry {
     pub title: String,
 }
 
-/// One cookie, as it moves with a tab handed to another window.
+/// One cookie, as it moves with a tab handed to another window (or between the windows of an
+/// account). Name, domain and path identify it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CookieData {
     pub name: String,
@@ -351,6 +352,8 @@ pub enum EngineEvent {
     },
     /// A download started, progressed or finished.
     DownloadUpdated(DownloadInfo),
+    /// Every cookie of the account's profile, answering [`Engine::request_profile_cookies`].
+    ProfileCookies(Vec<CookieData>),
     /// The sites (hosts) that store cookies, with their counts — the answer to
     /// [`Engine::request_site_data`].
     SiteData(Vec<(String, usize)>),
@@ -487,6 +490,14 @@ pub trait Engine {
     /// Adds cookies to the account's profile, or to the private one (a tab handed over from
     /// another window brings its logins).
     fn set_cookies(&mut self, private: bool, cookies: &[CookieData]);
+    /// Removes cookies from the account's profile or the private one. Chromium removes by
+    /// address and name: every cookie of that name a page at the cookie's domain and path would
+    /// get goes (a parent domain's or a shorter path's too), so a caller sets those again.
+    fn remove_cookies(&mut self, private: bool, cookies: &[CookieData]);
+    /// Asks for every cookie of the account's profile (not the private one); they arrive as
+    /// [`EngineEvent::ProfileCookies`]. A read asked for after [`Engine::set_cookies`] or
+    /// [`Engine::remove_cookies`] sees what they did (Chromium handles them in order).
+    fn request_profile_cookies(&mut self);
 
     fn resize(&mut self, view: ViewId, size: ViewSize);
     /// Hidden views stop rendering and get throttled (background tabs).

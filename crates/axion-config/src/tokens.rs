@@ -266,24 +266,34 @@ tokens! {
 }
 
 tokens! {
-    /// The hover effect of every button-like control and row: a soft light under the pointer
-    /// that follows it while it moves over the control. On glass the glass itself lights up
-    /// around the pointer; elsewhere (and in Flat mode) a radial highlight in the label colour,
-    /// clipped to the control's shape. Pressing changes nothing: the shine stays as it is.
+    /// The hover effect of GLASS controls: a soft light under the pointer that follows it while
+    /// it moves over the glass (the glass lights up around the pointer). Flat controls (and
+    /// everything in Flat mode) use `controls.hover_fill` instead. Pressing changes nothing.
     HoverShine {
         /// Lightness lift of glass at the pointer.
         opacity: f32 = 0.25,
         /// Reach of the glass shine as a multiple of the lit shape's shorter half side.
         reach: f32 = 1.6,
-        /// Opacity of the flat highlight (label colour) at the pointer.
-        flat_opacity: f32 = 0.12,
-        /// Radius of the flat highlight as a multiple of the control's shorter half side.
-        flat_reach: f32 = 1.2,
         /// Fading in when the pointer enters, out when it leaves (s).
         fade_in: f32 = 0.12,
         fade_out: f32 = 0.25,
         /// The light trails the pointer by about this long (s; 0 = sticks to it).
         follow: f32 = 0.08,
+    }
+}
+
+tokens! {
+    /// The ordinary hover of flat controls (sidebar and list rows, flat tabs, push buttons,
+    /// settings rows, cards) and of everything in Flat mode: a soft fill in the label colour,
+    /// in the control's own shape. Pressing changes nothing.
+    HoverFill {
+        /// Opacity of the fill (label colour) in the light scheme.
+        opacity_light: f32 = 0.07,
+        /// Opacity of the fill (label colour) in the dark scheme.
+        opacity_dark: f32 = 0.10,
+        /// Fading in when the pointer enters, out when it leaves (s).
+        fade_in: f32 = 0.08,
+        fade_out: f32 = 0.15,
     }
 }
 
@@ -1049,14 +1059,21 @@ tokens! {
 }
 
 tokens! {
-    /// The Settings window (spec §5.1: System Settings): its size, sidebar, toolbar and pane
-    /// header.
+    /// Settings (spec §5.1: System Settings), a large panel centred in the browser window: its
+    /// size, sidebar, toolbar and pane header.
     SettingsWindow {
-        /// The window's size when it opens, and the smallest it can be made.
-        width: f32 = 860.0,
-        height: f32 = 640.0,
+        /// The panel's largest size, and the smallest it shrinks to before the window's own
+        /// size limits it (pt).
+        width: f32 = 1000.0,
+        height: f32 = 700.0,
         min_width: f32 = 640.0,
         min_height: f32 = 420.0,
+        /// Its size as shares of the window's (within the sizes above).
+        width_share: f32 = 0.74,
+        height_share: f32 = 0.86,
+        /// The least room between the panel and the window's edges, and its corner radius.
+        margin: f32 = 12.0,
+        radius: f32 = 26.0,
         sidebar_width: f32 = 232.0,
         /// The row of the window buttons and the pane's title bar.
         toolbar_height: f32 = 52.0,
@@ -1099,10 +1116,11 @@ tokens! {
 }
 
 tokens! {
-    /// The Passwords window (Apple's Passwords app): a rounded sidebar column of category tiles,
+    /// The Passwords panel (Apple's Passwords app): a rounded sidebar column of category tiles,
     /// the list of items and the details of the selected one.
     PasswordsWindow {
-        /// The window's size when it opens, and the smallest it can be made.
+        /// The panel's largest and smallest size (pt); its share of the window, its margin and
+        /// corner radius are Settings' (`controls.settings`).
         width: f32 = 1040.0,
         height: f32 = 680.0,
         min_width: f32 = 760.0,
@@ -1168,6 +1186,7 @@ tokens! {
         sizes: Sizes = Sizes::default(),
         buttons: Buttons = Buttons::default(),
         hover_shine: HoverShine = HoverShine::default(),
+        hover_fill: HoverFill = HoverFill::default(),
         toolbar: Toolbar = Toolbar::default(),
         text_field: TextField = TextField::default(),
         focus_ring: FocusRing = FocusRing::default(),

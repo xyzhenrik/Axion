@@ -1424,7 +1424,6 @@
 "Search History" = "Verlauf durchsuchen"
 
 # crates/axion-app/src/settings.rs
-"Axion Settings" = "Axion-Einstellungen"
 
 # crates/axion-app/src/settings/about.rs
 "Version, updates and release notes." = "Version, Updates und Versionshinweise."
@@ -1879,7 +1878,6 @@
 "Without dictionaries of their own, the preferred languages' are used." = "Ohne eigene Wörterbücher werden die der bevorzugten Sprachen verwendet."
 "Words Added to the Dictionary" = "Zum Wörterbuch hinzugefügte Wörter"
 # crates/axion-app/src/passwords_window.rs
-"Axion Passwords" = "Axion Passwörter"
 "Checked on this device; passwords are never sent anywhere." = "Auf diesem Gerät geprüft; Passwörter werden nie irgendwohin gesendet."
 "Commonly Used Password" = "Häufig verwendetes Passwort"
 "Date Edited" = "Bearbeitungsdatum"
