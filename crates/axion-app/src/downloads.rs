@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use axion_compositor::Icon;
 use axion_config::{ClearRange, Config, RemoveDownloads};
 use axion_engine::{ClearData, DownloadInfo, DownloadOptions, DownloadState, Engine};
 use axion_store::{Store, StoredDownload};
@@ -19,6 +18,7 @@ use zbus::zvariant::{OwnedValue, Value};
 
 use axion_i18n::{tr, tr_fmt};
 
+use crate::file_icons::FileIcon;
 use crate::history::{day_label, local_date};
 use crate::url::display_host;
 
@@ -60,52 +60,6 @@ pub enum Status {
     Cancelled,
 }
 
-/// What a file holds, by its name and type: the glyph its row shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FileKind {
-    Text,
-    Image,
-    Video,
-    Audio,
-    Archive,
-    Other,
-}
-
-impl FileKind {
-    pub fn of(name: &str, mime: &str) -> Self {
-        let ext =
-            Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
-        let by_mime = |prefix: &str| mime.starts_with(prefix);
-        match ext.as_str() {
-            "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "bmp" | "heic" | "svg" | "tif" | "tiff"
-            | "ico" => Self::Image,
-            "mp4" | "webm" | "mkv" | "mov" | "m4v" | "avi" => Self::Video,
-            "mp3" | "m4a" | "ogg" | "opus" | "flac" | "wav" | "aac" => Self::Audio,
-            "zip" | "gz" | "tgz" | "xz" | "bz2" | "zst" | "7z" | "rar" | "tar" | "deb" | "rpm" | "iso"
-            | "dmg" | "crx" | "xpi" => Self::Archive,
-            "pdf" | "txt" | "md" | "doc" | "docx" | "odt" | "rtf" | "csv" | "epub" | "html" | "json" => {
-                Self::Text
-            }
-            _ if by_mime("image/") => Self::Image,
-            _ if by_mime("video/") => Self::Video,
-            _ if by_mime("audio/") => Self::Audio,
-            _ if by_mime("text/") || mime == "application/pdf" => Self::Text,
-            _ => Self::Other,
-        }
-    }
-
-    pub fn icon(self) -> Icon {
-        match self {
-            Self::Text => Icon::FileText,
-            Self::Image => Icon::FileImage,
-            Self::Video => Icon::FileVideo,
-            Self::Audio => Icon::FileAudio,
-            Self::Archive => Icon::FileArchive,
-            Self::Other => Icon::File,
-        }
-    }
-}
-
 /// One download as the popover and the Downloads sheet list it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
@@ -116,7 +70,8 @@ pub struct Entry {
     pub host: String,
     /// Where it is (or goes); empty until decided.
     pub path: PathBuf,
-    pub kind: FileKind,
+    /// The file-type icon its row shows.
+    pub kind: FileIcon,
     pub status: Status,
     /// The status line: "7.9 of 40.0 MB - 2 s left", "Done, 12.3 MB", "Failed".
     pub detail: String,
@@ -304,7 +259,7 @@ impl Downloads {
                 url: d.url.clone(),
                 host: display_host(&d.url),
                 path: d.path.clone(),
-                kind: FileKind::of(&d.file_name, &d.mime_type),
+                kind: FileIcon::of(&d.file_name, &d.mime_type),
                 status: if d.state == DownloadState::Paused { Status::Paused } else { Status::Running },
                 detail: running_detail(d),
                 progress: (d.total_bytes > 0).then(|| d.received_bytes as f32 / d.total_bytes as f32),
@@ -328,7 +283,7 @@ impl Downloads {
             entries.push(Entry {
                 id: EntryId::Stored(d.id),
                 host: display_host(&d.url),
-                kind: FileKind::of(&d.file_name, &d.mime_type),
+                kind: FileIcon::of(&d.file_name, &d.mime_type),
                 name: d.file_name,
                 url: d.url,
                 path,
@@ -1100,7 +1055,7 @@ mod tests {
         assert!(entries[0].day.is_some() && entries[1].day.is_none() && entries[2].day.is_some());
         assert_eq!(entries[0].status, Status::Missing);
         assert_eq!(entries[0].detail, "Moved or deleted");
-        assert_eq!(entries[0].kind, FileKind::Archive);
+        assert_eq!(entries[0].kind, FileIcon::ArchiveZip);
         // At most `limit`.
         assert_eq!(downloads.entries(Some(&store), &Config::default(), now, 2).len(), 2);
     }
@@ -1128,7 +1083,7 @@ mod tests {
         let entries = downloads.entries(Some(&store), &config, 1_000, 6);
         assert_eq!(entries[0].id, EntryId::Running(7));
         assert_eq!(entries[0].status, Status::Running);
-        assert_eq!(entries[0].kind, FileKind::Video);
+        assert_eq!(entries[0].kind, FileIcon::Video);
         assert_eq!(entries[0].progress, Some(0.25));
         assert_eq!(entries[0].detail, "25.0 of 100.0 MB - 15 s left");
         downloads.update(info(7, DownloadState::Paused), Some(&store), &config, 1_000, false);
@@ -1143,16 +1098,6 @@ mod tests {
         assert_eq!(time_left(59), "59 s left");
         assert_eq!(time_left(61), "2 min left");
         assert_eq!(time_left(3601), "2 h left");
-    }
-
-    #[test]
-    fn file_kinds() {
-        assert_eq!(FileKind::of("a.PDF", ""), FileKind::Text);
-        assert_eq!(FileKind::of("photo.jpeg", ""), FileKind::Image);
-        assert_eq!(FileKind::of("download", "image/png"), FileKind::Image);
-        assert_eq!(FileKind::of("song.flac", ""), FileKind::Audio);
-        assert_eq!(FileKind::of("src.tar.gz", ""), FileKind::Archive);
-        assert_eq!(FileKind::of("setup.bin", "application/octet-stream"), FileKind::Other);
     }
 
     #[test]

@@ -144,14 +144,18 @@ pub fn render(spec: &Spec, fonts: &mut FontSystem) -> Image {
 }
 
 /// The capsule's height, its file glyph and its widest.
-const FILE_HEIGHT: f32 = 32.0;
+const FILE_HEIGHT: f32 = 36.0;
 const FILE_GLYPH: (f32, f32) = (13.0, 16.0);
 const FILE_FOLD: f32 = 4.0;
+/// The coloured file icon's side.
+const FILE_ICON: f32 = 24.0;
 const FILE_MAX_WIDTH: f32 = 260.0;
 
 /// What a dragged file's capsule shows.
 pub struct FileSpec<'a> {
     pub name: &'a str,
+    /// The file type's coloured icon (a plain sheet of paper without one).
+    pub icon: Option<&'a RgbaImage>,
     /// Buffer scale: painted at this many pixels per logical px.
     pub scale: u32,
     /// 0 (invisible) to 1 (solid).
@@ -166,7 +170,8 @@ pub fn render_file(spec: &FileSpec, fonts: &mut FontSystem) -> Image {
     let (ground, ink, dim, edge) = palette(spec.dark);
     let height = (FILE_HEIGHT * s).round() as u32;
     let pad = STRIP_PADDING * s;
-    let text_x = pad + (FILE_GLYPH.0 + GAP) * s;
+    let glyph_width = if spec.icon.is_some() { FILE_ICON } else { FILE_GLYPH.0 };
+    let text_x = pad + (glyph_width + GAP) * s;
     let size = STRIP_TEXT * s;
     // The capsule is as wide as the name, up to a limit.
     let room = FILE_MAX_WIDTH * s - text_x - pad;
@@ -177,16 +182,23 @@ pub fn render_file(spec: &FileSpec, fonts: &mut FontSystem) -> Image {
         RgbaImage::from_fn(width, height, |_, _| image::Rgba([ground[0], ground[1], ground[2], 255]));
 
     let (gw, gh) = ((FILE_GLYPH.0 * s) as i32, (FILE_GLYPH.1 * s) as i32);
-    let (gx, gy) = (pad as i32, (height as i32 - gh) / 2);
-    let fold = (FILE_FOLD * s) as i32;
-    for y in 0..gh {
-        for x in 0..gw {
-            // The folded corner at the top right is cut off, its flap a shade darker.
-            if x - (gw - fold) > y {
-                continue;
+    if let Some(icon) = spec.icon {
+        let side = (FILE_ICON * s).round() as u32;
+        let icon = fit(icon, side);
+        let (ix, iy) = (pad as i64, (height as i64 - side as i64) / 2);
+        image::imageops::overlay(&mut card, &icon, ix, iy);
+    } else {
+        let (gx, gy) = (pad as i32, (height as i32 - gh) / 2);
+        let fold = (FILE_FOLD * s) as i32;
+        for y in 0..gh {
+            for x in 0..gw {
+                // The folded corner at the top right is cut off, its flap a shade darker.
+                if x - (gw - fold) > y {
+                    continue;
+                }
+                let flap = x >= gw - fold && y < fold;
+                blend(&mut card, gx + x, gy + y, dim, if flap { 1.0 } else { 0.55 });
             }
-            let flap = x >= gw - fold && y < fold;
-            blend(&mut card, gx + x, gy + y, dim, if flap { 1.0 } else { 0.55 });
         }
     }
 
@@ -383,7 +395,14 @@ mod tests {
 
     #[test]
     fn a_file_is_a_capsule_as_wide_as_its_name() {
-        let spec = |name| FileSpec { name, scale: 2, opacity: 1.0, dark: true, font_family: "sans-serif" };
+        let spec = |name| FileSpec {
+            name,
+            icon: None,
+            scale: 2,
+            opacity: 1.0,
+            dark: true,
+            font_family: "sans-serif",
+        };
         let mut fonts = FontSystem::new();
         let short = render_file(&spec("a.pdf"), &mut fonts);
         let long = render_file(&spec("a very long file name that goes on and on and on.tar.zst"), &mut fonts);

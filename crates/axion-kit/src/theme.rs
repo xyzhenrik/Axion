@@ -281,6 +281,7 @@ pub fn motion_table(motion: &Motion, reduce_motion: bool) -> MotionTable {
             "sheet" => spring(motion.sheet),
             "overview" => spring(motion.overview),
             "layout" => spring(motion.layout),
+            "reorder" => spring(motion.reorder),
             "tooltip_fade" => fade(motion.tooltip.fade),
             "bounce_click" => spring(motion.bounce_click),
             _ => return None,
