@@ -204,11 +204,6 @@ pub enum Variant {
     /// with a thin specular rim along its top and bottom (`lens_rim`) and a dark hairline
     /// (`lens_edge`, `lens_edge_width`).
     Lens,
-    /// A flat panel's progressive blur (Settings' header): no material, rim, refraction, edge
-    /// line or shadow. The backdrop is blurred, fading to the sharp one from the shape's top
-    /// (full blur) to its bottom edge (none). The shape's corner radius applies to its right
-    /// corners only; the left ones are square, so it lies flush against what is beside it.
-    Frost,
 }
 
 /// Tinted glass (prominent buttons): a colour that follows the backdrop's brightness, never a

@@ -157,10 +157,6 @@ fn keep_contrast(lab_in: vec3f, face: f32) -> vec3f {
 // 0 from the end of the edge band inward.
 fn material(lab_in: vec3f, crisp: f32, size: f32, tint: vec4f, clear: f32, face: f32) -> vec3f {
     var lab = lab_in;
-    if clear > 1.5 {
-        // Frost: the plain blurred backdrop.
-        return lab;
-    }
     if clear < 0.5 {
         // Regular: colour passes through. Lightness mixes toward the face's neutral floor (the
         // tint), chroma is the backdrop's own scaled by the colour transmission, so the hue is
@@ -346,9 +342,6 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
         let local = clamp((p - globals.frame.zw) * globals.blur.x, vec2f(0.5), globals.valid.zw - vec2f(0.5));
         var rgb = textureSampleLevel(interior, samp, local / globals.tex.zw, 0.0).rgb;
         var lensing = clamp(shapes[u32(deep)].corner.w, 0.0, 1.0);
-        if shapes[u32(deep)].misc.x > 1.5 {
-            lensing *= frost_ramp(p, shapes[u32(deep)]);
-        }
         if lensing < 1.0 {
             rgb = mix(sharp_at(p), rgb, lensing);
         }
@@ -381,14 +374,6 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
     }
     if f.lens > 0.5 {
         return lens_pixel(p, f, d, n, contour, lensing, cov, edge_a);
-    }
-    if f.clear > 1.5 {
-        // Frost: the blurred backdrop fading to the sharp one toward the bottom; no edge, rim
-        // or refraction.
-        let t = clamp((p.y - (f.center.y - f.halves.y)) / max(2.0 * f.halves.y, 1.0), 0.0, 1.0);
-        let k = lensing * (1.0 - smoothstep(0.4, 1.0, t));
-        let rgb = mix(sharp_at(p), clamp(oklab_to_linear(frost_at(p)), vec3f(0.0), vec3f(1.0)), k);
-        return vec4f(rgb * cov, cov);
     }
 
     // Refraction: the edge band bends the backdrop beyond the edge into the rim (spec §1.2: the
