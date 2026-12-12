@@ -1474,6 +1474,7 @@ impl Chrome {
         side.display = if reveal > 0.0 { Display::Flex } else { Display::None };
         ui.set_style(self.sidebar, side);
         self.sync_sidebar_background(ui, config);
+        self.sync_bar_backgrounds(ui, config);
         if let Some(w) = ui.widget_mut(self.sidebar) {
             // A docked sidebar is a full-height panel (square), a floating one a card.
             w.radius = if self.docked { 0.0 } else { l.sidebar_corner_radius };
@@ -1765,6 +1766,18 @@ impl Chrome {
         let colors = if ui.theme().dark { &config.theme.dark } else { &config.theme.light };
         let background = Background::Fill(Paint::Fixed(colors.sidebar_background), 1.0);
         if let Some(w) = ui.widget_mut(self.sidebar)
+            && w.background != background
+        {
+            w.background = background;
+        }
+    }
+
+    /// The toolbar surface's colour (`theme.*.toolbar_background`) in the scheme the chrome is
+    /// drawn in (the tab bar shades its row on it, `controls.tab_bar.bar_fill_*`). Cheap.
+    pub fn sync_bar_backgrounds(&self, ui: &mut Ui, config: &Config) {
+        let colors = if ui.theme().dark { &config.theme.dark } else { &config.theme.light };
+        let background = Background::Fill(Paint::Fixed(colors.toolbar_background), 1.0);
+        if let Some(w) = ui.widget_mut(self.toolbar_band)
             && w.background != background
         {
             w.background = background;

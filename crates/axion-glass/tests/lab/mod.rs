@@ -193,6 +193,11 @@ pub enum Backdrop {
     Busy,
     /// A near-black page with a bright red/black logo and white text (the popover bug report).
     DarkLogo,
+    /// Safari's light-grey chrome (#E9E9EB, the toolbar measured in a Safari 27 light
+    /// screenshot) over a white page with a red band.
+    GreyChrome,
+    /// The start page's red wallpaper: a deep red to orange diagonal with soft light blobs.
+    RedWallpaper,
     /// Black and white vertical stripes over a colour ramp, with a grid of thin lines: shows
     /// minification and edge refraction of the thumb lens plainly.
     Stripes,
@@ -292,6 +297,17 @@ fn dark_logo(x: f32, y: f32) -> [f32; 3] {
     c
 }
 
+/// The red start-page wallpaper (pt).
+fn red_wallpaper(x: f32, y: f32) -> [f32; 3] {
+    let t = ((x / W_PT) * 0.6 + (y / H_PT) * 0.4).clamp(0.0, 1.0);
+    let mut c = mix3(hex(0xB3121B), hex(0xF0402A), smooth(0.0, 0.7, t));
+    c = mix3(c, hex(0xFF8A3D), smooth(0.6, 1.0, t));
+    let blob = 1.0 - smooth(20.0, 120.0, (x - 0.3 * W_PT).hypot(y - 0.35 * H_PT));
+    let blob2 = 1.0 - smooth(10.0, 90.0, (x - 0.8 * W_PT).hypot(y - 0.8 * H_PT));
+    c = mix3(c, hex(0xFF6B5A), 0.5 * blob);
+    mix3(c, hex(0x7A0A12), 0.5 * blob2)
+}
+
 fn stripes(x: f32, y: f32) -> [f32; 3] {
     let ramp = mix3(hex(0xFF383C), hex(0x0088FF), smooth(0.0, W_PT, x));
     let band = ((x / 6.0).floor() as i32).rem_euclid(2) == 0;
@@ -353,6 +369,16 @@ impl Backdrop {
                     Self::Orange => ORANGE.map(|v| f32::from(v) / 255.0),
                     Self::Busy => busy(x, y),
                     Self::DarkLogo => dark_logo(x, y),
+                    Self::GreyChrome => {
+                        if y < TOOLBAR_PT {
+                            hex(0xE9E9EB)
+                        } else if (TOOLBAR_PT + 120.0..TOOLBAR_PT + 160.0).contains(&y) {
+                            hex(0xE3262D)
+                        } else {
+                            hex(0xFFFFFF)
+                        }
+                    }
+                    Self::RedWallpaper => red_wallpaper(x, y),
                     Self::Stripes => stripes(x, y),
                 };
                 out.extend(c.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8));
@@ -754,6 +780,35 @@ pub fn cases() -> Vec<Case> {
             let len = 60.0 + 70.0 * hash(i as f32, 7.0);
             c.ink(p, Glyph::Row([168.0, 84.0 + 24.0 * i as f32], len));
         }
+        all.push(c);
+    }
+    // Light mode over white, Safari's grey chrome, a photo and the red start-page wallpaper
+    // (plus dark over the wallpaper): toolbar capsules, a popover with its arrow and a menu,
+    // to compare the light material and its rim (one piece, no band around it).
+    for (name, bd, ap) in [
+        ("light-white", Backdrop::PageLight, Appearance::Light),
+        ("light-grey", Backdrop::GreyChrome, Appearance::Light),
+        ("light-photo", Backdrop::Photo, Appearance::Light),
+        ("light-red-wallpaper", Backdrop::RedWallpaper, Appearance::Light),
+        ("dark-red-wallpaper", Backdrop::RedWallpaper, Appearance::Dark),
+    ] {
+        let mut c = Case::new(name, bd, ap);
+        toolbar(&mut c, 8.0);
+        let p = c.scene.container(GlassContainer::new(130, 0.0));
+        let arrow = Arrow {
+            x: 426.0 * SCALE,
+            edge: ArrowEdge::Top,
+            width: 20.0 * SCALE,
+            height: 10.0 * SCALE,
+            tip_radius: 2.5 * SCALE,
+            base_radius: 4.0 * SCALE,
+        };
+        c.scene.add(GlassShape::rounded(pt(300.0, 62.0, 170.0, 130.0), 12.0 * SCALE, p).arrow(arrow));
+        for i in 0..4 {
+            let len = 50.0 + 60.0 * hash(i as f32, 7.0);
+            c.ink(p, Glyph::Row([316.0, 84.0 + 24.0 * i as f32], len));
+        }
+        menu(&mut c, pt(40.0, 70.0, 200.0, 180.0), 1.0);
         all.push(c);
     }
     {

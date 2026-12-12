@@ -385,6 +385,14 @@ impl<'u, M, W: Widget<M>> Builder<'u, M, W> {
         self
     }
 
+    /// No glass shine on hover (address and search fields, long pills): the glass keeps its
+    /// plain rim. Glass wider than `controls.hover_shine.max_width` never shines anyway; in
+    /// Flat mode the ordinary hover fill stays.
+    pub fn no_shine(self) -> Self {
+        self.ui.node_mut(self.node).no_shine = true;
+        self
+    }
+
     /// Bounces (`motion.bounce_click`) when clicked: glass controls.
     pub fn bounce(self) -> Self {
         self.ui.node_mut(self.node).bounce = true;
