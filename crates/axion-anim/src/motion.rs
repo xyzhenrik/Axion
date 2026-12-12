@@ -85,6 +85,8 @@ tokens! {
     Overview = "overview", Motion::spring(0.45, 0.05);
     /// Generic layout changes.
     Layout = "layout", Motion::spring(0.5, 0.0);
+    /// Items making room for a dragged one and settling after the drop (tabs).
+    Reorder = "reorder", Motion::spring(0.28, 0.0);
     TooltipFade = "tooltip_fade", Motion::linear(0.12);
     /// The click bounce of glass controls (see [`MotionTable::bounce_scale`]).
     BounceClick = "bounce_click", Motion::spring(0.30, 0.35);

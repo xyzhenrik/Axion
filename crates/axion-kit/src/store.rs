@@ -97,6 +97,11 @@ impl WidgetState {
         self.hover.value()
     }
 
+    /// Whether it is still sliding to its place in an `animate_layout` container.
+    pub fn is_sliding(&self) -> bool {
+        self.rect_anim_on && self.rect_anim.is_animating()
+    }
+
     /// Whether the pointer is over the widget now (the target of [`Self::hover`]).
     pub fn is_hovered(&self) -> bool {
         self.hover.target() > 0.5

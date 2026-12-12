@@ -270,8 +270,8 @@ impl State {
     pub(crate) fn new(chrome: &Chrome, ui: &axion_ui::Ui, config: &Config, history: (bool, bool)) -> Self {
         let bar = chrome.kit_bar();
         let layout = &config.layout;
-        // A floating sidebar lies over the toolbar's left end.
-        let slot = chrome.kit_slot(ui, KitSlot::Toolbar).filter(|_| !bar.sidebar_floating);
+        // A floating sidebar lies over the toolbar's left end: the slot starts at its right edge.
+        let slot = chrome.kit_slot(ui, KitSlot::Toolbar);
         let first_left = layout.traffic_light_center_x - layout.traffic_light_size / 2.0;
         Self {
             slot,
