@@ -45,6 +45,8 @@ use crate::ui::Ui;
 #[derive(Debug, Default)]
 pub struct GlassGroup {
     dividers: bool,
+    /// The capsule's height instead of the toolbar's (`.diameter(..)`).
+    height: Option<f32>,
 }
 
 /// A toolbar button: a cell of a [`GlassGroup`], or alone its own glass (see the module docs).
@@ -102,6 +104,15 @@ impl<M> Builder<'_, M, GlassGroup> {
         self.widget_mut().dividers = true;
         self
     }
+
+    /// A smaller (or larger) capsule `diameter` pt tall; give its buttons the same
+    /// `.diameter(..)` (a panel's back/forward pill beside its round close button).
+    pub fn diameter(mut self, diameter: f32) -> Self {
+        let node = self.node();
+        self.ui().style_mut(node).size.height = Dimension::length(diameter);
+        self.widget_mut().height = Some(diameter);
+        self
+    }
 }
 
 impl<M> Builder<'_, M, ToolbarButton> {
@@ -154,7 +165,8 @@ impl<M> Widget<M> for GlassGroup {
         }
         let t = &ui.theme().theme.controls.toolbar;
         let (width, inset) = (t.divider_width, t.divider_inset);
-        let height = (ui.theme().layout.capsule_height - 2.0 * inset).max(0.0);
+        let capsule = self.height.unwrap_or(ui.theme().layout.capsule_height);
+        let height = (capsule - 2.0 * inset).max(0.0);
         // A divider sits on the left edge of every cell but the first.
         let mut prev = NIL;
         let mut cell = ui.arena.node(node.0).first_child;
@@ -214,10 +226,19 @@ impl<M> Widget<M> for ToolbarButton {
         let state = interaction(ui, node);
         let prominent = self.prominent && group.is_none();
         match group {
-            Some(group) => {
-                // A cell: the group's glass lights up around the pointer (and bounces).
+            Some(group) if ui.node(group).no_shine => {
+                // A button inside a field: it swells itself (the field never does) and the
+                // field's glass lights up around it only while it is pressed.
                 shine(ui, node, Shine::Container);
-                if response.clicked() {
+                ui.node_mut(node).bounce = true;
+                if response.press_began() {
+                    bounce(ui, node);
+                }
+            }
+            Some(group) => {
+                // A cell: the group's glass lights up around the pointer (and swells).
+                shine(ui, node, Shine::Container);
+                if response.press_began() {
                     bounce(ui, group);
                 }
             }
@@ -230,7 +251,7 @@ impl<M> Widget<M> for ToolbarButton {
                 } else {
                     shine(ui, node, Shine::Own);
                 }
-                if response.clicked() {
+                if response.press_began() {
                     bounce(ui, node);
                 }
             }
@@ -348,7 +369,7 @@ mod tests {
     }
 
     #[test]
-    fn hover_lights_the_group_glass_at_the_pointer_and_press_adds_nothing() {
+    fn hover_lights_the_group_glass_at_the_pointer_and_a_press_pulses_and_swells() {
         let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
         ui.frame(info(0.0), toolbar);
         let (cell, h) = (ui.theme().layout.toolbar_cell_width, ui.theme().layout.capsule_height);
@@ -373,16 +394,20 @@ mod tests {
 
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
         ui.frame(info(2.1), toolbar);
-        ui.frame(info(2.3), toolbar);
+        ui.frame(info(2.16), toolbar);
         let pressed = ui.draw_list().layer(Level::CHROME).glass.shapes[0];
-        assert_eq!(pressed.press, Some(shine), "pressing keeps the shine as it is");
-        assert_eq!(fills(&ui), rests, "no press wash");
+        let pulse = pressed.press.expect("still lit");
+        assert!(pulse.strength > shine.strength, "a held button's shine pulses: {pulse:?}");
+        assert!(pressed.rect.w > 2.0 * cell, "the group swells: {:?}", pressed.rect);
+        // (Its divider swells with it; no fill is added.)
+        assert_eq!(fills(&ui).len(), rests.len(), "no press wash");
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
         ui.frame(info(2.35), toolbar);
         assert_eq!(ui.drain_messages().collect::<Vec<_>>(), [Msg::Back]);
-        ui.frame(info(2.4), toolbar);
-        let w = ui.draw_list().layer(Level::CHROME).glass.shapes[0].rect.w;
-        assert_eq!(w, 2.0 * cell, "no click bounce by default");
+        ui.frame(info(4.0), toolbar);
+        let settled = ui.draw_list().layer(Level::CHROME).glass.shapes[0];
+        assert_eq!(settled.rect.w, 2.0 * cell, "settles back");
+        assert_eq!(settled.press.map(|p| p.strength), Some(1.0), "back to the hover shine");
 
         // Leaving fades it out.
         ui.push_input(InputEvent::PointerMoved([500.0, 150.0]));

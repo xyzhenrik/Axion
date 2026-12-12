@@ -197,7 +197,7 @@ impl<M> Widget<M> for MediaButton {
         style.justify_content = JustifyContent::CENTER;
         let state = interaction(ui, node);
         glass_feedback(ui, node, state);
-        if response.clicked() {
+        if response.press_began() {
             bounce(ui, node);
         }
         // The turn after a click: the node's own value counts the turns, its fraction is how far

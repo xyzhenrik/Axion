@@ -34,7 +34,6 @@
 "Downloads" = "Downloads"
 "Find on Page" = "Localizar na página"
 "Getting the extension…" = "Obtendo a extensão…"
-"Installed {name}. Relaunch to use it." = "{name} instalado. Reinicie para usar."
 "Later" = "Depois"
 "Lock" = "Bloquear"
 "No results for “{query}”" = "Nenhum resultado para “{query}”"
@@ -58,7 +57,6 @@
 "The current password is wrong." = "A senha atual está incorreta."
 "The picture couldn't be saved." = "Não foi possível salvar a imagem."
 "Update" = "Atualizar"
-"Updated {names}. Relaunch to use the new version." = "{names} atualizado. Reinicie para usar a nova versão."
 "Use Anyway" = "Usar mesmo assim"
 "Use shared GPU memory on AMD graphics?" = "Usar memória de GPU compartilhada em placas AMD?"
 "Zoom" = "Zoom"
@@ -1314,12 +1312,7 @@
 "Utility process" = ""
 
 # crates/axion-app/src/browser/notices.rs
-"Clearing browsing data" = ""
 "Download complete" = ""
-"Removing website data" = ""
-"Tab closed" = ""
-"You have {seconds} seconds to undo this." = ""
-"{count} tabs closed" = ""
 
 # crates/axion-app/src/browser/screens/popovers/page_info.rs
 "Site Settings…" = ""

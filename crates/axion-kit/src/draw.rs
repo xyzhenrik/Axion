@@ -646,7 +646,9 @@ impl Emitter<'_> {
         let focus_amount = state.focus.value();
         let (shine_amount, shine_at) = state.shine();
         let fill_amount = state.fill();
-        let shine = node.shine.filter(|_| shine_amount > 0.0);
+        // A held button's shine pulses brighter (`controls.buttons.click_shine`).
+        let pulse = self.theme.theme.controls.buttons.click_shine.max(0.0) * state.press().clamp(0.0, 1.0);
+        let shine = node.shine.filter(|_| shine_amount > 0.0 || pulse > 0.0);
         // Only small, button-like glass shines; fields and long glass keep the plain rim.
         let shines = !node.no_shine && target.w <= self.theme.theme.controls.hover_shine.max_width;
 
@@ -760,7 +762,8 @@ impl Emitter<'_> {
                 // Hovered glass lights up around the pointer (the renderer's press glow).
                 if shine.is_some() {
                     if shines {
-                        shape = shape.press([shine_at[0] * s, shine_at[1] * s], shine_amount * shape_alpha);
+                        let strength = (shine_amount + pulse) * shape_alpha;
+                        shape = shape.press([shine_at[0] * s, shine_at[1] * s], strength);
                     }
                     shine_drawn = true;
                 }
@@ -819,8 +822,9 @@ impl Emitter<'_> {
             && let Some((l, i, lit_shines)) = ctx.lit
             && let Some(glass) = self.draw.layer_mut(l).glass.shapes.get_mut(i)
         {
-            let strength = shine_amount * shape_alpha;
-            if shines && lit_shines && glass.press.is_none_or(|p| p.strength < strength) {
+            // A field's glass never shines on hover; around a pressed button in it, it pulses.
+            let strength = if lit_shines { shine_amount + pulse } else { pulse } * shape_alpha;
+            if shines && strength > 0.0 && glass.press.is_none_or(|p| p.strength < strength) {
                 *glass = glass.press([shine_at[0] * s, shine_at[1] * s], strength);
             }
             shine_drawn = true;

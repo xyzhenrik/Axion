@@ -207,6 +207,8 @@ pub(crate) fn clear_button<M>(ui: &mut Ui<M>, field: NodeId, search: &axion_conf
         ui.node_mut(n).sense |= Sense::CLICK;
         ui.node_mut(n).corner = Corner::Circle;
         ui.node_mut(n).role = Role::Button;
+        // A button inside the field: it swells when pressed (the field does not).
+        ui.node_mut(n).bounce = true;
         let s = ui.style_mut(n);
         s.size = taffy::Size { width: Dimension::length(size), height: Dimension::length(size) };
         s.flex_shrink = 0.0;
@@ -214,6 +216,9 @@ pub(crate) fn clear_button<M>(ui: &mut Ui<M>, field: NodeId, search: &axion_conf
         s.align_items = AlignItems::CENTER;
         let key = ui.node_key(n);
         let events = ui.take_events(key);
+        if events.pressed || events.activated {
+            crate::controls::button::bounce(ui, n);
+        }
         let look = interaction(ui, n);
         if look.hovered {
             ui.set_cursor(CursorShape::Default);

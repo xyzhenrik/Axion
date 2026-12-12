@@ -500,18 +500,6 @@ impl Tabs {
         self.closed.pop().map(|(url, _)| url)
     }
 
-    /// Closed tabs as (url, title), the most recent first.
-    pub fn recently_closed(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.closed.iter().rev().map(|(u, t)| (u.as_str(), t.as_str()))
-    }
-
-    /// Forgets the closed tab with this URL (it was reopened from the tab search).
-    pub fn forget_closed(&mut self, url: &str) {
-        if let Some(i) = self.closed.iter().rposition(|(u, _)| u == url) {
-            self.closed.remove(i);
-        }
-    }
-
     /// How many closed tabs are remembered.
     pub fn set_closed_limit(&mut self, limit: usize) {
         self.closed_limit = limit.max(1);
@@ -1046,12 +1034,12 @@ mod tests {
     }
 
     #[test]
-    fn closed_tabs_keep_titles() {
-        let mut t = tabs(2);
-        t.all_mut()[1].title = "Two".into();
+    fn closed_tabs_reopen_most_recent_first() {
+        let mut t = tabs(3);
         t.remove(1);
-        assert_eq!(t.recently_closed().next(), Some(("https://t1.example", "Two")));
-        t.forget_closed("https://t1.example");
+        t.remove(1);
+        assert_eq!(t.pop_closed().as_deref(), Some("https://t2.example"));
+        assert_eq!(t.pop_closed().as_deref(), Some("https://t1.example"));
         assert!(!t.has_closed());
     }
 

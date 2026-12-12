@@ -253,8 +253,10 @@ tokens! {
         /// overshoot.
         reorder: SpringToken = SpringToken::new(0.28, 0.0),
         tooltip: TooltipTiming = TooltipTiming::default(),
-        bounce_click: SpringToken = SpringToken::new(0.30, 0.35),
-        bounce_click_scale: f32 = 1.04,
+        /// The click feedback of buttons: a quick swell when pressed that springs back.
+        bounce_click: SpringToken = SpringToken::new(0.26, 0.3),
+        /// Peak scale of the click swell (none under Reduce Motion).
+        bounce_click_scale: f32 = 1.08,
         /// The skip buttons' circular arrow turning in the skip direction when tapped.
         skip_turn: SpringToken = SpringToken::new(0.30, 0.0),
         /// Duration factor of springs under Reduce Motion.
@@ -302,8 +304,12 @@ tokens! {
         /// A hovered (or pressed) accent button gets this much lighter.
         prominent_hover_lighten: f32 = 0.06,
         disabled_opacity: f32 = 0.5,
-        /// Glass buttons and toolbar capsules bounce when clicked (`motion.bounce_click`).
-        click_bounce: bool = false,
+        /// Buttons (glass buttons, toolbar capsules, the buttons inside fields) swell briefly
+        /// when pressed (`motion.bounce_click`); never a text field itself.
+        click_bounce: bool = true,
+        /// How much brighter the glass shine gets while a button is held: the shine pulses on
+        /// a click (0 = the hover shine only). Fields light up only around their buttons.
+        click_shine: f32 = 0.8,
     }
 }
 
@@ -1044,8 +1050,9 @@ tokens! {
         regular: PictureCard = PictureCard::new(104.0, 70.0, 10.0, 3.0),
         /// Tab-layout-style cards.
         large: PictureCard = PictureCard::new(124.0, 82.0, 12.0, 3.0),
-        /// Between a card and its selection ring.
-        ring_gap: f32 = 1.0,
+        /// Between a card and its selection ring (the ring's corners stay concentric with the
+        /// card's).
+        ring_gap: f32 = 2.5,
         /// The outline of cards that are not selected.
         hairline_width: f32 = 1.0,
         card_gap: f32 = 40.0,
@@ -1222,6 +1229,19 @@ tokens! {
         header_opacity: f32 = 0.96,
         header_fade: f32 = 12.0,
         header_fade_steps: u32 = 6,
+        /// The frosted strip behind the header once the content scrolls under it: its blur
+        /// (the glass's strength, 0-1) and the pane colour over it grow from nothing at the top
+        /// to these at `header_blur_ramp` pt of scrolling, so the content never shows sharp
+        /// behind the title.
+        header_blur_max: f32 = 1.0,
+        header_veil_max: f32 = 0.9,
+        header_blur_ramp: f32 = 40.0,
+        /// The back/forward pill beside the title: its height (the close button's size).
+        nav_size: f32 = 30.0,
+        /// A search field in a section's caption beside its title (Websites).
+        header_search_width: f32 = 220.0,
+        /// Websites: the list of sites scrolls once it has more rows than this.
+        site_list_rows: u32 = 10,
         /// Search results shown at most (labelled settings and config keys).
         max_results: u32 = 40,
         /// Width of the value column of a config-only row.
@@ -1235,6 +1255,10 @@ tokens! {
         status_dot: f32 = 10.0,
         /// Account: the large avatar of the account's header, the small ones of the list.
         profile_avatar: f32 = 64.0,
+        /// Hovering the large avatar: the dark veil's opacity and the pencil's size (a share of
+        /// the avatar).
+        avatar_edit_veil: f32 = 0.45,
+        avatar_edit_glyph: f32 = 0.38,
         list_avatar: f32 = 28.0,
         /// About: the app icon beside the version.
         about_icon: f32 = 64.0,
@@ -1483,15 +1507,10 @@ pub struct Notifications {
     pub system: SystemNotifications,
     /// Say when a download finished or failed.
     pub downloads: bool,
-    /// Say when a tab was closed, with an "Undo" button.
-    pub closed_tab: bool,
-    /// How long clearing data waits so that "Undo" can still call it off (seconds); 0 clears
-    /// at once, with no "Undo". Quitting clears what is still waiting.
-    pub undo_seconds: u32,
 }
 
 impl Default for Notifications {
     fn default() -> Self {
-        Self { system: SystemNotifications::default(), downloads: true, closed_tab: true, undo_seconds: 10 }
+        Self { system: SystemNotifications::default(), downloads: true }
     }
 }

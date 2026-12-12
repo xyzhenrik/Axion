@@ -412,6 +412,9 @@ pub struct Chrome {
     kit_bar: KitBar,
     /// Flat mode: the one surface the toolbar rows lie on (and its bottom rule).
     toolbar_band: NodeId,
+    /// The bars' colour with the page's tint in it (`appearance.tint_mode = top`), instead of
+    /// `theme.*.toolbar_background`; see [`Chrome::bar_surface`].
+    bar_tint: Option<axion_config::Color>,
     now_playing: NowPlayingCard,
     mode: Mode,
     docked: bool,
@@ -872,6 +875,7 @@ impl Chrome {
             toolbar_slot,
             kit_bar: KitBar::default(),
             toolbar_band,
+            bar_tint: None,
             now_playing,
             mode: Mode::Wide,
             docked: true,
@@ -1515,17 +1519,19 @@ impl Chrome {
         band_style.size =
             Size { width: length((window.x - band_left).max(0.0)), height: length(band_height) };
         ui.set_style(self.toolbar_band, band_style);
-        // With the sidebar open, its own header holds the toggle and the window buttons.
+        // With the sidebar open, its own header holds the toggle and the window buttons (at the
+        // left; buttons at the right stay at the toolbar's right end).
         let lights = crate::window_frame::lights_wanted(config, self.is_fullscreen());
+        let right = config.window.controls_side == axion_config::ControlsSide::Right;
         self.kit_bar = KitBar {
-            lights: lights && !show_sidebar,
+            lights: lights && (right || !show_sidebar),
             sidebar_toggle: !show_sidebar,
             back: !bare,
             forward: !bare,
             bare,
             playlist_page: self.playlist_page,
             narrow: self.mode == Mode::Narrow,
-            sidebar_lights: lights && show_sidebar,
+            sidebar_lights: lights && show_sidebar && !right,
             sidebar_floating: show_sidebar && !self.docked,
         };
         ui.set_visible(self.toolbar_slot, true);
@@ -1793,11 +1799,26 @@ impl Chrome {
         }
     }
 
-    /// The toolbar surface's colour (`theme.*.toolbar_background`) in the scheme the chrome is
-    /// drawn in (the tab bar shades its row on it, `controls.tab_bar.bar_fill_*`). Cheap.
+    /// Sets the bars' tinted colour (`None`: the theme's grey). Returns whether it changed (then
+    /// call [`Chrome::sync_bar_backgrounds`]).
+    pub fn set_bar_tint(&mut self, tint: Option<axion_config::Color>) -> bool {
+        let changed = self.bar_tint != tint;
+        self.bar_tint = tint;
+        changed
+    }
+
+    /// The colour the toolbar and tab bar lie on: `theme.*.toolbar_background`, or that with the
+    /// page's tint in it. The hook for whatever draws on the bars (the tab bar's translucent
+    /// `controls.tab_bar.bar_fill_*` shades it, so the strip follows the tint by itself).
+    pub fn bar_surface(&self, config: &Config, dark: bool) -> axion_config::Color {
+        let colors = if dark { &config.theme.dark } else { &config.theme.light };
+        self.bar_tint.unwrap_or(colors.toolbar_background)
+    }
+
+    /// The toolbar surface's colour ([`Chrome::bar_surface`]) in the scheme the chrome is drawn
+    /// in (the tab bar shades its row on it, `controls.tab_bar.bar_fill_*`). Cheap.
     pub fn sync_bar_backgrounds(&self, ui: &mut Ui, config: &Config) {
-        let colors = if ui.theme().dark { &config.theme.dark } else { &config.theme.light };
-        let background = Background::Fill(Paint::Fixed(colors.toolbar_background), 1.0);
+        let background = Background::Fill(Paint::Fixed(self.bar_surface(config, ui.theme().dark)), 1.0);
         if let Some(w) = ui.widget_mut(self.toolbar_band)
             && w.background != background
         {

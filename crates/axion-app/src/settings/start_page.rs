@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use axion_config::ClockFormat;
-use axion_i18n::{tr, tr_mark};
+use axion_i18n::tr_mark;
 use axion_kit::controls::picker::{Hue, Picture, PictureSize};
 use axion_kit::{Icon, Ui};
 use axion_ui::taffy::{Dimension, FlexWrap};
 
-use super::schema::{Ctx, Pane, PaneId, bind, custom, popup, row_link, section, slider, switch};
+use super::schema::{Ctx, Pane, PaneId, bind, custom, popup, section, slider, switch};
 use super::{ImageSink, Msg, Outcome, SettingsData};
 
 pub fn pane() -> Pane {
@@ -112,9 +112,14 @@ pub fn register_images(
     }
 }
 
-/// "None" and every added image as cards (they wrap), then Add and Remove.
+/// "None" and every added image as cards (they wrap), then a "+" tile that opens the file
+/// chooser; a hovered image shows the X that deletes it (the start page's own panel does the
+/// same, with the same pieces).
 fn backgrounds(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    use crate::browser::screens::start_page::{add_background_tile, delete_button};
     let form = ui.theme().theme.controls.form.clone();
+    let card = ui.theme().theme.controls.picker.large;
+    let t = ui.theme().theme.controls.start_page.clone();
     let mut selected = ctx.config.home.background.clone();
     let before = selected.clone();
     ui.element("grid").padding_x(form.row_padding_x).padding_y(form.row_padding_y).fill_width().children(
@@ -125,31 +130,46 @@ fn backgrounds(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
             style.flex_wrap = FlexWrap::Wrap;
             style.size.width = Dimension::percent(1.0);
             style.flex_shrink = 1.0;
-            picker = picker.option(String::new(), tr("None"), Picture::Glyph(Icon::Minus));
-            for card in &ctx.data.backgrounds {
-                let picture = match card.image {
-                    Some(_) => Picture::Image(image_id(&card.name)),
-                    None => Picture::Glyph(if card.loading { Icon::LoaderCircle } else { Icon::FileImage }),
+            picker = picker.option(String::new(), "", Picture::Glyph(Icon::Minus));
+            // The X sits inside the card's rounded corner.
+            let inset = 0.5 * card.radius;
+            let at = [card.width - inset - t.delete_size, inset];
+            for item in &ctx.data.backgrounds {
+                let picture = match item.image {
+                    Some(_) => Picture::Image(image_id(&item.name)),
+                    None => Picture::Glyph(if item.loading { Icon::LoaderCircle } else { Icon::FileImage }),
                 };
-                picker = picker.option(card.name.clone(), "", picture);
+                picker = picker.option_with(item.name.clone(), "", picture, |ui, hovered| {
+                    let key = ui.parent_key().child(&"delete");
+                    let over_x = ui.state(key).is_some_and(|s| s.is_hovered());
+                    if (hovered || over_x) && !item.loading {
+                        delete_button(ui, &t, at, Msg::Run(Outcome::RemoveBackground(item.name.clone())));
+                    }
+                });
             }
-            drop(picker);
+            let node = picker.node();
+            picker.ui().with_parent(node, |ui| {
+                add_background_tile(
+                    ui,
+                    &t,
+                    [card.width, card.height],
+                    0.0,
+                    card.radius,
+                    Msg::Run(Outcome::ChooseBackground),
+                );
+            });
         },
     );
     if selected != before {
         ctx.config.home.background = selected;
         ui.mark_changed();
     }
-    let chosen = ctx.config.home.background.clone();
-    let status = ctx.data.background_status.clone();
-    ui.form_row("background-actions", status.as_deref().unwrap_or(""), |ui| {
-        if !chosen.is_empty() && row_link(ui, "remove", tr("Remove")) {
-            ui.send(Msg::Run(Outcome::RemoveBackground(chosen)));
-        }
-        if row_link(ui, "add", tr("Add Image…")) {
-            ui.send(Msg::Run(Outcome::ChooseBackground));
-        }
-    });
+    // Only a problem with a picture says anything.
+    if let Some(status) = ctx.data.background_status.clone() {
+        ui.form_row("background-status", "", |ui| {
+            ui.label(&status).secondary().shrink(1.0);
+        });
+    }
 }
 
 #[cfg(test)]

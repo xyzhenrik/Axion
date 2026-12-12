@@ -582,9 +582,13 @@ pub enum AppIconStyle {
 #[serde(rename_all = "lowercase")]
 pub enum TintMode {
     /// The page's colour is never used: the chrome sits on neutral system greys (light: off-white
-    /// `#F2F2F7`, dark: `#1C1C1E`), whatever the website looks like. The default; see `Colors`.
-    #[default]
+    /// `#F2F2F7`, dark: `#1C1C1E`), whatever the website looks like. See `Colors`.
     Neutral,
+    /// The default: the colour of the page's top edge, muted into the chrome's grey (about a
+    /// third of it, `tint_strength`) on the toolbar and tab bar only; white, black and grey
+    /// pages and start pages leave the chrome neutral. Glass never takes it.
+    #[default]
+    Top,
     /// The page's darkest (dark pages) or lightest (light pages) prominent colour.
     Extreme,
     /// The colour most of the page shows, evened out into a calm light or dark tone.
@@ -629,10 +633,16 @@ pub struct Appearance {
     icon_stroke_light: Option<f32>,
     #[serde(skip_serializing)]
     icon_stroke_dark: Option<f32>,
-    /// Give the window around the page a colour of the page (like Safari's "colour in tab
-    /// bar"), measured once per page (opt-in; `tint_mode` must not be `neutral` for it to
-    /// show: turning this on in Settings switches `neutral` to `extreme`).
+    /// Give the chrome a colour of the page (like Safari's "colour in tab bar"; `tint_mode`
+    /// must not be `neutral` for it to show: turning this on in Settings switches `neutral` to
+    /// `top`).
     pub tint_from_page: bool,
+    /// `top` mode: how much of the page's (muted) colour goes into the chrome's grey (0-1).
+    pub tint_strength: f32,
+    /// `top` mode: how long the chrome takes to fade to a new page's or tab's colour (ms).
+    pub tint_fade_ms: f32,
+    /// `top` mode: the strip of the page's top edge that is averaged (pt).
+    pub tint_top_strip: f32,
     /// The page's colour is measured this long after it finished loading (ms), so late
     /// styles and images are in.
     pub page_color_delay_ms: f32,
@@ -690,9 +700,12 @@ impl Default for Appearance {
             icon_weight_dark: ChromeIconWeight::Bold,
             icon_stroke_light: None,
             icon_stroke_dark: None,
-            tint_from_page: false,
+            tint_from_page: true,
+            tint_strength: 0.35,
+            tint_fade_ms: 250.0,
+            tint_top_strip: 12.0,
             page_color_delay_ms: 350.0,
-            tint_mode: TintMode::Neutral,
+            tint_mode: TintMode::Top,
             tint_top_region: 0.25,
             tint_min_coverage: 0.03,
             tint_prefer_theme_color: false,
@@ -1538,6 +1551,10 @@ pub struct WindowBehavior {
     /// (`system`: the usual title bar and frame; the escape hatch for compositors where `custom`
     /// misbehaves).
     pub decorations: WindowDecorations,
+    /// With `decorations = "custom"`: the side of the main window's toolbar (or of the docked
+    /// sidebar's header) the window buttons sit on. Panels (Settings, Passwords) keep their
+    /// close button at the top left.
+    pub controls_side: ControlsSide,
     /// With `decorations = "custom"`: width (logical px) of the strip along the window's edges
     /// that resizes it when dragged (the corners count double).
     pub resize_border_px: f32,
@@ -1566,6 +1583,15 @@ pub enum WindowDecorations {
     System,
 }
 
+/// The side of the toolbar the window buttons sit on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ControlsSide {
+    #[default]
+    Left,
+    Right,
+}
+
 impl Default for WindowBehavior {
     fn default() -> Self {
         Self {
@@ -1577,6 +1603,7 @@ impl Default for WindowBehavior {
             shutdown_timeout_ms: 6000,
             close_pages_timeout_ms: 2500,
             decorations: WindowDecorations::Custom,
+            controls_side: ControlsSide::Left,
             resize_border_px: 6.0,
             light_close: Color::rgb(0xFF5F57),
             light_minimize: Color::rgb(0xFEBC2E),
@@ -2149,7 +2176,7 @@ pub struct Network {
     pub connect_at_start: bool,
     /// Show the connection button in the address field while a route is active.
     pub show_chip: bool,
-    /// Tell the user in a toast when a connection comes up or goes down.
+    /// Tell the user when a connection goes down (coming up is routine and not announced).
     pub notify_changes: bool,
     /// Keep the session route ("Use X for this session", from the address field's chip) across
     /// restarts. Off: it is a pure session setting and Axion starts with the normal routes.
@@ -3178,8 +3205,10 @@ mod tests {
     fn the_chrome_is_neutral_by_default() {
         let c = Config::default();
         let a = &c.appearance;
-        assert_eq!(a.tint_mode, TintMode::Neutral);
-        assert!(!a.tint_from_page && !a.adapt_to_page);
+        // A muted colour of the page's top edge, nothing more (neutral on grey pages).
+        assert_eq!(a.tint_mode, TintMode::Top);
+        assert!(a.tint_from_page && !a.adapt_to_page);
+        assert!(a.tint_strength > 0.25 && a.tint_strength < 0.45);
         assert_eq!(a.app_icon, AppIconStyle::Auto);
         assert_eq!(a.theme, ThemeMode::Auto);
         // Apple's system greys, never pure white or black.
@@ -3214,11 +3243,14 @@ mod tests {
     fn the_window_is_drawn_by_axion_by_default() {
         let c = Config::default();
         assert_eq!(c.window.decorations, WindowDecorations::Custom);
+        assert_eq!(c.window.controls_side, ControlsSide::Left);
         assert!(c.window.resize_border_px >= 1.0);
         assert!(c.layout.window_corner_radius > 0.0);
         assert!(c.layout.traffic_light_size > 0.0 && c.layout.traffic_light_gap > 0.0);
-        let c: Config = toml::from_str("[window]\ndecorations = \"system\"").unwrap();
+        let c: Config =
+            toml::from_str("[window]\ndecorations = \"system\"\ncontrols_side = \"right\"").unwrap();
         assert_eq!(c.window.decorations, WindowDecorations::System);
+        assert_eq!(c.window.controls_side, ControlsSide::Right);
     }
 
     #[test]

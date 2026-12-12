@@ -127,14 +127,28 @@ impl Ghost {
                     ghost.items.push(GhostItem::Glass { layer: index, shape: *shape, container });
                 }
             }
+            // The subtree's own clips come along (a panel's rounded corners stay rounded while
+            // it leaves), kept balanced: a pop without its push is dropped, a push without its
+            // pop is closed at the end of the layer.
+            let mut depth = 0u32;
             for (prim, &owner) in layer.prims.iter().zip(&layer.prim_owner) {
                 if !list.owned_by(owner, key) {
                     continue;
                 }
                 let mut prim = *prim;
                 match &mut prim {
-                    // Clips cannot be balanced reliably in a partial copy.
-                    Prim::PushClip { .. } | Prim::PopClip => continue,
+                    Prim::PushClip { .. } => {
+                        depth += 1;
+                        ghost.items.push(GhostItem::Prim { layer: index, prim });
+                        continue;
+                    }
+                    Prim::PopClip => {
+                        if depth > 0 {
+                            depth -= 1;
+                            ghost.items.push(GhostItem::Prim { layer: index, prim });
+                        }
+                        continue;
+                    }
                     Prim::Text { text, .. } => {
                         let start = ghost.text.len() as u32;
                         ghost.text.push_str(list.text(*text));
@@ -144,6 +158,9 @@ impl Ghost {
                 }
                 ghost.bounds = ghost.bounds.union(&prim.bounds());
                 ghost.items.push(GhostItem::Prim { layer: index, prim });
+            }
+            for _ in 0..depth {
+                ghost.items.push(GhostItem::Prim { layer: index, prim: Prim::PopClip });
             }
         }
         ghost

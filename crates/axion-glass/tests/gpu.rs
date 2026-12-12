@@ -398,3 +398,86 @@ fn the_lens_rim_has_no_colour_fringes() {
         assert!(off <= 0.02, "a colour fringe at the lens rim: {off:.4} at {x},{y} {:?}", pic.pixel(x, y));
     }
 }
+
+/// Bilinear luma of a picture at a point (px, pixel centres at +0.5).
+fn luma_at(pic: &Picture, x: f32, y: f32) -> f32 {
+    let luma = |x: i32, y: i32| {
+        let p = pic.pixel(x.clamp(0, pic.width as i32 - 1) as u32, y.clamp(0, pic.height as i32 - 1) as u32);
+        0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])
+    };
+    let (fx, fy) = (x - 0.5, y - 0.5);
+    let (x0, y0) = (fx.floor(), fy.floor());
+    let (tx, ty) = (fx - x0, fy - y0);
+    let (x0, y0) = (x0 as i32, y0 as i32);
+    let top = luma(x0, y0) * (1.0 - tx) + luma(x0 + 1, y0) * tx;
+    let bottom = luma(x0, y0 + 1) * (1.0 - tx) + luma(x0 + 1, y0 + 1) * tx;
+    top * (1.0 - ty) + bottom * ty
+}
+
+/// The radius of a round glass edge about `centre` at `angle` (rad): the integral of the
+/// coverage along the ray.
+fn glass_radius(pic: &Picture, centre: [f32; 2], angle: f32, reach: f32, inside: f32, outside: f32) -> f32 {
+    let step = 0.05;
+    let (dx, dy) = (angle.cos(), angle.sin());
+    let (mut sum, mut r) = (0.0, 0.0);
+    while r < reach {
+        let v = luma_at(pic, centre[0] + dx * (r + 0.5 * step), centre[1] + dy * (r + 0.5 * step));
+        sum += ((v - outside) / (inside - outside)).clamp(0.0, 1.0) * step;
+        r += step;
+    }
+    sum
+}
+
+/// Round glass is round: circle buttons and capsule ends match a true circle within 0.35 px at
+/// every angle (sizes of display scales 1, 1.25, 1.5 and 2, at fractional positions), with no
+/// flat sides from corner smoothing. Rim, hairline, shadow and specular are off to measure the
+/// outline alone.
+#[test]
+fn round_glass_is_exactly_round() {
+    let Some(gpu) = gpu() else { return };
+    let mut glass = Glass::new();
+    for scale in [1.0f32, 1.25, 1.5, 2.0] {
+        let mut case = orange_case(Appearance::Dark);
+        let t = &mut case.tokens;
+        (t.rim_light, t.rim_dark, t.specular, t.specular_light) = (0.0, 0.0, 0.0, 0.0);
+        (t.dark_edge_light, t.dark_edge_dark, t.band_reveal, t.band_reveal_light) = (0.0, 0.0, 0.0, 0.0);
+        t.shadow_small.opacity = 0.0;
+        t.shadow_large.opacity = 0.0;
+        let mut scene = GlassScene::new();
+        let d = 36.0 * scale;
+        let circle = [100.3, 120.6];
+        let k = scene.container(GlassContainer::new(5, 0.0));
+        scene.add(GlassShape::circle(Rect::new(circle[0] - 0.5 * d, circle[1] - 0.5 * d, d, d), k));
+        let capsule = Rect::new(300.45, 100.2, 96.0 * scale, d);
+        let k = scene.container(GlassContainer::new(6, 0.0));
+        scene.add(GlassShape::capsule(capsule, k));
+        case.scene = scene;
+        let pic = lab::render(&gpu, &mut glass, &case, Style::Liquid).expect("render");
+        let outside = luma_at(&pic, 4.0, 4.0);
+        let end = [capsule.right() - 0.5 * d, capsule.y + 0.5 * d];
+        for (name, centre, from, to) in
+            [("circle", circle, 0.0f32, 360.0f32), ("capsule end", end, -89.0, 89.0)]
+        {
+            let inside = luma_at(&pic, centre[0], centre[1]);
+            assert!((inside - outside).abs() > 40.0, "{name}: no contrast");
+            let mut worst = 0.0f32;
+            let (mut axis, mut diagonal) = (Vec::new(), Vec::new());
+            for i in 0..=64 {
+                let deg = from + (to - from) * i as f32 / 64.0;
+                let r = glass_radius(&pic, centre, deg.to_radians(), 0.5 * d + 3.0, inside, outside);
+                worst = worst.max((r - 0.5 * d).abs());
+                let m = deg.rem_euclid(90.0);
+                if (m - 45.0).abs() < 1.0 {
+                    diagonal.push(r);
+                } else if m < 1.0 {
+                    axis.push(r);
+                }
+            }
+            eprintln!("{name} @{scale}: worst radius error {worst:.3} px");
+            assert!(worst < 0.35, "{name} @{scale}: radius off by {worst} px");
+            let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len().max(1) as f32;
+            let bulge = mean(&diagonal) - mean(&axis);
+            assert!(bulge.abs() < 0.25, "{name} @{scale}: flat sides ({bulge} px)");
+        }
+    }
+}

@@ -38,6 +38,8 @@ const NOTICE: &str = "keyboard/notice";
 /// A binding that needs confirming: `action|chord` of the row that wants a taken chord.
 pub(super) const SWAP_SHEET: &str = "keyboard/swap";
 const RESET_SHEET: &str = "keyboard/reset-all";
+/// The text of the search field over the shortcuts: it filters them by name and keys.
+pub(super) const SEARCH: &str = "keyboard/search";
 
 /// More words search finds the pane's rows by (any language).
 const WORDS: &str = "keyboard shortcuts keys hotkeys keybindings tastatur tastenkürzel kurzbefehle tasten";
@@ -46,32 +48,97 @@ pub fn pane() -> Pane {
     let mut sections = vec![
         section(
             "keys",
-            "",
-            vec![custom("keymap-reset", tr_mark("Keyboard shortcuts"), reset_all).words(WORDS)],
+            tr_mark("Keyboard Shortcuts"),
+            vec![custom("keymap-reset", tr_mark("All shortcuts"), reset_all).words(WORDS)],
         )
+        .header_controls(search_field)
         .note(tr_mark(
             "Click a shortcut, then press the new keys. Esc cancels; Backspace removes the shortcut.",
         )),
     ];
-    sections.extend(GROUPS.iter().map(|(key, title, draw)| group_section(key, title, *draw)));
+    sections
+        .extend(GROUPS.iter().map(|(key, title, draw, visible)| group_section(key, title, *draw, *visible)));
     Pane::new(PaneId::Keyboard, tr_mark("Keyboard"), Icon::Keyboard, Hue::Graphite, sections)
 }
 
-fn group_section(key: &'static str, title: &'static str, draw: super::schema::Draw) -> Section {
-    section(title, title, vec![custom(key, "", draw).words(WORDS)])
+fn group_section(
+    key: &'static str,
+    title: &'static str,
+    draw: super::schema::Draw,
+    visible: super::schema::Visible,
+) -> Section {
+    section(title, title, vec![custom(key, "", draw).words(WORDS).visible(visible)])
 }
 
-/// The groups in the order of [`shortcut_actions`]: section key, heading, the rows' draw.
-const GROUPS: [(&str, &str, super::schema::Draw); 8] = [
-    ("keys-tabs", tr_mark("Tabs"), |ui, ctx| rows(ui, ctx, "Tabs")),
-    ("keys-navigation", tr_mark("Navigation"), |ui, ctx| rows(ui, ctx, "Navigation")),
-    ("keys-page", tr_mark("Page"), |ui, ctx| rows(ui, ctx, "Page")),
-    ("keys-bookmarks", tr_mark("Bookmarks & History"), |ui, ctx| rows(ui, ctx, "Bookmarks & History")),
-    ("keys-windows", tr_mark("Windows"), |ui, ctx| rows(ui, ctx, "Windows")),
-    ("keys-privacy", tr_mark("Privacy"), |ui, ctx| rows(ui, ctx, "Privacy")),
-    ("keys-developer", tr_mark("Developer"), |ui, ctx| rows(ui, ctx, "Developer")),
-    ("keys-media", tr_mark("Media (fullscreen video)"), |ui, ctx| rows(ui, ctx, "Media (fullscreen video)")),
+/// The groups in the order of [`shortcut_actions`]: section key, heading, the rows' draw and
+/// whether the search leaves any of its rows.
+type Group = (&'static str, &'static str, super::schema::Draw, super::schema::Visible);
+const GROUPS: [Group; 8] = [
+    ("keys-tabs", tr_mark("Tabs"), |ui, ctx| rows(ui, ctx, "Tabs"), |ctx| any_found(ctx, "Tabs")),
+    (
+        "keys-navigation",
+        tr_mark("Navigation"),
+        |ui, ctx| rows(ui, ctx, "Navigation"),
+        |ctx| any_found(ctx, "Navigation"),
+    ),
+    ("keys-page", tr_mark("Page"), |ui, ctx| rows(ui, ctx, "Page"), |ctx| any_found(ctx, "Page")),
+    (
+        "keys-bookmarks",
+        tr_mark("Bookmarks & History"),
+        |ui, ctx| rows(ui, ctx, "Bookmarks & History"),
+        |ctx| any_found(ctx, "Bookmarks & History"),
+    ),
+    ("keys-windows", tr_mark("Windows"), |ui, ctx| rows(ui, ctx, "Windows"), |ctx| any_found(ctx, "Windows")),
+    ("keys-privacy", tr_mark("Privacy"), |ui, ctx| rows(ui, ctx, "Privacy"), |ctx| any_found(ctx, "Privacy")),
+    (
+        "keys-developer",
+        tr_mark("Developer"),
+        |ui, ctx| rows(ui, ctx, "Developer"),
+        |ctx| any_found(ctx, "Developer"),
+    ),
+    (
+        "keys-media",
+        tr_mark("Media (fullscreen video)"),
+        |ui, ctx| rows(ui, ctx, "Media (fullscreen video)"),
+        |ctx| any_found(ctx, "Media (fullscreen video)"),
+    ),
 ];
+
+/// The search field in the first section's caption: filters the rows while typing.
+fn search_field(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let width = ui.theme().theme.controls.settings.header_search_width;
+    let draft = ctx.drafts.entry(SEARCH).or_default();
+    ui.search_field("search", draft).placeholder(tr("Search Shortcuts")).width(width);
+}
+
+/// Whether `action` (bound to `chord`) matches every word of `query`: by its name (translated
+/// and English) or its keys (`ctrl+t`, `Strg+T`).
+pub(super) fn matches(action: Action, chord: Option<&Chord>, query: &str) -> bool {
+    let words: Vec<String> = query.to_lowercase().split_whitespace().map(str::to_owned).collect();
+    if words.is_empty() {
+        return true;
+    }
+    let mut texts = vec![shortcut_title(action).to_lowercase(), action.to_string().replace('_', " ")];
+    if let Some(chord) = chord {
+        texts.push(chord.label().to_lowercase());
+        texts.push(chord.to_string().to_lowercase());
+    }
+    words.iter().all(|w| texts.iter().any(|t| t.contains(w.as_str())))
+}
+
+/// The actions of `group` the search leaves.
+fn found(config: &Config, drafts: &HashMap<&'static str, String>, group: &str) -> Vec<Action> {
+    let keymap = load_keymap(config);
+    let query = drafts.get(SEARCH).map_or("", String::as_str);
+    shortcut_actions()
+        .into_iter()
+        .filter(|a| shortcut_source_group(*a) == group && matches(*a, keymap.chord_for(*a), query))
+        .collect()
+}
+
+fn any_found(ctx: &Ctx<'_>, group: &str) -> bool {
+    !found(ctx.config, ctx.drafts, group).is_empty()
+}
 
 /// The rows of one group: the action, a conflict warning, the key button and its reset.
 fn rows(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>, group: &'static str) {
@@ -80,7 +147,7 @@ fn rows(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>, group: &'static str) {
     let tokens = ui.theme().theme.controls.settings.clone();
     let mut clicked = None;
     let mut reset = None;
-    for action in shortcut_actions().into_iter().filter(|a| shortcut_source_group(*a) == group) {
+    for action in found(ctx.config, ctx.drafts, group) {
         let chord = keymap.chord_for(action);
         let others = chord.map(|c| other_actions(&keymap, c, action)).unwrap_or_default();
         let waiting = capturing == Some(action);
@@ -400,12 +467,12 @@ mod tests {
             assert_eq!(actions.iter().filter(|a| **a == action).count(), 1, "{action}");
             assert!(!shortcut_title(action).is_empty(), "{action}");
             let group = shortcut_source_group(action);
-            assert!(GROUPS.iter().any(|(_, title, _)| *title == group), "{action}: {group}");
+            assert!(GROUPS.iter().any(|(_, title, _, _)| *title == group), "{action}: {group}");
         }
         // Groups are contiguous, in the order of GROUPS.
         let mut order: Vec<&str> = actions.iter().map(|a| shortcut_source_group(*a)).collect();
         order.dedup();
-        let titles: Vec<&str> = GROUPS.iter().map(|(_, t, _)| *t).collect();
+        let titles: Vec<&str> = GROUPS.iter().map(|(_, t, _, _)| *t).collect();
         assert_eq!(order, titles);
     }
 }

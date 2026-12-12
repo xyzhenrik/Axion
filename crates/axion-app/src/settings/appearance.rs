@@ -1,12 +1,15 @@
 //! Settings › Appearance (docs/macos plan §6.2): Light/Dark/Auto cards, the accent dots, the
 //! Liquid Glass preview and slider, the Effects cards (Liquid Glass / Flat), the window frame
-//! cards, Colour in tab bar, the text size, and the accessibility switches that change how the
-//! glass looks (Reduce Transparency, Increase Contrast, Reduce Motion).
+//! cards, the window buttons' side, Colour in tab bar, the text size, and the accessibility
+//! switches that change how the glass looks (Increase Contrast, Reduce Motion; Reduce
+//! Transparency is only in `config.toml`).
 
-use axion_config::{Color, Config, GlassStyle, Hues, ThemeMode, TintMode, WindowDecorations};
+use axion_config::{Color, Config, ControlsSide, GlassStyle, Hues, ThemeMode, TintMode, WindowDecorations};
 use axion_i18n::{tr, tr_mark};
 use axion_kit::controls::picker::{Hue, Picture, Swatch};
-use axion_kit::{Align, ColorRole, Corner, Icon, Ink, IntoKey, NodeId, PaintOp, Ui, rgba};
+use axion_kit::{
+    Align, ColorRole, Corner, Icon, Ink, IntoKey, Justify, Level, NodeId, PaintOp, TextRole, Ui, rgba,
+};
 use axion_ui::taffy::{Dimension, LengthPercentageAuto, Position};
 
 use super::Msg;
@@ -55,6 +58,7 @@ pub fn pane() -> Pane {
                     )
                     .words("glass performance transparency flat glas"),
                     custom("glass.amount", tr_mark("Liquid Glass"), glass_amount)
+                        .rows()
                         .when(|c, _| c.glass.style == GlassStyle::Liquid)
                         .words("glass clear tinted transparency slider glas klar getönt"),
                 ],
@@ -72,9 +76,31 @@ pub fn pane() -> Pane {
                         ],
                     )
                     .words("title bar decorations titlebar fensterrahmen"),
+                ],
+            ),
+            section(
+                "buttons",
+                "",
+                vec![
+                    pictures(
+                        tr_mark("Window buttons"),
+                        bind!(window.controls_side),
+                        vec![
+                            (ControlsSide::Left, tr_mark("Left"), Picture::ButtonsLeft),
+                            (ControlsSide::Right, tr_mark("Right"), Picture::ButtonsRight),
+                        ],
+                    )
+                    .when(|c, _| c.window.decorations == WindowDecorations::Custom)
+                    .words("traffic lights close minimize window controls side fensterknöpfe ampel"),
+                ],
+            ),
+            section(
+                "display",
+                "",
+                vec![
                     switch(tr_mark("Colour in tab bar"), TINT_FROM_PAGE)
                         .words("color tint page colour farbe"),
-                    slider(tr_mark("Text size"), bind!(appearance.text_scale), 0.8..=1.4, 0.05)
+                    slider(tr_mark("Text size"), bind!(appearance.text_scale), 0.8..=1.5, 0.05)
                         .value(percent)
                         .words("font zoom scale schriftgröße"),
                 ],
@@ -83,10 +109,6 @@ pub fn pane() -> Pane {
                 "accessibility",
                 tr_mark("Accessibility"),
                 vec![
-                    switch(
-                        tr_mark("Reduce transparency"),
-                        bind!(preferences.accessibility.reduce_transparency),
-                    ),
                     switch(tr_mark("Increase contrast"), bind!(preferences.accessibility.increase_contrast)),
                     switch(tr_mark("Reduce motion"), bind!(preferences.accessibility.reduce_motion))
                         .words("animation bewegung"),
@@ -191,7 +213,7 @@ const TINT_FROM_PAGE: Bind<bool> = Bind {
     set: |c, on| {
         c.appearance.tint_from_page = on;
         if on && c.appearance.tint_mode == TintMode::Neutral {
-            c.appearance.tint_mode = TintMode::Extreme;
+            c.appearance.tint_mode = TintMode::Top;
         }
     },
 };
@@ -210,28 +232,43 @@ const BLOBS: [(Hue, f32, f32, f32); 5] = [
     (Hue::Yellow, 1.1, 0.6, 0.7),
 ];
 
-/// The slider from clear to tinted, under a card where glass buttons float over colour.
+/// The Liquid Glass row (iOS): its name, the preview card (live glass over colour) centred
+/// under it, and the slider from clear to tinted under the card with the two glyphs at its
+/// ends, all as wide as the card.
 fn glass_amount(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let tokens = ui.theme().theme.controls.settings.clone();
     let locked = ctx.config.preferences.accessibility.reduce_transparency
         || ctx.config.preferences.accessibility.increase_contrast;
     let mut amount = if locked { 1.0 } else { ctx.config.glass.amount };
     let before = amount;
-    ui.column("glass", |ui| {
-        preview(ui, &tokens);
-        ui.row("amount", |ui| {
-            ui.icon(Icon::GlassClear).color(ColorRole::SecondaryLabel);
-            drop(ui.slider("slider", &mut amount, 0.0..=1.0).ticks(NOTCHES).enabled(!locked).grow(1.0));
-            ui.icon(Icon::GlassTinted).color(ColorRole::SecondaryLabel);
+    let width = tokens.glass_preview_width;
+    let row = ui.form_row("glass.amount", "", |ui| {
+        ui.column("glass", |ui| {
+            ui.label(tr("Liquid Glass")).text_role(TextRole::Title2);
+            ui.row("card", |ui| preview(ui, &tokens)).fill_width().justify(Justify::Center);
+            ui.row("amount-row", |ui| {
+                ui.row("amount", |ui| {
+                    ui.icon(Icon::GlassClear).color(ColorRole::SecondaryLabel);
+                    drop(
+                        ui.slider("slider", &mut amount, 0.0..=1.0).ticks(NOTCHES).enabled(!locked).grow(1.0),
+                    );
+                    ui.icon(Icon::GlassTinted).color(ColorRole::SecondaryLabel);
+                })
+                .gap(tokens.glass_preview_inset)
+                .align(Align::Center)
+                .width(width);
+            })
+            .fill_width()
+            .justify(Justify::Center);
+            if locked {
+                ui.label(tr("Reduce Transparency makes the glass opaque.")).secondary();
+            }
         })
-        .gap(tokens.search_gap)
-        .width(tokens.glass_preview_width);
-        if locked {
-            ui.label(tr("Reduce Transparency makes the glass opaque.")).secondary();
-        }
-    })
-    .align(Align::End)
-    .gap(tokens.search_gap);
+        .gap(tokens.glass_preview_inset)
+        .align(Align::Stretch)
+        .fill_width();
+    });
+    drop(row.centered());
     if !locked && amount != before {
         ctx.config.glass.amount = amount;
         ui.mark_changed();
@@ -260,7 +297,7 @@ fn preview(ui: &mut Ui<Msg>, tokens: &axion_config::SettingsWindow) {
         .height(h)
         .corner(Corner::Radius(tokens.glass_preview_radius))
         .clip()
-        .fill(ColorRole::ContentBackground)
+        .fill(ColorRole::WindowBackground)
         .children(|ui| {
             for (i, (hue, x, y, d)) in BLOBS.into_iter().enumerate() {
                 let node = place(ui, ("blob", i as u64), [x * h, y * h, d * h, d * h], Corner::Circle);
@@ -270,12 +307,13 @@ fn preview(ui: &mut Ui<Msg>, tokens: &axion_config::SettingsWindow) {
             let bar = place(ui, "bar", [inset, inset, w - 2.0 * inset, h - 2.0 * inset], Corner::Square);
             ui.with_parent(bar, |ui| {
                 ui.row("toolbar", |ui| {
-                    // A picture of a toolbar: its buttons do nothing.
-                    ui.toolbar_button("share", Icon::Share).no_tooltip();
+                    // A picture of a toolbar: its buttons do nothing. One glass level over the
+                    // panel, so the glass sees the colour under it.
+                    ui.toolbar_button("share", Icon::Share).no_tooltip().glass(Level::FLOATING);
                     ui.spacer();
                     ui.glass_container("tools", |ui| {
-                        ui.toolbar_button("more", Icon::More).no_tooltip();
-                        ui.toolbar_button("search", Icon::Search).label(tr("Search"));
+                        ui.toolbar_button("more", Icon::More).no_tooltip().glass(Level::FLOATING);
+                        ui.toolbar_button("search", Icon::Search).label(tr("Search")).glass(Level::FLOATING);
                     });
                 })
                 .fill_width();
@@ -296,11 +334,12 @@ mod tests {
     fn search_finds_the_rows_of_appearance_tabs_and_start_page() {
         assert!(finds("liquid glass", PaneId::Appearance, "glass.amount"));
         assert!(finds("accent", PaneId::Appearance, "appearance.accent"));
-        assert!(finds(
+        assert!(!finds(
             "reduce transparency",
             PaneId::Appearance,
             "preferences.accessibility.reduce_transparency"
         ));
+        assert!(finds("window buttons", PaneId::Appearance, "window.controls_side"));
         assert!(finds("compact", PaneId::Tabs, "layout.tab_bar"));
         assert!(finds("memory saver", PaneId::Tabs, "tabs.memory_saver"));
         assert!(finds("exceptions", PaneId::Tabs, "preferences.performance.memory_saver_exceptions"));

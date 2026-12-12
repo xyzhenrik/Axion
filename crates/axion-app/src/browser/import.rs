@@ -131,10 +131,9 @@ impl Browser {
                     existing = report.existing(),
                     "import finished"
                 );
+                // The import page shows the result (no notification: the user is looking at it).
                 if report.bookmarks_added + report.history_added + report.icons_added > 0 {
                     self.import_refresh_views();
-                    let summary = import::toast_text(&report, finished.wanted);
-                    self.announce(crate::platform::notify::Message::new(summary, "", "transfer.complete"));
                 }
                 ImportStatus { text, error: false }
             }

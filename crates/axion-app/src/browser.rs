@@ -51,7 +51,7 @@ use crate::menu::{ContextMenus, MenuAction, MenuAnchor, MenuItem, MenuOwner};
 use crate::mpris::{Mpris, MprisCommand, Track};
 use crate::now_playing::{Art, ArtStore, first_web_url};
 use crate::onboarding::Onboarding;
-use crate::page_color::{PageTint, TintParams, lightness};
+use crate::page_color::{PageTint, TintFade, TintParams, chrome_tint, lightness};
 use crate::palette::CommandPalette;
 use crate::passwords::{Outcome as PasswordsOutcome, Passwords};
 use crate::passwords_panel::{Outcome as WindowOutcome, PasswordsPanel};
@@ -107,7 +107,7 @@ mod playlist;
 mod reading;
 mod registry;
 mod restart;
-mod screens;
+pub(crate) mod screens;
 mod sheets;
 mod site_settings;
 mod start;
@@ -363,7 +363,6 @@ pub struct Browser {
     /// Desktop notifications (an update was found while the window is in the background).
     notifier: crate::platform::notify::Notifier,
     /// What can still be taken back (see `notices`).
-    undos: notices::Undos,
     /// The running update's progress lines are refreshed on this schedule (and the bar moves).
     update_progress_at: Instant,
     update_progress_tick: u32,
@@ -615,6 +614,14 @@ pub struct Browser {
     window_tint: Option<[f32; 4]>,
     /// Each page's own colour (theme colour or measured once per load).
     page_colors: PageTint,
+    /// The toolbar's and tab bar's colour (`appearance.tint_mode = top`): the chrome's grey
+    /// with a muted colour of the page's top edge, fading between pages and tabs.
+    bar_tint: TintFade,
+    /// When the bar colour last stepped, and the tab it was measured on.
+    bar_tint_at: Instant,
+    bar_tint_view: Option<ViewId>,
+    /// Frames still drawn after a tab change so the top-edge measurement (a frame late) lands.
+    bar_tint_frames: u8,
     /// The start page (`axion://home/`).
     home: HomePage,
     /// The Playlist's media view page (`axion://media/`) and its sources.
@@ -1160,7 +1167,6 @@ impl Browser {
             hardware_status,
             update_check_at,
             notifier: crate::platform::notify::Notifier::new(options.waker.clone()),
-            undos: notices::Undos::default(),
             update_progress_at: Instant::now(),
             update_progress_tick: 0,
             update_phase: Phase::Idle,
@@ -1240,6 +1246,19 @@ impl Browser {
             last_frame: Instant::now(),
             window_tint: None,
             page_colors: PageTint::new(dark),
+            bar_tint: TintFade::new(
+                if dark {
+                    config.theme.dark.toolbar_background
+                } else {
+                    config.theme.light.toolbar_background
+                }
+                .to_f32()[..3]
+                    .try_into()
+                    .unwrap_or([0.5; 3]),
+            ),
+            bar_tint_at: Instant::now(),
+            bar_tint_view: None,
+            bar_tint_frames: 0,
             home,
             media_service,
             home_thumbnails: false,
@@ -1757,7 +1776,6 @@ impl Browser {
             // Private browsing has windows of its own (decision 5 of docs/macos).
             Action::NewPrivateWindow => self.open_private_window(),
             Action::CloseTab => {
-                self.note_closed_tab(self.tabs.active_index());
                 self.close_tab(self.tabs.active_index());
             }
             Action::ReopenClosedTab => {
@@ -4264,7 +4282,6 @@ impl Browser {
                         self.select_tab(i);
                     }
                     Some(ChromeAction::CloseTab(i)) => {
-                        self.note_closed_tab(i);
                         self.close_tab(i);
                     }
                     Some(ChromeAction::OpenBookmark(i)) => {
@@ -5178,12 +5195,12 @@ impl Browser {
             }
             Outcome::ClearBrowsingData => {
                 let config = Box::new(self.config.clone());
-                self.clear_with_undo(notices::ClearJob::Browsing { config, now: unix_now() });
+                self.clear_data(notices::ClearJob::Browsing { config, now: unix_now() });
                 self.settings_outcome(Outcome::DataPage);
             }
             Outcome::RemoveSiteData(site) => {
                 let sites = site.map(|s| vec![s]).unwrap_or_default();
-                self.clear_with_undo(notices::ClearJob::Sites(sites));
+                self.clear_data(notices::ClearJob::Sites(sites));
             }
             Outcome::ForgetPermissions(which) => self.forget_site_permissions(which),
         }
@@ -5397,8 +5414,8 @@ impl Browser {
         use crate::extensions::Event;
         match event {
             Event::Installed(name) => {
-                let text = axion_i18n::tr_fmt!("Installed {name}. Relaunch to use it.", name = name);
-                self.announce(Message::new(text, "", "x-axion.extension"));
+                // Routine: the extensions popover lists it (no notification).
+                tracing::info!(%name, "extension installed; used after a relaunch");
                 self.web_store_configure_all();
             }
             Event::Failed(why) => {
@@ -5422,11 +5439,8 @@ impl Browser {
                 self.open_popover(PopoverKind::Extensions);
             }
             Event::Updated(names) => {
-                let text = axion_i18n::tr_fmt!(
-                    "Updated {names}. Relaunch to use the new version.",
-                    names = names.join(", ")
-                );
-                self.announce(Message::new(text, "", "x-axion.extension"));
+                // Routine: no notification.
+                tracing::info!(names = %names.join(", "), "extensions updated; used after a relaunch");
             }
         }
     }
@@ -5860,6 +5874,59 @@ impl Browser {
     /// How long after loading a page's colour is measured.
     fn page_color_delay(&self) -> Duration {
         Duration::from_secs_f32(self.config.appearance.page_color_delay_ms.max(0.0) / 1000.0)
+    }
+
+    /// The toolbar and tab bar take a muted colour of the page's top edge (`appearance.tint_mode
+    /// = top`, Safari's "colour in tab bar"): the average of a thin strip at the top of the page
+    /// (`tint_top_strip`), mixed into the chrome's grey (`tint_strength`) and faded in over
+    /// `tint_fade_ms`. Start pages, grey pages, the overview and locked windows stay neutral, and
+    /// private windows only take dark colours (their chrome stays dark). Only the flat bar
+    /// surface takes it: glass never does.
+    fn tint_bars(&mut self, page: Option<&wgpu::TextureView>) {
+        let appearance = &self.config.appearance;
+        let dark = self.ui.theme().dark;
+        let colors = if dark { &self.config.theme.dark } else { &self.config.theme.light };
+        let [r, g, b, _] = colors.toolbar_background.to_f32();
+        let grey = [r, g, b];
+        let on = appearance.tint_from_page
+            && appearance.tint_mode == axion_config::TintMode::Top
+            && !self.overview.is_open()
+            && !self.is_locked();
+        let (strength, strip) = (appearance.tint_strength, appearance.tint_top_strip.max(1.0));
+        let seconds = appearance.tint_fade_ms.max(0.0) / 1000.0;
+        let view = self.active_view().filter(|_| on);
+        let page_h = self.page_rect().size.y.max(1.0);
+        let measured = match (view, page) {
+            (Some(_), Some(page)) => {
+                let region = Rect::new(0.0, 0.0, 1.0, (strip / page_h).min(1.0));
+                self.compositor.probe_color(page, region)
+            }
+            _ => None,
+        };
+        // A new tab: draw a few more frames for its first measurement (it arrives a frame late).
+        if view != self.bar_tint_view {
+            self.bar_tint_view = view;
+            self.bar_tint_frames = 4;
+        }
+        let private = self.private_mode || self.private_window;
+        let target = measured
+            .filter(|_| view.is_some())
+            .filter(|c| !private || lightness(*c) < DARK_BELOW)
+            .map_or(grey, |c| chrome_tint(grey, c, strength));
+        self.bar_tint.aim(target, seconds);
+        let now = Instant::now();
+        let dt = now.duration_since(self.bar_tint_at).as_secs_f32().min(0.1);
+        self.bar_tint_at = now;
+        let moving = self.bar_tint.step(dt, seconds);
+        let [r, g, b] = self.bar_tint.value(seconds).map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8);
+        let color = axion_config::Color { r, g, b, a: 255 };
+        if self.chrome.set_bar_tint((color != colors.toolbar_background).then_some(color)) {
+            self.chrome.sync_bar_backgrounds(&mut self.ui, &self.config);
+        }
+        if moving || self.bar_tint_frames > 0 {
+            self.bar_tint_frames = self.bar_tint_frames.saturating_sub(1);
+            self.request_redraw();
+        }
     }
 
     /// Tints the window around the page with the page's colour (like Safari) and flips the
@@ -8316,6 +8383,7 @@ impl Browser {
         let page = self.page_rect();
         let backdrop = self.start_backdrop();
         let wallpaper_view = backdrop.as_ref().and_then(|(_, w)| w.as_ref()).map(|w| w.0.clone());
+        self.tint_bars(page_view.as_ref());
         self.adapt_appearance(page_view.as_ref().or(wallpaper_view.as_ref()));
         let page_px = Rect { origin: page.origin * s, size: page.size * s };
 
@@ -8650,10 +8718,6 @@ impl Browser {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        let pump = match (pump, self.undos.next_due()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
         // An open file chooser of Passwords is looked at now and then.
         let pump = match (pump, self.passwords_panel.wake_at()) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -8823,7 +8887,6 @@ impl Drop for Browser {
         let started = Instant::now();
         // The window goes at once; the rest of the shutdown happens unseen.
         self.window.set_visible(false);
-        self.flush_clears();
         self.track_window_state(true);
         self.playlist_flush_all();
         if self.config_dirty_since.take().is_some()

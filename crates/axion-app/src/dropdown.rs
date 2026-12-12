@@ -1,7 +1,9 @@
-//! A dropdown list: a popover below a picker button (the interface language, the language pages
-//! are translated into) that holds a scrollable list with the current choice ticked and a search
-//! field on top. Up / Down move the highlight, Enter chooses it, Escape closes the list, typing
-//! filters it; the list opens scrolled to the current choice.
+//! A dropdown list: a popover over a picker button (the interface language, the language pages
+//! are translated into, a web page's `<select>`) that holds a scrollable list with the current
+//! choice ticked and a search field on top. Like a macOS pop-up button it opens with the current
+//! choice lying exactly over the button (under the pointer), moved and scrolled only as far as
+//! the window needs. Up / Down move the highlight, Enter chooses it, Escape closes the list,
+//! typing filters it.
 //!
 //! It is built on [`Popover`] in a plane of its own above Settings. Rows carry the action ids their
 //! owner gives them, so a click arrives as an ordinary `UiEvent::Clicked` for the owner's own
@@ -85,6 +87,8 @@ pub struct Dropdown {
     typed: String,
     typed_idle: f32,
     type_ahead_secs: f32,
+    /// The top edge chosen when the list opened over its button: filtering keeps it there.
+    top: Option<f32>,
 }
 
 /// Width of one character of a label, estimated for sizing a list to its longest label.
@@ -240,6 +244,7 @@ impl Dropdown {
             typed: String::new(),
             typed_idle: 0.0,
             type_ahead_secs: 1.0,
+            top: None,
         }
     }
 
@@ -347,6 +352,21 @@ impl Dropdown {
             .unwrap_or(0);
         self.rebuild(ui);
         self.scroll = scroll_to_centre(self.highlighted, self.shown.len(), self.view_height());
+        // The current choice over the button (macOS pop-up buttons).
+        self.top = None;
+        let height = self.target().size.y;
+        let field = if self.searchable { FIELD_HEIGHT + FIELD_GAP } else { 0.0 };
+        let row_centre = PADDING + field + (self.highlighted as f32 + 0.5) * ROW_HEIGHT;
+        let (top, scroll) = over_anchor(
+            self.anchor.center().y,
+            row_centre,
+            height,
+            self.window.y,
+            self.scroll,
+            self.max_scroll(),
+        );
+        self.top = Some(top);
+        self.scroll = scroll;
         self.apply_scroll(ui);
         let target = self.target();
         self.popover.open(ui, target);
@@ -376,6 +396,13 @@ impl Dropdown {
         let field = if self.searchable { FIELD_HEIGHT + FIELD_GAP } else { 0.0 };
         let height = 2.0 * PADDING + field + self.view_height();
         let mut frame = below_start(self.anchor, self.window, width, height, GAP_TO_ANCHOR);
+        if let Some(top) = self.top {
+            // Over the button: the rows' highlight lines up with its left edge.
+            let max_left = (self.window.x - width - WINDOW_MARGIN).max(WINDOW_MARGIN);
+            frame.origin.x = (self.anchor.origin.x - PADDING).clamp(WINDOW_MARGIN, max_left);
+            let max_top = (self.window.y - height - WINDOW_MARGIN).max(WINDOW_MARGIN);
+            frame.origin.y = top.clamp(WINDOW_MARGIN, max_top);
+        }
         if self.centred {
             let margin = 8.0;
             let left = (self.anchor.center().x - width / 2.0)
@@ -586,8 +613,29 @@ impl Dropdown {
     }
 }
 
-/// Between the list and its button (logical px).
+/// Between the list and its button (logical px), before it is placed over it.
 const GAP_TO_ANCHOR: f32 = 8.0;
+
+/// Places a list of `height` so that its row whose centre lies `row_centre` below the list's
+/// top (unscrolled) sits on `anchor_y` (the button's centre line): returns the list's top and
+/// its scroll. Where the window's edge (`window_h`, with the margin) stops the list, the scroll
+/// (`scroll`, at most `max_scroll`) makes up for what it can, so the row stays under the
+/// pointer as far as possible.
+pub fn over_anchor(
+    anchor_y: f32,
+    row_centre: f32,
+    height: f32,
+    window_h: f32,
+    scroll: f32,
+    max_scroll: f32,
+) -> (f32, f32) {
+    let wanted = anchor_y - (row_centre - scroll);
+    let max_top = (window_h - height - WINDOW_MARGIN).max(WINDOW_MARGIN);
+    let top = wanted.clamp(WINDOW_MARGIN, max_top);
+    // Moved down by the clamp: scroll on by as much (the row moves up again), and back.
+    let scroll = (scroll + (top - wanted)).clamp(0.0, max_scroll.max(0.0));
+    (top, scroll)
+}
 /// Kept free at the window's edges.
 const WINDOW_MARGIN: f32 = 8.0;
 
@@ -642,6 +690,40 @@ mod tests {
         assert_eq!(scroll_to_centre(57, 58, view), 53.0 * ROW_HEIGHT);
         // A short list does not scroll at all.
         assert_eq!(scroll_to_centre(2, 3, 3.0 * ROW_HEIGHT), 0.0);
+    }
+
+    #[test]
+    fn the_current_choice_opens_over_the_button() {
+        // Room enough: the row's centre is the button's centre, no scroll.
+        let (top, scroll) = over_anchor(300.0, 8.0 + 2.5 * ROW_HEIGHT, 200.0, 800.0, 0.0, 0.0);
+        assert_eq!(top + 8.0 + 2.5 * ROW_HEIGHT, 300.0);
+        assert_eq!(scroll, 0.0);
+        // Near the top of the window: the list stops at the margin and scrolls instead.
+        let row = 8.0 + 6.5 * ROW_HEIGHT;
+        let (top, scroll) = over_anchor(60.0, row, 300.0, 800.0, 0.0, 10.0 * ROW_HEIGHT);
+        assert_eq!(top, WINDOW_MARGIN);
+        assert_eq!(top + row - scroll, 60.0, "still under the pointer");
+        // Near the bottom with a scrolled list: it scrolls back.
+        let low = 8.0 + 8.5 * ROW_HEIGHT;
+        let (top, scroll) = over_anchor(780.0, low, 300.0, 800.0, 6.0 * ROW_HEIGHT, 10.0 * ROW_HEIGHT);
+        assert_eq!(top, 800.0 - 300.0 - WINDOW_MARGIN);
+        assert!(scroll < 6.0 * ROW_HEIGHT);
+        assert_eq!(top + low - scroll, 780.0);
+        // Nothing to scroll: as close as the window allows.
+        let (top, scroll) = over_anchor(10.0, row, 300.0, 800.0, 0.0, 0.0);
+        assert_eq!((top, scroll), (WINDOW_MARGIN, 0.0));
+    }
+
+    #[test]
+    fn opened_lists_lie_over_their_button_on_the_choice() {
+        let config = Config::default();
+        let (mut ui, mut dropdown) = built();
+        let anchor = Frame::new(400.0, 300.0, 200.0, 36.0);
+        let _ = dropdown.open(&mut ui, &config, anchor, Vec2::new(1200.0, 800.0), items(5, 3));
+        let frame = dropdown.target();
+        let row = PADDING + FIELD_HEIGHT + FIELD_GAP + 3.5 * ROW_HEIGHT - dropdown.scroll;
+        assert!((frame.origin.y + row - anchor.center().y).abs() < 0.01);
+        assert!(frame.origin.x <= anchor.origin.x && frame.origin.x + frame.size.x >= anchor.center().x);
     }
 
     #[test]

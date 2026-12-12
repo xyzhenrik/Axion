@@ -81,6 +81,24 @@ fn coverage(d: f32) -> f32 {
     return clamp(0.5 - d, 0.0, 1.0);
 }
 
+// The rim line (`rim_w` px wide just inside the edge: flat across its width, then a quick
+// falloff), box-filtered over the pixel: the mean over four sub-pixel taps across the pixel
+// along the edge normal that lie inside the shape. Sampled only at the pixel's centre, a line about one pixel wide stair-stepped along a
+// curved edge (the visible pixels on small round buttons).
+fn rim_line(d: f32, rim_w: f32) -> f32 {
+    var sum = 0.0;
+    var inside = 0.0;
+    for (var i = 0; i < 4; i++) {
+        let x = -d + (f32(i) + 0.5) * 0.25 - 0.5;
+        if x > 0.0 {
+            sum += 1.0 - smoothstep(0.35 * rim_w, rim_w, x);
+            inside += 1.0;
+        }
+    }
+    // The pixel's centre may lie just outside while some of it is covered.
+    return select(1.0, sum / inside, inside > 0.0);
+}
+
 // The material (spec §1.2) for a backdrop colour `lab` (OKLab), `crisp` = 1 at the very edge,
 // 0 from the end of the edge band inward.
 fn material(lab_in: vec3f, crisp: f32, size: f32, tint: vec4f, clear: f32, face: f32) -> vec3f {
@@ -211,7 +229,7 @@ fn lens_pixel(p: vec2f, f: Field, d: f32, n: vec2f, contour: f32, lensing: f32, 
     if t < 1.0 {
         let facing = dot(n, globals.light.xy);
         let rim_w = max(globals.optics2.y, 1.0);
-        let rim = (1.0 - smoothstep(0.35 * rim_w, rim_w, -d)) * level * mix(1.0, contour, 0.7);
+        let rim = rim_line(d, rim_w) * level * mix(1.0, contour, 0.7);
         // The broad specular stays close to the edge: a wide lit patch on the tight curve of a
         // capsule end read as a bright stub.
         let spec = globals.optics2.z * pow(max(facing, 0.0), 3.0) * crisp * crisp * crisp * contour * level;
@@ -330,8 +348,8 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
         let back = 0.3 + 0.25 * pow(max(-facing, 0.0), 2.0);
         let dir = select(back, lit, facing > 0.0);
         let rim_w = max(globals.optics2.y, 1.0);
-        // A crisp line about `rim_w` wide: flat across its width, then a quick falloff.
-        let rim = (1.0 - smoothstep(0.35 * rim_w, rim_w, -d)) * dir * mix(1.0, contour, 0.7);
+        // A crisp line about `rim_w` wide, filtered over the pixel (`rim_line`).
+        let rim = rim_line(d, rim_w) * dir * mix(1.0, contour, 0.7);
         let rim_lift = mix(globals.face_misc.w, globals.face_misc.z, face) * rim;
         let spec = mix(globals.optics2.z, globals.face_edge.y, face) * pow(max(facing, 0.0), 3.0) * crisp * crisp * contour;
         let lift = clamp(rim_lift + spec, 0.0, 1.0);

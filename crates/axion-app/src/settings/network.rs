@@ -136,7 +136,7 @@ pub fn sections() -> Vec<Section> {
             tr_mark("Advanced"),
             vec![
                 switch(tr_mark("Show the route in the address field"), bind!(network.show_chip)),
-                switch(tr_mark("Notify when a connection changes"), bind!(network.notify_changes)),
+                switch(tr_mark("Notify when a connection drops"), bind!(network.notify_changes)),
                 switch(
                     tr_mark("Keep a tab's chosen route after a restart"),
                     bind!(network.session_route_persist),
@@ -843,7 +843,7 @@ fn dns_address(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
 
 fn check_ip(ui: &mut Ui<Msg>, _ctx: &mut Ctx<'_>) {
     ui.link("check", tr("Check My IP"))
-        .text_role(TextRole::Title2)
+        .text_role(super::schema::VALUE_ROLE)
         .on_click(Msg::Run(Outcome::Network(NetRequest::CheckIp)));
 }
 

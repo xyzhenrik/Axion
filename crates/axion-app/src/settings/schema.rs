@@ -202,11 +202,20 @@ pub struct Section {
     pub settings: Vec<Setting>,
     /// The sub-page it is on (`None`: the pane itself).
     pub page: Option<&'static str>,
+    /// Controls drawn in the caption's place (a search field over a list).
+    pub header: Option<Draw>,
 }
 
 /// A section; `title` "" for none.
 pub fn section(key: &'static str, title: &'static str, settings: Vec<Setting>) -> Section {
-    Section { key, title: (!title.is_empty()).then_some(title), note: None, settings, page: None }
+    Section {
+        key,
+        title: (!title.is_empty()).then_some(title),
+        note: None,
+        settings,
+        page: None,
+        header: None,
+    }
 }
 
 impl Section {
@@ -219,6 +228,12 @@ impl Section {
     /// Puts it on the pane's sub-page `key`.
     pub fn page(mut self, key: &'static str) -> Self {
         self.page = Some(key);
+        self
+    }
+
+    /// Draws `draw` in the caption's place, after the caption (the search field of a list).
+    pub fn header_controls(mut self, draw: Draw) -> Self {
+        self.header = Some(draw);
         self
     }
 }
@@ -354,6 +369,9 @@ pub enum Control {
 /// Whether a setting shows (the config and what the browser told Settings).
 pub type When = fn(&Config, &SettingsData) -> bool;
 
+/// Whether a setting shows, by everything a row is drawn with (a search typed into a draft).
+pub type Visible = fn(&Ctx<'_>) -> bool;
+
 /// One row (see the module docs).
 pub struct Setting {
     /// Its config key (or, for buttons and custom rows, a name unique in its pane).
@@ -364,12 +382,13 @@ pub struct Setting {
     pub words: &'static str,
     pub control: Control,
     pub when: Option<When>,
+    pub visible: Option<Visible>,
     /// Custom rows: `draw` draws whole rows; the label only names it for search.
     pub rows: bool,
 }
 
 fn setting(key: &'static str, label: &'static str, control: Control) -> Setting {
-    Setting { key, label, help: "", words: "", control, when: None, rows: false }
+    Setting { key, label, help: "", words: "", control, when: None, visible: None, rows: false }
 }
 
 /// A switch.
@@ -467,6 +486,12 @@ impl Setting {
         self
     }
 
+    /// Only shown while `visible` says so (it sees the drafts too).
+    pub fn visible(mut self, visible: Visible) -> Self {
+        self.visible = Some(visible);
+        self
+    }
+
     /// Text fields: the grey text while it is empty.
     pub fn placeholder(mut self, text: &'static str) -> Self {
         if let Control::Text { placeholder, .. } = &mut self.control {
@@ -537,7 +562,7 @@ impl Setting {
     }
 
     fn shown(&self, ctx: &Ctx<'_>) -> bool {
-        self.when.is_none_or(|when| when(ctx.config, ctx.data))
+        self.when.is_none_or(|when| when(ctx.config, ctx.data)) && self.visible.is_none_or(|v| v(ctx))
     }
 }
 
@@ -812,14 +837,18 @@ pub fn draw_pane(ui: &mut Ui<Msg>, pane: &Pane, page: Option<&str>, ctx: &mut Ct
     });
 }
 
-/// A grey value at the end of a row (the row text's size, like iOS).
+/// The text of what sits at a row's right end (values, pop-ups, links): a little under the
+/// row title's size, so the title leads.
+pub const VALUE_ROLE: TextRole = TextRole::Title3;
+
+/// A grey value at the end of a row.
 pub fn value_label(ui: &mut Ui<Msg>, text: &str) {
-    ui.label(text).text_role(TextRole::Title2).secondary().shrink(1.0);
+    ui.label(text).text_role(VALUE_ROLE).secondary().shrink(1.0);
 }
 
 /// An action at the end of a row ("Remove", "Add") as accent text; true when clicked.
 pub fn row_link(ui: &mut Ui<Msg>, key: &'static str, text: &str) -> bool {
-    ui.link(key, text).text_role(TextRole::Title2).clicked()
+    ui.link(key, text).text_role(VALUE_ROLE).clicked()
 }
 
 /// A row that opens a sub-page: its title and a chevron.
@@ -861,6 +890,9 @@ pub fn draw_section(ui: &mut Ui<Msg>, section: &Section, ctx: &mut Ctx<'_>, sett
     if let Some(title) = caption.filter(|t| !t.is_empty()) {
         b = b.header(tr(title));
     }
+    if let Some(draw) = section.header {
+        b = b.header_with(|ui| draw(ui, ctx));
+    }
     if let Some(note) = section.note {
         b = b.note(tr(note));
     }
@@ -871,7 +903,7 @@ pub fn draw_section(ui: &mut Ui<Msg>, section: &Section, ctx: &mut Ctx<'_>, sett
 pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
     let label = if s.label.is_empty() { "" } else { tr(s.label) };
     // Rows have one line (iOS); a help text only feeds search.
-    let value_role = TextRole::Title2;
+    let value_role = VALUE_ROLE;
     let field_width = ui.theme().theme.controls.settings.field_width;
     let row = match &s.control {
         Control::Switch(bind) => {

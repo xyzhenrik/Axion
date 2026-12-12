@@ -1516,9 +1516,9 @@ mod tests {
 
     #[test]
     fn click_bounce_springs_glass() {
-        // Off by default (`controls.buttons.click_bounce`).
-        let mut config = axion_config::Config::default();
-        config.controls.buttons.click_bounce = true;
+        // On by default (`controls.buttons.click_bounce`).
+        let config = axion_config::Config::default();
+        assert!(config.controls.buttons.click_bounce);
         let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Light));
         let screen = |ui: &mut Ui<Msg>| {
             ui.element("b").width(40.0).height(40.0).capsule().glass(Level::CHROME).bounce().on_click(Msg::A);

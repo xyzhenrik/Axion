@@ -113,10 +113,11 @@ fn form_box_rows_and_picture_ring_match_the_spec() {
     );
     assert_eq!(inset_at(px(10.0)), Some(0), "straight below the corner");
 
-    // Rows 37 pt apart: the separators (darker than the box) along a column clear of text.
+    // Rows 37 pt apart: the separators (darker than the box) along a column clear of text (the
+    // scan stops before the picture row's selection ring, 2.5 pt off its card).
     let mut lines = Vec::new();
     let mut y = top + 2;
-    while y < top + px(37.0 * 3.0 + 4.0) {
+    while y < top + px(37.0 * 3.0 + 2.0) {
         if c.darkness(mid_x, y) >= 20 {
             lines.push(y);
             while c.darkness(mid_x, y) >= 20 {
@@ -135,9 +136,10 @@ fn form_box_rows_and_picture_ring_match_the_spec() {
     let sep_y = lines[0];
     assert!(c.darkness(left + px(9.0), sep_y) < 20 && c.darkness(left + px(11.0), sep_y) >= 20);
 
-    // The chosen card: from the left, 3 pt of accent ring, 1 pt of the box colour, then the card.
+    // The chosen card: from the left, 3 pt of accent ring, `ring_gap` (2.5 pt) of the box colour,
+    // then the card.
     let cy = px(c.card.y + 0.5 * c.card.h);
-    let start = px(c.card.x - 6.0);
+    let start = px(c.card.x - 8.0);
     let end = px(c.card.x + 2.0);
     let mut runs: Vec<(bool, u32)> = Vec::new();
     for x in start..end {
@@ -150,7 +152,8 @@ fn form_box_rows_and_picture_ring_match_the_spec() {
     let ring = runs.iter().position(|r| r.0).expect("ring");
     let (ring_len, gap_len) = (runs[ring].1 as f32 / SCALE, runs[ring + 1].1 as f32 / SCALE);
     assert!((ring_len - 3.0).abs() <= 0.5, "ring {ring_len} pt: {runs:?}");
-    assert!((gap_len - 1.0).abs() <= 0.5, "gap {gap_len} pt: {runs:?}");
+    let ring_gap = axion_config::Config::default().controls.picker.ring_gap;
+    assert!((gap_len - ring_gap).abs() <= 0.5, "gap {gap_len} pt: {runs:?}");
     assert!(runs[ring + 2].0, "the card follows the gap: {runs:?}");
     eprintln!(
         "box at ({left}, {top}) px, corner inset {inset} px, separators {lines:?}, ring {ring_len} pt, gap {gap_len} pt"
