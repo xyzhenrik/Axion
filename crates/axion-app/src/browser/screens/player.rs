@@ -384,11 +384,17 @@ impl Browser {
 
     /// A control of the media player, from its menu or its buttons.
     pub(crate) fn player_control(&mut self, control: Control) {
+        // The close button leaves a page's fullscreen whatever the page does (it may have
+        // navigated away or lost its player).
+        let leave = control == Control::Fullscreen && self.page_fs.active();
         match self.player.click(control, &self.config) {
             Outcome::Command(view, command) => self.media_command(view, &command),
             Outcome::PictureInPicture(view, player) => self.start_pip(view, player),
             Outcome::AddToPlaylist(view, player) => self.playlist_add_player(view, &player),
             Outcome::Nothing => {}
+        }
+        if leave {
+            self.page_fullscreen_event(crate::browser::page_fullscreen::Event::Leave);
         }
         self.kit.invalidate();
     }
