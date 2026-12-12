@@ -141,6 +141,20 @@ impl ShieldsState {
         self.shields.update_now();
     }
 
+    /// The update's state and the lists' times, as Settings shows them.
+    pub fn lists_view(&self) -> crate::settings::status::FilterListsView {
+        crate::settings::status::FilterListsView {
+            status: self.shields.update_status(),
+            updated_at: self.shields.updated_at(),
+            list_times: self.shields.list_times(),
+        }
+    }
+
+    /// Just the update's state (cheap: no file is read).
+    pub fn update_status(&self) -> axion_shields::UpdateStatus {
+        self.shields.update_status()
+    }
+
     pub fn is_ready(&self) -> bool {
         self.shields.is_ready()
     }

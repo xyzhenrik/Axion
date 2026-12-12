@@ -301,6 +301,10 @@ impl Browser {
         self.forget_site_permissions(None);
         self.site_prefs.applied = None;
         self.site_prefs.defaults_applied = None;
+        self.settings.set_action_done(
+            crate::settings::site_settings::RESET_DONE,
+            u64::try_from(crate::browser::unix_now()).unwrap_or(0),
+        );
         self.settings_outcome(Outcome::Changed);
     }
 

@@ -437,6 +437,28 @@ impl<M> Builder<'_, M, FormRow> {
         self
     }
 
+    /// A second line under the title in `color` (a status: red for an error).
+    pub fn subtitle_colored(mut self, text: &str, color: ColorRole) -> Self {
+        let title = self.widget_mut().title;
+        let m = metrics(self.ui());
+        self.ui().with_parent(title, |ui| {
+            ui.label(text).text_role(m.note).color(color);
+        });
+        self.widget_mut().subtitle = true;
+        self
+    }
+
+    /// The title text in `color` (a status that is no fixed label, red for an error), for a row
+    /// made with an empty title.
+    pub fn title_colored(mut self, text: &str, color: ColorRole) -> Self {
+        let title = self.widget_mut().title;
+        let m = metrics(self.ui());
+        self.ui().with_parent(title, |ui| {
+            ui.label(text).text_role(m.title).color(color);
+        });
+        self
+    }
+
     /// Title at the top left, the controls top right (lists).
     pub fn align_top(mut self) -> Self {
         self.widget_mut().top = true;

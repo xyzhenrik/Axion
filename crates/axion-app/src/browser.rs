@@ -401,6 +401,8 @@ pub struct Browser {
     /// The running update's progress lines are refreshed on this schedule (and the bar moves).
     update_progress_at: Instant,
     update_progress_tick: u32,
+    /// The filter list update state last given to Settings (to see when it changes).
+    filter_status: axion_shields::UpdateStatus,
     /// Where the install stood when the About page was last drawn.
     update_phase: Phase,
     /// The app icon as a texture for the About page (made when first needed, per tile).
@@ -1188,6 +1190,7 @@ impl Browser {
             update_check_at,
             update_progress_at: Instant::now(),
             update_progress_tick: 0,
+            filter_status: axion_shields::UpdateStatus::Idle,
             update_phase: Phase::Idle,
             about_icon: None,
             app_icon: crate::app_icon::Variant::startup(config.appearance.app_icon),
@@ -5093,7 +5096,11 @@ impl Browser {
                 }
                 Err(e) => tracing::error!("adding the account failed: {e}"),
             },
-            Outcome::UpdateFilterLists => self.shields.update_lists(),
+            Outcome::UpdateFilterLists => {
+                self.shields.update_lists();
+                self.sync_filter_lists();
+            }
+            Outcome::RefreshFilterLists => self.sync_filter_lists(),
             Outcome::OpenPasswords => self.open_passwords(),
             Outcome::ImportPasswords(path) => {
                 let status = self.passwords.import_csv(&path);
@@ -5173,6 +5180,10 @@ impl Browser {
             Outcome::ClearBrowsingData => {
                 let config = Box::new(self.config.clone());
                 self.clear_data(clear::ClearJob::Browsing { config, now: unix_now() });
+                self.settings.set_action_done(
+                    crate::settings::privacy::CLEARED,
+                    u64::try_from(unix_now()).unwrap_or(0),
+                );
                 self.settings_outcome(Outcome::DataPage);
             }
             Outcome::RemoveSiteData(site) => {
@@ -5500,6 +5511,7 @@ impl Browser {
             self.refresh_about();
         }
         self.tick_update_progress();
+        self.tick_filter_lists();
         let notices = self.updater.poll();
         if notices.is_empty() {
             return;
@@ -5520,6 +5532,24 @@ impl Browser {
         // The page redraws when the install starts or ends, not for every progress line.
         if checked || self.updater.phase() != self.update_phase {
             self.refresh_about();
+        }
+    }
+
+    /// Tells the open Privacy pane where the filter list update is and when the lists were
+    /// downloaded.
+    fn sync_filter_lists(&mut self) {
+        let view = self.shields.lists_view();
+        self.filter_status = view.status.clone();
+        self.settings.set_filter_lists(view);
+    }
+
+    /// While Privacy is open: follows the filter list update (it ends on its own thread).
+    fn tick_filter_lists(&mut self) {
+        if !(self.settings.is_open() && self.settings.pane() == PaneId::Privacy) {
+            return;
+        }
+        if self.shields.update_status() != self.filter_status {
+            self.sync_filter_lists();
         }
     }
 

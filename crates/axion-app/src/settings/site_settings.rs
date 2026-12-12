@@ -279,6 +279,8 @@ const ADD_DRAFT: &str = "websites/add";
 /// The draft of the search field above the list of sites.
 pub(super) const SEARCH_DRAFT: &str = "websites/search";
 pub(super) const RESET_SHEET: &str = "websites/reset";
+/// The `action_done` name of "Reset the settings of every website" having run.
+pub(crate) const RESET_DONE: &str = "reset-all";
 
 /// Settings › Websites (docs/macos plan §6.2): what sites get when they ask for a permission,
 /// what they may do by default, the sites with settings of their own, and one site's details
@@ -606,6 +608,10 @@ fn detail_sheet(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) -> bool {
 
 /// Reset… opens a sheet that asks first.
 fn reset_all(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) {
+    // The result, beside the button (there are no toasts).
+    if let Some(at) = ctx.data.action_done.get(RESET_DONE) {
+        schema::value_label(ui, &super::status::ago(super::privacy::now_secs(), *at).reset());
+    }
     if ui.button("reset").label(tr("Reset…")).clicked() {
         super::privacy::open_sheet(ui, ctx, RESET_SHEET, String::new());
     }

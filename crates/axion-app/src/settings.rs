@@ -49,14 +49,15 @@ mod network;
 mod passwords;
 mod performance;
 mod prefs;
-mod privacy;
+pub(crate) mod privacy;
 pub mod schema;
 mod search;
 mod search_engines;
 mod shared;
-mod site_settings;
+pub(crate) mod site_settings;
 mod start_page;
 mod startup;
+pub mod status;
 mod tabs;
 
 pub use accessibility::startup_switches;
@@ -196,6 +197,8 @@ pub enum Outcome {
     /// Make an account with this name and open it.
     AddAccount(String),
     UpdateFilterLists,
+    /// Settings opened the filter lists: tell it where the update is.
+    RefreshFilterLists,
     /// The browsing data part opened: measure the cache and list the sites with data.
     DataPage,
     ChooseDownloadFolder,
@@ -305,6 +308,10 @@ pub struct SettingsData {
     pub photo_status: Option<String>,
     /// The last import/export result of Passwords.
     pub passwords_status: Option<String>,
+    /// The filter lists' update state and times (Privacy > Filter Lists).
+    pub filter_lists: status::FilterListsView,
+    /// When a button's action last ran (unix seconds), by the row's name: its inline result.
+    pub action_done: HashMap<&'static str, u64>,
     pub default_browser: DefaultBrowserView,
     /// The browser's memory use (Tabs › Memory Saver).
     pub memory_used: Option<u64>,
@@ -364,6 +371,19 @@ impl SettingsData {
 
     pub fn set_photo_status(&mut self, status: Option<String>) {
         self.photo_status = status;
+        self.touch();
+    }
+
+    pub fn set_filter_lists(&mut self, view: status::FilterListsView) {
+        if self.filter_lists != view {
+            self.filter_lists = view;
+            self.touch();
+        }
+    }
+
+    /// A button's action just ran: its row says so.
+    pub fn set_action_done(&mut self, row: &'static str, at: u64) {
+        self.action_done.insert(row, at);
         self.touch();
     }
 
@@ -991,7 +1011,9 @@ pub fn panel_frame_within(
 /// settings of their own, website data and the cache's size).
 fn pane_opened(pane: PaneId) -> Vec<Outcome> {
     match pane {
-        PaneId::Privacy => vec![Outcome::DataPage, Outcome::Prefs(PrefsRequest::Refresh)],
+        PaneId::Privacy => {
+            vec![Outcome::DataPage, Outcome::Prefs(PrefsRequest::Refresh), Outcome::RefreshFilterLists]
+        }
         PaneId::Websites => vec![Outcome::Prefs(PrefsRequest::Refresh)],
         _ => Vec::new(),
     }
@@ -1688,6 +1710,47 @@ mod tests {
         assert!(has_pencil(&ui));
         click(&mut ui, "/avatar-button", &mut shell, &mut config, &data);
         assert!(ui.drain_messages().any(|m| matches!(m, Msg::Run(Outcome::ChooseAccountPhoto))));
+    }
+
+    /// The Privacy pane built for `data`, scrolled so the filter list update row is in view.
+    fn privacy_with(data: &SettingsData) -> (Shell, Config, Ui<Msg>) {
+        let mut config = Config::default();
+        let mut shell = Shell::new();
+        shell.select(PaneId::Privacy);
+        let mut ui = build(&mut shell, &mut config, data);
+        frame(&mut ui, &mut shell, &mut config, data, 0.5);
+        let _ = ui.drain_messages().count();
+        (shell, config, ui)
+    }
+
+    #[test]
+    fn a_click_on_update_now_in_the_scrolled_privacy_pane_starts_one_update() {
+        let data = SettingsData::default();
+        let (mut shell, mut config, mut ui) = privacy_with(&data);
+        click(&mut ui, "update-lists/controls/update", &mut shell, &mut config, &data);
+        let runs = ui.drain_messages().filter(|m| matches!(m, Msg::Run(Outcome::UpdateFilterLists))).count();
+        assert_eq!(runs, 1, "one click, one update job");
+    }
+
+    #[test]
+    fn while_the_update_runs_the_link_is_a_spinner_and_cannot_start_another() {
+        let mut data = SettingsData::default();
+        data.filter_lists.status = axion_shields::UpdateStatus::Running;
+        let (_shell, _config, ui) = privacy_with(&data);
+        let paths = ui.key_paths();
+        assert!(paths.iter().any(|p| p.ends_with("update-lists/controls/spinner")));
+        assert!(!paths.iter().any(|p| p.ends_with("update-lists/controls/update")), "no link while running");
+    }
+
+    #[test]
+    fn after_an_error_the_link_comes_back_as_try_again() {
+        let mut data = SettingsData::default();
+        data.filter_lists.status =
+            axion_shields::UpdateStatus::Failed { failed: vec!["https://easylist.to/x.txt".into()] };
+        let (mut shell, mut config, mut ui) = privacy_with(&data);
+        click(&mut ui, "update-lists/controls/update", &mut shell, &mut config, &data);
+        let runs = ui.drain_messages().filter(|m| matches!(m, Msg::Run(Outcome::UpdateFilterLists))).count();
+        assert_eq!(runs, 1);
     }
 
     #[test]
