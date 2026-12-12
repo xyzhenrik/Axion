@@ -79,6 +79,9 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("window", "controls_side"),
     // Tab search is the overview's Search Tabs field (open tabs only).
     ("tabs", "tab_search_history_results"),
+    // The toolbar's buttons are `[toolbar]` now (`migrate_toolbar` carries these over).
+    ("layout", "home_button"),
+    ("layout", "hidden_toolbar_buttons"),
     // "Do Not Track" is deprecated and a fingerprinting bit; GPC stays (docs/macos plan §6.3).
     ("security", "send_dnt"),
 ];
@@ -89,6 +92,7 @@ const RENAMED_KEYS: &[(&str, &str, &str)] = &[("home", "glass_ground", "neutral_
 /// Drops removed keys, moves moved ones and renames renamed ones.
 fn drop_removed_keys(user: &mut toml::Table) -> Result<(), ConfigError> {
     move_accessibility_switches(user);
+    migrate_toolbar(user)?;
     let defaults = toml::Table::try_from(Config::default())?;
     for section in TOKEN_SECTIONS {
         if let Some(table) = user.get_mut(*section).and_then(toml::Value::as_table_mut)
@@ -116,6 +120,27 @@ fn drop_removed_keys(user: &mut toml::Table) -> Result<(), ConfigError> {
             table.entry(*new).or_insert(value);
         }
     }
+    Ok(())
+}
+
+/// A file from before `[toolbar]` that hid toolbar buttons (`layout.home_button = false`,
+/// `layout.hidden_toolbar_buttons`) gets the default toolbar without them.
+fn migrate_toolbar(user: &mut toml::Table) -> Result<(), ConfigError> {
+    if user.contains_key("toolbar") {
+        return Ok(());
+    }
+    let Some(layout) = user.get("layout").and_then(toml::Value::as_table) else { return Ok(()) };
+    let home = layout.get("home_button").and_then(toml::Value::as_bool).unwrap_or(true);
+    let hidden: Vec<String> = layout
+        .get("hidden_toolbar_buttons")
+        .and_then(toml::Value::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+        .unwrap_or_default();
+    if home && hidden.is_empty() {
+        return Ok(());
+    }
+    let toolbar = crate::toolbar_from_layout(home, &hidden);
+    user.insert("toolbar".into(), toml::Value::Table(toml::Table::try_from(&toolbar)?));
     Ok(())
 }
 
@@ -250,6 +275,40 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("axion-config-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn hidden_toolbar_buttons_move_into_the_toolbar() {
+        let paths = ConfigPaths::in_dir(temp_dir("toolbar-migration"));
+        std::fs::create_dir_all(&paths.dir).expect("dir");
+        std::fs::write(&paths.config, "[layout]\nhome_button = false\nhidden_toolbar_buttons = [\"share\"]\n")
+            .expect("write");
+        let config = load_config(&paths).expect("loads");
+        assert!(!config.toolbar.contains(crate::ToolbarItem::Home));
+        assert!(!config.toolbar.contains(crate::ToolbarItem::Share));
+        assert!(config.toolbar.contains(crate::ToolbarItem::NewTab));
+        save_config(&paths, &config).expect("saves");
+        let again = load_config(&paths).expect("loads again");
+        assert_eq!(again.toolbar, config.toolbar);
+        let text = std::fs::read_to_string(&paths.config).expect("read");
+        assert!(!text.contains("home_button") && text.contains("[toolbar]"), "{text}");
+        let _ = std::fs::remove_dir_all(&paths.dir);
+    }
+
+    #[test]
+    fn a_custom_toolbar_round_trips() {
+        let paths = ConfigPaths::in_dir(temp_dir("toolbar-round-trip"));
+        let mut config = Config::default();
+        config.toolbar.add(crate::ToolbarZone::Right, crate::ToolbarEntry::Pill(vec![
+            crate::ToolbarItem::ZoomOut,
+            crate::ToolbarItem::ZoomIn,
+        ]));
+        config.toolbar.remove_item(crate::ToolbarItem::Home);
+        save_config(&paths, &config).expect("saves");
+        assert_eq!(load_config(&paths).expect("loads").toolbar, config.toolbar);
+        save_config(&paths, &Config::default()).expect("saves");
+        assert!(!std::fs::read_to_string(&paths.config).expect("read").contains("toolbar"));
+        let _ = std::fs::remove_dir_all(&paths.dir);
     }
 
     #[test]
