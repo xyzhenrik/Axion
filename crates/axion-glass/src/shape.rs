@@ -200,8 +200,9 @@ pub enum Variant {
     /// control's selection): no blur and no material at all. The sharp backdrop shows through,
     /// minified (`GlassTokens::lens_minify`: the content under the lens looks a little
     /// smaller, nothing outside it changes), bent and split into colours at the rim
-    /// (`lens_band`, `lens_refraction`, `lens_dispersion`), with a thin specular rim
-    /// (`lens_rim`).
+    /// (`lens_band`, `lens_refraction`, `lens_dispersion`), its ends shaded (`lens_shade`),
+    /// with a thin specular rim along its top and bottom (`lens_rim`) and a dark hairline
+    /// (`lens_edge`, `lens_edge_width`).
     Lens,
 }
 
@@ -251,15 +252,24 @@ pub struct GlassContainer {
     /// never merge (they still share the light/dark decision and the press glow).
     pub spacing: f32,
     pub face: Face,
+    /// What the container's glass samples (px): the blur and refraction repeat this rect's
+    /// edge instead of reaching past it (bars beside the page show the bar, never the page).
+    /// `None`: everything around the glass.
+    pub backdrop: Option<Rect>,
 }
 
 impl GlassContainer {
     pub fn new(id: u64, spacing: f32) -> Self {
-        Self { id: ContainerId(id), spacing, face: Face::Appearance }
+        Self { id: ContainerId(id), spacing, face: Face::Appearance, backdrop: None }
     }
 
     pub fn face(mut self, face: Face) -> Self {
         self.face = face;
+        self
+    }
+
+    pub fn backdrop(mut self, bounds: Option<Rect>) -> Self {
+        self.backdrop = bounds;
         self
     }
 }

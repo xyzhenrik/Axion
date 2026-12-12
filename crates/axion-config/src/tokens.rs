@@ -142,21 +142,30 @@ tokens! {
         flip_light_above: f32 = 0.6,
         /// The lens a pressed or dragged thumb turns into (switch and slider knobs, a segmented
         /// control's selection): clear, never blurred. How much smaller the content under it
-        /// looks (0.15 = it shows 15 % more of what lies behind it; 0 = none).
-        lens_minify: f32 = 0.15,
+        /// looks: it shows this share of its shorter half side more on every side (0 = none;
+        /// iPadOS' switch: the track inside looks 1.29 times smaller across, 1.16 along).
+        lens_minify: f32 = 0.27,
         /// Width of the lens's refracting rim.
-        lens_band: f32 = 6.0,
-        /// Displacement at the lens's outer edge as a share of `lens_band`.
-        lens_refraction: f32 = 0.8,
+        lens_band: f32 = 9.0,
+        /// Displacement at the lens's outer edge as a share of `lens_band`: positive shows
+        /// content from outside the lens there, negative from inside (iPadOS: the track wraps
+        /// round the lens's end up to its rim).
+        lens_refraction: f32 = -0.6,
         /// Colour split at the lens's rim (px); 0 is off.
         lens_dispersion: f32 = 0.6,
-        /// Lightness of the lens's specular rim.
-        lens_rim: f32 = 0.4,
+        /// Lightness of the lens's specular rim (along its top and bottom).
+        lens_rim: f32 = 0.25,
         /// Brightening of the lens body toward white (OKLab lightness share) in the light
         /// appearance (0: the lens shows the content's own colour) and in the dark one (a
         /// smoky lift over dark content).
         lens_lift: f32 = 0.0,
         lens_lift_dark: f32 = 0.12,
+        /// Darkening of the lens's rim band at its ends (OKLab lightness share at the edge,
+        /// fading inward over `lens_band`), and the opacity and width of its dark hairline just
+        /// outside.
+        lens_shade: f32 = 0.3,
+        lens_edge: f32 = 0.5,
+        lens_edge_width: f32 = 1.0,
     }
 }
 
@@ -447,40 +456,47 @@ impl SwitchSize {
 }
 
 tokens! {
-    /// Switches: a capsule track filling most of a settings row (the regular one is about 80 %
-    /// of a 54 pt form row), the knob a white capsule 2 pt inside it.
+    /// Switches, measured on iPadOS 26 Settings (dark screenshot, 15 px cap height: track
+    /// 78.5 x 34.2 px, knob 46.3 x 29.9 px) relative to the row title's cap height: track
+    /// 5.23 x 2.28 cap heights (2.3 : 1), the knob a flatter white capsule 3.09 x 1.99 (59 % of
+    /// the track's width, 87 % of its height, about 2 pt inside it). The regular switch goes
+    /// with 17 pt titles (Inter's cap height 0.727 em = 12.4 pt); the others keep its shape at
+    /// their text size. User decision: the knob (pill) is as tall as the Settings panel's round
+    /// X button (`controls.settings.x_size`, 30 pt), so mini, regular and large are the iPad
+    /// measurement scaled by x_size / 24.5 (1.2245); `compact` stays as it was. If `x_size`
+    /// changes, scale these by the same ratio (a test pins the regular knob height to it).
     Switch {
-        mini: SwitchSize = SwitchSize::new(52.0, 32.0, 32.0, 28.0),
-        regular: SwitchSize = SwitchSize::new(72.0, 44.0, 44.0, 40.0),
-        large: SwitchSize = SwitchSize::new(84.0, 50.0, 51.0, 46.0),
+        mini: SwitchSize = SwitchSize::new(58.78, 25.71, 34.29, 22.04),
+        regular: SwitchSize = SwitchSize::new(79.59, 34.9, 46.53, 30.0),
+        large: SwitchSize = SwitchSize::new(91.84, 40.41, 53.88, 34.9),
         /// The switch of compact forms and popovers (sheets, print, Passwords, the start page's
-        /// gear panel, the extensions popover): macOS-sized.
-        compact: SwitchSize = SwitchSize::new(44.0, 20.0, 26.4, 17.0),
-        /// Growth of the knob while pressed or dragged (it turns into the clear lens).
-        press_scale_x: f32 = 1.2,
-        press_scale_y: f32 = 1.2,
+        /// gear panel, the extensions popover): the regular one at their 13 pt text.
+        compact: SwitchSize = SwitchSize::new(50.0, 22.0, 29.0, 19.0),
+        /// Growth of the knob while pressed or dragged (it turns into the clear lens); iPadOS:
+        /// 75.3 x 49.5 px from 46.3 x 29.9, overhanging the track above and below.
+        press_scale_x: f32 = 1.63,
+        press_scale_y: f32 = 1.66,
+        /// The grown lens leans toward the end the knob rests at, by this share of the knob's
+        /// width (iPadOS: its outer end overhangs the track's end).
+        press_lean: f32 = 0.21,
         /// Share of the knob's travel a released drag must reach to flip the switch (from either
         /// side); short of it the knob springs back.
         drag_tracking: f32 = 0.5,
         disabled_opacity: f32 = 0.5,
-        contact_shadow: Shadow = Shadow::new(1.0, 2.0, 0.10),
-        ambient_shadow: Shadow = Shadow::new(3.0, 12.0, 0.10),
+        /// The knob's shadows: barely there (iPadOS shows none on the track beside it).
+        contact_shadow: Shadow = Shadow::new(0.5, 1.0, 0.06),
+        ambient_shadow: Shadow = Shadow::new(1.0, 4.0, 0.06),
     }
 }
 
 tokens! {
-    /// Sliders, in iOS 26 proportions (a thick track and a large capsule knob).
+    /// Sliders, in iOS 26 proportions: a thin capsule track and the regular switch's knob
+    /// (`controls.switch.regular`, its shadows and press growth): the same white pill.
     Slider {
-        track_height: f32 = 14.0,
-        knob_width: f32 = 40.0,
-        knob_height: f32 = 28.0,
-        knob_radius: f32 = 14.0,
-        knob_shadow: Shadow = Shadow::new(2.5, 6.0, 0.16),
-        press_darken: f32 = 0.08,
-        /// Growth of the knob while pressed or dragged (it turns into the clear lens).
-        press_scale: f32 = 1.2,
+        /// A quarter of the knob's height, as on iOS 26 (6 pt scaled by the knob's 1.2245).
+        track_height: f32 = 7.35,
         /// Diameter of a tick as a share of the track height.
-        tick_share: f32 = 0.25,
+        tick_share: f32 = 0.5,
         /// An arrow key moves a slider without a step or ticks by this share of its range.
         key_step_share: f32 = 0.05,
     }
@@ -711,6 +727,8 @@ tokens! {
         current_wash: f32 = 0.12,
         /// The tabs' site icons.
         favicon_size: f32 = 18.0,
+        /// The row of a tab being dragged stays this faint where it was.
+        drag_placeholder_opacity: f32 = 0.35,
         /// The account row at the sidebar's bottom, and its avatar.
         account_height: f32 = 60.0,
         avatar_size: f32 = 28.0,
@@ -730,7 +748,8 @@ tokens! {
         header_top: f32 = 8.0,
         header_gap: f32 = 8.0,
         box_radius: f32 = 24.0,
-        /// The least height of a row (fits the iOS-size switch with room above and below).
+        /// The least height of a row (iPadOS: 4.4 title cap heights; the switch is about half
+        /// of it).
         row_height: f32 = 54.0,
         row_padding_x: f32 = 20.0,
         /// Above and below the content of tall rows (pictures, subtitles), and the least room
@@ -1052,14 +1071,17 @@ tokens! {
     /// The tab bars (Safari spec §4.3): the Separate strip under the toolbar and the Compact
     /// row's tabs. Widths are in `[layout]`.
     TabBar {
-        /// Separate: the strip's height under the toolbar, a tab cell's height in it and the
-        /// strip's inset from the window's sides.
+        /// Separate: the strip's row height under the toolbar and a tab cell's height in it.
         strip_height: f32 = 42.0,
         tab_height: f32 = 34.0,
-        inset_x: f32 = 9.0,
-        /// Separate: the strip is its own bar (Safari): a shade laid over the window colour
-        /// edge to edge (straight sRGB with alpha; light and dark scheme) and a hairline at its
-        /// top and bottom edges (`bar_border_width` pt).
+        /// Separate: the strip is a capsule (Safari) inset from the window's (or sidebar's)
+        /// sides by `strip_inset_x` and from its row's top and bottom by `strip_inset_y`.
+        strip_inset_x: f32 = 10.0,
+        strip_inset_y: f32 = 3.0,
+        /// Room between the strip's rounded ends and its first and last tab.
+        inset_x: f32 = 1.0,
+        /// Separate: the strip's shade over the window colour (straight sRGB with alpha; light
+        /// and dark scheme) and the hairline around it (`bar_border_width` pt).
         bar_fill_light: [f32; 4] = [0.0, 0.0, 0.0, 0.05],
         bar_fill_dark: [f32; 4] = [0.0, 0.0, 0.0, 0.22],
         bar_border_light: [f32; 4] = [0.0, 0.0, 0.0, 0.10],

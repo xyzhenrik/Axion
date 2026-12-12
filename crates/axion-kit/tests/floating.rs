@@ -148,7 +148,7 @@ impl Run {
     fn tooltip(&self, owner: &str) -> Option<String> {
         self.ui.state(key(owner).child(&"#tooltip"))?;
         let list = self.ui.draw_list();
-        list.layer(Level::Overlay).prims.iter().find_map(|p| match p {
+        list.layer(Level::FLOATING_TOP).prims.iter().find_map(|p| match p {
             Prim::Text { text, .. } => Some(list.text(*text).to_owned()),
             _ => None,
         })
@@ -204,7 +204,9 @@ fn tooltips_wait_then_move_on_at_once() {
     let tip = run.rect("bar/anchor/#tooltip");
     let offset = run.ui.theme().theme.controls.tooltip.offset_y;
     assert_eq!(tip.y, a[1] + offset, "below the pointer");
-    assert!(run.ui.draw_list().layer(Level::Overlay).glass.shapes.is_empty(), "not glass");
+    let glass = &run.ui.draw_list().layer(Level::FLOATING_TOP).glass.shapes;
+    assert_eq!(glass.len(), 1, "a glass capsule");
+    assert_eq!(glass[0].kind, axion_glass::ShapeKind::Capsule);
 
     // Moving on to the next button: at once.
     let b = run.rect("bar/other").center();

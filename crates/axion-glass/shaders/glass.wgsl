@@ -187,8 +187,11 @@ fn lens_pixel(p: vec2f, f: Field, d: f32, n: vec2f, contour: f32, lensing: f32, 
     let band = max(min(globals.lens2.x, 0.8 * f.half), 1.0);
     let t = clamp(-d / band, 0.0, 1.0);
     let crisp = 1.0 - t * t * (3.0 - 2.0 * t);
-    // Zoom out: the lens shows (1 + minify) times its own size of the backdrop.
-    var q = f.center + (p - f.center) * (1.0 + globals.lens.z * lensing);
+    // Zoom out: the lens shows a margin of `minify` times its shorter half side more of the
+    // backdrop on every side (iPadOS: the same margin along both axes, so a capsule minifies
+    // more across than along).
+    let margin = globals.lens.z * f.half * lensing;
+    var q = f.center + (p - f.center) * (vec2f(1.0) + margin / max(f.halves, vec2f(1.0)));
     var rgb: vec3f;
     var span = vec2f(0.0);
     if t < 1.0 {
@@ -217,16 +220,19 @@ fn lens_pixel(p: vec2f, f: Field, d: f32, n: vec2f, contour: f32, lensing: f32, 
         lab = vec3f(lab.x, lab.yz + dab);
     }
     lab.x += globals.lens2.w * lensing * (1.0 - lab.x);
+    // iPadOS' thumb lens is lit along its long sides and shaded at its ends: the rim band
+    // darkens where it faces sideways (the content bending into the ends dims toward them, most
+    // at the edge), and the thin specular rim lights where it faces up or down.
+    let side = n.x * n.x;
+    let level = n.y * n.y;
+    lab.x *= 1.0 - globals.lens3.x * crisp * side * lensing;
     if t < 1.0 {
         let facing = dot(n, globals.light.xy);
-        let lit = 0.35 + 0.65 * pow(max(facing, 0.0), 2.0);
-        let back = 0.35 + 0.3 * pow(max(-facing, 0.0), 2.0);
-        let dir = select(back, lit, facing > 0.0);
         let rim_w = max(globals.optics2.y, 1.0);
-        let rim = rim_line(d, rim_w) * dir * mix(1.0, contour, 0.7);
+        let rim = rim_line(d, rim_w) * level * mix(1.0, contour, 0.7);
         // The broad specular stays close to the edge: a wide lit patch on the tight curve of a
         // capsule end read as a bright stub.
-        let spec = globals.optics2.z * pow(max(facing, 0.0), 3.0) * crisp * crisp * crisp * contour;
+        let spec = globals.optics2.z * pow(max(facing, 0.0), 3.0) * crisp * crisp * crisp * contour * level;
         let lift = clamp((globals.lens.w * rim + spec) * lensing, 0.0, 1.0);
         // A white rim: lighter, the chroma under it fading with it (never a hue of its own).
         lab = vec3f(lab.x + (1.0 - lab.x) * lift, lab.yz * (1.0 - min(lift, 0.8)));
@@ -288,6 +294,11 @@ fn fs_glass(v: Varyings) -> @location(0) vec4f {
         let w = max(globals.edge.z, 1.0);
         let ring = clamp(coverage(d - w) - cov, 0.0, 1.0);
         edge_a = mix(globals.edge.y, globals.edge.x, face) * ring * lensing * (1.0 - f.clear * 0.5);
+        if f.lens > 0.5 {
+            // The thumb lens has its own, darker and wider hairline.
+            let lens_ring = clamp(coverage(d - max(globals.lens3.z, 1.0)) - cov, 0.0, 1.0);
+            edge_a = globals.lens3.y * lens_ring * lensing;
+        }
     }
     if cov <= 0.0 {
         return vec4f(0.0, 0.0, 0.0, edge_a);

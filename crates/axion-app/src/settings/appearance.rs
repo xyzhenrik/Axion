@@ -270,10 +270,11 @@ fn preview(ui: &mut Ui<Msg>, tokens: &axion_config::SettingsWindow) {
             let bar = place(ui, "bar", [inset, inset, w - 2.0 * inset, h - 2.0 * inset], Corner::Square);
             ui.with_parent(bar, |ui| {
                 ui.row("toolbar", |ui| {
-                    ui.toolbar_button("share", Icon::Share);
+                    // A picture of a toolbar: its buttons do nothing.
+                    ui.toolbar_button("share", Icon::Share).no_tooltip();
                     ui.spacer();
                     ui.glass_container("tools", |ui| {
-                        ui.toolbar_button("more", Icon::More);
+                        ui.toolbar_button("more", Icon::More).no_tooltip();
                         ui.toolbar_button("search", Icon::Search).label(tr("Search"));
                     });
                 })

@@ -289,6 +289,8 @@ pub struct Browser {
     kit_address_seen_focus: bool,
     /// A tab of the kit tab bar being dragged, and one that left the window as a system drag.
     bar_drag: Option<screens::Dragging>,
+    /// The sidebar list's dragged tab (a kit drag).
+    sidebar_drag: Option<screens::sidebar::Dragging>,
     bar_drag_out: Option<ViewId>,
     /// A tab of the kit tab bar let go (or put back): it stays lifted while it slides into
     /// place (`true`: let go just now, its slide starts with the next frame).
@@ -1115,6 +1117,7 @@ impl Browser {
             address_typed: String::new(),
             kit_address_seen_focus: false,
             bar_drag: None,
+            sidebar_drag: None,
             bar_drag_out: None,
             bar_settling: None,
             tab_hold: None,
@@ -2199,18 +2202,7 @@ impl Browser {
 
     /// [`Self::open_new_window`] with `extra` switches for the new process.
     fn open_window_with(&mut self, urls: &[String], token: Option<&str>, extra: &[&str]) -> Option<u32> {
-        // A window that fills the screen (fullscreen, maximized, tiled to the monitor) must not
-        // hand that size on: the new one is an ordinary window of the default size.
-        let inner = self.window.inner_size();
-        let fills_monitor = self.window.current_monitor().is_some_and(|m| {
-            inner.width >= m.size().width.saturating_sub(2)
-                && inner.height >= m.size().height.saturating_sub(2)
-        });
-        let filling = self.window.fullscreen().is_some() || self.window.is_maximized() || fills_monitor;
-        let size = (!filling).then(|| {
-            let s = inner.to_logical::<f64>(self.window.scale_factor());
-            (s.width, s.height)
-        });
+        let size = self.new_window_size();
         let mut args = crate::instance::new_window_args(&self.account_id, size, urls);
         args.splice(1..1, extra.iter().map(|s| (*s).to_owned()));
         match crate::instance::spawn_window(&args, token) {
@@ -2220,6 +2212,22 @@ impl Browser {
                 None
             }
         }
+    }
+
+    /// The size (logical px) a new window takes over from this one: none for a window that
+    /// fills the screen (fullscreen, maximized, tiled to the monitor), so the new one is an
+    /// ordinary window of the default size.
+    fn new_window_size(&self) -> Option<(f64, f64)> {
+        let inner = self.window.inner_size();
+        let fills_monitor = self.window.current_monitor().is_some_and(|m| {
+            inner.width >= m.size().width.saturating_sub(2)
+                && inner.height >= m.size().height.saturating_sub(2)
+        });
+        let filling = self.window.fullscreen().is_some() || self.window.is_maximized() || fills_monitor;
+        (!filling).then(|| {
+            let s = inner.to_logical::<f64>(self.window.scale_factor());
+            (s.width, s.height)
+        })
     }
 
     /// The relaunch to start once this browser is dropped (Chromium shut down).
@@ -4006,7 +4014,7 @@ impl Browser {
         if self.tab_hold.is_some()
             && crate::tabclose::release_hold_now(
                 self.config.tabs.keep_width_while_closing,
-                self.tab_drag.is_dragging() || self.bar_drag.is_some(),
+                self.tab_drag.is_dragging() || self.bar_drag.is_some() || self.sidebar_drag.is_some(),
                 self.tabs.len(),
             )
         {
@@ -6263,7 +6271,9 @@ impl Browser {
             WindowEvent::CursorLeft { .. } => {
                 // A held slider keeps following the pointer outside the window (the compositor
                 // grabs it, the button-up still arrives), so the pointer position stays.
-                if (self.tab_drag.is_dragging() || self.bar_drag.is_some()) && self.drag_tab_out() {
+                if (self.tab_drag.is_dragging() || self.bar_drag.is_some() || self.sidebar_drag.is_some())
+                    && self.drag_tab_out()
+                {
                     return Ok(true);
                 }
                 self.kit.pointer_left();
@@ -6373,8 +6383,8 @@ impl Browser {
             }
             return;
         }
-        // A tab bar tab dragged out of the window becomes a system drag.
-        if self.bar_drag.is_some() {
+        // A tab bar or sidebar tab dragged out of the window becomes a system drag.
+        if self.bar_drag.is_some() || self.sidebar_drag.is_some() {
             let margin = self.config.tabs.drag_out_distance.max(0.0);
             let window = self.logical_size();
             if (p.x < -margin || p.y < -margin || p.x > window.x + margin || p.y > window.y + margin)
@@ -6507,7 +6517,8 @@ impl Browser {
             return false;
         }
         // A sidebar row's drag, or a tab bar tab's (a kit drag).
-        let Some(dragged) = self.tab_drag.dragged().map(|i| i.view).or(self.bar_drag.map(|d| d.view)) else {
+        let kit_drag = self.bar_drag.map(|d| d.view).or(self.sidebar_drag.map(|d| d.view));
+        let Some(dragged) = self.tab_drag.dragged().map(|i| i.view).or(kit_drag) else {
             return false;
         };
         let Some((url, title)) =
@@ -6529,7 +6540,12 @@ impl Browser {
         }
         let image =
             if self.config.tabs.drag_out_image { self.drag_out_image(dragged, &url, &title) } else { None };
+        let grab =
+            self.bar_drag.map(|d| Vec2::from(d.start)).or(self.sidebar_drag.map(|d| Vec2::from(d.start)));
         let handoff = self.start_handoff(dragged, new_window);
+        if let Some(grab) = grab {
+            self.set_handoff_grab(grab);
+        }
         let Some(drag_out) = &mut self.drag_out else { return false };
         tracing::info!(%url, links, new_window, handoff = handoff.is_some(), "tab drag out: the pointer left the window, starting the system drag");
         if !drag_out.start(Payload::Tab(TabPayload { url: url.clone(), title, links, handoff }), image) {
@@ -6539,7 +6555,7 @@ impl Browser {
         }
         self.dragged_out = Some((dragged, url));
         self.tab_drag.cancel(&mut self.ui);
-        if self.bar_drag.take().is_some() {
+        if self.bar_drag.take().is_some() | self.sidebar_drag.take().is_some() {
             // The kit lets go of the press; its release is no drop (`bar_drag_out`).
             self.bar_drag_out = Some(dragged);
             let p = self.pointer.unwrap_or_default();
@@ -6839,6 +6855,15 @@ impl Browser {
         }
         if pressed && self.tab_drag.is_dragging() && input::key(event) == Some(Key::Named("Escape".into())) {
             self.tab_drag.cancel(&mut self.ui);
+            self.tabs_changed = true;
+            return false;
+        }
+        if pressed
+            && input::key(event) == Some(Key::Named("Escape".into()))
+            && let Some(drag) = self.sidebar_drag.take()
+        {
+            // The tab stays where it was; the kit's release that follows is no drop.
+            self.bar_drag_out = Some(drag.view);
             self.tabs_changed = true;
             return false;
         }
