@@ -482,6 +482,8 @@ pub struct Browser {
     pip: Option<PipWindow>,
     /// A site's own Document Picture-in-Picture window (its popup view), while one is open.
     doc_pip: Option<DocPipWindow>,
+    /// When the Now Playing card's clock moves on next (`tick_now_playing`).
+    now_tick_at: Option<Instant>,
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     site_click: Option<SiteClick>,
@@ -1255,6 +1257,7 @@ impl Browser {
             captured_frames: Vec::new(),
             pip: None,
             doc_pip: None,
+            now_tick_at: None,
             instance,
             adapter: adapter.clone(),
             site_click: None,
@@ -2571,6 +2574,8 @@ impl Browser {
                         self.tabs_changed = true;
                     }
                     tab.playing_media = audible;
+                    let mut media = media;
+                    media.received = Some(Instant::now());
                     tab.media = Some(media);
                 }
                 // The tab that started playing last is the one the desktop controls.
@@ -2779,6 +2784,34 @@ impl Browser {
         self.media_command(view, &axion_media::Command::new(&id, action));
     }
 
+    /// Moves the card's time on between the page's reports (they come a few times a second):
+    /// the timeline and the clock run smoothly from the player's rate, and a report, a seek or
+    /// a pause puts them right again (`update_now_playing`). Only the card's time changes; the
+    /// kit redraws when the picture it makes would differ.
+    fn tick_now_playing(&mut self) {
+        let interval = Duration::from_millis(self.config.media.now_playing_tick_ms.max(16.0) as u64);
+        let now = Instant::now();
+        if self.now_tick_at.is_some_and(|at| now < at) {
+            return;
+        }
+        let time = self.now_playing.and_then(|view| {
+            let media = find_tab(&self.tabs, &self.parked, view)?.media.as_ref()?;
+            let player = media.primary().filter(|p| p.is_playing())?;
+            let since = media.received.map_or(0.0, |at| at.elapsed().as_secs_f64());
+            Some(media.track_time(player, since, unix_now_secs()).time)
+        });
+        let shown = self.chrome.now_playing().now().is_some();
+        let Some(time) = time.filter(|_| shown) else {
+            // Nothing plays on the card: no clock to wake for.
+            self.now_tick_at = None;
+            return;
+        };
+        self.now_tick_at = Some(now + interval);
+        if self.chrome.now_playing_mut().set_time(time) {
+            self.kit.invalidate();
+        }
+    }
+
     /// Refreshes the sidebar card and the desktop's media controls.
     fn update_now_playing(&mut self) {
         // Private tabs' media stays out of the desktop; the card shows it in private mode only.
@@ -2803,10 +2836,17 @@ impl Browser {
             let media = t.media.as_ref()?;
             let player = media.primary()?;
             let session = media.session.clone().unwrap_or_default();
+            // The track's own length and position (the element's can be a chunk's), moved on
+            // from when the page said so.
+            let since = media.received.map_or(0.0, |at| at.elapsed().as_secs_f64());
+            let track = media.track_time(player, since, unix_now_secs());
+            let mut shown = player.clone();
+            shown.time = track.time;
+            shown.duration = track.duration;
             let title = if session.title.is_empty() { t.label() } else { session.title };
             Some(NowPlayingInfo {
                 private: t.private,
-                player: player.clone(),
+                player: shown,
                 title,
                 artist: session.artist,
                 album: session.album,
@@ -8423,6 +8463,7 @@ impl Browser {
         if self.now_art.poll(&self.favicons) {
             self.update_now_playing();
         }
+        self.tick_now_playing();
         self.sync_password_icons();
         self.update_suggestions();
         // The lock screen covers the page wherever it is now (the sidebar slides it).
@@ -8626,6 +8667,10 @@ impl Browser {
             if let Some(wait) = self.tooltip.wake_in(self.config.motion.tooltip.delay) {
                 // A page tooltip's wait or fade runs.
                 next = next.min(now + Duration::from_secs_f32(wait.min(0.05)));
+            }
+            if let Some(at) = self.now_tick_at {
+                // The Now Playing card's clock runs while its track plays.
+                next = next.min(at.max(now));
             }
             if let Some(at) = self.player.hide_at(&self.config) {
                 // The fullscreen player's controls hide then (a paused page sends no frames).
@@ -9385,6 +9430,11 @@ struct NowPlayingInfo {
     /// Music, not a video (`PageMedia::is_music`): the card is for music unless
     /// `media.now_playing_video` is on.
     music: bool,
+}
+
+/// The Unix time in seconds.
+fn unix_now_secs() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
 
 /// Whether the Now Playing card shows for what plays: music always, a video only with

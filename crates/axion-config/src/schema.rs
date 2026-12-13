@@ -2953,6 +2953,9 @@ pub struct Media {
     /// desktop media keys and Axion's own fullscreen, Picture in Picture and mini player controls
     /// for videos are not affected.
     pub now_playing_video: bool,
+    /// How often the Now Playing card's clock and timeline move on between the page's reports
+    /// (milliseconds).
+    pub now_playing_tick_ms: f32,
     /// Sites that play music: whatever they play counts as music for the Now Playing card even
     /// when it sits in a `<video>` element with a picture (YouTube Music's song view). The site's
     /// name, like "music.youtube.com"; subdomains count too.
@@ -3083,6 +3086,7 @@ impl Default for Media {
             auto_pip_on_tab_switch: false,
             now_playing_card: true,
             now_playing_video: false,
+            now_playing_tick_ms: 100.0,
             music_sites: [
                 "music.youtube.com",
                 "open.spotify.com",

@@ -230,6 +230,24 @@ pub struct SessionInfo {
     /// The page handles `previoustrack` / `nexttrack` (`mediaSession.setActionHandler`).
     pub prev: bool,
     pub next: bool,
+    /// The page's own position state (`mediaSession.setPositionState`): the track's length and
+    /// position in seconds, the playback rate, and when (Unix seconds) the page said so.
+    /// `pos_duration` is 0 when the page gave none (or a live stream's endless one).
+    pub pos_duration: f64,
+    pub pos_time: f64,
+    pub pos_rate: f64,
+    pub pos_at: f64,
+}
+
+/// Where a track is: what the Now Playing card and the desktop controls show.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackTime {
+    /// Seconds.
+    pub time: f64,
+    /// Seconds; 0 while unknown.
+    pub duration: f64,
+    /// Playback rate, for moving `time` on between reports.
+    pub rate: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -241,6 +259,9 @@ pub struct PageMedia {
     pub session: Option<SessionInfo>,
     /// The page's preview picture (`og:image`), reported while it has players.
     pub image: String,
+    /// When the browser got this report (set by the app, never sent by the page).
+    #[serde(skip)]
+    pub received: Option<std::time::Instant>,
 }
 
 /// The host of a web address, lower case, without `www.` and a port ("" when it has none).
@@ -268,12 +289,47 @@ impl PageMedia {
     /// The player the browser's controls are about: the playing one with the biggest area,
     /// else the biggest video, else any audio.
     pub fn primary(&self) -> Option<&Player> {
+        // The first of equals wins (a stable pick between reports), and one that is heard comes
+        // before a muted or silent one (a page's spare elements next to the real one).
         let biggest = |filter: &dyn Fn(&Player) -> bool| {
-            self.real_players().filter(|p| filter(p)).max_by(|a, b| a.area().total_cmp(&b.area()))
+            let rank = |p: &Player| (p.is_audible(), p.area());
+            self.real_players().filter(|p| filter(p)).fold(None::<&Player>, |best, p| match best {
+                Some(b) if rank(b).0 > rank(p).0 || (rank(b).0 == rank(p).0 && rank(b).1 >= rank(p).1) => {
+                    Some(b)
+                }
+                _ => Some(p),
+            })
         };
         biggest(&|p| p.is_playing())
             .or_else(|| biggest(&|p| p.kind == Kind::Video && p.area() > 0.0))
             .or_else(|| self.real_players().next())
+    }
+
+    /// The track's length and position for `player`, `since` seconds after this report: the
+    /// element's own, unless the page's position state (`setPositionState`) says the track is
+    /// much longer (an MSE/EME element holds a chunk, not the track) or the element knows no
+    /// length. The page's position moves on from when it was said, with its rate, while the
+    /// player plays. `now` is the Unix time in seconds.
+    pub fn track_time(&self, player: &Player, since: f64, now: f64) -> TrackTime {
+        let rate = if player.rate > 0.0 { player.rate } else { 1.0 };
+        let own = TrackTime {
+            time: player.time + if player.is_playing() { rate * since } else { 0.0 },
+            duration: player.duration,
+            rate,
+        };
+        let Some(s) = self.session.as_ref().filter(|s| s.pos_duration > 0.0 && s.pos_duration.is_finite())
+        else {
+            return own;
+        };
+        let element_is_a_chunk =
+            player.duration <= 0.0 || !player.duration.is_finite() || player.duration < 0.5 * s.pos_duration;
+        if player.live || !element_is_a_chunk {
+            return own;
+        }
+        let page_rate = if s.pos_rate > 0.0 { s.pos_rate } else { 1.0 };
+        let age = if s.pos_at > 0.0 { (now - s.pos_at).max(0.0) } else { since };
+        let time = s.pos_time + if player.is_playing() { page_rate * age } else { 0.0 };
+        TrackTime { time: time.clamp(0.0, s.pos_duration), duration: s.pos_duration, rate: page_rate }
     }
 
     /// The players that are real playback (no hover previews or autoplaying tiles). Every
@@ -1081,6 +1137,8 @@ mod tests {
             "captionTracks",
             "['addtrack', 'removetrack', 'change']",
             "event: 'captions'",
+            "pos_duration: positionState.duration",
+            "handlers.seekto({",
         ] {
             assert!(SOURCE.contains(needle), "{needle}");
         }
@@ -1096,5 +1154,67 @@ mod tests {
         assert!(Command::new("a", Action::Fullscreen(true)).needs_gesture());
         assert_eq!(format_time(3723.4), "1:02:03");
         assert_eq!(format_time(65.0), "1:05");
+    }
+
+    fn spotify(element_duration: f64) -> (PageMedia, Player) {
+        let player = Player {
+            id: "a:1".into(),
+            kind: Kind::Audio,
+            time: 3.4,
+            duration: element_duration,
+            rate: 1.0,
+            volume: 1.0,
+            ..Default::default()
+        };
+        let media = PageMedia {
+            players: vec![player.clone()],
+            session: Some(SessionInfo {
+                title: "Fall der Fälle".into(),
+                pos_duration: 122.0,
+                pos_time: 4.0,
+                pos_rate: 1.0,
+                pos_at: 1000.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        (media, player)
+    }
+
+    #[test]
+    fn the_pages_position_state_gives_the_tracks_length_when_the_element_holds_a_chunk() {
+        // The element is 7 s long (a chunk), the page says the track is 2:02 and at 0:04.
+        let (media, player) = spotify(7.0);
+        let t = media.track_time(&player, 0.0, 1000.0);
+        assert_eq!(t.duration, 122.0);
+        assert!((t.time - 4.0).abs() < 1e-9, "{t:?}");
+        // It moves on from when the page said so, with the rate, while it plays.
+        let t = media.track_time(&player, 0.0, 1001.5);
+        assert!((t.time - 5.5).abs() < 1e-9, "{t:?}");
+        // Paused: the position stays.
+        let paused = Player { paused: true, ..player.clone() };
+        assert!((media.track_time(&paused, 0.0, 1050.0).time - 4.0).abs() < 1e-9);
+        // An element without a length (NaN or endless reported as 0) is no better.
+        let (media, player) = spotify(0.0);
+        assert_eq!(media.track_time(&player, 0.0, 1000.0).duration, 122.0);
+        // A matching element keeps its own numbers (and moves on from its report).
+        let (media, player) = spotify(122.3);
+        let t = media.track_time(&player, 0.5, 1000.0);
+        assert_eq!(t.duration, 122.3);
+        assert!((t.time - 3.9).abs() < 1e-9, "{t:?}");
+        // Without a page position state the element decides.
+        let (mut media, player) = spotify(7.0);
+        media.session = None;
+        assert_eq!(media.track_time(&player, 0.0, 1000.0).duration, 7.0);
+    }
+
+    #[test]
+    fn the_primary_player_is_the_audible_one_and_stable() {
+        let quiet =
+            Player { id: "q".into(), kind: Kind::Audio, muted: true, volume: 1.0, ..Default::default() };
+        let loud = Player { id: "l".into(), kind: Kind::Audio, volume: 1.0, ..Default::default() };
+        let twin = Player { id: "t".into(), ..loud.clone() };
+        let media = PageMedia { players: vec![quiet, loud, twin], ..Default::default() };
+        assert_eq!(media.primary().map(|p| p.id.as_str()), Some("l"), "audible first, then the first");
     }
 }
