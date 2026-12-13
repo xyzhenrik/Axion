@@ -2287,3 +2287,10 @@
 "Trackpad" = "Trackpad"
 "Two Fingers" = "Zwei Fingern"
 "Zoom with Ctrl and the scroll wheel" = "Zoomen mit Strg und Mausrad"
+
+"Dark mode for websites" = "Dunkelmodus für Websites"
+"Darkens pages that have no dark theme of their own while Axion is dark." = "Dunkelt Seiten ohne eigenes dunkles Design ab, solange Axion dunkel ist."
+"Never darken" = "Nie abdunkeln"
+"Sites to leave as they are, separated by commas." = "Websites, die unverändert bleiben, durch Kommas getrennt."
+"Don't Darken This Site" = "Diese Website nicht abdunkeln"
+"Darken This Site" = "Diese Website abdunkeln"

@@ -24,6 +24,9 @@ pub(crate) struct State {
     pub reader: Option<bool>,
     /// Translate is offered (`Some(translated)`).
     pub translate: Option<bool>,
+    /// Force dark mode is on and the page has a site: `Some(darkened)` says what the site
+    /// gets now (the item offers the other).
+    pub darken: Option<bool>,
     pub playlist: bool,
     pub devtools: bool,
     /// Page info has something to say (a page from the web or a file).
@@ -37,7 +40,16 @@ pub(crate) enum Action {
     /// An item the old page menu had (handled by `Browser::menu_action`).
     Menu(MenuAction),
     Translate,
+    /// Adds the site to the pages that are never darkened, or takes it off.
+    ToggleDarkening,
     WebsiteInfo,
+}
+
+/// `Some(darkened)` when force dark mode is on and the page belongs to a site.
+fn darken_state(b: &Browser, url: &str) -> Option<bool> {
+    let access = &b.config.preferences.accessibility;
+    let host = axion_shields::site::host(url)?;
+    access.force_dark.then(|| !access.force_dark_off_for(&host))
 }
 
 pub(super) fn state(b: &Browser) -> State {
@@ -61,6 +73,7 @@ pub(super) fn state(b: &Browser) -> State {
         zoom: crate::zoom::label(tab.zoom),
         reader: b.reader_state(),
         translate: b.toolbar_ui.translate,
+        darken: darken_state(b, &tab.url),
         playlist: !b.playlist_ui.candidates.is_empty(),
         devtools: b.config.devtools.enabled,
         page_info: !crate::home::is_home_url(&tab.url) && tab.url != "about:blank",
@@ -86,6 +99,10 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, key: &'static str, open: &mut bool, a
         if let Some(translated) = s.translate {
             let text = if translated { tr("Show Original…") } else { tr("Translate…") };
             m.item(text).on_click(own(Action::Translate));
+        }
+        if let Some(darkened) = s.darken {
+            let text = if darkened { tr("Don't Darken This Site") } else { tr("Darken This Site") };
+            m.item(text).on_click(own(Action::ToggleDarkening));
         }
         m.separator();
         m.submenu(tr("Zoom"), |z| {
@@ -157,6 +174,7 @@ impl Browser {
         match action {
             Action::Menu(a) => self.menu_action(a),
             Action::Translate => self.translate_button_clicked(),
+            Action::ToggleDarkening => self.toggle_site_darkening(),
             Action::WebsiteInfo => self.open_page_info_from(Kind::PageMenu),
         }
     }

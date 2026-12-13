@@ -269,12 +269,31 @@ pub const DNS_PROVIDERS: [(&str, &str); 4] = [
     ("Mullvad", "https://dns.mullvad.net/dns-query"),
 ];
 
+impl Accessibility {
+    /// Whether force dark mode darkens `host`: on, and the site is not one of the exceptions.
+    pub fn darkens(&self, host: &str) -> bool {
+        self.force_dark && !self.force_dark_off_for(host)
+    }
+
+    /// Whether `host` (or a parent domain of it) is on the exception list.
+    pub fn force_dark_off_for(&self, host: &str) -> bool {
+        let host = host.trim_start_matches("www.").to_ascii_lowercase();
+        self.force_dark_sites_off.iter().any(|site| {
+            let site = site.trim().trim_start_matches("www.").to_ascii_lowercase();
+            !site.is_empty() && (host == site || host.ends_with(&format!(".{site}")))
+        })
+    }
+}
+
 /// Accessibility of web content and of the interface.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Accessibility {
-    /// Darken light pages (Chromium's force dark mode). Applies after a restart.
+    /// Darken pages that have no dark theme of their own (Chromium's force dark mode) while
+    /// the scheme is dark. Applies at once, to open pages too.
     pub force_dark: bool,
+    /// Sites that are never darkened (`example.com` covers its subdomains).
+    pub force_dark_sites_off: Vec<String>,
     /// Caret browsing (a text cursor on pages, F7). Applies after a restart.
     pub caret_browsing: bool,
     /// Axion's own interface: opaque, frosted surfaces instead of glass.
@@ -313,6 +332,18 @@ mod tests {
         assert_eq!(p.secure_dns.mode, DnsMode::Automatic);
         assert_eq!(p.performance.energy_saver, EnergySaver::Off);
         assert!(!p.accessibility.force_dark && !p.startup.open_pages);
+        assert!(p.accessibility.force_dark_sites_off.is_empty());
+    }
+
+    #[test]
+    fn force_dark_exceptions_cover_subdomains() {
+        let mut a = Accessibility { force_dark: true, ..Accessibility::default() };
+        assert!(a.darkens("example.com"));
+        a.force_dark_sites_off = vec!["Example.com".into(), String::new()];
+        assert!(!a.darkens("example.com") && !a.darkens("www.example.com") && !a.darkens("a.example.com"));
+        assert!(a.darkens("notexample.com") && a.darkens("example.org"));
+        a.force_dark = false;
+        assert!(!a.darkens("example.org"));
     }
 
     #[test]

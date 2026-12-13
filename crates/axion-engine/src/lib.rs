@@ -519,6 +519,11 @@ pub trait Engine {
     /// Light or dark for pages (`prefers-color-scheme`, form controls, scrollbars), applied to
     /// open pages at once.
     fn set_color_scheme(&mut self, dark: bool);
+    /// Darkens pages that have no dark theme of their own (Blink's force dark mode) while the
+    /// scheme is dark; applies to open pages at once, without a reload.
+    fn set_force_dark(&mut self, enabled: bool);
+    /// Keeps force dark mode off in this view (the user's exception for its site).
+    fn set_force_dark_exempt(&mut self, view: ViewId, exempt: bool);
     /// Sets the proxy of the account's tabs (`private: false`) or of private tabs, and
     /// whether the leak protections (WebRTC, DNS prefetch, secure DNS, ...) are on for them.
     /// Applies to new requests at once; open connections end with their requests.
