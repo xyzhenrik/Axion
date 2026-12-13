@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use cef::rc::Rc as _;
-use cef::sys::{cef_cursor_type_t, cef_window_open_disposition_t};
+use cef::sys::{cef_cursor_type_t, cef_text_input_mode_t, cef_window_open_disposition_t};
 use cef::*;
 use glam::Vec2;
 
@@ -652,6 +652,28 @@ wrap_render_handler! {
             let Some(screen_info) = screen_info else { return 0 };
             screen_info.device_scale_factor = self.ctx.geometry.scale.get();
             1
+        }
+
+        // The input mode of the focused text field (`NONE`: nothing editable has the focus).
+        fn on_virtual_keyboard_requested(&self, browser: Option<&mut Browser>, input_mode: TextInputMode) {
+            let editable = *input_mode.as_ref() != cef_text_input_mode_t::CEF_TEXT_INPUT_MODE_NONE;
+            tracing::debug!(editable, "text input mode");
+            self.ctx.emit(browser, EngineEvent::TextInputChanged { view: self.ctx.view, editable });
+        }
+
+        fn on_ime_composition_range_changed(
+            &self,
+            browser: Option<&mut Browser>,
+            _selected_range: Option<&Range>,
+            character_bounds: Option<&[Rect]>,
+        ) {
+            let chars: Vec<[f32; 4]> = character_bounds
+                .unwrap_or_default()
+                .iter()
+                .map(|r| [r.x as f32, r.y as f32, r.width as f32, r.height as f32])
+                .collect();
+            tracing::debug!(count = chars.len(), first = ?chars.first(), "ime bounds");
+            self.ctx.emit(browser, EngineEvent::ImeBoundsChanged { view: self.ctx.view, chars });
         }
 
         fn on_accelerated_paint(

@@ -46,6 +46,7 @@ pub struct Config {
     pub screenshot: Screenshot,
     pub devtools: DevTools,
     pub clipboard: Clipboard,
+    pub input: Input,
     pub link_preview: LinkPreview,
     pub sidebar: Sidebar,
     pub history: History,
@@ -2141,6 +2142,23 @@ impl Default for LinkPreview {
             pointer_clearance: 36.0,
             hide_javascript_urls: true,
         }
+    }
+}
+
+/// Keyboard and input-method handling in pages.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Input {
+    /// Input methods (CJK, dead keys and compose sequences, emoji pickers, on-screen keyboards)
+    /// work in the text fields of pages: Axion hands the composition to Chromium and tells the
+    /// desktop where the caret is. Off: only finished key presses reach the page (the previous
+    /// behaviour; a way out if an input method misbehaves).
+    pub page_ime: bool,
+}
+
+impl Default for Input {
+    fn default() -> Self {
+        Self { page_ime: true }
     }
 }
 

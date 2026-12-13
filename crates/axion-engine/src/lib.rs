@@ -11,6 +11,7 @@ pub mod components;
 mod context_menu;
 pub mod dialogs;
 pub mod download;
+mod ime;
 mod input;
 pub mod internal;
 mod permission;
@@ -26,6 +27,7 @@ pub use dialogs::{
     JsDialogKind, MixedContent, SecurityInfo,
 };
 pub use download::{ClearData, DownloadAction, DownloadInfo, DownloadOptions, DownloadState};
+pub use ime::{ImeComposition, ImeSpan, composition as ime_composition};
 pub use input::{CursorKind, InputEvent, Modifiers, MouseButton};
 pub use internal::{INTERNAL_SCHEME, InternalPages, InternalRequest, InternalResponse};
 pub use permission::{PermissionAnswer, PermissionId, PermissionKind};
@@ -217,6 +219,20 @@ pub enum EngineEvent {
     CursorChanged {
         view: ViewId,
         cursor: CursorKind,
+    },
+    /// A text field (`<input>`, `<textarea>`, an editable element) gained or lost the focus:
+    /// only while one has it do input methods (CJK, dead keys, emoji pickers, on-screen
+    /// keyboards) belong to the page.
+    TextInputChanged {
+        view: ViewId,
+        editable: bool,
+    },
+    /// Chromium's bounds of the characters of the composition (`x, y, width, height` in the
+    /// view's logical pixels), empty when nothing is composed: where the input method puts its
+    /// candidate window.
+    ImeBoundsChanged {
+        view: ViewId,
+        chars: Vec<[f32; 4]>,
     },
     /// The address of the link under the pointer, or keyboard-focused, changed (`None`: no link
     /// any more). Links in iframes, inside text, on buttons and images are reported alike;

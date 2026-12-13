@@ -1575,6 +1575,8 @@ impl Engine for CefEngine {
                 | EngineEvent::ScreenshotReady { view, .. }
                 | EngineEvent::ScreenshotFailed { view, .. }
                 | EngineEvent::CursorChanged { view, .. }
+                | EngineEvent::TextInputChanged { view, .. }
+                | EngineEvent::ImeBoundsChanged { view, .. }
                 | EngineEvent::LinkHover { view, .. }
                 | EngineEvent::PageTooltip { view, .. }
                 | EngineEvent::ShareRequested { view, .. }
