@@ -95,6 +95,7 @@ mod frame;
 mod handoff;
 mod import;
 mod internal_pages;
+mod merge;
 mod network;
 mod network_popup;
 mod network_requests;
@@ -625,6 +626,16 @@ pub struct Browser {
     hold: Option<handoff::Hold>,
     /// The source side of tearing the dragged tab off into a window of its own.
     tear: Option<handoff::TearOut>,
+    /// This window's entry in the account's window registry (see `crate::window_registry`).
+    window_registry: Option<merge::Registry>,
+    /// A tab of this window is dragged over (or let go over) another window's tab strip.
+    merge_run: Option<merge::MergeRun>,
+    /// A tab hovers over this window's strip: the gap and pill it shows.
+    incoming: Option<crate::window_registry::Incoming>,
+    /// When this window was last focused (ms since the epoch): its place in the stacking order.
+    focused_at_ms: u64,
+    /// Test aid (`AXION_MERGE_AID`): when the next stage runs.
+    merge_aid_at: Option<(Instant, u8)>,
     /// A window made for a tab stays unseen (nothing is presented) until the tab shows its page.
     reveal_pending: Option<handoff::PendingReveal>,
     /// Test aid (`AXION_ADOPT_CAPTURE`): the screenshot of a window made for a tab is taken this
@@ -1154,6 +1165,10 @@ impl Browser {
 
         let avatars = Avatars::new(device.clone(), queue.clone());
         let kit = Self::new_kit_host(&device, &queue, &config, dark);
+        let window_registry = (config.tabs.drop_on_other_windows && single.is_some()).then(|| {
+            merge::Registry::new(&profile, Duration::from_millis(u64::from(config.tabs.window_geometry_ms)))
+        });
+        let merge_aid_at = merge::aid_from_env(window_profile.is_some());
         let window_sync = window_sync::WindowSync::new(
             window_profile.is_some(),
             options.private_window,
@@ -1355,6 +1370,11 @@ impl Browser {
                 .filter(|_| options.hold_adopt)
                 .map(|path| handoff::Hold::new(path, options.follow_grab.map(|(x, y)| Vec2::new(x, y)))),
             tear: None,
+            window_registry,
+            merge_run: None,
+            incoming: None,
+            focused_at_ms: merge::epoch_ms(),
+            merge_aid_at,
             reveal_pending: None,
             capture_at_reveal: options.adopt.as_ref().and(options.capture.as_ref()).map(|_| {
                 Duration::from_millis(
@@ -1524,6 +1544,7 @@ impl Browser {
     /// Re-applies the responsive layout and resizes pages when the window or chrome changed.
     fn update_layout(&mut self) {
         self.resize_counters.layouts += 1;
+        self.mark_registry_dirty();
         let size = self.logical_size();
         self.toolbar_ui.extensions = self.config.extensions.enabled;
         self.ui.set_viewport(size, self.scale());
@@ -4379,6 +4400,8 @@ impl Browser {
         self.poll_handoff();
         self.poll_default_browser();
         self.pump_window_sync();
+        self.pump_window_registry();
+        self.merge_aid();
         self.pump_engine();
         self.poll_capture();
         let page_frames = self.engine.counters().page_frames;
@@ -4558,6 +4581,7 @@ impl Browser {
     /// The instance socket, for `main` to close once everything has shut down (see
     /// `instance::Inbox::close_and_drain`).
     pub fn take_inbox(&mut self) -> Option<crate::instance::Inbox> {
+        self.withdraw_window();
         self.launches.take()
     }
 
@@ -6426,7 +6450,10 @@ impl Browser {
                 self.sync_frame_rate();
             }
             // Maybe onto another monitor, with another refresh rate.
-            WindowEvent::Moved(_) => self.sync_frame_rate(),
+            WindowEvent::Moved(_) => {
+                self.mark_registry_dirty();
+                self.sync_frame_rate();
+            }
             WindowEvent::ThemeChanged(_) => {
                 if self.config.appearance.theme == ThemeMode::Auto {
                     self.apply_theme();
@@ -6526,6 +6553,10 @@ impl Browser {
             }
             WindowEvent::Focused(focused) => {
                 self.frame_focus(focused);
+                if focused {
+                    self.focused_at_ms = merge::epoch_ms();
+                }
+                self.mark_registry_dirty();
                 if !focused {
                     // The button-up may go to another window: nothing stays held.
                     self.release_pointer_holds();

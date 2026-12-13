@@ -654,9 +654,15 @@ impl State {
     /// Lays the row out for a slot `width` wide whose centre line is `centre` (pt from the
     /// slot's left edge).
     pub(crate) fn plan(&self, width: f32, centre: f32) -> Plan {
+        self.plan_as(self.compact, width, centre)
+    }
+
+    /// [`Self::plan`] as the separate (`compact` false) or the compact bar would lay the row
+    /// out: the switch between them blends the two fields.
+    pub(crate) fn plan_as(&self, compact: bool, width: f32, centre: f32) -> Plan {
         let m = &self.metrics;
         let room = |o: &Overflow| width - self.right_width(o) - self.left_width(o);
-        let wanted = if self.compact { 2.0 * m.address_min } else { m.address_min };
+        let wanted = if compact { 2.0 * m.address_min } else { m.address_min };
         let mut overflow = Overflow::default();
         if !self.bare {
             // The group's name goes first, then the items one by one, the group capsule last.
@@ -680,7 +686,7 @@ impl State {
         }
         let left = self.left_width(&overflow);
         let right = width - self.right_width(&overflow);
-        let (field_x, field_w) = if self.compact {
+        let (field_x, field_w) = if compact {
             (left, (right - left).max(0.0))
         } else {
             centred(left, right, centre, m.address_max, m.address_min)
@@ -697,6 +703,17 @@ impl State {
             left_blocks,
             overflow,
         }
+    }
+}
+
+/// A spring value within a hair of 0 or 1 is that (the rest state is exact).
+fn snap_unit(k: f32) -> f32 {
+    if k < 1e-3 {
+        0.0
+    } else if k > 1.0 - 1e-3 {
+        1.0
+    } else {
+        k
     }
 }
 
@@ -729,7 +746,27 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
     }
     // The centre line: the window's, or beside a docked sidebar the content area's (Safari).
     let centre = slot.size.x / 2.0;
-    let plan = s.plan(slot.size.x, centre);
+    let mut plan = s.plan(slot.size.x, centre);
+    // The switch between the separate and the compact tab bar: one spring (`motion.tab_bar_layout`)
+    // carries the field's place and width from one layout to the other while the compact tabs
+    // grow in (or out). Reduce Motion: the layout changes at once and the tabs cross-fade.
+    let style_target = f32::from(s.compact);
+    let k = ui.animated("tablayout", style_target, axion_kit::MotionToken::TabBarLayout);
+    let fade = if ui.theme().motion.moves() {
+        k
+    } else {
+        let crossfade = ui.theme().motion.reduce.crossfade;
+        ui.animated_exact("tablayout-fade", style_target, axion_kit::Motion::linear(crossfade))
+    };
+    let (k, fade) = (snap_unit(k), snap_unit(fade));
+    let mid = k > 0.0 && k < 1.0;
+    if mid {
+        let (sep, comp) = (s.plan_as(false, slot.size.x, centre), s.plan_as(true, slot.size.x, centre));
+        plan.field_x = sep.field_x + (comp.field_x - sep.field_x) * k;
+        plan.field_w = sep.field_w + (comp.field_w - sep.field_w) * k;
+        let flexes = plan.left_blocks.iter().filter(|b| **b == Block::Flex).count().max(1);
+        plan.left_flex = (plan.field_x - plan.left).max(0.0) / flexes as f32;
+    }
     let pills: Vec<String> = plan
         .left_blocks
         .iter()
@@ -765,8 +802,8 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
                 ui.element("field-lead").width(plan.left_flex).height(0.0);
             }
             if !s.bare {
-                if s.compact {
-                    tab_bar::compact(ui, tabs, &mut s.address, plan.field_w);
+                if s.compact || mid || fade > 0.0 {
+                    tab_bar::compact(ui, tabs, &mut s.address, plan.field_w, k, fade);
                 } else {
                     address(ui, &mut s.address, plan.field_w, None);
                 }
@@ -1901,6 +1938,195 @@ mod tests {
         field.private = false;
         ui.frame(info, |ui| build(ui, &mut field));
         assert_eq!(colour(&ui, "example.com"), Some(light_label));
+    }
+
+    /// The switch between the separate and the compact tab bar runs on one spring: the address
+    /// field's width and place move monotonically between the two layouts, the compact tabs
+    /// grow in (or out) beside it, both ends are exactly the layouts at rest, and a reversal
+    /// mid-flight turns around from where it is.
+    #[test]
+    fn the_style_switch_blends_field_and_tabs_on_one_spring() {
+        use axion_kit::{FrameInfo, KitTheme};
+        let config = Config::default();
+        let l = &config.layout;
+        let width = 1440.0;
+        let base = State {
+            slot: Some(Frame::new(0.0, 0.0, width, l.bar_height)),
+            back: true,
+            forward: true,
+            extensions: true,
+            metrics: Metrics {
+                gap: l.capsule_gap,
+                inset: l.margin,
+                cell: l.toolbar_cell_width,
+                lights_lead: l.traffic_light_center_x - l.traffic_light_size / 2.0,
+                lights_width: 3.0 * l.traffic_light_size + 2.0 * l.traffic_light_gap,
+                lights_margin: l.traffic_light_margin,
+                lights_right: false,
+                lights_trail: 0.0,
+                address_max: l.address_max_width,
+                address_min: l.address_min_width,
+                group_glyph: 0.5 * l.capsule_height,
+                group_name_max: l.tab_group_name_max_width,
+                capsule_height: l.capsule_height,
+            },
+            address: Address { url: "https://example.com/".into(), ..Address::default() },
+            lights: true,
+            sidebar_toggle: true,
+            ..State::default()
+        };
+        let tabs = tab_bar::State {
+            tabs: (0..4)
+                .map(|i| tab_bar::Tab {
+                    view: axion_engine::ViewId(i + 1),
+                    index: i as usize,
+                    title: format!("Tab {i}"),
+                    favicon: None,
+                    active: i == 1,
+                    pinned: false,
+                    audio: None,
+                    recording: None,
+                    group: None,
+                    group_color: None,
+                })
+                .collect(),
+            metrics: tab_bar::Metrics {
+                min: l.tab_min_width,
+                icon: l.tab_icon_width.min(l.tab_min_width),
+                pinned: l.pinned_tab_width,
+                always_titles: false,
+                compact_active: l.tab_width,
+                compact_editing: l.compact_address_width,
+                compact_max: f32::INFINITY,
+            },
+            ..tab_bar::State::default()
+        };
+        let window = WindowView {
+            size: Vec2::new(width, 700.0),
+            fullscreen: false,
+            button_colors: axion_kit::controls::window_buttons::WindowButtonColors::from_config(
+                &config.window,
+            ),
+        };
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Light));
+        let mut t = 0.0;
+        let mut frame = |ui: &mut Ui<ScreenMsg>, compact: bool| {
+            t += 0.016;
+            let mut st = State { compact, ..base.clone() };
+            let info = FrameInfo { viewport: [width, 700.0], scale: 1.0, time: t };
+            ui.frame(info, |ui| view(ui, &mut st, &tabs, &window));
+            let field = rect_at(ui, ADDRESS).expect("the field");
+            // The first compact tab after the field: its room is what the others have grown to.
+            let others: f32 = ui
+                .key_paths()
+                .into_iter()
+                .filter(|p| p.starts_with("toolbar/content/tabs-") && p.matches('/').count() == 3)
+                .filter_map(|p| rect_at(ui, &p))
+                .map(|r| r.w)
+                .sum();
+            (field, others)
+        };
+        // At rest, separate: the field is the centred one, no compact tabs.
+        for _ in 0..4 {
+            frame(&mut ui, false);
+        }
+        let (sep_field, sep_others) = frame(&mut ui, false);
+        assert_eq!(sep_others, 0.0, "no compact tabs at rest");
+        // Switch to compact: the field narrows monotonically, the tabs grow monotonically.
+        let mut series = Vec::new();
+        for _ in 0..80 {
+            series.push(frame(&mut ui, true));
+        }
+        let (comp_field, comp_others) = *series.last().expect("frames");
+        assert!(comp_others > 100.0, "the compact tabs are there at the end: {comp_others}");
+        assert!(sep_field.w > comp_field.w, "the field narrows ({} to {})", sep_field.w, comp_field.w);
+        assert!(
+            series.windows(2).all(|w| w[1].0.w <= w[0].0.w + 0.01 && w[1].1 >= w[0].1 - 0.01),
+            "field only narrows, tabs only grow: {:?}",
+            series.iter().map(|(f, o)| (f.w.round(), o.round())).collect::<Vec<_>>()
+        );
+        assert!(
+            series.iter().filter(|(f, _)| f.w > comp_field.w + 2.0 && f.w < sep_field.w - 2.0).count() >= 3,
+            "it takes several frames, not a snap"
+        );
+        // The end is exactly a toolbar that was compact from the start.
+        let mut fresh: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Light));
+        let mut end = (comp_field, comp_others);
+        for _ in 0..3 {
+            end = frame(&mut fresh, true);
+        }
+        assert_eq!(end, (comp_field, comp_others), "exactly the compact layout at rest");
+        // Back, reversed half way: it turns around from where it is, and ends exactly separate.
+        let mut back = Vec::new();
+        for _ in 0..80 {
+            back.push(frame(&mut ui, false));
+        }
+        let (field, others) = *back.last().expect("frames");
+        assert_eq!((field.w, others), (sep_field.w, 0.0), "exactly the separate layout at rest");
+        let mut mid = Vec::new();
+        for _ in 0..8 {
+            mid.push(frame(&mut ui, true));
+        }
+        let turn = mid.last().expect("frames").0.w;
+        assert!(turn < sep_field.w - 1.0 && turn > comp_field.w + 1.0, "in flight: {turn}");
+        let mut after = Vec::new();
+        for _ in 0..8 {
+            after.push(frame(&mut ui, false));
+        }
+        // A spring keeps its velocity when it is retargeted: the first frame carries on about as
+        // far as the last one went (no jump), then it turns around and widens again.
+        let step = (mid[mid.len() - 1].0.w - mid[mid.len() - 2].0.w).abs();
+        assert!(
+            (after[0].0.w - turn).abs() <= 1.5 * step + 0.5,
+            "the reversal does not jump: {} vs {turn} (a step is {step})",
+            after[0].0.w
+        );
+        let low = after.iter().map(|a| a.0.w).fold(f32::MAX, f32::min);
+        assert!(after[7].0.w > low + 0.5 && after[7].0.w > after[4].0.w, "and it widens again");
+    }
+
+    /// Reduce Motion: the layout changes at once; only the compact tabs cross-fade.
+    #[test]
+    fn reduce_motion_switches_the_layout_at_once() {
+        use axion_kit::{FrameInfo, KitTheme};
+        let mut config = Config::default();
+        config.preferences.accessibility.reduce_motion = true;
+        let l = &config.layout;
+        let width = 1440.0;
+        let st = State {
+            slot: Some(Frame::new(0.0, 0.0, width, l.bar_height)),
+            metrics: Metrics {
+                gap: l.capsule_gap,
+                inset: l.margin,
+                cell: l.toolbar_cell_width,
+                address_max: l.address_max_width,
+                address_min: l.address_min_width,
+                capsule_height: l.capsule_height,
+                ..Metrics::default()
+            },
+            ..State::default()
+        };
+        let window = WindowView {
+            size: Vec2::new(width, 700.0),
+            fullscreen: false,
+            button_colors: axion_kit::controls::window_buttons::WindowButtonColors::from_config(
+                &config.window,
+            ),
+        };
+        let tabs = tab_bar::State::default();
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Light));
+        let frame = |ui: &mut Ui<ScreenMsg>, compact: bool, t: f32| {
+            let mut st = State { compact, ..st.clone() };
+            ui.frame(FrameInfo { viewport: [width, 700.0], scale: 1.0, time: t }, |ui| {
+                view(ui, &mut st, &tabs, &window)
+            });
+            rect_at(ui, ADDRESS).expect("the field")
+        };
+        frame(&mut ui, false, 0.0);
+        let sep = frame(&mut ui, false, 0.1);
+        let first = frame(&mut ui, true, 0.2);
+        assert_ne!(first.w, sep.w, "the field already has the compact layout on the next frame");
+        assert_eq!(frame(&mut ui, true, 0.3), first, "and stays: nothing moves");
     }
 
     /// The toolbar as the kit lays it out in a slot `width` wide, from the default config.

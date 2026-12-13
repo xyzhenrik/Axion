@@ -2569,6 +2569,22 @@ pub struct Tabs {
     /// A prepared window whose tab was never torn off quits after this long (seconds), should
     /// the source go without telling it.
     pub tear_hold_limit_s: u32,
+    /// A torn-off tab dropped on another window's tab strip (or sidebar list) joins that
+    /// window: the windows of an account tell each other where their strips are
+    /// (`window_geometry_ms`) and the dragged tab's window asks, so the target shows the slot
+    /// and adopts the tab. Needs the pointer's place on the screen (X11, XWayland); on native
+    /// Wayland a tab can only be dropped inside its own window. Private windows only meet
+    /// private ones. Off: a torn-off tab stays a window of its own.
+    pub drop_on_other_windows: bool,
+    /// How often (ms) at most a window publishes its place and tab strip for the others.
+    pub window_geometry_ms: u32,
+    /// How often (ms) at most a dragged tab tells the window under it where it is.
+    pub merge_hover_ms: u32,
+    /// A window that stops hearing from a tab hovering over it closes its gap after this long (ms).
+    pub merge_hover_timeout_ms: u32,
+    /// A tab let go over another window waits this long (ms) for its history and cookies
+    /// before it is offered with what is there.
+    pub merge_ready_wait_ms: u32,
     /// "Open Tab in New Window" (and a torn-off tab) waits this long (ms) for the tab's
     /// back/forward list, scroll position and cookies: the new window starts at once and
     /// takes the tab when this has passed or everything arrived, whichever is first.
@@ -2741,6 +2757,11 @@ impl Default for Tabs {
             tear_reveal_settle_ms: 30,
             tear_poll_ms: 8,
             tear_hold_limit_s: 300,
+            drop_on_other_windows: true,
+            window_geometry_ms: 250,
+            merge_hover_ms: 33,
+            merge_hover_timeout_ms: 800,
+            merge_ready_wait_ms: 800,
             new_window_state_wait_ms: 600,
             new_window_offset: 30.0,
             new_window_reveal_timeout_ms: 5000,

@@ -479,8 +479,11 @@ pub struct Chrome {
     /// How far the separate tab row is in (0 gone, 1 shown): it follows the kit's spring
     /// towards `strip_target` ([`Chrome::set_strip_reveal`]).
     strip_k: f32,
-    /// Whether the separate tab row should show (not a lone tab): 1 or 0.
+    /// Whether the separate tab row should show (the separate style, not a lone tab): 1 or 0.
+    /// With the compact style it is 0 and the row slides away (the style switch animates).
     strip_target: f32,
+    /// The first layout was applied: the row starts where the style puts it, without sliding.
+    layout_applied: bool,
     /// The tab row came or went: the page's rectangle changed (see `take_layout_changed`).
     layout_changed: bool,
     /// Exactly one tab is open and it is neither pinned nor in a group (see `sync_tabs`).
@@ -916,6 +919,7 @@ impl Chrome {
             strip_height: config.controls.tab_bar.strip_height,
             tab_bar: TabBarStyle::Compact,
             strip_k: 1.0,
+            layout_applied: false,
             strip_target: 1.0,
             layout_changed: false,
             lone_tab: false,
@@ -1374,7 +1378,8 @@ impl Chrome {
     /// Aims the separate tab row at shown or gone by the lone-tab state; it slides there with
     /// the kit's spring ([`Chrome::set_strip_reveal`]).
     fn aim_strip(&mut self) {
-        self.strip_target = if self.strip_wanted_away() { 0.0 } else { 1.0 };
+        let wanted = self.tab_bar == TabBarStyle::Separate && !self.strip_wanted_away();
+        self.strip_target = if wanted { 1.0 } else { 0.0 };
     }
 
     /// Whether the separate tab row is heading in (true) or out.
@@ -1417,9 +1422,10 @@ impl Chrome {
         std::mem::take(&mut self.layout_changed)
     }
 
-    /// The room the separate tab row (with its gap) takes under the toolbar, `shown` of it.
-    fn strip_room(tab_bar: TabBarStyle, strip_height: f32, shown: f32) -> f32 {
-        if tab_bar == TabBarStyle::Separate { strip_height * shown } else { 0.0 }
+    /// The room the separate tab row (with its gap) takes under the toolbar, `shown` of it (the
+    /// compact style has it at 0 once it has slid away).
+    fn strip_room(strip_height: f32, shown: f32) -> f32 {
+        strip_height * shown
     }
 
     /// F11 fullscreen has hidden the bars (and they aren't being revealed).
@@ -1430,7 +1436,8 @@ impl Chrome {
     /// The bars' state for [`bars_shown`].
     fn bars_state(&self) -> BarsState {
         BarsState {
-            separate: self.tab_bar == TabBarStyle::Separate,
+            // The row also shows while it slides away after a switch to the compact style.
+            separate: self.tab_bar == TabBarStyle::Separate || self.strip_k > 0.0,
             bookmarks: self.bookmarks.shown,
             bare: self.locked || self.playlist_page,
             page_fullscreen: self.page_fullscreen,
@@ -1505,6 +1512,11 @@ impl Chrome {
         self.destructive = config.appearance.destructive;
         self.strip_height = config.controls.tab_bar.strip_height;
         self.aim_strip();
+        if !self.layout_applied {
+            // The first layout: the row is where the style puts it (nothing to slide from).
+            self.layout_applied = true;
+            self.strip_k = self.strip_target;
+        }
         let mut strip = ui.style(self.tab_strip);
         self.strip_top = l.bar_height;
         strip.inset =
@@ -1616,7 +1628,7 @@ impl Chrome {
         let l = &config.layout;
         // The page's left edge follows the sidebar as it slides.
         let left = sidebar + l.page_margin;
-        let strip = Self::strip_room(l.tab_bar, self.strip_height, strip) + self.bookmarks_room();
+        let strip = Self::strip_room(self.strip_height, strip) + self.bookmarks_room();
         let top = l.bar_height + strip;
         let keep = 1.0 - away;
         let origin = Vec2::new(left, top) * keep;
@@ -2056,7 +2068,7 @@ impl Chrome {
     fn layout_bookmarks_bar(&mut self, ui: &mut Ui, config: &Config, left: f32, window_width: f32) {
         let l = &config.layout;
         let m = l.margin;
-        let strip = Self::strip_room(l.tab_bar, self.strip_height, self.strip_k);
+        let strip = Self::strip_room(self.strip_height, self.strip_k);
         let bar = self.bookmarks.bar;
         let mut style = ui.style(bar);
         // Left and width follow the items (see `fit_bookmarks`); the top follows F11's
@@ -2611,8 +2623,10 @@ mod tests {
     #[test]
     fn a_live_tab_bar_switch_lays_out_like_a_fresh_chrome() {
         let window = Vec2::new(1280.0, 800.0);
+        // The kit's spring has brought the tab row where the style wants it.
         let settle = |chrome: &mut Chrome, ui: &mut Ui, config: &Config| {
             for _ in 0..3 {
+                chrome.set_strip_reveal(if chrome.strip_aimed_in() { 1.0 } else { 0.0 });
                 chrome.update(ui);
                 chrome.apply_layout(ui, config, window);
                 ui.layout();
@@ -2654,6 +2668,89 @@ mod tests {
                 assert!(s.origin.y + s.size.y <= page.origin.y + 0.5, "{case}: page below the strip");
             }
         }
+    }
+
+    /// Switching between the separate and the compact tab bar slides the strip: the page's
+    /// final rectangle is the new layout's at once (one resize), the animated one follows the
+    /// strip monotonically and lands exactly, the strip stays until it is gone, and a switch
+    /// back mid-flight turns around from where the strip is.
+    #[test]
+    fn the_style_switch_slides_the_strip_and_the_page_in_step() {
+        let window = Vec2::new(1280.0, 800.0);
+        let mut config = Config::default();
+        config.layout.tab_bar = TabBarStyle::Separate;
+        let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
+        let mut chrome = Chrome::build(&mut ui, &config);
+        ui.set_viewport(window, 1.0);
+        let step = |chrome: &mut Chrome, ui: &mut Ui, config: &Config, reveal: Option<f32>| {
+            if let Some(k) = reveal {
+                chrome.set_strip_reveal(k);
+            }
+            chrome.update(ui);
+            chrome.apply_layout(ui, config, window);
+            ui.layout();
+        };
+        for _ in 0..3 {
+            step(&mut chrome, &mut ui, &config, Some(1.0));
+        }
+        let separate = chrome.page_rect(&config, window);
+        assert!(chrome.strip_aimed_in());
+        assert!(chrome.kit_slot(&ui, KitSlot::TabBar).is_some());
+        // To compact: the final rectangle is the grown one at once; the strip is still there.
+        config.layout.tab_bar = TabBarStyle::Compact;
+        step(&mut chrome, &mut ui, &config, None);
+        assert!(!chrome.strip_aimed_in(), "heading out");
+        let fin = chrome.final_page_rect(&config, window);
+        assert!(fin.size.y > separate.size.y, "the page grows into the strip's room");
+        assert_eq!(chrome.page_rect(&config, window), separate, "but only as the strip slides");
+        assert!(chrome.kit_slot(&ui, KitSlot::TabBar).is_some(), "the strip stays while it slides");
+        let mut last = separate.size.y;
+        let mut finals = std::collections::HashSet::new();
+        for i in 0..=20 {
+            let t = i as f32 / 20.0;
+            step(&mut chrome, &mut ui, &config, Some(1.0 - t * t * (3.0 - 2.0 * t)));
+            let page = chrome.page_rect(&config, window);
+            assert!(page.size.y >= last - 1e-3, "step {i}: the page only grows");
+            last = page.size.y;
+            let f = chrome.final_page_rect(&config, window);
+            finals.insert((f.size.x.to_bits(), f.size.y.to_bits()));
+            if i < 20 {
+                assert!(chrome.kit_slot(&ui, KitSlot::TabBar).is_some(), "step {i}: strip still there");
+            }
+        }
+        assert_eq!(finals.len(), 1, "pages are asked for one size during the whole switch");
+        assert!(chrome.kit_slot(&ui, KitSlot::TabBar).is_none(), "gone at the end");
+        let mut fresh_ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
+        let mut fresh = Chrome::build(&mut fresh_ui, &config);
+        fresh_ui.set_viewport(window, 1.0);
+        for _ in 0..3 {
+            fresh.update(&mut fresh_ui);
+            fresh.apply_layout(&mut fresh_ui, &config, window);
+            fresh_ui.layout();
+        }
+        assert_eq!(chrome.page_rect(&config, window), fresh.page_rect(&config, window), "exactly compact");
+        assert_eq!(fresh.page_rect(&config, window), fin);
+        // Back to separate, reversed half way.
+        config.layout.tab_bar = TabBarStyle::Separate;
+        step(&mut chrome, &mut ui, &config, None);
+        assert!(chrome.strip_aimed_in());
+        let mut at = 0.0;
+        for i in 0..=10 {
+            at = i as f32 / 20.0;
+            step(&mut chrome, &mut ui, &config, Some(at));
+        }
+        let turned = chrome.page_rect(&config, window).size.y;
+        assert!(turned < fin.size.y && turned > separate.size.y, "in flight: {turned}");
+        config.layout.tab_bar = TabBarStyle::Compact;
+        step(&mut chrome, &mut ui, &config, None);
+        assert!(!chrome.strip_aimed_in());
+        assert_eq!(chrome.page_rect(&config, window).size.y, turned, "the reversal does not jump");
+        for i in 0..=20 {
+            step(&mut chrome, &mut ui, &config, Some(at * (1.0 - i as f32 / 20.0)));
+        }
+        assert_eq!(chrome.page_rect(&config, window), fin, "back to compact exactly");
+        // A window started compact has no strip and does not slide anything in.
+        assert!(fresh.kit_slot(&fresh_ui, KitSlot::TabBar).is_none());
     }
 
     /// Toolbar, tab bar, page and sidebar never overlap: Separate and Compact, the sidebar open,

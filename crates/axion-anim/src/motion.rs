@@ -94,6 +94,8 @@ tokens! {
     SkipTurn = "skip_turn", Motion::spring(0.30, 0.0);
     /// The separate tab bar's strip coming and going (its height; the page follows).
     TabBar = "tab_bar", Motion::spring(0.28, 0.0);
+    /// The switch between the separate and the compact tab bar (one spring for everything that moves).
+    TabBarLayout = "tab_bar_layout", Motion::spring(0.34, 0.0);
     /// The strip's contents fading and sliding in as it opens.
     TabBarContent = "tab_bar_content", Motion::spring(0.22, 0.0);
     /// The selected tab's glass appearing on a newly selected tab (fade and scale, no travel).

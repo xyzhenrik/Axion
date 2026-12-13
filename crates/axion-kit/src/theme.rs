@@ -305,6 +305,7 @@ pub fn motion_table(motion: &Motion, reduce_motion: bool) -> MotionTable {
             "skip_turn" => spring(motion.skip_turn),
             "tab_bar" => spring(motion.tab_bar),
             "tab_bar_content" => spring(motion.tab_bar_content),
+            "tab_bar_layout" => spring(motion.tab_bar_layout),
             "tab_select_in" => spring(motion.tab_select_in),
             "tab_select_out" => fade(motion.tab_select_out),
             _ => return None,
