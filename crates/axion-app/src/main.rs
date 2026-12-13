@@ -15,6 +15,7 @@
 mod accounts;
 mod action_ids;
 mod app_icon;
+mod autofill;
 mod avatars;
 mod browser;
 mod captions;

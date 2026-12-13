@@ -37,6 +37,7 @@ pub mod autofill;
 mod crypto;
 pub mod device;
 pub mod export;
+pub mod formfill;
 pub mod formparse;
 pub mod generator;
 pub mod import;

@@ -39,6 +39,27 @@ pub fn pane() -> Pane {
                         .words("autofill ausfüllen automatisch"),
                 ],
             ),
+            section(
+                "autofill",
+                tr_mark("AutoFill"),
+                vec![
+                    switch(tr_mark("Suggest saved addresses"), bind!(autofill.addresses))
+                        .words("autofill adressen ausfüllen formular address"),
+                    switch(tr_mark("Suggest saved cards"), bind!(autofill.cards))
+                        .words("autofill karten kreditkarte zahlung payment card"),
+                    switch(
+                        tr_mark("Ask for the password before filling a card"),
+                        bind!(autofill.card_requires_unlock_each_time),
+                    )
+                    .words("kreditkarte passwort bestätigen sicherheit security"),
+                    switch(tr_mark("Fill on pages that are not secure"), bind!(autofill.allow_insecure))
+                        .words("http unsicher insecure adressen"),
+                    switch(tr_mark("Highlight filled fields"), bind!(autofill.highlight_filled))
+                        .words("hervorheben markieren highlight"),
+                    switch(tr_mark("Offer to save addresses and cards"), bind!(autofill.offer_to_save))
+                        .words("speichern save adressen karten"),
+                ],
+            ),
         ],
     )
 }

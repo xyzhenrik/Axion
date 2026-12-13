@@ -2,6 +2,22 @@
 # Keep {placeholders} exactly as in the key. See GLOSSARY.md. Regenerate missing keys with
 # `cargo run -p axion-i18n --example extract`.
 
+# crates/axion-app/src/autofill.rs
+"Save address?" = "Adresse sichern?"
+"Save card?" = "Karte sichern?"
+"Update address?" = "Adresse aktualisieren?"
+"Update card?" = "Karte aktualisieren?"
+
+# crates/axion-app/src/browser/screens/autofill.rs
+"AutoFill is off here: the page is not secure" = "Automatisches Ausfüllen ist hier aus: Die Seite ist nicht sicher"
+"Can't fill here (separate payment frame)" = "Hier nicht ausfüllbar (separater Zahlungsrahmen)"
+"Enter your password to fill the card" = "Passwort eingeben, um die Karte auszufüllen"
+"Fill" = "Ausfüllen"
+"Manage Addresses…" = "Adressen verwalten …"
+"Manage Cards…" = "Karten verwalten …"
+"Never for This Site" = "Nie für diese Website"
+"Unlock to AutoFill…" = "Entsperren zum automatischen Ausfüllen …"
+
 # crates/axion-app/src/accounts.rs
 "A password can be set later in Account Settings." = "Ein Passwort lässt sich später in den Account-Einstellungen festlegen."
 "Add Account" = "Account hinzufügen"
@@ -1584,7 +1600,14 @@
 "Per site" = "Pro Seite"
 "Tor default" = "Tor-Standard"
 # crates/axion-app/src/settings/passwords.rs
+"AutoFill" = "Automatisch ausfüllen"
+"Ask for the password before filling a card" = "Vor dem Ausfüllen einer Karte nach dem Passwort fragen"
 "Fill in passwords" = "Passwörter ausfüllen"
+"Fill on pages that are not secure" = "Auf nicht sicheren Seiten ausfüllen"
+"Highlight filled fields" = "Ausgefüllte Felder hervorheben"
+"Offer to save addresses and cards" = "Speichern von Adressen und Karten anbieten"
+"Suggest saved addresses" = "Gesicherte Adressen vorschlagen"
+"Suggest saved cards" = "Gesicherte Karten vorschlagen"
 "Offer to save passwords" = "Sichern von Passwörtern anbieten"
 "Open Passwords…" = "Passwörter öffnen …"
 "Saved passwords" = "Gesicherte Passwörter"

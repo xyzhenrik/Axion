@@ -82,6 +82,7 @@ use crate::zoom::{self, SiteZoom};
 use screens::playlist_page::Msg as PlaylistMsg;
 use screens::popovers::{ExtensionsAction, Kind as PopoverKind};
 
+mod autofill;
 mod capture;
 mod circuit;
 mod city;
@@ -424,6 +425,7 @@ pub struct Browser {
     /// The list of a web page's `<select>` and the page's request it answers.
     select_list: Dropdown,
     web_select: Option<(ViewId, crate::web_select::Open)>,
+    autofill: crate::autofill::Autofill,
     updater: Updater,
     update_alert: UpdateAlert,
     print_dialog: PrintDialog,
@@ -1347,6 +1349,7 @@ impl Browser {
             dropdown,
             select_list,
             web_select: None,
+            autofill: crate::autofill::Autofill::new(),
             updater: Updater::new(),
             update_alert,
             print_dialog,
@@ -2552,6 +2555,7 @@ impl Browser {
     /// sheet's lock button. Nothing else locks during a session.
     fn lock_account(&mut self) {
         self.passwords.lock();
+        self.autofill_locked();
         self.passwords_panel.locked();
         self.lock.lock_now();
         self.account_unlocked = false;
@@ -2766,6 +2770,10 @@ impl Browser {
         }
         if axion_vault::autofill::is_message(message) {
             self.autofill_message(view, message);
+            return;
+        }
+        if crate::autofill::Autofill::is_message(message) {
+            self.formfill_message(view, message);
             return;
         }
         if self.reading_message(view, message) {
@@ -5252,7 +5260,10 @@ impl Browser {
         for event in events {
             match &event {
                 // Autofill messages may hold a submitted password: never log their content.
-                EngineEvent::PageMessage { view, message } if axion_vault::autofill::is_message(message) => {
+                EngineEvent::PageMessage { view, message }
+                    if axion_vault::autofill::is_message(message)
+                        || crate::autofill::Autofill::is_message(message) =>
+                {
                     tracing::debug!(?view, "engine: autofill message");
                 }
                 // Page text goes by here: not into the log.
@@ -5278,6 +5289,7 @@ impl Browser {
                     // The fill offer was for the page that was there (a save offer stays).
                     self.passwords.hide_prompt(Some(view), true);
                     self.passwords.navigated(view, &url);
+                    self.autofill_navigated(view, &url);
                     self.permissions_navigated(view, &url);
                     self.dialogs_navigated(view, &url);
                     self.start_ui.engine_urls.insert(view, url.clone());
@@ -7516,6 +7528,9 @@ impl Browser {
         if pressed && self.select_list.is_open() && self.web_select_key(event) {
             return false;
         }
+        if pressed && self.autofill_key(event) {
+            return false;
+        }
         if pressed && self.dropdown.is_open() {
             match input::key(event) {
                 Some(Key::Named(name)) if name == "Escape" => {
@@ -9042,6 +9057,7 @@ impl Browser {
                 welcome if welcome.starts_with("welcome") && self.onboarding_capture_step(welcome) => {}
                 // Capture aids for touchpad gestures ("swipe:back:0.6", "swipe-end", "pinch:1.5").
                 gesture if self.touch_aid(gesture) => {}
+                aid if aid.starts_with("autofill-") && self.autofill_aid(aid) => {}
                 other => tracing::warn!("--open={other} is not a known view"),
             }
         }
@@ -9096,6 +9112,7 @@ impl Browser {
         self.poll_panel_search();
         self.dropdown.update(&mut self.ui, dt);
         self.web_select_follow();
+        self.autofill_follow();
         let page = self.page_rect();
         self.shot.update(&mut self.ui, &self.config, page);
         self.poll_updates();
@@ -10020,14 +10037,16 @@ fn page_script(config: &Config, installed_extensions: &[String]) -> String {
     } else {
         String::new()
     };
+    let autofill_script = crate::autofill::page_script(config);
     let store = if config.extensions.enabled && config.extensions.web_store {
         axion_extensions::page_script(installed_extensions, tr("Add to Axion"), tr("Remove from Axion"))
     } else {
         String::new()
     };
     format!(
-        "{bridge}\n{}\n{}\n{}\n{}\n{store}\n{}\n{swipe}",
+        "{bridge}\n{}\n{}\n{}\n{}\n{}\n{store}\n{}\n{swipe}",
         axion_vault::autofill::page_script(config.passwords.submit_settle_ms),
+        autofill_script,
         crate::web_select::page_script(&bridge_secret(), config.ui.select_max_options),
         axion_reader::page_script(&config.reader),
         axion_translate::page::page_script(&config.translation),
