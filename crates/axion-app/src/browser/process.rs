@@ -2,15 +2,18 @@
 //! one window: [`Process::start`] builds it, [`Browser::open`](super::Browser) builds a window
 //! on it. `Browser::new` is `Process::start` followed by `Browser::open`, one window as before.
 //!
-//! This is step 1 of "one process per account, windows inside it"
-//! (docs/macos/multi-window-plan.md): a split of the *construction* only. `Browser::open`
-//! consumes the `Process` and moves every handle into the `Browser` fields of the same name, so
-//! the rest of the code (`self.engine`, `self.store`, `self.config`, ...) is unchanged. Step 2
-//! keeps the `Process` alive behind an `Rc` and gives each window shared handles instead.
+//! Steps 1 and 2 of "one process per account, windows inside it"
+//! (docs/macos/multi-window-plan.md): `Process::start` returns the [`Process`], which lives for
+//! the whole run behind an `Rc` (`Browser::process`), and a one-shot [`Startup`] for the first
+//! window. Every window holds handles to the process state under the `Browser` field names the
+//! code always used (`self.engine` is a [`WindowEngine`], `self.store` a `StoreHandle`,
+//! `self.downloads` a `Shared<Downloads>` ...; see `shared.rs`), keeps its own copy of the
+//! settings that the process's `ConfigHub` keeps in step (`config_hub.rs`), and the process's own
+//! work runs from one window, the driver, until the `App` loop takes it (`process_work.rs`).
 //!
 //! # The contract for steps 2-4
 //!
-//! **Process state** (one per account process; built here, shared by every window later):
+//! **Process state** (one per account process; built here, shared by every window):
 //! the accounts file and the selected account, the config paths, the loaded `Config` (each
 //! window will keep a copy; the process is the single writer), the keymap and the config file
 //! watcher, the single-instance claim and its inbox (`single`, the `launches` field), the wgpu
@@ -28,13 +31,14 @@
 //! (`tabs`, `parked`), selection, popovers, sheets, panels, drags, pointer and keyboard state,
 //! frame pacing, captures and probes, and the per-window texture caches.
 //!
-//! **Shared later** (built by `Browser::open` today because they are tied to the window's UI or
-//! its light/dark, but they hold account data that every window must see the same way; step 2
-//! splits them into a process part and a window part): favicons, the start page (`home`, whose
-//! service is in the engine's internal pages), reader and translation (`reading`, also an
-//! internal page service), site permissions, the playlist, site zoom, avatars, the desktop theme
-//! watcher and the clipboard. The full field list (process / window / shared later) is in
-//! docs/macos/multi-window-plan.md, "Browser fields by owner".
+//! **Shared later** (built by `Browser::open` because they are tied to the window's UI or its
+//! light/dark, but they hold account data every window must see the same way): favicons, site
+//! permissions, the playlist, site zoom, avatars, the desktop theme watcher, the clipboard. The
+//! start page and the reader are split already: their services (`home_service`,
+//! `translation_models` and the engine's chain of internal pages) are the process's, their UI
+//! state the window's. Per-view state (page colours, page IME, autofill forms, history replays,
+//! page dialogs) follows its view when step 3 moves views between windows. The full field list
+//! is in docs/macos/multi-window-plan.md, "Step 2 done".
 //!
 //! Deviation from the plan's step list: the **first window's** winit window and surface are
 //! made here, in the middle of the process start, and handed to `Browser::open` in
