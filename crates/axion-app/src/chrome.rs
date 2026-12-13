@@ -1641,7 +1641,8 @@ impl Chrome {
         config.layout.page_corner_radius * (1.0 - self.chrome_away())
     }
 
-    /// The toolbar node: popovers that should opens below the bar live in it.
+    /// The toolbar node (press test rig).
+    #[cfg(test)]
     pub fn bar_node(&self) -> NodeId {
         self.bar
     }
