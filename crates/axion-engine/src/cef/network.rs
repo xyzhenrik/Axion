@@ -35,6 +35,10 @@ pub(super) struct Network {
     /// Requests the policy answers itself (`RequestVerdict::Substitute`), by request id,
     /// between `on_before_resource_load` (which decides) and `resource_handler` (which answers).
     pub substitutes: Mutex<HashMap<u64, Substitute>>,
+    /// `axion://` addresses the policy sent a page to itself (`RequestVerdict::Redirect`, e.g.
+    /// Safe Browsing's warning page): the one navigation to each is allowed even when the page
+    /// that was being loaded had started it.
+    pub policy_redirects: Mutex<Vec<String>>,
 }
 
 /// Decided substitutes nobody picked up (a request cancelled in between) are dropped beyond this.
@@ -65,6 +69,27 @@ impl Network {
 
     pub fn media_view(&self, view: ViewId) -> Option<MediaViewOptions> {
         self.media_views.read().unwrap_or_else(PoisonError::into_inner).get(&view).cloned()
+    }
+
+    /// Notes that the policy redirected a request to the internal address `to`.
+    fn note_policy_redirect(&self, to: &str) {
+        let mut list = self.policy_redirects.lock().unwrap_or_else(PoisonError::into_inner);
+        if list.len() >= 32 {
+            list.remove(0);
+        }
+        list.push(to.to_owned());
+    }
+
+    /// Whether the policy redirected to `to` (consumed: it holds for one navigation).
+    fn take_policy_redirect(&self, to: &str) -> bool {
+        let mut list = self.policy_redirects.lock().unwrap_or_else(PoisonError::into_inner);
+        match list.iter().position(|u| u == to) {
+            Some(i) => {
+                list.remove(i);
+                true
+            }
+            None => false,
+        }
     }
 
     pub fn view_of(&self, browser_id: i32) -> Option<ViewId> {
@@ -379,6 +404,9 @@ wrap_resource_request_handler! {
             match verdict {
                 RequestVerdict::Allow => proceed,
                 RequestVerdict::Redirect(to) => {
+                    if is_internal_url(&to) {
+                        self.net.note_policy_redirect(&to);
+                    }
                     request.set_url(Some(&to.as_str().into()));
                     proceed
                 }
@@ -565,7 +593,9 @@ wrap_request_handler! {
             is_redirect: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
             let (Some(frame), Some(request)) = (frame, request) else { return 0 };
-            if refuse_internal_navigation(frame, request) {
+            if refuse_internal_navigation(frame, request)
+                && !self.net.take_policy_redirect(&CefString::from(&request.url()).to_string())
+            {
                 return 1;
             }
             if frame.is_main() == 1
@@ -688,11 +718,7 @@ fn refuse_internal_navigation(frame: &Frame, request: &Request) -> bool {
         .iter()
         .any(|t| *t as u32 == source);
     let from = CefString::from(&frame.url()).to_string();
-    let refuse = !browser_initiated && !internal(&from) && !from.is_empty();
-    if refuse {
-        tracing::warn!(%from, %to, "refused a page's navigation to an axion:// page");
-    }
-    refuse
+    !browser_initiated && !internal(&from) && !from.is_empty()
 }
 
 pub(super) fn build_request_handler(net: &Arc<Network>, view: ViewId) -> RequestHandler {

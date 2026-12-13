@@ -373,6 +373,11 @@ pub enum EngineEvent {
     },
     /// A download started, progressed or finished.
     DownloadUpdated(DownloadInfo),
+    /// The [`RequestPolicy`] cancelled a download before it began (`reason`: what to show).
+    DownloadBlocked {
+        url: String,
+        reason: String,
+    },
     /// Every cookie of the account's profile, answering [`Engine::request_profile_cookies`].
     ProfileCookies(Vec<CookieData>),
     /// The sites (hosts) that store cookies, with their counts - the answer to

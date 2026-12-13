@@ -213,6 +213,8 @@ impl Browser {
                 libcef: std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("libcef.so"))),
                 auto_register: self.config.media.widevine_auto_register,
             }),
+            // The warning's data is in its address: only the page's first pull needs an answer.
+            Page::Warning => "{}".to_owned(),
             Page::Components => about::components_json(
                 &axion_engine::components::widevine(&self.profile_dir),
                 &axion_engine::components::scan(&self.profile_dir),
@@ -266,6 +268,7 @@ impl Browser {
             Page::Extensions => self.extensions_message(message),
             Page::Shortcuts => self.shortcuts_message(message),
             Page::About | Page::Components | Page::Drm => self.about_message(message),
+            Page::Warning => self.warning_message(view, message),
         }
         if self.publish_internal(page) {
             self.refresh_internal_pages(page);

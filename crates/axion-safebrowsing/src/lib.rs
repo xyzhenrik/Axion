@@ -16,6 +16,7 @@ pub mod cache;
 pub mod heuristics;
 pub mod host;
 pub mod matcher;
+pub mod page;
 pub mod parse;
 mod update;
 
@@ -369,7 +370,8 @@ impl SafeBrowsing {
         {
             return Action::Allow;
         }
-        if context == Context::Subframe && !subframes {
+        // Pages load a lot of resources: without the switch they cost nothing.
+        if matches!(context, Context::Subframe | Context::Subresource) && !subframes {
             return Action::Allow;
         }
         let Some(target) = host::target(url) else { return Action::Allow };
@@ -392,9 +394,7 @@ impl SafeBrowsing {
             // Pages load plenty of resources from many hosts: only malware is worth refusing here,
             // and only when asked for (the same switch as frames).
             Context::Subresource => match hit {
-                Some(h) if subframes && h.kind == Kind::Malware => {
-                    Action::Block(warning(url, &target.host, h))
-                }
+                Some(h) if h.kind == Kind::Malware => Action::Block(warning(url, &target.host, h)),
                 _ => Action::Allow,
             },
             Context::Download => {

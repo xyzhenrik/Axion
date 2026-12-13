@@ -43,6 +43,9 @@ pub(crate) struct PageInfo {
     pub cert: Option<CertSummary>,
     /// (permission name, allowed) the site has been given or refused, most important first.
     pub permissions: Vec<(String, bool)>,
+    /// The page is on a Safe Browsing list (or looks deceptive) and the user chose to visit it
+    /// anyway: what the warning would have said.
+    pub safe_note: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -180,6 +183,16 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, s: &State) {
         if let Some(text) = note_of(info, s.mixed_note) {
             note(ui, text);
         }
+        if let Some(text) = &info.safe_note {
+            separator(ui, "safe-line");
+            ui.row("safe", |ui| {
+                ui.icon(Icon::Shield).color(ColorRole::Destructive);
+                ui.label(tr("Blocked by Safe Browsing")).color(ColorRole::Destructive).shrink(1.0);
+            })
+            .align(axion_kit::Align::Center)
+            .gap(6.0);
+            note(ui, text);
+        }
         if matches!(info.connection, Connection::Secure | Connection::CertError)
             && let Some(cert) = &info.cert
         {
@@ -266,6 +279,27 @@ fn info_of(b: &Browser) -> Option<PageInfo> {
         protocol: security.as_ref().map(|s| s.protocol.clone()).unwrap_or_default(),
         cert: security.and_then(|s| s.cert),
         permissions,
+        safe_note: safe_note(b, &url),
+    })
+}
+
+/// "On the list X. You chose to visit it anyway." for a page whose warning was clicked through.
+fn safe_note(b: &Browser, url: &str) -> Option<String> {
+    let w = b.safe.would_warn(url)?;
+    if !b.safe.is_excepted(&w.host) {
+        return None;
+    }
+    Some(if w.kind.is_heuristic() {
+        axion_i18n::tr_fmt!(
+            "Axion warned about this address, and you chose to visit {host} anyway.",
+            host = w.host
+        )
+    } else {
+        axion_i18n::tr_fmt!(
+            "{host} is on the list \"{list}\", and you chose to visit it anyway.",
+            host = w.host,
+            list = w.list
+        )
     })
 }
 

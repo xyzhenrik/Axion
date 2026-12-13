@@ -205,6 +205,8 @@ pub enum Outcome {
     /// Make an account with this name and open it.
     AddAccount(String),
     UpdateFilterLists,
+    /// Download the Safe Browsing lists again.
+    UpdateSafeLists,
     /// Settings opened the filter lists: tell it where the update is.
     RefreshFilterLists,
     /// The browsing data part opened: measure the cache and list the sites with data.
@@ -326,6 +328,8 @@ pub struct SettingsData {
     pub passwords_status: Option<String>,
     /// The filter lists' update state and times (Privacy > Filter Lists).
     pub filter_lists: status::FilterListsView,
+    /// The Safe Browsing lists' update state and what is loaded (Privacy > Safe Browsing).
+    pub safe_lists: status::SafeListsView,
     /// When a button's action last ran (unix seconds), by the row's name: its inline result.
     pub action_done: HashMap<&'static str, u64>,
     pub default_browser: DefaultBrowserView,
@@ -402,6 +406,13 @@ impl SettingsData {
     pub fn set_photo_status(&mut self, status: Option<String>) {
         self.photo_status = status;
         self.touch();
+    }
+
+    pub fn set_safe_lists(&mut self, view: status::SafeListsView) {
+        if self.safe_lists != view {
+            self.safe_lists = view;
+            self.touch();
+        }
     }
 
     pub fn set_filter_lists(&mut self, view: status::FilterListsView) {

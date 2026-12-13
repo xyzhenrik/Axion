@@ -1403,6 +1403,7 @@ impl Engine for CefEngine {
     }
 
     fn set_request_policy(&mut self, policy: Option<Arc<dyn RequestPolicy>>) {
+        *self.shared.downloads.policy.borrow_mut() = policy.clone();
         *self.net.policy.write().unwrap_or_else(PoisonError::into_inner) = policy;
     }
 
@@ -1651,6 +1652,7 @@ impl Engine for CefEngine {
                 | EngineEvent::Closed { view } => *view,
                 // Not tied to a view (and never queued here).
                 EngineEvent::DownloadUpdated(_)
+                | EngineEvent::DownloadBlocked { .. }
                 | EngineEvent::SiteData(_)
                 | EngineEvent::ProfileCookies(_)
                 | EngineEvent::PopupOpened { .. } => {
@@ -1687,6 +1689,13 @@ impl Engine for CefEngine {
         // Downloads go on when their tab closes, so they aren't filtered by view.
         let downloads = &self.shared.downloads;
         events.extend(downloads.updates.borrow_mut().drain(..).map(EngineEvent::DownloadUpdated));
+        events.extend(
+            downloads
+                .blocked_events
+                .borrow_mut()
+                .drain(..)
+                .map(|(url, reason)| EngineEvent::DownloadBlocked { url, reason }),
+        );
         if downloads.cookie_visit_done.replace(false) || downloads.cookie_visit_was_empty() {
             downloads.cookie_visit_started.set(None);
             let sites = downloads.cookie_sites.borrow().iter().map(|(h, n)| (h.clone(), *n)).collect();

@@ -108,6 +108,7 @@ mod permissions;
 mod playlist;
 mod reading;
 mod registry;
+mod safe_browsing;
 pub(crate) mod screens;
 mod search;
 mod sheets;
@@ -387,6 +388,12 @@ pub struct Browser {
     overview: screens::overview::Overview,
     suggestions: SuggestionList,
     shields: ShieldsState,
+    /// Safe Browsing: the lists, their matching and the user's exceptions.
+    safe: Arc<axion_safebrowsing::SafeBrowsing>,
+    /// The Safe Browsing list update state last given to Settings.
+    safe_status: axion_safebrowsing::UpdateStatus,
+    /// Ids for the entries of blocked downloads (they have none from the engine).
+    next_blocked_download: u32,
     /// The toolbar's popovers on the kit (`screens::popovers`): which one is open.
     popovers: screens::popovers::PopoverUi,
     /// The privacy network: connections, routes, the kill switch (see `crate::network`).
@@ -1062,6 +1069,10 @@ impl Browser {
         PrivateLock::drop_old_password(store.as_ref());
         let muted_sites = tabgroups::load_muted_sites(store.as_ref());
         let shields = ShieldsState::new(&profile, &config, store.as_ref());
+        let safe = axion_safebrowsing::SafeBrowsing::new(
+            profile.join("safe-browsing"),
+            crate::safe_browsing::settings(&config),
+        );
         let downloads = Downloads::new(profile.clone());
         let extensions = Extensions::new(&profile, store.as_ref(), &config.extensions);
         let vault_path = profile.join("vault.sqlite");
@@ -1129,9 +1140,12 @@ impl Browser {
             config.security.https_mode,
             Duration::from_secs(u64::from(config.security.https_fallback_minutes) * 60),
         );
-        engine.set_request_policy(Some(Arc::new(crate::interstitial::UpgradePolicy {
-            inner: shields.policy(),
-            state: https_state.clone(),
+        engine.set_request_policy(Some(Arc::new(crate::safe_browsing::SafePolicy {
+            inner: Arc::new(crate::interstitial::UpgradePolicy {
+                inner: shields.policy(),
+                state: https_state.clone(),
+            }),
+            safe: Arc::clone(&safe),
         })));
         // The privacy network: every request waits for the route, never goes around it.
         let mut net = crate::network::NetworkState::new(&config, &profile);
@@ -1275,6 +1289,9 @@ impl Browser {
             overview: Default::default(),
             suggestions,
             shields,
+            safe,
+            safe_status: axion_safebrowsing::UpdateStatus::Idle,
+            next_blocked_download: 0,
             popovers: screens::popovers::PopoverUi::default(),
             net,
             circuit_open: false,
@@ -4098,6 +4115,10 @@ impl Browser {
         }
         std::mem::swap(&mut self.tabs, &mut self.parked);
         self.private_mode = !self.private_mode;
+        // Exceptions made in private tabs end with them.
+        if !self.private_mode && self.parked.is_empty() {
+            self.safe.clear_private_exceptions();
+        }
         self.close_popover(PopoverKind::PageMenu);
         self.close_popover(PopoverKind::Shields);
         self.end_address_editing();
@@ -4674,6 +4695,7 @@ impl Browser {
 
     fn apply_shields_config(&mut self) {
         self.shields.apply_config(&self.config);
+        self.safe.set_settings(crate::safe_browsing::settings(&self.config));
         // Pages loaded from now on get the media bridge with the current setting.
         self.engine.set_page_script(Some(page_script(&self.config, &self.extensions.ids())));
     }
@@ -5499,6 +5521,10 @@ impl Browser {
                     self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), true);
                     downloads_changed = true;
                 }
+                EngineEvent::DownloadBlocked { url, reason } => {
+                    self.download_blocked(&url, &reason);
+                    downloads_changed = true;
+                }
                 EngineEvent::SiteData(sites) => {
                     tracing::info!(?sites, "website data listed");
                     self.settings.set_site_data(Some(sites));
@@ -5673,6 +5699,10 @@ impl Browser {
             Outcome::UpdateFilterLists => {
                 self.shields.update_lists();
                 self.sync_filter_lists();
+            }
+            Outcome::UpdateSafeLists => {
+                self.safe.update_now();
+                self.sync_safe_lists();
             }
             Outcome::RefreshFilterLists => self.sync_filter_lists(),
             Outcome::OpenPasswords => self.open_passwords(),
@@ -6129,6 +6159,18 @@ impl Browser {
         let view = self.shields.lists_view();
         self.filter_status = view.status.clone();
         self.settings.set_filter_lists(view);
+        self.sync_safe_lists();
+    }
+
+    /// Tells the open Privacy pane where the Safe Browsing update is and what is loaded.
+    fn sync_safe_lists(&mut self) {
+        let status = self.safe.update_status();
+        self.safe_status = status.clone();
+        self.settings.set_safe_lists(crate::settings::status::SafeListsView {
+            status,
+            updated_at: self.safe.updated_at(),
+            lists: self.safe.list_infos(),
+        });
     }
 
     /// While Privacy is open: follows the filter list update (it ends on its own thread).
@@ -6138,6 +6180,9 @@ impl Browser {
         }
         if self.shields.update_status() != self.filter_status {
             self.sync_filter_lists();
+        }
+        if self.safe.update_status() != self.safe_status {
+            self.sync_safe_lists();
         }
     }
 
@@ -6830,6 +6875,17 @@ impl Browser {
     /// Has Chromium download a site icon. SVGs go through `svg_icons` first: their
     /// `prefers-color-scheme` rules are decided for the chrome.
     fn fetch_icon(&mut self, view: ViewId, page: &str, url: &str) {
+        // Icons are fetched by the engine itself, outside the request policy: a site Safe Browsing
+        // blocks is not contacted for its icon either.
+        let listed = |u: &str| {
+            matches!(
+                self.safe.decide(u, page, axion_safebrowsing::Context::Download),
+                axion_safebrowsing::Action::Block(_)
+            )
+        };
+        if listed(url) || listed(page) {
+            return;
+        }
         if self.favicons.is_svg(page, url) {
             self.svg_icons.request(view, url, self.favicons.is_dark());
         } else {

@@ -20,6 +20,7 @@ pub mod extensions_page;
 pub mod flags;
 pub mod shortcuts;
 pub mod task_manager;
+pub mod warning;
 
 const CSS: &str = include_str!("internal.css");
 const SHARED_JS: &str = include_str!("internal.js");
@@ -35,10 +36,12 @@ pub enum Page {
     About,
     Components,
     Drm,
+    /// The Safe Browsing warning (see `warning.rs`).
+    Warning,
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [
+    pub const ALL: [Page; 9] = [
         Page::Tasks,
         Page::Bookmarks,
         Page::Flags,
@@ -47,6 +50,7 @@ impl Page {
         Page::About,
         Page::Components,
         Page::Drm,
+        Page::Warning,
     ];
 
     /// The `axion://<host>/` host.
@@ -60,6 +64,7 @@ impl Page {
             Page::About => "about",
             Page::Components => "components",
             Page::Drm => "drm",
+            Page::Warning => axion_safebrowsing::page::HOST,
         }
     }
 
@@ -73,7 +78,7 @@ impl Page {
 
     /// Pages that show or change the account's data are not served to private tabs.
     pub fn private_allowed(self) -> bool {
-        matches!(self, Page::Tasks | Page::Shortcuts | Page::About)
+        matches!(self, Page::Tasks | Page::Shortcuts | Page::About | Page::Warning)
     }
 
     fn script(self) -> &'static str {
@@ -85,6 +90,7 @@ impl Page {
             Page::Shortcuts => include_str!("shortcuts.js"),
             Page::About | Page::Components => include_str!("info.js"),
             Page::Drm => concat!(include_str!("info.js"), "\n", include_str!("drm.js")),
+            Page::Warning => include_str!("warning.js"),
         }
     }
 
@@ -99,6 +105,7 @@ impl Page {
             Page::About => about::strings(Page::About),
             Page::Components => about::strings(Page::Components),
             Page::Drm => about::strings(Page::Drm),
+            Page::Warning => warning::strings(),
         }
     }
 }
