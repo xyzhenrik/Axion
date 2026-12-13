@@ -381,6 +381,9 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, PicturePicker<'a, T, M>> {
             if radio {
                 ui.label(label).text_role(TextRole::FormValue).align_text(TextAlign::Center);
                 radio_mark(ui, &tokens, selected);
+            } else if label.is_empty() {
+                // A picture without a caption: no empty line (and gap) below it, so the hover
+                // fill hugs the card instead of reaching past it.
             } else {
                 let mut text = ui.label(label).text_role(TextRole::Subheadline).align_text(TextAlign::Center);
                 text = if selected { text.emphasized() } else { text.secondary() };
