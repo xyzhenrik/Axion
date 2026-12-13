@@ -229,6 +229,9 @@ pub struct General {
     /// How often (milliseconds) the windows of an account compare their cookies while more
     /// than one is open (nothing is compared with a single window).
     pub window_cookie_sync_ms: u32,
+    /// How long (milliseconds) a further window holds the loading of the pages it opens with
+    /// until it has the first window's cookies, so they load logged in (0: load at once).
+    pub window_cookie_wait_ms: u32,
 }
 
 /// Which language the interface is shown in. The values are the language tags of
@@ -334,6 +337,7 @@ impl Default for General {
             context_menus: true,
             window_cookie_sync: true,
             window_cookie_sync_ms: 1000,
+            window_cookie_wait_ms: 3000,
         }
     }
 }

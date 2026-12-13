@@ -56,6 +56,7 @@ pub fn mark_first_frame() {
 /// later. Does nothing where the integration cannot or must not be touched.
 pub fn want(tile: Tile, debounce_ms: u32) {
     if !cfg!(target_os = "linux")
+        || !desktop_integration::allowed_for_this_run()
         || sandboxed(|k| std::env::var_os(k).is_some(), Path::new("/.flatpak-info").exists())
     {
         return;

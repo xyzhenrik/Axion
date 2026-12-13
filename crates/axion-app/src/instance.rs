@@ -31,6 +31,10 @@
 //! their cookies (logins) in step over these sockets (`crate::cookie_sync`: an `AXION-SYNC 1`
 //! line, then one line of JSON, answered with `ok`); other site data (localStorage, IndexedDB)
 //! stays per window. See docs/macos/multi-window.md for moving all windows into one process.
+//! An extra window opens its first web pages once it has the cookies (`general.window_cookie_wait_ms`),
+//! and the account's session (tabs, tab groups) stays with the first window. A `--new-window`
+//! launch with no first window running (the desktop's "New Window" action while Axion is
+//! closed) becomes the first window ([`hub_running`]).
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
@@ -146,6 +150,32 @@ pub fn spawn_window(args: &[String], activation_token: Option<&str>) -> io::Resu
 /// so the instance can hand later links to it (see `external_links::LinkWindow`).
 pub fn window_socket(profile: &Path, pid: u32) -> io::Result<PathBuf> {
     socket_path(&window_profile_dir(profile, pid))
+}
+
+/// Whether a first window (the instance that owns the account's profile) listens on `profile`.
+/// An extra window (`--new-window`) is only one with such a window running: started without
+/// one (the desktop's "New Window" action while Axion is closed) it would open a Chromium
+/// profile of its own without the account's session and logins.
+pub fn hub_running(profile: &Path) -> bool {
+    socket_path(profile).is_ok_and(|path| listening(&path))
+}
+
+/// Whether somebody accepts connections on `socket` (the listener reads nothing from a
+/// connection that closes at once).
+fn listening(socket: &Path) -> bool {
+    UnixStream::connect(socket).is_ok()
+}
+
+/// The process of another Chromium that holds `profile` (its `SingletonLock`, a link to
+/// `host-pid`), if it still runs on this machine. A first window that claimed the socket but
+/// finds one started with another `XDG_RUNTIME_DIR` (or socket directory): Chromium then hands
+/// this launch's URLs to that process and refuses to start.
+pub fn profile_holder(profile: &Path) -> Option<u32> {
+    let target = std::fs::read_link(profile.join("SingletonLock")).ok()?;
+    let (host, pid) = target.to_str()?.rsplit_once('-')?;
+    let pid: u32 = pid.parse().ok()?;
+    let ours = std::fs::read_to_string("/proc/sys/kernel/hostname").ok()?;
+    (host == ours.trim() && pid != std::process::id() && pid_alive(pid)).then_some(pid)
 }
 
 /// Whether process `pid` still runs.
@@ -620,6 +650,46 @@ mod tests {
         // `send_sync` returns once the batch is queued.
         assert_eq!(inbox.drain_sync(), [r#"{"from":7}"#]);
         assert!(inbox.drain().is_empty(), "not a launch");
+    }
+
+    #[test]
+    fn a_running_first_window_is_told_from_a_stale_socket() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("i.sock");
+        assert!(!listening(&path), "no socket");
+        drop(UnixListener::bind(&path).expect("bind"));
+        assert!(!listening(&path), "a socket nobody listens on");
+        let _ = std::fs::remove_file(&path);
+        let inbox = match claim_at(&path, &Request::default(), || {}).expect("claim") {
+            Claim::Primary(inbox) => inbox,
+            Claim::Forwarded => panic!("the first launch is the instance"),
+        };
+        assert!(listening(&path));
+        // The probe is no launch: nothing arrives.
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(inbox.drain().is_empty());
+    }
+
+    #[test]
+    fn a_live_chromium_on_the_profile_is_found() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        assert_eq!(profile_holder(dir.path()), None, "no lock");
+        let host = std::fs::read_to_string("/proc/sys/kernel/hostname").expect("hostname");
+        let lock = dir.path().join("SingletonLock");
+        let link = |pid: u32| {
+            let _ = std::fs::remove_file(&lock);
+            std::os::unix::fs::symlink(format!("{}-{pid}", host.trim()), &lock).expect("link");
+        };
+        let parent = std::os::unix::process::parent_id();
+        link(parent);
+        assert_eq!(profile_holder(dir.path()), Some(parent));
+        link(std::process::id());
+        assert_eq!(profile_holder(dir.path()), None, "our own");
+        link(u32::MAX - 1);
+        assert_eq!(profile_holder(dir.path()), None, "left by a process that is gone");
+        let _ = std::fs::remove_file(&lock);
+        std::os::unix::fs::symlink(format!("elsewhere-{parent}"), &lock).expect("link");
+        assert_eq!(profile_holder(dir.path()), None, "another machine's");
     }
 
     #[test]
