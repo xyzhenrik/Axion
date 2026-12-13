@@ -268,6 +268,14 @@ impl Browser {
                 }
             }
         }
+        // A moved tab's window draws its first frame now, where the display server does not
+        // pace windows (X11): waiting for the loop's next round would add a refresh of the
+        // source's present. (Wayland windows draw on their first frame callback.)
+        if adopt.is_some() && !browser.server_paced {
+            if let Err(e) = browser.redraw() {
+                tracing::warn!("drawing the new window's first frame failed: {e:#}");
+            }
+        }
         browser.request_redraw();
         source.request_redraw();
         tracing::info!(

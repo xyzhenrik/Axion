@@ -149,6 +149,9 @@ pub(crate) struct Process {
     /// Bumped whenever a window re-reads the sites' own settings (Settings' rows): the other
     /// windows read them again (`SitePrefs::rows`).
     pub(super) site_rows: Cell<u64>,
+    /// Bumped whenever a window changed the bookmarks: every window's start page reads its
+    /// bookmark tiles again (`Browser::bookmarks_seen`).
+    pub(super) bookmarks_generation: Cell<u64>,
     pub(super) shields: Handle<ShieldsState>,
     pub(super) safe: Arc<axion_safebrowsing::SafeBrowsing>,
     pub(super) downloads: Shared<Downloads>,
@@ -661,6 +664,7 @@ impl Process {
             site_permissions: Shared::new("site_permissions", site_permissions),
             site_zoom: Shared::new("site_zoom", site_zoom),
             site_rows: Cell::new(0),
+            bookmarks_generation: Cell::new(0),
             shields: Handle::new(shields),
             safe,
             downloads: Shared::new("downloads", downloads),

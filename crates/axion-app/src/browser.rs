@@ -672,6 +672,9 @@ pub struct Browser {
     copy_image: Option<ViewId>,
     /// Bookmarks were added, edited or removed (the start page's tiles reload).
     bookmarks_changed: bool,
+    /// The process's bookmarks generation this window's start page last read at
+    /// (`Process::bookmarks_generation`: a change in any window reaches every window).
+    bookmarks_seen: u64,
     config: Config,
     keymap: Keymap,
     paths: Handle<ConfigPaths>,
@@ -1181,6 +1184,7 @@ impl Browser {
             page_context: None,
             copy_image: None,
             bookmarks_changed: true,
+            bookmarks_seen: process.bookmarks_generation.get(),
             config,
             keymap,
             paths,
@@ -1333,8 +1337,13 @@ impl Browser {
         // (else the homepage); one adopting a dragged tab switches when it takes the tab.
         if browser.private_window && browser.adopt_pending.is_none() {
             browser.toggle_private_mode();
+            // (Switching made a homepage tab: with pages to show it goes again.)
+            let homepage = browser.tabs.active().map(|t| t.view).filter(|_| !urls.is_empty());
             for url in urls.iter().rev() {
                 browser.open_tab(url, true)?;
+            }
+            if let Some(index) = homepage.and_then(|view| browser.tabs.index_of(view)) {
+                browser.close_tab(index);
             }
             return Ok(browser);
         }
@@ -3775,13 +3784,27 @@ impl Browser {
         let normal = if self.private_mode { &self.parked } else { &self.tabs };
         let (tabs, active) = Self::session_tabs(normal);
         let state = &self.window_state;
-        let bounds = (state.width >= 1.0 && state.height >= 1.0).then(|| axion_store::WindowBounds {
-            x: state.x,
-            y: state.y,
-            width: state.width.round() as u32,
-            height: state.height.round() as u32,
-            maximized: state.maximized,
-        });
+        let bounds = if state.width >= 1.0 && state.height >= 1.0 {
+            Some(axion_store::WindowBounds {
+                x: state.x,
+                y: state.y,
+                width: state.width.round() as u32,
+                height: state.height.round() as u32,
+                maximized: state.maximized,
+            })
+        } else {
+            // Not tracked yet (a window that never changed, or was minimized since it opened):
+            // where it is now.
+            let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
+            let at = self.window.outer_position().ok();
+            (size.width >= 1.0 && size.height >= 1.0).then(|| axion_store::WindowBounds {
+                x: at.map(|p| p.x),
+                y: at.map(|p| p.y),
+                width: size.width.round() as u32,
+                height: size.height.round() as u32,
+                maximized: self.window.is_maximized(),
+            })
+        };
         Some(axion_store::SessionWindow {
             tabs,
             active,
@@ -7966,8 +7989,14 @@ impl Browser {
                 if title.is_empty() { "Axion".to_owned() } else { format!("Axion - {title}") }.as_str(),
             );
         }
-        // The start page's bookmark tiles read the bookmarks again.
+        // The start page's bookmark tiles read the bookmarks again, in every window of the
+        // process (a change made here bumps the process's generation).
         if std::mem::take(&mut self.bookmarks_changed) {
+            let generation = &self.process.bookmarks_generation;
+            generation.set(generation.get().wrapping_add(1));
+        }
+        if self.bookmarks_seen != self.process.bookmarks_generation.get() {
+            self.bookmarks_seen = self.process.bookmarks_generation.get();
             self.start_ui.stale = true;
         }
         let now = Instant::now();
@@ -8341,6 +8370,14 @@ impl Browser {
                     );
                     self.settings_outcome(Outcome::Changed);
                 }
+                // Test aid: this window counts as the one in front (test windows never get the
+                // focus), as a `Focused` event would make it (media controls, launches).
+                "front" => {
+                    tracing::info!(window = self.window_id().0, "test aid: this window is the focused one");
+                    self.process.views.set_front(self.window_id());
+                }
+                // Test aid: a pause between steps (nothing happens in it).
+                "wait" => {}
                 // Capture aid: the toolbar's edit mode (Customize Toolbar).
                 "toolbar-edit" => self.enter_toolbar_edit(),
                 // Test aid: Quit (the whole app, every window), as the menu does.

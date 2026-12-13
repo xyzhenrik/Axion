@@ -36,6 +36,11 @@ pub fn pane() -> Pane {
                     )
                     .words("startup start restore session"),
                     custom("startup-pages", "", startup_pages).when(|c, _| c.preferences.startup.open_pages),
+                    switch(tr_mark("Reopen every window"), bind!(window.restore_windows))
+                        .when(|c, _| {
+                            c.tabs.restore_session && !c.preferences.startup.open_pages && c.window.in_process
+                        })
+                        .words("windows session fenster sitzung restore"),
                     text(tr_mark("Homepage"), HOMEPAGE).placeholder(tr_mark("Start Page")).words("home page"),
                 ],
             ),

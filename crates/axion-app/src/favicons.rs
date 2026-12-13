@@ -267,13 +267,19 @@ impl Favicons {
             max_in_memory: usize::MAX,
             generation: 0,
         };
-        this.app_icons = [false, true].map(|dark| {
-            let img = glyph_icon(glyph_png(dark), FETCH_SIZE);
-            if img.is_none() {
-                tracing::warn!("app glyph as site icon: cannot decode");
-            }
-            img.map(|img| this.upload(img.width(), img.height(), img.as_raw()))
+        // Decoded and scaled once per process (a few ms); each window uploads its own copy.
+        static GLYPHS: std::sync::OnceLock<[Option<image::RgbaImage>; 2]> = std::sync::OnceLock::new();
+        let glyphs = GLYPHS.get_or_init(|| {
+            [false, true].map(|dark| {
+                let img = glyph_icon(glyph_png(dark), FETCH_SIZE);
+                if img.is_none() {
+                    tracing::warn!("app glyph as site icon: cannot decode");
+                }
+                img
+            })
         });
+        this.app_icons = [0, 1]
+            .map(|i| glyphs[i].as_ref().map(|img| this.upload(img.width(), img.height(), img.as_raw())));
         this
     }
 

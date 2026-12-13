@@ -154,6 +154,19 @@ pub struct Ui {
     stale_hoists: Vec<NodeId>,
 }
 
+/// A font system with the system's fonts. Loading them (scanning the font folders) is the slow
+/// part: it is done once per process; every later window's UI starts from a copy of the
+/// loaded database.
+fn new_font_system() -> FontSystem {
+    static LOADED: std::sync::OnceLock<(String, glyphon::fontdb::Database)> = std::sync::OnceLock::new();
+    if let Some((locale, db)) = LOADED.get() {
+        return FontSystem::new_with_locale_and_db(locale.clone(), db.clone());
+    }
+    let fonts = FontSystem::new();
+    let _ = LOADED.set((fonts.locale().to_owned(), fonts.db().clone()));
+    fonts
+}
+
 impl Ui {
     pub fn new(theme: Theme, scale: f32) -> Self {
         let mut tree = TaffyTree::new();
@@ -164,7 +177,7 @@ impl Ui {
         Self {
             tree,
             root,
-            fonts: RefCell::new(FontSystem::new()),
+            fonts: RefCell::new(new_font_system()),
             dark_theme: Theme::new(theme.config(), true),
             dark_planes: HashSet::new(),
             space_claims: Vec::new(),
