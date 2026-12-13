@@ -2083,6 +2083,10 @@ pub struct WindowBehavior {
     /// by default; off is the old way (a process per window, the tab reloads there), kept as a
     /// fallback for one release. Takes effect for windows opened after the change.
     pub in_process: bool,
+    /// With windows in one process: reopening the last session reopens every window of it,
+    /// each with its tabs, tab groups and place. Off: the other windows' tabs and groups come
+    /// back in the first window.
+    pub restore_windows: bool,
 }
 
 /// Who draws the window's frame.
@@ -2129,6 +2133,7 @@ impl Default for WindowBehavior {
             light_zoom_glyph: Color::rgb(0x146420),
             light_glyph: Color::rgb(0xFFFFFF),
             in_process: true,
+            restore_windows: true,
         }
     }
 }
@@ -3130,6 +3135,10 @@ pub struct Media {
     pub widevine_path: String,
     /// Show what plays in the desktop's media controls and take the media keys (MPRIS).
     pub desktop_integration: bool,
+    /// With several windows: the desktop's media controls show what plays in the window in
+    /// front (if anything does there) and the media keys act on it. Off: always the media
+    /// that started playing last, in whichever window.
+    pub desktop_controls_follow_focus: bool,
     /// The Picture in Picture window can only be resized with the video's aspect, so the whole
     /// video is always visible (no black bars, nothing cropped). Off: free resizing.
     #[serde(alias = "pip_keep_aspect")]
@@ -3349,6 +3358,7 @@ impl Default for Media {
             widevine_auto_register: true,
             widevine_path: String::new(),
             desktop_integration: true,
+            desktop_controls_follow_focus: true,
             pip_lock_aspect: true,
             pip_aspect_settle_seconds: None,
             pip_aspect_live_seconds: None,
