@@ -19,15 +19,13 @@ use axion_config::Config;
 use axion_engine::{InputEvent, Modifiers, MouseButton as PageButton, ViewId, ViewSize};
 use axion_i18n::tr;
 use axion_kit::controls::media::MediaSize;
-use axion_kit::{Icon, PointerButton, Transition, Ui as KitUi};
+use axion_kit::{Icon, Ink, PaintOp, PointerButton, Transition, Ui as KitUi};
 use glam::Vec2;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{CursorIcon, ResizeDirection};
 
-/// The grip that moves the window: its size and its distance from the top (logical px).
-const GRIP: Vec2 = Vec2::new(56.0, 18.0);
 const MARGIN: f32 = 8.0;
 /// The window is never smaller than this (logical px).
 const MIN_SIZE: Vec2 = Vec2::new(160.0, 100.0);
@@ -44,32 +42,46 @@ enum DocMsg {
 struct DocView {
     size: Vec2,
     shown: bool,
+    /// The grab pill shows: the pointer is over the window, or it just opened.
+    grip_shown: bool,
     side: f32,
+    /// The pill's opacity (`media.document_pip_grip_opacity`).
+    grip_opacity: f32,
 }
 
-/// Close at the top left, back to the tab at the top right, the grip in the middle.
+/// Close at the top left, back to the tab at the top right, the grab pill in the middle (the
+/// last of `rects`: its drawn pill; the window's hit area around it is bigger).
 fn build(ui: &mut KitUi<DocMsg>, v: DocView, rects: [(Vec2, Vec2); 3]) {
-    if !v.shown {
-        return;
-    }
     let at = |p: Vec2| [p.x, p.y];
-    let buttons = [
-        (DocMsg::Close, Icon::Close, "close", tr("Close Picture in Picture")),
-        (DocMsg::BackToTab, Icon::PictureInPicture, "back", tr("Back to Tab")),
-    ];
-    for ((msg, icon, key, tip), (origin, _)) in buttons.into_iter().zip(rects) {
-        ui.row(key, |ui| {
-            ui.media_button("button", icon, MediaSize::Custom(v.side)).tooltip(tip).on_click(msg);
-        })
-        .at(at(origin))
-        .transition(Transition::Fade);
+    if v.shown {
+        let buttons = [
+            (DocMsg::Close, Icon::Close, "close", tr("Close Picture in Picture")),
+            (DocMsg::BackToTab, Icon::PictureInPicture, "back", tr("Back to Tab")),
+        ];
+        for ((msg, icon, key, tip), (origin, _)) in buttons.into_iter().zip(rects) {
+            ui.row(key, |ui| {
+                ui.media_button("button", icon, MediaSize::Custom(v.side)).tooltip(tip).on_click(msg);
+            })
+            .at(at(origin))
+            .transition(Transition::Fade);
+        }
     }
-    let (origin, extent) = rects[2];
-    ui.media_capsule("grip", |_| {})
-        .at(at(origin))
-        .width(extent.x)
-        .height(extent.y)
-        .transition(Transition::Fade);
+    if v.grip_shown {
+        // Light and translucent with a soft dark rim, so it reads on dark and on light content.
+        let (origin, extent) = rects[2];
+        let node = ui
+            .row("grip", |_| {})
+            .at(at(origin))
+            .width(extent.x)
+            .height(extent.y)
+            .capsule()
+            .transition(Transition::Fade)
+            .node();
+        let ink = |a: f32| Ink::Rgba([0.0, 0.0, 0.0, a]);
+        ui.paint(node, PaintOp::Shadow { offset_y: 1.0, blur: 3.0, color: ink(0.5) });
+        ui.paint(node, PaintOp::Fill { color: Ink::Rgba([1.0, 1.0, 1.0, v.grip_opacity]), inset: 0.0 });
+        ui.paint(node, PaintOp::Stroke { color: ink(0.3), width: 0.5, inset: 0.0 });
+    }
 }
 
 /// What the browser should do after something happened in the window.
@@ -103,6 +115,16 @@ pub struct DocPipWindow {
     /// The pointer was last on a control or the edge, not on the page.
     off_page: bool,
     side: f32,
+    /// The grab pill's drawn size and its hit area (logical px), and how long it shows after
+    /// the window opens (`media.document_pip_grip_*`).
+    grip: Vec2,
+    grip_hit: Vec2,
+    grip_opacity: f32,
+    grip_intro: f32,
+    /// When the window opened (the pill shows for a moment, hovered or not).
+    opened_at: Option<std::time::Instant>,
+    /// The pill's grab is under way (the cursor is closed until the pointer moves again).
+    grabbing: bool,
     /// The page's newest frame.
     picture: Option<(wgpu::TextureView, (u32, u32))>,
     /// What the controls showed last (the kit builds when it changes).
@@ -143,6 +165,12 @@ impl DocPipWindow {
             page_press: None,
             off_page: false,
             side: TOP_BUTTON,
+            grip: Vec2::new(media.document_pip_grip_width, media.document_pip_grip_height).max(Vec2::ONE),
+            grip_hit: Vec2::new(media.document_pip_grip_hit_width, media.document_pip_grip_hit_height),
+            grip_opacity: media.document_pip_grip_opacity.clamp(0.0, 1.0),
+            grip_intro: media.document_pip_grip_intro_seconds.max(0.0),
+            opened_at: None,
+            grabbing: false,
             picture: None,
             last_view: None,
             synthetic: false,
@@ -184,6 +212,7 @@ impl DocPipWindow {
         self.painter.ensure(&self.device, &self.queue, output.config.format);
         self.side = (TOP_BUTTON * config.media.pip_control_scale).max(config.media.pip_min_target);
         self.output = Some(output);
+        self.opened_at = Some(std::time::Instant::now());
         Ok(())
     }
 
@@ -197,13 +226,25 @@ impl DocPipWindow {
         self.painter.set_theme(config);
     }
 
+    /// Close, back to tab, and the drawn grab pill (centred, `MARGIN` from the top).
     fn rects(&self, size: Vec2) -> [(Vec2, Vec2); 3] {
         let s = Vec2::splat(self.side);
         [
             (Vec2::splat(MARGIN), s),
             (Vec2::new(size.x - MARGIN - self.side, MARGIN), s),
-            (Vec2::new((size.x - GRIP.x) / 2.0, MARGIN), GRIP),
+            (Vec2::new((size.x - self.grip.x) / 2.0, MARGIN), self.grip),
         ]
+    }
+
+    /// The area that moves the window: the pill's, grown to `grip_hit`, centred at the top.
+    fn grip_hit_rect(&self, size: Vec2) -> (Vec2, Vec2) {
+        let hit = self.grip_hit.max(self.grip);
+        (Vec2::new((size.x - hit.x) / 2.0, 0.0), hit)
+    }
+
+    /// The pill is on screen: the pointer is over the window, or it opened a moment ago.
+    fn grip_shown(&self) -> bool {
+        self.hovered || self.opened_at.is_some_and(|t| t.elapsed().as_secs_f32() < self.grip_intro)
     }
 
     fn controls_shown(&self) -> bool {
@@ -216,7 +257,10 @@ impl DocPipWindow {
         if !self.controls_shown() {
             return None;
         }
-        self.rects(size).iter().position(|(o, s)| p.cmpge(*o).all() && p.cmplt(*o + *s).all())
+        let inside = |(o, s): (Vec2, Vec2)| p.cmpge(o).all() && p.cmplt(o + s).all();
+        let rects = self.rects(size);
+        // The buttons first: they win where the grip's hit area overlaps them.
+        (0..2).find(|&i| inside(rects[i])).or_else(|| inside(self.grip_hit_rect(size)).then_some(2))
     }
 
     fn edge_width(config: &Config) -> f32 {
@@ -270,7 +314,8 @@ impl DocPipWindow {
                 let size = self.output.as_ref().map_or(Vec2::ZERO, Output::logical_size);
                 let edge = edge_at(size, Self::edge_width(config), p);
                 let on_control = self.control_at(p).is_some();
-                self.set_cursor(edge, on_control);
+                self.grabbing = false;
+                self.set_cursor(edge, self.control_at(p) == Some(2));
                 let off_page = edge.is_some() || on_control;
                 if off_page && !self.off_page && self.page_press.is_none() {
                     // Left the page for the: the page's hover ends.
@@ -308,14 +353,15 @@ impl DocPipWindow {
         out
     }
 
-    fn set_cursor(&self, edge: Option<ResizeDirection>, on_control: bool) {
+    fn set_cursor(&self, edge: Option<ResizeDirection>, grip: bool) {
         let Some(output) = &self.output else { return };
         let cursor = match edge {
             Some(ResizeDirection::NorthWest | ResizeDirection::SouthEast) => CursorIcon::NwseResize,
             Some(ResizeDirection::NorthEast | ResizeDirection::SouthWest) => CursorIcon::NeswResize,
             Some(ResizeDirection::West | ResizeDirection::East) => CursorIcon::EwResize,
             Some(ResizeDirection::North | ResizeDirection::South) => CursorIcon::NsResize,
-            None if on_control => CursorIcon::Default,
+            None if grip && self.grabbing => CursorIcon::Grabbing,
+            None if grip => CursorIcon::Grab,
             None => CursorIcon::Default,
         };
         output.window.set_cursor(cursor);
@@ -371,6 +417,8 @@ impl DocPipWindow {
             }
             match self.control_at(p) {
                 Some(2) => {
+                    self.grabbing = true;
+                    self.set_cursor(None, true);
                     if !self.synthetic
                         && let Err(e) = window.drag_window()
                     {
@@ -404,7 +452,13 @@ impl DocPipWindow {
     fn run_kit(&mut self, out: &mut Vec<DocPipOutcome>) {
         let Some(output) = &self.output else { return };
         let size = output.logical_size();
-        let view = DocView { size, shown: self.hovered, side: self.side };
+        let view = DocView {
+            size,
+            shown: self.hovered,
+            grip_shown: self.grip_shown(),
+            side: self.side,
+            grip_opacity: self.grip_opacity,
+        };
         if self.last_view != Some(view) {
             self.painter.kit.invalidate();
             self.last_view = Some(view);
