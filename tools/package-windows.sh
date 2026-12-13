@@ -53,11 +53,11 @@ elif [[ $version != "$cargo_version" ]]; then
 fi
 
 cef_path=${cef_path:-$root/third_party/cef}
-cef_path=$(cd "$cef_path" && pwd)
+cef_path=$(cd "$cef_path" && pwd -P)
 if [[ -f $cef_path/libcef.dll ]]; then
   cef_dir=$cef_path
 else
-  cef_dir=$(find "$cef_path" -maxdepth 2 -type d -name cef_windows_x86_64 | sort | tail -n1)
+  cef_dir=$(find -L "$cef_path" -maxdepth 2 -type d -name cef_windows_x86_64 | sort | tail -n1)
 fi
 if [[ -z ${cef_dir:-} || ! -f $cef_dir/libcef.dll ]]; then
   echo "no CEF Windows distribution (libcef.dll) under $cef_path" >&2
