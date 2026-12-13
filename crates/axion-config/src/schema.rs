@@ -575,8 +575,27 @@ pub struct Home {
     /// Weather on the start page (needs the network; off by default). The city is looked up by
     /// name at open-meteo.com when the widget is on; there are no location services.
     pub show_weather: bool,
-    /// The city to show the weather of, as typed ("Berlin", "Paris, France").
+    /// The place to show the weather of, as the geocoder named it when it was chosen from the
+    /// suggestions ("Krefeld, North Rhine-Westphalia, Germany"). A name typed into an old
+    /// config file (no coordinates) is looked up when the widget loads.
     pub weather_city: String,
+    /// The chosen place's coordinates (degrees) and time zone; with them nothing is looked up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weather_latitude: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weather_longitude: Option<f64>,
+    pub weather_timezone: String,
+    /// Where the weather pill sits on the page.
+    pub weather_position: WeatherPosition,
+    /// Under this window width (CSS px) the pill shows only its icon and temperature.
+    pub weather_compact_width: f32,
+    /// City suggestions: a search starts this long after the last keystroke (ms), needs at
+    /// least this many characters, lists at most this many places, and the last answers are
+    /// kept in memory (that many searches).
+    pub weather_suggest_debounce_ms: u32,
+    pub weather_suggest_min_chars: u32,
+    pub weather_suggest_count: u32,
+    pub weather_suggest_cache: u32,
     pub weather_units: WeatherUnits,
     /// A forecast is kept this many minutes before it is fetched again.
     pub weather_cache_minutes: u32,
@@ -587,6 +606,8 @@ pub struct Home {
     pub weather_forecast_url: String,
     /// A weather request that takes longer than this many seconds fails.
     pub weather_timeout_seconds: u32,
+    /// A failed weather request is tried again after this many seconds.
+    pub weather_retry_seconds: u32,
     /// The widgets sit in a column at the right of the page from this window width (CSS px);
     /// narrower, they stack below the bookmarks.
     pub widgets_wide_width: f32,
@@ -608,6 +629,17 @@ pub enum BackgroundRotation {
     Tab,
     Hour,
     Day,
+}
+
+/// The corner of the start page the weather pill sits in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WeatherPosition {
+    #[default]
+    TopRight,
+    TopLeft,
+    BottomLeft,
+    BottomRight,
 }
 
 /// Units of the weather widget.
@@ -672,12 +704,22 @@ impl Default for Home {
             notes_max_lines: 12,
             show_weather: false,
             weather_city: String::new(),
+            weather_latitude: None,
+            weather_longitude: None,
+            weather_timezone: String::new(),
+            weather_position: WeatherPosition::TopRight,
+            weather_compact_width: 760.0,
+            weather_suggest_debounce_ms: 250,
+            weather_suggest_min_chars: 2,
+            weather_suggest_count: 8,
+            weather_suggest_cache: 32,
             weather_units: WeatherUnits::Celsius,
             weather_cache_minutes: 30,
-            weather_forecast_days: 3,
+            weather_forecast_days: 5,
             weather_geocoding_url: "https://geocoding-api.open-meteo.com/v1/search".to_owned(),
             weather_forecast_url: "https://api.open-meteo.com/v1/forecast".to_owned(),
             weather_timeout_seconds: 10,
+            weather_retry_seconds: 60,
             widgets_wide_width: 1100.0,
             show_background_image: None,
         }
@@ -3814,6 +3856,28 @@ mod tests {
         let c: Config = toml::from_str("[home]\ntop_sites_pages = 3").unwrap();
         assert_eq!(c.home.top_sites_count, 5);
         assert!(!toml::to_string(&c).unwrap().contains("top_sites_pages"));
+    }
+
+    #[test]
+    fn a_chosen_weather_place_round_trips() {
+        let d = Config::default().home;
+        assert_eq!((d.weather_latitude, d.weather_longitude), (None, None));
+        assert_eq!(d.weather_position, WeatherPosition::TopRight);
+        assert_eq!((d.weather_suggest_debounce_ms, d.weather_suggest_min_chars), (250, 2));
+        // Unset coordinates are not written (TOML has no null).
+        assert!(!toml::to_string(&Config::default()).unwrap().contains("weather_latitude"));
+        for position in ["top-right", "top-left", "bottom-left", "bottom-right"] {
+            let text = format!(
+                "[home]\nshow_weather = true\nweather_city = \"Krefeld, Germany\"\nweather_latitude = 51.33\nweather_longitude = 6.56\nweather_timezone = \"Europe/Berlin\"\nweather_position = \"{position}\""
+            );
+            let c: Config = toml::from_str(&text).unwrap();
+            let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+            assert_eq!(back.home.weather_position, c.home.weather_position);
+            assert_eq!(back.home.weather_city, "Krefeld, Germany");
+            assert_eq!(back.home.weather_latitude, Some(51.33));
+            assert_eq!(back.home.weather_longitude, Some(6.56));
+            assert_eq!(back.home.weather_timezone, "Europe/Berlin");
+        }
     }
 
     #[test]

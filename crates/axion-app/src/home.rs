@@ -17,6 +17,7 @@
 //! serve nothing but listed files from that directory.
 
 mod backgrounds;
+pub mod city;
 mod greeting;
 pub mod landscapes;
 mod model;

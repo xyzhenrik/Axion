@@ -27,6 +27,7 @@ pub struct TextField<'a, M> {
     placeholder: Option<(u32, u32)>,
     size: ControlSize,
     inline: Option<TextRole>,
+    vertical_to_app: bool,
     on_submit: Option<M>,
     on_change: Option<M>,
 }
@@ -67,6 +68,7 @@ fn field<'u, 'a, M>(
         placeholder: None,
         size: ControlSize::Medium,
         inline: None,
+        vertical_to_app: false,
         on_submit: None,
         on_change: None,
     };
@@ -92,6 +94,13 @@ impl<M> Builder<'_, M, TextField<'_, M>> {
     /// aligned, with the focus ring.
     pub fn inline(mut self, role: TextRole) -> Self {
         self.widget_mut().inline = Some(role);
+        self
+    }
+
+    /// Plain Up and Down are not the field's (they would jump to the start and end of the text):
+    /// they reach the app, which moves a list of suggestions under the field with them.
+    pub fn vertical_to_app(mut self) -> Self {
+        self.widget_mut().vertical_to_app = true;
         self
     }
 
@@ -162,7 +171,7 @@ impl<M> Widget<M> for TextField<'_, M> {
 
         let area = editor::text_area(ui, node);
         let cfg = FieldConfig {
-            vertical_to_app: false,
+            vertical_to_app: self.vertical_to_app,
             secure: self.secure,
             role: self.inline.unwrap_or_else(|| field_text_role(self.size)),
             select_all_on_click: false,

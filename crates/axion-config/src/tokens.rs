@@ -1644,6 +1644,14 @@ tokens! {
         widget_row_gap: f32 = 10.0,
         weather_icon: f32 = 40.0,
         forecast_icon: f32 = 22.0,
+        /// The weather pill (it stands out of the page's flow in a corner and opens to a card on
+        /// hover or click): its height, its least width (so it never changes size while the
+        /// forecast loads), the card's width, the gap to the gear button and the bottom corners'
+        /// distance from the Shields pill.
+        weather_pill_height: f32 = 36.0,
+        weather_pill_width: f32 = 92.0,
+        weather_card_width: f32 = 280.0,
+        weather_gap: f32 = 10.0,
     }
 }
 

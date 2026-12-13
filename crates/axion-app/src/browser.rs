@@ -84,6 +84,7 @@ use screens::popovers::{ExtensionsAction, Kind as PopoverKind};
 
 mod capture;
 mod circuit;
+mod city;
 mod clear;
 mod context;
 mod data_sync;
@@ -5377,6 +5378,13 @@ impl Browser {
                 }
                 self.sync_backgrounds();
             }
+            Outcome::CityText(text) => {
+                if self.city_edited(&text) {
+                    self.kit.invalidate();
+                }
+            }
+            Outcome::CityPick(i) => self.city_pick(i),
+            Outcome::CitySubmit => self.city_submit(),
             Outcome::RemoveBackground(name) => {
                 if self.home.remove_background(&name, &mut self.config) {
                     self.settings_outcome(Outcome::Changed);
@@ -8605,6 +8613,7 @@ impl Browser {
             self.playlist_background_tick();
         }
         self.update_start_page(dt);
+        self.update_city();
         self.poll_panel_search();
         self.dropdown.update(&mut self.ui, dt);
         self.web_select_follow();

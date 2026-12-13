@@ -230,6 +230,10 @@ pub enum Outcome {
         path: PathBuf,
         password: Zeroizing<String>,
     },
+    /// Weather: the city field's text changed, a suggestion was clicked (its index), Return.
+    CityText(String),
+    CityPick(usize),
+    CitySubmit,
     /// Pick a new start page background with the desktop's file chooser.
     ChooseBackground,
     /// Copy this image in as a start page background (and select it).
@@ -352,6 +356,8 @@ pub struct SettingsData {
     pub backgrounds: Vec<BackgroundCard>,
     pub background_preview: Option<(String, Image)>,
     pub background_status: Option<String>,
+    /// The Weather city field: its text and the suggestions under it.
+    pub city: crate::home::city::CityView,
     background_error: Option<String>,
     /// About: what it shows, and the running update's progress.
     pub about: Option<AboutInfo>,
@@ -366,6 +372,14 @@ pub struct SettingsData {
 impl SettingsData {
     fn touch(&mut self) {
         self.version += 1;
+    }
+
+    /// The city field changed (typing, an answer, a choice).
+    pub fn set_city(&mut self, view: crate::home::city::CityView) {
+        if self.city != view {
+            self.city = view;
+            self.touch();
+        }
     }
 
     pub fn set_account(&mut self, account: AccountInfo) {
@@ -858,6 +872,11 @@ impl SettingsPanel {
     pub fn search_for(&mut self, text: &str) {
         self.shell.query = text.to_owned();
         self.invalidate();
+    }
+
+    /// The Weather city field (see `SettingsData::set_city`).
+    pub fn set_city(&mut self, view: crate::home::city::CityView) {
+        self.data.set_city(view);
     }
 
     /// Something the panel shows changed elsewhere (the config, a reload): it builds again.

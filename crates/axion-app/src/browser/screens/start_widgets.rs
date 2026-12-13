@@ -1,10 +1,16 @@
-//! The start page's optional widgets (`home.show_notes`, `home.show_weather`) as glass cards
-//! like the tiles: a quick note (a title and a few lines that save themselves) and the weather
-//! (now, and a mini forecast). In a window at least `home.widgets_wide_width` wide they stand in
-//! a column at the right of the page; narrower, they wrap below the bookmarks.
+//! The start page's optional widgets: the Notes card (`home.show_notes`: a title and a few lines
+//! that save themselves) as a glass card like the tiles, and the weather (`home.show_weather`) as
+//! a small glass pill.
+//!
+//! The Notes card stands in a column at the right of the page in a window at least
+//! `home.widgets_wide_width` wide, below the bookmarks in a narrower one. The weather pill is
+//! out of that flow altogether: it is placed in a corner of the page (`home.weather_position`,
+//! by [`weather_anchor`]) so the clock, the greeting, the search field and the top sites never
+//! move for it, not even while the forecast loads (the pill keeps its size). Hovering or
+//! clicking it opens the card with the details in the same corner.
 
 use axion_compositor::Rect as Frame;
-use axion_config::WeatherUnits;
+use axion_config::{StartPage, WeatherPosition, WeatherUnits};
 use axion_i18n::tr;
 use axion_kit::{Align, ColorRole, Corner, Icon, Ink, Justify, Level, PaintOp, Shine, TextRole, Ui, Weight};
 
@@ -65,39 +71,28 @@ pub(crate) fn is_wide(width: f32, wide_from: f32) -> bool {
 
 /// Whether the page has any widget to show.
 pub(crate) fn any(model: &StartModel) -> bool {
-    model.notes_show || model.weather.show
+    model.notes_show
 }
 
-/// The widgets: a wrapping row of cards (narrow pages, below the lists) or a column of them.
+/// The widgets in the page's flow: the Notes card, in a column of its own width.
 pub(crate) fn cards(
     ui: &mut Ui<ScreenMsg>,
     s: &mut State,
     model: &StartModel,
     t: &axion_config::StartPage,
     width: f32,
-    column: bool,
+    _column: bool,
 ) {
     let card_width = t.widget_width.min(width).max(1.0);
-    let build = |ui: &mut Ui<ScreenMsg>| {
-        if model.weather.show {
-            weather_card(ui, s.weather.as_ref(), model, t, card_width);
-        }
+    ui.column("widgets", |ui| {
         if model.notes_show {
             notes_card(ui, &mut s.note, t, card_width, model.notes_max_lines as usize);
         }
-    };
-    // Two cards stand side by side when they fit; otherwise (and in the right-hand column)
-    // they stack.
-    if model.weather.show && model.notes_show && !column && !stacked(model, t, width) {
-        ui.row("widgets", build).gap(t.widget_gap).align(Align::Start).shrink(0.0);
-    } else {
-        ui.column("widgets", build).gap(t.widget_gap).align(Align::Stretch).width(card_width).shrink(0.0);
-    }
-}
-
-/// Whether both cards are stacked (not side by side) in a page `width` wide.
-pub(crate) fn stacked(model: &StartModel, t: &axion_config::StartPage, width: f32) -> bool {
-    model.weather.show && model.notes_show && width < 2.0 * t.widget_width.min(width) + t.widget_gap
+    })
+    .gap(t.widget_gap)
+    .align(Align::Stretch)
+    .width(card_width)
+    .shrink(0.0);
 }
 
 /// The absolute place of the right-hand column in `area`.
@@ -203,15 +198,153 @@ fn weekday(date: &str) -> &'static str {
     }
 }
 
+/// The key of the weather pill's box (hovering it opens the card).
+pub(crate) const WEATHER_BOX: &str = "start-weather/box";
+
+/// Where the weather's layer puts the pill in a page: the padding of the layer (left, top, right,
+/// bottom, pt) and which corner the pill hugs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Anchor {
+    pub padding: [f32; 4],
+    /// The pill hugs the right edge (else the left).
+    pub right: bool,
+    /// The pill hugs the bottom edge (else the top).
+    pub bottom: bool,
+}
+
+/// The pill's place for `position`: the top corners sit level with the gear button (the top right
+/// one left of it, never over it); the bottom corners stand above the Shields pill when it is
+/// shown, so they never meet it however narrow the page.
+pub(crate) fn weather_anchor(
+    position: WeatherPosition,
+    t: &StartPage,
+    gear: f32,
+    stats_shown: bool,
+) -> Anchor {
+    let top = t.gear_margin + 0.5 * (gear - t.weather_pill_height);
+    let bottom = t.stats_bottom + if stats_shown { t.stats_height + t.weather_gap } else { 0.0 };
+    let side = t.gear_margin;
+    match position {
+        WeatherPosition::TopRight => Anchor {
+            padding: [0.0, top, t.gear_margin + gear + t.weather_gap, 0.0],
+            right: true,
+            bottom: false,
+        },
+        WeatherPosition::TopLeft => Anchor { padding: [side, top, 0.0, 0.0], right: false, bottom: false },
+        WeatherPosition::BottomLeft => {
+            Anchor { padding: [side, 0.0, 0.0, bottom], right: false, bottom: true }
+        }
+        WeatherPosition::BottomRight => {
+            Anchor { padding: [0.0, 0.0, side, bottom], right: true, bottom: true }
+        }
+    }
+}
+
+/// Whether the pill shows only its symbol (a page narrower than `home.weather_compact_width`).
+pub(crate) fn weather_compact(width: f32, compact_below: f32) -> bool {
+    width < compact_below
+}
+
+/// The weather: a layer over the page that holds the pill (or, hovered or clicked open, the card)
+/// in a corner. The layer itself takes no clicks and moves nothing.
+pub(crate) fn weather(
+    ui: &mut Ui<ScreenMsg>,
+    s: &mut State,
+    model: &StartModel,
+    t: &StartPage,
+    area: Frame,
+    gear: f32,
+) {
+    let anchor = weather_anchor(model.weather.position, t, gear, model.stats.show);
+    let compact = weather_compact(area.size.x, model.weather.compact_width);
+    let box_key = Ui::<ScreenMsg>::key_for(WEATHER_BOX);
+    let hovered = ui.state(box_key).is_some_and(|st| st.is_hovered());
+    let open = s.weather_pinned || hovered;
+    let view = s.weather.clone();
+    let mut clicked = false;
+    let layer = ui.column("start-weather", |ui| {
+        let response = if open {
+            weather_card(ui, view.as_ref(), model, t)
+        } else {
+            weather_pill(ui, view.as_ref(), model, t, compact)
+        };
+        clicked = response.clicked();
+    });
+    let mut layer = layer
+        .at([area.origin.x, area.origin.y])
+        .width(area.size.x)
+        .height(area.size.y)
+        .justify(if anchor.bottom { Justify::End } else { Justify::Start })
+        .align(if anchor.right { Align::End } else { Align::Start });
+    let n = layer.node();
+    let [left, top, right, bottom] = anchor.padding.map(taffy::LengthPercentage::length);
+    layer.ui().style_mut(n).padding = taffy::Rect { left, right, top, bottom };
+    if clicked {
+        s.weather_pinned = !s.weather_pinned;
+    }
+}
+
+/// The glass surface of the pill and the card: one node (`WEATHER_BOX`) either way, so hovering
+/// it keeps it open.
+fn weather_box<'u>(
+    ui: &'u mut Ui<ScreenMsg>,
+    level: Level,
+    children: impl FnOnce(&mut Ui<ScreenMsg>),
+) -> axion_kit::Builder<'u, ScreenMsg, axion_kit::Container> {
+    ui.column("box", children)
+        .glass(level)
+        .glass_appearance()
+        .shine(Shine::Own)
+        .sense(axion_kit::Sense::CLICK)
+}
+
+fn weather_pill(
+    ui: &mut Ui<ScreenMsg>,
+    view: Option<&weather::View>,
+    model: &StartModel,
+    t: &StartPage,
+    compact: bool,
+) -> axion_kit::Response {
+    let units = model.weather.units;
+    let (icon, text) = match view {
+        Some(weather::View::Ready(f)) => (kind_icon(f.kind), weather::degrees(f.now, units)),
+        Some(weather::View::Error(_)) => (Icon::WifiOff, "–".to_owned()),
+        _ => (Icon::Cloud, "–°".to_owned()),
+    };
+    let ready = matches!(view, Some(weather::View::Ready(_)));
+    let height = t.weather_pill_height;
+    let mut b = weather_box(ui, Level::CHROME, |ui| {
+        ui.row("pill", |ui| {
+            symbol(ui, "icon", icon, t.forecast_icon);
+            if !compact {
+                let label = ui.label(&text).text_role(TextRole::Body).emphasized();
+                if ready { drop(label) } else { drop(label.secondary()) }
+            }
+        })
+        .gap(6.0)
+        .align(Align::Center)
+        .justify(Justify::Center);
+    })
+    .height(height)
+    .padding_x(if compact { 0.0 } else { 14.0 })
+    .align(Align::Center)
+    .justify(Justify::Center)
+    .shrink(0.0)
+    .tooltip(tr("Weather"));
+    b = if compact { b.width(height).circle() } else { b.min_width(t.weather_pill_width).capsule() };
+    b.response()
+}
+
 fn weather_card(
     ui: &mut Ui<ScreenMsg>,
     view: Option<&weather::View>,
     model: &StartModel,
-    t: &axion_config::StartPage,
-    width: f32,
-) {
+    t: &StartPage,
+) -> axion_kit::Response {
+    use axion_i18n::tr_fmt;
     let units: WeatherUnits = model.weather.units;
-    card(ui, "weather", t, width, |ui| match view {
+    // Above the Notes card it may open over: that blurs, so the two never read as one.
+    weather_box(ui, Level::FLOATING, |ui| match view {
         Some(weather::View::Ready(f)) => {
             title_row(ui, &f.place, None);
             ui.row("now", |ui| {
@@ -224,6 +357,13 @@ fn weather_card(
             })
             .gap(t.widget_row_gap)
             .align(Align::Center);
+            let detail = tr_fmt!(
+                "Feels like {feels}  ·  High {high}  ·  Low {low}",
+                feels = weather::degrees(f.feels, units),
+                high = weather::degrees(f.high, units),
+                low = weather::degrees(f.low, units)
+            );
+            ui.label(&detail).text_role(TextRole::Footnote).secondary().shrink(1.0);
             ui.row("days", |ui| {
                 for (i, d) in f.days.iter().enumerate() {
                     ui.column(("day", i as u64), |ui| {
@@ -248,13 +388,19 @@ fn weather_card(
             ui.progress("loading", None).fill_width();
         }
         Some(weather::View::NeedsCity) => {
-            title_row(ui, tr("Weather"), Some(("settings", tr("Settings…"), Msg::MoreSettings)));
-            ui.label(tr("Type a city in Settings to see its weather."))
+            title_row(ui, tr("Weather"), Some(("choose", tr("Choose City…"), Msg::OpenPanel)));
+            ui.label(tr("Search for a city in the Customize Start Page panel."))
                 .text_role(TextRole::Subheadline)
                 .secondary()
                 .shrink(1.0);
         }
-    });
+    })
+    .width(t.weather_card_width)
+    .padding(t.widget_padding)
+    .gap(t.widget_row_gap)
+    .corner(Corner::Radius(t.widget_radius))
+    .align(Align::Stretch)
+    .response()
 }
 
 #[cfg(test)]
@@ -284,6 +430,30 @@ mod tests {
         assert_eq!(n.focus, Some(2));
         n.enter(3, 4);
         assert_eq!(n.focus, Some(3));
+    }
+
+    #[test]
+    fn the_pill_clears_the_gear_and_the_shields_pill() {
+        let t = StartPage::default();
+        let gear = 40.0;
+        // Top right: level with the gear, left of it.
+        let a = weather_anchor(WeatherPosition::TopRight, &t, gear, true);
+        assert!(a.right && !a.bottom);
+        assert_eq!(a.padding[2], t.gear_margin + gear + t.weather_gap, "right of the pill: the gear");
+        assert!((a.padding[1] + 0.5 * t.weather_pill_height - (t.gear_margin + 0.5 * gear)).abs() < 1e-3);
+        // Top left: only the margin.
+        let a = weather_anchor(WeatherPosition::TopLeft, &t, gear, true);
+        assert!(!a.right && !a.bottom && a.padding[0] == t.gear_margin && a.padding[2] == 0.0);
+        // Bottom corners stand above the Shields pill, or at its place without it.
+        for position in [WeatherPosition::BottomLeft, WeatherPosition::BottomRight] {
+            let shown = weather_anchor(position, &t, gear, true);
+            let hidden = weather_anchor(position, &t, gear, false);
+            assert!(shown.bottom && hidden.bottom);
+            assert_eq!(hidden.padding[3], t.stats_bottom);
+            assert_eq!(shown.padding[3], t.stats_bottom + t.stats_height + t.weather_gap);
+        }
+        // A small page shows the symbol only.
+        assert!(weather_compact(639.0, 760.0) && !weather_compact(760.0, 760.0));
     }
 
     #[test]

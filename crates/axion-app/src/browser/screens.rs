@@ -524,6 +524,9 @@ impl Browser {
     /// address field move its suggestions' highlight).
     fn kit_keys(&mut self, keys: Vec<Chord>) {
         for chord in keys {
+            if self.city_key(&chord) {
+                continue;
+            }
             if self.settings_key(&chord) || self.passwords_key(&chord) || self.onboarding_key(&chord) {
                 continue;
             }

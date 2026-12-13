@@ -4,13 +4,13 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use axion_config::{BackgroundRotation, ClockFormat, WeatherUnits};
+use axion_config::{BackgroundRotation, ClockFormat, WeatherPosition, WeatherUnits};
 use axion_i18n::{tr, tr_mark};
 use axion_kit::controls::picker::{Hue, Picture, PictureSize};
 use axion_kit::{Icon, Ui};
 use axion_ui::taffy::{Dimension, FlexWrap};
 
-use super::schema::{Ctx, Pane, PaneId, bind, custom, popup, section, slider, switch, text};
+use super::schema::{Ctx, Pane, PaneId, bind, custom, popup, section, slider, switch};
 use super::{ImageSink, Msg, Outcome, SettingsData};
 
 pub fn pane() -> Pane {
@@ -48,10 +48,21 @@ pub fn pane() -> Pane {
                     switch(tr_mark("Notes"), bind!(home.show_notes)).words("note quick notizen"),
                     switch(tr_mark("Weather"), bind!(home.show_weather))
                         .words("forecast temperature wetter open-meteo"),
-                    text(tr_mark("City"), bind!(home.weather_city))
-                        .placeholder(tr_mark("Berlin"))
-                        .words("weather location stadt ort")
+                    custom("home.weather_city", "", weather_city)
+                        .words("weather location city stadt ort wetter")
                         .when(|c, _| c.home.show_weather),
+                    popup(
+                        tr_mark("Weather position"),
+                        bind!(home.weather_position),
+                        vec![
+                            (WeatherPosition::TopRight, tr_mark("Top Right")),
+                            (WeatherPosition::TopLeft, tr_mark("Top Left")),
+                            (WeatherPosition::BottomLeft, tr_mark("Bottom Left")),
+                            (WeatherPosition::BottomRight, tr_mark("Bottom Right")),
+                        ],
+                    )
+                    .words("weather corner place wetter ecke position")
+                    .when(|c, _| c.home.show_weather),
                     popup(
                         tr_mark("Temperature unit"),
                         bind!(home.weather_units),
@@ -97,6 +108,33 @@ pub fn pane() -> Pane {
             ),
         ],
     )
+}
+
+/// The Weather city: a field with the geocoder's suggestions under it, and what searching
+/// sends where. Typing, choosing and the keys are the browser's (`Browser::city_*`).
+fn weather_city(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    use crate::city_picker;
+    let form = ui.theme().theme.controls.form.clone();
+    let mut text = ctx.data.city.text.clone();
+    let before = text.clone();
+    ui.form_row("city", tr("City"), |ui| {
+        ui.element("field").width(260.0).children(|ui| {
+            city_picker::field(ui, &mut text, Msg::Run(Outcome::CitySubmit));
+        });
+    });
+    if text != before {
+        ui.send(Msg::Run(Outcome::CityText(text)));
+    }
+    let view = &ctx.data.city;
+    ui.element("city-list").padding_x(form.row_padding_x).fill_width().children(|ui| {
+        city_picker::results(ui, view, |i| Msg::Run(Outcome::CityPick(i)));
+    });
+    ui.form_row("city-help", "", |ui| {
+        ui.label(tr("Searching sends what you type to open-meteo.com, through your network settings."))
+            .text_role(axion_kit::TextRole::Footnote)
+            .secondary()
+            .shrink(1.0);
+    });
 }
 
 /// The bookmark tiles' count: its value and a stepper (1 to 10).

@@ -88,7 +88,9 @@ pub(super) struct StartUi {
     /// What the view edits: the search text, the sites' page, the gear's popover, the dialog.
     query: String,
     page: usize,
-    panel: bool,
+    pub(super) panel: bool,
+    /// The weather card stays open after a click on the pill.
+    pub(super) weather_pinned: bool,
     editor: Option<Editor>,
     /// Each tile's icon and the engine's (kit image ids), looked up when the model changed.
     tile_icons: Vec<Picture>,
@@ -132,6 +134,7 @@ impl StartUi {
     pub fn build(device: wgpu::Device, queue: wgpu::Queue) -> Self {
         Self {
             open: false,
+            weather_pinned: false,
             wallpaper: Wallpaper::new(device, queue),
             inputs: None,
             model: None,
@@ -727,6 +730,8 @@ impl Browser {
             ground: self.ui.theme().color(Paint::Ground),
             note: s.widgets.note.clone(),
             weather: s.widgets.weather_view.clone(),
+            weather_pinned: s.weather_pinned,
+            city: s.widgets.city.shown.clone(),
         }
     }
 
@@ -738,6 +743,10 @@ impl Browser {
         self.start_ui.query.clone_from(&s.query);
         self.start_ui.panel = s.panel;
         self.start_ui.widgets.edited(&s.note);
+        self.start_ui.weather_pinned = s.weather_pinned;
+        if self.city_edited(&s.city.text) {
+            self.kit.invalidate();
+        }
         if let (Some(mine), Some(theirs)) = (&mut self.start_ui.editor, &s.editor) {
             mine.name.clone_from(&theirs.name);
             mine.url.clone_from(&theirs.url);
@@ -861,6 +870,9 @@ impl Browser {
                 self.start_ui.editor = Some(Editor::default());
             }
             StartMsg::Page(p) => self.start_ui.page = p,
+            StartMsg::CityPick(i) => self.city_pick(i),
+            StartMsg::CitySubmit => self.city_submit(),
+            StartMsg::OpenPanel => self.start_ui.panel = true,
             StartMsg::Widget(widget, on) => self.start_command(HomeCommand::Widget(widget, on)),
             StartMsg::Format(format) => self.start_command(HomeCommand::ClockFormat(format)),
             StartMsg::Restore => self.start_command(HomeCommand::Site(SiteEdit::Restore)),
@@ -1177,6 +1189,9 @@ impl Browser {
                 self.start_ui.widgets.seed(Forecast {
                     place: "Berlin, Germany".into(),
                     now: 4.2,
+                    feels: 2.1,
+                    low: -1.0,
+                    high: 5.0,
                     kind: Kind::PartlyCloudy,
                     days: vec![
                         day("2026-12-14", Kind::Rain, 1.0, 5.0),
@@ -1185,6 +1200,14 @@ impl Browser {
                     ],
                 });
                 self.start_ui.stale = true;
+            }
+            weather
+                if weather.starts_with("start-weather:")
+                    && std::env::var_os("AXION_PROFILE_DIR").is_some() =>
+            {
+                if !self.weather_aid(&weather["start-weather:".len()..]) {
+                    return false;
+                }
             }
             "start-pin-first" => self.start_message(StartMsg::Pin(0)),
             // `start-do:KIND:N` runs a page action as a click on it would (hover buttons and
