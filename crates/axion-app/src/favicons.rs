@@ -34,12 +34,49 @@ use axion_ui::{Paint, Ui, Widget};
 use crate::favicon_contrast;
 use crate::url::display_host;
 
-/// 64 px PNG of the app icon: the site icon of every `axion://` page (start page, settings, ...).
+/// 64 px PNG of the app icon tile: what Chromium's own favicon request for `axion://` pages gets.
 pub(crate) static APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/icons/hicolor/64x64/apps/axion.png");
 
 /// Whether `url` is one of Axion's own pages, which show the app icon instead of a site icon.
 pub fn is_internal(url: &str) -> bool {
     url.starts_with("axion://")
+}
+
+/// The app glyph (white "A" on transparent) for dark chrome.
+static GLYPH_LIGHT_PNG: &[u8] = include_bytes!("../../../assets/icons/axion-transparent.png");
+/// The app glyph (dark "A" on transparent) for light chrome.
+static GLYPH_DARK_PNG: &[u8] = include_bytes!("../../../assets/icons/axion-transparent-dark.png");
+/// Empty border around the glyph in the icon, as a share of the glyph's larger side.
+const GLYPH_MARGIN: f32 = 0.08;
+
+/// The glyph that stays legible on chrome of the given appearance: white on dark, dark on light.
+fn glyph_png(dark: bool) -> &'static [u8] {
+    if dark { GLYPH_LIGHT_PNG } else { GLYPH_DARK_PNG }
+}
+
+/// The glyph PNG cropped to its bounds (plus a margin), centred in a square of `size` px. Colour
+/// of transparent pixels is set to the glyph's so filtering leaves no dark fringe (straight alpha).
+fn glyph_icon(png: &[u8], size: u32) -> Option<image::RgbaImage> {
+    use image::imageops::{self, FilterType};
+    let mut img = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?.into_rgba8();
+    let strongest = img.pixels().max_by_key(|p| p.0[3])?.0;
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    for (x, y, p) in img.enumerate_pixels_mut() {
+        if p.0[3] > 8 {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+        p.0[..3].copy_from_slice(&strongest[..3]);
+    }
+    if x1 < x0 {
+        return None;
+    }
+    let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+    let side = ((w.max(h) as f32) * (1.0 + 2.0 * GLYPH_MARGIN)).ceil() as u32;
+    let mut square =
+        image::RgbaImage::from_pixel(side, side, image::Rgba([strongest[0], strongest[1], strongest[2], 0]));
+    let cropped = imageops::crop_imm(&img, x0, y0, w, h).to_image();
+    imageops::replace(&mut square, &cropped, ((side - w) / 2) as i64, ((side - h) / 2) as i64);
+    Some(imageops::resize(&square, size, size, FilterType::Lanczos3))
 }
 
 /// Requested icon size in pixels (shown at 16–18 px logical, crisp up to 3× scale).
@@ -188,8 +225,8 @@ pub struct Favicons {
     shown: RefCell<HashMap<Key, SiteIcon>>,
     /// Rewritten `data:` URLs of SVG icons -> the address they stand for.
     aliases: HashMap<String, String>,
-    /// The app icon, the icon of all `axion://` pages.
-    app_icon: Option<SiteIcon>,
+    /// The app glyph, the icon of all `axion://` pages: `[light chrome, dark chrome]`.
+    app_icons: [Option<SiteIcon>; 2],
     /// Per domain, a cached subdomain's host (`accounts.google.com` for `google.com`) found by
     /// scanning the cache folder; emptied when icons arrive.
     subdomains: RefCell<HashMap<String, Option<String>>>,
@@ -223,20 +260,20 @@ impl Favicons {
             contrast: FaviconContrast::default(),
             shown: RefCell::default(),
             aliases: HashMap::new(),
-            app_icon: None,
+            app_icons: [None, None],
             subdomains: RefCell::default(),
             last_used: RefCell::default(),
             uses: std::cell::Cell::new(0),
             max_in_memory: usize::MAX,
             generation: 0,
         };
-        this.app_icon = image::load_from_memory_with_format(APP_ICON_PNG, image::ImageFormat::Png)
-            .inspect_err(|e| tracing::warn!("app icon as site icon: {e}"))
-            .ok()
-            .map(|img| {
-                let img = img.into_rgba8();
-                this.upload(img.width(), img.height(), img.as_raw())
-            });
+        this.app_icons = [false, true].map(|dark| {
+            let img = glyph_icon(glyph_png(dark), FETCH_SIZE);
+            if img.is_none() {
+                tracing::warn!("app glyph as site icon: cannot decode");
+            }
+            img.map(|img| this.upload(img.width(), img.height(), img.as_raw()))
+        });
         this
     }
 
@@ -318,6 +355,11 @@ impl Favicons {
         self.generation
     }
 
+    /// The app glyph for the current chrome (the icon of every `axion://` page).
+    fn app_icon(&self) -> Option<SiteIcon> {
+        self.app_icons[usize::from(self.is_dark())].clone()
+    }
+
     /// Whether the chrome the icons are shown on is dark.
     pub fn is_dark(&self) -> bool {
         self.scheme == Scheme::Dark
@@ -345,7 +387,7 @@ impl Favicons {
     /// (in memory or cached on disk).
     pub fn get(&self, page_url: &str) -> Option<SiteIcon> {
         if is_internal(page_url) {
-            return self.app_icon.clone();
+            return self.app_icon();
         }
         let host = display_host(page_url);
         if host.is_empty() {
@@ -369,7 +411,7 @@ impl Favicons {
     /// site only visited as `accounts.google.com` still gets its tile icon).
     pub fn get_site(&self, url: &str) -> Option<SiteIcon> {
         if is_internal(url) {
-            return self.app_icon.clone();
+            return self.app_icon();
         }
         let hosts = site_hosts(url);
         hosts
@@ -811,6 +853,23 @@ mod tests {
         assert!(!is_internal("about:blank"));
         let img = image::load_from_memory_with_format(APP_ICON_PNG, image::ImageFormat::Png).unwrap();
         assert_eq!((img.width(), img.height()), (64, 64));
+    }
+
+    #[test]
+    fn app_glyph_follows_the_chrome_scheme() {
+        assert_eq!(glyph_png(true), GLYPH_LIGHT_PNG, "white glyph on dark chrome");
+        assert_eq!(glyph_png(false), GLYPH_DARK_PNG, "dark glyph on light chrome");
+        for dark in [false, true] {
+            let img = glyph_icon(glyph_png(dark), FETCH_SIZE).expect("decodes");
+            assert_eq!(img.dimensions(), (FETCH_SIZE, FETCH_SIZE));
+            let solid = img.pixels().filter(|p| p.0[3] > 200).count();
+            assert!(solid > 100, "the glyph fills part of the box");
+            let lum = |p: &image::Rgba<u8>| u32::from(p.0[0]) + u32::from(p.0[1]) + u32::from(p.0[2]);
+            let strongest = img.pixels().max_by_key(|p| p.0[3]).unwrap();
+            assert_eq!(lum(strongest) > 384, dark);
+            // Cropped to the glyph: it reaches near the box edges.
+            assert!(img.pixels().enumerate().any(|(i, p)| p.0[3] > 128 && (i as u32 % FETCH_SIZE) < 8));
+        }
     }
 
     #[test]
