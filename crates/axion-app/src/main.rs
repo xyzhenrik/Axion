@@ -438,7 +438,11 @@ impl ApplicationHandler for App {
             // The earliest wakeup over the windows; `None`: one wants to run again at once.
             let mut until = None;
             let mut poll = false;
+            // With several windows each paces its own frames (no window's swapchain wait holds
+            // up the others, see `Browser::redraw_at`).
+            let several = self.windows.len() > 1;
             for browser in &mut self.windows {
+                browser.set_several_windows(several);
                 {
                     let _op = stall::op("typing probe");
                     browser.tick_probe();

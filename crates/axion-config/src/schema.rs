@@ -2224,6 +2224,11 @@ pub struct Ui {
     /// every display refresh). This is also the most a timer-driven change of the interface
     /// (a tooltip appearing, a notice leaving) can come late.
     pub idle_check_interval_ms: u32,
+    /// With several windows open in one process, a window whose display server does not pace
+    /// it (X11: no frame callbacks) draws its next frame no sooner than this share of its
+    /// monitor's refresh after its last one, so waiting for its display (a full swapchain)
+    /// never holds up the other windows (0: off).
+    pub multi_window_pace: f32,
     /// Most site icons kept in memory (and on the graphics card); the least recently shown of
     /// the ones cached on disk leave memory beyond it and are read again when needed (0: no
     /// limit).
@@ -2254,6 +2259,7 @@ impl Default for Ui {
             skip_unchanged_frames: true,
             idle_frames_before_slowing: 30,
             idle_check_interval_ms: 50,
+            multi_window_pace: 0.9,
             max_site_icons_in_memory: 512,
             dropdown_visible_rows: 9,
             select_min_width: 120.0,

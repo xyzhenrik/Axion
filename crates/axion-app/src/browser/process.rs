@@ -779,6 +779,11 @@ impl Process {
         } else {
             "Fifo".to_owned()
         };
+        // `AXION_PERF_LOG`: every window of the process logs its own line (with its id).
+        let mut perf_log = PerfLog::from_env();
+        if let Some(log) = &mut perf_log {
+            log.enable_gpu_timer(&self.device, &self.queue);
+        }
         Ok(FirstWindow {
             window,
             surface,
@@ -786,7 +791,7 @@ impl Process {
             format,
             surface_alpha,
             present_mode,
-            perf_log: None,
+            perf_log,
             // Its panels start as the account's saved window has them; its place is not saved.
             saved_window: axion_config::WindowState::load(&self.profile),
             restore: false,

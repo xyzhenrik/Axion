@@ -795,6 +795,12 @@ pub struct Browser {
     frame_interval: Duration,
     /// Notices the window's monitor's refresh rate changing (see `frame_rate`).
     refresh_watch: RefreshWatch,
+    /// Pacing with several windows in the loop (`frame_rate::shared_loop_due`): whether the
+    /// loop holds more than this window, whether the display server paces this window with
+    /// frame callbacks (Wayland), and when its last presented frame began.
+    several_windows: bool,
+    server_paced: bool,
+    last_frame_at: Option<Instant>,
     frames_skipped: u64,
     frames_presented: u64,
     /// The engine's page frame count at the last pump.
@@ -871,6 +877,7 @@ impl Browser {
                     restore,
                 },
         } = startup;
+        let server_paced = crate::platform::is_wayland_window(&window);
         // The window's copies of (and handles to) the process's state.
         let config = process.config_hub.config();
         let config_seen = process.config_hub.generation();
@@ -1216,6 +1223,9 @@ impl Browser {
             player_pointer_hidden: false,
             frame_interval: frame_rate::display_interval(None),
             refresh_watch: RefreshWatch::default(),
+            several_windows: false,
+            server_paced,
+            last_frame_at: None,
             frames_skipped: 0,
             frames_presented: 0,
             pumped_page_frames: 0,
@@ -4850,6 +4860,7 @@ impl Browser {
     fn perf_snapshot(&self) -> crate::perf_log::Snapshot {
         let monitor = self.window.current_monitor();
         crate::perf_log::Snapshot {
+            window: self.window_id().0,
             surface: (self.surface_config.width, self.surface_config.height),
             scale: self.window.scale_factor(),
             present_mode: self.present_mode.clone(),
@@ -7546,8 +7557,16 @@ impl Browser {
 
     fn redraw(&mut self) -> Result<()> {
         let started = Instant::now();
+        if self.paced_until().is_some_and(|due| due > started) {
+            // Too soon after this window's last frame (several windows in the loop): drawn
+            // when due (`redraw_at`), so its swapchain wait never holds the other windows up.
+            return Ok(());
+        }
         let (presented, skipped) = (self.frames_presented, self.frames_skipped);
         let result = self.redraw_frame();
+        if self.frames_presented != presented {
+            self.last_frame_at = Some(started);
+        }
         if self.frames_presented > 0 {
             crate::desktop_icon::mark_first_frame();
         }
@@ -9360,8 +9379,32 @@ impl Browser {
 
     /// When the next frame should run, if not at once: after a frame that was skipped (nothing
     /// changed, nothing presented, so nothing waited for the display), one display refresh later.
+    ///
+    /// With several windows in the loop a window that just presented waits most of its own
+    /// display's refresh first (`frame_rate::shared_loop_due`), so its next acquire does not
+    /// block the loop: each window keeps its own monitor's rate.
     pub fn redraw_at(&self) -> Option<Instant> {
-        self.idle_redraw_at
+        match self.paced_until().filter(|due| *due > Instant::now()) {
+            Some(due) => Some(self.idle_redraw_at.map_or(due, |at| at.max(due))),
+            None => self.idle_redraw_at,
+        }
+    }
+
+    /// When this window's next frame may be drawn with several windows in the loop.
+    fn paced_until(&self) -> Option<Instant> {
+        frame_rate::shared_loop_due(
+            self.last_frame_at,
+            self.frame_interval,
+            self.config.ui.multi_window_pace,
+            self.several_windows,
+            self.server_paced,
+        )
+    }
+
+    /// Whether other windows share the event loop (see `redraw_at`); the `App` tells each
+    /// window before it plans the next frames.
+    pub fn set_several_windows(&mut self, several: bool) {
+        self.several_windows = several;
     }
 
     /// How long after a skipped frame the next one runs: a display refresh, or once the window

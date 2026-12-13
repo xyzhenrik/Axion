@@ -85,6 +85,24 @@ pub fn wake_plan(now: Instant, redraw_at: Option<Instant>, engine_at: Option<Ins
     }
 }
 
+/// With several windows in one event loop: when a window's next frame may be drawn so that
+/// getting its swapchain image does not wait for the display (which would hold up every other
+/// window of the loop): `share` of a display `refresh` after its last presented frame began.
+/// `None`: at once (one window, a window its display server paces with frame callbacks
+/// (Wayland), nothing presented yet, or `share` 0).
+pub fn shared_loop_due(
+    last_frame: Option<Instant>,
+    refresh: Duration,
+    share: f32,
+    several_windows: bool,
+    server_paced: bool,
+) -> Option<Instant> {
+    if !several_windows || server_paced || share <= 0.0 {
+        return None;
+    }
+    last_frame.map(|at| at + refresh.mul_f32(share.min(1.0)))
+}
+
 /// How long after a skipped frame the next one is due: one display `refresh`, or `slow` once
 /// `skipped` frames in a row (more than `after`) were unchanged. A `slow` shorter than a
 /// refresh (0 included) never speeds anything up.
@@ -128,6 +146,23 @@ mod tests {
         // Input, a page frame or a page event cleared it.
         assert_eq!(wake_plan(t, None, engine), WakePlan { redraw: true, until: engine });
         assert_eq!(wake_plan(t, None, None), WakePlan { redraw: true, until: None });
+    }
+
+    #[test]
+    fn several_windows_pace_their_own_frames() {
+        let t = Instant::now();
+        let refresh = Duration::from_millis(16);
+        // One window: Fifo's wait paces it as always.
+        assert_eq!(shared_loop_due(Some(t), refresh, 0.9, false, false), None);
+        // Several: the next frame is due most of a refresh after the last one began.
+        assert_eq!(shared_loop_due(Some(t), refresh, 0.9, true, false), Some(t + refresh.mul_f32(0.9)));
+        // Wayland's frame callbacks pace it already; nothing presented yet; off.
+        assert_eq!(shared_loop_due(Some(t), refresh, 0.9, true, true), None);
+        assert_eq!(shared_loop_due(None, refresh, 0.9, true, false), None);
+        assert_eq!(shared_loop_due(Some(t), refresh, 0.0, true, false), None);
+        // A window on a faster monitor is due sooner.
+        let fast = Duration::from_millis(7);
+        assert!(shared_loop_due(Some(t), fast, 0.9, true, false) < shared_loop_due(Some(t), refresh, 0.9, true, false));
     }
 
     #[test]

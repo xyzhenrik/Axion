@@ -21,6 +21,8 @@ const INTERVAL: Duration = Duration::from_secs(1);
 
 /// What the browser knows about its window and pages when a line is due.
 pub struct Snapshot {
+    /// The window's number in its process (0: the first).
+    pub window: u32,
     pub surface: (u32, u32),
     pub scale: f64,
     pub present_mode: String,
@@ -161,6 +163,7 @@ impl PerfLog {
             _ => ("-".to_owned(), "-".to_owned()),
         };
         tracing::info!(
+            window = snap.window,
             redraw_requests_per_s = format!("{:.0}", self.redraw_requests as f32 / secs),
             redraws_per_s = format!("{:.0}", self.frames.len() as f32 / secs),
             presented_fps = format!("{:.0}", self.presented as f32 / secs),
