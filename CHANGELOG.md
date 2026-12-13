@@ -4,7 +4,7 @@
 
 ### Added
 
-- All windows of an account now run in one Axion process (`window.in_process`, on by default):
+- All windows of an account now run in one Axion process:
   "Open Tab in New Window" shows the new window in about 75 ms on Wayland (it was about 600 ms)
   with the tab's page as it was: no reload, a playing video keeps playing, forms, scroll position
   and page state stay. The page grows from where it was into the new window while the bars fade
@@ -16,11 +16,9 @@
   of every window ("In Another Window"); choosing one brings its window to the front. Settings
   edited in two windows at once are merged key by key, so neither undoes the other. Windows on
   monitors with different refresh rates each keep their own frame rate, for the window and its
-  pages. Settings › Advanced › Performance › "Open windows in the same process (faster)" turns
-  it off (a process per window, as before) for one release; the old path goes away after that.
-  Known limits: a crash of the process closes all of its windows; the session still saves only
-  the first window's tabs and the memory budget still covers only the first window (both
-  follow in the next release).
+  pages. The session keeps every window with its tabs, groups and place (Settings › General ›
+  "Reopen every window", `window.restore_windows`), also after a crash, and the memory budget
+  covers the tabs of all windows. Known limit: a crash of the process closes all of its windows.
 
 - Safe Browsing: a warning page before sites on a list of known phishing, malware or
   unwanted-software hosts ("Deceptive site ahead", "Malware site ahead", "Unwanted software ahead"),
@@ -124,6 +122,13 @@
   sidebar list; "Open Tab in New Window" stays. The `tabs.drag_tear_window`, `tabs.drag_out_links`,
   `drag_out_new_window`, `drag_out_distance`, `drag_out_image`, `tabs.tear_*`, `tabs.drop_on_other_windows`, `tabs.window_geometry_ms` and `tabs.merge_*` keys are
   gone; older config files still load.
+- The process per window: windows no longer start Axion processes of their own with a Chromium
+  profile under `window-profiles/`, tabs no longer travel as hand-off records (`--adopt-tab`), and
+  windows no longer sync cookies with each other (all windows share one profile now). The
+  `window.in_process`, `general.window_cookie_*`, `tabs.drag_handoff*`,
+  `tabs.new_window_state_wait_ms` and `tabs.new_window_reveal_*` keys and the Performance row "Open
+  windows in the same process" are gone; older config files still load, and leftover
+  `window-profiles/` and `handoff/` folders are removed at the next start.
 
 ### New
 - **System notifications**: finished and failed downloads, updates, connection changes, imports and
@@ -133,7 +138,6 @@
   `[notifications]`; `updates.desktop_notification_when_focused` is gone.
 - **Drag downloads out**: a finished download's row can be dragged into a file manager or another
   app (a copy; the file stays). Config: `downloads.drag_out`.
-- **Open Tab in New Window keeps the tab's state**: the new window gets the tab's address, title, back/forward history, scroll position, zoom, pinned and muted state. The source tab closes only after the new window acknowledged, so a failed hand-off never loses or duplicates a tab. The page reloads (restored, not moved live). Config: `tabs.drag_handoff*`.
 - **Internal pages and managers**: a task manager (Shift+Esc, `axion://tasks/`) with memory and CPU per
   tab and process and End process; a bookmark manager (`axion://bookmarks/`: folders, search, add,
   edit, delete, export); a flags page (`axion://flags/`: curated Chromium experiments, raw switches,

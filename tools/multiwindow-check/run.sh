@@ -4,11 +4,12 @@
 #   tools/multiwindow-check/run.sh [path/to/axion] [scratch dir]
 #
 # Starts a test server, window A on /a (logs in as alice), then a second launch on /b, which the
-# running Axion opens as a new window B (`general.launch_new_window`). B must see alice's
-# session; B logs out after 8 s (A must lose the session) and in as bob after 16 s (A must see
-# bob); A logs in as carol 45 s after it started (B must see carol). localStorage is reported
-# too (not shared between the windows' processes: information only). Everything runs on
-# throwaway settings, profile and device key directories. Exit status 0: all checks passed.
+# running Axion opens as a new window B in its process (`general.launch_new_window`). B must see
+# alice's session; B logs out after 8 s (A must lose the session) and in as bob after 16 s (A
+# must see bob); A logs in as carol 45 s after it started (B must see carol). Both windows share
+# one Chromium profile, so localStorage is shared too (reported, information only). The launch
+# must not leave an Axion process of its own. Everything runs on throwaway settings, profile and
+# device key directories. Exit status 0: all checks passed.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 bin=${1:-$here/../../target/release/axion}
@@ -31,6 +32,8 @@ server=$!
 sleep 1
 
 export AXION_CONFIG_DIR="$work/config" AXION_PROFILE_DIR="$work/profile" AXION_DEVICE_KEY_DIR="$work/devkey"
+mkdir -p "$work/data" && mkdir -m 700 -p "$work/run"
+export XDG_DATA_HOME="$work/data" XDG_RUNTIME_DIR="$work/run"
 export AXION_NO_FOCUS=1 AXION_MONITOR=${AXION_MONITOR:-DP-3}
 export AXION_CHROMIUM_SWITCHES=mute-audio,password-store=basic
 run() { env -u WAYLAND_DISPLAY nice -n 19 "$bin" "$@"; }
@@ -38,32 +41,19 @@ run() { env -u WAYLAND_DISPLAY nice -n 19 "$bin" "$@"; }
 run "http://127.0.0.1:$port/a" --quit-after=80 >"$work/a.log" 2>&1 &
 a=$!
 sleep 10
-# The app's own path: a second launch is handed to A, which opens a new window for it.
+# The app's own path: a second launch is handed to A, which opens a new window for it in its
+# process; the launch itself ends at once.
 run "http://127.0.0.1:$port/b" >"$work/launch.log" 2>&1
-# Window B: an Axion process on this run's profile, which is not A (its own process, or none
-# when A opens it in-process).
-find_b() {
-    for p in $(pgrep -f -- "--new-window"); do
-        [ "$p" != "$a" ] && grep -qz "AXION_PROFILE_DIR=$work/profile" "/proc/$p/environ" 2>/dev/null && echo "$p"
-    done | head -1
-}
-b=
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-    sleep 1
-    b=$(find_b)
-    [ -n "$b" ] && break
-done
-echo "A=$a B=${b:-none} port=$port work=$work"
-sleep 45
+echo "A=$a port=$port work=$work"
+grep -q "already open" "$work/launch.log" && launch_ended=1 || launch_ended=0
+sleep 55
 
-[ -n "${b:-}" ] && kill "$b" 2>/dev/null
 wait "$a" 2>/dev/null
-b=$(find_b)
-[ -n "$b" ] && kill "$b" 2>/dev/null
 kill "$server" 2>/dev/null
 
-python3 -I - "$log" <<'EOF'
+python3 -I - "$log" "$launch_ended" <<'EOF'
 import sys
+launch_ended = sys.argv[2] == "1"
 rows = [l.split() for l in open(sys.argv[1]) if l.strip()]
 rows = [(float(t), w, s.split("=", 1)[1], ls.split("=", 1)[1]) for t, w, s, ls in rows]
 b_rows = [r for r in rows if r[1] == "B"]
@@ -75,6 +65,7 @@ def seen(window, start, end):
 def ls_seen(window, start, end):
     return sorted({r[3] for r in rows if r[1] == window and start <= r[0] < end})
 checks = [
+    ("the second launch handed its URL over and ended", launch_ended),
     ("B sees A's login (alice) when it opens", "alice" in seen("B", tb, tb + 7)),
     ("A loses the session after B logs out", "-" in seen("A", tb + 12, tb + 16)),
     ("A sees B's new login (bob)", "bob" in seen("A", tb + 20, tb + 30)),
