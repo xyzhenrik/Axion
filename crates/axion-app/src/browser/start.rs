@@ -76,6 +76,10 @@ pub(super) struct StartUi {
     pub stale: bool,
     gpu: bool,
     engine_icons_asked: bool,
+    /// What the active start tab's page looked like when the tab overview opened over it: that
+    /// tab's card picture (its web view is hidden and has none, the page is a native plane).
+    /// Dropped once the overview has gone.
+    pub(super) card_snapshots: HashMap<ViewId, Snapshot>,
     /// The background fetch of missing tile icons, if one runs.
     tile_fetch: Option<TileFetch>,
     /// Hosts whose icon was asked for this session (a miss is not asked again before the retry
@@ -105,6 +109,13 @@ pub(super) struct StartUi {
     pub(super) widgets: super::start_widgets::Widgets,
 }
 
+/// A still picture of a start page: the texture is kept alive with its view.
+pub(super) struct Snapshot {
+    _texture: wgpu::Texture,
+    pub view: wgpu::TextureView,
+    pub size: (u32, u32),
+}
+
 /// Tile icons being fetched on a thread.
 struct TileFetch {
     rx: Receiver<crate::engine_icons::EngineIcon>,
@@ -131,6 +142,7 @@ impl StartUi {
             stale: true,
             gpu: false,
             engine_icons_asked: false,
+            card_snapshots: HashMap::new(),
             tile_fetch: None,
             tile_asked: HashSet::new(),
             query: String::new(),
@@ -655,10 +667,34 @@ impl Browser {
         self.start_ui.wallpaper.crossfade().map(|(view, size, alpha)| (view.clone(), size, alpha))
     }
 
-    /// The wallpaper as the overview's card for a start tab (the web view behind it is hidden).
-    pub(super) fn start_card_picture(&self) -> Option<(wgpu::TextureView, (u32, u32))> {
+    /// The start tab `view`'s card in the overview: its page as the overview found it (exactly
+    /// the page's shape), else the wallpaper. The flag tells the wallpaper, which has the
+    /// picture's own shape and is cover-cropped to the card.
+    pub(super) fn start_card_picture(&self, view: ViewId) -> Option<(wgpu::TextureView, (u32, u32), bool)> {
+        if let Some(s) = self.start_ui.card_snapshots.get(&view) {
+            return Some((s.view.clone(), s.size, false));
+        }
         let (view, size) = self.start_ui.wallpaper.view()?;
-        Some((view.clone(), size))
+        Some((view.clone(), size, true))
+    }
+
+    /// Before the overview covers the start page: keeps a picture of the page as it is on screen
+    /// (wallpaper, clock, search, sites), so its card zooms like a web page and its content does
+    /// not vanish when the native page is hidden. Nothing when a sheet lies over the page, or
+    /// while the overview is still zooming back into the page (the frame shows the overview).
+    pub(super) fn snapshot_start_page(&mut self) {
+        let Some(view) = self.start_home_view() else { return };
+        if !self.start_ui.open || !self.start_shown() || self.overview.is_open() {
+            return;
+        }
+        let rect = self.page_rect();
+        let s = self.scale();
+        let region = axion_compositor::Rect { origin: rect.origin * s, size: rect.size * s };
+        if let Some((texture, size)) = self.compositor.copy_region(region) {
+            let picture =
+                Snapshot { view: texture.create_view(&Default::default()), _texture: texture, size };
+            self.start_ui.card_snapshots.insert(view, picture);
+        }
     }
 
     /// What the kit view shows (see `screens::start_page::state`).

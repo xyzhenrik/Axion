@@ -79,6 +79,9 @@ pub(crate) struct Card {
     pub icon: Option<u64>,
     /// The thumbnail's image id (`None`: the placeholder).
     pub image: Option<u64>,
+    /// The picture's size (px) when it is not the page's shape (a start page's wallpaper): it is
+    /// cover-cropped to the card instead of stretched.
+    pub cover: Option<[f32; 2]>,
     /// A blank page: its placeholder has no icon.
     pub blank: bool,
     /// The page's colour (sRGB), for the placeholder while the tab has no picture.
@@ -140,6 +143,8 @@ pub(crate) struct Overview {
     scroll_to_focus: bool,
     /// Thumbnails registered with the kit: view → (image id).
     thumbs: HashMap<ViewId, u64>,
+    /// The size of the thumbnails that need cropping to the card (see [`Card::cover`]).
+    covers: HashMap<ViewId, [f32; 2]>,
     /// Site icons registered with the kit.
     icons: HashSet<u64>,
     /// Capture aid: the pointer rests on this card.
@@ -185,10 +190,11 @@ fn is_blank(url: &str) -> bool {
 
 /// Cards of a frozen state take the pictures registered now (a tab's frame texture may have
 /// been replaced meanwhile: the old image id is gone and its card would flash empty).
-fn refresh_images(cards: &mut [Card], thumbs: &HashMap<ViewId, u64>) {
+fn refresh_images(cards: &mut [Card], thumbs: &HashMap<ViewId, u64>, covers: &HashMap<ViewId, [f32; 2]>) {
     for c in cards {
         if let Some(id) = thumbs.get(&c.view) {
             c.image = Some(*id);
+            c.cover = covers.get(&c.view).copied();
         }
     }
 }
@@ -199,8 +205,8 @@ pub(crate) fn state(b: &Browser) -> State {
         // What it showed, with the pictures as they are now: a tab's frame texture may have
         // been replaced since, and the zoom must not lose its picture for a frame.
         let mut state = State { query: o.query.clone(), ..frozen.clone() };
-        refresh_images(&mut state.cards, &o.thumbs);
-        state.others.iter_mut().for_each(|s| refresh_images(&mut s.cards, &o.thumbs));
+        refresh_images(&mut state.cards, &o.thumbs, &o.covers);
+        state.others.iter_mut().for_each(|s| refresh_images(&mut s.cards, &o.thumbs, &o.covers));
         return state;
     }
     if !o.open {
@@ -214,6 +220,7 @@ pub(crate) fn state(b: &Browser) -> State {
         title: t.label(),
         icon: b.favicons.get(&t.url).map(|(view, _)| image_id("icon", &view)),
         image: o.thumbs.get(&t.view).copied(),
+        cover: o.covers.get(&t.view).copied(),
         blank: is_blank(&t.url),
         color: b.page_colors.color(t.view, &tint),
         active,
@@ -540,7 +547,7 @@ fn card(
             };
             ui.paint(n, PaintOp::Fill { color: fill, inset: 0.0 });
             match c.image {
-                Some(id) if !hidden => ui.paint(n, PaintOp::Image { id, opacity: 1.0 }),
+                Some(id) if !hidden => paint_picture(ui, n, id, c.cover, [g.card_width, g.thumb_height]),
                 _ if hidden || c.blank => {}
                 _ => placeholder(ui, n, c, t),
             }
@@ -587,6 +594,24 @@ fn card(
         ui.send(ScreenMsg::Overview(Msg::Menu(view, Vec2::new(x, y))));
     }
     thumb_key
+}
+
+/// A tab's picture filling `node` (`frame` pt): whole, or (`cover`: its size in px) the middle of
+/// it, cut to the frame's shape like CSS `cover`.
+fn paint_picture(
+    ui: &mut Ui<ScreenMsg>,
+    node: axion_kit::NodeId,
+    id: u64,
+    cover: Option<[f32; 2]>,
+    frame: [f32; 2],
+) {
+    match cover {
+        Some(image) => {
+            let uv = axion_kit::controls::picture::cover_uv(image, frame);
+            ui.paint(node, PaintOp::ImagePart { id, opacity: 1.0, uv });
+        }
+        None => ui.paint(node, PaintOp::Image { id, opacity: 1.0 }),
+    }
 }
 
 /// A card without a picture: the site's icon (or a globe) in the middle of the page colour.
@@ -707,7 +732,7 @@ fn ghost_card(
         };
         ui.paint(n, PaintOp::Fill { color: fill, inset: 0.0 });
         if let Some(id) = image {
-            ui.paint(n, PaintOp::Image { id, opacity: 1.0 });
+            paint_picture(ui, n, id, focus.and_then(|c| c.cover), [rect.size.x, rect.size.y]);
         }
     })
     .at([area.origin.x, area.origin.y])
@@ -734,6 +759,8 @@ impl Browser {
             self.engine.set_focus(view, false);
         }
         self.end_address_editing();
+        // The native start page is hidden from now on: its card is a picture of it as it is now.
+        self.snapshot_start_page();
         let o = &mut self.overview;
         o.open = true;
         o.frozen = None;
@@ -925,21 +952,24 @@ impl Browser {
     pub(super) fn sync_overview_images(&mut self) {
         let shown = self.overview.is_open();
         let mut thumbs: HashMap<ViewId, u64> = HashMap::new();
+        let mut covers: HashMap<ViewId, [f32; 2]> = HashMap::new();
         let mut icons: HashSet<u64> = HashSet::new();
         if shown {
-            // A start tab's web view is hidden behind the native page: its card shows the
-            // wallpaper.
+            // A start tab's web view is hidden behind the native page and has no picture: its card
+            // shows the snapshot of the page taken when the overview opened (else the wallpaper).
             let native = self.config.home.native;
-            let start_card = self.start_card_picture();
-            let tabs: Vec<(ViewId, String, bool)> =
-                self.tabs.every().map(|t| (t.view, t.url.clone(), t.private)).collect();
-            for (view, url, private) in tabs {
-                let start = native
-                    && crate::home::is_home_url(&url)
-                    && !super::super::start::wants_html(&url)
-                    && !private;
+            let tabs: Vec<(ViewId, String)> = self.tabs.every().map(|t| (t.view, t.url.clone())).collect();
+            for (view, url) in tabs {
+                let start =
+                    native && crate::home::is_home_url(&url) && !super::super::start::wants_html(&url);
                 let picture = if start {
-                    start_card.as_ref().map(|(v, _)| (v.clone(), v.texture().format().is_srgb()))
+                    self.start_card_picture(view).map(|(v, size, cropped)| {
+                        if cropped {
+                            covers.insert(view, [size.0 as f32, size.1 as f32]);
+                        }
+                        let srgb = v.texture().format().is_srgb();
+                        (v, srgb)
+                    })
                 } else {
                     self.engine.frame(view).map(|f| (self.overview_views.view(view, &f.texture), false))
                 };
@@ -961,6 +991,7 @@ impl Browser {
             }
         } else {
             self.overview_views.clear();
+            self.start_ui.card_snapshots.clear();
         }
         let kept: HashSet<u64> = thumbs.values().copied().collect();
         for (_, id) in self.overview.thumbs.drain() {
@@ -974,6 +1005,7 @@ impl Browser {
             }
         }
         self.overview.thumbs = thumbs;
+        self.overview.covers = covers;
         self.overview.icons = icons;
     }
 
@@ -1155,16 +1187,21 @@ mod tests {
             title: String::new(),
             icon: None,
             image,
+            cover: Some([1.0, 1.0]),
             blank: false,
             color: None,
             active: false,
         };
         let mut cards = vec![card(1, Some(10)), card(2, None), card(3, Some(30))];
         let thumbs = HashMap::from([(ViewId(1), 11), (ViewId(2), 22)]);
-        refresh_images(&mut cards, &thumbs);
+        let covers = HashMap::from([(ViewId(2), [3200.0, 900.0])]);
+        refresh_images(&mut cards, &thumbs, &covers);
         let images: Vec<_> = cards.iter().map(|c| c.image).collect();
         // A new picture replaces the old id; a card gains one; one without is left alone.
         assert_eq!(images, [Some(11), Some(22), Some(30)]);
+        // A new picture brings its own crop (a wallpaper's shape), or none (a page's).
+        let crops: Vec<_> = cards.iter().map(|c| c.cover).collect();
+        assert_eq!(crops, [None, Some([3200.0, 900.0]), Some([1.0, 1.0])]);
     }
 
     #[test]
