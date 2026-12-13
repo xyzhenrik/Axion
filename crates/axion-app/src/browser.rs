@@ -1440,6 +1440,7 @@ impl Browser {
         browser.start_default_browser_check();
         browser.playlist_start();
         browser.engine.set_color_scheme(browser.dark);
+        browser.sync_force_dark();
         browser.sync_app_icon();
         if restore && saved_window.fullscreen {
             browser.set_presentation(true);
@@ -1784,6 +1785,40 @@ impl Browser {
         if (want - tab.zoom).abs() > 1e-6 {
             self.set_tab_zoom(view, want);
         }
+    }
+
+    /// Force dark mode (the setting) and each tab's site exception go to the engine.
+    fn sync_force_dark(&mut self) {
+        self.engine.set_force_dark(self.config.preferences.accessibility.force_dark);
+        let views: Vec<ViewId> = self.tabs.all().iter().chain(self.parked.all()).map(|t| t.view).collect();
+        for view in views {
+            self.sync_view_force_dark(view);
+        }
+    }
+
+    /// Keeps force dark mode off in the view while its site is one of the exceptions.
+    fn sync_view_force_dark(&mut self, view: ViewId) {
+        let Some(tab) = find_tab(&self.tabs, &self.parked, view) else { return };
+        let exempt = axion_shields::site::host(&tab.url)
+            .is_some_and(|host| self.config.preferences.accessibility.force_dark_off_for(&host));
+        self.engine.set_force_dark_exempt(view, exempt);
+    }
+
+    /// The page menu's "Don't Darken This Site": adds the active site to the exceptions or
+    /// takes it off again.
+    pub(crate) fn toggle_site_darkening(&mut self) {
+        let Some(host) = self.tabs.active().and_then(|t| axion_shields::site::host(&t.url)) else { return };
+        let access = &mut self.config.preferences.accessibility;
+        if access.force_dark_off_for(&host) {
+            access
+                .force_dark_sites_off
+                .retain(|site| !axion_shields::site::host_in(&host, std::slice::from_ref(site)));
+        } else {
+            access.force_dark_sites_off.push(host);
+        }
+        self.config_dirty_since.get_or_insert(Instant::now());
+        self.settings.invalidate();
+        self.sync_force_dark();
     }
 
     fn active_view(&self) -> Option<ViewId> {
@@ -4710,6 +4745,7 @@ impl Browser {
                         self.tabs_changed = true;
                     }
                     self.sync_tab_zoom(view);
+                    self.sync_view_force_dark(view);
                     self.apply_site_mute(view);
                 }
                 EngineEvent::TitleChanged { view, title } => {
@@ -6328,6 +6364,7 @@ impl Browser {
         self.dark = is_dark(&self.config, &self.window, self.desktop_theme.dark());
         // Pages follow the chosen scheme live (not the page-adaptive chrome flip below).
         self.engine.set_color_scheme(self.dark);
+        self.sync_force_dark();
         let delay = self.page_color_delay();
         self.page_colors.set_dark(self.dark, self.active_view(), delay);
         self.favicons.set_max_in_memory(self.config.ui.max_site_icons_in_memory as usize);

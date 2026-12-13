@@ -11,7 +11,7 @@ use axion_kit::{ColorRole, Corner, Icon, Ink, IntoKey, Justify, Level, NodeId, P
 use axion_ui::taffy::{Dimension, LengthPercentageAuto, Position};
 
 use super::Msg;
-use super::schema::{Bind, Ctx, Pane, PaneId, bind, custom, dots, pictures, section, slider, switch};
+use super::schema::{Bind, Ctx, Pane, PaneId, bind, custom, dots, pictures, section, slider, switch, text};
 
 pub fn pane() -> Pane {
     Pane::new(
@@ -101,6 +101,22 @@ pub fn pane() -> Pane {
                     slider(tr_mark("Text size"), bind!(appearance.text_scale), 0.8..=1.5, 0.05)
                         .value(percent)
                         .words("font zoom scale schriftgröße"),
+                ],
+            ),
+            section(
+                "websites",
+                tr_mark("Websites"),
+                vec![
+                    switch(tr_mark("Dark mode for websites"), bind!(preferences.accessibility.force_dark))
+                        .help(tr_mark(
+                            "Darkens pages that have no dark theme of their own while Axion is dark.",
+                        ))
+                        .words("force dark web contents pages weiß dunkel webseiten"),
+                    text(tr_mark("Never darken"), SITES_OFF)
+                        .help(tr_mark("Sites to leave as they are, separated by commas."))
+                        .placeholder(tr_mark("None"))
+                        .when(|c, _| c.preferences.accessibility.force_dark)
+                        .words("exceptions sites ausnahmen"),
                 ],
             ),
             section(
@@ -201,6 +217,22 @@ pub(crate) const ACCENT: Bind<Option<Accent>> = Bind {
         if let Some(a) = v {
             c.appearance.accent = a.color(&c.theme.light.hues);
         }
+    },
+};
+
+/// The sites force dark mode leaves alone, as one comma-separated line.
+const SITES_OFF: Bind<String> = Bind {
+    key: "preferences.accessibility.force_dark_sites_off",
+    get: |c| c.preferences.accessibility.force_dark_sites_off.join(", "),
+    set: |c, line| {
+        // A trailing comma keeps an empty entry, so the field can be typed into (it is read
+        // back from the list on every frame); empty entries match no site.
+        let mut sites: Vec<String> =
+            line.split([',', ';']).map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect();
+        if line.trim_end().ends_with([',', ';']) {
+            sites.push(String::new());
+        }
+        c.preferences.accessibility.force_dark_sites_off = sites;
     },
 };
 

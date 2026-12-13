@@ -346,6 +346,8 @@ struct ViewState {
     devtools_of: Option<ViewId>,
     /// The view of this view's DevTools window while it is open.
     devtools: Option<ViewId>,
+    /// The page's site is exempt from force dark mode (`Engine::set_force_dark_exempt`).
+    dark_exempt: bool,
 }
 
 pub struct CefEngine {
@@ -372,6 +374,9 @@ pub struct CefEngine {
     net: Arc<Network>,
     /// Pages' colour scheme (`None` until the browser sets one: Chromium's default).
     dark: Option<bool>,
+    /// Force dark mode is wanted (`Engine::set_force_dark`): pages without a dark theme of
+    /// their own are darkened while the scheme is dark.
+    force_dark: bool,
     schedule: Arc<PumpSchedule>,
     /// The answer to `request_profile_cookies`, until `pump` reports it.
     profile_cookies: cookies::ProfileSlot,
@@ -448,6 +453,7 @@ impl CefEngine {
             prefs: prefs::Applied::default(),
             net,
             dark: None,
+            force_dark: false,
             schedule,
             profile_cookies: Rc::default(),
             shut_down: false,
@@ -477,6 +483,16 @@ impl CefEngine {
             let (b, i) = v.ctx.frames.memory();
             (n + 1, bytes + b, imports + i)
         })
+    }
+
+    /// Hands the colour scheme and force dark mode to every open page.
+    fn sync_page_themes(&self) {
+        let Some(dark) = self.dark else { return };
+        for state in self.views.values().filter(|v| !v.closing && v.devtools_of.is_none()) {
+            if let Some(host) = state.browser.as_ref().and_then(|b| b.host()) {
+                apply_page_theme(&host, dark, darkens(self.force_dark, state.dark_exempt));
+            }
+        }
     }
 
     fn private_context(&mut self) -> Option<RequestContext> {
@@ -605,7 +621,7 @@ impl CefEngine {
                 continue;
             };
             if let (Some(dark), Some(host)) = (self.dark, browser.host()) {
-                emulate_color_scheme(&host, dark);
+                apply_page_theme(&host, dark, darkens(self.force_dark, false));
             }
             tracing::debug!(view = ?ctx.view, browser = id, "popup created");
             self.views.insert(
@@ -618,6 +634,7 @@ impl CefEngine {
                     closing: false,
                     devtools_of: None,
                     devtools: None,
+                    dark_exempt: false,
                     ctx: ctx.clone(),
                 },
             );
@@ -696,13 +713,14 @@ impl CefEngine {
             let ctx = state.ctx.clone();
             let url = state.url.clone();
             let private = state.private;
+            let exempt = state.dark_exempt;
             ctx.frames.import_failures.set(0);
             ctx.frames.release_shared();
             self.shared.permissions.drop_view(id);
             match self.create_browser(&ctx, &url, private) {
                 Ok((browser, browser_id)) => {
                     if let (Some(dark), Some(host)) = (self.dark, browser.host()) {
-                        emulate_color_scheme(&host, dark);
+                        apply_page_theme(&host, dark, darkens(self.force_dark, exempt));
                     }
                     if let Some(state) = self.views.get_mut(&id) {
                         state.browser = Some(browser);
@@ -815,6 +833,7 @@ impl Engine for CefEngine {
             closing: false,
             devtools_of: None,
             devtools: None,
+            dark_exempt: false,
         };
         self.views.insert(view, state);
         view
@@ -835,10 +854,25 @@ impl Engine for CefEngine {
         for context in contexts.iter().flatten() {
             apply_color_scheme(context, dark);
         }
-        for state in self.views.values().filter(|v| !v.closing && v.devtools_of.is_none()) {
-            if let Some(host) = state.browser.as_ref().and_then(|b| b.host()) {
-                emulate_color_scheme(&host, dark);
-            }
+        self.sync_page_themes();
+    }
+
+    fn set_force_dark(&mut self, enabled: bool) {
+        if self.force_dark != enabled {
+            self.force_dark = enabled;
+            self.sync_page_themes();
+        }
+    }
+
+    fn set_force_dark_exempt(&mut self, view: ViewId, exempt: bool) {
+        let Some(state) = self.views.get_mut(&view) else { return };
+        if state.dark_exempt == exempt {
+            return;
+        }
+        state.dark_exempt = exempt;
+        let Some(dark) = self.dark else { return };
+        if let Some(host) = state.browser.as_ref().and_then(|b| b.host()) {
+            apply_page_theme(&host, dark, darkens(self.force_dark, exempt));
         }
     }
 
@@ -1031,6 +1065,7 @@ impl Engine for CefEngine {
                 closing: false,
                 devtools_of: Some(view),
                 devtools: None,
+                dark_exempt: false,
             },
         );
         if let Some(state) = self.views.get_mut(&view) {
@@ -1076,9 +1111,10 @@ impl Engine for CefEngine {
     fn restore(&mut self, view: ViewId) -> Result<(), EngineError> {
         let Some(state) = self.views.get(&view).filter(|v| v.browser.is_none()) else { return Ok(()) };
         let (ctx, url, private) = (state.ctx.clone(), state.url.clone(), state.private);
+        let exempt = state.dark_exempt;
         let (browser, browser_id) = self.create_browser(&ctx, &url, private)?;
         if let (Some(dark), Some(host)) = (self.dark, browser.host()) {
-            emulate_color_scheme(&host, dark);
+            apply_page_theme(&host, dark, darkens(self.force_dark, exempt));
         }
         if let Some(state) = self.views.get_mut(&view) {
             state.browser = Some(browser);
@@ -1717,9 +1753,20 @@ fn apply_color_scheme(context: &RequestContext, dark: bool) {
     context.set_chrome_color_scheme(variant.into(), 0);
 }
 
-/// Sets the view's `prefers-color-scheme` through DevTools: off-screen views don't follow the
-/// profile's colour scheme by themselves. Applies at once (pages get a `change` event) and
-/// stays for later navigations of the view.
+/// Gives a page its colour scheme and force dark mode through DevTools: off-screen views
+/// follow neither the profile's scheme nor Chromium's start-up switches by themselves. Both
+/// apply at once (pages get a `change` event) and stay for later navigations of the view,
+/// across process swaps. Force dark mode only runs while the scheme is dark.
+fn apply_page_theme(host: &BrowserHost, dark: bool, darken: bool) {
+    emulate_color_scheme(host, dark);
+    emulate_force_dark(host, dark && darken);
+}
+
+/// Whether a view gets force dark mode: wanted, and its site is not an exception.
+fn darkens(force_dark: bool, exempt: bool) -> bool {
+    force_dark && !exempt
+}
+
 fn emulate_color_scheme(host: &BrowserHost, dark: bool) {
     let (Some(mut params), Some(mut features), Some(mut feature)) =
         (dictionary_value_create(), list_value_create(), dictionary_value_create())
@@ -1733,10 +1780,27 @@ fn emulate_color_scheme(host: &BrowserHost, dark: bool) {
     host.execute_dev_tools_method(0, Some(&"Emulation.setEmulatedMedia".into()), Some(&mut params));
 }
 
+/// Turns Blink's auto dark mode on for the page, or takes the override away (no `enabled`
+/// parameter) so the page is as Chromium was started.
+fn emulate_force_dark(host: &BrowserHost, on: bool) {
+    let Some(mut params) = dictionary_value_create() else { return };
+    if on {
+        params.set_bool(Some(&"enabled".into()), 1);
+    }
+    host.execute_dev_tools_method(0, Some(&"Emulation.setAutoDarkModeOverride".into()), Some(&mut params));
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{clipboard_forward, clipboard_forwarded, extension_switches, on_x11};
+    use super::{clipboard_forward, clipboard_forwarded, darkens, extension_switches, on_x11};
     use std::path::PathBuf;
+
+    #[test]
+    fn force_dark_skips_the_exempt_sites() {
+        assert!(darkens(true, false));
+        assert!(!darkens(true, true));
+        assert!(!darkens(false, false));
+    }
 
     #[test]
     fn the_clipboard_script_carries_its_secret_and_limit() {

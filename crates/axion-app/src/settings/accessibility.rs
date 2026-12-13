@@ -1,12 +1,12 @@
-//! Web content accessibility: dark mode for web pages (Chromium's force dark mode) and caret
-//! browsing, and the Chromium switches of the preference pages. Chromium reads them at start,
-//! so they apply after a restart (the restart notice offers it).
+//! Web content accessibility: caret browsing and the Chromium switches of the preference pages.
+//! Chromium reads them at start, so they apply after a restart (the restart notice offers it).
+//! Dark mode for web pages (force dark) is applied live, per page, by the engine.
 
 use axion_config::Preferences;
 
 /// The Chromium switches the preference pages add to the command line: the preferred
 /// languages (`Accept-Language` and `navigator.languages`; the preference of the running
-/// profile is not read again by this Chromium), dark pages and caret browsing.
+/// profile is not read again by this Chromium) and caret browsing.
 pub fn startup_switches(preferences: &Preferences) -> Vec<(String, Option<String>)> {
     let mut switches = Vec::new();
     let languages = super::languages::accept_languages(&preferences.languages.accept);
@@ -14,13 +14,8 @@ pub fn startup_switches(preferences: &Preferences) -> Vec<(String, Option<String
         switches.push(("accept-lang".to_owned(), Some(languages)));
     }
     let a = &preferences.accessibility;
-    if a.force_dark {
-        // Darkens light pages by inverting their lightness; images and videos are left alone.
-        switches.push((
-            "blink-settings".to_owned(),
-            Some("forceDarkModeEnabled=true,forceDarkModeImagePolicy=2".to_owned()),
-        ));
-    }
+    // Force dark mode is not a switch: it is turned on per page while the browser runs (see
+    // `Engine::set_force_dark`), so it needs no restart.
     if a.caret_browsing {
         switches.push(("enable-caret-browsing".to_owned(), None));
     }
@@ -42,10 +37,9 @@ mod tests {
         p.languages.accept = vec!["de-AT".into(), "fr".into()];
         assert_eq!(startup_switches(&p), [("accept-lang".to_owned(), Some("de-AT,de,fr".to_owned()))]);
         p.languages.accept.clear();
+        // Force dark mode needs no switch: it is switched on per page, live.
         p.accessibility.force_dark = true;
-        let s = startup_switches(&p);
-        assert_eq!(s.len(), 1);
-        assert!(s[0].1.as_deref().unwrap().contains("forceDarkModeEnabled=true"));
+        assert!(startup_switches(&p).is_empty());
         p.accessibility.caret_browsing = true;
         assert!(startup_switches(&p).iter().any(|(n, v)| n == "enable-caret-browsing" && v.is_none()));
     }
