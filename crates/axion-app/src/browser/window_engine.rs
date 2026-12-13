@@ -20,8 +20,8 @@ use axion_engine::{
     ClearData, ContentKind, ContentValue, ContextCommand, CookieData, DevToolsOptions, DialogAnswer,
     DialogId, DownloadAction, DownloadOptions, DropData, Engine, EngineError, EngineEvent, FindRequest,
     Frame, InputEvent, InternalPages, MediaViewOptions, Modifiers, PasteData, PdfOptions, PermissionAnswer,
-    PermissionId, PermissionKind, ProxyLogin, ProxySetting, RequestPolicy, ScreenPick, SecurityInfo, ViewDisplay,
-    ViewId, ViewSize,
+    PermissionId, PermissionKind, ProxyLogin, ProxySetting, RequestPolicy, ScreenPick, SecurityInfo,
+    ViewDisplay, ViewId, ViewSize,
 };
 use glam::Vec2;
 

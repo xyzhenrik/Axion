@@ -116,7 +116,8 @@ impl ConfigHub {
     /// settings now (the window applies them if they differ from its copy).
     pub(crate) fn publish(&self, config: &Config, base: &Config) -> (u64, Config) {
         let mut state = self.state.borrow_mut();
-        let merged = if state.config == *base { config.clone() } else { merge_edits(base, config, &state.config) };
+        let merged =
+            if state.config == *base { config.clone() } else { merge_edits(base, config, &state.config) };
         state.config = merged.clone();
         state.generation += 1;
         state.change = Change::Edited;
@@ -192,7 +193,12 @@ pub(crate) fn merge_edits(base: &Config, ours: &Config, theirs: &Config) -> Conf
         toml::Table::try_from(config).inspect_err(|e| tracing::warn!("settings as TOML failed: {e}")).ok()
     }
     /// The changes from `base` to `ours`: `Some` sets a key, `None` removes it.
-    fn diff(base: &toml::Table, ours: &toml::Table, path: &mut Vec<String>, out: &mut Vec<(Vec<String>, Option<toml::Value>)>) {
+    fn diff(
+        base: &toml::Table,
+        ours: &toml::Table,
+        path: &mut Vec<String>,
+        out: &mut Vec<(Vec<String>, Option<toml::Value>)>,
+    ) {
         for (key, value) in ours {
             path.push(key.clone());
             match (base.get(key), value) {
@@ -305,7 +311,10 @@ mod tests {
         let merged = merge_edits(&base, &ours, &theirs);
         assert!(merged.keymap.is_empty(), "our removal goes through");
         assert_eq!(merged.general.homepage, "https://ours.example/", "the same key: ours (the later save)");
-        assert_eq!(merged.tabs.open_links_in_background, theirs.tabs.open_links_in_background, "theirs stays");
+        assert_eq!(
+            merged.tabs.open_links_in_background, theirs.tabs.open_links_in_background,
+            "theirs stays"
+        );
         // Nothing changed on our side: theirs as it is.
         assert_eq!(merge_edits(&base, &base, &theirs), theirs);
     }

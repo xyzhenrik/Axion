@@ -768,7 +768,8 @@ impl Process {
         // Another app's launch: the window takes the focus with its activation token.
         if let Some(token) = activation.filter(|_| !test_run) {
             use winit::platform::startup_notify::WindowAttributesExtStartupNotify as _;
-            attributes = attributes.with_activation_token(winit::window::ActivationToken::from_raw(token.to_owned()));
+            attributes =
+                attributes.with_activation_token(winit::window::ActivationToken::from_raw(token.to_owned()));
         }
         let window = Arc::new(event_loop.create_window(attributes)?);
         crate::nwtrace::mark("inproc.window_created");

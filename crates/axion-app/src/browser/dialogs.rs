@@ -914,7 +914,10 @@ mod tests {
         source.shown = Some((moved, DialogId(7)));
         source.auth_asks.insert((moved, "a.b".into(), "r".into()), (Instant::now(), 1));
         source.move_view(moved, &mut target);
-        assert!(target.queue.first_of(moved).is_some_and(|(_, id, _)| *id == DialogId(7)), "the confirm moved");
+        assert!(
+            target.queue.first_of(moved).is_some_and(|(_, id, _)| *id == DialogId(7)),
+            "the confirm moved"
+        );
         assert!(source.queue.first_of(moved).is_none());
         assert!(source.queue.first_of(stays).is_some(), "other tabs' dialogs stay");
         assert_eq!(source.shown, None, "the source's sheet closes");

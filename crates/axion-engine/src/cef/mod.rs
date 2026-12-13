@@ -1583,7 +1583,9 @@ impl Engine for CefEngine {
         tracing::debug!(fps, "page frame rate");
         self.max_frame_rate = fps;
         // (Views whose window set a rate of its own keep it.)
-        for state in self.views.values().filter(|v| !v.closing && v.ctx.geometry.display.get().frame_rate == 0) {
+        for state in
+            self.views.values().filter(|v| !v.closing && v.ctx.geometry.display.get().frame_rate == 0)
+        {
             if let Some(host) = state.browser.as_ref().and_then(|b| b.host()) {
                 host.set_windowless_frame_rate(fps as _);
             }
@@ -1596,7 +1598,9 @@ impl Engine for CefEngine {
         if before == wanted {
             return;
         }
-        let Some(host) = state.browser.as_ref().and_then(|b| b.host()).filter(|_| !state.closing) else { return };
+        let Some(host) = state.browser.as_ref().and_then(|b| b.host()).filter(|_| !state.closing) else {
+            return;
+        };
         let fps = wanted.frame_rate_or(self.max_frame_rate);
         if before.frame_rate_or(self.max_frame_rate) != fps {
             tracing::debug!(?view, fps, "page frame rate of a view");

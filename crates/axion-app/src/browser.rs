@@ -4765,7 +4765,9 @@ impl Browser {
             let front = self.process.views.services_window().filter(|_| self.windows_in_process());
             for request in drained {
                 match front {
-                    Some(window) if window != self.window_id() => self.process.views.forward_launch(window, request),
+                    Some(window) if window != self.window_id() => {
+                        self.process.views.forward_launch(window, request)
+                    }
                     _ => requests.push(request),
                 }
             }
@@ -7931,7 +7933,12 @@ impl Browser {
                         .iter()
                         .map(|r| format!("{:?} {} [{}] {} tag={}", r.kind, r.title, r.detail, r.url, r.tag))
                         .collect();
-                    tracing::info!(window = self.window_id().0, ?row, ?rows, "test aid: picking a search row");
+                    tracing::info!(
+                        window = self.window_id().0,
+                        ?row,
+                        ?rows,
+                        "test aid: picking a search row"
+                    );
                     self.open_panel_row(row, crate::search_panel::OpenHow::Here);
                 }
                 // Capture aid: "suggest:QUERY" types QUERY into the address field (its suggestions show).
@@ -8092,6 +8099,17 @@ impl Browser {
                     tracing::info!(
                         window = self.window_id().0,
                         value = self.config.tabs.open_links_in_background,
+                        "test aid: changed a setting"
+                    );
+                    self.settings_outcome(Outcome::Changed);
+                }
+                // Test aid: flips Settings › Search › "Suggest from history" (with the one above:
+                // two windows editing different keys at once must keep both).
+                "toggle-suggest-history" => {
+                    self.config.address.suggest_history = !self.config.address.suggest_history;
+                    tracing::info!(
+                        window = self.window_id().0,
+                        value = self.config.address.suggest_history,
                         "test aid: changed a setting"
                     );
                     self.settings_outcome(Outcome::Changed);

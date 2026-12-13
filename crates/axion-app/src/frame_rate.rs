@@ -164,7 +164,10 @@ mod tests {
         assert_eq!(shared_loop_due(Some(t), refresh, 0.0, true, false), None);
         // A window on a faster monitor is due sooner.
         let fast = Duration::from_millis(7);
-        assert!(shared_loop_due(Some(t), fast, 0.9, true, false) < shared_loop_due(Some(t), refresh, 0.9, true, false));
+        assert!(
+            shared_loop_due(Some(t), fast, 0.9, true, false)
+                < shared_loop_due(Some(t), refresh, 0.9, true, false)
+        );
     }
 
     #[test]

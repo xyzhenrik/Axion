@@ -71,7 +71,10 @@ impl GrowIn {
     /// The page picture's rectangle and the bars' opacity `elapsed` seconds in, `None` once
     /// both springs rest. `page` is the page area's rectangle.
     fn at(&self, motion: &axion_config::Motion, page: Rect, elapsed: f32) -> Option<(Rect, f32)> {
-        let spring = |t: axion_config::SpringToken| axion_anim::Spring { duration: t.duration.max(0.01), bounce: t.bounce };
+        let spring = |t: axion_config::SpringToken| axion_anim::Spring {
+            duration: t.duration.max(0.01),
+            bounce: t.bounce,
+        };
         let (x, _) = spring(motion.window_grow).solve(1.0, 0.0, elapsed);
         let (c, _) = spring(motion.window_grow_chrome).solve(1.0, 0.0, elapsed);
         if x.abs() < GROW_SETTLED && c.abs() < GROW_SETTLED {
@@ -315,7 +318,12 @@ impl Browser {
             .iter()
             .chain(self.parked.all())
             .filter(|t| !t.url.is_empty())
-            .map(|t| shared::ListedTab { view: t.view, title: t.label(), url: t.url.clone(), private: t.private })
+            .map(|t| shared::ListedTab {
+                view: t.view,
+                title: t.label(),
+                url: t.url.clone(),
+                private: t.private,
+            })
             .collect();
         self.process.views.publish_tabs(self.window_id(), tabs);
     }
