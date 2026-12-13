@@ -485,8 +485,14 @@ fn player_items(facts: &Facts, keymap: &Keymap) -> Vec<MenuItem> {
         ));
     }
     items.push(
-        row(Icon::PictureInPicture, tr("Picture in Picture"), Verb::Player(Control::PictureInPicture))
-            .separated(),
+        keyed(
+            keymap,
+            Icon::PictureInPicture,
+            tr("Picture in Picture"),
+            Verb::Player(Control::PictureInPicture),
+            Action::MediaPictureInPicture,
+        )
+        .separated(),
     );
     if facts.playlist_ok {
         items.push(row(Icon::PlaylistAdd, tr("Add to Playlist"), Verb::Player(Control::Playlist)));

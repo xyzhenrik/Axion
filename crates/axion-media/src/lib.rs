@@ -44,6 +44,11 @@ pub struct BridgeOptions {
     pub preview_max_width: f32,
     /// The page's own `requestPictureInPicture()` opens Axion's PiP window (`media.page_pip`).
     pub page_pip: bool,
+    /// A site's Document Picture-in-Picture window is shown as a window of Axion's
+    /// (`media.document_pip`). Off: the page does not see the API (`documentPictureInPicture`),
+    /// so its player keeps its own controls instead of a placeholder for a window that never
+    /// opens.
+    pub document_pip: bool,
 }
 
 /// The bridge script. `secret` keeps the frames' postMessage traffic apart from the page's.
@@ -57,6 +62,7 @@ pub fn bridge_script(secret: &str, options: &BridgeOptions) -> String {
         .replace("__AXION_IGNORED__", &ignored)
         .replace("__AXION_DETECT_PREVIEWS__", if options.detect_previews { "true" } else { "false" })
         .replace("__AXION_PREVIEW_MAX_WIDTH__", &format!("{}", options.preview_max_width.clamp(0.0, 1.0)))
+        .replace("__AXION_DOC_PIP__", if options.document_pip { "true" } else { "false" })
         .replace("__AXION_PAGE_PIP__", if options.page_pip { "true" } else { "false" })
         .replace("__AXION_KEEP__", &format!("{}", (options.keep_seconds.max(0.0) * 1000.0).round()))
         .replace("__AXION_SECRET__", &secret)
@@ -575,6 +581,7 @@ mod tests {
             detect_previews: true,
             preview_max_width: 0.4,
             page_pip: true,
+            document_pip: true,
         };
         let s = bridge_script("abc'; alert(1)//", &options);
         assert!(s.contains(r#"})(location.hostname, ["youtube.com"]);"#));
@@ -594,6 +601,19 @@ mod tests {
         assert_eq!(parse(&off).unwrap(), Some(Message::PictureInPicture { id: "a:1".into(), on: false }));
         let c = Command::new("a:1", Action::PipState(true));
         assert!(c.script().contains(r#""action":"pipstate""#) && !c.needs_gesture());
+    }
+
+    fn test_options() -> BridgeOptions {
+        BridgeOptions {
+            own_fullscreen: true,
+            trusted_sites: vec![],
+            ignored_sites: vec![],
+            keep_seconds: 30.0,
+            detect_previews: true,
+            preview_max_width: 0.4,
+            page_pip: true,
+            document_pip: true,
+        }
     }
 
     #[test]
@@ -808,6 +828,61 @@ mod tests {
         assert_eq!(m.primary().unwrap().id, "big");
         m.players.push(p("music", Kind::Audio, 0.0, false));
         assert_eq!(m.primary().unwrap().id, "music");
+    }
+
+    #[test]
+    fn pip_follows_the_content_when_the_ad_is_hidden_but_plays_on() {
+        let video = |id: &str, w: f32| Player {
+            id: id.into(),
+            paused: false,
+            vw: 1280.0,
+            vh: 720.0,
+            w,
+            h: w * 9.0 / 16.0,
+            ..Default::default()
+        };
+        let mut m =
+            PageMedia { players: vec![video("ad", 800.0), video("content", 800.0)], ..Default::default() };
+        m.players[1].paused = true;
+        // The ad plays: nothing to follow.
+        assert!(m.successor_of("ad").is_none());
+        // Skipped: the page hides the ad's element (its sound goes on); the content starts.
+        m.players[0].hidden = true;
+        m.players[1].paused = false;
+        assert_eq!(m.successor_of("ad").map(|p| p.id.as_str()), Some("content"));
+        // The element is gone altogether.
+        m.players.remove(0);
+        assert_eq!(m.successor_of("ad").map(|p| p.id.as_str()), Some("content"));
+        // The user paused the video: it stays, even with another one playing nowhere.
+        let mut paused = PageMedia { players: vec![video("a", 800.0)], ..Default::default() };
+        paused.players[0].paused = true;
+        assert!(paused.successor_of("a").is_none());
+        // A finished video hands over to the one that plays; a playing one never loses it.
+        let mut two = PageMedia { players: vec![video("a", 800.0), video("b", 400.0)], ..Default::default() };
+        assert!(two.successor_of("a").is_none() && two.successor_of("b").is_none());
+        two.players[0].ended = true;
+        two.players[0].paused = true;
+        assert_eq!(two.successor_of("a").map(|p| p.id.as_str()), Some("b"));
+    }
+
+    #[test]
+    fn bridge_finds_quality_levels_without_a_known_library() {
+        // Players that keep their state out of `window` (bundled players of live sites): their
+        // instance on the element's containers, else the page's own quality menu.
+        for needle in [
+            "function expandoScan(",
+            "definitionList",
+            "name: 'page-menu'",
+            "QUALITY_BOX",
+            "domQualityApi(el)",
+        ] {
+            assert!(SOURCE.contains(needle), "{needle}");
+        }
+        // Document PiP is hidden from pages when Axion has no window for it.
+        let off = bridge_script("s", &BridgeOptions { document_pip: false, ..test_options() });
+        assert!(off.contains("if (!false) {") && off.contains("documentPictureInPicture"));
+        let on = bridge_script("s", &BridgeOptions { document_pip: true, ..test_options() });
+        assert!(on.contains("if (!true) {"));
     }
 
     #[test]

@@ -1126,6 +1126,7 @@ impl Browser {
                 detect_previews: config.media.detect_previews,
                 preview_max_width: config.media.preview_max_width,
                 page_pip: config.media.page_pip,
+                document_pip: config.media.document_pip,
             },
         ));
         let internal = crate::internal::State::new(&config);
@@ -2033,6 +2034,12 @@ impl Browser {
                     self.close_palette();
                 } else {
                     self.open_palette();
+                }
+            }
+            Action::MediaPictureInPicture if !self.playlist_open() => {
+                if let Some((view, player)) = self.player.pip_target() {
+                    self.player.wake();
+                    self.start_pip(view, player);
                 }
             }
             media if self.playlist_open() => self.playlist_media_key(media),
@@ -3002,7 +3009,12 @@ impl Browser {
         // One at a time, like the browser's own.
         self.end_doc_pip(true);
         tracing::info!(?view, ?opener, ?asked, "Document Picture-in-Picture window");
-        self.doc_pip = Some(DocPipWindow::new(&self.device, &self.queue, &self.config, view, opener, asked));
+        let pip = DocPipWindow::new(&self.device, &self.queue, &self.config, view, opener, asked);
+        // The page's window has its size at once (`pipWindow.innerWidth` is read right after
+        // `requestWindow()` resolves, long before the OS window exists); the real size follows
+        // when the window opens.
+        self.engine.resize(view, ViewSize { logical: pip.initial_size(), scale: self.scale() });
+        self.doc_pip = Some(pip);
     }
 
     /// Ends the Document PiP window; `close_view` also closes the page's window.
@@ -9460,6 +9472,7 @@ fn media_replace(config: &Config) -> axion_media::BridgeOptions {
         detect_previews: media.detect_previews,
         preview_max_width: media.preview_max_width,
         page_pip: media.page_pip,
+        document_pip: media.document_pip,
     }
 }
 

@@ -402,6 +402,15 @@ impl PlayerModel {
         Some((*view, Command::new(&player.id, action)))
     }
 
+    /// The video the fullscreen player's `P` key floats (the same as its Picture in Picture
+    /// button), while Axion's player is up.
+    pub fn pip_target(&self) -> Option<(ViewId, Player)> {
+        if self.mode != Mode::Fullscreen {
+            return None;
+        }
+        self.target.clone()
+    }
+
     /// In a fullscreen made by a site's own player, the video once asks to cover that player's
     /// UI so only Axion's controls show.
     pub fn takeover_command(&mut self) -> Option<(ViewId, Command)> {

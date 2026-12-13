@@ -133,6 +133,8 @@ pub enum Action {
     /// Leaves the video's fullscreen (Safari: Esc exits full-screen view).
     MediaExitFullscreen,
     MediaCaptions,
+    /// The fullscreen video in Axion's Picture in Picture window.
+    MediaPictureInPicture,
     MediaSlower,
     MediaFaster,
 }
@@ -163,6 +165,7 @@ impl Action {
                 | Action::MediaFullscreen
                 | Action::MediaExitFullscreen
                 | Action::MediaCaptions
+                | Action::MediaPictureInPicture
                 | Action::MediaSlower
                 | Action::MediaFaster
         )
@@ -234,6 +237,7 @@ const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::MediaFullscreen, "media_fullscreen"),
     (Action::MediaExitFullscreen, "media_exit_fullscreen"),
     (Action::MediaCaptions, "media_captions"),
+    (Action::MediaPictureInPicture, "media_picture_in_picture"),
     (Action::MediaSlower, "media_slower"),
     (Action::MediaFaster, "media_faster"),
 ];
@@ -837,6 +841,7 @@ fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
     bind(Action::MediaFullscreen, "F");
     bind(Action::MediaExitFullscreen, "Escape");
     bind(Action::MediaCaptions, "C");
+    bind(Action::MediaPictureInPicture, "P");
     bind(Action::MediaSlower, "Shift+,");
     bind(Action::MediaFaster, "Shift+.");
     map

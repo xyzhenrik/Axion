@@ -1315,6 +1315,12 @@
   // available"), so the request goes to Axion's PiP window instead, and the page is told what
   // the API tells it (`pictureInPictureElement`, the enter/leave events, a window object).
   var PAGE_PIP = __AXION_PAGE_PIP__;
+  // Without Axion's window for it, a page must not find Document Picture-in-Picture at all: a
+  // request that opened as a tab (or nowhere) leaves it showing its "floating player" placeholder.
+  if (!__AXION_DOC_PIP__) {
+    try { delete window.documentPictureInPicture; } catch (e) {}
+    try { if ('documentPictureInPicture' in window) Object.defineProperty(window, 'documentPictureInPicture', { value: undefined, configurable: true }); } catch (e) {}
+  }
   var pipVideo = null, pipWindow = null, pipPending = [];
   function pipFire(el, type, w) {
     var ev;

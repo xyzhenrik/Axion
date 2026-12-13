@@ -69,6 +69,7 @@ pub(crate) fn shortcut_actions() -> Vec<KeyAction> {
         MediaFullscreen,
         MediaExitFullscreen,
         MediaCaptions,
+        MediaPictureInPicture,
         MediaSlower,
         MediaFaster,
     ]);
@@ -98,10 +99,18 @@ pub(crate) fn shortcut_source_group(action: KeyAction) -> &'static str {
         }
         OpenPasswords | Lock | ToggleNetwork => tr_mark("Privacy"),
         DevTools | DevToolsConsole | ViewSource | TaskManager => tr_mark("Developer"),
-        MediaPlayPause | MediaSeekBack | MediaSeekForward | MediaVolumeUp | MediaVolumeDown | MediaMute
-        | MediaFullscreen | MediaExitFullscreen | MediaCaptions | MediaSlower | MediaFaster => {
-            tr_mark("Media (fullscreen video)")
-        }
+        MediaPlayPause
+        | MediaSeekBack
+        | MediaSeekForward
+        | MediaVolumeUp
+        | MediaVolumeDown
+        | MediaMute
+        | MediaFullscreen
+        | MediaExitFullscreen
+        | MediaCaptions
+        | MediaPictureInPicture
+        | MediaSlower
+        | MediaFaster => tr_mark("Media (fullscreen video)"),
     }
 }
 
@@ -188,6 +197,7 @@ fn shortcut_source_name(action: KeyAction) -> &'static str {
         MediaMute => tr_mark("Media mute"),
         MediaFullscreen => tr_mark("Media fullscreen"),
         MediaCaptions => tr_mark("Media captions"),
+        MediaPictureInPicture => tr_mark("Media picture in picture"),
         MediaSlower => tr_mark("Media slower"),
         MediaFaster => tr_mark("Media faster"),
     }
