@@ -18,6 +18,8 @@ const SETTINGS: &str = "org.freedesktop.portal.Settings";
 const NAMESPACE: &str = "org.freedesktop.appearance";
 const KEY: &str = "color-scheme";
 
+/// (A clone follows the same watcher: the windows of a process share one.)
+#[derive(Clone)]
 pub struct DesktopTheme {
     state: Arc<AtomicU8>,
 }

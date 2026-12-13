@@ -130,6 +130,9 @@ pub(crate) struct Process {
     pub(super) engine: Shared<CefEngine>,
     /// Which window owns each view.
     pub(super) views: Rc<ViewOwners>,
+    /// The desktop's light/dark preference, followed once for every window (a new window
+    /// knows it at once: its first frame has the right scheme).
+    pub(super) desktop_theme: std::cell::OnceCell<crate::desktop::DesktopTheme>,
     // The services every window uses, under the names of the `Browser` fields that hold the
     // window's handles to them (their docs are there).
     pub(super) store: StoreHandle,
@@ -631,6 +634,7 @@ impl Process {
             https_state,
             engine: Shared::new("engine", engine),
             views: Rc::default(),
+            desktop_theme: std::cell::OnceCell::new(),
             store: StoreHandle::new(store),
             list_worker: list_worker.map(crate::list_worker::ListPort::new),
             suggest_worker: suggest_worker.map(crate::suggest_worker::SuggestPort::new),

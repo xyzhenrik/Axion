@@ -905,7 +905,7 @@ impl Browser {
         let engine = process.window_engine();
         let window_number = engine.window().0;
         let window_slot = process.views.take_slot();
-        let desktop_theme = DesktopTheme::start();
+        let desktop_theme = process.desktop_theme.get_or_init(DesktopTheme::start).clone();
         let dark = is_dark(&config, &window, desktop_theme.dark());
         let scale = window.scale_factor() as f32;
         let mut ui = Ui::new(Theme::new(&config, dark), scale);

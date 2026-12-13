@@ -400,7 +400,9 @@ impl Browser {
         let page = self.page_rect();
         let grow = self.grow_in.as_mut()?;
         let started = *grow.started.get_or_insert(now);
-        let at = grow.at(&self.config.motion, page, now.duration_since(started).as_secs_f32());
+        let elapsed = now.duration_since(started).as_secs_f32();
+        let at = grow.at(&self.config.motion, page, elapsed);
+        tracing::debug!(elapsed, ?at, "the new window's opening animation");
         if at.is_none() {
             self.grow_in = None;
         }
