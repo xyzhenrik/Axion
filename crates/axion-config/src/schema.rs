@@ -1434,6 +1434,12 @@ pub struct Data {
     pub session_retry_max_ms: u32,
     /// How many `session-recovery-*.json` dumps of unsaved tabs stay in the profile.
     pub session_recovery_keep: u32,
+    /// When the browser process panics, write a crash report (`crashes/crash-<time>.txt` in the
+    /// profile: what panicked, where, the backtrace and the version). Nothing is ever uploaded;
+    /// the next start offers to show the report. Off: no report is written.
+    pub crash_reports: bool,
+    /// How many crash reports stay in the profile (the oldest are removed).
+    pub crash_reports_keep: u32,
 }
 
 impl Default for Data {
@@ -1450,6 +1456,8 @@ impl Default for Data {
             session_read_retry_ms: 150,
             session_retry_max_ms: 30_000,
             session_recovery_keep: 3,
+            crash_reports: true,
+            crash_reports_keep: 5,
         }
     }
 }
@@ -2303,6 +2311,10 @@ pub struct Updates {
     pub max_download_mb: u32,
     /// A downloaded tarball may unpack to at most this much (MB); more is refused as a bomb.
     pub max_extracted_mb: u32,
+    /// Refuse update sources, release documents and downloads that are not `https://` (a
+    /// loopback address such as `127.0.0.1` is exempt, for local test servers). Off only for a
+    /// trusted internal mirror over plain http.
+    pub require_https: bool,
     /// While an update runs, its progress lines and bar refresh this often (ms).
     pub progress_interval_ms: u32,
     /// When the last check ran (Unix seconds; 0: never). Written by Axion.
@@ -2328,6 +2340,7 @@ impl Default for Updates {
             timeout_seconds: 10,
             max_download_mb: 1024,
             max_extracted_mb: 4096,
+            require_https: true,
             progress_interval_ms: 250,
             last_checked: 0,
             skipped_version: String::new(),
@@ -2497,6 +2510,10 @@ pub struct Hardware {
     /// Software page frames (the path used on AMD and under XWayland) upload only the parts
     /// Chromium repainted, not the whole page every frame. Off: always the whole frame.
     pub partial_page_uploads: bool,
+    /// How often (milliseconds) Axion checks that Chromium's GPU process still runs. When it
+    /// was replaced after a crash, every page is painted again so no tab stays blank or
+    /// frozen (0: do not watch).
+    pub gpu_watch_interval_ms: u32,
 }
 
 impl Default for Hardware {
@@ -2507,6 +2524,7 @@ impl Default for Hardware {
             gpu: GpuChoice::Auto,
             gpu_rasterization: true,
             partial_page_uploads: true,
+            gpu_watch_interval_ms: 2000,
         }
     }
 }
@@ -2824,6 +2842,10 @@ pub struct Tabs {
     pub memory_saver_maximum: [f32; 2],
     /// Tabs playing audio are never frozen or unloaded.
     pub keep_media_awake: bool,
+    /// When a page's renderer process crashes or is killed, show Axion's own "This page
+    /// crashed" page with a Reload button. Off: the page is reloaded once at once (and left
+    /// as it is when it crashes again within seconds).
+    pub crash_page: bool,
     /// Reopen the last session's tabs at start (they load when first shown).
     pub restore_session: bool,
     /// Tabs opened from links start in the background.
@@ -2981,6 +3003,7 @@ impl Default for Tabs {
             memory_saver: MemorySaver::Balanced,
             memory_saver_maximum: [1.0, 3.0],
             keep_media_awake: true,
+            crash_page: true,
             restore_session: true,
             open_links_in_background: true,
             middle_click_closes_tab: true,

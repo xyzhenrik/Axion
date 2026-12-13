@@ -19,6 +19,27 @@ pub struct Http {
     agent: ureq::Agent,
     max_download: u64,
     max_download_mb: u32,
+    require_https: bool,
+}
+
+/// Whether `url` is an address the updater may fetch: `https://`, or any `http://` address of
+/// the local computer (test servers) - unless plain http is allowed outright.
+fn allowed(url: &str, require_https: bool) -> bool {
+    if !require_https {
+        return true;
+    }
+    let lower = url.trim().to_ascii_lowercase();
+    if lower.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = lower.strip_prefix("http://") else { return false };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // `[::1]:80`, `127.0.0.1:8080`, `localhost`.
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
 impl Http {
@@ -38,11 +59,17 @@ impl Http {
             agent,
             max_download: u64::from(updates.max_download_mb) * 1024 * 1024,
             max_download_mb: updates.max_download_mb,
+            require_https: updates.require_https,
         }
+    }
+
+    fn check_scheme(&self, url: &str) -> Result<(), UpdateError> {
+        if allowed(url, self.require_https) { Ok(()) } else { Err(UpdateError::InsecureUrl(url.to_owned())) }
     }
 
     /// GET `url` as text (JSON documents, checksum files).
     pub fn get_text(&self, url: &str) -> Result<String, UpdateError> {
+        self.check_scheme(url)?;
         let mut response =
             self.agent.get(url).header("Accept", "application/json, text/plain, */*").call()?;
         Ok(response.body_mut().with_config().limit(MAX_DOCUMENT_BYTES).read_to_string()?)
@@ -73,6 +100,7 @@ impl Http {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<(), UpdateError> {
+        self.check_scheme(url)?;
         let mut response = self.agent.get(url).call()?;
         let total = response.body().content_length();
         if total.is_some_and(|t| t > self.max_download) {
@@ -99,5 +127,25 @@ impl Http {
         }
         file.sync_all().map_err(|e| UpdateError::io_path("writing", path, e))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allowed;
+
+    #[test]
+    fn plain_http_is_only_for_this_computer() {
+        assert!(allowed("https://github.com/o/n", true));
+        assert!(allowed("HTTPS://github.com/o/n", true));
+        assert!(allowed("http://127.0.0.1:8080/x", true));
+        assert!(allowed("http://localhost/x", true));
+        assert!(allowed("http://[::1]:9/x", true));
+        assert!(!allowed("http://github.com/o/n", true));
+        assert!(!allowed("http://127.0.0.1.evil.example/x", true));
+        assert!(!allowed("http://localhost@evil.example/x", true));
+        assert!(!allowed("ftp://example.org/x", true));
+        assert!(!allowed("", true));
+        assert!(allowed("http://mirror.internal/x", false));
     }
 }

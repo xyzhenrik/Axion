@@ -7,6 +7,8 @@ pub enum UpdateError {
     NoSource,
     #[error("{0:?} is not a repository: use owner/name")]
     InvalidRepository(String),
+    #[error("{0} is not an https:// address (Settings: updates.require_https)")]
+    InsecureUrl(String),
     #[error("{0:?} is not a valid address")]
     InvalidUrl(String),
     #[error("could not reach the update server: {0}")]
