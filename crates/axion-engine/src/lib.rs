@@ -11,6 +11,7 @@ pub mod components;
 mod context_menu;
 pub mod dialogs;
 pub mod download;
+pub mod drm;
 mod input;
 pub mod internal;
 mod permission;

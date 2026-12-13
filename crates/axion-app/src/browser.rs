@@ -1014,6 +1014,12 @@ impl Browser {
                 ),
                 partial_uploads: config.hardware.partial_page_uploads,
                 hardware_video_decoding: crate::hardware::video_decoding(&config),
+                drm: axion_engine::drm::DrmOptions {
+                    auto_register: config.media.widevine_auto_register,
+                    path: Some(config.media.widevine_path.trim())
+                        .filter(|p| !p.is_empty())
+                        .map(std::path::PathBuf::from),
+                },
                 extra_switches: {
                     let mut switches = crate::hardware::chromium_switches(&config.hardware);
                     switches.extend(crate::network::startup_switches(&config.network));
@@ -5126,6 +5132,7 @@ impl Browser {
                 }
             }
             Outcome::OpenConfigFile => self.open_config_file(),
+            Outcome::OpenDrmPage => self.open_internal_page(crate::internal::Page::Drm),
             Outcome::ShowWelcomeTour => self.open_onboarding(0),
             Outcome::MakeDefaultBrowser => self.make_default_browser(),
             Outcome::CheckForUpdates => {
@@ -8412,6 +8419,8 @@ impl Browser {
                         self.open_address_menu(view);
                     }
                 }
+                // The Widevine / codec diagnostics page (`axion://drm/`).
+                "drm-probe" => self.open_internal_page(crate::internal::Page::Drm),
                 "add-account" => self.open_add_account(),
                 // Capture aid: type "add-account-name:NAME" into the open Add Account sheet.
                 name if name.starts_with("add-account-name:") => {

@@ -314,6 +314,8 @@ pub struct CefOptions {
     pub load_extensions: Vec<PathBuf>,
     /// Refuse to open the Chrome Web Store (installing from it is switched off).
     pub block_web_store: bool,
+    /// Which Widevine module to register (see [`crate::drm`]).
+    pub drm: crate::drm::DrmOptions,
     /// More Chromium command line switches (name, value), e.g. from Settings › Hardware.
     pub extra_switches: Vec<(String, Option<String>)>,
     /// Wakes the embedder's event loop when Chromium has work (see [`Engine::next_pump`]).
@@ -396,6 +398,10 @@ impl CefEngine {
             extra_switches: options.extra_switches.clone(),
             schedule: Some(schedule.clone()),
         });
+        // Before Chromium starts: it reads the Widevine hint file once, at startup.
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        crate::drm::prepare(&options.profile_dir, &home, &options.drm);
+        crate::drm::scan_codecs_in_background();
         let profile = options.profile_dir.to_string_lossy().into_owned();
         let settings = Settings {
             windowless_rendering_enabled: 1,

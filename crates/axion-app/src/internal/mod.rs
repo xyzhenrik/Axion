@@ -34,10 +34,11 @@ pub enum Page {
     Shortcuts,
     About,
     Components,
+    Drm,
 }
 
 impl Page {
-    pub const ALL: [Page; 7] = [
+    pub const ALL: [Page; 8] = [
         Page::Tasks,
         Page::Bookmarks,
         Page::Flags,
@@ -45,6 +46,7 @@ impl Page {
         Page::Shortcuts,
         Page::About,
         Page::Components,
+        Page::Drm,
     ];
 
     /// The `axion://<host>/` host.
@@ -57,6 +59,7 @@ impl Page {
             Page::Shortcuts => "shortcuts",
             Page::About => "about",
             Page::Components => "components",
+            Page::Drm => "drm",
         }
     }
 
@@ -81,6 +84,7 @@ impl Page {
             Page::Extensions => include_str!("extensions.js"),
             Page::Shortcuts => include_str!("shortcuts.js"),
             Page::About | Page::Components => include_str!("info.js"),
+            Page::Drm => concat!(include_str!("info.js"), "\n", include_str!("drm.js")),
         }
     }
 
@@ -94,6 +98,7 @@ impl Page {
             Page::Shortcuts => shortcuts::strings(),
             Page::About => about::strings(Page::About),
             Page::Components => about::strings(Page::Components),
+            Page::Drm => about::strings(Page::Drm),
         }
     }
 }
