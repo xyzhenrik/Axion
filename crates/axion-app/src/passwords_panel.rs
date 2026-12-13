@@ -367,6 +367,12 @@ impl PasswordsPanel {
         self.touch();
     }
 
+    /// Brings a section up (AutoFill's "Manage Addresses…" and "Manage Cards…").
+    pub fn show_category(&mut self, category: Category) {
+        self.state.category = category;
+        self.touch();
+    }
+
     pub fn close(&mut self) {
         self.open = false;
         self.state.forget();
