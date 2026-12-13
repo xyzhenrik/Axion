@@ -87,7 +87,9 @@ pub fn wake_plan(now: Instant, redraw_at: Option<Instant>, engine_at: Option<Ins
 
 /// With several windows in one event loop: when a window's next frame may be drawn so that
 /// getting its swapchain image does not wait for the display (which would hold up every other
-/// window of the loop): `share` of a display `refresh` after its last presented frame began.
+/// window of the loop): `share` of a display `refresh` after its last presented frame got its
+/// image (`last_frame`; with Fifo the display frees one at its refresh, so this keeps the
+/// window in phase with its own display and the next wait is the rest of the refresh at most).
 /// `None`: at once (one window, a window its display server paces with frame callbacks
 /// (Wayland), nothing presented yet, or `share` 0).
 pub fn shared_loop_due(

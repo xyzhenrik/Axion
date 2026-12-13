@@ -803,10 +803,12 @@ pub struct Browser {
     refresh_watch: RefreshWatch,
     /// Pacing with several windows in the loop (`frame_rate::shared_loop_due`): whether the
     /// loop holds more than this window, whether the display server paces this window with
-    /// frame callbacks (Wayland), and when its last presented frame began.
+    /// frame callbacks (Wayland), and when its last presented frame got its swapchain image
+    /// (with Fifo that is when the display let one go: the refresh's phase).
     several_windows: bool,
     server_paced: bool,
     last_frame_at: Option<Instant>,
+    acquired_at: Option<Instant>,
     /// The opening animation of a window made for a moved tab (`windows::GrowIn`).
     grow_in: Option<windows::GrowIn>,
     /// Activation tokens asked for windows this window opened (they arrive as events).
@@ -1239,6 +1241,7 @@ impl Browser {
             several_windows: false,
             server_paced,
             last_frame_at: None,
+            acquired_at: None,
             activation_for: Vec::new(),
             grow_in: None,
             frames_skipped: 0,
@@ -7617,7 +7620,7 @@ impl Browser {
         let (presented, skipped) = (self.frames_presented, self.frames_skipped);
         let result = self.redraw_frame();
         if self.frames_presented != presented {
-            self.last_frame_at = Some(started);
+            self.last_frame_at = self.acquired_at.or(Some(started));
         }
         if self.frames_presented > 0 {
             crate::desktop_icon::mark_first_frame();
@@ -9308,6 +9311,7 @@ impl Browser {
         let _op = crate::stall::op("frame: acquire and render");
         let acquired = self.surface.get_current_texture();
         self.frame_times.acquire = ms_since(started);
+        self.acquired_at = Some(Instant::now());
         let surface = match acquired {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
