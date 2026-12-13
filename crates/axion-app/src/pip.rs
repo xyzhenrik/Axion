@@ -188,6 +188,17 @@ impl<M> Painter<M> {
         self.compositor.as_ref()?.0.read_back()
     }
 
+    /// Starts averaging `region` (0-1 of `texture`) into `cols` x `rows` colours, unless a
+    /// measurement is in flight (see `Compositor::probe_band`).
+    pub(crate) fn probe(&mut self, texture: &wgpu::TextureView, region: Frame, cols: u32, rows: u32) -> bool {
+        self.compositor.as_mut().is_some_and(|(c, _)| c.probe_band(texture, region, cols, rows))
+    }
+
+    /// The finished measurement (colours row by row, with the columns), once.
+    pub(crate) fn take_probe(&mut self) -> Option<(u32, Vec<[u8; 3]>)> {
+        self.compositor.as_mut()?.0.take_band()
+    }
+
     /// The window lost the focus or the pointer: nothing stays held or hovered.
     pub(crate) fn release(&mut self) {
         self.kit.window_focused(false);

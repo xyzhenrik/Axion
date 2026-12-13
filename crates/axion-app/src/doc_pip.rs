@@ -18,14 +18,15 @@ use axion_compositor::{ImageDraw, Rect as Frame};
 use axion_config::Config;
 use axion_engine::{InputEvent, Modifiers, MouseButton as PageButton, ViewId, ViewSize};
 use axion_i18n::tr;
-use axion_kit::controls::media::MediaSize;
-use axion_kit::{Icon, Ink, PaintOp, PointerButton, Transition, Ui as KitUi};
+use axion_kit::{Icon, Ink, PaintOp, PointerButton, Transition, Ui as KitUi, Weight};
 use glam::Vec2;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{CursorIcon, ResizeDirection};
 
+/// Columns of the luminance probe across the window's top band.
+const PROBE_COLS: u32 = 48;
 const MARGIN: f32 = 8.0;
 /// The window is never smaller than this (logical px).
 const MIN_SIZE: Vec2 = Vec2::new(160.0, 100.0);
@@ -47,10 +48,21 @@ struct DocView {
     side: f32,
     /// The pill's opacity (`media.document_pip_grip_opacity`).
     grip_opacity: f32,
+    /// The glyph's share of a control's side (`media.document_pip_icon_scale`).
+    icon_scale: f32,
+    /// Per control (close, back, grip): 1 draws light ink, 0 dark ink, between while it fades.
+    ink: [f32; 3],
+}
+
+/// The ink colour for a mix of 0 (dark, for light content) to 1 (white, for dark content).
+fn ink_color(mix: f32, alpha: f32) -> Ink {
+    let v = 0.08 + 0.92 * mix.clamp(0.0, 1.0);
+    Ink::Rgba([v, v, v, alpha])
 }
 
 /// Close at the top left, back to the tab at the top right, the grab pill in the middle (the
-/// last of `rects`: its drawn pill; the window's hit area around it is bigger).
+/// last of `rects`: its drawn pill; the window's hit area around it is bigger). The page draws
+/// the window, so these are plain icons without glass, light or dark by the content behind.
 fn build(ui: &mut KitUi<DocMsg>, v: DocView, rects: [(Vec2, Vec2); 3]) {
     let at = |p: Vec2| [p.x, p.y];
     if v.shown {
@@ -58,16 +70,28 @@ fn build(ui: &mut KitUi<DocMsg>, v: DocView, rects: [(Vec2, Vec2); 3]) {
             (DocMsg::Close, Icon::Close, "close", tr("Close Picture in Picture")),
             (DocMsg::BackToTab, Icon::PictureInPicture, "back", tr("Back to Tab")),
         ];
-        for ((msg, icon, key, tip), (origin, _)) in buttons.into_iter().zip(rects) {
-            ui.row(key, |ui| {
-                ui.media_button("button", icon, MediaSize::Custom(v.side)).tooltip(tip).on_click(msg);
-            })
-            .at(at(origin))
-            .transition(Transition::Fade);
+        for (i, ((msg, icon, key, tip), (origin, extent))) in buttons.into_iter().zip(rects).enumerate() {
+            let node = ui
+                .element(key)
+                .at(at(origin))
+                .width(extent.x)
+                .height(extent.y)
+                .tooltip(tip)
+                .on_click(msg)
+                .transition(Transition::Fade)
+                .node();
+            ui.paint(
+                node,
+                PaintOp::Icon {
+                    icon,
+                    weight: Weight::Bold,
+                    size: extent.x * v.icon_scale,
+                    color: ink_color(v.ink[i], 1.0),
+                },
+            );
         }
     }
     if v.grip_shown {
-        // Light and translucent with a soft dark rim, so it reads on dark and on light content.
         let (origin, extent) = rects[2];
         let node = ui
             .row("grip", |_| {})
@@ -77,10 +101,7 @@ fn build(ui: &mut KitUi<DocMsg>, v: DocView, rects: [(Vec2, Vec2); 3]) {
             .capsule()
             .transition(Transition::Fade)
             .node();
-        let ink = |a: f32| Ink::Rgba([0.0, 0.0, 0.0, a]);
-        ui.paint(node, PaintOp::Shadow { offset_y: 1.0, blur: 3.0, color: ink(0.5) });
-        ui.paint(node, PaintOp::Fill { color: Ink::Rgba([1.0, 1.0, 1.0, v.grip_opacity]), inset: 0.0 });
-        ui.paint(node, PaintOp::Stroke { color: ink(0.3), width: 0.5, inset: 0.0 });
+        ui.paint(node, PaintOp::Fill { color: ink_color(v.ink[2], v.grip_opacity), inset: 0.0 });
     }
 }
 
@@ -125,6 +146,17 @@ pub struct DocPipWindow {
     opened_at: Option<std::time::Instant>,
     /// The pill's grab is under way (the cursor is closed until the pointer moves again).
     grabbing: bool,
+    /// Content luminance handling (`media.document_pip_ink_*`): flips with hysteresis, then
+    /// fades; `ink_light` is what each control draws (true: light ink), `ink_mix` its fade.
+    ink_threshold: f32,
+    ink_hysteresis: f32,
+    ink_probe: std::time::Duration,
+    ink_fade: f32,
+    icon_scale: f32,
+    ink_light: [bool; 3],
+    ink_mix: [f32; 3],
+    last_probe: Option<std::time::Instant>,
+    last_tick: Option<std::time::Instant>,
     /// The page's newest frame.
     picture: Option<(wgpu::TextureView, (u32, u32))>,
     /// What the controls showed last (the kit builds when it changes).
@@ -171,6 +203,15 @@ impl DocPipWindow {
             grip_intro: media.document_pip_grip_intro_seconds.max(0.0),
             opened_at: None,
             grabbing: false,
+            ink_threshold: media.document_pip_ink_threshold.clamp(0.0, 1.0),
+            ink_hysteresis: media.document_pip_ink_hysteresis.clamp(0.0, 0.5),
+            ink_probe: std::time::Duration::from_secs_f32(media.document_pip_ink_probe_ms.max(16.0) / 1000.0),
+            ink_fade: media.document_pip_ink_fade_seconds.max(0.0),
+            icon_scale: media.document_pip_icon_scale.clamp(0.2, 1.0),
+            ink_light: [true; 3],
+            ink_mix: [1.0; 3],
+            last_probe: None,
+            last_tick: None,
             picture: None,
             last_view: None,
             synthetic: false,
@@ -245,6 +286,68 @@ impl DocPipWindow {
     /// The pill is on screen: the pointer is over the window, or it opened a moment ago.
     fn grip_shown(&self) -> bool {
         self.hovered || self.opened_at.is_some_and(|t| t.elapsed().as_secs_f32() < self.grip_intro)
+    }
+
+    /// Measures the content under the controls (a band across the top of the picture) now and
+    /// then, flips each control's ink with hysteresis, and fades it. Returns whether a fade runs.
+    fn update_ink(&mut self, size: Vec2) -> bool {
+        let now = std::time::Instant::now();
+        let dt = self.last_tick.replace(now).map_or(0.0, |t| (now - t).as_secs_f32().min(0.1));
+        let band = 2.0 * MARGIN + self.side;
+        if size.x >= 1.0
+            && size.y >= 1.0
+            && self.last_probe.is_none_or(|t| t.elapsed() >= self.ink_probe)
+            && let Some((view, _)) = &self.picture
+            && self.painter.probe(view, Frame::new(0.0, 0.0, 1.0, (band / size.y).min(1.0)), PROBE_COLS, 1)
+        {
+            self.last_probe = Some(now);
+        }
+        if let Some((cols, cells)) = self.painter.take_probe() {
+            let luminance = |from: f32, to: f32| {
+                let a = ((from / size.x) * cols as f32).floor().clamp(0.0, cols as f32 - 1.0) as usize;
+                let b = ((to / size.x) * cols as f32).ceil().clamp(a as f32 + 1.0, cols as f32) as usize;
+                let cells = &cells[a.min(cells.len())..b.min(cells.len())];
+                if cells.is_empty() {
+                    return None;
+                }
+                let sum: f32 = cells
+                    .iter()
+                    .map(|c| {
+                        (0.2126 * f32::from(c[0]) + 0.7152 * f32::from(c[1]) + 0.0722 * f32::from(c[2]))
+                            / 255.0
+                    })
+                    .sum();
+                Some(sum / cells.len() as f32)
+            };
+            for (i, (origin, extent)) in self.rects(size).into_iter().enumerate() {
+                let (from, to) = if i == 2 {
+                    let (o, e) = self.grip_hit_rect(size);
+                    (o.x, o.x + e.x)
+                } else {
+                    (origin.x, origin.x + extent.x)
+                };
+                let Some(l) = luminance(from, to) else { continue };
+                let (up, down) =
+                    (self.ink_threshold + self.ink_hysteresis, self.ink_threshold - self.ink_hysteresis);
+                if self.ink_light[i] && l > up {
+                    self.ink_light[i] = false;
+                } else if !self.ink_light[i] && l < down {
+                    self.ink_light[i] = true;
+                }
+            }
+        }
+        let step = if self.ink_fade > 0.0 { dt / self.ink_fade } else { 1.0 };
+        let mut fading = false;
+        for (mix, light) in self.ink_mix.iter_mut().zip(self.ink_light) {
+            let target = if light { 1.0 } else { 0.0 };
+            if (*mix - target).abs() > 1e-3 {
+                *mix += (target - *mix).clamp(-step, step);
+                fading = true;
+            } else {
+                *mix = target;
+            }
+        }
+        fading
     }
 
     fn controls_shown(&self) -> bool {
@@ -450,14 +553,17 @@ impl DocPipWindow {
 
     /// Runs a kit frame when one is wanted; clicks on the controls go to `out`.
     fn run_kit(&mut self, out: &mut Vec<DocPipOutcome>) {
+        let Some(size) = self.output.as_ref().map(Output::logical_size) else { return };
+        self.update_ink(size);
         let Some(output) = &self.output else { return };
-        let size = output.logical_size();
         let view = DocView {
             size,
             shown: self.hovered,
             grip_shown: self.grip_shown(),
             side: self.side,
             grip_opacity: self.grip_opacity,
+            icon_scale: self.icon_scale,
+            ink: self.ink_mix,
         };
         if self.last_view != Some(view) {
             self.painter.kit.invalidate();
