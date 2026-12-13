@@ -51,7 +51,7 @@ use crate::menu::{ContextMenus, MenuAction, MenuAnchor, MenuItem, MenuOwner};
 use crate::mpris::{Mpris, MprisCommand, Track};
 use crate::now_playing::{Art, ArtStore, first_web_url};
 use crate::onboarding::Tour;
-use crate::page_color::{BandFade, PageTint, TintParams, band_grid, band_mix, lightness};
+use crate::page_color::{BandFade, PageTint, TintParams, band_grid, band_lift, band_mix, lightness};
 use crate::palette::CommandPalette;
 use crate::passwords::{Outcome as PasswordsOutcome, Passwords};
 use crate::passwords_panel::{Outcome as WindowOutcome, PasswordsPanel};
@@ -5926,6 +5926,8 @@ impl Browser {
         let cols = appearance.tint_band_cells.clamp(2, 96);
         let rows = appearance.band_rows.clamp(1, 24);
         let radius = appearance.band_blur_radius.min(8);
+        let (lift, floor) = (appearance.tint_chroma_lift, appearance.tint_lift_floor);
+        let bottom = appearance.band_bottom_weight.clamp(0.0, 1.0);
         let seconds = appearance.tint_fade_ms.max(0.0) / 1000.0;
         let view = self.active_view().filter(|_| on);
         let s = self.scale();
@@ -5960,20 +5962,22 @@ impl Browser {
                 }
             }
         }
-        let target: Vec<[f32; 3]> =
-            match t.page.as_ref().filter(|_| view.is_some()) {
-                Some(columns) => columns
-                    .iter()
-                    .map(|c| {
-                        if private && lightness(*c) >= DARK_BELOW {
-                            grey
-                        } else {
-                            band_mix(grey, *c, strength)
-                        }
-                    })
-                    .collect(),
-                None => vec![grey; (cols * rows) as usize],
-            };
+        let target: Vec<[f32; 3]> = match t.page.as_ref().filter(|_| view.is_some()) {
+            Some(columns) => columns
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    if private && lightness(*c) >= DARK_BELOW {
+                        return grey;
+                    }
+                    // Full strength at the top row, `bottom` of it at the last.
+                    let row = (i / cols as usize) as f32 / (rows.max(2) - 1) as f32;
+                    let weight = strength * (1.0 + (bottom - 1.0) * row.min(1.0));
+                    band_mix(grey, band_lift(*c, lift, floor), weight)
+                })
+                .collect(),
+            None => vec![grey; (cols * rows) as usize],
+        };
         t.fade.aim(target);
         let now = Instant::now();
         let dt = now.duration_since(t.stepped).as_secs_f32().min(0.1);
@@ -6025,7 +6029,9 @@ impl Browser {
         layers.push(Layer::Image(image));
         let dark = self.ui.theme().dark;
         let colors = if dark { &self.config.theme.dark } else { &self.config.theme.light };
-        let grey = colors.toolbar_background.to_f32();
+        let mut grey = colors.toolbar_background.to_f32();
+        // Under glass the chrome's grey only covers what the tint does not (`tint_glass_share`).
+        grey[3] *= 1.0 - self.config.appearance.tint_glass_share.clamp(0.0, 1.0);
         let clearance = self.config.appearance.tint_glass_clearance.max(0.0) * s;
         let mut quads = Vec::new();
         let band_kit = axion_kit::Rect::new(rect.origin.x, rect.origin.y, rect.size.x, rect.size.y);
