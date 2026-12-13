@@ -44,6 +44,8 @@
   var childOf = new Map();    // player id -> child window
   var childSession = null;
   var takeover = null;        // {el, style, rootOverflow}
+  var STALL_MS = 1500;        // a covered video whose clock stands still this long is not the picture
+  var followTimer = 0;        // looks at the cover while a takeover is on
   var handlers = {};          // mediaSession action -> the page's handler
   var lastSent = '';
   var timer = 0;
@@ -904,6 +906,31 @@
     }, null);
   }
 
+  // Whether the element takes part in the page's layout and is not hidden by the page: not
+  // `display:none` itself or in an ancestor, not in a hidden subtree (`hidden` attribute,
+  // `content-visibility`), in the document, and none of its inline styles (its own and its
+  // ancestors') hides it (`display:none`, `visibility:hidden`, `opacity:0`: how a player that
+  // skips its ad usually hides the ad's layer, often leaving the element playing, its sound
+  // included). The stylesheet's `visibility` / `opacity` are not read: a takeover forces them
+  // on the covered element, so only what the page wrote inline shows its intent.
+  function hiddenInline(n) {
+    var st = n.style;
+    if (!st) return false;
+    return st.display === 'none' || st.visibility === 'hidden' || st.visibility === 'collapse' ||
+      st.opacity === '0' || n.hidden === true;
+  }
+  function displayed(el) {
+    try {
+      if (!el.isConnected) return false;
+      for (var n = el; n && n.nodeType === 1; n = n.parentNode || null) {
+        if (hiddenInline(n)) return false;
+        if (n.parentNode && n.parentNode.nodeType === 11) n = n.parentNode.host;
+      }
+      if (typeof el.checkVisibility === 'function') return el.checkVisibility();
+      return getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0;
+    } catch (e) { return true; }
+  }
+
   function describe(el) {
     var r = el.getBoundingClientRect();
     var buffered = 0;
@@ -958,6 +985,7 @@
       id: el.__axId, kind: el.tagName === 'VIDEO' ? 'video' : 'audio',
       x: r.left, y: r.top, w: r.width, h: r.height, vw: el.videoWidth || 0, vh: el.videoHeight || 0,
       fit: el.tagName === 'VIDEO' ? (getComputedStyle(el).objectFit || '') : '',
+      hidden: el.tagName === 'VIDEO' && !displayed(el),
       paused: el.paused, ended: el.ended, time: el.currentTime || 0,
       duration: isFinite(el.duration) ? el.duration : 0, live: isLive(el),
       preview: isPreview(el),
@@ -1105,6 +1133,11 @@
       el.style.cssText += ';' + COVER;
       document.documentElement.classList.add('axion-takeover');
       document.documentElement.style.overflow = 'hidden';
+      // Hiding an ad's element fires no media event: look at the cover often while it is on.
+      if (!followTimer) {
+        followTimer = setInterval(function () { try { followTakeover(); } catch (e) {} }, 250);
+        if (followTimer && followTimer.unref) followTimer.unref();
+      }
       relayout();
     } else if (!on && takeover) {
       if (takeover.style === null) takeover.el.removeAttribute('style'); else takeover.el.setAttribute('style', takeover.style);
@@ -1114,6 +1147,7 @@
       document.documentElement.classList.remove('axion-takeover');
       document.documentElement.style.overflow = takeover.overflow;
       takeover = null;
+      if (followTimer) { clearInterval(followTimer); followTimer = 0; }
       relayout();
     }
   }
@@ -1127,15 +1161,31 @@
     if (!takeover) return;
     var el = takeover.el;
     var gone = !el.isConnected;
-    if (!gone && !el.paused && !el.ended) return;
+    // An ad that was skipped is hidden (display:none, its container removed or hidden) while
+    // its element keeps playing, so "plays" alone does not keep the cover on it: it must also
+    // show a picture. Else the window stays black around a hidden ad whose sound goes on.
+    var hidden = !gone && !displayed(el);
+    // A covered element that plays but whose clock stands still (an ad's black tail, a stream
+    // that was cut) is no picture either, once another video plays.
+    var now = Date.now(), stuck = false;
+    if (!gone && !el.paused && !el.ended) {
+      var c = takeover.clock;
+      if (!c || c.time !== el.currentTime) takeover.clock = { time: el.currentTime, at: now };
+      else stuck = now - c.at > STALL_MS;
+    } else takeover.clock = null;
+    if (!gone && !hidden && !stuck && !el.paused && !el.ended) return;
     var fs = document.fullscreenElement;
-    var next = null;
+    var next = null, nextPicture = null;
     media.forEach(function (m) {
-      if (next || m === el || m.tagName !== 'VIDEO' || !m.isConnected || m.paused || m.ended || isCall(m)) return;
-      if (fs ? (fs === m || fs.contains(m)) : !isPreview(m)) next = m;
+      if (m === el || m.tagName !== 'VIDEO' || !m.isConnected || m.paused || m.ended || isCall(m)) return;
+      if (!displayed(m)) return;
+      if (!(fs ? (fs === m || fs.contains(m)) : !isPreview(m))) return;
+      if (!next) next = m;
+      if (!nextPicture && m.videoWidth > 0) nextPicture = m;
     });
+    next = nextPicture || next;
     if (next) setTakeover(next, true);
-    else if (gone) setTakeover(null, false);
+    else if (gone || hidden) setTakeover(null, false);
   }
 
   function apply(el, c) {

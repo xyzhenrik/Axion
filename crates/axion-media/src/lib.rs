@@ -108,6 +108,9 @@ pub struct Player {
     pub vh: f32,
     /// The element's CSS `object-fit` ("contain" for a video unless the page changes it).
     pub fit: String,
+    /// The element is not part of the page's layout (`display:none` itself or in an ancestor,
+    /// a hidden subtree): an ad's element that was skipped and hidden while it plays on.
+    pub hidden: bool,
     pub paused: bool,
     pub ended: bool,
     /// Seconds.
@@ -270,6 +273,31 @@ impl PageMedia {
 
     pub fn get(&self, id: &str) -> Option<&Player> {
         self.players.iter().find(|p| p.id == id)
+    }
+
+    /// The video that takes over from `id` when a player that follows one video (the Picture in
+    /// Picture window) must not stay on it: the page swapped its video for another. That is so
+    /// when `id` is gone, hidden by the page (a skipped ad whose element plays on, sound
+    /// included) or finished, and another real video of the page plays and is part of its layout
+    /// (the biggest, one with a picture first). A video the user paused, or one that still
+    /// plays, is never replaced.
+    pub fn successor_of(&self, id: &str) -> Option<&Player> {
+        if let Some(current) = self.get(id)
+            && !current.hidden
+            && !current.ended
+            && current.kind == Kind::Video
+            && current.vw > 0.0
+        {
+            // Playing, or paused by the user: stays. A video without a picture yet (the next
+            // one still loading) is not a reason to wait: see below.
+            if current.is_playing() || !self.real_players().any(|p| p.id != id && p.is_playing() && !p.hidden)
+            {
+                return None;
+            }
+        }
+        self.real_players()
+            .filter(|p| p.id != id && p.kind == Kind::Video && p.is_playing() && !p.hidden)
+            .max_by(|a, b| (a.vw > 0.0).cmp(&(b.vw > 0.0)).then(a.area().total_cmp(&b.area())))
     }
 
     /// Something real plays aloud (a hover preview does not count: it never keeps a tab awake).

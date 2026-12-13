@@ -3174,7 +3174,39 @@ impl Browser {
     /// otherwise the whole (hidden, still rendering) tab, where the video covers the page.
     fn update_pip(&mut self) {
         let Some(view) = self.pip_view() else { return };
-        let id = self.pip.as_ref().and_then(|p| p.player.as_ref()).map(|p| p.id.clone()).unwrap_or_default();
+        let mut id =
+            self.pip.as_ref().and_then(|p| p.player.as_ref()).map(|p| p.id.clone()).unwrap_or_default();
+        // The page swapped its video (an ad that was skipped is hidden and plays on, the content
+        // starts in another element): the window follows the video that plays now, else it
+        // would show the hidden ad's black picture while its sound goes on.
+        let successor = (!self.is_playback_view(view))
+            .then(|| self.media_of(view).and_then(|(media, _)| media.successor_of(&id).cloned()))
+            .flatten();
+        if let Some(next) = successor {
+            tracing::info!(from = %id, to = %next.id, "Picture in Picture follows the page's video");
+            let covering = self.pip.as_ref().is_some_and(|p| p.takeover);
+            self.media_command(view, &axion_media::Command::new(&id, axion_media::Action::PipState(false)));
+            if covering {
+                self.media_command(
+                    view,
+                    &axion_media::Command::new(&id, axion_media::Action::Takeover(false)),
+                );
+            }
+            self.media_command(
+                view,
+                &axion_media::Command::new(&next.id, axion_media::Action::PipState(true)),
+            );
+            if covering {
+                self.media_command(
+                    view,
+                    &axion_media::Command::new(&next.id, axion_media::Action::Takeover(true)),
+                );
+            }
+            id = next.id.clone();
+            if let Some(pip) = &mut self.pip {
+                pip.player = Some(next);
+            }
+        }
         let found = self.media_of(view).map(|(media, dpr)| (media.get(&id).cloned(), dpr));
         let Some((Some(player), dpr)) = found else {
             // The tab closed or its page went away: PiP ends with it.
