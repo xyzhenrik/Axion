@@ -1,6 +1,6 @@
 # "Open Tab in New Window" in 100 ms: measurements and plan
 
-Status 2026-12-13. User requirement (repeated): "Opening a tab in a new window is still too slow.
+Status 2026-12-13 (steps 1-5 done, see the step sections). User requirement (repeated): "Opening a tab in a new window is still too slow.
 Target: 100 ms." Companion to [multi-window.md](multi-window.md) (root cause, options, Brave/Chromium
 reference). This file holds the measurements of today's path, the options with numbers, the
 recommended path and the ordered step list.
@@ -684,6 +684,200 @@ iteration with layout of a fresh UI).
 - Captures of a minimized second window on native Wayland are not taken (no frame callbacks
   for a minimized surface); captures work on X11.
 - One process for all windows: a panic takes every window down (as planned).
+
+## Steps 4 and 5 done: robust windows, on by default (2026-12-13)
+
+`window.in_process` is **on by default**; `false` keeps the process-per-window path (spawned
+window process, hand-off record, cookie sync) as the fallback for one release (checked: Open Tab
+in New Window with the switch off still spawns the window process and hands the tab off).
+Settings > Advanced > Performance > "Open windows in the same process (faster)" ("Fenster im
+selben Prozess öffnen (schneller)"). Nothing to migrate; CHANGELOG entry under Unreleased.
+Nothing was removed (step 7). Commits, one concern each, on top of 8ee554f.
+
+What changed, by point of the step 4/5 brief:
+
+- **(a) Frame pacing.** Present mode stays `AutoVsync` per surface (FifoRelaxed where the
+  surface has it, else Fifo): Mailbox was not taken because on X11 nothing but Fifo's wait
+  paces a window (no frame callbacks), and software pacing on Mailbox loses the refresh phase
+  (video judder). Instead, with more than one window in the loop, a window that its display
+  server does not pace (X11; detected from its raw window handle) draws its next frame no
+  sooner than `ui.multi_window_pace` (0.9, 0 = off) of **its own monitor's** refresh after its
+  last frame **got its swapchain image** (`frame_rate::shared_loop_due`, `Browser::redraw_at`,
+  `Browser::paced_until`). With Fifo the image is freed at the display's refresh, so this keeps
+  each window in phase with its own display and its acquire waits at most the remaining tenth
+  of a refresh; a window on a 144 Hz monitor is due sooner than one on 60 Hz. Wayland windows
+  stay paced by their frame callbacks (winit only delivers `RedrawRequested` after one), and a
+  hidden Wayland window gets none, so it never blocks. One window: unchanged (Fifo's wait paces
+  it as before). Idle windows sleep as before (unchanged-frame skip, idle interval). Every
+  window writes its own `AXION_PERF_LOG` line (`window=N`).
+- **(b) Per-window engine settings.** `Engine::set_view_display(view, ViewDisplay { frame_rate,
+  dark })`: a view's own page frame rate (`SetWindowlessFrameRate`) and colour scheme (DevTools
+  emulation), stored in the view's geometry (a popup starts with its opener's; re-created and
+  restored views keep it). `WindowEngine` holds its window's values and applies them to every
+  view it owns whenever `set_frame_rate`/`set_color_scheme` change them (monitor refresh,
+  Energy Saver, scheme) and to every view it creates or adopts (`WindowEngine::adopt_view`);
+  only the driver also sets the engine-wide values (DevTools, the profile's own scheme). Screen
+  info (scale) was already per view (`ViewGeometry::scale`, `resize` on adoption).
+- **(c) What moves with a tab.** Queued page dialogs (alert, confirm, prompt, beforeunload,
+  HTTP logins, certificate errors, client certificates) and open file choosers move to the
+  target and show there once the tab is shown (the source's sheet closes); login retry counts
+  too. The window's screen picks and clipboard-read questions for the view move; the
+  permission requests themselves are the process's (`SitePermissions`), so the prompt
+  re-opens in the target. The autofill Save/verify prompt and a pending submit move; an open
+  fill popup closes (it hangs off a field), the vault's login prompt for it closes. Page
+  clipboard reads in flight go to the target's reader (answered by view, so they still
+  arrive when the source closes). A private tab's site icon (never on disk) is copied into the
+  target's cache (`Favicons::share_site`; same GPU device, no upload).
+- **(d) Search across windows.** Every window publishes its tabs to the process
+  (`ViewOwners::publish_tabs`, on every tab change; dropped when the window closes). Search
+  Everything and the address field's Open Tabs list the other windows' tabs of the same kind
+  (private with private) with the detail "In Another Window"; the shared index is told right
+  before each question, so each window's list is its own. Choosing one pushes
+  `WindowRequest::ShowTab`; the loop finds the owning window, which selects the tab (switching
+  private/normal group if needed) and raises itself. The palette has no tab list; the tab
+  overview's search stays per window (as Safari's).
+- **(e) Settings merged by key.** A window publishes its copy with the settings its edits
+  started from (`config_base`); the hub applies only the keys it changed onto the process's
+  settings (`config_hub::merge_edits`: a three-way merge over the TOML tree, removed keys
+  included; lists are values; an invalid result falls back to the window's copy). A window
+  with unsaved edits that sees another window's change rebases its edits onto it instead of
+  being overwritten. If a merge brought in another window's keys, the publishing window applies
+  the result through the reload path. Same key edited in both: the later save wins.
+- **(f) Placement, focus, raise.** A new window cascades from its source
+  (`tabs.new_window_offset`), kept on the source's monitor (X11; on Wayland the compositor
+  places it). A window the user opened takes the focus: `focus_window` (X11) and, on Wayland,
+  an xdg-activation token the focused source asks for (`request_activation_token`; the token
+  arrives as `ActivationTokenDone` and the new window raises itself with it). A launch's own
+  token goes into the new window's attributes (`with_activation_token`). Launches go to the
+  window used last (`ViewOwners::services_window`): their links open there and it is raised
+  with the launcher's token; a `--new-window` launch (the desktop's New Window action) is now a
+  window request to the running process instead of a window process of its own
+  (`--private-window` still spawns one until step 6).
+- **(g) `window.toml` per window.** Each window has a place (`ViewOwners::take_slot`, lowest
+  free, released on close) and saves its geometry to `window.toml` (place 0) or
+  `window-N.toml` (place N-1; `WindowState::path_of_slot`). The first window restores
+  `window.toml`; new windows cascade (panels from the account's `window.toml`). A window saves
+  when it closes. If the first window closes before another, `window.toml` keeps the closed
+  window's geometry (the next start opens there).
+- **(h) Opening animation.** The new window starts with the moved page picture where the page
+  was on the screen (X11: from the source's inner position and page rect and the new window's
+  requested position; Wayland: from `motion.scale_transition_from` of its page area) and
+  springs it into its page area (`motion.window_grow`, 0.26 s, critically damped: lands in
+  about 0.22 s) while the bars fade in under a ground-coloured cover
+  (`motion.window_grow_chrome`, 0.2 s). The page layers move into the planes above the kit
+  for the animation (`windows::GrowIn`, `Browser::grow_frame`); the clock starts at the first
+  drawn frame, so that frame shows the picture exactly where it was. Off under Reduce Motion.
+  The source removes the tab in the same loop iteration (its tab strip's own layout spring).
+  Fix found by the captures: a new window used to start a desktop-theme watcher of its own,
+  so its first frame had the light scheme for one frame; the process now has one watcher
+  (`Process::desktop_theme`) and a new window knows the scheme at once.
+- **(i)** Default on, settings row, German string, CHANGELOG (above).
+- **(j)** Nothing removed.
+- Also: every window runs the tab lifecycle planner on its own tabs against the process's
+  memory use (before only the driver's tabs were frozen/unloaded; each window process used to
+  plan its own, so this keeps that behaviour until one planner in step 6).
+
+### Measurements (release, throwaway dirs, `AXION_NO_FOCUS=1`, mute-audio, local pages)
+
+"Open Tab in New Window" until the new window's first frame (`adopt.first_frame_after_reveal`,
+ms since the click), a local video page moving (two tabs), switch on by default:
+
+| | runs | median |
+|---|---|---:|
+| Wayland NVIDIA (GPU frames) | 77.5, 83.0, 79.5, 78.4, 77.3 | **78.4** |
+| Wayland Radeon (`AXION_GPU=low`, 3 runs) | 80.9, 79.0, 80.7 | **80.7** |
+| X11 NVIDIA | 116.7, 111.7, 105.9, 94.7, 91.6 | **105.9** |
+
+Wayland is under 100 ms with ~20 ms margin. X11 is over the line (step 3: 101): the X11
+swapchain configure alone took 31-53 ms in these runs (load average ~1-2); the profile of these
+runs held 14 restored tabs. Window built (UI, chrome, kit host) at 57-62 ms on Wayland.
+
+Two windows animating at once (X11 NVIDIA, 60 Hz, perf log per window, a page animation at
+60 fps in window 0, the moved video plus Settings opening in window 1):
+
+| | window 0 fps | window 0 acquire avg/max | window 1 fps | window 1 acquire avg/max | worst redraw gap | CPU main / Chromium |
+|---|---:|---:|---:|---:|---:|---:|
+| without working pacing (first version: due from the frame's start) | 59 | 14.5 / 17.0 ms | 42-52 | 0.01 / 0.02 ms | 35-46 ms (window 1) | 8-22 % / 12-19 % |
+| with the pacing (due from the acquire) | 58-60 | 0.01-2.3 / 2.0 ms | 59-60 | 0.7-1.6 / 2.4 ms | 18-26 ms | 13-24 % / 14-17 % |
+
+(Window 0 alone before the second window opened: acquire 15.8 ms per frame, as always with one
+window: Fifo's wait.) Wayland pacing was not measured with the perf log: minimized test windows
+get no frame callbacks there; its path is unchanged (frame callbacks).
+
+Memory (PSS of the whole process tree, X11, 12 s after start): one window with a video page
+**720 MB** in 14 processes; three windows (video, two animation pages) **873 MB** in 17
+processes, about +75 MB per window with its page's renderer (the old path: ~600 MB per window).
+
+Shutdown: Quit with three windows open: windows hidden at 0 ms, loop ended at 82 ms, Chromium
+down at 166 ms after the close request (limit 450). Single windows: 54-145 ms.
+
+### Test evidence (switch on by default, X11 NVIDIA unless noted)
+
+- **Video moved while playing**: the page reported `t=0.4 ... 4.4, 5.4, 6.4 ... 38.4` every
+  second across the move at 5 s, always `loads=1`, never paused (no reload, continuous).
+- **Opening animation as a frame sequence** (`AXION_INPROC_CAPTURE` at 0 ms +
+  `AXION_CAPTURE_FRAMES=16`, read back image by image): frame 0 shows the video picture at the
+  source page's screen place (242,72) on the dark ground, no bars; over the next ~6 frames
+  (15 ms apart) the sidebar and toolbar fade in (toolbar pixel 31 -> 33 -> 36 -> 39 of the dark
+  theme) while the picture slides ~30 px into its page area (271,60) and stops; no blank frame,
+  no jump, nothing pops in late; the video keeps advancing (03.967 -> 04.067 -> ... 04.267). The
+  first capture round showed a one-frame light flash (the light scheme on the first frame):
+  fixed (shared desktop-theme watcher), the second round is dark from frame 0.
+- **Pending dialog moves**: a page calling `confirm()` 300 ms after load in window 0, moved at
+  3 s: the capture of the new window shows the "127.0.0.1:18750 meldet / Keep this page?" sheet
+  over the page, the new window's sidebar lists only the moved tab.
+- **Search Everything across windows** (fresh profile): window 0 asked "loads"; its open-tabs
+  list held `("t=4.9 loads=1", "In einem anderen Fenster", view 1)`; picking row 0 logged
+  `showing a tab chosen in another window view=ViewId(1) window=1`.
+- **Launch routing**: with the switch on, two `axion --new-window URL` launches opened windows
+  1 and 2 in the process (86 / 79 ms, "a window was asked for: the running Axion opens it in
+  its process"); a third plain `axion URL` launch opened in window 2, the window used last
+  (`AXION_INPROC_FRONT=1` stands in for the focus test windows never get). The raise itself is
+  skipped under `AXION_NO_FOCUS` (as before), so it was not observed.
+- **Closing orders**: second window first then the first (the process quits with the last);
+  first window first (`the process's work moves to another window from=0 to=1`, the second
+  went on, video advancing); Quit with three windows (all three hide at once, `closing a
+  window` for 1 and 2, the driver quits once).
+- **Settings edited at once in both windows** (fresh profile): window 0 flipped
+  `tabs.open_links_in_background`, window 1 flipped `address.suggest_history` 32 ms later
+  (both unsaved at the same time); both windows logged the other's change and `config.toml`
+  holds both (`open_links_in_background = false`, `suggest_history = false`).
+- **kill -9** with two windows (a tab moved into the second) after the session debounce:
+  no Chromium helper left; the next start restored the first window's 2 tabs, the second
+  window's tab is lost (as in step 3: the session is the driver's until step 6).
+- **Switch off**: Open Tab in New Window spawned the window process and handed the tab off
+  (`tab hand-off: a new window was started for the tab`).
+- Tests: `cargo test -p axion-app -p axion-kit -- --test-threads 1`: axion-app 1035 passed
+  (3 ignored; new: dialogs move, open tabs of other windows, window places, settings merge x2,
+  pacing, opening animation), axion-kit 139 + integration; axion-config 106 (window state
+  files per place); axion-i18n catalog. `cargo fmt`, `cargo clippy --workspace --all-targets
+  -D warnings` clean.
+
+### Risks and what steps 6-7 still need
+
+- One process for all windows of an account: a panic or a GPU device loss takes every window
+  down (renderer crashes stay per tab).
+- **Session** still holds the driver's tabs only: a crash or kill loses the other windows'
+  tabs (a normal quit too, unless their tabs are in the driver window). Step 6: one session with
+  a window list (each window's tabs, groups, geometry from its `window-N.toml` place), restored
+  as several windows.
+- **Memory budget**: every window plans its own tabs against the process's total memory use
+  (two windows over budget both unload); step 6: one planner over all windows.
+- **X11 new-window time** is ~95-115 ms (swapchain configure 30-50 ms on NVIDIA X11): sharing
+  fonts/glass pipelines between windows (~15-20 ms) and building the kit host lazily would
+  bring it under 100 ms.
+- An outside `--private-window` launch and the fullscreen link window still spawn window
+  processes; MPRIS follows the driver; the Wayland raise of a user-opened
+  window relies on the compositor honouring the source's token (not observable in the test
+  setup).
+- Grow animation on Wayland starts from a scaled rect (no window positions there); the
+  picture of a background tab (not the shown one) uses the source's page rect as its origin.
+- The tab overview's search stays per window; the palette lists no tabs.
+- Step 7 removes the old path: `window-profiles/`, `spawn_window` for windows, `cookie_sync.rs`
+  and `browser/window_sync.rs`, the hand-off record path (`handoff.rs`, `browser/handoff.rs`,
+  `--adopt-tab`, `tabs.drag_handoff*`/`new_window_*` keys into the removed-keys list), and
+  `window.in_process` itself (into the removed keys) once the fallback release is out;
+  `tools/multiwindow-check` becomes an in-process check.
 
 ## Implemented now
 

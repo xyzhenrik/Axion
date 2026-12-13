@@ -1,6 +1,6 @@
-//! Several windows in one account process (step 3 of "one process per account",
-//! docs/macos/multi-window-plan.md), behind `window.in_process` (off by default: windows are
-//! processes of their own then, as before).
+//! Several windows in one account process (steps 3-5 of "one process per account",
+//! docs/macos/multi-window-plan.md), `window.in_process` (on by default; off: windows are
+//! processes of their own, as before, kept as the fallback for one release).
 //!
 //! The `App` loop (`main.rs`) holds every window of the process. A window asks for a new one
 //! with a [`WindowRequest`] (it cannot make native windows itself: only the loop can), and the
@@ -15,6 +15,13 @@
 //! process's one device, so the new window's compositor draws the last frame at once (no copy;
 //! dmabuf-imported and uploaded frames alike), stretched until Chromium sends one at the new
 //! size.
+//!
+//! The new window opens with the moved page picture growing from where the page was into its
+//! page area while its bars fade in ([`GrowIn`]); what the page waits on (dialogs, file
+//! choosers, permission questions, clipboard reads) moves along. Every window publishes its
+//! tabs for the others' searches ([`WindowRequest::ShowTab`] brings a chosen one to the
+//! front), saves its own `window.toml` (its place, `window_slot`), and launches go to the
+//! window used last.
 //!
 //! Closing a window closes its views; the process quits with its last window. When the driver
 //! (the window that runs the process's work and drains the engine) closes, the next window
