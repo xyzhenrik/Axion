@@ -225,18 +225,6 @@ pub struct General {
     /// extensions, the network chip) open a context menu. Off: only tabs, bookmarks and the page
     /// keep theirs.
     pub context_menus: bool,
-    /// The windows of an account share their logins: every further window (a process with a
-    /// Chromium profile of its own) starts with the first window's cookies, and a cookie set or
-    /// removed in one window (a login, a logout) reaches the others within
-    /// `window_cookie_sync_ms`. Off: a further window starts without any login and keeps its
-    /// own until it closes.
-    pub window_cookie_sync: bool,
-    /// How often (milliseconds) the windows of an account compare their cookies while more
-    /// than one is open (nothing is compared with a single window).
-    pub window_cookie_sync_ms: u32,
-    /// How long (milliseconds) a further window holds the loading of the pages it opens with
-    /// until it has the first window's cookies, so they load logged in (0: load at once).
-    pub window_cookie_wait_ms: u32,
 }
 
 /// Which language the interface is shown in. The values are the language tags of
@@ -340,9 +328,6 @@ impl Default for General {
             launch_empty_new_window: true,
             list_sheets: true,
             context_menus: true,
-            window_cookie_sync: true,
-            window_cookie_sync_ms: 1000,
-            window_cookie_wait_ms: 3000,
         }
     }
 }
@@ -2077,13 +2062,7 @@ pub struct WindowBehavior {
     pub light_zoom_glyph: Color,
     /// An extra shade multiplied into the three glyph colours (white: none); its alpha is kept.
     pub light_glyph: Color,
-    /// New windows (Open Tab in New Window, New Window, a launch that asks for a window) open
-    /// in this process instead of starting a process of their own: the tab moves with its page
-    /// (no reload, video and form state kept) and the window shows within a frame or two. On
-    /// by default; off is the old way (a process per window, the tab reloads there), kept as a
-    /// fallback for one release. Takes effect for windows opened after the change.
-    pub in_process: bool,
-    /// With windows in one process: reopening the last session reopens every window of it,
+    /// Reopening the last session reopens every window of it,
     /// each with its tabs, tab groups and place. Off: the other windows' tabs and groups come
     /// back in the first window.
     pub restore_windows: bool,
@@ -2132,7 +2111,6 @@ impl Default for WindowBehavior {
             light_minimize_glyph: Color::rgb(0x7F5E17),
             light_zoom_glyph: Color::rgb(0x146420),
             light_glyph: Color::rgb(0xFFFFFF),
-            in_process: true,
             restore_windows: true,
         }
     }
@@ -2877,39 +2855,9 @@ pub struct Tabs {
     /// the pointer leaves the bar, so the next close button stays under the pointer.
     #[serde(alias = "keep_widths_while_closing")]
     pub keep_width_while_closing: bool,
-    /// "Open Tab in New Window" moves the tab with its state (address, title, back/forward
-    /// history, scroll position, zoom, pinned, muted): the new window adopts it and the source
-    /// tab goes only after the new window acknowledged. Off: the new window just opens the
-    /// address. Not for private tabs unless `drag_handoff_private`.
-    pub drag_handoff: bool,
-    /// The hand-off carries the back/forward list (replayed in the receiving tab: the pages load
-    /// once more, in the background, until the tab stands on the current one).
-    pub drag_handoff_history: bool,
-    /// At most this many history entries travel (the ones around the current page).
-    pub drag_handoff_history_max: u32,
-    /// The hand-off carries the cookies of the sites the tab visited (logins survive the move
-    /// to a window with its own Chromium profile).
-    pub drag_handoff_cookies: bool,
-    /// At most this many cookies travel with a tab.
-    pub drag_handoff_cookies_max: u32,
-    /// A private tab may move into a new private window ("Open Tab in New Window"). The record, with the tab's cookies, is a file in the profile (owner only) that
-    /// is removed as soon as the move is answered.
-    pub drag_handoff_private: bool,
-    /// A new window started for a tab has this long (ms) to adopt it.
-    pub drag_handoff_new_window_ack_ms: u32,
-    /// "Open Tab in New Window" waits this long (ms) for the tab's
-    /// back/forward list, scroll position and cookies: the new window starts at once and
-    /// takes the tab when this has passed or everything arrived, whichever is first.
-    pub new_window_state_wait_ms: u32,
     /// "Open Tab in New Window" opens the window this far (logical px) right and
     /// down from this one (where the desktop lets a window be placed).
     pub new_window_offset: f32,
-    /// A new window made for a tab stays unseen until the tab's first picture is there; it
-    /// shows anyway after this long (ms), and the source window closes the tab at that moment.
-    pub new_window_reveal_timeout_ms: u32,
-    /// ... and not before this long (ms) after the window took the tab, so the window's own
-    /// toolbar and bars have laid out (no half-built first frame).
-    pub new_window_reveal_settle_ms: u32,
     /// How opaque the drag image of a downloaded file is (0 invisible .. 1 solid).
     pub drag_out_image_opacity: f32,
     /// Pages draw at most this many frames per second; 0 follows the display's refresh rate.
@@ -3046,17 +2994,7 @@ impl Default for Tabs {
             check_interval_seconds: 5.0,
             drag_threshold: 6.0,
             keep_width_while_closing: false,
-            drag_handoff: true,
-            drag_handoff_history: true,
-            drag_handoff_history_max: 25,
-            drag_handoff_cookies: true,
-            drag_handoff_cookies_max: 2000,
-            drag_handoff_private: true,
-            drag_handoff_new_window_ack_ms: 30_000,
-            new_window_state_wait_ms: 600,
             new_window_offset: 30.0,
-            new_window_reveal_timeout_ms: 5000,
-            new_window_reveal_settle_ms: 250,
             drag_out_image_opacity: 0.9,
             max_frame_rate: 0,
             max_frame_rate_cap: 120,

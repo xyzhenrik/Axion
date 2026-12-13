@@ -1593,7 +1593,6 @@
 "Always" = "Immer"
 "Energy Saver" = "Energiesparmodus"
 "On Battery" = "Im Akkubetrieb"
-"Open windows in the same process (faster)" = "Fenster im selben Prozess öffnen (schneller)"
 
 # crates/axion-app/src/settings/schema.rs
 "How pages reach the window: auto, gpu or software. gpu can crash AMD graphics drivers." = "Wie Seiten ins Fenster gelangen: auto, gpu oder software. gpu kann AMD-Grafiktreiber abstürzen lassen."

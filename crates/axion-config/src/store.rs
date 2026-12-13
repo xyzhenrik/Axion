@@ -159,6 +159,22 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("tabs", "merge_ready_wait_ms"),
     ("tabs", "drag_out_image"),
     ("tabs", "drag_out_image_width"),
+    // Every window of an account is in its one process (multi-window plan step 7): no window
+    // processes, no tab hand-off records, no cookie sync between windows.
+    ("window", "in_process"),
+    ("general", "window_cookie_sync"),
+    ("general", "window_cookie_sync_ms"),
+    ("general", "window_cookie_wait_ms"),
+    ("tabs", "drag_handoff"),
+    ("tabs", "drag_handoff_history"),
+    ("tabs", "drag_handoff_history_max"),
+    ("tabs", "drag_handoff_cookies"),
+    ("tabs", "drag_handoff_cookies_max"),
+    ("tabs", "drag_handoff_private"),
+    ("tabs", "drag_handoff_new_window_ack_ms"),
+    ("tabs", "new_window_state_wait_ms"),
+    ("tabs", "new_window_reveal_timeout_ms"),
+    ("tabs", "new_window_reveal_settle_ms"),
 ];
 
 /// Whole tables that no longer exist (dotted paths for nested ones): Axion shows no
@@ -625,6 +641,29 @@ mod tests {
         save_config(&paths, &config).unwrap();
         let text = std::fs::read_to_string(&paths.config).unwrap();
         assert!(!text.contains("tear") && !text.contains("merge_hover"), "{text}");
+        std::fs::remove_dir_all(&paths.dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_with_the_removed_window_process_keys_still_loads() {
+        let paths = ConfigPaths::in_dir(temp_dir("window-process"));
+        std::fs::create_dir_all(&paths.dir).unwrap();
+        std::fs::write(
+            &paths.config,
+            "[general]\nwindow_cookie_sync = false\nwindow_cookie_wait_ms = 10\n\
+             [window]\nin_process = false\nrestore_windows = false\n\
+             [tabs]\ndrag_handoff = false\nnew_window_reveal_settle_ms = 5\nnew_window_offset = 12.0\n",
+        )
+        .unwrap();
+        let config = load_config(&paths).unwrap();
+        assert!(!config.window.restore_windows, "the other keys still count");
+        assert_eq!(config.tabs.new_window_offset, 12.0);
+        save_config(&paths, &config).unwrap();
+        let text = std::fs::read_to_string(&paths.config).unwrap();
+        assert!(
+            !text.contains("in_process") && !text.contains("handoff") && !text.contains("cookie_sync"),
+            "{text}"
+        );
         std::fs::remove_dir_all(&paths.dir).unwrap();
     }
 
