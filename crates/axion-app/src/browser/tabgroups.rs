@@ -315,7 +315,7 @@ impl Browser {
 
     /// Whether the site of `url` is muted by "Mute Site".
     pub(super) fn site_is_muted(&self, url: &str) -> bool {
-        axion_store::site_host(url).is_some_and(|h| self.muted_sites.contains(&h))
+        axion_store::site_host(url).is_some_and(|h| self.muted_sites.borrow().contains(&h))
     }
 
     /// "Mute Site" / "Unmute Site": every tab of the site, and (if remembered) the site.
@@ -323,11 +323,11 @@ impl Browser {
         let Some(host) = axion_store::site_host(url) else { return };
         if self.config.tabs.remember_site_mute {
             if muted {
-                self.muted_sites.insert(host.clone());
+                self.muted_sites.borrow_mut().insert(host.clone());
             } else {
-                self.muted_sites.remove(&host);
+                self.muted_sites.borrow_mut().remove(&host);
             }
-            if let Some(store) = &self.store
+            if let Some(store) = self.store.as_ref()
                 && let Err(e) = store.set_site_setting(&host, MUTED_KEY, muted.then_some("1"))
             {
                 tracing::warn!("saving a muted site failed: {e}");
@@ -584,7 +584,7 @@ mod tests {
         tabs.group_mut(work).unwrap().collapsed = true;
         let (saved_tabs, active) = Browser::session_tabs(&tabs);
         let saved_groups = Browser::session_groups(&tabs);
-        let mut store = axion_store::Store::in_memory().unwrap();
+        let store = axion_store::Store::in_memory().unwrap();
         store.save_session_state(&saved_tabs, active, &saved_groups, &[]).unwrap();
         let (read_tabs, read_active) = store.session().unwrap();
         let mut read_groups = store.session_groups().unwrap();

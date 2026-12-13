@@ -104,7 +104,7 @@ impl Browser {
         self.start_ui.wallpaper_fade(if reduce { 0 } else { self.config.home.background_fade_ms });
 
         // The note.
-        if !private && let Some(store) = &self.store {
+        if !private && let Some(store) = self.store.as_ref() {
             let w = &mut self.start_ui.widgets;
             if !w.loaded {
                 w.loaded = true;
@@ -170,7 +170,7 @@ impl Browser {
     pub(super) fn flush_start_note(&mut self) {
         let w = &mut self.start_ui.widgets;
         if w.dirty_since.take().is_some()
-            && let Some(store) = &self.store
+            && let Some(store) = self.store.as_ref()
             && let Err(e) = store.set_note(NOTE_ID, &w.note.title, &w.note.body(), unix_now())
         {
             tracing::warn!("saving the note failed: {e}");

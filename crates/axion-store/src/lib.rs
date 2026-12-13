@@ -949,8 +949,8 @@ impl Store {
     }
 
     /// Makes `ids` the manual order of their items (the first gets the lowest `sort`).
-    pub fn set_playlist_order(&mut self, ids: &[i64]) -> Result<()> {
-        let tx = self.conn.transaction()?;
+    pub fn set_playlist_order(&self, ids: &[i64]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
         for (n, id) in ids.iter().enumerate() {
             tx.execute("UPDATE playlist SET sort = ?2 WHERE id = ?1", params![id, n as i64])?;
         }
@@ -996,7 +996,7 @@ impl Store {
     }
 
     /// Swaps an item's place with its neighbour in `list` (`up`: towards the top).
-    pub fn move_playlist_item(&mut self, id: i64, up: bool) -> Result<()> {
+    pub fn move_playlist_item(&self, id: i64, up: bool) -> Result<()> {
         let items = self.playlist_items(&self.playlist_item(id)?.map(|i| i.list).unwrap_or_default())?;
         let Some(at) = items.iter().position(|i| i.id == id) else { return Ok(()) };
         let other = if up { at.checked_sub(1) } else { Some(at + 1).filter(|&n| n < items.len()) };
@@ -1004,7 +1004,7 @@ impl Store {
         // Renumber the whole list, so equal `sort` values never leave a swap without effect.
         let mut order: Vec<i64> = items.iter().map(|i| i.id).collect();
         order.swap(at, other);
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.unchecked_transaction()?;
         for (n, id) in order.iter().enumerate() {
             tx.execute("UPDATE playlist SET sort = ?2 WHERE id = ?1", params![id, n as i64])?;
         }
@@ -1097,8 +1097,8 @@ impl Store {
     // ---- session ----
 
     /// Replaces the saved session with these tabs; `active` is an index into them.
-    pub fn save_session(&mut self, tabs: &[SessionTab], active: usize) -> Result<()> {
-        let tx = self.conn.transaction()?;
+    pub fn save_session(&self, tabs: &[SessionTab], active: usize) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
         Self::write_session_tabs(&tx, tabs, active)?;
         tx.commit()?;
         Ok(())
@@ -1141,13 +1141,13 @@ impl Store {
     /// Replaces the whole saved session (tabs, groups and the given `meta` entries) in ONE
     /// transaction: a crash never leaves tabs that name groups which were not written.
     pub fn save_session_state(
-        &mut self,
+        &self,
         tabs: &[SessionTab],
         active: usize,
         groups: &[SessionGroup],
         meta: &[(&str, Option<&str>)],
     ) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.unchecked_transaction()?;
         Self::write_session_groups(&tx, groups)?;
         Self::write_session_tabs(&tx, tabs, active)?;
         for (key, value) in meta {
@@ -1210,8 +1210,8 @@ impl Store {
     /// Copies the saved session's raw rows into `session_tabs_backup` / `session_groups_backup`
     /// (an older copy is replaced, but only by rows that exist: an empty session never wipes a
     /// backup). Returns how many tab rows were copied. Needs the database writable.
-    pub fn backup_session_rows(&mut self) -> Result<usize> {
-        let tx = self.conn.transaction()?;
+    pub fn backup_session_rows(&self) -> Result<usize> {
+        let tx = self.conn.unchecked_transaction()?;
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS session_tabs_backup AS SELECT * FROM session_tabs WHERE 0;
              CREATE TABLE IF NOT EXISTS session_groups_backup AS SELECT * FROM session_groups WHERE 0;",
@@ -1228,8 +1228,8 @@ impl Store {
     }
 
     /// Replaces the saved tab groups.
-    pub fn save_session_groups(&mut self, groups: &[SessionGroup]) -> Result<()> {
-        let tx = self.conn.transaction()?;
+    pub fn save_session_groups(&self, groups: &[SessionGroup]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
         Self::write_session_groups(&tx, groups)?;
         tx.commit()?;
         Ok(())
@@ -1921,7 +1921,7 @@ mod tests {
 
     #[test]
     fn session_round_trip() {
-        let mut s = store();
+        let s = store();
         assert_eq!(s.session().unwrap(), (vec![], 0));
         let tab = |url: &str, title: &str| SessionTab {
             url: url.into(),
@@ -1940,7 +1940,7 @@ mod tests {
 
     #[test]
     fn session_groups_round_trip() {
-        let mut s = store();
+        let s = store();
         assert!(s.session_groups().unwrap().is_empty());
         let groups = vec![
             SessionGroup {
@@ -2010,7 +2010,7 @@ mod tests {
             tab("https://b.example/", Some(1), true),
         ];
         {
-            let mut s = Store::open(&path).unwrap();
+            let s = Store::open(&path).unwrap();
             s.save_session_state(&tabs, 2, &groups, &[("folded", Some("1")), ("other", None)]).unwrap();
         }
         let s = Store::open(&path).unwrap();
@@ -2065,7 +2065,7 @@ mod tests {
     /// copies what exists but never replaces a backup with nothing.
     #[test]
     fn an_empty_session_reads_fine_and_the_backup_keeps_the_last_real_rows() {
-        let mut s = store();
+        let s = store();
         assert!(s.read_session_state(&["folded"]).unwrap().is_empty());
         assert_eq!(s.backup_session_rows().unwrap(), 0);
         let tabs = vec![tab("https://a.example/", None, true)];
@@ -2084,7 +2084,7 @@ mod tests {
     /// later save with no groups clears them.
     #[test]
     fn groups_without_tabs_are_kept() {
-        let mut s = store();
+        let s = store();
         let groups = vec![group(1, "A", "blue", false, 0, ""), group(2, "B", "red", true, 1, "star")];
         s.save_session_state(&[], 0, &groups, &[]).unwrap();
         assert!(s.session().unwrap().0.is_empty());
@@ -2096,7 +2096,7 @@ mod tests {
     /// The combined save is atomic: a failing write rolls back groups and tabs together.
     #[test]
     fn a_failed_session_save_changes_nothing() {
-        let mut s = store();
+        let s = store();
         let groups = vec![group(1, "A", "blue", false, 0, "")];
         let tabs = vec![tab("https://old/", Some(1), true)];
         s.save_session_state(&tabs, 0, &groups, &[]).unwrap();
@@ -2150,7 +2150,7 @@ mod tests {
                 (4, 'Uni', 'purple', 0, 0), (2, 'Work', 'green', 1, 1);",
         )
         .unwrap();
-        let mut s = Store::init(conn).unwrap();
+        let s = Store::init(conn).unwrap();
         let groups = s.session_groups().unwrap();
         let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
         assert_eq!(names, ["Uni", "Work"]);
@@ -2571,7 +2571,7 @@ mod tests {
         let path = dir.join("axion.sqlite");
         let (a, b);
         {
-            let mut s = Store::open(&path).unwrap();
+            let s = Store::open(&path).unwrap();
             a = s.add_playlist_item(&new_item("https://a/", Some("https://a/1.mp4")), 1).unwrap().0;
             b = s.add_playlist_item(&new_item("https://b/", Some("https://b/2.mp4")), 2).unwrap().0;
             assert_eq!(s.playlist_item(a).unwrap().unwrap().played_at, 0);
@@ -2595,7 +2595,7 @@ mod tests {
 
     #[test]
     fn playlist_progress_download_and_order() {
-        let mut s = store();
+        let s = store();
         let (a, _) = s.add_playlist_item(&new_item("https://a/", Some("https://a/1.mp4")), 1).unwrap();
         let (b, _) = s.add_playlist_item(&new_item("https://b/", Some("https://b/2.mp4")), 2).unwrap();
         s.set_playlist_progress(a, 42.5, true).unwrap();

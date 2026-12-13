@@ -222,7 +222,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("axion.sqlite");
         {
-            let mut s = Store::open(&path).unwrap();
+            let s = Store::open(&path).unwrap();
             let tab = SessionTab {
                 url: "https://a.example/".into(),
                 title: "A".into(),

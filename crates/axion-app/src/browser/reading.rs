@@ -409,7 +409,7 @@ impl Browser {
 
     /// Whether the site (a host) opens Reader view by itself.
     fn reader_auto_for(&self, site: &str) -> bool {
-        let Some(store) = &self.store else { return false };
+        let Some(store) = self.store.as_ref() else { return false };
         store
             .site_settings(READER_AUTO_KEY)
             .map(|rows| rows.iter().any(|(host, v)| host == site && v == "1"))
@@ -509,7 +509,7 @@ impl Browser {
             ReaderAction::Font(font) => look.font = font,
             ReaderAction::Theme(theme) => look.theme = theme,
             ReaderAction::AutoSite(on) => {
-                if let (Some(store), Some(site)) = (&self.store, &site)
+                if let (Some(store), Some(site)) = (self.store.as_ref(), &site)
                     && let Err(e) = store.set_site_setting(site, READER_AUTO_KEY, on.then_some("1"))
                 {
                     tracing::warn!("remembering Reader for the site failed: {e}");
@@ -523,7 +523,7 @@ impl Browser {
             tools.look = Some(look);
         }
         // Remembered for the site, else for every site (the settings).
-        match (per_site, &self.store, &site) {
+        match (per_site, self.store.as_ref(), &site) {
             (true, Some(store), Some(site)) => {
                 if let Err(e) = store.set_site_setting(site, READER_KEY, Some(&look.encode())) {
                     tracing::warn!("remembering the Reader look failed: {e}");
@@ -751,7 +751,7 @@ impl Browser {
             TranslateAction::AlwaysThisSite(on) => {
                 let site = self.tabs.active().and_then(|t| site_of(&t.url));
                 let pair = self.translate_pair(view);
-                if let (Some(store), Some(site), Some((from, to))) = (&self.store, site, pair) {
+                if let (Some(store), Some(site), Some((from, to))) = (self.store.as_ref(), site, pair) {
                     let value = format!("{from}>{to}");
                     if let Err(e) =
                         store.set_site_setting(&site, TRANSLATE_AUTO_KEY, on.then_some(value.as_str()))

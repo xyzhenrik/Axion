@@ -57,7 +57,7 @@ use axion_tabs::MemoryMonitor;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
-use super::shared::{Shared, ViewOwners};
+use super::shared::{Handle, Shared, StoreHandle, ViewOwners};
 use super::window_engine::WindowEngine;
 use super::{
     DEFAULT_WINDOW_SIZE, Forwarded, Options, bridge_secret, default_browser, focus_allowed, frame,
@@ -100,6 +100,12 @@ pub(crate) struct Process {
     pub(super) engine: Shared<CefEngine>,
     /// Which window owns each view.
     pub(super) views: Rc<ViewOwners>,
+    pub(super) store: StoreHandle,
+    pub(super) list_worker: Option<Handle<crate::list_worker::ListWorker>>,
+    pub(super) suggest_worker: Option<Handle<crate::suggest_worker::SuggestWorker>>,
+    pub(super) muted_sites: Shared<std::collections::HashSet<String>>,
+    pub(super) shields: Handle<ShieldsState>,
+    pub(super) safe: Arc<axion_safebrowsing::SafeBrowsing>,
 }
 
 /// What a process start hands to its first window once (`Browser::open` takes it apart):
@@ -128,12 +134,6 @@ pub(super) struct Startup {
     /// The account's profile directory.
     pub(super) profile: PathBuf,
     pub(super) window_profile: Option<PathBuf>,
-    pub(super) store: Option<axion_store::Store>,
-    pub(super) list_worker: Option<crate::list_worker::ListWorker>,
-    pub(super) suggest_worker: Option<crate::suggest_worker::SuggestWorker>,
-    pub(super) muted_sites: std::collections::HashSet<String>,
-    pub(super) shields: ShieldsState,
-    pub(super) safe: Arc<axion_safebrowsing::SafeBrowsing>,
     pub(super) downloads: Downloads,
     pub(super) extensions: Extensions,
     pub(super) https_state: crate::interstitial::HttpsState,
@@ -575,7 +575,16 @@ impl Process {
         let sync = crate::sync::SyncRunner::new(&profile, store_path.clone());
         let importer = Importer::new(store_path, Some(profile.join("favicons")));
         let default_browser = default_browser::DefaultBrowser::new();
-        let process = Self { engine: Shared::new("engine", engine), views: Rc::default() };
+        let process = Self {
+            engine: Shared::new("engine", engine),
+            views: Rc::default(),
+            store: StoreHandle::new(store),
+            list_worker: list_worker.map(Handle::new),
+            suggest_worker: suggest_worker.map(Handle::new),
+            muted_sites: Shared::new("muted_sites", muted_sites),
+            shields: Handle::new(shields),
+            safe,
+        };
         let startup = Startup {
             accounts_file,
             config_file,
@@ -604,12 +613,6 @@ impl Process {
             hardware_status,
             profile,
             window_profile,
-            store,
-            list_worker,
-            suggest_worker,
-            muted_sites,
-            shields,
-            safe,
             downloads,
             extensions,
             https_state,

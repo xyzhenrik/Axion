@@ -33,7 +33,7 @@ impl Browser {
         match decide(&first_run) {
             Launch::Show => {
                 if !first_run.forced
-                    && let Some(store) = &self.store
+                    && let Some(store) = self.store.as_ref()
                     && let Err(e) = store.set_meta(STARTED_META, Some("1"))
                 {
                     tracing::warn!("noting the welcome tour failed: {e}");
@@ -111,7 +111,7 @@ impl Browser {
         self.onboarding.close();
         mark_done(&mut self.config);
         self.config_dirty_since.get_or_insert(Instant::now());
-        if let Some(store) = &self.store
+        if let Some(store) = self.store.as_ref()
             && let Err(e) = store.set_meta(STARTED_META, None)
         {
             tracing::warn!("noting the end of the welcome tour failed: {e}");

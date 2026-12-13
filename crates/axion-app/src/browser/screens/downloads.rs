@@ -694,7 +694,7 @@ impl Browser {
         for info in running {
             self.downloads.update(info, self.store.as_ref(), &self.config, now, false);
         }
-        if let (Some(store), Ok(count)) = (&self.store, count.trim().parse::<i64>()) {
+        if let (Some(store), Ok(count)) = (self.store.as_ref(), count.trim().parse::<i64>()) {
             let names = [
                 "slides.pdf",
                 "song.flac",

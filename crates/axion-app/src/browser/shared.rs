@@ -21,11 +21,9 @@ use std::rc::Rc;
 use axion_engine::ViewId;
 
 /// A shared handle to process state that is only read (or has interior mutability).
-#[allow(dead_code)] // the first handles of this kind come with the next field groups
 pub(crate) struct Handle<T>(Rc<T>);
 
 impl<T> Handle<T> {
-    #[allow(dead_code)]
     pub(crate) fn new(value: T) -> Self {
         Self(Rc::new(value))
     }
@@ -127,6 +125,39 @@ impl<T> Deref for SharedMut<'_, T> {
 impl<T> DerefMut for SharedMut<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
         &mut self.value
+    }
+}
+
+/// The account's database (`Browser::store`): opened by the process start, or once later by
+/// the session read when the start could not open it (`set`). `None` while it is not open
+/// (browsing still works). Every `Store` method takes `&self`.
+#[derive(Clone)]
+pub(crate) struct StoreHandle(Rc<std::cell::OnceCell<axion_store::Store>>);
+
+impl StoreHandle {
+    pub(crate) fn new(store: Option<axion_store::Store>) -> Self {
+        let cell = std::cell::OnceCell::new();
+        if let Some(store) = store {
+            let _ = cell.set(store);
+        }
+        Self(Rc::new(cell))
+    }
+
+    pub(crate) fn as_ref(&self) -> Option<&axion_store::Store> {
+        self.0.get()
+    }
+
+    pub(crate) fn is_none(&self) -> bool {
+        self.0.get().is_none()
+    }
+
+    pub(crate) fn is_some(&self) -> bool {
+        self.0.get().is_some()
+    }
+
+    /// The database opened after the start (kept only while none is open).
+    pub(crate) fn set(&self, store: axion_store::Store) {
+        let _ = self.0.set(store);
     }
 }
 

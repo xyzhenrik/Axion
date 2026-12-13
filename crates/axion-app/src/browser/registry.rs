@@ -387,7 +387,7 @@ impl Browser {
             Verb::OpenInPrivateTab => self.open_in_tab(url, true, false),
             Verb::CopyLink => self.copy_text(url),
             Verb::Delete => {
-                if let Some(store) = &self.store {
+                if let Some(store) = self.store.as_ref() {
                     let result = if list == ListKind::History {
                         store.delete_history_url(url)
                     } else {
@@ -431,7 +431,7 @@ impl Browser {
         if !self.config.general.context_menus {
             return false;
         }
-        let Some(store) = &self.store else { return false };
+        let Some(store) = self.store.as_ref() else { return false };
         let home = &self.config.home;
         let (sites, _) = crate::home::top_sites(
             store,

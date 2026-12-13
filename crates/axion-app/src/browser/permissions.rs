@@ -336,7 +336,7 @@ impl Browser {
         let now = unix_now();
         for remember in self.permissions.model.record(&request, choice) {
             if !remember.private
-                && let Some(store) = &self.store
+                && let Some(store) = self.store.as_ref()
                 && let Err(e) = store.set_site_permission(
                     &remember.origin,
                     remember.kind.key(),
@@ -464,7 +464,7 @@ impl Browser {
             None => self.permissions.model.forget_all().into_iter().map(|(o, k, _)| (o, k)).collect(),
         };
         for (origin, kind) in &forgotten {
-            if let Some(store) = &self.store
+            if let Some(store) = self.store.as_ref()
                 && let Err(e) = store.set_site_permission(origin, kind.key(), None, unix_now())
             {
                 tracing::warn!("forgetting a site permission failed: {e}");

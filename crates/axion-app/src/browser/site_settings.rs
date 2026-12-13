@@ -108,13 +108,13 @@ impl Browser {
     }
 
     fn read_site_rows(&self) -> Vec<SiteRow> {
-        let Some(store) = &self.store else { return Vec::new() };
+        let Some(store) = self.store.as_ref() else { return Vec::new() };
         build_rows(SiteSources {
             content: store
                 .site_settings_prefixed(CONTENT_PREFIX)
                 .inspect_err(|e| tracing::warn!("reading the sites' content settings failed: {e}"))
                 .unwrap_or_default(),
-            muted: self.muted_sites.iter().cloned().collect(),
+            muted: self.muted_sites.borrow().iter().cloned().collect(),
             shields: store.site_settings(SHIELDS_KEY).unwrap_or_default(),
             zoom: store.site_settings(ZOOM_KEY).unwrap_or_default(),
             reader_auto: store
@@ -266,7 +266,7 @@ impl Browser {
             return;
         }
         let choice = allow.map(|a| if a { ContentChoice::Allow } else { ContentChoice::Block });
-        if let Some(store) = &self.store {
+        if let Some(store) = self.store.as_ref() {
             let value = choice.map(crate::settings::choice_value);
             if let Err(e) = store.set_site_setting(host, kind.store_key(), value) {
                 tracing::warn!("saving a site's setting failed: {e}");
@@ -282,7 +282,7 @@ impl Browser {
     }
 
     fn set_site_reader_auto(&mut self, host: &str, on: bool) {
-        if let Some(store) = &self.store
+        if let Some(store) = self.store.as_ref()
             && let Err(e) = store.set_site_setting(host, READER_AUTO_KEY, on.then_some("1"))
         {
             tracing::warn!("saving a site's Reader setting failed: {e}");
@@ -290,7 +290,7 @@ impl Browser {
     }
 
     fn forget_site_translate_auto(&mut self, host: &str) {
-        if let Some(store) = &self.store
+        if let Some(store) = self.store.as_ref()
             && let Err(e) = store.set_site_setting(host, TRANSLATE_AUTO_KEY, None)
         {
             tracing::warn!("forgetting a site's translation choice failed: {e}");
@@ -317,7 +317,7 @@ impl Browser {
         }
         self.set_site_shields(host, None);
         self.forget_site_zoom(host);
-        if let Some(store) = &self.store
+        if let Some(store) = self.store.as_ref()
             && let Err(e) =
                 store.clear_site_settings(host, &[SHIELDS_KEY, ZOOM_KEY, READER_AUTO_KEY, TRANSLATE_AUTO_KEY])
         {

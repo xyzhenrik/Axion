@@ -116,6 +116,13 @@ impl RequestPolicy for Policy {
 
 pub struct ShieldsState {
     shields: Arc<Shields>,
+    /// The blocked-requests counter (a cell: the state is shared by the process's windows,
+    /// which count through `&self`).
+    count: std::cell::Cell<BlockedCount>,
+}
+
+#[derive(Clone, Copy)]
+struct BlockedCount {
     total: u64,
     unsaved: u32,
     /// The stored counter could not be read at the start: `total` counts from zero and the
@@ -148,7 +155,7 @@ impl ShieldsState {
                 }
             }
         }
-        Self { shields, total, unsaved: 0, total_base_unread }
+        Self { shields, count: std::cell::Cell::new(BlockedCount { total, unsaved: 0, total_base_unread }) }
     }
 
     pub fn policy(&self) -> Arc<dyn RequestPolicy> {
@@ -210,41 +217,46 @@ impl ShieldsState {
         }
     }
 
-    pub fn count_blocked(&mut self, store: Option<&Store>) {
-        self.total += 1;
-        self.unsaved += 1;
-        if self.unsaved >= SAVE_EVERY {
+    pub fn count_blocked(&self, store: Option<&Store>) {
+        let mut count = self.count.get();
+        count.total += 1;
+        count.unsaved += 1;
+        self.count.set(count);
+        if count.unsaved >= SAVE_EVERY {
             self.save(store);
         }
     }
 
     pub fn total(&self) -> u64 {
-        self.total
+        self.count.get().total
     }
 
-    pub fn save(&mut self, store: Option<&Store>) {
-        if self.unsaved == 0 {
+    pub fn save(&self, store: Option<&Store>) {
+        let mut count = self.count.get();
+        if count.unsaved == 0 {
             return;
         }
         let Some(store) = store else {
-            self.unsaved = 0;
+            count.unsaved = 0;
+            self.count.set(count);
             return;
         };
-        if self.total_base_unread {
+        if count.total_base_unread {
             match store.meta(TOTAL_KEY) {
                 Ok(v) => {
-                    self.total += v.and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-                    self.total_base_unread = false;
+                    count.total += v.and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+                    count.total_base_unread = false;
                 }
                 // Still unreadable: keep counting, write nothing.
                 Err(_) => return,
             }
         }
-        self.unsaved = 0;
-        if let Err(e) = store.set_meta(TOTAL_KEY, Some(&self.total.to_string())) {
+        count.unsaved = 0;
+        if let Err(e) = store.set_meta(TOTAL_KEY, Some(&count.total.to_string())) {
             tracing::warn!("saving the Shields counter failed: {e}");
-            self.unsaved = 1;
+            count.unsaved = 1;
         }
+        self.count.set(count);
     }
 }
 

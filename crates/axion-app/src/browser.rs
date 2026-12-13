@@ -81,6 +81,7 @@ use crate::window_resize::{Debounce, ResizePacer};
 use crate::zoom::{self, SiteZoom};
 use screens::playlist_page::Msg as PlaylistMsg;
 use screens::popovers::{ExtensionsAction, Kind as PopoverKind};
+use shared::{Handle, Shared, StoreHandle};
 
 mod autofill;
 mod capture;
@@ -394,7 +395,7 @@ pub struct Browser {
     /// The tab overview (`screens::overview`).
     overview: screens::overview::Overview,
     suggestions: SuggestionList,
-    shields: ShieldsState,
+    shields: Handle<ShieldsState>,
     /// Safe Browsing: the lists, their matching and the user's exceptions.
     safe: Arc<axion_safebrowsing::SafeBrowsing>,
     /// The Safe Browsing list update state last given to Settings.
@@ -568,10 +569,10 @@ pub struct Browser {
     /// History and Downloads as sheets (`general.list_sheets`).
     history_sheet: crate::list_sheet::ListSheet,
     /// Reads, searches and deletes History for its sheet off the UI thread (`list_worker`).
-    list_worker: Option<crate::list_worker::ListWorker>,
+    list_worker: Option<Handle<crate::list_worker::ListWorker>>,
     /// Looks up the address bar's suggestions and inline completion off the UI thread
     /// (`suggest_worker`).
-    suggest_worker: Option<crate::suggest_worker::SuggestWorker>,
+    suggest_worker: Option<Handle<crate::suggest_worker::SuggestWorker>>,
     /// The newest suggestion lookup asked for: older answers are dropped.
     suggest_generation: u64,
     /// The text typed at the end of the address field whose inline completion is on its way.
@@ -602,7 +603,7 @@ pub struct Browser {
     /// Optional encrypted sync through a folder.
     sync: crate::sync::SyncRunner,
     /// History and bookmarks; `None` if the database couldn't be opened (browsing still works).
-    store: Option<axion_store::Store>,
+    store: StoreHandle,
     /// Sites' remembered page zoom (see `zoom`).
     site_zoom: SiteZoom,
     last_frame: Instant,
@@ -619,7 +620,7 @@ pub struct Browser {
     /// Page dialogs, certificate errors, HTTPS-first and the page info popover.
     dialogs: dialogs::DialogsUi,
     /// Sites muted by "Mute Site" (hosts).
-    muted_sites: std::collections::HashSet<String>,
+    muted_sites: Shared<std::collections::HashSet<String>>,
     /// What the preference pages hand to the engine (sites' own choices, languages, fonts...).
     site_prefs: site_settings::SitePrefs,
     /// The tab group whose header menu is open.
@@ -872,12 +873,6 @@ impl Browser {
             hardware_status,
             profile,
             window_profile,
-            store,
-            list_worker,
-            suggest_worker,
-            muted_sites,
-            shields,
-            safe,
             downloads,
             extensions,
             https_state,
@@ -917,7 +912,7 @@ impl Browser {
         // above the kit's screens (Start page, sidebar, toolbar) and not hidden under them.
         let ext_popup_card = ExtensionPopupCard::build(&mut ui);
         crate::nwtrace::mark("new.reading");
-        let permissions = permissions::PermissionsUi::build(store.as_ref());
+        let permissions = permissions::PermissionsUi::build(process.store.as_ref());
         let find = FindBar::default();
         let palette = CommandPalette::default();
         let lock_screen = LockScreen::default();
@@ -1004,8 +999,8 @@ impl Browser {
             chrome,
             overview: Default::default(),
             suggestions,
-            shields,
-            safe,
+            shields: process.shields.clone(),
+            safe: Arc::clone(&process.safe),
             safe_status: axion_safebrowsing::UpdateStatus::Idle,
             next_blocked_download: 0,
             popovers: screens::popovers::PopoverUi::default(),
@@ -1107,8 +1102,8 @@ impl Browser {
             passkeys,
             passwords_panel: PasswordsPanel::new(),
             history_sheet,
-            list_worker,
-            suggest_worker,
+            list_worker: process.list_worker.clone(),
+            suggest_worker: process.suggest_worker.clone(),
             suggest_generation: 0,
             completion_wanted: None,
             list_generation: 0,
@@ -1119,8 +1114,8 @@ impl Browser {
             last_saved_config: None,
             panel_urls: Vec::new(),
             panel: None,
-            site_zoom: SiteZoom::load(store.as_ref()),
-            store,
+            site_zoom: SiteZoom::load(process.store.as_ref()),
+            store: process.store.clone(),
             favicons,
             downloads,
             exchanger,
@@ -1142,7 +1137,7 @@ impl Browser {
             add_account,
             group_sheet,
             dialogs,
-            muted_sites,
+            muted_sites: process.muted_sites.clone(),
             site_prefs: Default::default(),
             context_group: None,
             onboarding,
@@ -1830,7 +1825,7 @@ impl Browser {
             }
             Action::BookmarkPage => {
                 if let Some(tab) = self.tabs.active()
-                    && let Some(store) = &self.store
+                    && let Some(store) = self.store.as_ref()
                 {
                     let (url, title) = (tab.url.clone(), tab.label());
                     let result = match store.bookmark_for(&url) {
@@ -3345,7 +3340,7 @@ impl Browser {
         let data = &self.config.data;
         let (retries, pause) =
             (data.session_read_retries, Duration::from_millis(u64::from(data.session_read_retry_ms)));
-        let read = match &self.store {
+        let read = match self.store.as_ref() {
             Some(store) => crate::session_guard::read_session(store, &SESSION_META_KEYS, retries, pause),
             None => crate::session_guard::SessionRead::Failed {
                 attempts: 1,
@@ -3382,7 +3377,7 @@ impl Browser {
             attempts,
             "the saved session could not be read ({error}); saving the session is paused until it can be"
         );
-        if let Some(store) = &mut self.store {
+        if let Some(store) = self.store.as_ref() {
             match store.backup_session_rows() {
                 Ok(n) => tracing::info!(tabs = n, "the session's rows were copied to session_tabs_backup"),
                 Err(e) => tracing::warn!("copying the session's rows aside failed too: {e}"),
@@ -3456,8 +3451,10 @@ impl Browser {
     fn on_session_fetch(&mut self, fetch: SessionFetch) {
         match fetch.read {
             crate::session_guard::SessionRead::Ok(state) => {
-                if self.store.is_none() {
-                    self.store = fetch.store;
+                if self.store.is_none()
+                    && let Some(store) = fetch.store
+                {
+                    self.store.set(store);
                 }
                 tracing::info!(
                     tabs = state.tabs.len(),
@@ -3656,7 +3653,7 @@ impl Browser {
         } else {
             (0, Duration::ZERO)
         };
-        let Some(store) = &mut self.store else {
+        let Some(store) = self.store.as_ref() else {
             if force {
                 self.dump_unsaved_session(&snapshot);
             }
@@ -3968,7 +3965,7 @@ impl Browser {
 
     /// Shows a sidebar panel; `keep_scroll` after a change in it (an entry deleted).
     fn show_panel_with(&mut self, panel: Panel, keep_scroll: bool) {
-        let Some(store) = &self.store else { return };
+        let Some(store) = self.store.as_ref() else { return };
         let query =
             self.ui.field_text(self.chrome.panel_search_field()).unwrap_or_default().trim().to_owned();
         let bookmarks = if query.is_empty() {
@@ -4042,7 +4039,7 @@ impl Browser {
             self.chrome.set_panel_clear_label(&mut self.ui, tr(CLEAR_HISTORY_CONFIRM));
             return;
         }
-        if let Some(store) = &self.store
+        if let Some(store) = self.store.as_ref()
             && let Err(e) = store.clear_history_since(0)
         {
             tracing::error!("clearing history failed: {e}");
@@ -4052,7 +4049,7 @@ impl Browser {
 
     fn delete_panel_item(&mut self, index: usize) {
         let Some((panel, _)) = self.panel else { return };
-        let (Some(store), Some(url)) = (&self.store, self.panel_urls.get(index)) else { return };
+        let (Some(store), Some(url)) = (self.store.as_ref(), self.panel_urls.get(index)) else { return };
         if let Err(e) = store.delete_history_url(url) {
             tracing::error!("deleting a history entry failed: {e}");
         }
@@ -4207,7 +4204,7 @@ impl Browser {
         let (url, title) = (tab.url.clone(), tab.label());
         match action {
             MenuAction::AddBookmark => {
-                if let Some(store) = &self.store
+                if let Some(store) = self.store.as_ref()
                     && let Err(e) = store.add_bookmark(&url, &title, unix_now())
                 {
                     tracing::error!("adding a bookmark failed: {e}");
@@ -4215,7 +4212,7 @@ impl Browser {
                 self.bookmarks_changed = true;
             }
             MenuAction::RemoveBookmark => {
-                if let Some(store) = &self.store
+                if let Some(store) = self.store.as_ref()
                     && let Ok(Some(id)) = store.bookmark_for(&url)
                     && let Err(e) = store.remove_bookmark(id)
                 {
@@ -4997,7 +4994,7 @@ impl Browser {
                 }
                 EngineEvent::TitleChanged { view, title } => {
                     if let (Some(store), Some(tab)) = (
-                        &self.store,
+                        self.store.as_ref(),
                         find_tab(&self.tabs, &self.parked, view).filter(|t| t.records_history()),
                     ) && let Err(e) = store.set_title(&tab.url, &title)
                     {
@@ -5017,7 +5014,7 @@ impl Browser {
                     }
                     if !loading
                         && let (Some(store), Some(tab)) = (
-                            &self.store,
+                            self.store.as_ref(),
                             find_tab(&self.tabs, &self.parked, view)
                                 .filter(|t| t.records_history() && !self.replays.contains_key(&view)),
                         )
@@ -5487,7 +5484,7 @@ impl Browser {
                 self.settings.invalidate();
             }
             Outcome::ClearHistory => {
-                if let Some(store) = &self.store
+                if let Some(store) = self.store.as_ref()
                     && let Err(e) = store.clear_history_since(0)
                 {
                     tracing::error!("clearing history failed: {e}");
@@ -7979,7 +7976,7 @@ impl Browser {
                 }
                 "playlist-forget-source" => {
                     let ids: Vec<i64> = self.playlist.items.iter().map(|i| i.id).collect();
-                    if let Some(store) = &self.store {
+                    if let Some(store) = self.store.as_ref() {
                         for id in ids {
                             let _ = store.set_playlist_source(id, "");
                         }

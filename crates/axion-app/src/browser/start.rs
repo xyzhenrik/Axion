@@ -271,7 +271,7 @@ impl Browser {
         if self.tabs.active().is_some_and(|t| t.private) {
             return false;
         }
-        let Some(store) = &self.store else { return false };
+        let Some(store) = self.store.as_ref() else { return false };
         let today = jiff::Zoned::now().date().to_string();
         let last = store.meta(LAST_VISIT_META).ok().flatten();
         if last.as_deref() == Some(today.as_str()) {
@@ -1136,7 +1136,7 @@ impl Browser {
             }
             seed if seed.starts_with("start-seed:") && std::env::var_os("AXION_PROFILE_DIR").is_some() => {
                 let n = seed["start-seed:".len()..].parse::<usize>().unwrap_or(0);
-                if let Some(store) = &self.store {
+                if let Some(store) = self.store.as_ref() {
                     let now = unix_now();
                     for i in 0..n {
                         let url = format!("https://site{i}.example/");
@@ -1156,7 +1156,7 @@ impl Browser {
                 let mut parts = seed["start-seed-bookmarks:".len()..].split(':');
                 let n = parts.next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
                 let sites = parts.next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
-                if let Some(store) = &self.store {
+                if let Some(store) = self.store.as_ref() {
                     let now = unix_now();
                     for i in 0..sites {
                         let url = format!("https://site{i}.example/");
@@ -1181,7 +1181,7 @@ impl Browser {
                 self.config.home.show_notes = true;
                 self.config.home.show_weather = true;
                 self.config.home.weather_city = "Berlin".into();
-                if let Some(store) = &self.store {
+                if let Some(store) = self.store.as_ref() {
                     let body = "Call the dentist\nBuy oat milk\nBook the train to Hamburg";
                     let _ = store.set_note(1, "This week", body, unix_now());
                 }

@@ -347,7 +347,7 @@ impl Browser {
         if self.config.playlist.list_name == old {
             self.config.playlist.list_name = new.clone();
         }
-        if let Some(store) = &self.store
+        if let Some(store) = self.store.as_ref()
             && let Err(e) = store.rename_playlist(old, &new)
         {
             tracing::warn!("renaming the old Playlist failed: {e}");
@@ -506,7 +506,7 @@ impl Browser {
     /// Saves a video. `download` (or `playlist.auto_download`) also fetches the file when it
     /// is a plain one.
     pub(super) fn add_to_playlist(&mut self, view: ViewId, c: Candidate, download: bool) {
-        let Some(store) = &self.store else { return };
+        let Some(store) = self.store.as_ref() else { return };
         if find_tab(&self.tabs, &self.parked, view).is_some_and(|t| t.private) {
             return;
         }
@@ -586,7 +586,7 @@ impl Browser {
             tracing::warn!("saving a Playlist thumbnail failed: {e}");
             return;
         }
-        if let Some(store) = &self.store
+        if let Some(store) = self.store.as_ref()
             && let Err(e) = store.set_playlist_thumbnail(id, &path.to_string_lossy())
         {
             tracing::warn!("{e}");
@@ -1203,7 +1203,7 @@ impl Browser {
     }
 
     fn set_item_download(&mut self, id: i64, state: &str, path: &str, size: i64, note: &str) {
-        if let Some(store) = &self.store
+        if let Some(store) = self.store.as_ref()
             && let Err(e) = store.set_playlist_download(id, state, path, size, note)
         {
             tracing::warn!("saving a Playlist download failed: {e}");
@@ -1229,7 +1229,7 @@ impl Browser {
                 let _ = std::fs::remove_file(&item.thumbnail);
             }
             self.playlist_ui.thumbs.forget(id);
-            if let Some(store) = &self.store
+            if let Some(store) = self.store.as_ref()
                 && let Err(e) = store.remove_playlist_item(id)
             {
                 tracing::error!("removing from the Playlist failed: {e}");
@@ -1784,7 +1784,7 @@ impl Browser {
             pb.was_playing = player.is_playing();
         }
         if player.duration > 0.0 && (item.duration - player.duration).abs() > 1.0 {
-            if let Some(store) = &self.store {
+            if let Some(store) = self.store.as_ref() {
                 let _ = store.set_playlist_duration(item.id, player.duration);
             }
             if let Some(i) = self.playlist.items.iter_mut().find(|i| i.id == item.id) {
@@ -1857,7 +1857,7 @@ impl Browser {
         let (position, watched) = playlist::progress(player.time, player.duration, &self.config.playlist);
         tracing::debug!(item = id, media_time = player.time, position, watched, "Playlist position saved");
         let watched = watched || self.playlist.item(id).is_some_and(|i| i.watched);
-        if let Some(store) = &self.store
+        if let Some(store) = self.store.as_ref()
             && let Err(e) = store.set_playlist_progress(id, position, watched)
         {
             tracing::warn!("saving the playback position failed: {e}");
@@ -2069,7 +2069,7 @@ impl Browser {
                     loading_since: None,
                 });
                 // This is the video to continue watching next time.
-                if let Some(store) = &self.store
+                if let Some(store) = self.store.as_ref()
                     && let Err(e) = store.mark_playlist_played(item.id, unix_now())
                 {
                     tracing::warn!("remembering the last played video failed: {e}");
@@ -2208,7 +2208,7 @@ impl Browser {
     pub(super) fn capture_playlist_failure(&mut self, code: &str) {
         self.open_playlist();
         if self.playlist.items.is_empty()
-            && let Some(store) = &self.store
+            && let Some(store) = self.store.as_ref()
         {
             let c = Candidate {
                 player: "capture:1".into(),
@@ -2283,7 +2283,7 @@ impl Browser {
         ];
         const SITES: [&str; 4] =
             ["video.example.com", "media.example.org", "clips.example.net", "example.com"];
-        let Some(store) = &self.store else { return };
+        let Some(store) = self.store.as_ref() else { return };
         let mut added = Vec::new();
         for i in 0..n {
             let site = SITES[i % SITES.len()];
@@ -2362,7 +2362,7 @@ impl Browser {
     }
 
     fn set_item_source(&mut self, id: i64, source: &MediaSource) {
-        if let Some(store) = &self.store
+        if let Some(store) = self.store.as_ref()
             && let Err(e) = store.set_playlist_source(id, &source.to_json())
         {
             tracing::warn!("saving a Playlist item's source failed: {e}");
@@ -2642,7 +2642,7 @@ impl Browser {
             }
             PageAction::RowSelect(id) => self.playlist_toggle_selected(id),
             PageAction::RowUp(id) | PageAction::RowDown(id) => {
-                if let Some(store) = self.store.as_mut() {
+                if let Some(store) = self.store.as_ref() {
                     let up = matches!(action, PageAction::RowUp(_));
                     // Arranging by hand: what is shown now becomes the manual order.
                     let shown: Vec<i64> = self.playlist.items.iter().map(|i| i.id).collect();
