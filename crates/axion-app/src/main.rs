@@ -12,6 +12,10 @@
 //! device key (default `~/.local/share/axion`), `AXION_MONITOR=HDMI-A-1` opens the window on
 //! that monitor (X11/XWayland only).
 
+// Windows: a GUI program, so starting Axion opens no console window (Chromium's helper
+// processes are the same executable). Logs still reach a redirected stderr (`axion > log 2>&1`).
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod accounts;
 mod action_ids;
 mod app_icon;
