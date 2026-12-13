@@ -2071,6 +2071,7 @@
 "Not updated yet" = "Noch nicht aktualisiert"
 "Could not reach {host}" = "{host} nicht erreichbar"
 "Could not reach {host} and {n} more" = "{host} und {n} weitere nicht erreichbar"
+"Resources: {scriptlets} scriptlets, {redirects} redirect resources ({version})" = "Ressourcen: {scriptlets} Scriptlets, {redirects} Umleitungs-Ressourcen ({version})"
 "The filter lists could not be saved" = "Die Filterlisten konnten nicht gespeichert werden"
 "Updated just now" = "Gerade aktualisiert"
 "Updated {n} minute ago" = "Vor {n} Minute aktualisiert"

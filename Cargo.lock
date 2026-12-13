@@ -881,6 +881,8 @@ version = "0.4.1"
 dependencies = [
  "adblock",
  "addr",
+ "base64 0.22.1",
+ "serde_json",
  "thiserror 2.0.21",
  "tracing",
  "ureq",

@@ -85,6 +85,9 @@ pub fn pane() -> Pane {
                     custom("update-lists", tr_mark("Update Now"), update_lists)
                         .rows()
                         .words("update filter lists"),
+                    custom("resources-status", "", resources_status)
+                        .rows()
+                        .words("scriptlets redirect resources ublock"),
                 ],
             ),
             section(
@@ -292,6 +295,13 @@ fn update_lists(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     .title_colored(&text, color);
     if start {
         ui.send(Msg::Run(Outcome::UpdateFilterLists));
+    }
+}
+
+/// The line under the update row: how many scriptlets and redirect resources Shields has.
+fn resources_status(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    if let Some(text) = status::resources_status_text(&ctx.data.filter_lists.resources) {
+        ui.form_row("resources-status", "", |_| {}).title_colored(&text, ColorRole::SecondaryLabel);
     }
 }
 

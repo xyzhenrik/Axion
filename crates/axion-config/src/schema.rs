@@ -2125,6 +2125,10 @@ pub struct Shields {
     pub lists: Vec<String>,
     /// Refresh the lists after this many hours.
     pub update_interval_hours: f32,
+    /// Extra redirect resources and scriptlets (adblock-rust's JSON format) the list update
+    /// downloads on top of the embedded uBlock Origin set; Brave's by default. Empty: embedded
+    /// set only.
+    pub resources_url: String,
     /// How many blocked hosts a page keeps for the Shields popover's "Trackers on This Webpage"
     /// list (the count itself is not capped).
     pub page_list_max: u32,
@@ -2160,6 +2164,8 @@ impl Default for Shields {
                     .into(),
             ],
             update_interval_hours: 96.0,
+            resources_url: "https://raw.githubusercontent.com/brave/adblock-resources/master/dist/resources.json"
+                .into(),
             page_list_max: 64,
             popover_list_rows: 7,
         }

@@ -9,7 +9,7 @@ use cef::*;
 
 use crate::{
     EngineEvent, INTERNAL_SCHEME, InternalPages, MediaViewOptions, NavigationRequest, RequestPolicy,
-    RequestVerdict, ResourceKind, ResourceRequest, ViewId,
+    RequestVerdict, ResourceKind, ResourceRequest, Substitute, ViewId,
 };
 
 /// State shared by every view's network hooks.
@@ -32,7 +32,13 @@ pub(super) struct Network {
     /// How often each proxy asked recently (host, port) -> (window start, asks): a login the
     /// proxy keeps refusing is given up on instead of retried forever.
     pub login_asks: Mutex<HashMap<(String, u16), (std::time::Instant, u32)>>,
+    /// Requests the policy answers itself (`RequestVerdict::Substitute`), by request id,
+    /// between `on_before_resource_load` (which decides) and `resource_handler` (which answers).
+    pub substitutes: Mutex<HashMap<u64, Substitute>>,
 }
+
+/// Decided substitutes nobody picked up (a request cancelled in between) are dropped beyond this.
+const MAX_PENDING_SUBSTITUTES: usize = 256;
 
 /// Wrong logins are retried this many times within [`LOGIN_WINDOW`], then the request fails.
 /// (Chromium asks once per new connection until it has cached the login, so a page that
@@ -186,6 +192,21 @@ wrap_resource_request_handler! {
             _frame: Option<&mut Frame>,
             request: Option<&mut Request>,
         ) -> Option<ResourceHandler> {
+            // A request a `$redirect=` rule replaced is answered with its stand-in.
+            if let Some(request) = request.as_deref() {
+                let id = request.identifier();
+                let substitute = self.net.substitutes.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+                if let Some(substitute) = substitute {
+                    let header = |name: &str| {
+                        CefString::from(&request.header_by_name(Some(&name.into()))).to_string()
+                    };
+                    let asked = super::substitute::Asked {
+                        origin: header("Origin"),
+                        method: CefString::from(&request.method()).to_string(),
+                    };
+                    return Some(super::substitute::handler(substitute, asked));
+                }
+            }
             // A media view reads its stream's manifests and segments from hosters whose CORS
             // headers never name `axion://media`: they come through the proxy instead (see
             // `mediaproxy`). Plain files (`<video src>`) come through it too: the view's origin is
@@ -329,6 +350,17 @@ wrap_resource_request_handler! {
                 RequestVerdict::Block => {
                     self.net.emit(browser, EngineEvent::RequestBlocked { view: self.view, url });
                     cef_return_value_t::RV_CANCEL.into()
+                }
+                RequestVerdict::Substitute(substitute) => {
+                    // Counted as blocked (the ad server never hears of it); `resource_handler`
+                    // answers.
+                    self.net.emit(browser, EngineEvent::RequestBlocked { view: self.view, url });
+                    let mut pending = self.net.substitutes.lock().unwrap_or_else(PoisonError::into_inner);
+                    if pending.len() >= MAX_PENDING_SUBSTITUTES {
+                        pending.clear();
+                    }
+                    pending.insert(request.identifier(), substitute);
+                    proceed
                 }
             }
         }
