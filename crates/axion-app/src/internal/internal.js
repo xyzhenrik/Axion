@@ -72,8 +72,26 @@
     return el('label', { class: 'switch' }, input, el('span'));
   }
 
+  // An empty list: a centred glyph, a title and one line (`kind`: bookmark | puzzle).
+  var glyphs = {
+    bookmark: 'M7 3.5h10a1.5 1.5 0 0 1 1.5 1.5v15.2l-6.5-4.4-6.5 4.4V5A1.5 1.5 0 0 1 7 3.5z',
+    puzzle: 'M9 4a2 2 0 1 1 4 0v1.5h4.5V10H19a2 2 0 1 1 0 4h-1.5v5.5H13V18a2 2 0 1 0-4 0v1.5H4.5V14H6a2 2 0 1 0 0-4H4.5V5.5H9z'
+  };
+  function emptyState(kind, title, line) {
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('class', 'empty-glyph');
+    var path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', glyphs[kind] || glyphs.bookmark);
+    svg.appendChild(path);
+    return el('div', { class: 'empty' }, svg,
+      el('div', { class: 'empty-title', text: title }),
+      el('div', { class: 'empty-line', text: line }));
+  }
+
   window.ax = {
-    t: t, el: el, send: send, pull: pull, bytes: bytes, switchControl: switchControl,
+    emptyState: emptyState, t: t, el: el, send: send, pull: pull, bytes: bytes, switchControl: switchControl,
     data: function () { return last; }
   };
   window.axionPage = window.axionPage || {};

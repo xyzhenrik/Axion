@@ -581,6 +581,8 @@ mod tests {
         let shields = with_lists("failed", vec![url.clone()]);
         shields.run_update();
         assert_eq!(shields.update_status(), UpdateStatus::Failed { failed: vec![url] });
+        // Nothing was downloaded: Settings must say "Not updated yet", never "just now".
+        assert_eq!(shields.updated_at(), None);
     }
 
     #[test]

@@ -276,6 +276,24 @@ fn fast_interior_matches_the_full_path() {
     }
 }
 
+/// A wide blur stored at 1/4 resolution (`coarse_blur`) looks the same as the half-resolution
+/// chain: about one level, never a visible step.
+#[test]
+fn coarse_blur_matches_the_half_resolution_chain() {
+    let Some(gpu) = gpu() else { return };
+    let mut glass = Glass::new();
+    for name in ["sidebar-photo-light", "menu-orange-dark", "popover-logo-dark", "sidebar-photo-dark"] {
+        let mut case = lab::cases().into_iter().find(|c| c.name == name).expect("lab case");
+        case.ink.clear();
+        let coarse = lab::render(&gpu, &mut glass, &case, Style::Liquid).expect("render");
+        case.coarse_blur = false;
+        let fine = lab::render(&gpu, &mut glass, &case, Style::Liquid).expect("render");
+        let diff = max_diff(&coarse, &fine);
+        eprintln!("{name}: coarse vs half-resolution blur differ by {diff}");
+        assert!(diff <= 3, "{name}: the coarse blur differs by {diff}");
+    }
+}
+
 /// A frame without TEXTURE_BINDING takes the full-copy path; it must look the same.
 #[test]
 fn copy_fallback_matches_direct_sampling() {

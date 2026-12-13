@@ -7,6 +7,8 @@
 //! - `popups.dat` - the serialized popup engine (see [`popup_rules`])
 //! - `resources-extra.json` - the downloaded extra redirect resources and scriptlets (see
 //!   [`crate::resources`]); the embedded set is always there
+//! - `downloaded.stamp` - `<unix time>`: the last time a list was actually downloaded (an update
+//!   that fell back to cached copies does not touch it)
 //! - `engine.stamp` - `<unix time of the update>\n<hash of the list URLs>`
 
 use std::path::{Path, PathBuf};
@@ -120,11 +122,13 @@ impl ListCache {
         let mut popups = FilterSet::new(false);
         let mut loaded = 0;
         let mut failed = Vec::new();
+        let mut downloaded = false;
         for url in lists {
             let path = self.list_path(url);
             let text = match download(&agent, url) {
                 Ok(text) => {
                     write_atomic(&path, text.as_bytes())?;
+                    downloaded = true;
                     Some(text)
                 }
                 Err(e) => {
@@ -155,13 +159,17 @@ impl ListCache {
             &self.dir.join("engine.stamp"),
             format!("{}\n{}\n", unix_now(), lists_hash(lists)).as_bytes(),
         )?;
+        if downloaded {
+            write_atomic(&self.dir.join("downloaded.stamp"), format!("{}\n", unix_now()).as_bytes())?;
+        }
         tracing::info!(lists = loaded, "filter lists updated");
         Ok((engines, failed))
     }
 
-    /// When the lists were last compiled (unix seconds), whatever lists that was.
+    /// When a list was last downloaded successfully (unix seconds; `None`: never). Compiling
+    /// cached copies does not count.
     pub fn updated_at(&self) -> Option<u64> {
-        self.stamp().map(|(at, _)| at)
+        std::fs::read_to_string(self.dir.join("downloaded.stamp")).ok()?.trim().parse().ok()
     }
 
     /// When each list was last downloaded (unix seconds; `None`: never).

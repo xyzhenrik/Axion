@@ -838,6 +838,8 @@ impl KitCompositor {
             clips.clear();
             for prim in &layer.prims {
                 let clip = clips.last().copied().unwrap_or(no_clip);
+                // More items drawn for the one primitive (pieces of a shadow).
+                let mut extra: Vec<Item> = Vec::new();
                 let item = match *prim {
                     Prim::PushClip { rect, radius } => {
                         let r = rect.intersect(&clip.rect);
@@ -862,10 +864,55 @@ impl KitCompositor {
                     Prim::Stroke { rect, radius, width, color } => {
                         self.quad(rect, radius, color, KIND_STROKE, width, clip)
                     }
-                    Prim::Shadow { rect, radius, offset_y, blur, color } => {
+                    Prim::Shadow { rect, radius, offset_y, blur, color, covered } => {
                         let mut r = rect;
                         r.y += offset_y;
-                        self.quad(r, radius, color, KIND_SHADOW, 0.5 * blur, clip)
+                        let mut item = self.quad(r, radius, color, KIND_SHADOW, 0.5 * blur, clip);
+                        // Under the shape's own opaque fill the middle is never seen: the shadow is
+                        // drawn as the four pieces around the rectangle inside the corners (a
+                        // card is mostly middle).
+                        if covered
+                            && let Some(first) = &mut item
+                            && let Payload::Quad(q) = first.payload
+                        {
+                            let inset = q.shape[0] + 1.0;
+                            let hole = Rect::new(
+                                rect.x + inset,
+                                rect.y + inset,
+                                rect.w - 2.0 * inset,
+                                rect.h - 2.0 * inset,
+                            );
+                            let outer = first.bounds;
+                            if hole.w > 0.0 && hole.h > 0.0 && outer.contains(&hole) {
+                                let pieces = [
+                                    Rect::new(outer.x, outer.y, outer.w, hole.y - outer.y),
+                                    Rect::new(
+                                        outer.x,
+                                        hole.bottom(),
+                                        outer.w,
+                                        outer.bottom() - hole.bottom(),
+                                    ),
+                                    Rect::new(outer.x, hole.y, hole.x - outer.x, hole.h),
+                                    Rect::new(hole.right(), hole.y, outer.right() - hole.right(), hole.h),
+                                ];
+                                for (n, piece) in pieces.iter().enumerate() {
+                                    let mut quad = q;
+                                    quad.uv = [piece.x, piece.y, piece.right(), piece.bottom()];
+                                    let part = Item {
+                                        stage: 0,
+                                        kind: Kind::Quad,
+                                        bounds: *piece,
+                                        payload: Payload::Quad(quad),
+                                    };
+                                    if n == 0 {
+                                        *first = part;
+                                    } else {
+                                        extra.push(part);
+                                    }
+                                }
+                            }
+                        }
+                        item
                     }
                     Prim::Callout { rect, radius, arrow, paint, color } => {
                         let mut r = rect;
@@ -969,6 +1016,12 @@ impl KitCompositor {
                     item.bounds = item.bounds.intersect(&clip.rect).intersect(&area);
                     if !item.bounds.is_empty() {
                         self.items.push(item);
+                    }
+                }
+                for mut part in extra {
+                    part.bounds = part.bounds.intersect(&clip.rect).intersect(&area);
+                    if !part.bounds.is_empty() {
+                        self.items.push(part);
                     }
                 }
             }

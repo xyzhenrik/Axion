@@ -50,6 +50,8 @@ pub(crate) struct State {
     pub search: String,
     pub clear: Option<String>,
     pub message: Option<String>,
+    /// The list is empty because nothing was ever saved (no search, not loading): an empty state.
+    pub nothing_yet: bool,
     pub selecting: bool,
     pub selected: usize,
     pub all_selected: bool,
@@ -154,6 +156,7 @@ pub(crate) fn state(b: &Browser) -> State {
         search: sheet.search_text().to_owned(),
         clear: sheet.clear_label().map(str::to_owned),
         message: sheet.message().map(str::to_owned),
+        nothing_yet: sheet.is_nothing_yet(),
         selecting: sheet.is_selecting(),
         selected: sheet.selected_count(),
         all_selected: sheet.all_selected(),
@@ -175,6 +178,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, window: &WindowView) {
     let header_h = ui.theme().theme.controls.list.row_height;
     let (clear, message, selecting, selected, all_selected) =
         (s.clear.clone(), s.message.clone(), s.selecting, s.selected, s.all_selected);
+    let nothing_yet = s.nothing_yet;
     let (epoch, above, below, hover_checks) = (s.epoch, s.above, s.below, s.hover_checkboxes);
     let lines = s.lines.clone();
     let search = &mut s.search;
@@ -212,7 +216,9 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, window: &WindowView) {
                 ui.element("below").height(below).fill_width();
             })
             .grow(1.0);
-            if let Some(message) = &message {
+            if nothing_yet {
+                ui.empty_state("none", Icon::History, tr("No History"), tr("Pages you visit appear here."));
+            } else if let Some(message) = &message {
                 ui.row("message", |ui| {
                     ui.spacer();
                     ui.label(message).secondary();

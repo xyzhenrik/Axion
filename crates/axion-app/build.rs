@@ -8,17 +8,29 @@ fn main() {
     embed_git_describe();
 }
 
-/// `AXION_GIT_DESCRIBE`: what `git describe --tags --always --dirty` says about the checkout
-/// this binary was built from (shown in Settings › About). Empty when built outside a Git
-/// checkout (a source tarball, a package build): the About page then shows the version alone.
+/// `AXION_GIT_DESCRIBE`: what `git describe` says about the checkout this binary was built from
+/// (shown in Settings > About). Only release tags (`v0.4.1`) count: other tags, such as
+/// `pre-macos-rewrite`, must never leak into the version. Without a matching tag it is the short
+/// commit hash (`gabc1234`). Empty when built outside a Git checkout (a source tarball, a package
+/// build): the About page then shows the version alone.
 fn embed_git_describe() {
-    let describe = Command::new("git")
-        .args(["describe", "--tags", "--always", "--dirty"])
-        .current_dir(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into()))
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into());
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            .filter(|text| !text.is_empty())
+    };
+    let describe = git(&["describe", "--tags", "--match", "v[0-9]*", "--dirty"])
+        .or_else(|| {
+            let hash = git(&["rev-parse", "--short=7", "HEAD"])?;
+            let dirty = git(&["status", "--porcelain", "--untracked-files=no"]).is_some();
+            Some(format!("g{hash}{}", if dirty { "-dirty" } else { "" }))
+        })
         .unwrap_or_default();
     println!("cargo::rustc-env=AXION_GIT_DESCRIBE={describe}");
     // Rebuild when the checked-out commit changes (works for worktrees, where `.git` is a file).

@@ -554,6 +554,8 @@ pub struct Case {
     pub ink: Vec<Ink>,
     /// See `GlassParams::fast_interior`.
     pub fast_interior: bool,
+    /// See `GlassParams::coarse_blur`.
+    pub coarse_blur: bool,
     /// Give the frame `TEXTURE_BINDING` (the renderer then blurs it directly and copies only the
     /// edge bands); without it the renderer copies the whole region.
     pub sampleable_frame: bool,
@@ -573,6 +575,7 @@ impl Case {
             scene: GlassScene::new(),
             ink: Vec::new(),
             fast_interior: true,
+            coarse_blur: true,
             sampleable_frame: true,
             scale: SCALE,
         }
@@ -582,6 +585,7 @@ impl Case {
         let mut params =
             GlassParams::resolve(&self.tokens, self.appearance, self.amount, self.access, self.scale);
         params.fast_interior = self.fast_interior;
+        params.coarse_blur = self.coarse_blur;
         params
     }
 

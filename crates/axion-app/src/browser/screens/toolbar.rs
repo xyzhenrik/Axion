@@ -164,6 +164,9 @@ pub(crate) struct Address {
     /// Private browsing is shown: the field is black (dark) glass with light text whatever the
     /// appearance; nothing else in the chrome goes dark.
     pub private: bool,
+    /// A private window whose sidebar (where the Private row says so) is closed: the field
+    /// carries a small "Private" marker before its other indicators.
+    pub private_marker: bool,
 }
 
 /// The tab group capsule: the shown tab set (Safari's tab group button).
@@ -297,6 +300,7 @@ pub(crate) fn state(b: &Browser) -> State {
         circuit: t.circuit,
         zoom: t.zoom.clone(),
         private: b.private_mode,
+        private_marker: b.private_mode && s.sidebar_toggle,
         rows: b
             .suggestions
             .items()
@@ -1033,6 +1037,9 @@ pub(crate) fn address(ui: &mut Ui<ScreenMsg>, a: &mut Address, width: f32, favic
     }
 }
 
+/// The cells the private marker takes at the field's right end (a glyph and the word).
+const PRIVATE_MARKER_CELLS: usize = 3;
+
 /// The indicators at the idle field's right end.
 #[derive(Clone)]
 struct Indicators {
@@ -1043,6 +1050,7 @@ struct Indicators {
     circuit: bool,
     zoom: Option<String>,
     translated: bool,
+    private_marker: bool,
 }
 
 impl Indicators {
@@ -1055,12 +1063,20 @@ impl Indicators {
             circuit: a.circuit,
             zoom: a.zoom.clone(),
             translated: a.translate == Some(true),
+            private_marker: a.private_marker,
         }
     }
 
     fn build(self, ui: &mut Ui<ScreenMsg>) -> usize {
         use crate::network::ChipState;
         let mut n = 0;
+        if self.private_marker {
+            // Which window this is, while the sidebar's Private row is out of sight.
+            ui.toolbar_button("private-marker", Icon::Hand)
+                .label(tr("Private"))
+                .tooltip(tr("Private Browsing"));
+            n += PRIVATE_MARKER_CELLS;
+        }
         if let Some(zoom) = &self.zoom {
             ui.toolbar_button("zoom", Icon::ZoomIn)
                 .label(zoom)

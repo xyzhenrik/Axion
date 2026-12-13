@@ -26,6 +26,7 @@ pub struct TextField<'a, M> {
     secure: bool,
     placeholder: Option<(u32, u32)>,
     size: ControlSize,
+    inline: Option<TextRole>,
     on_submit: Option<M>,
     on_change: Option<M>,
 }
@@ -65,6 +66,7 @@ fn field<'u, 'a, M>(
         secure,
         placeholder: None,
         size: ControlSize::Medium,
+        inline: None,
         on_submit: None,
         on_change: None,
     };
@@ -82,6 +84,14 @@ impl<M> Builder<'_, M, TextField<'_, M>> {
     /// Small (20), regular (24, the default) or large (28).
     pub fn control_size(mut self, size: ControlSize) -> Self {
         self.widget_mut().size = size;
+        self
+    }
+
+    /// The row look of Settings forms: no box, the text right-aligned in `role` (like the grey
+    /// value of a pop-up row); the placeholder reads as the value while empty. Editing is left
+    /// aligned, with the focus ring.
+    pub fn inline(mut self, role: TextRole) -> Self {
+        self.widget_mut().inline = Some(role);
         self
     }
 
@@ -134,25 +144,27 @@ impl<M> Widget<M> for TextField<'_, M> {
             style.size.width = Dimension::length(tokens.default_width);
         }
         editor::padding_x(ui, node, tokens.padding_x, tokens.padding_x);
-        ui.paint(node, PaintOp::Fill { color: ColorRole::ContentBackground.into(), inset: 0.0 });
-        ui.paint(
-            node,
-            PaintOp::Stroke {
-                color: ColorRole::Separator.into(),
-                width: tokens.border_width,
-                inset: 0.5 * tokens.border_width,
-            },
-        );
+        if self.inline.is_none() {
+            ui.paint(node, PaintOp::Fill { color: ColorRole::ContentBackground.into(), inset: 0.0 });
+            ui.paint(
+                node,
+                PaintOp::Stroke {
+                    color: ColorRole::Separator.into(),
+                    width: tokens.border_width,
+                    inset: 0.5 * tokens.border_width,
+                },
+            );
+        }
 
         let area = editor::text_area(ui, node);
         let cfg = FieldConfig {
             vertical_to_app: false,
             secure: self.secure,
-            role: field_text_role(self.size),
+            role: self.inline.unwrap_or_else(|| field_text_role(self.size)),
             select_all_on_click: false,
             placeholder: self.placeholder,
             placeholder_color: ColorRole::TertiaryLabel,
-            idle_align: TextAlign::Start,
+            idle_align: if self.inline.is_some() { TextAlign::End } else { TextAlign::Start },
             bullet: tokens.secure_bullet,
         };
         let events = editor::field(ui, node, area, response, self.text, &cfg);

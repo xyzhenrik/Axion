@@ -256,7 +256,7 @@ impl<M> Widget<M> for Slider<'_, M> {
             let style = ui.style_mut(track);
             style.inset.right = LengthPercentageAuto::length(0.0);
             ui.node_mut(track).corner = Corner::Capsule;
-            ui.paint(track, PaintOp::Fill { color: ColorRole::Fill2.into(), inset: 0.0 });
+            ui.paint(track, PaintOp::Fill { color: ColorRole::SliderTrack.into(), inset: 0.0 });
 
             // The rail: where the knob's centre runs (inset by half the knob).
             let rail = ui.add_node(&"rail");

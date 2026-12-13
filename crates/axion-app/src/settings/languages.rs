@@ -258,7 +258,7 @@ fn add_row(
     let mut i: usize = ctx.drafts.get(pick).and_then(|v| v.parse().ok()).unwrap_or(0);
     let mut add = false;
     ui.form_row("add", title, |ui| {
-        ui.popup("popup", &mut i, options);
+        ui.popup("popup", &mut i, options).plain(super::schema::VALUE_ROLE);
         add = row_link(ui, "add", tr("Add"));
     });
     ctx.drafts.insert(pick, i.to_string());

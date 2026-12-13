@@ -992,7 +992,7 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
             let mut text = (bind.get)(ctx.config);
             let before = text.clone();
             let mut row = ui.form_row(s.key, label, |ui| {
-                let mut field = ui.text_field("field", &mut text).width(field_width);
+                let mut field = ui.text_field("field", &mut text).width(field_width).inline(VALUE_ROLE);
                 if !placeholder.is_empty() {
                     field = field.placeholder(tr(placeholder));
                 }

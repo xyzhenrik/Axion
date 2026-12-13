@@ -206,7 +206,6 @@
 "{received} of {total}" = "{received} / {total}"
 
 # crates/axion-app/src/downloads_popover.rs
-"Nothing downloaded yet" = "아직 다운로드한 항목이 없습니다"
 "Show All Downloads" = "모든 다운로드 보기"
 
 # crates/axion-app/src/extensions.rs

@@ -43,6 +43,11 @@ fn sd_rrect(p: vec2f, half: vec2f, r_in: f32, n: f32) -> f32 {
     let w = abs(p) - (half - vec2f(r));
     let g = max(w.x, w.y);
     if g > 0.0 && r > 0.0 {
+        // Along a straight edge (past the inner box in one axis only) the corner profile is
+        // flat: the same value as below, without the powers (most of an edge's rim).
+        if min(w.x, w.y) <= 0.0 {
+            return g - r;
+        }
         let q = max(w, vec2f(1e-7));
         if n <= 2.001 {
             return length(q) - r;

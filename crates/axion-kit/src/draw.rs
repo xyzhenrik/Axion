@@ -147,6 +147,9 @@ pub enum Prim {
         offset_y: f32,
         blur: f32,
         color: [f32; 4],
+        /// An opaque fill of the same shape is drawn right over it: the middle is never seen
+        /// (even when the node fades, the card fades as a whole), so it need not be drawn.
+        covered: bool,
     },
     /// A rounded rectangle with an arrow on its top or bottom edge (a popover's surface in
     /// Flat mode): filled, stroked or as a soft shadow.
@@ -874,7 +877,8 @@ impl Emitter<'_> {
         // What the node draws on it.
         let theme = self.theme;
         let paint = |ink: Ink, alpha: f32| fade(theme.ink(ink, face), alpha);
-        for op in arena.ops(index) {
+        let mut ops = arena.ops(index).peekable();
+        while let Some(op) = ops.next() {
             // The surface of a node with an arrow takes the arrow along (Flat popovers).
             let callout = arrow_px.and_then(|arrow| match op {
                 PaintOp::Fill { color, inset: 0.0 } => Some((arrow, CalloutPaint::Fill, color)),
@@ -975,6 +979,10 @@ impl Emitter<'_> {
                     offset_y: offset_y * xf.k * s,
                     blur: blur * xf.k * s,
                     color: paint(color, content_alpha),
+                    covered: matches!(
+                        ops.peek(),
+                        Some(PaintOp::Fill { color, inset }) if *inset == 0.0 && theme.ink(*color, face)[3] >= 1.0
+                    ),
                 },
             };
             self.draw.layer_mut(layer).push(prim, owner);

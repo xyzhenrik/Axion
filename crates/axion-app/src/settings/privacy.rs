@@ -185,7 +185,12 @@ fn exceptions(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
         .filter_map(|r| r.shield_level().map(|level| (r.host.clone(), level)))
         .collect();
     if sites.is_empty() {
-        ui.form_row("none", tr("No site has a level of its own."), |_| {});
+        ui.empty_state(
+            "none",
+            Icon::Shield,
+            tr("No Exceptions"),
+            tr("Sites you give their own Shields level appear here."),
+        );
         return;
     }
     for (host, level) in sites {
@@ -338,22 +343,31 @@ fn website_data_sheet(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) -> bool {
     sheet_title(ui, tr("Website Data"), tr("These websites store cookies or other data on this computer."));
     let height = ui.theme().theme.controls.settings.sheet_list_height;
     let sites = ctx.data.site_data.clone().unwrap_or_default();
-    ui.scroll_view("sites", |ui| {
+    if sites.is_empty() {
+        // No scroll view: it takes its height from its box, and an empty list has no rows.
         ui.form_section("list", |ui| {
-            if sites.is_empty() {
-                ui.form_row("none", tr("No websites store data"), |_| {});
-            }
-            for (site, count) in &sites {
-                ui.form_row(("site", key_of(site)), site, |ui| {
-                    ui.button("remove")
-                        .label(tr("Remove"))
-                        .on_click(Msg::Run(Outcome::RemoveSiteData(Some(site.clone()))));
-                })
-                .subtitle(&tr_n("{n} cookie", "{n} cookies", *count));
-            }
+            ui.empty_state(
+                "none",
+                Icon::Globe,
+                tr("No Website Data"),
+                tr("Websites you visit store cookies and other data here."),
+            );
         });
-    })
-    .max_height(height);
+    } else {
+        ui.scroll_view("sites", |ui| {
+            ui.form_section("list", |ui| {
+                for (site, count) in &sites {
+                    ui.form_row(("site", key_of(site)), site, |ui| {
+                        ui.button("remove")
+                            .label(tr("Remove"))
+                            .on_click(Msg::Run(Outcome::RemoveSiteData(Some(site.clone()))));
+                    })
+                    .subtitle(&tr_n("{n} cookie", "{n} cookies", *count));
+                }
+            });
+        })
+        .height(height);
+    }
     let mut done = false;
     ui.row("buttons", |ui| {
         if !sites.is_empty() {

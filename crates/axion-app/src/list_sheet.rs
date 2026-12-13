@@ -570,6 +570,12 @@ impl ListSheet {
         }
     }
 
+    /// Whether the list is empty because there is nothing to list at all (not while loading,
+    /// not for a search): the sheet shows its empty state.
+    pub fn is_nothing_yet(&self) -> bool {
+        self.items.is_empty() && !self.loading && self.query.is_empty()
+    }
+
     /// The clear button's label (none: no button).
     pub fn clear_label(&self) -> Option<&str> {
         self.clear_label.as_deref()

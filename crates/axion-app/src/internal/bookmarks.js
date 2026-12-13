@@ -103,7 +103,7 @@
     if (editing === 0) rows.unshift(form({ id: 0, title: '', url: '', folder: folder || '' }, all));
 
     var list = el('section', { class: 'card' },
-      rows.length ? rows : el('div', { class: 'empty', text: all.length ? t('No bookmarks match.') : t('No bookmarks yet.') }));
+      rows.length ? rows : (all.length ? ax.emptyState('bookmark', t('No Results'), t('No bookmarks match.')) : ax.emptyState('bookmark', t('No Bookmarks'), t('Bookmarks you add appear here.'))));
 
     root.textContent = '';
     root.appendChild(el('header', { class: 'top' }, el('h1', { text: t('Bookmarks') }), searchBox,

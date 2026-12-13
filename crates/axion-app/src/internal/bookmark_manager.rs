@@ -26,6 +26,9 @@ pub fn strings() -> Vec<(&'static str, String)> {
         s("Bookmarks bar", tr("Bookmarks bar")),
         s("No bookmarks match.", tr("No bookmarks match.")),
         s("No bookmarks yet.", tr("No bookmarks yet.")),
+        s("No Results", tr("No Results")),
+        s("No Bookmarks", tr("No Bookmarks")),
+        s("Bookmarks you add appear here.", tr("Bookmarks you add appear here.")),
     ]
 }
 

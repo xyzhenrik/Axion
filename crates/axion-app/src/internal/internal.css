@@ -92,7 +92,10 @@ textarea.field { width: 100%; min-height: 4.5em; font-family: ui-monospace, mono
 .switch span::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
 .switch input:checked + span { background: var(--accent); border-color: var(--accent); }
 .switch input:checked + span::after { transform: translateX(16px); }
-.empty { padding: 36px 16px; text-align: center; color: var(--sec); }
+.empty { padding: 36px 16px; text-align: center; color: var(--sec); display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.empty-glyph { width: 40px; height: 40px; fill: none; stroke: var(--sec); stroke-width: 1.4; stroke-linejoin: round; opacity: .6; }
+.empty-title { font-weight: 600; color: var(--fg, inherit); }
+.empty-line { max-width: 300px; }
 .banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: var(--radius); margin-bottom: 16px; background: color-mix(in srgb, var(--accent) 16%, var(--card-solid)); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
 .banner[hidden] { display: none; }
 .bar { height: 6px; border-radius: 3px; background: var(--hover); overflow: hidden; min-width: 70px; width: 90px; }

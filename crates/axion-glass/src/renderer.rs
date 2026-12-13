@@ -39,6 +39,8 @@ const DEEP_MARGIN: f32 = 2.0;
 const MAX_GROUPS: usize = 8;
 /// Deepest pyramid level (1/16).
 const MAX_LEVELS: u32 = 4;
+/// Blur plans with at least this many pyramid levels store their result at 1/4 resolution.
+const COARSE_FROM_LEVELS: u32 = 3;
 /// Probe results older than this many frames are forgotten.
 const FLIP_MEMORY_FRAMES: u64 = 600;
 /// Readback buffers in flight for the luma probe.
@@ -209,6 +211,8 @@ struct CacheKey {
     region: Region,
     frame: (u32, u32),
     plan: BlurPlan,
+    /// Pyramid level the blurred backdrop is stored at (and the interior drawn at).
+    lab_level: u32,
     format: wgpu::TextureFormat,
 }
 
@@ -819,7 +823,9 @@ impl Renderer {
         }
 
         let slot = self.slots.entry(level).or_insert_with(|| Slot::new(device));
-        let key = CacheKey { region, frame: frame_size, plan, format };
+        // A wide blur is smooth: its result is stored at 1/4 (see `GlassParams::coarse_blur`).
+        let lab_level = if params.coarse_blur && plan.levels >= COARSE_FROM_LEVELS { 2 } else { 1 };
+        let key = CacheKey { region, frame: frame_size, plan, lab_level, format };
         // With a sampleable frame only the edge bands are copied; the blur reads the frame itself.
         let direct = target.texture.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING);
         let copies: Vec<Region> = if direct {
@@ -835,6 +841,7 @@ impl Renderer {
         let reusable = slot.key.is_some_and(|old| {
             old.frame == key.frame
                 && old.plan == key.plan
+                && old.lab_level == key.lab_level
                 && old.format == key.format
                 && old.region.contains(&region)
                 && copies.iter().all(|c| copied.iter().any(|o| o.contains(c)))
@@ -889,6 +896,7 @@ impl Renderer {
                 &slot.passes,
                 region,
                 plan,
+                key.lab_level,
             );
             slot.key = Some(key);
             slot.copied = copies;
@@ -900,7 +908,8 @@ impl Renderer {
 
         // Uniforms and geometry.
         let blurred = &backdrop.lab;
-        let blurred_valid = region.level(1);
+        let blurred_valid = region.level(key.lab_level);
+        let blur_scale = 1.0 / (1 << key.lab_level) as f32;
         let (sw, sh) = backdrop.sharp.size();
         let (bw, bh) = blurred.size();
         let lf = params.light;
@@ -928,7 +937,7 @@ impl Renderer {
                 params.shadow_large.opacity,
                 params.dark_low_chroma,
             ],
-            blur: [0.5, 0.5, if params.fast_interior { 1.0 } else { 0.0 }, params.band_reveal],
+            blur: [blur_scale, blur_scale, if params.fast_interior { 1.0 } else { 0.0 }, params.band_reveal],
             lens: [params.ior, params.profile_exponent, params.lens_minify, params.lens_rim],
             lens2: [params.lens_band, params.lens_refraction, params.lens_dispersion, params.lens_lift],
             face_edge: [
@@ -965,6 +974,9 @@ impl Renderer {
             pass.set_bind_group(0, &luma_bg, &[]);
             pass.dispatch_workgroups(packed.containers.len() as u32, 1, 1);
         }
+        if let Some(t) = timer.as_deref_mut() {
+            t.stamp(encoder, "luma");
+        }
         if packed.auto {
             queue_readback(device, encoder, &mut self.readbacks, &slot.stats.buffer, &packed.ids);
         }
@@ -992,13 +1004,16 @@ impl Renderer {
             ],
         });
         {
-            let half = region.level(1);
+            let half = region.level(key.lab_level);
             let mut pass = begin_load_pass(encoder, "glass interior", &backdrop.interior.view);
             pass.set_viewport(0.0, 0.0, half.0 as f32, half.1 as f32, 0.0, 1.0);
             pass.set_scissor_rect(0, 0, half.0, half.1);
             pass.set_pipeline(&self.interior);
             pass.set_bind_group(0, &interior_bg, &[]);
             pass.draw(0..4, 0..packed.containers.len() as u32);
+        }
+        if let Some(t) = timer.as_deref_mut() {
+            t.stamp(encoder, "interior");
         }
         let glass_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("glass composite"),
@@ -1165,6 +1180,7 @@ fn run_blur(
     passes: &[wgpu::Buffer],
     region: Region,
     plan: BlurPlan,
+    lab_level: u32,
 ) {
     let levels = plan.levels.clamp(1, MAX_LEVELS);
     let mut pass_index = 0usize;
@@ -1211,11 +1227,11 @@ fn run_blur(
         let (src, dst) = (&backdrop.down[(k - 2) as usize], &backdrop.down[(k - 1) as usize]);
         run(encoder, down, &src.view, (0, 0), region.level(k - 1), &dst.view, region.level(k));
     }
-    // Up: 1/2^levels -> ... -> 1/4 (linear RGB), and the last step to 1/2 in OKLab.
-    for k in (1..levels).rev() {
+    // Up: 1/2^levels -> ... (linear RGB), and the last step to `lab_level` (1/2 or 1/4) in OKLab.
+    for k in (lab_level..levels).rev() {
         let src = if k + 1 == levels { &backdrop.down[k as usize] } else { &backdrop.up[(k - 1) as usize] };
         let (pipeline, dst) =
-            if k == 1 { (up_lab, &backdrop.lab) } else { (up, &backdrop.up[(k - 2) as usize]) };
+            if k == lab_level { (up_lab, &backdrop.lab) } else { (up, &backdrop.up[(k - 2) as usize]) };
         run(encoder, pipeline, &src.view, (0, 0), region.level(k + 1), &dst.view, region.level(k));
     }
 }

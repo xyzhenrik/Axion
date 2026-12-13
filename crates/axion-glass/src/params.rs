@@ -262,6 +262,11 @@ pub struct GlassParams {
     /// Draw the flat interior from the half-resolution precomputed material (default). Off only
     /// for tests and diagnostics: the result must look the same.
     pub fast_interior: bool,
+    /// Keep the blurred backdrop (and so the interior) at 1/4 instead of 1/2 resolution when the
+    /// blur is wide (three or more pyramid levels, σ over about 11 px): the blur is smooth
+    /// enough that the lower resolution differs by about one level, and the last pass and the
+    /// interior cost a quarter. Off only for tests and diagnostics.
+    pub coarse_blur: bool,
     /// The thumb lens: minification (share), rim band (px), edge displacement (share of the
     /// band), dispersion (px), rim lift and body lift (OKLab lightness, for the appearance).
     pub lens_minify: f32,
@@ -361,6 +366,7 @@ impl GlassParams {
             flip_light_above: tokens.flip_light_above,
             corner_smoothing: tokens.corner_smoothing,
             fast_interior: true,
+            coarse_blur: true,
             lens_minify: tokens.lens_minify.max(0.0),
             lens_band: tokens.lens_band.max(0.0) * scale,
             lens_refraction: tokens.lens_refraction,
