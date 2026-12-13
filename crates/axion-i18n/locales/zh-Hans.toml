@@ -135,7 +135,6 @@
 
 # crates/axion-app/src/chrome.rs
 "Back" = "返回"
-"Bookmarks you add appear here" = "您添加的书签会显示在这里"
 "Extensions" = "扩展"
 "Forward" = "前进"
 "Hide Sidebar" = "隐藏边栏"

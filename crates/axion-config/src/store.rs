@@ -78,6 +78,8 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("layout", "sidebar_slide_lead"),
     // The toolbar's capsule shows the tab group, not the account (it is in the sidebar).
     ("layout", "show_profile_button"),
+    // The bookmarks bar under the toolbar is gone (bookmarks live in the sidebar and the start page).
+    ("layout", "bookmarks_bar"),
     ("layout", "profile_avatar_size"),
     ("layout", "profile_name_max_width"),
     ("tabs", "close_animation"),
@@ -591,6 +593,19 @@ mod tests {
         assert!(config.preferences.accessibility.reduce_motion, "the old switch moved");
         assert_eq!(config.glass, crate::Glass::default());
         assert_eq!(config.motion, crate::Motion::default());
+        std::fs::remove_dir_all(&paths.dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_with_the_removed_bookmarks_bar_key_still_loads() {
+        let paths = ConfigPaths::in_dir(temp_dir("bookmarks-bar"));
+        std::fs::create_dir_all(&paths.dir).unwrap();
+        std::fs::write(&paths.config, "[layout]\nbookmarks_bar = \"home\"\ntab_bar = \"compact\"\n").unwrap();
+        let config = load_config(&paths).unwrap();
+        assert_eq!(config.layout.tab_bar, crate::TabBarStyle::Compact);
+        save_config(&paths, &config).unwrap();
+        let text = std::fs::read_to_string(&paths.config).unwrap();
+        assert!(!text.contains("bookmarks_bar"), "{text}");
         std::fs::remove_dir_all(&paths.dir).unwrap();
     }
 

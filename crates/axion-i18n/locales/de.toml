@@ -69,7 +69,6 @@
 
 # crates/axion-app/src/chrome.rs
 "Back" = "Zurück"
-"Bookmarks you add appear here" = "Hinzugefügte Lesezeichen erscheinen hier"
 "Forward" = "Vorwärts"
 "Hide Sidebar" = "Seitenleiste ausblenden"
 "Hide Tabs" = "Tabs ausblenden"

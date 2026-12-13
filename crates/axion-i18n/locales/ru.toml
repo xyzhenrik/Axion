@@ -135,7 +135,6 @@
 
 # crates/axion-app/src/chrome.rs
 "Back" = "Назад"
-"Bookmarks you add appear here" = "Добавленные закладки появятся здесь"
 "Extensions" = "Расширения"
 "Forward" = "Вперёд"
 "Hide Sidebar" = "Скрыть боковую панель"

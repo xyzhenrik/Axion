@@ -574,7 +574,7 @@ impl Browser {
     }
 
     /// The old planes the kit lies on (see the module docs).
-    fn kit_anchors(&self) -> [axion_ui::taffy::NodeId; 5] {
+    fn kit_anchors(&self) -> [axion_ui::taffy::NodeId; 4] {
         self.chrome.kit_anchor_planes()
     }
 

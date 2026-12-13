@@ -604,8 +604,7 @@ pub struct Browser {
     page_context: Option<page_context::PageContext>,
     /// The view whose "Copy Image" is waiting for its picture.
     copy_image: Option<ViewId>,
-    /// The bookmarks bar's bookmarks (id, url, title), reloaded when `bookmarks_changed`.
-    bar_bookmarks: Vec<(i64, String, String)>,
+    /// Bookmarks were added, edited or removed (the start page's tiles reload).
     bookmarks_changed: bool,
     config: Config,
     keymap: Keymap,
@@ -1354,7 +1353,6 @@ impl Browser {
             context_tab: None,
             page_context: None,
             copy_image: None,
-            bar_bookmarks: Vec::new(),
             bookmarks_changed: true,
             config,
             keymap,
@@ -4069,7 +4067,6 @@ impl Browser {
             MenuAction::LockAccount => return self.lock_account(),
             MenuAction::Tab(command) => return self.tab_command(command),
             MenuAction::Group(command) => return self.tab_group_command(command),
-            MenuAction::Bookmark(command) => return self.bookmark_command(command),
             MenuAction::Playlist(command) => return self.playlist_command(command),
             MenuAction::Page(command) => return self.page_command(command),
             MenuAction::Context(verb) => return self.context_command(verb),
@@ -4149,8 +4146,7 @@ impl Browser {
             | MenuAction::Playlist(_)
             | MenuAction::Page(_)
             | MenuAction::Context(_)
-            | MenuAction::StartEngine(_)
-            | MenuAction::Bookmark(_) => {}
+            | MenuAction::StartEngine(_) => {}
         }
     }
 
@@ -4494,10 +4490,6 @@ impl Browser {
                     Some(ChromeAction::CloseTab(i)) => {
                         self.close_tab(i);
                     }
-                    Some(ChromeAction::OpenBookmark(i)) => {
-                        self.bookmark_command(crate::context_menu::BookmarkCommand::Open(i))
-                    }
-                    Some(ChromeAction::BookmarksOverflow) => self.toggle_bookmarks_overflow(),
                     None => {}
                 },
                 UiEvent::Cancelled { .. } => {
@@ -7347,7 +7339,6 @@ impl Browser {
         if self.sync_tab_options() {
             self.tabs_changed = true;
         }
-        let tabs_changed = self.tabs_changed;
         if std::mem::take(&mut self.tabs_changed) {
             self.update_now_playing();
             self.session_dirty = true;
@@ -7374,7 +7365,10 @@ impl Browser {
                 if title.is_empty() { "Axion".to_owned() } else { format!("Axion - {title}") }.as_str(),
             );
         }
-        self.sync_bookmarks_bar(tabs_changed);
+        // The start page's bookmark tiles read the bookmarks again.
+        if std::mem::take(&mut self.bookmarks_changed) {
+            self.start_ui.stale = true;
+        }
         let now = Instant::now();
         if self.fullscreen_reveal_at.take_if(|at| now >= *at).is_some() {
             let at_edge = self.pointer.is_some_and(|p| p.y <= self.config.layout.fullscreen_reveal_edge);
@@ -9454,14 +9448,7 @@ fn keeps_playlist(action: Action) -> bool {
 
 /// Chrome controls that still work while private browsing is shown locked.
 fn chrome_allowed_while_locked(action: ChromeAction) -> bool {
-    !matches!(
-        action,
-        ChromeAction::MuteTabAt(_)
-            | ChromeAction::SelectTab(_)
-            | ChromeAction::CloseTab(_)
-            | ChromeAction::OpenBookmark(_)
-            | ChromeAction::BookmarksOverflow
-    )
+    !matches!(action, ChromeAction::MuteTabAt(_) | ChromeAction::SelectTab(_) | ChromeAction::CloseTab(_))
 }
 
 /// A tab by view, in either tab group.
