@@ -672,6 +672,9 @@ pub struct Browser {
     backgrounds_listed: Option<u64>,
     /// When to open the overview for a `--capture --overview` screenshot.
     overview_at: Option<Instant>,
+    /// Capture aid `overview-flip:MS:MS…`: the overview toggles again at each of these times
+    /// (a zoom reversed mid-flight).
+    overview_flips: Vec<Instant>,
     address_at: Option<(Instant, String)>,
     open_at: Option<(Instant, String)>,
     /// Search engine icons being fetched for the start page (once per run).
@@ -1415,6 +1418,7 @@ impl Browser {
                     text,
                 )
             }),
+            overview_flips: Vec::new(),
             overview_at: (options.overview && options.capture.is_some()).then(|| {
                 Instant::now()
                     + options.capture_after.saturating_sub(options.lead.unwrap_or(OVERVIEW_CAPTURE_LEAD))
@@ -1733,9 +1737,15 @@ impl Browser {
             }
             self.wake(view);
             self.sync_tab_zoom(view);
-            self.engine.set_hidden(view, false);
-            self.engine.resize(view, self.view_size());
-            self.engine.set_focus(view, true);
+            if self.overview.is_open() {
+                // The overview's zoom shows this tab's last picture: the view stays as it is
+                // (no hide/show or resize) until the zoom has ended.
+                self.overview.defer_show(view);
+            } else {
+                self.engine.set_hidden(view, false);
+                self.engine.resize(view, self.view_size());
+                self.engine.set_focus(view, true);
+            }
         }
         self.end_address_editing();
         self.tabs_changed = true;
@@ -7328,6 +7338,10 @@ impl Browser {
             self.close_burst -= 1;
             self.run(Action::CloseTab);
         }
+        if self.overview_flips.first().is_some_and(|at| now >= *at) {
+            self.overview_flips.remove(0);
+            self.toggle_overview();
+        }
         if self.overview_at.is_some_and(|at| now >= at) {
             self.overview_at = None;
             self.open_overview();
@@ -7422,6 +7436,25 @@ impl Browser {
                     && self.start_aid(aid) => {}
                 "back" => self.run(Action::Back),
                 "overview-open" => self.open_overview(),
+                // Capture aids: leave the overview into the shown tab / into card N.
+                "overview-done" => self.toggle_overview(),
+                flip if flip.starts_with("overview-flip:") => {
+                    // Opens now; each number is the milliseconds since the one before at which
+                    // it toggles again.
+                    self.open_overview();
+                    let mut at = now;
+                    for ms in flip["overview-flip:".len()..].split(':').filter_map(|m| m.parse::<u64>().ok())
+                    {
+                        at += Duration::from_millis(ms);
+                        self.overview_flips.push(at);
+                    }
+                }
+                select if select.starts_with("overview-select:") => {
+                    let n = select["overview-select:".len()..].parse::<usize>().ok();
+                    let card = self.kit_view.as_ref().zip(n).and_then(|(v, i)| v.overview.cards.get(i));
+                    let view = card.map(|c| c.view);
+                    self.close_overview_into(view);
+                }
                 // Capture aids: the page menu with its zoom submenu open, a zoom step in it,
                 // and closing every popup at once (mid-animation with --lead / frame sequences).
                 "zoom-menu" | "page-menu" => self.open_popover(PopoverKind::PageMenu),

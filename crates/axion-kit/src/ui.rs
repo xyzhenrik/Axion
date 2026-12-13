@@ -797,8 +797,14 @@ impl<M> Ui<M> {
     /// Like [`Self::animated`] with a motion of its own (a token's duration that has no
     /// [`MotionToken`]). Instant under Reduce Motion.
     pub fn animated_with(&mut self, key: impl IntoKey, target: f32, motion: Motion) -> f32 {
-        let id = self.parent_key().child(&key);
         let motion = if self.theme.motion.moves() { motion } else { Motion::Instant };
+        self.animated_exact(key, target, motion)
+    }
+
+    /// Like [`Self::animated_with`], but `motion` runs as given, also under Reduce Motion (for
+    /// the plain cross-fades that replace a zoom there).
+    pub fn animated_exact(&mut self, key: impl IntoKey, target: f32, motion: Motion) -> f32 {
+        let id = self.parent_key().child(&key);
         let epoch = self.epoch;
         let (state, touch) = self.store.touch(id, epoch, true);
         if touch == Touch::New {

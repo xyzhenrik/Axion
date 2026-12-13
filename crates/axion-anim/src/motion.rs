@@ -82,7 +82,7 @@ tokens! {
     MenuOut = "menu_out", Motion::linear(0.20);
     Sheet = "sheet", Motion::spring(0.40, 0.0);
     /// Tab overview zoom.
-    Overview = "overview", Motion::spring(0.45, 0.05);
+    Overview = "overview", Motion::spring(0.30, 0.03);
     /// Generic layout changes.
     Layout = "layout", Motion::spring(0.5, 0.0);
     /// Items making room for a dragged one and settling after the drop (tabs).
@@ -236,5 +236,40 @@ mod tests {
                 assert_eq!(s.bounce, 0.0, "{token:?}");
             }
         }
+    }
+
+    #[test]
+    fn the_overview_zoom_is_quick_monotone_and_retargets_smoothly() {
+        use crate::Animated;
+        let table = MotionTable::default();
+        let motion = table.resolve(MotionToken::Overview);
+        let Motion::Spring(spring) = motion else { panic!("a spring") };
+        assert!((0.25..=0.4).contains(&spring.duration) && spring.bounce <= 0.05, "{spring:?}");
+        // Opening: rises monotonically up to the target (a hint of overshoot after it).
+        let dt = 1.0 / 120.0;
+        let mut a = Animated::new(0.0_f32);
+        a.animate_to(1.0, motion);
+        let (mut last, mut t) = (0.0, 0.0);
+        while a.step(dt) && a.value() < 1.0 {
+            assert!(a.value() >= last, "{last} -> {}", a.value());
+            last = a.value();
+            t += dt;
+        }
+        assert!(t < 0.45, "reaches the grid in {t} s");
+        // Closing while it opens: value and velocity carry over, no jump.
+        let mut a = Animated::new(0.0_f32);
+        a.animate_to(1.0, motion);
+        for _ in 0..20 {
+            a.step(dt);
+        }
+        let (x, v) = (a.value(), a.velocity());
+        a.animate_to(0.0, table.resolve(MotionToken::Overview));
+        assert_eq!((a.value(), a.velocity()), (x, v));
+        a.step(dt);
+        assert!((a.value() - x).abs() < 0.05, "{x} -> {}", a.value());
+        // Reduce Motion: a plain cross-fade, no spring.
+        let mut reduced = MotionTable::default();
+        reduced.reduce.enabled = true;
+        assert!(matches!(reduced.resolve(MotionToken::Overview), Motion::Linear { .. }));
     }
 }

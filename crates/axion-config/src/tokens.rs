@@ -254,7 +254,11 @@ tokens! {
         sheet: SpringToken = SpringToken::new(0.40, 0.0),
         /// Black over the window behind a sheet.
         sheet_dim: f32 = 0.20,
-        overview: SpringToken = SpringToken::new(0.45, 0.05),
+        /// The tab overview's zoom (the page shrinking into its card and back): one spring
+        /// for the whole morph (it reaches the grid in about 0.4 s), a hint of overshoot.
+        overview: SpringToken = SpringToken::new(0.30, 0.03),
+        /// Seconds of the plain cross-fade that replaces the zoom under Reduce Motion.
+        overview_reduced: f32 = 0.12,
         layout: SpringToken = SpringToken::new(0.5, 0.0),
         /// Items making room for a dragged one and settling after the drop (tabs): fast, no
         /// overshoot.

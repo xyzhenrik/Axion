@@ -1143,6 +1143,7 @@ mod tests {
                 title: format!("Tab {} - a page with a fairly long title", i + 1),
                 icon: None,
                 image: (i % 3 != 2).then_some(THUMB),
+                color: None,
                 blank: i % 7 == 6,
                 active: i == 0,
             })

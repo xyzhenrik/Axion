@@ -81,6 +81,8 @@ pub(crate) struct Card {
     pub image: Option<u64>,
     /// A blank page: its placeholder has no icon.
     pub blank: bool,
+    /// The page's colour (sRGB), for the placeholder while the tab has no picture.
+    pub color: Option<[f32; 3]>,
     pub active: bool,
 }
 
@@ -142,12 +144,25 @@ pub(crate) struct Overview {
     icons: HashSet<u64>,
     /// Capture aid: the pointer rests on this card.
     hover_aid: Option<usize>,
+    /// The tab that became the active one while the overview covered the page: its view is
+    /// shown (unhidden, sized) once the zoom has ended, not while it moves.
+    pending_show: Option<ViewId>,
 }
 
 impl Overview {
     /// The overview covers the page (open, or zooming back into it).
     pub(crate) fn is_open(&self) -> bool {
         self.open || self.frozen.is_some()
+    }
+
+    /// Remembers that `view` must be shown when the overview has gone.
+    pub(crate) fn defer_show(&mut self, view: ViewId) {
+        self.pending_show = Some(view);
+    }
+
+    /// The view to show now that the overview has gone (once).
+    pub(crate) fn take_pending_show(&mut self) -> Option<ViewId> {
+        self.pending_show.take()
     }
 }
 
@@ -168,21 +183,39 @@ fn is_blank(url: &str) -> bool {
     url.is_empty() || url == "about:blank"
 }
 
+/// Cards of a frozen state take the pictures registered now (a tab's frame texture may have
+/// been replaced meanwhile: the old image id is gone and its card would flash empty).
+fn refresh_images(cards: &mut [Card], thumbs: &HashMap<ViewId, u64>) {
+    for c in cards {
+        if let Some(id) = thumbs.get(&c.view) {
+            c.image = Some(*id);
+        }
+    }
+}
+
 pub(crate) fn state(b: &Browser) -> State {
     let o = &b.overview;
     if let Some(frozen) = &o.frozen {
-        return State { query: o.query.clone(), ..frozen.clone() };
+        // What it showed, with the pictures as they are now: a tab's frame texture may have
+        // been replaced since, and the zoom must not lose its picture for a frame.
+        let mut state = State { query: o.query.clone(), ..frozen.clone() };
+        refresh_images(&mut state.cards, &o.thumbs);
+        state.others.iter_mut().for_each(|s| refresh_images(&mut s.cards, &o.thumbs));
+        return state;
     }
     if !o.open {
         return State::default();
     }
     let page = b.page_rect();
+    let mut tint = crate::page_color::TintParams::from_config(&b.config.appearance);
+    tint.mode = axion_config::TintMode::Dominant;
     let card = |t: &crate::tabs::Tab, active: bool| Card {
         view: t.view,
         title: t.label(),
         icon: b.favicons.get(&t.url).map(|(view, _)| image_id("icon", &view)),
         image: o.thumbs.get(&t.view).copied(),
         blank: is_blank(&t.url),
+        color: b.page_colors.color(t.view, &tint),
         active,
     };
     let query = o.query.trim().to_lowercase();
@@ -277,10 +310,20 @@ pub(crate) fn grid(width: f32, aspect: f32, t: &axion_config::Overview) -> Grid 
 }
 
 pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) {
-    let zoom = ui.animated(ZOOM, if s.open { 1.0 } else { 0.0 }, MotionToken::Overview);
+    let target = if s.open { 1.0 } else { 0.0 };
+    // Reduce Motion: no zoom, the grid fades in over the page (and out) instead.
+    let moves = ui.theme().motion.moves();
+    let zoom = if moves {
+        ui.animated(ZOOM, target, MotionToken::Overview)
+    } else {
+        let fade = ui.theme().theme.motion.overview_reduced.max(0.0);
+        ui.animated_exact(ZOOM, target, axion_kit::Motion::linear(fade))
+    };
     if !s.shown {
         return;
     }
+    // Everything but the page fades with the zoom.
+    let fade = zoom.clamp(0.0, 1.0);
     let t = ui.theme().theme.controls.overview.clone();
     let g = grid(s.area.size.x, s.aspect, &t);
     let area = s.area;
@@ -291,6 +334,12 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
     let mut focus_thumb: Option<KeyId> = None;
     let mut plus_key: Option<KeyId> = None;
     let ghost = zoom < 1.0 - SETTLED || !s.open;
+    // The grid's parts fade in while the page zooms; under Reduce Motion the whole grid fades
+    // over the page, which stays under it.
+    let (part_alpha, root_alpha) = if moves { (fade, 1.0) } else { (1.0, fade) };
+    if ghost && !moves {
+        ghost_card(ui, s, zoom, None, &t, false);
+    }
     let mut root = ui
         .column(ROOT, |ui| {
             ui.row("header", |ui| {
@@ -341,7 +390,8 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
             .padding_x(g.side)
             .gap(t.button_gap)
             .align(Align::Center)
-            .justify(Justify::SpaceBetween);
+            .justify(Justify::SpaceBetween)
+            .opacity(part_alpha);
             ui.row("search-row", |ui| {
                 ui.search_field("search", &mut s.query)
                     .placeholder(tr("Search Tabs"))
@@ -351,15 +401,24 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
             })
             .height(t.search_height)
             .padding_x(g.side)
-            .align(Align::Center);
+            .align(Align::Center)
+            .opacity(part_alpha);
             let searching = !s.query.trim().is_empty();
             ui.scroll_view("grid", |ui| {
                 ui.column("cards", |ui| {
-                    let hide = if ghost { s.focus } else { None };
+                    let hide = if ghost && moves { s.focus } else { None };
                     for (row, chunk) in s.cards.chunks(g.columns).enumerate() {
                         ui.row(("row", row as u64), |ui| {
                             for c in chunk {
-                                let thumb = card(ui, c, &g, &t, s.middle_click_closes, hide == Some(c.view));
+                                let thumb = card(
+                                    ui,
+                                    c,
+                                    &g,
+                                    &t,
+                                    s.middle_click_closes,
+                                    hide == Some(c.view),
+                                    part_alpha,
+                                );
                                 if s.focus == Some(c.view) {
                                     focus_thumb = Some(thumb);
                                 }
@@ -391,7 +450,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
                         for (row, chunk) in section.cards.chunks(g.columns).enumerate() {
                             ui.row(("set-row", (i as u64) << 32 | row as u64), |ui| {
                                 for c in chunk {
-                                    card(ui, c, &g, &t, s.middle_click_closes, false);
+                                    card(ui, c, &g, &t, s.middle_click_closes, false, part_alpha);
                                 }
                             })
                             .gap(t.column_gap);
@@ -409,13 +468,14 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
         .width(area.size.x)
         .height(area.size.y)
         .clip()
-        .sense(Sense::HOVER);
+        .sense(Sense::HOVER)
+        .opacity(root_alpha);
     let node = root.node();
     root.ui().paint(node, PaintOp::Fill { color: ColorRole::WindowBackground.into(), inset: 0.0 });
     drop(root);
 
-    if ghost {
-        ghost_card(ui, s, zoom, if s.from_plus { plus_key } else { focus_thumb }, &t);
+    if ghost && moves {
+        ghost_card(ui, s, zoom, if s.from_plus { plus_key } else { focus_thumb }, &t, true);
     }
 }
 
@@ -447,6 +507,7 @@ fn card(
     t: &axion_config::Overview,
     middle_closes: bool,
     hidden: bool,
+    alpha: f32,
 ) -> KeyId {
     let key = ("card", c.view.0 as u64);
     let line = ui.theme().text_style(TextRole::Callout).leading;
@@ -473,7 +534,11 @@ fn card(
                     color: Ink::Rgba([0.0, 0.0, 0.0, s.opacity]),
                 },
             );
-            ui.paint(n, PaintOp::Fill { color: ColorRole::ContentBackground.into(), inset: 0.0 });
+            let fill = match (c.image, c.color) {
+                (None, Some([r, g, b])) => Ink::Rgba([r, g, b, 1.0]),
+                _ => ColorRole::ContentBackground.into(),
+            };
+            ui.paint(n, PaintOp::Fill { color: fill, inset: 0.0 });
             match c.image {
                 Some(id) if !hidden => ui.paint(n, PaintOp::Image { id, opacity: 1.0 }),
                 _ if hidden || c.blank => {}
@@ -509,7 +574,8 @@ fn card(
         .width(g.card_width)
         .shrink(0.0)
         .gap(t.title_gap)
-        .sense(Sense::CLICK);
+        .sense(Sense::CLICK)
+        .opacity(alpha);
     let r = b.response();
     if r.clicked() {
         ui.send(ScreenMsg::Overview(Msg::Select(view)));
@@ -583,42 +649,50 @@ fn close_button(ui: &mut Ui<ScreenMsg>, view: ViewId, card_width: f32, t: &axion
     b.tooltip(tr("Close Tab")).on_click(ScreenMsg::Overview(Msg::Close(view))).response();
 }
 
+/// The rectangle of the page's picture while the zoom is at `k` (0: the page, 1: its card):
+/// one continuous move and resize between the two. Exactly `page` at 0 and `card` at 1.
+pub(crate) fn zoom_rect(page: Frame, card: Frame, k: f32) -> Frame {
+    let k = k.max(0.0);
+    let lerp = |a: f32, b: f32| a + (b - a) * k;
+    Frame::new(
+        lerp(page.origin.x, card.origin.x),
+        lerp(page.origin.y, card.origin.y),
+        lerp(page.size.x, card.size.x).max(0.0),
+        lerp(page.size.y, card.size.y).max(0.0),
+    )
+}
+
 /// The page on its way into (or out of) its card: its picture between the page's place
-/// (`zoom` 0) and the card's thumbnail (1), clipped to the overview.
+/// (`zoom` 0) and the card's thumbnail (1), clipped to the overview. `moves` is false under
+/// Reduce Motion: the picture stays in the page's place, under the fading grid.
 fn ghost_card(
     ui: &mut Ui<ScreenMsg>,
     s: &State,
     zoom: f32,
     target: Option<KeyId>,
     t: &axion_config::Overview,
+    moves: bool,
 ) {
     let area = s.area;
     let scroll = scroll_offset_of(ui, Ui::<ScreenMsg>::key_for(GRID));
     let to = target
         .and_then(|k| ui.rect_of(k))
         .map(|r| Frame::new(r.x, r.y - scroll, r.w, r.h))
-        // Not laid out yet (the first frame): the middle of the area.
-        .unwrap_or(Frame::new(
-            area.origin.x + area.size.x * 0.5,
-            area.origin.y + area.size.y * 0.5,
-            0.0,
-            0.0,
-        ));
-    let k = zoom.max(0.0);
-    let lerp = |a: f32, b: f32| a + (b - a) * k;
-    let rect = Frame::new(
-        lerp(area.origin.x, to.origin.x),
-        lerp(area.origin.y, to.origin.y),
-        lerp(area.size.x, to.size.x).max(0.0),
-        lerp(area.size.y, to.size.y).max(0.0),
-    );
-    let image =
+        // Not laid out yet (the first frame): the page's own place, so it does not jump.
+        .unwrap_or(area);
+    let rect = if moves { zoom_rect(area, to, zoom) } else { area };
+    let focus =
         s.cards.iter().chain(s.others.iter().flat_map(|o| &o.cards)).find(|c| Some(c.view) == s.focus);
-    let image = if s.from_plus { None } else { image.and_then(|c| c.image) };
-    let ghost_radius = t.card_radius * k.min(1.0);
+    let image = if s.from_plus { None } else { focus.and_then(|c| c.image) };
+    let color = focus.and_then(|c| c.color);
+    let ghost_radius = if moves { t.card_radius * zoom.clamp(0.0, 1.0) } else { 0.0 };
     ui.column("overview-ghost", |ui| {
-        let mut b =
-            ui.element("page").width(rect.size.x).height(rect.size.y).corner(Corner::Radius(ghost_radius));
+        let mut b = ui
+            .element("page")
+            .width(rect.size.x)
+            .height(rect.size.y)
+            .corner(Corner::Radius(ghost_radius))
+            .clip();
         let n = b.node();
         let ui = b.ui();
         // Placed inside the overview (`at` would float above its clip, in window pt).
@@ -626,7 +700,12 @@ fn ghost_card(
         st.position = axion_ui::taffy::Position::Absolute;
         st.inset.left = axion_ui::taffy::LengthPercentageAuto::length(rect.origin.x - area.origin.x);
         st.inset.top = axion_ui::taffy::LengthPercentageAuto::length(rect.origin.y - area.origin.y);
-        ui.paint(n, PaintOp::Fill { color: ColorRole::ContentBackground.into(), inset: 0.0 });
+        // A tab without a picture: its page colour, not a white flash.
+        let fill = match color {
+            Some([r, g, b]) if image.is_none() => Ink::Rgba([r, g, b, 1.0]),
+            _ => ColorRole::ContentBackground.into(),
+        };
+        ui.paint(n, PaintOp::Fill { color: fill, inset: 0.0 });
         if let Some(id) = image {
             ui.paint(n, PaintOp::Image { id, opacity: 1.0 });
         }
@@ -704,9 +783,23 @@ impl Browser {
         }
         self.overview.open = false;
         self.overview.frozen = None;
+        self.show_pending_view();
         self.leave_overview_focus();
         self.sync_overview_images();
         self.kit.invalidate();
+    }
+
+    /// The zoom has ended: the tab that became active meanwhile gets its view shown and sized
+    /// (its picture stays the same one, the page paints into it).
+    fn show_pending_view(&mut self) {
+        let Some(view) = self.overview.take_pending_show() else { return };
+        if self.active_view() != Some(view) {
+            return;
+        }
+        self.engine.set_hidden(view, false);
+        self.engine.resize(view, self.view_size());
+        self.engine.set_focus(view, true);
+        self.engine.request_frame(view);
     }
 
     /// The search field gives the keyboard back.
@@ -894,6 +987,7 @@ impl Browser {
             if zoom <= SETTLED {
                 self.overview.frozen = None;
                 self.overview.from_plus = false;
+                self.show_pending_view();
                 self.sync_overview_images();
                 self.update_layout();
                 tracing::info!("tab overview closed");
@@ -1032,5 +1126,56 @@ mod tests {
         assert!(matches("work", &["inbox", "mail.example", "work"]));
         assert!(!matches("rust axion", &["rust", "lang"]));
         assert!(matches("", &["anything"]));
+    }
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Frame {
+        Frame::new(x, y, w, h)
+    }
+
+    #[test]
+    fn the_zoom_starts_exactly_at_the_page_ends_exactly_at_the_card_and_never_jumps() {
+        let page = rect(0.0, 100.0, 1200.0, 700.0);
+        let card = rect(310.0, 420.0, 280.0, 164.0);
+        assert_eq!(zoom_rect(page, card, 0.0), page);
+        assert_eq!(zoom_rect(page, card, 1.0), card);
+        // Monotone: the width and the corner only ever shrink on the way in.
+        let mut last = zoom_rect(page, card, 0.0);
+        for i in 1..=100 {
+            let r = zoom_rect(page, card, i as f32 / 100.0);
+            assert!(r.size.x <= last.size.x && r.size.y <= last.size.y, "{i}: {r:?}");
+            assert!((r.size.x - last.size.x).abs() < 20.0, "no jump at {i}");
+            last = r;
+        }
+    }
+
+    #[test]
+    fn a_frozen_overview_takes_the_current_pictures() {
+        let card = |view: u32, image: Option<u64>| Card {
+            view: ViewId(view),
+            title: String::new(),
+            icon: None,
+            image,
+            blank: false,
+            color: None,
+            active: false,
+        };
+        let mut cards = vec![card(1, Some(10)), card(2, None), card(3, Some(30))];
+        let thumbs = HashMap::from([(ViewId(1), 11), (ViewId(2), 22)]);
+        refresh_images(&mut cards, &thumbs);
+        let images: Vec<_> = cards.iter().map(|c| c.image).collect();
+        // A new picture replaces the old id; a card gains one; one without is left alone.
+        assert_eq!(images, [Some(11), Some(22), Some(30)]);
+    }
+
+    #[test]
+    fn the_tab_that_becomes_active_is_shown_once_after_the_zoom() {
+        // While the overview covers the page, nothing is shown or resized: the view is only
+        // remembered, and handed out exactly once.
+        let mut o = Overview { open: true, ..Default::default() };
+        assert!(o.take_pending_show().is_none());
+        o.defer_show(ViewId(4));
+        o.defer_show(ViewId(5));
+        assert_eq!(o.take_pending_show(), Some(ViewId(5)));
+        assert_eq!(o.take_pending_show(), None);
     }
 }
