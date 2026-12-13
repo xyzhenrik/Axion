@@ -201,11 +201,10 @@ fn popover(ui: &mut Ui<ScreenMsg>, s: &State) {
 
 /// The sheet: title, the whole list by day, the buttons.
 fn sheet(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
-    let t = ui.theme().theme.controls.downloads.clone();
-    let sh = ui.theme().theme.controls.sheet.clone();
-    let width = t.sheet_width.min(window.size.x - 2.0 * (sh.inset + sh.padding)).max(0.0);
-    let height = t.sheet_height.min(window.size.y - 2.0 * (sh.inset + sh.padding)).max(0.0);
+    let (width, height) = super::sheet_list::sheet_size(ui, window);
     let pad = row_padding(ui);
+    let (day_pad, day_pad_x) = (super::sheet_list::day_padding(ui), super::sheet_list::day_padding_x(ui));
+    let (column_gap, footer_gap) = (super::sheet_list::column_gap(ui), super::sheet_list::footer_gap(ui));
     ui.column("body", |ui| {
         ui.row("title", |ui| {
             ui.label(tr("Downloads")).text_role(TextRole::Headline);
@@ -223,8 +222,8 @@ fn sheet(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
                         ui.row(key, |ui| {
                             ui.label(day).text_role(TextRole::Subheadline).emphasized().secondary();
                         })
-                        .padding_x(pad)
-                        .padding_y(t.section_gap / 2.0);
+                        .padding_x(day_pad_x)
+                        .padding_y(day_pad);
                     }
                     entry_row(ui, e, s, true);
                 }
@@ -239,12 +238,12 @@ fn sheet(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
             }
             ui.button("done").label(tr("Done")).default_button().on_click(send(Msg::CloseSheet));
         })
-        .gap(t.line_gap * 4.0)
+        .gap(footer_gap)
         .align(Align::Center);
     })
     .width(width)
     .height(height)
-    .gap(t.section_gap);
+    .gap(column_gap);
 }
 
 /// "No Downloads": a centred glyph, title and a line, in place of the rows.
@@ -254,8 +253,7 @@ fn empty(ui: &mut Ui<ScreenMsg>) {
 
 /// A list row's text inset (what the header and footer line up with).
 fn row_padding(ui: &Ui<ScreenMsg>) -> f32 {
-    let list = &ui.theme().theme.controls.list;
-    list.row_padding_x + list.row_inset
+    super::sheet_list::row_padding(ui)
 }
 
 /// The height of one line of body text.
@@ -388,30 +386,17 @@ fn text(ui: &mut Ui<ScreenMsg>, e: &Entry, asking: bool, wide: bool) {
     } else {
         (name, e.detail.clone())
     };
-    let line = ui.theme().text_style(TextRole::Body).leading;
-    let small = ui.theme().text_style(TextRole::Subheadline).leading;
-    ui.column("text", |ui| {
-        ui.row("name", |ui| {
-            let label = ui.label(&first);
-            drop(if asking { label.emphasized() } else { label });
-        })
-        .height(line)
-        .min_width(0.0)
-        .clip();
-        if e.active() {
-            progress(ui, e.progress, t.progress_height);
-        }
-        ui.row("detail", |ui| {
-            ui.label(&detail).text_role(TextRole::Subheadline).secondary();
-        })
-        .height(small)
-        .min_width(0.0)
-        .clip();
-    })
-    .grow(1.0)
-    .shrink(1.0)
-    .min_width(0.0)
-    .gap(t.line_gap);
+    super::sheet_list::text_lines(
+        ui,
+        &first,
+        asking,
+        |ui| {
+            if e.active() {
+                progress(ui, e.progress, t.progress_height);
+            }
+        },
+        &detail,
+    );
 }
 
 /// The thin accent capsule under a running download's name; without a size a piece of it slides

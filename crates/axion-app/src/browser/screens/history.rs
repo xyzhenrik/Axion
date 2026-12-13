@@ -13,7 +13,7 @@ use axion_i18n::{tr, tr_fmt};
 use axion_kit::controls::scroll::scroll_offset_of;
 use axion_kit::{Align, ColorRole, Icon, PaintOp, TextRole, Ui, Weight};
 
-use super::{Browser, Msg as ScreenMsg, WindowView};
+use super::{Browser, Msg as ScreenMsg, WindowView, sheet_list};
 use crate::list_sheet::{Click, LineView, SheetKind, Tri, line_offsets, visible_lines};
 
 /// What the sheet sends.
@@ -102,10 +102,10 @@ fn send(msg: Msg) -> ScreenMsg {
     ScreenMsg::History(msg)
 }
 
-/// The heights of a heading line and a row line (pt).
+/// The heights of a heading line and a row line (pt): Downloads' (`sheet_list`).
 fn heights(b: &Browser) -> (f32, f32) {
-    let c = &b.config.controls;
-    (c.list.row_height, c.dialogs.list_row_height)
+    let theme = b.kit.ui_ref().theme();
+    (sheet_list::day_height(theme), sheet_list::row_metrics(theme).0)
 }
 
 pub(crate) fn state(b: &Browser) -> State {
@@ -120,7 +120,7 @@ pub(crate) fn state(b: &Browser) -> State {
     let key = Ui::<ScreenMsg>::key_for(&scroll_path(epoch));
     // The list inside the scroll view starts `row_inset` below its top.
     let scroll = (scroll_offset_of(ui, key) - b.config.controls.list.row_inset).max(0.0);
-    let height = ui.rect_of(key).map_or(b.config.controls.dialogs.list_height, |r| r.h);
+    let height = ui.rect_of(key).map_or(b.config.controls.downloads.sheet_height, |r| r.h);
     let offsets = line_offsets((0..sheet.line_count()).map(|i| sheet.is_header(i)), header_h, row_h);
     let y = offsets.last().copied().unwrap_or(0.0);
     let range = visible_lines(&offsets, scroll, height, b.config.lists.overscan_rows as usize, usize::MAX);
@@ -170,12 +170,12 @@ pub(crate) fn state(b: &Browser) -> State {
 }
 
 pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, window: &WindowView) {
-    let d = ui.theme().theme.controls.dialogs.clone();
-    let sh = ui.theme().theme.controls.sheet.clone();
-    let width = d.list_width.min(window.size.x - 2.0 * (sh.inset + sh.padding)).max(0.0);
-    let height = d.list_height.min(window.size.y - 2.0 * (sh.inset + sh.padding)).max(0.0);
+    let (width, height) = sheet_list::sheet_size(ui, window);
+    let (pad, column_gap, footer_gap) =
+        (sheet_list::row_padding(ui), sheet_list::column_gap(ui), sheet_list::footer_gap(ui));
+    let line_gap = ui.theme().theme.controls.dialogs.line_gap;
     let mut open = s.open;
-    let header_h = ui.theme().theme.controls.list.row_height;
+    let header_h = sheet_list::day_height(ui.theme());
     let (clear, message, selecting, selected, all_selected) =
         (s.clear.clone(), s.message.clone(), s.selecting, s.selected, s.all_selected);
     let nothing_yet = s.nothing_yet;
@@ -198,7 +198,8 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, window: &WindowView) {
                     ui.button("clear").label(clear).destructive().on_click(send(Msg::Click(Click::Clear)));
                 }
             })
-            .gap(d.line_gap)
+            .gap(line_gap)
+            .padding_x(pad)
             .align(Align::Center);
             ui.search_field("search", search).placeholder(tr("Search History")).fill_width();
             ui.scroll_view(("scroll", epoch), |ui| {
@@ -253,12 +254,12 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, window: &WindowView) {
                         .on_click(send(Msg::Click(Click::Close)));
                 }
             })
-            .gap(d.line_gap * 2.0)
+            .gap(footer_gap)
             .align(Align::Center);
         })
         .width(width)
         .height(height)
-        .gap(d.line_gap * 2.0)
+        .gap(column_gap)
         .align(Align::Stretch);
     });
     if s.open && !open {
@@ -268,7 +269,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, window: &WindowView) {
 
 /// The clear form: the range as three segments, what else goes, Cancel and Clear History.
 fn clear_form(ui: &mut Ui<ScreenMsg>, form: &mut ClearForm, width: f32) {
-    let d = ui.theme().theme.controls.dialogs.clone();
+    let (gap, buttons_gap) = (sheet_list::column_gap(ui), sheet_list::footer_gap(ui));
     let names = [tr("Last Day"), tr("Last 7 Days"), tr("Everything")];
     ui.column("clear", |ui| {
         ui.label(tr("Clear History")).text_role(TextRole::Headline);
@@ -285,11 +286,11 @@ fn clear_form(ui: &mut Ui<ScreenMsg>, form: &mut ClearForm, width: f32) {
                 .default_button()
                 .on_click(send(Msg::Click(Click::ClearConfirm)));
         })
-        .gap(d.line_gap * 2.0)
+        .gap(buttons_gap)
         .align(Align::Center);
     })
-    .width(width.min(d.list_width))
-    .gap(d.line_gap * 2.0)
+    .width(width)
+    .gap(gap)
     .align(Align::Stretch);
 }
 
@@ -319,13 +320,14 @@ fn header(
         ui.icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }).color(ColorRole::TertiaryLabel);
     })
     // An exact height: the windowing counts every line as `height`, so the scroll range is the list.
+    .min_height(0.0)
     .height(height)
     .on_click(send(Msg::Click(Click::Group(group))));
 }
 
 /// An entry: icon or checkbox, title and detail, delete on hover.
 fn row_line(ui: &mut Ui<ScreenMsg>, line: usize, row: &Row, selecting: bool, hover_checks: bool) {
-    let d = ui.theme().theme.controls.dialogs.clone();
+    let (row_height, glyph) = sheet_list::row_metrics(ui.theme());
     let mut r = ui
         .list_row(("line", line), |ui| {
             if selecting && row.deletable {
@@ -335,7 +337,7 @@ fn row_line(ui: &mut Ui<ScreenMsg>, line: usize, row: &Row, selecting: bool, hov
                     ui.send(send(Msg::Click(Click::Check(row.index))));
                 }
             } else {
-                let size = d.list_glyph;
+                let size = glyph;
                 let n = ui.element("icon").width(size).height(size).shrink(0.0).node();
                 match row.favicon {
                     Some(id) => ui.paint(n, PaintOp::Image { id, opacity: 1.0 }),
@@ -348,18 +350,10 @@ fn row_line(ui: &mut Ui<ScreenMsg>, line: usize, row: &Row, selecting: bool, hov
                     }
                 }
             }
-            ui.column("text", |ui| {
-                ui.label(&row.title).shrink(1.0);
-                if !row.detail.is_empty() {
-                    ui.label(&row.detail).text_role(TextRole::Subheadline).secondary().shrink(1.0);
-                }
-            })
-            .grow(1.0)
-            .shrink(1.0)
-            .min_width(0.0)
-            .clip();
+            sheet_list::text_lines(ui, &row.title, false, |_| {}, &row.detail);
         })
-        .height(d.list_row_height)
+        .min_height(0.0)
+        .height(row_height)
         .selected(selecting && row.selected);
     if row.deletable && !selecting {
         r = r.hover_actions(|ui| {

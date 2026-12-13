@@ -133,6 +133,10 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("controls.settings", "header_blur_max"),
     ("controls.settings", "header_veil_max"),
     ("controls.settings", "header_blur_ramp"),
+    // The History sheet is the Downloads sheet's size with its rows (`controls.downloads`).
+    ("controls.dialogs", "list_width"),
+    ("controls.dialogs", "list_height"),
+    ("controls.dialogs", "list_row_height"),
 ];
 
 /// Whole tables that no longer exist (dotted paths for nested ones): Axion shows no

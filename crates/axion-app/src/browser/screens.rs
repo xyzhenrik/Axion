@@ -86,6 +86,7 @@ pub(crate) mod popovers;
 pub(crate) mod print;
 pub(crate) mod results;
 pub(crate) mod settings;
+pub(crate) mod sheet_list;
 pub(in crate::browser) mod sidebar;
 pub(crate) mod start_page;
 pub(crate) mod start_widgets;
