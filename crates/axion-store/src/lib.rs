@@ -456,6 +456,17 @@ impl Store {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version > MIGRATIONS.len() as i64 {
+            // Another build (a newer version, a branch) migrated this file further: its
+            // tables may not be what this build reads and writes.
+            tracing::warn!(
+                version,
+                known = MIGRATIONS.len(),
+                "the database was written by a newer or different Axion build"
+            );
+        } else {
+            tracing::info!(version, "database opened");
+        }
         for (i, migration) in MIGRATIONS.iter().enumerate().skip(version.max(0) as usize) {
             conn.execute_batch(migration)?;
             conn.pragma_update(None, "user_version", i as i64 + 1)?;

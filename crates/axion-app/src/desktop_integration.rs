@@ -253,11 +253,29 @@ pub fn is_installed(target: &Target) -> bool {
     std::fs::read_to_string(target.desktop_file()).is_ok_and(|t| t.lines().any(|l| l.starts_with(STAMP_KEY)))
 }
 
+/// Whether this process may write the user's desktop entry and icons. Not a run on other data
+/// than the user's own (`AXION_PROFILE_DIR` or `AXION_CONFIG_DIR` set: test runs, other
+/// builds): its entry would point the user's launcher at that build, which then opens the
+/// user's real profile. `AXION_DESKTOP_INTEGRATION=1` allows it anyway (testing the integration
+/// itself, with a throwaway `XDG_DATA_HOME`).
+pub fn allowed_for_this_run() -> bool {
+    allowed(|k| std::env::var_os(k).filter(|v| !v.is_empty()))
+}
+
+pub fn allowed(env: impl Fn(&str) -> Option<OsString>) -> bool {
+    env("AXION_DESKTOP_INTEGRATION").is_some_and(|v| v == "1")
+        || (env("AXION_PROFILE_DIR").is_none() && env("AXION_CONFIG_DIR").is_none())
+}
+
 /// What `config.general.desktop_integration` asks for at start: installs the entry and icons
 /// if they are missing or stale, then refreshes the desktop caches on a thread of its own.
 /// Never fails and never waits for the caches.
 pub fn ensure(enabled: bool) {
     if !enabled || !cfg!(target_os = "linux") {
+        return;
+    }
+    if !allowed_for_this_run() {
+        tracing::info!("a run on other data than the user's own: the desktop entry and icons are left alone");
         return;
     }
     let Some(target) = Target::current() else { return };
@@ -394,6 +412,18 @@ mod tests {
         // A plain build: the executable itself.
         assert_eq!(launcher(None, None, exe.clone(), is_file), exe);
         assert_eq!(launcher(None, None, None, is_file), None);
+    }
+
+    #[test]
+    fn runs_on_other_data_leave_the_users_launcher_alone() {
+        let env = |set: &'static [(&'static str, &'static str)]| {
+            move |k: &str| set.iter().find(|(n, _)| *n == k).map(|(_, v)| OsString::from(*v))
+        };
+        assert!(allowed(env(&[])), "the user's own Axion");
+        assert!(!allowed(env(&[("AXION_PROFILE_DIR", "/x/prof")])), "a test run");
+        assert!(!allowed(env(&[("AXION_CONFIG_DIR", "/x/cfg")])));
+        assert!(allowed(env(&[("AXION_PROFILE_DIR", "/x/prof"), ("AXION_DESKTOP_INTEGRATION", "1")])));
+        assert!(!allowed(env(&[("AXION_PROFILE_DIR", "/x/prof"), ("AXION_DESKTOP_INTEGRATION", "0")])));
     }
 
     #[test]

@@ -214,6 +214,12 @@ pub struct CookieSync {
     interval: Duration,
     /// The store as of the last read (with what was applied since).
     known: Option<Store>,
+    /// The cookies the last read actually found in this window's store. Only these can be
+    /// reported as removed: a cookie that came in a batch but never showed up here (Chromium
+    /// refused to set it) is not a removal, or a joining window would delete it from the hub.
+    seen: Option<std::collections::HashSet<Key>>,
+    /// The apply generation of the last read that counted (see [`Self::settled`]).
+    read_done: Option<u64>,
     /// A read is under way, asked for at this apply generation.
     reading: Option<u64>,
     /// Counts the batches applied to the store.
@@ -231,7 +237,27 @@ impl CookieSync {
     }
 
     fn new(pid: u32, role: Role, interval: Duration) -> Self {
-        Self { pid, role, interval, known: None, reading: None, applied: 0, last_read: None }
+        Self {
+            pid,
+            role,
+            interval,
+            known: None,
+            seen: None,
+            read_done: None,
+            reading: None,
+            applied: 0,
+            last_read: None,
+        }
+    }
+
+    /// A member has the account's cookies: the hub answered its hello, and a read of its own
+    /// store asked for after everything was applied has come back (Chromium handles cookie
+    /// calls in order, so the store holds them now). The hub always counts as settled.
+    pub fn settled(&self) -> bool {
+        match &self.role {
+            Role::Hub { .. } => true,
+            Role::Member { joined, .. } => *joined && self.read_done == Some(self.applied),
+        }
     }
 
     pub fn set_interval(&mut self, interval: Duration) {
@@ -266,6 +292,7 @@ impl CookieSync {
                 if members.is_empty() {
                     // Alone again: the next member starts from a fresh read.
                     self.known = None;
+                    self.seen = None;
                 }
             }
             Role::Member { joined: false, hello_at } => {
@@ -298,11 +325,22 @@ impl CookieSync {
             return Vec::new();
         }
         let now = store_of(list);
-        let changes = match &self.known {
+        let mut changes = match &self.known {
             Some(known) => diff(known, &now),
             // The first read is where comparing starts.
             None => Changes::default(),
         };
+        // Only what this window had and lost is a removal (see `seen`).
+        let before = changes.removed.len();
+        changes.removed.retain(|k| self.seen.as_ref().is_some_and(|seen| seen.contains(k)));
+        if changes.removed.len() < before {
+            tracing::info!(
+                kept = before - changes.removed.len(),
+                "cookies from another window that this one never stored are not removed elsewhere"
+            );
+        }
+        self.seen = Some(now.keys().cloned().collect());
+        self.read_done = Some(asked_at);
         let mut out = Vec::new();
         if !changes.is_empty() {
             tracing::debug!(
@@ -618,6 +656,47 @@ mod tests {
         let (read, _) = hub.poll(t0 + 5 * MS, |_| false);
         assert!(!read);
         assert!(hub.members().is_empty());
+    }
+
+    /// A joining window whose Chromium refuses one of the hub's cookies must not report it as
+    /// removed: the hub would delete the account's login (the user's real profile).
+    #[test]
+    fn a_cookie_the_member_never_stored_is_not_removed_from_the_hub() {
+        let t0 = Instant::now();
+        let mut member = CookieSync::member(2, MS);
+        assert!(!member.settled(), "not before the hub answered");
+        let full = Batch {
+            from: 1,
+            full: true,
+            changes: Changes { set: vec![cookie("sid", "a"), cookie("odd", "x")], removed: vec![] },
+            ..Default::default()
+        };
+        member.receive(&full.encode());
+        assert!(!member.settled(), "joined, but its store was not read back yet");
+        let (read, _) = member.poll(t0, |_| true);
+        assert!(read);
+        // Chromium stored `sid` but refused `odd`.
+        let out = member.read(vec![cookie("sid", "a")]);
+        assert!(out.is_empty(), "nothing to tell the hub: {:?}", batches(&out));
+        assert!(member.settled());
+        // What it did store and then lost is a removal.
+        let (read, _) = member.poll(t0 + 2 * MS, |_| true);
+        assert!(read);
+        let out = member.read(Vec::new());
+        assert_eq!(batches(&out)[0].changes.removed, [key(&cookie("sid", ""))]);
+        // A later batch makes it unsettled until the next read.
+        let later = Batch {
+            from: 1,
+            changes: Changes { set: vec![cookie("sid", "b")], removed: vec![] },
+            ..Default::default()
+        };
+        member.receive(&later.encode());
+        assert!(!member.settled());
+    }
+
+    #[test]
+    fn a_hub_is_always_settled() {
+        assert!(CookieSync::hub(1, MS).settled());
     }
 
     #[test]

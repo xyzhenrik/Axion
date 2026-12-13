@@ -631,6 +631,9 @@ pub struct Browser {
     window_profile: Option<PathBuf>,
     /// Shares the logins (cookies) with the account's other windows (see `crate::cookie_sync`).
     window_sync: Option<window_sync::WindowSync>,
+    /// An extra window opens its first pages unloaded and loads them once it has the account's
+    /// cookies, or at this time at the latest (`general.window_cookie_wait_ms`).
+    load_hold: Option<Instant>,
     /// Where tab hand-off records of this account live (see `crate::handoff`).
     handoff_dir: PathBuf,
     /// The tab that is being handed to another window, until its receiver answered.
@@ -787,7 +790,7 @@ fn transparent_windows(event_loop: &ActiveEventLoop) -> bool {
 }
 
 impl Browser {
-    pub fn new(event_loop: &ActiveEventLoop, options: Options) -> Result<Self> {
+    pub fn new(event_loop: &ActiveEventLoop, mut options: Options) -> Result<Self> {
         let bases = Bases::discover()?;
         let accounts_file = bases.config.join(axion_accounts::ACCOUNTS_FILE).exists();
         let mut accounts = Accounts::load(bases, unix_now())?;
@@ -801,6 +804,25 @@ impl Browser {
             tracing::error!("{e}; using defaults");
             Config::default()
         });
+        // A plain extra window with no first window to belong to (the desktop's "New Window"
+        // action while Axion is closed) would start on an empty Chromium profile of its own,
+        // without the account's tabs, groups and logins: it is the first window instead.
+        if options.new_window
+            && options.adopt.is_none()
+            && !options.private_window
+            && config.general.single_instance
+            && !crate::instance::hub_running(&account_paths.profile)
+        {
+            tracing::info!("no Axion window is open on this account: starting as the first window");
+            options.new_window = false;
+        }
+        tracing::info!(
+            role = if options.new_window { "extra window" } else { "first window" },
+            pid = std::process::id(),
+            private = options.private_window,
+            adopt = options.adopt.is_some(),
+            "instance role"
+        );
         // One Axion per account: a launch on an open profile hands its URLs over and ends here,
         // before it makes a window (and before Chromium could answer with a window of its own).
         // An extra window (`--new-window`) is the other Axion's child: it never claims the profile.
@@ -813,7 +835,16 @@ impl Browser {
                 token: crate::instance::Request::token_from_env(),
             };
             match crate::instance::claim(&account_paths.profile, &request, options.waker.clone()) {
-                Ok(crate::instance::Claim::Primary(inbox)) => Some(inbox),
+                Ok(crate::instance::Claim::Primary(inbox)) => {
+                    if let Some(pid) = crate::instance::profile_holder(&account_paths.profile) {
+                        tracing::warn!(
+                            pid,
+                            "another Axion holds this profile but did not answer on the instance socket \
+                             (started with another XDG_RUNTIME_DIR?): Chromium will hand this launch to it"
+                        );
+                    }
+                    Some(inbox)
+                }
                 Ok(crate::instance::Claim::Forwarded) => {
                     tracing::info!("Axion is already open on this profile; the URLs went to its window");
                     return Err(Forwarded.into());
@@ -1371,6 +1402,7 @@ impl Browser {
             paths,
             profile_dir: profile.clone(),
             window_sync,
+            load_hold: None,
             launches: single,
             link_window: None,
             window_profile,
@@ -1505,6 +1537,7 @@ impl Browser {
         let restored = browser.window_profile.is_none()
             && browser.restore_session(plan == crate::settings::StartupPlan::Restore);
         if urls.is_empty() && restored {
+            tracing::info!(groups = browser.tabs.groups().len(), "the account's tab groups are back");
             return Ok(browser);
         }
         if urls.is_empty()
@@ -1514,6 +1547,31 @@ impl Browser {
         }
         if urls.is_empty() {
             urls.push(browser.config.general.effective_homepage().to_owned());
+        }
+        if browser.window_profile.is_some() {
+            tracing::info!(
+                tabs = urls.len(),
+                "extra window: the account's session stays with the first window"
+            );
+        } else {
+            tracing::info!(tabs = urls.len(), "opening the start pages (no session restored)");
+        }
+        // An extra window's pages wait for the account's logins (see `load_hold`).
+        if browser.window_profile.is_some()
+            && browser.window_sync.is_some()
+            && browser.config.general.window_cookie_sync
+            && browser.config.general.window_cookie_wait_ms > 0
+            && urls.iter().any(|u| window_sync::needs_cookies(u))
+        {
+            browser.load_hold = Some(
+                Instant::now()
+                    + Duration::from_millis(u64::from(browser.config.general.window_cookie_wait_ms)),
+            );
+            browser.open_held_tab(&urls[0], true);
+            for url in urls[1..].iter().rev() {
+                browser.open_held_tab(url, false);
+            }
+            return Ok(browser);
         }
         browser.open_tab(&urls[0], true)?;
         // Background tabs go in right after the active one, so add them last-first.
@@ -3669,6 +3727,10 @@ impl Browser {
     /// The tab is about to be shown: reload it if it was unloaded, resume it if frozen.
     fn wake(&mut self, view: ViewId) {
         let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) else { return };
+        // An extra window's first pages wait for the account's cookies (`load_hold`).
+        if tab.lifecycle == Lifecycle::Discarded && self.load_hold.is_some() {
+            return;
+        }
         match tab.lifecycle {
             Lifecycle::Discarded => {
                 if let Err(e) = self.engine.restore(view) {
