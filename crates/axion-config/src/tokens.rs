@@ -1036,6 +1036,11 @@ tokens! {
         card_timeline: f32 = 18.0,
         card_button: f32 = 40.0,
         card_button_gap: f32 = 22.0,
+        /// The card's one-line form in a low window (`media.now_playing_compact_below`): its
+        /// height, the artwork's side and the room at its sides.
+        card_mini_height: f32 = 52.0,
+        card_mini_art: f32 = 34.0,
+        card_mini_padding: f32 = 9.0,
         /// The card's timeline: a thin line (no glass) and the dot where it has played to.
         card_track: f32 = 3.0,
         card_knob: f32 = 9.0,
@@ -1131,6 +1136,12 @@ tokens! {
         edge_width: f32 = 0.5,
         /// Arrow keys scroll by this (pt); Page Up/Down by the view less this.
         line_step: f32 = 40.0,
+        /// `.reveal(..)`: the room (pt) kept around the revealed child.
+        reveal_margin: f32 = 8.0,
+        /// `.bottom_fade(..)`: the height (pt) of the fade at the bottom edge while there is
+        /// more below, and its steps.
+        fade_height: f32 = 22.0,
+        fade_steps: u32 = 8,
     }
 }
 
@@ -1162,7 +1173,8 @@ tokens! {
         ring_gap: f32 = 2.5,
         /// The outline of cards that are not selected.
         hairline_width: f32 = 1.0,
-        card_gap: f32 = 36.0,
+        /// The room between cards; cards that do not fit side by side wrap to a second line.
+        card_gap: f32 = 28.0,
         /// Around a card and its label: the cell is one button, this much bigger than its
         /// content on every side (hover fill, focus ring, hit area).
         cell_pad: f32 = 10.0,
@@ -1431,6 +1443,17 @@ tokens! {
         slider_width: f32 = 300.0,
         /// The Import step lists at most this many browsers.
         import_rows: u32 = 4,
+        /// A panel lower than this (pt) uses the compact sizes below: smaller tiles, gaps and
+        /// footer room (the step's content scrolls above the pinned footer in any case).
+        compact_below_height: f32 = 580.0,
+        compact_tile: f32 = 40.0,
+        compact_welcome_tile: f32 = 64.0,
+        compact_tile_gap: f32 = 8.0,
+        compact_title_gap: f32 = 4.0,
+        compact_text_gap: f32 = 8.0,
+        compact_part_gap: f32 = 8.0,
+        compact_footer_padding: f32 = 16.0,
+        compact_footer_bottom: f32 = 10.0,
     }
 }
 
@@ -1444,6 +1467,9 @@ tokens! {
         height: f32 = 680.0,
         min_width: f32 = 760.0,
         min_height: f32 = 460.0,
+        /// A panel narrower than this (pt) shows the categories sidebar over the list (opened
+        /// with its toggle, closed by choosing a category) instead of beside it.
+        compact_below_width: f32 = 840.0,
         /// The sidebar column: its width, its distance to the window's edges and its corners.
         sidebar_width: f32 = 248.0,
         sidebar_inset: f32 = 8.0,

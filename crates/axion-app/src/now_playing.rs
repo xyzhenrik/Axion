@@ -57,6 +57,8 @@ pub struct NowPlayingCard {
     art_side: f32,
     /// The card's height (logical px).
     height: f32,
+    /// The one-line bar (a low window) instead of the full card.
+    compact: bool,
     /// The timeline was moved a moment ago, to this.
     scrubbed: Option<(std::time::Instant, f32)>,
     /// The timeline is held.
@@ -90,9 +92,15 @@ impl NowPlayingCard {
             gap: config.media.now_playing_gap.max(0.0),
             art_side: config.media.now_playing_artwork_size.clamp(24.0, 120.0),
             height: card_height(config),
+            compact: false,
             scrubbed: None,
             held: false,
         }
+    }
+
+    /// The card is the one-line bar (a low window).
+    pub fn compact(&self) -> bool {
+        self.compact
     }
 
     /// What the card shows (`None`: it is away).
@@ -134,10 +142,11 @@ impl NowPlayingCard {
     }
 
     /// Shows what plays (`None` hides the card).
-    pub fn set(&mut self, ui: &mut Ui, config: &Config, now: Option<&NowPlaying>) {
+    pub fn set(&mut self, ui: &mut Ui, config: &Config, now: Option<&NowPlaying>, window_height: f32) {
         self.gap = config.media.now_playing_gap.max(0.0);
         self.art_side = config.media.now_playing_artwork_size.clamp(24.0, 120.0);
-        self.height = card_height(config);
+        self.compact = window_height < config.media.now_playing_compact_below;
+        self.height = if self.compact { config.controls.media.card_mini_height } else { card_height(config) };
         // The holder takes the card's room in the footer while something plays.
         let room = if now.is_some() { self.height + self.gap } else { 0.0 };
         let mut style = ui.style(self.holder);

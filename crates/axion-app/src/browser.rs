@@ -2852,7 +2852,8 @@ impl Browser {
             can_prev: i.can_prev,
             can_next: i.can_next,
         });
-        self.chrome.set_now_playing(&mut self.ui, &self.config, card.as_ref());
+        let window_height = self.logical_size().y;
+        self.chrome.set_now_playing(&mut self.ui, &self.config, card.as_ref(), window_height);
         // Artwork: what the page offers (never fetched for private tabs), else the site's icon.
         let art_url = info
             .as_ref()

@@ -460,8 +460,10 @@ impl Tour {
         let min = glam::Vec2::new(t.min_width, t.min_height);
         let frame = crate::settings::panel_frame_within(&settings, max, min, window);
         let flow = self.flow();
+        let metrics = Metrics::new(&t, &settings, frame, ui.theme().size(ControlSize::ExtraLarge).height);
         let model = Model {
             flow,
+            m: &metrics,
             icon: self.icon,
             shortcuts: &self.shortcuts,
             import: &self.import,
@@ -487,15 +489,54 @@ impl Tour {
 /// What the screen reads and edits besides the config.
 struct Model<'a> {
     flow: Flow,
+    m: &'a Metrics,
     icon: Option<u64>,
     shortcuts: &'a Shortcuts,
     import: &'a ImportState,
     sources: &'a mut Vec<ImportChoice>,
 }
 
+/// The panel's sizes for its frame: the tokens, or their compact variants in a low panel, with
+/// the content kept inside the panel's width.
+struct Metrics {
+    t: axion_config::OnboardingWindow,
+    /// The room the step's content has (pt): the card minus the close row and the footer; the
+    /// content is centred in it and scrolls when it is taller.
+    content_room: f32,
+}
+
+impl Metrics {
+    fn new(
+        tokens: &axion_config::OnboardingWindow,
+        settings: &axion_config::SettingsWindow,
+        frame: axion_kit::Rect,
+        button: f32,
+    ) -> Self {
+        let mut t = tokens.clone();
+        if frame.h < tokens.compact_below_height {
+            t.tile = t.compact_tile;
+            t.welcome_tile = t.compact_welcome_tile;
+            t.tile_gap = t.compact_tile_gap;
+            t.title_gap = t.compact_title_gap;
+            t.text_gap = t.compact_text_gap;
+            t.part_gap = t.compact_part_gap;
+            t.footer_padding = t.compact_footer_padding;
+            t.footer_bottom = t.compact_footer_bottom;
+        }
+        // Never wider than the panel less the room at its sides.
+        let side = (frame.w - 2.0 * t.footer_padding).max(1.0);
+        t.content_width = t.content_width.min(side);
+        t.text_width = t.text_width.min(side);
+        let footer = button + 2.0 * t.footer_bottom;
+        let content_room = (frame.h - settings.toolbar_height - footer).max(0.0);
+        Self { t, content_room }
+    }
+}
+
 fn screen(ui: &mut Ui<Msg>, model: Model<'_>, config: &mut Config) {
     let settings = ui.theme().theme.controls.settings.clone();
     let flow = model.flow;
+    let m = model.m;
     ui.column("tour", |ui| {
         // Where a window's buttons would be: the round glass close button, as in Settings.
         ui.row("top", |ui| {
@@ -507,21 +548,28 @@ fn screen(ui: &mut Ui<Msg>, model: Model<'_>, config: &mut Config) {
         })
         .height(settings.toolbar_height)
         .padding_x(settings.x_inset)
+        .shrink(0.0)
         .fill_width();
-        ui.column(("step", flow.index() as u64), |ui| step(ui, model, config))
-            .grow(1.0)
-            .fill_width()
-            .align(Align::Center)
-            .justify(Justify::Center);
-        footer(ui, flow);
+        // The step scrolls when it is taller than the room between the close row and the
+        // footer; the footer (Back, the page dots, Continue) stays pinned below it.
+        let room = m.content_room;
+        ui.scroll_view(("step", flow.index() as u64), |ui| {
+            ui.column("centred", |ui| step(ui, model, config))
+                .fill_width()
+                .min_height(room)
+                .align(Align::Center)
+                .justify(Justify::Center);
+        })
+        .grow(1.0)
+        .fill_width();
+        footer(ui, flow, &m.t);
     })
     .fill_width()
     .grow(1.0);
 }
 
 /// The Back button, the page indicator and Continue.
-fn footer(ui: &mut Ui<Msg>, flow: Flow) {
-    let t = ui.theme().theme.controls.onboarding.clone();
+fn footer(ui: &mut Ui<Msg>, flow: Flow, t: &axion_config::OnboardingWindow) {
     ui.row("footer", |ui| {
         ui.row("back-slot", |ui| {
             if !flow.is_first() {
@@ -532,10 +580,10 @@ fn footer(ui: &mut Ui<Msg>, flow: Flow) {
                     .on_click(Msg::Back);
             }
         })
-        .width(t.button_slot);
-        ui.spacer();
-        page_dots(ui, flow.index(), Step::ALL.len());
-        ui.spacer();
+        .width(0.0)
+        .grow(1.0)
+        .min_width(t.button_slot);
+        page_dots(ui, flow.index(), Step::ALL.len(), t);
         ui.row("next-slot", |ui| {
             ui.spacer();
             let label = if flow.is_last() { tr("Start browsing") } else { tr("Continue") };
@@ -545,16 +593,21 @@ fn footer(ui: &mut Ui<Msg>, flow: Flow) {
                 .default_button()
                 .on_click(Msg::Continue);
         })
-        .width(t.button_slot);
+        // The two slots share what the dots leave, equally: the dots stay centred; a button
+        // wider than its slot (big text) reaches over the slot's edge.
+        .width(0.0)
+        .grow(1.0)
+        .min_width(t.button_slot);
     })
     .fill_width()
+    .shrink(0.0)
+    .align(Align::Center)
     .padding_x(t.footer_padding)
     .padding_y(t.footer_bottom);
 }
 
 /// The page indicator: a glass capsule of dots, the current one in the label colour.
-fn page_dots(ui: &mut Ui<Msg>, current: usize, count: usize) {
-    let t = ui.theme().theme.controls.onboarding.clone();
+fn page_dots(ui: &mut Ui<Msg>, current: usize, count: usize, t: &axion_config::OnboardingWindow) {
     ui.row("dots", |ui| {
         for i in 0..count {
             let color = if i == current { ColorRole::Label } else { ColorRole::TertiaryLabel };
@@ -569,8 +622,14 @@ fn page_dots(ui: &mut Ui<Msg>, current: usize, count: usize) {
 }
 
 /// The big icon of a step: a coloured rounded tile with a white glyph.
-fn tile(ui: &mut Ui<Msg>, key: &'static str, icon: Icon, hue: Hue, side: f32) {
-    let t = ui.theme().theme.controls.onboarding.clone();
+fn tile(
+    ui: &mut Ui<Msg>,
+    key: &'static str,
+    icon: Icon,
+    hue: Hue,
+    side: f32,
+    t: &axion_config::OnboardingWindow,
+) {
     let colors = ui.theme().theme.colors;
     let node = ui
         .element(key)
@@ -589,8 +648,14 @@ fn tile(ui: &mut Ui<Msg>, key: &'static str, icon: Icon, hue: Hue, side: f32) {
 }
 
 /// The top of a step: the tile (or the app icon), the title and the two lines of text.
-fn heading(ui: &mut Ui<Msg>, tile_icon: (Icon, Hue), picture: Option<u64>, title: &str, text: &str) {
-    let t = ui.theme().theme.controls.onboarding.clone();
+fn heading(
+    ui: &mut Ui<Msg>,
+    t: &axion_config::OnboardingWindow,
+    tile_icon: (Icon, Hue),
+    picture: Option<u64>,
+    title: &str,
+    text: &str,
+) {
     match picture {
         Some(id) => {
             let side = t.welcome_tile;
@@ -602,7 +667,7 @@ fn heading(ui: &mut Ui<Msg>, tile_icon: (Icon, Hue), picture: Option<u64>, title
                 .node();
             ui.paint(node, PaintOp::Image { id, opacity: 1.0 });
         }
-        None => tile(ui, "tile", tile_icon.0, tile_icon.1, t.tile),
+        None => tile(ui, "tile", tile_icon.0, tile_icon.1, t.tile, t),
     }
     ui.element("tile-gap").height(t.tile_gap);
     ui.label(title).text_role(TextRole::LargeTitle).emphasized().align_text(TextAlign::Center);
@@ -616,12 +681,13 @@ fn heading(ui: &mut Ui<Msg>, tile_icon: (Icon, Hue), picture: Option<u64>, title
 }
 
 fn step(ui: &mut Ui<Msg>, model: Model<'_>, config: &mut Config) {
-    let t = ui.theme().theme.controls.onboarding.clone();
+    let t = &model.m.t;
     match model.flow.step() {
         Step::Welcome => {
             let welcome = (Icon::Hand, Hue::Orange);
             heading(
                 ui,
+                t,
                 welcome,
                 model.icon,
                 tr("Welcome to Axion"),
@@ -633,16 +699,18 @@ fn step(ui: &mut Ui<Msg>, model: Model<'_>, config: &mut Config) {
         Step::Look => {
             heading(
                 ui,
+                t,
                 (Icon::CircleHalf, Hue::Indigo),
                 None,
                 tr("Pick your look"),
                 tr("Choose how Axion looks. You can change all of this later in Settings."),
             );
-            look(ui, config);
+            look(ui, config, t);
         }
         Step::Layout => {
             heading(
                 ui,
+                t,
                 (Icon::Toolbar, Hue::Blue),
                 None,
                 tr("Choose your toolbar layout"),
@@ -663,39 +731,41 @@ fn step(ui: &mut Ui<Msg>, model: Model<'_>, config: &mut Config) {
         Step::Privacy => {
             heading(
                 ui,
+                t,
                 (Icon::ShieldCheck, Hue::Green),
                 None,
                 tr("Your privacy"),
                 tr("Axion blocks ads and trackers for you. Choose where your searches go, too."),
             );
-            privacy(ui, config);
+            privacy(ui, config, t);
         }
         Step::Import => {
             heading(
                 ui,
+                t,
                 (Icon::DownloadCircle, Hue::Teal),
                 None,
                 tr("Bring your data along"),
                 tr("Import bookmarks and history from another browser. You can also do this later."),
             );
-            import(ui, model.sources, model.import);
+            import(ui, model.sources, model.import, t);
         }
         Step::Done => {
             heading(
                 ui,
+                t,
                 (Icon::Check, Hue::Green),
                 None,
                 tr("You are all set"),
                 tr("Axion is ready. Here are a few things worth knowing."),
             );
-            tips(ui, model.shortcuts);
+            tips(ui, model.shortcuts, t);
         }
     }
 }
 
 /// Light, dark or automatic as picture cards, the accent dots and the glass slider.
-fn look(ui: &mut Ui<Msg>, config: &mut Config) {
-    let t = ui.theme().theme.controls.onboarding.clone();
+fn look(ui: &mut Ui<Msg>, config: &mut Config, t: &axion_config::OnboardingWindow) {
     let mut theme = config.appearance.theme;
     ui.picture_picker("theme", &mut theme)
         .option(axion_config::ThemeMode::Light, tr("Light"), Picture::WindowLight)
@@ -736,8 +806,7 @@ fn look(ui: &mut Ui<Msg>, config: &mut Config) {
 const GLASS_NOTCHES: u32 = 3;
 
 /// Shields and the search engine, as the rows of a form.
-fn privacy(ui: &mut Ui<Msg>, config: &mut Config) {
-    let t = ui.theme().theme.controls.onboarding.clone();
+fn privacy(ui: &mut Ui<Msg>, config: &mut Config, t: &axion_config::OnboardingWindow) {
     let mut on = shields_on(config);
     let (list, current) = engines(config);
     let names: Vec<&str> = list.iter().map(|(n, _)| n.as_str()).collect();
@@ -769,8 +838,12 @@ fn privacy(ui: &mut Ui<Msg>, config: &mut Config) {
 }
 
 /// The browsers found, with the button that imports the checked ones.
-fn import(ui: &mut Ui<Msg>, sources: &mut [ImportChoice], state: &ImportState) {
-    let t = ui.theme().theme.controls.onboarding.clone();
+fn import(
+    ui: &mut Ui<Msg>,
+    sources: &mut [ImportChoice],
+    state: &ImportState,
+    t: &axion_config::OnboardingWindow,
+) {
     let busy = *state == ImportState::Busy;
     ui.column("import", |ui| {
         if !sources.is_empty() {
@@ -824,8 +897,7 @@ fn import(ui: &mut Ui<Msg>, sources: &mut [ImportChoice], state: &ImportState) {
 }
 
 /// Three tips, each with its own icon.
-fn tips(ui: &mut Ui<Msg>, shortcuts: &Shortcuts) {
-    let t = ui.theme().theme.controls.onboarding.clone();
+fn tips(ui: &mut Ui<Msg>, shortcuts: &Shortcuts, t: &axion_config::OnboardingWindow) {
     let rows: [(&'static str, Icon, Hue, String, String); 3] = [
         (
             "address",
@@ -855,7 +927,7 @@ fn tips(ui: &mut Ui<Msg>, shortcuts: &Shortcuts) {
     ui.column("tips", |ui| {
         for (key, icon, hue, title, text) in rows {
             ui.row(key, |ui| {
-                tile(ui, "tile", icon, hue, t.tip_tile);
+                tile(ui, "tile", icon, hue, t.tip_tile, t);
                 ui.column("text", |ui| {
                     ui.label(&title).text_role(TextRole::Headline);
                     ui.label(&text).text_role(TextRole::Subheadline).secondary();
@@ -1039,23 +1111,31 @@ mod tests {
         tour: Tour,
         config: Config,
         time: f32,
+        window: [f32; 2],
     }
 
     impl Rig {
         fn new(step: usize) -> Self {
-            let config = Config::default();
+            Self::sized(step, [1280.0, 800.0], 1.0)
+        }
+
+        /// The tour at `step` in a window of `window` pt with text size `scale`.
+        fn sized(step: usize, window: [f32; 2], scale: f32) -> Self {
+            let mut config = Config::default();
+            config.appearance.text_scale = scale;
             let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, Scheme::Light));
             ui.set_text_measure(Box::new(EstimateMeasure::default()));
             let mut tour = Tour::new();
             tour.open(step);
-            Self { ui, tour, config, time: 0.0 }
+            Self { ui, tour, config, time: 0.0, window }
         }
 
         fn build(&mut self) -> Vec<Msg> {
             self.time += 0.1;
-            let info = FrameInfo { viewport: [1280.0, 800.0], scale: 1.0, time: self.time };
+            let info = FrameInfo { viewport: self.window, scale: 1.0, time: self.time };
             let (tour, config) = (&mut self.tour, &mut self.config);
-            self.ui.frame(info, |ui| tour.view(ui, config, glam::Vec2::new(1280.0, 800.0)));
+            let window = glam::Vec2::from(self.window);
+            self.ui.frame(info, |ui| tour.view(ui, config, window));
             self.tour.wrote |= false;
             self.ui.drain_messages().collect()
         }
@@ -1105,6 +1185,57 @@ mod tests {
             rig.build();
             rig.build();
             assert!(rig.ui.violations().is_empty(), "step {step}: {:?}", rig.ui.violations());
+        }
+    }
+
+    /// At the smallest window (640 x 480) and at 100 and 150 % text, every step keeps its card
+    /// inside the window and its footer (Back, Continue) inside the card, where a click reaches
+    /// it; what does not fit scrolls above the footer.
+    #[test]
+    fn the_footer_stays_inside_a_small_window_at_every_step_and_text_size() {
+        let window = [640.0, 480.0];
+        let inside = |r: axion_kit::Rect| {
+            r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= window[0] + 0.01 && r.y + r.h <= window[1] + 0.01
+        };
+        for scale in [1.0, 1.5] {
+            for step in 0..Step::ALL.len() {
+                let mut rig = Rig::sized(step, window, scale);
+                rig.tour.set_sources(vec![ImportChoice {
+                    label: "Firefox".into(),
+                    detail: "Bookmarks and history".into(),
+                    selected: true,
+                }]);
+                rig.build();
+                rig.build();
+                let case = format!("step {step} at {scale}");
+                let panel = rig.ui.rect_of(Ui::<Msg>::key_for(PANEL)).expect("panel");
+                assert!(inside(panel), "{case}: card {panel:?}");
+                let mut buttons = vec!["/continue"];
+                if step > 0 {
+                    buttons.push("/back");
+                }
+                let scroll_path = rig.path("/viewport");
+                let scroll = rig.ui.rect_of(Ui::<Msg>::key_for(&scroll_path)).expect("scroll view");
+                for suffix in buttons {
+                    let path = rig.path(suffix);
+                    let r = rig.ui.rect_of(Ui::<Msg>::key_for(&path)).expect("laid out");
+                    assert!(inside(r) && r.w > 0.0 && r.h > 0.0, "{case}: {suffix} {r:?} outside the window");
+                    assert!(
+                        r.y >= scroll.y + scroll.h - 0.5,
+                        "{case}: {suffix} {r:?} overlaps the scrolled content {scroll:?}"
+                    );
+                    assert!(
+                        r.y + r.h <= panel.y + panel.h + 0.01
+                            && r.x >= panel.x
+                            && r.x + r.w <= panel.x + panel.w,
+                        "{case}: {suffix} {r:?} leaves the card {panel:?}"
+                    );
+                }
+                // A click on Continue is hit and moves on (the last step ends the tour).
+                let before = rig.tour.step();
+                let outcomes = rig.click("/continue");
+                assert!(rig.tour.step() != before || !outcomes.is_empty(), "{case}: Continue did not react");
+            }
         }
     }
 

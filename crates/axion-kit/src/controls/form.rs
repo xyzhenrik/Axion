@@ -381,6 +381,10 @@ impl<M> Builder<'_, M, FormSection> {
             let note = ui.add_node(&"note");
             let style = ui.style_mut(note);
             style.margin.top = LengthPercentageAuto::length(m.note_gap);
+            // A column that stretches its text to the card's width: long notes wrap there
+            // (big text sizes, narrow panels) instead of running past the card's edge.
+            style.flex_direction = FlexDirection::Column;
+            style.align_items = AlignItems::STRETCH;
             style.padding.left = LengthPercentage::length(m.pad_x);
             style.padding.right = LengthPercentage::length(m.pad_x);
             ui.with_parent(note, |ui| {
@@ -490,6 +494,9 @@ impl<M> Widget<M> for FormRow {
             ui.style_mut(self.title).display = taffy::Display::None;
             let style = ui.style_mut(self.controls);
             style.flex_grow = 1.0;
+            // Never wider than the row: the cards wrap (or shrink) instead of leaving the box.
+            style.flex_shrink = 1.0;
+            style.min_size.width = LengthPercentageAuto::length(0.0);
             style.justify_content = JustifyContent::CENTER;
         }
         let style = ui.style_mut(node);

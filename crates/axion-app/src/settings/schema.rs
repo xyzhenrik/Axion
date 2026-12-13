@@ -992,7 +992,10 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
             let mut text = (bind.get)(ctx.config);
             let before = text.clone();
             let mut row = ui.form_row(s.key, label, |ui| {
-                let mut field = ui.text_field("field", &mut text).width(field_width);
+                // A narrow pane (a small window, big text) narrows the field instead of
+                // pushing it out of the card.
+                let mut field =
+                    ui.text_field("field", &mut text).width(field_width).shrink(1.0).min_width(60.0);
                 if !placeholder.is_empty() {
                     field = field.placeholder(tr(placeholder));
                 }
@@ -1002,7 +1005,7 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
                 (bind.set)(ctx.config, text);
                 row.ui().mark_changed();
             }
-            row
+            row.shrinking_controls()
         }
         // An action is a row of accent text (iOS), named by its button title.
         Control::Button { title, action } => {

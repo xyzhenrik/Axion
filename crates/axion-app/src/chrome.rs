@@ -1680,8 +1680,14 @@ impl Chrome {
     }
 
     /// Shows the Now Playing card (`None` hides it).
-    pub fn set_now_playing(&mut self, ui: &mut Ui, config: &Config, now: Option<&NowPlaying>) {
-        self.now_playing.set(ui, config, now);
+    pub fn set_now_playing(
+        &mut self,
+        ui: &mut Ui,
+        config: &Config,
+        now: Option<&NowPlaying>,
+        window_height: f32,
+    ) {
+        self.now_playing.set(ui, config, now, window_height);
     }
 
     /// The card's artwork (see [`Art`]).

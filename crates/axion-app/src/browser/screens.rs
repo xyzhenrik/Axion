@@ -1611,6 +1611,8 @@ mod tests {
                 tile: now_playing::Tile::Glyph,
                 art: 0,
                 art_side: 56.0,
+                compact: false,
+                floating: false,
             };
             rig.layout();
             settle(&mut rig);

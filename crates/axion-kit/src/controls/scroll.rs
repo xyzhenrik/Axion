@@ -44,12 +44,16 @@ const LAST_SCROLL: usize = 0;
 const SHOW_UNTIL: usize = 1;
 /// The offset when a scrollbar drag began.
 const DRAG_FROM: usize = 2;
+/// Which child was revealed last (so a reveal happens once per change).
+const REVEALED: usize = 3;
 
 /// A vertical scroll view (see the module docs).
 pub struct ScrollView {
     viewport: NodeId,
     content: NodeId,
     hard_edge: bool,
+    reveal: Option<KeyId>,
+    fade: Option<ColorRole>,
 }
 
 impl<M> Ui<M> {
@@ -86,7 +90,7 @@ impl<M> Ui<M> {
             });
             (viewport, content)
         });
-        Builder::new(self, node, ScrollView { viewport, content, hard_edge: false })
+        Builder::new(self, node, ScrollView { viewport, content, hard_edge: false, reveal: None, fade: None })
     }
 }
 
@@ -94,6 +98,21 @@ impl<M> Builder<'_, M, ScrollView> {
     /// A separator along the top once the content is scrolled (panels under a toolbar).
     pub fn hard_edge(mut self) -> Self {
         self.widget_mut().hard_edge = true;
+        self
+    }
+
+    /// Scrolls the child with this key into view once, when the key changes (the selected row of
+    /// a list when it opens or the selection moves). It waits until the view and the child have
+    /// been laid out.
+    pub fn reveal(mut self, child: KeyId) -> Self {
+        self.widget_mut().reveal = Some(child);
+        self
+    }
+
+    /// While there is more content below the view, its bottom edge fades into `background`, so
+    /// no row looks cut off mid-row (`controls.scroll.fade_height`).
+    pub fn bottom_fade(mut self, background: ColorRole) -> Self {
+        self.widget_mut().fade = Some(background);
         self
     }
 
@@ -159,6 +178,33 @@ impl<M> Widget<M> for ScrollView {
         for chord in &used {
             ui.consume_key(chord);
         }
+        if let Some(child) = self.reveal {
+            let tag = (child.0 >> 40) as f32 + 1.0;
+            let laid_out = range > 0.0 && content_h > 0.0;
+            let content_top = ui.state(content_key).map_or(0.0, |s| s.rect().y);
+            if let Some(rect) = ui.rect_of(child)
+                && laid_out
+                && ui.node_state(node).slots[REVEALED] != tag
+            {
+                // Clear of the fade at the bottom edge, when there is one.
+                let fade = if self.fade.is_some() { tokens.fade_height } else { 0.0 };
+                let margin = tokens.reveal_margin.max(fade).min(0.5 * range);
+                let top = rect.y - content_top;
+                let bottom = top + rect.h;
+                if top - margin < shown {
+                    shown = (top - margin).clamp(0.0, max);
+                    scrolled = true;
+                } else if bottom + margin > shown + range {
+                    shown = (bottom + margin - range).clamp(0.0, max);
+                    scrolled = true;
+                }
+                let state = ui.node_state(node);
+                state.slots[REVEALED] = tag;
+                if scrolled {
+                    state.value.set(shown);
+                }
+            }
+        }
         let state = ui.node_state(node);
         if let Some(drag) = thumb_events.drag {
             if thumb_events.pressed {
@@ -219,6 +265,31 @@ impl<M> Widget<M> for ScrollView {
                     ui.paint(edge, PaintOp::Fill { color, inset: 0.0 });
                 });
             }
+        }
+
+        // The fade at the bottom edge while more is below.
+        if let Some(background) = self.fade
+            && max - shown > 1.0
+            && tokens.fade_steps > 0
+        {
+            let steps = tokens.fade_steps;
+            let step_h = tokens.fade_height / steps as f32;
+            ui.with_parent(node, |ui| {
+                for i in 0..steps {
+                    let strip = ui.add_node(&("fade", i));
+                    let style = ui.style_mut(strip);
+                    style.position = Position::Absolute;
+                    style.inset.left = LengthPercentageAuto::length(0.0);
+                    style.inset.right = LengthPercentageAuto::length(0.0);
+                    style.inset.bottom = LengthPercentageAuto::length((steps - 1 - i) as f32 * step_h);
+                    style.size.height = Dimension::length(step_h + 0.5);
+                    let alpha = (i + 1) as f32 / (steps + 1) as f32;
+                    ui.paint(
+                        strip,
+                        PaintOp::Fill { color: Ink::from(background).opacity(alpha), inset: 0.0 },
+                    );
+                }
+            });
         }
 
         // Overlay scrollbar.
@@ -359,5 +430,39 @@ mod tests {
             t += 1.0 / 120.0;
         }
         assert!(offset(&ui).abs() < 0.5, "{}", offset(&ui));
+    }
+
+    /// `.reveal(child)` scrolls a child into view once (when its key changes) and leaves the
+    /// offset to the user afterwards; `.bottom_fade(..)` adds its strips only while more is below.
+    #[test]
+    fn reveal_scrolls_a_child_into_view_once() {
+        let mut ui: Ui<()> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+        let revealed = |ui: &mut Ui<()>| {
+            ui.scroll_view("s", |ui| {
+                for i in 0..10u32 {
+                    ui.element(("row", i)).height(40.0);
+                }
+            })
+            .reveal(Ui::<()>::key_for("s/viewport/content/row-7"))
+            .bottom_fade(crate::ColorRole::SidebarBackground)
+            .height(VIEW[1])
+            .width(VIEW[0]);
+        };
+        let info = FrameInfo { viewport: VIEW, scale: 1.0, time: 0.0 };
+        for i in 0..4 {
+            ui.frame(FrameInfo { time: 0.01 * i as f32, ..info }, revealed);
+        }
+        // Row 7 spans 280-320: its bottom edge plus the margin at the view's bottom.
+        let scroll = Config::default().controls.scroll;
+        let margin = scroll.reveal_margin.max(scroll.fade_height);
+        assert!((offset(&ui) - (320.0 + margin - VIEW[1])).abs() < 0.01, "{}", offset(&ui));
+        // Scrolled to the top by the user, it stays there.
+        ui.push_input(InputEvent::PointerMoved([50.0, 50.0]));
+        ui.push_input(InputEvent::Scroll([0.0, -500.0]));
+        for i in 4..8 {
+            ui.frame(FrameInfo { time: 0.01 * i as f32, ..info }, revealed);
+        }
+        assert!(offset(&ui) < 5.0, "{}", offset(&ui));
+        assert!(ui.key_paths().iter().any(|p| p.contains("/fade")), "fade while more is below");
     }
 }

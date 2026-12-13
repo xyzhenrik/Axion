@@ -2961,6 +2961,9 @@ pub struct Media {
     /// Gap (logical px) between the Now Playing card and the account button below it (and the
     /// account menu, which pushes the card up as it opens).
     pub now_playing_gap: f32,
+    /// A window lower than this (logical px) shows the Now Playing card as a one-line bar
+    /// (artwork, title, play/pause) so the sidebar's list keeps its room; 0 never does.
+    pub now_playing_compact_below: f32,
     /// Fetch the artwork the page offers (media session artwork, poster, preview image) for the
     /// Now Playing card; otherwise (and for private tabs) it shows the site's icon.
     pub now_playing_artwork: bool,
@@ -3095,6 +3098,7 @@ impl Default for Media {
             cover_size: 0.55,
             now_playing_artwork_size: 52.0,
             now_playing_gap: 10.0,
+            now_playing_compact_below: 560.0,
             now_playing_artwork: true,
             loading_indicator: true,
             now_playing_keep_seconds: 30.0,

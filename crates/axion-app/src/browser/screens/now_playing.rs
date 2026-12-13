@@ -58,6 +58,10 @@ pub(crate) struct State {
     /// `Art` generation (the picture was registered again).
     pub art: u64,
     pub art_side: f32,
+    /// The one-line bar of a low window.
+    pub compact: bool,
+    /// The sidebar floats over the page: the card draws above the sidebar's own backing.
+    pub floating: bool,
 }
 
 pub(crate) fn state(b: &Browser) -> State {
@@ -87,6 +91,8 @@ pub(crate) fn state(b: &Browser) -> State {
         tile,
         art: generation,
         art_side: card.art_side(),
+        compact: card.compact(),
+        floating: b.chrome.kit_bar().sidebar_floating,
     }
 }
 
@@ -97,110 +103,191 @@ fn send(msg: Msg) -> ScreenMsg {
 pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _w: &WindowView) {
     let Some(frame) = s.frame else { return };
     let t = ui.theme().theme.controls.media.clone();
+    if s.compact {
+        mini(ui, s, frame, &t);
+        return;
+    }
     let side = s.art_side;
-    ui.column("now-playing", |ui| {
-        // Artwork and titles: one button that shows the tab.
-        let header = ui
-            .row("header", |ui| {
-                let tile = ui
-                    .row("tile", |ui| match s.tile {
-                        Tile::Image => {
-                            let art = ui
-                                .element("art")
-                                .width(side)
-                                .height(side)
-                                .corner(Corner::Radius(t.card_art_radius));
-                            let node = art.node();
-                            drop(art);
-                            ui.paint(node, PaintOp::Image { id: ART_IMAGE, opacity: 1.0 });
-                        }
-                        Tile::Favicon => {
-                            let icon = ui.element("icon").width(side * 0.5).height(side * 0.5);
-                            let node = icon.node();
-                            drop(icon);
-                            ui.paint(node, PaintOp::Image { id: ART_IMAGE, opacity: 1.0 });
-                        }
-                        Tile::Glyph => {
-                            ui.icon(Icon::Media).color(ColorRole::Accent);
-                        }
+    let card = ui
+        .column("now-playing", |ui| {
+            // Artwork and titles: one button that shows the tab.
+            let header = ui
+                .row("header", |ui| {
+                    let tile = ui
+                        .row("tile", |ui| match s.tile {
+                            Tile::Image => {
+                                let art = ui
+                                    .element("art")
+                                    .width(side)
+                                    .height(side)
+                                    .corner(Corner::Radius(t.card_art_radius));
+                                let node = art.node();
+                                drop(art);
+                                ui.paint(node, PaintOp::Image { id: ART_IMAGE, opacity: 1.0 });
+                            }
+                            Tile::Favicon => {
+                                let icon = ui.element("icon").width(side * 0.5).height(side * 0.5);
+                                let node = icon.node();
+                                drop(icon);
+                                ui.paint(node, PaintOp::Image { id: ART_IMAGE, opacity: 1.0 });
+                            }
+                            Tile::Glyph => {
+                                ui.icon(Icon::Media).color(ColorRole::Accent);
+                            }
+                        })
+                        .width(side)
+                        .height(side)
+                        .corner(Corner::Radius(t.card_art_radius))
+                        .justify(Justify::Center)
+                        .fill(ColorRole::Fill2);
+                    drop(tile);
+                    ui.column("titles", |ui| {
+                        let name = MediaTitle::new(&s.title);
+                        let title = fit(ui, &name.title, TextRole::Callout, true, 1);
+                        ui.label(&title).text_role(TextRole::Callout).emphasized().shrink(1.0);
+                        let second = fit(ui, &name.secondary_with(&s.subtitle), TextRole::Footnote, false, 1);
+                        ui.label(&second).text_role(TextRole::Footnote).secondary().shrink(1.0);
                     })
-                    .width(side)
-                    .height(side)
-                    .corner(Corner::Radius(t.card_art_radius))
-                    .justify(Justify::Center)
-                    .fill(ColorRole::Fill2);
-                drop(tile);
-                ui.column("titles", |ui| {
-                    let name = MediaTitle::new(&s.title);
-                    let title = fit(ui, &name.title, TextRole::Callout, true, 1);
-                    ui.label(&title).text_role(TextRole::Callout).emphasized().shrink(1.0);
-                    let second = fit(ui, &name.secondary_with(&s.subtitle), TextRole::Footnote, false, 1);
-                    ui.label(&second).text_role(TextRole::Footnote).secondary().shrink(1.0);
+                    .grow(1.0)
+                    .shrink(1.0)
+                    .min_width(0.0)
+                    .gap(2.0)
+                    .clip();
+                })
+                .height(side)
+                .gap(t.card_padding)
+                .sense(Sense::CLICK)
+                .tooltip(&s.title)
+                .on_click(send(Msg::Show));
+            drop(header);
+
+            // The timeline.
+            ui.row("timeline", |ui| {
+                ui.label(&s.elapsed).text_role(TextRole::Caption1).secondary();
+                let mut value = s.timeline;
+                let before = value;
+                let slider = ui
+                    .media_slider("track", &mut value)
+                    .track(t.card_track)
+                    .knob(t.card_knob)
+                    .height(t.card_timeline);
+                let key = slider.id();
+                let slider = slider.enabled(s.seekable);
+                drop(slider);
+                crate::pip::report_held(ui, key, |held| send(Msg::Held(held)));
+                if value != before {
+                    ui.send(send(Msg::Seek(value)));
+                }
+                ui.label(&s.remaining).text_role(TextRole::Caption1).secondary();
+            })
+            .height(t.card_timeline)
+            .gap(t.card_row_gap);
+
+            // Previous, play/pause, next.
+            ui.row("transport", |ui| {
+                ui.button("previous")
+                    .icon(Icon::Previous)
+                    .borderless()
+                    .tooltip(tr("Previous"))
+                    .on_click(send(Msg::Previous));
+                let (icon, tip) =
+                    if s.playing { (Icon::Pause, tr("Pause")) } else { (Icon::Play, tr("Play")) };
+                ui.button("toggle").icon(icon).borderless().tooltip(tip).on_click(send(Msg::Toggle));
+                ui.button("next")
+                    .icon(Icon::Next)
+                    .borderless()
+                    .tooltip(tr("Next"))
+                    .enabled(s.can_next)
+                    .on_click(send(Msg::Next));
+            })
+            .height(t.card_button)
+            .gap(t.card_button_gap)
+            .justify(Justify::Center)
+            .align(Align::Center);
+        })
+        .at([frame.origin.x, frame.origin.y])
+        .width(frame.size.x)
+        .height(frame.size.y)
+        .padding(t.card_padding)
+        .gap(t.card_row_gap)
+        .corner(Corner::Radius(t.card_radius))
+        .glass(Level::CHROME)
+        .glass_appearance();
+    if s.floating {
+        card.layer(Level::FLOATING_TOP);
+    }
+}
+
+/// The card in a low window: one line of artwork, title and play/pause, so the sidebar's list
+/// keeps its room.
+fn mini(ui: &mut Ui<ScreenMsg>, s: &State, frame: Frame, t: &axion_config::MediaControls) {
+    let side = t.card_mini_art;
+    let card = ui
+        .row("now-playing", |ui| {
+            let header = ui
+                .row("header", |ui| {
+                    let tile = ui
+                        .row("tile", |ui| match s.tile {
+                            Tile::Image => {
+                                let art = ui
+                                    .element("art")
+                                    .width(side)
+                                    .height(side)
+                                    .corner(Corner::Radius(t.card_art_radius));
+                                let node = art.node();
+                                drop(art);
+                                ui.paint(node, PaintOp::Image { id: ART_IMAGE, opacity: 1.0 });
+                            }
+                            Tile::Favicon => {
+                                let icon = ui.element("icon").width(side * 0.5).height(side * 0.5);
+                                let node = icon.node();
+                                drop(icon);
+                                ui.paint(node, PaintOp::Image { id: ART_IMAGE, opacity: 1.0 });
+                            }
+                            Tile::Glyph => {
+                                ui.icon(Icon::Media).color(ColorRole::Accent);
+                            }
+                        })
+                        .width(side)
+                        .height(side)
+                        .shrink(0.0)
+                        .corner(Corner::Radius(t.card_art_radius))
+                        .justify(Justify::Center)
+                        .fill(ColorRole::Fill2);
+                    drop(tile);
+                    ui.column("titles", |ui| {
+                        let name = MediaTitle::new(&s.title);
+                        let title = fit(ui, &name.title, TextRole::Callout, true, 1);
+                        ui.label(&title).text_role(TextRole::Callout).emphasized().shrink(1.0);
+                    })
+                    .grow(1.0)
+                    .shrink(1.0)
+                    .min_width(0.0)
+                    .clip();
                 })
                 .grow(1.0)
                 .shrink(1.0)
                 .min_width(0.0)
-                .gap(2.0)
-                .clip();
-            })
-            .height(side)
-            .gap(t.card_padding)
-            .sense(Sense::CLICK)
-            .tooltip(&s.title)
-            .on_click(send(Msg::Show));
-        drop(header);
-
-        // The timeline.
-        ui.row("timeline", |ui| {
-            ui.label(&s.elapsed).text_role(TextRole::Caption1).secondary();
-            let mut value = s.timeline;
-            let before = value;
-            let slider = ui
-                .media_slider("track", &mut value)
-                .track(t.card_track)
-                .knob(t.card_knob)
-                .height(t.card_timeline);
-            let key = slider.id();
-            let slider = slider.enabled(s.seekable);
-            drop(slider);
-            crate::pip::report_held(ui, key, |held| send(Msg::Held(held)));
-            if value != before {
-                ui.send(send(Msg::Seek(value)));
-            }
-            ui.label(&s.remaining).text_role(TextRole::Caption1).secondary();
-        })
-        .height(t.card_timeline)
-        .gap(t.card_row_gap);
-
-        // Previous, play/pause, next.
-        ui.row("transport", |ui| {
-            ui.button("previous")
-                .icon(Icon::Previous)
-                .borderless()
-                .tooltip(tr("Previous"))
-                .on_click(send(Msg::Previous));
+                .height(side)
+                .gap(t.card_mini_padding)
+                .sense(Sense::CLICK)
+                .tooltip(&s.title)
+                .on_click(send(Msg::Show));
+            drop(header);
             let (icon, tip) = if s.playing { (Icon::Pause, tr("Pause")) } else { (Icon::Play, tr("Play")) };
             ui.button("toggle").icon(icon).borderless().tooltip(tip).on_click(send(Msg::Toggle));
-            ui.button("next")
-                .icon(Icon::Next)
-                .borderless()
-                .tooltip(tr("Next"))
-                .enabled(s.can_next)
-                .on_click(send(Msg::Next));
         })
-        .height(t.card_button)
-        .gap(t.card_button_gap)
-        .justify(Justify::Center)
-        .align(Align::Center);
-    })
-    .at([frame.origin.x, frame.origin.y])
-    .width(frame.size.x)
-    .height(frame.size.y)
-    .padding(t.card_padding)
-    .gap(t.card_row_gap)
-    .corner(Corner::Radius(t.card_radius))
-    .glass(Level::CHROME)
-    .glass_appearance();
+        .at([frame.origin.x, frame.origin.y])
+        .width(frame.size.x)
+        .height(frame.size.y)
+        .padding_x(t.card_mini_padding)
+        .align(Align::Center)
+        .corner(Corner::Radius(t.card_radius))
+        .glass(Level::CHROME)
+        .glass_appearance();
+    if s.floating {
+        card.layer(Level::FLOATING_TOP);
+    }
 }
 
 impl Browser {

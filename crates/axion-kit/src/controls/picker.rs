@@ -158,7 +158,13 @@ impl<M> Ui<M> {
         let style = self.style_mut(node);
         style.flex_direction = FlexDirection::Row;
         style.align_items = AlignItems::FLEX_START;
-        style.flex_shrink = 0.0;
+        // Never wider than its parent: the cards' labels wrap (big text) instead of pushing
+        // the last card out of the card around the row.
+        style.flex_shrink = 1.0;
+        style.max_size.width = LengthPercentageAuto::percent(1.0);
+        // Cards that do not fit side by side (big text, a small window) wrap to a second line.
+        style.flex_wrap = taffy::FlexWrap::Wrap;
+        style.justify_content = JustifyContent::CENTER;
         let gap = LengthPercentage::length(gap);
         style.gap = taffy::Size { width: gap, height: gap };
         Builder::new(
@@ -306,6 +312,9 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, PicturePicker<'a, T, M>> {
             let style = ui.style_mut(item);
             style.flex_direction = FlexDirection::Column;
             style.align_items = AlignItems::CENTER;
+            // The cell gives way to its neighbours down to the picture's width (the label wraps).
+            style.flex_shrink = 1.0;
+            style.min_size.width = LengthPercentageAuto::length(size[0] + 2.0 * tokens.cell_pad);
             let gap = LengthPercentage::length(tokens.label_gap);
             style.gap = taffy::Size { width: gap, height: gap };
             // The padding grows the hit area and the layout gives it back (negative margin).

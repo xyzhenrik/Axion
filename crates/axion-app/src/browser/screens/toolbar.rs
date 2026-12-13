@@ -161,6 +161,8 @@ pub(crate) struct Address {
     pub zoom: Option<String>,
     pub rows: Vec<Row>,
     pub selected: Option<usize>,
+    /// The indicators that went into the "»" menu (set by [`view`] from the plan).
+    pub hidden: Vec<Indicator>,
     /// Private browsing is shown: the field is black (dark) glass with light text whatever the
     /// appearance; nothing else in the chrome goes dark.
     pub private: bool,
@@ -307,6 +309,7 @@ pub(crate) fn state(b: &Browser) -> State {
             })
             .collect(),
         selected: b.suggestions.selected_index(),
+        hidden: Vec::new(),
     };
     s
 }
@@ -361,11 +364,26 @@ pub(crate) struct Overflow {
     pub group: bool,
     /// The items in the menu, in the order they went.
     pub items: Vec<ToolbarItem>,
+    /// The field's own indicators that went into the menu too (they would squeeze the domain).
+    pub indicators: Vec<Indicator>,
+}
+
+/// An indicator inside the address field that can move into the "»" menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Indicator {
+    /// The speaker (Mute Tab).
+    Audio,
+    /// Add to Playlist.
+    Playlist,
 }
 
 impl Overflow {
     pub(crate) fn any(&self) -> bool {
-        self.group || !self.items.is_empty()
+        self.group || !self.items.is_empty() || !self.indicators.is_empty()
+    }
+
+    pub(crate) fn has_indicator(&self, indicator: Indicator) -> bool {
+        self.indicators.contains(&indicator)
     }
 
     pub(crate) fn has(&self, item: ToolbarItem) -> bool {
@@ -416,6 +434,11 @@ fn stays(item: ToolbarItem) -> bool {
         I::Sidebar | I::TabGroups | I::Back | I::Forward | I::Shields | I::Downloads | I::TabOverview
     ) || item.is_space()
 }
+
+/// The items that stay while anything else can go, and leave the bar last, in this order, when
+/// the field would still be narrower than its minimum (the window's size is a hard limit).
+const LAST_RESORT: [ToolbarItem; 3] =
+    [ToolbarItem::Downloads, ToolbarItem::Shields, ToolbarItem::TabOverview];
 
 /// The kit key of a pill (see the module docs).
 pub(crate) fn pill_key(items: &[ToolbarItem]) -> String {
@@ -622,6 +645,21 @@ impl State {
         }
     }
 
+    /// The cells at the idle field's right end: its indicators (less those in the menu), the
+    /// translate button and the reload button.
+    fn indicator_cells(&self, overflow: &Overflow) -> usize {
+        let a = &self.address;
+        let shown = |on: bool| usize::from(on);
+        2 * shown(a.zoom.is_some())
+            + shown(a.network.is_some())
+            + shown(a.circuit)
+            + shown(a.playlist.is_some() && !overflow.has_indicator(Indicator::Playlist))
+            + shown(a.capture.is_some())
+            + shown(a.audio.is_some() && !overflow.has_indicator(Indicator::Audio))
+            + shown(a.translate.is_some())
+            + shown(!a.url.is_empty())
+    }
+
     fn left_width(&self, overflow: &Overflow) -> f32 {
         let m = &self.metrics;
         let left_lights = self.lights && !m.lights_right;
@@ -662,23 +700,58 @@ impl State {
     pub(crate) fn plan_as(&self, compact: bool, width: f32, centre: f32) -> Plan {
         let m = &self.metrics;
         let room = |o: &Overflow| width - self.right_width(o) - self.left_width(o);
-        let wanted = if compact { 2.0 * m.address_min } else { m.address_min };
+        // The field's minimum, plus the room the indicators in it take from the domain (the
+        // domain is centred: every cell beyond the first on the right costs two).
+        let wanted = |o: &Overflow| {
+            let base = if compact { 2.0 * m.address_min } else { m.address_min };
+            base + 2.0 * m.cell * self.indicator_cells(o).saturating_sub(1) as f32
+        };
         let mut overflow = Overflow::default();
         if !self.bare {
-            // The group's name goes first, then the items one by one, the group capsule last.
+            // The group's name goes first, then the items one by one (the configured order),
+            // then the field's own speaker and playlist indicators, then, as a last resort,
+            // Downloads, Shields and Tab Overview; the group capsule last of all.
             let order = self.overflow_order();
+            let indicators: Vec<Indicator> = [
+                (Indicator::Audio, self.address.audio.is_some()),
+                (Indicator::Playlist, self.address.playlist.is_some()),
+            ]
+            .into_iter()
+            .filter_map(|(i, shown)| shown.then_some(i))
+            .collect();
+            let last: Vec<ToolbarItem> = LAST_RESORT.into_iter().filter(|i| self.shown(*i)).collect();
             let mut steps = Vec::new();
             if self.group.is_some() {
                 steps.push(Overflow { group_name: true, ..Overflow::default() });
             }
             for n in 1..=order.len() {
-                steps.push(Overflow { group_name: true, group: false, items: order[..n].to_vec() });
+                steps.push(Overflow { group_name: true, items: order[..n].to_vec(), ..Overflow::default() });
+            }
+            for n in 1..=indicators.len() {
+                steps.push(Overflow {
+                    group_name: true,
+                    items: order.clone(),
+                    indicators: indicators[..n].to_vec(),
+                    ..Overflow::default()
+                });
+            }
+            for n in 1..=last.len() {
+                let mut items = order.clone();
+                items.extend(&last[..n]);
+                steps.push(Overflow {
+                    group_name: true,
+                    items,
+                    indicators: indicators.clone(),
+                    group: false,
+                });
             }
             if self.group.is_some() {
-                steps.push(Overflow { group_name: true, group: true, items: order.clone() });
+                let mut items = order.clone();
+                items.extend(&last);
+                steps.push(Overflow { group_name: true, group: true, items, indicators });
             }
             for step in steps {
-                if room(&overflow) >= wanted {
+                if room(&overflow) >= wanted(&overflow) {
                     break;
                 }
                 overflow = step;
@@ -689,7 +762,9 @@ impl State {
         let (field_x, field_w) = if compact {
             (left, (right - left).max(0.0))
         } else {
-            centred(left, right, centre, m.address_max, m.address_min)
+            // The field is at least as wide as its indicators leave room for the domain.
+            let min = wanted(&overflow).min(m.address_max);
+            centred(left, right, centre, m.address_max, min)
         };
         let left_blocks = self.blocks(ToolbarZone::Left, &overflow);
         let flexes = left_blocks.iter().filter(|b| **b == Block::Flex).count().max(1);
@@ -774,6 +849,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
         .filter_map(|b| if let Block::Pill { key, .. } = b { Some(key.clone()) } else { None })
         .collect();
     PILLS.with(|p| *p.borrow_mut() = pills);
+    s.address.hidden.clone_from(&plan.overflow.indicators);
     let m = s.metrics;
     area(ui, "toolbar", slot, Some(slot.size.x), |ui| {
         // Free space is the window's: a press there moves it (`Chrome::is_drag_region`).
@@ -972,6 +1048,18 @@ fn overflow_menu(ui: &mut Ui<ScreenMsg>, s: &State, overflow: &Overflow) {
                 m.item(tr(info.label)).menu_icon(info.icon).on_click(msg);
             }
         }
+        if overflow.has_indicator(Indicator::Playlist) && s.address.playlist.is_some() {
+            m.item(tr("Add to Playlist"))
+                .menu_icon(Icon::PlaylistAdd)
+                .on_click(ScreenMsg::Toolbar(Msg::Playlist));
+        }
+        if overflow.has_indicator(Indicator::Audio)
+            && let Some(muted) = s.address.audio
+        {
+            let (label, icon) =
+                if muted { (tr("Unmute Tab"), Icon::Muted) } else { (tr("Mute Tab"), Icon::Volume) };
+            m.item(label).menu_icon(icon).on_click(ScreenMsg::Toolbar(Msg::Audio));
+        }
         m.separator();
         m.item(tr("Customize Toolbar…"))
             .menu_icon(Icon::Toolbar)
@@ -1043,6 +1131,8 @@ struct Indicators {
     circuit: bool,
     zoom: Option<String>,
     translated: bool,
+    /// What is in the "»" menu instead.
+    hidden: Vec<Indicator>,
 }
 
 impl Indicators {
@@ -1055,6 +1145,7 @@ impl Indicators {
             circuit: a.circuit,
             zoom: a.zoom.clone(),
             translated: a.translate == Some(true),
+            hidden: a.hidden.clone(),
         }
     }
 
@@ -1090,7 +1181,7 @@ impl Indicators {
                 .on_click(ScreenMsg::Toolbar(Msg::Circuit));
             n += 1;
         }
-        if let Some(saved) = self.playlist {
+        if let Some(saved) = self.playlist.filter(|_| !self.hidden.contains(&Indicator::Playlist)) {
             let (icon, ink) = if saved {
                 (Icon::Playlist, ColorRole::Accent)
             } else {
@@ -1109,7 +1200,7 @@ impl Indicators {
                 .on_click(ScreenMsg::Toolbar(Msg::Capture));
             n += 1;
         }
-        if let Some(muted) = self.audio {
+        if let Some(muted) = self.audio.filter(|_| !self.hidden.contains(&Indicator::Audio)) {
             let icon = if muted { Icon::Muted } else { Icon::Volume };
             let ink = if muted { ColorRole::SecondaryLabel } else { ColorRole::Accent };
             ui.toolbar_button("audio", icon)
@@ -1615,7 +1706,7 @@ mod tests {
         let narrow = (700..1440).rev().find(|w| first(*w as f32).group_name).expect("the name goes");
         let o = first(narrow as f32);
         assert!(!o.has(I::Extensions) && !o.group, "only the name went at {narrow}: {o:?}");
-        let tiny = s.plan(560.0, 280.0);
+        let tiny = s.plan(400.0, 200.0);
         assert!(tiny.overflow.group && tiny.overflow.has(I::NewTab), "{:?}", tiny.overflow);
     }
 
@@ -1638,9 +1729,14 @@ mod tests {
             let o = first(w as f32);
             assert!(o.has(I::Home) || !o.any(), "{w}: {o:?}");
         }
-        // Shields stay (they sit directly left of the field).
-        let tiny = s.plan(400.0, 200.0);
-        assert!(tiny.left_blocks.contains(&Block::Single(I::Shields)), "{tiny:?}");
+        // Shields stay (they sit directly left of the field) until nothing else can go.
+        for w in 560..1440 {
+            let o = first(w as f32);
+            assert!(
+                !o.has(I::Shields) || (o.has(I::Home) && o.has(I::Share) && o.has(I::NewTab)),
+                "{w}: Shields left before the rest: {o:?}"
+            );
+        }
     }
 
     #[test]
@@ -2206,7 +2302,7 @@ mod tests {
         let group =
             |name: &str| GroupButton { name: name.into(), color: None, icon: Icon::TabGroup, name_w: 0.0 };
         type Setup = fn(&mut State);
-        let setups: [(&str, Setup); 5] = [
+        let setups: [(&str, Setup); 6] = [
             ("plain, sidebar open", |_| {}),
             ("sidebar closed", |s| {
                 s.lights = true;
@@ -2226,6 +2322,15 @@ mod tests {
                 s.sidebar_toggle = true;
                 s.compact = true;
             }),
+            ("every optional item and indicator", |s| {
+                s.lights = true;
+                s.sidebar_toggle = true;
+                s.has_groups = true;
+                s.downloads = Some(Some(0.5));
+                s.address.audio = Some(false);
+                s.address.playlist = Some(false);
+                s.address.translate = Some(false);
+            }),
         ];
         for (name, setup) in setups {
             for width in [628.0, 728.0, 900.0, 1000.0, 1168.0, 1200.0, 1440.0] {
@@ -2240,8 +2345,14 @@ mod tests {
                 // With the sidebar closed the slot is the window: below `layout.narrow_below`
                 // (800) only the field can give way after everything else went into "»".
                 let closed = rect_at(&ui, "toolbar/content/lights").is_some();
-                if !closed || width >= 800.0 {
+                if !closed || width >= 800.0 || name.starts_with("every") {
                     assert!(field.w >= l.address_min_width, "{case}: field {field:?}");
+                }
+                if name.starts_with("every") {
+                    // The domain keeps room between the field's buttons and indicators.
+                    let domain = rect_at(&ui, &format!("{ADDRESS}/centre"))
+                        .unwrap_or_else(|| panic!("{case}: centre"));
+                    assert!(domain.w >= 60.0, "{case}: the domain has {domain:?} in {field:?}");
                 }
                 let items = items(&ui);
                 for pair in items.windows(2) {

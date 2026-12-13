@@ -125,7 +125,11 @@ impl<M> Widget<M> for SearchField<'_, M> {
         style.align_items = AlignItems::CENTER;
         style.position = taffy::Position::Relative;
         style.size.height = Dimension::length(height);
-        style.flex_shrink = 0.0;
+        // A field keeps its width, unless it was given a smallest width: then it may shrink to
+        // it in a narrow row (`.min_width(..)`).
+        if style.min_size.width == taffy::LengthPercentageAuto::auto() {
+            style.flex_shrink = 0.0;
+        }
         if style.size.width == Dimension::auto() && style.flex_grow == 0.0 {
             style.size.width = Dimension::length(tokens.default_width);
         }

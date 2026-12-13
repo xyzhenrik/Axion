@@ -108,7 +108,11 @@ const GROUPS: [Group; 8] = [
 fn search_field(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let width = ui.theme().theme.controls.settings.header_search_width;
     let draft = ctx.drafts.entry(SEARCH).or_default();
-    ui.search_field("search", draft).placeholder(tr("Search Shortcuts")).width(width);
+    ui.search_field("search", draft)
+        .placeholder(tr("Search Shortcuts"))
+        .width(width)
+        .shrink(1.0)
+        .min_width(0.5 * width);
 }
 
 /// Whether `action` (bound to `chord`) matches every word of `query`: by its name (translated

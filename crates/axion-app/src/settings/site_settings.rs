@@ -391,7 +391,11 @@ pub fn pane() -> schema::Pane {
 fn site_search(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) {
     let width = ui.theme().theme.controls.settings.header_search_width;
     let draft = ctx.drafts.entry(SEARCH_DRAFT).or_default();
-    ui.search_field("search", draft).placeholder(tr("Search Websites")).width(width);
+    ui.search_field("search", draft)
+        .placeholder(tr("Search Websites"))
+        .width(width)
+        .shrink(1.0)
+        .min_width(0.5 * width);
 }
 
 /// The sites whose name contains `query` (case-insensitive; an empty query keeps all).

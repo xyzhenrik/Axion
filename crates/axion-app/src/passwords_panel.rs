@@ -247,6 +247,11 @@ struct State {
     reauth_error: Option<String>,
     confirm_delete: bool,
     sidebar_hidden: bool,
+    /// The panel is too narrow for three columns (see `compact_below_width`): the sidebar is
+    /// not beside the list.
+    narrow: bool,
+    /// Narrow: the sidebar is open over the list.
+    sidebar_over: bool,
     /// The import/export password alert, its field and its last error.
     file_ask: Option<FileAsk>,
     file_open: bool,
@@ -474,6 +479,10 @@ impl PasswordsPanel {
         };
         let model = Model::new(passwords, policy, &self.images);
         let state = &mut self.state;
+        state.narrow = frame.w < t.compact_below_width;
+        if !state.narrow {
+            state.sidebar_over = false;
+        }
         // What the panel's bindings write, apart from what other screens' did.
         let before = ui.take_changed();
         let mut open = true;
@@ -656,6 +665,7 @@ fn handle(
         Msg::Category(category) => {
             s.category = category;
             s.draft = None;
+            s.sidebar_over = false;
         }
         Msg::Select(id) => s.select(Some(id)),
         Msg::Sort(sort) => s.sort = sort,
@@ -748,6 +758,7 @@ fn handle(
             s.forget();
             outcomes.push(Outcome::LockAccount);
         }
+        Msg::ToggleSidebar if s.narrow => s.sidebar_over = !s.sidebar_over,
         Msg::ToggleSidebar => s.sidebar_hidden = !s.sidebar_hidden,
         Msg::Import => s.choose = Some(Chooser::Import),
         Msg::Export => {
@@ -951,7 +962,7 @@ fn screen(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, config: &mut Confi
     let open = unlocked && s.verified;
     ui.row("passwords", |ui| {
         if open {
-            if !s.sidebar_hidden {
+            if !s.sidebar_hidden && !s.narrow {
                 sidebar(ui, s, model);
             }
             list(ui, s, model);
@@ -960,6 +971,22 @@ fn screen(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, config: &mut Confi
                 .fill_height()
                 .fill(ColorRole::Separator);
             detail(ui, s, model, config);
+            if s.narrow && s.sidebar_over {
+                // Over the list, from the panel's left edge: opaque, with an edge line.
+                let width = config.controls.split.divider_width;
+                let over = ui
+                    .row("sidebar-over", |ui| {
+                        sidebar(ui, s, model);
+                        ui.element("edge").width(width).fill_height().fill(ColorRole::Separator);
+                    })
+                    .fill(ColorRole::ContentBackground)
+                    .fill_height()
+                    .node();
+                let style = ui.style_mut(over);
+                style.position = axion_ui::taffy::Position::Absolute;
+                style.inset.left = axion_ui::taffy::LengthPercentageAuto::length(0.0);
+                style.inset.top = axion_ui::taffy::LengthPercentageAuto::length(0.0);
+            }
         } else {
             locked(ui, s, model);
         }
@@ -1053,7 +1080,7 @@ fn list(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>) {
     let items = model.list(s);
     ui.column("list", |ui| {
         ui.row("header", |ui| {
-            if s.sidebar_hidden {
+            if s.sidebar_hidden || s.narrow {
                 close_button(ui, t.header_padding, 0.0);
                 ui.button("toggle")
                     .icon(Icon::Sidebar)
@@ -1631,6 +1658,7 @@ mod tests {
         passwords: Passwords,
         config: Config,
         time: f32,
+        window: [f32; 2],
     }
 
     impl Rig {
@@ -1646,17 +1674,18 @@ mod tests {
             std::mem::forget(dir);
             let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, Scheme::Light));
             ui.set_text_measure(Box::new(EstimateMeasure::default()));
-            Self { ui, state: State::default(), passwords, config, time: 0.0 }
+            Self { ui, state: State::default(), passwords, config, time: 0.0, window: [1280.0, 800.0] }
         }
 
         fn build(&mut self) {
             self.time += 0.1;
-            let info = FrameInfo { viewport: [1280.0, 800.0], scale: 1.0, time: self.time };
+            let info = FrameInfo { viewport: self.window, scale: 1.0, time: self.time };
             let images = HashMap::new();
             let model = Model::new(&self.passwords, Policy::default(), &images);
             let (state, config) = (&mut self.state, &mut self.config);
             let tokens = config.controls.settings.clone();
-            let frame = crate::settings::panel_frame(&tokens, glam::Vec2::new(1280.0, 800.0));
+            let frame = crate::settings::panel_frame(&tokens, glam::Vec2::from(self.window));
+            state.narrow = frame.w < config.controls.passwords.compact_below_width;
             self.ui.frame(info, |ui| {
                 ui.modal_panel(PANEL, &mut true, frame, tokens.radius, |ui| screen(ui, state, &model, config))
             });
@@ -1699,6 +1728,35 @@ mod tests {
         assert!(paths.iter().any(|p| p.ends_with("/tiles/row-0/all")), "{paths:?}");
         assert!(paths.iter().any(|p| p.contains("/items/") && p.contains("item-")));
         assert!(rig.ui.violations().is_empty(), "{:?}", rig.ui.violations());
+    }
+
+    /// In the smallest window the three columns do not fit: the sidebar is not beside the list,
+    /// the list and the details stay inside the panel, and the toggle opens the sidebar over
+    /// the list (choosing a category closes it again).
+    #[test]
+    fn a_narrow_panel_has_two_columns_and_the_sidebar_over_the_list() {
+        let mut rig = Rig::new(&[login("https://example.com", "me", "Test-Only-Pass-0001")]);
+        rig.window = [640.0, 480.0];
+        rig.state.verified = true;
+        rig.build();
+        rig.build();
+        let panel = rig.ui.rect_of(Ui::<Msg>::key_for(PANEL)).expect("panel");
+        let paths = rig.paths();
+        assert!(!paths.iter().any(|p| p.contains("/sidebar/")), "no sidebar beside the list");
+        for suffix in ["/list", "/detail"] {
+            let path = paths.iter().find(|p| p.ends_with(suffix)).unwrap_or_else(|| panic!("no {suffix}"));
+            let r = rig.ui.rect_of(Ui::<Msg>::key_for(path)).expect("laid out");
+            assert!(
+                r.x >= panel.x - 0.5 && r.x + r.w <= panel.x + panel.w + 0.5,
+                "{suffix} {r:?} leaves the panel {panel:?}"
+            );
+        }
+        rig.click("/list/header/toggle");
+        assert!(rig.state.sidebar_over);
+        rig.build();
+        assert!(rig.paths().iter().any(|p| p.contains("/sidebar-over/")));
+        rig.click("/tiles/row-0/all");
+        assert!(!rig.state.sidebar_over, "choosing a category closes the sidebar");
     }
 
     #[test]

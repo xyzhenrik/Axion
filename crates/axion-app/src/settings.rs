@@ -1116,36 +1116,53 @@ fn screen(
             })
             .padding_x(tokens.search_inset)
             .padding_y(tokens.search_gap);
-            ui.scroll_view("items", |ui| {
-                // Room above the first row, so its highlight is never cut by the list's edge.
-                drop(ui.element("top").height(tokens.search_gap).shrink(0.0));
-                let account = &data.account;
-                let name = if account.name.is_empty() { tr("Account") } else { account.name.as_str() };
-                ui.sidebar_section("account", |ui| {
-                    let item = ui
-                        .sidebar_item("account", name)
-                        .icon_tile(Icon::Person, Swatch::Color(account.color))
-                        .selected(!searching && shell.pane == PaneId::Account);
-                    if item.clicked() {
-                        shell.select(PaneId::Account);
+            // The selected row, scrolled into view when the pane opens and when it changes.
+            let mut selected_row: Option<axion_kit::KeyId> = None;
+            let list = ui
+                .scroll_view("items", |ui| {
+                    let content = ui.parent_key();
+                    if !searching {
+                        selected_row = Some(if shell.pane == PaneId::Account {
+                            content.child(&"account").child(&"account")
+                        } else {
+                            let group = GROUPS.iter().position(|g| g.contains(&shell.pane)).unwrap_or(0);
+                            content.child(&("group", group as u64)).child(&shell.pane.key())
+                        });
                     }
-                });
-                for (i, group) in GROUPS.iter().enumerate() {
-                    ui.sidebar_section(("group", i as u64), |ui| {
-                        for &id in *group {
-                            let pane = schema::get(id);
-                            let item = ui
-                                .sidebar_item(id.key(), tr(pane.title))
-                                .icon_tile(pane.icon, Swatch::Hue(pane.hue))
-                                .selected(!searching && shell.pane == id);
-                            if item.clicked() {
-                                shell.select(id);
-                            }
+                    // Room above the first row, so its highlight is never cut by the list's edge.
+                    drop(ui.element("top").height(tokens.search_gap).shrink(0.0));
+                    let account = &data.account;
+                    let name = if account.name.is_empty() { tr("Account") } else { account.name.as_str() };
+                    ui.sidebar_section("account", |ui| {
+                        let item = ui
+                            .sidebar_item("account", name)
+                            .icon_tile(Icon::Person, Swatch::Color(account.color))
+                            .selected(!searching && shell.pane == PaneId::Account);
+                        if item.clicked() {
+                            shell.select(PaneId::Account);
                         }
                     });
-                }
-            })
-            .grow(1.0);
+                    for (i, group) in GROUPS.iter().enumerate() {
+                        ui.sidebar_section(("group", i as u64), |ui| {
+                            for &id in *group {
+                                let pane = schema::get(id);
+                                let item = ui
+                                    .sidebar_item(id.key(), tr(pane.title))
+                                    .icon_tile(pane.icon, Swatch::Hue(pane.hue))
+                                    .selected(!searching && shell.pane == id);
+                                if item.clicked() {
+                                    shell.select(id);
+                                }
+                            }
+                        });
+                    }
+                })
+                .bottom_fade(ColorRole::SidebarBackground);
+            let list = match selected_row {
+                Some(key) => list.reveal(key),
+                None => list,
+            };
+            list.grow(1.0);
         })
         .width(sidebar_width)
         .fill_height();
@@ -1277,9 +1294,21 @@ mod tests {
 
     /// One frame of the screen in its panel, as the browser window's kit builds it.
     fn frame(ui: &mut Ui<Msg>, shell: &mut Shell, config: &mut Config, data: &SettingsData, time: f32) {
-        let info = FrameInfo { viewport: WINDOW, scale: 1.0, time };
+        frame_in(ui, shell, config, data, time, WINDOW);
+    }
+
+    /// [`frame`] in a window of `window` pt.
+    fn frame_in(
+        ui: &mut Ui<Msg>,
+        shell: &mut Shell,
+        config: &mut Config,
+        data: &SettingsData,
+        time: f32,
+        window: [f32; 2],
+    ) {
+        let info = FrameInfo { viewport: window, scale: 1.0, time };
         let tokens = config.controls.settings.clone();
-        let rect = panel_frame(&tokens, Vec2::from(WINDOW));
+        let rect = panel_frame(&tokens, Vec2::from(window));
         ui.frame(info, |ui| {
             ui.modal_panel(PANEL, &mut true, rect, tokens.radius, |ui| {
                 screen(ui, shell, config, data, None, rect.w)
@@ -1687,6 +1716,77 @@ mod tests {
             frame(ui, &mut shell, &mut config, &data, 1.0);
             frame(ui, &mut shell, &mut config, &data, 1.5);
             check(ui);
+        }
+    }
+
+    /// Every footnote of every pane wraps inside its card at text sizes 80-150 % and in a
+    /// narrow and a wide window: no line runs past the card's edge.
+    #[test]
+    fn every_footnote_wraps_inside_its_card() {
+        let data = SettingsData::default();
+        let mut panes = vec![PaneId::Account];
+        panes.extend(GROUPS.iter().flat_map(|g| g.iter().copied()));
+        let mut checked = 0;
+        for window in [[640.0, 480.0], [1000.0, 700.0]] {
+            for scale in [0.8, 1.0, 1.5] {
+                for &pane in &panes {
+                    let mut config = Config::default();
+                    config.appearance.text_scale = scale;
+                    let mut shell = Shell::new();
+                    shell.select(pane);
+                    let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, Scheme::Light));
+                    ui.set_text_measure(Box::new(EstimateMeasure::default()));
+                    for t in [0.0, 0.5, 1.0] {
+                        frame_in(&mut ui, &mut shell, &mut config, &data, t, window);
+                    }
+                    for path in ui.key_paths().iter().filter(|p| p.contains("/note/label#")) {
+                        let label = ui.rect_of(Ui::<Msg>::key_for(path)).expect("laid out");
+                        let note_path = path.rsplit_once("/label#").map_or(path.as_str(), |(note, _)| note);
+                        let note = ui.rect_of(Ui::<Msg>::key_for(note_path)).expect("laid out");
+                        assert!(
+                            label.x + label.w <= note.x + note.w + 0.5 && label.x >= note.x - 0.5,
+                            "{pane:?} at {scale} in {window:?}: {path} {label:?} leaves its note {note:?}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 30, "footnotes checked: {checked}");
+    }
+
+    /// A small window: the sidebar list scrolls the selected pane into view (when the pane
+    /// opens), and the search field above the list stays pinned where it is.
+    #[test]
+    fn the_sidebar_scrolls_the_selected_pane_into_view_in_a_small_window() {
+        let data = SettingsData::default();
+        let window = [640.0, 480.0];
+        let mut search_at = None;
+        for pane in [PaneId::General, PaneId::Privacy, PaneId::Media, PaneId::Advanced, PaneId::About] {
+            let mut config = Config::default();
+            let mut shell = Shell::new();
+            shell.select(pane);
+            let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, Scheme::Light));
+            ui.set_text_measure(Box::new(EstimateMeasure::default()));
+            for t in [0.0, 0.1, 0.2, 0.3] {
+                frame_in(&mut ui, &mut shell, &mut config, &data, t, window);
+            }
+            let paths = ui.key_paths();
+            let viewport = paths.iter().find(|p| p.ends_with("/items/viewport")).expect("list");
+            let viewport = ui.rect_of(Ui::<Msg>::key_for(viewport)).expect("laid out");
+            let item = paths
+                .iter()
+                .filter(|p| p.contains("/items/") && p.ends_with(&format!("/{}", pane.key())))
+                .min_by_key(|p| p.len())
+                .expect("item");
+            let row = ui.visual_rect_of(Ui::<Msg>::key_for(item)).expect("drawn");
+            assert!(
+                row.y >= viewport.y - 0.5 && row.y + row.h <= viewport.y + viewport.h + 0.5,
+                "{pane:?}: row {row:?} outside the list {viewport:?}"
+            );
+            let search = rect(&ui, "/find/search");
+            assert!(search_at.is_none_or(|at| at == search), "the search field moved");
+            search_at = Some(search);
         }
     }
 

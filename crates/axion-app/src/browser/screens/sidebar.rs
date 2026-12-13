@@ -30,7 +30,7 @@ use axion_config::{Action, Color, Config};
 use axion_engine::ViewId;
 use axion_i18n::{tr, tr_n};
 use axion_kit::{
-    Align, ColorRole, Corner, Icon, Ink, MotionToken, PaintOp, Sense, TextRole, Ui, Weight, rgba,
+    Align, ColorRole, Corner, Icon, Ink, Level, MotionToken, PaintOp, Sense, TextRole, Ui, Weight, rgba,
 };
 
 use super::{Browser, Msg as ScreenMsg, WindowView, window_buttons};
@@ -279,6 +279,11 @@ pub(crate) fn state(b: &Browser) -> State {
             _ => None,
         }
     };
+    // A list panel (bookmarks, history, ...) is drawn by the old chrome, under the kit: a card
+    // above it would hide the list.
+    if matches!(s.saved, Some(Saved::Bookmarks | Saved::ReadingList | Saved::History | Saved::Downloads)) {
+        s.card = None;
+    }
     s.account = account_row(b.chrome.account_look());
     s.drag = b.sidebar_drag;
     s
@@ -330,10 +335,10 @@ impl State {
             open: chrome.sidebar_shown(),
             lights: chrome.kit_bar().sidebar_lights,
             lights_lead: header.map_or(0.0, |h| (first_left - h.origin.x).max(0.0)),
-            card: (chrome.playlist_page_shown()
-                && chrome.kit_bar().sidebar_floating
-                && chrome.sidebar_shown())
-            .then(|| (ui.frame(chrome.sidebar_node()), layout.sidebar_corner_radius)),
+            // A floating sidebar lies over the page: over the kit's own pages (the playlist, the
+            // start page) it needs a backing of its own, above their content.
+            card: (chrome.kit_bar().sidebar_floating && chrome.sidebar_shown())
+                .then(|| (ui.frame(chrome.sidebar_node()), layout.sidebar_corner_radius)),
             ..Self::default()
         }
     }
@@ -349,24 +354,34 @@ pub(crate) fn image_id(view: &wgpu::TextureView) -> u64 {
 pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
     // The spring the sidebar slides with (read back by `reveal`).
     ui.animated(REVEAL, if s.open { 1.0 } else { 0.0 }, MotionToken::Layout);
+    // Floating: the card and everything on it draw above the page's kit content (whose glass
+    // lies at the chrome level).
+    let floating = s.card.is_some();
     if let Some((card, radius)) = s.card {
         ui.element("sidebar-card")
             .at([card.origin.x, card.origin.y])
             .width(card.size.x)
             .height(card.size.y)
             .corner(Corner::Radius(radius))
-            .fill(ColorRole::SidebarBackground);
+            .fill(ColorRole::SidebarBackground)
+            .layer(Level::FLOATING);
     }
     if let Some(header) = s.header {
-        header_row(ui, s, header, window);
+        header_row(ui, s, header, window, floating);
     }
     if let Some(body) = s.body {
-        ui.column("sidebar-body", |ui| {
-            ui.scroll_view("list", |ui| body_rows(ui, s)).grow(1.0);
-        })
-        .at([body.origin.x, body.origin.y])
-        .width(body.size.x)
-        .height(body.size.y);
+        let column = ui
+            .column("sidebar-body", |ui| {
+                ui.scroll_view("list", |ui| body_rows(ui, s))
+                    .bottom_fade(ColorRole::SidebarBackground)
+                    .grow(1.0);
+            })
+            .at([body.origin.x, body.origin.y])
+            .width(body.size.x)
+            .height(body.size.y);
+        if floating {
+            column.layer(Level::FLOATING);
+        }
     }
     if let (Some(d), Some(body)) = (s.drag, s.body)
         && let Some(tab) = s.tabs.iter().find(|t| t.view == d.view)
@@ -375,45 +390,53 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
     }
     if let Some(slot) = s.account_slot {
         // A column, so the row spans the sidebar like the others (its hover fill too).
-        ui.column("sidebar-account", |ui| account(ui, &s.account))
+        let column = ui
+            .column("sidebar-account", |ui| account(ui, &s.account))
             .at([slot.origin.x, slot.origin.y])
             .width(slot.size.x)
             .height(slot.size.y)
             .justify(axion_kit::Justify::Center);
+        if floating {
+            column.layer(Level::FLOATING);
+        }
     }
 }
 
-fn header_row(ui: &mut Ui<ScreenMsg>, s: &State, header: Frame, window: &WindowView) {
+fn header_row(ui: &mut Ui<ScreenMsg>, s: &State, header: Frame, window: &WindowView, floating: bool) {
     let gap = ui.theme().layout.capsule_gap;
     let inset = ui.theme().theme.controls.sidebar.selection_inset;
-    ui.row("sidebar", |ui| {
-        if s.lights {
-            // The row's gap follows the lead: it is part of the room before the buttons, so
-            // they sit where the toolbar has them with the sidebar closed.
-            let lead = s.lights_lead - gap;
-            if lead > 0.0 {
-                ui.element("lights-lead").width(lead).height(0.0);
+    let row = ui
+        .row("sidebar", |ui| {
+            if s.lights {
+                // The row's gap follows the lead: it is part of the room before the buttons, so
+                // they sit where the toolbar has them with the sidebar closed.
+                let lead = s.lights_lead - gap;
+                if lead > 0.0 {
+                    ui.element("lights-lead").width(lead).height(0.0);
+                }
+                window_buttons(ui, window);
             }
-            window_buttons(ui, window);
-        }
-        ui.spacer();
-        if !s.private_window {
-            ui.toolbar_button("new-group", Icon::NewTabGroup)
-                .tooltip(tr("New Tab Group"))
-                .on_click(ScreenMsg::Sidebar(Msg::NewGroup));
-        }
-        ui.toolbar_button("toggle", Icon::Sidebar)
-            .tooltip(tr("Hide Sidebar"))
-            .on_click(ScreenMsg::Run(Action::ToggleSidebar));
-        ui.element("end").width((inset - gap).max(0.0)).height(0.0);
-    })
-    .at([header.origin.x, header.origin.y])
-    .width(header.size.x)
-    .height(header.size.y)
-    .gap(gap)
-    .align(Align::Center)
-    // Its buttons' glass shows the sidebar, never the page beside it.
-    .backdrop_clip();
+            ui.spacer();
+            if !s.private_window {
+                ui.toolbar_button("new-group", Icon::NewTabGroup)
+                    .tooltip(tr("New Tab Group"))
+                    .on_click(ScreenMsg::Sidebar(Msg::NewGroup));
+            }
+            ui.toolbar_button("toggle", Icon::Sidebar)
+                .tooltip(tr("Hide Sidebar"))
+                .on_click(ScreenMsg::Run(Action::ToggleSidebar));
+            ui.element("end").width((inset - gap).max(0.0)).height(0.0);
+        })
+        .at([header.origin.x, header.origin.y])
+        .width(header.size.x)
+        .height(header.size.y)
+        .gap(gap)
+        .align(Align::Center)
+        // Its buttons' glass shows the sidebar, never the page beside it.
+        .backdrop_clip();
+    if floating {
+        row.layer(Level::FLOATING_TOP);
+    }
 }
 
 /// The tab sets with the shown set's tabs, then Saved.
