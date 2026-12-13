@@ -82,6 +82,9 @@ impl Browser {
 
     /// Results of background work: the scan, a chosen file, a finished import. Call every frame.
     pub(super) fn import_pump(&mut self) {
+        if !self.polls_services() {
+            return;
+        }
         let events = self.importer.borrow_mut().poll();
         for event in events {
             match event {

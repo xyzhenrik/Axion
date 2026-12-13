@@ -58,10 +58,20 @@ impl ListWorker {
                 tracing::warn!("setting the list worker's database timeout failed: {e}");
             }
             while let Ok(first) = queue.recv() {
-                // Everything that is waiting now: deletes in order, only the newest load.
+                // Everything that is waiting now: deletes in order, only the newest load (of
+                // each window: see `crate::worker_port`).
                 let mut pending = vec![first];
                 pending.extend(queue.try_iter());
-                let newest_load = pending.iter().rposition(|j| matches!(j, Job::Load { .. }));
+                let load_window = |job: &Job| match job {
+                    Job::Load { generation, .. } => Some(crate::worker_port::window_of(*generation)),
+                    _ => None,
+                };
+                let newest: Vec<bool> = (0..pending.len())
+                    .map(|i| {
+                        load_window(&pending[i])
+                            .is_some_and(|w| !pending[i + 1..].iter().any(|j| load_window(j) == Some(w)))
+                    })
+                    .collect();
                 for (i, job) in pending.into_iter().enumerate() {
                     match job {
                         Job::DeleteHistory(urls) => {
@@ -74,7 +84,7 @@ impl ListWorker {
                                 tracing::error!("deleting the matching history entries failed: {e}");
                             }
                         }
-                        Job::Load { generation, query, limit, now } if Some(i) == newest_load => {
+                        Job::Load { generation, query, limit, now } if newest[i] => {
                             let started = Instant::now();
                             let tz = jiff::tz::TimeZone::system();
                             let entries = store
@@ -114,6 +124,57 @@ impl ListWorker {
     /// The results that arrived since the last call.
     pub fn poll(&self) -> Vec<Done> {
         self.done.try_iter().collect()
+    }
+}
+
+/// A window's way to the process's list worker (`Browser::list_worker`): its loads carry the
+/// window in their generation and their results come back to it alone (see
+/// `crate::worker_port`). With one window (window 0) the generations are the window's own.
+#[derive(Clone)]
+pub struct ListPort {
+    worker: std::rc::Rc<ListWorker>,
+    window: u32,
+    waiting: crate::worker_port::Waiting<Done>,
+}
+
+impl ListPort {
+    pub fn new(worker: ListWorker) -> Self {
+        Self { worker: std::rc::Rc::new(worker), window: 0, waiting: Default::default() }
+    }
+
+    /// The port of window `window` (a number of `ViewOwners::new_window`).
+    pub fn for_window(&self, window: u32) -> Self {
+        Self { window, ..self.clone() }
+    }
+
+    /// The window closed: what came for it goes.
+    pub fn close(&self) {
+        self.waiting.forget(self.window);
+    }
+
+    pub fn send(&self, job: Job) {
+        let job = match job {
+            Job::Load { generation, query, limit, now } => {
+                Job::Load { generation: crate::worker_port::tag(self.window, generation), query, limit, now }
+            }
+            job => job,
+        };
+        self.worker.send(job);
+    }
+
+    /// This window's results that arrived since the last call (others' wait for them).
+    pub fn poll(&self) -> Vec<Done> {
+        let window_of = |done: &Done| match done {
+            Done::Loaded { generation, .. } => crate::worker_port::window_of(*generation),
+        };
+        let mine = self.waiting.sort(self.window, self.worker.poll(), window_of);
+        mine.into_iter()
+            .map(|done| match done {
+                Done::Loaded { generation, items, total, took } => {
+                    Done::Loaded { generation: crate::worker_port::untag(generation), items, total, took }
+                }
+            })
+            .collect()
     }
 }
 

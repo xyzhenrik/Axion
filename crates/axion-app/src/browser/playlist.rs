@@ -318,6 +318,11 @@ impl Browser {
 
     /// Reads the list from the profile (once the store is open).
     pub(super) fn playlist_start(&mut self) {
+        // A second window of the process only reads the list: its downloads are the first's.
+        if !self.drives_process() {
+            self.playlist.reload(self.store.as_ref(), &self.config);
+            return;
+        }
         self.migrate_list_name();
         self.playlist.reload(self.store.as_ref(), &self.config);
         // A download that was running when Axion quit is not running now: its partial files

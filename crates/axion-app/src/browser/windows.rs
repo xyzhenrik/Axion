@@ -1,0 +1,329 @@
+//! Several windows in one account process (step 3 of "one process per account",
+//! docs/macos/multi-window-plan.md), behind `window.in_process` (off by default: windows are
+//! processes of their own then, as before).
+//!
+//! The `App` loop (`main.rs`) holds every window of the process. A window asks for a new one
+//! with a [`WindowRequest`] (it cannot make native windows itself: only the loop can), and the
+//! loop opens it in the same iteration ([`Browser::open_requested`]): a winit window and
+//! surface on the process's GPU device, a window built by `Browser::open` on the shared
+//! process (its own UI trees, compositor and settings copy; no session restore, not the
+//! driver). For "Open Tab in New Window" the tab then moves: its engine view changes owner
+//! (`ViewOwners`), is resized to the new window's page area and scale and shown there, and the
+//! `Tab` with the per-view state of the source window moves along ([`MovedTab`]); the source
+//! lets go of it in the same step. The page is never reloaded: Chromium keeps the renderer,
+//! the video position, form contents and scroll position. Page frames are textures on the
+//! process's one device, so the new window's compositor draws the last frame at once (no copy;
+//! dmabuf-imported and uploaded frames alike), stretched until Chromium sends one at the new
+//! size.
+//!
+//! Closing a window closes its views; the process quits with its last window. When the driver
+//! (the window that runs the process's work and drains the engine) closes, the next window
+//! takes the role over with the session bookkeeping ([`Browser::close_window`]). Until the
+//! session holds a window list (step 6), it is the driver's tabs.
+
+use super::*;
+
+/// What a window asked the loop to open.
+pub(crate) enum WindowRequest {
+    /// A window of its own: `urls` (the homepage without any), or a private window.
+    Open { urls: Vec<String>, private: bool },
+    /// "Open Tab in New Window": the tab of `view` moves into the new window.
+    AdoptTab { view: ViewId, private: bool },
+}
+
+/// A tab on its way from one window to another, with what the source window kept about its
+/// view (moved by [`Browser::move_view_state`]).
+pub(crate) struct MovedTab {
+    tab: Tab,
+}
+
+impl Browser {
+    /// Whether this window runs the process's work (and drains the engine for every window).
+    pub fn is_driver(&self) -> bool {
+        self.drives_process()
+    }
+
+    /// Whether `id` is one of this window's native windows (its own, PiP, Document PiP).
+    pub fn has_window(&self, id: winit::window::WindowId) -> bool {
+        self.is_main_window(id) || self.is_pip_window(id) || self.is_doc_pip_window(id)
+    }
+
+    /// Whether this window's exit is the whole app's (Quit, an account switch, an update
+    /// restart), not only the window's.
+    pub fn quits_app(&self) -> bool {
+        self.quit_app || self.relaunch.is_some()
+    }
+
+    pub fn set_relaunch(&mut self, relaunch: Relaunch) {
+        self.relaunch = Some(relaunch);
+    }
+
+    /// The windows this window asked for since the last call.
+    pub fn take_window_requests(&mut self) -> Vec<WindowRequest> {
+        std::mem::take(&mut self.window_requests)
+    }
+
+    /// Whether new windows open in this process (`window.in_process`; never for an extra
+    /// window process of the old kind, which has its own Chromium profile).
+    pub(super) fn windows_in_process(&self) -> bool {
+        self.config.window.in_process && self.window_profile.is_none()
+    }
+
+    /// Asks the loop for a window in this process (see the module docs).
+    pub(super) fn request_window(&mut self, request: WindowRequest) {
+        crate::nwtrace::mark("inproc.requested");
+        self.window_requests.push(request);
+        // The loop opens it at the end of this iteration; wake it if it sleeps.
+        if let Some(waker) = &self.session_waker {
+            waker.wake();
+        }
+    }
+
+    /// Opens the window `source` asked for, in the process (called by the loop).
+    pub fn open_requested(
+        event_loop: &ActiveEventLoop,
+        source: &mut Browser,
+        request: WindowRequest,
+    ) -> Result<Browser> {
+        let started = Instant::now();
+        crate::nwtrace::mark("inproc.open");
+        let (urls, private, adopt) = match request {
+            WindowRequest::Open { urls, private } => (urls, private, None),
+            WindowRequest::AdoptTab { view, private } => (Vec::new(), private, Some(view)),
+        };
+        // An adopted tab must still be there (closed meanwhile: no window).
+        if let Some(view) = adopt
+            && find_tab(&source.tabs, &source.parked, view).is_none()
+        {
+            anyhow::bail!("the tab to move is gone");
+        }
+        let size = source.new_window_size();
+        let place = source.offset_place();
+        let maximized = size.is_none()
+            && place.is_none()
+            && source.window.is_maximized()
+            && source.window.fullscreen().is_none();
+        let config = source.config.clone();
+        let first_window = source.process.open_window(event_loop, &config, size, place, maximized)?;
+        let startup = process::Startup {
+            accounts_file: true,
+            config_file: true,
+            keymap: load_keymap(&config),
+            first_window,
+        };
+        // Test aid: `AXION_INPROC_CAPTURE=path.png` saves a screenshot of the window opened in
+        // the process `AXION_INPROC_CAPTURE_AFTER_MS` (default 3000) after it opened.
+        let capture = std::env::var_os("AXION_INPROC_CAPTURE").map(PathBuf::from);
+        let capture_after = Duration::from_millis(
+            std::env::var("AXION_INPROC_CAPTURE_AFTER_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(3000),
+        );
+        let options = Options {
+            urls,
+            overview: false,
+            address: None,
+            open: None,
+            lead: None,
+            capture,
+            capture_after,
+            size,
+            position: place,
+            maximized,
+            account: None,
+            new_window: false,
+            adopt: None,
+            private_window: private,
+            onboarding: false,
+            bench_resize: false,
+            waker: source.session_waker.clone(),
+            quit_after: None,
+            in_process: true,
+            adopting: adopt.is_some(),
+        };
+        let mut browser = Browser::open(&source.process, startup, options)?;
+        crate::nwtrace::mark("inproc.window_built");
+        // Test aids: `AXION_INPROC_OPEN=a,b` runs `--open` steps in the new window
+        // `AXION_INPROC_OPEN_AFTER_MS` (default 2000) after it opened; `AXION_INPROC_QUIT_AFTER_MS`
+        // closes it like the user would.
+        let env_ms = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
+        if let Ok(steps) = std::env::var("AXION_INPROC_OPEN") {
+            let after = Duration::from_millis(env_ms("AXION_INPROC_OPEN_AFTER_MS").unwrap_or(2000));
+            browser.open_at = Some((Instant::now() + after, steps));
+        }
+        if let Some(ms) = env_ms("AXION_INPROC_QUIT_AFTER_MS") {
+            browser.quit_at = Some(Instant::now() + Duration::from_millis(ms));
+        }
+        if let Some(view) = adopt {
+            let Some(moved) = source.detach_tab(view, &mut browser) else {
+                // (Checked above; nothing in between closes tabs.)
+                anyhow::bail!("the tab to move is gone");
+            };
+            browser.adopt_moved_tab(moved);
+            crate::nwtrace::mark("inproc.adopted");
+            // `AXION_TRACE_NEWWINDOW`: the next present is the new window's first frame.
+            browser.revealed_trace = crate::nwtrace::enabled();
+        }
+        browser.request_redraw();
+        source.request_redraw();
+        tracing::info!(
+            window = browser.window_id().0,
+            adopted = ?adopt,
+            ms = started.elapsed().as_secs_f32() * 1000.0,
+            "opened a window in the process"
+        );
+        Ok(browser)
+    }
+
+    /// Takes the tab of `view` out of this window for `target` (it keeps its engine view, which
+    /// changes owner in `adopt_moved_tab`): no close, no "reopen closed tab" entry. What this
+    /// window kept about the view goes to `target` now. The window closes when it held nothing
+    /// else (as a hand-off's source does).
+    fn detach_tab(&mut self, view: ViewId, target: &mut Browser) -> Option<MovedTab> {
+        let in_shown = self.tabs.index_of(view).is_some();
+        let previous = self.tabs.active().map(|t| t.view);
+        let set = if in_shown { &mut self.tabs } else { &mut self.parked };
+        let index = set.index_of(view)?;
+        let tab = set.take(index)?;
+        // What shows this view here lets go of it (it is not hidden: it shows in `target`).
+        if self.pip_view() == Some(view) {
+            self.end_pip(view, None, false);
+        }
+        self.page_fullscreen_event(page_fullscreen::Event::Gone(view));
+        if self.find.view() == Some(view) {
+            self.close_find();
+        }
+        self.move_view_state(view, target);
+        self.tabs_changed = true;
+        if in_shown {
+            // (Counted as before the move: the moved tab was one of the shown ones.)
+            if crate::handoff::closes_with_last_tab(
+                self.tabs.len() + 1,
+                self.parked.len(),
+                self.private_window,
+            ) {
+                tracing::info!("the window's last tab moved to a new window: closing it");
+                self.quit_at = Some(Instant::now());
+            } else if self.tabs.is_empty() && self.private_mode {
+                self.toggle_private_mode();
+            } else if self.tabs.is_empty() {
+                let home = self.config.general.effective_homepage().to_owned();
+                if let Err(e) = self.open_tab(&home, true) {
+                    tracing::error!("opening a new tab failed: {e:#}");
+                }
+            } else if previous != self.tabs.active().map(|t| t.view) || previous == Some(view) {
+                // (`previous` was the moved view: it must not be hidden on its way out.)
+                let previous = previous.filter(|v| *v != view);
+                self.on_active_changed(previous);
+            }
+        }
+        Some(MovedTab { tab })
+    }
+
+    /// The per-view state this window kept about `view`, handed to `target`.
+    fn move_view_state(&mut self, view: ViewId, target: &mut Browser) {
+        self.page_colors.move_view(view, &mut target.page_colors);
+        self.page_ime.move_view(view, &mut target.page_ime);
+        self.autofill.move_view(view, &mut target.autofill);
+        self.reading.move_view(view, &mut target.reading);
+        self.dialogs.move_view(view, &mut target.dialogs);
+        if let Some(run) = self.replays.remove(&view) {
+            target.replays.insert(view, run);
+        }
+        if let Some(url) = self.start_ui.engine_urls.remove(&view) {
+            target.start_ui.engine_urls.insert(view, url);
+        }
+        if let Some(at) = self.renderer_reloads.remove(&view) {
+            target.renderer_reloads.insert(view, at);
+        }
+        if let Some(pending) = self.playlist.pending.remove(&view) {
+            target.playlist.pending.insert(view, pending);
+        }
+        if let Some(sniffed) = self.playlist.sniffed.remove(&view) {
+            target.playlist.sniffed.insert(view, sniffed);
+        }
+        if let Some(tracked) = self.playlist.tracked.remove(&view) {
+            target.playlist.tracked.insert(view, tracked);
+        }
+        if self.now_playing == Some(view) {
+            self.now_playing = None;
+        }
+    }
+
+    /// Takes a tab that moved from another window: its view becomes this window's, gets this
+    /// window's page size and scale, and shows (the last frame at once, see the module docs).
+    fn adopt_moved_tab(&mut self, moved: MovedTab) {
+        let MovedTab { tab } = moved;
+        let view = tab.view;
+        self.process.views.insert(view, self.window_id());
+        if tab.private != self.private_mode {
+            self.toggle_private_mode();
+        }
+        let previous = self.tabs.active().map(|t| t.view);
+        self.tabs.insert_at(usize::MAX, tab, true);
+        // Shows it: unhidden, resized to this window (`WasResized` + the screen info: scale
+        // and size of this window's monitor), focused.
+        self.on_active_changed(previous);
+        self.engine.request_frame(view);
+        self.tabs_changed = true;
+        tracing::info!(?view, window = self.window_id().0, "a tab moved into this window with its page");
+    }
+
+    /// Closes this window of the process (others stay open): its views close, the settings it
+    /// changed are written, and if it ran the process's work, `next` takes that over with the
+    /// session's bookkeeping (`None`: the process is quitting). Nothing else of the process is
+    /// saved here: that is the driver's job when the last window goes.
+    pub fn close_window(mut self, next: Option<&mut Browser>) {
+        let window = self.window_id();
+        tracing::info!(window = window.0, tabs = self.tabs.len() + self.parked.len(), "closing a window");
+        self.window.set_visible(false);
+        if self.config_dirty_since.is_some() {
+            self.save_config_now();
+        }
+        self.playlist_flush_all();
+        if self.drives_process() {
+            match next {
+                Some(next) => self.hand_driver_to(next),
+                None => self.process.views.set_driver(None),
+            }
+        }
+        for view in self.process.views.views_of(window) {
+            self.engine.close_view(view);
+        }
+        self.process.views.forget_window(window);
+        if let Some(port) = &self.list_worker {
+            port.close();
+        }
+        if let Some(port) = &self.suggest_worker {
+            port.close();
+        }
+        // Dropping the window frees its surface, compositor and UI; `flush_for_exit` (the
+        // process's quit work) is not this window's.
+        self.exit_flushed = true;
+        drop(self);
+    }
+
+    /// Hands the process's work to `next` (this window closes): the session's state (read,
+    /// saved, the guard that keeps an unread session from being overwritten) and the work in
+    /// flight go with it.
+    fn hand_driver_to(&mut self, next: &mut Browser) {
+        tracing::info!(
+            from = self.window_id().0,
+            to = next.window_id().0,
+            "the process's work moves to another window"
+        );
+        next.saved_session = self.saved_session.take();
+        next.session_checked = self.session_checked;
+        next.session_guard =
+            std::mem::replace(&mut self.session_guard, crate::session_guard::SessionGuard::Unread);
+        next.session_fetch = self.session_fetch.take();
+        next.session_retry_at = self.session_retry_at.take();
+        next.session_rounds = self.session_rounds;
+        next.session_dumped = self.session_dumped.take();
+        next.link_window = self.link_window.take();
+        next.download_notice = self.download_notice.take();
+        next.lifecycle_checked = self.lifecycle_checked;
+        next.window_state = self.window_state.clone();
+        self.process.views.set_driver(Some(next.window_id()));
+        // Its preferences go to the engine again from there (the same values).
+        next.site_prefs.forget_applied();
+    }
+}

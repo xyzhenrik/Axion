@@ -21,6 +21,11 @@ impl Browser {
         if self.private_mode || self.tabs_have_private() {
             self.net.borrow_mut().private_tabs_opened();
         }
+        // The route's events and the engine's proxy are the process's: the driver's.
+        if !self.drives_process() {
+            self.circuit_tick();
+            return;
+        }
         let events = self.net.borrow_mut().poll();
         let mut changed = !events.is_empty();
         // The engine learns the new route (and its login) before the events below load pages

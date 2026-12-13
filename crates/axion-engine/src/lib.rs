@@ -485,6 +485,62 @@ pub enum EngineEvent {
     },
 }
 
+impl EngineEvent {
+    /// The view the event is about: the opener for a page's new tab or popup (the window
+    /// that shows the opener handles it); `None` for the profile's own events (downloads,
+    /// cookies of the whole profile, site data).
+    pub fn view(&self) -> Option<ViewId> {
+        use EngineEvent as E;
+        match self {
+            E::NewViewRequested { opener, .. } | E::PopupOpened { opener, .. } => Some(*opener),
+            E::DownloadUpdated(_) | E::DownloadBlocked { .. } | E::ProfileCookies(_) | E::SiteData(_) => None,
+            E::AddressChanged { view, .. }
+            | E::TitleChanged { view, .. }
+            | E::LoadingStateChanged { view, .. }
+            | E::LoadProgress { view, .. }
+            | E::FaviconUrlsChanged { view, .. }
+            | E::PageMetaChanged { view, .. }
+            | E::InternalMessage { view, .. }
+            | E::FaviconFailed { view, .. }
+            | E::FaviconReady { view, .. }
+            | E::CursorChanged { view, .. }
+            | E::TextInputChanged { view, .. }
+            | E::ImeBoundsChanged { view, .. }
+            | E::LinkHover { view, .. }
+            | E::PageTooltip { view, .. }
+            | E::FullscreenRequested { view, .. }
+            | E::ClipboardWrite { view, .. }
+            | E::ShareRequested { view, .. }
+            | E::ClipboardReadRequested { view, .. }
+            | E::NavHistory { view, .. }
+            | E::Cookies { view, .. }
+            | E::PageMessage { view, .. }
+            | E::ExternalProtocol { view, .. }
+            | E::ProxyFailed { view, .. }
+            | E::LoadFailed { view, .. }
+            | E::RequestBlocked { view, .. }
+            | E::RendererGone { view, .. }
+            | E::NavigationBlocked { view, .. }
+            | E::MediaSniffed { view, .. }
+            | E::FindResult { view, .. }
+            | E::ContextMenu { view, .. }
+            | E::ImageReady { view, .. }
+            | E::ImageFailed { view, .. }
+            | E::PermissionRequest { view, .. }
+            | E::ScreenPickRequested { view, .. }
+            | E::PermissionCancelled { view, .. }
+            | E::CaptureChanged { view, .. }
+            | E::PdfSaved { view, .. }
+            | E::ScreenshotReady { view, .. }
+            | E::ScreenshotFailed { view, .. }
+            | E::DevToolsResult { view, .. }
+            | E::Dialog { view, .. }
+            | E::DialogCancelled { view, .. }
+            | E::Closed { view } => Some(*view),
+        }
+    }
+}
+
 /// A view's most recent frame.
 #[derive(Clone, Debug)]
 pub struct Frame {

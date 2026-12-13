@@ -69,6 +69,17 @@ pub(super) struct DialogsUi {
 }
 
 impl DialogsUi {
+    /// `view` moves to another window (`to`): the certificate errors clicked through for it
+    /// go with it.
+    pub(super) fn move_view(&mut self, view: ViewId, to: &mut Self) {
+        if let Some(hosts) = self.proceeded.remove(&view) {
+            to.proceeded.insert(view, hosts);
+        }
+        if let Some(guard) = self.flood.remove(&view) {
+            to.flood.insert(view, guard);
+        }
+    }
+
     pub fn build(https: HttpsState, waker: Option<axion_engine::cef::Waker>) -> Self {
         Self {
             view: None,

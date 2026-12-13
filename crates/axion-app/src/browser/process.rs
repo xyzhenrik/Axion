@@ -63,7 +63,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
 use super::config_hub::ConfigHub;
-use super::shared::{Handle, Shared, StoreHandle, ViewOwners, WindowId};
+use super::shared::{Handle, Shared, StoreHandle, ViewOwners};
 use super::window_engine::WindowEngine;
 use super::{
     DEFAULT_WINDOW_SIZE, Forwarded, Options, bridge_secret, default_browser, focus_allowed, frame,
@@ -102,8 +102,6 @@ pub(super) struct FirstWindow {
 /// holds handles to it (`Browser::process` and the fields of the same names). See the module
 /// docs for the classification.
 pub(crate) struct Process {
-    /// The window that runs the process's work (see `process_work.rs`).
-    pub(super) driver: Cell<Option<WindowId>>,
     /// When the first automatic update check runs (a moment after the start; none when not
     /// due); taken by the window that runs it.
     pub(super) update_check_at: Cell<Option<Instant>>,
@@ -135,9 +133,16 @@ pub(crate) struct Process {
     // The services every window uses, under the names of the `Browser` fields that hold the
     // window's handles to them (their docs are there).
     pub(super) store: StoreHandle,
-    pub(super) list_worker: Option<Handle<crate::list_worker::ListWorker>>,
-    pub(super) suggest_worker: Option<Handle<crate::suggest_worker::SuggestWorker>>,
+    pub(super) list_worker: Option<crate::list_worker::ListPort>,
+    pub(super) suggest_worker: Option<crate::suggest_worker::SuggestPort>,
     pub(super) muted_sites: Shared<std::collections::HashSet<String>>,
+    /// The sites' permission decisions and the tabs' permission state (every window's
+    /// `PermissionsUi::model`), and the sites' page zoom.
+    pub(super) site_permissions: Shared<crate::permissions::SitePermissions>,
+    pub(super) site_zoom: Shared<crate::zoom::SiteZoom>,
+    /// Bumped whenever a window re-reads the sites' own settings (Settings' rows): the other
+    /// windows read them again (`SitePrefs::rows`).
+    pub(super) site_rows: Cell<u64>,
     pub(super) shields: Handle<ShieldsState>,
     pub(super) safe: Arc<axion_safebrowsing::SafeBrowsing>,
     pub(super) downloads: Shared<Downloads>,
@@ -444,6 +449,8 @@ impl Process {
         crate::nwtrace::mark("new.workers");
         PrivateLock::drop_old_password(store.as_ref());
         let muted_sites = tabgroups::load_muted_sites(store.as_ref());
+        let site_permissions = super::permissions::load_site_permissions(store.as_ref());
+        let site_zoom = crate::zoom::SiteZoom::load(store.as_ref());
         crate::nwtrace::mark("new.muted_sites");
         let shields = ShieldsState::new(&profile, &config, store.as_ref());
         crate::nwtrace::mark("new.shields");
@@ -609,7 +616,6 @@ impl Process {
         let importer = Importer::new(store_path, Some(profile.join("favicons")));
         let default_browser = default_browser::DefaultBrowser::new();
         let process = Self {
-            driver: Cell::new(None),
             update_check_at: Cell::new(update_check_at),
             home_service,
             translation_models,
@@ -626,9 +632,12 @@ impl Process {
             engine: Shared::new("engine", engine),
             views: Rc::default(),
             store: StoreHandle::new(store),
-            list_worker: list_worker.map(Handle::new),
-            suggest_worker: suggest_worker.map(Handle::new),
+            list_worker: list_worker.map(crate::list_worker::ListPort::new),
+            suggest_worker: suggest_worker.map(crate::suggest_worker::SuggestPort::new),
             muted_sites: Shared::new("muted_sites", muted_sites),
+            site_permissions: Shared::new("site_permissions", site_permissions),
+            site_zoom: Shared::new("site_zoom", site_zoom),
+            site_rows: Cell::new(0),
             shields: Handle::new(shields),
             safe,
             downloads: Shared::new("downloads", downloads),
@@ -676,6 +685,8 @@ impl Process {
     pub(super) fn is_free(&self) -> bool {
         self.engine.is_free()
             && self.muted_sites.is_free()
+            && self.site_permissions.is_free()
+            && self.site_zoom.is_free()
             && self.downloads.is_free()
             && self.extensions.is_free()
             && self.net.is_free()
@@ -697,5 +708,88 @@ impl Process {
     /// A new window's handle to the engine.
     pub(super) fn window_engine(&self) -> WindowEngine {
         WindowEngine::new(self.engine.clone(), self.views.new_window(), Rc::clone(&self.views))
+    }
+
+    /// The native window and surface of a later window of the process (`window.in_process`,
+    /// see `windows.rs`), on the process's GPU: as the first window's in [`Process::start`]
+    /// (attributes, app id, decorations, surface format and alpha), with `size` (logical px; the
+    /// default size without), placed at `position` (physical px, where the display server lets
+    /// a client place windows) or on the monitor test runs ask for.
+    pub(super) fn open_window(
+        &self,
+        event_loop: &ActiveEventLoop,
+        config: &Config,
+        size: Option<(f64, f64)>,
+        position: Option<(i32, i32)>,
+        maximized: bool,
+    ) -> Result<FirstWindow> {
+        let min_size = crate::window_frame::min_inner_size(&config.window);
+        let size = size.unwrap_or(DEFAULT_WINDOW_SIZE);
+        let size = (size.0.max(min_size.0), size.1.max(min_size.1));
+        let test_run = std::env::var_os("AXION_NO_FOCUS").is_some();
+        let custom = config.window.decorations == axion_config::WindowDecorations::Custom;
+        let mut attributes = Window::default_attributes()
+            .with_title("Axion")
+            .with_window_icon(crate::app_icon::window_icon(crate::app_icon::Variant::startup(
+                config.appearance.app_icon,
+            )))
+            .with_inner_size(winit::dpi::LogicalSize::<f64>::from(size))
+            .with_min_inner_size(winit::dpi::LogicalSize::new(min_size.0, min_size.1))
+            .with_decorations(!custom)
+            .with_transparent(custom && transparent_windows(event_loop))
+            .with_maximized(maximized)
+            .with_active(!test_run);
+        if let Some((x, y)) = position {
+            attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(x, y));
+        }
+        #[cfg(target_os = "linux")]
+        let attributes = {
+            use winit::platform::wayland::WindowAttributesExtWayland as _;
+            attributes.with_name("axion", "axion")
+        };
+        let window = Arc::new(event_loop.create_window(attributes)?);
+        crate::nwtrace::mark("inproc.window_created");
+        if position.is_none() {
+            place_on_monitor(event_loop, &window);
+        }
+        // Test runs go straight to the taskbar, as the first window does.
+        if test_run {
+            window.set_minimized(true);
+        }
+        let surface = self.instance.create_surface(window.clone())?;
+        let inner = window.inner_size();
+        let caps = surface.get_capabilities(&self.adapter);
+        let format = caps.formats.iter().copied().find(|f| !f.is_srgb()).unwrap_or(caps.formats[0]);
+        let (alpha_mode, surface_alpha) = frame::pick_alpha_mode(&caps.alpha_modes, custom);
+        let surface_config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: inner.width.max(1),
+            height: inner.height.max(1),
+            present_mode: wgpu::PresentMode::AutoVsync,
+            desired_maximum_frame_latency: 2,
+            alpha_mode,
+            view_formats: vec![],
+            color_space: wgpu::SurfaceColorSpace::Auto,
+        };
+        surface.configure(&self.device, &surface_config);
+        crate::nwtrace::mark("inproc.surface_configured");
+        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::FifoRelaxed) {
+            "FifoRelaxed".to_owned()
+        } else {
+            "Fifo".to_owned()
+        };
+        Ok(FirstWindow {
+            window,
+            surface,
+            surface_config,
+            format,
+            surface_alpha,
+            present_mode,
+            perf_log: None,
+            // Its panels start as the account's saved window has them; its place is not saved.
+            saved_window: axion_config::WindowState::load(&self.profile),
+            restore: false,
+        })
     }
 }

@@ -127,6 +127,7 @@ mod url;
 mod web_select;
 mod window_frame;
 mod window_resize;
+mod worker_port;
 mod zoom;
 
 use std::time::Duration;
@@ -198,6 +199,8 @@ fn main() -> Result<()> {
             .find_map(|a| a.strip_prefix("--quit-after=")?.parse().ok())
             .map(Duration::from_secs_f32),
         waker: None,
+        in_process: false,
+        adopting: false,
     };
 
     // Test aid: a window made for a tab (`--adopt-tab`) saves a screenshot once it shows
@@ -227,17 +230,20 @@ fn main() -> Result<()> {
         // Fails only once the event loop is gone.
         let _ = proxy.send_event(());
     }));
-    let mut app = App { options: Some(options), browser: None, error: None };
+    let mut app = App { options: Some(options), windows: Vec::new(), error: None };
     event_loop.run_app(&mut app)?;
-    let mut relaunch = app.browser.as_mut().and_then(Browser::take_relaunch);
-    let inbox = app.browser.as_mut().and_then(Browser::take_inbox);
+    // The windows still open when the loop ended: all but the driver close as windows do; the
+    // driver (the process's work) quits the process below.
+    let mut browser = app.take_quitting_window();
+    let mut relaunch = browser.as_mut().and_then(Browser::take_relaunch);
+    let inbox = browser.as_mut().and_then(Browser::take_inbox);
     // Dropping the browser saves everything, then shuts Chromium down; a watchdog ends the
     // process if that takes longer than `window.shutdown_timeout_ms`.
-    let pending_swap = app.browser.as_ref().and_then(Browser::pending_swap);
+    let pending_swap = browser.as_ref().and_then(Browser::pending_swap);
     let quit_started = std::time::Instant::now();
-    let window_profile = app.browser.as_ref().and_then(Browser::window_profile);
-    let had_browser = app.browser.is_some();
-    if let Some(mut browser) = app.browser.take() {
+    let window_profile = browser.as_ref().and_then(Browser::window_profile);
+    let had_browser = browser.is_some();
+    if let Some(mut browser) = browser.take() {
         let guard = shutdown::arm(browser.shutdown_limit(), relaunch.clone());
         browser.set_shutdown_guard(guard.clone());
         browser.quit();
@@ -295,10 +301,68 @@ fn main() -> Result<()> {
     }
 }
 
+/// The event loop's state: the windows of this account process (one, unless
+/// `window.in_process` opens more in it, see `browser/windows.rs`). The process's own work
+/// runs in the driver window, which the loop pumps first.
 struct App {
     options: Option<Options>,
-    browser: Option<Browser>,
+    windows: Vec<Browser>,
     error: Option<anyhow::Error>,
+}
+
+impl App {
+    /// The window that quits the process once the loop has ended (the driver; the others
+    /// close first). A relaunch one of them asked for goes with it.
+    fn take_quitting_window(&mut self) -> Option<Browser> {
+        if self.windows.is_empty() {
+            return None;
+        }
+        let driver = self.windows.iter().position(Browser::is_driver).unwrap_or(0);
+        let mut browser = self.windows.remove(driver);
+        for mut other in self.windows.drain(..) {
+            if let Some(relaunch) = other.take_relaunch() {
+                browser.set_relaunch(relaunch);
+            }
+            other.close_window(None);
+        }
+        Some(browser)
+    }
+
+    /// Window `index` wants to go (closed, its last tab gone, Quit, an account switch): the
+    /// process quits with its last window or when the whole app was asked to quit (every
+    /// window hides, the loop ends, `main` saves and shuts Chromium down); otherwise only this
+    /// window closes and, if it ran the process's work, the next one takes that over. Returns
+    /// whether the process quits.
+    fn window_wants_exit(&mut self, event_loop: &ActiveEventLoop, index: usize) -> bool {
+        if self.windows.len() <= 1 || self.windows[index].quits_app() {
+            for browser in &mut self.windows {
+                browser.begin_quit();
+            }
+            event_loop.exit();
+            return true;
+        }
+        let closing = self.windows.remove(index);
+        closing.close_window(self.windows.first_mut());
+        false
+    }
+
+    /// Opens the windows that windows asked for (`window.in_process`): only the loop can make
+    /// native windows.
+    fn open_requested_windows(&mut self, event_loop: &ActiveEventLoop) {
+        let mut index = 0;
+        while index < self.windows.len() {
+            for request in self.windows[index].take_window_requests() {
+                match Browser::open_requested(event_loop, &mut self.windows[index], request) {
+                    Ok(browser) => {
+                        self.windows.push(browser);
+                        event_loop.set_control_flow(ControlFlow::Poll);
+                    }
+                    Err(e) => tracing::error!("opening a window failed: {e:#}"),
+                }
+            }
+            index += 1;
+        }
+    }
 }
 
 impl ApplicationHandler for App {
@@ -309,7 +373,7 @@ impl ApplicationHandler for App {
         match Browser::new(event_loop, options) {
             Ok(browser) => {
                 nwtrace::mark("new.done");
-                self.browser = Some(browser);
+                self.windows.push(browser);
             }
             Err(e) => {
                 self.error = Some(e);
@@ -323,7 +387,8 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        let Some(browser) = &mut self.browser else { return };
+        let Some(index) = self.windows.iter().position(|b| b.has_window(id)) else { return };
+        let browser = &mut self.windows[index];
         if browser.is_pip_window(id) {
             browser.pip_window_event(event);
             return;
@@ -340,43 +405,69 @@ impl ApplicationHandler for App {
         match browser.window_event(event) {
             Ok(true) => {}
             Ok(false) => {
-                browser.begin_quit();
-                event_loop.exit();
+                if self.window_wants_exit(event_loop, index) {
+                    return;
+                }
             }
             Err(e) => {
                 self.error = Some(e);
                 event_loop.exit();
+                return;
             }
         }
+        self.open_requested_windows(event_loop);
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if let Some(browser) = &mut self.browser {
+        if !self.windows.is_empty() {
             nwtrace::mark_once("loop.first_about_to_wait");
-            if browser.wants_exit() {
-                browser.begin_quit();
-                event_loop.exit();
-                return;
-            }
+            // The driver drains the engine for every window (`ViewOwners::route`): it goes first.
+            if let Some(driver) = self.windows.iter().position(Browser::is_driver)
+                && driver != 0
             {
-                let _op = stall::op("typing probe");
-                browser.tick_probe();
+                self.windows.swap(0, driver);
             }
-            {
-                let _op = stall::op("window sync (PiP)");
-                browser.sync_windows(event_loop);
+            let mut index = 0;
+            while index < self.windows.len() {
+                if !self.windows[index].wants_exit() {
+                    index += 1;
+                } else if self.window_wants_exit(event_loop, index) {
+                    return;
+                }
             }
-            browser.pump();
-            // Sleep until the next frame (requested below; the compositor's frame callback
-            // wakes us), input, or Chromium's next work, whichever comes first. After a frame
-            // that was skipped (nothing changed, nothing presented) the next one is due a
-            // display refresh later instead of at once.
-            let plan =
-                frame_rate::wake_plan(std::time::Instant::now(), browser.redraw_at(), browser.next_wakeup());
-            event_loop.set_control_flow(plan.until.map_or(ControlFlow::Poll, ControlFlow::WaitUntil));
-            if plan.redraw {
-                browser.request_redraw();
+            // The earliest wakeup over the windows; `None`: one wants to run again at once.
+            let mut until = None;
+            let mut poll = false;
+            for browser in &mut self.windows {
+                {
+                    let _op = stall::op("typing probe");
+                    browser.tick_probe();
+                }
+                {
+                    let _op = stall::op("window sync (PiP)");
+                    browser.sync_windows(event_loop);
+                }
+                browser.pump();
+                // Sleep until the next frame (requested below; the compositor's frame callback
+                // wakes us), input, or Chromium's next work, whichever comes first. After a
+                // frame that was skipped (nothing changed, nothing presented) the next one is
+                // due a display refresh later instead of at once.
+                let plan = frame_rate::wake_plan(
+                    std::time::Instant::now(),
+                    browser.redraw_at(),
+                    browser.next_wakeup(),
+                );
+                match plan.until {
+                    Some(at) => until = Some(until.map_or(at, |u: std::time::Instant| u.min(at))),
+                    None => poll = true,
+                }
+                if plan.redraw {
+                    browser.request_redraw();
+                }
             }
+            let until = until.filter(|_| !poll);
+            event_loop.set_control_flow(until.map_or(ControlFlow::Poll, ControlFlow::WaitUntil));
+            self.open_requested_windows(event_loop);
         }
         // The loop sleeps now (until the next event, frame or Chromium wakeup).
         stall::idle();

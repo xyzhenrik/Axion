@@ -468,7 +468,7 @@ impl Browser {
         let Some(view) = self.touch.pinch_remember.take() else { return };
         if let Some(tab) = self.tabs.active().filter(|t| t.view == view) {
             let (level, url, persist) = (tab.zoom, tab.url.clone(), !tab.private);
-            self.site_zoom.set(self.store.as_ref(), &self.config, &url, level, persist);
+            self.site_zoom.borrow_mut().set(self.store.as_ref(), &self.config, &url, level, persist);
         }
     }
 
@@ -520,7 +520,7 @@ impl Browser {
         for _ in 0..steps.abs() as u32 {
             level = SiteZoom::stepped(&self.config, level, if steps > 0.0 { 1 } else { -1 });
         }
-        self.site_zoom.set(self.store.as_ref(), &self.config, &url, level, persist);
+        self.site_zoom.borrow_mut().set(self.store.as_ref(), &self.config, &url, level, persist);
         self.set_tab_zoom(view, level);
     }
 
