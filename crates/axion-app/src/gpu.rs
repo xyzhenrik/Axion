@@ -22,7 +22,9 @@ pub fn init(event_loop: &ActiveEventLoop, window: &Arc<Window>, choice: &Adapter
             event_loop.owned_display_handle(),
         ))
     });
+    crate::nwtrace::mark("gpu.instance");
     let surface = instance.create_surface(window.clone())?;
+    crate::nwtrace::mark("gpu.surface");
     let listed = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN));
     let summaries: Vec<(String, wgpu::DeviceType)> = listed
         .iter()
@@ -31,6 +33,7 @@ pub fn init(event_loop: &ActiveEventLoop, window: &Arc<Window>, choice: &Adapter
             (info.name, info.device_type)
         })
         .collect();
+    crate::nwtrace::mark("gpu.adapters_listed");
     let picked = hardware::pick_adapter(&summaries, choice)
         .and_then(|i| listed.get(i))
         .filter(|a| a.is_surface_supported(&surface))
@@ -47,6 +50,7 @@ pub fn init(event_loop: &ActiveEventLoop, window: &Arc<Window>, choice: &Adapter
             apply_limit_buckets: false,
         }))?,
     };
+    crate::nwtrace::mark("gpu.adapter_picked");
     let info = adapter.get_info();
     tracing::info!(adapter = %info.name, driver = %info.driver, "using GPU");
     let mut wanted = axion_engine::cef::required_features();

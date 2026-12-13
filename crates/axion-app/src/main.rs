@@ -73,6 +73,7 @@ mod menu;
 mod mpris;
 mod network;
 mod now_playing;
+mod nwtrace;
 mod onboarding;
 mod page_color;
 mod page_ime;
@@ -137,10 +138,12 @@ use browser::{Browser, CaptureDone, Forwarded, Options};
 const CAPTURE_AFTER: Duration = Duration::from_secs(8);
 
 fn main() -> Result<()> {
+    let entered = nwtrace::now_ns();
     // Chromium re-runs this binary for its helper processes; they must exit right here.
     if let Some(code) = axion_engine::cef::run_subprocess_if_needed() {
         std::process::exit(code);
     }
+    let subprocess_checked = nwtrace::now_ns();
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -150,6 +153,10 @@ fn main() -> Result<()> {
         .init();
     install_panic_hook();
     stall::start_from_env();
+    nwtrace::init(entered);
+    nwtrace::mark_at("main.enter", entered);
+    nwtrace::mark_at("main.subprocess_checked", subprocess_checked);
+    nwtrace::mark("main.tracing_ready");
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--check-update") {
@@ -207,6 +214,7 @@ fn main() -> Result<()> {
         builder.with_x11();
     }
     let event_loop = builder.build()?;
+    nwtrace::mark("main.event_loop_built");
     // Chromium's message loop is pumped from ours: the engine wakes it when it has work, and
     // says when it wants to run next (see `App::about_to_wait`).
     let proxy = event_loop.create_proxy();
@@ -292,8 +300,12 @@ impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         let Some(options) = self.options.take() else { return };
         let _op = stall::op("startup");
+        nwtrace::mark("new.enter");
         match Browser::new(event_loop, options) {
-            Ok(browser) => self.browser = Some(browser),
+            Ok(browser) => {
+                nwtrace::mark("new.done");
+                self.browser = Some(browser);
+            }
             Err(e) => {
                 self.error = Some(e);
                 event_loop.exit();
@@ -335,6 +347,7 @@ impl ApplicationHandler for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(browser) = &mut self.browser {
+            nwtrace::mark_once("loop.first_about_to_wait");
             if browser.wants_exit() {
                 browser.begin_quit();
                 event_loop.exit();

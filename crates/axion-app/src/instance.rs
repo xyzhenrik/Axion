@@ -134,6 +134,10 @@ pub fn spawn_window(args: &[String], activation_token: Option<&str>) -> io::Resu
     tracing::info!(exe = %exe.display(), ?args, "starting another window");
     let mut command = std::process::Command::new(exe);
     command.args(args);
+    // `AXION_TRACE_NEWWINDOW`: the new window counts its stages from the click.
+    if let Some(t0) = crate::nwtrace::child_t0() {
+        command.env(crate::nwtrace::T0_ENV, t0);
+    }
     // The launcher's token lets the new window take the focus (winit reads it at startup).
     if let Some(token) = activation_token {
         command.env("XDG_ACTIVATION_TOKEN", token).env("DESKTOP_STARTUP_ID", token);
