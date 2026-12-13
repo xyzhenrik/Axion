@@ -497,8 +497,8 @@ pub struct Home {
     /// The selected background: `landscapes` (the default) shows one of Axion's built-in
     /// landscapes, a different one for every new start page; a file name is a picture in the
     /// account's backgrounds directory (`<profile>/home/backgrounds/`, where added images are
-    /// copied) or one of the built-in landscapes by its name. Empty: none, the background is
-    /// the chrome's own neutral ground (see `neutral_ground`).
+    /// copied) or one of the built-in landscapes by its name. Empty counts as `landscapes`
+    /// (older files stored "no picture" as empty; the picker no longer offers it).
     pub background: String,
     /// Without a background image the start page takes the chrome's neutral ground colour
     /// (`colors.*.ground`, the tone around the page card and behind the bars), in light and

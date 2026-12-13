@@ -269,11 +269,13 @@ pub struct HomePage {
     landscape_pin: Option<usize>,
 }
 
-/// Whether the start page shows a random built-in landscape: the "Axion landscapes" rotation,
-/// or no particular picture chosen (the default).
+/// Whether the start page shuffles the built-in landscapes: the "Axion landscapes" rotation,
+/// or no particular picture chosen (the default; an empty value, the old "no picture", counts
+/// as shuffle too, since there is no plain ground to choose any more).
 fn wants_random_landscape(config: &Config) -> bool {
     config.home.background_rotation == BackgroundRotation::Landscapes
         || config.home.background == landscapes::RANDOM
+        || config.home.background.is_empty()
 }
 
 /// A seed for the landscape picks that differs between runs and windows.
@@ -487,11 +489,12 @@ impl HomePage {
         false
     }
 
-    /// Selects a background by name (empty: none; `landscapes`: a random built-in one). Choosing
-    /// a particular picture also ends the "Axion landscapes" rotation, which would override it.
-    /// Returns whether the config changed.
+    /// Selects a background by name (`landscapes`, or empty: shuffle the built-in ones).
+    /// Choosing a particular picture also ends the "Axion landscapes" rotation, which would
+    /// override it. Returns whether the config changed.
     pub fn select_background(&mut self, name: &str, config: &mut Config) -> bool {
-        if !(name.is_empty() || name == landscapes::RANDOM || self.library.is_known(name)) {
+        let name = if name.is_empty() { landscapes::RANDOM } else { name };
+        if !(name == landscapes::RANDOM || self.library.is_known(name)) {
             return false;
         }
         let home = &mut config.home;
@@ -1453,9 +1456,14 @@ mod tests {
             page.set_rotation_clock(&config, 0, slot);
             assert_eq!(page.selected(&config).as_deref(), Some(landscapes::ALL[4].name));
         }
-        // "None" shows nothing; the random card goes back; garbage is refused.
+        // There is no "no picture" any more: an empty name means shuffle, so does the shuffle
+        // card; garbage is refused.
         assert!(page.select_background("", &mut config));
-        assert_eq!(page.selected(&config), None);
+        assert_eq!(config.home.background, landscapes::RANDOM);
+        assert!(page.selected(&config).is_some());
+        // An old config with an empty background shuffles too.
+        config.home.background = String::new();
+        assert!(page.selected(&config).is_some());
         assert!(page.select_background(landscapes::RANDOM, &mut config));
         assert!(page.selected(&config).is_some());
         assert!(!page.select_background("../etc/passwd", &mut config));

@@ -160,7 +160,7 @@ pub fn register_images(
     }
 }
 
-/// "None" and every added image as cards (they wrap), then a "+" tile that opens the file
+/// "Shuffle" and every added image as cards (they wrap), then a "+" tile that opens the file
 /// chooser; a hovered image shows the X that deletes it (the start page's own panel does the
 /// same, with the same pieces).
 fn backgrounds(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
@@ -168,7 +168,11 @@ fn backgrounds(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let form = ui.theme().theme.controls.form.clone();
     let card = ui.theme().theme.controls.picker.large;
     let t = ui.theme().theme.controls.start_page.clone();
+    // Shuffle is the default: an empty value (an older "no picture") counts as shuffle.
     let mut selected = ctx.config.home.background.clone();
+    if selected.is_empty() {
+        selected = crate::home::landscapes::RANDOM.to_owned();
+    }
     let before = selected.clone();
     ui.element("grid").padding_x(form.row_padding_x).padding_y(form.row_padding_y).fill_width().children(
         |ui| {
@@ -178,10 +182,9 @@ fn backgrounds(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
             style.flex_wrap = FlexWrap::Wrap;
             style.size.width = Dimension::percent(1.0);
             style.flex_shrink = 1.0;
-            picker = picker.option(String::new(), tr("None"), Picture::Glyph(Icon::Minus));
             picker = picker.option(
                 crate::home::landscapes::RANDOM.to_owned(),
-                tr("Random"),
+                tr("Shuffle"),
                 Picture::Glyph(Icon::Shuffle),
             );
             // The X sits inside the card's rounded corner.

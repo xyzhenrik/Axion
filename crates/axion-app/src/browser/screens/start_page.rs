@@ -1012,16 +1012,16 @@ fn separator(ui: &mut Ui<ScreenMsg>, key: &'static str) {
     ui.element(key).height(1.0).fill_width().fill(ColorRole::Separator);
 }
 
-/// The background thumbnails: the plain ground, every added picture, and "+" (the file chooser).
+/// The background thumbnails: shuffle, every added picture, and "+" (the file chooser).
 fn backgrounds(ui: &mut Ui<ScreenMsg>, s: &State, m: &StartModel, t: &axion_config::StartPage) {
     let columns = (((t.panel_width + t.thumb_gap) / (t.thumb_width + t.thumb_gap)).floor() as usize).max(1);
     let selected = m.background.selected.as_ref().map(|e| e.name.as_str());
-    // Cells: the plain ground, the random landscape, the added pictures, the "+" (the file
-    // chooser), then the built-in landscapes.
+    // Cells: shuffle (the default), the added pictures, the "+" (the file chooser), then the
+    // built-in landscapes.
     let list = &m.background.list;
     let added = (0..list.len()).filter(|i| !list[*i].builtin);
     let built_in = (0..list.len()).filter(|i| list[*i].builtin);
-    let mut cells: Vec<Cell> = vec![Cell::Plain, Cell::Random];
+    let mut cells: Vec<Cell> = vec![Cell::Random];
     cells.extend(added.map(Cell::Picture));
     if m.background.can_add {
         cells.push(Cell::Add);
@@ -1032,7 +1032,6 @@ fn backgrounds(ui: &mut Ui<ScreenMsg>, s: &State, m: &StartModel, t: &axion_conf
             ui.row(("row", r as u64), |ui| {
                 for cell in row {
                     match cell {
-                        Cell::Plain => thumb(ui, s, m, t, None, selected.is_none()),
                         Cell::Random => random_thumb(ui, t, m.background.random),
                         Cell::Picture(i) => {
                             let on = !m.background.random
@@ -1052,7 +1051,6 @@ fn backgrounds(ui: &mut Ui<ScreenMsg>, s: &State, m: &StartModel, t: &axion_conf
 
 /// A cell of the background panel.
 enum Cell {
-    Plain,
     Random,
     Picture(usize),
     Add,
@@ -1070,7 +1068,7 @@ fn random_thumb(ui: &mut Ui<ScreenMsg>, t: &axion_config::StartPage, selected: b
         .padding(g.inset)
         .align(Align::Center)
         .sense(Sense::CLICK | Sense::HOVER | Sense::FOCUS)
-        .tooltip(tr("Random landscape"))
+        .tooltip(tr("Shuffle"))
         .on_click(send(Msg::SelectRandom));
     let n = cell.node();
     if selected {
@@ -1422,19 +1420,16 @@ mod tests {
         frames(&mut ui, &mut s, 0.0);
         let paths = ui.key_paths();
         assert!(!paths.iter().any(|p| p.ends_with("/delete")), "no X without the pointer");
-        for (name, expect) in [("/thumb-1", true), ("/thumb-plain-0", false)] {
-            let cell = ui.key_paths().into_iter().find(|p| p.ends_with(name)).expect("thumbnail");
-            let r = ui.rect_of(Ui::<ScreenMsg>::key_for(&cell)).expect("cell");
-            ui.push_input(InputEvent::PointerMoved([r.x + r.w / 2.0, r.y + r.h / 2.0]));
-            frames(&mut ui, &mut s, 2.0);
-            let x = format!("{cell}/delete");
-            assert_eq!(
-                ui.rect_of(Ui::<ScreenMsg>::key_for(&x)).is_some(),
-                expect,
-                "{name}: {:?}",
-                ui.key_paths()
-            );
-        }
+        let cell = ui.key_paths().into_iter().find(|p| p.ends_with("/thumb-1")).expect("thumbnail");
+        let r = ui.rect_of(Ui::<ScreenMsg>::key_for(&cell)).expect("cell");
+        ui.push_input(InputEvent::PointerMoved([r.x + r.w / 2.0, r.y + r.h / 2.0]));
+        frames(&mut ui, &mut s, 2.0);
+        let x = format!("{cell}/delete");
+        assert!(
+            ui.rect_of(Ui::<ScreenMsg>::key_for(&x)).is_some(),
+            "the X shows on a hovered picture: {:?}",
+            ui.key_paths()
+        );
     }
 
     #[test]
