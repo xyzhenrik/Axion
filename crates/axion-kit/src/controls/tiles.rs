@@ -163,6 +163,7 @@ impl<M> Widget<M> for CategoryTile {
                             color: text,
                             emphasized: true,
                             align: TextAlign::End,
+                            ink: None,
                         },
                     ));
                 }
@@ -177,6 +178,7 @@ impl<M> Widget<M> for CategoryTile {
                     color: title_color,
                     emphasized: true,
                     align: TextAlign::Start,
+                    ink: None,
                 },
             ));
         });

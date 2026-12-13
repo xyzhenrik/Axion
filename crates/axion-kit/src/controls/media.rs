@@ -74,6 +74,9 @@ pub struct MediaSlider<'a, M> {
     knob: Option<f32>,
     /// The dot grows in only while the track is hovered or held.
     knob_on_hover: bool,
+    /// The track and dot are drawn in this colour instead of the label colour (over a picture,
+    /// where the app picks light or dark ink by what is behind).
+    ink: Option<Ink>,
 }
 
 impl<M> Ui<M> {
@@ -129,7 +132,14 @@ impl<M> Ui<M> {
         Builder::new(
             self,
             node,
-            MediaSlider { value, thickness: None, on_change: None, knob: None, knob_on_hover: false },
+            MediaSlider {
+                value,
+                thickness: None,
+                on_change: None,
+                knob: None,
+                knob_on_hover: false,
+                ink: None,
+            },
         )
     }
 
@@ -218,6 +228,12 @@ impl<M> Builder<'_, M, MediaSlider<'_, M>> {
         let w = self.widget_mut();
         w.knob = Some(diameter.max(1.0));
         w.knob_on_hover = true;
+        self
+    }
+
+    /// Draws the track and dot in `ink` (the track's unplayed part at `track_rest_opacity` of it).
+    pub fn ink(mut self, ink: Ink) -> Self {
+        self.widget_mut().ink = Some(ink);
         self
     }
 
@@ -311,6 +327,7 @@ impl<M> Widget<M> for MediaButton {
                         color: ColorRole::Label,
                         emphasized: true,
                         align: TextAlign::Center,
+                        ink: None,
                     };
                     drop(Builder::new(ui, t, label));
                 });
@@ -384,7 +401,8 @@ impl<M> Widget<M> for MediaSlider<'_, M> {
             s.inset.top = LengthPercentageAuto::percent(0.5);
             s.margin.top = LengthPercentageAuto::length(-0.5 * h);
             s.size.height = Dimension::length(h);
-            let rest = Ink::from(ColorRole::Label).opacity(media.track_rest_opacity);
+            let main = self.ink.unwrap_or(ColorRole::Label.into());
+            let rest = main.opacity(media.track_rest_opacity);
             ui.paint(track, PaintOp::Fill { color: rest, inset: 0.0 });
             if shown > 0.0 {
                 ui.with_parent(track, |ui| {
@@ -394,7 +412,7 @@ impl<M> Widget<M> for MediaSlider<'_, M> {
                     s.size =
                         taffy::Size { width: Dimension::percent(shown), height: Dimension::percent(1.0) };
                     s.min_size.width = LengthPercentageAuto::length(h);
-                    ui.paint(fill, PaintOp::Fill { color: ColorRole::Label.into(), inset: 0.0 });
+                    ui.paint(fill, PaintOp::Fill { color: main, inset: 0.0 });
                 });
             }
         });
@@ -410,7 +428,10 @@ impl<M> Widget<M> for MediaSlider<'_, M> {
                 s.margin.left = LengthPercentageAuto::length(-0.5 * d);
                 s.margin.top = LengthPercentageAuto::length(-0.5 * d);
                 s.size = taffy::Size { width: Dimension::length(d), height: Dimension::length(d) };
-                ui.paint(knob, PaintOp::Fill { color: ColorRole::Label.into(), inset: 0.0 });
+                ui.paint(
+                    knob,
+                    PaintOp::Fill { color: self.ink.unwrap_or(ColorRole::Label.into()), inset: 0.0 },
+                );
             });
         }
     }
@@ -649,5 +670,43 @@ mod tests {
         ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
         ui.frame(info(0.3), |ui| build(ui, &mut value));
         assert!(ui.drain_messages().all(|m| m == Msg::Seek));
+    }
+
+    /// The thickest track the slider draws: the filled rounded bars across its width.
+    fn thickest_track(ui: &Ui<Msg>) -> f32 {
+        ui.draw_list()
+            .prims()
+            .filter_map(|p| match p {
+                Prim::Rect { rect, .. } if rect.w > 20.0 => Some(rect.h),
+                _ => None,
+            })
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn a_pressed_slider_track_swells_to_at_most_the_hover_scale() {
+        // The volume of the Picture in Picture window: a 4 pt track in a 30 pt row grows to
+        // 6 pt while held, never to the row's (or the knob's) height.
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Dark));
+        let mut value = 0.5;
+        let scale = ui.theme().theme.controls.media.track_hover_scale;
+        let build = |ui: &mut Ui<Msg>, value: &mut f32| {
+            ui.row("bar", |ui| {
+                ui.media_slider("slider", value).track(4.0).hover_knob(12.0).height(30.0);
+            })
+            .at([20.0, 20.0])
+            .width(160.0)
+            .height(30.0);
+        };
+        ui.frame(info(0.0), |ui| build(ui, &mut value));
+        assert_eq!(thickest_track(&ui), 4.0, "rest");
+        ui.push_input(InputEvent::PointerMoved([60.0, 35.0]));
+        ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: true });
+        for i in 1..8 {
+            ui.frame(info(i as f32 * 0.1), |ui| build(ui, &mut value));
+        }
+        let held = thickest_track(&ui);
+        assert!(held <= 4.0 * scale + 0.01 && held >= 4.0, "held track {held} pt");
+        assert!(held <= 6.01, "held track {held} pt");
     }
 }

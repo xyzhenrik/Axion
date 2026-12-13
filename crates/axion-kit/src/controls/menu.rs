@@ -1053,6 +1053,7 @@ impl<'u, M> Menu<'u, M> {
                     color: ColorRole::SecondaryLabel,
                     emphasized: true,
                     align: TextAlign::Start,
+                    ink: None,
                 },
             );
         });
@@ -1175,6 +1176,7 @@ impl<'m, M> Widget<M> for MenuItem<'m, M> {
                     color: fg,
                     emphasized: false,
                     align: TextAlign::Start,
+                    ink: None,
                 },
             );
             if self.shortcut.is_some() || has_sub {
@@ -1195,6 +1197,7 @@ impl<'m, M> Widget<M> for MenuItem<'m, M> {
                         color: dim,
                         emphasized: false,
                         align: TextAlign::End,
+                        ink: None,
                     },
                 );
                 width += w;

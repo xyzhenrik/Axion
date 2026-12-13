@@ -209,6 +209,7 @@ fn tooltip<M>(ui: &mut Ui<M>, owner: NodeId, key: KeyId, text: &str) {
                 color: ColorRole::Label,
                 emphasized: false,
                 align: Default::default(),
+                ink: None,
             };
             drop(Builder::new(ui, n, label));
         });

@@ -366,6 +366,7 @@ fn segment_content<M>(
                 color: ColorRole::Label,
                 emphasized: selected,
                 align: crate::node::TextAlign::Center,
+                ink: None,
             },
         );
     }

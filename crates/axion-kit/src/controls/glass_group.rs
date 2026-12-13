@@ -300,6 +300,7 @@ impl<M> Widget<M> for ToolbarButton {
                     color: ink,
                     emphasized: false,
                     align: TextAlign::Center,
+                    ink: None,
                 };
                 drop(Builder::new(ui, n, widget));
             }

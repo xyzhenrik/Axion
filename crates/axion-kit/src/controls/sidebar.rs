@@ -285,6 +285,7 @@ impl<M> Widget<M> for SidebarItem {
                         color: text_color,
                         emphasized: selected,
                         align: crate::node::TextAlign::Start,
+                        ink: None,
                     },
                 ));
                 if let Some(badge) = badge {
@@ -301,6 +302,7 @@ impl<M> Widget<M> for SidebarItem {
                             color,
                             emphasized: false,
                             align: crate::node::TextAlign::End,
+                            ink: None,
                         },
                     ));
                 }

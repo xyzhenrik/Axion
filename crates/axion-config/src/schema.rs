@@ -2859,18 +2859,21 @@ pub struct Media {
     pub document_pip_grip_hit_height: f32,
     pub document_pip_grip_opacity: f32,
     pub document_pip_grip_intro_seconds: f32,
-    /// The controls over a Document PiP window are plain icons (no glass: the page draws the
-    /// window), light or dark by what is behind them. Glyph size as a share of the control's
+    /// The controls over a Picture in Picture window (ours or a page's) are plain icons without
+    /// glass, light or dark by the picture behind them. Glyph size as a share of the control's
     /// side (0.2-1).
-    pub document_pip_icon_scale: f32,
+    pub pip_icon_scale: f32,
     /// Luminance (0-1) of the content behind a control above which its ink turns dark, and the
     /// band around it that must be crossed before the ink flips back (no flicker).
-    pub document_pip_ink_threshold: f32,
-    pub document_pip_ink_hysteresis: f32,
+    pub pip_ink_threshold: f32,
+    pub pip_ink_hysteresis: f32,
     /// How often the content behind the controls is measured (milliseconds), and how long the
     /// ink takes to change colour (seconds).
-    pub document_pip_ink_probe_ms: f32,
-    pub document_pip_ink_fade_seconds: f32,
+    pub pip_ink_probe_ms: f32,
+    pub pip_ink_fade_seconds: f32,
+    /// Opacity (0-1) of the faint shadow behind a control over mid-grey content, where neither
+    /// light nor dark ink contrasts well.
+    pub pip_ink_shadow_opacity: f32,
     /// Widest the PiP window can be made (logical px).
     pub pip_max_width: f32,
     /// The PiP window never grows beyond this share of its monitor (0.1-1), either way.
@@ -3044,11 +3047,12 @@ impl Default for Media {
             document_pip_grip_hit_height: 24.0,
             document_pip_grip_opacity: 0.6,
             document_pip_grip_intro_seconds: 1.0,
-            document_pip_icon_scale: 0.6,
-            document_pip_ink_threshold: 0.55,
-            document_pip_ink_hysteresis: 0.08,
-            document_pip_ink_probe_ms: 200.0,
-            document_pip_ink_fade_seconds: 0.18,
+            pip_icon_scale: 0.6,
+            pip_ink_threshold: 0.55,
+            pip_ink_hysteresis: 0.08,
+            pip_ink_probe_ms: 200.0,
+            pip_ink_fade_seconds: 0.18,
+            pip_ink_shadow_opacity: 0.35,
             pip_max_width: 1280.0,
             pip_max_screen_fraction: 0.9,
             pip_control_scale: 1.3,
