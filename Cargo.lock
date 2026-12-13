@@ -879,6 +879,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "axion-safebrowsing"
+version = "0.4.1"
+dependencies = [
+ "addr",
+ "idna",
+ "thiserror 2.0.21",
+ "tracing",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "axion-shields"
 version = "0.4.1"
 dependencies = [

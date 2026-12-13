@@ -57,6 +57,7 @@ pub struct Config {
     pub updates: Updates,
     pub extensions: Extensions,
     pub security: crate::Security,
+    pub safe_browsing: crate::SafeBrowsing,
     pub preferences: crate::Preferences,
     pub internal: crate::Internal,
     /// The user's keyboard shortcuts: action name → chord (`new_tab = "Ctrl+T"`, `""` for

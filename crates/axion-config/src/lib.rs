@@ -10,6 +10,7 @@ mod color;
 mod flags;
 mod keymap;
 mod preferences;
+mod safe_browsing;
 mod schema;
 mod security;
 mod store;
@@ -27,6 +28,7 @@ pub use keymap::{
     RESERVED_CHORDS, Refusal, capture, check_binding, default_chord,
 };
 pub use preferences::*;
+pub use safe_browsing::{SafeBrowsing, SafeKind, SafeList};
 pub use schema::*;
 pub use security::{HttpsMode, Security};
 pub use store::{ConfigPaths, load_config, load_keymap, migrate_keymap_file, save_config};

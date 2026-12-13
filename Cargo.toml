@@ -24,6 +24,7 @@ axion-icons = { path = "crates/axion-icons" }
 axion-i18n = { path = "crates/axion-i18n" }
 axion-kit = { path = "crates/axion-kit" }
 axion-import = { path = "crates/axion-import" }
+axion-safebrowsing = { path = "crates/axion-safebrowsing" }
 axion-shields = { path = "crates/axion-shields" }
 axion-tabs = { path = "crates/axion-tabs" }
 axion-net = { path = "crates/axion-net" }

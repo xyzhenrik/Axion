@@ -1,0 +1,18 @@
+[package]
+name = "axion-safebrowsing"
+description = "Axion Safe Browsing: local phishing/malware host lists, matched on the device (no URL ever leaves it), plus conservative lookalike heuristics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+addr = { version = "0.15", default-features = false, features = ["psl"] }
+idna = "1"
+thiserror.workspace = true
+tracing.workspace = true
+ureq = "3"
+url = "2"
+
+[lints]
+workspace = true
