@@ -153,20 +153,6 @@ fn store(profile: &Path, file: &str, bytes: &[u8]) -> Result<(), String> {
     std::fs::rename(&part, dir.join(file)).map_err(|e| e.to_string())
 }
 
-/// Copies the dictionaries of the main profile into the profile of an extra window.
-pub fn share_with_window(main: &Path, window: &Path) {
-    let from = dictionaries_dir(main);
-    let to = dictionaries_dir(window);
-    let Ok(entries) = std::fs::read_dir(&from) else { return };
-    let _ = std::fs::create_dir_all(&to);
-    for entry in entries.flatten() {
-        let target = to.join(entry.file_name());
-        if !target.exists() {
-            let _ = std::fs::copy(entry.path(), target);
-        }
-    }
-}
-
 /// What the dictionary rows of Settings show for a language.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DictState {

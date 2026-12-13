@@ -137,20 +137,11 @@ impl Engine for WindowEngine {
     fn set_zoom_level(&mut self, view: ViewId, level: f64) {
         self.engine.borrow_mut().set_zoom_level(view, level);
     }
-    fn request_nav_history(&mut self, view: ViewId) {
-        self.engine.borrow_mut().request_nav_history(view);
-    }
     fn request_cookies(&mut self, view: ViewId) {
         self.engine.borrow_mut().request_cookies(view);
     }
     fn set_cookies(&mut self, private: bool, cookies: &[CookieData]) {
         self.engine.borrow_mut().set_cookies(private, cookies);
-    }
-    fn remove_cookies(&mut self, private: bool, cookies: &[CookieData]) {
-        self.engine.borrow_mut().remove_cookies(private, cookies);
-    }
-    fn request_profile_cookies(&mut self) {
-        self.engine.borrow_mut().request_profile_cookies();
     }
     fn resize(&mut self, view: ViewId, size: ViewSize) {
         self.engine.borrow_mut().resize(view, size);

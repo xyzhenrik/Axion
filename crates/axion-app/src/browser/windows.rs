@@ -1,6 +1,5 @@
 //! Several windows in one account process (steps 3-5 of "one process per account",
-//! docs/macos/multi-window-plan.md), `window.in_process` (on by default; off: windows are
-//! processes of their own, as before, kept as the fallback for one release).
+//! docs/macos/multi-window-plan.md; step 7 removed the old window-per-process path).
 //!
 //! The `App` loop (`main.rs`) holds every window of the process. A window asks for a new one
 //! with a [`WindowRequest`] (it cannot make native windows itself: only the loop can), and the
@@ -129,12 +128,6 @@ impl Browser {
         std::mem::take(&mut self.window_requests)
     }
 
-    /// Whether new windows open in this process (`window.in_process`; never for an extra
-    /// window process of the old kind, which has its own Chromium profile).
-    pub(super) fn windows_in_process(&self) -> bool {
-        self.config.window.in_process && self.window_profile.is_none()
-    }
-
     /// Asks the loop for a window in this process (see the module docs).
     pub(super) fn request_window(&mut self, request: WindowRequest) {
         crate::nwtrace::mark("inproc.requested");
@@ -143,6 +136,33 @@ impl Browser {
         if let Some(waker) = &self.session_waker {
             waker.wake();
         }
+    }
+
+    /// Opens tab `view` (of the private tabs or the normal ones) in a window of its own ("Open
+    /// Tab in New Window"): the window opens in this process and the tab moves into it with its
+    /// page (a private tab into a private window).
+    pub(super) fn open_tab_in_new_window(&mut self, view: ViewId, private: bool) {
+        if self.is_locked() {
+            return;
+        }
+        crate::nwtrace::click();
+        crate::nwtrace::mark("src.click");
+        if private != self.private_mode {
+            self.show_group(private);
+        }
+        if find_tab(&self.tabs, &self.parked, view).is_none() {
+            return;
+        }
+        tracing::info!(?view, "open tab in new window: moving it to a window of this process");
+        self.request_window(WindowRequest::AdoptTab { view, private });
+    }
+
+    /// The place of a window opened beside this one (outer top-left, physical px): this
+    /// window's, moved right and down by `tabs.new_window_offset`.
+    pub(super) fn offset_place(&self) -> Option<(i32, i32)> {
+        let origin = self.window.outer_position().ok()?;
+        let d = (self.config.tabs.new_window_offset.max(0.0) * self.scale()).round() as i32;
+        Some((origin.x + d, origin.y + d))
     }
 
     /// Opens the window `source` asked for, in the process (called by the loop).
@@ -208,7 +228,6 @@ impl Browser {
             maximized,
             account: None,
             new_window: false,
-            adopt: None,
             private_window: private,
             onboarding: false,
             bench_resize: false,
@@ -370,7 +389,7 @@ impl Browser {
         if windows.is_empty() {
             return;
         }
-        let as_windows = restore_tabs && self.config.window.restore_windows && self.windows_in_process();
+        let as_windows = restore_tabs && self.config.window.restore_windows;
         tracing::info!(count = windows.len(), as_windows, "the last session had more windows");
         for session in windows {
             if as_windows && !session.tabs.is_empty() {
@@ -503,11 +522,7 @@ impl Browser {
         self.tabs_changed = true;
         if in_shown {
             // (Counted as before the move: the moved tab was one of the shown ones.)
-            if crate::handoff::closes_with_last_tab(
-                self.tabs.len() + 1,
-                self.parked.len(),
-                self.private_window,
-            ) {
+            if closes_with_last_tab(self.tabs.len() + 1, self.parked.len(), self.private_window) {
                 tracing::info!("the window's last tab moved to a new window: closing it");
                 self.quit_at = Some(Instant::now());
             } else if self.tabs.is_empty() && self.private_mode {
@@ -577,9 +592,6 @@ impl Browser {
         self.page_reads.move_all_to(&mut target.page_reads);
         // A login prompt of the vault for it closes here (it shows again on the next fill).
         self.passwords.borrow_mut().hide_prompt(Some(view), true);
-        if let Some(run) = self.replays.remove(&view) {
-            target.replays.insert(view, run);
-        }
         if let Some(url) = self.start_ui.engine_urls.remove(&view) {
             target.start_ui.engine_urls.insert(view, url);
         }
@@ -684,7 +696,6 @@ impl Browser {
         next.session_retry_at = self.session_retry_at.take();
         next.session_rounds = self.session_rounds;
         next.session_dumped = self.session_dumped.take();
-        next.link_window = self.link_window.take();
         next.download_notice = self.download_notice.take();
         next.lifecycle_checked = self.lifecycle_checked;
         self.process.views.set_driver(Some(next.window_id()));
@@ -693,9 +704,24 @@ impl Browser {
     }
 }
 
+/// Whether a window closes once its shown tab is moved away: it holds nothing else when the
+/// other group is empty or it is a private window (whose only job is its private tabs).
+fn closes_with_last_tab(shown_tabs: usize, other_group_tabs: usize, private_window: bool) -> bool {
+    shown_tabs == 1 && (other_group_tabs == 0 || private_window)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_closes_with_its_last_tab() {
+        assert!(closes_with_last_tab(1, 0, false));
+        assert!(!closes_with_last_tab(1, 2, false));
+        assert!(!closes_with_last_tab(2, 0, false));
+        // A private window ignores its (unused) normal group.
+        assert!(closes_with_last_tab(1, 1, true));
+    }
 
     #[test]
     fn the_new_window_grows_from_the_tab_and_lands() {

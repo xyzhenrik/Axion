@@ -85,8 +85,7 @@ impl Browser {
     }
 
     fn sync_start(&mut self, force: bool) {
-        // Extra windows share the account's files; one window syncs.
-        if self.window_profile.is_some() || self.config.sync.folder.is_empty() {
+        if self.config.sync.folder.is_empty() {
             return;
         }
         let settings = if self.config.sync.settings {
