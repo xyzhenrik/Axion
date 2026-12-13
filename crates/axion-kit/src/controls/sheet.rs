@@ -96,12 +96,20 @@ impl<M> Ui<M> {
     }
 }
 
+/// The lowest glass level of a window sheet or alert: above everything the chrome floats
+/// (the overlay sidebar, [`Level::FLOATING_TOP`]) and below the tooltips.
+pub const SHEET_LEVEL: u8 = 4;
+
 /// The glass level of a sheet or alert opened here: [`floating_level`], and above every sheet
 /// or alert built before it in this frame. A confirmation opened from a sheet is built after it
 /// as its sibling; on the same level its dim (one level below) would lie under the sheet's glass
 /// and the two cards would share one glass pass.
+///
+/// Never below [`SHEET_LEVEL`]: the floating sidebar's card lies on [`Level::FLOATING`] and its
+/// header buttons on [`Level::FLOATING_TOP`], and a sheet (with the dim one level below it) has
+/// to cover those too, the way a macOS sheet covers the whole window.
 pub(crate) fn stacked_level<M>(ui: &mut Ui<M>) -> u8 {
-    let level = floating_level(ui).max(ui.sheet_floor + 1).min(MAX_GLASS_LEVEL - 1);
+    let level = floating_level(ui).max(SHEET_LEVEL).max(ui.sheet_floor + 1).min(MAX_GLASS_LEVEL - 1);
     ui.sheet_floor = level;
     level
 }
@@ -246,13 +254,66 @@ mod tests {
                 let on = |l: usize, r: axion_glass::Rect| {
                     list.layers()[l].glass.shapes.iter().any(|g| g.rect.contains(&r))
                 };
-                assert!(on(2, sheet) && !on(3, sheet), "sheet on level 2");
-                assert!(on(3, alert), "alert on level 3");
+                let l = SHEET_LEVEL as usize;
+                assert!(on(l, sheet) && !on(l + 1, sheet), "sheet on its level");
+                assert!(on(l + 1, alert), "alert one level above");
             } else {
                 let _ = (sheet, alert);
-                assert!(!list.layers()[2].prims.is_empty(), "flat sheet on level 2");
-                assert!(!list.layers()[3].prims.is_empty(), "flat alert on level 3");
+                assert!(!list.layers()[SHEET_LEVEL as usize].prims.is_empty(), "flat sheet");
+                assert!(!list.layers()[SHEET_LEVEL as usize + 1].prims.is_empty(), "flat alert");
             }
+        }
+    }
+
+    /// The overlay sidebar floats on `FLOATING` (card) and `FLOATING_TOP` (header buttons): a
+    /// sheet and its dim lie above both, so the scrim covers the sidebar too.
+    #[test]
+    fn a_sheet_and_its_dim_cover_the_floating_sidebar() {
+        use crate::draw::Prim;
+        assert!(SHEET_LEVEL > Level::FLOATING_TOP.index() as u8);
+        assert!(SHEET_LEVEL < Level::TOOLTIP.index() as u8);
+        let mut ui: Ui<()> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Dark));
+        ui.set_strict(false);
+        for t in 0..4 {
+            ui.frame(FrameInfo { viewport: [990.0, 650.0], scale: 1.0, time: t as f32 }, |ui| {
+                // Like the sidebar: a card on FLOATING, built before the sheet.
+                ui.element("card").at([10.0, 10.0]).width(280.0).height(630.0).layer(Level::FLOATING);
+                let mut open = true;
+                ui.sheet("s", &mut open, |ui| {
+                    ui.label("Sheet");
+                });
+            });
+        }
+        let list = ui.draw_list();
+        let dim_level = (0..crate::draw::LAYER_COUNT).find(|&l| {
+            list.layers()[l].prims.iter().any(|p| {
+                matches!(p, Prim::Rect { rect, color, .. } if color[0] == 0.0 && color[3] > 0.0 && rect.w >= 989.0)
+            })
+        });
+        let dim_level = dim_level.expect("a window-wide dim");
+        // Not below the sidebar's header buttons (`FLOATING_TOP`): built after them, it draws over.
+        assert!(dim_level >= Level::FLOATING_TOP.index(), "the dim is below the sidebar: {dim_level}");
+    }
+
+    /// Centred in the window at any size: inside it, never offset by a sidebar.
+    #[test]
+    fn a_sheet_is_centred_in_the_window_and_inside_it() {
+        for viewport in [[990.0, 650.0], [640.0, 480.0], [400.0, 300.0]] {
+            let mut ui: Ui<()> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Light));
+            ui.set_strict(false);
+            for t in 0..4 {
+                ui.frame(FrameInfo { viewport, scale: 1.0, time: t as f32 }, |ui| {
+                    let mut open = true;
+                    ui.sheet("s", &mut open, |ui| {
+                        ui.label("Sheet");
+                    });
+                });
+            }
+            let r = ui.rect_of(Ui::<()>::key_for("s")).expect("laid out");
+            assert!(r.x >= 0.0 && r.x + r.w <= viewport[0] + 0.5, "{viewport:?} {r:?}");
+            assert!(r.y >= 0.0 && r.y + r.h <= viewport[1] + 0.5, "{viewport:?} {r:?}");
+            let centre = r.x + 0.5 * r.w;
+            assert!((centre - 0.5 * viewport[0]).abs() <= 1.0, "{viewport:?} centre {centre}");
         }
     }
 }

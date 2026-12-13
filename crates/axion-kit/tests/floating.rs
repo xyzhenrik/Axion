@@ -467,10 +467,11 @@ fn sheets_dim_the_window_and_drop_from_the_top() {
     let sheet = run.rect("sheet");
     assert!(early.y < sheet.y, "drops in from above: {early:?} → {sheet:?}");
     assert_eq!(sheet.y, s.inset, "rests {} below the window's top", s.inset);
+    // (one level below the sheet, which lies above the overlay sidebar's FLOATING_TOP)
     assert_eq!(sheet.center()[0], 0.5 * VIEW[0], "centred");
     // The window behind dims to black at `motion.sheet_dim`, under the sheet's glass.
     let dim = run.ui.theme().theme.motion.sheet_dim;
-    let shade = run.ui.draw_list().layer(Level::CHROME).prims.iter().any(|p| {
+    let shade = run.ui.draw_list().layer(Level::FLOATING_TOP).prims.iter().any(|p| {
         matches!(p, Prim::Rect { rect, color, .. }
             if rect.w == VIEW[0] * SCALE && rect.h == VIEW[1] * SCALE && color[..3] == [0.0; 3]
                 && (color[3] - dim).abs() < 1e-4)

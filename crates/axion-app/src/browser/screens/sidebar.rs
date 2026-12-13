@@ -348,7 +348,12 @@ pub(crate) fn image_id(view: &wgpu::TextureView) -> u64 {
     h.finish()
 }
 
-pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
+pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView, under_modal: bool) {
+    // A full-window modal panel (Settings, Passwords, the tour) lies on the chrome's glass level
+    // with its dim: the floating sidebar steps down to it (built before the panel, so the dim and
+    // the panel cover it) instead of floating above the scrim.
+    let (card_level, header_level) =
+        if under_modal { (Level::CHROME, Level::CHROME) } else { (Level::FLOATING, Level::FLOATING_TOP) };
     // The spring the sidebar slides with (read back by `reveal`).
     ui.animated(REVEAL, if s.open { 1.0 } else { 0.0 }, MotionToken::Layout);
     // Floating: the card and everything on it draw above the page's kit content (whose glass
@@ -361,10 +366,10 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
             .height(card.size.y)
             .corner(Corner::Radius(radius))
             .fill(ColorRole::SidebarBackground)
-            .layer(Level::FLOATING);
+            .layer(card_level);
     }
     if let Some(header) = s.header {
-        header_row(ui, s, header, window, floating);
+        header_row(ui, s, header, window, floating.then_some(header_level));
     }
     if let Some(body) = s.body {
         let column = ui
@@ -377,7 +382,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
             .width(body.size.x)
             .height(body.size.y);
         if floating {
-            column.layer(Level::FLOATING);
+            column.layer(card_level);
         }
     }
     if let (Some(d), Some(body)) = (s.drag, s.body)
@@ -394,12 +399,18 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
             .height(slot.size.y)
             .justify(axion_kit::Justify::Center);
         if floating {
-            column.layer(Level::FLOATING);
+            column.layer(card_level);
         }
     }
 }
 
-fn header_row(ui: &mut Ui<ScreenMsg>, s: &State, header: Frame, window: &WindowView, floating: bool) {
+fn header_row(
+    ui: &mut Ui<ScreenMsg>,
+    s: &State,
+    header: Frame,
+    window: &WindowView,
+    floating: Option<Level>,
+) {
     let gap = ui.theme().layout.capsule_gap;
     let inset = ui.theme().theme.controls.sidebar.selection_inset;
     let row = ui
@@ -431,8 +442,8 @@ fn header_row(ui: &mut Ui<ScreenMsg>, s: &State, header: Frame, window: &WindowV
         .align(Align::Center)
         // Its buttons' glass shows the sidebar, never the page beside it.
         .backdrop_clip();
-    if floating {
-        row.layer(Level::FLOATING_TOP);
+    if let Some(level) = floating {
+        row.layer(level);
     }
 }
 
@@ -1326,8 +1337,8 @@ mod tests {
             button_colors: WindowButtonColors::from_config(&Config::default().window),
         };
         let info = FrameInfo { viewport: [1000.0, 760.0], scale: 1.0, time: 0.0 };
-        ui.frame(info, |ui| view(ui, s, &window));
-        ui.frame(FrameInfo { time: 0.1, ..info }, |ui| view(ui, s, &window));
+        ui.frame(info, |ui| view(ui, s, &window, false));
+        ui.frame(FrameInfo { time: 0.1, ..info }, |ui| view(ui, s, &window, false));
         ui
     }
 
@@ -1436,7 +1447,7 @@ mod tests {
         let info = |t: f32| FrameInfo { viewport: [1000.0, 760.0], scale: 1.0, time: t };
         let mut out = Vec::new();
         let mut frame = |ui: &mut Ui<ScreenMsg>, t: f32| {
-            ui.frame(info(t), |ui| view(ui, s, &window));
+            ui.frame(info(t), |ui| view(ui, s, &window, false));
             out.extend(ui.drain_messages());
         };
         // The pointer comes in over the row first (its hover buttons appear).
@@ -1551,11 +1562,43 @@ mod tests {
                 pressed,
             });
             let info = FrameInfo { viewport: [1000.0, 760.0], scale: 1.0, time };
-            ui.frame(info, |ui| view(ui, &s, &window));
+            ui.frame(info, |ui| view(ui, &s, &window, false));
         }
         assert!(
             ui.drain_messages().any(|m| matches!(m, ScreenMsg::Sidebar(Msg::Entry(ChromeAction::Account))))
         );
+    }
+
+    /// The floating sidebar's card lies on the floating glass level; under a full-window modal
+    /// panel (Settings, Passwords, the tour: chrome level, with their scrim) it steps down to the
+    /// chrome level so the scrim covers it.
+    #[test]
+    fn the_floating_card_steps_below_a_modal_panels_scrim() {
+        let mut s = state(272.0, 2, 0);
+        s.card = Some((Frame::new(10.0, 10.0, 272.0, 700.0), 26.0));
+        let window = WindowView {
+            size: Vec2::new(1000.0, 760.0),
+            fullscreen: false,
+            button_colors: WindowButtonColors::from_config(&Config::default().window),
+        };
+        let levels = |under_modal: bool| {
+            let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Dark));
+            let info = FrameInfo { viewport: [1000.0, 760.0], scale: 1.0, time: 0.0 };
+            for t in 0..2 {
+                ui.frame(FrameInfo { time: 0.1 * t as f32, ..info }, |ui| view(ui, &s, &window, under_modal));
+            }
+            let card = rect(&ui, "sidebar-card");
+            let list = ui.draw_list();
+            let on = |l: Level| {
+                list.layer(l).prims.iter().any(|p| match p {
+                    axion_kit::Prim::Rect { rect, .. } => (rect.w - card.w).abs() < 1.0,
+                    _ => false,
+                })
+            };
+            (on(Level::FLOATING), on(Level::CHROME))
+        };
+        assert_eq!(levels(false), (true, false), "floating above the chrome");
+        assert_eq!(levels(true), (false, true), "under the modal panel's scrim");
     }
 
     /// Site icons are centred in the glyph column; long titles end in "…" inside the row.
