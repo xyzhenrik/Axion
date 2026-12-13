@@ -63,7 +63,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
 use super::config_hub::ConfigHub;
-use super::shared::{Handle, Shared, StoreHandle, ViewOwners, WindowId};
+use super::shared::{Handle, Shared, StoreHandle, ViewOwners};
 use super::window_engine::WindowEngine;
 use super::{
     DEFAULT_WINDOW_SIZE, Forwarded, Options, bridge_secret, default_browser, focus_allowed, frame,
@@ -102,8 +102,6 @@ pub(super) struct FirstWindow {
 /// holds handles to it (`Browser::process` and the fields of the same names). See the module
 /// docs for the classification.
 pub(crate) struct Process {
-    /// The window that runs the process's work (see `process_work.rs`).
-    pub(super) driver: Cell<Option<WindowId>>,
     /// When the first automatic update check runs (a moment after the start; none when not
     /// due); taken by the window that runs it.
     pub(super) update_check_at: Cell<Option<Instant>>,
@@ -609,7 +607,6 @@ impl Process {
         let importer = Importer::new(store_path, Some(profile.join("favicons")));
         let default_browser = default_browser::DefaultBrowser::new();
         let process = Self {
-            driver: Cell::new(None),
             update_check_at: Cell::new(update_check_at),
             home_service,
             translation_models,

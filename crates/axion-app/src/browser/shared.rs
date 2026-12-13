@@ -18,7 +18,7 @@ use std::ops::{Deref, DerefMut};
 use std::panic::Location;
 use std::rc::Rc;
 
-use axion_engine::ViewId;
+use axion_engine::{EngineEvent, ViewId};
 
 /// A shared handle to process state that is only read (or has interior mutability).
 pub(crate) struct Handle<T>(Rc<T>);
@@ -165,14 +165,24 @@ impl StoreHandle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct WindowId(pub(crate) u32);
 
-/// Which window owns each engine view: views are created through a window's
-/// [`WindowEngine`](super::window_engine::WindowEngine), which registers them here. With one
-/// window every view is that window's; step 3 routes the engine's events by it and moves views
-/// between windows (`adopt_view`).
+/// Which window owns each engine view, and the engine's events on their way to the windows.
+///
+/// Views are created through a window's [`WindowEngine`](super::window_engine::WindowEngine),
+/// which registers them here (a page's popup belongs to its opener's window). The engine is
+/// drained once per loop iteration, by the driver window (the first to pump in an iteration,
+/// see `process_work.rs`): [`ViewOwners::route`] puts each event in the queue of the window that
+/// owns its view; events without a view (downloads, the profile's cookies, site data) and
+/// events of views no window owns (DevTools, views already closed) go to the driver. Every
+/// window then takes its own queue ([`ViewOwners::take_events`]). With one window every event
+/// is that window's, in the engine's order, as before.
 #[derive(Default)]
 pub(crate) struct ViewOwners {
     owners: RefCell<HashMap<ViewId, WindowId>>,
     next_window: Cell<u32>,
+    /// The window that runs the process's work and drains the engine.
+    driver: Cell<Option<WindowId>>,
+    /// Events routed to a window and not taken yet.
+    queues: RefCell<HashMap<WindowId, Vec<EngineEvent>>>,
 }
 
 impl ViewOwners {
@@ -196,19 +206,62 @@ impl ViewOwners {
     }
 
     /// The views a window owns (in no particular order).
-    #[allow(dead_code)] // step 3: event routing, moving views between windows
     pub(crate) fn views_of(&self, window: WindowId) -> Vec<ViewId> {
         self.owners.borrow().iter().filter(|(_, w)| **w == window).map(|(v, _)| *v).collect()
     }
 
     /// Hands every view of `from` to `to` (a window that closes into another).
-    #[allow(dead_code)] // step 3
+    #[allow(dead_code)] // kept for a window that closes into another (step 6)
     pub(crate) fn move_all(&self, from: WindowId, to: WindowId) {
         for owner in self.owners.borrow_mut().values_mut() {
             if *owner == from {
                 *owner = to;
             }
         }
+    }
+
+    pub(crate) fn driver(&self) -> Option<WindowId> {
+        self.driver.get()
+    }
+
+    pub(crate) fn set_driver(&self, window: Option<WindowId>) {
+        self.driver.set(window);
+    }
+
+    /// Sorts the engine's events into the windows' queues (see the type's docs). A page's
+    /// popup is registered for its opener's window first; a closed view leaves the table with
+    /// its `Closed` event (which still goes to the window that had it).
+    pub(crate) fn route(&self, events: Vec<EngineEvent>, fallback: WindowId) {
+        let driver = self.driver.get().unwrap_or(fallback);
+        let mut queues = self.queues.borrow_mut();
+        for event in events {
+            if let EngineEvent::PopupOpened { view, opener, .. } = &event {
+                let owner = self.owner(*opener).unwrap_or(driver);
+                self.insert(*view, owner);
+            }
+            let window = event.view().and_then(|v| self.owner(v)).unwrap_or(driver);
+            if let EngineEvent::Closed { view } = &event {
+                self.remove(*view);
+            }
+            queues.entry(window).or_default().push(event);
+        }
+    }
+
+    /// The events routed to `window` since it last took them, oldest first.
+    pub(crate) fn take_events(&self, window: WindowId) -> Vec<EngineEvent> {
+        self.queues.borrow_mut().remove(&window).unwrap_or_default()
+    }
+
+    /// Whether events wait for `window`.
+    pub(crate) fn has_events(&self, window: WindowId) -> bool {
+        self.queues.borrow().get(&window).is_some_and(|q| !q.is_empty())
+    }
+
+    /// A window closed: its views and waiting events are forgotten (its views were closed;
+    /// their `Closed` events go to the driver).
+    pub(crate) fn forget_window(&self, window: WindowId) {
+        self.owners.borrow_mut().retain(|_, w| *w != window);
+        self.queues.borrow_mut().remove(&window);
     }
 }
 
@@ -262,5 +315,74 @@ mod tests {
         assert_eq!(owners.owner(ViewId(2)), Some(second));
         owners.remove(ViewId(2));
         assert_eq!(owners.owner(ViewId(2)), None);
+    }
+
+    fn title(view: u32) -> EngineEvent {
+        EngineEvent::TitleChanged { view: ViewId(view), title: format!("t{view}") }
+    }
+
+    #[test]
+    fn events_go_to_the_window_of_their_view() {
+        let owners = ViewOwners::default();
+        let a = owners.new_window();
+        let b = owners.new_window();
+        owners.set_driver(Some(a));
+        owners.insert(ViewId(1), a);
+        owners.insert(ViewId(2), b);
+        owners.route(
+            vec![
+                title(1),
+                title(2),
+                EngineEvent::SiteData(Vec::new()),
+                title(9), // no owner (DevTools): the driver
+                title(2),
+            ],
+            a,
+        );
+        assert_eq!(owners.take_events(b), vec![title(2), title(2)]);
+        let to_a = owners.take_events(a);
+        assert_eq!(to_a.len(), 3);
+        assert_eq!(to_a[0], title(1));
+        assert_eq!(to_a[1], EngineEvent::SiteData(Vec::new()));
+        assert_eq!(to_a[2], title(9));
+        assert!(owners.take_events(a).is_empty(), "taken once");
+        assert!(!owners.has_events(b));
+    }
+
+    #[test]
+    fn a_popup_follows_its_opener_and_a_closed_view_leaves_with_its_last_event() {
+        let owners = ViewOwners::default();
+        let a = owners.new_window();
+        let b = owners.new_window();
+        owners.set_driver(Some(a));
+        owners.insert(ViewId(5), b);
+        let popup = EngineEvent::PopupOpened {
+            view: ViewId(6),
+            opener: ViewId(5),
+            url: "https://example.org/".into(),
+            document_pip: None,
+        };
+        owners.route(vec![popup.clone(), title(6)], a);
+        assert_eq!(owners.owner(ViewId(6)), Some(b));
+        assert_eq!(owners.take_events(b), vec![popup, title(6)]);
+        owners.route(vec![EngineEvent::Closed { view: ViewId(6) }, title(6)], a);
+        assert_eq!(owners.owner(ViewId(6)), None);
+        assert_eq!(owners.take_events(b), vec![EngineEvent::Closed { view: ViewId(6) }]);
+        assert_eq!(owners.take_events(a), vec![title(6)], "a late event of a closed view: the driver");
+    }
+
+    #[test]
+    fn a_closed_window_leaves_the_table() {
+        let owners = ViewOwners::default();
+        let a = owners.new_window();
+        let b = owners.new_window();
+        owners.set_driver(Some(a));
+        owners.insert(ViewId(1), b);
+        owners.route(vec![title(1)], a);
+        owners.forget_window(b);
+        assert_eq!(owners.owner(ViewId(1)), None);
+        assert!(!owners.has_events(b));
+        owners.route(vec![title(1)], a);
+        assert_eq!(owners.take_events(a), vec![title(1)]);
     }
 }

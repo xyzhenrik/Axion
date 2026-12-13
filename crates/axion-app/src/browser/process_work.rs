@@ -34,10 +34,10 @@ impl Process {
     /// Makes `window` the driver of the process's work if there is none yet. Returns whether
     /// it is the driver.
     pub(super) fn claim_driver(&self, window: WindowId) -> bool {
-        match self.driver.get() {
+        match self.views.driver() {
             Some(driver) => driver == window,
             None => {
-                self.driver.set(Some(window));
+                self.views.set_driver(Some(window));
                 true
             }
         }
@@ -47,7 +47,7 @@ impl Process {
 impl Browser {
     /// Whether this window runs the process's work (see the module docs).
     pub(super) fn drives_process(&self) -> bool {
-        self.process.driver.get() == Some(self.window_id())
+        self.process.views.driver() == Some(self.window_id())
     }
 
     /// The settings' process work: the hub writes its own unsaved changes when due and reads

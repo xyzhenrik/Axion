@@ -42,8 +42,8 @@ impl WindowEngine {
         self.window
     }
 
-    /// Whether this window owns `view` (every view, while there is one window).
-    #[allow(dead_code)] // step 3: event routing
+    /// Whether this window owns `view`.
+    #[allow(dead_code)] // used by tests and the routing's checks
     pub(crate) fn owns(&self, view: ViewId) -> bool {
         self.owners.owner(view) == Some(self.window)
     }
@@ -86,8 +86,8 @@ impl Engine for WindowEngine {
         Ok(self.registered(view))
     }
     fn close_view(&mut self, view: ViewId) {
+        // (The view leaves the owners' table with its `Closed` event: `ViewOwners::route`.)
         self.engine.borrow_mut().close_view(view);
-        self.owners.remove(view);
     }
     fn navigate(&mut self, view: ViewId, url: &str) {
         self.engine.borrow_mut().navigate(view, url);
@@ -324,16 +324,16 @@ impl Engine for WindowEngine {
     fn frame(&self, view: ViewId) -> Option<Frame> {
         self.engine.borrow().frame(view)
     }
+    /// The events of this window's views (and, for the driver, the profile's own events).
+    /// The driver (or a window of a process without one) drains the engine and sorts what came
+    /// into every window's queue (`ViewOwners::route`); the other windows take what was sorted
+    /// for them. The `App` pumps the driver first in each loop iteration.
     fn pump(&mut self) -> Vec<EngineEvent> {
-        let events = self.engine.borrow_mut().pump();
-        // A page's popup belongs to its opener's window (DevTools open in Chromium's own
-        // windows and need no owner).
-        for event in &events {
-            if let EngineEvent::PopupOpened { view, opener, .. } = event {
-                self.owners.insert(*view, self.owners.owner(*opener).unwrap_or(self.window));
-            }
+        if self.owners.driver().is_none_or(|d| d == self.window) {
+            let events = self.engine.borrow_mut().pump();
+            self.owners.route(events, self.window);
         }
-        events
+        self.owners.take_events(self.window)
     }
     fn next_pump(&self) -> Option<Instant> {
         self.engine.borrow().next_pump()
