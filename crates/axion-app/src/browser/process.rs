@@ -351,6 +351,10 @@ impl Process {
             None if placement.as_ref().is_some_and(|p| p.position.is_some()) => {}
             None => place_on_monitor(event_loop, &window),
         }
+        #[cfg(windows)]
+        if options.position.is_none() && placement.is_none() && std::env::var_os("AXION_MONITOR").is_none() {
+            crate::platform::windows::fit_to_work_area(&window);
+        }
         // Test runs go straight to the taskbar: neither focus nor a visible window for the user.
         if options.capture.is_some() || std::env::var_os("AXION_NO_FOCUS").is_some() {
             minimize_test_window(&window);
@@ -778,6 +782,10 @@ impl Process {
         crate::nwtrace::mark("inproc.window_created");
         if position.is_none() {
             place_on_monitor(event_loop, &window);
+            #[cfg(windows)]
+            if std::env::var_os("AXION_MONITOR").is_none() {
+                crate::platform::windows::fit_to_work_area(&window);
+            }
         }
         // Test runs go straight to the taskbar, as the first window does.
         if test_run {
