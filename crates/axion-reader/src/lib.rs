@@ -62,6 +62,7 @@ impl Look {
             "serif" => ReaderFont::Serif,
             "sans" => ReaderFont::Sans,
             "mono" => ReaderFont::Mono,
+            "system" => ReaderFont::System,
             _ => return None,
         };
         let size = parts.next()?.parse().ok()?;
@@ -71,32 +72,83 @@ impl Look {
             "auto" => ReaderTheme::Auto,
             "light" => ReaderTheme::Light,
             "sepia" => ReaderTheme::Sepia,
+            "gray" => ReaderTheme::Gray,
             "dark" => ReaderTheme::Dark,
+            "black" => ReaderTheme::Black,
             _ => return None,
         };
         parts.next().is_none().then_some(Self { font, size, line_height, width, theme })
     }
 
-    fn options_json(&self, dark: bool) -> String {
-        let theme = match self.theme {
+    /// The theme the page script knows (`Auto` resolved against the chrome's colours).
+    pub fn page_theme(&self, dark: bool) -> &'static str {
+        match self.theme {
             ReaderTheme::Auto if dark => "dark",
             ReaderTheme::Auto | ReaderTheme::Light => "light",
             ReaderTheme::Sepia => "sepia",
+            ReaderTheme::Gray => "gray",
             ReaderTheme::Dark => "dark",
-        };
+            ReaderTheme::Black => "black",
+        }
+    }
+
+    fn options_json(&self, dark: bool, extras: &Extras) -> String {
         serde_json::json!({
             "font": font_name(self.font),
             "size": self.size,
             "lineHeight": self.line_height,
             "width": self.width,
-            "theme": theme,
+            "theme": self.page_theme(dark),
+            "progress": extras.progress,
+            "readTime": extras.reading_time,
+            "readLabel": extras.read_label,
+            "wpm": extras.words_per_minute,
+            "cjk": extras.cjk_per_minute,
         })
         .to_string()
     }
 }
 
+/// What the page shows besides the look: the reading time and the progress line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Extras {
+    pub progress: bool,
+    pub reading_time: bool,
+    /// The reading time's text with `{n}` for the minutes (translated by the caller).
+    pub read_label: String,
+    pub words_per_minute: u32,
+    pub cjk_per_minute: u32,
+}
+
+impl Extras {
+    pub fn from_config(config: &Reader, read_label: &str) -> Self {
+        Self {
+            progress: config.show_progress,
+            reading_time: config.show_reading_time,
+            read_label: read_label.to_owned(),
+            words_per_minute: config.reading_words_per_minute,
+            cjk_per_minute: config.reading_cjk_chars_per_minute,
+        }
+    }
+}
+
+/// The estimated minutes to read `text` (the page script's `readMinutes`, kept in step by the
+/// Node test): words at `wpm`, CJK characters at `cjk` per minute; at least one minute.
+pub fn reading_minutes(text: &str, wpm: u32, cjk: u32) -> u32 {
+    let is_cjk = |c: char| {
+        matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}'
+            | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}')
+    };
+    let chars = text.chars().filter(|c| is_cjk(*c)).count() as f64;
+    let spaced: String = text.chars().map(|c| if is_cjk(c) { ' ' } else { c }).collect();
+    let words = spaced.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count() as f64;
+    let minutes = words / f64::from(wpm.max(1)) + chars / f64::from(cjk.max(1));
+    ((minutes - 1e-9).ceil() as u32).max(1)
+}
+
 fn font_name(font: ReaderFont) -> &'static str {
     match font {
+        ReaderFont::System => "system",
         ReaderFont::Serif => "serif",
         ReaderFont::Sans => "sans",
         ReaderFont::Mono => "mono",
@@ -108,18 +160,20 @@ fn theme_name(theme: ReaderTheme) -> &'static str {
         ReaderTheme::Auto => "auto",
         ReaderTheme::Light => "light",
         ReaderTheme::Sepia => "sepia",
+        ReaderTheme::Gray => "gray",
         ReaderTheme::Dark => "dark",
+        ReaderTheme::Black => "black",
     }
 }
 
 /// Swaps the page for its article (`dark`: Axion's chrome is dark, for the Auto theme).
-pub fn enter_script(look: &Look, dark: bool) -> String {
-    format!("window.__axionReader && window.__axionReader.enter({});", look.options_json(dark))
+pub fn enter_script(look: &Look, dark: bool, extras: &Extras) -> String {
+    format!("window.__axionReader && window.__axionReader.enter({});", look.options_json(dark, extras))
 }
 
 /// Changes the look of the open Reader view.
-pub fn apply_script(look: &Look, dark: bool) -> String {
-    format!("window.__axionReader && window.__axionReader.apply({});", look.options_json(dark))
+pub fn apply_script(look: &Look, dark: bool, extras: &Extras) -> String {
+    format!("window.__axionReader && window.__axionReader.apply({});", look.options_json(dark, extras))
 }
 
 /// Brings the original page back.
@@ -186,8 +240,39 @@ mod tests {
     #[test]
     fn auto_theme_follows_chrome() {
         let look = Look::from_config(&Reader::default());
-        assert!(enter_script(&look, true).contains(r#""theme":"dark""#));
-        assert!(enter_script(&look, false).contains(r#""theme":"light""#));
+        let extras = Extras::from_config(&Reader::default(), "{n} min read");
+        assert!(enter_script(&look, true, &extras).contains(r#""theme":"dark""#));
+        assert!(enter_script(&look, false, &extras).contains(r#""theme":"light""#));
+        let black = Look { theme: ReaderTheme::Black, ..look };
+        assert!(apply_script(&black, false, &extras).contains(r#""theme":"black""#));
+    }
+
+    #[test]
+    fn reading_time_maths() {
+        assert_eq!(reading_minutes("", 230, 480), 1);
+        assert_eq!(reading_minutes("one two three", 230, 480), 1);
+        let words = |n: usize| vec!["word"; n].join(" ");
+        assert_eq!(reading_minutes(&words(230), 230, 480), 1);
+        assert_eq!(reading_minutes(&words(231), 230, 480), 2);
+        assert_eq!(reading_minutes(&words(920), 230, 480), 4);
+        // CJK counts characters; punctuation alone is no word.
+        assert_eq!(reading_minutes(&"日".repeat(960), 230, 480), 2);
+        assert_eq!(reading_minutes("... --- !!!", 230, 480), 1);
+        assert_eq!(reading_minutes(&format!("{} {}", words(230), "日".repeat(480)), 230, 480), 2);
+    }
+
+    #[test]
+    fn the_new_choices_round_trip() {
+        let look = Look {
+            font: ReaderFont::System,
+            size: 18.0,
+            line_height: 1.4,
+            width: 560.0,
+            theme: ReaderTheme::Gray,
+        };
+        assert_eq!(Look::decode(&look.encode()), Some(look));
+        let look = Look { theme: ReaderTheme::Black, ..look };
+        assert_eq!(Look::decode(&look.encode()), Some(look));
     }
 
     #[test]

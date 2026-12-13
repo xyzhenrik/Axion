@@ -34,7 +34,7 @@ pub(crate) use network::{Action as NetworkAction, MAX_SESSION, NetworkInfo};
 pub(crate) use page_info::Action as PageInfoAction;
 pub(crate) use playlist::{Action as PlaylistAction, VideoInfo};
 pub(crate) use reader::Action as ReaderAction;
-pub(crate) use translate::{Action as TranslateAction, Content as TranslateContent};
+pub(crate) use translate::{Action as TranslateAction, Content as TranslateContent, Pick as TranslatePick};
 pub(crate) use volume::{Action as VolumeAction, Entry as VolumeEntry, State as VolumeState};
 
 use std::time::{Duration, Instant};

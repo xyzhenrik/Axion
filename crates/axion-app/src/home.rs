@@ -19,6 +19,10 @@
 mod backgrounds;
 mod greeting;
 mod model;
+mod rotation;
+pub mod weather;
+
+pub use rotation::fade_alpha;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -255,6 +259,9 @@ pub struct HomePage {
     /// again (that scan took ~20 ms with a large history). Read again after
     /// `home.top_sites_refresh_seconds` or when the sites were edited.
     top_sites: Option<(Instant, (u32, u32), TopSites)>,
+    /// What the background rotation picks by (see `set_rotation_clock`).
+    local_secs: i64,
+    tab_slot: u64,
 }
 
 /// The top sites to show, and how many the user removed.
@@ -282,6 +289,8 @@ impl HomePage {
             stale: true,
             icons_version: 1,
             top_sites: None,
+            local_secs: 0,
+            tab_slot: 0,
         }
     }
 
@@ -324,10 +333,32 @@ impl HomePage {
         self.generation
     }
 
-    /// The selected background, if it (still) exists.
-    fn selected<'a>(&self, config: &'a Config) -> Option<&'a str> {
+    /// The background to show: the rotation's pick (`home.background_rotation`), else the
+    /// selected one, if it (still) exists.
+    fn selected(&self, config: &Config) -> Option<String> {
+        let rotated = rotation::pick(
+            config.home.background_rotation,
+            self.library.names().count(),
+            self.local_secs,
+            self.tab_slot,
+        );
+        if let Some(name) = rotated.and_then(|i| self.library.names().nth(i)) {
+            return Some(name.to_owned());
+        }
         let name = config.home.background.as_str();
-        self.library.contains(name).then_some(name)
+        self.library.contains(name).then(|| name.to_owned())
+    }
+
+    /// Tells the page what the rotation depends on: the local time (seconds since the epoch in
+    /// the user's time zone) and the number of the tab being shown. The model is made again
+    /// when the pick changed.
+    pub fn set_rotation_clock(&mut self, config: &Config, local_secs: i64, tab_slot: u64) {
+        let before = self.selected(config);
+        self.local_secs = local_secs;
+        self.tab_slot = tab_slot;
+        if before != self.selected(config) {
+            self.stale = true;
+        }
     }
 
     /// The backgrounds as Settings shows them.
@@ -345,7 +376,7 @@ impl HomePage {
     /// Settings' preview of the selected background: blurred like the page would be (for a
     /// page `page_width` logical px wide), or its plain thumbnail until that is made.
     pub fn background_preview(&mut self, config: &Config, page_width: f32) -> Option<(String, Image)> {
-        let name = self.selected(config)?.to_owned();
+        let name = self.selected(config)?;
         let plain = self.thumbs.get(&name).flatten();
         if let Some((_, (width, _))) = &plain {
             let sigma = config.home.background_blur * *width as f32 / page_width.max(1.0);
@@ -454,7 +485,8 @@ impl HomePage {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
         let sites = store.map(|store| self.cached_top_sites(store, config, now));
-        let selected = self.selected(config);
+        let selected_name = self.selected(config);
+        let selected = selected_name.as_deref();
         let names: Vec<&str> = self.library.names().collect();
         let mimes: Vec<&str> = self.library.entries().iter().map(|(_, m)| m.as_str()).collect();
         let kinds: Vec<&str> =
@@ -530,8 +562,9 @@ impl HomePage {
                 kind: self.library.kind(name).unwrap_or(Kind::Image),
             })
             .collect();
+        let selected = self.selected(config);
         let facts = BackgroundFacts {
-            selected: self.selected(config),
+            selected: selected.as_deref(),
             entries,
             live: config.home.live_wallpapers,
             error: self.add_error.as_deref().unwrap_or_default(),
@@ -601,6 +634,8 @@ impl HomePage {
                 Widget::Bookmarks => home.show_bookmarks = on,
                 Widget::Stats => home.show_stats = on,
                 Widget::LiveWallpapers => home.live_wallpapers = on,
+                Widget::Notes => home.show_notes = on,
+                Widget::Weather => home.show_weather = on,
             },
             HomeCommand::ClockFormat(format) => home.clock_format = format,
             HomeCommand::BackgroundLook { dim, blur } => {
@@ -671,6 +706,8 @@ pub enum Widget {
     Bookmarks,
     Stats,
     LiveWallpapers,
+    Notes,
+    Weather,
 }
 
 /// A change of the top sites.

@@ -20,6 +20,10 @@ pub const CONTENT_PREFIX: &str = "content.";
 pub const MUTED_KEY: &str = "muted";
 pub const SHIELDS_KEY: &str = "shields";
 pub const ZOOM_KEY: &str = "zoom";
+/// "1": Reader view opens by itself on this site's articles.
+pub const READER_AUTO_KEY: &str = "reader_auto";
+/// `from>to` (language codes): this site is translated by itself.
+pub const TRANSLATE_AUTO_KEY: &str = "translate_auto";
 /// Most sites the list shows.
 pub const MAX_SITES: usize = 200;
 
@@ -123,6 +127,10 @@ pub struct SiteRow {
     pub shields: Option<String>,
     /// Its own zoom, shown ("125%").
     pub zoom: Option<String>,
+    /// Reader view opens by itself on this site's articles.
+    pub reader_auto: bool,
+    /// "Always translate from X to Y", as the store keeps it (`de>en`).
+    pub translate_auto: Option<String>,
 }
 
 impl SiteRow {
@@ -140,7 +148,11 @@ impl SiteRow {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.choices.is_empty() && self.shields.is_none() && self.zoom.is_none()
+        self.choices.is_empty()
+            && self.shields.is_none()
+            && self.zoom.is_none()
+            && !self.reader_auto
+            && self.translate_auto.is_none()
     }
 
     /// "JavaScript: Blocked · Sound: Muted · Shields: Off".
@@ -158,6 +170,12 @@ impl SiteRow {
         }
         if let Some(zoom) = &self.zoom {
             parts.push(format!("{}: {zoom}", tr("Zoom")));
+        }
+        if self.reader_auto {
+            parts.push(tr("Reader automatically").to_owned());
+        }
+        if let Some(pair) = &self.translate_auto {
+            parts.push(format!("{}: {}", tr("Translate"), pair.replace('>', " → ")));
         }
         parts.join(" · ")
     }
@@ -181,6 +199,10 @@ pub struct SiteSources {
     pub shields: Vec<(String, String)>,
     /// `(host, level)`: the zoom level, shown as a percentage.
     pub zoom: Vec<(String, String)>,
+    /// Sites where Reader view opens by itself.
+    pub reader_auto: Vec<String>,
+    /// `(host, "from>to")`.
+    pub translate_auto: Vec<(String, String)>,
 }
 
 fn parse_choice(value: &str) -> Option<ContentChoice> {
@@ -217,6 +239,14 @@ pub fn build_rows(sources: SiteSources) -> Vec<SiteRow> {
     for (host, level) in &sources.zoom {
         let Ok(level) = level.parse::<f64>() else { continue };
         entry(&mut rows, host).zoom = Some(crate::zoom::label(level));
+    }
+    for host in &sources.reader_auto {
+        entry(&mut rows, host).reader_auto = true;
+    }
+    for (host, pair) in &sources.translate_auto {
+        if pair.split_once('>').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty()) {
+            entry(&mut rows, host).translate_auto = Some(pair.clone());
+        }
     }
     let mut rows: Vec<SiteRow> = rows.into_values().filter(|r| !r.is_empty()).collect();
     for r in &mut rows {
@@ -562,6 +592,21 @@ fn detail_sheet(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) -> bool {
         {
             requests.push(PrefsRequest::SetShields { host: host.clone(), level });
         }
+        let mut reader_auto = row.reader_auto;
+        ui.form_row("reader-auto", tr("Show Reader automatically"), |ui| {
+            ui.switch("switch", &mut reader_auto);
+        });
+        if reader_auto != row.reader_auto {
+            requests.push(PrefsRequest::SetReaderAuto { host: host.clone(), on: reader_auto });
+        }
+        if let Some(pair) = &row.translate_auto {
+            ui.form_row("translate-auto", tr("Always translate"), |ui| {
+                ui.label(&pair.replace('>', " → ")).secondary();
+                if ui.button("forget").label(tr("Forget")).clicked() {
+                    requests.push(PrefsRequest::ForgetTranslateAuto(host.clone()));
+                }
+            });
+        }
         if let Some(zoom) = &row.zoom {
             ui.form_row("zoom", tr("Zoom"), |ui| {
                 ui.label(zoom).secondary();
@@ -684,9 +729,13 @@ mod tests {
             muted: vec!["b.com".into(), "c.com".into()],
             shields: vec![("c.com".into(), "off".into())],
             zoom: vec![("d.com".into(), "1".into()), ("e.com".into(), "oops".into())],
+            reader_auto: vec!["f.com".into()],
+            translate_auto: vec![("g.com".into(), "de>en".into()), ("h.com".into(), "de".into())],
         });
         let names: Vec<&str> = rows.iter().map(|r| r.host.as_str()).collect();
-        assert_eq!(names, ["b.com", "c.com", "d.com"]);
+        assert_eq!(names, ["b.com", "c.com", "d.com", "f.com", "g.com"]);
+        assert!(rows[3].reader_auto);
+        assert_eq!(rows[4].translate_auto.as_deref(), Some("de>en"));
         let b = &rows[0];
         assert_eq!(
             b.choices,

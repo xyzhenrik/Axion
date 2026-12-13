@@ -14,12 +14,13 @@ use axion_translate::models::{ModelManager, ModelStore, Phase};
 use axion_translate::{Job, Outcome, Translator, helper, lang, page};
 
 use super::screens::popovers::{
-    Kind as PopoverKind, ReaderAction, TranslateAction, TranslateContent as Content,
+    Kind as PopoverKind, ReaderAction, TranslateAction, TranslateContent as Content, TranslatePick as Pick,
 };
 use super::*;
 
 /// The site setting that remembers Reader view's look.
 const READER_KEY: &str = "reader";
+use crate::settings::{READER_AUTO_KEY, TRANSLATE_AUTO_KEY};
 
 /// Where translating a tab's page stands.
 #[derive(Clone, Debug, PartialEq)]
@@ -44,9 +45,66 @@ enum Translating {
     Failed(String),
 }
 
+impl Translating {
+    /// Whether text is being (or has been) translated on the page.
+    fn is_live(&self) -> bool {
+        matches!(self, Translating::Running { .. } | Translating::Translated { .. })
+    }
+
+    /// "Show original": back to the page's own text, from anywhere.
+    fn show_original(&mut self) {
+        *self = Translating::Idle;
+    }
+
+    /// The page reported progress: `done` of `total` pieces requested so far. Done with
+    /// everything requested so far counts as translated (more follows while it is scrolled).
+    fn progress(&mut self, done: u32, total: u32) {
+        if let Translating::Running { from, to, percent, done: d, total: t } = self {
+            *percent = (done * 100).checked_div(total).map_or(100, |p| p.min(100));
+            (*d, *t) = (done.min(total), total);
+            if done >= total {
+                *self = Translating::Translated { from: from.clone(), to: to.clone() };
+            }
+        }
+    }
+
+    /// The page script says translation started or was restored.
+    fn page_state(&mut self, active: bool) {
+        if !active {
+            *self = Translating::Idle;
+        }
+    }
+
+    /// A request to translate `from` to `to`: the models are needed first (`needs_models`),
+    /// or the page starts at once. Anything unsupported fails with `reason`.
+    fn request(&mut self, from: &str, to: &str, needs_models: bool, unsupported: Option<String>) {
+        let (from, to) = (from.to_owned(), to.to_owned());
+        *self = match (unsupported, needs_models) {
+            (Some(reason), _) => Translating::Failed(reason),
+            (None, true) => Translating::Models { from, to },
+            (None, false) => Translating::Running { from, to, percent: 0, done: 0, total: 0 },
+        };
+    }
+
+    /// The models arrived: a tab that waited for them starts.
+    fn models_ready(&mut self) {
+        if let Translating::Models { from, to } = self {
+            *self =
+                Translating::Running { from: from.clone(), to: to.clone(), percent: 0, done: 0, total: 0 };
+        }
+    }
+}
+
 struct PageTools {
     readable: bool,
     reader_active: bool,
+    /// Reader view was tried by itself for this document (the site setting), once.
+    reader_auto_tried: bool,
+    /// The language pair the user picked in the Translate popover (else the page's language
+    /// and the target language).
+    pair: Option<(String, String)>,
+    /// The site's "always translate" was applied to this document, once.
+    translate_auto_tried: bool,
     look: Option<Look>,
     /// The page's language as it said or as guessed (normalised).
     lang: Option<String>,
@@ -55,7 +113,16 @@ struct PageTools {
 
 impl Default for PageTools {
     fn default() -> Self {
-        Self { readable: false, reader_active: false, look: None, lang: None, translating: Translating::Idle }
+        Self {
+            readable: false,
+            reader_active: false,
+            reader_auto_tried: false,
+            pair: None,
+            translate_auto_tried: false,
+            look: None,
+            lang: None,
+            translating: Translating::Idle,
+        }
     }
 }
 
@@ -79,6 +146,9 @@ pub(super) struct ReadingUi {
     auto_consent: bool,
     /// The language pair the engine page was last told to warm up for.
     prewarmed: Option<(String, String)>,
+    /// Capture aid (`--open=reader-translate`): the Translate popover opens once Reader view is
+    /// up and its language is known.
+    open_translate_in_reader: bool,
 }
 
 impl ReadingUi {
@@ -102,6 +172,7 @@ impl ReadingUi {
             last_dark: false,
             auto_consent: false,
             prewarmed: None,
+            open_translate_in_reader: false,
         }
     }
 
@@ -109,6 +180,18 @@ impl ReadingUi {
     pub fn engine_pages(&self) -> Arc<dyn axion_engine::InternalPages> {
         Arc::new(helper::HelperService::new(self.models.store().clone()))
     }
+}
+
+/// `line_height` one step further, kept within the Aa menu's range and on the step grid.
+fn step_spacing(line_height: f32, delta: f32, r: &axion_config::Reader) -> f32 {
+    let v = (line_height + delta).clamp(r.min_line_height, r.max_line_height);
+    (v * 100.0).round() / 100.0
+}
+
+/// A site's "always translate" setting (`de>en`) as language codes.
+fn parse_pair(value: &str) -> Option<(String, String)> {
+    let (from, to) = value.split_once('>')?;
+    (!from.is_empty() && !to.is_empty() && from != to).then(|| (from.to_owned(), to.to_owned()))
 }
 
 /// The host a site setting is kept under.
@@ -140,12 +223,20 @@ impl Browser {
                     let tools = self.reading.pages.entry(view).or_default();
                     tools.readable = readable;
                     tools.reader_active = active;
+                    let try_auto = readable && !active && !tools.reader_auto_tried;
+                    if try_auto {
+                        tools.reader_auto_tried = true;
+                        self.reader_auto_enter(view);
+                    }
                 }
                 Some(axion_reader::Message::State { active }) => {
                     self.reading.pages.entry(view).or_default().reader_active = active;
                     if !active {
                         self.close_popover(PopoverKind::Reader);
                     }
+                    // The page's text is another document now: the language is looked at again
+                    // (translation works in Reader view as on the page).
+                    self.engine.run_script(view, page::report_script(), false);
                 }
                 None => {}
             }
@@ -173,6 +264,13 @@ impl Browser {
             page::Message::Lang { lang, .. } => {
                 let tools = self.reading.pages.entry(view).or_default();
                 tools.lang = lang::normalize(&lang);
+                self.translate_auto_start(view);
+                if self.reading.pages.get(&view).is_some_and(|t| t.reader_active && t.lang.is_some())
+                    && std::mem::take(&mut self.reading.open_translate_in_reader)
+                {
+                    self.close_popups();
+                    self.open_translate_popover();
+                }
             }
             page::Message::Batch { id, texts } => {
                 // A translated page goes on asking while it is scrolled (and when it changes).
@@ -193,23 +291,14 @@ impl Browser {
             }
             page::Message::Progress { done, total } => {
                 let Some(tools) = self.reading.pages.get_mut(&view) else { return };
-                if let Translating::Running { from, to, percent, done: d, total: t } = &mut tools.translating
-                {
-                    *percent = (done * 100).checked_div(total).map_or(100, |p| p.min(100));
-                    (*d, *t) = (done.min(total), total);
-                    // Done with everything requested so far: the visible part (more follows
-                    // while the page is scrolled).
-                    if done >= total {
-                        tools.translating = Translating::Translated { from: from.clone(), to: to.clone() };
-                    }
-                }
+                tools.translating.progress(done, total);
             }
             page::Message::Log { what, ms, n } => {
                 tracing::info!(?view, ms, ?n, "translation timing: {what}");
             }
             page::Message::State { active } => {
-                if !active && let Some(tools) = self.reading.pages.get_mut(&view) {
-                    tools.translating = Translating::Idle;
+                if let Some(tools) = self.reading.pages.get_mut(&view) {
+                    tools.translating.page_state(active);
                 }
             }
         }
@@ -285,16 +374,67 @@ impl Browser {
         let Some(view) = self.active_view() else { return };
         let tools = self.reading.pages.entry(view).or_default();
         if tools.reader_active {
+            self.translate_stop_for_reader(view);
             self.engine.run_script(view, axion_reader::exit_script(), false);
             self.close_popover(PopoverKind::Reader);
         } else if tools.readable {
-            let (look, _) = self.reader_look(self.reader_site().as_deref());
-            let dark = self.dark;
-            self.engine.run_script(view, &axion_reader::enter_script(&look, dark), false);
-            if let Some(tools) = self.reading.pages.get_mut(&view) {
-                tools.look = Some(look);
-            }
+            let site = find_tab(&self.tabs, &self.parked, view).and_then(|t| site_of(&t.url));
+            self.reader_enter(view, site.as_deref());
         }
+    }
+
+    /// The extras the page shows: the reading time (its words translated) and the progress line.
+    fn reader_extras(&self) -> axion_reader::Extras {
+        axion_reader::Extras::from_config(&self.config.reader, tr("{n} min read"))
+    }
+
+    /// Swaps `view`'s page for its article, in the look of `site`.
+    fn reader_enter(&mut self, view: ViewId, site: Option<&str>) {
+        self.translate_stop_for_reader(view);
+        let (look, _) = self.reader_look(site);
+        let script = axion_reader::enter_script(&look, self.dark, &self.reader_extras());
+        self.engine.run_script(view, &script, false);
+        if let Some(tools) = self.reading.pages.get_mut(&view) {
+            tools.look = Some(look);
+        }
+    }
+
+    /// Translation is put back to the original before the page's document changes, so the
+    /// reader (or the page) starts from untranslated text.
+    fn translate_stop_for_reader(&mut self, view: ViewId) {
+        if self.reading.pages.get(&view).is_some_and(|t| t.translating.is_live()) {
+            self.translate_show_original(view);
+        }
+    }
+
+    /// Whether the site (a host) opens Reader view by itself.
+    fn reader_auto_for(&self, site: &str) -> bool {
+        let Some(store) = &self.store else { return false };
+        store
+            .site_settings(READER_AUTO_KEY)
+            .map(|rows| rows.iter().any(|(host, v)| host == site && v == "1"))
+            .unwrap_or(false)
+    }
+
+    /// A page was found readable: opens Reader view when its site asks for it.
+    fn reader_auto_enter(&mut self, view: ViewId) {
+        if !self.reader_enabled_here() {
+            return;
+        }
+        let Some(site) = find_tab(&self.tabs, &self.parked, view).and_then(|t| site_of(&t.url)) else {
+            return;
+        };
+        if self.reader_auto_for(&site) {
+            self.reader_enter(view, Some(&site));
+        }
+    }
+
+    /// The popover's "Show Reader automatically" for the active site (`None`: no site or no
+    /// store to remember it in).
+    pub(in crate::browser) fn reader_auto_site(&self) -> Option<bool> {
+        let site = self.reader_site()?;
+        self.store.as_ref()?;
+        Some(self.reader_auto_for(&site))
     }
 
     /// The page menu's Reader row: enters Reader view, or leaves it again.
@@ -315,6 +455,12 @@ impl Browser {
     pub(super) fn capture_translate_auto(&mut self) {
         self.reading.auto_consent = true;
         self.translate_page_action();
+    }
+
+    /// Capture aid (`--open=reader-translate`): Reader view, then its Translate popover.
+    pub(super) fn capture_reader_translate(&mut self) {
+        self.reading.open_translate_in_reader = true;
+        self.toggle_reader();
     }
 
     /// Capture aid (`--open=reader-popover`): Reader view, with its Aa menu open.
@@ -353,10 +499,24 @@ impl Browser {
         match action {
             ReaderAction::SmallerText => look.size = (look.size - r.font_step).max(r.min_font_size),
             ReaderAction::LargerText => look.size = (look.size + r.font_step).min(r.max_font_size),
-            ReaderAction::NarrowerColumn => look.width = (look.width - r.width_step).max(r.min_width),
-            ReaderAction::WiderColumn => look.width = (look.width + r.width_step).min(r.max_width),
+            ReaderAction::LessSpacing => {
+                look.line_height = step_spacing(look.line_height, -r.line_height_step, &r);
+            }
+            ReaderAction::MoreSpacing => {
+                look.line_height = step_spacing(look.line_height, r.line_height_step, &r);
+            }
+            ReaderAction::Width(i) => look.width = r.width_presets[i.min(2)],
             ReaderAction::Font(font) => look.font = font,
             ReaderAction::Theme(theme) => look.theme = theme,
+            ReaderAction::AutoSite(on) => {
+                if let (Some(store), Some(site)) = (&self.store, &site)
+                    && let Err(e) = store.set_site_setting(site, READER_AUTO_KEY, on.then_some("1"))
+                {
+                    tracing::warn!("remembering Reader for the site failed: {e}");
+                }
+                self.kit.invalidate();
+                return;
+            }
             ReaderAction::Exit => {}
         }
         if let Some(tools) = self.reading.pages.get_mut(&view) {
@@ -376,7 +536,8 @@ impl Browser {
                 self.config_dirty_since.get_or_insert(Instant::now());
             }
         }
-        self.engine.run_script(view, &axion_reader::apply_script(&look, self.dark), false);
+        let script = axion_reader::apply_script(&look, self.dark, &self.reader_extras());
+        self.engine.run_script(view, &script, false);
         self.kit.invalidate();
     }
 
@@ -393,12 +554,50 @@ impl Browser {
     /// the backend can translate it.
     fn translation_offered(&self, view: ViewId, url: &str) -> Option<(String, String)> {
         let t = &self.config.translation;
-        let from = self.reading.pages.get(&view)?.lang.clone()?;
-        let to = self.translate_target();
+        let (from, to) = self.translate_pair(view)?;
         let host = site_of(url)?;
         let can = if self.uses_endpoint() { from != to } else { lang::route(&from, &to).is_some() };
         let known = t.known_languages.iter().filter_map(|l| lang::normalize(l)).any(|l| l == from);
         (t.offer && can && !known && !site_listed(&t.never_sites, &host)).then_some((from, to))
+    }
+
+    /// The pair `view` would be translated by: the user's pick, else the page's language into
+    /// the target language.
+    fn translate_pair(&self, view: ViewId) -> Option<(String, String)> {
+        let tools = self.reading.pages.get(&view)?;
+        if let Some(pair) = &tools.pair {
+            return Some(pair.clone());
+        }
+        Some((tools.lang.clone()?, self.translate_target()))
+    }
+
+    /// The site's "always translate" pair.
+    fn translate_auto_for(&self, site: &str) -> Option<(String, String)> {
+        let store = self.store.as_ref()?;
+        let rows = store.site_settings(TRANSLATE_AUTO_KEY).ok()?;
+        rows.into_iter().find(|(host, _)| host == site).and_then(|(_, v)| parse_pair(&v))
+    }
+
+    /// The page's language is known: translates by itself when the site is set to (and nothing
+    /// has to be downloaded first).
+    fn translate_auto_start(&mut self, view: ViewId) {
+        let Some(tools) = self.reading.pages.get_mut(&view) else { return };
+        if tools.translate_auto_tried || tools.translating != Translating::Idle {
+            return;
+        }
+        let Some(lang) = tools.lang.clone() else { return };
+        let Some(site) = find_tab(&self.tabs, &self.parked, view).and_then(|t| site_of(&t.url)) else {
+            return;
+        };
+        let Some((from, to)) = self.translate_auto_for(&site) else { return };
+        let ready = self.uses_endpoint() || self.reading.models.store().ready(&from, &to);
+        let Some(tools) = self.reading.pages.get_mut(&view) else { return };
+        if from != lang || !ready {
+            return;
+        }
+        tools.translate_auto_tried = true;
+        tools.pair = Some((from, to));
+        self.translate_start(view);
     }
 
     fn language_name(code: &str) -> String {
@@ -410,8 +609,12 @@ impl Browser {
         let name = |c: &String| Self::language_name(c);
         Some(match &tools.translating {
             Translating::Idle => {
-                let from = tools.lang.clone()?;
-                Content::Offer { from: name(&from), to: name(&self.translate_target()) }
+                let (from, to) = self.translate_pair(view)?;
+                Content::Offer {
+                    from: name(&from),
+                    to: name(&to),
+                    pick: self.translate_pick(view, &from, &to),
+                }
             }
             Translating::Models { from, to } => match self.reading.models.phase() {
                 Phase::Idle | Phase::Planning | Phase::Ready => Content::Planning,
@@ -422,9 +625,23 @@ impl Browser {
             Translating::Running { from, percent, done, total, .. } => {
                 Content::Translating { from: name(from), percent: *percent, done: *done, total: *total }
             }
-            Translating::Translated { from, to } => Content::Translated { from: name(from), to: name(to) },
+            Translating::Translated { from, to } => Content::Translated {
+                from: name(from),
+                to: name(to),
+                pick: self.translate_pick(view, from, to),
+            },
             Translating::Failed(reason) => Content::Failed { reason: reason.clone() },
         })
+    }
+
+    /// The picker's state for `from` → `to` on the active tab's site.
+    fn translate_pick(&self, view: ViewId, from: &str, to: &str) -> Pick {
+        let index = |code: &str| lang::LANGUAGES.iter().position(|(c, _)| *c == code).unwrap_or(0);
+        let always = find_tab(&self.tabs, &self.parked, view)
+            .and_then(|t| site_of(&t.url))
+            .filter(|_| self.store.is_some())
+            .map(|site| self.translate_auto_for(&site).is_some_and(|(f, t)| f == from && t == to));
+        Pick { from: index(from), to: index(to), always }
     }
 
     pub(in crate::browser) fn translate_button_clicked(&mut self) {
@@ -465,34 +682,34 @@ impl Browser {
 
     fn translate_start(&mut self, view: ViewId) {
         let Some(url) = find_tab(&self.tabs, &self.parked, view).map(|t| t.url.clone()) else { return };
-        let Some(from) = self.reading.pages.get(&view).and_then(|t| t.lang.clone()) else { return };
-        let to = self.translate_target();
+        let Some((from, to)) = self.translate_pair(view) else { return };
         tracing::info!(%from, %to, ?view, "translation requested");
         let supported = if self.uses_endpoint() { from != to } else { lang::route(&from, &to).is_some() };
         let _ = url;
         let endpoint_ready = self.uses_endpoint();
         let wants_endpoint = self.config.translation.backend == TranslationBackend::Endpoint;
         let Some(tools) = self.reading.pages.get_mut(&view) else { return };
-        if !supported {
-            tools.translating = Translating::Failed(tr("This language isn’t available.").to_owned());
-            return;
-        }
-        if wants_endpoint && !endpoint_ready {
-            tools.translating = Translating::Failed(
+        let unsupported = if !supported {
+            Some(tr("This language isn’t available.").to_owned())
+        } else if wants_endpoint && !endpoint_ready {
+            Some(
                 tr("No translation server is set up. Set translation.endpoint_url in the settings file.")
                     .to_owned(),
-            );
-            return;
-        }
-        if endpoint_ready {
-            tools.translating =
-                Translating::Running { from: from.clone(), to: to.clone(), percent: 0, done: 0, total: 0 };
-            let script = page::start_script(&self.config.translation, &to);
-            self.engine.run_script(view, &script, false);
+            )
         } else {
-            tools.translating = Translating::Models { from: from.clone(), to: to.clone() };
-            self.reading.models.set_settings(self.config.translation.clone());
-            self.reading.models.request(&from, &to);
+            None
+        };
+        tools.translating.request(&from, &to, !endpoint_ready, unsupported);
+        match &tools.translating {
+            Translating::Running { .. } => {
+                let script = page::start_script(&self.config.translation, &to);
+                self.engine.run_script(view, &script, false);
+            }
+            Translating::Models { .. } => {
+                self.reading.models.set_settings(self.config.translation.clone());
+                self.reading.models.request(&from, &to);
+            }
+            _ => {}
         }
     }
 
@@ -500,7 +717,28 @@ impl Browser {
         self.engine.run_script(view, page::stop_script(), false);
         self.reading.jobs.retain(|_, (v, _)| *v != view);
         if let Some(tools) = self.reading.pages.get_mut(&view) {
-            tools.translating = Translating::Idle;
+            tools.translating.show_original();
+        }
+    }
+
+    /// Picks a language of the pair; a translation under way starts over with the new pair.
+    fn translate_pick_language(&mut self, view: ViewId, from: Option<usize>, to: Option<usize>) {
+        let Some((cur_from, cur_to)) = self.translate_pair(view) else { return };
+        let code = |i: usize| lang::LANGUAGES.get(i).map(|(c, _)| (*c).to_owned());
+        let from = from.and_then(code).unwrap_or(cur_from);
+        let to = to.and_then(code).unwrap_or(cur_to);
+        let live = self.reading.pages.get(&view).is_some_and(|t| t.translating.is_live());
+        if live {
+            self.translate_show_original(view);
+        }
+        if let Some(tools) = self.reading.pages.get_mut(&view) {
+            tools.pair = Some((from, to));
+            if matches!(tools.translating, Translating::Failed(_)) {
+                tools.translating.show_original();
+            }
+        }
+        if live {
+            self.translate_start(view);
         }
     }
 
@@ -508,13 +746,27 @@ impl Browser {
         let Some(view) = self.active_view() else { return };
         match action {
             TranslateAction::Translate => self.translate_start(view),
+            TranslateAction::PickFrom(i) => self.translate_pick_language(view, Some(i), None),
+            TranslateAction::PickTo(i) => self.translate_pick_language(view, None, Some(i)),
+            TranslateAction::AlwaysThisSite(on) => {
+                let site = self.tabs.active().and_then(|t| site_of(&t.url));
+                let pair = self.translate_pair(view);
+                if let (Some(store), Some(site), Some((from, to))) = (&self.store, site, pair) {
+                    let value = format!("{from}>{to}");
+                    if let Err(e) =
+                        store.set_site_setting(&site, TRANSLATE_AUTO_KEY, on.then_some(value.as_str()))
+                    {
+                        tracing::warn!("remembering the translation for the site failed: {e}");
+                    }
+                }
+            }
             TranslateAction::Download => self.reading.models.consent(),
             TranslateAction::Cancel => {
                 self.reading.models.cancel();
                 if let Some(tools) = self.reading.pages.get_mut(&view)
                     && matches!(tools.translating, Translating::Models { .. })
                 {
-                    tools.translating = Translating::Idle;
+                    tools.translating.show_original();
                 }
                 self.close_popover(PopoverKind::Translate);
                 return;
@@ -571,7 +823,8 @@ impl Browser {
                 if let (true, Some(look)) = (tools.reader_active, tools.look)
                     && look.theme == ReaderTheme::Auto
                 {
-                    self.engine.run_script(*view, &axion_reader::apply_script(&look, self.dark), false);
+                    let script = axion_reader::apply_script(&look, self.dark, &self.reader_extras());
+                    self.engine.run_script(*view, &script, false);
                 }
             }
         }
@@ -621,9 +874,9 @@ impl Browser {
             for (view, from, to) in waiting {
                 if self.reading.models.store().ready(&from, &to) {
                     if let Some(tools) = self.reading.pages.get_mut(&view) {
-                        tools.translating =
-                            Translating::Running { from, to: to.clone(), percent: 0, done: 0, total: 0 };
+                        tools.translating.models_ready();
                     }
+                    let _ = from;
                     let script = page::start_script(&self.config.translation, &to);
                     self.engine.run_script(view, &script, false);
                 }
@@ -706,5 +959,84 @@ impl Browser {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn running() -> Translating {
+        let mut t = Translating::Idle;
+        t.request("de", "en", false, None);
+        t
+    }
+
+    #[test]
+    fn translating_goes_idle_running_translated_and_back() {
+        let mut t = running();
+        assert!(matches!(t, Translating::Running { percent: 0, .. }));
+        assert!(t.is_live());
+        t.progress(2, 4);
+        assert!(matches!(t, Translating::Running { percent: 50, done: 2, total: 4, .. }));
+        t.progress(4, 4);
+        assert_eq!(t, Translating::Translated { from: "de".into(), to: "en".into() });
+        // Scrolling asks for more: progress after Translated changes nothing by itself.
+        t.progress(5, 9);
+        assert!(matches!(t, Translating::Translated { .. }));
+        t.show_original();
+        assert_eq!(t, Translating::Idle);
+        assert!(!t.is_live());
+    }
+
+    #[test]
+    fn show_original_works_from_every_state() {
+        for mut t in [
+            running(),
+            Translating::Models { from: "de".into(), to: "en".into() },
+            Translating::Failed("x".into()),
+            Translating::Translated { from: "de".into(), to: "en".into() },
+        ] {
+            t.show_original();
+            assert_eq!(t, Translating::Idle);
+        }
+    }
+
+    #[test]
+    fn models_gate_the_start_and_failures_stick() {
+        let mut t = Translating::Idle;
+        t.request("fr", "en", true, None);
+        assert_eq!(t, Translating::Models { from: "fr".into(), to: "en".into() });
+        t.models_ready();
+        assert!(matches!(t, Translating::Running { .. }));
+        t.request("xx", "en", false, Some("no".into()));
+        assert_eq!(t, Translating::Failed("no".into()));
+        // Progress and models arriving don't revive a failure.
+        t.progress(1, 1);
+        t.models_ready();
+        assert_eq!(t, Translating::Failed("no".into()));
+        // The page restored its text by itself.
+        let mut t = running();
+        t.page_state(true);
+        assert!(t.is_live());
+        t.page_state(false);
+        assert_eq!(t, Translating::Idle);
+    }
+
+    #[test]
+    fn site_pairs_parse() {
+        assert_eq!(parse_pair("de>en"), Some(("de".into(), "en".into())));
+        assert_eq!(parse_pair("de>de"), None);
+        assert_eq!(parse_pair("de"), None);
+        assert_eq!(parse_pair(">en"), None);
+    }
+
+    #[test]
+    fn line_spacing_steps_stay_in_range() {
+        let r = axion_config::Reader::default();
+        assert_eq!(step_spacing(1.6, 0.1, &r), 1.7);
+        assert_eq!(step_spacing(1.3, -0.1, &r), 1.3);
+        assert_eq!(step_spacing(2.0, 0.1, &r), 2.0);
+        assert_eq!(step_spacing(1.35, 0.1, &r), 1.45);
     }
 }

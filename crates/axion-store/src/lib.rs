@@ -133,7 +133,23 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE session_groups ADD COLUMN icon TEXT NOT NULL DEFAULT '';",
     // 19: what a download wants to tell (why it failed, "saved without sound")
     "ALTER TABLE downloads ADD COLUMN note TEXT NOT NULL DEFAULT '';",
+    // 20: quick notes (the start page's Notes card keeps one, id 1)
+    "CREATE TABLE notes (
+        id INTEGER PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        body TEXT NOT NULL DEFAULT '',
+        updated INTEGER NOT NULL DEFAULT 0
+    );",
 ];
+
+/// A quick note (the start page's Notes card).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Note {
+    pub title: String,
+    pub body: String,
+    /// Unix seconds of the last save.
+    pub updated: i64,
+}
 
 /// An installed Chrome extension (its manifest is read from `dir`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -745,6 +761,32 @@ impl Store {
             )?,
             None => self.conn.execute("DELETE FROM meta WHERE key = ?1", [key])?,
         };
+        Ok(())
+    }
+
+    // ---- notes ----
+
+    /// The note `id` (`None` before it was ever saved).
+    pub fn note(&self, id: i64) -> Result<Option<Note>> {
+        Ok(self
+            .conn
+            .query_row("SELECT title, body, updated FROM notes WHERE id = ?1", [id], |r| {
+                Ok(Note { title: r.get(0)?, body: r.get(1)?, updated: r.get(2)? })
+            })
+            .optional()?)
+    }
+
+    /// Saves the note `id`; an empty note (no title, no text) is removed instead.
+    pub fn set_note(&self, id: i64, title: &str, body: &str, now: i64) -> Result<()> {
+        if title.trim().is_empty() && body.trim().is_empty() {
+            self.conn.execute("DELETE FROM notes WHERE id = ?1", [id])?;
+            return Ok(());
+        }
+        self.conn.execute(
+            "INSERT INTO notes (id, title, body, updated) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET title = excluded.title, body = excluded.body, updated = excluded.updated",
+            params![id, title, body, now],
+        )?;
         Ok(())
     }
 
@@ -1827,6 +1869,36 @@ mod tests {
         assert_eq!(s.session().unwrap().0[0].group, None);
         s.save_session_groups(&[]).unwrap();
         assert!(s.session_groups().unwrap().is_empty());
+    }
+
+    #[test]
+    fn notes_save_update_and_vanish_when_emptied() {
+        let s = store();
+        assert_eq!(s.note(1).unwrap(), None);
+        s.set_note(1, "Shopping", "milk\neggs", NOW).unwrap();
+        let n = s.note(1).unwrap().unwrap();
+        assert_eq!((n.title.as_str(), n.body.as_str(), n.updated), ("Shopping", "milk\neggs", NOW));
+        s.set_note(1, "Shopping", "milk\neggs\nbread", NOW + 5).unwrap();
+        let n = s.note(1).unwrap().unwrap();
+        assert_eq!((n.body.as_str(), n.updated), ("milk\neggs\nbread", NOW + 5));
+        assert_eq!(s.note(2).unwrap(), None, "notes are kept by id");
+        s.set_note(1, " ", "\n", NOW + 9).unwrap();
+        assert_eq!(s.note(1).unwrap(), None);
+    }
+
+    /// A profile from before notes (schema 19) opens, gains the table and loses nothing.
+    #[test]
+    fn notes_migrate_onto_an_older_profile() {
+        let conn = Connection::open_in_memory().unwrap();
+        for migration in &MIGRATIONS[..19] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 19).unwrap();
+        conn.execute_batch("INSERT INTO meta (key, value) VALUES ('keep', 'me');").unwrap();
+        let s = Store::init(conn).unwrap();
+        assert_eq!(s.meta("keep").unwrap().as_deref(), Some("me"));
+        s.set_note(1, "", "hello", NOW).unwrap();
+        assert_eq!(s.note(1).unwrap().unwrap().body, "hello");
     }
 
     /// Groups saved before they had icons (schema 17) keep everything and get the default icon.

@@ -1584,6 +1584,15 @@ tokens! {
         private_padding: f32 = 20.0,
         private_radius: f32 = 20.0,
         private_glyph: f32 = 22.0,
+        /// The widgets (Notes, Weather): a glass card's width, padding, corner radius, the gap
+        /// between cards and between a card's rows, and the weather symbols (now, forecast).
+        widget_width: f32 = 300.0,
+        widget_padding: f32 = 16.0,
+        widget_radius: f32 = 20.0,
+        widget_gap: f32 = 14.0,
+        widget_row_gap: f32 = 10.0,
+        weather_icon: f32 = 40.0,
+        forecast_icon: f32 = 22.0,
     }
 }
 

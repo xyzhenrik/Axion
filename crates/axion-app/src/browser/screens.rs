@@ -86,6 +86,7 @@ pub(crate) mod print;
 pub(crate) mod settings;
 pub(in crate::browser) mod sidebar;
 pub(crate) mod start_page;
+pub(crate) mod start_widgets;
 pub(crate) mod tab_bar;
 pub(crate) mod toolbar;
 pub(crate) mod toolbar_edit;

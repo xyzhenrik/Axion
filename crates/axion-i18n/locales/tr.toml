@@ -668,7 +668,6 @@
 "Wide" = "Geniş"
 
 # crates/axion-app/src/reader_popover.rs
-"Column width" = "Sütun genişliği"
 "Exit Reader View" = "Okuyucu Görünümünden Çık"
 "Mono" = "Eşaralıklı"
 "Remembered for this site." = "Bu site için hatırlandı."
@@ -810,8 +809,6 @@
 "Download and Translate" = "İndir ve Çevir"
 "Download language data?" = "Dil verileri indirilsin mi?"
 "Downloading language data…" = "Dil verileri indiriliyor…"
-"From {from} to {to}." = "{from} dilinden {to} diline."
-"From {from}: {done} of {total}" = "{from}: {total} içinden {done}"
 "Getting ready…" = "Hazırlanıyor…"
 "Looking up the language data." = "Dil verileri aranıyor."
 "Never for this site" = "Bu site için hiçbir zaman"

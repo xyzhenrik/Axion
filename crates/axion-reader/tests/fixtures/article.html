@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Why slow software feels faster - Example Journal</title>
+<meta property="og:title" content="Why slow software feels faster">
+<meta property="og:site_name" content="Example Journal">
+<meta name="author" content="Ada Example">
+<meta property="article:published_time" content="2026-12-01T09:00:00Z">
+<style>body{font:15px sans-serif;margin:0} nav,aside{background:#eee;padding:12px} .wrap{max-width:900px;margin:auto}</style>
+</head>
+<body>
+<nav><a href="/">Home</a> <a href="/news">News</a> <a href="/about">About</a></nav>
+<div class="wrap">
+<article class="post-content">
+<h1>Why slow software feels faster</h1>
+<p>Speed is a feeling before it is a number. A program that answers within a tenth of a second feels instant, one that takes a full second feels like a conversation, and one that takes ten seconds feels like a failure. What happens in between is mostly a matter of expectation, feedback and trust, and the engineering is only half of it.</p>
+<p>Consider a progress bar that moves in jumps. Users report the same task as faster when the bar accelerates towards the end, even when the clock says otherwise. The lesson is not to cheat the bar, but to notice that people remember the last moments of an experience far better than the average of all of it.</p>
+<figure><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAABQCAIAAADTD63nAAABsklEQVR42u3dW07CUBiFUQbL4ByK4hXFe4LgdRj4QEKMpbshofSUruQbwno859+j0/kqdBabvKXOYxeL1GXsapm6jt28p6ax24/UXWz2mbqPPXylHmNP36nn2MtP6jU2AgsssMACCyywwAILLLDAAgsssMACCyywwAILLLDAAgsssMACa2NofLJDYIHVAGsnT9XAAmvPpBp5gTU4WHskFXiBNSxYLamq2gJrKLBaJVXlBdYgYB1M1cYWWMcP68Cq1oF15LA6UdVoC6x+w+pQVbYFVo9hda4q2AILLLDAKk9VnS2wegmrKFVbbYEFFlhglaqqagsssMACq2BV/2yBBRZYYIEFVhuwClf11xZYYIEFFlhggQUWWGCBBRZYYIEFFlhggQUWWGCBBRZYYIEFFlhggQUWWGB5jwUWWGCBBRZYfumABRZYfkL7CQ0WWGC5NuPajPtY7mOBBRZYbpC6QepqsqvJYLnzDpZlCssUtnRs6YBl/Qsse4X2CsGysAqWTWiwrNiDBVY9rK2tAdUFFlhggQUWWGCBBRZYYIEFFlhggQUWWGCBBRZYYIEFFli9gvULbnp1Hb5eEqgAAAAASUVORK5CYII=" width="640" height="260" alt="A blue circle on a pale blue field"><figcaption>A latency budget, drawn as a circle. Photo: the author.</figcaption></figure>
+<h2>Measuring what matters</h2>
+<p>Teams that only watch averages miss the tail. The slowest one percent of requests is where users give up, and it is also where the interesting bugs live: lock contention, cold caches, a garbage collection at the wrong moment. A small helper makes the tail visible:</p>
+<pre><code>fn percentile(sorted: &amp;[f64], p: f64) -&gt; f64 {
+    let rank = (p / 100.0) * (sorted.len() as f64 - 1.0);
+    let (lo, hi) = (rank.floor() as usize, rank.ceil() as usize);
+    sorted[lo] + (sorted[hi] - sorted[lo]) * (rank - lo as f64)
+}</code></pre>
+<p>With that in hand, a table of the numbers says more than a paragraph of adjectives, because nobody argues with a column of milliseconds, and because the shape of the column shows where to look first.</p>
+<table>
+<thead><tr><th>Percentile</th><th>Before</th><th>After</th><th>Change</th><th>Notes</th><th>Owner</th><th>Ticket</th></tr></thead>
+<tbody>
+<tr><td>p50</td><td>48 ms</td><td>41 ms</td><td>-15%</td><td>Template cache warmed at start</td><td>Platform</td><td>PERF-101</td></tr>
+<tr><td>p95</td><td>210 ms</td><td>130 ms</td><td>-38%</td><td>Connection pool resized</td><td>Platform</td><td>PERF-117</td></tr>
+<tr><td>p99</td><td>1,240 ms</td><td>380 ms</td><td>-69%</td><td>Lock split in the session store</td><td>Storage</td><td>PERF-132</td></tr>
+</tbody>
+</table>
+<blockquote>The user does not care that your median is great. The user cares about the one time it was not.</blockquote>
+<p>None of this means the average is useless, only that it answers a different question. If you want to know how much hardware to buy, look at the mean. If you want to know how people feel, look at the tail, and then go and watch one of them use the product, because no chart will show you the pause before a click that never came.</p>
+<p>In the end, fast software is software that respects attention: it acknowledges input at once, it shows its work while it is busy, and it never makes the person wonder whether anything happened. Those are small promises, and keeping them is mostly a matter of discipline rather than genius, which is good news for everyone who ships things for a living.</p>
+</article>
+<aside>Related: <a href="/a">One</a> <a href="/b">Two</a> <a href="/c">Three</a></aside>
+</div>
+</body>
+</html>

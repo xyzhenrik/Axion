@@ -72,8 +72,8 @@ pub use schema::PaneId;
 pub use search_engines::keyword_url;
 pub(crate) use shared::{shortcut_actions, shortcut_group, shortcut_name};
 pub use site_settings::{
-    CONTENT_PREFIX, SHIELDS_KEY, SiteKind, SiteRow, SiteSources, ZOOM_KEY, build_rows, choice_value, origins,
-    popup_decision,
+    CONTENT_PREFIX, READER_AUTO_KEY, SHIELDS_KEY, SiteKind, SiteRow, SiteSources, TRANSLATE_AUTO_KEY,
+    ZOOM_KEY, build_rows, choice_value, origins, popup_decision,
 };
 pub use startup::{StartupPlan, startup_plan};
 

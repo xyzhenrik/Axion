@@ -107,6 +107,7 @@ pub(crate) mod screens;
 mod sheets;
 mod site_settings;
 mod start;
+mod start_widgets;
 mod tabgroups;
 mod volume;
 mod web_select;
@@ -7628,6 +7629,7 @@ impl Browser {
                 // Capture aids for Reader view and translation.
                 "reader" => self.toggle_reader(),
                 "reader-popover" => self.capture_reader_popover(),
+                "reader-translate" => self.capture_reader_translate(),
                 "shields-seed" => self.capture_shields(),
                 "translate" => self.translate_page_action(),
                 "translate-auto" => self.capture_translate_auto(),
@@ -8585,6 +8587,7 @@ impl Browser {
         let s = self.scale();
         let page = self.page_rect();
         let backdrop = self.start_backdrop();
+        let fade = self.start_wallpaper_crossfade();
         let wallpaper_view = backdrop.as_ref().and_then(|(_, w)| w.as_ref()).map(|w| w.0.clone());
         self.tint_bars(page_view.as_ref(), frame.as_ref());
         let bar_tint = self.bar_tint.texture.clone();
@@ -8646,12 +8649,24 @@ impl Browser {
         }
         if native && let Some((_, Some((view, size, dim)))) = &backdrop {
             let radius = self.chrome.page_corner_radius(&self.config) * s;
-            let mut image = ImageDraw::new(view, page_px);
-            let uv =
-                axion_kit::controls::picture::cover_uv([size.0 as f32, size.1 as f32], page_px.size.into());
-            image.uv = Rect { origin: Vec2::new(uv.x, uv.y), size: Vec2::new(uv.w, uv.h) };
-            image.radius = radius;
-            layers.push(Layer::Image(image));
+            let mut push = |view, size: &(u32, u32), opacity: f32| {
+                let mut image = ImageDraw::new(view, page_px);
+                let uv = axion_kit::controls::picture::cover_uv(
+                    [size.0 as f32, size.1 as f32],
+                    page_px.size.into(),
+                );
+                image.uv = Rect { origin: Vec2::new(uv.x, uv.y), size: Vec2::new(uv.w, uv.h) };
+                image.radius = radius;
+                image.opacity = opacity;
+                layers.push(Layer::Image(image));
+            };
+            // The picture that is leaving stays under the new one while it fades in.
+            if let Some((old, old_size, alpha)) = &fade {
+                push(old, old_size, 1.0);
+                push(view, size, *alpha);
+            } else {
+                push(view, size, 1.0);
+            }
             if *dim > 0.0 {
                 layers.push(Layer::Content(axion_compositor::Content {
                     quads: vec![axion_compositor::Quad::fill(page_px, radius, [0.0, 0.0, 0.0, *dim])],
@@ -9120,6 +9135,7 @@ impl Drop for Browser {
         }
         self.shields.save(self.store.as_ref());
         self.save_session_if_due(true);
+        self.flush_start_note();
         let saved = started.elapsed();
         Downloads::on_quit(self.store.as_ref(), &self.config, &mut self.engine);
         if let Some(guard) = &self.shutdown_guard {

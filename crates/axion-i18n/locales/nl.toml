@@ -668,7 +668,6 @@
 "Wide" = "Breed"
 
 # crates/axion-app/src/reader_popover.rs
-"Column width" = "Kolombreedte"
 "Exit Reader View" = "Leesweergave verlaten"
 "Mono" = "Monospace"
 "Remembered for this site." = "Onthouden voor deze site."
@@ -810,8 +809,6 @@
 "Download and Translate" = "Downloaden en vertalen"
 "Download language data?" = "Taalgegevens downloaden?"
 "Downloading language data…" = "Taalgegevens downloaden…"
-"From {from} to {to}." = "Van {from} naar {to}."
-"From {from}: {done} of {total}" = "Van {from}: {done} van {total}"
 "Getting ready…" = "Voorbereiden…"
 "Looking up the language data." = "De taalgegevens opzoeken."
 "Never for this site" = "Nooit voor deze site"

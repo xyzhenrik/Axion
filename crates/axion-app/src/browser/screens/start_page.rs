@@ -23,6 +23,7 @@ use axion_kit::{
 use axion_ui::taffy;
 use glam::Vec2;
 
+use super::start_widgets::{self, NoteEdit};
 use super::{Browser, Msg as ScreenMsg, WindowView};
 use crate::home::{self, Kind, StartModel, Widget as HomeWidget};
 
@@ -73,6 +74,10 @@ pub(crate) enum Msg {
     Blur(f32),
     EditorSave,
     EditorCancel,
+    /// Return in line N of the note.
+    NoteEnter(usize),
+    /// The note's Clear.
+    NoteClear,
 }
 
 /// A registered picture and its size (px).
@@ -116,6 +121,10 @@ pub(crate) struct State {
     pub thumbs: Vec<Picture>,
     /// The colour of the plain ground (the "no picture" thumbnail).
     pub ground: [f32; 4],
+    /// The Notes card's text (the view edits it).
+    pub note: NoteEdit,
+    /// What the Weather card shows (`None`: the widget is off).
+    pub weather: Option<crate::home::weather::View>,
 }
 
 fn send(msg: Msg) -> ScreenMsg {
@@ -212,6 +221,16 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
     let t = ui.theme().theme.controls.start_page.clone();
     let top = ((area.origin.y + area.size.y) * t.top_share).max(t.top_min);
     let over = s.over_picture;
+    // In a wide window the widgets stand in a column at the right; the page's own content
+    // centres in what is left. Narrower, they wrap below the lists.
+    let wide = start_widgets::any(&model) && start_widgets::is_wide(area.size.x, model.wide_width);
+    let main_area = if wide {
+        let taken = t.widget_width + t.widget_gap + t.side_margin;
+        Frame::new(area.origin.x, area.origin.y, (area.size.x - taken).max(1.0), area.size.y)
+    } else {
+        area
+    };
+    let (area_all, area) = (area, main_area);
     let root = ui.column(ROOT, |ui| {
         ui.column("main", |ui| {
             if model.clock_show || model.greeting_show {
@@ -235,9 +254,14 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
                 .gap(t.block_gap)
                 .align(Align::Center);
             }
+            if !wide && start_widgets::any(&model) {
+                let width = (area.size.x - 2.0 * t.side_margin).max(1.0);
+                start_widgets::cards(ui, s, &model, &t, width, false);
+            }
         })
         .align(Align::Center)
         .gap(t.gap)
+        .shrink(0.0)
         .fill_width();
     });
     let mut root = root
@@ -252,8 +276,16 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
     let n = root.node();
     root.ui().style_mut(n).padding.top = taffy::LengthPercentage::length(top);
     drop(root);
+    if wide {
+        let [x, y] = start_widgets::column_origin(area_all, top, &t);
+        ui.column("widgets-column", |ui| start_widgets::cards(ui, s, &model, &t, t.widget_width, true))
+            .at([x, y])
+            .width(t.widget_width);
+    }
+    let area = area_all;
     if model.stats.show {
-        stats(ui, &model, &t, area);
+        let hide = !wide && start_widgets::stacked(&model, &t, (area.size.x - 2.0 * t.side_margin).max(1.0));
+        stats(ui, &model, &t, area, hide);
     }
     if !model.private {
         gear(ui, s, &model, &t, area);
@@ -789,10 +821,11 @@ fn add_tile(ui: &mut Ui<ScreenMsg>, t: &axion_config::StartPage, width: f32, ove
 /// The Shields pill at the bottom: trackers and ads blocked (orange), bandwidth saved (blue),
 /// time saved (white; grey on light glass); numbers semibold, labels secondary. It hides while the
 /// content above reaches into it.
-fn stats(ui: &mut Ui<ScreenMsg>, model: &StartModel, t: &axion_config::StartPage, area: Frame) {
+/// The Shields pill at the bottom; `hide` when stacked widgets fill the page down to it.
+fn stats(ui: &mut Ui<ScreenMsg>, model: &StartModel, t: &axion_config::StartPage, area: Frame, hide: bool) {
     let top = area.origin.y + area.size.y - t.stats_bottom - t.stats_height;
     let main = ui.rect_of(Ui::<ScreenMsg>::key_for("start/main"));
-    if main.is_some_and(|m| m.y + m.h > top - t.stats_clearance) {
+    if hide || main.is_some_and(|m| m.y + m.h > top - t.stats_clearance) {
         return;
     }
     let tag = axion_i18n::language().tag().to_owned();
@@ -916,6 +949,8 @@ fn panel(ui: &mut Ui<ScreenMsg>, s: &State, m: &StartModel, t: &axion_config::St
         }
         switch_row(ui, "bookmarks", tr("Bookmarks"), HomeWidget::Bookmarks, m.bookmarks.show);
         switch_row(ui, "stats", tr("Shields statistics"), HomeWidget::Stats, m.stats.show);
+        switch_row(ui, "notes", tr("Notes"), HomeWidget::Notes, m.notes_show);
+        switch_row(ui, "weather", tr("Weather"), HomeWidget::Weather, m.weather.show);
         separator(ui, "line");
         backgrounds(ui, s, m, t);
         if let Some(entry) = &m.background.selected {
@@ -1455,6 +1490,83 @@ mod tests {
                 assert!((caption.x - first).abs() < 1.0, "{width} {block}: {caption:?} {first}");
             }
         }
+    }
+
+    fn with_widgets(mut s: State) -> State {
+        use crate::home::weather::{Day, Forecast, Kind, View};
+        if let Some(model) = &mut s.model {
+            model.notes_show = true;
+            model.weather.show = true;
+            model.weather.city = "Berlin".into();
+        }
+        s.note = NoteEdit::from_text("Shopping", "milk\neggs");
+        let day = |d: u32, kind| Day { date: format!("2026-12-{:02}", 14 + d), min: 1.0, max: 6.0, kind };
+        s.weather = Some(View::Ready(Forecast {
+            place: "Berlin, Germany".into(),
+            now: 3.4,
+            kind: Kind::Rain,
+            days: vec![day(0, Kind::Cloudy), day(1, Kind::Snow), day(2, Kind::Clear)],
+        }));
+        s
+    }
+
+    #[test]
+    fn widgets_stack_below_on_narrow_pages_and_stand_right_on_wide_ones() {
+        let t = axion_config::StartPage::default();
+        for width in [640.0_f32, 1440.0, 1920.0] {
+            let mut ui = kit();
+            let mut s = with_widgets(with_bookmarks(state(5, 0), 5));
+            s.area = Some(Frame::new(0.0, 52.0, width, 748.0));
+            let w = window();
+            for k in 0..4 {
+                ui.frame(FrameInfo { viewport: [width, 900.0], scale: 1.0, time: k as f32 * 0.3 }, |ui| {
+                    view(ui, &mut s, &w)
+                });
+            }
+            let wide = width >= 1100.0;
+            let base = "start/main";
+            let base = if wide { "widgets-column/widgets".to_owned() } else { format!("{base}/widgets") };
+            let (weather, notes) =
+                (rect(&ui, &format!("{base}/weather")), rect(&ui, &format!("{base}/notes")));
+            for (name, r) in [("weather", weather), ("notes", notes)] {
+                assert!(r.x >= -0.5 && r.x + r.w <= width + 0.5, "{width} {name}: {r:?}");
+                assert!(r.w <= t.widget_width + 0.5, "{width} {name}: {r:?}");
+            }
+            // The two cards never overlap.
+            let apart = weather.y + weather.h <= notes.y + 0.01
+                || notes.y + notes.h <= weather.y + 0.01
+                || weather.x + weather.w <= notes.x + 0.01
+                || notes.x + notes.w <= weather.x + 0.01;
+            assert!(apart, "{width}: {weather:?} {notes:?}");
+            let sites = rect(&ui, SITES);
+            // The Shields pill gives way when the stacked cards reach it.
+            let pill = ui.key_paths().iter().any(|p| p == "start-stats");
+            let stacked =
+                !wide && start_widgets::stacked(s.model.as_ref().unwrap(), &t, width - 2.0 * t.side_margin);
+            assert_eq!(pill, !stacked, "{width}: {notes:?}");
+            if wide {
+                // A column at the right edge, clear of the page's own content.
+                assert!(
+                    (weather.x + weather.w - (width - t.side_margin)).abs() < 1.0,
+                    "{width}: {weather:?}"
+                );
+                assert!(sites.x + sites.w <= weather.x + 0.5, "{width}: {sites:?} {weather:?}");
+                assert!(weather.x == notes.x, "one column");
+            } else {
+                // Below the lists, centred.
+                let marks = rect(&ui, MARKS);
+                assert!(weather.y >= marks.y + marks.h - 0.5, "{width}: {marks:?} {weather:?}");
+                assert!((weather.x + weather.w / 2.0 - width / 2.0).abs() < 1.0, "{width}: {weather:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn widgets_are_not_built_when_off() {
+        let mut ui = kit();
+        let mut s = state(3, 0);
+        frames(&mut ui, &mut s, 0.0);
+        assert!(!ui.key_paths().iter().any(|p| p.contains("widgets")));
     }
 
     #[test]

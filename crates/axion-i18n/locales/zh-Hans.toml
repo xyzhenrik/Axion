@@ -668,7 +668,6 @@
 "Wide" = "宽"
 
 # crates/axion-app/src/reader_popover.rs
-"Column width" = "栏宽"
 "Exit Reader View" = "退出阅读器视图"
 "Mono" = "等宽"
 "Remembered for this site." = "已为此网站记住。"
@@ -810,8 +809,6 @@
 "Download and Translate" = "下载并翻译"
 "Download language data?" = "下载语言数据？"
 "Downloading language data…" = "正在下载语言数据…"
-"From {from} to {to}." = "从 {from} 翻译为 {to}。"
-"From {from}: {done} of {total}" = "来自 {from}：{done} / {total}"
 "Getting ready…" = "正在准备…"
 "Looking up the language data." = "正在查找语言数据。"
 "Never for this site" = "此网站永不"

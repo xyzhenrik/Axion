@@ -9,7 +9,8 @@ use axion_engine::{ContentKind, ContentValue, PermissionKind};
 
 use super::*;
 use crate::settings::{
-    CONTENT_PREFIX, PrefsRequest, SHIELDS_KEY, SiteKind, SiteRow, SiteSources, ZOOM_KEY, build_rows, origins,
+    CONTENT_PREFIX, PrefsRequest, READER_AUTO_KEY, SHIELDS_KEY, SiteKind, SiteRow, SiteSources,
+    TRANSLATE_AUTO_KEY, ZOOM_KEY, build_rows, origins,
 };
 
 /// How long a preference Chromium did not accept (it sets a profile up while the message loop
@@ -102,6 +103,14 @@ impl Browser {
             muted: self.muted_sites.iter().cloned().collect(),
             shields: store.site_settings(SHIELDS_KEY).unwrap_or_default(),
             zoom: store.site_settings(ZOOM_KEY).unwrap_or_default(),
+            reader_auto: store
+                .site_settings(READER_AUTO_KEY)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, v)| v == "1")
+                .map(|(host, _)| host)
+                .collect(),
+            translate_auto: store.site_settings(TRANSLATE_AUTO_KEY).unwrap_or_default(),
         })
     }
 
@@ -224,6 +233,8 @@ impl Browser {
             PrefsRequest::SetChoice { host, kind, allow } => self.set_site_choice(&host, kind, allow),
             PrefsRequest::SetShields { host, level } => self.set_site_shields(&host, level),
             PrefsRequest::ForgetZoom(host) => self.forget_site_zoom(&host),
+            PrefsRequest::SetReaderAuto { host, on } => self.set_site_reader_auto(&host, on),
+            PrefsRequest::ForgetTranslateAuto(host) => self.forget_site_translate_auto(&host),
             PrefsRequest::ResetSite(host) => self.reset_site(&host),
             PrefsRequest::AddWord(word) => self.engine.add_dictionary_word(&word),
             PrefsRequest::ResetAll => self.reset_all_site_settings(),
@@ -253,6 +264,22 @@ impl Browser {
         self.tabs_changed = true;
     }
 
+    fn set_site_reader_auto(&mut self, host: &str, on: bool) {
+        if let Some(store) = &self.store
+            && let Err(e) = store.set_site_setting(host, READER_AUTO_KEY, on.then_some("1"))
+        {
+            tracing::warn!("saving a site's Reader setting failed: {e}");
+        }
+    }
+
+    fn forget_site_translate_auto(&mut self, host: &str) {
+        if let Some(store) = &self.store
+            && let Err(e) = store.set_site_setting(host, TRANSLATE_AUTO_KEY, None)
+        {
+            tracing::warn!("forgetting a site's translation choice failed: {e}");
+        }
+    }
+
     fn forget_site_zoom(&mut self, host: &str) {
         let default = SiteZoom::default_level(&self.config);
         self.site_zoom.set(self.store.as_ref(), &self.config, &Self::site_url(host), default, true);
@@ -274,7 +301,8 @@ impl Browser {
         self.set_site_shields(host, None);
         self.forget_site_zoom(host);
         if let Some(store) = &self.store
-            && let Err(e) = store.clear_site_settings(host, &[SHIELDS_KEY, ZOOM_KEY])
+            && let Err(e) =
+                store.clear_site_settings(host, &[SHIELDS_KEY, ZOOM_KEY, READER_AUTO_KEY, TRANSLATE_AUTO_KEY])
         {
             tracing::warn!("forgetting a site's settings failed: {e}");
         }

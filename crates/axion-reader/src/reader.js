@@ -10,6 +10,71 @@
 // their parents (commas, length, class names), the best container wins, and its content is
 // rebuilt from a whitelist of tags, so nothing the page ran or styled comes along.
 (() => {
+  // ---- pure helpers (no DOM; also exercised by tests/pure.js under Node) ----
+  const FONTS = {
+    system: 'system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif',
+    serif: 'Charter, "Bitstream Charter", "Iowan Old Style", Georgia, "Noto Serif", "DejaVu Serif", serif',
+    sans: '"Helvetica Neue", Helvetica, Arial, "Liberation Sans", "Noto Sans", sans-serif',
+    mono: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace',
+  };
+  const THEMES = {
+    light: { bg: "#ffffff", fg: "#1d1d1f", muted: "#6e6e73", link: "#0066cc", rule: "#e3e3e8", code: "#f4f4f6", scheme: "light" },
+    sepia: { bg: "#f4ecd8", fg: "#4b3a2a", muted: "#8a7660", link: "#8a4b14", rule: "#decfae", code: "#eadfc4", scheme: "light" },
+    gray: { bg: "#46464a", fg: "#f2f2f7", muted: "#b9b9c0", link: "#8fc2ff", rule: "#5d5d62", code: "#3b3b3f", scheme: "dark" },
+    dark: { bg: "#1c1c1e", fg: "#e6e6ea", muted: "#98989f", link: "#64a8ff", rule: "#3a3a3e", code: "#2a2a2d", scheme: "dark" },
+    black: { bg: "#000000", fg: "#e8e8ed", muted: "#8e8e93", link: "#64a8ff", rule: "#2c2c2e", code: "#161618", scheme: "dark" },
+  };
+  // Options (from the browser) -> the CSS custom properties of the sheet, with limits.
+  const cssVars = (o) => {
+    o = o || {};
+    const num = (v, d, lo, hi) => (typeof v === "number" && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+    const theme = THEMES[o.theme] || THEMES.light;
+    return {
+      "--axr-bg": theme.bg,
+      "--axr-fg": theme.fg,
+      "--axr-muted": theme.muted,
+      "--axr-link": theme.link,
+      "--axr-rule": theme.rule,
+      "--axr-code": theme.code,
+      "--axr-font": FONTS[o.font] || FONTS.serif,
+      "--axr-size": num(o.size, 20, 8, 96) + "px",
+      "--axr-lh": String(num(o.lineHeight, 1.6, 1, 4)),
+      "--axr-width": num(o.width, 680, 240, 4000) + "px",
+      "color-scheme": theme.scheme,
+    };
+  };
+  const CJK = /[぀-ヿ㐀-䶿一-鿿가-힯豈-﫿]/g;
+  // Minutes to read `text`: words at `wpm`, CJK characters at `cjk` per minute; at least 1.
+  const readMinutes = (text, wpm, cjk) => {
+    const s = String(text || "");
+    const chars = (s.match(CJK) || []).length;
+    const words = s.replace(CJK, " ").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+    const minutes = words / Math.max(1, wpm) + chars / Math.max(1, cjk);
+    return Math.max(1, Math.ceil(minutes - 1e-9));
+  };
+  const RTL_LANGS = new Set(["ar", "he", "iw", "fa", "ur", "ps", "sd", "yi", "ug", "dv", "ckb"]);
+  const RTL_CHARS = /[֐-ࣿיִ-﷿ﹰ-﻿]/g;
+  const LETTERS = /\p{L}/gu;
+  // "rtl" or "ltr": the declared direction, else the language, else what the text is written in.
+  const direction = (declared, lang, sample) => {
+    if (declared === "rtl" || declared === "ltr") return declared;
+    const base = String(lang || "").toLowerCase().split(/[-_]/)[0];
+    if (RTL_LANGS.has(base)) return "rtl";
+    const s = String(sample || "").slice(0, 2000);
+    const letters = (s.match(LETTERS) || []).length;
+    const rtl = (s.match(RTL_CHARS) || []).length;
+    return letters > 0 && rtl / letters > 0.5 ? "rtl" : "ltr";
+  };
+  // Reading progress 0..1 for a page `total` high shown in a window `view` high.
+  const progress = (scrollY, total, view) => {
+    const room = total - view;
+    return room <= 0 ? 1 : Math.min(1, Math.max(0, scrollY / room));
+  };
+  if (typeof globalThis.__axionReaderTest === "object" && globalThis.__axionReaderTest) {
+    Object.assign(globalThis.__axionReaderTest, { cssVars, readMinutes, direction, progress, FONTS, THEMES });
+    return;
+  }
+
   if (window.top !== window || window.__axionReader) return;
   const MARKER = "\u0001axion:reader:";
   const MIN_CHARS = __AXION_MIN_CHARS__;
@@ -294,6 +359,12 @@
     .axr .axr-site { font: 600 0.62em/1.2 system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--axr-muted); margin-bottom: 1em; }
     .axr h1.axr-title { font-size: 1.75em; line-height: 1.2; margin: 0 0 .5em; font-weight: 700; }
     .axr .axr-meta { font: 0.7em/1.4 system-ui, sans-serif; color: var(--axr-muted); }
+    .axr .axr-time { unicode-bidi: isolate; white-space: pre-wrap; }
+    .axr-bar { position: fixed; inset: 0 0 auto 0; height: 3px; z-index: 2147483647; pointer-events: none; }
+    .axr-bar > i { display: block; height: 100%; width: 100%; background: var(--axr-link); transform: scaleX(var(--axr-progress, 0)); transform-origin: left center; }
+    html[dir=rtl] .axr-bar > i { transform-origin: right center; }
+    html.axr-no-progress .axr-bar { display: none; }
+    @media (prefers-reduced-motion: no-preference) { .axr-bar > i { transition: transform .08s linear; } }
     .axr article > :first-child { margin-top: 0; }
     .axr p, .axr ul, .axr ol, .axr dl, .axr pre, .axr blockquote, .axr table, .axr figure { margin: 0 0 1.1em; }
     .axr h2, .axr h3, .axr h4, .axr h5, .axr h6 { line-height: 1.25; margin: 1.6em 0 .5em; }
@@ -302,45 +373,27 @@
     .axr img { display: block; max-width: 100%; height: auto; margin: 1.4em auto; border-radius: 8px; }
     .axr figure { margin-left: 0; margin-right: 0; }
     .axr figcaption { font: 0.72em/1.4 system-ui, sans-serif; color: var(--axr-muted); text-align: center; margin-top: -.6em; }
-    .axr blockquote { margin-left: 0; padding: .1em 0 .1em 1.1em; border-left: 3px solid var(--axr-rule); color: var(--axr-muted); }
-    .axr pre, .axr code, .axr kbd, .axr samp { font: 0.85em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
-    .axr pre { overflow-x: auto; padding: .9em 1em; background: var(--axr-code); border-radius: 8px; }
+    .axr blockquote { margin-inline: 0; padding: .1em 0; padding-inline-start: 1.1em; border-inline-start: 3px solid var(--axr-rule); color: var(--axr-muted); }
+    .axr pre, .axr code, .axr kbd, .axr samp { font: 0.85em/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; }
+    .axr pre, .axr code, .axr kbd, .axr samp { direction: ltr; unicode-bidi: isolate; }
+    .axr pre { overflow-x: auto; padding: .9em 1em; background: var(--axr-code); border-radius: 8px; text-align: left; tab-size: 4; white-space: pre; }
+    .axr pre code { padding: 0; background: none; }
     .axr :not(pre) > code { padding: .1em .35em; background: var(--axr-code); border-radius: 4px; }
     .axr table { border-collapse: collapse; display: block; overflow-x: auto; font-size: .9em; }
-    .axr th, .axr td { border: 1px solid var(--axr-rule); padding: .35em .6em; text-align: left; }
+    .axr th, .axr td { border: 1px solid var(--axr-rule); padding: .35em .6em; text-align: start; }
+    .axr th { background: var(--axr-code); }
+    .axr table { max-width: 100%; }
     .axr hr { border: 0; border-top: 1px solid var(--axr-rule); margin: 2em 0; }
     .axr li { margin: .25em 0; }
     ::selection { background: color-mix(in srgb, var(--axr-link) 30%, transparent); }
   `;
 
-  const FONTS = {
-    serif: 'Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, "Noto Serif", serif',
-    sans: 'system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif',
-    mono: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace',
-  };
-  const THEMES = {
-    light: { bg: "#ffffff", fg: "#1d1d1f", muted: "#6e6e73", link: "#0066cc", rule: "#e3e3e8", code: "#f4f4f6", scheme: "light" },
-    sepia: { bg: "#f4ecd8", fg: "#4b3a2a", muted: "#8a7660", link: "#8a4b14", rule: "#decfae", code: "#eadfc4", scheme: "light" },
-    dark: { bg: "#1c1c1e", fg: "#e6e6ea", muted: "#98989f", link: "#64a8ff", rule: "#3a3a3e", code: "#2a2a2d", scheme: "dark" },
-  };
-
   const apply = (options) => {
     if (!root) return false;
     lastOptions = options;
     const o = options || {};
-    const theme = THEMES[o.theme] || THEMES.light;
-    const st = root.style;
-    st.setProperty("--axr-bg", theme.bg);
-    st.setProperty("--axr-fg", theme.fg);
-    st.setProperty("--axr-muted", theme.muted);
-    st.setProperty("--axr-link", theme.link);
-    st.setProperty("--axr-rule", theme.rule);
-    st.setProperty("--axr-code", theme.code);
-    st.setProperty("--axr-font", FONTS[o.font] || FONTS.serif);
-    st.setProperty("--axr-size", (o.size || 20) + "px");
-    st.setProperty("--axr-lh", String(o.lineHeight || 1.6));
-    st.setProperty("--axr-width", (o.width || 680) + "px");
-    st.setProperty("color-scheme", theme.scheme);
+    for (const [name, value] of Object.entries(cssVars(o))) root.style.setProperty(name, value);
+    root.classList.toggle("axr-no-progress", o.progress === false);
     return true;
   };
 
@@ -353,7 +406,7 @@
     titleBefore = document.title;
     const html = document.createElement("html");
     if (article.lang) html.lang = article.lang;
-    if (article.dir) html.dir = article.dir;
+    html.dir = direction(article.dir, article.lang, article.body.textContent);
     const head = document.createElement("head");
     const charset = document.createElement("meta");
     charset.setAttribute("charset", "utf-8");
@@ -378,16 +431,28 @@
     h1.textContent = article.title;
     header.appendChild(h1);
     const metaLine = [article.byline, article.when].filter(Boolean).join(" · ");
-    if (metaLine) {
+    const o0 = options || {};
+    const minutes = o0.readTime ? readMinutes(article.body.textContent, o0.wpm || 230, o0.cjk || 480) : 0;
+    if (metaLine || minutes) {
       const m = document.createElement("div");
       m.className = "axr-meta";
       m.textContent = metaLine;
+      if (minutes) {
+        const t = document.createElement("span");
+        t.className = "axr-time";
+        const label = String(o0.readLabel || "{n} min read").replace("{n}", String(minutes));
+        t.textContent = metaLine ? " \u00b7 " + label : label;
+        m.appendChild(t);
+      }
       header.appendChild(m);
     }
     const art = document.createElement("article");
     while (article.body.firstChild) art.appendChild(article.body.firstChild);
     main.append(header, art);
-    body.appendChild(main);
+    const bar = document.createElement("div");
+    bar.className = "axr-bar";
+    bar.appendChild(document.createElement("i"));
+    body.append(bar, main);
     html.append(head, body);
     root = html;
     try {
@@ -404,12 +469,33 @@
     }
     apply(options);
     window.scrollTo(0, 0);
-    post({ t: "state", active: true });
+    watchProgress(html);
+    post({ t: "state", active: true, minutes });
     return true;
+  };
+
+  let progressHandler = null;
+  const watchProgress = (html) => {
+    const update = () => {
+      const de = document.documentElement;
+      html.style.setProperty("--axr-progress", String(progress(window.scrollY, de.scrollHeight, window.innerHeight)));
+    };
+    unwatchProgress();
+    progressHandler = update;
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update, { passive: true });
+    update();
+  };
+  const unwatchProgress = () => {
+    if (!progressHandler) return;
+    window.removeEventListener("scroll", progressHandler);
+    window.removeEventListener("resize", progressHandler);
+    progressHandler = null;
   };
 
   const exit = () => {
     if (!original) return false;
+    unwatchProgress();
     try {
       document.replaceChild(original, document.documentElement);
       if (sheet) document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);

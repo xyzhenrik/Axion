@@ -81,6 +81,12 @@ pub struct Wallpaper {
     /// The picture asked for last had nothing to show (a format that cannot be decoded and no
     /// thumbnail): the page keeps its ground.
     failed: Option<String>,
+    /// The picture that was shown before the one now showing, while the new one fades in over
+    /// it, and how far (ms) the fade has come.
+    previous: Option<(wgpu::TextureView, (u32, u32))>,
+    fade_elapsed_ms: f32,
+    /// How long a new picture fades in (ms); 0: it replaces the old one at once.
+    fade_ms: u32,
 }
 
 /// The edge to bake a picture for a window whose longest side is `longest` physical px.
@@ -113,7 +119,38 @@ impl Wallpaper {
             pending: None,
             next: None,
             failed: None,
+            previous: None,
+            fade_elapsed_ms: 0.0,
+            fade_ms: 0,
         }
+    }
+
+    /// How long a new picture fades in over the old one (ms; 0 or Reduce Motion: at once).
+    pub fn set_fade(&mut self, ms: u32) {
+        self.fade_ms = ms;
+        if ms == 0 {
+            self.previous = None;
+        }
+    }
+
+    /// Moves the cross-fade on by `dt_ms`. Returns whether one is still running (the page
+    /// needs frames until it ends).
+    pub fn step_fade(&mut self, dt_ms: f32) -> bool {
+        if self.previous.is_none() {
+            return false;
+        }
+        self.fade_elapsed_ms += dt_ms;
+        if self.fade_elapsed_ms >= self.fade_ms as f32 {
+            self.previous = None;
+            return false;
+        }
+        true
+    }
+
+    /// The picture being faded out and the opacity of the one on top of it (0 to 1).
+    pub fn crossfade(&self) -> Option<(&wgpu::TextureView, (u32, u32), f32)> {
+        let (view, size) = self.previous.as_ref()?;
+        Some((view, *size, crate::home::fade_alpha(self.fade_elapsed_ms, self.fade_ms)))
     }
 
     /// Asks for `key` (when it is not what is shown or being made). Only the latest request counts.
@@ -161,8 +198,11 @@ impl Wallpaper {
                             delay: Duration::from_millis(u64::from(*delay)),
                         })
                         .collect();
-                    // A different picture starts at its first frame.
+                    // A different picture starts at its first frame, fading in over the old one.
                     if self.shown.as_ref().is_none_or(|(k, ..)| k.name != baked.key.name) {
+                        self.previous =
+                            if self.fade_ms > 0 { self.view().map(|(v, s)| (v.clone(), s)) } else { None };
+                        self.fade_elapsed_ms = 0.0;
                         self.frame = 0;
                         self.elapsed = Duration::ZERO;
                     }

@@ -2,11 +2,11 @@
 //! anything is downloaded, shows progress, and restores the original.
 
 use axion_i18n::{tr, tr_fmt};
-use axion_kit::{ColorRole, Icon, Ui};
+use axion_kit::{Align, ColorRole, Icon, Ui};
 
 use super::{Msg, ScreenMsg, content, header, note};
 
-const WIDTH: f32 = 300.0;
+const WIDTH: f32 = 360.0;
 
 /// What the popover shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -15,6 +15,7 @@ pub(crate) enum Content {
     Offer {
         from: String,
         to: String,
+        pick: Pick,
     },
     /// Looking up what the translation needs.
     Planning,
@@ -39,14 +40,28 @@ pub(crate) enum Content {
     Translated {
         from: String,
         to: String,
+        pick: Pick,
     },
     Failed {
         reason: String,
     },
 }
 
+/// The language pair picker: indexes into `axion_translate::lang::LANGUAGES`, and whether the
+/// site translates this pair by itself (`None`: nothing to remember it in).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Pick {
+    pub from: usize,
+    pub to: usize,
+    pub always: Option<bool>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
+    PickFrom(usize),
+    PickTo(usize),
+    /// Translate this pair on the site by itself.
+    AlwaysThisSite(bool),
     Translate,
     Download,
     Cancel,
@@ -64,15 +79,14 @@ struct Sections {
 }
 
 fn sections(content: &Content) -> Sections {
-    let from_to = |from: &str, to: &str| tr_fmt!("From {from} to {to}.", from = from, to = to);
     let (title, notes, progress, buttons) = match content {
-        Content::Offer { from, to } => (
+        Content::Offer { .. } => (
             tr("Translate this page?"),
-            vec![from_to(from, to)],
+            Vec::new(),
             None,
             vec![
                 (Action::NeverThisSite, tr("Never for this site"), false),
-                (Action::Translate, tr("Translate"), true),
+                (Action::Translate, tr("Translate this page"), true),
             ],
         ),
         Content::Planning => (
@@ -106,13 +120,13 @@ fn sections(content: &Content) -> Sections {
         ),
         Content::Translating { from, percent, done, total } => (
             tr("Translating…"),
-            vec![translating_note(from, *done, *total)],
+            vec![translating_note(from, *done, *total, *percent)],
             Some(*percent as f32 / 100.0),
             vec![(Action::ShowOriginal, tr("Show Original"), false)],
         ),
-        Content::Translated { from, to } => (
+        Content::Translated { .. } => (
             tr("Page translated"),
-            vec![from_to(from, to)],
+            Vec::new(),
             None,
             vec![
                 (Action::NeverThisSite, tr("Never for this site"), false),
@@ -133,6 +147,9 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, c: &Content) {
     let s = sections(c);
     content(ui, WIDTH, |ui| {
         header(ui, Icon::Translate, ColorRole::Accent.into(), &s.title, None);
+        if let Content::Offer { pick, .. } | Content::Translated { pick, .. } = c {
+            pair_rows(ui, pick);
+        }
         for text in &s.notes {
             note(ui, text);
         }
@@ -152,8 +169,48 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, c: &Content) {
     });
 }
 
-fn translating_note(from: &str, done: u32, total: u32) -> String {
-    tr_fmt!("From {from}: {done} of {total}", from = from, done = done, total = total)
+fn translating_note(from: &str, done: u32, total: u32, percent: u32) -> String {
+    tr_fmt!(
+        "From {from}: {done} of {total} ({percent}%)",
+        from = from,
+        done = done,
+        total = total,
+        percent = percent
+    )
+}
+
+/// From and To pickers, and "Always translate" for the site.
+fn pair_rows(ui: &mut Ui<ScreenMsg>, pick: &Pick) {
+    let names: Vec<&str> = axion_translate::lang::LANGUAGES.iter().map(|(_, n)| tr(n)).collect();
+    for (key, label, value, make) in [
+        ("from", tr("From"), pick.from, Action::PickFrom as fn(usize) -> Action),
+        ("to", tr("To"), pick.to, Action::PickTo as fn(usize) -> Action),
+    ] {
+        ui.row(key, |ui| {
+            ui.label(label).shrink(0.0);
+            ui.spacer();
+            let mut i = value;
+            ui.popup("popup", &mut i, &names);
+            if i != value {
+                ui.send(ScreenMsg::Popover(Msg::Translate(make(i))));
+            }
+        })
+        .gap(8.0)
+        .align(Align::Center);
+    }
+    if let Some(always) = pick.always {
+        ui.row("always", |ui| {
+            ui.label(tr("Always translate on this site")).shrink(1.0);
+            ui.spacer();
+            let mut on = always;
+            ui.switch("switch", &mut on).compact();
+            if on != always {
+                ui.send(ScreenMsg::Popover(Msg::Translate(Action::AlwaysThisSite(on))));
+            }
+        })
+        .gap(8.0)
+        .align(Align::Center);
+    }
 }
 
 fn fraction(done: u64, total: u64) -> f32 {
@@ -178,7 +235,8 @@ mod tests {
 
     #[test]
     fn the_primary_button_comes_last() {
-        let offer = Content::Offer { from: "German".into(), to: "English".into() };
+        let pick = Pick { from: 0, to: 1, always: None };
+        let offer = Content::Offer { from: "German".into(), to: "English".into(), pick };
         let s = sections(&offer);
         assert_eq!(s.buttons.last().map(|b| (b.0, b.2)), Some((Action::Translate, true)));
         assert!(sections(&Content::Planning).progress.is_some());

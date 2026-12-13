@@ -668,7 +668,6 @@
 "Wide" = "Largas"
 
 # crates/axion-app/src/reader_popover.rs
-"Column width" = "Largura da coluna"
 "Exit Reader View" = "Sair do Modo de Leitura"
 "Mono" = "Monoespaçada"
 "Remembered for this site." = "Lembrado para este site."
@@ -810,8 +809,6 @@
 "Download and Translate" = "Baixar e traduzir"
 "Download language data?" = "Baixar dados de idioma?"
 "Downloading language data…" = "Baixando dados de idioma…"
-"From {from} to {to}." = "De {from} para {to}."
-"From {from}: {done} of {total}" = "De {from}: {done} de {total}"
 "Getting ready…" = "Preparando…"
 "Looking up the language data." = "Procurando os dados de idioma."
 "Never for this site" = "Nunca para este site"

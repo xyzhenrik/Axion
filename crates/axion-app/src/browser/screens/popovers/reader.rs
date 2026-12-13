@@ -1,6 +1,7 @@
 //! Reader view's options (Safari's "Aa" panel), from the page menu while Reader view is up:
-//! the text size and the column width, the theme as colour discs, the font as a list, and Exit
-//! Reader View.
+//! the text size (A- / A+, eight steps), the line spacing, the column width (narrow, medium,
+//! wide), the theme as colour discs, the font as a list, "Show Reader automatically" for the
+//! site, and Exit Reader View.
 
 use axion_config::{ReaderFont, ReaderTheme};
 use axion_i18n::{tr, tr_mark};
@@ -10,30 +11,37 @@ use axion_reader::Look;
 use super::{Msg, ScreenMsg, check_row, content, send, separator};
 use crate::browser::Browser;
 
-const WIDTH: f32 = 260.0;
+const WIDTH: f32 = 290.0;
 /// The theme discs (pt) and the room for the ring around the chosen one.
-const DISC: f32 = 30.0;
+const DISC: f32 = 26.0;
 const RING: f32 = 3.0;
 /// The corner of a theme tile (disc and name) under the pointer.
 const TILE_RADIUS: f32 = 6.0;
-const FONTS: [(&str, ReaderFont); 3] = [
+const FONTS: [(&str, ReaderFont); 4] = [
+    (tr_mark("System"), ReaderFont::System),
     (tr_mark("Serif"), ReaderFont::Serif),
     (tr_mark("Sans"), ReaderFont::Sans),
     (tr_mark("Mono"), ReaderFont::Mono),
 ];
-const THEMES: [(&str, ReaderTheme); 4] = [
+const THEMES: [(&str, ReaderTheme); 6] = [
     (tr_mark("Auto"), ReaderTheme::Auto),
-    (tr_mark("Light"), ReaderTheme::Light),
+    (tr_mark("White"), ReaderTheme::Light),
     (tr_mark("Sepia"), ReaderTheme::Sepia),
+    (tr_mark("Gray"), ReaderTheme::Gray),
     (tr_mark("Dark"), ReaderTheme::Dark),
+    (tr_mark("Black"), ReaderTheme::Black),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Action {
     SmallerText,
     LargerText,
-    NarrowerColumn,
-    WiderColumn,
+    LessSpacing,
+    MoreSpacing,
+    /// One of the three column widths (narrow, medium, wide).
+    Width(usize),
+    /// Reader view opens by itself on this site.
+    AutoSite(bool),
     Font(ReaderFont),
     Theme(ReaderTheme),
     Exit,
@@ -46,8 +54,17 @@ pub(crate) struct State {
     pub per_site: bool,
     pub can_smaller: bool,
     pub can_larger: bool,
-    pub can_narrower: bool,
-    pub can_wider: bool,
+    pub can_less: bool,
+    pub can_more: bool,
+    /// The column width preset closest to the look's.
+    pub width_index: usize,
+    /// "Show Reader automatically" is on for the site (`None`: there is no site to remember).
+    pub auto_site: Option<bool>,
+}
+
+/// The index of the preset nearest to `width`.
+pub(crate) fn nearest_preset(presets: &[f32; 3], width: f32) -> usize {
+    (0..3).min_by(|a, b| (presets[*a] - width).abs().total_cmp(&(presets[*b] - width).abs())).unwrap_or(1)
 }
 
 pub(super) fn state(b: &Browser) -> Option<State> {
@@ -59,8 +76,10 @@ pub(super) fn state(b: &Browser) -> Option<State> {
         per_site,
         can_smaller: look.size > r.min_font_size,
         can_larger: look.size < r.max_font_size,
-        can_narrower: look.width > r.min_width,
-        can_wider: look.width < r.max_width,
+        can_less: look.line_height > r.min_line_height + 0.001,
+        can_more: look.line_height < r.max_line_height - 0.001,
+        width_index: nearest_preset(&r.width_presets, look.width),
+        auto_site: b.reader_auto_site(),
     })
 }
 
@@ -69,25 +88,52 @@ fn disc_color(theme: ReaderTheme) -> [f32; 4] {
     let hex = match theme {
         ReaderTheme::Light | ReaderTheme::Auto => 0xFFFFFF,
         ReaderTheme::Sepia => 0xF4ECD8,
+        ReaderTheme::Gray => 0x46464A,
         ReaderTheme::Dark => 0x1E1E1E,
+        ReaderTheme::Black => 0x000000,
     };
     axion_kit::rgba(axion_config::Color::rgb(hex))
 }
 
 pub(super) fn view(ui: &mut Ui<ScreenMsg>, s: &State) {
     content(ui, WIDTH, |ui| {
-        let size = (s.can_smaller, s.can_larger);
+        ui.row("size", |ui| {
+            ui.label(tr("Text size")).shrink(1.0);
+            ui.spacer();
+            ui.button("less")
+                .label("A-")
+                .enabled(s.can_smaller)
+                .tooltip(tr("Smaller"))
+                .on_click(ScreenMsg::Popover(Msg::Reader(Action::SmallerText)));
+            ui.label(&format!("{:.0}", s.look.size)).secondary().shrink(0.0);
+            ui.button("more")
+                .label("A+")
+                .enabled(s.can_larger)
+                .tooltip(tr("Larger"))
+                .on_click(ScreenMsg::Popover(Msg::Reader(Action::LargerText)));
+        })
+        .gap(8.0)
+        .align(Align::Center);
         stepper_row(
             ui,
-            "size",
-            tr("Text size"),
-            s.look.size,
-            size,
-            (Action::SmallerText, Action::LargerText),
+            "spacing",
+            tr("Line spacing"),
+            &format!("{:.1}", s.look.line_height),
+            (s.can_less, s.can_more),
+            (Action::LessSpacing, Action::MoreSpacing),
         );
-        let width = (s.can_narrower, s.can_wider);
-        let actions = (Action::NarrowerColumn, Action::WiderColumn);
-        stepper_row(ui, "width", tr("Column width"), s.look.width, width, actions);
+        ui.row("width", |ui| {
+            ui.label(tr("Column")).shrink(0.0);
+            ui.spacer();
+            let mut i = s.width_index;
+            let labels = [tr("Narrow"), tr("Medium"), tr("Wide")];
+            ui.segmented("width-choice", &mut i, &labels);
+            if i != s.width_index {
+                send(ui, Msg::Reader(Action::Width(i)));
+            }
+        })
+        .gap(8.0)
+        .align(Align::Center);
         separator(ui, "themes-line");
         ui.row("themes", |ui| {
             for (i, (name, theme)) in THEMES.iter().enumerate() {
@@ -95,7 +141,7 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, s: &State) {
             }
         })
         .justify(Justify::SpaceBetween)
-        .padding_x(8.0);
+        .padding_x(4.0);
         separator(ui, "fonts-line");
         ui.column("fonts", |ui| {
             for (i, (name, font)) in FONTS.iter().enumerate() {
@@ -104,6 +150,20 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, s: &State) {
                 }
             }
         });
+        separator(ui, "auto-line");
+        if let Some(auto) = s.auto_site {
+            ui.row("auto", |ui| {
+                ui.label(tr("Show Reader automatically")).shrink(1.0);
+                ui.spacer();
+                let mut on = auto;
+                ui.switch("switch", &mut on).compact();
+                if on != auto {
+                    send(ui, Msg::Reader(Action::AutoSite(on)));
+                }
+            })
+            .gap(8.0)
+            .align(Align::Center);
+        }
         ui.label(if s.per_site { tr("Remembered for this site.") } else { tr("Used on every site.") })
             .text_role(TextRole::Subheadline)
             .secondary();
@@ -119,7 +179,7 @@ fn stepper_row(
     ui: &mut Ui<ScreenMsg>,
     key: &'static str,
     title: &str,
-    value: f32,
+    value: &str,
     (can_less, can_more): (bool, bool),
     (less, more): (Action, Action),
 ) {
@@ -131,7 +191,7 @@ fn stepper_row(
             .enabled(can_less)
             .tooltip(tr("Decrease"))
             .on_click(ScreenMsg::Popover(Msg::Reader(less)));
-        ui.label(&format!("{value:.0}")).secondary().shrink(0.0);
+        ui.label(value).secondary().shrink(0.0);
         ui.button("more")
             .icon(Icon::Plus)
             .enabled(can_more)
@@ -184,5 +244,26 @@ fn theme_disc(ui: &mut Ui<ScreenMsg>, i: u32, name: &str, theme: ReaderTheme, ch
         .response();
     if r.clicked() {
         ui.send(ScreenMsg::Popover(Msg::Reader(Action::Theme(theme))));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_nearest_width_preset_is_marked() {
+        let presets = [560.0, 680.0, 840.0];
+        assert_eq!(nearest_preset(&presets, 500.0), 0);
+        assert_eq!(nearest_preset(&presets, 680.0), 1);
+        assert_eq!(nearest_preset(&presets, 770.0), 2);
+        assert_eq!(nearest_preset(&presets, 1000.0), 2);
+    }
+
+    #[test]
+    fn every_theme_and_font_has_a_choice() {
+        assert_eq!(THEMES.len(), 6);
+        assert!(THEMES.iter().any(|(_, t)| *t == ReaderTheme::Black));
+        assert!(FONTS.iter().any(|(_, f)| *f == ReaderFont::System));
     }
 }

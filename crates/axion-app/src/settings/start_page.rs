@@ -4,13 +4,13 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use axion_config::ClockFormat;
+use axion_config::{BackgroundRotation, ClockFormat, WeatherUnits};
 use axion_i18n::tr_mark;
 use axion_kit::controls::picker::{Hue, Picture, PictureSize};
 use axion_kit::{Icon, Ui};
 use axion_ui::taffy::{Dimension, FlexWrap};
 
-use super::schema::{Ctx, Pane, PaneId, bind, custom, popup, section, slider, switch};
+use super::schema::{Ctx, Pane, PaneId, bind, custom, popup, section, slider, switch, text};
 use super::{ImageSink, Msg, Outcome, SettingsData};
 
 pub fn pane() -> Pane {
@@ -45,6 +45,23 @@ pub fn pane() -> Pane {
                         ],
                     )
                     .when(|c, _| c.home.show_clock),
+                    switch(tr_mark("Notes"), bind!(home.show_notes)).words("note quick notizen"),
+                    switch(tr_mark("Weather"), bind!(home.show_weather))
+                        .words("forecast temperature wetter open-meteo"),
+                    text(tr_mark("City"), bind!(home.weather_city))
+                        .placeholder(tr_mark("Berlin"))
+                        .words("weather location stadt ort")
+                        .when(|c, _| c.home.show_weather),
+                    popup(
+                        tr_mark("Temperature unit"),
+                        bind!(home.weather_units),
+                        vec![
+                            (WeatherUnits::Celsius, tr_mark("Celsius")),
+                            (WeatherUnits::Fahrenheit, tr_mark("Fahrenheit")),
+                        ],
+                    )
+                    .words("weather units grad")
+                    .when(|c, _| c.home.show_weather),
                     switch(tr_mark("Greeting"), bind!(home.show_greeting)).words("hello greeting begrüßung"),
                     switch(tr_mark("Varied greetings"), bind!(home.greeting_variety))
                         .words("greeting variety weekday holiday abwechslung")
@@ -56,6 +73,17 @@ pub fn pane() -> Pane {
                 tr_mark("Background"),
                 vec![
                     custom("home.background", "", backgrounds).words("wallpaper image picture hintergrund"),
+                    popup(
+                        tr_mark("Rotate backgrounds"),
+                        bind!(home.background_rotation),
+                        vec![
+                            (BackgroundRotation::Off, tr_mark("Off")),
+                            (BackgroundRotation::Tab, tr_mark("Every New Tab")),
+                            (BackgroundRotation::Hour, tr_mark("Every Hour")),
+                            (BackgroundRotation::Day, tr_mark("Every Day")),
+                        ],
+                    )
+                    .words("wallpaper cycle change slideshow wechseln hintergrund"),
                     slider(tr_mark("Dim"), bind!(home.background_dim), 0.0..=1.0, 0.05)
                         .value(percent)
                         .words("darken abdunkeln")

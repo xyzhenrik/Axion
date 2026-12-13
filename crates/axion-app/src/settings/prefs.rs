@@ -23,6 +23,13 @@ pub enum PrefsRequest {
         level: Option<ShieldLevel>,
     },
     ForgetZoom(String),
+    /// Reader view opens by itself on this site's articles (or not any more).
+    SetReaderAuto {
+        host: String,
+        on: bool,
+    },
+    /// The site's "always translate from X to Y" is forgotten.
+    ForgetTranslateAuto(String),
     /// Forget everything this site has of its own (choices, Shields level, zoom, remembered
     /// permissions).
     ResetSite(String),

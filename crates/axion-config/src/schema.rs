@@ -482,10 +482,62 @@ pub struct Home {
     pub animated_wallpaper_max_mb: u32,
     /// Frames of an animated wallpaper are scaled down to this longest side (px).
     pub animated_wallpaper_max_edge: u32,
+    /// Cycle through the added backgrounds instead of showing the selected one: `tab` a new
+    /// one for every new start page tab, `hour` / `day` by the clock (the same one in every
+    /// window). `off`: the selected background stays.
+    pub background_rotation: BackgroundRotation,
+    /// A new background fades in over the old one this long (ms); with Reduce Motion it
+    /// changes at once.
+    pub background_fade_ms: u32,
+    /// A quick note on the start page (a glass card).
+    pub show_notes: bool,
+    /// The note is saved this long after the last keystroke (ms).
+    pub notes_autosave_ms: u32,
+    /// The note has at most this many lines.
+    pub notes_max_lines: u32,
+    /// Weather on the start page (needs the network; off by default). The city is looked up by
+    /// name at open-meteo.com when the widget is on; there are no location services.
+    pub show_weather: bool,
+    /// The city to show the weather of, as typed ("Berlin", "Paris, France").
+    pub weather_city: String,
+    pub weather_units: WeatherUnits,
+    /// A forecast is kept this many minutes before it is fetched again.
+    pub weather_cache_minutes: u32,
+    /// How many days the mini forecast shows after today (1 to 7).
+    pub weather_forecast_days: u32,
+    /// Open-Meteo's geocoding and forecast endpoints (free, no key).
+    pub weather_geocoding_url: String,
+    pub weather_forecast_url: String,
+    /// A weather request that takes longer than this many seconds fails.
+    pub weather_timeout_seconds: u32,
+    /// The widgets sit in a column at the right of the page from this window width (CSS px);
+    /// narrower, they stack below the bookmarks.
+    pub widgets_wide_width: f32,
     /// Older setting (one background image, shown or not), replaced by `background`; accepted
     /// so old files load, and read once to migrate the old image.
     #[serde(skip_serializing)]
     show_background_image: Option<bool>,
+}
+
+/// When the start page changes its background by itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BackgroundRotation {
+    #[default]
+    Off,
+    /// A different background for every new tab.
+    Tab,
+    Hour,
+    Day,
+}
+
+/// Units of the weather widget.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WeatherUnits {
+    #[default]
+    Celsius,
+    Fahrenheit,
 }
 
 impl Home {
@@ -530,6 +582,20 @@ impl Default for Home {
             site_icon_fetch_limit: 24,
             animated_wallpaper_max_mb: 128,
             animated_wallpaper_max_edge: 1280,
+            background_rotation: BackgroundRotation::Off,
+            background_fade_ms: 600,
+            show_notes: false,
+            notes_autosave_ms: 500,
+            notes_max_lines: 12,
+            show_weather: false,
+            weather_city: String::new(),
+            weather_units: WeatherUnits::Celsius,
+            weather_cache_minutes: 30,
+            weather_forecast_days: 3,
+            weather_geocoding_url: "https://geocoding-api.open-meteo.com/v1/search".to_owned(),
+            weather_forecast_url: "https://api.open-meteo.com/v1/forecast".to_owned(),
+            weather_timeout_seconds: 10,
+            widgets_wide_width: 1100.0,
             show_background_image: None,
         }
     }
@@ -2988,6 +3054,8 @@ pub enum ReaderFont {
     Sans,
     /// A fixed-width face.
     Mono,
+    /// The system's UI face alone, without the sans fallbacks.
+    System,
 }
 
 /// The colours of Reader view.
@@ -2997,9 +3065,14 @@ pub enum ReaderTheme {
     /// Light or dark with Axion's own theme.
     #[default]
     Auto,
+    /// White paper ("White" in the menu; the key kept its name).
     Light,
     Sepia,
+    /// Mid grey with light text.
+    Gray,
     Dark,
+    /// True black (OLED).
+    Black,
 }
 
 /// Reader view: the article of a page on a clean sheet.
@@ -3033,6 +3106,45 @@ pub struct Reader {
     pub min_width: f32,
     pub max_width: f32,
     pub width_step: f32,
+    /// The Aa menu's three column widths: narrow, medium, wide (CSS pixels).
+    pub width_presets: [f32; 3],
+    /// The Aa menu's line spacing range and step (multiples of the text size).
+    pub min_line_height: f32,
+    pub max_line_height: f32,
+    pub line_height_step: f32,
+    /// Show the estimated reading time ("4 min read") in the article's header.
+    pub show_reading_time: bool,
+    /// Show the thin reading progress line at the top of the article.
+    pub show_progress: bool,
+    /// Reading speed for the estimate (words per minute; CJK text counts characters at
+    /// `reading_cjk_chars_per_minute`).
+    pub reading_words_per_minute: u32,
+    pub reading_cjk_chars_per_minute: u32,
+}
+
+impl Reader {
+    /// Clamps the look's numbers into the ranges the Aa menu offers (a hand-edited file may
+    /// hold anything).
+    pub fn clamp(&mut self) {
+        let finite = |v: f32, d: f32| if v.is_finite() { v } else { d };
+        self.min_font_size = finite(self.min_font_size, 14.0).clamp(8.0, 64.0);
+        self.max_font_size = finite(self.max_font_size, 28.0).clamp(self.min_font_size, 96.0);
+        self.font_size = finite(self.font_size, 20.0).clamp(self.min_font_size, self.max_font_size);
+        self.min_line_height = finite(self.min_line_height, 1.3).clamp(1.0, 3.0);
+        self.max_line_height = finite(self.max_line_height, 2.0).clamp(self.min_line_height, 4.0);
+        self.line_height = finite(self.line_height, 1.6).clamp(self.min_line_height, self.max_line_height);
+        self.min_width = finite(self.min_width, 480.0).clamp(240.0, 2000.0);
+        self.max_width = finite(self.max_width, 1000.0).clamp(self.min_width, 4000.0);
+        self.width = finite(self.width, 680.0).clamp(self.min_width, self.max_width);
+        for w in &mut self.width_presets {
+            *w = finite(*w, 680.0).clamp(self.min_width, self.max_width);
+        }
+        self.font_step = finite(self.font_step, 2.0).max(0.5);
+        self.line_height_step = finite(self.line_height_step, 0.1).max(0.01);
+        self.width_step = finite(self.width_step, 80.0).max(1.0);
+        self.reading_words_per_minute = self.reading_words_per_minute.clamp(60, 1000);
+        self.reading_cjk_chars_per_minute = self.reading_cjk_chars_per_minute.clamp(60, 2000);
+    }
 }
 
 impl Default for Reader {
@@ -3048,11 +3160,19 @@ impl Default for Reader {
             min_chars: 600,
             detect_delay_ms: 700,
             min_font_size: 14.0,
-            max_font_size: 36.0,
+            max_font_size: 28.0,
             font_step: 2.0,
             min_width: 480.0,
             max_width: 1000.0,
             width_step: 80.0,
+            width_presets: [560.0, 680.0, 840.0],
+            min_line_height: 1.3,
+            max_line_height: 2.0,
+            line_height_step: 0.1,
+            show_reading_time: true,
+            show_progress: true,
+            reading_words_per_minute: 230,
+            reading_cjk_chars_per_minute: 480,
         }
     }
 }
@@ -3224,6 +3344,45 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+    use super::{Reader, ReaderFont, ReaderTheme};
+
+    #[test]
+    fn reader_defaults_sit_inside_their_ranges() {
+        let mut r = Reader::default();
+        let before = r.clone();
+        r.clamp();
+        assert_eq!(r, before);
+        // Eight text sizes from the smallest to the largest.
+        let steps = ((r.max_font_size - r.min_font_size) / r.font_step).round() as u32 + 1;
+        assert_eq!(steps, 8);
+        assert_eq!(r.width_presets[1], r.width);
+    }
+
+    #[test]
+    fn reader_clamping_repairs_hand_edited_values() {
+        let mut r: Reader = toml::from_str(
+            "font_size = 500.0\nline_height = 0.2\nwidth = 5.0\nwidth_presets = [1.0, 99999.0, 700.0]\nreading_words_per_minute = 0\nmin_font_size = 30.0\nmax_font_size = 10.0\n",
+        )
+        .unwrap();
+        r.clamp();
+        assert!(r.min_font_size <= r.font_size && r.font_size <= r.max_font_size);
+        assert_eq!(r.line_height, r.min_line_height);
+        assert_eq!(r.width, r.min_width);
+        assert_eq!(r.width_presets, [r.min_width, r.max_width, 700.0]);
+        assert_eq!(r.reading_words_per_minute, 60);
+        let mut r = Reader { font_size: f32::NAN, ..Reader::default() };
+        r.clamp();
+        assert_eq!(r.font_size, 20.0);
+    }
+
+    #[test]
+    fn new_reader_choices_read_from_toml() {
+        let r: Reader = toml::from_str("font = \"system\"\ntheme = \"black\"\n").unwrap();
+        assert_eq!((r.font, r.theme), (ReaderFont::System, ReaderTheme::Black));
+        let r: Reader = toml::from_str("theme = \"gray\"\n").unwrap();
+        assert_eq!(r.theme, ReaderTheme::Gray);
+    }
+
     #[test]
     fn external_links_setting_reads_from_toml() {
         let c: super::Config = toml::from_str("[links]\nexternal_in_new_window = \"always\"\n").unwrap();

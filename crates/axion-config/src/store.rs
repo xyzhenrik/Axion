@@ -44,6 +44,7 @@ pub fn load_config(paths: &ConfigPaths) -> Result<Config, ConfigError> {
     // Round-trip through text so errors (wrong types, unknown keys) carry the file's name.
     let mut config: Config = toml::from_str(&toml::to_string(&merged)?).map_err(parse_err)?;
     config.general.upgrade_homepage();
+    config.reader.clamp();
     config.appearance.migrate_legacy(has_weight_keys);
     config.network = config.network.without_session_state();
     Ok(config)

@@ -101,6 +101,8 @@ pub(super) struct StartUi {
     /// Capture aids: the time shown, and the thumbnail the pointer rests on.
     time_override: Option<TimeOverride>,
     hover_aid: Option<usize>,
+    /// The note, the weather and the background rotation's bookkeeping.
+    pub(super) widgets: super::start_widgets::Widgets,
 }
 
 /// Tile icons being fetched on a thread.
@@ -144,7 +146,13 @@ impl StartUi {
             swipe_locked_until: None,
             time_override: None,
             hover_aid: None,
+            widgets: Default::default(),
         }
+    }
+
+    /// How long a new wallpaper fades in over the old one (ms; 0: at once).
+    pub fn wallpaper_fade(&mut self, ms: u32) {
+        self.wallpaper.set_fade(ms);
     }
 }
 
@@ -220,6 +228,7 @@ impl Browser {
             }
             self.start_ui.first_visit = self.note_start_visit();
             self.start_ui.time = None;
+            self.start_ui.widgets.reopen();
         } else if !visible && self.start_ui.open {
             self.finish_handoff();
         }
@@ -230,6 +239,7 @@ impl Browser {
             self.update_start_model(view);
         }
         self.update_start_clock();
+        self.update_start_widgets(home_view);
         self.update_wallpaper(dt);
         self.sync_start_images();
         self.start_hover_aid();
@@ -610,6 +620,10 @@ impl Browser {
         });
         self.start_ui.wallpaper.set_playing(play);
         self.start_ui.wallpaper.advance(Duration::from_secs_f32(dt.clamp(0.0, 0.25)));
+        // A new picture fades in over the old one: frames until it is there.
+        if self.start_ui.wallpaper.step_fade(dt.clamp(0.0, 0.25) * 1000.0) {
+            self.request_redraw();
+        }
     }
 
     /// The colour under the start page: the chrome's ground, or the dark one in private tabs.
@@ -633,6 +647,12 @@ impl Browser {
             (view.clone(), size, dim)
         });
         Some((self.start_ground(), picture))
+    }
+
+    /// The picture fading out under the wallpaper and the new one's opacity, while a new
+    /// background fades in.
+    pub(super) fn start_wallpaper_crossfade(&self) -> Option<(wgpu::TextureView, (u32, u32), f32)> {
+        self.start_ui.wallpaper.crossfade().map(|(view, size, alpha)| (view.clone(), size, alpha))
     }
 
     /// The wallpaper as the overview's card for a start tab (the web view behind it is hidden).
@@ -663,6 +683,8 @@ impl Browser {
             engine_icon: s.engine_icon,
             thumbs: self.start_thumbs(),
             ground: self.ui.theme().color(Paint::Ground),
+            note: s.widgets.note.clone(),
+            weather: s.widgets.weather_view.clone(),
         }
     }
 
@@ -673,6 +695,7 @@ impl Browser {
         }
         self.start_ui.query.clone_from(&s.query);
         self.start_ui.panel = s.panel;
+        self.start_ui.widgets.edited(&s.note);
         if let (Some(mine), Some(theirs)) = (&mut self.start_ui.editor, &s.editor) {
             mine.name.clone_from(&theirs.name);
             mine.url.clone_from(&theirs.url);
@@ -838,6 +861,11 @@ impl Browser {
                 }
             }
             StartMsg::EditorCancel => self.start_ui.editor = None,
+            StartMsg::NoteEnter(i) => {
+                let max = self.config.home.notes_max_lines.max(1) as usize;
+                self.start_ui.widgets.note_enter(i, max);
+            }
+            StartMsg::NoteClear => self.start_ui.widgets.note_clear(),
         }
     }
 
@@ -1085,6 +1113,29 @@ impl Browser {
                 self.bookmarks_changed = true;
                 self.start_ui.stale = true;
             }
+            // Capture aid: both widgets on, a note in the store and a forecast of Berlin.
+            "start-widgets" if std::env::var_os("AXION_PROFILE_DIR").is_some() => {
+                use crate::home::weather::{Day, Forecast, Kind};
+                self.config.home.show_notes = true;
+                self.config.home.show_weather = true;
+                self.config.home.weather_city = "Berlin".into();
+                if let Some(store) = &self.store {
+                    let body = "Call the dentist\nBuy oat milk\nBook the train to Hamburg";
+                    let _ = store.set_note(1, "This week", body, unix_now());
+                }
+                let day = |date: &str, kind, min, max| Day { date: date.into(), min, max, kind };
+                self.start_ui.widgets.seed(Forecast {
+                    place: "Berlin, Germany".into(),
+                    now: 4.2,
+                    kind: Kind::PartlyCloudy,
+                    days: vec![
+                        day("2026-12-14", Kind::Rain, 1.0, 5.0),
+                        day("2026-12-15", Kind::Snow, -2.0, 1.0),
+                        day("2026-12-16", Kind::Clear, -3.0, 4.0),
+                    ],
+                });
+                self.start_ui.stale = true;
+            }
             "start-pin-first" => self.start_message(StartMsg::Pin(0)),
             // `start-do:KIND:N` runs a page action as a click on it would (hover buttons and
             // popover controls have no real click aid): pin, edit, remove, dot, tile, bedit, bremove (the bookmark tiles').
@@ -1112,6 +1163,8 @@ impl Browser {
                             2 => HomeWidget::Search,
                             3 => HomeWidget::TopSites,
                             5 => HomeWidget::Bookmarks,
+                            6 => HomeWidget::Notes,
+                            7 => HomeWidget::Weather,
                             _ => HomeWidget::Stats,
                         };
                         StartMsg::Widget(widget, on)

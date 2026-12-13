@@ -116,6 +116,21 @@ pub struct StartModel {
     pub bookmarks: BookmarksModel,
     pub stats: StatsModel,
     pub background: BackgroundModel,
+    /// The Notes card is shown (never on private pages).
+    pub notes_show: bool,
+    pub notes_max_lines: u32,
+    pub weather: WeatherModel,
+    /// From this page width (CSS px) the widgets stand at the right.
+    pub wide_width: f32,
+}
+
+/// The Weather widget's settings, as the page sees them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeatherModel {
+    /// The widget is on (never on private pages: they request nothing).
+    pub show: bool,
+    pub city: String,
+    pub units: axion_config::WeatherUnits,
 }
 
 /// The library's view for [`StartModel::build`].
@@ -223,6 +238,14 @@ impl StartModel {
                 blocked: if private { 0 } else { blocked },
                 bytes: if private { 0 } else { blocked.saturating_mul(BYTES_PER_BLOCKED_REQUEST) },
                 seconds: if private { 0.0 } else { blocked as f64 * SECONDS_PER_BLOCKED_REQUEST },
+            },
+            notes_show: home.show_notes && !private,
+            notes_max_lines: home.notes_max_lines.max(1),
+            wide_width: home.widgets_wide_width,
+            weather: WeatherModel {
+                show: home.show_weather && !private,
+                city: home.weather_city.trim().to_owned(),
+                units: home.weather_units,
             },
             background: BackgroundModel {
                 selected,
