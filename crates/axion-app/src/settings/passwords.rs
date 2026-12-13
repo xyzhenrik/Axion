@@ -39,6 +39,23 @@ pub fn pane() -> Pane {
                         .words("autofill ausfüllen automatisch"),
                 ],
             ),
+            section(
+                "passkeys",
+                tr_mark("Passkeys"),
+                vec![
+                    switch(tr_mark("Use passkeys"), bind!(passkeys.enabled))
+                        .words("passkey webauthn fido anmelden sign in"),
+                    switch(tr_mark("Ask for the account password every time"), bind!(passkeys.require_unlock))
+                        .words("passkey verification bestätigen"),
+                    switch(tr_mark("Offer passkeys in sign-in fields"), bind!(passkeys.offer_in_fields))
+                        .words("passkey autofill conditional"),
+                    switch(tr_mark("Save passkeys from private windows"), bind!(passkeys.save_in_private))
+                        .words("passkey privat private"),
+                ],
+            )
+            .note(tr_mark(
+                "Passkeys are saved in Passwords on this device and are not exported. Security keys are not supported yet.",
+            )),
         ],
     )
 }

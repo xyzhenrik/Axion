@@ -4,6 +4,17 @@
 
 ### Added
 
+- Passkeys: sites can create a passkey and sign in with it (`navigator.credentials` with
+  `publicKey`), which before hung forever (CEF has no WebAuthn UI). Axion is the platform
+  authenticator: a prompt under the address field asks first, with the account password as user
+  verification; the passkey (`none` attestation, ES256) is kept encrypted in the vault, listed
+  under Passwords › Passkeys (search, delete; never exported) and loaded into Chromium's virtual
+  authenticator only for the one sign-in the user confirmed. Sign-in fields marked
+  `autocomplete="… webauthn"` offer the site's passkeys (conditional UI). Private windows ask
+  before saving one. Settings › Passwords › Passkeys (`[passkeys]`). Hardware security keys
+  (USB/NFC) still do not work: such requests now end with NotAllowedError at their timeout
+  instead of blocking the page.
+
 - Touchpad gestures: a two-finger (or three-finger) sideways swipe goes back and forward with the
   page sliding along, an arrow and a spring back or out; pinch zooms the page (Wayland), Ctrl and
   the wheel zoom in steps. Settings › Keyboard › Trackpad, `[input]` and `[input.gestures]`.

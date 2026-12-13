@@ -98,6 +98,8 @@ pub enum Category {
     Notes,
     Addresses,
     Security,
+    /// The vault's passkeys (`crate::passkeys_panel`), not items.
+    Passkeys,
 }
 
 impl Category {
@@ -108,6 +110,7 @@ impl Category {
             Category::Notes => tr("Notes"),
             Category::Addresses => tr("Addresses"),
             Category::Security => tr("Security"),
+            Category::Passkeys => tr("Passkeys"),
         }
     }
 
@@ -118,6 +121,7 @@ impl Category {
             Category::Notes => "notes",
             Category::Addresses => "addresses",
             Category::Security => "security",
+            Category::Passkeys => "passkeys",
         }
     }
 
@@ -128,6 +132,7 @@ impl Category {
             Category::Notes => Icon::Note,
             Category::Addresses => Icon::Home,
             Category::Security => Icon::Warning,
+            Category::Passkeys => Icon::Person,
         }
     }
 
@@ -138,6 +143,7 @@ impl Category {
             Category::Notes => Hue::Yellow,
             Category::Addresses => Hue::Purple,
             Category::Security => Hue::Red,
+            Category::Passkeys => Hue::Indigo,
         }
     }
 
@@ -148,6 +154,7 @@ impl Category {
             Category::Notes => item.data.kind() == Kind::Note,
             Category::Addresses => item.data.kind() == Kind::Address,
             Category::Security => issues.contains_key(&item.id),
+            Category::Passkeys => false,
         }
     }
 }
@@ -156,7 +163,7 @@ impl Category {
 const TILES: [[Option<Category>; 2]; 3] = [
     [Some(Category::All), Some(Category::Cards)],
     [Some(Category::Notes), Some(Category::Addresses)],
-    [Some(Category::Security), None],
+    [Some(Category::Security), Some(Category::Passkeys)],
 ];
 
 /// How the list is ordered.
@@ -634,6 +641,10 @@ impl PasswordsPanel {
             "delete" => Some(Msg::AskDelete),
             "security" => Some(Msg::Category(Category::Security)),
             "cards" => Some(Msg::Category(Category::Cards)),
+            "passkeys" => Some(Msg::Category(Category::Passkeys)),
+            "passkey" => {
+                passwords.vault().and_then(|v| v.passkeys().first()).map(|p| Msg::Select(p.id.clone()))
+            }
             "sidebar" => Some(Msg::ToggleSidebar),
             "lock" => Some(Msg::Lock),
             search if search.starts_with("search:") => {
@@ -690,7 +701,14 @@ fn handle(
         Msg::AskDelete => s.confirm_delete = true,
         Msg::Delete => {
             let id = s.draft.as_ref().and_then(|d| d.id.clone()).or_else(|| s.selected.clone());
-            if let (Some(id), Some(vault)) = (id, passwords.vault_mut()) {
+            if let (Some(id), Some(vault)) = (id.clone(), passwords.vault_mut())
+                && vault.passkey(&id).is_some()
+            {
+                match vault.delete_passkey(&id) {
+                    Ok(()) => tracing::info!("passkey deleted from passwords"),
+                    Err(e) => tracing::error!("deleting a passkey failed: {e}"),
+                }
+            } else if let (Some(id), Some(vault)) = (id, passwords.vault_mut()) {
                 match vault.delete(&id) {
                     Ok(()) => tracing::info!("item deleted from passwords"),
                     Err(e) => tracing::error!("deleting from passwords failed: {e}"),
@@ -924,6 +942,9 @@ impl<'a> Model<'a> {
     }
 
     fn count(&self, category: Category) -> usize {
+        if category == Category::Passkeys {
+            return crate::passkeys_panel::count(self.vault);
+        }
         self.items().iter().filter(|i| category.holds(i, &self.issues)).count()
     }
 
@@ -1078,6 +1099,9 @@ fn sidebar(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>) {
 fn list(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>) {
     let t = ui.theme().theme.controls.passwords.clone();
     let items = model.list(s);
+    let passkeys =
+        (s.category == Category::Passkeys).then(|| crate::passkeys_panel::list(model.vault, &s.query));
+    let shown = passkeys.as_ref().map_or(items.len(), Vec::len);
     ui.column("list", |ui| {
         ui.row("header", |ui| {
             if s.sidebar_hidden || s.narrow {
@@ -1090,9 +1114,7 @@ fn list(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>) {
             }
             ui.column("titles", |ui| {
                 ui.label(s.category.title()).text_role(TextRole::Title3).emphasized();
-                ui.label(&tr_n("{n} Item", "{n} Items", items.len()))
-                    .text_role(TextRole::Subheadline)
-                    .secondary();
+                ui.label(&tr_n("{n} Item", "{n} Items", shown)).text_role(TextRole::Subheadline).secondary();
             })
             .grow(1.0);
             let sort = ui.button("sort").icon(Icon::Sort).borderless().tooltip(tr("Sort By")).response();
@@ -1117,11 +1139,17 @@ fn list(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>) {
         .padding_x(t.header_padding)
         .gap(t.row_gap);
         ui.scroll_view("items", |ui| {
+            if let Some(passkeys) = passkeys.as_ref().filter(|p| !p.is_empty()) {
+                crate::passkeys_panel::rows(ui, passkeys, s.selected.as_deref(), &t);
+                return;
+            }
             if items.is_empty() {
                 let text = if !s.query.trim().is_empty() {
                     tr("No Results")
                 } else if s.category == Category::Security {
                     tr("No Issues Found")
+                } else if s.category == Category::Passkeys {
+                    tr("Passkeys you create on websites appear here.")
                 } else {
                     tr("Nothing saved yet.")
                 };
@@ -1278,7 +1306,11 @@ fn detail(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>, config: &mut Confi
         .gap(t.row_gap);
         ui.scroll_view("content", |ui| {
             ui.column("centre", |ui| {
-                if s.draft.is_some() {
+                let passkey =
+                    s.selected.as_deref().and_then(|id| crate::passkeys_panel::get(model.vault, id));
+                if let Some(passkey) = passkey.filter(|_| s.category == Category::Passkeys) {
+                    crate::passkeys_panel::detail(ui, passkey, &t);
+                } else if s.draft.is_some() {
                     editor(ui, s, model, config, &t);
                 } else if let Some(item) = item {
                     view_item(ui, s, model, item, &t);
@@ -1542,8 +1574,10 @@ fn alerts(ui: &mut Ui<Msg>, s: &mut State, model: &Model<'_>) {
         .as_ref()
         .and_then(|d| d.id.clone())
         .or_else(|| s.selected.clone())
-        .and_then(|id| model.get(&id))
-        .map(|i| i.data.title())
+        .and_then(|id| {
+            let passkey = crate::passkeys_panel::get(model.vault, &id).map(|p| p.data.rp_id.clone());
+            passkey.or_else(|| model.get(&id).map(|i| i.data.title()))
+        })
         .unwrap_or_default();
     ui.alert("delete", &mut s.confirm_delete, |a| {
         a.icon(Icon::Trash);

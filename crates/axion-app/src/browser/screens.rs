@@ -77,6 +77,7 @@ pub(crate) mod now_playing;
 pub(crate) mod onboarding;
 pub(crate) mod overview;
 pub(crate) mod palette;
+pub(crate) mod passkey_prompt;
 pub(crate) mod passwords;
 pub(crate) mod passwords_prompt;
 pub(crate) mod permission;
@@ -137,6 +138,7 @@ pub(crate) enum Msg {
     Dialog(dialogs::Msg),
     Permission(permission::Msg),
     PasswordsPrompt(passwords_prompt::Msg),
+    PasskeyPrompt(passkey_prompt::Msg),
     Player(player::Msg),
     NowPlaying(now_playing::Msg),
     Playlist(playlist_page::Msg),
@@ -183,6 +185,7 @@ pub(crate) struct View {
     pub print: print::State,
     pub permission: permission::State,
     pub passwords_prompt: passwords_prompt::State,
+    pub passkey_prompt: passkey_prompt::State,
     pub dialog: dialogs::State,
     pub player: player::State,
     pub now_playing: now_playing::State,
@@ -222,6 +225,7 @@ impl View {
             print: print::state(b),
             permission: permission::state(b),
             passwords_prompt: passwords_prompt::state(b),
+            passkey_prompt: passkey_prompt::state(b),
             dialog: dialogs::state(b),
             player: player::state(b),
             now_playing: now_playing::state(b),
@@ -273,6 +277,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View, modals: Option<Modals<'_>>) {
     // Like the popovers, it waits under the modal panels.
     if !view.settings.open && !view.passwords.open && !view.onboarding.open {
         passwords_prompt::view(ui, &mut view.passwords_prompt, &view.window);
+        passkey_prompt::view(ui, &mut view.passkey_prompt, &view.window);
     }
     print::view(ui, &view.print, &view.window);
     lock::view(ui, &mut view.lock, &view.window);
@@ -464,6 +469,7 @@ impl Browser {
             self.dialog_after_kit(&view.dialog);
             self.lock_after_kit(&view.lock);
             self.passwords_prompt_after_kit(&view.passwords_prompt);
+            self.passkey_prompt_after_kit(&view.passkey_prompt);
             self.history_after_kit(&view.history);
             self.playlist_page_after_kit(&view.playlist);
             self.group_after_kit(&view.group);
@@ -523,6 +529,7 @@ impl Browser {
             Msg::Print(m) => self.print_message(m),
             Msg::Permission(m) => self.permission_message(m),
             Msg::PasswordsPrompt(m) => self.passwords_prompt_message(m),
+            Msg::PasskeyPrompt(m) => self.passkey_prompt_message(m),
             Msg::Dialog(m) => self.dialog_message(m),
             Msg::Player(m) => self.player_message(m),
             Msg::NowPlaying(m) => self.now_playing_message(m),
@@ -1034,6 +1041,7 @@ mod tests {
                 print: print::State::default(),
                 permission: permission::State::default(),
                 passwords_prompt: passwords_prompt::State::default(),
+                passkey_prompt: passkey_prompt::State::default(),
                 dialog: dialogs::State::default(),
                 player: self.player.clone(),
                 now_playing: self.now_playing.clone(),

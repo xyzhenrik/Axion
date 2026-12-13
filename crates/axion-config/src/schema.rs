@@ -34,6 +34,7 @@ pub struct Config {
     pub downloads: Downloads,
     pub data: Data,
     pub passwords: Passwords,
+    pub passkeys: crate::Passkeys,
     pub accounts: Accounts,
     pub import: Import,
     pub sync: SyncSettings,

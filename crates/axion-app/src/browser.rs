@@ -104,6 +104,7 @@ mod onboarding;
 mod page_context;
 mod page_fullscreen;
 mod page_ime;
+mod passkeys;
 mod permissions;
 mod playlist;
 mod reading;
@@ -546,6 +547,8 @@ pub struct Browser {
     session_dumped: Option<SessionSnapshot>,
     settings: SettingsPanel,
     passwords: Passwords,
+    /// Passkeys: WebAuthn ceremonies of the tabs (their credentials live in `passwords`).
+    passkeys: crate::passkeys::Passkeys,
     /// The Passwords panel (in the window's kit; the vault is `passwords`).
     passwords_panel: PasswordsPanel,
     /// History and Downloads as sheets (`general.list_sheets`).
@@ -1372,6 +1375,7 @@ impl Browser {
             session_dumped: None,
             settings,
             passwords,
+            passkeys: crate::passkeys::Passkeys::new(crate::passkeys::bridge_key().to_owned()),
             passwords_panel: PasswordsPanel::new(),
             history_sheet,
             list_worker,
@@ -1790,6 +1794,7 @@ impl Browser {
         }
         let previous = self.tabs.active().map(|t| t.view);
         let Some(tab) = self.tabs.remove(index) else { return };
+        self.passkeys.view_gone(tab.view);
         self.engine.close_view(tab.view);
         self.tabs_changed = true;
         if self.tabs.is_empty() && self.private_mode && self.private_window {
@@ -2703,6 +2708,10 @@ impl Browser {
         }
         if message.starts_with(axion_extensions::PAGE_MARKER) {
             self.web_store_message(view, message);
+            return;
+        }
+        if crate::passkeys::request::is_message(message) {
+            self.passkeys_message(view, message);
             return;
         }
         if axion_vault::autofill::is_message(message) {
@@ -5199,6 +5208,10 @@ impl Browser {
                 {
                     tracing::trace!(?view, "engine: swipe verdict");
                 }
+                // May hold passkey private keys: never logged.
+                EngineEvent::DevToolsResult { view, id, ok, .. } => {
+                    tracing::trace!(?view, id, ok, "engine: DevTools result");
+                }
                 event => tracing::debug!(?event, "engine"),
             }
             if self.ext_popup_event(&event) {
@@ -5206,6 +5219,7 @@ impl Browser {
             }
             match event {
                 EngineEvent::AddressChanged { view, url } => {
+                    self.passkeys.navigated(view, &url);
                     // The fill offer was for the page that was there (a save offer stays).
                     self.passwords.hide_prompt(Some(view), true);
                     self.passwords.navigated(view, &url);
@@ -5407,6 +5421,9 @@ impl Browser {
                 EngineEvent::PdfSaved { path, ok, .. } => self.pdf_saved(&path, ok),
                 EngineEvent::ScreenshotReady { view, id, png } => self.screenshot_ready(view, id, &png),
                 EngineEvent::ScreenshotFailed { view, id } => self.screenshot_failed(view, id),
+                EngineEvent::DevToolsResult { view, id, ok, result } => {
+                    self.passkeys_devtools_result(view, id, ok, result);
+                }
                 EngineEvent::FaviconFailed { view, url } if self.playlist_thumbnail_failed(view, &url) => {}
                 EngineEvent::FaviconReady { view, url, width, height, rgba }
                     if self.playlist_thumbnail_ready(view, &url, (width, height), &rgba) => {}
@@ -5528,6 +5545,7 @@ impl Browser {
             stats.events_worst = stats.events_worst.max(took);
         }
         self.passwords.tick(&mut self.clipboard);
+        self.passkeys_tick();
         self.reload_config_if_changed();
         self.track_window_state(false);
         self.apply_lifecycle();
@@ -9891,6 +9909,10 @@ fn letterbox(tex: Vec2, aspect: f32) -> Rect {
 /// over "Add to Chrome" on the store's own pages.
 fn page_script(config: &Config, installed_extensions: &[String]) -> String {
     let bridge = axion_media::bridge_script(&bridge_secret(), &media_replace(config));
+    let bridge = format!(
+        "{bridge}\n{}",
+        crate::passkeys::page_script(crate::passkeys::bridge_key(), &config.passkeys)
+    );
     // The page's say on sideways swipes: only worth watching while swipes may navigate.
     let swipe = if config.input.swipe_navigation {
         crate::gestures::page_script(config.input.swipe_verdict_timeout_ms / 2)

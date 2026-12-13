@@ -9,6 +9,7 @@
 mod color;
 mod flags;
 mod keymap;
+mod passkeys;
 mod preferences;
 mod schema;
 mod security;
@@ -26,6 +27,7 @@ pub use keymap::{
     Action, CaptureInput, Captured, Chord, Key, Keymap, KeymapConflict, Modifiers, REMOVED_ACTIONS,
     RESERVED_CHORDS, Refusal, capture, check_binding, default_chord,
 };
+pub use passkeys::Passkeys;
 pub use preferences::*;
 pub use schema::*;
 pub use security::{HttpsMode, Security};

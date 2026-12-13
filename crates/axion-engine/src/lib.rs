@@ -454,6 +454,14 @@ pub enum EngineEvent {
         view: ViewId,
         id: u32,
     },
+    /// The answer to [`Engine::devtools_call`] `id`: `result` is the command's JSON result
+    /// (`ok`), or the error object. It can hold secrets (WebAuthn private keys): never log it.
+    DevToolsResult {
+        view: ViewId,
+        id: u32,
+        ok: bool,
+        result: String,
+    },
     /// Chromium asks the user something (a JavaScript dialog, a login, a certificate error, a
     /// file chooser ...): answer with [`Engine::answer_dialog`]. The page waits until then.
     Dialog {
@@ -639,6 +647,13 @@ pub trait Engine {
     /// Takes a screenshot of what the view shows now (at the view's resolution); answers with
     /// [`EngineEvent::ScreenshotReady`] or [`EngineEvent::ScreenshotFailed`] carrying `id`.
     fn capture_screenshot(&mut self, view: ViewId, id: u32);
+    /// Sends a DevTools protocol command to the view's page (`params`: a JSON object, `""` for
+    /// none). Returns the command's id (0: not sent); the answer arrives as
+    /// [`EngineEvent::DevToolsResult`] with that id.
+    fn devtools_call(&mut self, view: ViewId, method: &str, params: &str) -> u32 {
+        let _ = (view, method, params);
+        0
+    }
 
     /// Runs an editing command of the page's context menu in the view's focused frame.
     fn context_command(&mut self, view: ViewId, command: ContextCommand);

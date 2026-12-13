@@ -6,6 +6,7 @@
 
 mod client;
 mod cookies;
+mod devtools_call;
 mod dialogs;
 mod dmabuf;
 mod download;
@@ -854,6 +855,7 @@ impl Engine for CefEngine {
     }
 
     fn close_view(&mut self, view: ViewId) {
+        devtools_call::forget(view);
         // The tools go with their page.
         self.close_devtools(view);
         self.close_browser_of(view);
@@ -1385,6 +1387,12 @@ impl Engine for CefEngine {
         snapshot::capture(host, state.ctx.clone(), state.browser_id, id);
     }
 
+    fn devtools_call(&mut self, view: ViewId, method: &str, params: &str) -> u32 {
+        let Some(state) = self.views.get(&view).filter(|v| !v.closing) else { return 0 };
+        let Some(host) = state.browser.as_ref().and_then(|b| b.host()) else { return 0 };
+        devtools_call::call(&host, &state.ctx, state.browser_id, method, params)
+    }
+
     fn context_command(&mut self, view: ViewId, command: crate::ContextCommand) {
         use crate::ContextCommand as C;
         let Some(frame) = self.browser(view).and_then(|b| b.focused_frame().or_else(|| b.main_frame()))
@@ -1623,6 +1631,7 @@ impl Engine for CefEngine {
                 | EngineEvent::PdfSaved { view, .. }
                 | EngineEvent::ScreenshotReady { view, .. }
                 | EngineEvent::ScreenshotFailed { view, .. }
+                | EngineEvent::DevToolsResult { view, .. }
                 | EngineEvent::CursorChanged { view, .. }
                 | EngineEvent::TextInputChanged { view, .. }
                 | EngineEvent::ImeBoundsChanged { view, .. }
