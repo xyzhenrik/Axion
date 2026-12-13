@@ -325,14 +325,33 @@ pub(crate) fn area(
     }
 }
 
+/// The fade of the buttons that swap places with the sidebar's slide (the sidebar header's
+/// New Tab Group and toggle, and the toolbar's toggle capsule): `target` 1 shows them, 0 hides
+/// them. A quick spring (`motion.sidebar_chrome`), a linear cross-fade under Reduce Motion.
+pub(crate) fn sidebar_chrome_fade(ui: &mut Ui<Msg>, key: &'static str, target: f32) -> f32 {
+    let fade = if ui.theme().motion.moves() {
+        ui.animated(key, target, axion_kit::MotionToken::SidebarChrome)
+    } else {
+        let crossfade = ui.theme().motion.reduce.crossfade;
+        ui.animated_exact(key, target, axion_kit::Motion::linear(crossfade))
+    };
+    fade.clamp(0.0, 1.0)
+}
+
 /// The window's close, minimize and zoom buttons (custom decorations), in the row being built.
-pub(crate) fn window_buttons(ui: &mut Ui<Msg>, window: &WindowView) {
-    ui.window_buttons("lights")
+pub(crate) fn window_buttons(ui: &mut Ui<Msg>, window: &WindowView, pinned: bool) {
+    let buttons = ui
+        .window_buttons("lights")
         .colors(window.button_colors)
         .fullscreen(window.fullscreen)
         .on_close(Msg::Run(Action::CloseWindow))
         .on_minimize(Msg::Run(Action::MinimizeWindow))
         .on_zoom(Msg::Run(Action::ToggleMaximize));
+    // Pinned: at the window's corner, outside the row they are built in (see `pinned`).
+    // On the chrome's glass level, above the glass of the buttons that slide under them.
+    if pinned {
+        buttons.pinned().layer(axion_kit::Level::CHROME);
+    }
 }
 
 /// The kit image id of a site's icon (one per site, as `Favicons` keeps them).

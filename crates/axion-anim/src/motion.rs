@@ -85,6 +85,10 @@ tokens! {
     Overview = "overview", Motion::spring(0.30, 0.03);
     /// Generic layout changes.
     Layout = "layout", Motion::spring(0.5, 0.0);
+    /// The sidebar sliding in and out (docked or floating).
+    Sidebar = "sidebar", Motion::spring(0.5, 0.0);
+    /// The toolbar's sidebar-closed items fading with the sidebar's slide.
+    SidebarChrome = "sidebar_chrome", Motion::spring(0.22, 0.0);
     /// Items making room for a dragged one and settling after the drop (tabs).
     Reorder = "reorder", Motion::spring(0.28, 0.0);
     TooltipFade = "tooltip_fade", Motion::linear(0.12);

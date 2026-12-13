@@ -156,8 +156,6 @@ pub(crate) struct State {
     /// Heading in (true) or out: the spring's target.
     pub open: bool,
     pub lights: bool,
-    /// Room before the window buttons (see `toolbar::State::lights_lead`).
-    pub lights_lead: f32,
     /// A private window: only its private tabs, no groups.
     pub private_window: bool,
     /// The groups' rows (and the tabs outside every group first).
@@ -324,17 +322,17 @@ impl State {
     pub(crate) fn new(chrome: &Chrome, ui: &axion_ui::Ui, config: &Config) -> Self {
         let header = chrome.kit_slot(ui, KitSlot::SidebarHeader);
         let layout = &config.layout;
-        let first_left = layout.traffic_light_center_x - layout.traffic_light_size / 2.0;
         Self {
             header,
             body: chrome.kit_slot(ui, KitSlot::SidebarBody),
             account_slot: chrome.kit_slot(ui, KitSlot::SidebarAccount),
             open: chrome.sidebar_shown(),
             lights: chrome.kit_bar().sidebar_lights,
-            lights_lead: header.map_or(0.0, |h| (first_left - h.origin.x).max(0.0)),
             // A floating sidebar lies over the page: over the kit's own pages (the playlist, the
             // start page) it needs a backing of its own, above their content.
-            card: (chrome.kit_bar().sidebar_floating && chrome.sidebar_shown())
+            card: chrome
+                .kit_bar()
+                .sidebar_floating
                 .then(|| (ui.frame(chrome.sidebar_node()), layout.sidebar_corner_radius)),
             ..Self::default()
         }
@@ -350,7 +348,7 @@ pub(crate) fn image_id(view: &wgpu::TextureView) -> u64 {
 
 pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
     // The spring the sidebar slides with (read back by `reveal`).
-    ui.animated(REVEAL, if s.open { 1.0 } else { 0.0 }, MotionToken::Layout);
+    ui.animated(REVEAL, if s.open { 1.0 } else { 0.0 }, MotionToken::Sidebar);
     // Floating: the card and everything on it draw above the page's kit content (whose glass
     // lies at the chrome level).
     let floating = s.card.is_some();
@@ -400,29 +398,45 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
 }
 
 fn header_row(ui: &mut Ui<ScreenMsg>, s: &State, header: Frame, window: &WindowView, floating: bool) {
+    // The buttons fade out as the sidebar slides away (the toolbar's toggle fades in) instead of
+    // sliding over the window buttons.
+    let mut fade = super::sidebar_chrome_fade(ui, "header-fade", if s.open { 1.0 } else { 0.0 });
+    // They show only where they do not lie over the window buttons (pinned in the corner): a
+    // sidebar that is mostly out has them clear of the buttons, a faint copy over the buttons
+    // would smear them.
+    if s.lights {
+        let layout = &ui.theme().layout;
+        let lights_end = layout.traffic_light_center_x - 0.5 * layout.traffic_light_size
+            + 3.0 * layout.traffic_light_size
+            + 2.0 * layout.traffic_light_gap
+            + layout.traffic_light_margin;
+        let span = 2.0 * layout.toolbar_cell_width + 3.0 * layout.capsule_gap;
+        let range = ui.theme().theme.motion.sidebar_chrome_clear.max(1e-3);
+        let clear = ((header.origin.x + header.size.x - span - lights_end) / range).clamp(0.0, 1.0);
+        fade *= clear * clear * (3.0 - 2.0 * clear);
+    }
     let gap = ui.theme().layout.capsule_gap;
     let inset = ui.theme().theme.controls.sidebar.selection_inset;
     let row = ui
         .row("sidebar", |ui| {
-            if s.lights {
-                // The row's gap follows the lead: it is part of the room before the buttons, so
-                // they sit where the toolbar has them with the sidebar closed.
-                let lead = s.lights_lead - gap;
-                if lead > 0.0 {
-                    ui.element("lights-lead").width(lead).height(0.0);
-                }
-                window_buttons(ui, window);
-            }
             ui.spacer();
             if !s.private_window {
                 ui.toolbar_button("new-group", Icon::NewTabGroup)
                     .tooltip(tr("New Tab Group"))
+                    .opacity(fade)
                     .on_click(ScreenMsg::Sidebar(Msg::NewGroup));
             }
             ui.toolbar_button("toggle", Icon::Sidebar)
                 .tooltip(tr("Hide Sidebar"))
+                .opacity(fade)
                 .on_click(ScreenMsg::Run(Action::ToggleSidebar));
             ui.element("end").width((inset - gap).max(0.0)).height(0.0);
+            if s.lights {
+                // Pinned to the window's corner (outside the row), last so that they are above
+                // the buttons: they stay where they are while the sidebar slides, and the
+                // toolbar takes them over once it has gone.
+                window_buttons(ui, window, true);
+            }
         })
         .at([header.origin.x, header.origin.y])
         .width(header.size.x)
@@ -1331,7 +1345,6 @@ mod tests {
             account_slot: Some(Frame::new(0.0, 700.0, width, 52.0)),
             open: true,
             lights: true,
-            lights_lead: 18.0,
             sets,
             tabs: rows,
             account: AccountRow { name: "Henrik".into(), initials: "H".into(), ..AccountRow::default() },
