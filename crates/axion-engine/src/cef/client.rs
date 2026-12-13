@@ -911,7 +911,7 @@ wrap_load_handler! {
             }
         }
 
-        fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
+        fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
             let Some(frame) = frame else { return };
             let url = CefString::from(&frame.url()).to_string();
             if frame.is_main() == 1 && !self.ctx.devtools {
@@ -936,9 +936,19 @@ wrap_load_handler! {
             if let Some(script) = page_script {
                 frame.execute_java_script(Some(&script.as_str().into()), Some(&url.as_str().into()), 0);
             }
-            // Shields' cosmetic filters, injected as the document starts so ads never show.
-            if let Some(script) = self.ctx.net.policy().and_then(|p| p.page_script(&url)) {
-                frame.execute_java_script(Some(&script.as_str().into()), Some(&url.as_str().into()), 0);
+            // Shields' cosmetic filters and scriptlets, injected as the document starts so ads
+            // never show. Every frame gets the rules of its own site (a frame without an address
+            // of its own, like `about:blank`, those of the frame that made it).
+            if let Some(policy) = self.ctx.net.policy() {
+                let page_url = browser
+                    .as_deref()
+                    .and_then(|b| b.main_frame())
+                    .map(|f| CefString::from(&f.url()).to_string())
+                    .unwrap_or_default();
+                let rules_url = inherited_url(frame, &url);
+                if let Some(script) = policy.page_script(&rules_url, &page_url) {
+                    frame.execute_java_script(Some(&script.as_str().into()), Some(&url.as_str().into()), 0);
+                }
             }
         }
 
@@ -1183,6 +1193,26 @@ wrap_download_image_callback! {
             ctx.shared.events.borrow_mut().push((self.request.browser_id, event));
         }
     }
+}
+
+/// The address whose filter rules apply to a frame: its own, or for a frame that has none of
+/// its own (`about:blank`, `about:srcdoc`) the address of the nearest frame above that has one;
+/// a `blob:` frame belongs to the site that made the blob.
+fn inherited_url(frame: &Frame, own: &str) -> String {
+    let mut url = own.to_owned();
+    let mut frame = frame.clone();
+    for _ in 0..32 {
+        if let Some(origin) = url.strip_prefix("blob:") {
+            return origin.to_owned();
+        }
+        if !url.starts_with("about:") {
+            return url;
+        }
+        let Some(parent) = frame.parent() else { return url };
+        url = CefString::from(&parent.url()).to_string();
+        frame = parent;
+    }
+    url
 }
 
 fn is_internal(url: &str) -> bool {

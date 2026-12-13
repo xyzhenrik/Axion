@@ -85,6 +85,7 @@ mod capture;
 mod circuit;
 mod clear;
 mod context;
+mod data_sync;
 mod default_browser;
 mod dialogs;
 mod ext_popup;
@@ -529,6 +530,10 @@ pub struct Browser {
     downloads: Downloads,
     /// Importing from other browsers into this account's store.
     importer: Importer,
+    /// Exporting and importing bookmarks and history as files.
+    exchanger: crate::exchange::Exchanger,
+    /// Optional encrypted sync through a folder.
+    sync: crate::sync::SyncRunner,
     /// History and bookmarks; `None` if the database couldn't be opened (browsing still works).
     store: Option<axion_store::Store>,
     /// Sites' remembered page zoom (see `zoom`).
@@ -1294,6 +1299,8 @@ impl Browser {
             store,
             favicons,
             downloads,
+            exchanger: crate::exchange::Exchanger::new(store_path.clone(), Some(profile.join("favicons"))),
+            sync: crate::sync::SyncRunner::new(&profile, store_path.clone()),
             importer: Importer::new(store_path, Some(profile.join("favicons"))),
             last_frame: Instant::now(),
             window_tint: None,
@@ -5006,6 +5013,8 @@ impl Browser {
         self.apply_permission_defaults();
         self.apply_preferences();
         self.import_pump();
+        self.exchange_pump();
+        self.sync_pump();
         self.playlist_housekeeping();
         self.playlist_job_events();
         self.update_home();
@@ -5201,6 +5210,8 @@ impl Browser {
                 self.import_page_opened();
             }
             Outcome::Import(request) => self.import_request(request),
+            Outcome::Exchange(request) => self.exchange_request(request),
+            Outcome::Sync(request) => self.sync_request(request),
             Outcome::Network(request) => self.network_request(request),
             Outcome::Prefs(request) => self.prefs_request(request),
             Outcome::ChooseDownloadFolder => self.downloads.choose_folder(),
@@ -8186,6 +8197,11 @@ impl Browser {
                 // Capture aid: Settings › Site Settings on one site's details ("site-settings:example.com").
                 site if site.starts_with("site-settings:") => {
                     self.open_site_settings(&format!("https://{}/", &site["site-settings:".len()..]))
+                }
+                // Capture aids for export/import files and sync ("exchange:…", "sync:…", see
+                // `data_sync_capture`).
+                data if data.starts_with("exchange:") || data.starts_with("sync:") => {
+                    self.data_sync_capture(data)
                 }
                 // Capture aids for the import group: "import:source:N" (toggle a browser),
                 // "import:bookmarks" / "import:history" (toggle), "import:run", "import:file:PATH".

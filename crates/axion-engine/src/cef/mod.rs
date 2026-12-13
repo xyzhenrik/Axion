@@ -27,6 +27,7 @@ mod scheme;
 mod settle;
 mod snapshot;
 mod stats;
+mod substitute;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

@@ -58,7 +58,7 @@ pub fn apply(store: &Store, data: &Imported, now: i64) -> Result<Report> {
         })
         .collect();
     let b = store.import_bookmarks(&bookmarks, now)?;
-    let h = store.import_history(&history)?;
+    let h = store.merge_history(&history)?;
     Ok(Report {
         bookmarks_added: b.added,
         bookmarks_existing: b.existing,

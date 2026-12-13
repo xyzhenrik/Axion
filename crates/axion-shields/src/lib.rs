@@ -7,6 +7,7 @@
 //! top-level page), because levels are per site.
 
 mod lists;
+mod resources;
 pub mod site;
 pub mod tracking;
 
@@ -17,6 +18,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 pub use lists::ListError;
+pub use resources::ResourceInfo;
 
 /// How hard Shields blocks on a site.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -41,6 +43,9 @@ pub struct Settings {
     pub sign_in_hosts: Vec<String>,
     pub lists: Vec<String>,
     pub update_interval: Duration,
+    /// Where the list update downloads extra redirect resources and scriptlets from (empty:
+    /// only the embedded uBlock Origin set).
+    pub resources_url: String,
 }
 
 impl Default for Settings {
@@ -55,6 +60,7 @@ impl Default for Settings {
             sign_in_hosts: Vec::new(),
             lists: Vec::new(),
             update_interval: Duration::from_secs(4 * 24 * 3600),
+            resources_url: String::new(),
         }
     }
 }
@@ -103,6 +109,16 @@ pub enum Verdict {
     Block,
     /// Load this URL instead (tracking parameters removed).
     Rewrite(String),
+    /// Answer with this instead of loading the URL (a `$redirect=` rule's resource).
+    Substitute(Substitute),
+}
+
+/// What a blocked request is answered with: a harmless stand-in for the ad script, image or
+/// video, so the page that waits for it carries on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Substitute {
+    pub mime: String,
+    pub body: Arc<[u8]>,
 }
 
 /// A top-level navigation, for [`Shields::allow_navigation`].
@@ -215,7 +231,8 @@ impl Shields {
     /// The update itself (on its thread): ends in `Done` or `Failed`.
     fn run_update(&self) {
         let lists = read(&self.settings).lists.clone();
-        let status = match self.cache.update(&lists) {
+        let resources_url = read(&self.settings).resources_url.clone();
+        let status = match self.cache.update(&lists, &resources_url) {
             Ok((engines, failed)) => {
                 *write(&self.engines) = Arc::new(engines);
                 self.ready.store(true, Ordering::Relaxed);
@@ -324,7 +341,12 @@ impl Shields {
         // blocking a site's own resources breaks it far more often than third-party ones.
         if result.should_block() && (level == Level::Aggressive || request.is_third_party || result.important)
         {
-            return Verdict::Block;
+            // A `$redirect=` rule names a stand-in the page can live with.
+            let substitute = result.redirect.as_deref().and_then(resources::decode_data_url);
+            return match substitute {
+                Some((mime, body)) => Verdict::Substitute(Substitute { mime, body: body.into() }),
+                None => Verdict::Block,
+            };
         }
         result.rewritten_url.map_or(Verdict::Allow, Verdict::Rewrite)
     }
@@ -407,10 +429,18 @@ impl Shields {
         user_gesture && !self.is_ad_page(url, opener_url)
     }
 
-    /// JavaScript that hides the page's ad placeholders (cosmetic filters) and runs its
-    /// scriptlets, or `None` when there is nothing to do.
-    pub fn page_script(&self, url: &str) -> Option<String> {
-        if self.level(url) == Level::Off || !read(&self.settings).hide_ad_elements {
+    /// What redirect resources and scriptlets are loaded.
+    pub fn resource_info(&self) -> ResourceInfo {
+        self.engines().resources.clone()
+    }
+
+    /// JavaScript that hides the placeholders of the document at `url` (cosmetic filters) and
+    /// runs its scriptlets, or `None` when there is nothing to do. `url` is the address of the
+    /// frame the script runs in (for a frame without an address of its own, the one it
+    /// inherits); `page_url` is the tab's top-level page, whose site decides the Shields level.
+    pub fn page_script(&self, url: &str, page_url: &str) -> Option<String> {
+        let level_url = if page_url.is_empty() { url } else { page_url };
+        if self.level(level_url) == Level::Off || !read(&self.settings).hide_ad_elements {
             return None;
         }
         let resources = self.engines().network.url_cosmetic_resources(url);
@@ -437,9 +467,12 @@ impl Shields {
             );
         }
         if !resources.injected_script.is_empty() {
-            script.push_str("try{");
+            // Scriptlets share a global the uBlock Origin runtime provides; its own scope keeps
+            // their helper functions from leaking into the page. Each scriptlet catches its own
+            // errors, and so does the whole.
+            script.push_str("try{(function(){const scriptletGlobals={};");
             script.push_str(&resources.injected_script);
-            script.push_str("}catch(e){}\n");
+            script.push_str("\n})()}catch(e){}\n");
         }
         Some(script)
     }
@@ -585,7 +618,7 @@ mod tests {
         assert_eq!(s.level(page), Level::Off);
         assert_eq!(s.check_request("https://ads.example/x.js", page, ResourceKind::Script), Verdict::Allow);
         assert!(s.allow_popup(page, None, "https://popads.biz/", false));
-        assert!(s.page_script(page).is_none());
+        assert!(s.page_script(page, page).is_none());
     }
 
     #[test]
@@ -662,14 +695,149 @@ mod tests {
     #[test]
     fn hides_ad_elements() {
         let s = shields();
-        let script = s.page_script("https://news.site/a").unwrap_or_default();
+        let script = s.page_script("https://news.site/a", "https://news.site/a").unwrap_or_default();
         assert!(script.contains(".ad-slot{display:none!important}"), "{script}");
-        assert!(s.page_script("https://other.org/").is_none());
+        assert!(s.page_script("https://other.org/", "https://other.org/").is_none());
     }
 
     #[test]
     fn js_strings_are_escaped() {
         let s = js_string("a\"b\\c\n</style>");
         assert!(s.starts_with(r#""a\"b\\c\n"#) && !s.contains('<'), "{s}");
+    }
+
+    /// Rules with redirect resources and scriptlets.
+    const RESOURCE_RULES: &str = "||ads.example.test/ima3.js$script,redirect=google-ima.js\n\
+        ||video-ads.example.test^$media,redirect=noopmp4-1s\n\
+        ||tracker2.test^\n||tracker2.test^$redirect-rule=noop.txt,xhr\n\
+        ||lone.example.test^$xhr,redirect-rule=noop.txt\n\
+        @@||ads.example.test/ok-ima3.js$script\n||ads.example.test/ok-ima3.js$script,redirect=google-ima.js\n\
+        example.test##+js(set-constant, adsBlocked, true)\n\
+        example.test##+js(abort-on-property-read, adsBlockerDetected)\n\
+        quiet.example.test#@#+js()\n\
+        other.test##+js(json-prune, ads, adSlots)";
+
+    fn with_resource_rules() -> Arc<Shields> {
+        Shields::with_rules(RESOURCE_RULES, Settings::default())
+    }
+
+    #[test]
+    fn the_resources_are_loaded_into_the_engine() {
+        let info = with_resource_rules().resource_info();
+        assert!(info.scriptlets > 40 && info.redirects > 30, "{info:?}");
+        assert!(info.version.contains("uBlock Origin"), "{info:?}");
+    }
+
+    #[test]
+    fn a_redirect_rule_answers_with_its_resource() {
+        let s = with_resource_rules();
+        let page = "https://news.test/watch";
+        let Verdict::Substitute(ima) =
+            s.check_request("https://ads.example.test/ima3.js", page, ResourceKind::Script)
+        else {
+            panic!("not substituted");
+        };
+        assert_eq!(ima.mime, "application/javascript");
+        assert!(String::from_utf8_lossy(&ima.body).contains("google"), "the IMA stand-in defines google.ima");
+        let Verdict::Substitute(mp4) =
+            s.check_request("https://video-ads.example.test/pre.mp4", page, ResourceKind::Media)
+        else {
+            panic!("not substituted");
+        };
+        assert_eq!(mp4.mime, "video/mp4");
+        assert!(mp4.body.len() > 100);
+        // First-party requests are spared on Standard, redirect or not.
+        assert_eq!(
+            s.check_request(
+                "https://ads.example.test/ima3.js",
+                "https://ads.example.test/",
+                ResourceKind::Script
+            ),
+            Verdict::Allow
+        );
+        // Shields off for the page: nothing is touched.
+        s.set_site_level("news.test", Some(Level::Off));
+        assert_eq!(
+            s.check_request("https://ads.example.test/ima3.js", page, ResourceKind::Script),
+            Verdict::Allow
+        );
+    }
+
+    #[test]
+    fn redirect_rule_only_applies_to_requests_that_are_blocked_anyway() {
+        let s = with_resource_rules();
+        let page = "https://news.test/";
+        let Verdict::Substitute(txt) = s.check_request("https://tracker2.test/t", page, ResourceKind::Xhr)
+        else {
+            panic!("not substituted");
+        };
+        assert_eq!(txt.mime, "text/plain");
+        // No other rule blocks this one: redirect-rule alone does nothing.
+        assert_eq!(s.check_request("https://lone.example.test/x", page, ResourceKind::Xhr), Verdict::Allow);
+        // An unresolved request of the same host still ends as a plain block.
+        assert_eq!(s.check_request("https://tracker2.test/t.js", page, ResourceKind::Script), Verdict::Block);
+    }
+
+    #[test]
+    fn an_exception_beats_a_redirect() {
+        let s = with_resource_rules();
+        assert_eq!(
+            s.check_request(
+                "https://ads.example.test/ok-ima3.js",
+                "https://news.test/",
+                ResourceKind::Script
+            ),
+            Verdict::Allow
+        );
+    }
+
+    #[test]
+    fn scriptlets_are_injected_for_their_site() {
+        let s = with_resource_rules();
+        let url = "https://www.example.test/page";
+        let script = s.page_script(url, url).unwrap_or_default();
+        assert!(script.contains("setConstant") && script.contains("adsBlocked"), "{script}");
+        assert!(
+            script.contains("abort-on-property-read") || script.contains("abortOnPropertyRead"),
+            "{script}"
+        );
+        assert!(script.contains("const scriptletGlobals"));
+        assert!(!script.contains("adSlots"), "another site's scriptlet");
+        // Frames get their own site's scriptlets, whatever the page is.
+        let frame = s.page_script("https://other.test/embed", "https://news.test/").unwrap_or_default();
+        assert!(frame.contains("adSlots") && !frame.contains("adsBlocked"), "{frame}");
+        let frame = s.page_script("https://example.test/embed", "https://news.test/").unwrap_or_default();
+        assert!(frame.contains("adsBlocked"), "a frame of the site runs the site's scriptlets");
+    }
+
+    #[test]
+    fn scriptlet_exceptions_and_shields_off_disable_them() {
+        let s = with_resource_rules();
+        let quiet = "https://quiet.example.test/";
+        assert!(
+            s.page_script(quiet, quiet).is_none_or(|j| !j.contains("adsBlocked")),
+            "#@#+js() disables all"
+        );
+        // Shields off for the top-level site also silences its frames.
+        s.set_site_level("news.test", Some(Level::Off));
+        assert!(s.page_script("https://example.test/embed", "https://news.test/").is_none());
+        let off = Settings { hide_ad_elements: false, ..Settings::default() };
+        let s = Shields::with_rules(RESOURCE_RULES, off);
+        assert!(s.page_script("https://example.test/", "https://example.test/").is_none());
+    }
+
+    #[test]
+    fn local_test_hosts_work_like_any_other() {
+        let rules =
+            "/ads/ima3.js$script,redirect=google-ima.js\nlocalhost##+js(set-constant, adsBlocked, true)";
+        let s = Shields::with_rules(rules, Settings::default());
+        let v = s.check_request(
+            "http://127.0.0.1:18931/ads/ima3.js",
+            "http://localhost:18931/player.html",
+            ResourceKind::Script,
+        );
+        assert!(matches!(v, Verdict::Substitute(_)), "{v:?}");
+        let page = "http://localhost:18931/player.html";
+        assert!(s.page_script(page, page).is_some_and(|j| j.contains("adsBlocked")));
     }
 }

@@ -49,6 +49,7 @@ fn settings(config: &Config) -> axion_shields::Settings {
         sign_in_hosts: s.sign_in_hosts.clone(),
         lists: s.lists.clone(),
         update_interval: Duration::from_secs_f32(s.update_interval_hours.max(1.0) * 3600.0),
+        resources_url: s.resources_url.clone(),
     }
 }
 
@@ -74,6 +75,9 @@ impl RequestPolicy for Policy {
             Verdict::Allow => RequestVerdict::Allow,
             Verdict::Block => RequestVerdict::Block,
             Verdict::Rewrite(url) => RequestVerdict::Redirect(url),
+            Verdict::Substitute(s) => {
+                RequestVerdict::Substitute(axion_engine::Substitute { mime: s.mime, body: s.body })
+            }
         }
     }
 
@@ -95,8 +99,8 @@ impl RequestPolicy for Policy {
         })
     }
 
-    fn page_script(&self, url: &str) -> Option<String> {
-        self.0.page_script(url)
+    fn page_script(&self, url: &str, page_url: &str) -> Option<String> {
+        self.0.page_script(url, page_url)
     }
 
     fn allow_popup(
@@ -147,6 +151,7 @@ impl ShieldsState {
             status: self.shields.update_status(),
             updated_at: self.shields.updated_at(),
             list_times: self.shields.list_times(),
+            resources: self.shields.resource_info(),
         }
     }
 
