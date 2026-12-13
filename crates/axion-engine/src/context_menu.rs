@@ -47,6 +47,13 @@ pub struct ContextMenuParams {
     /// The address of the page, and of the frame the click was in (differs in an iframe).
     pub page_url: String,
     pub frame_url: String,
+    /// The misspelled word under the pointer in an editable field (empty: none, or the field
+    /// is not checked).
+    pub misspelled_word: String,
+    /// Chromium's suggestions for [`Self::misspelled_word`], best first.
+    pub suggestions: Vec<String>,
+    /// Spell checking is on for the clicked field.
+    pub spellcheck_enabled: bool,
 }
 
 /// An editing command run in the focused frame of a view (see `Engine::context_command`).

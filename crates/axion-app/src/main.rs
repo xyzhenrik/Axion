@@ -100,6 +100,7 @@ mod session_guard;
 mod settings;
 mod shields;
 mod shutdown;
+mod spellcheck;
 mod stall;
 mod start_wallpaper;
 mod suggest_worker;

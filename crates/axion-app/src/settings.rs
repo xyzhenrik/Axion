@@ -67,7 +67,7 @@ pub use accounts::AccountEntry;
 pub use exchange::{ExchangeRequest, ExchangeView};
 pub use fonts::font_prefs;
 pub use import::{ImportRequest, ImportSource, ImportStatus, ImportView};
-pub use languages::{accept_languages, spell_dictionaries};
+pub use languages::{DICTIONARIES, accept_languages, spell_dictionaries, valid_word};
 pub use network::{ConnectionDraft, ConnectionRow, NetRequest};
 pub use performance::{capped_rate, dns_prefs, energy_saver_active, on_battery, read_supplies};
 pub use prefs::PrefsRequest;
@@ -338,6 +338,8 @@ pub struct SettingsData {
     pub site_permissions: Vec<(String, PermissionKind, bool)>,
     /// Sites with settings of their own.
     pub site_rows: Vec<SiteRow>,
+    /// The spelling dictionaries and whether each is installed (Advanced › Languages).
+    pub dictionaries: Vec<crate::spellcheck::DictRow>,
     /// This Chromium has no Secure DNS preference to set.
     pub dns_unavailable: bool,
     pub import: ImportView,
@@ -461,6 +463,11 @@ impl SettingsData {
     }
 
     /// The browser's list of sites with custom settings.
+    pub fn set_dictionaries(&mut self, rows: Vec<crate::spellcheck::DictRow>) {
+        self.dictionaries = rows;
+        self.touch();
+    }
+
     pub fn set_site_rows(&mut self, rows: Vec<SiteRow>) {
         self.site_rows = rows;
         self.touch();

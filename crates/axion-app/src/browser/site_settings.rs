@@ -75,13 +75,20 @@ pub(super) struct SitePrefs {
     retries: u32,
     /// The defaults of the content settings last handed over.
     defaults_applied: Option<axion_config::SiteDefaults>,
-    /// The custom words were given to the spell checker.
-    words_given: bool,
+    /// Dictionaries and custom words (see `spelling.rs`).
+    pub(super) spell: super::spelling::SpellState,
     /// The Chromium switches of the preference pages this process was started with.
     pub(super) started_switches: Vec<crate::hardware::Switch>,
     battery: Option<bool>,
     battery_checked: Option<Instant>,
     energy_active: bool,
+}
+
+impl SitePrefs {
+    /// The preferences are handed to the engine again at the next chance.
+    pub(super) fn forget_applied(&mut self) {
+        self.applied = None;
+    }
 }
 
 impl Browser {
@@ -96,6 +103,7 @@ impl Browser {
                 self.engine_site_choice(&row.host, *kind, Some(*choice));
             }
         }
+        self.publish_dictionary_rows();
         self.apply_preferences();
     }
 
@@ -143,15 +151,18 @@ impl Browser {
 
     /// Every tick: changed preferences go to the engine, Energy Saver follows the battery.
     pub(super) fn apply_preferences(&mut self) {
+        self.spell_pump();
         let routed = self.config.network.default_connection != axion_net::Target::Direct;
         let current = (self.config.preferences.clone(), routed, self.config.pdf.viewer);
         if self.site_prefs.applied.as_ref() != Some(&current) {
-            let prefs = chromium_prefs(
+            let mut prefs = chromium_prefs(
                 &self.config.preferences,
                 axion_i18n::language().tag(),
                 routed,
                 self.config.pdf.viewer,
             );
+            // Only dictionaries that are installed: Chromium would download the others.
+            self.spell_filter(&mut prefs);
             // Preferences that equal what the engine already has are sent again: Chromium
             // ignores a value that did not change.
             self.site_prefs.waiting = prefs;
@@ -190,12 +201,6 @@ impl Browser {
                     self.settings.set_secure_dns_available(false);
                 }
                 self.site_prefs.waiting.clear();
-            }
-        }
-        if !self.site_prefs.words_given && !self.tabs.all().is_empty() {
-            self.site_prefs.words_given = true;
-            for word in self.config.preferences.languages.custom_words.clone() {
-                self.engine.add_dictionary_word(&word);
             }
         }
         self.energy_saver_tick();
@@ -248,6 +253,7 @@ impl Browser {
             PrefsRequest::ForgetTranslateAuto(host) => self.forget_site_translate_auto(&host),
             PrefsRequest::ResetSite(host) => self.reset_site(&host),
             PrefsRequest::AddWord(word) => self.engine.add_dictionary_word(&word),
+            PrefsRequest::GetDictionary(code) => self.get_dictionary(&code),
             PrefsRequest::ResetAll => self.reset_all_site_settings(),
         }
         self.refresh_site_rows();
