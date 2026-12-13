@@ -1765,6 +1765,7 @@ impl Engine for CefEngine {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[link(name = "glib-2.0")]
 unsafe extern "C" {
     fn g_main_context_iteration(context: *mut std::ffi::c_void, may_block: i32) -> i32;
@@ -1774,6 +1775,7 @@ unsafe extern "C" {
 /// Wayland connection (windows it opens itself, like DevTools) is watched by a GLib source
 /// that only fires when somebody iterates that context; CEF's external message pump does
 /// not, so without this such windows never receive a configure event and never appear.
+#[cfg(target_os = "linux")]
 fn dispatch_glib_sources() {
     // Bounded: a source that is always ready must not stall the pump.
     for _ in 0..16 {
@@ -1784,6 +1786,10 @@ fn dispatch_glib_sources() {
         }
     }
 }
+
+/// No GLib main loop off Linux (Windows: Chromium's own windows run on its message loop).
+#[cfg(not(target_os = "linux"))]
+fn dispatch_glib_sources() {}
 
 /// The initial size of Chromium's DevTools window (logical pixels).
 const DEVTOOLS_SIZE: glam::Vec2 = glam::Vec2::new(1100.0, 760.0);
