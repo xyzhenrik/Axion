@@ -105,6 +105,8 @@ pub fn pane() -> Pane {
                         .words("background audio freeze hintergrund"),
                     switch(tr_mark("Show Now Playing in the sidebar"), bind!(media.now_playing_card))
                         .words("now playing card sidebar seitenleiste"),
+                    switch(tr_mark("Show videos in Now Playing"), bind!(media.now_playing_video))
+                        .words("now playing card video music musik jetzt läuft"),
                 ],
             ),
         ],

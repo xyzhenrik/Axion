@@ -1941,6 +1941,7 @@
 "Remove watched downloads" = "Gesehene Downloads entfernen"
 "Resume where you left off" = "An letzter Stelle fortsetzen"
 "Show Now Playing in the sidebar" = "„Jetzt läuft“ in der Seitenleiste zeigen"
+"Show videos in Now Playing" = "Videos in „Jetzt läuft“ zeigen"
 "Skip interval" = "Sprungweite"
 
 # crates/axion-app/src/settings/advanced.rs

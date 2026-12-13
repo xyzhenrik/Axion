@@ -2860,19 +2860,22 @@ impl Browser {
                 host: display_host(&t.url),
                 can_prev: session.prev,
                 can_next: session.next,
+                music: media.is_music(player, &t.url, &self.config.media.music_sites),
             })
         });
         let private_shown = self.private_mode && !self.private_locked();
         let card_on = self.config.media.now_playing_card;
-        let card = info.as_ref().filter(|i| card_on && (!i.private || private_shown)).map(|i| NowPlaying {
-            title: i.title.clone(),
-            subtitle: if i.artist.is_empty() { i.host.clone() } else { i.artist.clone() },
-            playing: i.player.is_playing(),
-            time: i.player.time,
-            duration: i.player.duration,
-            live: i.player.live,
-            can_prev: i.can_prev,
-            can_next: i.can_next,
+        let card = info.as_ref().filter(|i| card_on && card_shows(&self.config, i, private_shown)).map(|i| {
+            NowPlaying {
+                title: i.title.clone(),
+                subtitle: if i.artist.is_empty() { i.host.clone() } else { i.artist.clone() },
+                playing: i.player.is_playing(),
+                time: i.player.time,
+                duration: i.player.duration,
+                live: i.player.live,
+                can_prev: i.can_prev,
+                can_next: i.can_next,
+            }
         });
         let window_height = self.logical_size().y;
         self.chrome.set_now_playing(&mut self.ui, &self.config, card.as_ref(), window_height);
@@ -9644,12 +9647,51 @@ struct NowPlayingInfo {
     host: String,
     can_prev: bool,
     can_next: bool,
+    /// Music, not a video (`PageMedia::is_music`): the card is for music unless
+    /// `media.now_playing_video` is on.
+    music: bool,
+}
+
+/// Whether the Now Playing card shows for what plays: music always, a video only with
+/// `media.now_playing_video`, and a private tab's media only while private tabs are shown.
+fn card_shows(config: &Config, info: &NowPlayingInfo, private_shown: bool) -> bool {
+    (info.music || config.media.now_playing_video) && (!info.private || private_shown)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use axion_ui::ActionId;
+
+    fn playing(music: bool, private: bool) -> NowPlayingInfo {
+        NowPlayingInfo {
+            private,
+            player: axion_media::Player::default(),
+            title: String::new(),
+            artist: String::new(),
+            album: String::new(),
+            artwork: String::new(),
+            image: String::new(),
+            url: String::new(),
+            host: String::new(),
+            can_prev: false,
+            can_next: false,
+            music,
+        }
+    }
+
+    #[test]
+    fn the_now_playing_card_is_for_music_unless_videos_are_asked_for() {
+        let mut config = Config::default();
+        assert!(!config.media.now_playing_video, "music only by default");
+        assert!(card_shows(&config, &playing(true, false), false));
+        assert!(!card_shows(&config, &playing(false, false), false), "no card for a video");
+        config.media.now_playing_video = true;
+        assert!(card_shows(&config, &playing(false, false), false));
+        // Private tabs stay out of sight in a normal window, whatever plays.
+        assert!(!card_shows(&config, &playing(true, true), false));
+        assert!(card_shows(&config, &playing(true, true), true));
+    }
 
     /// Every click goes to the first handler that claims its action id, so two parts of the
     /// UI sharing ids means a click on one does the other's thing. (The overview's buttons

@@ -243,6 +243,27 @@ pub struct PageMedia {
     pub image: String,
 }
 
+/// The host of a web address, lower case, without `www.` and a port ("" when it has none).
+pub fn url_host(url: &str) -> String {
+    let Some((_, rest)) = url.split_once("://") else { return String::new() };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = authority
+        .rsplit_once(':')
+        .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(authority, |(h, _)| h);
+    let host = host.to_ascii_lowercase();
+    host.strip_prefix("www.").unwrap_or(&host).to_owned()
+}
+
+/// `host` is `site` (a name like "music.youtube.com", any case, `www.` ignored) or one of its
+/// subdomains.
+pub fn host_matches(host: &str, site: &str) -> bool {
+    let site = site.trim().to_ascii_lowercase();
+    let site = site.strip_prefix("www.").unwrap_or(&site);
+    !site.is_empty() && (host == site || host.strip_suffix(site).is_some_and(|rest| rest.ends_with('.')))
+}
+
 impl PageMedia {
     /// The player the browser's controls are about: the playing one with the biggest area,
     /// else the biggest video, else any audio.
@@ -298,6 +319,36 @@ impl PageMedia {
         self.real_players()
             .filter(|p| p.id != id && p.kind == Kind::Video && p.is_playing() && !p.hidden)
             .max_by(|a, b| (a.vw > 0.0).cmp(&(b.vw > 0.0)).then(a.area().total_cmp(&b.area())))
+    }
+
+    /// Whether `player` plays music rather than a video: the Now Playing card is for music
+    /// only (unless `media.now_playing_video` says otherwise). Music is:
+    /// - an `<audio>` element (or `new Audio()`);
+    /// - anything on a site of `music_sites` (YouTube Music, Spotify, SoundCloud...: some of them
+    ///   play in a `<video>` element that does have a picture, the album's or the clip's);
+    /// - media the page describes with an album (`navigator.mediaSession.metadata.album`; videos
+    ///   do not have one);
+    /// - a `<video>` element without a visible picture: hidden by the page, shown at no size,
+    ///   or one that plays on yet has no video frame size (an audio-only stream, a podcast).
+    ///
+    /// Everything else (a YouTube video, Twitch, a news clip) is a video. `page_url` is the tab's
+    /// address; the frame the element lives in counts as well (an embedded player).
+    pub fn is_music(&self, player: &Player, page_url: &str, music_sites: &[String]) -> bool {
+        if player.kind == Kind::Audio {
+            return true;
+        }
+        let on_music_site = [page_url, player.frame.as_str()]
+            .into_iter()
+            .map(url_host)
+            .any(|host| !host.is_empty() && music_sites.iter().any(|site| host_matches(&host, site)));
+        if on_music_site || self.session.as_ref().is_some_and(|s| !s.album.trim().is_empty()) {
+            return true;
+        }
+        player.hidden
+            || player.w < 2.0
+            || player.h < 2.0
+            || player.audio_only()
+            || (player.vw <= 0.0 && !player.loading && player.is_playing())
     }
 
     /// Something real plays aloud (a hover preview does not count: it never keeps a tab awake).
@@ -828,6 +879,74 @@ mod tests {
         let own = state.in_own_view();
         let p = own.primary().expect("the Playlist's video is still its player");
         assert!(p.muted && p.is_playing());
+    }
+
+    #[test]
+    fn music_is_sound_without_a_picture_or_on_a_music_site() {
+        let sites: Vec<String> =
+            ["music.youtube.com", "open.spotify.com", "soundcloud.com"].map(String::from).to_vec();
+        let video = Player {
+            id: "v".into(),
+            kind: Kind::Video,
+            paused: false,
+            vw: 1920.0,
+            vh: 1080.0,
+            w: 800.0,
+            h: 450.0,
+            time: 30.0,
+            frame: "https://www.youtube.com/watch?v=x".into(),
+            ..Default::default()
+        };
+        let media = PageMedia { players: vec![video.clone()], ..Default::default() };
+        let yt = "https://www.youtube.com/watch?v=x";
+        // A video with a picture on a video site is no music.
+        assert!(!media.is_music(&video, yt, &sites));
+        // An <audio> element always is.
+        let audio = Player { kind: Kind::Audio, ..video.clone() };
+        assert!(media.is_music(&audio, yt, &sites));
+        // A <video> with a picture on a music site is (YouTube Music's song view), also from an
+        // embedded frame of one, and subdomains count.
+        let ytm = "https://music.youtube.com/watch?v=x";
+        assert!(media.is_music(&video, ytm, &sites));
+        let embedded = Player { frame: "https://embed.soundcloud.com/x".into(), ..video.clone() };
+        assert!(media.is_music(&embedded, yt, &sites));
+        assert!(!media.is_music(&video, "https://notsoundcloud.com/", &Vec::new()));
+        // No picture: hidden by the page, no size, no video frame size while it plays.
+        assert!(media.is_music(&Player { hidden: true, ..video.clone() }, yt, &sites));
+        assert!(media.is_music(&Player { w: 1.0, h: 1.0, ..video.clone() }, yt, &sites));
+        assert!(media.is_music(&Player { vw: 0.0, vh: 0.0, ..video.clone() }, yt, &sites));
+        // A video still loading its first frame is not yet known to be a picture-less one.
+        let loading = Player { vw: 0.0, vh: 0.0, time: 0.0, loading: true, ..video.clone() };
+        assert!(!media.is_music(&loading, yt, &sites));
+        // The page names an album: music, whatever the element.
+        let album = PageMedia {
+            players: vec![video.clone()],
+            session: Some(SessionInfo { album: "Discovery".into(), ..Default::default() }),
+            ..Default::default()
+        };
+        assert!(album.is_music(&video, yt, &sites));
+        // An artist and a title alone are what any video sets.
+        let titled = PageMedia {
+            players: vec![video.clone()],
+            session: Some(SessionInfo {
+                title: "Clip".into(),
+                artist: "Channel".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(!titled.is_music(&video, yt, &sites));
+    }
+
+    #[test]
+    fn hosts_are_compared_by_name() {
+        assert_eq!(url_host("https://WWW.Example.com:8443/a?b#c"), "example.com");
+        assert_eq!(url_host("https://user@music.youtube.com/x"), "music.youtube.com");
+        assert_eq!(url_host("about:blank"), "");
+        assert!(host_matches("music.youtube.com", "youtube.com"));
+        assert!(host_matches("youtube.com", "www.YouTube.com"));
+        assert!(!host_matches("notyoutube.com", "youtube.com"));
+        assert!(!host_matches("youtube.com", ""));
     }
 
     #[test]
