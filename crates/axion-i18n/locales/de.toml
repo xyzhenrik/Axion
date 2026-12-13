@@ -1858,7 +1858,7 @@
 "{n} websites" = "{n} Websites"
 
 # crates/axion-app/src/settings/search.rs
-"A keyword searches one engine: @google cats. Suggestions come only from your history and bookmarks." = "Ein Schlüsselwort sucht mit einer Suchmaschine: @google Katzen. Vorschläge kommen nur aus Verlauf und Lesezeichen."
+"A keyword searches one engine: @google cats. Nothing is sent to the search engine before you press Return." = "Ein Schlüsselwort sucht mit einer Suchmaschine: @google Katzen. Vor dem Drücken der Eingabetaste wird nichts an die Suchmaschine gesendet."
 "Add Search Engine…" = "Suchmaschine hinzufügen …"
 
 # crates/axion-app/src/settings/site_settings.rs
@@ -2101,3 +2101,19 @@
 "Up to 720p" = "Bis 720p"
 "Up to 480p" = "Bis 480p"
 "Streams (HLS, DASH) are joined with ffmpeg when it is installed. Protected videos (DRM) can't be downloaded." = "Streams (HLS, DASH) werden mit ffmpeg zusammengefügt, wenn es installiert ist. Geschützte Videos (DRM) lassen sich nicht herunterladen."
+
+# Search Everything: the address field's sections, the Ctrl+K panel, Settings > Search
+"Top Hit" = "Top-Treffer"
+"Open Tabs" = "Offene Tabs"
+"Commands" = "Befehle"
+"Search Suggestions" = "Suchvorschläge"
+"Switch to Tab" = "Zum Tab wechseln"
+"Search tabs, bookmarks, history, settings…" = "Tabs, Lesezeichen, Verlauf, Einstellungen durchsuchen…"
+"Search everything" = "Alles durchsuchen"
+"Address Suggestions" = "Adressvorschläge"
+"Suggest from history" = "Vorschläge aus dem Verlauf"
+"Suggest from bookmarks" = "Vorschläge aus Lesezeichen"
+"Suggest open tabs" = "Offene Tabs vorschlagen"
+"Suggest downloads" = "Downloads vorschlagen"
+"Suggestions per section" = "Vorschläge pro Bereich"
+"Private windows suggest bookmarks and their own tabs only (history appears with address.private_suggest_history in config.toml)." = "Private Fenster schlagen nur Lesezeichen und ihre eigenen Tabs vor (der Verlauf erscheint mit address.private_suggest_history in config.toml)."

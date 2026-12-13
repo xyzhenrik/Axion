@@ -2,8 +2,9 @@
 //! engine from the address field (`@wiki rust`), the engine list (Axion's own and the user's,
 //! "Add…" as a sheet). The logic (checks, keyword lookup) is in `search_engines.rs`.
 //!
-//! Suggestions in the address field come from history and bookmarks only: nothing is sent to
-//! the engine before Return, so there is no suggestion switch to offer.
+//! Suggestions in the address field (and in Search Everything, Ctrl+K) come from this browser's
+//! own data - history, bookmarks, open tabs, downloads, Settings - nothing is sent to the engine
+//! before Return. The switches below choose which of it is suggested.
 
 use axion_config::SearchEngine;
 use axion_i18n::{tr, tr_mark};
@@ -40,7 +41,26 @@ pub fn pane() -> Pane {
                 ],
             )
             .note(tr_mark(
-                "A keyword searches one engine: @google cats. Suggestions come only from your history and bookmarks.",
+                "A keyword searches one engine: @google cats. Nothing is sent to the search engine before you press Return.",
+            )),
+            section(
+                "suggestions",
+                tr_mark("Address Suggestions"),
+                vec![
+                    switch(tr_mark("Suggest from history"), bind!(address.suggest_history))
+                        .words("verlauf vorschläge suggestions autocomplete"),
+                    switch(tr_mark("Suggest from bookmarks"), bind!(address.suggest_bookmarks))
+                        .words("lesezeichen vorschläge suggestions"),
+                    switch(tr_mark("Suggest open tabs"), bind!(address.suggest_tabs))
+                        .words("tabs switch wechseln offene vorschläge"),
+                    switch(tr_mark("Suggest downloads"), bind!(address.suggest_downloads))
+                        .words("dateien files vorschläge"),
+                    custom("address.suggest_per_section", tr_mark("Suggestions per section"), per_section)
+                        .words("number count anzahl zeilen rows suggestions vorschläge"),
+                ],
+            )
+            .note(tr_mark(
+                "Private windows suggest bookmarks and their own tabs only (history appears with address.private_suggest_history in config.toml).",
             )),
             section(
                 "engines",
@@ -49,6 +69,19 @@ pub fn pane() -> Pane {
             ),
         ],
     )
+}
+
+/// The number of suggestions each section of the address field shows, and a stepper (1 to 10).
+fn per_section(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let current = ctx.config.address.suggest_per_section.clamp(1, 10);
+    let mut value = current as f32;
+    ui.label(&current.to_string()).secondary();
+    ui.stepper("count", &mut value, 1.0..=10.0, 1.0);
+    let value = value.round() as u32;
+    if value != current {
+        ctx.config.address.suggest_per_section = value;
+        ui.mark_changed();
+    }
 }
 
 /// The engines the popup offers: the built-in ones, then the user's (name, search address).

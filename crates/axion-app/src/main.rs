@@ -88,6 +88,7 @@ mod print_dialog;
 mod private;
 mod resize_bench;
 mod screenshot;
+mod search_panel;
 mod settings;
 mod shields;
 mod shutdown;

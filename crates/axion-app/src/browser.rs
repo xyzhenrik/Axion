@@ -53,6 +53,7 @@ use crate::now_playing::{Art, ArtStore, first_web_url};
 use crate::onboarding::Tour;
 use crate::page_color::{BandFade, PageTint, TintParams, band_grid, band_mix, lightness};
 use crate::palette::CommandPalette;
+use crate::search_panel::SearchPanel;
 use crate::passwords::{Outcome as PasswordsOutcome, Passwords};
 use crate::passwords_panel::{Outcome as WindowOutcome, PasswordsPanel};
 use crate::perf_log::{FrameOutcome, PerfLog};
@@ -102,6 +103,7 @@ mod page_fullscreen;
 mod permissions;
 mod playlist;
 mod reading;
+mod search;
 mod registry;
 pub(crate) mod screens;
 mod sheets;
@@ -423,6 +425,12 @@ pub struct Browser {
     panel_query: String,
     find: FindBar,
     palette: CommandPalette,
+    /// Search Everything (Ctrl+K).
+    search_panel: SearchPanel,
+    /// The newest lookup the panel asked for.
+    panel_generation: u64,
+    /// What the suggestion worker was told of the open tabs, Settings and commands.
+    search_sent: search::SearchSent,
     /// Files dragged over the window from the desktop.
     file_drop: FileDrop,
     /// Starts drags of a tab's link into other apps (see `platform::dragout`); `None` before it
@@ -1214,6 +1222,9 @@ impl Browser {
             panel_query: String::new(),
             find,
             palette,
+            search_panel: SearchPanel::default(),
+            panel_generation: 0,
+            search_sent: search::SearchSent::default(),
             file_drop: FileDrop::default(),
             drag_out: None,
             drag_out_tries: 0,
@@ -1980,6 +1991,13 @@ impl Browser {
             Action::Quit => self.quit_at = Some(Instant::now()),
             Action::CloseWindow | Action::MinimizeWindow | Action::ToggleMaximize => {
                 self.window_action(action)
+            }
+            Action::SearchEverything => {
+                if self.search_panel.is_open() {
+                    self.close_search_panel();
+                } else {
+                    self.open_search_panel();
+                }
             }
             Action::CommandPalette => {
                 if self.palette.is_open() {
@@ -5288,6 +5306,7 @@ impl Browser {
             || self.suggestions.is_visible()
             || self.find.is_open()
             || self.palette.is_open()
+            || self.search_panel.is_open()
             || self.overview.is_open()
             || self.any_list_sheet_open()
             || self.add_account.is_open()
@@ -7468,6 +7487,18 @@ impl Browser {
                 // (with "palette:TEXT": TEXT typed into it).
                 "zoom-step" => self.run(Action::ZoomIn),
                 "palette" => self.open_palette(),
+                // Capture aids for Search Everything: the panel, and with "search-palette:TEXT" TEXT typed into it.
+                "search-palette" => self.open_search_panel(),
+                typed if typed.starts_with("search-palette:") => {
+                    self.open_search_panel();
+                    let (_, events) = self.ui.handle(UiInput::Text(typed["search-palette:".len()..].to_owned()));
+                    self.handle_ui_events(events);
+                }
+                // Capture aid: "suggest:QUERY" types QUERY into the address field (its suggestions show).
+                typed if typed.starts_with("suggest:") => {
+                    self.edit_address();
+                    self.set_address_text(&typed["suggest:".len()..]);
+                }
                 typed if typed.starts_with("palette:") => {
                     self.open_palette();
                     let (_, events) = self.ui.handle(UiInput::Text(typed["palette:".len()..].to_owned()));

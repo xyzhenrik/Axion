@@ -57,7 +57,8 @@ use super::tab_bar;
 use super::{Browser, Msg as ScreenMsg, WindowView, area, window_buttons};
 use crate::chrome::{Chrome, KitSlot};
 use crate::context_registry::Target as MenuTarget;
-use crate::suggestions::Kind;
+use super::results::{Row, rows_view};
+use crate::search_panel::OpenHow;
 use axion_engine::Engine as _;
 
 /// The address field's key (both layouts).
@@ -136,15 +137,6 @@ pub(crate) struct ToolbarUi {
     /// Text put into the field before it took the focus (it starts editing with the page's
     /// address): applied once it has (`Browser::address_focus`).
     pub pending_text: Option<String>,
-}
-
-/// One suggestion row as shown.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Row {
-    pub kind: Kind,
-    pub title: String,
-    pub url: String,
-    pub favicon: Option<u64>,
 }
 
 /// The address field as shown.
@@ -309,11 +301,9 @@ pub(crate) fn state(b: &Browser) -> State {
             .suggestions
             .items()
             .iter()
-            .map(|r| Row {
-                kind: r.kind.clone(),
-                title: r.title.clone(),
-                url: r.url.clone(),
-                favicon: (r.kind != Kind::Search).then(|| b.kit_favicon(&r.url)).flatten(),
+            .map(|r| {
+                let favicon = r.is_page().then(|| b.kit_favicon(&r.url)).flatten();
+                Row::of(r, b.suggestions.query(), favicon, None)
             })
             .collect(),
         selected: b.suggestions.selected_index(),
@@ -991,7 +981,9 @@ pub(crate) fn address(ui: &mut Ui<ScreenMsg>, a: &mut Address, width: f32, favic
     let field = if rows.is_empty() {
         field
     } else {
-        field.suggestions(move |ui| suggestion_rows(ui, &rows, selected))
+        field.suggestions(move |ui| {
+            rows_view(ui, &rows, selected, |i| ScreenMsg::Toolbar(Msg::Suggestion(i)));
+        })
     };
     let field = if a.not_secure { field.not_secure(tr("Not Secure")) } else { field };
     let r = field.response();
@@ -1094,90 +1086,6 @@ impl Indicators {
     }
 }
 
-/// The fill of a suggestion row: the keyboard-highlighted one (↑/↓) in the accent, the one under
-/// the pointer in the flat hover fill of list rows, the others none.
-fn suggestion_fill(highlighted: bool, hovered: bool) -> Option<ColorRole> {
-    if highlighted {
-        Some(ColorRole::Accent)
-    } else if hovered {
-        Some(ColorRole::Fill2)
-    } else {
-        None
-    }
-}
-
-/// Whether the pointer is over suggestion row `i` of the panel being built (as of the last frame).
-fn suggestion_hovered(ui: &Ui<ScreenMsg>, i: usize) -> bool {
-    let key = ui.parent_key().child(&("row", i));
-    ui.state(key).is_some_and(axion_kit::WidgetState::is_hovered)
-}
-
-/// The suggestions panel's rows: the highlighted one (↑/↓) in the accent, the hovered one filled.
-fn suggestion_rows(ui: &mut Ui<ScreenMsg>, rows: &[Row], selected: Option<usize>) {
-    let menu = ui.theme().theme.controls.menu.clone();
-    let corner = axion_kit::Corner::Radius(menu.highlight_radius);
-    let inset = menu.highlight_inset;
-    let icon_size = ui.theme().theme.controls.tab_bar.favicon_size;
-    ui.element("top").height(inset);
-    for (i, row) in rows.iter().enumerate() {
-        let on = selected == Some(i);
-        let hovered = suggestion_hovered(ui, i);
-        let r = ui
-            .row(("row", i), |ui| {
-                let icon = match row.kind {
-                    Kind::Search => Some(Icon::MagnifyingGlass),
-                    _ if row.favicon.is_none() => Some(Icon::Globe),
-                    _ => None,
-                };
-                let color = if on { ColorRole::OnAccent } else { ColorRole::SecondaryLabel };
-                match (icon, row.favicon) {
-                    (Some(icon), _) => drop(ui.icon(icon).color(color)),
-                    (None, Some(id)) => {
-                        let n = ui.element("favicon").width(icon_size).height(icon_size).node();
-                        ui.paint(n, axion_kit::PaintOp::Image { id, opacity: 1.0 });
-                    }
-                    (None, None) => {}
-                }
-                let title = if row.title.is_empty() { row.url.as_str() } else { row.title.as_str() };
-                let host = (row.kind != Kind::Search && !row.title.is_empty())
-                    .then(|| axion_kit::controls::address_field::display_host(&row.url).to_owned());
-                // One line, clipped where the panel ends.
-                ui.row("text", |ui| {
-                    ui.label(title)
-                        .color(if on { ColorRole::OnAccent } else { ColorRole::Label })
-                        .shrink(0.0);
-                    if let Some(host) = &host {
-                        ui.label(&format!("- {host}"))
-                            .text_role(TextRole::Footnote)
-                            .color(if on { ColorRole::OnAccent } else { ColorRole::SecondaryLabel })
-                            .shrink(0.0);
-                    }
-                })
-                .gap(8.0)
-                .shrink(1.0)
-                .min_width(0.0)
-                .clip();
-            })
-            .height(28.0)
-            .gap(8.0)
-            .padding_x(10.0)
-            .sense(Sense::CLICK)
-            .corner(corner);
-        let r = match suggestion_fill(on, hovered) {
-            Some(color) => r.fill(color),
-            None => r,
-        };
-        let response = r.response();
-        if response.hovered {
-            ui.set_cursor(axion_kit::CursorShape::Pointer);
-        }
-        if response.clicked() {
-            ui.send(ScreenMsg::Toolbar(Msg::Suggestion(i)));
-        }
-    }
-    ui.element("bottom").height(inset);
-}
-
 impl Browser {
     pub(super) fn toolbar_message(&mut self, msg: Msg) {
         if self.is_locked() && !matches!(msg, Msg::ButtonMenu(..)) {
@@ -1190,8 +1098,8 @@ impl Browser {
                 // A click on a row: the press kept the field focused (the panel lies inside
                 // it), so editing ends here, as Return ends it.
                 self.kit.set_focus(None);
-                if let Some(url) = self.suggestions.get(i).map(|s| s.url.clone()) {
-                    self.navigate_to(url);
+                if let Some(row) = self.suggestions.get(i).cloned() {
+                    self.open_suggestion(&row, OpenHow::Here);
                 }
             }
             Msg::PageMenu => self.open_page_menu(),
@@ -1356,10 +1264,75 @@ impl Browser {
     /// Return in the field: the selected suggestion, or what was typed.
     fn submit_address(&mut self) {
         let text = self.finish_completion(self.toolbar_ui.address.clone());
-        match self.suggestions.selected().map(|s| s.url.clone()) {
-            Some(url) => self.navigate_to(url),
+        match self.suggestions.selected().cloned() {
+            Some(row) => self.open_suggestion(&row, OpenHow::Here),
             None => self.navigate_from_address(&text),
         }
+    }
+
+    /// Keys of the edited address field the field itself would take (Shift+Return, Alt+Return,
+    /// Delete, Tab) but that mean something for the suggestions. Returns whether it took the key.
+    ///
+    /// - Shift+Return / Alt+Return open the chosen row (or what was typed) in a new tab / in a
+    ///   new tab behind this one.
+    /// - Delete on a chosen history row removes the page from the history.
+    /// - Tab completes the text to the Top Hit's site (or accepts the inline completion).
+    pub(crate) fn address_prekey(&mut self, chord: &axion_config::Chord) -> bool {
+        let axion_config::Key::Named(name) = &chord.key else { return false };
+        if !self.address_editing() {
+            return false;
+        }
+        let m = chord.modifiers;
+        match name.as_str() {
+            "Enter" if !m.ctrl && !m.logo && (m.shift != m.alt) => {
+                let how = if m.shift { OpenHow::NewTab } else { OpenHow::BackgroundTab };
+                let typed = self.finish_completion(self.toolbar_ui.address.clone());
+                match self.suggestions.selected().cloned() {
+                    Some(row) => self.open_suggestion(&row, how),
+                    None => self.open_typed(&typed, how),
+                }
+                true
+            }
+            "Delete" if m.is_empty() => {
+                let Some(index) = self.suggestions.selected_index() else { return false };
+                let Some(row) = self.suggestions.get(index).cloned() else { return false };
+                if !self.delete_suggestion(&row) {
+                    return false;
+                }
+                self.suggestions.remove(index);
+                self.suggestions.forget_query();
+                self.kit.invalidate();
+                true
+            }
+            "Tab" if m.is_empty() => self.complete_to_top_hit(),
+            _ => false,
+        }
+    }
+
+    /// Tab: the text up to the caret becomes the Top Hit's site; with an inline completion
+    /// showing, it is accepted. Returns whether anything changed (else Tab moves the focus).
+    fn complete_to_top_hit(&mut self) -> bool {
+        let key = Self::address_key();
+        let text = self.toolbar_ui.address.clone();
+        if let Some((cursor, Some(anchor))) = editor::selection_of(key)
+            && cursor.max(anchor) == text.len()
+            && cursor != anchor
+        {
+            editor::set_text_selecting(key, &text, text.len()..text.len());
+            self.kit.invalidate();
+            return true;
+        }
+        let typed = self.typed_address();
+        if typed.is_empty() || typed.contains(char::is_whitespace) {
+            return false;
+        }
+        let Some(top) = self.suggestions.top_hit().filter(|s| s.is_page()) else { return false };
+        let host = axion_kit::controls::address_field::display_host(&top.url).to_owned();
+        if host.len() > typed.len() && host.to_lowercase().starts_with(&typed.to_lowercase()) {
+            self.set_address_text(&host);
+            return true;
+        }
+        false
     }
 
     /// After a kit frame: whether the field's editing started or ended, what was typed.
@@ -1481,7 +1454,7 @@ impl Browser {
         let editing = self.address_editing() && !self.overview.is_open();
         let text = self.typed_address();
         let typed = editing && self.tabs.active().is_none_or(|t| t.url != text);
-        let answers = self.suggest_worker.as_ref().map(crate::suggest_worker::SuggestWorker::poll);
+        let answers = self.poll_search_answers();
         if !typed {
             self.completion_wanted = None;
             if self.suggestions.is_visible() || !self.suggestions.query().is_empty() {
@@ -1491,7 +1464,7 @@ impl Browser {
             return;
         }
         let newest = self.suggest_generation;
-        for answer in answers.unwrap_or_default().into_iter().filter(|a| a.generation == newest) {
+        for answer in answers.into_iter().filter(|a| a.generation == newest) {
             self.suggestions.set_items(&answer.text, answer.items);
             if let Some(completion) = answer.completion
                 && self.completion_wanted.as_deref() == Some(answer.text.as_str())
@@ -1502,31 +1475,18 @@ impl Browser {
         }
         let search_url = self.config.general.search_url.clone();
         let mut asked = false;
-        if text != self.suggestions.query()
-            && let Some(worker) = &self.suggest_worker
-        {
+        if text != self.suggestions.query() && self.suggest_worker.is_some() {
             self.suggest_generation += 1;
-            asked = worker.send(crate::suggest_worker::Request {
-                generation: self.suggest_generation,
-                text: text.clone(),
-                search_url: search_url.clone(),
-                now: super::unix_now(),
-                complete: self.completion_wanted.as_deref() == Some(text.as_str()),
-            });
+            let complete = self.completion_wanted.as_deref() == Some(text.as_str());
+            let generation = self.suggest_generation;
+            asked = self.ask_search(crate::suggest_worker::Channel::Address, generation, &text, complete);
             if !asked {
                 // The worker is gone (it could not open the database): looked up here from now on.
                 self.suggest_worker = None;
             }
         }
-        let store = self.store.as_ref();
         let previous = if asked { self.suggestions.items().to_vec() } else { Vec::new() };
-        self.suggestions.update(&text, || {
-            if asked {
-                crate::suggestions::provisional(&text, &search_url, &previous)
-            } else {
-                crate::suggestions::suggest(&text, store, &search_url, super::unix_now())
-            }
-        });
+        self.suggestions.update(&text, || crate::suggestions::provisional(&text, &search_url, &previous));
         self.toolbar_ui.icon_override = Some(self.suggestions.typing_icon_url().map(str::to_owned));
     }
 }
@@ -1534,6 +1494,8 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::browser::screens::results::row_fill;
+    use crate::suggestions::{Kind, Section};
 
     use ToolbarItem as I;
 
@@ -1785,12 +1747,7 @@ mod tests {
             Ui::new(KitTheme::from_config(&Config::default(), axion_config::Scheme::Light));
         let mut a = Address {
             url: "https://example.com/".into(),
-            rows: vec![Row {
-                kind: Kind::Search,
-                title: "x".into(),
-                url: "https://s/?q=x".into(),
-                favicon: None,
-            }],
+            rows: vec![Row::plain(Kind::Search, Section::SearchSuggestions, "x", "https://s/?q=x")],
             ..Address::default()
         };
         let build = |ui: &mut Ui<ScreenMsg>, a: &mut Address| {
@@ -1822,12 +1779,7 @@ mod tests {
         use axion_kit::{FrameInfo, InputEvent, KitTheme, PointerButton};
         let mut ui: Ui<ScreenMsg> =
             Ui::new(KitTheme::from_config(&Config::default(), axion_config::Scheme::Light));
-        let row = |t: &str| Row {
-            kind: Kind::Search,
-            title: t.into(),
-            url: format!("https://s/?q={t}"),
-            favicon: None,
-        };
+        let row = |t: &str| Row::plain(Kind::Search, Section::SearchSuggestions, t, &format!("https://s/?q={t}"));
         let mut a = Address {
             url: "https://example.com/".into(),
             rows: vec![row("x"), row("y")],
@@ -1866,18 +1818,15 @@ mod tests {
     /// keyboard-highlighted row keeps the accent.
     #[test]
     fn hovering_row_n_marks_row_n_hovered() {
-        assert_eq!(suggestion_fill(false, false), None);
-        assert_eq!(suggestion_fill(false, true), Some(ColorRole::Fill2));
-        assert_eq!(suggestion_fill(true, true), Some(ColorRole::Accent));
-        assert_eq!(suggestion_fill(true, false), Some(ColorRole::Accent));
+        assert_eq!(row_fill(false, false), None);
+        assert_eq!(row_fill(false, true), Some(ColorRole::Fill2));
+        assert_eq!(row_fill(true, true), Some(ColorRole::Accent));
+        assert_eq!(row_fill(true, false), Some(ColorRole::Accent));
         use axion_kit::{FrameInfo, InputEvent, KitTheme};
         let config = Config::default();
         let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Dark));
-        let row = |i: usize| Row {
-            kind: Kind::History,
-            title: format!("Page {i}"),
-            url: format!("https://example.com/{i}"),
-            favicon: None,
+        let row = |i: usize| {
+            Row::plain(Kind::History, Section::History, &format!("Page {i}"), &format!("https://example.com/{i}"))
         };
         let mut a = Address {
             url: "https://example.com/".into(),

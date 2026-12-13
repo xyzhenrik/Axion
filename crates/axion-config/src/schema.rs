@@ -39,6 +39,8 @@ pub struct Config {
     pub find: Find,
     pub zoom: Zoom,
     pub command_palette: CommandPalette,
+    pub search_everything: SearchEverything,
+    pub address: Address,
     pub print: Print,
     pub screenshot: Screenshot,
     pub devtools: DevTools,
@@ -1520,6 +1522,76 @@ pub struct CommandPalette {
 impl Default for CommandPalette {
     fn default() -> Self {
         Self { max_rows: 8, show_shortcuts: true, width: 560.0 }
+    }
+}
+
+/// The Search Everything panel (Ctrl+K).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SearchEverything {
+    /// Rows listed at once (the list scrolls by the selection).
+    pub max_rows: u32,
+    /// The panel is this wide (logical px; it shrinks with the window).
+    pub width: f32,
+    /// Rows each section shows at most in the panel (it scrolls, so more than the address
+    /// field's `address.suggest_per_section`).
+    pub per_section: u32,
+    /// Most rows in all.
+    pub max_results: u32,
+    /// List the commands (keymap actions) too.
+    pub commands: bool,
+}
+
+impl Default for SearchEverything {
+    fn default() -> Self {
+        Self { max_rows: 8, width: 640.0, per_section: 5, max_results: 40, commands: true }
+    }
+}
+
+/// The suggestions under the address field while typing (Settings › Search).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Address {
+    /// Each section ("Bookmarks", "History" …) shows at most this many rows.
+    pub suggest_per_section: u32,
+    /// The whole list has at most this many rows.
+    pub suggest_max: u32,
+    /// A visit counts half as much after this many days (the "frecency" ranking).
+    pub suggest_half_life_days: f32,
+    /// Suggest pages from the history.
+    pub suggest_history: bool,
+    /// Suggest bookmarks.
+    pub suggest_bookmarks: bool,
+    /// Suggest the open tabs ("Switch to Tab").
+    pub suggest_tabs: bool,
+    /// Suggest finished downloads (by file name).
+    pub suggest_downloads: bool,
+    /// Suggest the reading list's pages.
+    pub suggest_reading_list: bool,
+    /// Suggest the playlist's videos.
+    pub suggest_playlist: bool,
+    /// Suggest Settings rows ("Settings" section, for a query that names one).
+    pub suggest_settings: bool,
+    /// A private window suggests history, downloads, the reading list and the playlist too.
+    /// Off, it shows bookmarks and its own open tabs only.
+    pub private_suggest_history: bool,
+}
+
+impl Default for Address {
+    fn default() -> Self {
+        Self {
+            suggest_per_section: 3,
+            suggest_max: 10,
+            suggest_half_life_days: 14.0,
+            suggest_history: true,
+            suggest_bookmarks: true,
+            suggest_tabs: true,
+            suggest_downloads: true,
+            suggest_reading_list: true,
+            suggest_playlist: true,
+            suggest_settings: true,
+            private_suggest_history: false,
+        }
     }
 }
 

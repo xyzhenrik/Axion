@@ -113,7 +113,7 @@ impl Syncer {
         if self.fingerprints[1] != Some(downloads) {
             self.fingerprints[1] = Some(downloads);
             let entries = store.downloads(MAX_DOWNLOADS)?.into_iter().filter(|d| d.state == "complete").map(|d| {
-                let mut e = Entry::new(Source::Download, d.id.to_string(), d.file_name, d.url);
+                let mut e = Entry::new(Source::Download, d.id.to_string(), d.file_name, format!("file://{}", d.path));
                 e.detail = d.mime_type;
                 e.last_visit = d.finished;
                 e.tag = d.id;
