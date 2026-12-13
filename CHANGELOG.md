@@ -19,8 +19,15 @@
   speed and a cancel button (the failed one shows its reason and a button to try again); the rows
   show the same bar and a warning badge when their download failed.
 
+- PDFs open in the tab with Chromium's built-in viewer (thumbnails, outline, search, fillable
+  forms, annotations, password prompt), from `http(s)://` and `file://`. Settings › General ›
+  Downloads › "Open PDF files" (`pdf.viewer = "inline" | "download"`) saves them as downloads instead.
+
 ### Fixed
 
+- Saving a PDF "with my changes" (a filled form, annotations) from the PDF viewer crashed the
+  browser: the viewer's old save path needs a native window that an off-screen tab lacks. It now
+  saves through the desktop's file chooser.
 - Playlist downloads no longer fail with "HTTP 403" on hosters that check more than the Referer:
   the downloads and the Playlist's own player now fetch through Chromium's network stack (its TLS,
   user agent, client hints, proxy settings and cookie store with the `SameSite` rules) and replay the

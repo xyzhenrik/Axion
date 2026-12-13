@@ -2,7 +2,7 @@
 //! browser, the language, links from other apps and downloads. The reference pane: every kind
 //! of row is here once (pictures, text, popup, switch, custom rows, buttons).
 
-use axion_config::{ExternalInNewWindow, RemoveDownloads, UiLanguage};
+use axion_config::{ExternalInNewWindow, PdfViewer, RemoveDownloads, UiLanguage};
 use axion_i18n::{tr, tr_fmt, tr_mark};
 use axion_kit::controls::picker::{Hue, Picture};
 use axion_kit::{Icon, Ui};
@@ -82,6 +82,15 @@ pub fn pane() -> Pane {
                             (RemoveDownloads::OnQuit, tr_mark("When Axion Quits")),
                         ],
                     ),
+                    popup(
+                        tr_mark("Open PDF files"),
+                        bind!(pdf.viewer),
+                        vec![
+                            (PdfViewer::Inline, tr_mark("In a Tab")),
+                            (PdfViewer::Download, tr_mark("Download Them")),
+                        ],
+                    )
+                    .words("pdf viewer document"),
                 ],
             ),
             section(

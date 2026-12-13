@@ -125,6 +125,8 @@ System Settings for the settings).
 - **Bookmarks and history** in SQLite, with session restore, and import of both from Chrome,
   Chromium, Brave, Edge, Vivaldi, Opera, Firefox, LibreWolf, Zen and Waterfox (also Flatpak and Snap
   installs, and exported bookmark files), in Settings and in the first-run tour.
+- **PDF viewer** - PDFs open in the tab (Chromium's viewer: thumbnails, outline, search, forms,
+  annotations, saving), or download instead with one setting.
 - **Downloads** list with progress and a popover.
 - **DevTools** - Chromium's own developer tools (`F12`, console on `Ctrl+Shift+J`, view source on
   `Ctrl+U`).

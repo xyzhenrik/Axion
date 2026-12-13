@@ -44,6 +44,7 @@ pub struct Config {
     pub search_everything: SearchEverything,
     pub address: Address,
     pub print: Print,
+    pub pdf: Pdf,
     pub screenshot: Screenshot,
     pub devtools: DevTools,
     pub clipboard: Clipboard,
@@ -1563,6 +1564,25 @@ pub enum PrintMargins {
     #[default]
     Default,
     Wide,
+}
+
+/// What happens when a tab navigates to a PDF.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PdfViewer {
+    /// Chromium's built-in viewer shows the PDF in the tab (search, thumbnails, forms,
+    /// annotations).
+    #[default]
+    Inline,
+    /// PDFs are saved as downloads, never shown.
+    Download,
+}
+
+/// Viewing PDFs.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Pdf {
+    pub viewer: PdfViewer,
 }
 
 /// Print and Save as PDF.
@@ -4041,5 +4061,28 @@ mod private_prompt_tests {
     #[test]
     fn the_unlock_card_opens_by_itself_by_default() {
         assert!(Privacy::default().prompt_unlock_on_open);
+    }
+}
+
+#[cfg(test)]
+mod pdf_tests {
+    use super::*;
+
+    #[test]
+    fn pdfs_open_in_the_tab_by_default() {
+        assert_eq!(Config::default().pdf.viewer, PdfViewer::Inline);
+        let pdf: Pdf = toml::from_str("").unwrap();
+        assert_eq!(pdf.viewer, PdfViewer::Inline);
+    }
+
+    #[test]
+    fn the_viewer_choice_round_trips_and_rejects_unknown_values() {
+        for viewer in [PdfViewer::Inline, PdfViewer::Download] {
+            let text = toml::to_string(&Pdf { viewer }).unwrap();
+            assert_eq!(toml::from_str::<Pdf>(&text).unwrap().viewer, viewer, "{text}");
+        }
+        assert_eq!(toml::from_str::<Pdf>("viewer = \"download\"").unwrap().viewer, PdfViewer::Download);
+        assert!(toml::from_str::<Pdf>("viewer = \"pdfjs\"").is_err());
+        assert!(toml::from_str::<Pdf>("zoom = 3").is_err());
     }
 }

@@ -41,6 +41,7 @@ pub(crate) fn chromium_prefs(
     preferences: &Preferences,
     interface: &str,
     routed: bool,
+    pdf: axion_config::PdfViewer,
 ) -> Vec<(String, String)> {
     use crate::settings::{dns_prefs, font_prefs, spell_dictionaries};
     let l = &preferences.languages;
@@ -49,6 +50,11 @@ pub(crate) fn chromium_prefs(
         (
             "spellcheck.dictionaries".to_owned(),
             serde_json::Value::from(spell_dictionaries(l, interface)).to_string(),
+        ),
+        // Chromium's own switch for saving PDFs instead of showing them in its viewer.
+        (
+            "plugins.always_open_pdf_externally".to_owned(),
+            (pdf == axion_config::PdfViewer::Download).to_string(),
         ),
     ];
     prefs.extend(font_prefs(&preferences.fonts));
@@ -62,7 +68,7 @@ pub(super) struct SitePrefs {
     /// The sites with settings of their own (what the popup rule and the pages use).
     rows: Vec<SiteRow>,
     /// The preferences and routing last handed to the engine.
-    applied: Option<(Preferences, bool)>,
+    applied: Option<(Preferences, bool, axion_config::PdfViewer)>,
     /// Preferences Chromium did not accept yet, and when to try again.
     waiting: Vec<(String, String)>,
     retry_at: Option<Instant>,
@@ -138,9 +144,14 @@ impl Browser {
     /// Every tick: changed preferences go to the engine, Energy Saver follows the battery.
     pub(super) fn apply_preferences(&mut self) {
         let routed = self.config.network.default_connection != axion_net::Target::Direct;
-        let current = (self.config.preferences.clone(), routed);
+        let current = (self.config.preferences.clone(), routed, self.config.pdf.viewer);
         if self.site_prefs.applied.as_ref() != Some(&current) {
-            let prefs = chromium_prefs(&self.config.preferences, axion_i18n::language().tag(), routed);
+            let prefs = chromium_prefs(
+                &self.config.preferences,
+                axion_i18n::language().tag(),
+                routed,
+                self.config.pdf.viewer,
+            );
             // Preferences that equal what the engine already has are sent again: Chromium
             // ignores a value that did not change.
             self.site_prefs.waiting = prefs;
@@ -368,15 +379,17 @@ mod tests {
         let get = |prefs: &[(String, String)], name: &str| {
             prefs.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone())
         };
-        let prefs = chromium_prefs(&p, "de", false);
+        let prefs = chromium_prefs(&p, "de", false, axion_config::PdfViewer::Inline);
         assert_eq!(get(&prefs, "browser.enable_spellchecking").as_deref(), Some("true"));
         assert_eq!(get(&prefs, "spellcheck.dictionaries").as_deref(), Some("[\"de-DE\"]"));
         assert_eq!(get(&prefs, "dns_over_https.mode").as_deref(), Some("\"automatic\""));
+        assert_eq!(get(&prefs, "plugins.always_open_pdf_externally").as_deref(), Some("false"));
         p.languages.accept = vec!["fr-CA".into()];
         p.languages.spellcheck = false;
-        let prefs = chromium_prefs(&p, "de", true);
+        let prefs = chromium_prefs(&p, "de", true, axion_config::PdfViewer::Download);
         assert_eq!(get(&prefs, "browser.enable_spellchecking").as_deref(), Some("false"));
         assert_eq!(get(&prefs, "dns_over_https.mode").as_deref(), Some("\"off\""));
+        assert_eq!(get(&prefs, "plugins.always_open_pdf_externally").as_deref(), Some("true"));
         for (name, json) in &prefs {
             assert!(serde_json::from_str::<serde_json::Value>(json).is_ok(), "{name}: {json}");
         }

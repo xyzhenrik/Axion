@@ -32,11 +32,17 @@ pub fn spawn(request: FileChooserRequest, wake: Option<axion_engine::cef::Waker>
 }
 
 fn respond(send: &Sender<Chosen>, wake: Option<&axion_engine::cef::Waker>, request: &FileChooserRequest) {
-    let chosen = match portal(request) {
-        Ok(chosen) => chosen,
-        Err(e) => {
-            tracing::warn!("the file chooser portal is unavailable: {e}");
-            None
+    // Test aid: `AXION_FILE_CHOOSER_ANSWER=/path` answers every chooser with that path, so a
+    // capture run can save a file without a desktop dialog.
+    let chosen = if let Some(path) = std::env::var_os("AXION_FILE_CHOOSER_ANSWER") {
+        Some(vec![PathBuf::from(path)])
+    } else {
+        match portal(request) {
+            Ok(chosen) => chosen,
+            Err(e) => {
+                tracing::warn!("the file chooser portal is unavailable: {e}");
+                None
+            }
         }
     };
     let _ = send.send(chosen);
