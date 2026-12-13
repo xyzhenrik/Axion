@@ -87,7 +87,8 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, window: &WindowView) {
     let x = 0.5 * window.size.x;
     let y = TOP_FRACTION * window.size.y;
     ui.element("search-everything-anchor").at([x, y]).width(1.0).height(1.0);
-    let anchor = Response { key: Ui::<ScreenMsg>::key_for("search-everything-anchor"), ..Response::default() };
+    let anchor =
+        Response { key: Ui::<ScreenMsg>::key_for("search-everything-anchor"), ..Response::default() };
     let rows = s.rows.clone();
     let (first, selected, none_found) = (s.first, s.selected, s.none_found);
     let query = &mut s.query;

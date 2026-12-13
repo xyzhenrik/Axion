@@ -53,7 +53,6 @@ use crate::now_playing::{Art, ArtStore, first_web_url};
 use crate::onboarding::Tour;
 use crate::page_color::{BandFade, PageTint, TintParams, band_grid, band_mix, lightness};
 use crate::palette::CommandPalette;
-use crate::search_panel::SearchPanel;
 use crate::passwords::{Outcome as PasswordsOutcome, Passwords};
 use crate::passwords_panel::{Outcome as WindowOutcome, PasswordsPanel};
 use crate::perf_log::{FrameOutcome, PerfLog};
@@ -66,6 +65,7 @@ use crate::print_dialog::PrintDialog;
 use crate::private::{PrivateLock, TabDrop};
 use crate::resize_bench::{self, FrameTimes, Recorder, ResizeBench, ResizeCounters};
 use crate::screenshot::{Phase as ShotPhase, ShotTool};
+use crate::search_panel::SearchPanel;
 use crate::settings::{AccountEntry, AccountInfo, Category, Outcome, PaneId, SettingsPanel};
 use crate::shields::ShieldsState;
 use crate::suggestions::SuggestionList;
@@ -103,9 +103,9 @@ mod page_fullscreen;
 mod permissions;
 mod playlist;
 mod reading;
-mod search;
 mod registry;
 pub(crate) mod screens;
+mod search;
 mod sheets;
 mod site_settings;
 mod start;
@@ -7491,8 +7491,7 @@ impl Browser {
                 "search-palette" => self.open_search_panel(),
                 typed if typed.starts_with("search-palette:") => {
                     self.open_search_panel();
-                    let (_, events) = self.ui.handle(UiInput::Text(typed["search-palette:".len()..].to_owned()));
-                    self.handle_ui_events(events);
+                    self.search_panel_text(&typed["search-palette:".len()..]);
                 }
                 // Capture aid: "suggest:QUERY" types QUERY into the address field (its suggestions show).
                 typed if typed.starts_with("suggest:") => {
@@ -7521,6 +7520,9 @@ impl Browser {
                 "downloads" | "downloads-panel" => self.show_all_downloads(),
                 "history-panel" => self.show_panel(Panel::History),
                 "seed-lists" if std::env::var_os("AXION_PROFILE_DIR").is_some() => self.seed_lists_for_test(),
+                "seed-search" if std::env::var_os("AXION_PROFILE_DIR").is_some() => {
+                    self.seed_search_for_test()
+                }
                 // Test aids for the list sheets: "seed-history:N" adds N history rows over 90 days
                 // (needs AXION_PROFILE_DIR), "sheet-scroll:PX" scrolls the open sheet, "sheet-stats"
                 // logs its widget count and the time a layout and a rebuild take.

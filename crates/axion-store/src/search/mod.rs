@@ -110,7 +110,12 @@ pub struct Entry {
 }
 
 impl Entry {
-    pub fn new(source: Source, key: impl Into<String>, title: impl Into<String>, url: impl Into<String>) -> Self {
+    pub fn new(
+        source: Source,
+        key: impl Into<String>,
+        title: impl Into<String>,
+        url: impl Into<String>,
+    ) -> Self {
         Self {
             source,
             key: key.into(),
@@ -304,8 +309,12 @@ impl SearchIndex {
 
     /// Removes every entry of `source`.
     pub fn clear(&mut self, source: Source) {
-        let keys: Vec<String> =
-            self.docs.iter().filter(|d| d.alive && d.entry.source == source).map(|d| d.entry.key.clone()).collect();
+        let keys: Vec<String> = self
+            .docs
+            .iter()
+            .filter(|d| d.alive && d.entry.source == source)
+            .map(|d| d.entry.key.clone())
+            .collect();
         for key in keys {
             self.remove(source, &key);
         }
@@ -371,7 +380,8 @@ impl SearchIndex {
                 .take_while(|(w, _)| w.starts_with(text))
                 .map(|(w, &id)| (id, Self::word_quality(text, w)))
                 .collect();
-            let postings_of = |m: &[(u32, f32)]| m.iter().map(|&(id, _)| self.postings[id as usize].len()).sum::<usize>();
+            let postings_of =
+                |m: &[(u32, f32)]| m.iter().map(|&(id, _)| self.postings[id as usize].len()).sum::<usize>();
             let mut postings = postings_of(&matched);
             // Words that only contain it, unless the others already bring plenty of entries.
             if postings < ENOUGH_PREFIX_MATCHES && text.len() >= 3 {
@@ -388,15 +398,16 @@ impl SearchIndex {
                 }
             }
             // A typo, when nothing else matches.
-            if matched.is_empty() && text.chars().count() >= 4 {
-                if let Some(first) = text.as_bytes().first().and_then(|b| self.by_first.get(b)) {
-                    for &id in first {
-                        if one_edit_apart(text, &self.words[id as usize]) {
-                            matched.push((id, 0.38));
-                        }
+            if matched.is_empty()
+                && text.chars().count() >= 4
+                && let Some(first) = text.as_bytes().first().and_then(|b| self.by_first.get(b))
+            {
+                for &id in first {
+                    if one_edit_apart(text, &self.words[id as usize]) {
+                        matched.push((id, 0.38));
                     }
-                    postings = postings_of(&matched);
                 }
+                postings = postings_of(&matched);
             }
             let mut quality = vec![0.0f32; self.words.len()];
             for &(id, q) in &matched {
@@ -425,7 +436,8 @@ impl SearchIndex {
         };
         let rank_of = |doc: &Doc| {
             let e = &doc.entry;
-            30.0 * Self::frecency(e.visits, e.last_visit, params.now, params.half_life_days) + e.source.boost()
+            30.0 * Self::frecency(e.visits, e.last_visit, params.now, params.half_life_days)
+                + e.source.boost()
         };
         if words(&folded).next().is_none() {
             for (id, doc) in self.docs.iter().enumerate() {

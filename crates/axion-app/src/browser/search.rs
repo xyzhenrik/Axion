@@ -86,8 +86,22 @@ fn command_entries(keymap: &axion_config::Keymap) -> Vec<Entry> {
         .map(|c| entry(Source::Command, c.action.to_string(), &c.name, &c.action.to_string(), &c.group, 0))
         .collect();
     let windows = axion_i18n::tr("Windows");
-    out.push(entry(Source::Command, CUSTOMIZE_TOOLBAR, &axion_i18n::tr("Customize Toolbar…"), CUSTOMIZE_TOOLBAR, windows, 0));
-    out.push(entry(Source::Command, CLEAR_HISTORY, &axion_i18n::tr("Clear History…"), CLEAR_HISTORY, axion_i18n::tr("Bookmarks & History"), 0));
+    out.push(entry(
+        Source::Command,
+        CUSTOMIZE_TOOLBAR,
+        axion_i18n::tr("Customize Toolbar…"),
+        CUSTOMIZE_TOOLBAR,
+        windows,
+        0,
+    ));
+    out.push(entry(
+        Source::Command,
+        CLEAR_HISTORY,
+        axion_i18n::tr("Clear History…"),
+        CLEAR_HISTORY,
+        axion_i18n::tr("Bookmarks & History"),
+        0,
+    ));
     out
 }
 
@@ -117,7 +131,13 @@ impl Browser {
 
     /// Asks the worker for the rows of `text`. `false`: it is gone (the caller shows only what
     /// the input itself means).
-    pub(super) fn ask_search(&mut self, channel: Channel, generation: u64, text: &str, complete: bool) -> bool {
+    pub(super) fn ask_search(
+        &mut self,
+        channel: Channel,
+        generation: u64,
+        text: &str,
+        complete: bool,
+    ) -> bool {
         if self.is_locked() {
             return false;
         }
@@ -141,7 +161,8 @@ impl Browser {
     /// The worker's answers that arrived: the panel's are applied here, the address field's
     /// returned (`update_suggestions` applies them when the field still wants them).
     pub(super) fn poll_search_answers(&mut self) -> Vec<Answer> {
-        let answers = self.suggest_worker.as_ref().map(crate::suggest_worker::SuggestWorker::poll).unwrap_or_default();
+        let answers =
+            self.suggest_worker.as_ref().map(crate::suggest_worker::SuggestWorker::poll).unwrap_or_default();
         let mut for_address = Vec::new();
         for answer in answers {
             match answer.channel {
@@ -307,5 +328,69 @@ impl Browser {
                 true
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_switches_choose_the_sources() {
+        let mut config = Config::default();
+        let all = allowed_sources(&config, false, true);
+        for source in Source::ALL {
+            assert!(all.contains(source), "{source:?}");
+        }
+        let address = allowed_sources(&config, false, false);
+        assert!(!address.contains(Source::Command), "commands are the panel's");
+        config.address.suggest_history = false;
+        config.address.suggest_tabs = false;
+        let s = allowed_sources(&config, false, false);
+        assert!(!s.contains(Source::History) && !s.contains(Source::Tab));
+        assert!(s.contains(Source::Bookmark) && s.contains(Source::Download));
+        config.search_everything.commands = false;
+        assert!(!allowed_sources(&config, false, true).contains(Source::Command));
+    }
+
+    #[test]
+    fn a_private_window_shows_bookmarks_and_its_tabs_only() {
+        let mut config = Config::default();
+        assert!(!config.address.private_suggest_history, "off by default");
+        let s = allowed_sources(&config, true, false);
+        assert!(s.contains(Source::Bookmark) && s.contains(Source::Tab));
+        for hidden in [Source::History, Source::Download, Source::ReadingList, Source::Playlist] {
+            assert!(!s.contains(hidden), "{hidden:?} leaks the normal session");
+        }
+        config.address.private_suggest_history = true;
+        let s = allowed_sources(&config, true, false);
+        assert!(s.contains(Source::History) && s.contains(Source::Download));
+        // A normal window is not affected by the private switch.
+        config.address.private_suggest_history = false;
+        assert!(allowed_sources(&config, false, false).contains(Source::History));
+    }
+
+    #[test]
+    fn list_sizes_come_from_the_config() {
+        let mut config = Config::default();
+        assert_eq!(layout_of(&config, false), Layout { per_section: 3, max: 10 });
+        config.address.suggest_per_section = 0;
+        assert_eq!(layout_of(&config, false).per_section, 1, "at least one");
+        assert_eq!(layout_of(&config, true), Layout { per_section: 5, max: 40 });
+    }
+
+    #[test]
+    fn settings_and_commands_are_indexed() {
+        let settings = settings_entries();
+        let find = |title: &str| settings.iter().find(|e| e.title == title);
+        let row = find(axion_i18n::tr("Suggest from history")).expect("the new row is searchable");
+        assert_eq!(row.url, "settings:search");
+        assert!(settings.iter().any(|e| e.url.starts_with("settings:advanced/")), "sub-pages are reachable");
+        let commands = command_entries(&axion_config::Keymap::default());
+        assert!(commands.iter().any(|e| e.key == CUSTOMIZE_TOOLBAR));
+        assert!(commands.iter().any(|e| e.key == CLEAR_HISTORY));
+        assert!(commands.iter().any(|e| e.key == "new_private_window"));
+        assert!(commands.iter().all(|e| e.key != "search_everything"), "the panel is not its own command");
+        assert!(commands.iter().all(|e| e.url.parse::<Action>().is_ok() || e.url.starts_with("app:")));
     }
 }

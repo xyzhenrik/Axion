@@ -112,7 +112,12 @@ fn bookmark_folders_are_searched_and_bookmarks_rank_over_history() {
     index.upsert(b);
     assert_eq!(index.search("languages", &params())[0].entry.source, Source::Bookmark);
     let hits = index.search("rust programming", &params());
-    assert_eq!(hits[0].entry.source, Source::Bookmark, "{:?}", hits.iter().map(|h| h.score).collect::<Vec<_>>());
+    assert_eq!(
+        hits[0].entry.source,
+        Source::Bookmark,
+        "{:?}",
+        hits.iter().map(|h| h.score).collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -122,7 +127,12 @@ fn caps_and_source_filter() {
         index.upsert(page(&format!("https://site{i}.example/"), &format!("Page {i}"), 1, i));
     }
     for i in 0..5 {
-        index.upsert(Entry::new(Source::Tab, i.to_string(), format!("Page tab {i}"), format!("https://tab{i}.example/")));
+        index.upsert(Entry::new(
+            Source::Tab,
+            i.to_string(),
+            format!("Page tab {i}"),
+            format!("https://tab{i}.example/"),
+        ));
     }
     let p = Params { per_source: 3, ..params() };
     let hits = index.search("page", &p);
@@ -143,7 +153,11 @@ fn the_index_follows_single_changes() {
     assert_eq!(urls(&index.search("zebra", &params())), ["https://zebra.example/"]);
     // A new title replaces the old one.
     index.upsert(page("https://zebra.example/", "Okapi facts", 2, 0));
-    assert_eq!(index.search("zebra", &params())[0].entry.title, "Okapi facts", "found by its host, with the new title");
+    assert_eq!(
+        index.search("zebra", &params())[0].entry.title,
+        "Okapi facts",
+        "found by its host, with the new title"
+    );
     assert_eq!(urls(&index.search("okapi", &params())), ["https://zebra.example/"]);
     assert_eq!(index.len(Source::History), 7);
     assert!(index.remove(Source::History, "https://zebra.example/"));
@@ -181,7 +195,8 @@ fn empty_query_lists_the_most_used() {
 #[test]
 fn highlights_where_the_query_matched() {
     let text = "The Rust Programming Language";
-    let marked = |query: &str| -> Vec<&str> { highlight(text, query).into_iter().map(|r| &text[r]).collect() };
+    let marked =
+        |query: &str| -> Vec<&str> { highlight(text, query).into_iter().map(|r| &text[r]).collect() };
     assert_eq!(marked("rust"), ["Rust"]);
     assert_eq!(marked("prog lang"), ["Prog", "Lang"]);
     assert_eq!(marked("ust"), ["ust"]);
@@ -254,10 +269,11 @@ fn synthetic(n: usize) -> SearchIndex {
         state ^= state << 17;
         (state % m as u64) as usize
     };
-    let mut syllables: Vec<String> = ["ka", "to", "ri", "me", "lo", "sun", "dar", "vel", "pho", "nex", "bit", "qua", "zen", "ora", "lum"]
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect();
+    let mut syllables: Vec<String> =
+        ["ka", "to", "ri", "me", "lo", "sun", "dar", "vel", "pho", "nex", "bit", "qua", "zen", "ora", "lum"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
     for a in ["b", "d", "f", "g", "h", "m", "p", "s", "t", "v"] {
         for b in ["a", "e", "i", "o", "u"] {
             syllables.push(format!("{a}{b}"));
@@ -267,7 +283,8 @@ fn synthetic(n: usize) -> SearchIndex {
         (0..2 + next(3)).map(|_| syllables[next(syllables.len())].as_str()).collect()
     };
     let mut index = SearchIndex::new();
-    let hosts: Vec<String> = (0..4000).map(|_| format!("{}.{}", word(&mut next), ["com", "org", "net", "de"][next(4)])).collect();
+    let hosts: Vec<String> =
+        (0..4000).map(|_| format!("{}.{}", word(&mut next), ["com", "org", "net", "de"][next(4)])).collect();
     for i in 0..n {
         let host = &hosts[next(hosts.len())];
         let title: Vec<String> = (0..2 + next(5)).map(|_| word(&mut next)).collect();
@@ -286,7 +303,8 @@ fn bench_200k_history_entries() {
     println!("indexed 200000 entries in {:?}, {} words", build.elapsed(), index.words.len());
     assert_eq!(index.len(Source::History), 200_000);
     let p = Params { per_source: 5, ..params() };
-    let queries = ["ka", "kato", "sunvel", "qua zen", "lumora com", "nexbit.de", "kato lo", "zzzz", "kat", "bitq"];
+    let queries =
+        ["ka", "kato", "sunvel", "qua zen", "lumora com", "nexbit.de", "kato lo", "zzzz", "kat", "bitq"];
     let mut worst = std::time::Duration::ZERO;
     for q in queries {
         // Best of three, so a scheduling hiccup does not count.

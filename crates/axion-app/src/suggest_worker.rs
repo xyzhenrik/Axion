@@ -280,7 +280,10 @@ mod tests {
         let mut index = SearchIndex::new();
         let mut messages: Vec<Message> =
             (1..=50).map(|g| Message::Query(request(Channel::Address, g, "abc"))).collect();
-        messages.push(Message::Update(Update::Replace(Source::Tab, vec![Entry::new(Source::Tab, "k", "T", "https://t.example/")])));
+        messages.push(Message::Update(Update::Replace(
+            Source::Tab,
+            vec![Entry::new(Source::Tab, "k", "T", "https://t.example/")],
+        )));
         messages.push(Message::Query(request(Channel::Panel, 7, "abc")));
         let newest = coalesce(messages.into_iter(), &mut index);
         assert_eq!(newest[0].as_ref().map(|r| r.generation), Some(50));

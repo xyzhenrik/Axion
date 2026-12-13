@@ -134,7 +134,11 @@ fn marked_text(
             }
         };
         for m in marks {
-            if m.start < at || m.end > text.len() || !text.is_char_boundary(m.start) || !text.is_char_boundary(m.end) {
+            if m.start < at
+                || m.end > text.len()
+                || !text.is_char_boundary(m.start)
+                || !text.is_char_boundary(m.end)
+            {
                 continue;
             }
             piece(ui, at..m.start, false);
@@ -214,7 +218,9 @@ pub(crate) fn rows_view(
                 };
                 text(ui);
                 ui.spacer();
-                if !row.detail.is_empty() && matches!(row.kind, Kind::Bookmark | Kind::Setting | Kind::Command) {
+                if !row.detail.is_empty()
+                    && matches!(row.kind, Kind::Bookmark | Kind::Setting | Kind::Command)
+                {
                     ui.label(&row.detail).text_role(TextRole::Footnote).color(ink2).shrink(1.0);
                 }
                 if let Some(keys) = &row.shortcut {

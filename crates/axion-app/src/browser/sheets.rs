@@ -370,6 +370,71 @@ impl Browser {
         self.update_home();
     }
 
+    /// Test aid (`--open=seed-search`, needs `AXION_PROFILE_DIR`): named history, bookmarks (some
+    /// in folders) and downloads for the Search Everything captures ("rust", "git", "tab"...).
+    pub(super) fn seed_search_for_test(&mut self) {
+        let Some(store) = &self.store else { return };
+        let now = unix_now();
+        let day = 86_400;
+        let history = [
+            ("https://www.rust-lang.org/", "Rust Programming Language", 40, 1),
+            ("https://doc.rust-lang.org/book/", "The Rust Programming Language - The Book", 18, 2),
+            ("https://crates.io/", "crates.io: Rust Package Registry", 22, 3),
+            ("https://github.com/rust-lang/rust", "rust-lang/rust: Empowering everyone", 9, 4),
+            ("https://github.com/", "GitHub", 30, 1),
+            ("https://news.example.com/rust-in-the-kernel", "Rust in the Linux kernel - Example News", 3, 6),
+            ("https://trust.example.org/", "Trust and safety on the web", 12, 2),
+            ("https://rustacean.example.net/blog", "Rustacean station blog", 2, 40),
+            ("https://example.org/docs", "Example documentation", 5, 8),
+            ("https://wiki.example.net/recipes", "Recipes - Wiki", 1, 20),
+        ];
+        let items: Vec<axion_store::NewHistory> = history
+            .iter()
+            .map(|(url, title, visits, days_ago)| axion_store::NewHistory {
+                url: (*url).into(),
+                title: (*title).into(),
+                visit_count: *visits,
+                last_visit: now - days_ago * day,
+            })
+            .collect();
+        if let Err(e) = store.import_history(&items) {
+            tracing::warn!("seeding history failed: {e}");
+        }
+        for (url, title, folder) in [
+            ("https://www.rust-lang.org/learn", "Learn Rust", "Dev / Rust"),
+            ("https://rust-lang.github.io/rustup/", "Rustup - the toolchain installer", "Dev / Rust"),
+            ("https://www.gnu.org/", "GNU Operating System", ""),
+            ("https://example.org/bakery", "Rustic sourdough bakery", "Food"),
+        ] {
+            match store.add_bookmark(url, title, now) {
+                Ok(id) => {
+                    if let Err(e) = store.update_bookmark(id, title, url, folder) {
+                        tracing::warn!("seeding a bookmark folder failed: {e}");
+                    }
+                }
+                Err(e) => tracing::warn!("seeding a bookmark failed: {e}"),
+            }
+        }
+        let dir = std::env::var_os("AXION_PROFILE_DIR").map(PathBuf::from).unwrap_or_default();
+        for (i, name) in
+            ["rust-cheatsheet.pdf", "rust-1.80-installer.tar.gz", "holiday-photos.zip"].iter().enumerate()
+        {
+            let record = axion_store::StoredDownload {
+                id: 0,
+                url: format!("https://files.example.com/{name}"),
+                path: dir.join(name).to_string_lossy().into_owned(),
+                file_name: (*name).into(),
+                mime_type: String::new(),
+                size: 1_200_000,
+                state: "complete".into(),
+                finished: now - 3_600 * (i as i64 + 1),
+            };
+            if let Err(e) = store.add_download(&record) {
+                tracing::warn!("seeding a download failed: {e}");
+            }
+        }
+    }
+
     /// Test aid (`seed-history:N`): N history rows spread over the last 90 days.
     pub(super) fn seed_history_for_test(&mut self, count: &str) {
         let (Some(store), Ok(count)) = (&self.store, count.trim().parse::<i64>()) else { return };

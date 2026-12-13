@@ -80,9 +80,9 @@ impl Syncer {
     }
 
     fn load_history(&mut self, store: &Store, index: &mut SearchIndex, since: i64) -> Result<()> {
-        let mut stmt = store.conn.prepare_cached(
-            "SELECT url, title, visit_count, last_visit FROM urls WHERE last_visit >= ?1",
-        )?;
+        let mut stmt = store
+            .conn
+            .prepare_cached("SELECT url, title, visit_count, last_visit FROM urls WHERE last_visit >= ?1")?;
         let rows = stmt.query_map(params![since], history_entry)?;
         for row in rows {
             let entry = row?;
@@ -112,13 +112,19 @@ impl Syncer {
         )?;
         if self.fingerprints[1] != Some(downloads) {
             self.fingerprints[1] = Some(downloads);
-            let entries = store.downloads(MAX_DOWNLOADS)?.into_iter().filter(|d| d.state == "complete").map(|d| {
-                let mut e = Entry::new(Source::Download, d.id.to_string(), d.file_name, format!("file://{}", d.path));
-                e.detail = d.mime_type;
-                e.last_visit = d.finished;
-                e.tag = d.id;
-                e
-            });
+            let entries =
+                store.downloads(MAX_DOWNLOADS)?.into_iter().filter(|d| d.state == "complete").map(|d| {
+                    let mut e = Entry::new(
+                        Source::Download,
+                        d.id.to_string(),
+                        d.file_name,
+                        format!("file://{}", d.path),
+                    );
+                    e.detail = d.mime_type;
+                    e.last_visit = d.finished;
+                    e.tag = d.id;
+                    e
+                });
             index.replace(Source::Download, entries);
         }
         let playlist = store.fingerprint(

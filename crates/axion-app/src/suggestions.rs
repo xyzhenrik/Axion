@@ -210,7 +210,14 @@ fn same_site(a: &str, b: &str) -> bool {
 }
 
 /// The index entries for the search panel's and the address field's volatile sources.
-pub fn entry(source: Source, key: impl Into<String>, title: &str, url: &str, detail: &str, tag: i64) -> Entry {
+pub fn entry(
+    source: Source,
+    key: impl Into<String>,
+    title: &str,
+    url: &str,
+    detail: &str,
+    tag: i64,
+) -> Entry {
     let mut e = Entry::new(source, key, title, url);
     e.detail = detail.to_owned();
     e.tag = tag;
@@ -298,7 +305,8 @@ impl SuggestionList {
         }
         let selected = self.selected.and_then(|i| self.items.get(i)).map(|s| (s.kind, s.url.clone()));
         self.items = if query.trim().is_empty() { Vec::new() } else { items };
-        self.selected = selected.and_then(|(k, url)| self.items.iter().position(|s| s.kind == k && s.url == url));
+        self.selected =
+            selected.and_then(|(k, url)| self.items.iter().position(|s| s.kind == k && s.url == url));
     }
 
     /// Forgets the query, so the next update asks again (after a row was deleted).
@@ -385,12 +393,22 @@ mod tests {
         }
         i.upsert(history("https://www.rust-lang.org/", "Rust Programming Language", 40, 1));
         for n in 0..5 {
-            let mut b = Entry::new(Source::Bookmark, n.to_string(), format!("Rust bookmark {n}"), format!("https://bm{n}.example/"));
+            let mut b = Entry::new(
+                Source::Bookmark,
+                n.to_string(),
+                format!("Rust bookmark {n}"),
+                format!("https://bm{n}.example/"),
+            );
             b.detail = "Dev / Rust".into();
             i.upsert(b);
         }
         for n in 0..4 {
-            let mut t = Entry::new(Source::Tab, n.to_string(), format!("Rust tab {n}"), format!("https://tab{n}.example/"));
+            let mut t = Entry::new(
+                Source::Tab,
+                n.to_string(),
+                format!("Rust tab {n}"),
+                format!("https://tab{n}.example/"),
+            );
             t.tag = n;
             i.upsert(t);
         }

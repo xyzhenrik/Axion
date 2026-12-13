@@ -191,7 +191,14 @@ mod tests {
 
     fn rows(n: usize) -> Vec<Suggestion> {
         (0..n)
-            .map(|i| Suggestion::new(Kind::History, Section::History, format!("Page {i}"), format!("https://p{i}.example/")))
+            .map(|i| {
+                Suggestion::new(
+                    Kind::History,
+                    Section::History,
+                    format!("Page {i}"),
+                    format!("https://p{i}.example/"),
+                )
+            })
             .collect()
     }
 

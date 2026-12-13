@@ -53,11 +53,11 @@ use axion_kit::controls::editor;
 use axion_kit::{Align, ColorRole, Icon, Ink, KeyId, Level, PaintOp, Sense, TextRole, Ui, Weight, rgba};
 use glam::Vec2;
 
+use super::results::{Row, rows_view};
 use super::tab_bar;
 use super::{Browser, Msg as ScreenMsg, WindowView, area, window_buttons};
 use crate::chrome::{Chrome, KitSlot};
 use crate::context_registry::Target as MenuTarget;
-use super::results::{Row, rows_view};
 use crate::search_panel::OpenHow;
 use axion_engine::Engine as _;
 
@@ -1779,7 +1779,8 @@ mod tests {
         use axion_kit::{FrameInfo, InputEvent, KitTheme, PointerButton};
         let mut ui: Ui<ScreenMsg> =
             Ui::new(KitTheme::from_config(&Config::default(), axion_config::Scheme::Light));
-        let row = |t: &str| Row::plain(Kind::Search, Section::SearchSuggestions, t, &format!("https://s/?q={t}"));
+        let row =
+            |t: &str| Row::plain(Kind::Search, Section::SearchSuggestions, t, &format!("https://s/?q={t}"));
         let mut a = Address {
             url: "https://example.com/".into(),
             rows: vec![row("x"), row("y")],
@@ -1826,7 +1827,12 @@ mod tests {
         let config = Config::default();
         let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Dark));
         let row = |i: usize| {
-            Row::plain(Kind::History, Section::History, &format!("Page {i}"), &format!("https://example.com/{i}"))
+            Row::plain(
+                Kind::History,
+                Section::History,
+                &format!("Page {i}"),
+                &format!("https://example.com/{i}"),
+            )
         };
         let mut a = Address {
             url: "https://example.com/".into(),
