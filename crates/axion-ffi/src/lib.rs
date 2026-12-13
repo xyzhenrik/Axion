@@ -329,9 +329,10 @@ mod tests {
 
     #[test]
     fn translations_fall_back_to_the_key() {
-        assert_eq!(tr("xx".into(), "Bookmarks".into()), "Bookmarks");
-        assert_eq!(tr("en".into(), "Bookmarks".into()), "Bookmarks");
-        assert_ne!(tr("de".into(), "Bookmarks".into()), "");
+        let lookup = |lang: &str| super::tr(lang.to_string(), "Bookmarks".to_string());
+        assert_eq!(lookup("xx"), "Bookmarks");
+        assert_eq!(lookup("en"), "Bookmarks");
+        assert_ne!(lookup("de"), "");
         assert!(languages().iter().any(|l| l.code == "de"));
     }
 }
