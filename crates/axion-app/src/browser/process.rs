@@ -17,12 +17,11 @@
 //! the accounts file and the selected account, the config paths, the loaded `Config` (each
 //! window will keep a copy; the process is the single writer), the keymap and the config file
 //! watcher, the single-instance claim and its inbox (`single`, the `launches` field), the wgpu
-//! instance, adapter, device and queue, the hardware status, the profile and an extra window's
-//! Chromium directory, the store (SQLite) and its list/suggest workers, muted sites, Shields,
+//! instance, adapter, device and queue, the hardware status, the profile, the store (SQLite) and its list/suggest workers, muted sites, Shields,
 //! Safe Browsing, the HTTPS-first state, downloads, extensions, the engine (`CefEngine`: CEF
 //! initialize, request policy, network route, download options, page script), the privacy
 //! network (`net`), the vault (`passwords`), the media service and the internal-page hub with
-//! its process monitor, the cookie sync with the other window processes (`window_sync`), the
+//! its process monitor, the
 //! updater and its first check time, MPRIS, the memory monitor, passkeys, the exchanger, folder
 //! sync, the importer and the default-browser check.
 //!
@@ -36,7 +35,7 @@
 //! permissions, the playlist, site zoom, avatars, the desktop theme watcher, the clipboard. The
 //! start page and the reader are split already: their services (`home_service`,
 //! `translation_models` and the engine's chain of internal pages) are the process's, their UI
-//! state the window's. Per-view state (page colours, page IME, autofill forms, history replays,
+//! state the window's. Per-view state (page colours, page IME, autofill forms,
 //! page dialogs) follows its view when step 3 moves views between windows. The full field list
 //! is in docs/macos/multi-window-plan.md, "Step 2 done".
 //!
@@ -68,7 +67,7 @@ use super::window_engine::WindowEngine;
 use super::{
     DEFAULT_WINDOW_SIZE, Forwarded, Options, bridge_secret, default_browser, focus_allowed, frame,
     load_keymap, migrate_keymap, page_frame_rate, page_script, place_on_monitor, restored_placement,
-    tabgroups, transparent_windows, unix_now, window_sync,
+    tabgroups, transparent_windows, unix_now,
 };
 use crate::downloads::Downloads;
 use crate::extensions::Extensions;
@@ -117,9 +116,8 @@ pub(crate) struct Process {
     pub(super) adapter: wgpu::Adapter,
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
-    /// The account's profile directory, and an extra window process's Chromium directory.
+    /// The account's profile directory (Chromium's too).
     pub(super) profile: PathBuf,
-    pub(super) window_profile: Option<PathBuf>,
     /// HTTPS-first: the sites that fell back to HTTP (shared with the request policy).
     pub(super) https_state: crate::interstitial::HttpsState,
     /// The start page's service (`axion://home`): every window's `HomePage` updates it.
@@ -169,7 +167,6 @@ pub(crate) struct Process {
     pub(super) memory: Handle<MemoryMonitor>,
     pub(super) internal: Shared<crate::internal::State>,
     pub(super) hardware_status: Shared<crate::hardware::Status>,
-    pub(super) window_sync: Option<Shared<window_sync::WindowSync>>,
     pub(super) media_service: Arc<crate::media_view::MediaService>,
 }
 
@@ -192,7 +189,7 @@ impl Process {
     /// single-instance claim, keymap and watcher, the first window and the GPU, the store and its
     /// workers, Shields, Safe Browsing, downloads, extensions, CEF, the request policy, the
     /// network route, the page script; then the vault, media service, internal pages' hub, the
-    /// cookie sync, the updater and the other services (these came later, between the window's
+    /// updater and the other services (these came later, between the window's
     /// UI pieces, before the split: their order among themselves is kept).
     ///
     /// A launch on a profile another Axion holds hands its URLs over and returns [`Forwarded`].
@@ -212,42 +209,18 @@ impl Process {
             Config::default()
         });
         crate::nwtrace::mark("new.config_loaded");
-        // A plain extra window with no first window to belong to (the desktop's "New Window"
-        // action while Axion is closed) would start on an empty Chromium profile of its own,
-        // without the account's tabs, groups and logins: it is the first window instead.
-        if options.new_window
-            && options.adopt.is_none()
-            && !options.private_window
-            && config.general.single_instance
-            && !crate::instance::hub_running(&account_paths.profile)
-        {
-            tracing::info!("no Axion window is open on this account: starting as the first window");
-            options.new_window = false;
-        }
-        // `window.in_process`: a launch that asks for a window (`--new-window`, the desktop's
-        // New Window action, `--private-window`) is a request to the running Axion, which opens
-        // the window in its process, not a window process of its own. With no Axion running on
-        // the account it is the first window (a private one stays private: the account's
-        // session is neither restored nor written by it).
-        let window_request = (options.new_window || options.private_window)
-            && options.adopt.is_none()
-            && config.window.in_process
-            && config.general.single_instance;
+        // A launch that asks for a window (`--new-window`, the desktop's New Window action,
+        // `--private-window`) is a request to the running Axion, which opens the window in its
+        // process. With no Axion running on the account it is the first window (a private one
+        // stays private: the account's session is neither restored nor written by it).
+        let window_request = (options.new_window || options.private_window) && config.general.single_instance;
         if window_request {
             tracing::info!("a window was asked for: the running Axion opens it in its process");
-            options.new_window = false;
         }
-        tracing::info!(
-            role = if options.new_window { "extra window" } else { "first window" },
-            pid = std::process::id(),
-            private = options.private_window,
-            adopt = options.adopt.is_some(),
-            "instance role"
-        );
+        tracing::info!(pid = std::process::id(), private = options.private_window, "instance role");
         // One Axion per account: a launch on an open profile hands its URLs over and ends here,
         // before it makes a window (and before Chromium could answer with a window of its own).
-        // An extra window (`--new-window`) is the other Axion's child: it never claims the profile.
-        let single = if config.general.single_instance && !options.new_window {
+        let single = if config.general.single_instance {
             let request = crate::instance::Request {
                 urls: options.urls.clone(),
                 focus: focus_allowed(),
@@ -277,20 +250,6 @@ impl Process {
                     None
                 }
             }
-        } else if config.general.single_instance
-            && options.new_window
-            && let Ok(socket) = crate::instance::window_socket(&account_paths.profile, std::process::id())
-        {
-            // An extra window listens on a socket of its own: the main window hands it the
-            // links that arrive while it is fullscreen (one extra window for all of them).
-            let waker = options.waker.clone();
-            crate::instance::listen_as_window(&socket, move || {
-                if let Some(wake) = &waker {
-                    wake.wake();
-                }
-            })
-            .inspect_err(|e| tracing::warn!("this window cannot receive links: {e}"))
-            .ok()
         } else {
             None
         };
@@ -310,7 +269,6 @@ impl Process {
         // Where the window was last time (not for runs that name a size or place, nor captures).
         let saved_window = axion_config::WindowState::load(&account_paths.profile);
         let restore = config.window.restore_geometry
-            && !options.new_window
             && options.capture.is_none()
             && options.size.is_none()
             && options.position.is_none()
@@ -338,8 +296,6 @@ impl Process {
                     && transparent_windows(event_loop),
             )
             .with_maximized(options.maximized || (restore && saved_window.maximized))
-            // A window made for a tab shows once the tab does (`Browser::poll_reveal`).
-            .with_visible(options.adopt.is_none())
             // Test runs (`--capture`, `AXION_NO_FOCUS=1`) must not steal the focus from the user.
             .with_active(options.capture.is_none() && std::env::var_os("AXION_NO_FOCUS").is_none());
         if let Some((x, y)) = placement.as_ref().and_then(|p| p.position) {
@@ -440,10 +396,8 @@ impl Process {
             tracing::info!(driver = %info.driver, "using software paint for pages (set AXION_OSR=gpu to force GPU sharing)");
         }
         let profile = account_paths.profile;
-        crate::instance::prune_window_profiles(&profile);
-        // Chromium runs one process per data directory: an extra window gets its own.
-        let window_profile =
-            options.new_window.then(|| crate::instance::window_profile_dir(&profile, std::process::id()));
+        // What the window-per-process path of older versions left in the profile.
+        crate::instance::remove_old_window_dirs(&profile);
         // (A file another process holds is waited for only `data.db_busy_timeout_ms`; when it
         // still cannot be opened the session is not touched, see `session_guard`.)
         let store = axion_store::Store::open_with_busy_timeout(
@@ -491,15 +445,12 @@ impl Process {
         crate::nwtrace::mark("new.extensions");
         let vault_path = profile.join("vault.sqlite");
         // Chromium reads its custom dictionary when it starts: from Axion's own list.
-        crate::spellcheck::write_custom_dictionary(
-            window_profile.as_ref().unwrap_or(&profile),
-            &config.preferences.languages.custom_words,
-        );
+        crate::spellcheck::write_custom_dictionary(&profile, &config.preferences.languages.custom_words);
         let mut engine = CefEngine::new(
             device.clone(),
             queue.clone(),
             CefOptions {
-                profile_dir: window_profile.clone().unwrap_or_else(|| profile.clone()),
+                profile_dir: profile.clone(),
                 accelerated,
                 render_node: if std::env::var_os("AXION_NO_RENDER_NODE").is_some()
                     || !crate::hardware::pin_render_node(&config.hardware)
@@ -626,13 +577,6 @@ impl Process {
         // (Moved here: the first update check's time.)
         let update_check_at = axion_update::auto_check_due(&config.updates, &axion_update::SystemClock)
             .then(|| Instant::now() + Duration::from_secs(u64::from(config.updates.startup_delay_seconds)));
-        // (Moved here: the cookie sync with the account's other window processes.)
-        let window_sync = window_sync::WindowSync::new(
-            window_profile.is_some(),
-            options.private_window,
-            single.is_some(),
-            config.general.window_cookie_sync_ms,
-        );
         // (Moved here from the `Browser` literal, in its order: the services built there.)
         let updater = Updater::new();
         let mpris = if config.media.desktop_integration { Mpris::start() } else { None };
@@ -655,7 +599,6 @@ impl Process {
             device,
             queue,
             profile,
-            window_profile,
             https_state,
             engine: Shared::new("engine", engine),
             views: Rc::default(),
@@ -686,7 +629,6 @@ impl Process {
             memory: Handle::new(memory),
             internal: Shared::new("internal", internal),
             hardware_status: Shared::new("hardware_status", hardware_status),
-            window_sync: window_sync.map(|w| Shared::new("window_sync", w)),
             media_service,
         };
         let startup = Startup {
@@ -732,7 +674,6 @@ impl Process {
             && self.mpris.as_ref().is_none_or(Shared::is_free)
             && self.internal.is_free()
             && self.hardware_status.is_free()
-            && self.window_sync.as_ref().is_none_or(Shared::is_free)
             && self.launches.is_free()
     }
 
@@ -741,8 +682,7 @@ impl Process {
         WindowEngine::new(self.engine.clone(), self.views.new_window(), Rc::clone(&self.views))
     }
 
-    /// The native window and surface of a later window of the process (`window.in_process`,
-    /// see `windows.rs`), on the process's GPU: as the first window's in [`Process::start`]
+    /// The native window and surface of a later window of the process (see `windows.rs`), on the process's GPU: as the first window's in [`Process::start`]
     /// (attributes, app id, decorations, surface format and alpha), with `size` (logical px; the
     /// default size without), placed at `position` (physical px, where the display server lets
     /// a client place windows) or on the monitor test runs ask for.

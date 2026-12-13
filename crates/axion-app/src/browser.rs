@@ -95,7 +95,6 @@ mod ext_popup;
 mod file_drag;
 mod frame;
 mod gestures;
-mod handoff;
 mod import;
 mod internal_pages;
 mod network;
@@ -126,7 +125,6 @@ mod tabgroups;
 mod volume;
 mod web_select;
 mod window_engine;
-mod window_sync;
 mod windows;
 
 const DEFAULT_WINDOW_SIZE: (f64, f64) = (1440.0, 900.0);
@@ -331,14 +329,11 @@ pub struct Options {
     pub maximized: bool,
     /// The account to open (`--account=ID`); the last one used otherwise.
     pub account: Option<String>,
-    /// Another window of a running Axion (`--new-window`): its own Chromium data directory,
-    /// no single-instance claim, no session restore or saved window place.
+    /// A new window was asked for (`--new-window`, the desktop's New Window action): a request
+    /// to the running Axion, which opens it in its process (with none running, this is the
+    /// first window).
     pub new_window: bool,
-    /// A hand-off record to adopt as the first tab (`--adopt-tab=PATH`, set for a window that
-    /// was started for "Open Tab in New Window").
-    pub adopt: Option<PathBuf>,
-    /// The window shows private tabs and closes with the last one (`--private-window`, set for
-    /// a window started for a private tab).
+    /// The window shows private tabs and closes with the last one (`--private-window`).
     pub private_window: bool,
     /// Show the first-run introduction (`--onboarding`), whatever the profile says.
     pub onboarding: bool,
@@ -348,8 +343,8 @@ pub struct Options {
     pub waker: Option<axion_engine::cef::Waker>,
     /// Test aid (`--quit-after=SECS`): closes the window like the user would, after this long.
     pub quit_after: Option<Duration>,
-    /// A window opened in a running process (`window.in_process`, see `browser/windows.rs`):
-    /// it never restores the session or runs the process's start work.
+    /// A window opened in a running process (see `browser/windows.rs`): it never restores the
+    /// session or runs the process's start work.
     pub in_process: bool,
     /// With `in_process`: the window is made for a tab that moves into it, and opens no tab
     /// of its own.
@@ -682,38 +677,11 @@ pub struct Browser {
     profile_dir: PathBuf,
     /// Launches of Axion on this profile that were handed to this window (`crate::instance`).
     launches: Shared<Option<crate::instance::Inbox>>,
-    /// The extra window that took the links which arrived while this window was fullscreen.
-    link_window: Option<crate::external_links::LinkWindow>,
-    /// Set in an extra window (`--new-window`): its Chromium data directory, removed at quit.
-    window_profile: Option<PathBuf>,
-    /// Shares the logins (cookies) with the account's other windows (see `crate::cookie_sync`).
-    window_sync: Option<Shared<window_sync::WindowSync>>,
-    /// An extra window opens its first pages unloaded and loads them once it has the account's
-    /// cookies, or at this time at the latest (`general.window_cookie_wait_ms`).
-    load_hold: Option<Instant>,
-    /// Where tab hand-off records of this account live (see `crate::handoff`).
-    handoff_dir: PathBuf,
-    /// The tab that is being handed to another window, until its receiver answered.
-    handoff_out: Option<handoff::HandoffOut>,
     /// `flush_for_exit` ran.
     exit_flushed: bool,
-    /// "Open Tab in New Window": when the new window is started (the tab's history, scroll
-    /// position and cookies arrive meanwhile).
-    handoff_aid_at: Option<Instant>,
-    /// A record to adopt as soon as the window runs (`--adopt-tab`).
-    adopt_pending: Option<PathBuf>,
-    /// A window made for a tab stays unseen (nothing is presented) until the tab shows its page.
-    reveal_pending: Option<handoff::PendingReveal>,
-    /// Test aid (`AXION_ADOPT_CAPTURE`): the screenshot of a window made for a tab is taken this
-    /// long after it shows.
-    capture_at_reveal: Option<Duration>,
-    /// A window made for a private tab (`--private-window`): it shows private tabs
-    /// and closes with the last one.
+    /// A private window (`--private-window`, New Private Window, a private tab moved to a
+    /// window of its own): it shows private tabs and closes with the last one.
     private_window: bool,
-    /// Adopted tabs whose back/forward list is still being rebuilt.
-    replays: std::collections::HashMap<ViewId, handoff::ReplayRun>,
-    /// The tab adopted last (to take it back out if its answer could not be written).
-    last_adopted: Option<ViewId>,
     /// Wakes the event loop when a drag out of the window ends (`Options::waker`).
     drag_waker: Option<axion_engine::cef::Waker>,
     /// Who the system's default browser is, and the hint to change it.
@@ -849,7 +817,7 @@ pub struct Browser {
     revealed_trace: bool,
     /// Quit was asked for (the whole app, not only this window).
     quit_app: bool,
-    /// Windows this window asked the loop to open in the process (`window.in_process`).
+    /// Windows this window asked the loop to open in the process (see `windows.rs`).
     window_requests: Vec<windows::WindowRequest>,
     /// A capture of a window opened in the process (test aid): saving it does not quit.
     capture_keeps_running: bool,
@@ -912,7 +880,6 @@ impl Browser {
             process.queue.clone(),
         );
         let profile = process.profile.clone();
-        let window_profile = process.window_profile.clone();
         let https_state = process.https_state.clone();
         let engine = process.window_engine();
         let window_number = engine.window().0;
@@ -1189,28 +1156,9 @@ impl Browser {
             keymap,
             paths,
             profile_dir: profile.clone(),
-            window_sync: process.window_sync.clone(),
-            load_hold: None,
             launches: process.launches.clone(),
-            link_window: None,
-            window_profile,
-            handoff_dir: crate::handoff::dir(&profile),
-            handoff_out: None,
             exit_flushed: false,
-            handoff_aid_at: None,
-            adopt_pending: options.adopt.clone(),
-            reveal_pending: None,
-            capture_at_reveal: options.adopt.as_ref().and(options.capture.as_ref()).map(|_| {
-                Duration::from_millis(
-                    std::env::var("AXION_ADOPT_CAPTURE_DELAY_MS")
-                        .ok()
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(0),
-                )
-            }),
             private_window: options.private_window,
-            replays: std::collections::HashMap::new(),
-            last_adopted: None,
             drag_waker: options.waker.clone(),
             default_browser: process.default_browser.clone(),
             window_state: saved_window.clone(),
@@ -1324,18 +1272,10 @@ impl Browser {
         if options.adopting {
             return Ok(browser);
         }
-        // A window made for a tab starts with that tab alone (no start page to flash and go):
-        // it takes the tab here, before the first frame, and shows when the tab has its page.
-        if let Some(path) = browser.adopt_pending.take() {
-            if browser.adopt_at_startup(&path) {
-                return Ok(browser);
-            }
-            browser.window.set_visible(true);
-        }
         let mut urls = options.urls;
         // A private window (New Private Window) starts in private browsing with its pages
-        // (else the homepage); one adopting a dragged tab switches when it takes the tab.
-        if browser.private_window && browser.adopt_pending.is_none() {
+        // (else the homepage).
+        if browser.private_window {
             browser.toggle_private_mode();
             // (Switching made a homepage tab: with pages to show it goes again.)
             let homepage = browser.tabs.active().map(|t| t.view).filter(|_| !urls.is_empty());
@@ -1351,8 +1291,7 @@ impl Browser {
         // The account's window brings its tab groups back whatever the startup setting is;
         // their tabs (and the others) come back only for "reopen the last session", and also
         // when addresses were given (they open on top, as in other browsers).
-        let restored = browser.window_profile.is_none()
-            && browser.drives_process()
+        let restored = browser.drives_process()
             && browser.restore_session(plan == crate::settings::StartupPlan::Restore);
         if urls.is_empty() && restored {
             tracing::info!(groups = browser.tabs.groups().len(), "the account's tab groups are back");
@@ -1366,31 +1305,7 @@ impl Browser {
         if urls.is_empty() {
             urls.push(browser.config.general.effective_homepage().to_owned());
         }
-        if browser.window_profile.is_some() {
-            tracing::info!(
-                tabs = urls.len(),
-                "extra window: the account's session stays with the first window"
-            );
-        } else {
-            tracing::info!(tabs = urls.len(), "opening the start pages (no session restored)");
-        }
-        // An extra window's pages wait for the account's logins (see `load_hold`).
-        if browser.window_profile.is_some()
-            && browser.window_sync.is_some()
-            && browser.config.general.window_cookie_sync
-            && browser.config.general.window_cookie_wait_ms > 0
-            && urls.iter().any(|u| window_sync::needs_cookies(u))
-        {
-            browser.load_hold = Some(
-                Instant::now()
-                    + Duration::from_millis(u64::from(browser.config.general.window_cookie_wait_ms)),
-            );
-            browser.open_held_tab(&urls[0], true);
-            for url in urls[1..].iter().rev() {
-                browser.open_held_tab(url, false);
-            }
-            return Ok(browser);
-        }
+        tracing::info!(tabs = urls.len(), "opening the start pages (no session restored)");
         browser.open_tab(&urls[0], true)?;
         // Background tabs go in right after the active one, so add them last-first.
         for url in urls[1..].iter().rev() {
@@ -1602,15 +1517,6 @@ impl Browser {
             }
         } else if previous != self.tabs.active().map(|t| t.view) || previous == Some(tab.view) {
             self.on_active_changed(None);
-        }
-    }
-
-    /// Closes the only tab without opening a replacement (the tab overview does that when it
-    /// is left).
-    fn close_last_tab_quietly(&mut self, index: usize) {
-        if let Some(tab) = self.tabs.remove(index) {
-            self.engine.close_view(tab.view);
-            self.tabs_changed = true;
         }
     }
 
@@ -2244,48 +2150,27 @@ impl Browser {
         self.updater.borrow().pending_swap()
     }
 
-    /// The Chromium data directory of an extra window, to remove once Chromium has shut down.
-    pub fn window_profile(&self) -> Option<PathBuf> {
-        self.window_profile.clone()
+    /// Opens a new window of this process (see `windows.rs`) showing `urls` (the homepage
+    /// without any).
+    fn open_new_window(&mut self, urls: &[String], token: Option<&str>) {
+        self.open_window_with(urls, token, false);
     }
 
-    /// Opens a new Axion window (a process of its own, see `crate::instance`) showing `urls`
-    /// (the homepage without any).
-    fn open_new_window(&mut self, urls: &[String], token: Option<&str>) -> Option<u32> {
-        self.open_window_with(urls, token, &[])
-    }
-
-    /// Opens a private window (`--private-window`): it shows private tabs only and closes
-    /// with the last of them.
+    /// Opens a private window: it shows private tabs only and closes with the last of them.
     fn open_private_window(&mut self) {
-        self.open_window_with(&[], None, &["--private-window"]);
+        self.open_window_with(&[], None, true);
     }
 
-    /// [`Self::open_new_window`] with `extra` switches for the new process.
-    fn open_window_with(&mut self, urls: &[String], token: Option<&str>, extra: &[&str]) -> Option<u32> {
-        // `window.in_process`: a window of this process (no process id to hand back).
-        if self.windows_in_process() {
-            let private = extra.contains(&"--private-window");
-            tracing::info!(urls = urls.len(), private, "opening a window in this process");
-            let token = token.map(str::to_owned);
-            self.request_window(windows::WindowRequest::Open {
-                urls: urls.to_vec(),
-                private,
-                token,
-                link: false,
-            });
-            return None;
-        }
-        let size = self.new_window_size();
-        let mut args = crate::instance::new_window_args(&self.account_id, size, urls);
-        args.splice(1..1, extra.iter().map(|s| (*s).to_owned()));
-        match crate::instance::spawn_window(&args, token) {
-            Ok(pid) => Some(pid),
-            Err(e) => {
-                tracing::error!("opening a new window failed: {e}");
-                None
-            }
-        }
+    /// [`Self::open_new_window`], private or not.
+    fn open_window_with(&mut self, urls: &[String], token: Option<&str>, private: bool) {
+        tracing::info!(urls = urls.len(), private, "opening a window in this process");
+        let token = token.map(str::to_owned);
+        self.request_window(windows::WindowRequest::Open {
+            urls: urls.to_vec(),
+            private,
+            token,
+            link: false,
+        });
     }
 
     /// The size (logical px) a new window takes over from this one: none for a window that
@@ -2514,9 +2399,6 @@ impl Browser {
         }
         if let Some(free) = crate::gestures::parse_verdict(message) {
             self.touch_verdict(view, free);
-            return;
-        }
-        if self.handoff_scroll(view, message) {
             return;
         }
         if self.shot_metrics(view, message) {
@@ -3517,7 +3399,7 @@ impl Browser {
     /// (its own connection, so the window never waits for the lock), and when a read works,
     /// merges the saved tabs and groups into the running window and lifts the write guard.
     fn session_tick(&mut self) {
-        if self.window_profile.is_some() || self.private_window || !self.session_guard.needs_read() {
+        if self.private_window || !self.session_guard.needs_read() {
             return;
         }
         if let Some(rx) = &self.session_fetch {
@@ -3610,7 +3492,7 @@ impl Browser {
 
     /// The line for the Task Manager and about:diagnostics while the session is not written.
     pub(crate) fn session_notice(&self) -> Option<String> {
-        if self.window_profile.is_some() || self.private_window {
+        if self.private_window {
             return None;
         }
         self.session_guard.status_line()
@@ -3776,9 +3658,9 @@ impl Browser {
     }
 
     /// This window's part of the session for the driver to write (`None`: none, a private
-    /// window or an extra window process). See `process_windows.rs`.
+    /// window). See `process_windows.rs`.
     fn window_session(&self) -> Option<axion_store::SessionWindow> {
-        if self.private_window || self.window_profile.is_some() {
+        if self.private_window {
             return None;
         }
         let normal = if self.private_mode { &self.parked } else { &self.tabs };
@@ -3817,7 +3699,7 @@ impl Browser {
     /// A window that does not write the session hands its part to the driver a moment after
     /// it changed (`force`: now, when it closes with the process or was just restored).
     pub(super) fn publish_session_if_due(&mut self, force: bool) {
-        if self.drives_process() || !self.windows_in_process() {
+        if self.drives_process() {
             return;
         }
         if !force && self.session_checked.elapsed() < SESSION_PUBLISH_DELAY {
@@ -3833,9 +3715,8 @@ impl Browser {
     /// edit of tabs or groups can be missed. The driver writes the whole process's session: its
     /// own tabs as the first window, the other windows' as they published them.
     fn save_session_if_due(&mut self, force: bool) {
-        // An extra window process's tabs are not the account's session; the process's other
-        // windows hand theirs to the driver (`publish_session_if_due`).
-        if self.window_profile.is_some() || !self.drives_process() {
+        // The process's other windows hand theirs to the driver (`publish_session_if_due`).
+        if !self.drives_process() {
             return;
         }
         if !force && self.session_checked.elapsed() < SESSION_SAVE_DELAY {
@@ -3968,10 +3849,6 @@ impl Browser {
     /// The tab is about to be shown: reload it if it was unloaded, resume it if frozen.
     fn wake(&mut self, view: ViewId) {
         let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) else { return };
-        // An extra window's first pages wait for the account's cookies (`load_hold`).
-        if tab.lifecycle == Lifecycle::Discarded && self.load_hold.is_some() {
-            return;
-        }
         match tab.lifecycle {
             Lifecycle::Discarded => {
                 if let Err(e) = self.engine.restore(view) {
@@ -4925,9 +4802,7 @@ impl Browser {
         {
             self.open_tab_in_new_window(view, self.private_mode);
         }
-        self.poll_handoff();
         self.poll_default_browser();
-        self.pump_window_sync();
         self.touch_pump();
         self.pump_engine();
         self.poll_capture();
@@ -4968,14 +4843,13 @@ impl Browser {
         let mut requests = self.process.views.take_launches(self.window_id());
         // (Process work: the driver takes the launches from the inbox.)
         if self.drives_process() {
-            self.flush_link_window();
             let drained = match self.launches.borrow().as_ref() {
                 Some(inbox) => inbox.drain(),
                 None => Vec::new(),
             };
             // With windows in this process a launch goes to the window used last: its links
             // open there, and it is the one raised.
-            let front = self.process.views.services_window().filter(|_| self.windows_in_process());
+            let front = self.process.views.services_window();
             for request in drained {
                 match front {
                     Some(window) if window != self.window_id() => {
@@ -4995,8 +4869,7 @@ impl Browser {
                 self.config.links.external_in_new_window,
                 self.config.general.fullscreen_link_new_window,
             );
-            let window = if urls.is_empty() || self.window_profile.is_some() {
-                // An extra window only opens another one when asked to.
+            let window = if urls.is_empty() {
                 request.new_window
             } else {
                 request.new_window
@@ -5008,10 +4881,10 @@ impl Browser {
                     && !urls.is_empty()
                     && policy == axion_config::ExternalInNewWindow::FullscreenOnly;
                 if shared {
-                    self.link_in_extra_window(urls, &request, policy);
+                    self.link_in_process_window(urls, &request);
                 } else if request.private && request.new_window {
                     tracing::info!(urls = urls.len(), "opening a private window for another launch");
-                    self.open_window_with(&urls, request.token.as_deref(), &["--private-window"]);
+                    self.open_window_with(&urls, request.token.as_deref(), true);
                 } else {
                     tracing::info!(urls = urls.len(), "opening a new window for another launch");
                     self.open_new_window(&urls, request.token.as_deref());
@@ -5040,44 +4913,9 @@ impl Browser {
         }
     }
 
-    /// A link that wants a window while this one is fullscreen: it joins the extra window
-    /// opened for earlier links (as a tab), or opens one if there is none (any more).
-    fn link_in_extra_window(
-        &mut self,
-        urls: Vec<String>,
-        request: &crate::instance::Request,
-        policy: axion_config::ExternalInNewWindow,
-    ) {
-        use crate::external_links::{LinkTarget, LinkWindow, link_target};
-        if self.windows_in_process() {
-            self.link_in_process_window(urls, request);
-            return;
-        }
-        let alive = self.link_window.as_ref().is_some_and(|w| crate::instance::pid_alive(w.pid));
-        match link_target(policy, alive) {
-            LinkTarget::ExistingWindow => {
-                tracing::info!(urls = urls.len(), "a link joins the extra window");
-                if let Some(w) = &mut self.link_window {
-                    w.queued.push(crate::instance::Request {
-                        urls,
-                        focus: request.focus,
-                        new_window: false,
-                        private: false,
-                        token: request.token.clone(),
-                    });
-                }
-                self.flush_link_window();
-            }
-            LinkTarget::NewWindow => {
-                tracing::info!(urls = urls.len(), "opening the extra window for links");
-                self.link_window = self.open_new_window(&urls, request.token.as_deref()).map(LinkWindow::new);
-            }
-        }
-    }
-
-    /// [`Self::link_in_extra_window`] with windows in this process: the link window is a
-    /// window of the process; links join it as tabs (handed to it as launches), or wait for it
-    /// while it opens, or open it.
+    /// A link that wants a window while this one is fullscreen: the link window is a window
+    /// of the process; links join it as tabs (handed to it as launches), or wait for it while
+    /// it opens, or open it.
     fn link_in_process_window(&mut self, urls: Vec<String>, request: &crate::instance::Request) {
         use process_windows::LinkWindow;
         let joining = crate::instance::Request {
@@ -5102,37 +4940,6 @@ impl Browser {
                 let crate::instance::Request { urls, token, .. } = joining;
                 self.request_window(windows::WindowRequest::Open { urls, private: false, token, link: true });
             }
-        }
-    }
-
-    /// Hands the links waiting for the extra window to it once it listens; opens a new one
-    /// when it was closed (or never came up) with links still waiting.
-    fn flush_link_window(&mut self) {
-        use crate::external_links::{FORWARD_RETRY_MS, LinkWindow, WINDOW_START_TIMEOUT_SECS};
-        let Some(w) = &mut self.link_window else { return };
-        let lost = !crate::instance::pid_alive(w.pid)
-            || (!w.queued.is_empty()
-                && w.started.elapsed() >= Duration::from_secs(WINDOW_START_TIMEOUT_SECS));
-        if lost {
-            let queued = std::mem::take(&mut w.queued);
-            self.link_window = None;
-            if !queued.is_empty() {
-                let urls: Vec<String> = queued.iter().flat_map(|r| r.urls.clone()).collect();
-                let token = queued.last().and_then(|r| r.token.clone());
-                self.link_window = self.open_new_window(&urls, token.as_deref()).map(LinkWindow::new);
-            }
-            return;
-        }
-        if w.queued.is_empty() || w.last_try.elapsed() < Duration::from_millis(FORWARD_RETRY_MS) {
-            return;
-        }
-        w.last_try = Instant::now();
-        let Ok(socket) = crate::instance::window_socket(&self.profile_dir, w.pid) else { return };
-        while let Some(request) = w.queued.first() {
-            if crate::instance::forward(&socket, request).is_err() {
-                break;
-            }
-            w.queued.remove(0);
         }
     }
 
@@ -5337,7 +5144,6 @@ impl Browser {
                     }
                 }
                 EngineEvent::LoadingStateChanged { view, loading, can_go_back, can_go_forward } => {
-                    self.replay_loading(view, loading);
                     self.dialogs_load_state(view, loading);
                     if loading {
                         self.playlist_forget_sniffed(view);
@@ -5346,8 +5152,7 @@ impl Browser {
                     if !loading
                         && let (Some(store), Some(tab)) = (
                             self.store.as_ref(),
-                            find_tab(&self.tabs, &self.parked, view)
-                                .filter(|t| t.records_history() && !self.replays.contains_key(&view)),
+                            find_tab(&self.tabs, &self.parked, view).filter(|t| t.records_history()),
                         )
                         && let Err(e) = store.record_visit(&tab.url, &tab.title, unix_now())
                     {
@@ -5537,14 +5342,7 @@ impl Browser {
                         self.tabs_changed = true;
                     }
                 }
-                EngineEvent::Cookies { view, cookies } => {
-                    self.playlist_cookies(view, &cookies);
-                    self.handoff_cookies(view, cookies)
-                }
-                EngineEvent::ProfileCookies(cookies) => self.window_sync_read(cookies),
-                EngineEvent::NavHistory { view, entries, current } => {
-                    self.handoff_history(view, entries, current);
-                }
+                EngineEvent::Cookies { view, cookies } => self.playlist_cookies(view, &cookies),
                 EngineEvent::PageMessage { view, message } => self.page_message(view, &message),
                 EngineEvent::RendererGone { view, reason } => {
                     self.page_fullscreen_event(page_fullscreen::Event::Gone(view));
@@ -6495,11 +6293,7 @@ impl Browser {
     /// Notices changes of the window (place, size, maximized, F11) and the sidebar panels and
     /// writes `window.toml` a moment after the last one (`force`: now, when quitting).
     fn track_window_state(&mut self, force: bool) {
-        // An extra window process is nobody's saved window; each window of the process saves
-        // its own (`window_slot`).
-        if self.window_profile.is_some() {
-            return;
-        }
+        // Each window of the process saves its own (`window_slot`).
         let behavior = &self.config.window;
         if !(behavior.restore_geometry || behavior.restore_panels || behavior.restore_pip_size) {
             return;
@@ -9593,12 +9387,6 @@ impl Browser {
             tracing::trace!(?changed, count = layers.len(), "frame drawn: layers changed");
             self.shown_layers = layers;
         }
-        if self.reveal_pending.is_some() {
-            // A window made for a tab: nothing is shown before the tab's page is (no blank frame).
-            drop((scene, over));
-            self.idle_redraw_at = Some(Instant::now() + Duration::from_millis(40));
-            return Ok(());
-        }
         let started = Instant::now();
         let _op = crate::stall::op("frame: acquire and render");
         let acquired = self.surface.get_current_texture();
@@ -9820,11 +9608,7 @@ impl Browser {
 
     /// When the event loop should wake up next at the latest (the engine's next pump).
     pub fn next_wakeup(&self) -> Option<Instant> {
-        let pump = match (self.engine.next_pump(), self.handoff_wakeup()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
-        let pump = match (pump, crate::nwtrace::click_at()) {
+        let pump = match (self.engine.next_pump(), crate::nwtrace::click_at()) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
@@ -10048,11 +9832,9 @@ impl Browser {
         crate::shutdown::mark("Chromium shut down");
         // Words added for this run only (a private tab, Ignore) leave Chromium's own file.
         crate::spellcheck::write_custom_dictionary(
-            self.window_profile.as_ref().unwrap_or(&self.profile_dir),
+            &self.profile_dir,
             &self.config.preferences.languages.custom_words,
         );
-        // The record of a tab that was being handed to a new window goes with the window.
-        drop(self.handoff_out.take());
         std::mem::forget(self);
     }
 }

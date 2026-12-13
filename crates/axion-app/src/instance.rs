@@ -24,17 +24,10 @@
 //! Launches racing each other are serialised by a lock file next to the socket, so one never
 //! removes the socket another has just bound.
 //!
-//! More than one window: Chromium allows one process per profile directory, so every further
-//! window is a process of its own (`--new-window`, see [`new_window_args`]) that gives Chromium
-//! a private cache directory under the profile's `window-profiles/` (removed when it quits) and
-//! shares everything of Axion's own (history, bookmarks, settings, passwords). The windows keep
-//! their cookies (logins) in step over these sockets (`crate::cookie_sync`: an `AXION-SYNC 1`
-//! line, then one line of JSON, answered with `ok`); other site data (localStorage, IndexedDB)
-//! stays per window. See docs/macos/multi-window.md for moving all windows into one process.
-//! An extra window opens its first web pages once it has the cookies (`general.window_cookie_wait_ms`),
-//! and the account's session (tabs, tab groups) stays with the first window. A `--new-window`
-//! launch with no first window running (the desktop's "New Window" action while Axion is
-//! closed) becomes the first window ([`hub_running`]).
+//! More than one window: every window of an account is a window of its one process (see
+//! `browser/windows.rs`). A launch that asks for a window (`window 1`, `private 1`) is a request
+//! to the running Axion, which opens it in its process; with none running the launch becomes
+//! the first window.
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -46,12 +39,7 @@ use axion_engine::cef::Waker;
 use self::transport::{Listener as UnixListener, Stream as UnixStream};
 
 const HELLO: &str = "AXION-OPEN 1";
-/// A cookie batch between the windows of an account (see `crate::cookie_sync`): this line,
-/// then the batch as one line of JSON.
-const SYNC_HELLO: &str = "AXION-SYNC 1";
 const ANSWER: &str = "ok";
-/// Longest cookie batch accepted (bytes): a whole profile's cookies.
-const MAX_SYNC_LINE: u64 = 64 * 1024 * 1024;
 /// A connection that says nothing for this long is dropped, so one stuck client never blocks
 /// the listener; a client waits this long for the running window's answer.
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
@@ -92,86 +80,34 @@ impl Request {
     }
 }
 
-/// The directory of the profile under which the extra windows keep their Chromium data.
-pub const WINDOW_PROFILES_DIR: &str = "window-profiles";
+/// What the window-per-process path of Axion 0.4 left in a profile: the extra windows'
+/// Chromium data (`window-profiles/<pid>`) and the tab hand-off records (`handoff/`).
+const OLD_WINDOW_DIRS: [&str; 2] = ["window-profiles", "handoff"];
 
-/// The Chromium data directory of the extra window run by process `pid` on `profile`.
-pub fn window_profile_dir(profile: &Path, pid: u32) -> PathBuf {
-    profile.join(WINDOW_PROFILES_DIR).join(pid.to_string())
-}
-
-/// Removes the data directories of extra windows whose process is gone (a crash left them).
-pub fn prune_window_profiles(profile: &Path) {
-    let Ok(entries) = std::fs::read_dir(profile.join(WINDOW_PROFILES_DIR)) else { return };
-    for entry in entries.flatten() {
-        let alive = entry
-            .file_name()
-            .to_str()
-            .and_then(|n| n.parse::<u32>().ok())
-            .is_some_and(|pid| Path::new("/proc").join(pid.to_string()).exists());
-        if !alive && let Err(e) = std::fs::remove_dir_all(entry.path()) {
-            tracing::debug!(path = %entry.path().display(), "removing a stale window profile failed: {e}");
+/// Removes what the window-per-process path of older versions left in `profile` (see
+/// [`OLD_WINDOW_DIRS`]): a window process of an older Axion that still runs keeps its data
+/// directory (it removes it itself when it quits).
+pub fn remove_old_window_dirs(profile: &Path) {
+    for name in OLD_WINDOW_DIRS {
+        let dir = profile.join(name);
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let mut kept = false;
+        for entry in entries.flatten() {
+            let running = name == "window-profiles"
+                && entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()).is_some_and(pid_alive);
+            let removed = if running {
+                false
+            } else if entry.path().is_dir() {
+                std::fs::remove_dir_all(entry.path()).is_ok()
+            } else {
+                std::fs::remove_file(entry.path()).is_ok()
+            };
+            kept |= !removed;
+        }
+        if !kept && let Err(e) = std::fs::remove_dir(&dir) {
+            tracing::debug!(path = %dir.display(), "removing an old window directory failed: {e}");
         }
     }
-}
-
-/// The command line of an extra window: this account, about this size, showing `urls`
-/// (switches among them are left out: they would be read as options).
-pub fn new_window_args(account: &str, size: Option<(f64, f64)>, urls: &[String]) -> Vec<String> {
-    let mut args = vec!["--new-window".to_owned(), format!("--account={account}")];
-    if let Some(size) = size {
-        args.push(format!("--size={:.0}x{:.0}", size.0, size.1));
-    }
-    args.extend(urls.iter().filter(|u| !u.starts_with('-') && !u.trim().is_empty()).cloned());
-    args
-}
-
-/// Starts another Axion process for a new window. Its environment (`AXION_PROFILE_DIR`,
-/// `AXION_NO_FOCUS` …) carries over; the child is reaped in the background.
-pub fn spawn_window(args: &[String], activation_token: Option<&str>) -> io::Result<u32> {
-    let mut exe = std::env::current_exe()?;
-    // Linux appends " (deleted)" to the path of a binary that was replaced while it runs (an
-    // update, a rebuild): start the file that is there now.
-    if let Some(name) = exe.to_str().and_then(|p| p.strip_suffix(" (deleted)")) {
-        exe = PathBuf::from(name);
-    }
-    tracing::info!(exe = %exe.display(), ?args, "starting another window");
-    let mut command = std::process::Command::new(exe);
-    command.args(args);
-    // `AXION_TRACE_NEWWINDOW`: the new window counts its stages from the click.
-    if let Some(t0) = crate::nwtrace::child_t0() {
-        command.env(crate::nwtrace::T0_ENV, t0);
-    }
-    // The launcher's token lets the new window take the focus (winit reads it at startup).
-    if let Some(token) = activation_token {
-        command.env("XDG_ACTIVATION_TOKEN", token).env("DESKTOP_STARTUP_ID", token);
-    }
-    let mut child = command.spawn()?;
-    let pid = child.id();
-    std::thread::Builder::new().name("axion-window-wait".into()).spawn(move || {
-        let _ = child.wait();
-    })?;
-    Ok(pid)
-}
-
-/// The socket an extra window (process `pid`, a child of the instance on `profile`) listens on,
-/// so the instance can hand later links to it (see `external_links::LinkWindow`).
-pub fn window_socket(profile: &Path, pid: u32) -> io::Result<PathBuf> {
-    socket_path(&window_profile_dir(profile, pid))
-}
-
-/// Whether a first window (the instance that owns the account's profile) listens on `profile`.
-/// An extra window (`--new-window`) is only one with such a window running: started without
-/// one (the desktop's "New Window" action while Axion is closed) it would open a Chromium
-/// profile of its own without the account's session and logins.
-pub fn hub_running(profile: &Path) -> bool {
-    socket_path(profile).is_ok_and(|path| listening(&path))
-}
-
-/// Whether somebody accepts connections on `socket` (the listener reads nothing from a
-/// connection that closes at once).
-fn listening(socket: &Path) -> bool {
-    UnixStream::connect(socket).is_ok()
 }
 
 /// The process of another Chromium that holds `profile` (its `SingletonLock`, a link to
@@ -196,13 +132,13 @@ pub fn profile_holder(_profile: &Path) -> Option<u32> {
 
 /// Whether process `pid` still runs.
 #[cfg(unix)]
-pub fn pid_alive(pid: u32) -> bool {
+fn pid_alive(pid: u32) -> bool {
     Path::new("/proc").join(pid.to_string()).exists()
 }
 
 /// Whether process `pid` still runs.
 #[cfg(windows)]
-pub fn pid_alive(pid: u32) -> bool {
+fn pid_alive(pid: u32) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -218,19 +154,6 @@ pub fn pid_alive(pid: u32) -> bool {
         let ok = GetExitCodeProcess(handle, &mut code) != 0;
         CloseHandle(handle);
         ok && code == STILL_ACTIVE as u32
-    }
-}
-
-/// Hands `request` to the window listening on `socket`.
-pub fn forward(socket: &Path, request: &Request) -> io::Result<()> {
-    send(socket, request)
-}
-
-/// Makes this extra window listen on its own socket; its requests arrive in the inbox.
-pub fn listen_as_window(socket: &Path, wake: impl Fn() + Send + Sync + 'static) -> io::Result<Inbox> {
-    match claim_at(socket, &Request::default(), wake)? {
-        Claim::Primary(inbox) => Ok(inbox),
-        Claim::Forwarded => Err(io::Error::new(io::ErrorKind::AddrInUse, "the window socket is taken")),
     }
 }
 
@@ -335,14 +258,6 @@ pub fn encode(request: &Request) -> String {
     out
 }
 
-/// What arrives on a socket.
-#[derive(Debug, PartialEq, Eq)]
-enum Message {
-    Open(Request),
-    /// A cookie batch, still as its line of JSON.
-    Sync(String),
-}
-
 /// One line of at most `max` bytes, without its line break; `None` at the end of the stream.
 fn read_line(reader: &mut impl BufRead, max: u64) -> io::Result<Option<String>> {
     use std::io::Read as _;
@@ -353,20 +268,10 @@ fn read_line(reader: &mut impl BufRead, max: u64) -> io::Result<Option<String>> 
     Ok(Some(line.trim_end_matches(['\r', '\n']).to_owned()))
 }
 
-/// Reads one message; `None` when the peer did not speak this protocol.
-fn decode_message(reader: &mut impl BufRead) -> io::Result<Option<Message>> {
-    match read_line(reader, MAX_LINE)?.as_deref() {
-        Some(HELLO) => Ok(decode_request(reader)?.map(Message::Open)),
-        Some(SYNC_HELLO) => Ok(read_line(reader, MAX_SYNC_LINE)?.map(Message::Sync)),
-        _ => Ok(None),
-    }
-}
-
 /// Reads one request; `None` when the peer did not speak this protocol.
-#[cfg(test)]
-pub fn decode(reader: &mut impl BufRead) -> io::Result<Option<Request>> {
-    match decode_message(reader)? {
-        Some(Message::Open(request)) => Ok(Some(request)),
+fn decode(reader: &mut impl BufRead) -> io::Result<Option<Request>> {
+    match read_line(reader, MAX_LINE)?.as_deref() {
+        Some(HELLO) => decode_request(reader),
         _ => Ok(None),
     }
 }
@@ -437,8 +342,6 @@ fn socket_dir(_name: &str) -> io::Result<PathBuf> {
 /// Requests that arrived from other launches, waiting for the browser to act on them.
 pub struct Inbox {
     queue: Arc<Mutex<Vec<Request>>>,
-    /// Cookie batches of the account's other windows (lines of JSON, see `crate::cookie_sync`).
-    sync: Arc<Mutex<Vec<String>>>,
     path: PathBuf,
 }
 
@@ -446,11 +349,6 @@ impl Inbox {
     /// Takes what has arrived.
     pub fn drain(&self) -> Vec<Request> {
         std::mem::take(&mut *self.queue.lock().unwrap_or_else(PoisonError::into_inner))
-    }
-
-    /// Takes the cookie batches that have arrived.
-    pub fn drain_sync(&self) -> Vec<String> {
-        std::mem::take(&mut *self.sync.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Stops being the instance (the socket goes) and returns the URLs nobody acted on, from
@@ -581,22 +479,10 @@ impl ClaimLock {
 }
 
 fn send(path: &Path, request: &Request) -> io::Result<()> {
-    send_text(path, &encode(request))
-}
-
-/// Hands a cookie batch (one line of JSON) to the window listening on `socket`.
-pub fn send_sync(socket: &Path, batch: &str) -> io::Result<()> {
-    if batch.contains(['\n', '\r']) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "a batch is one line"));
-    }
-    send_text(socket, &format!("{SYNC_HELLO}\n{batch}\n"))
-}
-
-fn send_text(path: &Path, text: &str) -> io::Result<()> {
     let mut stream = UnixStream::connect(path)?;
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
-    stream.write_all(text.as_bytes())?;
+    stream.write_all(encode(request).as_bytes())?;
     let mut answer = String::new();
     BufReader::new(stream).read_line(&mut answer)?;
     if answer.trim() == ANSWER {
@@ -608,18 +494,12 @@ fn send_text(path: &Path, text: &str) -> io::Result<()> {
 
 fn listen(listener: UnixListener, path: &Path, wake: impl Fn() + Send + Sync + 'static) -> Inbox {
     let queue = Arc::new(Mutex::new(Vec::new()));
-    let sync = Arc::new(Mutex::new(Vec::new()));
-    let inbox = Inbox { queue: queue.clone(), sync: sync.clone(), path: path.to_owned() };
+    let inbox = Inbox { queue: queue.clone(), path: path.to_owned() };
     let spawned = std::thread::Builder::new().name("instance-socket".into()).spawn(move || {
         for stream in listener.incoming().flatten() {
             // Queued before the launcher is answered: once it has `ok`, the URLs are ours.
-            serve(stream, |message| {
-                match message {
-                    Message::Open(request) => {
-                        queue.lock().unwrap_or_else(PoisonError::into_inner).push(request)
-                    }
-                    Message::Sync(batch) => sync.lock().unwrap_or_else(PoisonError::into_inner).push(batch),
-                }
+            serve(stream, |request| {
+                queue.lock().unwrap_or_else(PoisonError::into_inner).push(request);
                 wake();
             });
         }
@@ -630,11 +510,11 @@ fn listen(listener: UnixListener, path: &Path, wake: impl Fn() + Send + Sync + '
     inbox
 }
 
-fn serve(stream: UnixStream, accept: impl FnOnce(Message)) -> Option<()> {
+fn serve(stream: UnixStream, accept: impl FnOnce(Request)) -> Option<()> {
     stream.set_read_timeout(Some(IO_TIMEOUT)).ok()?;
     stream.set_write_timeout(Some(IO_TIMEOUT)).ok()?;
-    let message = decode_message(&mut BufReader::new(&stream)).ok()??;
-    accept(message);
+    let request = decode(&mut BufReader::new(&stream)).ok()??;
+    accept(request);
     // The launching process can exit now.
     (&stream).write_all(format!("{ANSWER}\n").as_bytes()).ok()
 }
@@ -853,36 +733,6 @@ mod tests {
     }
 
     #[test]
-    fn cookie_batches_arrive_apart_from_launches() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = dir.path().join("w.sock");
-        let inbox = listen_as_window(&path, || {}).expect("listens");
-        send_sync(&path, r#"{"from":7}"#).expect("sent");
-        assert!(send_sync(&path, "two\nlines").is_err(), "a batch is one line");
-        // `send_sync` returns once the batch is queued.
-        assert_eq!(inbox.drain_sync(), [r#"{"from":7}"#]);
-        assert!(inbox.drain().is_empty(), "not a launch");
-    }
-
-    #[test]
-    fn a_running_first_window_is_told_from_a_stale_socket() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = dir.path().join("i.sock");
-        assert!(!listening(&path), "no socket");
-        drop(UnixListener::bind(&path).expect("bind"));
-        assert!(!listening(&path), "a socket nobody listens on");
-        let _ = std::fs::remove_file(&path);
-        let inbox = match claim_at(&path, &Request::default(), || {}).expect("claim") {
-            Claim::Primary(inbox) => inbox,
-            Claim::Forwarded => panic!("the first launch is the instance"),
-        };
-        assert!(listening(&path));
-        // The probe is no launch: nothing arrives.
-        std::thread::sleep(Duration::from_millis(50));
-        assert!(inbox.drain().is_empty());
-    }
-
-    #[test]
     fn a_live_chromium_on_the_profile_is_found() {
         let dir = tempfile::tempdir().expect("temp dir");
         assert_eq!(profile_holder(dir.path()), None, "no lock");
@@ -915,38 +765,22 @@ mod tests {
     }
 
     #[test]
-    fn new_window_command_line() {
-        let urls = ["https://a.example/".to_owned(), "--evil".to_owned(), " ".to_owned()];
-        assert_eq!(
-            new_window_args("main", Some((1200.4, 800.0)), &urls),
-            ["--new-window", "--account=main", "--size=1200x800", "https://a.example/"]
-        );
-    }
-
-    #[test]
-    fn new_window_args_drop_switches_and_blanks() {
-        let urls = ["--evil".to_owned(), " ".to_owned(), "https://b.example/".to_owned()];
-        assert_eq!(
-            new_window_args("main", None, &urls),
-            ["--new-window", "--account=main", "https://b.example/"]
-        );
-    }
-
-    #[test]
-    fn new_window_without_a_size_takes_the_default() {
-        assert_eq!(new_window_args("main", None, &[]), ["--new-window", "--account=main"]);
-    }
-
-    #[test]
-    fn stale_window_profiles_are_pruned() {
+    fn old_window_dirs_go_but_a_live_windows_stays() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let mine = window_profile_dir(dir.path(), std::process::id());
-        let dead = window_profile_dir(dir.path(), u32::MAX - 1);
+        let mine = dir.path().join("window-profiles").join(std::process::id().to_string());
+        let dead = dir.path().join("window-profiles").join((u32::MAX - 1).to_string());
+        let record = dir.path().join("handoff").join("1-2-3.axiontab");
         std::fs::create_dir_all(&mine).expect("mine");
         std::fs::create_dir_all(&dead).expect("dead");
-        prune_window_profiles(dir.path());
-        assert!(mine.exists());
+        std::fs::create_dir_all(record.parent().expect("parent")).expect("handoff");
+        std::fs::write(&record, "{}").expect("record");
+        remove_old_window_dirs(dir.path());
+        assert!(mine.exists(), "a running window's data stays");
         assert!(!dead.exists());
+        assert!(!dir.path().join("handoff").exists());
+        std::fs::remove_dir_all(&mine).expect("rm");
+        remove_old_window_dirs(dir.path());
+        assert!(!dir.path().join("window-profiles").exists(), "the empty directory goes too");
     }
 
     #[test]

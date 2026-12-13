@@ -18,7 +18,7 @@
 //!   (`handle_download_notice`) -> [`Browser::process_work`];
 //! - the engine: the driver drains it for every window (`WindowEngine::pump`), and hands the
 //!   engine the preferences, the sites' choices and the remembered permissions; the network
-//!   route's events, the vault's clipboard timer and the cookie sync of window processes.
+//!   route's events and the vault's clipboard timer.
 //!
 //! The process's services whose answers belong to what the user does (Settings' import,
 //! export, sync, updates, downloads' and extensions' events, passkeys) are polled by one window

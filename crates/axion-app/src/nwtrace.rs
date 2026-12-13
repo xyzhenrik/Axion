@@ -2,9 +2,8 @@
 //! window to the first frame the new window presents with the tab's page.
 //!
 //! Each stage is one log line `newwindow-trace pid=… stage=… t_ms=…`, where `t_ms` counts from
-//! the click (`CLOCK_REALTIME`, so the source and the new window's process share a timebase:
-//! the source passes the click time to the window it starts in `AXION_TRACE_T0`, nanoseconds).
-//! A process started without a click (a first window) counts from its own `main`.
+//! the click (the new window opens in the same process); before any click it counts from
+//! `main`.
 //! Off (the default) every call is a cheap check of a cached flag.
 
 use std::collections::HashSet;
@@ -14,8 +13,6 @@ use std::time::SystemTime;
 
 /// Turns the trace on.
 const ENV: &str = "AXION_TRACE_NEWWINDOW";
-/// The click time a new window's process counts from (`CLOCK_REALTIME` ns).
-pub const T0_ENV: &str = "AXION_TRACE_T0";
 /// Test aid: the process clicks "Open Tab in New Window" for its shown tab this many
 /// milliseconds after its start (from the pump, so it works with a minimized window too).
 const CLICK_ENV: &str = "AXION_TRACE_NEWWINDOW_CLICK_MS";
@@ -35,14 +32,11 @@ pub fn now_ns() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX))
 }
 
-/// At `main`'s first line (`entered`): a new window counts from the click its source passed
-/// on, any other process from its own start.
+/// At `main`'s first line (`entered`): stages count from the process's start until a click.
 pub fn init(entered: u64) {
-    if !enabled() {
-        return;
+    if enabled() {
+        T0.store(entered, Ordering::Relaxed);
     }
-    let t0 = std::env::var(T0_ENV).ok().and_then(|v| v.parse().ok()).unwrap_or(entered);
-    T0.store(t0, Ordering::Relaxed);
 }
 
 fn click_slot() -> &'static Mutex<Option<std::time::Instant>> {
@@ -51,7 +45,6 @@ fn click_slot() -> &'static Mutex<Option<std::time::Instant>> {
         let at = enabled()
             .then(|| std::env::var(CLICK_ENV).ok()?.parse::<u64>().ok())
             .flatten()
-            .filter(|_| std::env::var_os(T0_ENV).is_none())
             .map(|ms| std::time::Instant::now() + std::time::Duration::from_millis(ms));
         Mutex::new(at)
     })
@@ -73,7 +66,7 @@ pub fn click_due() -> bool {
     click_slot().lock().is_ok_and(|mut at| at.take_if(|t| std::time::Instant::now() >= *t).is_some())
 }
 
-/// The click: later stages of this process, and the window it starts, count from here.
+/// The click: later stages count from here.
 pub fn click() {
     if enabled() {
         T0.store(now_ns(), Ordering::Relaxed);
@@ -81,11 +74,6 @@ pub fn click() {
             *once = None;
         }
     }
-}
-
-/// The click time to pass to a window process started now (`None` while the trace is off).
-pub fn child_t0() -> Option<String> {
-    enabled().then(|| T0.load(Ordering::Relaxed).to_string())
 }
 
 /// Logs `stage` at the time `at_ns` (taken earlier, e.g. before logging was set up).

@@ -18,7 +18,6 @@ mod drag;
 pub mod fetch;
 mod flags;
 mod gpu;
-mod history;
 mod input;
 mod mediaproxy;
 mod netprefs;
@@ -391,8 +390,6 @@ pub struct CefEngine {
     /// their own are darkened while the scheme is dark.
     force_dark: bool,
     schedule: Arc<PumpSchedule>,
-    /// The answer to `request_profile_cookies`, until `pump` reports it.
-    profile_cookies: cookies::ProfileSlot,
     shut_down: bool,
     /// How long `shutdown` waits for the pages to close.
     close_timeout: Duration,
@@ -491,7 +488,6 @@ impl CefEngine {
             dark: None,
             force_dark: false,
             schedule,
-            profile_cookies: Rc::default(),
             shut_down: false,
             close_timeout: SHUTDOWN_TIMEOUT,
         })
@@ -1214,12 +1210,6 @@ impl Engine for CefEngine {
         }
     }
 
-    fn request_nav_history(&mut self, view: ViewId) {
-        let Some(state) = self.views.get(&view).filter(|v| !v.closing) else { return };
-        let Some(host) = state.browser.as_ref().and_then(|b| b.host()) else { return };
-        history::request(&host, state.ctx.clone(), state.browser_id);
-    }
-
     fn request_cookies(&mut self, view: ViewId) {
         let Some(state) = self.views.get(&view).filter(|v| !v.closing) else { return };
         let context =
@@ -1233,19 +1223,6 @@ impl Engine for CefEngine {
         if let Some(context) = context {
             cookies::set(&context, list);
         }
-    }
-
-    fn remove_cookies(&mut self, private: bool, list: &[crate::CookieData]) {
-        let context =
-            if private { self.private_context.clone() } else { request_context_get_global_context() };
-        if let Some(context) = context {
-            cookies::remove(&context, list);
-        }
-    }
-
-    fn request_profile_cookies(&mut self) {
-        let context = request_context_get_global_context();
-        cookies::request_profile(context.as_ref(), self.profile_cookies.clone());
     }
 
     fn set_zoom_level(&mut self, view: ViewId, level: f64) {
@@ -1708,7 +1685,6 @@ impl Engine for CefEngine {
                 | EngineEvent::ClipboardReadRequested { view, .. }
                 | EngineEvent::FullscreenRequested { view, .. }
                 | EngineEvent::PageMessage { view, .. }
-                | EngineEvent::NavHistory { view, .. }
                 | EngineEvent::Cookies { view, .. }
                 | EngineEvent::RequestBlocked { view, .. }
                 | EngineEvent::ProxyFailed { view, .. }
@@ -1729,7 +1705,6 @@ impl Engine for CefEngine {
                 EngineEvent::DownloadUpdated(_)
                 | EngineEvent::DownloadBlocked { .. }
                 | EngineEvent::SiteData(_)
-                | EngineEvent::ProfileCookies(_)
                 | EngineEvent::PopupOpened { .. } => {
                     events.push(event);
                     continue;
@@ -1775,9 +1750,6 @@ impl Engine for CefEngine {
             downloads.cookie_visit_started.set(None);
             let sites = downloads.cookie_sites.borrow().iter().map(|(h, n)| (h.clone(), *n)).collect();
             events.push(EngineEvent::SiteData(sites));
-        }
-        if let Some(list) = self.profile_cookies.borrow_mut().take() {
-            events.push(EngineEvent::ProfileCookies(list));
         }
         events
     }

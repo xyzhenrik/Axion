@@ -27,9 +27,9 @@ pub(super) struct SpellState {
 }
 
 impl Browser {
-    /// The folder Chromium keeps this window's dictionaries in.
+    /// The folder Chromium keeps the dictionaries in.
     fn spell_profile(&self) -> PathBuf {
-        self.window_profile.clone().unwrap_or_else(|| self.profile_dir.clone())
+        self.profile_dir.clone()
     }
 
     /// The dictionaries Chromium may be given: wanted and installed (never a missing one:
@@ -43,9 +43,6 @@ impl Browser {
     fn installed_dictionaries(&mut self) -> Vec<String> {
         if self.site_prefs.spell.installed.is_none() {
             let profile = self.spell_profile();
-            if let Some(main) = self.window_profile.as_ref().map(|_| self.profile_dir.clone()) {
-                spellcheck::share_with_window(&main, &profile);
-            }
             self.site_prefs.spell.installed = Some(spellcheck::installed(&profile));
         }
         self.site_prefs.spell.installed.clone().unwrap_or_default()

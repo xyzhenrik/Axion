@@ -29,7 +29,6 @@ mod city_picker;
 mod click_probe;
 mod context_menu;
 mod context_registry;
-mod cookie_sync;
 mod default_browser;
 mod desktop;
 mod desktop_icon;
@@ -55,7 +54,6 @@ mod frame_rate;
 mod gestures;
 mod gpu;
 mod group_sheet;
-mod handoff;
 mod hardware;
 mod history;
 mod home;
@@ -194,7 +192,6 @@ fn main() -> Result<()> {
         maximized: args.iter().any(|a| a == "--maximized"),
         new_window: args.iter().any(|a| a == "--new-window"),
         private_window: args.iter().any(|a| a == "--private-window"),
-        adopt: args.iter().find_map(|a| a.strip_prefix("--adopt-tab=")).map(Into::into),
         account: args.iter().find_map(|a| a.strip_prefix("--account=")).map(str::to_owned),
         onboarding: args.iter().any(|a| a == "--onboarding"),
         bench_resize: args.iter().any(|a| a == "--bench-resize"),
@@ -206,16 +203,6 @@ fn main() -> Result<()> {
         in_process: false,
         adopting: false,
     };
-
-    // Test aid: a window made for a tab (`--adopt-tab`) saves a screenshot once it shows
-    // (`AXION_ADOPT_CAPTURE=path.png`; the capture time is set when it shows).
-    if options.adopt.is_some()
-        && options.capture.is_none()
-        && let Some(path) = std::env::var_os("AXION_ADOPT_CAPTURE")
-    {
-        options.capture = Some(path.into());
-        options.capture_after = Duration::from_secs(3600);
-    }
     let mut builder = EventLoop::builder();
     // Test aid: `AXION_WINDOW_X11=1` puts the window on X11 (XWayland, where it can be placed
     // and resized by `--bench-resize`) while Chromium stays on Wayland, so pages keep sharing
@@ -245,21 +232,12 @@ fn main() -> Result<()> {
     // process if that takes longer than `window.shutdown_timeout_ms`.
     let pending_swap = browser.as_ref().and_then(Browser::pending_swap);
     let quit_started = std::time::Instant::now();
-    let window_profile = browser.as_ref().and_then(Browser::window_profile);
     let had_browser = browser.is_some();
     if let Some(mut browser) = browser.take() {
         let guard = shutdown::arm(browser.shutdown_limit(), relaunch.clone());
         browser.set_shutdown_guard(guard.clone());
         browser.quit();
         guard.finished();
-    }
-    // An extra window's Chromium data goes with it (Chromium has shut down).
-    // Removed by a detached `rm` so the quit does not wait for the files; if that cannot be
-    // started, a later start prunes it (`instance::prune_window_profiles`).
-    if let Some(dir) = window_profile
-        && let Err(e) = std::process::Command::new("rm").arg("-rf").arg(&dir).spawn()
-    {
-        tracing::debug!(path = %dir.display(), "removing the window's data failed: {e}");
     }
     shutdown::mark("shut down");
     tracing::info!(ms = quit_started.elapsed().as_millis() as u64, "shut down");
@@ -305,8 +283,7 @@ fn main() -> Result<()> {
     }
 }
 
-/// The event loop's state: the windows of this account process (one, unless
-/// `window.in_process` opens more in it, see `browser/windows.rs`). The process's own work
+/// The event loop's state: the windows of this account process (see `browser/windows.rs`). The process's own work
 /// runs in the driver window, which the loop pumps first.
 struct App {
     options: Option<Options>,
@@ -350,7 +327,7 @@ impl App {
         false
     }
 
-    /// Opens the windows that windows asked for (`window.in_process`): only the loop can make
+    /// Opens the windows that windows asked for: only the loop can make
     /// native windows.
     fn open_requested_windows(&mut self, event_loop: &ActiveEventLoop) {
         let mut index = 0;

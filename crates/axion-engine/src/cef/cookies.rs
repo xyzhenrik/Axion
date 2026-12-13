@@ -1,6 +1,5 @@
-//! Reading a profile's cookies and adding cookies to one (for handing a tab to another window,
-//! whose Chromium has a profile of its own, and for keeping the cookies of the windows of one
-//! account in step, see `Engine::request_profile_cookies`).
+//! Reading a profile's cookies (for a view, e.g. a playlist download that needs the site's
+//! login) and adding cookies to one.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -116,52 +115,6 @@ pub(super) fn request(context: Option<&RequestContext>, ctx: ViewContext, browse
     }
 }
 
-/// Where a profile-wide read delivers its list (see [`request_profile`]).
-pub(super) type ProfileSlot = Rc<RefCell<Option<Vec<CookieData>>>>;
-
-/// A profile-wide read in progress. Chromium releases the visitor once the visit is over, also
-/// when the store is empty and the visitor was never called: the list is delivered then.
-struct ProfileJob {
-    list: RefCell<Vec<CookieData>>,
-    slot: ProfileSlot,
-}
-
-impl Drop for ProfileJob {
-    fn drop(&mut self) {
-        *self.slot.borrow_mut() = Some(std::mem::take(&mut *self.list.borrow_mut()));
-    }
-}
-
-wrap_cookie_visitor! {
-    struct ProfileVisitorBuilder {
-        job: Rc<ProfileJob>,
-    }
-
-    impl CookieVisitor {
-        fn visit(
-            &self,
-            cookie: Option<&Cookie>,
-            _count: ::std::os::raw::c_int,
-            _total: ::std::os::raw::c_int,
-            _delete_cookie: Option<&mut ::std::os::raw::c_int>,
-        ) -> ::std::os::raw::c_int {
-            if let Some(c) = cookie {
-                self.job.list.borrow_mut().push(data_of(c));
-            }
-            1
-        }
-    }
-}
-
-/// Starts reading every cookie of the profile of `context`; the list lands in `slot` once the
-/// visit is over (an empty one when there is no cookie store or the visit was refused).
-pub(super) fn request_profile(context: Option<&RequestContext>, slot: ProfileSlot) {
-    let job = Rc::new(ProfileJob { list: RefCell::default(), slot });
-    let Some(manager) = context.and_then(|c| c.cookie_manager(None)) else { return };
-    // Refused: the visitor is dropped at once, and with it the job (an empty list).
-    manager.visit_all_cookies(Some(&mut ProfileVisitorBuilder::new(job)));
-}
-
 /// The cookie's place for `CookieManager::set_cookie`: the URL it is set for, and the domain
 /// to pass (empty for a host cookie: a named domain always makes a domain cookie).
 fn target(c: &CookieData) -> Option<(String, String)> {
@@ -174,16 +127,6 @@ fn target(c: &CookieData) -> Option<(String, String)> {
     // Always the secure scheme: a page of either scheme gets a cookie set this way (unless it
     // is `secure`), and it reaches cookies of both when removing.
     Some((format!("https://{host}{path}"), domain))
-}
-
-/// Removes the cookies from the profile of `context`: Chromium deletes by address and name, so
-/// this removes every cookie of that name a page at the cookie's domain and path would get.
-pub(super) fn remove(context: &RequestContext, list: &[CookieData]) {
-    let Some(manager) = context.cookie_manager(None) else { return };
-    for c in list {
-        let Some((url, _)) = target(c) else { continue };
-        manager.delete_cookies(Some(&url.as_str().into()), Some(&c.name.as_str().into()), None);
-    }
 }
 
 /// Adds the cookies to the profile of `context`.

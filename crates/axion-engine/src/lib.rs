@@ -64,15 +64,7 @@ pub enum PageCopyMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ViewId(pub u32);
 
-/// One entry of a view's back/forward list.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct NavEntry {
-    pub url: String,
-    pub title: String,
-}
-
-/// One cookie, as it moves with a tab handed to another window (or between the windows of an
-/// account). Name, domain and path identify it.
+/// One cookie of a profile. Name, domain and path identify it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CookieData {
     pub name: String,
@@ -319,13 +311,6 @@ pub enum EngineEvent {
         /// [`PermissionKind::Clipboard`], before it answers.
         ask: bool,
     },
-    /// The view's back/forward list, answering [`Engine::request_nav_history`] (oldest first;
-    /// `current` indexes the entry shown).
-    NavHistory {
-        view: ViewId,
-        entries: Vec<NavEntry>,
-        current: usize,
-    },
     /// The cookies of the view's profile (the account's or the private one), answering
     /// [`Engine::request_cookies`].
     Cookies {
@@ -396,8 +381,6 @@ pub enum EngineEvent {
         url: String,
         reason: String,
     },
-    /// Every cookie of the account's profile, answering [`Engine::request_profile_cookies`].
-    ProfileCookies(Vec<CookieData>),
     /// The sites (hosts) that store cookies, with their counts - the answer to
     /// [`Engine::request_site_data`].
     SiteData(Vec<(String, usize)>),
@@ -511,7 +494,7 @@ impl EngineEvent {
         use EngineEvent as E;
         match self {
             E::NewViewRequested { opener, .. } | E::PopupOpened { opener, .. } => Some(*opener),
-            E::DownloadUpdated(_) | E::DownloadBlocked { .. } | E::ProfileCookies(_) | E::SiteData(_) => None,
+            E::DownloadUpdated(_) | E::DownloadBlocked { .. } | E::SiteData(_) => None,
             E::AddressChanged { view, .. }
             | E::TitleChanged { view, .. }
             | E::LoadingStateChanged { view, .. }
@@ -530,7 +513,6 @@ impl EngineEvent {
             | E::ClipboardWrite { view, .. }
             | E::ShareRequested { view, .. }
             | E::ClipboardReadRequested { view, .. }
-            | E::NavHistory { view, .. }
             | E::Cookies { view, .. }
             | E::PageMessage { view, .. }
             | E::ExternalProtocol { view, .. }
@@ -589,23 +571,11 @@ pub trait Engine {
     fn stop(&mut self, view: ViewId);
     /// Chromium zoom level: 0 is 100%, each step is ×1.2.
     fn set_zoom_level(&mut self, view: ViewId, level: f64);
-    /// Asks for the view's back/forward list; it arrives as [`EngineEvent::NavHistory`]
-    /// (nothing for a discarded view).
-    fn request_nav_history(&mut self, view: ViewId);
     /// Asks for all cookies of the profile the view belongs to (private views: the private
     /// in-memory profile); they arrive as [`EngineEvent::Cookies`].
     fn request_cookies(&mut self, view: ViewId);
-    /// Adds cookies to the account's profile, or to the private one (a tab handed over from
-    /// another window brings its logins).
+    /// Adds cookies to the account's profile, or to the private one.
     fn set_cookies(&mut self, private: bool, cookies: &[CookieData]);
-    /// Removes cookies from the account's profile or the private one. Chromium removes by
-    /// address and name: every cookie of that name a page at the cookie's domain and path would
-    /// get goes (a parent domain's or a shorter path's too), so a caller sets those again.
-    fn remove_cookies(&mut self, private: bool, cookies: &[CookieData]);
-    /// Asks for every cookie of the account's profile (not the private one); they arrive as
-    /// [`EngineEvent::ProfileCookies`]. A read asked for after [`Engine::set_cookies`] or
-    /// [`Engine::remove_cookies`] sees what they did (Chromium handles them in order).
-    fn request_profile_cookies(&mut self);
 
     fn resize(&mut self, view: ViewId, size: ViewSize);
     /// Hidden views stop rendering and get throttled (background tabs).
