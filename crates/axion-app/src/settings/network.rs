@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use axion_config::{Config, DNS_PROVIDERS, DnsMode};
 use axion_i18n::{tr, tr_fmt, tr_mark};
 use axion_kit::controls::picker::Hue;
-use axion_kit::{Align, Ink, PaintOp, TextRole, Ui, rgba};
+use axion_kit::{Align, Icon, Ink, PaintOp, TextRole, Ui, rgba};
 use axion_net::{
     Connection, ConnectionKind, ConnectionStatus, ProxyConfig, ProxyScheme, Secret, Target, TorConfig,
     TorIsolation, WgConfig, WgSecrets,
@@ -583,7 +583,7 @@ fn tor_fields(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>, width: f32) {
     let isolation = ctx.drafts.entry(field::ISOLATION).or_default();
     let mut i: usize = isolation.parse().unwrap_or(0);
     ui.form_row("isolation", tr("Circuits"), |ui| {
-        ui.popup("popup", &mut i, &labels);
+        ui.popup("popup", &mut i, &labels).plain(super::schema::VALUE_ROLE);
     });
     *isolation = i.to_string();
 }
@@ -683,7 +683,7 @@ fn default_route(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let labels: Vec<&str> = names.iter().map(String::as_str).collect();
     let before = target_index(ctx.config, &ctx.config.network.default_connection);
     let mut i = before;
-    ui.popup("popup", &mut i, &labels);
+    ui.popup("popup", &mut i, &labels).plain(super::schema::VALUE_ROLE);
     if i != before {
         ctx.config.network.default_connection = target_at(&ctx.config.network.connections, i);
         ui.mark_changed();
@@ -699,7 +699,7 @@ fn private_route(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
         Some(target) => target_index(ctx.config, target) + 1,
     };
     let mut i = before;
-    ui.popup("popup", &mut i, &labels);
+    ui.popup("popup", &mut i, &labels).plain(super::schema::VALUE_ROLE);
     if i != before {
         ctx.config.network.private_connection = match i {
             0 => None,
@@ -724,12 +724,17 @@ fn site_rules(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
         .map(|r| (r.host.clone(), target_index(ctx.config, &r.connection)))
         .collect();
     if rules.is_empty() {
-        ui.form_row("none", tr("No site rules"), |_| {});
+        ui.empty_state(
+            "none",
+            Icon::Route,
+            tr("No Site Rules"),
+            tr("Sites routed through their own connection appear here."),
+        );
     }
     for (n, (host, before)) in rules.iter().enumerate() {
         let mut i = *before;
         ui.form_row(("rule", n), host, |ui| {
-            ui.popup("route", &mut i, &labels);
+            ui.popup("route", &mut i, &labels).plain(super::schema::VALUE_ROLE);
             if row_link(ui, "remove", tr("Remove")) {
                 remove = Some(n);
             }
@@ -763,7 +768,7 @@ fn site_rules(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
             .placeholder("example.com")
             .width(field_width)
             .on_submit(Msg::Submit(field::RULE_HOST));
-        ui.popup("route", &mut new_target, &labels);
+        ui.popup("route", &mut new_target, &labels).plain(super::schema::VALUE_ROLE);
         add = row_link(ui, "add", tr("Add"));
     });
     ctx.drafts.insert(field::RULE_TARGET, new_target.to_string());

@@ -994,8 +994,12 @@ pub fn draw_setting(ui: &mut Ui<Msg>, s: &Setting, ctx: &mut Ctx<'_>) {
             let mut row = ui.form_row(s.key, label, |ui| {
                 // A narrow pane (a small window, big text) narrows the field instead of
                 // pushing it out of the card.
-                let mut field =
-                    ui.text_field("field", &mut text).width(field_width).shrink(1.0).min_width(60.0);
+                let mut field = ui
+                    .text_field("field", &mut text)
+                    .width(field_width)
+                    .shrink(1.0)
+                    .min_width(60.0)
+                    .inline(VALUE_ROLE);
                 if !placeholder.is_empty() {
                     field = field.placeholder(tr(placeholder));
                 }

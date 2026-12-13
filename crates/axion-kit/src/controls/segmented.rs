@@ -335,6 +335,7 @@ fn selection<M>(
                 ui.paint(pill, PaintOp::Shadow { offset_y: shadow.offset_y, blur: shadow.blur, color });
             }
             ui.paint(pill, PaintOp::Fill { color: Ink::Rgba(fill), inset: 0.0 });
+            crate::controls::switch::paint_rim(ui, pill);
         }
     }
 }

@@ -219,12 +219,13 @@ pub(crate) fn transform_prim(prim: Prim, alpha: f32, k: f32, c: [f32; 2], d: [f3
         Prim::Image { rect, radius, id, opacity, uv } => {
             Prim::Image { rect: s(rect), radius: radius * k, id, opacity: opacity * alpha, uv }
         }
-        Prim::Shadow { rect, radius, offset_y, blur, color } => Prim::Shadow {
+        Prim::Shadow { rect, radius, offset_y, blur, color, covered } => Prim::Shadow {
             rect: s(rect),
             radius: radius * k,
             offset_y: offset_y * k,
             blur: blur * k,
             color: fade(color, alpha),
+            covered,
         },
         Prim::Callout { rect, radius, arrow, paint, color } => Prim::Callout {
             rect: s(rect),

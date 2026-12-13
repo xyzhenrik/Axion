@@ -586,8 +586,13 @@ tokens! {
         drag_tracking: f32 = 0.5,
         disabled_opacity: f32 = 0.5,
         /// The knob's shadows: barely there (iPadOS shows none on the track beside it).
-        contact_shadow: Shadow = Shadow::new(0.5, 1.0, 0.06),
-        ambient_shadow: Shadow = Shadow::new(1.0, 4.0, 0.06),
+        /// (A white knob on a light track needs to stand out by its shadow and rim, as on iOS.)
+        contact_shadow: Shadow = Shadow::new(0.5, 1.0, 0.20),
+        ambient_shadow: Shadow = Shadow::new(1.5, 5.0, 0.14),
+        /// Hairline rim around a knob (and the segmented selection) in the light scheme: black
+        /// at `knob_rim_opacity`, `knob_rim_width` pt wide (the dark scheme has none).
+        knob_rim_width: f32 = 0.5,
+        knob_rim_opacity: f32 = 0.12,
     }
 }
 
@@ -1112,6 +1117,18 @@ tokens! {
         volume_width: f32 = 140.0,
         /// The empty list's glyph.
         empty_glyph: f32 = 44.0,
+    }
+}
+
+tokens! {
+    /// The empty state of a list: a centred glyph, a title and one line of explanation.
+    EmptyState {
+        glyph: f32 = 36.0,
+        gap: f32 = 6.0,
+        /// Space above and below.
+        padding_y: f32 = 22.0,
+        /// The explanation wraps at this width.
+        text_width: f32 = 300.0,
     }
 }
 
@@ -1670,6 +1687,7 @@ tokens! {
         media: MediaControls = MediaControls::default(),
         playlist: PlaylistPage = PlaylistPage::default(),
         scroll: Scroll = Scroll::default(),
+        empty_state: EmptyState = EmptyState::default(),
         picker: Picker = Picker::default(),
         split: Split = Split::default(),
         window_buttons: WindowButtons = WindowButtons::default(),

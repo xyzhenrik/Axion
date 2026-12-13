@@ -413,8 +413,21 @@ fn site_list(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) {
     let searching = ctx.drafts.get(SEARCH_DRAFT).is_some_and(|q| !q.trim().is_empty());
     let rows = filter_sites(all, ctx.drafts.get(SEARCH_DRAFT).map_or("", String::as_str));
     if rows.is_empty() {
-        let text = if searching { tr("No results") } else { tr("No website has settings of its own.") };
-        ui.form_row("none", text, |_| {});
+        if searching {
+            ui.empty_state(
+                "none",
+                Icon::MagnifyingGlass,
+                tr("No Results"),
+                tr("No website matches your search."),
+            );
+        } else {
+            ui.empty_state(
+                "none",
+                Icon::Globe,
+                tr("No Website Settings"),
+                tr("Websites with their own settings or permissions appear here."),
+            );
+        }
         return;
     }
     let most = ui.theme().theme.controls.settings.site_list_rows as usize;
@@ -575,7 +588,7 @@ fn detail_sheet(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) -> bool {
             };
             let mut i = current;
             ui.form_row(("kind", kind.index() as u64), kind.name(), |ui| {
-                ui.popup("popup", &mut i, &labels);
+                ui.popup("popup", &mut i, &labels).plain(super::schema::VALUE_ROLE);
             });
             if i != current {
                 requests.push(PrefsRequest::SetChoice { host: host.clone(), kind, allow: picked(kind, i) });
@@ -589,7 +602,7 @@ fn detail_sheet(ui: &mut Ui<Msg>, ctx: &mut schema::Ctx<'_>) -> bool {
         let current = levels.iter().position(|l| *l == row.shield_level()).unwrap_or(0);
         let mut i = current;
         ui.form_row("shields", tr("Shields"), |ui| {
-            ui.popup("popup", &mut i, &labels);
+            ui.popup("popup", &mut i, &labels).plain(super::schema::VALUE_ROLE);
         });
         if i != current
             && let Some(&level) = levels.get(i)

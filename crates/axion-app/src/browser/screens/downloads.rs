@@ -247,16 +247,9 @@ fn sheet(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView) {
     .gap(t.section_gap);
 }
 
-/// "Nothing downloaded yet", in place of the rows.
+/// "No Downloads": a centred glyph, title and a line, in place of the rows.
 fn empty(ui: &mut Ui<ScreenMsg>) {
-    let height = ui.theme().theme.controls.downloads.row_height;
-    ui.row("empty", |ui| {
-        ui.spacer();
-        ui.label(tr("Nothing downloaded yet")).secondary();
-        ui.spacer();
-    })
-    .height(height)
-    .align(Align::Center);
+    ui.empty_state("empty", Icon::DownloadSimple, tr("No Downloads"), tr("Files you download appear here."));
 }
 
 /// A list row's text inset (what the header and footer line up with).

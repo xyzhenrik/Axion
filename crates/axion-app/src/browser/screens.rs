@@ -1343,11 +1343,32 @@ mod tests {
             eprintln!("no GPU: skipped");
             return;
         };
-        overview_rig(&mut rig, 24, None);
+        // `AXION_BENCH_VARIANT=noshadow|noradius|flat|nopictures|12tabs` takes one cost away, to
+        // see what a frame spends its time on.
+        let variant = std::env::var("AXION_BENCH_VARIANT").unwrap_or_default();
+        let mut config = rig.config.clone();
+        match variant.as_str() {
+            "noshadow" => config.controls.overview.card_shadow.opacity = 0.0,
+            "noradius" => config.controls.overview.card_radius = 0.0,
+            "flat" => config.glass.style = axion_config::GlassStyle::Flat,
+            _ => {}
+        }
+        rig.kit = KitHost::new(&rig.gpu.device, &rig.gpu.queue, &config, false);
+        rig.config = config;
+        let tabs = if variant == "12tabs" { 12 } else { 24 };
+        overview_rig(&mut rig, tabs, None);
+        if variant == "nopictures" {
+            for card in &mut rig.overview.cards {
+                card.image = None;
+            }
+        }
         rig.overview.open = false;
         rig.layout();
         rig.draw();
         let mut ms = Vec::with_capacity(frames as usize);
+        // The parts of a frame: the kit's build + layout (CPU), recording the draws (CPU), and
+        // what the GPU still needs after that.
+        let (mut build_ms, mut record_ms, mut gpu_ms) = (Vec::new(), Vec::new(), Vec::new());
         let mut zooming = 0;
         for _ in 0..frames {
             if !rig.kit.wants_frame() {
@@ -1358,11 +1379,27 @@ mod tests {
             let started = Instant::now();
             let mut view = rig.view();
             rig.kit.frame(rig.window, rig.scale, |ui| build(ui, &mut view, None));
+            let built = Instant::now();
             rig.draw();
+            let recorded = Instant::now();
             let _ = rig.gpu.device.poll(wgpu::PollType::wait_indefinitely());
-            ms.push(started.elapsed().as_secs_f64() * 1e3);
+            let done = Instant::now();
+            ms.push((done - started).as_secs_f64() * 1e3);
+            build_ms.push((built - started).as_secs_f64() * 1e3);
+            record_ms.push((recorded - built).as_secs_f64() * 1e3);
+            gpu_ms.push((done - recorded).as_secs_f64() * 1e3);
             zooming += usize::from(rig.kit.wants_frame());
         }
+        let p50 = |v: &mut Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        };
+        println!(
+            "  parts (p50): build + layout {:.3} ms, record {:.3} ms, GPU after recording {:.3} ms",
+            p50(&mut build_ms),
+            p50(&mut record_ms),
+            p50(&mut gpu_ms)
+        );
         ms.sort_by(f64::total_cmp);
         println!(
             "overview zoom, 24 tabs, at {}x{} px on {}: p50 {:.3} ms p99 {:.3} ms ({zooming} of {} frames \

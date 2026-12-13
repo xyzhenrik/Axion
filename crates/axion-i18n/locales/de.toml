@@ -123,7 +123,6 @@
 "{received} of {total}" = "{received} von {total}"
 
 # crates/axion-app/src/downloads_popover.rs
-"Nothing downloaded yet" = "Noch keine Downloads"
 "Show All Downloads" = "Alle Downloads zeigen"
 
 # crates/axion-app/src/find.rs
@@ -1499,7 +1498,6 @@
 "New Tor Connection" = "Neue Tor-Verbindung"
 "New WireGuard Connection" = "Neue WireGuard-Verbindung"
 "No connections yet" = "Noch keine Verbindungen"
-"No site rules" = "Keine Website-Regeln"
 "Open it in a tab, through this tab's route" = "In einem Tab öffnen, über die Route dieses Tabs"
 "Optional" = "Optional"
 "Or a path" = "Oder ein Pfad"
@@ -1566,8 +1564,6 @@
 "HTTPS" = "HTTPS"
 "Install from the Chrome Web Store" = "Aus dem Chrome Web Store installieren"
 "Lock private tabs" = "Private Tabs sperren"
-"No site has a level of its own." = "Keine Website hat eine eigene Stufe."
-"No websites store data" = "Keine Website speichert Daten"
 "Remove All" = "Alle entfernen"
 "Remove cookies and website data when Axion quits" = "Cookies und Websitedaten beim Beenden von Axion entfernen"
 "Remove tracking from links" = "Tracking aus Links entfernen"
@@ -1610,7 +1606,6 @@
 "Default ({choice})" = "Standard ({choice})"
 "Default ({level})" = "Standard ({level})"
 "Forget" = "Vergessen"
-"No website has settings of its own." = "Keine Website hat eigene Einstellungen."
 "Pop-ups and redirects" = "Pop-ups und Weiterleitungen"
 "Remembered Permissions" = "Gemerkte Berechtigungen"
 "Reset Website" = "Website zurücksetzen"
@@ -1825,7 +1820,6 @@
 # crates/axion-app/src/settings/start_page.rs
 "Varied greetings" = "Abwechslungsreiche Begrüßung"
 # crates/axion-app/src/settings/site_settings.rs
-"No results" = "Keine Ergebnisse"
 "Search Websites" = "Websites durchsuchen"
 
 # crates/axion-app/src/settings/about.rs
@@ -2217,3 +2211,20 @@
 "Wrong passphrase" = "Falsche Passphrase"
 "{n} file in the folder could not be read" = "{n} Datei im Ordner konnte nicht gelesen werden"
 "{n} files in the folder could not be read" = "{n} Dateien im Ordner konnten nicht gelesen werden"
+"No Website Data" = "Keine Websitedaten"
+"Websites you visit store cookies and other data here." = "Websites, die du besuchst, speichern hier Cookies und andere Daten."
+"No Exceptions" = "Keine Ausnahmen"
+"Sites you give their own Shields level appear here." = "Seiten mit eigener Shields-Stufe erscheinen hier."
+"No website matches your search." = "Keine Website passt zur Suche."
+"No Website Settings" = "Keine Website-Einstellungen"
+"Websites with their own settings or permissions appear here." = "Websites mit eigenen Einstellungen oder Berechtigungen erscheinen hier."
+"No Site Rules" = "Keine Seitenregeln"
+"Sites routed through their own connection appear here." = "Seiten mit eigener Verbindung erscheinen hier."
+"No Downloads" = "Keine Downloads"
+"Files you download appear here." = "Geladene Dateien erscheinen hier."
+"No History" = "Kein Verlauf"
+"Pages you visit appear here." = "Besuchte Seiten erscheinen hier."
+"No Bookmarks" = "Keine Lesezeichen"
+"Bookmarks you add appear here." = "Hinzugefügte Lesezeichen erscheinen hier."
+"No Extensions" = "Keine Erweiterungen"
+"Extensions you install appear here." = "Installierte Erweiterungen erscheinen hier."

@@ -206,7 +206,6 @@
 "{received} of {total}" = "{received} de {total}"
 
 # crates/axion-app/src/downloads_popover.rs
-"Nothing downloaded yet" = "Aún no hay descargas"
 "Show All Downloads" = "Mostrar todas las descargas"
 
 # crates/axion-app/src/extensions.rs

@@ -47,11 +47,18 @@ fn send(msg: Msg) -> ScreenMsg {
 pub(crate) const COVER: &str = "lock-cover";
 pub(crate) const ALERT: &str = "lock-alert";
 
-/// The cover (built under the other kit areas, so the sidebar stays above it).
+/// The cover (built under the other kit areas, so the sidebar stays above it): a centred padlock,
+/// the title and Unlock; empty while the alert is open.
 pub(crate) fn cover(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
     let Some((page, radius)) = s.cover else { return };
     let d = ui.theme().theme.controls.dialogs.clone();
+    // While the password alert is up it is the one lock UI: the glass card refracts what lies
+    // behind it, so the cover's glyph, title and button would peek out at its edges.
+    let show_content = !s.alert;
     ui.column(COVER, |ui| {
+        if !show_content {
+            return;
+        }
         ui.spacer();
         let size = d.lock_glyph;
         let n = ui.element("lock").width(size).height(size).node();
@@ -165,6 +172,9 @@ mod tests {
         }
         let r = ui.rect_of(Ui::<ScreenMsg>::key_for(COVER)).expect("cover");
         assert_eq!((r.y, r.h), (52.0, 648.0));
+        // With the alert up, nothing of the cover can peek out from behind the glass card.
+        assert!(ui.rect_of(Ui::<ScreenMsg>::key_for(&format!("{COVER}/unlock"))).is_none());
+        assert!(ui.rect_of(Ui::<ScreenMsg>::key_for(&format!("{COVER}/lock"))).is_none());
         let field = Ui::<ScreenMsg>::key_for(&format!("{ALERT}/text/accessory/password"));
         assert_eq!(ui.focused(), Some(field), "{:?}", ui.key_paths());
     }

@@ -28,6 +28,8 @@ pub fn strings() -> Vec<(&'static str, String)> {
         s("Relaunch", tr("Relaunch")),
         s("Installing\u{2026}", tr("Installing\u{2026}")),
         s("No extensions installed.", tr("No extensions installed.")),
+        s("No Extensions", tr("No Extensions")),
+        s("Extensions you install appear here.", tr("Extensions you install appear here.")),
         s("Broken", tr("Broken")),
         s("Starts after relaunch", tr("Starts after relaunch")),
         s("Web Store", tr("Web Store")),

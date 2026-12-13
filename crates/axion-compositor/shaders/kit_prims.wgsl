@@ -20,7 +20,8 @@ struct Instance {
     // Corner extent (px), superellipse exponent, kind (0 fill, 1 stroke, 2 shadow, 3 icon),
     // stroke width or shadow sigma (px).
     @location(2) shape: vec4f,
-    // Icon: atlas texel min, max.
+    // Icon: atlas texel min, max. Shadow: the part of the frame (min, max, px) it covers (an
+    // empty one: all of its quad).
     @location(3) uv: vec4f,
     // Clip rectangle min, max (px).
     @location(4) clip: vec4f,
@@ -64,6 +65,11 @@ fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
         lo.y = min(lo.y, inst.arrow.y - reach);
         hi.y = max(hi.y, inst.arrow.y + reach);
     }
+    // A shadow can be asked to cover only a part of its quad.
+    if kind > 1.5 && kind < 2.5 && inst.uv.z > inst.uv.x && inst.uv.w > inst.uv.y {
+        lo = max(lo, inst.uv.xy);
+        hi = min(hi, inst.uv.zw);
+    }
     // Never cover more than the clip.
     lo = max(lo, inst.clip.xy);
     hi = max(min(hi, inst.clip.zw), lo);
@@ -89,6 +95,11 @@ fn sd_rrect(p: vec2f, half: vec2f, r_in: f32, n: f32) -> f32 {
     let w = abs(p) - (half - vec2f(r));
     let g = max(w.x, w.y);
     if g > 0.0 && r > 0.0 {
+        // Along a straight edge (past the inner box in one axis only) the corner profile is
+        // flat: the same value as below, without the powers (most of an edge's rim).
+        if min(w.x, w.y) <= 0.0 {
+            return g - r;
+        }
         let q = max(w, vec2f(1e-7));
         if n <= 2.001 {
             return length(q) - r;

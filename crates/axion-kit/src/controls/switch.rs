@@ -149,7 +149,7 @@ impl<M> Widget<M> for Switch<'_, M> {
         let t = pos.clamp(0.0, 1.0);
         let smooth = t * t * (3.0 - 2.0 * t);
         let on_color = if ui.window_active() { ColorRole::Accent } else { ColorRole::TertiaryLabel };
-        ui.paint(node, PaintOp::Fill { color: ColorRole::QuaternaryLabel.into(), inset: 0.0 });
+        ui.paint(node, PaintOp::Fill { color: ColorRole::SwitchOff.into(), inset: 0.0 });
         if smooth > 0.0 {
             ui.paint(node, PaintOp::Fill { color: Ink::from(on_color).opacity(smooth), inset: 0.0 });
         }
@@ -244,6 +244,19 @@ pub(crate) fn knob_level<M>(ui: &Ui<M>, node: NodeId) -> Option<u8> {
     (above < MAX_GLASS_LEVEL).then_some(above + 1)
 }
 
+/// The hairline rim of a raised white thumb (knob or segmented selection) in the light scheme.
+pub(crate) fn paint_rim<M>(ui: &mut Ui<M>, node: NodeId) {
+    let t = ui.theme();
+    let tokens = &t.theme.controls.switch;
+    if t.theme.scheme == axion_config::Scheme::Light && tokens.knob_rim_opacity > 0.0 {
+        let (width, opacity) = (tokens.knob_rim_width, tokens.knob_rim_opacity);
+        ui.paint(
+            node,
+            PaintOp::Stroke { color: Ink::Rgba([0.0, 0.0, 0.0, opacity]), width, inset: 0.5 * width },
+        );
+    }
+}
+
 /// A knob: a solid white capsule with its shadows, which turns into the clear thumb lens by
 /// `lift` (frosted glass under Reduce Transparency).
 pub(crate) struct Knob {
@@ -280,6 +293,7 @@ impl Knob {
                 ui.paint(knob, PaintOp::Shadow { offset_y: shadow.offset_y, blur: shadow.blur, color });
             }
             ui.paint(knob, PaintOp::Fill { color: Ink::Rgba(knob_color), inset: 0.0 });
+            paint_rim(ui, knob);
             if self.darken > 0.0 {
                 ui.paint(knob, PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, self.darken]), inset: 0.0 });
             }

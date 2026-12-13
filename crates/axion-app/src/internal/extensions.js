@@ -73,7 +73,7 @@
       el('button', { class: 'btn primary', text: t('Relaunch'), onclick: function () { ax.send({ action: 'relaunch' }); } })));
     if (d.installing) root.appendChild(el('p', { class: 'sub', text: t('Installing…') }));
     if (rows.length) rows.forEach(function (r) { root.appendChild(r); });
-    else root.appendChild(el('section', { class: 'card' }, el('div', { class: 'empty', text: t('No extensions installed.') })));
+    else root.appendChild(el('section', { class: 'card' }, ax.emptyState('puzzle', t('No Extensions'), t('Extensions you install appear here.'))));
   }
 
   // Installs and updates finish in the background: ask for news now and then.

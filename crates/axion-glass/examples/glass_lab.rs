@@ -13,6 +13,9 @@
 //!                      Frames go 128 per submission (steady clocks); the first frame after the
 //!                      GPU idled costs more (≈ +0.3 ms on a Radeon 610M) and shows in p99 only
 //!                      when N is small.
+//!                      AXION_GLASS_STAGES=1 also prints each stage's p50 (backdrop, luma, interior,
+//!                      composite = shadows + glass).
+//!                      AXION_GLASS_FINE=1 keeps the blur at 1/2 resolution (no coarse blur).
 //!   --calibrate        measure the blur pyramid's σ against the requested σ
 //! AXION_GPU=high|low|<adapter name>   picks the graphics card (low = the integrated GPU budget case)
 //! ```
@@ -404,6 +407,7 @@ fn measure(
     });
     let view = target.create_view(&Default::default());
     let (mut totals, mut backdrops) = (Vec::new(), Vec::new());
+    let mut stages: std::collections::BTreeMap<&str, Vec<f64>> = Default::default();
     // Frames are recorded BATCH at a time into one submission so the GPU stays busy (and clocked
     // up) the way it is in the browser's frame loop, instead of idling between measured frames.
     let warmup = BATCH;
@@ -438,11 +442,16 @@ fn measure(
         let (mut total, mut backdrop) = (0.0, 0.0);
         let before = done;
         for (label, ms) in stamps {
+            if done >= warmup && label != "start" {
+                stages.entry(label).or_default().push(ms);
+            }
             match label {
                 "backdrop" => {
                     backdrop = ms;
                     total += ms;
                 }
+                // The luma probe and the half-resolution interior pass are glass time too.
+                "luma" | "interior" => total += ms,
                 "composite" => {
                     total += ms;
                     if done >= warmup {
@@ -461,6 +470,12 @@ fn measure(
     }
     totals.sort_by(f64::total_cmp);
     backdrops.sort_by(f64::total_cmp);
+    if std::env::var_os("AXION_GLASS_STAGES").is_some() {
+        for (label, mut v) in stages {
+            v.sort_by(f64::total_cmp);
+            eprintln!("    stage {label:<10} p50 {:.3} ms", percentile(&v, 0.5));
+        }
+    }
     (
         percentile(&totals, 0.5),
         percentile(&totals, 0.99),
@@ -470,7 +485,7 @@ fn measure(
 }
 
 fn bench(gpu: &Gpu, cases: &[lab::Case], frames: usize) {
-    let Some(mut timer) = GpuTimer::new(&gpu.device, &gpu.queue, 3 * BATCH as u32 + 1) else {
+    let Some(mut timer) = GpuTimer::new(&gpu.device, &gpu.queue, 5 * BATCH as u32 + 1) else {
         eprintln!("this adapter has no timestamp queries inside encoders");
         return;
     };
@@ -478,8 +493,10 @@ fn bench(gpu: &Gpu, cases: &[lab::Case], frames: usize) {
     println!("{:<46} {:>9} {:>9} {:>12} {:>12}", "scene", "p50 ms", "p99 ms", "backdrop p50", "backdrop p99");
     let size = (2560u32, 1440u32);
     let content = gpu.frame(size, &Backdrop::Photo.rgba(size.0, size.1));
-    let params =
+    let mut params =
         GlassParams::resolve(&GlassTokens::default(), Appearance::Light, 0.5, Accessibility::default(), 2.0);
+    // AXION_GLASS_FINE=1: the blur kept at 1/2 resolution everywhere (to compare).
+    params.coarse_blur = std::env::var_os("AXION_GLASS_FINE").is_none();
     for (name, scene, dirty) in browser_scenes() {
         let (p50, p99, b50, b99) =
             measure(gpu, &mut timer, &mut glass, &content, &scene, &params, dirty, frames);

@@ -64,6 +64,9 @@ pub enum ColorRole {
     Fill2,
     Fill3,
     Fill4,
+    /// The off colour of a switch's track and the unfilled part of a slider's.
+    SwitchOff,
+    SliderTrack,
     WindowBackground,
     ContentBackground,
     GroupedBox,
@@ -238,6 +241,8 @@ impl KitTheme {
             ColorRole::Fill2 => c.fill2,
             ColorRole::Fill3 => c.fill3,
             ColorRole::Fill4 => c.fill4,
+            ColorRole::SwitchOff => c.switch_off,
+            ColorRole::SliderTrack => c.slider_track,
             ColorRole::WindowBackground => c.window_background,
             ColorRole::ContentBackground => c.content_background,
             ColorRole::GroupedBox => c.grouped_box,
@@ -326,6 +331,30 @@ mod tests {
     use axion_anim::MotionToken;
 
     use super::*;
+
+    /// WCAG relative luminance of an sRGB colour composited over `under`.
+    fn luminance(c: [f32; 4], under: [f32; 3]) -> f32 {
+        let lin = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        let ch = |i: usize| lin(c[i] * c[3] + under[i] * (1.0 - c[3]));
+        0.2126 * ch(0) + 0.7152 * ch(1) + 0.0722 * ch(2)
+    }
+
+    /// A white knob must stand out from the light track it sits on (on a white card, the
+    /// worst case): contrast of at least 1.3, or a visible rim.
+    #[test]
+    fn light_knobs_stand_out_from_their_tracks() {
+        let kit = KitTheme::from_config(&Config::default(), Scheme::Light);
+        let white = [1.0, 1.0, 1.0];
+        let knob = luminance(kit.color(ColorRole::OnAccent), white);
+        for role in [ColorRole::SliderTrack, ColorRole::SwitchOff] {
+            let track = luminance(kit.color(role), white);
+            let ratio = (knob + 0.05) / (track + 0.05);
+            assert!(ratio >= 1.3, "{role:?}: {ratio}");
+        }
+        let switch = &kit.theme.controls.switch;
+        assert!(switch.knob_rim_width >= 0.5 && switch.knob_rim_opacity >= 0.1);
+        assert!(switch.contact_shadow.opacity + switch.ambient_shadow.opacity >= 0.3);
+    }
 
     #[test]
     fn every_motion_token_comes_from_config() {
