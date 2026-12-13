@@ -5120,8 +5120,8 @@ impl Browser {
                     self.find.set_result(&mut self.engine, view, (active, count, final_update));
                     self.kit.invalidate();
                 }
-                EngineEvent::MediaSniffed { view, url, mime, referer } => {
-                    self.playlist_sniffed(view, url, mime, referer);
+                EngineEvent::MediaSniffed { view, url, mime, referer, headers } => {
+                    self.playlist_sniffed(view, url, mime, referer, headers);
                 }
                 EngineEvent::PermissionRequest { view, id, origin, kinds } => {
                     self.permission_requested(view, id, origin, kinds);

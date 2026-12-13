@@ -1201,7 +1201,12 @@ mod tests {
 
     #[test]
     fn sniffed_responses_are_kept_once_and_limited() {
-        let s = |u: &str| Sniffed { url: u.into(), mime: String::new(), referer: String::new() };
+        let s = |u: &str| Sniffed {
+            url: u.into(),
+            mime: String::new(),
+            referer: String::new(),
+            headers: Vec::new(),
+        };
         let mut list = Vec::new();
         for u in ["a", "b", "a", "c", "d"] {
             remember_sniffed(&mut list, s(u), 3);
@@ -1222,8 +1227,12 @@ mod tests {
             ..Default::default()
         };
         let page = "https://site/p";
-        let seen =
-            [Sniffed { url: "https://cdn/m.m3u8".into(), mime: String::new(), referer: String::new() }];
+        let seen = [Sniffed {
+            url: "https://cdn/m.m3u8".into(),
+            mime: String::new(),
+            referer: String::new(),
+            headers: Vec::new(),
+        }];
         // A blob player takes the manifest the network showed, with the frame's Referer.
         let media = PageMedia { players: vec![video("blob:https://hoster/1", 10.0)], ..Default::default() };
         let Capture::Found(found) = resolve_capture(Some(&media), page, &seen) else { panic!() };

@@ -30,7 +30,9 @@ pub fn fetch(
     loop {
         http.check()?;
         let have = std::fs::metadata(part).map_or(0, |m| m.len());
-        let range = (have > 0).then_some((have, None));
+        // Always ranged, as a browser's media request is (`bytes=0-` first): a host that
+        // only serves ranges answers, one that ignores them sends the whole file.
+        let range = Some((have, None));
         let mut reply = http.open(url, range)?;
         if reply.content_type.contains("html") && have == 0 {
             return Err(Failure::Invalid("the address is a web page".into()));
@@ -40,6 +42,9 @@ pub fn fetch(
         }
         // The range starts at (or past) the end: complete when the sizes agree, else restart.
         if reply.status == 416 {
+            if have == 0 {
+                return Err(Failure::Invalid("the host answers an empty range".into()));
+            }
             if reply.total == Some(have) {
                 return Ok(Fetched { size: have, content_type });
             }

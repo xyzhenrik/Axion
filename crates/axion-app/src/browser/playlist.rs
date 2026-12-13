@@ -750,13 +750,21 @@ impl Browser {
                     return;
                 }
                 let directory = playlist::download_directory(&self.config, &self.playlist.download_dir);
-                let request = self.playlist_download_request(&item, &source, &directory);
+                let mut request = self.playlist_download_request(&item, &source, &directory);
                 self.playlist.progress.insert(id, None);
                 self.set_item_download(id, dl::QUEUED, "", 0, "");
-                // The cookies of the profile come from the engine; the view playing this very
-                // item (or any shown page of the normal profile) asks for them. Cookies a
-                // site's Shields policy refuses are not sent.
+                // Cookies a site's Shields policy refuses are not sent.
                 let cookies_allowed = self.shields.policy().allow_cookies(&source.url, &item.page_url);
+                // The right way: Chromium's own network stack does the requests, with the profile's
+                // cookie store, user agent and TLS, as the page's own request would.
+                if let Some(transport) = crate::media_transport::BrowserTransport::shared(cookies_allowed) {
+                    request.identity.transport = Some(transport);
+                    self.playlist_start_job(id, request);
+                    return;
+                }
+                // Without the engine (never in the running browser): the cookies of the profile come
+                // from the engine's list, asked by the view playing this very item (or any shown page
+                // of the normal profile).
                 let view = self
                     .playlist
                     .playback
@@ -928,6 +936,15 @@ impl Browser {
         request.kind = Some(source.kind);
         request.identity.referer =
             if source.referer.is_empty() { item.page_url.clone() } else { source.referer.clone() };
+        // After a refusal the page's own address is the second try (the frame's was the first).
+        if item.page_url.starts_with("http") && item.page_url != request.identity.referer {
+            request.identity.fallback_referers.push(item.page_url.clone());
+        }
+        // What the page's player sent with its own request for the video.
+        request.identity.headers.clone_from(&source.request_headers);
+        request.identity.user_agent = axion_engine::fetch::browser_user_agent();
+        request.identity.accept_language =
+            crate::settings::accept_languages(&self.config.preferences.languages.accept);
         request.max_height = media.download_max_height;
         request.parallel = media.download_parallel.max(1) as usize;
         request.retries = media.download_retries;
@@ -962,6 +979,7 @@ impl Browser {
                     domain: c.domain.clone(),
                     path: c.path.clone(),
                     secure: c.secure,
+                    same_site: c.same_site,
                 })
                 .collect();
             self.playlist_start_job(job.item, job.request);
@@ -2161,11 +2179,18 @@ impl Browser {
     // ---- engine reports ----
 
     /// A media response passed a view's network stack.
-    pub(super) fn playlist_sniffed(&mut self, view: ViewId, url: String, mime: String, referer: String) {
+    pub(super) fn playlist_sniffed(
+        &mut self,
+        view: ViewId,
+        url: String,
+        mime: String,
+        referer: String,
+        headers: Vec<(String, String)>,
+    ) {
         tracing::debug!(?view, %url, %mime, %referer, "media response sniffed");
         let limit = self.config.playlist.sniff_limit as usize;
         let list = self.playlist.sniffed.entry(view).or_default();
-        playlist::remember_sniffed(list, Sniffed { url, mime, referer }, limit);
+        playlist::remember_sniffed(list, Sniffed { url, mime, referer, headers }, limit);
     }
 
     /// A view starts a new page: what its network showed before is no longer about it.

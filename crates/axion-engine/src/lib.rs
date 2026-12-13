@@ -12,6 +12,7 @@ mod context_menu;
 pub mod dialogs;
 pub mod download;
 pub mod drm;
+pub mod fetch;
 mod ime;
 mod input;
 pub mod internal;
@@ -367,6 +368,8 @@ pub enum EngineEvent {
         url: String,
         mime: String,
         referer: String,
+        /// The request's headers worth replaying (see `axion_media::replayable_headers`).
+        headers: Vec<(String, String)>,
     },
     /// A download started, progressed or finished.
     DownloadUpdated(DownloadInfo),

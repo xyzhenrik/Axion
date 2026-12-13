@@ -145,6 +145,19 @@ fn is_internal_url(url: &str) -> bool {
     url.strip_prefix(INTERNAL_SCHEME).is_some_and(|r| r.starts_with(':'))
 }
 
+/// Every header of a request as the engine has it (names as sent).
+fn header_pairs(request: &Request) -> Vec<(String, String)> {
+    let mut map = CefStringMultimap::new();
+    request.header_map(Some(&mut map));
+    let mut out = Vec::new();
+    for (name, values) in map {
+        for value in values {
+            out.push((name.clone(), value));
+        }
+    }
+    out
+}
+
 /// Sets headers on a request (the Referer through its own call, which the header map ignores).
 fn apply_headers(request: &mut Request, headers: &[(String, String)]) {
     for (name, value) in headers {
@@ -211,7 +224,7 @@ wrap_resource_request_handler! {
             // headers never name `axion://media`: they come through the proxy instead (see
             // `mediaproxy`). Plain files (`<video src>`) come through it too: the view's origin is
             // cross-site to every host, so Chromium would not send the host's cookies itself.
-            self.net.media_view(self.view)?;
+            let options = self.net.media_view(self.view)?;
             let request = request?;
             let url = CefString::from(&request.url()).to_string();
             let web = url.starts_with("http://") || url.starts_with("https://");
@@ -233,7 +246,24 @@ wrap_resource_request_handler! {
                 .and_then(|b| b.host())
                 .and_then(|h| h.request_context())
                 .and_then(|c| c.cookie_manager(None));
-            Some(super::mediaproxy::handler(url, referer, Some(range).filter(|r| !r.is_empty()), cookies))
+            // What the page's own request for this video carried (its Origin, Accept, custom
+            // headers), and what the view's request adds (a player's own headers, the Range).
+            let mut extra = options.headers.clone();
+            extra.retain(|(k, _)| !k.eq_ignore_ascii_case("referer"));
+            let captured = !extra.is_empty();
+            let own: Vec<(String, String)> =
+                header_pairs(request).into_iter().filter(|(k, _)| !k.eq_ignore_ascii_case("origin")).collect();
+            for (name, value) in axion_media::replayable_headers(&own) {
+                if !extra.iter().any(|(k, _)| k.eq_ignore_ascii_case(&name)) {
+                    extra.push((name, value));
+                }
+            }
+            Some(super::mediaproxy::handler(
+                url,
+                referer,
+                Some(range).filter(|r| !r.is_empty()),
+                super::mediaproxy::Context { extra, captured, cookies_allowed: allowed, manager: cookies },
+            ))
         }
 
         fn on_resource_response(
@@ -259,11 +289,16 @@ wrap_resource_request_handler! {
                 let mime = CefString::from(&response.mime_type()).to_string();
                 if response.status() / 100 == 2 && axion_media::classify_response(&url, &mime).is_some() {
                     let referer = CefString::from(&request.referrer_url()).to_string();
+                    // What the page's player sent, to send the same when the video is played or
+                    // downloaded outside the page.
+                    let headers = axion_media::replayable_headers(&header_pairs(request));
+                    tracing::debug!(%url, %referer, ?headers, "media request headers captured");
                     self.net.emit(browser.map(|b| &*b), EngineEvent::MediaSniffed {
                         view: self.view,
                         url,
                         mime,
                         referer,
+                        headers,
                     });
                 }
             }

@@ -10,6 +10,7 @@ mod dialogs;
 mod dmabuf;
 mod download;
 mod drag;
+pub mod fetch;
 mod flags;
 mod gpu;
 mod history;
@@ -421,6 +422,7 @@ impl CefEngine {
             return Err(EngineError::Init("cef_initialize returned an error; see the log above".into()));
         }
         tracing::info!(accelerated = options.accelerated, render_node = ?options.render_node, "Chromium ready");
+        fetch::set_ready(true);
         let net = Arc::<Network>::default();
         scheme::install(&net, None, false);
         // The Web Store's own install dialog crashes without a native window. Axion's page script
@@ -776,6 +778,7 @@ impl CefEngine {
         }
         self.views.clear();
         let closed = started.elapsed();
+        fetch::set_ready(false);
         cef::shutdown();
         tracing::info!(
             pages_ms = closed.as_millis() as u64,

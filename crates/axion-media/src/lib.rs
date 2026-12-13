@@ -16,7 +16,7 @@ mod source;
 pub mod title;
 pub use source::{
     Capture, MediaSource, Sniffed, StreamKind, WHY_BLOB, WHY_DASH, capture, capture_dash, classify_response,
-    origin_of,
+    origin_of, replayable_headers,
 };
 
 /// Console messages starting with this come from the bridge.

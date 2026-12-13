@@ -16,8 +16,6 @@ use std::time::Duration;
 
 use cef::*;
 
-const USER_AGENT: &str =
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36";
 /// The most the fetch reads ahead of the view (it waits when the view lags behind).
 const READ_AHEAD: usize = 4 * 1024 * 1024;
 const PIECE: usize = 64 * 1024;
@@ -149,34 +147,176 @@ fn take_into(s: &mut Stream, out: *mut u8, capacity: usize) -> usize {
     written
 }
 
-/// Runs the request and feeds the response into `state` (on its own thread).
-fn run(state: &Shared, url: &str, referer: &str, range: Option<&str>, cookies: Pending, opened: &Callback) {
+/// What the proxy knows beyond the address: how the source's own request looked.
+#[derive(Clone)]
+pub(super) struct Context {
+    /// Headers the page's request for the source carried (Origin, Accept, custom ones) and the
+    /// source's own (without the Referer, which comes with the request).
+    pub extra: Vec<(String, String)>,
+    /// The page's request was seen (an Origin is then only sent when it had one).
+    pub captured: bool,
+    /// Shields let the profile's cookies travel to this address.
+    pub cookies_allowed: bool,
+    /// The cookie store (for the fallback client).
+    pub manager: Option<CookieManager>,
+}
+
+/// An answer whose body is still to be read.
+struct Opened {
+    status: i32,
+    mime: String,
+    content_range: String,
+    content_length: Option<i64>,
+    body: Box<dyn Read + Send>,
+    /// Whether cookies were sent (for the log).
+    cookies: bool,
+}
+
+/// `Referer`, `Origin` and the page's other headers for a request to `url`.
+fn request_headers(referer: &str, range: Option<&str>, ctx: &Context) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if referer.starts_with("http") {
+        out.push(("Referer".to_owned(), referer.to_owned()));
+    }
+    let has_origin = ctx.extra.iter().any(|(k, _)| k.eq_ignore_ascii_case("origin"));
+    // What a player on the referer's page sends; when the page's request was seen, what it sent.
+    if !has_origin && !ctx.captured {
+        let origin = axion_media::origin_of(referer);
+        if !origin.is_empty() {
+            out.push(("Origin".to_owned(), origin));
+        }
+    }
+    out.extend(ctx.extra.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("range")).cloned());
+    if let Some(range) = range {
+        out.push(("Range".to_owned(), range.to_owned()));
+    }
+    out
+}
+
+/// Resolves a redirect's `Location` against the address it came from.
+fn resolve(base: &str, location: &str) -> String {
+    if location.contains("://") {
+        return location.to_owned();
+    }
+    let Some((scheme, rest)) = base.split_once("://") else { return location.to_owned() };
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let origin = format!("{scheme}://{}", &rest[..host_end]);
+    if let Some(network_path) = location.strip_prefix("//") {
+        return format!("{scheme}://{network_path}");
+    }
+    if location.starts_with('/') {
+        return format!("{origin}{location}");
+    }
+    let path = rest[host_end..].split(['?', '#']).next().unwrap_or_default();
+    let dir = path.rsplit_once('/').map_or("", |(d, _)| d);
+    format!("{origin}{dir}/{location}")
+}
+
+/// The request through Chromium's own network stack: its TLS, user agent, client hints and the
+/// profile's cookie store, the same as the page that found the video. Redirects are followed
+/// here, hop by hop. `None` when the stack is not available (the fallback client runs then).
+fn open_chromium(
+    url: &str,
+    referer: &str,
+    range: Option<&str>,
+    ctx: &Context,
+) -> Option<Result<Opened, String>> {
+    let headers = request_headers(referer, range, ctx);
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let mut url = url.to_owned();
+    for _ in 0..10 {
+        let request = crate::fetch::FetchRequest {
+            url: url.clone(),
+            headers: headers.clone(),
+            cookies: ctx.cookies_allowed,
+        };
+        let fetch = match crate::fetch::start(request) {
+            Ok(f) => f,
+            Err(_) => return None,
+        };
+        let (status, reply) = match fetch.head(RESPONSE_TIMEOUT, &never) {
+            Ok(head) => head,
+            Err(why) => return Some(Err(why)),
+        };
+        let header =
+            |name: &str| reply.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).unwrap_or_default();
+        if matches!(status, 301 | 302 | 303 | 307 | 308) && !header("location").is_empty() {
+            url = resolve(&url, &header("location"));
+            continue;
+        }
+        let content_length = header("content-length").parse().ok();
+        let opened = Opened {
+            status: i32::from(status),
+            mime: header("content-type"),
+            content_range: header("content-range"),
+            content_length,
+            body: Box::new(crate::fetch::FetchBody::new(
+                fetch,
+                RESPONSE_TIMEOUT,
+                Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            )),
+            cookies: ctx.cookies_allowed,
+        };
+        return Some(Ok(opened));
+    }
+    Some(Err("too many redirects".into()))
+}
+
+/// The fallback client (no engine network stack): `ureq` with the same headers and the cookies
+/// the store lists for the address.
+fn open_fallback(
+    url: &str,
+    referer: &str,
+    range: Option<&str>,
+    ctx: &Context,
+    cookies: Pending,
+) -> Result<Opened, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_connect(Some(CONNECT_TIMEOUT))
         .timeout_recv_response(Some(RESPONSE_TIMEOUT))
         .http_status_as_error(false)
-        .user_agent(USER_AGENT)
+        .user_agent(crate::fetch::browser_user_agent())
         .build()
         .into();
     let mut request = agent.get(url);
-    if referer.starts_with("http") {
-        request = request.header("Referer", referer);
-    }
-    if let Some(range) = range {
-        request = request.header("Range", range);
-    }
-    // What a hoster checks of a player on its own page: where it is embedded, and its cookies.
-    let origin = axion_media::origin_of(referer);
-    if !origin.is_empty() {
-        request = request.header("Origin", origin);
+    for (name, value) in request_headers(referer, range, ctx) {
+        request = request.header(name.as_str(), value.as_str());
     }
     let cookie = cookie_header(cookies);
-    let sent_cookies = !cookie.is_empty();
-    if sent_cookies {
+    let sent = !cookie.is_empty();
+    if sent {
         request = request.header("Cookie", cookie);
     }
+    let response = request.call().map_err(|e| e.to_string())?;
+    let header = |name: &str| {
+        response.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned()
+    };
+    Ok(Opened {
+        status: i32::from(response.status().as_u16()),
+        mime: header("content-type"),
+        content_range: header("content-range"),
+        content_length: header("content-length").parse().ok(),
+        body: Box::new(response.into_body().into_reader()),
+        cookies: sent,
+    })
+}
+
+/// Runs the request and feeds the response into `state` (on its own thread).
+fn run(
+    state: &Shared,
+    url: &str,
+    referer: &str,
+    range: Option<&str>,
+    ctx: &Context,
+    cookies: Pending,
+    opened: &Callback,
+) {
     let started = std::time::Instant::now();
-    let response = match request.call() {
+    let answer = match open_chromium(url, referer, range, ctx) {
+        Some(answer) => answer,
+        None => open_fallback(url, referer, range, ctx, cookies),
+    };
+    let response = match answer {
         Ok(r) => r,
         Err(e) => {
             tracing::warn!(%url, "media view fetch failed: {e}");
@@ -186,23 +326,19 @@ fn run(state: &Shared, url: &str, referer: &str, range: Option<&str>, cookies: P
             return;
         }
     };
-    let header = |name: &str| {
-        response.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned()
-    };
-    let status = i32::from(response.status().as_u16());
-    let content_range = header("content-range");
-    let (start, total) = match (status, parse_content_range(&content_range)) {
+    let status = response.status;
+    let (start, total) = match (status, parse_content_range(&response.content_range)) {
         (206, Some((start, total))) => (start, total),
-        _ => (0, header("content-length").parse().unwrap_or(-1)),
+        _ => (0, response.content_length.unwrap_or(-1)),
     };
-    let head = Head { status, mime: header("content-type"), total, start };
+    let head = Head { status, mime: response.mime.clone(), total, start };
     tracing::debug!(
-        %url, status, mime = %head.mime, range = range.unwrap_or(""), %content_range, total,
-        start, cookies = sent_cookies, ms = started.elapsed().as_millis() as u64, "media view fetch"
+        %url, status, mime = %head.mime, range = range.unwrap_or(""), content_range = %response.content_range, total,
+        start, cookies = response.cookies, ms = started.elapsed().as_millis() as u64, "media view fetch"
     );
     lock(state).head = head;
     opened.cont();
-    let mut body = response.into_body().into_reader();
+    let mut body = response.body;
     let mut total = 0usize;
     let mut piece = vec![0u8; PIECE];
     loop {
@@ -251,9 +387,9 @@ pub(super) fn handler(
     url: String,
     referer: String,
     range: Option<String>,
-    cookies: Option<CookieManager>,
+    context: Context,
 ) -> ResourceHandler {
-    ProxyHandlerBuilder::new(url, referer, range, cookies, Arc::new(Mutex::new(Stream::default())))
+    ProxyHandlerBuilder::new(url, referer, range, context, Arc::new(Mutex::new(Stream::default())))
 }
 
 wrap_resource_handler! {
@@ -261,7 +397,7 @@ wrap_resource_handler! {
         url: String,
         referer: String,
         range: Option<String>,
-        cookies: Option<CookieManager>,
+        context: Context,
         state: Shared,
     }
 
@@ -276,10 +412,11 @@ wrap_resource_handler! {
             // The download happens off Chromium's IO thread; `cont` tells it when it is there.
             *handle_request = 0;
             let (url, referer, range) = (self.url.clone(), self.referer.clone(), self.range.clone());
-            let cookies = ask_cookies(self.cookies.as_ref(), &url);
+            let context = self.context.clone();
+            let cookies = ask_cookies(Some(&context).filter(|c| c.cookies_allowed).and_then(|c| c.manager.as_ref()), &url);
             let (state, callback) = (self.state.clone(), callback.clone());
             let spawned = std::thread::Builder::new().name("media-view-fetch".into()).spawn(move || {
-                run(&state, &url, &referer, range.as_deref(), cookies, &callback);
+                run(&state, &url, &referer, range.as_deref(), &context, cookies, &callback);
             });
             match spawned {
                 Ok(_) => 1,
@@ -391,4 +528,9 @@ wrap_resource_handler! {
             s.waiting = None;
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    include!("mediaproxy_tests.rs");
 }

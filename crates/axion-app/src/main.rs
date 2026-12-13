@@ -64,6 +64,7 @@ mod list_sheet;
 mod list_worker;
 mod locale;
 mod lockscreen;
+mod media_transport;
 mod media_view;
 mod mediajobs;
 mod menu;
