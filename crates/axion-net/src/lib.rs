@@ -41,8 +41,8 @@ pub use connection::{
 };
 pub use countries::{NameLanguage, country_name};
 pub use manager::{
-    ConnectionStatus, ContextPlan, NetEvent, NetManager, NetOptions, Plan, ProxyLogin, ProxySetting,
-    TunnelOptions,
+    AppRoute, ConnectionStatus, ContextPlan, NetEvent, NetManager, NetOptions, Plan, ProxyLogin,
+    ProxySetting, TunnelOptions,
 };
 pub use proxy::ProxyTimings;
 pub use route::{RouteQuery, RoutingConfig, SiteRule, Target, host_matches, host_of_url, normalize_host};

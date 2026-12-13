@@ -141,6 +141,46 @@ pub struct ProxyLogin {
     pub credentials: Credentials,
 }
 
+/// How the app's own requests (weather, ...) reach a host: the route a tab would take.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppRoute {
+    /// No connection is set up for the host: connect directly.
+    Direct,
+    /// Through this proxy, with its login if it has one.
+    Proxy { scheme: ProxyScheme, host_port: String, login: Option<Credentials> },
+    /// The host is routed through a connection that is not up (and the kill switch is on):
+    /// nothing may be sent. The text says why.
+    Blocked(String),
+}
+
+impl AppRoute {
+    /// The proxy as a URL (`http://user:pass@host:port`), credentials percent-encoded.
+    pub fn proxy_url(&self) -> Option<String> {
+        let Self::Proxy { scheme, host_port, login } = self else { return None };
+        let scheme = match scheme {
+            // `socks5h`: the proxy resolves the host name (a plain `socks5` makes ureq resolve it
+            // on this machine first: a DNS leak past a Tor or VPN route).
+            ProxyScheme::Socks5 => "socks5h",
+            ProxyScheme::Http => "http",
+            ProxyScheme::Https => "https",
+        };
+        let enc = |s: &str| -> String {
+            s.bytes()
+                .map(|b| match b {
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                        (b as char).to_string()
+                    }
+                    _ => format!("%{b:02X}"),
+                })
+                .collect()
+        };
+        Some(match login {
+            Some(c) => format!("{scheme}://{}:{}@{host_port}", enc(&c.username), enc(c.password.expose())),
+            None => format!("{scheme}://{host_port}"),
+        })
+    }
+}
+
 /// Everything the engine is told.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
@@ -532,6 +572,36 @@ impl NetManager {
         let private = Self::plan_for(&mut inner, true, kill_switch, &mut logins, &self.shared.options);
         logins.dedup_by(|a, b| a.host == b.host && a.port == b.port);
         Plan { normal, private, logins }
+    }
+
+    /// How the app's own request to `host` is sent: the route the user's network settings give
+    /// that host in a normal tab. A routed host never falls back to a direct connection: a
+    /// connection that is not up blocks the request while the kill switch is on (it goes direct
+    /// only when the user turned the kill switch off, as for tabs).
+    pub fn app_route(&self, host: &str) -> AppRoute {
+        let inner = lock(&self.shared.inner);
+        let target = inner.routing.resolve(&RouteQuery { host, private: false, tab_override: None });
+        let Target::Connection(id) = target else { return AppRoute::Direct };
+        let up = inner.entries.get(&id).filter(|e| e.status.is_up());
+        match up.and_then(|e| e.gateway.clone()) {
+            Some(g) => match g.target {
+                PacTarget::Direct => AppRoute::Direct,
+                PacTarget::Proxy { kind, host_port } => AppRoute::Proxy {
+                    scheme: match kind {
+                        PacProxyKind::Socks5 => ProxyScheme::Socks5,
+                        PacProxyKind::Http => ProxyScheme::Http,
+                        PacProxyKind::Https => ProxyScheme::Https,
+                    },
+                    host_port,
+                    login: g.login.map(|(_, _, c)| c),
+                },
+            },
+            None if inner.routing.kill_switch => {
+                let name = inner.entries.get(&id).map_or_else(|| id.clone(), |e| e.conn.name.clone());
+                AppRoute::Blocked(format!("The connection \"{name}\" is not up."))
+            }
+            None => AppRoute::Direct,
+        }
     }
 
     fn sink_target(inner: &mut Inner, options: &NetOptions) -> PacTarget {
