@@ -599,6 +599,19 @@ mod tests {
         assert_eq!(unknown.picture_rect(), (10.0, 20.0, 400.0, 400.0));
     }
 
+    fn test_options() -> BridgeOptions {
+        BridgeOptions {
+            own_fullscreen: true,
+            trusted_sites: vec![],
+            ignored_sites: vec![],
+            keep_seconds: 30.0,
+            detect_previews: true,
+            preview_max_width: 0.4,
+            page_pip: true,
+            document_pip: true,
+        }
+    }
+
     #[test]
     fn script_is_filled_in() {
         let options = BridgeOptions {
@@ -629,19 +642,6 @@ mod tests {
         assert_eq!(parse(&off).unwrap(), Some(Message::PictureInPicture { id: "a:1".into(), on: false }));
         let c = Command::new("a:1", Action::PipState(true));
         assert!(c.script().contains(r#""action":"pipstate""#) && !c.needs_gesture());
-    }
-
-    fn test_options() -> BridgeOptions {
-        BridgeOptions {
-            own_fullscreen: true,
-            trusted_sites: vec![],
-            ignored_sites: vec![],
-            keep_seconds: 30.0,
-            detect_previews: true,
-            preview_max_width: 0.4,
-            page_pip: true,
-            document_pip: true,
-        }
     }
 
     #[test]
@@ -831,34 +831,6 @@ mod tests {
     }
 
     #[test]
-    fn a_paused_player_stays_the_primary_one() {
-        // Pausing on the site must keep the Now Playing card (with a play button), also for audio
-        // without a picture.
-        let playing = Player { id: "a:1".into(), kind: Kind::Audio, paused: false, ..Default::default() };
-        let mut m = PageMedia { players: vec![playing], ..Default::default() };
-        assert_eq!(m.primary().map(|p| p.id.as_str()), Some("a:1"));
-        m.players[0].paused = true;
-        let p = m.primary().expect("a paused audio player is still there");
-        assert!(!p.is_playing());
-        // A swapped element: the new one (playing) takes over, the old paused one steps back.
-        m.players.push(Player { id: "a:2".into(), kind: Kind::Audio, paused: false, ..Default::default() });
-        assert_eq!(m.primary().map(|p| p.id.as_str()), Some("a:2"));
-    }
-
-    #[test]
-    fn primary_prefers_playing_then_big_video() {
-        let p =
-            |id: &str, kind, w, paused| Player { id: id.into(), kind, w, h: w, paused, ..Default::default() };
-        let mut m = PageMedia {
-            players: vec![p("small", Kind::Video, 10.0, true), p("big", Kind::Video, 100.0, true)],
-            ..Default::default()
-        };
-        assert_eq!(m.primary().unwrap().id, "big");
-        m.players.push(p("music", Kind::Audio, 0.0, false));
-        assert_eq!(m.primary().unwrap().id, "music");
-    }
-
-    #[test]
     fn pip_follows_the_content_when_the_ad_is_hidden_but_plays_on() {
         let video = |id: &str, w: f32| Player {
             id: id.into(),
@@ -911,6 +883,34 @@ mod tests {
         assert!(off.contains("if (!false) {") && off.contains("documentPictureInPicture"));
         let on = bridge_script("s", &BridgeOptions { document_pip: true, ..test_options() });
         assert!(on.contains("if (!true) {"));
+    }
+
+    #[test]
+    fn a_paused_player_stays_the_primary_one() {
+        // Pausing on the site must keep the Now Playing card (with a play button), also for audio
+        // without a picture.
+        let playing = Player { id: "a:1".into(), kind: Kind::Audio, paused: false, ..Default::default() };
+        let mut m = PageMedia { players: vec![playing], ..Default::default() };
+        assert_eq!(m.primary().map(|p| p.id.as_str()), Some("a:1"));
+        m.players[0].paused = true;
+        let p = m.primary().expect("a paused audio player is still there");
+        assert!(!p.is_playing());
+        // A swapped element: the new one (playing) takes over, the old paused one steps back.
+        m.players.push(Player { id: "a:2".into(), kind: Kind::Audio, paused: false, ..Default::default() });
+        assert_eq!(m.primary().map(|p| p.id.as_str()), Some("a:2"));
+    }
+
+    #[test]
+    fn primary_prefers_playing_then_big_video() {
+        let p =
+            |id: &str, kind, w, paused| Player { id: id.into(), kind, w, h: w, paused, ..Default::default() };
+        let mut m = PageMedia {
+            players: vec![p("small", Kind::Video, 10.0, true), p("big", Kind::Video, 100.0, true)],
+            ..Default::default()
+        };
+        assert_eq!(m.primary().unwrap().id, "big");
+        m.players.push(p("music", Kind::Audio, 0.0, false));
+        assert_eq!(m.primary().unwrap().id, "music");
     }
 
     #[test]
