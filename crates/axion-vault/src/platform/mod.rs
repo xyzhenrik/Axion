@@ -1,5 +1,6 @@
 //! Platform specifics: private files (owner-only permissions where the OS has them) and the
-//! TPM (Linux, `tpm` feature; elsewhere a stub that always reports "no TPM").
+//! device key's sealer, `tpm`: the TPM on Linux (`tpm` feature), DPAPI on Windows, elsewhere a
+//! stub that always reports "no TPM".
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -8,7 +9,11 @@ use std::path::{Path, PathBuf};
 #[path = "tpm_linux.rs"]
 pub mod tpm;
 
-#[cfg(not(all(target_os = "linux", feature = "tpm")))]
+#[cfg(windows)]
+#[path = "dpapi_windows.rs"]
+pub mod tpm;
+
+#[cfg(not(any(windows, all(target_os = "linux", feature = "tpm"))))]
 pub mod tpm {
     use crate::device::{DeviceKeyError, DeviceSecret};
 

@@ -28,6 +28,10 @@ zeroize = { version = "1", features = ["derive"] }
 # `--no-default-features` builds without it (the device key then lives in a file only).
 tss-esapi = { version = "7.6", optional = true }
 
+[target.'cfg(windows)'.dependencies]
+# Seals the device key with DPAPI (user scope) instead of a TPM (`platform::tpm` on Windows).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
 [features]
 default = ["tpm"]
 tpm = ["dep:tss-esapi"]
