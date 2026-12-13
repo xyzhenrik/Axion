@@ -499,6 +499,7 @@ fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
                     let spec = SetSpec::new(&set.name)
                         .lead(Lead::Tinted(set.icon))
                         .current(set.current)
+                        .tint(set.color)
                         .fold(Some((set.id.map_or(Fold::Normal, Fold::Group), set.expanded)));
                     let r = set_row(ui, key, spec, width);
                     set_clicks(ui, r, set.id);
@@ -571,6 +572,8 @@ struct SetSpec<'a> {
     name: &'a str,
     /// The shown set: accent glyph and text on a faint accent wash.
     current: bool,
+    /// The colour of the shown row's accent (a tab group's own); `None`: the accent colour.
+    tint: Option<Color>,
     /// The set and whether it is unfolded: a chevron folds or unfolds it (on hover, and always
     /// while folded, like Safari's).
     fold: Option<(Fold, bool)>,
@@ -578,11 +581,16 @@ struct SetSpec<'a> {
 
 impl<'a> SetSpec<'a> {
     fn new(name: &'a str) -> Self {
-        Self { lead: Lead::Tinted(Icon::TabGroup), name, current: false, fold: None }
+        Self { lead: Lead::Tinted(Icon::TabGroup), name, current: false, tint: None, fold: None }
     }
 
     fn lead(mut self, lead: Lead<'a>) -> Self {
         self.lead = lead;
+        self
+    }
+
+    fn tint(mut self, tint: Option<Color>) -> Self {
+        self.tint = tint;
         self
     }
 
@@ -618,6 +626,7 @@ fn set_row(
         emphasized: set.current,
         tooltip: cut,
         accent: set.current,
+        tint: set.tint,
         room: Some(room),
     };
     row_with(ui, key, spec, None, |ui| {
@@ -664,7 +673,17 @@ fn item_row(
     row(
         ui,
         key,
-        RowSpec { lead, label, indent, selected, emphasized, tooltip: false, accent: false, room: None },
+        RowSpec {
+            lead,
+            label,
+            indent,
+            selected,
+            emphasized,
+            tooltip: false,
+            accent: false,
+            tint: None,
+            room: None,
+        },
     )
 }
 
@@ -689,6 +708,7 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, s: &State, width: f32) {
         emphasized: tab.active,
         tooltip: cut,
         accent: false,
+        tint: None,
         room: Some(room),
     };
     let trailing = |ui: &mut Ui<ScreenMsg>| {
@@ -817,6 +837,8 @@ struct RowSpec<'a> {
     tooltip: bool,
     /// The shown set's row: accent glyph and text, a faint accent wash.
     accent: bool,
+    /// The colour of that accent (a tab group's own colour); `None`: the accent colour.
+    tint: Option<Color>,
     /// The label's room (pt): a longer one is cut with "…" (`None`: clipped at the row's end).
     room: Option<f32>,
 }
@@ -853,11 +875,9 @@ fn row_with_sense(
     let colors = ui.theme().theme.colors;
     let height = tokens.medium.height.max(tokens.selection_height);
     let line = ui.theme().text_style(TextRole::Chrome).leading;
-    let fill = if spec.accent && !spec.selected {
-        Some(Ink::from(ColorRole::Accent).opacity(tokens.current_wash))
-    } else {
-        None
-    };
+    // The accent of the shown set: the app accent, or a tab group's own colour.
+    let accent = spec.tint.map_or(Ink::from(ColorRole::Accent), |c| Ink::Rgba(rgba(c)));
+    let fill = if spec.accent && !spec.selected { Some(accent.opacity(tokens.current_wash)) } else { None };
     let side = tokens.icon_tile_size;
     let label = match spec.room {
         Some(room) => super::tab_bar::ellipsized(ui, spec.label, TextRole::Chrome, spec.emphasized, room),
@@ -887,7 +907,7 @@ fn row_with_sense(
                     }
                     (None, Lead::Glyph(icon, color)) => glyph(ui, "icon", icon, Some(color)),
                     (None, Lead::Tinted(icon)) => {
-                        let ink = Ink::from(if spec.accent { ColorRole::Accent } else { ColorRole::Label });
+                        let ink = if spec.accent { accent } else { Ink::from(ColorRole::Label) };
                         glyph_ink(ui, "icon", icon, ink);
                     }
                     (None, Lead::Site(Some(image))) => {
@@ -915,7 +935,7 @@ fn row_with_sense(
                 // One line: a long title is cut at the row's end (the kit wraps text).
                 ui.row("text", |ui| {
                     let label = ui.label(&label).text_role(TextRole::Chrome);
-                    let label = if spec.accent { label.color(ColorRole::Accent) } else { label };
+                    let label = if spec.accent { label.ink(accent) } else { label };
                     drop(if spec.emphasized { label.emphasized() } else { label });
                 })
                 .grow(1.0)
@@ -1015,6 +1035,7 @@ fn account(ui: &mut Ui<ScreenMsg>, a: &AccountRow) {
         emphasized: true,
         tooltip: false,
         accent: false,
+        tint: None,
         room: None,
     };
     let r = row_with(ui, ("row", 0), spec, None, |ui| glyph(ui, "chevron", Icon::CaretUpDown, None));
