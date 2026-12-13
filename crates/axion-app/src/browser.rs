@@ -807,6 +807,8 @@ pub struct Browser {
     several_windows: bool,
     server_paced: bool,
     last_frame_at: Option<Instant>,
+    /// The opening animation of a window made for a moved tab (`windows::GrowIn`).
+    grow_in: Option<windows::GrowIn>,
     /// Activation tokens asked for windows this window opened (they arrive as events).
     activation_for: Vec<(winit::event_loop::AsyncRequestSerial, shared::WindowId)>,
     frames_skipped: u64,
@@ -1238,6 +1240,7 @@ impl Browser {
             server_paced,
             last_frame_at: None,
             activation_for: Vec::new(),
+            grow_in: None,
             frames_skipped: 0,
             frames_presented: 0,
             pumped_page_frames: 0,
@@ -9084,6 +9087,8 @@ impl Browser {
         self.adapt_appearance(page_view.as_ref().or(wallpaper_view.as_ref()));
         let page_px = Rect { origin: page.origin * s, size: page.size * s };
 
+        // (The opening animation's state for this frame, see below.)
+        let grow = self.grow_frame(now);
         let theme = self.ui.theme();
         let mut layers = Vec::new();
         let page_layers_from = layers.len();
@@ -9129,6 +9134,27 @@ impl Browser {
             layers.push(Layer::Image(page));
             // A swipe through history slides the page (and shows the ground and an arrow behind).
             self.touch_slide(&mut layers, page_layers_from, page_px, radius, s);
+        }
+        // A window made for a moved tab opens with its page picture growing from where the
+        // page was (`windows::GrowIn`): the page's layers move from where they lie to the
+        // picture's rectangle, above everything (with the bars fading in under them).
+        let mut grow_layers = Vec::new();
+        if let Some((rect, _)) = grow {
+            let to = Rect { origin: rect.origin * s, size: rect.size * s };
+            let k = to.size / page_px.size.max(Vec2::ONE);
+            for layer in layers.drain(page_layers_from..) {
+                grow_layers.push(match layer {
+                    Layer::Image(mut image) => {
+                        image.rect = Rect {
+                            origin: to.origin + (image.rect.origin - page_px.origin) * k,
+                            size: image.rect.size * k,
+                        };
+                        image.radius *= k.min_element();
+                        Layer::Image(image)
+                    }
+                    other => other,
+                });
+            }
         }
         // The start page's ground and wallpaper lie under its kit widgets (their glass refracts
         // them): the ground fills the page card, the picture covers it, then the dim.
@@ -9197,6 +9223,21 @@ impl Browser {
             .window_tint
             .filter(|_| !self.overview.is_open() && !self.is_locked())
             .unwrap_or(theme.color(Paint::Ground));
+        if let Some((_, bars)) = grow {
+            // The bars (everything but the page picture) fade in: the ground covers them
+            // less and less; the picture lies on top.
+            let window_px =
+                Rect::new(0.0, 0.0, self.surface_config.width as f32, self.surface_config.height as f32);
+            let mut cover = clear;
+            cover[3] *= 1.0 - bars;
+            let mut front = vec![Layer::Content(axion_compositor::Content {
+                quads: vec![axion_compositor::Quad::fill(window_px, 0.0, cover)],
+                ..Default::default()
+            })];
+            front.append(&mut grow_layers);
+            front.append(&mut over);
+            over = front;
+        }
         let scene = Scene { clear, layers };
         let over = Scene { clear, layers: over };
         let size = (self.surface_config.width, self.surface_config.height);

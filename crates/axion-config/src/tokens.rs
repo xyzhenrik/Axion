@@ -311,6 +311,13 @@ tokens! {
         reduce_cross_fade: f32 = 0.15,
         /// Scale a scale transition starts from (and ends at when leaving).
         scale_transition_from: f32 = 0.92,
+        /// A window opened for a tab ("Open Tab in New Window", windows in one process): the
+        /// tab's page picture grows from where it was on the screen (where the display
+        /// server tells; else from `scale_transition_from` of its place) into the new window's
+        /// page area, landing in about 0.22 s.
+        window_grow: SpringToken = SpringToken::new(0.26, 0.0),
+        /// ... while the new window's bars fade in around it.
+        window_grow_chrome: SpringToken = SpringToken::new(0.2, 0.0),
     }
 }
 

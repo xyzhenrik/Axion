@@ -50,6 +50,39 @@ impl WindowRequest {
 /// view (moved by [`Browser::move_view_state`]).
 pub(crate) struct MovedTab {
     tab: Tab,
+    /// Where its page was on the screen (physical px), where the display server tells
+    /// window positions (X11): the new window's picture grows from there.
+    from_screen: Option<Rect>,
+}
+
+/// The new window's opening animation (`motion.window_grow`): the moved tab's page picture
+/// grows from `from` (this window's logical px) into the page area while the bars fade in.
+pub(crate) struct GrowIn {
+    from: Rect,
+    /// The first frame drawn with it (the animation's time starts there, so the first frame
+    /// shows the picture exactly where it was).
+    started: Option<Instant>,
+}
+
+/// A spring's offset (1 at the start, 0 at rest) is this small: the animation is done.
+const GROW_SETTLED: f32 = 0.002;
+
+impl GrowIn {
+    /// The page picture's rectangle and the bars' opacity `elapsed` seconds in, `None` once
+    /// both springs rest. `page` is the page area's rectangle.
+    fn at(&self, motion: &axion_config::Motion, page: Rect, elapsed: f32) -> Option<(Rect, f32)> {
+        let spring = |t: axion_config::SpringToken| axion_anim::Spring { duration: t.duration.max(0.01), bounce: t.bounce };
+        let (x, _) = spring(motion.window_grow).solve(1.0, 0.0, elapsed);
+        let (c, _) = spring(motion.window_grow_chrome).solve(1.0, 0.0, elapsed);
+        if x.abs() < GROW_SETTLED && c.abs() < GROW_SETTLED {
+            return None;
+        }
+        let rect = Rect {
+            origin: page.origin + (self.from.origin - page.origin) * x,
+            size: page.size + (self.from.size - page.size) * x,
+        };
+        Some((rect, (1.0 - c).clamp(0.0, 1.0)))
+    }
 }
 
 impl Browser {
@@ -176,7 +209,9 @@ impl Browser {
                 // (Checked above; nothing in between closes tabs.)
                 anyhow::bail!("the tab to move is gone");
             };
+            let from_screen = moved.from_screen;
             browser.adopt_moved_tab(moved);
+            browser.start_grow(from_screen, place);
             crate::nwtrace::mark("inproc.adopted");
             // `AXION_TRACE_NEWWINDOW`: the next present is the new window's first frame.
             browser.revealed_trace = crate::nwtrace::enabled();
@@ -287,6 +322,12 @@ impl Browser {
     fn detach_tab(&mut self, view: ViewId, target: &mut Browser) -> Option<MovedTab> {
         let in_shown = self.tabs.index_of(view).is_some();
         let previous = self.tabs.active().map(|t| t.view);
+        // Where its page is on the screen now (the new window's picture grows from there).
+        let from_screen = self.window.inner_position().ok().map(|at| {
+            let page = self.page_rect();
+            let s = self.scale();
+            Rect { origin: Vec2::new(at.x as f32, at.y as f32) + page.origin * s, size: page.size * s }
+        });
         let set = if in_shown { &mut self.tabs } else { &mut self.parked };
         let index = set.index_of(view)?;
         let tab = set.take(index)?;
@@ -327,7 +368,43 @@ impl Browser {
                 self.on_active_changed(previous);
             }
         }
-        Some(MovedTab { tab })
+        Some(MovedTab { tab, from_screen })
+    }
+
+    /// Starts the opening animation of a window made for a moved tab: its page picture grows
+    /// from where the page was on the screen (`from_screen`, physical px, with this window's
+    /// outer position `placed`), else from `motion.scale_transition_from` of its place.
+    fn start_grow(&mut self, from_screen: Option<Rect>, placed: Option<(i32, i32)>) {
+        if self.config.preferences.accessibility.reduce_motion {
+            return;
+        }
+        let page = self.page_rect();
+        let s = self.scale().max(0.01);
+        let from = match (from_screen, placed) {
+            (Some(rect), Some((x, y))) => {
+                Rect { origin: (rect.origin - Vec2::new(x as f32, y as f32)) / s, size: rect.size / s }
+            }
+            _ => {
+                let k = self.config.motion.scale_transition_from.clamp(0.1, 1.0);
+                let size = page.size * k;
+                Rect { origin: page.origin + (page.size - size) / 2.0, size }
+            }
+        };
+        tracing::debug!(?from, to = ?page, "the new window's page grows into place");
+        self.grow_in = Some(GrowIn { from, started: None });
+    }
+
+    /// This frame's state of the opening animation (see [`GrowIn`]): the page picture's
+    /// rectangle (logical px) and the bars' opacity; `None` when there is none (any more).
+    pub(super) fn grow_frame(&mut self, now: Instant) -> Option<(Rect, f32)> {
+        let page = self.page_rect();
+        let grow = self.grow_in.as_mut()?;
+        let started = *grow.started.get_or_insert(now);
+        let at = grow.at(&self.config.motion, page, now.duration_since(started).as_secs_f32());
+        if at.is_none() {
+            self.grow_in = None;
+        }
+        at
     }
 
     /// The per-view state this window kept about `view`, handed to `target`.
@@ -369,7 +446,7 @@ impl Browser {
     /// Takes a tab that moved from another window: its view becomes this window's, gets this
     /// window's page size and scale, and shows (the last frame at once, see the module docs).
     fn adopt_moved_tab(&mut self, moved: MovedTab) {
-        let MovedTab { tab } = moved;
+        let MovedTab { tab, .. } = moved;
         let view = tab.view;
         // Its events come here now, and it takes this window's frame rate and scheme.
         self.engine.adopt_view(view);
@@ -449,5 +526,34 @@ impl Browser {
         self.process.views.set_driver(Some(next.window_id()));
         // Its preferences go to the engine again from there (the same values).
         next.site_prefs.forget_applied();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_new_window_grows_from_the_tab_and_lands() {
+        let motion = axion_config::Motion::default();
+        let page = Rect::new(0.0, 50.0, 1000.0, 700.0);
+        let from = Rect::new(-30.0, 20.0, 1200.0, 800.0);
+        let grow = GrowIn { from, started: None };
+        let (start, bars) = grow.at(&motion, page, 0.0).expect("running at the start");
+        assert_eq!(start, from, "the first frame shows the picture where it was");
+        assert_eq!(bars, 0.0, "the bars start hidden");
+        let mut last_bars = bars;
+        let mut last_dist = f32::MAX;
+        for ms in (10..=200).step_by(10) {
+            let Some((rect, bars)) = grow.at(&motion, page, ms as f32 / 1000.0) else { break };
+            let dist = (rect.origin - page.origin).length() + (rect.size - page.size).length();
+            assert!(dist <= last_dist + 1e-3, "no overshoot or jump back at {ms} ms");
+            assert!(bars >= last_bars - 1e-6, "the bars only fade in");
+            (last_dist, last_bars) = (dist, bars);
+        }
+        // About 0.22 s in the picture is nearly in place, and the animation ends.
+        let (near, _) = grow.at(&motion, page, 0.22).unwrap_or((page, 1.0));
+        assert!((near.size - page.size).length() < 0.1 * (from.size - page.size).length());
+        assert!(grow.at(&motion, page, 2.0).is_none(), "done");
     }
 }
