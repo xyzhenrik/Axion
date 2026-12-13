@@ -217,6 +217,16 @@ const EDGE_SAMPLE_INSET: f32 = 20.0;
 /// Time between the steps of a capture's `--open=a,b`.
 const OPEN_STEP_INTERVAL: Duration = Duration::from_millis(2500);
 const SESSION_SAVE_DELAY: Duration = Duration::from_secs(2);
+
+/// The session as it is written: see [`Browser::save_session_if_due`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SessionSnapshot {
+    tabs: Vec<axion_store::SessionTab>,
+    active: usize,
+    groups: Vec<axion_store::SessionGroup>,
+    folded: bool,
+    private_folded: bool,
+}
 /// How many of the saved session's tabs are pinned (they come first), in the profile's meta.
 /// A page whose renderer ends is reloaded at most this often.
 const RENDERER_RELOAD_GAP: Duration = Duration::from_secs(10);
@@ -509,8 +519,10 @@ pub struct Browser {
     /// Axion's own pages (task manager, bookmark manager, flags ...), see `internal_pages.rs`.
     internal: crate::internal::State,
     lifecycle_checked: Instant,
-    session_dirty: bool,
-    session_changed: Instant,
+    /// What the profile holds of the session now (`None` before the first write): the session is
+    /// written when what is open differs from it, so no change of tabs or groups can be missed.
+    saved_session: Option<SessionSnapshot>,
+    session_checked: Instant,
     settings: SettingsPanel,
     passwords: Passwords,
     /// The Passwords panel (in the window's kit; the vault is `passwords`).
@@ -1292,8 +1304,8 @@ impl Browser {
                 config.tabs.check_interval_seconds.max(0.5),
             )),
             lifecycle_checked: Instant::now(),
-            session_dirty: false,
-            session_changed: Instant::now(),
+            saved_session: None,
+            session_checked: Instant::now(),
             settings,
             passwords,
             passwords_panel: PasswordsPanel::new(),
@@ -1487,11 +1499,12 @@ impl Browser {
             return Ok(browser);
         }
         let plan = crate::settings::startup_plan(&browser.config);
-        if urls.is_empty()
-            && browser.window_profile.is_none()
-            && plan == crate::settings::StartupPlan::Restore
-            && browser.restore_session()
-        {
+        // The account's window brings its tab groups back whatever the startup setting is;
+        // their tabs (and the others) come back only for "reopen the last session", and also
+        // when addresses were given (they open on top, as in other browsers).
+        let restored = browser.window_profile.is_none()
+            && browser.restore_session(plan == crate::settings::StartupPlan::Restore);
+        if urls.is_empty() && restored {
             return Ok(browser);
         }
         if urls.is_empty()
@@ -3478,28 +3491,31 @@ impl Browser {
 
     // ---- session ----
 
-    /// Reopens the last session's tabs: the active one loads, the others stay unloaded until
-    /// they are shown. Returns false if there was nothing to restore.
-    fn restore_session(&mut self) -> bool {
+    /// Reopens the last session. The tab groups (the user's organisation: name, colour, icon,
+    /// fold, order) always come back, whatever the startup setting says; with `restore_tabs`
+    /// their tabs and the other tabs come back too (the active one loads, the others stay
+    /// unloaded until shown), else the groups come back empty. Returns true when the shown
+    /// tab set has tabs now; false means the caller opens a fresh tab in it.
+    fn restore_session(&mut self, restore_tabs: bool) -> bool {
         let private_folded = self
             .store
             .as_ref()
             .and_then(|s| s.meta(PRIVATE_FOLDED_META).ok().flatten())
             .is_some_and(|v| v == "1");
         self.group_mut(true).ungrouped_collapsed = private_folded;
-        let Some((saved, active)) = self.store.as_ref().and_then(|s| s.session().ok()) else { return false };
-        if saved.is_empty() {
-            return false;
-        }
+        let (all, all_active) = self.store.as_ref().and_then(|s| s.session().ok()).unwrap_or_default();
         let size = self.view_size();
         self.tabs.ungrouped_collapsed = self
             .store
             .as_ref()
             .and_then(|s| s.meta(UNGROUPED_FOLDED_META).ok().flatten())
             .is_some_and(|v| v == "1");
-        let saved_groups = self.store.as_ref().and_then(|s| s.session_groups().ok()).unwrap_or_default();
-        // Each group is a tab set of its own; the window shows the set of the active tab.
+        let mut saved_groups = self.store.as_ref().and_then(|s| s.session_groups().ok()).unwrap_or_default();
+        // The tabs come back per the setting, but the groups (also those only the tabs know
+        // of) are the user's and always do, before anything can return early.
+        Self::complete_groups(&mut saved_groups, &all);
         self.restore_groups(saved_groups);
+        let (saved, active) = if restore_tabs { (all, all_active) } else { (Vec::new(), 0) };
         let known: Vec<u32> = self.tabs.groups().iter().map(|g| g.id).collect();
         let set_of = |t: &axion_store::SessionTab| t.group.filter(|g| known.contains(g));
         let shown = saved.get(active).and_then(set_of);
@@ -3516,24 +3532,29 @@ impl Browser {
                 selected.insert(set, i);
             }
         }
-        selected.insert(shown, active);
-        // Tabs not looked at for longer than the setting allows don't come back.
+        if !saved.is_empty() {
+            selected.insert(shown, active);
+        }
+        // Tabs not looked at for longer than the setting allows don't come back, except the
+        // selected tab of each set (a group never loses its only tab this way).
         let max_age = i64::from(self.config.tabs.close_after_days) * DAY_SECONDS;
         let now = unix_now();
         let mut kept: usize = 0;
+        let mut kept_shown: usize = 0;
         for (i, saved_tab) in saved.iter().enumerate() {
             let (url, title) = (&saved_tab.url, &saved_tab.title);
+            let set = set_of(saved_tab);
             if max_age > 0
-                && i != active
+                && selected.get(&set) != Some(&i)
                 && !saved_tab.pinned
                 && saved_tab.last_viewed > 0
                 && now - saved_tab.last_viewed > max_age
             {
                 continue;
             }
-            let set = set_of(saved_tab);
+            kept += 1;
             if set == shown {
-                kept += 1;
+                kept_shown += 1;
             }
             let view = if i == active {
                 match self.engine.create_view(url, size, false) {
@@ -3558,38 +3579,58 @@ impl Browser {
             }
             self.tabs.push_to_set(set, tab, selected.get(&set) == Some(&i));
         }
-        if kept == 0 {
+        self.tabs_changed = true;
+        if kept_shown == 0 {
+            tracing::info!(
+                tabs = kept,
+                groups = known.len(),
+                "session restored without tabs in the shown set"
+            );
             return false;
         }
         self.on_active_changed(None);
-        tracing::info!(tabs = kept, "session restored");
+        tracing::info!(tabs = kept, groups = known.len(), "session restored");
         true
     }
 
-    /// Writes the open (non-private) tabs a moment after they last changed.
+    /// What the session holds now: tabs of every set, groups, and the fold flags.
+    fn session_snapshot(&self) -> SessionSnapshot {
+        let normal = if self.private_mode { &self.parked } else { &self.tabs };
+        let (tabs, active) = Self::session_tabs(normal);
+        SessionSnapshot {
+            tabs,
+            active,
+            groups: Self::session_groups(normal),
+            folded: normal.ungrouped_collapsed,
+            private_folded: (if self.private_mode { &self.tabs } else { &self.parked }).ungrouped_collapsed,
+        }
+    }
+
+    /// Writes the open (non-private) tabs and groups, together, a moment after they last
+    /// changed (`force`: now, when quitting, whether anything seems to have changed or not).
+    /// What is written is compared with what is open instead of trusting change flags, so no
+    /// edit of tabs or groups can be missed.
     fn save_session_if_due(&mut self, force: bool) {
         // An extra window's tabs are not the account's session.
         if self.window_profile.is_some() {
             return;
         }
-        if !self.session_dirty || (!force && self.session_changed.elapsed() < SESSION_SAVE_DELAY) {
+        if !force && self.session_checked.elapsed() < SESSION_SAVE_DELAY {
             return;
         }
-        self.session_dirty = false;
-        let normal = if self.private_mode { &self.parked } else { &self.tabs };
-        let (tabs, active) = Self::session_tabs(normal);
-        let groups = Self::session_groups(normal);
-        let folded = normal.ungrouped_collapsed.then_some("1");
-        let private_folded =
-            (if self.private_mode { &self.tabs } else { &self.parked }).ungrouped_collapsed.then_some("1");
-        if let Some(store) = &mut self.store
-            && let Err(e) = store
-                .save_session(&tabs, active)
-                .and_then(|()| store.save_session_groups(&groups))
-                .and_then(|()| store.set_meta(UNGROUPED_FOLDED_META, folded))
-                .and_then(|()| store.set_meta(PRIVATE_FOLDED_META, private_folded))
-        {
-            tracing::warn!("saving the session failed: {e}");
+        self.session_checked = Instant::now();
+        let snapshot = self.session_snapshot();
+        if self.saved_session.as_ref() == Some(&snapshot) {
+            return;
+        }
+        let Some(store) = &mut self.store else { return };
+        let meta = [
+            (UNGROUPED_FOLDED_META, snapshot.folded.then_some("1")),
+            (PRIVATE_FOLDED_META, snapshot.private_folded.then_some("1")),
+        ];
+        match store.save_session_state(&snapshot.tabs, snapshot.active, &snapshot.groups, &meta) {
+            Ok(()) => self.saved_session = Some(snapshot),
+            Err(e) => tracing::warn!("saving the session failed: {e}"),
         }
     }
 
@@ -7341,8 +7382,6 @@ impl Browser {
         }
         if std::mem::take(&mut self.tabs_changed) {
             self.update_now_playing();
-            self.session_dirty = true;
-            self.session_changed = Instant::now();
             let normal_count = if self.private_mode { self.parked.len() } else { self.tabs.len() };
             self.chrome.set_normal_count(normal_count);
             self.chrome.sync_tabs(&mut self.ui, &self.tabs, &self.parked, &self.favicons);

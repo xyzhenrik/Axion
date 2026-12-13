@@ -1057,25 +1057,65 @@ impl Store {
     /// Replaces the saved session with these tabs; `active` is an index into them.
     pub fn save_session(&mut self, tabs: &[SessionTab], active: usize) -> Result<()> {
         let tx = self.conn.transaction()?;
+        Self::write_session_tabs(&tx, tabs, active)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn write_session_tabs(tx: &rusqlite::Transaction<'_>, tabs: &[SessionTab], active: usize) -> Result<()> {
         tx.execute("DELETE FROM session_tabs", [])?;
-        {
-            let mut insert = tx.prepare(
-                "INSERT INTO session_tabs
-                 (position, url, title, active, last_viewed, group_id, pinned, set_active)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            )?;
-            for (i, tab) in tabs.iter().enumerate() {
-                insert.execute(params![
-                    i as i64,
-                    tab.url,
-                    tab.title,
-                    i == active,
-                    tab.last_viewed,
-                    tab.group,
-                    tab.pinned,
-                    tab.set_active
-                ])?;
-            }
+        let mut insert = tx.prepare(
+            "INSERT INTO session_tabs
+             (position, url, title, active, last_viewed, group_id, pinned, set_active)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        )?;
+        for (i, tab) in tabs.iter().enumerate() {
+            insert.execute(params![
+                i as i64,
+                tab.url,
+                tab.title,
+                i == active,
+                tab.last_viewed,
+                tab.group,
+                tab.pinned,
+                tab.set_active
+            ])?;
+        }
+        Ok(())
+    }
+
+    fn write_session_groups(tx: &rusqlite::Transaction<'_>, groups: &[SessionGroup]) -> Result<()> {
+        tx.execute("DELETE FROM session_groups", [])?;
+        let mut insert = tx.prepare(
+            "INSERT INTO session_groups (id, name, color, collapsed, position, icon)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?;
+        for g in groups {
+            insert.execute(params![g.id, g.name, g.color, g.collapsed, g.position, g.icon])?;
+        }
+        Ok(())
+    }
+
+    /// Replaces the whole saved session (tabs, groups and the given `meta` entries) in ONE
+    /// transaction: a crash never leaves tabs that name groups which were not written.
+    pub fn save_session_state(
+        &mut self,
+        tabs: &[SessionTab],
+        active: usize,
+        groups: &[SessionGroup],
+        meta: &[(&str, Option<&str>)],
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        Self::write_session_groups(&tx, groups)?;
+        Self::write_session_tabs(&tx, tabs, active)?;
+        for (key, value) in meta {
+            match value {
+                Some(v) => tx.execute(
+                    "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![key, v],
+                )?,
+                None => tx.execute("DELETE FROM meta WHERE key = ?1", [key])?,
+            };
         }
         tx.commit()?;
         Ok(())
@@ -1115,16 +1155,7 @@ impl Store {
     /// Replaces the saved tab groups.
     pub fn save_session_groups(&mut self, groups: &[SessionGroup]) -> Result<()> {
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM session_groups", [])?;
-        {
-            let mut insert = tx.prepare(
-                "INSERT INTO session_groups (id, name, color, collapsed, position, icon)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )?;
-            for g in groups {
-                insert.execute(params![g.id, g.name, g.color, g.collapsed, g.position, g.icon])?;
-            }
-        }
+        Self::write_session_groups(&tx, groups)?;
         tx.commit()?;
         Ok(())
     }
@@ -1872,6 +1903,75 @@ mod tests {
         assert_eq!(s.session().unwrap().0[0].group, None);
         s.save_session_groups(&[]).unwrap();
         assert!(s.session_groups().unwrap().is_empty());
+    }
+
+    fn group(id: u32, name: &str, color: &str, collapsed: bool, position: i64, icon: &str) -> SessionGroup {
+        SessionGroup { id, name: name.into(), color: color.into(), collapsed, position, icon: icon.into() }
+    }
+
+    fn tab(url: &str, group: Option<u32>, set_active: bool) -> SessionTab {
+        SessionTab { url: url.into(), title: url.into(), last_viewed: 7, group, pinned: false, set_active }
+    }
+
+    /// Groups, their tabs, the order, collapsed state, icons, an empty group and the meta
+    /// flags come back from one atomic save, also after reopening the file.
+    #[test]
+    fn the_whole_session_round_trips_in_one_save() {
+        let dir = std::env::temp_dir().join(format!("axion-session-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("axion.sqlite");
+        let groups = vec![
+            group(3, "Schule", "green", true, 0, "star"),
+            group(1, "Arbeit", "orange", false, 1, "briefcase"),
+            group(9, "Empty", "pink", false, 2, ""),
+        ];
+        let mut pinned = tab("axion://start", None, false);
+        pinned.pinned = true;
+        let tabs = vec![
+            pinned,
+            tab("axion://start", None, true),
+            tab("axion://start", Some(3), true),
+            tab("https://a.example/", Some(1), false),
+            tab("https://b.example/", Some(1), true),
+        ];
+        {
+            let mut s = Store::open(&path).unwrap();
+            s.save_session_state(&tabs, 2, &groups, &[("folded", Some("1")), ("other", None)]).unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.session().unwrap(), (tabs, 2));
+        assert_eq!(s.session_groups().unwrap(), groups);
+        assert_eq!(s.meta("folded").unwrap().as_deref(), Some("1"));
+        assert_eq!(s.meta("other").unwrap(), None);
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Groups without any tab (what a kill right after creating them leaves) are listed; a
+    /// later save with no groups clears them.
+    #[test]
+    fn groups_without_tabs_are_kept() {
+        let mut s = store();
+        let groups = vec![group(1, "A", "blue", false, 0, ""), group(2, "B", "red", true, 1, "star")];
+        s.save_session_state(&[], 0, &groups, &[]).unwrap();
+        assert!(s.session().unwrap().0.is_empty());
+        assert_eq!(s.session_groups().unwrap(), groups);
+        s.save_session_state(&[], 0, &[], &[]).unwrap();
+        assert!(s.session_groups().unwrap().is_empty());
+    }
+
+    /// The combined save is atomic: a failing write rolls back groups and tabs together.
+    #[test]
+    fn a_failed_session_save_changes_nothing() {
+        let mut s = store();
+        let groups = vec![group(1, "A", "blue", false, 0, "")];
+        let tabs = vec![tab("https://old/", Some(1), true)];
+        s.save_session_state(&tabs, 0, &groups, &[]).unwrap();
+        // Two groups with one id: the second insert fails after other rows were written.
+        let bad = vec![group(5, "X", "blue", false, 0, ""), group(5, "Y", "blue", false, 1, "")];
+        assert!(s.save_session_state(&[tab("https://new/", Some(5), true)], 0, &bad, &[]).is_err());
+        assert_eq!(s.session().unwrap(), (tabs, 0));
+        assert_eq!(s.session_groups().unwrap(), groups);
     }
 
     #[test]

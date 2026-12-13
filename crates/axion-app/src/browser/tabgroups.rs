@@ -414,17 +414,53 @@ impl Browser {
         (out, active)
     }
 
+    /// Adds a group (unnamed, the next colour of the palette) for every group id the saved
+    /// tabs name but `groups` lacks, so those tabs are never dropped into the default set
+    /// silently.
+    pub(super) fn complete_groups(
+        groups: &mut Vec<axion_store::SessionGroup>,
+        tabs: &[axion_store::SessionTab],
+    ) {
+        for id in tabs.iter().filter_map(|t| t.group) {
+            if groups.iter().any(|g| g.id == id) {
+                continue;
+            }
+            let color = groups
+                .last()
+                .and_then(|g| GroupColor::from_key(&g.color))
+                .map_or(GroupColor::Blue, GroupColor::next);
+            let position = groups.iter().map(|g| g.position + 1).max().unwrap_or(0);
+            groups.push(axion_store::SessionGroup {
+                id,
+                name: String::new(),
+                color: color.key().to_owned(),
+                collapsed: false,
+                position,
+                icon: String::new(),
+            });
+        }
+    }
+
     /// Brings back the saved groups (all of them: a group lives on without tabs).
     pub(super) fn restore_groups(&mut self, saved: Vec<axion_store::SessionGroup>) {
-        for g in saved {
-            self.tabs.restore_group(crate::tabs::TabGroup {
+        for g in Self::tab_groups_of(saved) {
+            self.tabs.restore_group(g);
+        }
+    }
+
+    /// The saved groups as tab groups, in their sidebar order.
+    pub(super) fn tab_groups_of(mut saved: Vec<axion_store::SessionGroup>) -> Vec<crate::tabs::TabGroup> {
+        saved.sort_by_key(|g| g.position);
+        saved
+            .into_iter()
+            .map(|g| crate::tabs::TabGroup {
                 id: g.id,
                 name: g.name,
                 color: GroupColor::from_key(&g.color).unwrap_or(GroupColor::Blue),
                 collapsed: g.collapsed,
                 icon: crate::tabs::GroupIcon::from_key(&g.icon),
-            });
-        }
+            })
+            .collect()
     }
 }
 
@@ -464,5 +500,68 @@ mod tests {
         assert_eq!(active, 4, "the shown set's selected tab");
         let groups = Browser::session_groups(&tabs);
         assert_eq!(groups.iter().map(|g| (g.id, g.position)).collect::<Vec<_>>(), [(work, 0), (trip, 1)]);
+    }
+
+    fn saved_tab(url: &str, group: Option<u32>) -> axion_store::SessionTab {
+        axion_store::SessionTab {
+            url: url.into(),
+            title: String::new(),
+            last_viewed: 0,
+            group,
+            pinned: false,
+            set_active: true,
+        }
+    }
+
+    /// Tabs naming a group the saved groups lack get that group back (never the default set).
+    #[test]
+    fn a_group_only_the_tabs_know_of_is_recreated() {
+        let mut groups = vec![axion_store::SessionGroup {
+            id: 1,
+            name: "Work".into(),
+            color: "green".into(),
+            collapsed: true,
+            position: 0,
+            icon: String::new(),
+        }];
+        let tabs =
+            [saved_tab("a", Some(1)), saved_tab("b", Some(4)), saved_tab("c", Some(4)), saved_tab("d", None)];
+        Browser::complete_groups(&mut groups, &tabs);
+        assert_eq!(groups.iter().map(|g| g.id).collect::<Vec<_>>(), [1, 4]);
+        assert_eq!(groups[1].position, 1);
+        assert_eq!(groups[1].color, GroupColor::Green.next().key());
+        assert!(groups[0].collapsed, "known groups are untouched");
+    }
+
+    /// "Quit, kill -9, restart" at the data level: the open tab sets written in one save read
+    /// back as the same groups (also one without a tab) and tabs.
+    #[test]
+    fn groups_survive_a_save_and_a_restart() {
+        let mut tabs = Tabs::default();
+        tabs.insert(Tab::new(ViewId(1), "axion://start"), true);
+        let school = tabs.create_group("Schule", GroupColor::Green);
+        let work = tabs.create_group("Arbeit", GroupColor::Orange);
+        let empty = tabs.create_group("Leer", GroupColor::Pink);
+        tabs.push_to_set(Some(school), Tab::new(ViewId(2), "axion://start"), true);
+        tabs.push_to_set(Some(work), Tab::new(ViewId(3), "axion://start"), true);
+        tabs.group_mut(work).unwrap().collapsed = true;
+        let (saved_tabs, active) = Browser::session_tabs(&tabs);
+        let saved_groups = Browser::session_groups(&tabs);
+        let mut store = axion_store::Store::in_memory().unwrap();
+        store.save_session_state(&saved_tabs, active, &saved_groups, &[]).unwrap();
+        let (read_tabs, read_active) = store.session().unwrap();
+        let mut read_groups = store.session_groups().unwrap();
+        Browser::complete_groups(&mut read_groups, &read_tabs);
+        assert_eq!((read_tabs, read_active), (saved_tabs, active));
+        assert_eq!(read_groups, saved_groups);
+        assert!(read_groups.iter().any(|g| g.id == empty && g.name == "Leer"));
+        let mut again = Tabs::default();
+        let mut restored = Browser::tab_groups_of(read_groups);
+        for g in restored.drain(..) {
+            again.restore_group(g);
+        }
+        let names: Vec<(&str, bool)> =
+            again.groups().iter().map(|g| (g.name.as_str(), g.collapsed)).collect();
+        assert_eq!(names, [("Schule", false), ("Arbeit", true), ("Leer", false)]);
     }
 }
