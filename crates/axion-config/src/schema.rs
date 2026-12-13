@@ -34,6 +34,7 @@ pub struct Config {
     pub downloads: Downloads,
     pub data: Data,
     pub passwords: Passwords,
+    pub autofill: Autofill,
     pub accounts: Accounts,
     pub import: Import,
     pub sync: SyncSettings,
@@ -1461,6 +1462,56 @@ impl Default for Data {
             session_read_retry_ms: 150,
             session_retry_max_ms: 30_000,
             session_recovery_keep: 3,
+        }
+    }
+}
+
+/// Filling saved addresses and payment cards into web forms (Settings › Passwords › AutoFill).
+/// The data lives in the vault; nothing is filled before the user picks a suggestion.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Autofill {
+    /// Suggest saved addresses under address fields.
+    pub addresses: bool,
+    /// Suggest saved payment cards under card fields.
+    pub cards: bool,
+    /// Ask for the account password before a card number (and security code) goes into a page,
+    /// every time. Off: an unlocked vault is enough.
+    pub card_requires_unlock_each_time: bool,
+    /// Fill on pages that are not HTTPS (localhost always counts as secure).
+    pub allow_insecure: bool,
+    /// Tint the fields that were filled for a moment.
+    pub highlight_filled: bool,
+    /// How long the filled fields stay tinted (milliseconds).
+    pub highlight_ms: u32,
+    /// Offer to save addresses and cards after a form was submitted.
+    pub offer_to_save: bool,
+    /// Sites (hosts) where AutoFill is off: no suggestions, no save offers.
+    pub sites_off: Vec<String>,
+    /// Most suggestions under a field.
+    pub max_suggestions: u32,
+    /// A page script waits this long after the page changed before it looks at its fields
+    /// again (milliseconds).
+    pub scan_debounce_ms: u32,
+    /// A submitted form waits this long for the page to navigate (or the form to go away)
+    /// before "Save address?" / "Save card?" is shown; after that the submit is forgotten.
+    pub save_offer_seconds: f32,
+}
+
+impl Default for Autofill {
+    fn default() -> Self {
+        Self {
+            addresses: true,
+            cards: true,
+            card_requires_unlock_each_time: true,
+            allow_insecure: false,
+            highlight_filled: true,
+            highlight_ms: 1500,
+            offer_to_save: true,
+            sites_off: Vec::new(),
+            max_suggestions: 5,
+            scan_debounce_ms: 300,
+            save_offer_seconds: 30.0,
         }
     }
 }
