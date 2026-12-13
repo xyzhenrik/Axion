@@ -1,0 +1,25 @@
+[package]
+name = "axion-sync"
+description = "Optional encrypted sync of bookmarks, history and settings through a folder (no server, no account)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+axion-config.workspace = true
+axion-store.workspace = true
+chacha20poly1305 = { version = "0.10", features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror.workspace = true
+toml = "1"
+tracing.workspace = true
+zeroize = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

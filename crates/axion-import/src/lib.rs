@@ -23,12 +23,14 @@ mod apply;
 mod chromium;
 mod detect;
 mod error;
+mod exchange;
 mod firefox;
 mod html;
 mod icons;
 mod model;
 mod sqlite;
 mod text;
+mod timefmt;
 
 #[doc(hidden)]
 pub mod fixtures;
@@ -38,6 +40,10 @@ pub mod icon_fixtures;
 pub use apply::{Report, apply};
 pub use detect::{Family, Home, Source, detect, scan};
 pub use error::{ImportError, Result};
+pub use exchange::{
+    BOOKMARKS_FORMAT, BookmarkFormat, HISTORY_FORMAT, HistoryFormat, HistoryReport, export_bookmarks,
+    export_history, import_history_file, merge_bookmarks, reading_list_of,
+};
 pub use icons::{IconReport, ImportIcon, host_key, icon_file_name, write as write_icons};
 pub use model::{ImportBookmark, ImportHistory, Imported, Limits, Wanted};
 pub use text::{firefox_to_unix, webkit_to_unix};
@@ -133,7 +139,9 @@ pub fn parse_bookmarks_with_icons(
     let trimmed = text.trim_start_matches('\u{feff}').trim_start();
     let mut bookmarks = if trimmed.starts_with('{') || trimmed.starts_with('[') {
         let value: serde_json::Value = serde_json::from_str(trimmed)?;
-        if value.get("roots").is_some() {
+        if let Some(own) = exchange::parse_axion_bookmarks(&value) {
+            own
+        } else if value.get("roots").is_some() {
             chromium::parse_bookmarks(&value)?
         } else if value.get("children").is_some() || value.get("uri").is_some() {
             firefox::parse_backup(&value)?

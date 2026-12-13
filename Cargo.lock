@@ -788,6 +788,7 @@ dependencies = [
  "base64 0.22.1",
  "image",
  "rusqlite",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -893,6 +894,23 @@ dependencies = [
  "rusqlite",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "axion-sync"
+version = "0.4.1"
+dependencies = [
+ "argon2",
+ "axion-config",
+ "axion-store",
+ "chacha20poly1305",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 1.1.8+spec-1.1.0",
+ "tracing",
+ "zeroize",
 ]
 
 [[package]]

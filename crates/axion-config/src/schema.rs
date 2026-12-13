@@ -36,6 +36,7 @@ pub struct Config {
     pub passwords: Passwords,
     pub accounts: Accounts,
     pub import: Import,
+    pub sync: SyncSettings,
     pub find: Find,
     pub zoom: Zoom,
     pub command_palette: CommandPalette,
@@ -82,6 +83,9 @@ pub struct Import {
     pub max_favicon_bytes: u32,
     /// At most this many icons (one per site) are imported per browser profile or file.
     pub max_favicons: u32,
+    /// A file import writes this many entries per database transaction and reports progress
+    /// after each batch.
+    pub batch_size: u32,
 }
 
 impl Default for Import {
@@ -94,6 +98,60 @@ impl Default for Import {
             favicons: true,
             max_favicon_bytes: 256 * 1024,
             max_favicons: 10_000,
+            batch_size: 5_000,
+        }
+    }
+}
+
+/// Optional encrypted sync through a folder you choose (Settings > Account > Sync): no server,
+/// no account. Off by default. The passphrase is never stored.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SyncSettings {
+    pub enabled: bool,
+    /// The folder every device writes its encrypted file into (Syncthing, Nextcloud, a USB
+    /// stick, ...). Empty: none chosen.
+    pub folder: String,
+    /// Sync bookmarks (and the reading list).
+    pub bookmarks: bool,
+    /// Sync browsing history (off by default: it is a lot of private data).
+    pub history: bool,
+    /// Sync settings, search engines, per-site settings and the toolbar layout.
+    pub settings: bool,
+    /// Sync saved passwords as the vault's already-encrypted entries. Passwords of this
+    /// device's vault are bound to its device key, so this is only useful between vaults that
+    /// share one; off by default.
+    pub include_passwords: bool,
+    /// Sync at most this often (seconds; also the least time between two writes of this
+    /// device's file). "Sync Now" ignores it.
+    pub interval_seconds: u32,
+    /// At most this many history entries are synced (the most recently visited).
+    pub max_history_items: u32,
+    /// Files in the folder larger than this are ignored (MB).
+    pub max_file_mb: u32,
+    /// A deletion is remembered this many days so that devices that were away learn of it.
+    pub tombstone_days: u32,
+    /// Argon2id memory for this device's file (MiB), and passes. Other devices' files carry
+    /// their own values.
+    pub kdf_memory_mb: u32,
+    pub kdf_iterations: u32,
+}
+
+impl Default for SyncSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            folder: String::new(),
+            bookmarks: true,
+            history: false,
+            settings: true,
+            include_passwords: false,
+            interval_seconds: 30,
+            max_history_items: 20_000,
+            max_file_mb: 64,
+            tombstone_days: 90,
+            kdf_memory_mb: 64,
+            kdf_iterations: 3,
         }
     }
 }
