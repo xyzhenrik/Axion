@@ -6,8 +6,8 @@ use super::*;
 pub(super) enum ClearJob {
     /// "Clear Browsing Data" with the choices and the time of the click.
     Browsing { config: Box<Config>, now: i64 },
-    /// Cookies and site data of these sites (none: of all).
-    Sites(Vec<String>),
+    /// Cookies and site data of these listed sites, or (`all`) of every site.
+    Sites { hosts: Vec<String>, all: bool },
 }
 
 impl Browser {
@@ -24,10 +24,15 @@ impl Browser {
                     self.settings_outcome(Outcome::DataPage);
                 }
             }
-            ClearJob::Sites(sites) => {
-                let all = sites.is_empty();
-                self.engine.clear_data(&axion_engine::ClearData { cache: false, all_site_data: all, sites });
-                self.engine.request_site_data();
+            ClearJob::Sites { hosts, all } => {
+                // The list follows at once; the engine's answer (it reads the store after the
+                // deletion) replaces it.
+                self.settings.forget_site_data(&hosts, all);
+                self.engine.clear_data(&axion_engine::ClearData {
+                    cache: false,
+                    all_site_data: all,
+                    sites: hosts,
+                });
             }
         }
     }

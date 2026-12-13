@@ -532,4 +532,63 @@ mod tests {
             assert!(RANGES.iter().any(|(r, _)| *r == range));
         }
     }
+
+    /// The Website Data sheet: every row has a Remove button of its own (unique ids), and a
+    /// click on one sends exactly that site; Remove All sends the all request.
+    #[test]
+    fn website_data_buttons_are_wired_and_unique() {
+        use axion_config::{Config, Scheme};
+        use axion_kit::{EstimateMeasure, FrameInfo, InputEvent, KitTheme, PointerButton};
+
+        let config = Config::default();
+        let mut ui: Ui<Msg> = Ui::new(KitTheme::from_config(&config, Scheme::Light));
+        ui.set_text_measure(Box::new(EstimateMeasure::default()));
+        let data = crate::settings::SettingsData {
+            site_data: Some(vec![
+                ("accounts.google.com".into(), 7),
+                ("google.com".into(), 2),
+                ("21st.dev".into(), 1),
+            ]),
+            ..Default::default()
+        };
+        let mut cfg = config.clone();
+        let mut drafts = std::collections::HashMap::new();
+        let mut frame = |ui: &mut Ui<Msg>, time: f32| {
+            let info = FrameInfo { viewport: [1280.0, 800.0], scale: 1.0, time };
+            ui.frame(info, |ui| {
+                let mut ctx = Ctx { config: &mut cfg, data: &data, drafts: &mut drafts, submitted: None };
+                website_data_sheet(ui, &mut ctx);
+            });
+            ui.drain_messages().collect::<Vec<_>>()
+        };
+        frame(&mut ui, 0.1);
+        let paths = ui.key_paths();
+        let mut sorted = paths.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), paths.len(), "duplicate ids: {paths:?}");
+        let removes: Vec<&String> = paths.iter().filter(|p| p.ends_with("/remove")).collect();
+        assert_eq!(removes.len(), 3, "{paths:?}");
+
+        let mut click = |ui: &mut Ui<Msg>, path: &str| {
+            let rect = ui.rect_of(Ui::<Msg>::key_for(path)).expect("laid out");
+            let mut sent = Vec::new();
+            for pressed in [true, false] {
+                ui.push_input(InputEvent::PointerMoved(rect.center()));
+                ui.push_input(InputEvent::PointerButton { button: PointerButton::Primary, pressed });
+                sent.extend(frame(ui, 0.2));
+            }
+            sent
+        };
+        // The second row is google.com.
+        let second = removes[1].clone();
+        let sent = click(&mut ui, &second);
+        assert!(
+            sent.iter().any(|m| matches!(m, Msg::Run(Outcome::RemoveSiteData(Some(s))) if s == "google.com")),
+            "the row's button must remove its own site"
+        );
+        let all = ui.key_paths().into_iter().find(|p| p.ends_with("/remove-all")).expect("remove all");
+        let sent = click(&mut ui, &all);
+        assert!(sent.iter().any(|m| matches!(m, Msg::Run(Outcome::RemoveSiteData(None)))));
+    }
 }
