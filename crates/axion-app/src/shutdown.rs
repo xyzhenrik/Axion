@@ -1,16 +1,36 @@
 //! Bounded shutdown: quitting must never leave a window-less process hanging around.
 //!
 //! Everything of Axion's own (settings, session, window state, shields, downloads) is written
-//! first, in `Browser::drop`, which then calls [`Guard::flushed`]. Shutting Chromium down
+//! first, in `Browser::quit`, which then calls [`Guard::flushed`]. Shutting Chromium down
 //! can take long (or hang: a renderer that does not answer, a GPU process stuck in a driver
-//! call), so a watchdog thread, armed before the browser is dropped, ends the process
-//! `window.shutdown_timeout_ms` after that, but never before the flush is done.
+//! call), so a watchdog thread, armed before the browser quits, ends the process
+//! `window.shutdown_timeout_ms` after the close request, but never before the flush is done.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::accounts::Relaunch;
+
+static CLOSE_REQUESTED: OnceLock<Instant> = OnceLock::new();
+
+/// The close request came (window close button, quit action, last window closed): the clock of
+/// every stage mark starts here. Only the first call counts.
+pub fn requested() {
+    if CLOSE_REQUESTED.set(Instant::now()).is_ok() {
+        tracing::info!("shutdown: close requested");
+    }
+}
+
+/// Time since the close request (zero before one).
+pub fn since_request() -> Duration {
+    CLOSE_REQUESTED.get().map_or(Duration::ZERO, Instant::elapsed)
+}
+
+/// Logs the end of a shutdown `stage`, with the time since the close request.
+pub fn mark(stage: &str) {
+    tracing::info!(at_ms = since_request().as_millis() as u64, "shutdown: {stage}");
+}
 
 /// Shared between the watchdog and the browser being dropped.
 #[derive(Clone, Default)]
@@ -31,7 +51,7 @@ impl Guard {
     }
 }
 
-/// Starts the watchdog. `limit` zero: never force the exit. A pending `relaunch` is started
+/// Starts the watchdog. `limit` (counted from the close request) zero: never force the exit. A pending `relaunch` is started
 /// by the watchdog if the exit is forced, so switching accounts still works.
 pub fn arm(limit: Duration, relaunch: Option<Relaunch>) -> Guard {
     let guard = Guard::default();
@@ -39,10 +59,10 @@ pub fn arm(limit: Duration, relaunch: Option<Relaunch>) -> Guard {
         return guard;
     }
     let (flushed, done) = (Arc::clone(&guard.flushed), Arc::clone(&guard.done));
-    let started = Instant::now();
+    let started = CLOSE_REQUESTED.get().copied().unwrap_or_else(Instant::now);
     let spawned = std::thread::Builder::new().name("axion-shutdown-watch".into()).spawn(move || {
         loop {
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(5));
             if done.load(Ordering::SeqCst) {
                 return;
             }
@@ -59,8 +79,9 @@ pub fn arm(limit: Duration, relaunch: Option<Relaunch>) -> Guard {
         {
             tracing::error!("restarting Axion failed: {e:#}");
         }
-        // Chromium's helper processes end by themselves once the browser process is gone.
-        std::process::exit(0);
+        // Chromium's helper processes end by themselves once the browser process is gone. No
+        // exit handlers: the main thread may be inside Chromium's shutdown.
+        axion_engine::cef::exit_now(0);
     });
     if let Err(e) = spawned {
         tracing::warn!("shutdown watchdog unavailable: {e}");

@@ -720,6 +720,11 @@ impl CefEngine {
             return;
         }
         self.shut_down = true;
+        // Asks for the cookie store to be written now, so a forced exit later in the quit does
+        // not cost the latest cookies (logins). It runs on Chromium's own thread meanwhile.
+        if let Some(manager) = request_context_get_global_context().and_then(|c| c.cookie_manager(None)) {
+            manager.flush_store(None);
+        }
         // Discarded views have no page to close.
         self.views.retain(|_, v| v.browser.is_some());
         // DevTools windows close through their page; closing their browsers directly hangs.
@@ -759,6 +764,15 @@ impl CefEngine {
     pub fn set_close_timeout(&mut self, timeout: Duration) {
         self.close_timeout = timeout;
     }
+}
+
+/// Ends the process at once, without running exit handlers (Chromium's, the graphics driver's,
+/// Rust's) or destructors: for a quit whose state is all written and whose Chromium has shut
+/// down, where they only cost time. Output already written stays (stderr is unbuffered).
+pub fn exit_now(code: i32) -> ! {
+    // SAFETY: `_exit` takes no pointers and never returns; the caller has flushed everything
+    // that must survive.
+    unsafe { libc::_exit(code) }
 }
 
 impl Drop for CefEngine {

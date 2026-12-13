@@ -222,18 +222,22 @@ fn main() -> Result<()> {
     let pending_swap = app.browser.as_ref().and_then(Browser::pending_swap);
     let quit_started = std::time::Instant::now();
     let window_profile = app.browser.as_ref().and_then(Browser::window_profile);
+    let had_browser = app.browser.is_some();
     if let Some(mut browser) = app.browser.take() {
         let guard = shutdown::arm(browser.shutdown_limit(), relaunch.clone());
         browser.set_shutdown_guard(guard.clone());
-        drop(browser);
+        browser.quit();
         guard.finished();
     }
     // An extra window's Chromium data goes with it (Chromium has shut down).
+    // Removed by a detached `rm` so the quit does not wait for the files; if that cannot be
+    // started, a later start prunes it (`instance::prune_window_profiles`).
     if let Some(dir) = window_profile
-        && let Err(e) = std::fs::remove_dir_all(&dir)
+        && let Err(e) = std::process::Command::new("rm").arg("-rf").arg(&dir).spawn()
     {
         tracing::debug!(path = %dir.display(), "removing the window's data failed: {e}");
     }
+    shutdown::mark("shut down");
     tracing::info!(ms = quit_started.elapsed().as_millis() as u64, "shut down");
     // Links other apps handed over while this window was closing: not lost, Axion starts again.
     let late_urls = inbox.map(instance::Inbox::close_and_drain).unwrap_or_default();
@@ -270,6 +274,9 @@ fn main() -> Result<()> {
         Some(e) if e.downcast_ref::<CaptureDone>().is_none() && e.downcast_ref::<Forwarded>().is_none() => {
             Err(e)
         }
+        // A normal quit: everything is written and Chromium is down; the exit handlers and
+        // the event loop's teardown would only add time.
+        _ if had_browser => axion_engine::cef::exit_now(0),
         _ => Ok(()),
     }
 }
@@ -314,7 +321,10 @@ impl ApplicationHandler for App {
         }
         match browser.window_event(event) {
             Ok(true) => {}
-            Ok(false) => event_loop.exit(),
+            Ok(false) => {
+                browser.begin_quit();
+                event_loop.exit();
+            }
             Err(e) => {
                 self.error = Some(e);
                 event_loop.exit();
@@ -325,6 +335,7 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(browser) = &mut self.browser {
             if browser.wants_exit() {
+                browser.begin_quit();
                 event_loop.exit();
                 return;
             }

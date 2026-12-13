@@ -119,6 +119,9 @@ mod window_sync;
 
 const DEFAULT_WINDOW_SIZE: (f64, f64) = (1440.0, 900.0);
 /// `AXION_RESIZE_LOG`: a resize's timings are logged once no resize came for this long.
+/// The least time quitting waits for Chromium while "clear cookies on quit" is on.
+const CLEAR_ON_QUIT_LIMIT: Duration = Duration::from_secs(3);
+
 const RESIZE_LOG_QUIET: Duration = Duration::from_millis(500);
 /// How long before a `--capture --overview` screenshot the overview opens.
 const OVERVIEW_CAPTURE_LEAD: Duration = Duration::from_secs(2);
@@ -619,6 +622,8 @@ pub struct Browser {
     handoff_dir: PathBuf,
     /// The tab that is being handed to another window, until its receiver answered.
     handoff_out: Option<handoff::HandoffOut>,
+    /// `flush_for_exit` ran.
+    exit_flushed: bool,
     /// Test aid (`handoff-out`): when the drag of the shown tab "ends", and how.
     handoff_aid_at: Option<(Instant, crate::platform::dragout::Outcome)>,
     /// A record to adopt as soon as the window runs (`--adopt-tab`).
@@ -1364,6 +1369,7 @@ impl Browser {
             dragged_out: None,
             handoff_dir: crate::handoff::dir(&profile),
             handoff_out: None,
+            exit_flushed: false,
             handoff_aid_at: None,
             adopt_pending: options.adopt.clone(),
             hold: options
@@ -2295,7 +2301,13 @@ impl Browser {
     }
 
     pub fn shutdown_limit(&self) -> Duration {
-        Duration::from_millis(u64::from(self.config.window.shutdown_timeout_ms))
+        let limit = Duration::from_millis(u64::from(self.config.window.shutdown_timeout_ms));
+        // Clearing the site data on quit runs inside Chromium: it gets the time it needs
+        // (0 stays "never force the exit").
+        if self.config.data.clear_cookies_on_quit && !limit.is_zero() {
+            return limit.max(CLEAR_ON_QUIT_LIMIT);
+        }
+        limit
     }
 
     pub fn set_shutdown_guard(&mut self, guard: crate::shutdown::Guard) {
@@ -9249,11 +9261,26 @@ enum Panel {
 }
 
 /// Signals that `--capture` finished (not an error for the user).
-impl Drop for Browser {
-    fn drop(&mut self) {
+impl Browser {
+    /// The close request (close button, quit action): the window goes at once, before any
+    /// teardown, so closing feels instant. Idempotent.
+    pub fn begin_quit(&mut self) {
+        crate::shutdown::requested();
+        self.window.set_visible(false);
+        crate::shutdown::mark("windows hidden");
+    }
+
+    /// Writes everything of ours to disk, session first (the most valuable state), then lets
+    /// the shutdown watchdog end the process whenever it must. Once only.
+    fn flush_for_exit(&mut self) {
+        if std::mem::replace(&mut self.exit_flushed, true) {
+            return;
+        }
         let started = Instant::now();
         // The window goes at once; the rest of the shutdown happens unseen.
         self.window.set_visible(false);
+        self.save_session_if_due(true);
+        crate::shutdown::mark("session saved");
         self.track_window_state(true);
         self.playlist_flush_all();
         if self.config_dirty_since.take().is_some()
@@ -9262,7 +9289,6 @@ impl Drop for Browser {
             tracing::error!("saving settings failed: {e}");
         }
         self.shields.save(self.store.as_ref());
-        self.save_session_if_due(true);
         self.flush_start_note();
         let saved = started.elapsed();
         Downloads::on_quit(self.store.as_ref(), &self.config, &mut self.engine);
@@ -9272,11 +9298,29 @@ impl Drop for Browser {
         // The engine (fields drop after this) closes the pages and Chromium; it is bounded.
         self.engine
             .set_close_timeout(Duration::from_millis(u64::from(self.config.window.close_pages_timeout_ms)));
-        tracing::info!(
-            saved_ms = saved.as_millis() as u64,
-            total_ms = started.elapsed().as_millis() as u64,
-            "browser data saved; closing Chromium"
-        );
+        crate::shutdown::mark("data saved");
+        tracing::info!(saved_ms = saved.as_millis() as u64, "browser data saved; closing Chromium");
+    }
+
+    /// Quits: saves, shuts Chromium down, and then leaves the rest (GPU resources, textures,
+    /// widget trees, workers) to the process exit instead of running their destructors one by
+    /// one. Nothing in them is state: everything that must survive was written by
+    /// `flush_for_exit`, and SQLite connections need no close (the write-ahead log is replayed
+    /// by the next open).
+    pub fn quit(mut self) {
+        crate::shutdown::mark("event loop ended");
+        self.flush_for_exit();
+        self.engine.shutdown();
+        crate::shutdown::mark("Chromium shut down");
+        // The record of a tab that was being dragged out goes with the window.
+        drop(self.handoff_out.take());
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        self.flush_for_exit();
     }
 }
 
