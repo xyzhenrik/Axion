@@ -99,11 +99,13 @@ pub struct Label {
     pub(crate) color: ColorRole,
     pub(crate) emphasized: bool,
     pub(crate) align: TextAlign,
+    /// A colour of its own instead of `color` (text over a picture: ink chosen by hand).
+    pub(crate) ink: Option<Ink>,
 }
 
 impl<M> Widget<M> for Label {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
-        let color = self.color.into();
+        let color = self.ink.unwrap_or(self.color.into());
         let text = ui.arena.text(self.text.0, self.text.1);
         let mut hash = crate::key::KeyHasher::default_hasher();
         hash.bytes(text.as_bytes());
@@ -729,6 +731,12 @@ impl<M> Builder<'_, M, Label> {
 
     pub fn color(mut self, color: ColorRole) -> Self {
         self.widget.color = color;
+        self
+    }
+
+    /// Draws the text in this colour (a raw one, as given).
+    pub fn ink(mut self, ink: Ink) -> Self {
+        self.widget.ink = Some(ink);
         self
     }
 

@@ -49,7 +49,7 @@ use axion_config::Config;
 use axion_engine::ViewId;
 use axion_i18n::tr;
 use axion_kit::controls::media::MediaSize;
-use axion_kit::{Icon, KeyId, PointerButton, Transition, Ui as KitUi};
+use axion_kit::{ColorRole, Icon, KeyId, PaintOp, PointerButton, Transition, Ui as KitUi, Weight};
 use axion_media::{Action, Command, Player};
 use glam::Vec2;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -188,6 +188,17 @@ impl<M> Painter<M> {
         self.compositor.as_ref()?.0.read_back()
     }
 
+    /// Starts averaging `region` (0-1 of `texture`) into `cols` x `rows` colours, unless a
+    /// measurement is in flight (see `Compositor::probe_band`).
+    pub(crate) fn probe(&mut self, texture: &wgpu::TextureView, region: Frame, cols: u32, rows: u32) -> bool {
+        self.compositor.as_mut().is_some_and(|(c, _)| c.probe_band(texture, region, cols, rows))
+    }
+
+    /// The finished measurement (colours row by row, with the columns), once.
+    pub(crate) fn take_probe(&mut self) -> Option<(u32, Vec<[u8; 3]>)> {
+        self.compositor.as_mut()?.0.take_band()
+    }
+
     /// The window lost the focus or the pointer: nothing stays held or hovered.
     pub(crate) fn release(&mut self) {
         self.kit.window_focused(false);
@@ -294,17 +305,38 @@ fn build(ui: &mut KitUi<PipMsg>, v: &PipView) {
     // The volume: the speaker, opening into a capsule with the slider.
     let side = l.volume.size.y;
     let speaker = if v.silent { Icon::Muted } else { Icon::Volume };
+    let media = ui.theme().theme.controls.media.clone();
     if v.volume_open {
         let r = l.volume_open;
         ui.media_capsule("volume", |ui| {
-            ui.button("mute")
-                .icon(speaker)
-                .borderless()
+            // The speaker keeps its size whatever the pointer does (no hover scale or fill).
+            let glyph = side * ui.theme().theme.controls.overlay_button.glyph_share;
+            let node = ui
+                .element("mute")
+                .width(side * 0.8)
+                .height(side * 0.8)
+                .circle()
                 .tooltip(if v.silent { tr("Unmute") } else { tr("Mute") })
-                .on_click(send(PipControl::Mute));
+                .on_click(send(PipControl::Mute))
+                .node();
+            ui.paint(
+                node,
+                PaintOp::Icon {
+                    icon: speaker,
+                    weight: Weight::Regular,
+                    size: glyph,
+                    color: ColorRole::Label.into(),
+                },
+            );
             let mut value = v.volume;
             let before = value;
-            let slider = ui.media_slider("slider", &mut value).height(side);
+            // The same slider and tokens as the fullscreen player's volume: a thin track that
+            // grows only a little while held.
+            let slider = ui
+                .media_slider("slider", &mut value)
+                .track(media.volume_track)
+                .hover_knob(media.bar_knob)
+                .height(side);
             let key = slider.id();
             drop(slider);
             report_held(ui, key, PipMsg::Held);

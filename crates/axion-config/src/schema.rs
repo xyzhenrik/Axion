@@ -2866,6 +2866,30 @@ pub struct Media {
     /// Size (logical px) of that window when the page asks for none.
     pub document_pip_width: f32,
     pub document_pip_height: f32,
+    /// The grab pill at the top centre of that window (logical px): its drawn size, the
+    /// (invisible) area around it that moves the window, its opacity (0-1), and how long it
+    /// shows after the window opens (seconds; it shows while the pointer is over the window).
+    pub document_pip_grip_width: f32,
+    pub document_pip_grip_height: f32,
+    pub document_pip_grip_hit_width: f32,
+    pub document_pip_grip_hit_height: f32,
+    pub document_pip_grip_opacity: f32,
+    pub document_pip_grip_intro_seconds: f32,
+    /// The controls over a Picture in Picture window (ours or a page's) are plain icons without
+    /// glass, light or dark by the picture behind them. Glyph size as a share of the control's
+    /// side (0.2-1).
+    pub pip_icon_scale: f32,
+    /// Luminance (0-1) of the content behind a control above which its ink turns dark, and the
+    /// band around it that must be crossed before the ink flips back (no flicker).
+    pub pip_ink_threshold: f32,
+    pub pip_ink_hysteresis: f32,
+    /// How often the content behind the controls is measured (milliseconds), and how long the
+    /// ink takes to change colour (seconds).
+    pub pip_ink_probe_ms: f32,
+    pub pip_ink_fade_seconds: f32,
+    /// Opacity (0-1) of the faint shadow behind a control over mid-grey content, where neither
+    /// light nor dark ink contrasts well.
+    pub pip_ink_shadow_opacity: f32,
     /// Widest the PiP window can be made (logical px).
     pub pip_max_width: f32,
     /// The PiP window never grows beyond this share of its monitor (0.1-1), either way.
@@ -2945,6 +2969,9 @@ pub struct Media {
     /// desktop media keys and Axion's own fullscreen, Picture in Picture and mini player controls
     /// for videos are not affected.
     pub now_playing_video: bool,
+    /// How often the Now Playing card's clock and timeline move on between the page's reports
+    /// (milliseconds).
+    pub now_playing_tick_ms: f32,
     /// Sites that play music: whatever they play counts as music for the Now Playing card even
     /// when it sits in a `<video>` element with a picture (YouTube Music's song view). The site's
     /// name, like "music.youtube.com"; subdomains count too.
@@ -3033,6 +3060,18 @@ impl Default for Media {
             document_pip: true,
             document_pip_width: 420.0,
             document_pip_height: 300.0,
+            document_pip_grip_width: 36.0,
+            document_pip_grip_height: 5.0,
+            document_pip_grip_hit_width: 120.0,
+            document_pip_grip_hit_height: 24.0,
+            document_pip_grip_opacity: 0.6,
+            document_pip_grip_intro_seconds: 1.0,
+            pip_icon_scale: 0.6,
+            pip_ink_threshold: 0.55,
+            pip_ink_hysteresis: 0.08,
+            pip_ink_probe_ms: 200.0,
+            pip_ink_fade_seconds: 0.18,
+            pip_ink_shadow_opacity: 0.35,
             pip_max_width: 1280.0,
             pip_max_screen_fraction: 0.9,
             pip_control_scale: 1.3,
@@ -3063,6 +3102,7 @@ impl Default for Media {
             auto_pip_on_tab_switch: false,
             now_playing_card: true,
             now_playing_video: false,
+            now_playing_tick_ms: 100.0,
             music_sites: [
                 "music.youtube.com",
                 "open.spotify.com",

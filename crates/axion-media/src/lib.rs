@@ -214,6 +214,26 @@ impl Player {
         (self.x + (self.w - w) / 2.0, self.y + (self.h - h) / 2.0, w, h)
     }
 
+    /// How much of the element is inside a viewport of `viewport` CSS px (its whole area while
+    /// the viewport is unknown): a feed's spare elements wait off-screen above and below.
+    pub fn visible_area(&self, viewport: [f32; 2]) -> f32 {
+        if viewport[0] <= 0.0 || viewport[1] <= 0.0 {
+            return self.area();
+        }
+        let w = (self.x + self.w).min(viewport[0]) - self.x.max(0.0);
+        let h = (self.y + self.h).min(viewport[1]) - self.y.max(0.0);
+        w.max(0.0) * h.max(0.0)
+    }
+
+    /// A video that plays, is part of the layout, has a picture and is in `viewport`.
+    pub fn is_visible_video(&self, viewport: [f32; 2]) -> bool {
+        self.kind == Kind::Video
+            && self.is_playing()
+            && !self.hidden
+            && self.vw > 0.0
+            && self.visible_area(viewport) >= 4.0
+    }
+
     pub fn area(&self) -> f32 {
         self.w.max(0.0) * self.h.max(0.0)
     }
@@ -230,17 +250,40 @@ pub struct SessionInfo {
     /// The page handles `previoustrack` / `nexttrack` (`mediaSession.setActionHandler`).
     pub prev: bool,
     pub next: bool,
+    /// The page's own position state (`mediaSession.setPositionState`): the track's length and
+    /// position in seconds, the playback rate, and when (Unix seconds) the page said so.
+    /// `pos_duration` is 0 when the page gave none (or a live stream's endless one).
+    pub pos_duration: f64,
+    pub pos_time: f64,
+    pub pos_rate: f64,
+    pub pos_at: f64,
+}
+
+/// Where a track is: what the Now Playing card and the desktop controls show.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackTime {
+    /// Seconds.
+    pub time: f64,
+    /// Seconds; 0 while unknown.
+    pub duration: f64,
+    /// Playback rate, for moving `time` on between reports.
+    pub rate: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PageMedia {
     pub players: Vec<Player>,
+    /// The top frame's viewport in CSS pixels (0 while unknown): what is on screen.
+    pub viewport: [f32; 2],
     /// CSS pixel → physical pixel (includes page zoom).
     pub dpr: f32,
     pub session: Option<SessionInfo>,
     /// The page's preview picture (`og:image`), reported while it has players.
     pub image: String,
+    /// When the browser got this report (set by the app, never sent by the page).
+    #[serde(skip)]
+    pub received: Option<std::time::Instant>,
 }
 
 /// The host of a web address, lower case, without `www.` and a port ("" when it has none).
@@ -268,12 +311,52 @@ impl PageMedia {
     /// The player the browser's controls are about: the playing one with the biggest area,
     /// else the biggest video, else any audio.
     pub fn primary(&self) -> Option<&Player> {
+        // What is on screen and part of the page's layout comes first (a feed keeps spare,
+        // preloaded or hidden elements next to the one that plays), then what is heard, then
+        // the biggest visible part. The first of equals wins: a stable pick between reports.
+        let rank = |p: &Player| {
+            let visible = p.visible_area(self.viewport);
+            (!p.hidden && visible >= 1.0, p.is_audible(), visible)
+        };
+        let better = |a: (bool, bool, f32), b: (bool, bool, f32)| {
+            (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2))
+        };
         let biggest = |filter: &dyn Fn(&Player) -> bool| {
-            self.real_players().filter(|p| filter(p)).max_by(|a, b| a.area().total_cmp(&b.area()))
+            self.real_players().filter(|p| filter(p)).fold(None::<&Player>, |best, p| match best {
+                Some(b) if better(rank(p), rank(b)).is_le() => Some(b),
+                _ => Some(p),
+            })
         };
         biggest(&|p| p.is_playing())
             .or_else(|| biggest(&|p| p.kind == Kind::Video && p.area() > 0.0))
             .or_else(|| self.real_players().next())
+    }
+
+    /// The track's length and position for `player`, `since` seconds after this report: the
+    /// element's own, unless the page's position state (`setPositionState`) says the track is
+    /// much longer (an MSE/EME element holds a chunk, not the track) or the element knows no
+    /// length. The page's position moves on from when it was said, with its rate, while the
+    /// player plays. `now` is the Unix time in seconds.
+    pub fn track_time(&self, player: &Player, since: f64, now: f64) -> TrackTime {
+        let rate = if player.rate > 0.0 { player.rate } else { 1.0 };
+        let own = TrackTime {
+            time: player.time + if player.is_playing() { rate * since } else { 0.0 },
+            duration: player.duration,
+            rate,
+        };
+        let Some(s) = self.session.as_ref().filter(|s| s.pos_duration > 0.0 && s.pos_duration.is_finite())
+        else {
+            return own;
+        };
+        let element_is_a_chunk =
+            player.duration <= 0.0 || !player.duration.is_finite() || player.duration < 0.5 * s.pos_duration;
+        if player.live || !element_is_a_chunk {
+            return own;
+        }
+        let page_rate = if s.pos_rate > 0.0 { s.pos_rate } else { 1.0 };
+        let age = if s.pos_at > 0.0 { (now - s.pos_at).max(0.0) } else { since };
+        let time = s.pos_time + if player.is_playing() { page_rate * age } else { 0.0 };
+        TrackTime { time: time.clamp(0.0, s.pos_duration), duration: s.pos_duration, rate: page_rate }
     }
 
     /// The players that are real playback (no hover previews or autoplaying tiles). Every
@@ -309,16 +392,29 @@ impl PageMedia {
             && current.kind == Kind::Video
             && current.vw > 0.0
         {
+            // A feed scrolled on: the element is out of the viewport and another playing video
+            // is in it, so the window follows to that one.
+            let scrolled_away = self.viewport[0] > 0.0
+                && current.visible_area(self.viewport) < 1.0
+                && self.real_players().any(|p| p.id != id && p.is_visible_video(self.viewport));
             // Playing, or paused by the user: stays. A video without a picture yet (the next
             // one still loading) is not a reason to wait: see below.
-            if current.is_playing() || !self.real_players().any(|p| p.id != id && p.is_playing() && !p.hidden)
+            if !scrolled_away
+                && (current.is_playing()
+                    || !self.real_players().any(|p| p.id != id && p.is_playing() && !p.hidden))
             {
                 return None;
             }
         }
         self.real_players()
             .filter(|p| p.id != id && p.kind == Kind::Video && p.is_playing() && !p.hidden)
-            .max_by(|a, b| (a.vw > 0.0).cmp(&(b.vw > 0.0)).then(a.area().total_cmp(&b.area())))
+            .max_by(|a, b| {
+                let visible = |p: &Player| p.visible_area(self.viewport) >= 1.0;
+                visible(a)
+                    .cmp(&visible(b))
+                    .then((a.vw > 0.0).cmp(&(b.vw > 0.0)))
+                    .then(a.visible_area(self.viewport).total_cmp(&b.visible_area(self.viewport)))
+            })
     }
 
     /// Whether `player` plays music rather than a video: the Now Playing card is for music
@@ -344,11 +440,15 @@ impl PageMedia {
         if on_music_site || self.session.as_ref().is_some_and(|s| !s.album.trim().is_empty()) {
             return true;
         }
-        player.hidden
-            || player.w < 2.0
-            || player.h < 2.0
-            || player.audio_only()
-            || (player.vw <= 0.0 && !player.loading && player.is_playing())
+        // A visible, playing video with a picture is a video: a spare element next to it (a
+        // feed's preloaded one, hidden or sized to nothing) never makes the page music.
+        let visible_picture = self.real_players().any(|p| p.is_visible_video(self.viewport));
+        !visible_picture
+            && (player.hidden
+                || player.w < 2.0
+                || player.h < 2.0
+                || player.audio_only()
+                || (player.vw <= 0.0 && !player.loading && player.is_playing()))
     }
 
     /// Something real plays aloud (a hover preview does not count: it never keeps a tab awake).
@@ -911,10 +1011,13 @@ mod tests {
         let embedded = Player { frame: "https://embed.soundcloud.com/x".into(), ..video.clone() };
         assert!(media.is_music(&embedded, yt, &sites));
         assert!(!media.is_music(&video, "https://notsoundcloud.com/", &Vec::new()));
-        // No picture: hidden by the page, no size, no video frame size while it plays.
-        assert!(media.is_music(&Player { hidden: true, ..video.clone() }, yt, &sites));
-        assert!(media.is_music(&Player { w: 1.0, h: 1.0, ..video.clone() }, yt, &sites));
-        assert!(media.is_music(&Player { vw: 0.0, vh: 0.0, ..video.clone() }, yt, &sites));
+        // No picture: hidden by the page, no size, no video frame size while it plays (the
+        // page's only player: a visible one next to it would make it a spare, see `feed`).
+        let alone =
+            |p: Player| PageMedia { players: vec![p.clone()], ..Default::default() }.is_music(&p, yt, &sites);
+        assert!(alone(Player { hidden: true, ..video.clone() }));
+        assert!(alone(Player { w: 1.0, h: 1.0, ..video.clone() }));
+        assert!(alone(Player { vw: 0.0, vh: 0.0, ..video.clone() }));
         // A video still loading its first frame is not yet known to be a picture-less one.
         let loading = Player { vw: 0.0, vh: 0.0, time: 0.0, loading: true, ..video.clone() };
         assert!(!media.is_music(&loading, yt, &sites));
@@ -1081,6 +1184,8 @@ mod tests {
             "captionTracks",
             "['addtrack', 'removetrack', 'change']",
             "event: 'captions'",
+            "pos_duration: positionState.duration",
+            "handlers.seekto({",
         ] {
             assert!(SOURCE.contains(needle), "{needle}");
         }
@@ -1096,5 +1201,136 @@ mod tests {
         assert!(Command::new("a", Action::Fullscreen(true)).needs_gesture());
         assert_eq!(format_time(3723.4), "1:02:03");
         assert_eq!(format_time(65.0), "1:05");
+    }
+
+    fn spotify(element_duration: f64) -> (PageMedia, Player) {
+        let player = Player {
+            id: "a:1".into(),
+            kind: Kind::Audio,
+            time: 3.4,
+            duration: element_duration,
+            rate: 1.0,
+            volume: 1.0,
+            ..Default::default()
+        };
+        let media = PageMedia {
+            players: vec![player.clone()],
+            session: Some(SessionInfo {
+                title: "Fall der Fälle".into(),
+                pos_duration: 122.0,
+                pos_time: 4.0,
+                pos_rate: 1.0,
+                pos_at: 1000.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        (media, player)
+    }
+
+    #[test]
+    fn the_pages_position_state_gives_the_tracks_length_when_the_element_holds_a_chunk() {
+        // The element is 7 s long (a chunk), the page says the track is 2:02 and at 0:04.
+        let (media, player) = spotify(7.0);
+        let t = media.track_time(&player, 0.0, 1000.0);
+        assert_eq!(t.duration, 122.0);
+        assert!((t.time - 4.0).abs() < 1e-9, "{t:?}");
+        // It moves on from when the page said so, with the rate, while it plays.
+        let t = media.track_time(&player, 0.0, 1001.5);
+        assert!((t.time - 5.5).abs() < 1e-9, "{t:?}");
+        // Paused: the position stays.
+        let paused = Player { paused: true, ..player.clone() };
+        assert!((media.track_time(&paused, 0.0, 1050.0).time - 4.0).abs() < 1e-9);
+        // An element without a length (NaN or endless reported as 0) is no better.
+        let (media, player) = spotify(0.0);
+        assert_eq!(media.track_time(&player, 0.0, 1000.0).duration, 122.0);
+        // A matching element keeps its own numbers (and moves on from its report).
+        let (media, player) = spotify(122.3);
+        let t = media.track_time(&player, 0.5, 1000.0);
+        assert_eq!(t.duration, 122.3);
+        assert!((t.time - 3.9).abs() < 1e-9, "{t:?}");
+        // Without a page position state the element decides.
+        let (mut media, player) = spotify(7.0);
+        media.session = None;
+        assert_eq!(media.track_time(&player, 0.0, 1000.0).duration, 7.0);
+    }
+
+    #[test]
+    fn the_primary_player_is_the_audible_one_and_stable() {
+        let quiet =
+            Player { id: "q".into(), kind: Kind::Audio, muted: true, volume: 1.0, ..Default::default() };
+        let loud = Player { id: "l".into(), kind: Kind::Audio, volume: 1.0, ..Default::default() };
+        let twin = Player { id: "t".into(), ..loud.clone() };
+        let media = PageMedia { players: vec![quiet, loud, twin], ..Default::default() };
+        assert_eq!(media.primary().map(|p| p.id.as_str()), Some("l"), "audible first, then the first");
+    }
+
+    /// A vertical feed (TikTok): the video on screen plays with sound, and spare elements wait
+    /// beside it: preloaded ones off-screen, hidden by the page, or sized to nothing, some
+    /// of them "playing" too, and later in the page than the real one.
+    fn feed() -> PageMedia {
+        let video = |id: &str, y: f32| Player {
+            id: id.into(),
+            x: 420.0,
+            y,
+            w: 360.0,
+            h: 640.0,
+            vw: 576.0,
+            vh: 1024.0,
+            volume: 1.0,
+            time: 5.0,
+            duration: 30.0,
+            rate: 1.0,
+            ..Default::default()
+        };
+        let preloaded = Player { hidden: true, ..video("next", 700.0) };
+        let below = video("below", 740.0);
+        let nothing = Player { w: 0.0, h: 0.0, vw: 0.0, vh: 0.0, ..video("zero", 0.0) };
+        PageMedia {
+            players: vec![video("current", 20.0), preloaded, below, nothing],
+            viewport: [1200.0, 700.0],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_feeds_spare_elements_never_make_the_visible_video_music() {
+        let media = feed();
+        let sites: Vec<String> = Vec::new();
+        let primary = media.primary().expect("a player");
+        assert_eq!(primary.id, "current", "the visible playing video, not a spare one");
+        assert!(!media.is_music(primary, "https://www.tiktok.com/foryou", &sites));
+        // Whatever order the page lists them in, and wherever the spare ones sit.
+        let mut reversed = feed();
+        reversed.players.reverse();
+        let primary = reversed.primary().expect("a player");
+        assert_eq!(primary.id, "current");
+        assert!(!reversed.is_music(primary, "https://www.tiktok.com/foryou", &sites));
+        // Even asked about a spare one: a visible playing video is on the page.
+        let hidden = &media.players[1];
+        assert!(!media.is_music(hidden, "https://www.tiktok.com/foryou", &sites));
+    }
+
+    #[test]
+    fn a_page_with_only_a_hidden_playing_video_is_still_music() {
+        let mut media = feed();
+        media.players.retain(|p| p.id == "next");
+        let player = &media.players[0];
+        assert!(media.is_music(player, "https://example.org/", &[]));
+    }
+
+    #[test]
+    fn the_pip_window_follows_a_feed_that_scrolls_to_the_next_video() {
+        // The feed scrolled: the old element (still "playing") sits above the viewport now, the
+        // next one is on screen.
+        let mut media = feed();
+        media.players[0].y = -700.0;
+        let next = &mut media.players[1];
+        next.hidden = false;
+        next.y = 20.0;
+        let next_id = next.id.clone();
+        assert_eq!(media.successor_of("current").map(|p| p.id.clone()), Some(next_id));
+        // Nothing moves while the playing video stays on screen.
+        assert!(feed().successor_of("current").is_none());
     }
 }

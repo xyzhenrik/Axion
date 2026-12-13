@@ -202,7 +202,7 @@ impl<'u, M> Alert<'u, M> {
             ui.style_mut(n).max_size.width = LengthPercentageAuto::length(width);
             let range = ui.push_text(text);
             let color = ColorRole::Label;
-            let widget = Label { text: range, role, color, emphasized, align: TextAlign::Start };
+            let widget = Label { text: range, role, color, emphasized, align: TextAlign::Start, ink: None };
             drop(Builder::new(ui, n, widget));
         });
     }
@@ -280,8 +280,14 @@ impl<M> Widget<M> for AlertButton<'_> {
         let text = self.text;
         ui.with_parent(node, |ui| {
             let n = ui.add_node(&"label");
-            let widget =
-                Label { text, role: TextRole::Body, color: ink, emphasized: false, align: TextAlign::Center };
+            let widget = Label {
+                text,
+                role: TextRole::Body,
+                color: ink,
+                emphasized: false,
+                align: TextAlign::Center,
+                ink: None,
+            };
             drop(Builder::new(ui, n, widget));
         });
     }

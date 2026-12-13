@@ -17,6 +17,29 @@ use crate::favicons::SiteIcon;
 /// After a seek, reports still carry the old time for a moment.
 const SCRUB_SETTLE: std::time::Duration = std::time::Duration::from_millis(600);
 
+/// About how wide the timeline is (px): a change of time smaller than half a pixel of it is
+/// not drawn.
+const TIMELINE_PX: f64 = 240.0;
+
+/// Moves `now`'s time on to `time` (clamped to the track) when it is playing; whether the card
+/// would look different.
+fn advance(now: &mut NowPlaying, time: f64) -> bool {
+    if !now.playing || now.live {
+        return false;
+    }
+    let time = if now.duration > 0.0 { time.clamp(0.0, now.duration) } else { time.max(0.0) };
+    let changed = whole_seconds(time) != whole_seconds(now.time)
+        || (now.duration > 0.0 && ((time - now.time) / now.duration).abs() * TIMELINE_PX >= 0.5);
+    if changed {
+        now.time = time;
+    }
+    changed
+}
+
+fn whole_seconds(time: f64) -> i64 {
+    time.floor() as i64
+}
+
 /// What the card shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NowPlaying {
@@ -128,6 +151,12 @@ impl NowPlayingCard {
             _ if now.duration > 0.0 => (now.time / now.duration).clamp(0.0, 1.0) as f32,
             _ => 0.0,
         }
+    }
+
+    /// Moves the shown time on (between the page's reports); whether what the card draws
+    /// changes: the clock's second, or the timeline by a pixel's worth.
+    pub fn set_time(&mut self, time: f64) -> bool {
+        self.now.as_mut().is_some_and(|now| advance(now, time))
     }
 
     /// The timeline moved: the second to seek to.
@@ -285,5 +314,30 @@ mod tests {
     fn artwork_must_be_a_web_address() {
         assert_eq!(first_web_url(&["", "blob:x", "https://a/b.jpg", "http://c"]), Some("https://a/b.jpg"));
         assert_eq!(first_web_url(&["data:image/png;base64,AA", ""]), None);
+    }
+
+    #[test]
+    fn the_clock_moves_on_between_reports() {
+        let now = NowPlaying {
+            title: String::new(),
+            subtitle: String::new(),
+            playing: true,
+            time: 4.0,
+            duration: 122.0,
+            live: false,
+            can_prev: false,
+            can_next: false,
+        };
+        let mut now = now;
+        // Less than a pixel of the timeline and the same second: nothing to draw.
+        assert!(!advance(&mut now, 4.1));
+        assert!(advance(&mut now, 5.0), "a new second");
+        // Never past the end.
+        assert!(advance(&mut now, 500.0));
+        assert_eq!(now.time, 122.0);
+        // A paused card stands still.
+        let mut paused = NowPlaying { playing: false, time: 4.0, ..now };
+        assert!(!advance(&mut paused, 10.0));
+        assert_eq!(paused.time, 4.0);
     }
 }

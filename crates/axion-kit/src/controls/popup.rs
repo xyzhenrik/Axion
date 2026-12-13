@@ -193,6 +193,7 @@ impl<M> Widget<M> for Popup<'_> {
                     color: if plain.is_some() { ColorRole::SecondaryLabel } else { ColorRole::Label },
                     emphasized: false,
                     align: if plain.is_some() { TextAlign::End } else { TextAlign::Start },
+                    ink: None,
                 },
             );
             let chevron = ui.add_node(&"chevron");

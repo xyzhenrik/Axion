@@ -265,7 +265,8 @@ impl<M> Widget<M> for Button {
             }
             if let Some(text) = label {
                 let n = ui.add_auto_node("label");
-                let widget = Label { text, role, color: ink, emphasized: help, align: TextAlign::Center };
+                let widget =
+                    Label { text, role, color: ink, emphasized: help, align: TextAlign::Center, ink: None };
                 drop(Builder::new(ui, n, widget));
                 ui.node_mut(n).opacity = dim;
             }

@@ -79,6 +79,7 @@ mod perf_log;
 mod permission_prompt;
 mod permissions;
 mod pip;
+mod pip_ink;
 mod platform;
 mod player;
 mod playlist;

@@ -146,10 +146,21 @@
   // A live stream's position state (`setPositionState({duration: Infinity})`), and the media
   // sources the page attached to elements (`blob:` URL -> MediaSource), for `isLive`.
   var positionLive = false;
+  // What the page last said about the track's length and position (`duration`, `position`,
+  // `playbackRate`, and when it said so): the element's own duration can be a chunk's (MSE/EME
+  // players), the page's own state is the track.
+  var positionState = null;
   if (window.MediaSession && MediaSession.prototype.setPositionState) {
     var setPosition = MediaSession.prototype.setPositionState;
     MediaSession.prototype.setPositionState = function (state) {
       positionLive = !!state && state.duration === Infinity;
+      try {
+        positionState = state && isFinite(state.duration) && state.duration > 0 ? {
+          duration: Number(state.duration), position: Number(state.position) || 0,
+          rate: state.playbackRate === undefined ? 1 : Number(state.playbackRate), at: Date.now()
+        } : null;
+      } catch (e) { positionState = null; }
+      schedule();
       return setPosition.apply(this, arguments);
     };
   }
@@ -1134,17 +1145,19 @@
   function session() {
     var m = navigator.mediaSession && navigator.mediaSession.metadata;
     var prev = !!handlers.previoustrack, next = !!handlers.nexttrack;
+    var pos = positionState ? { pos_duration: positionState.duration, pos_time: positionState.position,
+      pos_rate: positionState.rate, pos_at: positionState.at / 1000 } : {};
     if (childSession) { prev = prev || childSession.prev; next = next || childSession.next; }
     if (!m) {
       if (!childSession && !prev && !next) return null;
       var c = childSession || { title: '', artist: '', album: '', artwork: '' };
-      return { title: c.title, artist: c.artist, album: c.album, artwork: c.artwork, prev: prev, next: next };
+      return Object.assign({ title: c.title, artist: c.artist, album: c.album, artwork: c.artwork, prev: prev, next: next }, pos);
     }
     var art = '';
     if (m.artwork && m.artwork.length) {
       try { art = new URL(m.artwork[m.artwork.length - 1].src, document.baseURI).href; } catch (e) {}
     }
-    return { title: m.title || '', artist: m.artist || '', album: m.album || '', artwork: art, prev: prev, next: next };
+    return Object.assign({ title: m.title || '', artist: m.artist || '', album: m.album || '', artwork: art, prev: prev, next: next }, pos);
   }
 
   // The page's own preview picture (Open Graph / Twitter card), for the Playlist's thumbnail.
@@ -1196,7 +1209,7 @@
     });
     var s = session();
     if (isTop) {
-      var msg = JSON.stringify({ t: 'state', players: list, dpr: window.devicePixelRatio, session: s, image: list.length ? pageImage() : '' });
+      var msg = JSON.stringify({ t: 'state', players: list, viewport: [window.innerWidth, window.innerHeight], dpr: window.devicePixelRatio, session: s, image: list.length ? pageImage() : '' });
       if (msg !== lastSent) { lastSent = msg; log(MARK + msg); }
     } else {
       var key = JSON.stringify([list, s]);
@@ -1333,7 +1346,13 @@
         if (el.paused || el.ended) { holdUntil = 0; ownPlay = true; try { el.play(); } finally { ownPlay = false; } }
         else pauseAll(1);
         break;
-      case 'seek': el.currentTime = Math.max(0, v); break;
+      case 'seek':
+        // The element holds a chunk of the track (the page's position state says the track is
+        // longer): the page's own seek handler knows where to go.
+        if (positionState && !(el.duration >= 0.5 * positionState.duration) && handlers.seekto) {
+          try { handlers.seekto({ action: 'seekto', seekTime: Math.max(0, v) }); break; } catch (e) {}
+        }
+        el.currentTime = Math.max(0, v); break;
       case 'skip': el.currentTime = Math.max(0, el.currentTime + v); break;
       case 'volume':
         v = Math.min(1, Math.max(0, v));

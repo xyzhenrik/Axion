@@ -676,6 +676,7 @@ impl<M> Ui<M> {
                 color: ColorRole::Label,
                 emphasized: false,
                 align: crate::node::TextAlign::Start,
+                ink: None,
             },
         )
     }

@@ -546,6 +546,7 @@ fn label<M>(ui: &mut Ui<M>, key: &'static str, range: (u32, u32), color: ColorRo
         color,
         emphasized: false,
         align: TextAlign::Start,
+        ink: None,
     };
     ui.style_mut(n).flex_shrink = 0.0;
     drop(Builder::new(ui, n, widget));
