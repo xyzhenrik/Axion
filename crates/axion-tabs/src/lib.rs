@@ -148,7 +148,12 @@ impl<W: Copy + PartialEq, K: Copy + PartialEq> Board<W, K> {
     /// [`plan`] over every window's tabs, each transition with its window. A planned tab's
     /// published state is updated (frozen, discarded), so a second call before the window
     /// publishes again does not plan it twice.
-    pub fn plan(&mut self, policy: &Policy, now: Instant, memory_used: Option<u64>) -> Vec<(W, Transition<K>)> {
+    pub fn plan(
+        &mut self,
+        policy: &Policy,
+        now: Instant,
+        memory_used: Option<u64>,
+    ) -> Vec<(W, Transition<K>)> {
         let all: Vec<TabInfo<(W, K)>> = self
             .windows
             .iter()

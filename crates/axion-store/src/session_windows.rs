@@ -86,17 +86,22 @@ impl SessionWindow {
     pub fn to_json(&self) -> Value {
         let tabs: Vec<_> = self.tabs.iter().map(SessionTab::to_json).collect();
         let groups: Vec<_> = self.groups.iter().map(SessionGroup::to_json).collect();
-        let bounds = self.bounds.map(|b| {
-            json!({ "x": b.x, "y": b.y, "width": b.width, "height": b.height, "maximized": b.maximized })
-        });
+        let bounds = self.bounds.map(
+            |b| json!({ "x": b.x, "y": b.y, "width": b.width, "height": b.height, "maximized": b.maximized }),
+        );
         json!({ "active": self.active, "tabs": tabs, "groups": groups, "folded": self.folded, "bounds": bounds })
     }
 
     /// A window read back from [`Self::to_json`]; `None` when the document is not one.
     pub fn from_json(value: &Value) -> Option<Self> {
-        let tabs = value.get("tabs")?.as_array()?.iter().map(SessionTab::from_json).collect::<Option<Vec<_>>>()?;
-        let groups =
-            value.get("groups")?.as_array()?.iter().map(SessionGroup::from_json).collect::<Option<Vec<_>>>()?;
+        let tabs =
+            value.get("tabs")?.as_array()?.iter().map(SessionTab::from_json).collect::<Option<Vec<_>>>()?;
+        let groups = value
+            .get("groups")?
+            .as_array()?
+            .iter()
+            .map(SessionGroup::from_json)
+            .collect::<Option<Vec<_>>>()?;
         let bounds = value.get("bounds").filter(|b| !b.is_null()).and_then(|b| {
             let int = |k: &str| b.get(k).and_then(Value::as_i64).and_then(|v| i32::try_from(v).ok());
             let size = |k: &str| b.get(k).and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok());
@@ -115,7 +120,10 @@ impl SessionWindow {
 
 impl Store {
     /// Replaces the saved other windows (inside the caller's transaction).
-    pub(crate) fn write_session_windows(tx: &rusqlite::Transaction<'_>, windows: &[SessionWindow]) -> Result<()> {
+    pub(crate) fn write_session_windows(
+        tx: &rusqlite::Transaction<'_>,
+        windows: &[SessionWindow],
+    ) -> Result<()> {
         tx.execute("DELETE FROM session_windows", [])?;
         let mut insert = tx.prepare("INSERT INTO session_windows (position, state) VALUES (?1, ?2)")?;
         for (i, window) in windows.iter().enumerate() {
