@@ -233,7 +233,12 @@ impl Profile {
 fn history_records(entries: Vec<axion_store::HistoryEntry>) -> Vec<HistoryRecord> {
     entries
         .into_iter()
-        .map(|e| HistoryRecord { url: e.url, title: e.title, visit_count: e.visit_count, last_visit: e.last_visit })
+        .map(|e| HistoryRecord {
+            url: e.url,
+            title: e.title,
+            visit_count: e.visit_count,
+            last_visit: e.last_visit,
+        })
         .collect()
 }
 
