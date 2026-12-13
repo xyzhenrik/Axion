@@ -336,6 +336,7 @@ pub enum StoreError {
 pub type Result<T> = std::result::Result<T, StoreError>;
 
 mod bookmarks_edit;
+pub mod search;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryEntry {
