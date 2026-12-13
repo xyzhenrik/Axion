@@ -859,9 +859,10 @@ impl Browser {
                     restore,
                 },
             update_check_at,
+            migrated,
         } = startup;
         // The window's copies of (and handles to) the process's state.
-        let mut config = process.config_hub.config();
+        let config = process.config_hub.config();
         let config_seen = process.config_hub.generation();
         let paths = process.config_hub.paths().clone();
         let account_id = process.account_id.clone();
@@ -874,7 +875,7 @@ impl Browser {
         let profile = process.profile.clone();
         let window_profile = process.window_profile.clone();
         let https_state = process.https_state.clone();
-        let mut engine = process.window_engine();
+        let engine = process.window_engine();
         let desktop_theme = DesktopTheme::start();
         let dark = is_dark(&config, &window, desktop_theme.dark());
         let scale = window.scale_factor() as f32;
@@ -889,7 +890,7 @@ impl Browser {
         }
         crate::nwtrace::mark("new.chrome");
         let suggestions = SuggestionList::default();
-        let reading = reading::ReadingUi::build(&profile, &config);
+        let reading = reading::ReadingUi::build(process.translation_models.clone(), &config);
         // The popup's card is a plane of its own on the root, built after the chrome's anchor
         // planes: the kit draws between the anchors and the planes after them, so the card is
         // above the kit's screens (Start page, sidebar, toolbar) and not hidden under them.
@@ -908,18 +909,10 @@ impl Browser {
         favicons.set_contrast(config.appearance.favicon_contrast);
         favicons.set_max_in_memory(config.ui.max_site_icons_in_memory as usize);
         crate::nwtrace::mark("new.favicons");
-        let mut home = HomePage::new(&profile, favicons.dir().map(Into::into));
-        // The single background image of older versions moves into the backgrounds directory.
-        let migrated = home.migrate(&mut config);
+        // (The process moved an old background image into the backgrounds and gave the engine
+        // the internal pages, this start page's service among them.)
+        let home = HomePage::with_service(&profile, process.home_service.clone());
         crate::nwtrace::mark("new.home");
-        engine.set_internal_pages(Some(Arc::new(crate::media_view::Chain(vec![
-            process.internal.borrow().hub.clone(),
-            home.service(),
-            process.media_service.clone(),
-            Arc::new(crate::network::NetworkPages),
-            reading.engine_pages(),
-        ]))));
-        crate::nwtrace::mark("new.internal_pages");
         let mut playlist = crate::playlist::Playlist::new(&profile);
         playlist.rate = f64::from(config.media.default_playback_speed.clamp(0.25, 4.0));
         let playlist_ui = playlist::PlaylistUi::build(device.clone(), queue.clone());

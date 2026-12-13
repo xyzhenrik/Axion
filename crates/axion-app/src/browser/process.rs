@@ -114,6 +114,10 @@ pub(crate) struct Process {
     pub(super) window_profile: Option<PathBuf>,
     /// HTTPS-first: the sites that fell back to HTTP (shared with the request policy).
     pub(super) https_state: crate::interstitial::HttpsState,
+    /// The start page's service (`axion://home`): every window's `HomePage` updates it.
+    pub(super) home_service: Arc<crate::home::HomeService>,
+    /// The translation models on disk (the reader's engine page serves them).
+    pub(super) translation_models: axion_translate::models::ModelStore,
     /// The engine (one Chromium per account); windows reach it through a `WindowEngine`.
     pub(super) engine: Shared<CefEngine>,
     /// Which window owns each view.
@@ -158,6 +162,8 @@ pub(super) struct Startup {
     pub(super) keymap: Keymap,
     pub(super) first_window: FirstWindow,
     pub(super) update_check_at: Option<Instant>,
+    /// The start moved an old background image into the backgrounds (the settings changed).
+    pub(super) migrated: bool,
 }
 
 impl Process {
@@ -562,6 +568,19 @@ impl Process {
             },
         ));
         let internal = crate::internal::State::new(&config);
+        // (Moved here from `Browser::open`: the start page's service, the translation models
+        // and the chain of internal pages, given to the engine once per process.)
+        let migrated = crate::home::HomePage::migrate_legacy(&profile, &mut config);
+        let home_service = crate::home::HomeService::new(Some(profile.join("favicons")));
+        let translation_models = axion_translate::models::ModelStore::new(profile.join("translations"));
+        engine.set_internal_pages(Some(Arc::new(crate::media_view::Chain(vec![
+            internal.hub.clone(),
+            home_service.clone(),
+            media_service.clone(),
+            Arc::new(crate::network::NetworkPages),
+            Arc::new(axion_translate::helper::HelperService::new(translation_models.clone())),
+        ]))));
+        crate::nwtrace::mark("new.internal_pages");
         // (Moved here: the first update check's time.)
         let update_check_at = axion_update::auto_check_due(&config.updates, &axion_update::SystemClock)
             .then(|| Instant::now() + Duration::from_secs(u64::from(config.updates.startup_delay_seconds)));
@@ -583,6 +602,8 @@ impl Process {
         let importer = Importer::new(store_path, Some(profile.join("favicons")));
         let default_browser = default_browser::DefaultBrowser::new();
         let process = Self {
+            home_service,
+            translation_models,
             account_id,
             config_hub: ConfigHub::new(Handle::new(paths), config, watcher),
             launches: Shared::new("launches", single),
@@ -635,6 +656,7 @@ impl Process {
                 restore,
             },
             update_check_at,
+            migrated,
         };
         Ok((process, startup))
     }

@@ -152,8 +152,9 @@ pub(super) struct ReadingUi {
 }
 
 impl ReadingUi {
-    pub fn build(profile: &std::path::Path, config: &Config) -> Self {
-        let store = ModelStore::new(profile.join("translations"));
+    /// A window's reader and translation state over the process's model store (see
+    /// `Process::translation_models`; its engine page is served by the process).
+    pub fn build(store: ModelStore, config: &Config) -> Self {
         Self {
             pages: HashMap::new(),
             local: LocalTranslator::new(),
@@ -174,11 +175,6 @@ impl ReadingUi {
             prewarmed: None,
             open_translate_in_reader: false,
         }
-    }
-
-    /// The service that serves the engine page.
-    pub fn engine_pages(&self) -> Arc<dyn axion_engine::InternalPages> {
-        Arc::new(helper::HelperService::new(self.models.store().clone()))
     }
 }
 
