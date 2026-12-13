@@ -109,6 +109,7 @@ mod passkeys;
 mod permissions;
 mod playlist;
 mod process;
+mod process_work;
 mod reading;
 mod registry;
 mod safe_browsing;
@@ -442,8 +443,6 @@ pub struct Browser {
     sheet_delete_confirm: Option<crate::list_sheet::SheetKind>,
     /// What the GPU session actually uses (Settings › Hardware, diagnostics).
     hardware_status: Shared<crate::hardware::Status>,
-    /// When the first automatic update check runs (a moment after start; none when not due).
-    update_check_at: Option<Instant>,
     /// The running update's progress lines are refreshed on this schedule (and the bar moves).
     update_progress_at: Instant,
     update_progress_tick: u32,
@@ -858,8 +857,6 @@ impl Browser {
                     saved_window,
                     restore,
                 },
-            update_check_at,
-            migrated,
         } = startup;
         // The window's copies of (and handles to) the process's state.
         let config = process.config_hub.config();
@@ -1005,7 +1002,6 @@ impl Browser {
             gpu_confirm: false,
             sheet_delete_confirm: None,
             hardware_status: process.hardware_status.clone(),
-            update_check_at,
             update_progress_at: Instant::now(),
             update_progress_tick: 0,
             filter_status: axion_shields::UpdateStatus::Idle,
@@ -1086,7 +1082,7 @@ impl Browser {
             list_keep_scroll: false,
             history_clear: None,
             menu_target: None,
-            config_dirty_since: migrated.then(Instant::now),
+            config_dirty_since: None,
             config_seen,
             panel_urls: Vec::new(),
             panel: None,
@@ -1237,6 +1233,8 @@ impl Browser {
             }),
         };
         crate::nwtrace::mark("new.struct_built");
+        // The first window runs the process's work (see `process_work.rs`).
+        process.claim_driver(browser.window_id());
         browser.show_account();
         browser.start_permissions();
         browser.start_site_prefs();
@@ -1276,6 +1274,7 @@ impl Browser {
         // their tabs (and the others) come back only for "reopen the last session", and also
         // when addresses were given (they open on top, as in other browsers).
         let restored = browser.window_profile.is_none()
+            && browser.drives_process()
             && browser.restore_session(plan == crate::settings::StartupPlan::Restore);
         if urls.is_empty() && restored {
             tracing::info!(groups = browser.tabs.groups().len(), "the account's tab groups are back");
@@ -4676,7 +4675,8 @@ impl Browser {
     /// front, un-minimized (not in test runs). While the window is quitting the requests stay
     /// queued: `take_inbox` hands them to `main`, which starts Axion again for them.
     fn open_forwarded_launches(&mut self) {
-        if self.wants_exit() {
+        // (Process work: one window takes the launches.)
+        if self.wants_exit() || !self.drives_process() {
             return;
         }
         self.flush_link_window();
@@ -5301,13 +5301,12 @@ impl Browser {
         self.passkeys_tick();
         self.reload_config_if_changed();
         self.track_window_state(false);
-        self.apply_lifecycle();
+        if self.drives_process() {
+            self.apply_lifecycle();
+        }
         // An unlock lasts for the session; only Lock locks again.
         self.sync_account_lock();
-        self.session_tick();
-        self.save_session_if_due(false);
-        self.handle_mpris();
-        self.handle_download_notice();
+        self.process_work();
     }
 
     fn settings_outcome(&mut self, outcome: Outcome) {
@@ -5896,8 +5895,8 @@ impl Browser {
 
     /// Runs the startup check when it is due, and takes what the update threads reported.
     fn poll_updates(&mut self) {
-        if self.update_check_at.is_some_and(|at| Instant::now() >= at) {
-            self.update_check_at = None;
+        if self.process.update_check_at.get().is_some_and(|at| Instant::now() >= at) {
+            self.process.update_check_at.set(None);
             self.updater.borrow_mut().check(&self.config, false);
             self.refresh_about();
         }
@@ -6211,8 +6210,9 @@ impl Browser {
 
     fn reload_config_if_changed(&mut self) {
         self.save_config_if_due();
-        // (Process work: the hub reads a hand-edited config.toml or an old keymap.toml.)
-        self.process.config_hub.poll(self.config_dirty_since.is_some());
+        // (Process work: the hub writes its own changes, reads a hand-edited config.toml or an
+        // old keymap.toml.)
+        self.process_config_work(CONFIG_SAVE_DELAY);
         self.apply_config_changes();
     }
 
@@ -9492,6 +9492,8 @@ impl Browser {
                 tracing::error!("saving settings failed: {e}");
             }
         }
+        // The process's own unsaved changes (a migration in the first moments).
+        self.process.config_hub.save_if_due(Duration::ZERO);
         self.shields.save(self.store.as_ref());
         self.flush_start_note();
         let saved = started.elapsed();

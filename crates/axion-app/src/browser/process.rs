@@ -43,6 +43,7 @@
 //! frame rate is the window's monitor refresh (`page_frame_rate`). Later windows make their own
 //! window and surface on the process's device.
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -58,7 +59,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
 use super::config_hub::ConfigHub;
-use super::shared::{Handle, Shared, StoreHandle, ViewOwners};
+use super::shared::{Handle, Shared, StoreHandle, ViewOwners, WindowId};
 use super::window_engine::WindowEngine;
 use super::{
     DEFAULT_WINDOW_SIZE, Forwarded, Options, bridge_secret, default_browser, focus_allowed, frame,
@@ -97,6 +98,11 @@ pub(super) struct FirstWindow {
 /// holds handles to it (`Browser::process` and the fields of the same names). See the module
 /// docs for the classification.
 pub(crate) struct Process {
+    /// The window that runs the process's work (see `process_work.rs`).
+    pub(super) driver: Cell<Option<WindowId>>,
+    /// When the first automatic update check runs (a moment after the start; none when not
+    /// due); taken by the window that runs it.
+    pub(super) update_check_at: Cell<Option<Instant>>,
     /// The account this process shows (switching accounts relaunches).
     pub(super) account_id: String,
     /// The settings: the process is their single writer; each window applies its copy's
@@ -161,9 +167,6 @@ pub(super) struct Startup {
     /// The shortcuts of the settings as loaded (a later window loads its own).
     pub(super) keymap: Keymap,
     pub(super) first_window: FirstWindow,
-    pub(super) update_check_at: Option<Instant>,
-    /// The start moved an old background image into the backgrounds (the settings changed).
-    pub(super) migrated: bool,
 }
 
 impl Process {
@@ -602,6 +605,8 @@ impl Process {
         let importer = Importer::new(store_path, Some(profile.join("favicons")));
         let default_browser = default_browser::DefaultBrowser::new();
         let process = Self {
+            driver: Cell::new(None),
+            update_check_at: Cell::new(update_check_at),
             home_service,
             translation_models,
             account_id,
@@ -655,9 +660,11 @@ impl Process {
                 saved_window,
                 restore,
             },
-            update_check_at,
-            migrated,
         };
+        if migrated {
+            // (Written a moment later by the process's work, as the first window did it.)
+            process.config_hub.mark_dirty();
+        }
         Ok((process, startup))
     }
 

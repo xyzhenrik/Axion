@@ -14,7 +14,8 @@
 //!   in one window therefore reaches the others at their next frame; the window that made it
 //!   has applied it already.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
 
 use axion_config::{Config, ConfigError, ConfigPaths, ConfigWatcher};
 
@@ -47,6 +48,9 @@ pub(crate) struct ConfigHub {
     paths: Handle<ConfigPaths>,
     watcher: Option<ConfigWatcher>,
     state: RefCell<State>,
+    /// The process changed the settings itself (a migration at the start) and has not written
+    /// them yet, since this time.
+    dirty_since: Cell<Option<Instant>>,
 }
 
 impl ConfigHub {
@@ -61,7 +65,31 @@ impl ConfigHub {
                 full_generation: 0,
                 last_saved: None,
             }),
+            dirty_since: Cell::new(None),
         }
+    }
+
+    /// The process changed its settings itself: they are written a moment later
+    /// ([`ConfigHub::save_if_due`]).
+    pub(crate) fn mark_dirty(&self) {
+        if self.dirty_since.get().is_none() {
+            self.dirty_since.set(Some(Instant::now()));
+        }
+    }
+
+    /// Writes the process's own unsaved changes once they are `delay` old (`ZERO`: now, if any).
+    pub(crate) fn save_if_due(&self, delay: Duration) {
+        if self.dirty_since.get().is_some_and(|t| t.elapsed() >= delay) {
+            self.dirty_since.set(None);
+            if let Err(e) = self.save(true) {
+                tracing::error!("saving settings failed: {e}");
+            }
+        }
+    }
+
+    /// Whether the process has unsaved changes of its own.
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.dirty_since.get().is_some()
     }
 
     pub(crate) fn paths(&self) -> &Handle<ConfigPaths> {
@@ -91,6 +119,8 @@ impl ConfigHub {
     /// Writes the process's settings to `config.toml` now; `remember`: the watcher is told to
     /// ignore this write (not needed once quitting).
     pub(crate) fn save(&self, remember: bool) -> Result<(), ConfigError> {
+        // (Everything the process holds is written: nothing of its own is pending after this.)
+        self.dirty_since.set(None);
         let mut state = self.state.borrow_mut();
         axion_config::save_config(&self.paths, &state.config)?;
         if remember {
@@ -111,7 +141,7 @@ impl ConfigHub {
         let own_write = changed.config
             && state.last_saved.is_some()
             && std::fs::read_to_string(&self.paths.config).ok() == state.last_saved;
-        if changed.config && !own_write && !pending_edits {
+        if changed.config && !own_write && !pending_edits && !self.is_dirty() {
             match axion_config::load_config(&self.paths) {
                 Ok(config) => {
                     tracing::info!("settings reloaded");
@@ -169,6 +199,18 @@ mod tests {
         assert_eq!(seen.general.homepage, "https://example.org/");
         assert_eq!(change, Change::Edited);
         assert!(hub.changes_since(generation).is_none());
+    }
+
+    #[test]
+    fn the_process_writes_its_own_changes_when_due() {
+        let (_dir, hub) = hub();
+        hub.mark_dirty();
+        assert!(hub.is_dirty());
+        hub.save_if_due(Duration::from_secs(3600));
+        assert!(hub.is_dirty(), "not due yet");
+        hub.save_if_due(Duration::ZERO);
+        assert!(!hub.is_dirty());
+        assert!(hub.paths().config.exists());
     }
 
     #[test]
