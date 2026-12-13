@@ -177,7 +177,7 @@ mod tests {
                 position: 3,
                 icon: "star".into(),
             }],
-            folded: n % 2 == 0,
+            folded: n.is_multiple_of(2),
             bounds: (n != 2).then_some(WindowBounds {
                 x: Some(10 * n as i32),
                 y: None,

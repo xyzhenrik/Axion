@@ -57,6 +57,10 @@ impl WindowRequest {
     }
 }
 
+/// A new window's size (logical px; `None`: the default), outer position (physical px; `None`:
+/// the display server places it) and whether it opens maximized.
+type NewWindowPlace = (Option<(f64, f64)>, Option<(i32, i32)>, bool);
+
 /// A tab on its way from one window to another, with what the source window kept about its
 /// view (moved by [`Browser::move_view_state`]).
 pub(crate) struct MovedTab {
@@ -271,10 +275,11 @@ impl Browser {
         // A moved tab's window draws its first frame now, where the display server does not
         // pace windows (X11): waiting for the loop's next round would add a refresh of the
         // source's present. (Wayland windows draw on their first frame callback.)
-        if adopt.is_some() && !browser.server_paced {
-            if let Err(e) = browser.redraw() {
-                tracing::warn!("drawing the new window's first frame failed: {e:#}");
-            }
+        if adopt.is_some()
+            && !browser.server_paced
+            && let Err(e) = browser.redraw()
+        {
+            tracing::warn!("drawing the new window's first frame failed: {e:#}");
         }
         browser.request_redraw();
         source.request_redraw();
@@ -306,7 +311,7 @@ impl Browser {
         &self,
         event_loop: &ActiveEventLoop,
         session: &axion_store::SessionWindow,
-    ) -> (Option<(f64, f64)>, Option<(i32, i32)>, bool) {
+    ) -> NewWindowPlace {
         let cascade = || {
             let size = self.new_window_size();
             (size, self.offset_place().map(|p| self.clamp_to_monitor(p, size)))
