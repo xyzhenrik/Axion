@@ -53,6 +53,8 @@ const MAX_SYNC_LINE: u64 = 64 * 1024 * 1024;
 /// A connection that says nothing for this long is dropped, so one stuck client never blocks
 /// the listener; a client waits this long for the running window's answer.
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long quitting waits for the listener to catch up with launches that just arrived.
+const BARRIER_TIMEOUT: Duration = Duration::from_millis(60);
 /// Most URLs one launch may hand over.
 const MAX_URLS: usize = 256;
 /// Longest line accepted (bytes).
@@ -359,9 +361,19 @@ impl Inbox {
     /// launches that arrived while the window was closing. Call after the browser has shut down,
     /// so a launch in that time still found the socket and was answered.
     pub fn close_and_drain(self) -> Vec<String> {
+        // The listener serves connections in order: once it has answered an empty request of
+        // ours, every connection accepted before has been queued. Bounded, a stuck peer must
+        // not hold the quit up.
+        let barrier = Request { urls: Vec::new(), focus: false, token: None, new_window: false };
+        if let Ok(mut stream) = UnixStream::connect(&self.path) {
+            let _ = stream.set_read_timeout(Some(BARRIER_TIMEOUT));
+            let _ = stream.set_write_timeout(Some(BARRIER_TIMEOUT));
+            if stream.write_all(encode(&barrier).as_bytes()).is_ok() {
+                let mut answer = String::new();
+                let _ = BufReader::new(stream).read_line(&mut answer);
+            }
+        }
         let _ = std::fs::remove_file(&self.path);
-        // A connection accepted just before the socket went is still being read.
-        std::thread::sleep(Duration::from_millis(60));
         self.drain()
             .into_iter()
             .flat_map(|r| r.urls)

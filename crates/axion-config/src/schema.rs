@@ -1755,8 +1755,10 @@ pub struct WindowBehavior {
     /// A remembered position is used only while at least this much of the window (logical px
     /// each way) is still on a connected monitor; else the window opens on the default monitor.
     pub min_visible_px: u32,
-    /// Quitting waits this long (milliseconds) for Chromium to shut down; then the process
-    /// ends at once (everything of ours is saved before that). 0 never forces the exit.
+    /// Quitting waits this long (milliseconds, counted from the close request) for Chromium to
+    /// shut down; then the process ends at once (everything of ours is saved before that, and
+    /// the cookies are already on their way to disk). 0 never forces the exit. With "clear
+    /// cookies on quit" the wait is at least 3 s, so the clearing finishes.
     pub shutdown_timeout_ms: u32,
     /// How long (milliseconds) quitting waits for the pages to close before it stops
     /// waiting for them.
@@ -1820,8 +1822,8 @@ impl Default for WindowBehavior {
             restore_pip_size: true,
             save_delay_ms: 800,
             min_visible_px: 120,
-            shutdown_timeout_ms: 6000,
-            close_pages_timeout_ms: 2500,
+            shutdown_timeout_ms: 330,
+            close_pages_timeout_ms: 200,
             decorations: WindowDecorations::Custom,
             controls_side: ControlsSide::Left,
             resize_border_px: 6.0,
