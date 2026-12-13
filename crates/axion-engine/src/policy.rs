@@ -33,6 +33,16 @@ pub enum RequestVerdict {
     Block,
     /// Load this URL instead.
     Redirect(String),
+    /// Do not load it: answer the request with this (a `$redirect=` rule's stand-in for an ad
+    /// script or video, so the page waiting for it carries on).
+    Substitute(Substitute),
+}
+
+/// The body of an answer the browser makes up itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Substitute {
+    pub mime: String,
+    pub body: std::sync::Arc<[u8]>,
 }
 
 /// A top-level navigation.
@@ -60,8 +70,10 @@ pub trait RequestPolicy: Send + Sync {
     /// Whether a frame of origin `initiator` may navigate the whole tab from `page_url` to
     /// `url` (any thread). Iframes of other sites redirecting the tab is the classic ad trick.
     fn allow_navigation_initiator(&self, page_url: &str, initiator: &str, url: &str) -> bool;
-    /// JavaScript to run in each document of `url` as it starts loading (main thread).
-    fn page_script(&self, url: &str) -> Option<String>;
+    /// JavaScript to run in each document of `url` as it starts loading (main thread). `url`
+    /// is the frame's own address (a frame without one, like `about:blank`, passes the address
+    /// it inherits); `page_url` is the tab's top-level page.
+    fn page_script(&self, url: &str, page_url: &str) -> Option<String>;
     /// Whether a page may open a window at `url` (main thread). `opener_frame` is the URL of
     /// the frame that asked when it is not the page itself. The engine asks before it creates
     /// a real popup (one that keeps `window.opener`); a refused one is reported as

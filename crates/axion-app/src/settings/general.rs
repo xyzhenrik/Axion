@@ -64,6 +64,7 @@ pub fn pane() -> Pane {
                     ),
                 ],
             ),
+            super::exchange::section_rows(),
             section(
                 "downloads",
                 tr_mark("Downloads"),

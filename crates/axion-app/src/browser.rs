@@ -65,6 +65,7 @@ use crate::print_dialog::PrintDialog;
 use crate::private::{PrivateLock, TabDrop};
 use crate::resize_bench::{self, FrameTimes, Recorder, ResizeBench, ResizeCounters};
 use crate::screenshot::{Phase as ShotPhase, ShotTool};
+use crate::search_panel::SearchPanel;
 use crate::settings::{AccountEntry, AccountInfo, Category, Outcome, PaneId, SettingsPanel};
 use crate::shields::ShieldsState;
 use crate::suggestions::SuggestionList;
@@ -85,6 +86,7 @@ mod capture;
 mod circuit;
 mod clear;
 mod context;
+mod data_sync;
 mod default_browser;
 mod dialogs;
 mod ext_popup;
@@ -93,6 +95,7 @@ mod frame;
 mod handoff;
 mod import;
 mod internal_pages;
+mod merge;
 mod network;
 mod network_popup;
 mod network_requests;
@@ -104,6 +107,7 @@ mod playlist;
 mod reading;
 mod registry;
 pub(crate) mod screens;
+mod search;
 mod sheets;
 mod site_settings;
 mod start;
@@ -424,6 +428,12 @@ pub struct Browser {
     panel_query: String,
     find: FindBar,
     palette: CommandPalette,
+    /// Search Everything (Ctrl+K).
+    search_panel: SearchPanel,
+    /// The newest lookup the panel asked for.
+    panel_generation: u64,
+    /// What the suggestion worker was told of the open tabs, Settings and commands.
+    search_sent: search::SearchSent,
     /// Files dragged over the window from the desktop.
     file_drop: FileDrop,
     /// Starts drags of a tab's link into other apps (see `platform::dragout`); `None` before it
@@ -529,6 +539,10 @@ pub struct Browser {
     downloads: Downloads,
     /// Importing from other browsers into this account's store.
     importer: Importer,
+    /// Exporting and importing bookmarks and history as files.
+    exchanger: crate::exchange::Exchanger,
+    /// Optional encrypted sync through a folder.
+    sync: crate::sync::SyncRunner,
     /// History and bookmarks; `None` if the database couldn't be opened (browsing still works).
     store: Option<axion_store::Store>,
     /// Sites' remembered page zoom (see `zoom`).
@@ -613,6 +627,16 @@ pub struct Browser {
     hold: Option<handoff::Hold>,
     /// The source side of tearing the dragged tab off into a window of its own.
     tear: Option<handoff::TearOut>,
+    /// This window's entry in the account's window registry (see `crate::window_registry`).
+    window_registry: Option<merge::Registry>,
+    /// A tab of this window is dragged over (or let go over) another window's tab strip.
+    merge_run: Option<merge::MergeRun>,
+    /// A tab hovers over this window's strip: the gap and pill it shows.
+    incoming: Option<crate::window_registry::Incoming>,
+    /// When this window was last focused (ms since the epoch): its place in the stacking order.
+    focused_at_ms: u64,
+    /// Test aid (`AXION_MERGE_AID`): when the next stage runs.
+    merge_aid_at: Option<(Instant, u8)>,
     /// A window made for a tab stays unseen (nothing is presented) until the tab shows its page.
     reveal_pending: Option<handoff::PendingReveal>,
     /// Test aid (`AXION_ADOPT_CAPTURE`): the screenshot of a window made for a tab is taken this
@@ -1142,6 +1166,10 @@ impl Browser {
 
         let avatars = Avatars::new(device.clone(), queue.clone());
         let kit = Self::new_kit_host(&device, &queue, &config, dark);
+        let window_registry = (config.tabs.drop_on_other_windows && single.is_some()).then(|| {
+            merge::Registry::new(&profile, Duration::from_millis(u64::from(config.tabs.window_geometry_ms)))
+        });
+        let merge_aid_at = merge::aid_from_env(window_profile.is_some());
         let window_sync = window_sync::WindowSync::new(
             window_profile.is_some(),
             options.private_window,
@@ -1215,6 +1243,9 @@ impl Browser {
             panel_query: String::new(),
             find,
             palette,
+            search_panel: SearchPanel::default(),
+            panel_generation: 0,
+            search_sent: search::SearchSent::default(),
             file_drop: FileDrop::default(),
             drag_out: None,
             drag_out_tries: 0,
@@ -1280,6 +1311,8 @@ impl Browser {
             store,
             favicons,
             downloads,
+            exchanger: crate::exchange::Exchanger::new(store_path.clone(), Some(profile.join("favicons"))),
+            sync: crate::sync::SyncRunner::new(&profile, store_path.clone()),
             importer: Importer::new(store_path, Some(profile.join("favicons"))),
             last_frame: Instant::now(),
             window_tint: None,
@@ -1338,6 +1371,11 @@ impl Browser {
                 .filter(|_| options.hold_adopt)
                 .map(|path| handoff::Hold::new(path, options.follow_grab.map(|(x, y)| Vec2::new(x, y)))),
             tear: None,
+            window_registry,
+            merge_run: None,
+            incoming: None,
+            focused_at_ms: merge::epoch_ms(),
+            merge_aid_at,
             reveal_pending: None,
             capture_at_reveal: options.adopt.as_ref().and(options.capture.as_ref()).map(|_| {
                 Duration::from_millis(
@@ -1507,6 +1545,7 @@ impl Browser {
     /// Re-applies the responsive layout and resizes pages when the window or chrome changed.
     fn update_layout(&mut self) {
         self.resize_counters.layouts += 1;
+        self.mark_registry_dirty();
         let size = self.logical_size();
         self.toolbar_ui.extensions = self.config.extensions.enabled;
         self.ui.set_viewport(size, self.scale());
@@ -1981,6 +2020,13 @@ impl Browser {
             Action::Quit => self.quit_at = Some(Instant::now()),
             Action::CloseWindow | Action::MinimizeWindow | Action::ToggleMaximize => {
                 self.window_action(action)
+            }
+            Action::SearchEverything => {
+                if self.search_panel.is_open() {
+                    self.close_search_panel();
+                } else {
+                    self.open_search_panel();
+                }
             }
             Action::CommandPalette => {
                 if self.palette.is_open() {
@@ -4355,6 +4401,8 @@ impl Browser {
         self.poll_handoff();
         self.poll_default_browser();
         self.pump_window_sync();
+        self.pump_window_registry();
+        self.merge_aid();
         self.pump_engine();
         self.poll_capture();
         let page_frames = self.engine.counters().page_frames;
@@ -4534,6 +4582,7 @@ impl Browser {
     /// The instance socket, for `main` to close once everything has shut down (see
     /// `instance::Inbox::close_and_drain`).
     pub fn take_inbox(&mut self) -> Option<crate::instance::Inbox> {
+        self.withdraw_window();
         self.launches.take()
     }
 
@@ -4983,6 +5032,8 @@ impl Browser {
         self.apply_permission_defaults();
         self.apply_preferences();
         self.import_pump();
+        self.exchange_pump();
+        self.sync_pump();
         self.playlist_housekeeping();
         self.playlist_job_events();
         self.update_home();
@@ -5178,6 +5229,8 @@ impl Browser {
                 self.import_page_opened();
             }
             Outcome::Import(request) => self.import_request(request),
+            Outcome::Exchange(request) => self.exchange_request(request),
+            Outcome::Sync(request) => self.sync_request(request),
             Outcome::Network(request) => self.network_request(request),
             Outcome::Prefs(request) => self.prefs_request(request),
             Outcome::ChooseDownloadFolder => self.downloads.choose_folder(),
@@ -5289,6 +5342,7 @@ impl Browser {
             || self.suggestions.is_visible()
             || self.find.is_open()
             || self.palette.is_open()
+            || self.search_panel.is_open()
             || self.overview.is_open()
             || self.any_list_sheet_open()
             || self.add_account.is_open()
@@ -6397,7 +6451,10 @@ impl Browser {
                 self.sync_frame_rate();
             }
             // Maybe onto another monitor, with another refresh rate.
-            WindowEvent::Moved(_) => self.sync_frame_rate(),
+            WindowEvent::Moved(_) => {
+                self.mark_registry_dirty();
+                self.sync_frame_rate();
+            }
             WindowEvent::ThemeChanged(_) => {
                 if self.config.appearance.theme == ThemeMode::Auto {
                     self.apply_theme();
@@ -6497,6 +6554,10 @@ impl Browser {
             }
             WindowEvent::Focused(focused) => {
                 self.frame_focus(focused);
+                if focused {
+                    self.focused_at_ms = merge::epoch_ms();
+                }
+                self.mark_registry_dirty();
                 if !focused {
                     // The button-up may go to another window: nothing stays held.
                     self.release_pointer_holds();
@@ -7469,6 +7530,17 @@ impl Browser {
                 // (with "palette:TEXT": TEXT typed into it).
                 "zoom-step" => self.run(Action::ZoomIn),
                 "palette" => self.open_palette(),
+                // Capture aids for Search Everything: the panel, and with "search-palette:TEXT" TEXT typed into it.
+                "search-palette" => self.open_search_panel(),
+                typed if typed.starts_with("search-palette:") => {
+                    self.open_search_panel();
+                    self.search_panel_text(&typed["search-palette:".len()..]);
+                }
+                // Capture aid: "suggest:QUERY" types QUERY into the address field (its suggestions show).
+                typed if typed.starts_with("suggest:") => {
+                    self.edit_address();
+                    self.set_address_text(&typed["suggest:".len()..]);
+                }
                 typed if typed.starts_with("palette:") => {
                     self.open_palette();
                     let (_, events) = self.ui.handle(UiInput::Text(typed["palette:".len()..].to_owned()));
@@ -7491,6 +7563,9 @@ impl Browser {
                 "downloads" | "downloads-panel" => self.show_all_downloads(),
                 "history-panel" => self.show_panel(Panel::History),
                 "seed-lists" if std::env::var_os("AXION_PROFILE_DIR").is_some() => self.seed_lists_for_test(),
+                "seed-search" if std::env::var_os("AXION_PROFILE_DIR").is_some() => {
+                    self.seed_search_for_test()
+                }
                 // Test aids for the list sheets: "seed-history:N" adds N history rows over 90 days
                 // (needs AXION_PROFILE_DIR), "sheet-scroll:PX" scrolls the open sheet, "sheet-stats"
                 // logs its widget count and the time a layout and a rebuild take.
@@ -8157,6 +8232,11 @@ impl Browser {
                 // Capture aid: Settings › Site Settings on one site's details ("site-settings:example.com").
                 site if site.starts_with("site-settings:") => {
                     self.open_site_settings(&format!("https://{}/", &site["site-settings:".len()..]))
+                }
+                // Capture aids for export/import files and sync ("exchange:…", "sync:…", see
+                // `data_sync_capture`).
+                data if data.starts_with("exchange:") || data.starts_with("sync:") => {
+                    self.data_sync_capture(data)
                 }
                 // Capture aids for the import group: "import:source:N" (toggle a browser),
                 // "import:bookmarks" / "import:history" (toggle), "import:run", "import:file:PATH".

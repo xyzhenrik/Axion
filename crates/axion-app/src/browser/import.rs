@@ -137,7 +137,7 @@ impl Browser {
 
     /// New bookmarks and history are in the store: the lists, the bookmarks bar and the start
     /// page's top sites show them.
-    fn import_refresh_views(&mut self) {
+    pub(super) fn import_refresh_views(&mut self) {
         // Icons were written to the cache folder behind the icon cache's back.
         self.favicons.rescan_disk();
         self.bookmarks_changed = true;

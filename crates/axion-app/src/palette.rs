@@ -26,7 +26,7 @@ pub struct Command {
 /// the palette itself are left out.
 pub fn commands(keymap: &Keymap) -> Vec<Command> {
     Action::all()
-        .filter(|a| !a.is_media() && *a != Action::CommandPalette)
+        .filter(|a| !a.is_media() && !matches!(a, Action::CommandPalette | Action::SearchEverything))
         .map(|action| Command {
             action,
             name: crate::settings::shortcut_name(action).to_owned(),
@@ -212,9 +212,12 @@ mod tests {
         let find = |name: &str| all.iter().find(|c| c.name == name).unwrap_or_else(|| panic!("{name}"));
         assert_eq!(find("Zoom in").action, Action::ZoomIn);
         assert_eq!(find("Reload").shortcut.as_ref().map(ToString::to_string).as_deref(), Some("Ctrl+R"));
-        assert!(all.iter().all(|c| !c.action.is_media() && c.action != Action::CommandPalette));
+        assert!(all.iter().all(|c| !c.action.is_media()
+            && !matches!(c.action, Action::CommandPalette | Action::SearchEverything)));
         // Every other keymap action is in there.
-        let expected = Action::all().filter(|a| !a.is_media() && *a != Action::CommandPalette).count();
+        let expected = Action::all()
+            .filter(|a| !a.is_media() && !matches!(a, Action::CommandPalette | Action::SearchEverything))
+            .count();
         assert_eq!(all.len(), expected);
         assert!(all.iter().all(|c| !c.name.is_empty() && !c.group.is_empty()));
     }

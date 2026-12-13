@@ -5,12 +5,16 @@
 //! - `lists/<hash>.txt` - the raw text of each list, kept so a failed download can fall back
 //! - `engine.dat` - the serialized engine
 //! - `popups.dat` - the serialized popup engine (see [`popup_rules`])
+//! - `resources-extra.json` - the downloaded extra redirect resources and scriptlets (see
+//!   [`crate::resources`]); the embedded set is always there
 //! - `engine.stamp` - `<unix time of the update>\n<hash of the list URLs>`
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use adblock::lists::{FilterSet, ParseOptions};
+
+use crate::resources::{self, ResourceInfo};
 
 /// Lists bigger than this are refused (EasyList is ~1.5 MB).
 const MAX_LIST_BYTES: u64 = 32 * 1024 * 1024;
@@ -81,7 +85,13 @@ impl ListCache {
                 }
             }
         };
-        Some(Engines { network: load("engine.dat")?, popups: load("popups.dat")? })
+        let mut engines = Engines {
+            network: load("engine.dat")?,
+            popups: load("popups.dat")?,
+            resources: ResourceInfo::default(),
+        };
+        engines.use_resources(Some(&self.dir));
+        Some(engines)
     }
 
     /// Whether these lists should be downloaded again.
@@ -99,7 +109,7 @@ impl ListCache {
     ///
     /// Besides the engines it returns the lists whose download failed (a cached copy may still
     /// have stood in for them).
-    pub fn update(&self, lists: &[String]) -> Result<(Engines, Vec<String>), ListError> {
+    pub fn update(&self, lists: &[String], resources_url: &str) -> Result<(Engines, Vec<String>), ListError> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(DOWNLOAD_TIMEOUT))
             .user_agent(concat!("Axion/", env!("CARGO_PKG_VERSION")))
@@ -132,10 +142,13 @@ impl ListCache {
         if loaded == 0 {
             return Err(ListError::NothingLoaded { failed });
         }
-        let engines = Engines {
+        resources::update_extra(&agent, resources_url, &self.dir);
+        let mut engines = Engines {
             network: adblock::Engine::new_with_filter_set(set),
             popups: adblock::Engine::new_with_filter_set(popups),
+            resources: ResourceInfo::default(),
         };
+        engines.use_resources(Some(&self.dir));
         write_atomic(&self.dir.join("engine.dat"), &engines.network.serialize())?;
         write_atomic(&self.dir.join("popups.dat"), &engines.popups.serialize())?;
         write_atomic(
@@ -169,18 +182,36 @@ pub(crate) struct Engines {
     /// The lists' `$popup` rules, as `$document` rules: adblock-rust has no popup type, and
     /// the same ad sites are where unwanted redirects go.
     pub popups: adblock::Engine,
+    /// The redirect resources and scriptlets the network engine has.
+    pub resources: ResourceInfo,
 }
 
 impl Engines {
     pub fn empty() -> Self {
-        Self { network: adblock::Engine::default(), popups: adblock::Engine::default() }
+        Self {
+            network: adblock::Engine::default(),
+            popups: adblock::Engine::default(),
+            resources: ResourceInfo::default(),
+        }
     }
 
+    /// For tests: these rules and the embedded resources.
     pub fn from_rules(rules: &str) -> Self {
-        Self {
+        let mut engines = Self {
             network: adblock::Engine::new_with_list_text(rules),
             popups: adblock::Engine::new_with_list_text(popup_rules(rules)),
-        }
+            resources: ResourceInfo::default(),
+        };
+        engines.use_resources(None);
+        engines
+    }
+
+    /// Gives the network engine its redirect resources and scriptlets (the engine's own
+    /// serialization does not carry them).
+    pub fn use_resources(&mut self, cache_dir: Option<&Path>) {
+        let set = resources::load(cache_dir);
+        self.network.use_resources(set.resources);
+        self.resources = set.info;
     }
 }
 
@@ -225,5 +256,17 @@ mod tests {
     fn extracts_popup_rules() {
         let list = "! comment\n||ads.com^\n||pop.biz^$popup,third-party\n@@||ok.biz^$popup\nsite##.x\n";
         assert_eq!(popup_rules(list), "||pop.biz^$document,third-party\n@@||ok.biz^$document\n");
+    }
+
+    /// `cargo test -p axion-shields --release -- --ignored resources_cost --nocapture`
+    #[test]
+    #[ignore = "a measurement"]
+    fn resources_cost() {
+        let mut engine = adblock::Engine::default();
+        let start = std::time::Instant::now();
+        let set = resources::load(None);
+        let parsed = start.elapsed();
+        engine.use_resources(set.resources);
+        println!("parse {parsed:?}, parse + use_resources {:?}", start.elapsed());
     }
 }

@@ -34,8 +34,9 @@ pub enum Phase {
     Torn,
     /// Off the strip, the window is shown and follows the pointer ([`Platform::Follow`]).
     Following,
-    /// Over another window's strip: letting go re-attaches the tab there (the machine is
-    /// ready for it; the browser does not know where other windows' strips are yet).
+    /// Over another window's strip: letting go re-attaches the tab there. Unused: once torn
+    /// off, the tab is the torn window's own, and that window offers it to the window under
+    /// the pointer (`crate::window_registry`, `browser/merge.rs`).
     #[allow(dead_code)]
     Merging,
     /// The button went up; the window stays where it is.

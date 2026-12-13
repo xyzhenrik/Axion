@@ -95,6 +95,9 @@ pub enum Action {
     ContextMenu,
     /// The command palette: fuzzy search over every other action.
     CommandPalette,
+    /// Search Everything: the panel that finds tabs, bookmarks, history, downloads, Settings and
+    /// commands (Safari's unified search).
+    SearchEverything,
     ToggleFullscreen,
     /// Chromium's developer tools for the page (toggles).
     DevTools,
@@ -209,6 +212,7 @@ const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::OpenSettings, "open_settings"),
     (Action::ContextMenu, "context_menu"),
     (Action::CommandPalette, "command_palette"),
+    (Action::SearchEverything, "search_everything"),
     (Action::ToggleFullscreen, "toggle_fullscreen"),
     (Action::DevTools, "devtools"),
     (Action::DevToolsConsole, "devtools_console"),
@@ -816,6 +820,7 @@ fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
     bind(Action::ToggleSidebar, "Ctrl+Shift+L"); // ⇧⌘L
     bind(Action::ToggleFullscreen, "F11"); // ⌃⌘F (F11: the Linux key for it)
     bind(Action::OpenSettings, "Ctrl+,"); // ⌘,
+    bind(Action::SearchEverything, "Ctrl+K"); // no Safari equivalent (Spotlight is ⌘Space)
     bind(Action::Quit, "Ctrl+Q"); // ⌘Q
     bind(Action::ContextMenu, "ContextMenu"); // the PC Menu key (Safari: Control-click)
     // Developer

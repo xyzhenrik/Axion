@@ -879,6 +879,8 @@ pub enum Choose {
     Photo,
     /// Bookmark files to import (HTML or JSON).
     Bookmarks,
+    /// A history file to import (JSON or CSV).
+    History,
     /// An extension package (`.crx` or `.zip`).
     ExtensionPackage,
     /// A WireGuard config (`.conf`).
@@ -924,6 +926,18 @@ pub fn choose_portal(title: &str, what: Choose) -> zbus::Result<Option<PathBuf>>
                     (0, "*.htm".to_owned()),
                     (0, "*.json".to_owned()),
                     (0, "Bookmarks".to_owned()),
+                ],
+            )];
+            options.insert("filters", Value::from(filters));
+        }
+        Choose::History => {
+            let filters = vec![(
+                tr("History files").to_owned(),
+                vec![
+                    (0u32, "*.json".to_owned()),
+                    (0, "*.csv".to_owned()),
+                    (1, "application/json".to_owned()),
+                    (1, "text/csv".to_owned()),
                 ],
             )];
             options.insert("filters", Value::from(filters));

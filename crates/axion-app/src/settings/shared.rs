@@ -50,6 +50,7 @@ pub(crate) fn shortcut_actions() -> Vec<KeyAction> {
         ToggleSidebar,
         OpenSettings,
         CommandPalette,
+        SearchEverything,
         ContextMenu,
         Quit,
         OpenPasswords,
@@ -92,7 +93,9 @@ pub(crate) fn shortcut_source_group(action: KeyAction) -> &'static str {
             tr_mark("Bookmarks & History")
         }
         NewWindow | NewPrivateWindow | CloseWindow | MinimizeWindow | ToggleMaximize | ToggleFullscreen
-        | ToggleSidebar | OpenSettings | CommandPalette | ContextMenu | Quit => tr_mark("Windows"),
+        | ToggleSidebar | OpenSettings | CommandPalette | SearchEverything | ContextMenu | Quit => {
+            tr_mark("Windows")
+        }
         OpenPasswords | Lock | ToggleNetwork => tr_mark("Privacy"),
         DevTools | DevToolsConsole | ViewSource | TaskManager => tr_mark("Developer"),
         MediaPlayPause | MediaSeekBack | MediaSeekForward | MediaVolumeUp | MediaVolumeDown | MediaMute
@@ -162,6 +165,7 @@ fn shortcut_source_name(action: KeyAction) -> &'static str {
         OpenSettings => tr_mark("Open settings"),
         ContextMenu => tr_mark("Context menu"),
         CommandPalette => tr_mark("Command palette"),
+        SearchEverything => tr_mark("Search everything"),
         ToggleFullscreen => tr_mark("Toggle fullscreen"),
         Quit => tr_mark("Quit"),
         CloseWindow => tr_mark("Close window"),

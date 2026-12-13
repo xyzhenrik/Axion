@@ -54,6 +54,7 @@ pub fn pane() -> Pane {
                 vec![custom("account-list", "", list).words("switch add accounts profile wechseln")],
             )
             .note(tr_mark("Switching opens Axion again in that account.")),
+            super::sync::section_rows(),
             section("delete", "", vec![custom("account-delete", "", delete).words("remove account löschen")]),
         ],
     )

@@ -36,9 +36,12 @@ pub struct Config {
     pub passwords: Passwords,
     pub accounts: Accounts,
     pub import: Import,
+    pub sync: SyncSettings,
     pub find: Find,
     pub zoom: Zoom,
     pub command_palette: CommandPalette,
+    pub search_everything: SearchEverything,
+    pub address: Address,
     pub print: Print,
     pub screenshot: Screenshot,
     pub devtools: DevTools,
@@ -82,6 +85,11 @@ pub struct Import {
     pub max_favicon_bytes: u32,
     /// At most this many icons (one per site) are imported per browser profile or file.
     pub max_favicons: u32,
+    /// A file import writes this many entries per database transaction and reports progress
+    /// after each batch.
+    pub batch_size: u32,
+    /// A history file (Settings > General > Import History) is read up to this many entries.
+    pub max_file_history_items: u32,
 }
 
 impl Default for Import {
@@ -94,6 +102,61 @@ impl Default for Import {
             favicons: true,
             max_favicon_bytes: 256 * 1024,
             max_favicons: 10_000,
+            batch_size: 5_000,
+            max_file_history_items: 5_000_000,
+        }
+    }
+}
+
+/// Optional encrypted sync through a folder you choose (Settings > Account > Sync): no server,
+/// no account. Off by default. The passphrase is never stored.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SyncSettings {
+    pub enabled: bool,
+    /// The folder every device writes its encrypted file into (Syncthing, Nextcloud, a USB
+    /// stick, ...). Empty: none chosen.
+    pub folder: String,
+    /// Sync bookmarks (and the reading list).
+    pub bookmarks: bool,
+    /// Sync browsing history (off by default: it is a lot of private data).
+    pub history: bool,
+    /// Sync settings, search engines, per-site settings and the toolbar layout.
+    pub settings: bool,
+    /// Sync saved passwords as the vault's already-encrypted entries. Passwords of this
+    /// device's vault are bound to its device key, so this is only useful between vaults that
+    /// share one; off by default.
+    pub include_passwords: bool,
+    /// Sync at most this often (seconds; also the least time between two writes of this
+    /// device's file). "Sync Now" ignores it.
+    pub interval_seconds: u32,
+    /// At most this many history entries are synced (the most recently visited).
+    pub max_history_items: u32,
+    /// Files in the folder larger than this are ignored (MB).
+    pub max_file_mb: u32,
+    /// A deletion is remembered this many days so that devices that were away learn of it.
+    pub tombstone_days: u32,
+    /// Argon2id memory for this device's file (MiB), and passes. Other devices' files carry
+    /// their own values.
+    pub kdf_memory_mb: u32,
+    pub kdf_iterations: u32,
+}
+
+impl Default for SyncSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            folder: String::new(),
+            bookmarks: true,
+            history: false,
+            settings: true,
+            include_passwords: false,
+            interval_seconds: 30,
+            max_history_items: 20_000,
+            max_file_mb: 64,
+            tombstone_days: 90,
+            kdf_memory_mb: 64,
+            kdf_iterations: 3,
         }
     }
 }
@@ -1589,6 +1652,76 @@ impl Default for CommandPalette {
     }
 }
 
+/// The Search Everything panel (Ctrl+K).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SearchEverything {
+    /// Rows listed at once (the list scrolls by the selection).
+    pub max_rows: u32,
+    /// The panel is this wide (logical px; it shrinks with the window).
+    pub width: f32,
+    /// Rows each section shows at most in the panel (it scrolls, so more than the address
+    /// field's `address.suggest_per_section`).
+    pub per_section: u32,
+    /// Most rows in all.
+    pub max_results: u32,
+    /// List the commands (keymap actions) too.
+    pub commands: bool,
+}
+
+impl Default for SearchEverything {
+    fn default() -> Self {
+        Self { max_rows: 8, width: 640.0, per_section: 5, max_results: 40, commands: true }
+    }
+}
+
+/// The suggestions under the address field while typing (Settings › Search).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Address {
+    /// Each section ("Bookmarks", "History" …) shows at most this many rows.
+    pub suggest_per_section: u32,
+    /// The whole list has at most this many rows.
+    pub suggest_max: u32,
+    /// A visit counts half as much after this many days (the "frecency" ranking).
+    pub suggest_half_life_days: f32,
+    /// Suggest pages from the history.
+    pub suggest_history: bool,
+    /// Suggest bookmarks.
+    pub suggest_bookmarks: bool,
+    /// Suggest the open tabs ("Switch to Tab").
+    pub suggest_tabs: bool,
+    /// Suggest finished downloads (by file name).
+    pub suggest_downloads: bool,
+    /// Suggest the reading list's pages.
+    pub suggest_reading_list: bool,
+    /// Suggest the playlist's videos.
+    pub suggest_playlist: bool,
+    /// Suggest Settings rows ("Settings" section, for a query that names one).
+    pub suggest_settings: bool,
+    /// A private window suggests history, downloads, the reading list and the playlist too.
+    /// Off, it shows bookmarks and its own open tabs only.
+    pub private_suggest_history: bool,
+}
+
+impl Default for Address {
+    fn default() -> Self {
+        Self {
+            suggest_per_section: 3,
+            suggest_max: 10,
+            suggest_half_life_days: 14.0,
+            suggest_history: true,
+            suggest_bookmarks: true,
+            suggest_tabs: true,
+            suggest_downloads: true,
+            suggest_reading_list: true,
+            suggest_playlist: true,
+            suggest_settings: true,
+            private_suggest_history: false,
+        }
+    }
+}
+
 /// Chromium's developer tools (unchanged: Axion does not build its own). They open in a
 /// window of their own.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2130,6 +2263,10 @@ pub struct Shields {
     pub lists: Vec<String>,
     /// Refresh the lists after this many hours.
     pub update_interval_hours: f32,
+    /// Extra redirect resources and scriptlets (adblock-rust's JSON format) the list update
+    /// downloads on top of the embedded uBlock Origin set; Brave's by default. Empty: embedded
+    /// set only.
+    pub resources_url: String,
     /// How many blocked hosts a page keeps for the Shields popover's "Trackers on This Webpage"
     /// list (the count itself is not capped).
     pub page_list_max: u32,
@@ -2165,6 +2302,8 @@ impl Default for Shields {
                     .into(),
             ],
             update_interval_hours: 96.0,
+            resources_url: "https://raw.githubusercontent.com/brave/adblock-resources/master/dist/resources.json"
+                .into(),
             page_list_max: 64,
             popover_list_rows: 7,
         }
@@ -2496,6 +2635,22 @@ pub struct Tabs {
     /// A prepared window whose tab was never torn off quits after this long (seconds), should
     /// the source go without telling it.
     pub tear_hold_limit_s: u32,
+    /// A torn-off tab dropped on another window's tab strip (or sidebar list) joins that
+    /// window: the windows of an account tell each other where their strips are
+    /// (`window_geometry_ms`) and the dragged tab's window asks, so the target shows the slot
+    /// and adopts the tab. Needs the pointer's place on the screen (X11, XWayland); on native
+    /// Wayland a tab can only be dropped inside its own window. Private windows only meet
+    /// private ones. Off: a torn-off tab stays a window of its own.
+    pub drop_on_other_windows: bool,
+    /// How often (ms) at most a window publishes its place and tab strip for the others.
+    pub window_geometry_ms: u32,
+    /// How often (ms) at most a dragged tab tells the window under it where it is.
+    pub merge_hover_ms: u32,
+    /// A window that stops hearing from a tab hovering over it closes its gap after this long (ms).
+    pub merge_hover_timeout_ms: u32,
+    /// A tab let go over another window waits this long (ms) for its history and cookies
+    /// before it is offered with what is there.
+    pub merge_ready_wait_ms: u32,
     /// "Open Tab in New Window" (and a torn-off tab) waits this long (ms) for the tab's
     /// back/forward list, scroll position and cookies: the new window starts at once and
     /// takes the tab when this has passed or everything arrived, whichever is first.
@@ -2668,6 +2823,11 @@ impl Default for Tabs {
             tear_reveal_settle_ms: 30,
             tear_poll_ms: 8,
             tear_hold_limit_s: 300,
+            drop_on_other_windows: true,
+            window_geometry_ms: 250,
+            merge_hover_ms: 33,
+            merge_hover_timeout_ms: 800,
+            merge_ready_wait_ms: 800,
             new_window_state_wait_ms: 600,
             new_window_offset: 30.0,
             new_window_reveal_timeout_ms: 5000,

@@ -66,6 +66,7 @@ pub(crate) mod alerts;
 pub(crate) mod circuit;
 pub(crate) mod dialogs;
 pub(crate) mod downloads;
+pub(crate) mod everything;
 pub(crate) mod find;
 pub(crate) mod group;
 pub(crate) mod history;
@@ -83,6 +84,7 @@ pub(crate) mod player;
 pub(crate) mod playlist_page;
 pub(crate) mod popovers;
 pub(crate) mod print;
+pub(crate) mod results;
 pub(crate) mod settings;
 pub(in crate::browser) mod sidebar;
 pub(crate) mod start_page;
@@ -124,6 +126,7 @@ pub(crate) enum Msg {
     Find(find::Msg),
     Circuit(circuit::Msg),
     Palette(palette::Msg),
+    Everything(everything::Msg),
     Account(account::Msg),
     Alert(alerts::Msg),
     Group(group::Msg),
@@ -169,6 +172,7 @@ pub(crate) struct View {
     pub find: find::State,
     pub circuit: circuit::State,
     pub palette: palette::State,
+    pub everything: everything::State,
     pub account: account::State,
     pub alert: alerts::State,
     pub group: group::State,
@@ -207,6 +211,7 @@ impl View {
             find: find::state(b),
             circuit: circuit::state(b),
             palette: palette::state(b),
+            everything: everything::state(b),
             account: account::state(b),
             alert: alerts::state(b),
             group: group::state(b),
@@ -272,6 +277,7 @@ fn build(ui: &mut Ui<Msg>, view: &mut View, modals: Option<Modals<'_>>) {
     group::view(ui, &mut view.group, &view.window);
     account::view(ui, &mut view.account, &view.window);
     palette::view(ui, &mut view.palette, &view.window);
+    everything::view(ui, &mut view.everything, &view.window);
     if !view.settings.open && !view.passwords.open && !view.onboarding.open {
         circuit::view(ui, &view.circuit, &view.window);
     }
@@ -441,6 +447,7 @@ impl Browser {
             self.group_after_kit(&view.group);
             self.account_after_kit(&view.account);
             self.palette_after_kit(&view.palette);
+            self.everything_after_kit(&view.everything);
             self.find_after_kit(&view.find);
             self.start_after_kit(&view.start);
             self.kit_view = Some(view);
@@ -485,6 +492,7 @@ impl Browser {
             Msg::Find(m) => self.find_message(m),
             Msg::Circuit(m) => self.circuit_message(m),
             Msg::Palette(m) => self.palette_message(m),
+            Msg::Everything(m) => self.everything_message(m),
             Msg::Account(m) => self.account_message(m),
             Msg::Alert(m) => self.alert_message(m),
             Msg::Group(m) => self.group_message(m),
@@ -516,6 +524,9 @@ impl Browser {
     fn kit_keys(&mut self, keys: Vec<Chord>) {
         for chord in keys {
             if self.settings_key(&chord) || self.passwords_key(&chord) || self.onboarding_key(&chord) {
+                continue;
+            }
+            if self.search_panel_key(&chord) {
                 continue;
             }
             if self.address_key_pressed(&chord) {
@@ -617,6 +628,9 @@ impl Browser {
             return false;
         }
         let Some(chord) = input::chord(event, self.modifiers) else { return false };
+        if event.state.is_pressed() && self.address_prekey(&chord) {
+            return true;
+        }
         let text = (!self.modifiers.ctrl && !self.modifiers.logo).then_some(event.text.as_deref()).flatten();
         self.kit.key(chord, event.state.is_pressed(), text);
         true
@@ -971,6 +985,7 @@ mod tests {
                 find: find::State::default(),
                 circuit: circuit::State::default(),
                 palette: palette::State::default(),
+                everything: everything::State::default(),
                 account: account::State::default(),
                 alert: alerts::State::default(),
                 group: group::State::default(),

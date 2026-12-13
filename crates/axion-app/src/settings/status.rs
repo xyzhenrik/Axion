@@ -63,6 +63,21 @@ pub struct FilterListsView {
     pub status: UpdateStatus,
     pub updated_at: Option<u64>,
     pub list_times: Vec<Option<u64>>,
+    /// The redirect resources and scriptlets Shields has.
+    pub resources: axion_shields::ResourceInfo,
+}
+
+/// "Resources: 51 scriptlets, 49 redirect resources (uBlock Origin 1.77.4)" (nothing before
+/// the resources are loaded).
+pub fn resources_status_text(info: &axion_shields::ResourceInfo) -> Option<String> {
+    (info.scriptlets + info.redirects > 0).then(|| {
+        tr_fmt!(
+            "Resources: {scriptlets} scriptlets, {redirects} redirect resources ({version})",
+            scriptlets = info.scriptlets,
+            redirects = info.redirects,
+            version = info.version
+        )
+    })
 }
 
 /// The row's text and whether it is an error, for `now`.
@@ -110,6 +125,21 @@ mod tests {
         assert_eq!(Ago::Minutes(1).updated(), "Updated 1 minute ago");
         assert_eq!(Ago::Minutes(3).updated(), "Updated 3 minutes ago");
         assert_eq!(Ago::Hours(2).cleared(), "Cleared 2 hours ago");
+    }
+
+    #[test]
+    fn the_resources_line_names_the_counts() {
+        let mut info = axion_shields::ResourceInfo::default();
+        assert_eq!(resources_status_text(&info), None);
+        info = axion_shields::ResourceInfo {
+            scriptlets: 51,
+            redirects: 49,
+            version: "uBlock Origin 1.77.4".into(),
+        };
+        assert_eq!(
+            resources_status_text(&info).as_deref(),
+            Some("Resources: 51 scriptlets, 49 redirect resources (uBlock Origin 1.77.4)")
+        );
     }
 
     #[test]
