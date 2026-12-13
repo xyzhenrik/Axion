@@ -197,7 +197,8 @@ fn material(lab_in: vec3f, crisp: f32, size: f32, tint: vec4f, clear: f32, face:
     // Tinted glass: the tint's hue, lightness following the glass (never a solid fill).
     let prom = clamp(tint.w, 0.0, 1.0);
     if prom > 0.0 {
-        let l = clamp(tint.x + (lab.x - TINT_FOLLOW_AT) * TINT_FOLLOW, 0.2, 0.95);
+        // A black tint may go all the way down (black glass): the floor only guards mid tints.
+        let l = clamp(tint.x + (lab.x - TINT_FOLLOW_AT) * TINT_FOLLOW, min(0.2, tint.x), 0.95);
         lab = mix(lab, vec3f(l, tint.yz), prom);
     }
     // Labels stay readable: if the face's contrast against its label colour fell below the
@@ -431,7 +432,9 @@ fn glass_pixel(v: Varyings) -> vec4f {
         let rim = rim_line(d, rim_w) * dir * mix(1.0, contour, 0.7);
         let rim_lift = mix(globals.face_misc.w, globals.face_misc.z, face) * rim;
         let spec = mix(globals.optics2.z, globals.face_edge.y, face) * pow(max(facing, 0.0), 3.0) * crisp * crisp * contour;
-        let lift = clamp(rim_lift + spec, 0.0, 1.0);
+        // Fully black glass stays solid black: no rim or specular lifts it.
+        let black = select(0.0, clamp(f.tint.w, 0.0, 1.0), f.tint.x < 0.12);
+        let lift = clamp(rim_lift + spec, 0.0, 1.0) * (1.0 - black);
         lab = vec3f(lab.x + (1.0 - lab.x) * lift, lab.yz * (1.0 - min(lift * 2.0, 0.8)));
     }
 
