@@ -8312,6 +8312,14 @@ impl Browser {
                     let id = i.checked_sub(1).and_then(|i| self.tabs.groups().get(i)).map(|g| g.id);
                     self.show_tab_set(id);
                 }
+                // Capture aid: the toolbar plus button's context menu (near the toolbar's right).
+                "new-tab-menu" => {
+                    let at = Vec2::new(self.logical_size().x - 140.0, 40.0);
+                    self.open_registry_menu(
+                        crate::context_registry::Target::Toolbar(axion_config::ToolbarItem::NewTab),
+                        at,
+                    );
+                }
                 // Capture aid: the tab group capsule's popover.
                 "tab-groups" => self.open_popover(PopoverKind::TabGroups),
                 "group-menu" => {
