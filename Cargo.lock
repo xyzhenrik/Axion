@@ -670,6 +670,7 @@ dependencies = [
  "image",
  "jiff",
  "pollster",
+ "rusqlite",
  "rustix 1.1.5",
  "serde_json",
  "taffy",
@@ -897,6 +898,7 @@ version = "0.4.1"
 dependencies = [
  "addr",
  "rusqlite",
+ "serde_json",
  "thiserror 2.0.21",
  "tracing",
 ]

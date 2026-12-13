@@ -1434,6 +1434,16 @@ pub struct Data {
     /// How long (milliseconds) the window waits for the history database when another part of
     /// Axion (an import) holds it, before the entry is skipped. The window freezes meanwhile.
     pub db_busy_timeout_ms: u32,
+    /// How often reading the saved session at the start is retried when the database is busy
+    /// or fails (the session is never written while it could not be read).
+    pub session_read_retries: u32,
+    /// The pause (milliseconds) before the first of those retries; each next one doubles it.
+    pub session_read_retry_ms: u32,
+    /// The longest pause (milliseconds) between the background attempts to read the session
+    /// after the start failed to (they go on until one works).
+    pub session_retry_max_ms: u32,
+    /// How many `session-recovery-*.json` dumps of unsaved tabs stay in the profile.
+    pub session_recovery_keep: u32,
 }
 
 impl Default for Data {
@@ -1446,6 +1456,10 @@ impl Default for Data {
             clear_downloads: true,
             clear_range: ClearRange::AllTime,
             db_busy_timeout_ms: 500,
+            session_read_retries: 4,
+            session_read_retry_ms: 150,
+            session_retry_max_ms: 30_000,
+            session_recovery_keep: 3,
         }
     }
 }

@@ -2331,3 +2331,6 @@
 "{done} of {total}" = "{done} von {total}"
 "{percent} %" = "{percent} %"
 "{speed}/s" = "{speed}/s"
+
+# crates/axion-app/src/session_guard.rs
+"Session: not restored yet (database busy), saving paused" = "Sitzung: noch nicht wiederhergestellt (Datenbank belegt), Speichern pausiert"

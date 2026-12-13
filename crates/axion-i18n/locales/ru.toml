@@ -1274,3 +1274,6 @@
 "Media options" = ""
 "New window" = ""
 "All" = "Все"
+
+# crates/axion-app/src/session_guard.rs
+"Session: not restored yet (database busy), saving paused" = ""

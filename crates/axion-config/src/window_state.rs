@@ -35,6 +35,10 @@ pub struct WindowState {
     /// kept for the next video, whatever its shape.
     pub pip_width: Option<f64>,
     pub pip_height: Option<f64>,
+    /// The file exists but could not be read (not "missing", not "damaged"): the defaults are
+    /// in use and the file is never written over.
+    #[serde(skip)]
+    unreadable: bool,
 }
 
 impl WindowState {
@@ -47,15 +51,34 @@ impl WindowState {
         let path = Self::path(profile);
         match std::fs::read_to_string(&path) {
             Ok(text) => toml::from_str(&text).unwrap_or_else(|e| {
-                tracing::warn!("{} is not valid ({e}); ignoring it", path.display());
+                // Kept aside, so the next save (which replaces the file) loses nothing.
+                let bad = path.with_extension("toml.bad");
+                tracing::warn!(
+                    "{} is not valid ({e}); ignoring it (kept as {})",
+                    path.display(),
+                    bad.display()
+                );
+                if let Err(e) = std::fs::rename(&path, &bad) {
+                    tracing::warn!("keeping the damaged window state failed: {e}");
+                }
                 Self::default()
             }),
-            Err(_) => Self::default(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(e) => {
+                tracing::warn!(
+                    "{} could not be read ({e}); using the defaults, the file is left alone",
+                    path.display()
+                );
+                Self { unreadable: true, ..Self::default() }
+            }
         }
     }
 
     /// Writes the file atomically (temp file, then rename).
     pub fn save(&self, profile: &Path) -> Result<(), ConfigError> {
+        if self.unreadable {
+            return Ok(());
+        }
         let path = Self::path(profile);
         let write_err = |source| ConfigError::Write { path: path.clone(), source };
         let text = toml::to_string_pretty(self)?;
@@ -112,6 +135,28 @@ mod tests {
         let d = std::env::temp_dir().join(format!("axion-window-state-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    /// A damaged file is kept aside before a save replaces it; an unreadable one is not
+    /// written over at all.
+    #[test]
+    fn a_damaged_file_is_kept_and_an_unreadable_one_is_never_overwritten() {
+        let d = dir("bad");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(WindowState::path(&d), "width = [oops").unwrap();
+        let loaded = WindowState::load(&d);
+        assert_eq!(loaded, WindowState::default());
+        assert!(!WindowState::path(&d).exists());
+        assert_eq!(std::fs::read_to_string(d.join("window.toml.bad")).unwrap(), "width = [oops");
+        // A directory where the file should be: reading fails with something but NotFound.
+        let d2 = dir("unreadable");
+        std::fs::create_dir_all(WindowState::path(&d2)).unwrap();
+        let loaded = WindowState::load(&d2);
+        assert!(loaded.unreadable);
+        loaded.save(&d2).unwrap();
+        assert!(WindowState::path(&d2).is_dir(), "still the directory: nothing was written over it");
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&d2);
     }
 
     #[test]

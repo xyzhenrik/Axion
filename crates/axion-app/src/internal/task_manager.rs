@@ -115,6 +115,7 @@ pub fn data_json(
     tabs: &[TabRow],
     total_memory: Option<u64>,
     settings: &Internal,
+    notice: Option<&str>,
 ) -> String {
     let mut rows = Vec::new();
     let mut used = Vec::new();
@@ -163,6 +164,8 @@ pub fn data_json(
     serde_json::json!({
         "rows": rows,
         "total_memory": total_memory,
+        // A line above the lists (translated): e.g. the session is not being saved.
+        "notice": notice,
         "confirm": settings.task_manager_confirm_end,
         "show_helpers": settings.task_manager_show_helpers,
         "refresh_ms": settings.refresh_interval_ms(),
@@ -243,7 +246,7 @@ mod tests {
             process(13, ProcessKind::Renderer, "axion", 40),
         ];
         let tabs = [tab(1, Lifecycle::Active, Some("axt-7")), tab(2, Lifecycle::Discarded, None)];
-        let json = data_json(&processes, &tabs, Some(999), &Internal::default());
+        let json = data_json(&processes, &tabs, Some(999), &Internal::default(), None);
         let rows = rows(&json);
         assert_eq!(rows.len(), 5);
         assert_eq!(rows[0]["group"], "tab");
@@ -268,9 +271,19 @@ mod tests {
     fn tabs_that_share_a_process_say_so() {
         let processes = [process(12, ProcessKind::Renderer, "axt-7", 300)];
         let tabs = [tab(1, Lifecycle::Active, Some("axt-7")), tab(2, Lifecycle::Background, Some("axt-7"))];
-        let rows = rows(&data_json(&processes, &tabs, None, &Internal::default()));
+        let rows = rows(&data_json(&processes, &tabs, None, &Internal::default(), None));
         assert_eq!((rows[0]["shared"].as_bool(), rows[1]["shared"].as_bool()), (Some(true), Some(true)));
         assert_eq!(rows.len(), 2);
+    }
+
+    #[test]
+    fn a_notice_goes_to_the_page_only_when_there_is_one() {
+        let json = |n| {
+            serde_json::from_str::<serde_json::Value>(&data_json(&[], &[], None, &Internal::default(), n))
+                .unwrap()
+        };
+        assert!(json(None)["notice"].is_null());
+        assert_eq!(json(Some("Session paused"))["notice"], "Session paused");
     }
 
     #[test]
@@ -279,7 +292,8 @@ mod tests {
         let mut secret = tab(1, Lifecycle::Background, None);
         secret.private = true;
         secret.title = "Secret bank".into();
-        let json = data_json(&[process(9, ProcessKind::Utility, "axion", 1)], &[secret], None, &settings);
+        let json =
+            data_json(&[process(9, ProcessKind::Utility, "axion", 1)], &[secret], None, &settings, None);
         assert!(!json.contains("Secret bank"));
         let rows = rows(&json);
         assert_eq!(rows.len(), 1);

@@ -1225,3 +1225,6 @@
 "Utility" = ""
 "Utility process" = ""
 "All" = "Wszystkie"
+
+# crates/axion-app/src/session_guard.rs
+"Session: not restored yet (database busy), saving paused" = ""
