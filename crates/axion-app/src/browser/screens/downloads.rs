@@ -31,7 +31,7 @@ use crate::downloads::{self, Downloads, Entry, EntryId, Status};
 /// The toolbar's downloads button where it was built last (the popover's anchor): in the
 /// pill or alone, wherever `[toolbar]` puts it.
 pub(crate) fn button_key<M>(ui: &Ui<M>) -> Option<axion_kit::KeyId> {
-    super::popovers::button_paths("downloads")
+    super::popovers::button_paths(ui, "downloads")
         .iter()
         .map(|p| Ui::<ScreenMsg>::key_for(p))
         .find(|k| ui.key_path(*k).is_some() && ui.rect_of(*k).is_some_and(|r| r.w > 0.0))

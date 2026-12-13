@@ -74,7 +74,7 @@ fn thumbnail_id(request: u64, i: usize) -> u64 {
 /// The address field's indicator button, where it was built.
 fn indicator_path(b: &Browser) -> Option<String> {
     let ui = b.kit.ui_ref();
-    super::popovers::button_paths("capture").into_iter().find(|p| {
+    super::popovers::button_paths(ui, "capture").into_iter().find(|p| {
         let key = Ui::<ScreenMsg>::key_for(p);
         ui.key_path(key).is_some() && ui.rect_of(key).is_some_and(|r| r.w > 0.0)
     })

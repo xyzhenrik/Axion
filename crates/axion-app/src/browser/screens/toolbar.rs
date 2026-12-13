@@ -44,8 +44,6 @@
 //! ([`Browser::address_changed`]): inline completion, suggestions (a kit panel under the field,
 //! ↑/↓ move its highlight), Return goes.
 
-use std::cell::RefCell;
-
 use axion_compositor::Rect as Frame;
 use axion_config::{Action, Color, Config, TabBarStyle, Toolbar, ToolbarEntry, ToolbarItem, ToolbarZone};
 use axion_i18n::{tr, tr_n};
@@ -577,14 +575,19 @@ pub(crate) fn click(item: ToolbarItem) -> Option<ScreenMsg> {
     }
 }
 
-thread_local! {
+/// What the toolbar remembers between frames, in its window's kit `Ui` (see `Ui::memo`):
+/// each window has its own.
+#[derive(Default)]
+struct ToolbarMemo {
     /// The pill keys the toolbar built last (for the popovers' anchors).
-    static PILLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    pills: Vec<String>,
+    /// The address field's step easing (see `ease_field`).
+    field: FieldMemo,
 }
 
-/// The keys of the pills the toolbar built last (`toolbar/content/<key>`).
-pub(crate) fn built_pills() -> Vec<String> {
-    PILLS.with(|p| p.borrow().clone())
+/// The keys of the pills the toolbar of `ui`'s window built last (`toolbar/content/<key>`).
+pub(crate) fn built_pills<M>(ui: &Ui<M>) -> Vec<String> {
+    ui.memo_ref::<ToolbarMemo>().map(|m| m.pills.clone()).unwrap_or_default()
 }
 
 impl State {
@@ -904,7 +907,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
     let Some(slot) = s.slot else { return };
     if let Some(edit) = &s.edit {
         // Customize Toolbar: no popovers point at its buttons.
-        PILLS.with(|p| p.borrow_mut().clear());
+        ui.memo::<ToolbarMemo>().pills.clear();
         super::toolbar_edit::view(ui, s, edit, window);
         return;
     }
@@ -951,7 +954,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
         .chain(&plan.right_blocks)
         .filter_map(|b| if let Block::Pill { key, .. } = b { Some(key.clone()) } else { None })
         .collect();
-    PILLS.with(|p| *p.borrow_mut() = pills);
+    ui.memo::<ToolbarMemo>().pills = pills;
     s.address.hidden.clone_from(&plan.overflow.indicators);
     let m = s.metrics;
     area(ui, "toolbar", slot, Some(slot.size.x), |ui| {
@@ -1031,16 +1034,6 @@ struct FieldMemo {
     fresh: bool,
 }
 
-thread_local! {
-    static FIELD: std::cell::Cell<FieldMemo> = const { std::cell::Cell::new(FieldMemo {
-        signature: 0,
-        drawn: None,
-        offset: (0.0, 0.0),
-        epoch: 0,
-        fresh: false,
-    }) };
-}
-
 /// Smooths the field's place and width across a step of the plan (an item went into or came
 /// out of the "»" menu, the tab group capsule lost its name): the offset to where it was
 /// decays on `motion.tab_bar_layout`, while the plan keeps following the room continuously.
@@ -1051,7 +1044,7 @@ fn ease_field(ui: &mut Ui<ScreenMsg>, plan: &mut Plan) {
     plan.left_blocks.len().hash(&mut h);
     plan.right_blocks.len().hash(&mut h);
     let signature = h.finish();
-    let mut memo = FIELD.get();
+    let mut memo = ui.memo::<ToolbarMemo>().field;
     if let Some((x, w)) = memo.drawn
         && memo.signature != signature
         && ui.theme().motion.moves()
@@ -1083,7 +1076,7 @@ fn ease_field(ui: &mut Ui<ScreenMsg>, plan: &mut Plan) {
         memo.offset = (0.0, 0.0);
     }
     memo.drawn = Some((plan.field_x, plan.field_w));
-    FIELD.set(memo);
+    ui.memo::<ToolbarMemo>().field = memo;
 }
 
 /// One block of a zone (`i`: its index, for the keys of fixed spaces). `cluster`: how the
@@ -1539,7 +1532,7 @@ impl Browser {
     /// A toolbar button's frame (logical px), or the address field's while it is not shown
     /// (it went into the overflow menu): the anchor of the button's popover.
     pub(crate) fn toolbar_frame(&self, name: &str) -> Frame {
-        super::popovers::button_paths(name)
+        super::popovers::button_paths(self.kit.ui_ref(), name)
             .iter()
             .find_map(|p| self.kit_frame_of(p))
             .unwrap_or_else(|| self.address_frame())
@@ -1548,7 +1541,7 @@ impl Browser {
     /// Where the extensions popup hangs from: the extensions button, else the "\u{bb}" button
     /// it moved into when the toolbar is narrow, else the address field.
     pub(crate) fn extensions_anchor(&self) -> Frame {
-        let mut paths = super::popovers::button_paths("extensions");
+        let mut paths = super::popovers::button_paths(self.kit.ui_ref(), "extensions");
         paths.push("toolbar/content/overflow".into());
         paths.iter().find_map(|p| self.kit_frame_of(p)).unwrap_or_else(|| self.address_frame())
     }
@@ -1669,11 +1662,11 @@ impl Browser {
     fn complete_to_top_hit(&mut self) -> bool {
         let key = Self::address_key();
         let text = self.toolbar_ui.address.clone();
-        if let Some((cursor, Some(anchor))) = editor::selection_of(key)
+        if let Some((cursor, Some(anchor))) = editor::selection_of(self.kit.ui_ref(), key)
             && cursor.max(anchor) == text.len()
             && cursor != anchor
         {
-            editor::set_text_selecting(key, &text, text.len()..text.len());
+            editor::set_text_selecting(self.kit.ui(), key, &text, text.len()..text.len());
             self.kit.invalidate();
             return true;
         }
@@ -1766,7 +1759,7 @@ impl Browser {
     pub(crate) fn autocomplete_address(&mut self) {
         let typed = self.toolbar_ui.address.clone();
         // Only while typing at the end of the text.
-        if editor::selection_of(Self::address_key()) != Some((typed.len(), None)) {
+        if editor::selection_of(self.kit.ui_ref(), Self::address_key()) != Some((typed.len(), None)) {
             return;
         }
         if self.suggest_worker.is_some() {
@@ -1783,11 +1776,13 @@ impl Browser {
     /// if the field still holds exactly `typed` with the caret at its end.
     pub(crate) fn apply_completion(&mut self, typed: &str, completion: &str) {
         let key = Self::address_key();
-        if self.toolbar_ui.address != typed || editor::selection_of(key) != Some((typed.len(), None)) {
+        if self.toolbar_ui.address != typed
+            || editor::selection_of(self.kit.ui_ref(), key) != Some((typed.len(), None))
+        {
             return;
         }
         if completion.len() > typed.len() && completion.starts_with(typed) {
-            editor::set_text_selecting(key, completion, typed.len()..completion.len());
+            editor::set_text_selecting(self.kit.ui(), key, completion, typed.len()..completion.len());
             self.toolbar_ui.address = completion.to_owned();
             self.kit.invalidate();
         }
@@ -1796,7 +1791,7 @@ impl Browser {
     /// What the user typed in the address bar, without an inline completion.
     pub(crate) fn typed_address(&self) -> String {
         let text = &self.toolbar_ui.address;
-        match editor::selection_of(Self::address_key()) {
+        match editor::selection_of(self.kit.ui_ref(), Self::address_key()) {
             Some((cursor, Some(anchor))) if cursor.max(anchor) == text.len() && cursor != anchor => {
                 text[..cursor.min(anchor)].to_owned()
             }

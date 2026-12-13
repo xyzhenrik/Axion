@@ -76,6 +76,15 @@ impl Clipboard for LocalClipboard {
     }
 }
 
+/// State that belongs to one `Ui` (one window) and outlives its frames, rather than to the
+/// thread: the text fields' editing sessions (undo, selection, composition) and the app's
+/// own memos ([`Ui::memo`]). Two windows on one thread each have their own.
+#[derive(Default)]
+pub struct UiContext {
+    pub(crate) edit_sessions: crate::controls::editor::Sessions,
+    memos: std::collections::HashMap<std::any::TypeId, Box<dyn std::any::Any>>,
+}
+
 /// The builder context; `M` is the screen's message type.
 pub struct Ui<M = ()> {
     pub(crate) theme: KitTheme,
@@ -116,6 +125,8 @@ pub struct Ui<M = ()> {
     /// Form sections built now are iOS inset grouped cards on the grouped background
     /// ([`Ui::inset_form`]); sheets clear it for their content.
     pub(crate) inset_form: bool,
+    /// This `Ui`'s own lasting state (see [`UiContext`]).
+    pub(crate) context: UiContext,
 }
 
 impl<M> Ui<M> {
@@ -152,7 +163,25 @@ impl<M> Ui<M> {
             sheet_area: None,
             sheet_floor: 0,
             inset_form: false,
+            context: UiContext::default(),
         }
+    }
+
+    /// The app's memo of type `T` in this `Ui` (made with `T::default()` on first use): state a
+    /// screen keeps between frames that belongs to the window, not to the thread.
+    pub fn memo<T: Default + 'static>(&mut self) -> &mut T {
+        self.context
+            .memos
+            .entry(std::any::TypeId::of::<T>())
+            .or_insert_with(|| Box::new(T::default()))
+            .downcast_mut::<T>()
+            // (The entry for `TypeId::of::<T>()` only ever holds a `T`.)
+            .unwrap_or_else(|| unreachable!("a memo holds the type it is keyed by"))
+    }
+
+    /// The app's memo of type `T`, if it was made ([`Ui::memo`]).
+    pub fn memo_ref<T: 'static>(&self) -> Option<&T> {
+        self.context.memos.get(&std::any::TypeId::of::<T>()).and_then(|m| m.downcast_ref::<T>())
     }
 
     // ---------------------------------------------------------------------------------------
@@ -404,6 +433,7 @@ impl<M> Ui<M> {
             sheet_area,
             sheet_floor,
             inset_form,
+            context,
         } = self;
         let ui = Ui {
             theme,
@@ -437,6 +467,7 @@ impl<M> Ui<M> {
             sheet_area,
             sheet_floor,
             inset_form,
+            context,
         };
         (ui, old)
     }
@@ -1065,6 +1096,23 @@ mod tests {
 
     fn info(time: f32) -> FrameInfo {
         FrameInfo { viewport: [800.0, 600.0], scale: 2.0, time }
+    }
+
+    #[test]
+    fn memos_and_edit_sessions_belong_to_their_ui() {
+        #[derive(Default)]
+        struct Count(u32);
+        let (mut a, mut b) = (ui(), ui());
+        a.memo::<Count>().0 = 3;
+        assert_eq!(b.memo_ref::<Count>().map(|c| c.0), None);
+        assert_eq!(b.memo::<Count>().0, 0);
+        // The memo travels with the `Ui` through a build with its own messages.
+        let ((), _) = a.with_own_messages::<(), _>(|inner| assert_eq!(inner.memo::<Count>().0, 3));
+        assert_eq!(a.memo_ref::<Count>().map(|c| c.0), Some(3));
+        let key = Ui::<Msg>::key_for("page/name");
+        crate::controls::editor::set_text_selecting(&mut a, key, "hello", 0..5);
+        assert_eq!(crate::controls::editor::selection_of(&a, key), Some((5, Some(0))));
+        assert_eq!(crate::controls::editor::selection_of(&b, key), None);
     }
 
     fn key(path: &str) -> KeyId {
