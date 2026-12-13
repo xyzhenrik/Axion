@@ -28,7 +28,7 @@ use taffy::{FlexDirection, LengthPercentageAuto};
 
 use crate::controls::menu::Tagged;
 use crate::controls::popover::{floating_level, size_or, sized, uniform};
-use crate::draw::Level;
+use crate::draw::{Level, MAX_GLASS_LEVEL};
 use crate::key::IntoKey;
 use crate::node::{Ink, NodeId, PaintOp, Role, Sense};
 use crate::ui::Ui;
@@ -60,7 +60,7 @@ impl<M> Ui<M> {
             return;
         }
         let presence = shown.clamp(0.0, 1.0);
-        let level = floating_level(self);
+        let level = stacked_level(self);
         let _ = dim(self, &Tagged(&key, "dim"), level, presence, *open);
 
         let s = self.theme().theme.controls.sheet.clone();
@@ -94,6 +94,16 @@ impl<M> Ui<M> {
         let y = area.y + if moves { s.inset - (1.0 - shown) * (size[1] + s.inset) } else { s.inset };
         self.node_mut(panel).floating = Some([x, y]);
     }
+}
+
+/// The glass level of a sheet or alert opened here: [`floating_level`], and above every sheet
+/// or alert built before it in this frame. A confirmation opened from a sheet is built after it
+/// as its sibling; on the same level its dim (one level below) would lie under the sheet's glass
+/// and the two cards would share one glass pass.
+pub(crate) fn stacked_level<M>(ui: &mut Ui<M>) -> u8 {
+    let level = floating_level(ui).max(ui.sheet_floor + 1).min(MAX_GLASS_LEVEL - 1);
+    ui.sheet_floor = level;
+    level
 }
 
 /// Where sheets and alerts go (pt): the modal panel being built ([`Ui::modal_panel`]), else
@@ -202,5 +212,47 @@ mod tests {
     fn an_alert_ignores_a_press_outside_unless_it_asks() {
         assert_eq!(survives(Kind::Alert), (true, true));
         assert_eq!(survives(Kind::AlertDismiss), (true, false));
+    }
+
+    /// A confirmation built after a sheet as its sibling (the History sheet's "Delete N
+    /// entries?") lies on a glass level above the sheet's, so the sheet keeps its glass pass.
+    #[test]
+    fn an_alert_after_a_sheet_goes_above_it() {
+        for liquid in [true, false] {
+            let mut config = Config::default();
+            if !liquid {
+                config.glass.style = axion_config::GlassStyle::Flat;
+            }
+            let mut ui: Ui<()> = Ui::new(KitTheme::from_config(&config, Scheme::Dark));
+            ui.set_strict(false);
+            for t in 0..4 {
+                ui.frame(FrameInfo { viewport: [1200.0, 800.0], scale: 1.0, time: t as f32 }, |ui| {
+                    let mut open = true;
+                    ui.sheet("history", &mut open, |ui| {
+                        ui.label("History");
+                    });
+                    let mut ask = true;
+                    ui.alert("confirm", &mut ask, |a| {
+                        a.title("Delete?");
+                        a.button("Delete");
+                    });
+                });
+            }
+            let list = ui.draw_list();
+            let sheet = ui.rect_of(Ui::<()>::key_for("history")).expect("sheet laid out");
+            let alert = ui.rect_of(Ui::<()>::key_for("confirm")).expect("alert laid out");
+            // Each card owns a level of its own: the sheet's is below the alert's.
+            if liquid {
+                let on = |l: usize, r: axion_glass::Rect| {
+                    list.layers()[l].glass.shapes.iter().any(|g| g.rect.contains(&r))
+                };
+                assert!(on(2, sheet) && !on(3, sheet), "sheet on level 2");
+                assert!(on(3, alert), "alert on level 3");
+            } else {
+                let _ = (sheet, alert);
+                assert!(!list.layers()[2].prims.is_empty(), "flat sheet on level 2");
+                assert!(!list.layers()[3].prims.is_empty(), "flat alert on level 3");
+            }
+        }
     }
 }
