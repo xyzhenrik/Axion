@@ -873,7 +873,7 @@ wrap_display_handler! {
         fn on_cursor_change(
             &self,
             browser: Option<&mut Browser>,
-            _cursor: ::std::os::raw::c_ulong,
+            _cursor: CursorHandle,
             type_: CursorType,
             _custom_cursor_info: Option<&CursorInfo>,
         ) -> ::std::os::raw::c_int {
@@ -883,6 +883,12 @@ wrap_display_handler! {
         }
     }
 }
+
+/// The platform's native cursor handle in `on_cursor_change` (unused: we map `CursorType`).
+#[cfg(target_os = "windows")]
+type CursorHandle = cef::sys::HICON;
+#[cfg(not(target_os = "windows"))]
+type CursorHandle = ::std::os::raw::c_ulong;
 
 /// Switches a DevTools window to a panel (`"console"`, …) through the frontend's host API
 /// (what Chromium's own "Console" shortcut calls). The frontend sets that API up a moment

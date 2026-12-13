@@ -8,6 +8,10 @@ mod client;
 mod cookies;
 mod devtools_call;
 mod dialogs;
+#[cfg(target_os = "linux")]
+mod dmabuf;
+#[cfg(not(target_os = "linux"))]
+#[path = "dmabuf_stub.rs"]
 mod dmabuf;
 mod download;
 mod drag;

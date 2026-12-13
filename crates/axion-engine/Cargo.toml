@@ -21,5 +21,14 @@ tracing.workspace = true
 ureq = "3"
 wgpu.workspace = true
 
+[features]
+# Type-checks the crate for a target whose CEF binaries are not at hand (cef-dll-sys then uses
+# its pre-generated bindings and builds nothing): `cargo check --target x86_64-pc-windows-gnu
+# -p axion-app --features dox`. Never for a real build.
+dox = ["cef/dox"]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
 [lints]
 workspace = true

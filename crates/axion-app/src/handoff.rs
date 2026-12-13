@@ -304,17 +304,26 @@ fn ack_path(record: &Path) -> PathBuf {
 
 /// Writes `data` to `path` atomically (a reader sees the old or the new file, never half).
 fn write_atomic(path: &Path, data: &str) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, data)?;
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    }
     std::fs::rename(&tmp, path)
 }
 
 /// Creates the directory (private to the user) and removes leftovers of old hand-offs.
 pub fn prepare(dir: &Path) -> io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt as _;
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(dir)?;
     prune(dir, SystemTime::now());
     Ok(())
 }

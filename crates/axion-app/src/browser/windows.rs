@@ -258,14 +258,20 @@ impl Browser {
     /// Asks the display server for an activation token for window `target` (it takes the focus
     /// with it once it arrives, see `take_activation`). Only where tokens exist (Wayland).
     fn ask_activation_for(&mut self, target: shared::WindowId) {
-        use winit::platform::startup_notify::WindowExtStartupNotify as _;
-        if !self.server_paced {
-            return;
+        #[cfg(target_os = "linux")]
+        {
+            use winit::platform::startup_notify::WindowExtStartupNotify as _;
+            if !self.server_paced {
+                return;
+            }
+            match self.window.request_activation_token() {
+                Ok(serial) => self.activation_for.push((serial, target)),
+                Err(e) => tracing::debug!("no activation token for the new window: {e}"),
+            }
         }
-        match self.window.request_activation_token() {
-            Ok(serial) => self.activation_for.push((serial, target)),
-            Err(e) => tracing::debug!("no activation token for the new window: {e}"),
-        }
+        // Windows and macOS have no activation tokens: the new window is raised directly.
+        #[cfg(not(target_os = "linux"))]
+        let _ = target;
     }
 
     /// An activation token this window asked for arrived: the window it was for takes it.

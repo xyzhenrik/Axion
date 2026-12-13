@@ -1,5 +1,8 @@
 //! Engine-neutral input → CEF browser-host events.
 
+// The raw flag values are `u32` on Linux and `i32` on Windows: the casts keep one source.
+#![allow(clippy::unnecessary_cast)]
+
 use cef::sys::{
     cef_composition_underline_style_t, cef_event_flags_t, cef_key_event_type_t, cef_mouse_button_type_t,
 };
@@ -19,7 +22,7 @@ pub(super) struct InputState {
 impl InputState {
     /// Forgets a held button (its release went somewhere else, e.g. ended a drag).
     pub fn release(&mut self, button: MouseButton) {
-        self.buttons &= !button_flag(button).0;
+        self.buttons &= !(button_flag(button).0 as u32);
     }
 
     pub fn send(&mut self, host: &BrowserHost, event: &InputEvent) {
@@ -38,9 +41,9 @@ impl InputState {
                 };
                 let flag = button_flag(*button);
                 if *pressed {
-                    self.buttons |= flag.0;
+                    self.buttons |= flag.0 as u32;
                 } else {
-                    self.buttons &= !flag.0;
+                    self.buttons &= !(flag.0 as u32);
                 }
                 let event = self.mouse(pos.x, pos.y, *modifiers);
                 host.send_mouse_click_event(Some(&event), kind.into(), (!pressed) as _, *click_count as _);
@@ -128,7 +131,7 @@ impl InputState {
             (m.logo, cef_event_flags_t::EVENTFLAG_COMMAND_DOWN),
         ] {
             if on {
-                flags |= flag.0;
+                flags |= flag.0 as u32;
             }
         }
         flags

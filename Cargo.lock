@@ -686,6 +686,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wgpu",
+ "windows-sys 0.61.2",
  "winit",
  "wl-clipboard-rs",
  "x11rb",
@@ -742,6 +743,7 @@ dependencies = [
  "tracing",
  "ureq",
  "wgpu",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

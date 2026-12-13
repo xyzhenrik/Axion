@@ -45,6 +45,7 @@ pub const AVAILABLE: bool = true;
 
 /// Niceness of the runtime's threads when `background_priority` is on: the browser's own
 /// threads (UI, Chromium) always win against the directory download and its verification.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const BACKGROUND_NICE: i32 = 15;
 
 /// Progress changes reach the UI at most this often (the last one is never lost: the status

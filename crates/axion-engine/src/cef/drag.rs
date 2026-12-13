@@ -5,6 +5,9 @@
 //! by the view's own mouse input and dropped back into the same view, and files dragged in
 //! from the desktop arrive through `Engine::drag_*`.
 
+// The raw flag values are `u32` on Linux and `i32` on Windows: the casts keep one source.
+#![allow(clippy::unnecessary_cast)]
+
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
@@ -16,10 +19,10 @@ use super::input::InputState;
 use crate::{CursorKind, InputEvent, Modifiers, MouseButton};
 
 /// What a drag from outside may do: files from a file manager can be copied, moved or linked.
-const EXTERNAL_OPERATIONS: u32 = cef_drag_operations_mask_t::DRAG_OPERATION_COPY.0
-    | cef_drag_operations_mask_t::DRAG_OPERATION_LINK.0
-    | cef_drag_operations_mask_t::DRAG_OPERATION_MOVE.0;
-const NONE: u32 = cef_drag_operations_mask_t::DRAG_OPERATION_NONE.0;
+const EXTERNAL_OPERATIONS: u32 = cef_drag_operations_mask_t::DRAG_OPERATION_COPY.0 as u32
+    | cef_drag_operations_mask_t::DRAG_OPERATION_LINK.0 as u32
+    | cef_drag_operations_mask_t::DRAG_OPERATION_MOVE.0 as u32;
+const NONE: u32 = cef_drag_operations_mask_t::DRAG_OPERATION_NONE.0 as u32;
 /// How long a drop from outside waits for the page to answer the drag (see `external_drop`).
 const ANSWER_TIMEOUT: Duration = Duration::from_millis(500);
 /// Windows virtual-key code of Escape.
@@ -47,13 +50,13 @@ pub(super) struct ViewDrag {
 }
 
 fn mask(bits: u32) -> DragOperationsMask {
-    cef_drag_operations_mask_t(bits).into()
+    cef_drag_operations_mask_t(bits as _).into()
 }
 
 /// A mouse event at `pos` with the left button held (it is, during a drag).
 fn held(input: &InputState, pos: Vec2, modifiers: Modifiers) -> MouseEvent {
     let mut event = input.mouse(pos.x, pos.y, modifiers);
-    event.modifiers |= cef_event_flags_t::EVENTFLAG_LEFT_MOUSE_BUTTON.0;
+    event.modifiers |= cef_event_flags_t::EVENTFLAG_LEFT_MOUSE_BUTTON.0 as u32;
     event
 }
 
@@ -72,8 +75,8 @@ impl ViewDrag {
         // `CefBrowserHost::DragTargetDragEnter`).
         let Some(mut data) = ImplDragData::clone(data) else { return false };
         data.reset_file_contents();
-        let allowed = allowed.as_ref().0;
-        let event = MouseEvent { x, y, modifiers: cef_event_flags_t::EVENTFLAG_LEFT_MOUSE_BUTTON.0 };
+        let allowed = allowed.as_ref().0 as u32;
+        let event = MouseEvent { x, y, modifiers: cef_event_flags_t::EVENTFLAG_LEFT_MOUSE_BUTTON.0 as u32 };
         host.drag_target_drag_enter(Some(&mut data), Some(&event), mask(allowed));
         self.operation.set(NONE);
         self.page.replace(Some(PageDrag { data, allowed, inside: true }));
@@ -84,14 +87,14 @@ impl ViewDrag {
     /// The drop target under the pointer changed what it would do (`update_drag_cursor`);
     /// returns the cursor for it.
     pub fn set_operation(&self, host: Option<&BrowserHost>, operation: DragOperationsMask) -> CursorKind {
-        let op = operation.as_ref().0;
+        let op = operation.as_ref().0 as u32;
         self.operation.set(op);
         self.answer(host);
         if op == NONE {
             CursorKind::NotAllowed
-        } else if op & cef_drag_operations_mask_t::DRAG_OPERATION_COPY.0 != 0 {
+        } else if op & cef_drag_operations_mask_t::DRAG_OPERATION_COPY.0 as u32 != 0 {
             CursorKind::Copy
-        } else if op & cef_drag_operations_mask_t::DRAG_OPERATION_LINK.0 != 0 {
+        } else if op & cef_drag_operations_mask_t::DRAG_OPERATION_LINK.0 as u32 != 0 {
             CursorKind::Alias
         } else {
             CursorKind::Grabbing

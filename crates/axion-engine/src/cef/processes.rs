@@ -22,7 +22,9 @@ pub fn browser_of_marker(comm: &str) -> Option<i32> {
     comm.trim().strip_prefix(PREFIX)?.parse().ok()
 }
 
-/// Names the calling thread (`PR_SET_NAME`; the sandbox allows it).
+/// Names the calling thread (`PR_SET_NAME`; the sandbox allows it). Only Linux can read the
+/// name back from outside (`/proc/<pid>/comm`), so other systems keep no marker.
+#[cfg(target_os = "linux")]
 fn set_thread_name(name: &str) {
     let Ok(name) = std::ffi::CString::new(name) else { return };
     // SAFETY: `name` is a NUL-terminated string that outlives the call; PR_SET_NAME reads at
@@ -31,6 +33,9 @@ fn set_thread_name(name: &str) {
         libc::prctl(libc::PR_SET_NAME, name.as_ptr() as libc::c_ulong, 0, 0, 0);
     }
 }
+
+#[cfg(not(target_os = "linux"))]
+fn set_thread_name(_name: &str) {}
 
 // Runs in the renderer processes.
 wrap_render_process_handler! {
@@ -58,6 +63,27 @@ pub fn terminate_process(pid: u32) -> bool {
     if pid <= 1 || pid == std::process::id() {
         return false;
     }
+    terminate_pid(pid)
+}
+
+#[cfg(windows)]
+fn terminate_pid(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+    // SAFETY: plain handle calls; the handle is checked for null and closed once.
+    unsafe {
+        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let ended = TerminateProcess(handle, 1) != 0;
+        CloseHandle(handle);
+        ended
+    }
+}
+
+#[cfg(unix)]
+fn terminate_pid(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
     // SAFETY: `kill` takes plain integers and has no memory effects; `pid` is neither the
     // caller (checked above) nor a process group or "every process" value (positive, above 1).

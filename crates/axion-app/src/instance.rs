@@ -37,13 +37,13 @@
 //! closed) becomes the first window ([`hub_running`]).
 
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axion_engine::cef::Waker;
+
+use self::transport::{Listener as UnixListener, Stream as UnixStream};
 
 const HELLO: &str = "AXION-OPEN 1";
 /// A cookie batch between the windows of an account (see `crate::cookie_sync`): this line,
@@ -62,6 +62,7 @@ const MAX_URLS: usize = 256;
 /// Longest line accepted (bytes).
 const MAX_LINE: u64 = 64 * 1024;
 /// Unix socket paths are limited to about 108 bytes.
+#[cfg(unix)]
 const MAX_SOCKET_PATH: usize = 100;
 
 /// What a launch asks the running window to do.
@@ -174,6 +175,7 @@ fn listening(socket: &Path) -> bool {
 /// `host-pid`), if it still runs on this machine. A first window that claimed the socket but
 /// finds one started with another `XDG_RUNTIME_DIR` (or socket directory): Chromium then hands
 /// this launch's URLs to that process and refuses to start.
+#[cfg(unix)]
 pub fn profile_holder(profile: &Path) -> Option<u32> {
     let target = std::fs::read_link(profile.join("SingletonLock")).ok()?;
     let (host, pid) = target.to_str()?.rsplit_once('-')?;
@@ -182,9 +184,38 @@ pub fn profile_holder(profile: &Path) -> Option<u32> {
     (host == ours.trim() && pid != std::process::id() && pid_alive(pid)).then_some(pid)
 }
 
+/// Chromium on Windows guards the profile with a lock file it holds open, not a link naming the
+/// process: another holder is not found this way (a second Axion fails to start Chromium instead).
+#[cfg(windows)]
+pub fn profile_holder(_profile: &Path) -> Option<u32> {
+    None
+}
+
 /// Whether process `pid` still runs.
+#[cfg(unix)]
 pub fn pid_alive(pid: u32) -> bool {
     Path::new("/proc").join(pid.to_string()).exists()
+}
+
+/// Whether process `pid` still runs.
+#[cfg(windows)]
+pub fn pid_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    // SAFETY: plain handle calls; the handle is checked for null, closed once, and `code` is a
+    // valid out-pointer.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(handle, &mut code) != 0;
+        CloseHandle(handle);
+        ok && code == STILL_ACTIVE as u32
+    }
 }
 
 /// Hands `request` to the window listening on `socket`.
@@ -220,21 +251,30 @@ fn url_for_arg(arg: &str, cwd: &Path) -> String {
 
 /// `path` as a `file://` URL (percent-encoded; lexically normalised).
 pub fn file_url(path: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt as _;
-    let mut parts: Vec<&[u8]> = Vec::new();
+    let mut parts: Vec<Vec<u8>> = Vec::new();
+    // A Windows drive (`C:`) stays as it is: `file:///C:/dir/file`.
+    let mut drive = String::new();
     for comp in path.components() {
         match comp {
-            std::path::Component::Normal(part) => parts.push(part.as_bytes()),
+            std::path::Component::Normal(part) => parts.push(os_bytes(part)),
             std::path::Component::ParentDir => {
                 parts.pop();
+            }
+            std::path::Component::Prefix(prefix) => {
+                if let std::path::Prefix::Disk(letter) | std::path::Prefix::VerbatimDisk(letter) =
+                    prefix.kind()
+                {
+                    drive = format!("/{}:", char::from(letter));
+                }
             }
             _ => {}
         }
     }
     let mut out = String::from("file://");
+    out.push_str(&drive);
     for part in parts {
         out.push('/');
-        for &b in part {
+        for b in part {
             if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
                 out.push(b as char);
             } else {
@@ -243,6 +283,17 @@ pub fn file_url(path: &Path) -> String {
         }
     }
     if out == "file://" { "file:///".to_owned() } else { out }
+}
+
+#[cfg(unix)]
+fn os_bytes(part: &std::ffi::OsStr) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt as _;
+    part.as_bytes().to_vec()
+}
+
+#[cfg(not(unix))]
+fn os_bytes(part: &std::ffi::OsStr) -> Vec<u8> {
+    part.to_string_lossy().into_owned().into_bytes()
 }
 
 fn escape(text: &str) -> String {
@@ -346,17 +397,33 @@ pub fn socket_path(profile: &Path) -> io::Result<PathBuf> {
     std::fs::create_dir_all(profile)?;
     let canonical = std::fs::canonicalize(profile)?;
     let name = format!("axion-{:016x}.sock", fnv(canonical.to_string_lossy().as_bytes()));
+    Ok(socket_dir(&name)?.join(name))
+}
+
+/// Where the sockets live: `$XDG_RUNTIME_DIR` (a private temp directory when that is missing or
+/// too long for a socket path).
+#[cfg(unix)]
+fn socket_dir(name: &str) -> io::Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute());
-    let dir = match runtime {
-        Some(dir) if dir.join(&name).as_os_str().len() <= MAX_SOCKET_PATH => dir,
+    Ok(match runtime {
+        Some(dir) if dir.join(name).as_os_str().len() <= MAX_SOCKET_PATH => dir,
         _ => {
             let uid = std::fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0);
             let dir = std::env::temp_dir().join(format!("axion-run-{uid}"));
             std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
             dir
         }
-    };
-    Ok(dir.join(name))
+    })
+}
+
+/// Where the endpoint files live: `%LOCALAPPDATA%\Axion\run` (per user, private by its ACL).
+#[cfg(windows)]
+fn socket_dir(_name: &str) -> io::Result<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("Axion").join("run");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
 }
 
 /// Requests that arrived from other launches, waiting for the browser to act on them.
@@ -564,7 +631,129 @@ fn serve(stream: UnixStream, accept: impl FnOnce(Message)) -> Option<()> {
     (&stream).write_all(format!("{ANSWER}\n").as_bytes()).ok()
 }
 
-#[cfg(test)]
+/// The local channel between launches: a Unix socket on Unix.
+#[cfg(unix)]
+mod transport {
+    pub use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
+}
+
+/// The local channel between launches on Windows: a loopback TCP port. The "socket path" is a
+/// small file holding the port and a random secret; every connection starts with that secret, so
+/// another user's process on the machine cannot hand us links. Mirrors the parts of the Unix
+/// socket API this module uses (`bind` fails with `AddrInUse` while the file exists, `connect`
+/// with `NotFound` / `ConnectionRefused` for a missing or dead instance).
+#[cfg(windows)]
+mod transport {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    use std::io::{self, Read, Write};
+    use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+    use std::path::Path;
+    use std::time::Duration;
+
+    pub struct Listener {
+        inner: TcpListener,
+        secret: String,
+    }
+
+    pub struct Stream(TcpStream);
+
+    fn random_secret() -> String {
+        let state = std::collections::hash_map::RandomState::new();
+        (0..2)
+            .map(|i| {
+                let mut hasher = state.build_hasher();
+                hasher.write_u32(std::process::id() ^ i);
+                format!("{:016x}", hasher.finish())
+            })
+            .collect()
+    }
+
+    impl Listener {
+        pub fn bind(path: &Path) -> io::Result<Self> {
+            let inner = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?;
+            let secret = random_secret();
+            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+            write!(file, "{} {secret}", inner.local_addr()?.port())?;
+            Ok(Self { inner, secret })
+        }
+
+        /// The accepted connections that began with our secret.
+        pub fn incoming(&self) -> impl Iterator<Item = io::Result<Stream>> + '_ {
+            self.inner.incoming().filter_map(|conn| {
+                let mut stream = match conn {
+                    Ok(stream) => stream,
+                    Err(e) => return Some(Err(e)),
+                };
+                stream.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
+                let mut got = vec![0u8; self.secret.len() + 1];
+                // A peer that closes at once (the "is anybody there" check) or sends something else
+                // is dropped without an answer.
+                stream.read_exact(&mut got).ok()?;
+                (got.ends_with(b"\n") && got.starts_with(self.secret.as_bytes()))
+                    .then_some(Ok(Stream(stream)))
+            })
+        }
+    }
+
+    impl Stream {
+        pub fn connect(path: &Path) -> io::Result<Self> {
+            let text = std::fs::read_to_string(path)?;
+            let (port, secret) = text
+                .trim()
+                .split_once(' ')
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "unreadable endpoint file"))?;
+            let port: u16 = port.parse().map_err(|_| io::Error::new(io::ErrorKind::NotFound, "bad port"))?;
+            let mut stream = TcpStream::connect_timeout(
+                &SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+                Duration::from_secs(3),
+            )?;
+            stream.write_all(format!("{secret}\n").as_bytes())?;
+            Ok(Self(stream))
+        }
+
+        pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+            self.0.set_read_timeout(timeout)
+        }
+
+        pub fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+            self.0.set_write_timeout(timeout)
+        }
+    }
+
+    impl Read for Stream {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+
+    impl Write for Stream {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+
+    impl Read for &Stream {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            (&self.0).read(buf)
+        }
+    }
+
+    impl Write for &Stream {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            (&self.0).write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            (&self.0).flush()
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 

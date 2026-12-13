@@ -766,6 +766,9 @@ impl Process {
             attributes.with_name("axion", "axion")
         };
         // Another app's launch: the window takes the focus with its activation token.
+        #[cfg(not(target_os = "linux"))]
+        let _ = activation;
+        #[cfg(target_os = "linux")]
         if let Some(token) = activation.filter(|_| !test_run) {
             use winit::platform::startup_notify::WindowAttributesExtStartupNotify as _;
             attributes =

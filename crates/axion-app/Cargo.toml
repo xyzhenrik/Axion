@@ -67,10 +67,21 @@ wayland-backend = { version = "0.3", features = ["client_system"] }
 # the main thread's stack during a freeze (see `platform::stall`).
 rustix = { version = "1.1", features = ["process", "fs"] }
 
+[target.'cfg(windows)'.dependencies]
+# Recycle Bin, ShellExecute, process liveness (see `downloads`, `instance`).
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [features]
 # The vault's device key is sealed with the TPM (needs libtss2-esys to build); without it the
 # device key lives in a file.
 default = ["tpm"]
+# Type-check for a target without CEF binaries (see axion-engine's `dox`).
+dox = ["axion-engine/dox"]
 tpm = ["axion-vault/tpm"]
 
 [dev-dependencies]

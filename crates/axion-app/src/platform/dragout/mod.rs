@@ -5,12 +5,19 @@
 //! Wayland starts a `wl_data_source` drag on winit's own connection ([`wayland`]); X11 (and
 //! XWayland) speaks XDND from a small thread of its own ([`x11`]).
 
+// The payload helpers below serve the Linux backends; other systems only see the stub.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
+#[cfg(target_os = "linux")]
 mod wayland;
+#[cfg(target_os = "linux")]
 mod x11;
 
 use std::path::PathBuf;
 
+#[cfg(target_os = "linux")]
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+#[cfg(target_os = "linux")]
 use winit::window::Window;
 
 /// What a drag carries.
@@ -143,6 +150,7 @@ pub fn offered_mimes(defaults: &[&str]) -> Vec<String> {
     }
 }
 
+#[cfg(target_os = "linux")]
 enum Backend {
     Wayland(Box<wayland::Source>),
     X11(x11::Source),
@@ -150,10 +158,12 @@ enum Backend {
 
 /// Starts drags out of the window. One per window, made while it is shown (the Wayland side has
 /// to listen to the pointer from the start to know the serial of the press that begins a drag).
+#[cfg(target_os = "linux")]
 pub struct DragOut {
     backend: Backend,
 }
 
+#[cfg(target_os = "linux")]
 impl DragOut {
     /// Connects to the window's display server; `None` if the drag cannot be started there.
     pub fn connect(window: &Window, waker: Option<axion_engine::cef::Waker>) -> Option<Self> {
@@ -197,6 +207,32 @@ impl DragOut {
         }
     }
 }
+
+#[cfg(not(target_os = "linux"))]
+mod stub {
+    use super::{Image, Payload};
+    use winit::window::Window;
+
+    /// Dragging out of the window is Linux only for now (Windows: OLE `DoDragDrop`, see the
+    /// status log in docs/roadmap.md); `connect` finds nothing, so the browser falls back to
+    /// opening the dragged tab in a new window.
+    pub struct DragOut;
+
+    impl DragOut {
+        pub fn connect(_window: &Window, _waker: Option<axion_engine::cef::Waker>) -> Option<Self> {
+            None
+        }
+
+        pub fn pump(&mut self) {}
+
+        pub fn start(&mut self, _payload: Payload, _image: Option<Image>) -> bool {
+            false
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub use stub::DragOut;
 
 #[cfg(test)]
 mod tests {

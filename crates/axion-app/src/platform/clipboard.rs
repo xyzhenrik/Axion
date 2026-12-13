@@ -6,13 +6,18 @@
 //! On Wayland it is read through the data-control protocol, which works without keyboard
 //! focus; text falls back to `arboard` where that isn't available.
 
+#[cfg(target_os = "linux")]
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use axion_engine::{PasteData, PastedFile, ViewId};
+#[cfg(target_os = "linux")]
+use axion_engine::PastedFile;
+use axion_engine::{PasteData, ViewId};
 
+#[cfg(target_os = "linux")]
 /// Plain text, best first.
 const TEXT_TYPES: &[&str] = &["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"];
+#[cfg(target_os = "linux")]
 /// Images a page can take, best first, and the file name each gets (as in Chrome).
 const IMAGE_TYPES: &[(&str, &str)] = &[
     ("image/png", "image.png"),
@@ -21,8 +26,10 @@ const IMAGE_TYPES: &[(&str, &str)] = &[
     ("image/gif", "image.gif"),
     ("image/bmp", "image.bmp"),
 ];
+#[cfg(target_os = "linux")]
 /// Copied files (a file manager's copy).
 const URI_LIST: &str = "text/uri-list";
+#[cfg(target_os = "linux")]
 const HTML: &str = "text/html";
 
 /// Pending clipboard reads, one per paste, each for a target `T`: a page (`ViewId`) or a field
@@ -76,6 +83,15 @@ impl<T: Send + 'static> ClipboardReader<T> {
     }
 }
 
+/// Windows and macOS: the engine reads the system clipboard itself, this is only the fallback
+/// (text; no images or copied files yet).
+#[cfg(not(target_os = "linux"))]
+fn read_clipboard(_plain: bool, _max_bytes: u64) -> PasteData {
+    let text = arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok();
+    PasteData { text, ..Default::default() }
+}
+
+#[cfg(target_os = "linux")]
 fn read_clipboard(plain: bool, max_bytes: u64) -> PasteData {
     match read_wayland(plain, max_bytes) {
         Ok(data) => data,
@@ -87,6 +103,7 @@ fn read_clipboard(plain: bool, max_bytes: u64) -> PasteData {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn read_wayland(plain: bool, max_bytes: u64) -> Result<PasteData, wl_clipboard_rs::paste::Error> {
     use wl_clipboard_rs::paste::{ClipboardType, Error, Seat, get_mime_types};
 
@@ -131,6 +148,7 @@ fn read_wayland(plain: bool, max_bytes: u64) -> Result<PasteData, wl_clipboard_r
     Ok(data)
 }
 
+#[cfg(target_os = "linux")]
 /// The clipboard's data in `mime`, if it is at most `max_bytes`.
 fn read_type(mime: &str, max_bytes: u64) -> Option<Vec<u8>> {
     use std::io::Read;
@@ -144,6 +162,7 @@ fn read_type(mime: &str, max_bytes: u64) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= max_bytes).then_some(bytes)
 }
 
+#[cfg(target_os = "linux")]
 fn read_file(path: &std::path::Path, max_bytes: u64) -> Option<PastedFile> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() > max_bytes {
@@ -154,6 +173,7 @@ fn read_file(path: &std::path::Path, max_bytes: u64) -> Option<PastedFile> {
     Some(PastedFile { mime: mime_for(&name).to_owned(), name, bytes })
 }
 
+#[cfg(target_os = "linux")]
 /// Local files in a `text/uri-list` (`file://` URIs, one per line, `#` comments).
 fn file_paths(list: &str) -> Vec<PathBuf> {
     list.lines()
@@ -168,6 +188,7 @@ fn file_paths(list: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+#[cfg(target_os = "linux")]
 fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -188,6 +209,7 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+#[cfg(target_os = "linux")]
 /// A MIME type for a file name, for the common kinds pages accept (Chromium decides for the
 /// rest by itself).
 fn mime_for(name: &str) -> &'static str {
@@ -216,6 +238,7 @@ fn mime_for(name: &str) -> &'static str {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[cfg(test)]
 mod tests {
     use super::*;

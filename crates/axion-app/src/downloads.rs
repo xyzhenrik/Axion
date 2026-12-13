@@ -25,9 +25,9 @@ use crate::url::display_host;
 const DAY_SECONDS: i64 = 24 * 60 * 60;
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
-#[cfg(not(test))]
+#[cfg(all(not(test), target_os = "linux"))]
 const FILE_MANAGER: &str = "org.freedesktop.FileManager1";
-#[cfg(not(test))]
+#[cfg(all(not(test), target_os = "linux"))]
 const FILE_MANAGER_PATH: &str = "/org/freedesktop/FileManager1";
 /// Chromium's HTTP cache ("cached images and files": what clearing the cache removes).
 const CACHE_DIRS: [&str; 2] = ["Default/Cache", "Cache"];
@@ -613,13 +613,49 @@ fn move_to_trash(path: &Path) -> Result<(), String> {
                 .and_then(|mut f| f.write_all(format!("trash {}\n", path.display()).as_bytes()))
                 .map_err(|e| e.to_string());
         }
-        match trash_portal(path) {
-            Ok(()) => Ok(()),
-            Err(e) => {
-                tracing::debug!("trash portal unavailable ({e}); using the trash folder");
-                trash_folder(path)
-            }
+        trash_platform(path)
+    }
+}
+
+/// Linux: the trash portal, else the XDG trash folder.
+#[cfg(all(not(test), target_os = "linux"))]
+fn trash_platform(path: &Path) -> Result<(), String> {
+    match trash_portal(path) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            tracing::debug!("trash portal unavailable ({e}); using the trash folder");
+            trash_folder(path)
         }
+    }
+}
+
+/// Windows: the Recycle Bin (`SHFileOperationW` with `FOF_ALLOWUNDO`).
+#[cfg(all(not(test), windows))]
+fn trash_platform(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::UI::Shell::{
+        FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHFILEOPSTRUCTW,
+        SHFileOperationW,
+    };
+    let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
+    // `pFrom` is a list of paths, each ended by a NUL, the list by another.
+    let from: Vec<u16> = absolute.as_os_str().encode_wide().chain([0, 0]).collect();
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: std::ptr::null_mut(),
+        wFunc: FO_DELETE,
+        pFrom: from.as_ptr(),
+        pTo: std::ptr::null(),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT) as u16,
+        fAnyOperationsAborted: 0,
+        hNameMappings: std::ptr::null_mut(),
+        lpszProgressTitle: std::ptr::null(),
+    };
+    // SAFETY: `op` is fully initialised and `from` (double-NUL ended) outlives the call.
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if code == 0 && op.fAnyOperationsAborted == 0 {
+        Ok(())
+    } else {
+        Err(format!("the Recycle Bin refused it ({code})"))
     }
 }
 
@@ -630,7 +666,7 @@ thread_local! {
 }
 
 /// `org.freedesktop.portal.Trash.TrashFile`: 1 when the file went to the trash.
-#[cfg(not(test))]
+#[cfg(all(not(test), target_os = "linux"))]
 fn trash_portal(path: &Path) -> Result<(), String> {
     use std::os::fd::AsFd;
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
@@ -654,7 +690,7 @@ fn trash_portal(path: &Path) -> Result<(), String> {
 /// The XDG trash in `$XDG_DATA_HOME/Trash`: the file moves into `files/` (renamed if the name is
 /// taken) and `info/` records where it came from. A rename only: a file on another file system
 /// stays where it is.
-#[cfg(not(test))]
+#[cfg(all(not(test), target_os = "linux"))]
 fn trash_folder(path: &Path) -> Result<(), String> {
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -771,7 +807,33 @@ pub(crate) fn launch(request: Launch) {
     }
 }
 
-#[cfg(not(test))]
+/// Windows: `ShellExecuteW` with the default verb (the same as a double click in Explorer).
+#[cfg(all(not(test), windows))]
+fn run_xdg_open(target: std::ffi::OsString) {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    spawn("shell-execute", move || {
+        let wide: Vec<u16> = target.encode_wide().chain([0]).collect();
+        // SAFETY: `wide` is NUL-terminated and outlives the call; the other pointers may be null.
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                wide.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        // Values above 32 mean success.
+        if (result as usize) <= 32 {
+            tracing::warn!(target = ?target, code = result as usize, "ShellExecute failed");
+        }
+    });
+}
+
+#[cfg(all(not(test), unix))]
 fn run_xdg_open(target: std::ffi::OsString) {
     spawn("xdg-open", move || match std::process::Command::new("xdg-open").arg(&target).status() {
         Ok(status) if !status.success() => tracing::warn!(target = ?target, "xdg-open failed: {status}"),
@@ -798,7 +860,7 @@ pub(crate) fn show_in_folder(path: &Path) {
 /// The three ways to show a file, best first: the file manager's own `ShowItems` (selects it),
 /// the desktop portal's `OpenDirectory` (the sandbox-safe route, also selects it) and `xdg-open`
 /// on the folder. The first that works wins.
-#[cfg(not(test))]
+#[cfg(all(not(test), target_os = "linux"))]
 fn show_item(path: &Path) {
     let by_file_manager = Connection::session().and_then(|c| {
         c.call_method(
@@ -822,9 +884,19 @@ fn show_item(path: &Path) {
     }
 }
 
+/// Windows: Explorer with the file selected.
+#[cfg(all(not(test), windows))]
+fn show_item(path: &Path) {
+    let mut arg = std::ffi::OsString::from("/select,");
+    arg.push(path);
+    if let Err(e) = std::process::Command::new("explorer.exe").arg(arg).spawn() {
+        tracing::warn!("explorer unavailable: {e}");
+    }
+}
+
 /// `org.freedesktop.portal.OpenURI.OpenDirectory`: the file manager opens the folder of the file
 /// behind the descriptor, with the file selected.
-#[cfg(not(test))]
+#[cfg(all(not(test), target_os = "linux"))]
 fn open_directory_portal(path: &Path) -> zbus::Result<()> {
     use std::os::fd::AsFd;
     let file = std::fs::File::open(path).map_err(|e| zbus::Error::Failure(e.to_string()))?;

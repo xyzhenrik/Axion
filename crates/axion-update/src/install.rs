@@ -323,9 +323,13 @@ fn run_streaming(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<(), UpdateError> {
-    use std::os::unix::process::CommandExt;
-    // Its own process group, so cancelling reaches the children.
-    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Its own process group, so cancelling reaches the children (Windows: `taskkill /T` walks the tree).
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let mut child = command.spawn().map_err(|e| UpdateError::io(format!("starting {label}"), e))?;
     let (sender, receiver) = mpsc::channel::<String>();
     let mut readers = Vec::new();
@@ -364,6 +368,21 @@ fn run_streaming(
 
 /// SIGTERM to the child's process group (the `kill` tool, so no `unsafe` here), then the
 /// child itself in case that failed.
+#[cfg(windows)]
+fn stop_group(child: &mut std::process::Child) {
+    let stopped = Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &child.id().to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !stopped {
+        let _ = child.kill();
+    }
+}
+
+#[cfg(not(windows))]
 fn stop_group(child: &mut std::process::Child) {
     let group = format!("-{}", child.id());
     let stopped = Command::new("kill")
