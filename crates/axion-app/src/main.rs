@@ -96,6 +96,7 @@ mod private;
 mod resize_bench;
 mod screenshot;
 mod search_panel;
+mod session_guard;
 mod settings;
 mod shields;
 mod shutdown;

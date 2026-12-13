@@ -219,6 +219,13 @@ const EDGE_SAMPLE_INSET: f32 = 20.0;
 const OPEN_STEP_INTERVAL: Duration = Duration::from_millis(2500);
 const SESSION_SAVE_DELAY: Duration = Duration::from_secs(2);
 
+/// What a background read of the session brings (see [`Browser::session_tick`]).
+struct SessionFetch {
+    /// The database, opened by the read because the start could not open it.
+    store: Option<axion_store::Store>,
+    read: crate::session_guard::SessionRead,
+}
+
 /// The session as it is written: see [`Browser::save_session_if_due`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SessionSnapshot {
@@ -526,6 +533,17 @@ pub struct Browser {
     /// written when what is open differs from it, so no change of tabs or groups can be missed.
     saved_session: Option<SessionSnapshot>,
     session_checked: Instant,
+    /// Whether the stored session was read in this process: until it was, nothing is written
+    /// to it (see [`crate::session_guard`]).
+    session_guard: crate::session_guard::SessionGuard,
+    /// A background read of the session that failed at the start (and the retry's schedule).
+    session_fetch: Option<std::sync::mpsc::Receiver<SessionFetch>>,
+    session_retry_at: Option<Instant>,
+    /// Background rounds that failed since the start (the backoff grows with it).
+    session_rounds: u32,
+    session_waker: Option<axion_engine::cef::Waker>,
+    /// The unsaved state the last recovery dump held (so a stuck session dumps it once).
+    session_dumped: Option<SessionSnapshot>,
     settings: SettingsPanel,
     passwords: Passwords,
     /// The Passwords panel (in the window's kit; the vault is `passwords`).
@@ -1012,9 +1030,14 @@ impl Browser {
         // Chromium runs one process per data directory: an extra window gets its own.
         let window_profile =
             options.new_window.then(|| crate::instance::window_profile_dir(&profile, std::process::id()));
-        let store = axion_store::Store::open(&profile.join("axion.sqlite"))
-            .inspect_err(|e| tracing::error!("history unavailable: {e}"))
-            .ok();
+        // (A file another process holds is waited for only `data.db_busy_timeout_ms`; when it
+        // still cannot be opened the session is not touched, see `session_guard`.)
+        let store = axion_store::Store::open_with_busy_timeout(
+            &profile.join("axion.sqlite"),
+            Duration::from_millis(u64::from(config.data.db_busy_timeout_ms)),
+        )
+        .inspect_err(|e| tracing::error!("history unavailable: {e}"))
+        .ok();
         if let Some(store) = &store
             && let Err(e) =
                 store.set_busy_timeout(Duration::from_millis(u64::from(config.data.db_busy_timeout_ms)))
@@ -1341,6 +1364,12 @@ impl Browser {
             lifecycle_checked: Instant::now(),
             saved_session: None,
             session_checked: Instant::now(),
+            session_guard: crate::session_guard::SessionGuard::Unread,
+            session_fetch: None,
+            session_retry_at: None,
+            session_rounds: 0,
+            session_waker: options.waker.clone(),
+            session_dumped: None,
             settings,
             passwords,
             passwords_panel: PasswordsPanel::new(),
@@ -3559,29 +3588,193 @@ impl Browser {
     /// unloaded until shown), else the groups come back empty. Returns true when the shown
     /// tab set has tabs now; false means the caller opens a fresh tab in it.
     fn restore_session(&mut self, restore_tabs: bool) -> bool {
-        let private_folded = self
-            .store
-            .as_ref()
-            .and_then(|s| s.meta(PRIVATE_FOLDED_META).ok().flatten())
-            .is_some_and(|v| v == "1");
-        self.group_mut(true).ungrouped_collapsed = private_folded;
-        let (all, all_active) = self.store.as_ref().and_then(|s| s.session().ok()).unwrap_or_default();
+        let data = &self.config.data;
+        let (retries, pause) =
+            (data.session_read_retries, Duration::from_millis(u64::from(data.session_read_retry_ms)));
+        let read = match &self.store {
+            Some(store) => crate::session_guard::read_session(store, &SESSION_META_KEYS, retries, pause),
+            None => crate::session_guard::SessionRead::Failed {
+                attempts: 1,
+                error: "the database could not be opened".to_owned(),
+            },
+        };
+        match read {
+            crate::session_guard::SessionRead::Ok(state) => {
+                self.session_guard.read_ok(state.is_empty());
+                self.apply_session(state, restore_tabs, false)
+            }
+            crate::session_guard::SessionRead::Failed { attempts, error } => {
+                self.session_read_failed(attempts, &error);
+                false
+            }
+        }
+    }
+
+    /// The backoff before the next background read, from how many failed so far.
+    fn session_retry_delay(&self, failed_rounds: u32) -> Duration {
+        let data = &self.config.data;
+        crate::session_guard::retry_delay(
+            failed_rounds,
+            Duration::from_millis(u64::from(data.session_read_retry_ms)),
+            Duration::from_millis(u64::from(data.session_retry_max_ms)),
+        )
+    }
+
+    /// The session could not be read: saving stays paused, the rows are copied aside if the
+    /// database allows, and the reads go on in the background (see [`Self::session_tick`]).
+    fn session_read_failed(&mut self, attempts: u32, error: &str) {
+        self.session_guard.read_failed(attempts);
+        tracing::warn!(
+            attempts,
+            "the saved session could not be read ({error}); saving the session is paused until it can be"
+        );
+        if let Some(store) = &mut self.store {
+            match store.backup_session_rows() {
+                Ok(n) => tracing::info!(tabs = n, "the session's rows were copied to session_tabs_backup"),
+                Err(e) => tracing::warn!("copying the session's rows aside failed too: {e}"),
+            }
+        }
+        self.session_rounds = 0;
+        self.session_retry_at = Some(Instant::now() + self.session_retry_delay(0));
+    }
+
+    /// While the session is unread (the start failed to read it): tries again in the background
+    /// (its own connection, so the window never waits for the lock), and when a read works,
+    /// merges the saved tabs and groups into the running window and lifts the write guard.
+    fn session_tick(&mut self) {
+        if self.window_profile.is_some() || self.private_window || !self.session_guard.needs_read() {
+            return;
+        }
+        if let Some(rx) = &self.session_fetch {
+            match rx.try_recv() {
+                Ok(fetch) => {
+                    self.session_fetch = None;
+                    self.on_session_fetch(fetch);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.session_fetch = None;
+                    self.session_retry_at =
+                        Some(Instant::now() + self.session_retry_delay(self.session_rounds));
+                }
+            }
+            return;
+        }
+        if self.session_retry_at.is_none_or(|at| Instant::now() < at) {
+            return;
+        }
+        self.session_retry_at = None;
+        let path = self.profile_dir.join("axion.sqlite");
+        let open = self.store.is_none();
+        let data = &self.config.data;
+        let (busy, retries, pause) = (
+            Duration::from_millis(u64::from(data.db_busy_timeout_ms)),
+            data.session_read_retries,
+            Duration::from_millis(u64::from(data.session_read_retry_ms)),
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waker = self.session_waker.clone();
+        let spawned = std::thread::Builder::new().name("session-read".into()).spawn(move || {
+            let fetch = match axion_store::Store::open_with_busy_timeout(&path, busy) {
+                Ok(store) => {
+                    let read = crate::session_guard::read_session(&store, &SESSION_META_KEYS, retries, pause);
+                    SessionFetch { store: open.then_some(store), read }
+                }
+                Err(e) => SessionFetch {
+                    store: None,
+                    read: crate::session_guard::SessionRead::Failed { attempts: 1, error: e.to_string() },
+                },
+            };
+            let _ = tx.send(fetch);
+            if let Some(wake) = &waker {
+                wake.wake();
+            }
+        });
+        match spawned {
+            Ok(_) => self.session_fetch = Some(rx),
+            Err(e) => {
+                tracing::warn!("starting the session reading thread failed: {e}");
+                self.session_retry_at = Some(Instant::now() + self.session_retry_delay(self.session_rounds));
+            }
+        }
+    }
+
+    fn on_session_fetch(&mut self, fetch: SessionFetch) {
+        match fetch.read {
+            crate::session_guard::SessionRead::Ok(state) => {
+                if self.store.is_none() {
+                    self.store = fetch.store;
+                }
+                tracing::info!(
+                    tabs = state.tabs.len(),
+                    groups = state.groups.len(),
+                    "the saved session can be read now: restoring it into the open window"
+                );
+                self.session_guard.read_ok(state.is_empty());
+                self.session_retry_at = None;
+                let restore_tabs =
+                    crate::settings::startup_plan(&self.config) == crate::settings::StartupPlan::Restore;
+                self.apply_session(state, restore_tabs, true);
+                // What is stored and what is open differ: the next check writes the union.
+                self.saved_session = None;
+                self.session_dumped = None;
+            }
+            crate::session_guard::SessionRead::Failed { attempts, error } => {
+                self.session_guard.read_failed(attempts);
+                self.session_rounds = self.session_rounds.saturating_add(1);
+                tracing::warn!(
+                    attempts = self.session_guard.failed_attempts(),
+                    "the saved session still cannot be read ({error}); saving stays paused"
+                );
+                self.session_retry_at = Some(Instant::now() + self.session_retry_delay(self.session_rounds));
+            }
+        }
+    }
+
+    /// The line for the Task Manager and about:diagnostics while the session is not written.
+    pub(crate) fn session_notice(&self) -> Option<String> {
+        if self.window_profile.is_some() || self.private_window {
+            return None;
+        }
+        self.session_guard.status_line()
+    }
+
+    /// Brings the saved session into the window. At the start (`merge` false) the shown set,
+    /// its selected tab and the active tab are the saved ones; later (`merge`, the session
+    /// could only be read after the window opened) everything saved is added beside what the
+    /// user opened meanwhile, without selecting, loading or closing anything.
+    fn apply_session(&mut self, state: axion_store::SessionState, restore_tabs: bool, merge: bool) -> bool {
+        let axion_store::SessionState { tabs: all, active: all_active, groups: mut saved_groups, meta } =
+            state;
+        let flag = |i: usize| meta.get(i).and_then(Option::as_deref) == Some("1");
+        self.group_mut(true).ungrouped_collapsed = flag(1);
         let size = self.view_size();
-        self.tabs.ungrouped_collapsed = self
-            .store
-            .as_ref()
-            .and_then(|s| s.meta(UNGROUPED_FOLDED_META).ok().flatten())
-            .is_some_and(|v| v == "1");
-        let mut saved_groups = self.store.as_ref().and_then(|s| s.session_groups().ok()).unwrap_or_default();
+        self.tabs.ungrouped_collapsed = flag(0);
         // The tabs come back per the setting, but the groups (also those only the tabs know
         // of) are the user's and always do, before anything can return early.
         Self::complete_groups(&mut saved_groups, &all);
-        self.restore_groups(saved_groups);
+        // Merging into a running window: the saved groups may share ids with groups made
+        // since; they join by name or get new ids, and their tabs follow.
+        let remap = if merge {
+            Self::merge_saved_groups(&mut self.tabs, saved_groups)
+        } else {
+            self.restore_groups(saved_groups);
+            std::collections::HashMap::new()
+        };
+        let all: Vec<axion_store::SessionTab> = all
+            .into_iter()
+            .map(|mut t| {
+                t.group = t.group.map(|g| remap.get(&g).copied().unwrap_or(g));
+                t
+            })
+            .collect();
         let (saved, active) = if restore_tabs { (all, all_active) } else { (Vec::new(), 0) };
         let known: Vec<u32> = self.tabs.groups().iter().map(|g| g.id).collect();
         let set_of = |t: &axion_store::SessionTab| t.group.filter(|g| known.contains(g));
         let shown = saved.get(active).and_then(set_of);
-        self.tabs.switch_set(shown);
+        if !merge {
+            self.tabs.switch_set(shown);
+        }
         // A set that saved no selected tab (an older session) selects its most recent one.
         let mut selected: std::collections::HashMap<Option<u32>, usize> = Default::default();
         for (i, t) in saved.iter().enumerate() {
@@ -3618,7 +3811,8 @@ impl Browser {
             if set == shown {
                 kept_shown += 1;
             }
-            let view = if i == active {
+            // Merged tabs stay unloaded: the user is working in the window already.
+            let view = if i == active && !merge {
                 match self.engine.create_view(url, size, false) {
                     Ok(view) => view,
                     Err(e) => {
@@ -3639,9 +3833,13 @@ impl Browser {
                 tab.lifecycle = Lifecycle::Discarded;
                 tab.loading = false;
             }
-            self.tabs.push_to_set(set, tab, selected.get(&set) == Some(&i));
+            self.tabs.push_to_set(set, tab, !merge && selected.get(&set) == Some(&i));
         }
         self.tabs_changed = true;
+        if merge {
+            tracing::info!(tabs = kept, groups = known.len(), "session merged into the open window");
+            return true;
+        }
         if kept_shown == 0 {
             tracing::info!(
                 tabs = kept,
@@ -3682,17 +3880,84 @@ impl Browser {
         }
         self.session_checked = Instant::now();
         let snapshot = self.session_snapshot();
+        if !self.session_guard.may_save() {
+            // The stored session was never read in this process: whatever is stored stays
+            // untouched. On the way out the open tabs go to a recovery file instead.
+            if force && !self.private_window {
+                self.dump_unsaved_session(&snapshot);
+            }
+            return;
+        }
         if self.saved_session.as_ref() == Some(&snapshot) {
             return;
         }
-        let Some(store) = &mut self.store else { return };
         let meta = [
             (UNGROUPED_FOLDED_META, snapshot.folded.then_some("1")),
             (PRIVATE_FOLDED_META, snapshot.private_folded.then_some("1")),
         ];
-        match store.save_session_state(&snapshot.tabs, snapshot.active, &snapshot.groups, &meta) {
-            Ok(()) => self.saved_session = Some(snapshot),
-            Err(e) => tracing::warn!("saving the session failed: {e}"),
+        let data = &self.config.data;
+        // Quitting tries a few times (the lock may be a moment's); the 2 s check retries anyway.
+        let (retries, pause) = if force {
+            (data.session_read_retries, Duration::from_millis(u64::from(data.session_read_retry_ms)))
+        } else {
+            (0, Duration::ZERO)
+        };
+        let Some(store) = &mut self.store else {
+            if force {
+                self.dump_unsaved_session(&snapshot);
+            }
+            return;
+        };
+        let mut wait = pause;
+        let mut attempt = 0;
+        let result = loop {
+            let r = store.save_session_state(&snapshot.tabs, snapshot.active, &snapshot.groups, &meta);
+            match r {
+                Err(_) if attempt < retries => {
+                    attempt += 1;
+                    std::thread::sleep(wait);
+                    wait = wait.saturating_mul(2);
+                }
+                r => break r,
+            }
+        };
+        match result {
+            Ok(()) => {
+                self.saved_session = Some(snapshot);
+                self.session_dumped = None;
+            }
+            Err(e) => {
+                // The snapshot stays unsaved: the next check (2 s) tries again.
+                tracing::warn!("saving the session failed ({e}); trying again");
+                if force {
+                    self.dump_unsaved_session(&snapshot);
+                }
+            }
+        }
+    }
+
+    /// Writes the open tabs to `session-recovery-<time>.json` in the profile (the last few
+    /// stay) when they could not go into the database; once per distinct state.
+    fn dump_unsaved_session(&mut self, snapshot: &SessionSnapshot) {
+        if self.session_dumped.as_ref() == Some(snapshot) || snapshot.tabs.is_empty() {
+            return;
+        }
+        let state = axion_store::SessionState {
+            tabs: snapshot.tabs.clone(),
+            active: snapshot.active,
+            groups: snapshot.groups.clone(),
+            meta: vec![
+                snapshot.folded.then(|| "1".to_owned()),
+                snapshot.private_folded.then(|| "1".to_owned()),
+            ],
+        };
+        let keep = self.config.data.session_recovery_keep as usize;
+        match axion_store::write_recovery_dump(&self.profile_dir, unix_now(), &state, keep) {
+            Ok(path) => {
+                tracing::warn!(file = %path.display(), "the open tabs could not be saved: written to a recovery file");
+                self.session_dumped = Some(snapshot.clone());
+            }
+            Err(e) => tracing::warn!("writing the session recovery file failed: {e}"),
         }
     }
 
@@ -5268,6 +5533,7 @@ impl Browser {
         self.apply_lifecycle();
         // An unlock lasts for the session; only Lock locks again.
         self.sync_account_lock();
+        self.session_tick();
         self.save_session_if_due(false);
         self.handle_mpris();
         self.handle_download_notice();
@@ -9655,6 +9921,8 @@ fn bridge_secret() -> String {
 
 /// Milliseconds since `started` (frame timings).
 /// The meta key of the fold of "N Tabs" (the tabs outside every group) in the sidebar.
+/// The meta flags the session read brings (in this order: ungrouped fold, private fold).
+const SESSION_META_KEYS: [&str; 2] = [UNGROUPED_FOLDED_META, PRIVATE_FOLDED_META];
 const UNGROUPED_FOLDED_META: &str = "sidebar.ungrouped_folded";
 /// The meta key of the fold of the sidebar's "Private" section.
 const PRIVATE_FOLDED_META: &str = "sidebar.private_folded";

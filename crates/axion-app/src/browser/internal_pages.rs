@@ -152,7 +152,13 @@ impl Browser {
                         marker: self.engine.process_marker(t.view),
                     })
                     .collect();
-                tasks::data_json(&processes, &tabs, self.memory.used(), &self.config.internal)
+                tasks::data_json(
+                    &processes,
+                    &tabs,
+                    self.memory.used(),
+                    &self.config.internal,
+                    self.session_notice().as_deref(),
+                )
             }
             Page::Bookmarks => {
                 let all = self.store.as_ref()?.bookmarks().ok()?;

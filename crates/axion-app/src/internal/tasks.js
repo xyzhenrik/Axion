@@ -83,10 +83,12 @@
       bar.appendChild(el('button', { class: 'btn', text: t('Cancel'), onclick: function () { confirming = false; draw(); } }));
     }
 
+    var notice = data.notice ? el('p', { class: 'sub', text: data.notice }) : null;
     var tabCard = el('section', { class: 'card' }, tabs.length ? table(tabs) : el('div', { class: 'empty', text: t('No tabs.') }));
     var parts = [
       el('header', { class: 'top' }, el('h1', { text: t('Task Manager') }), bar),
       el('p', { class: 'sub', text: t('Memory and CPU of every tab and process. Double-click a tab to switch to it.') }),
+      notice,
       el('div', { class: 'card' }, el('div', { class: 'row' },
         el('div', { class: 'grow' }, el('div', { class: 'title', text: t('Total browser memory') }),
           el('div', { class: 'detail', text: data.total_memory ? t('Proportional memory of Axion and all its processes.') : t('Not available here.') })),
@@ -99,7 +101,7 @@
       parts.push(el('section', { class: 'card' }, helpers.length ? table(helpers) : el('div', { class: 'empty', text: t('No processes found.') })));
     }
     root.textContent = '';
-    parts.forEach(function (p) { root.appendChild(p); });
+    parts.forEach(function (p) { if (p) root.appendChild(p); });
   }
 
   // The page is its own timer: every `load` makes the browser publish fresh numbers.

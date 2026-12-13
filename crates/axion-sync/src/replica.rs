@@ -118,7 +118,14 @@ impl Replica {
     pub fn load_or_new(path: &Path) -> Self {
         match std::fs::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                tracing::warn!("the sync state {} is damaged ({e}); starting over", path.display());
+                // Kept aside: the first round writes a new state over this file.
+                let bad = path.with_extension("json.bad");
+                tracing::warn!(
+                    "the sync state {} is damaged ({e}); starting over, keeping it as {}",
+                    path.display(),
+                    bad.display()
+                );
+                let _ = std::fs::rename(path, &bad);
                 Self::new()
             }),
             Err(_) => Self::new(),

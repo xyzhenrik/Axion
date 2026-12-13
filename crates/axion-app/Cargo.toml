@@ -74,6 +74,7 @@ tpm = ["axion-vault/tpm"]
 # A stub GPU device for tests that need one (favicons, the chrome built with tabs).
 wgpu = { workspace = true, features = ["noop"] }
 tempfile = "3"
+rusqlite = { version = "0.40", features = ["bundled"] }
 
 [lints]
 workspace = true

@@ -448,6 +448,43 @@ impl Browser {
         }
     }
 
+    /// Adds saved groups to the groups of a running window (the session could only be read
+    /// after the window opened). A saved group joins the running one of the same (non-empty)
+    /// name; else it keeps its id when that is free, else it gets a new one. Returns the saved
+    /// ids that changed, saved id -> id in the window (also for the groups it joined).
+    pub(super) fn merge_saved_groups(
+        tabs: &mut Tabs,
+        mut saved: Vec<axion_store::SessionGroup>,
+    ) -> std::collections::HashMap<u32, u32> {
+        let mut remap = std::collections::HashMap::new();
+        saved.sort_by_key(|g| g.position);
+        for g in saved {
+            let joined = (!g.name.is_empty())
+                .then(|| tabs.groups().iter().find(|r| r.name == g.name).map(|r| r.id))
+                .flatten();
+            let color = GroupColor::from_key(&g.color).unwrap_or(GroupColor::Blue);
+            let id = if let Some(id) = joined {
+                id
+            } else if tabs.group(g.id).is_none() {
+                let [group] =
+                    Self::tab_groups_of(vec![g.clone()]).try_into().unwrap_or_else(|_| unreachable!());
+                tabs.restore_group(group);
+                g.id
+            } else {
+                let id = tabs.create_group(&g.name, color);
+                if let Some(group) = tabs.group_mut(id) {
+                    group.collapsed = g.collapsed;
+                    group.icon = GroupIcon::from_key(&g.icon);
+                }
+                id
+            };
+            if id != g.id {
+                remap.insert(g.id, id);
+            }
+        }
+        remap
+    }
+
     /// The saved groups as tab groups, in their sidebar order.
     pub(super) fn tab_groups_of(mut saved: Vec<axion_store::SessionGroup>) -> Vec<crate::tabs::TabGroup> {
         saved.sort_by_key(|g| g.position);
@@ -563,5 +600,65 @@ mod tests {
         let names: Vec<(&str, bool)> =
             again.groups().iter().map(|g| (g.name.as_str(), g.collapsed)).collect();
         assert_eq!(names, [("Schule", false), ("Arbeit", true), ("Leer", false)]);
+    }
+
+    fn saved_group(id: u32, name: &str, position: i64) -> axion_store::SessionGroup {
+        axion_store::SessionGroup {
+            id,
+            name: name.to_owned(),
+            color: "green".to_owned(),
+            collapsed: false,
+            position,
+            icon: String::new(),
+        }
+    }
+
+    /// Restored groups join a window that already has groups: by name, else under their own id
+    /// when free, else under a new one (and the map says which).
+    #[test]
+    fn saved_groups_merge_into_a_running_window_by_name_and_id() {
+        let mut tabs = Tabs::default();
+        let work = tabs.create_group("Work", GroupColor::Blue); // id 1
+        let other = tabs.create_group("Made just now", GroupColor::Pink); // id 2
+        assert_eq!((work, other), (1, 2));
+        let remap = Browser::merge_saved_groups(
+            &mut tabs,
+            vec![saved_group(1, "Trip", 0), saved_group(7, "Work", 1), saved_group(9, "Free", 2)],
+        );
+        // "Trip" wanted id 1 (taken by Work): new id. "Work" joined the running Work.
+        // "Free" kept its id.
+        let trip = tabs.groups().iter().find(|g| g.name == "Trip").unwrap().id;
+        assert!(trip > 2 && trip != 9);
+        assert_eq!(remap.get(&1), Some(&trip));
+        assert_eq!(remap.get(&7), Some(&work));
+        assert_eq!(remap.get(&9), None);
+        assert!(tabs.group(9).is_some());
+        assert_eq!(tabs.groups().iter().filter(|g| g.name == "Work").count(), 1);
+        assert_eq!(tabs.groups().len(), 4);
+    }
+
+    /// A window with tabs already open takes the late-read session beside them: nothing the
+    /// user opened closes or loses its selection, the saved tabs land in their (merged) sets.
+    #[test]
+    fn a_late_session_joins_the_open_tabs_without_touching_them() {
+        let mut tabs = Tabs::default();
+        tabs.insert(Tab::new(ViewId(1), "https://now.example"), true);
+        let work = tabs.create_group("Work", GroupColor::Blue);
+        let saved = vec![saved_group(4, "Work", 0), saved_group(1, "Trip", 1)];
+        let remap = Browser::merge_saved_groups(&mut tabs, saved);
+        let trip = remap[&1];
+        for (i, (url, group)) in
+            [("https://a.example", 4), ("https://b.example", 1), ("https://c.example", 4)]
+                .into_iter()
+                .enumerate()
+        {
+            let set = Some(remap.get(&group).copied().unwrap_or(group));
+            tabs.push_to_set(set, Tab::new(ViewId(10 + i as u32), url), false);
+        }
+        assert_eq!(tabs.current_set(), None, "the shown set stays");
+        assert_eq!(tabs.active().map(|t| t.url.as_str()), Some("https://now.example"));
+        assert_eq!(tabs.set_tabs(None).len(), 1);
+        assert_eq!(tabs.set_tabs(Some(work)).len(), 2, "joined the running Work");
+        assert_eq!(tabs.set_tabs(Some(trip)).len(), 1);
     }
 }

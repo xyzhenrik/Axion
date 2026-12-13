@@ -323,6 +323,24 @@ pub struct SessionTab {
     pub set_active: bool,
 }
 
+/// Everything the saved session holds, read in one go (see [`Store::read_session_state`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionState {
+    pub tabs: Vec<SessionTab>,
+    /// Index into `tabs` of the active one.
+    pub active: usize,
+    pub groups: Vec<SessionGroup>,
+    /// The asked-for meta values, in the order of the keys given.
+    pub meta: Vec<Option<String>>,
+}
+
+impl SessionState {
+    /// Nothing was saved (a fresh profile).
+    pub fn is_empty(&self) -> bool {
+        self.tabs.is_empty() && self.groups.is_empty()
+    }
+}
+
 /// A saved tab group of the session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionGroup {
@@ -353,6 +371,8 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 
 mod bookmarks_edit;
 mod export;
+mod session_recovery;
+pub use session_recovery::{recovery_dumps, write_recovery_dump};
 pub mod search;
 pub use export::ExportBookmark;
 
@@ -438,6 +458,17 @@ impl Store {
             std::fs::create_dir_all(dir).map_err(|source| StoreError::Io { path: dir.to_owned(), source })?;
         }
         Self::init(Connection::open(path)?)
+    }
+
+    /// Like [`Self::open`], with the busy timeout already set while the file is prepared
+    /// (journal mode, migrations), so a file another process holds is waited for only that long.
+    pub fn open_with_busy_timeout(path: &Path, timeout: std::time::Duration) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|source| StoreError::Io { path: dir.to_owned(), source })?;
+        }
+        let conn = Connection::open(path)?;
+        conn.busy_timeout(timeout)?;
+        Self::init(conn)
     }
 
     /// How long a call waits for a lock held by another connection before it fails.
@@ -1161,6 +1192,39 @@ impl Store {
             tabs.push(tab);
         }
         Ok((tabs, active))
+    }
+
+    /// The saved session as a whole (tabs, groups and the `meta_keys`' values) in ONE read
+    /// transaction, so the parts belong together. An error means the session could NOT be
+    /// read (busy or locked database, damaged row, other schema): never take it for an
+    /// empty session, and never write a session over it.
+    pub fn read_session_state(&self, meta_keys: &[&str]) -> Result<SessionState> {
+        let tx = self.conn.unchecked_transaction()?;
+        let (tabs, active) = self.session()?;
+        let groups = self.session_groups()?;
+        let meta = meta_keys.iter().map(|k| self.meta(k)).collect::<Result<Vec<_>>>()?;
+        tx.finish()?;
+        Ok(SessionState { tabs, active, groups, meta })
+    }
+
+    /// Copies the saved session's raw rows into `session_tabs_backup` / `session_groups_backup`
+    /// (an older copy is replaced, but only by rows that exist: an empty session never wipes a
+    /// backup). Returns how many tab rows were copied. Needs the database writable.
+    pub fn backup_session_rows(&mut self) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS session_tabs_backup AS SELECT * FROM session_tabs WHERE 0;
+             CREATE TABLE IF NOT EXISTS session_groups_backup AS SELECT * FROM session_groups WHERE 0;",
+        )?;
+        let tabs: i64 = tx.query_row("SELECT COUNT(*) FROM session_tabs", [], |r| r.get(0))?;
+        if tabs > 0 {
+            tx.execute("DELETE FROM session_tabs_backup", [])?;
+            tx.execute("INSERT INTO session_tabs_backup SELECT * FROM session_tabs", [])?;
+            tx.execute("DELETE FROM session_groups_backup", [])?;
+            tx.execute("INSERT INTO session_groups_backup SELECT * FROM session_groups", [])?;
+        }
+        tx.commit()?;
+        Ok(tabs as usize)
     }
 
     /// Replaces the saved tab groups.
@@ -1956,6 +2020,64 @@ mod tests {
         assert_eq!(s.meta("other").unwrap(), None);
         drop(s);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A second connection holding the file exclusively makes the session unreadable (an
+    /// error, not an empty session); once it lets go, the same call returns everything.
+    #[test]
+    fn a_locked_database_fails_the_session_read_instead_of_looking_empty() {
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("axion-session-busy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("axion.sqlite");
+        let tabs = vec![tab("https://a.example/", None, true), tab("https://b.example/", Some(1), true)];
+        let groups = vec![group(1, "Work", "green", false, 0, "")];
+        Store::open(&path).unwrap().save_session_state(&tabs, 1, &groups, &[("folded", Some("1"))]).unwrap();
+        // A connection in exclusive locking mode blocks every other one, readers too.
+        let blocker = Connection::open(&path).unwrap();
+        blocker
+            .execute_batch(
+                "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; SELECT COUNT(*) FROM session_tabs;",
+            )
+            .unwrap();
+        let reader = Store::open_with_busy_timeout(&path, Duration::from_millis(20));
+        match reader {
+            Err(_) => {} // not even opening works: just as much "could not read"
+            Ok(reader) => {
+                reader.set_busy_timeout(Duration::from_millis(20)).unwrap();
+                assert!(reader.read_session_state(&["folded"]).is_err());
+            }
+        }
+        blocker.execute_batch("ROLLBACK; PRAGMA locking_mode = NORMAL;").unwrap();
+        drop(blocker);
+        let reader = Store::open_with_busy_timeout(&path, Duration::from_millis(20)).unwrap();
+        let state = reader.read_session_state(&["folded", "nope"]).unwrap();
+        assert_eq!(state.tabs, tabs);
+        assert_eq!(state.active, 1);
+        assert_eq!(state.groups, groups);
+        assert_eq!(state.meta, [Some("1".to_owned()), None]);
+        drop(reader);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A fresh profile reads as an empty session (a successful read), and the raw-row backup
+    /// copies what exists but never replaces a backup with nothing.
+    #[test]
+    fn an_empty_session_reads_fine_and_the_backup_keeps_the_last_real_rows() {
+        let mut s = store();
+        assert!(s.read_session_state(&["folded"]).unwrap().is_empty());
+        assert_eq!(s.backup_session_rows().unwrap(), 0);
+        let tabs = vec![tab("https://a.example/", None, true)];
+        s.save_session_state(&tabs, 0, &[group(1, "G", "blue", false, 0, "")], &[]).unwrap();
+        assert_eq!(s.backup_session_rows().unwrap(), 1);
+        s.save_session_state(&[], 0, &[], &[]).unwrap();
+        assert_eq!(s.backup_session_rows().unwrap(), 0);
+        let kept: i64 =
+            s.conn.query_row("SELECT COUNT(*) FROM session_tabs_backup", [], |r| r.get(0)).unwrap();
+        let kept_groups: i64 =
+            s.conn.query_row("SELECT COUNT(*) FROM session_groups_backup", [], |r| r.get(0)).unwrap();
+        assert_eq!((kept, kept_groups), (1, 1));
     }
 
     /// Groups without any tab (what a kill right after creating them leaves) are listed; a

@@ -118,6 +118,9 @@ pub struct ShieldsState {
     shields: Arc<Shields>,
     total: u64,
     unsaved: u32,
+    /// The stored counter could not be read at the start: `total` counts from zero and the
+    /// stored value is added when a read works, so a failed read never lowers what is stored.
+    total_base_unread: bool,
 }
 
 impl ShieldsState {
@@ -125,12 +128,27 @@ impl ShieldsState {
     pub fn new(profile: &Path, config: &Config, store: Option<&Store>) -> Self {
         let shields = Shields::new(profile.join("shields"), settings(config));
         let mut total = 0;
+        let mut total_base_unread = false;
         if let Some(store) = store {
-            let levels = store.site_settings(SITE_KEY).unwrap_or_default();
-            shields.set_site_levels(levels.into_iter().filter_map(|(h, v)| Some((h, parse_level(&v)?))));
-            total = store.meta(TOTAL_KEY).ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0);
+            match store.site_settings(SITE_KEY) {
+                Ok(levels) => {
+                    shields
+                        .set_site_levels(levels.into_iter().filter_map(|(h, v)| Some((h, parse_level(&v)?))));
+                }
+                // (Levels are written per site, so this loses nothing stored.)
+                Err(e) => tracing::warn!("reading the sites' Shields levels failed: {e}"),
+            }
+            match store.meta(TOTAL_KEY) {
+                Ok(v) => total = v.and_then(|v| v.parse().ok()).unwrap_or(0),
+                Err(e) => {
+                    tracing::warn!(
+                        "reading the Shields counter failed ({e}); it is not written until it can be read"
+                    );
+                    total_base_unread = true;
+                }
+            }
         }
-        Self { shields, total, unsaved: 0 }
+        Self { shields, total, unsaved: 0, total_base_unread }
     }
 
     pub fn policy(&self) -> Arc<dyn RequestPolicy> {
@@ -208,11 +226,24 @@ impl ShieldsState {
         if self.unsaved == 0 {
             return;
         }
+        let Some(store) = store else {
+            self.unsaved = 0;
+            return;
+        };
+        if self.total_base_unread {
+            match store.meta(TOTAL_KEY) {
+                Ok(v) => {
+                    self.total += v.and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+                    self.total_base_unread = false;
+                }
+                // Still unreadable: keep counting, write nothing.
+                Err(_) => return,
+            }
+        }
         self.unsaved = 0;
-        if let Some(store) = store
-            && let Err(e) = store.set_meta(TOTAL_KEY, Some(&self.total.to_string()))
-        {
+        if let Err(e) = store.set_meta(TOTAL_KEY, Some(&self.total.to_string())) {
             tracing::warn!("saving the Shields counter failed: {e}");
+            self.unsaved = 1;
         }
     }
 }
