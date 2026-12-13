@@ -1050,10 +1050,14 @@ impl Browser {
             playlist_ui,
             start_ui,
             capture_frame: 0,
-            probe: std::env::var(if options.in_process { "AXION_INPROC_TYPE_PROBE" } else { "AXION_TYPE_PROBE" })
-                .ok()
-                .and_then(|v| typing_probe::Spec::parse(&v))
-                .map(ProbeRun::new),
+            probe: std::env::var(if options.in_process {
+                "AXION_INPROC_TYPE_PROBE"
+            } else {
+                "AXION_TYPE_PROBE"
+            })
+            .ok()
+            .and_then(|v| typing_probe::Spec::parse(&v))
+            .map(ProbeRun::new),
             click_probe: (
                 Instant::now(),
                 std::env::var("AXION_CLICK_PROBE")
@@ -6280,7 +6284,11 @@ impl Browser {
         };
         self.config_seen = generation;
         if change == config_hub::Change::Edited {
-            tracing::info!(window = self.window_id().0, generation, "applying settings changed in another window");
+            tracing::info!(
+                window = self.window_id().0,
+                generation,
+                "applying settings changed in another window"
+            );
         }
         match change {
             config_hub::Change::Edited | config_hub::Change::Reloaded => {

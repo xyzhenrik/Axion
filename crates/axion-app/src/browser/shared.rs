@@ -265,11 +265,6 @@ impl ViewOwners {
         self.queues.borrow_mut().remove(&window).unwrap_or_default()
     }
 
-    /// Whether events wait for `window`.
-    pub(crate) fn has_events(&self, window: WindowId) -> bool {
-        self.queues.borrow().get(&window).is_some_and(|q| !q.is_empty())
-    }
-
     /// A window closed: its views and waiting events are forgotten (its views were closed;
     /// their `Closed` events go to the driver).
     pub(crate) fn forget_window(&self, window: WindowId) {
@@ -362,7 +357,7 @@ mod tests {
         assert_eq!(to_a[1], EngineEvent::SiteData(Vec::new()));
         assert_eq!(to_a[2], title(9));
         assert!(owners.take_events(a).is_empty(), "taken once");
-        assert!(!owners.has_events(b));
+        assert!(owners.take_events(b).is_empty());
     }
 
     #[test]
@@ -397,7 +392,7 @@ mod tests {
         owners.route(vec![title(1)], a);
         owners.forget_window(b);
         assert_eq!(owners.owner(ViewId(1)), None);
-        assert!(!owners.has_events(b));
+        assert!(owners.take_events(b).is_empty());
         owners.route(vec![title(1)], a);
         assert_eq!(owners.take_events(a), vec![title(1)]);
     }

@@ -194,7 +194,12 @@ impl Browser {
         self.move_view_state(view, target);
         self.tabs_changed = true;
         if in_shown {
-            if crate::handoff::closes_with_last_tab(self.tabs.len(), self.parked.len(), self.private_window) {
+            // (Counted as before the move: the moved tab was one of the shown ones.)
+            if crate::handoff::closes_with_last_tab(
+                self.tabs.len() + 1,
+                self.parked.len(),
+                self.private_window,
+            ) {
                 tracing::info!("the window's last tab moved to a new window: closing it");
                 self.quit_at = Some(Instant::now());
             } else if self.tabs.is_empty() && self.private_mode {
