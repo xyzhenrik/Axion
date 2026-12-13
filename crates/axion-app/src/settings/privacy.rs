@@ -91,6 +91,33 @@ pub fn pane() -> Pane {
                 ],
             ),
             section(
+                "safe",
+                tr_mark("Safe Browsing"),
+                vec![
+                    switch(tr_mark("Warn about dangerous sites"), bind!(safe_browsing.enabled))
+                        .words("safe browsing phishing malware warning schutz sicher gefährlich"),
+                    switch(tr_mark("Also check frames and downloads"), bind!(safe_browsing.check_subframes))
+                        .when(|c, _| c.safe_browsing.enabled)
+                        .words("iframe download subframes"),
+                    switch(tr_mark("Warn about deceptive addresses"), bind!(safe_browsing.heuristics))
+                        .when(|c, _| c.safe_browsing.enabled)
+                        .words("lookalike homograph punycode idn deceptive url täuschend"),
+                    custom("safe-lists", "", safe_lists)
+                        .when(|c, _| c.safe_browsing.enabled)
+                        .words("safe browsing lists phishing malware urlhaus"),
+                    custom("safe-update", tr_mark("Update Now"), safe_update)
+                        .rows()
+                        .when(|c, _| c.safe_browsing.enabled)
+                        .words("update safe browsing lists"),
+                    custom("safe-exceptions-list", "", safe_exceptions)
+                        .when(|c, _| c.safe_browsing.enabled && !c.safe_browsing.exceptions.is_empty())
+                        .words("safe browsing exceptions ausnahmen visit anyway"),
+                ],
+            )
+            .note(tr_mark(
+                "Addresses are compared with lists stored on this computer. Nothing you visit is ever sent anywhere.",
+            )),
+            section(
                 "data",
                 tr_mark("Cookies and Website Data"),
                 vec![
@@ -307,6 +334,143 @@ fn update_lists(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
 fn resources_status(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     if let Some(text) = status::resources_status_text(&ctx.data.filter_lists.resources) {
         ui.form_row("resources-status", "", |_| {}).title_colored(&text, ColorRole::SecondaryLabel);
+    }
+}
+
+const SAFE_LIST_DRAFT: &str = "privacy/safe-list";
+const SAFE_KIND_DRAFT: &str = "privacy/safe-list-kind";
+
+/// What a list is, as the table says it.
+fn kind_name(kind: axion_config::SafeKind) -> &'static str {
+    match kind {
+        axion_config::SafeKind::Phishing => tr("Phishing"),
+        axion_config::SafeKind::Malware => tr("Malware"),
+        axion_config::SafeKind::Unwanted => tr("Unwanted software"),
+    }
+}
+
+const SAFE_KINDS: [axion_config::SafeKind; 3] =
+    [axion_config::SafeKind::Phishing, axion_config::SafeKind::Malware, axion_config::SafeKind::Unwanted];
+
+/// The Safe Browsing lists: a switch, the kind, the entries and the age of each, Remove, then
+/// a field to add one.
+fn safe_lists(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let value_width = ui.theme().theme.controls.settings.value_width;
+    let field_width = ui.theme().theme.controls.settings.field_width;
+    let mut remove = None;
+    let mut toggled = None;
+    for (i, list) in ctx.config.safe_browsing.lists.iter().enumerate() {
+        let info = ctx.data.safe_lists.lists.iter().find(|l| l.url == list.url.trim());
+        let name =
+            if list.name.trim().is_empty() { crate::url::display_host(&list.url) } else { list.name.clone() };
+        let mut subtitle = kind_name(list.kind).to_owned();
+        if !list.enabled {
+            subtitle = format!("{subtitle} - {}", tr("Off"));
+        } else if let Some(info) = info {
+            let state = match (info.entries, info.fetched, info.over_budget) {
+                (_, _, true) => tr("Left out: over the memory limit").to_owned(),
+                (Some(n), Some(at), _) => format!(
+                    "{} - {}",
+                    tr_n("{n} entry", "{n} entries", n),
+                    status::ago(now_secs(), at).updated()
+                ),
+                _ => tr("Not downloaded yet").to_owned(),
+            };
+            subtitle = format!("{subtitle} - {state}");
+        }
+        let mut on = list.enabled;
+        ui.form_row(("safe-list", key_of(&list.url)), &name, |ui| {
+            if row_link(ui, "remove", tr("Remove")) {
+                remove = Some(i);
+            }
+            ui.switch("on", &mut on);
+        })
+        .subtitle(&subtitle);
+        if on != list.enabled {
+            toggled = Some((i, on));
+        }
+    }
+    if let Some((i, on)) = toggled {
+        ctx.config.safe_browsing.lists[i].enabled = on;
+        ui.mark_changed();
+    }
+    if let Some(i) = remove {
+        ctx.config.safe_browsing.lists.remove(i);
+        ui.mark_changed();
+    }
+    let kind_index: usize = ctx.drafts.get(SAFE_KIND_DRAFT).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let mut chosen = kind_index.min(SAFE_KINDS.len() - 1);
+    let names: Vec<&str> = SAFE_KINDS.iter().map(|k| kind_name(*k)).collect();
+    let draft = ctx.drafts.entry(SAFE_LIST_DRAFT).or_default();
+    let mut add = false;
+    ui.form_row("safe-add", tr("Add a list"), |ui| {
+        ui.popup("kind", &mut chosen, &names);
+        ui.text_field("field", draft)
+            .placeholder("https://")
+            .width(field_width.min(value_width))
+            .on_submit(Msg::Submit(SAFE_LIST_DRAFT));
+        add = row_link(ui, "add", tr("Add"));
+    });
+    if chosen != kind_index {
+        ctx.drafts.insert(SAFE_KIND_DRAFT, chosen.to_string());
+    }
+    if add || ctx.submitted == Some(SAFE_LIST_DRAFT) {
+        let text = ctx.drafts.remove(SAFE_LIST_DRAFT).unwrap_or_default();
+        match clean_list(&text) {
+            Some(url) => {
+                if !ctx.config.safe_browsing.lists.iter().any(|l| l.url == url) {
+                    ctx.config.safe_browsing.lists.push(axion_config::SafeList {
+                        name: crate::url::display_host(&url),
+                        url,
+                        kind: SAFE_KINDS[chosen],
+                        enabled: true,
+                        report_url: String::new(),
+                    });
+                    ui.mark_changed();
+                }
+            }
+            None => {
+                ctx.drafts.insert(SAFE_LIST_DRAFT, text);
+            }
+        }
+    }
+}
+
+/// The update row of the Safe Browsing lists (like the filter lists' one).
+fn safe_update(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let view = &ctx.data.safe_lists;
+    let (text, error) = status::safe_status_text(view, now_secs());
+    let running = matches!(view.status, axion_safebrowsing::UpdateStatus::Running);
+    let mut start = false;
+    let color = if error { ColorRole::Destructive } else { ColorRole::SecondaryLabel };
+    ui.form_row("safe-update", "", |ui| {
+        if running {
+            ui.spinner("spinner");
+        } else {
+            let label = if error { tr("Try Again") } else { tr("Update Now") };
+            start = row_link(ui, "update", label);
+        }
+    })
+    .title_colored(&text, color);
+    if start {
+        ui.send(Msg::Run(Outcome::UpdateSafeLists));
+    }
+}
+
+/// The sites the user chose to visit anyway for good, each with Remove.
+fn safe_exceptions(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
+    let mut remove = None;
+    for (i, host) in ctx.config.safe_browsing.exceptions.iter().enumerate() {
+        ui.form_row(("safe-exception", key_of(host)), host, |ui| {
+            if row_link(ui, "remove", tr("Remove")) {
+                remove = Some(i);
+            }
+        })
+        .subtitle(tr("You chose to visit this site anyway"));
+    }
+    if let Some(i) = remove {
+        ctx.config.safe_browsing.exceptions.remove(i);
+        ui.mark_changed();
     }
 }
 
