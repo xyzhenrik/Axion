@@ -621,7 +621,7 @@ impl Browser {
         }
         let global = self.pointer_probe.as_ref().and_then(PointerProbe::global);
         if let Some((p, true)) = global {
-            if !self.merge_pointer(p)
+            if !self.merge_pointer(p, true)
                 && let Some(grab) = grab
             {
                 let place = crate::tabtear::follow_from_pointer(p, grab, self.scale());

@@ -42,11 +42,12 @@ sleep 1
 export AXION_CONFIG_DIR="$work/config" AXION_PROFILE_DIR="$work/profile" AXION_DEVICE_KEY_DIR="$work/devkey"
 export AXION_NO_FOCUS=1 AXION_MONITOR=${AXION_MONITOR:-DP-3} RUST_LOG=${RUST_LOG:-info}
 export AXION_CHROMIUM_SWITCHES=mute-audio,password-store=basic
-# Window B (started by A, so it inherits this) acts after this many seconds.
+# Window B (started by A, so it inherits these) acts after this many seconds and lets go after
+# AXION_MERGE_HOLD ms (default 1500; with AFTER=<s> the screenshot can catch A's gap open).
 export AXION_MERGE_AID=${AXION_MERGE_AID:-9}
 run() { env -u WAYLAND_DISPLAY nice -n 19 "$bin" "$@"; }
 
-run "http://127.0.0.1:$port/a.html" --quit-after=70 --capture="$work/after.png" --after=45 >"$work/a.log" 2>&1 &
+run "http://127.0.0.1:$port/a.html" "http://127.0.0.1:$port/a.html?second" --quit-after=70 --capture="$work/after.png" --after=${AFTER:-45} >"$work/a.log" 2>&1 &
 a=$!
 sleep 10
 run "http://127.0.0.1:$port/b.html" >"$work/launch.log" 2>&1

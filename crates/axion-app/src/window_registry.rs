@@ -345,8 +345,11 @@ enum State {
 #[derive(Debug)]
 pub struct Merge {
     state: State,
-    /// Hover messages go out at most this often to the same window.
+    /// Hover messages go out at most this often to the same window while the pointer moves.
     hover_every: Duration,
+    /// A pointer that rests is told again this often (the receiver closes the gap of a
+    /// dragger that falls silent).
+    keepalive: Duration,
     /// A record that is not ready this long after the release is offered anyway (it carries
     /// what it has).
     ready_wait: Duration,
@@ -355,8 +358,13 @@ pub struct Merge {
 }
 
 impl Merge {
-    pub fn new(hover_every: Duration, ready_wait: Duration, answer_wait: Duration) -> Self {
-        Self { state: State::Idle, hover_every, ready_wait, answer_wait }
+    pub fn new(
+        hover_every: Duration,
+        keepalive: Duration,
+        ready_wait: Duration,
+        answer_wait: Duration,
+    ) -> Self {
+        Self { state: State::Idle, hover_every, keepalive, ready_wait, answer_wait }
     }
 
     /// The window the tab hovers over, if any.
@@ -401,6 +409,9 @@ impl Merge {
                 } else if hit.at != old.at {
                     // Not sent yet; the newest place is the one to send next.
                     self.state = State::Hovering { hit, sent };
+                } else if now.duration_since(sent) >= self.keepalive {
+                    out.push(Action::Hover(hit.clone()));
+                    self.state = State::Hovering { hit, sent: now };
                 }
             }
         }
@@ -464,7 +475,7 @@ impl Merge {
     pub fn next_check(&self, now: Instant) -> Option<Instant> {
         match &self.state {
             State::Idle => None,
-            State::Hovering { .. } => Some(now + self.hover_every),
+            State::Hovering { sent, .. } => Some((*sent + self.keepalive).max(now)),
             State::Waiting { since, .. } => {
                 Some((now + Duration::from_millis(20)).min(*since + self.ready_wait))
             }
@@ -647,7 +658,12 @@ mod tests {
     }
 
     fn merge() -> Merge {
-        Merge::new(Duration::from_millis(40), Duration::from_millis(500), Duration::from_millis(1000))
+        Merge::new(
+            Duration::from_millis(40),
+            Duration::from_millis(250),
+            Duration::from_millis(500),
+            Duration::from_millis(1000),
+        )
     }
 
     fn hit(pid: u32, x: f32) -> Hit {
@@ -672,6 +688,18 @@ mod tests {
         );
         assert_eq!(m.pointer(None, t0 + ms(70)), [Action::HoverEnd(3)]);
         assert_eq!(m.hovering(), None);
+    }
+
+    #[test]
+    fn a_resting_pointer_is_reported_now_and_then() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut m = merge();
+        m.pointer(Some(hit(2, 10.0)), t0);
+        assert!(m.pointer(Some(hit(2, 10.0)), t0 + ms(100)).is_empty(), "not yet");
+        assert_eq!(m.pointer(Some(hit(2, 10.0)), t0 + ms(250)), [Action::Hover(hit(2, 10.0))]);
+        assert!(m.pointer(Some(hit(2, 10.0)), t0 + ms(300)).is_empty());
+        assert_eq!(m.next_check(t0 + ms(300)), Some(t0 + ms(500)), "the wake-up is the next report");
     }
 
     #[test]

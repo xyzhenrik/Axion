@@ -84,8 +84,11 @@ impl Browser {
     fn window_geometry(&self) -> Option<reg::Geometry> {
         let origin = self.window.inner_position().ok()?;
         let size = self.window.inner_size();
+        // A minimized window takes no tab (test runs, which keep their windows minimized so
+        // they never cover the desktop, count as open: `AXION_NO_FOCUS`).
+        let minimized = self.window.is_minimized() == Some(true) && focus_allowed();
         let open = !self.is_locked()
-            && self.window.is_minimized() != Some(true)
+            && !minimized
             && self.window.is_visible() != Some(false)
             && self.hold.is_none()
             && self.reveal_pending.is_none()
@@ -122,6 +125,9 @@ impl Browser {
         let Some(r) = &mut self.window_registry else { return };
         r.publisher.set_interval(every);
         let Some(g) = geometry else {
+            if r.dirty {
+                tracing::debug!("window registry: no window geometry on this display server");
+            }
             r.dirty = false;
             return;
         };
@@ -129,8 +135,9 @@ impl Browser {
             r.dirty = false;
         } else if r.publisher.due(&g, Instant::now()) {
             r.dirty = false;
-            if let Err(e) = reg::publish(&r.dir, &g) {
-                tracing::debug!("window registry: publishing failed: {e}");
+            match reg::publish(&r.dir, &g) {
+                Ok(()) => tracing::debug!(?g, "window registry: published"),
+                Err(e) => tracing::debug!("window registry: publishing failed: {e}"),
             }
         }
     }
@@ -234,6 +241,7 @@ impl Browser {
         let tabs = &self.config.tabs;
         reg::Merge::new(
             Duration::from_millis(u64::from(tabs.merge_hover_ms)),
+            Duration::from_millis(u64::from(tabs.merge_hover_timeout_ms / 3)),
             Duration::from_millis(u64::from(tabs.merge_ready_wait_ms)),
             Duration::from_millis(u64::from(tabs.drag_handoff_ack_ms)),
         )
@@ -241,7 +249,7 @@ impl Browser {
 
     /// The pointer of a window that follows it (or the aid's) is at `p` with the button down.
     /// Returns whether the window is hidden (over another window's strip): it must not follow.
-    pub(super) fn merge_pointer(&mut self, p: (i32, i32)) -> bool {
+    pub(super) fn merge_pointer(&mut self, p: (i32, i32), hide: bool) -> bool {
         if !self.merge_possible() {
             return false;
         }
@@ -261,12 +269,13 @@ impl Browser {
         let Some(run) = self.merge_run.as_mut() else { return false };
         let hovering = run.machine.hovering().is_some();
         let was_hidden = run.hidden;
-        run.hidden = hovering;
-        let hidden = hovering;
-        if hovering && !was_hidden {
+        // The aid has no window to get out of the way.
+        run.hidden = hovering && hide;
+        let hidden = run.hidden;
+        if hidden && !was_hidden {
             self.window.set_visible(false);
             tracing::info!("tab merge: over another window's strip, this window hides");
-        } else if !hovering && was_hidden {
+        } else if !hidden && was_hidden {
             self.window.set_visible(true);
             self.drop_handoff("left the other window's strip");
         }
@@ -411,6 +420,12 @@ impl Browser {
     pub(super) fn merge_aid(&mut self) {
         let Some((at, stage)) = self.merge_aid_at else { return };
         let now = Instant::now();
+        // The pointer rests over the strip: it is reported again like a real one.
+        if stage == 1
+            && let Some(p) = self.merge_run.as_ref().and_then(|m| m.aid)
+        {
+            self.merge_pointer_aid(p);
+        }
         if now < at {
             return;
         }
@@ -421,7 +436,8 @@ impl Browser {
                 let me = std::process::id();
                 let Some(target) = windows.iter().find(|w| w.pid != me && w.open && !w.zones.is_empty())
                 else {
-                    self.merge_aid_at = Some((now + Duration::from_millis(500), 0));
+                    tracing::info!(?windows, "tab merge aid: no window to hover over yet");
+                    self.merge_aid_at = Some((now + Duration::from_millis(1000), 0));
                     return;
                 };
                 // The middle of the target's first zone, on the screen.
@@ -431,7 +447,11 @@ impl Browser {
                     target.origin.1 + ((z.y + z.h * 0.5) * target.scale) as i32,
                 );
                 tracing::info!(?p, pid = target.pid, "tab merge aid: hovering over the other window");
-                self.merge_aid_at = Some((now + Duration::from_millis(1500), 1));
+                // `AXION_MERGE_HOLD=MS`: how long the "pointer" stays over the strip (for a screenshot
+                // of the other window while the gap is open).
+                let hold =
+                    std::env::var("AXION_MERGE_HOLD").ok().and_then(|v| v.parse().ok()).unwrap_or(1500);
+                self.merge_aid_at = Some((now + Duration::from_millis(hold), 1));
                 self.merge_run = None;
                 if let Some(r) = self.window_registry.as_mut() {
                     r.others = None;
@@ -454,13 +474,6 @@ impl Browser {
     /// Like [`Self::merge_pointer`], for the aid: the hit comes from the registry as for a
     /// real pointer, and the window is not hidden (it has no pointer to follow).
     fn merge_pointer_aid(&mut self, p: (i32, i32)) -> bool {
-        let hidden = self.merge_pointer(p);
-        if let Some(run) = self.merge_run.as_mut()
-            && run.hidden
-        {
-            run.hidden = false;
-            self.window.set_visible(true);
-        }
-        hidden
+        self.merge_pointer(p, false)
     }
 }
