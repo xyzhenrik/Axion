@@ -258,7 +258,8 @@ fn build(ui: &mut Ui<Msg>, view: &mut View, modals: Option<Modals<'_>>) {
     playlist_page::view(ui, &mut view.playlist, &view.window);
     toolbar::view(ui, &mut view.toolbar, &view.tab_bar, &view.window);
     tab_bar::view(ui, &view.tab_bar, &view.window);
-    sidebar::view(ui, &view.sidebar, &view.window);
+    let modal_panel = view.settings.open || view.passwords.open || view.onboarding.open;
+    sidebar::view(ui, &view.sidebar, &view.window, modal_panel);
     now_playing::view(ui, &view.now_playing, &view.window);
     overview::view(ui, &mut view.overview, &view.window);
     // After the toolbar: the popovers grow out of its buttons. Settings and Passwords cover the
