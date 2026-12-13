@@ -103,6 +103,8 @@ pub struct BackgroundCard {
     /// Its thumbnail (none while it is made, or for formats without one).
     pub image: Option<Image>,
     pub loading: bool,
+    /// One of Axion's built-in landscapes (cannot be deleted).
+    pub builtin: bool,
 }
 
 // ---------------------------------------------------------------------------------------------

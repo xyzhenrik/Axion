@@ -79,13 +79,18 @@ pub struct StatsModel {
 pub struct BackgroundEntry {
     pub name: String,
     pub kind: Kind,
+    /// One of Axion's built-in landscapes (not deletable).
+    pub builtin: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BackgroundModel {
     /// The selected background (it exists), if any and not private.
     pub selected: Option<BackgroundEntry>,
+    /// The added pictures, then the built-in landscapes.
     pub list: Vec<BackgroundEntry>,
+    /// A random built-in landscape is chosen (the default), not a particular picture.
+    pub random: bool,
     /// `home.live_wallpapers` itself.
     pub live_setting: bool,
     /// Animated images and videos play (see `wallpapers_animated`).
@@ -139,6 +144,8 @@ pub struct BackgroundFacts<'a> {
     pub entries: Vec<BackgroundEntry>,
     pub live: bool,
     pub error: &'a str,
+    /// The page shows a random built-in landscape.
+    pub random: bool,
 }
 
 impl StartModel {
@@ -195,15 +202,23 @@ impl StartModel {
             .collect();
         let current = SEARCH_ENGINES.iter().position(|(_, url)| *url == config.general.search_url);
         let (sites, hidden) = sites.filter(|_| !private).unwrap_or_default();
+        let mut all = backgrounds.entries.clone();
+        all.extend(super::landscapes::ALL.iter().map(|l| BackgroundEntry {
+            name: l.name.to_owned(),
+            kind: Kind::Image,
+            builtin: true,
+        }));
+        // Private pages keep the wallpaper (the private card says what the page is), but show
+        // no picker and no animation.
         let selected = backgrounds
             .selected
-            .and_then(|name| backgrounds.entries.iter().find(|e| e.name == name))
-            .filter(|_| !private)
+            .and_then(|name| all.iter().find(|e| e.name == name))
+            .filter(|e| !private || e.kind == Kind::Image)
             .cloned();
         let (list, live, error) = if private {
             (Vec::new(), false, String::new())
         } else {
-            (backgrounds.entries.clone(), backgrounds.live, backgrounds.error.to_owned())
+            (all, backgrounds.live, backgrounds.error.to_owned())
         };
         Self {
             private,
@@ -249,6 +264,7 @@ impl StartModel {
             },
             background: BackgroundModel {
                 selected,
+                random: backgrounds.random,
                 can_add: backgrounds.entries.len()
                     < (home.max_backgrounds as usize).min(crate::settings::BACKGROUND_SLOTS),
                 list,
@@ -441,18 +457,44 @@ mod tests {
         let store = Store::in_memory().unwrap();
         store.record_visit("https://often.example/", "Often", 100).unwrap();
         let config = Config::default();
-        let entry = BackgroundEntry { name: "bg-1.png".into(), kind: Kind::Image };
-        let facts =
-            BackgroundFacts { selected: Some("bg-1.png"), entries: vec![entry], live: true, error: "x" };
+        let entry = BackgroundEntry { name: "bg-1.png".into(), kind: Kind::Image, builtin: false };
+        let facts = BackgroundFacts {
+            selected: Some("bg-1.png"),
+            entries: vec![entry],
+            live: true,
+            error: "x",
+            random: false,
+        };
         let model = StartModel::build(&config, Some(&store), 7, "Ada Lovelace", true, &facts, 100);
         assert!(model.sites.sites.is_empty() && !model.sites.show);
         assert!(!model.stats.show && model.stats.blocked == 0);
-        assert!(model.background.selected.is_none() && model.background.list.is_empty());
+        // The wallpaper stays in private windows; the picker and its list do not.
+        assert_eq!(model.background.selected.as_ref().map(|e| e.name.as_str()), Some("bg-1.png"));
+        assert!(model.background.list.is_empty() && !model.background.live);
         assert!(!model.greeting_show);
         let model = StartModel::build(&config, Some(&store), 7, "Ada Lovelace", false, &facts, 100);
         assert_eq!(model.sites.sites[0].host, "often.example");
         assert_eq!(model.greeting_name, "Ada");
         assert_eq!(model.stats.bytes, 7 * BYTES_PER_BLOCKED_REQUEST);
         assert_eq!(model.background.selected.as_ref().map(|e| e.name.as_str()), Some("bg-1.png"));
+    }
+
+    #[test]
+    fn private_pages_keep_a_landscape_wallpaper_but_not_a_moving_one() {
+        let config = Config::default();
+        let landscape = super::super::landscapes::ALL[2].name;
+        let entries = vec![BackgroundEntry { name: "bg-2.gif".into(), kind: Kind::Animated, builtin: false }];
+        let facts =
+            BackgroundFacts { selected: Some(landscape), entries, live: true, error: "", random: true };
+        let model = StartModel::build(&config, None, 0, "", true, &facts, 100);
+        assert_eq!(model.background.selected.as_ref().map(|e| e.name.as_str()), Some(landscape));
+        assert!(model.background.random);
+        let facts = BackgroundFacts { selected: Some("bg-2.gif"), ..facts };
+        let model = StartModel::build(&config, None, 0, "", true, &facts, 100);
+        assert!(model.background.selected.is_none(), "an animated picture stays a normal page's");
+        let model = StartModel::build(&config, None, 0, "", false, &facts, 100);
+        assert!(model.background.selected.is_some());
+        let built_in = model.background.list.iter().filter(|e| e.builtin).count();
+        assert_eq!(built_in, super::super::landscapes::ALL.len());
     }
 }

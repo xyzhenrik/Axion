@@ -6347,6 +6347,9 @@ impl Browser {
     /// Keeps Settings' background picker current: its cards (once their thumbnails arrive,
     /// or when backgrounds were added or removed) and the selected one's blurred preview.
     fn update_background_picker(&mut self) {
+        // The built-in landscapes' thumbnails exist only while a picker shows them.
+        let picker_open = self.settings.is_open() || self.start_ui.is_panel_open();
+        self.home.want_landscape_thumbs(picker_open);
         let arrived = self.home.poll_thumbnails();
         if !self.settings.is_open() {
             return;
@@ -7508,7 +7511,9 @@ impl Browser {
                         self.pointer_moved(Vec2::new(x, y));
                     }
                 }
-                aid if (aid.starts_with("start-") || aid.starts_with("home-time:"))
+                aid if (aid.starts_with("start-")
+                    || aid.starts_with("home-time:")
+                    || aid.starts_with("wallpaper:"))
                     && self.start_aid(aid) => {}
                 "back" => self.run(Action::Back),
                 "overview-open" => self.open_overview(),

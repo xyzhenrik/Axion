@@ -22,7 +22,9 @@ pub fn pick(mode: BackgroundRotation, count: usize, local_secs: i64, slot: u64) 
     }
     let n = count as i64;
     let index = match mode {
-        BackgroundRotation::Off => return None,
+        // Not a pick among the added pictures: the built-in landscapes have their own (see
+        // `landscapes::pick`).
+        BackgroundRotation::Off | BackgroundRotation::Landscapes => return None,
         BackgroundRotation::Tab => (slot % count as u64) as i64,
         BackgroundRotation::Hour => local_secs.div_euclid(HOUR).rem_euclid(n),
         BackgroundRotation::Day => local_secs.div_euclid(DAY).rem_euclid(n),
@@ -49,6 +51,7 @@ mod tests {
     #[test]
     fn off_and_empty_libraries_pick_nothing() {
         assert_eq!(pick(Off, 5, 123_456, 3), None);
+        assert_eq!(pick(BackgroundRotation::Landscapes, 5, 123_456, 3), None);
         for mode in [Tab, Hour, Day] {
             assert_eq!(pick(mode, 0, 123_456, 3), None);
         }

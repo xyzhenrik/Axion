@@ -68,6 +68,8 @@ pub(crate) enum Msg {
     ChooseBackground,
     /// A thumbnail (`None`: the plain ground).
     SelectBackground(Option<usize>),
+    /// The "random landscape" cell.
+    SelectRandom,
     /// The X on a hovered thumbnail.
     RemoveBackground(usize),
     Dim(f32),
@@ -173,6 +175,8 @@ pub(crate) enum ThumbKind {
     Plain,
     /// An added picture.
     Picture,
+    /// One of the built-in landscapes: cannot be deleted.
+    Landscape,
 }
 
 /// Whether a thumbnail shows its delete X: added pictures only, while hovered.
@@ -384,37 +388,45 @@ fn search_field(
     let engine_icon = s.engine_icon;
     let host = model.search.icon_host().to_owned();
     let field = ui.search_field("search", &mut s.query).glass_capsule(t.search_height);
-    // Private tabs: the search field is black glass (the rest of the page follows the scheme).
-    let field = if model.private { field.fixed_face(false) } else { field.glass_appearance() };
-    field.no_magnifier().placeholder(&placeholder).on_submit(send(Msg::Search)).width(width).children(|ui| {
-        ui.row("engine", |ui| {
-            match engine_icon {
-                Some((id, size)) => {
-                    let [w, h] = contain(t.engine_icon, size);
-                    ui.picture("icon", Some(id)).width(w).height(h).corner(Corner::Radius(t.engine_radius));
+    // Private tabs get the same field as normal ones (the card above says what the page is).
+    field
+        .glass_appearance()
+        .no_magnifier()
+        .placeholder(&placeholder)
+        .on_submit(send(Msg::Search))
+        .width(width)
+        .children(|ui| {
+            ui.row("engine", |ui| {
+                match engine_icon {
+                    Some((id, size)) => {
+                        let [w, h] = contain(t.engine_icon, size);
+                        ui.picture("icon", Some(id))
+                            .width(w)
+                            .height(h)
+                            .corner(Corner::Radius(t.engine_radius));
+                    }
+                    None => monogram(ui, &host, t.engine_icon, t.engine_radius, TextRole::Callout),
                 }
-                None => monogram(ui, &host, t.engine_icon, t.engine_radius, TextRole::Callout),
-            }
-            glyph(
-                ui,
-                "chevron",
-                Icon::ChevronDown,
-                Weight::Bold,
-                t.chevron,
-                ColorRole::SecondaryLabel.into(),
-            );
-        })
-        .height(t.search_height - 2.0 * t.engine_padding)
-        .padding_x(t.engine_padding)
-        .gap(t.engine_padding)
-        .align(Align::Center)
-        .capsule()
-        .shrink(0.0)
-        .sense(Sense::CLICK | Sense::FOCUS)
-        .shine(Shine::Container)
-        .tooltip(tr("Search engine"))
-        .on_click(send(Msg::Engine));
-    });
+                glyph(
+                    ui,
+                    "chevron",
+                    Icon::ChevronDown,
+                    Weight::Bold,
+                    t.chevron,
+                    ColorRole::SecondaryLabel.into(),
+                );
+            })
+            .height(t.search_height - 2.0 * t.engine_padding)
+            .padding_x(t.engine_padding)
+            .gap(t.engine_padding)
+            .align(Align::Center)
+            .capsule()
+            .shrink(0.0)
+            .sense(Sense::CLICK | Sense::FOCUS)
+            .shine(Shine::Container)
+            .tooltip(tr("Search engine"))
+            .on_click(send(Msg::Engine));
+        });
 }
 
 /// A site's letter on a plate of its colour.
@@ -1004,23 +1016,30 @@ fn separator(ui: &mut Ui<ScreenMsg>, key: &'static str) {
 fn backgrounds(ui: &mut Ui<ScreenMsg>, s: &State, m: &StartModel, t: &axion_config::StartPage) {
     let columns = (((t.panel_width + t.thumb_gap) / (t.thumb_width + t.thumb_gap)).floor() as usize).max(1);
     let selected = m.background.selected.as_ref().map(|e| e.name.as_str());
-    // Cells: None (the plain ground), Some(i) a picture, then the Add cell.
-    let mut cells: Vec<Option<Option<usize>>> = vec![Some(None)];
-    cells.extend((0..m.background.list.len()).map(|i| Some(Some(i))));
+    // Cells: the plain ground, the random landscape, the added pictures, the "+" (the file
+    // chooser), then the built-in landscapes.
+    let list = &m.background.list;
+    let added = (0..list.len()).filter(|i| !list[*i].builtin);
+    let built_in = (0..list.len()).filter(|i| list[*i].builtin);
+    let mut cells: Vec<Cell> = vec![Cell::Plain, Cell::Random];
+    cells.extend(added.map(Cell::Picture));
     if m.background.can_add {
-        cells.push(None);
+        cells.push(Cell::Add);
     }
+    cells.extend(built_in.map(Cell::Picture));
     ui.column("backgrounds", |ui| {
         for (r, row) in cells.chunks(columns).enumerate() {
             ui.row(("row", r as u64), |ui| {
                 for cell in row {
                     match cell {
-                        Some(None) => thumb(ui, s, m, t, None, selected.is_none()),
-                        Some(Some(i)) => {
-                            let on = selected == m.background.list.get(*i).map(|e| e.name.as_str());
+                        Cell::Plain => thumb(ui, s, m, t, None, selected.is_none()),
+                        Cell::Random => random_thumb(ui, t, m.background.random),
+                        Cell::Picture(i) => {
+                            let on = !m.background.random
+                                && selected == m.background.list.get(*i).map(|e| e.name.as_str());
                             thumb(ui, s, m, t, Some(*i), on);
                         }
-                        None => add_thumb(ui, t),
+                        Cell::Add => add_thumb(ui, t),
                     }
                 }
             })
@@ -1029,6 +1048,59 @@ fn backgrounds(ui: &mut Ui<ScreenMsg>, s: &State, m: &StartModel, t: &axion_conf
     })
     .gap(t.thumb_gap)
     .padding_y(t.thumb_gap / 2.0);
+}
+
+/// A cell of the background panel.
+enum Cell {
+    Plain,
+    Random,
+    Picture(usize),
+    Add,
+}
+
+/// The "random landscape" cell: a shuffle glyph on a quiet plate.
+fn random_thumb(ui: &mut Ui<ScreenMsg>, t: &axion_config::StartPage, selected: bool) {
+    let g = thumb_geometry(t);
+    let mut cell = ui
+        .element("thumb-random")
+        .width(t.thumb_width)
+        .height(t.thumb_height)
+        .shrink(0.0)
+        .corner(Corner::Radius(t.thumb_radius))
+        .padding(g.inset)
+        .align(Align::Center)
+        .sense(Sense::CLICK | Sense::HOVER | Sense::FOCUS)
+        .tooltip(tr("Random landscape"))
+        .on_click(send(Msg::SelectRandom));
+    let n = cell.node();
+    if selected {
+        cell.ui().paint(
+            n,
+            PaintOp::Stroke {
+                color: ColorRole::Accent.into(),
+                width: t.thumb_ring,
+                inset: 0.5 * t.thumb_ring,
+            },
+        );
+    }
+    cell.ui().with_parent(n, |ui| {
+        ui.column("picture", |ui| {
+            glyph(
+                ui,
+                "glyph",
+                Icon::Shuffle,
+                Weight::Regular,
+                t.thumb_glyph,
+                ColorRole::SecondaryLabel.into(),
+            );
+        })
+        .width(t.thumb_width - 2.0 * g.inset)
+        .height(t.thumb_height - 2.0 * g.inset)
+        .align(Align::Center)
+        .justify(Justify::Center)
+        .corner(Corner::Radius(g.radius))
+        .fill(ColorRole::Fill3);
+    });
 }
 
 /// One thumbnail: its picture (or the plain ground) clipped to the ring's shape, the accent ring
@@ -1042,7 +1114,12 @@ fn thumb(
     selected: bool,
 ) {
     let g = thumb_geometry(t);
-    let kind = if index.is_some() { ThumbKind::Picture } else { ThumbKind::Plain };
+    let entry = index.and_then(|i| m.background.list.get(i));
+    let kind = match entry {
+        None => ThumbKind::Plain,
+        Some(e) if e.builtin => ThumbKind::Landscape,
+        Some(_) => ThumbKind::Picture,
+    };
     let key_name: (&str, u64) = match index {
         Some(i) => ("thumb", i as u64),
         None => ("thumb-plain", 0),
@@ -1051,6 +1128,9 @@ fn thumb(
     let show_x = delete_visible(kind, hovered(ui, key) || hovered(ui, key.child(&"delete")));
     let tip = match index.and_then(|i| m.background.list.get(i).map(|e| (i, e))) {
         None => tr("No picture").to_owned(),
+        Some((_, e)) if e.builtin => {
+            crate::home::landscapes::get(&e.name).map_or_else(String::new, |l| tr(l.title).to_owned())
+        }
         Some((i, e)) if e.kind == Kind::Image => tr_fmt!("Background {n}", n = i + 1),
         Some((i, _)) => tr_fmt!("{label} (animated)", label = tr_fmt!("Background {n}", n = i + 1)),
     };
@@ -1270,9 +1350,10 @@ mod tests {
     fn state(sites: usize, backgrounds: usize) -> State {
         let config = Config::default();
         let entries: Vec<BackgroundEntry> = (0..backgrounds)
-            .map(|i| BackgroundEntry { name: format!("bg-{i}.png"), kind: Kind::Image })
+            .map(|i| BackgroundEntry { name: format!("bg-{i}.png"), kind: Kind::Image, builtin: false })
             .collect();
-        let facts = BackgroundFacts { selected: Some("bg-0.png"), entries, live: true, error: "" };
+        let facts =
+            BackgroundFacts { selected: Some("bg-0.png"), entries, live: true, error: "", random: false };
         let mut model = StartModel::build(&config, None, 1234, "Ada Lovelace", false, &facts, 0);
         model.sites.sites = (0..sites)
             .map(|i| home::Site {
@@ -1334,6 +1415,7 @@ mod tests {
         assert!(delete_visible(ThumbKind::Picture, true));
         assert!(!delete_visible(ThumbKind::Picture, false));
         assert!(!delete_visible(ThumbKind::Plain, true), "the plain ground cannot be deleted");
+        assert!(!delete_visible(ThumbKind::Landscape, true), "a built-in landscape cannot be deleted");
         let mut ui = kit();
         let mut s = state(3, 2);
         s.panel = true;

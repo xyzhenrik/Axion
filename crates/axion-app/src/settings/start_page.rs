@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use axion_config::{BackgroundRotation, ClockFormat, WeatherUnits};
-use axion_i18n::tr_mark;
+use axion_i18n::{tr, tr_mark};
 use axion_kit::controls::picker::{Hue, Picture, PictureSize};
 use axion_kit::{Icon, Ui};
 use axion_ui::taffy::{Dimension, FlexWrap};
@@ -78,6 +78,7 @@ pub fn pane() -> Pane {
                         bind!(home.background_rotation),
                         vec![
                             (BackgroundRotation::Off, tr_mark("Off")),
+                            (BackgroundRotation::Landscapes, tr_mark("Axion Landscapes")),
                             (BackgroundRotation::Tab, tr_mark("Every New Tab")),
                             (BackgroundRotation::Hour, tr_mark("Every Hour")),
                             (BackgroundRotation::Day, tr_mark("Every Day")),
@@ -113,7 +114,7 @@ fn bookmark_count(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
 }
 
 fn has_background(c: &axion_config::Config, _: &SettingsData) -> bool {
-    !c.home.background.is_empty()
+    !c.home.background.is_empty() || c.home.background_rotation != BackgroundRotation::Off
 }
 
 fn percent(v: f32) -> String {
@@ -177,7 +178,12 @@ fn backgrounds(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
             style.flex_wrap = FlexWrap::Wrap;
             style.size.width = Dimension::percent(1.0);
             style.flex_shrink = 1.0;
-            picker = picker.option(String::new(), "", Picture::Glyph(Icon::Minus));
+            picker = picker.option(String::new(), tr("None"), Picture::Glyph(Icon::Minus));
+            picker = picker.option(
+                crate::home::landscapes::RANDOM.to_owned(),
+                tr("Random"),
+                Picture::Glyph(Icon::Shuffle),
+            );
             // The X sits inside the card's rounded corner.
             let inset = 0.5 * card.radius;
             let at = [card.width - inset - t.delete_size, inset];
@@ -186,10 +192,12 @@ fn backgrounds(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
                     Some(_) => Picture::Image(image_id(&item.name)),
                     None => Picture::Glyph(if item.loading { Icon::LoaderCircle } else { Icon::FileImage }),
                 };
-                picker = picker.option_with(item.name.clone(), "", picture, |ui, hovered| {
+                let title =
+                    crate::home::landscapes::get(&item.name).map_or_else(|| tr("Picture"), |l| tr(l.title));
+                picker = picker.option_with(item.name.clone(), title, picture, |ui, hovered| {
                     let key = ui.parent_key().child(&"delete");
                     let over_x = ui.state(key).is_some_and(|s| s.is_hovered());
-                    if (hovered || over_x) && !item.loading {
+                    if (hovered || over_x) && !item.loading && !item.builtin {
                         delete_button(ui, &t, at, Msg::Run(Outcome::RemoveBackground(item.name.clone())));
                     }
                 });
@@ -209,6 +217,14 @@ fn backgrounds(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     );
     if selected != before {
         ctx.config.home.background = selected;
+        // A picture of one's own choosing ends the "Axion Landscapes" rotation, which would
+        // override it.
+        let home = &mut ctx.config.home;
+        if home.background != crate::home::landscapes::RANDOM
+            && home.background_rotation == BackgroundRotation::Landscapes
+        {
+            home.background_rotation = BackgroundRotation::Off;
+        }
         ui.mark_changed();
     }
     // Only a problem with a picture says anything.

@@ -18,6 +18,7 @@
 
 mod backgrounds;
 mod greeting;
+pub mod landscapes;
 mod model;
 mod rotation;
 pub mod weather;
@@ -28,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
-use axion_config::{ClockFormat, Color, Config, FaviconContrast, Home, START_PAGE_URL};
+use axion_config::{BackgroundRotation, ClockFormat, Color, Config, FaviconContrast, Home, START_PAGE_URL};
 use axion_engine::internal::split_internal_url;
 use axion_engine::{InternalPages, InternalRequest, InternalResponse};
 use axion_store::{Store, registrable_domain, site_host};
@@ -262,6 +263,28 @@ pub struct HomePage {
     /// What the background rotation picks by (see `set_rotation_clock`).
     local_secs: i64,
     tab_slot: u64,
+    /// Seeds which built-in landscape each start page gets (random per run).
+    landscape_seed: u64,
+    /// Capture aid (`--open=wallpaper:N`): always this landscape.
+    landscape_pin: Option<usize>,
+}
+
+/// Whether the start page shows a random built-in landscape: the "Axion landscapes" rotation,
+/// or no particular picture chosen (the default).
+fn wants_random_landscape(config: &Config) -> bool {
+    config.home.background_rotation == BackgroundRotation::Landscapes
+        || config.home.background == landscapes::RANDOM
+}
+
+/// A seed for the landscape picks that differs between runs and windows.
+fn random_seed() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u128(
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()),
+    );
+    hasher.write_u32(std::process::id());
+    hasher.finish()
 }
 
 /// The top sites to show, and how many the user removed.
@@ -291,6 +314,8 @@ impl HomePage {
             top_sites: None,
             local_secs: 0,
             tab_slot: 0,
+            landscape_seed: random_seed(),
+            landscape_pin: None,
         }
     }
 
@@ -310,7 +335,9 @@ impl HomePage {
         let Some(name) = self.library.migrate(&self.dir.join(LEGACY_FILE)) else { return false };
         let _ = std::fs::remove_file(self.dir.join("background.tmp"));
         self.backgrounds_changed();
-        if config.home.background.is_empty() && config.home.legacy_background_shown() {
+        if (config.home.background.is_empty() || config.home.background == landscapes::RANDOM)
+            && config.home.legacy_background_shown()
+        {
             config.home.background = name;
         }
         true
@@ -333,8 +360,8 @@ impl HomePage {
         self.generation
     }
 
-    /// The background to show: the rotation's pick (`home.background_rotation`), else the
-    /// selected one, if it (still) exists.
+    /// The background to show: the rotation's pick (`home.background_rotation`), a random
+    /// built-in landscape, else the selected one, if it (still) exists.
     fn selected(&self, config: &Config) -> Option<String> {
         let rotated = rotation::pick(
             config.home.background_rotation,
@@ -345,8 +372,35 @@ impl HomePage {
         if let Some(name) = rotated.and_then(|i| self.library.names().nth(i)) {
             return Some(name.to_owned());
         }
+        if wants_random_landscape(config) {
+            return Some(self.random_landscape().to_owned());
+        }
         let name = config.home.background.as_str();
-        self.library.contains(name).then(|| name.to_owned())
+        self.library.is_known(name).then(|| name.to_owned())
+    }
+
+    /// The built-in landscape of the start page being shown (see `landscapes::pick`).
+    fn random_landscape(&self) -> &'static str {
+        let count = landscapes::ALL.len();
+        let index = self
+            .landscape_pin
+            .map_or_else(|| landscapes::pick(self.landscape_seed, self.tab_slot, count), |i| i % count);
+        landscapes::ALL[index].name
+    }
+
+    /// Capture aid: shows built-in landscape `index` (`None`: the random pick again).
+    pub fn pin_landscape(&mut self, index: Option<usize>) {
+        self.landscape_pin = index;
+        self.stale = true;
+    }
+
+    /// A picker that shows the built-in landscapes is open (or not): their thumbnails are made
+    /// and held only then.
+    pub fn want_landscape_thumbs(&mut self, wanted: bool) {
+        self.thumbs.want_landscapes(wanted);
+        if wanted {
+            self.thumbs.request(&self.library);
+        }
     }
 
     /// Tells the page what the rotation depends on: the local time (seconds since the epoch in
@@ -363,14 +417,23 @@ impl HomePage {
 
     /// The backgrounds as Settings shows them.
     pub fn background_cards(&self) -> Vec<BackgroundCard> {
-        self.library
-            .names()
-            .take(BACKGROUND_SLOTS)
-            .map(|name| {
+        let added = self.library.names().take(BACKGROUND_SLOTS).map(|name| (name, false));
+        let built_in = landscapes::ALL.iter().map(|l| (l.name, true));
+        let mut cards: Vec<BackgroundCard> = built_in
+            .chain(added)
+            .map(|(name, builtin)| {
                 let thumb = self.thumbs.get(name);
-                BackgroundCard { name: name.to_owned(), loading: thumb.is_none(), image: thumb.flatten() }
+                BackgroundCard {
+                    name: name.to_owned(),
+                    loading: thumb.is_none(),
+                    image: thumb.flatten(),
+                    builtin,
+                }
             })
-            .collect()
+            .collect();
+        // Settings lists the built-in landscapes first, then the added pictures.
+        cards.sort_by_key(|c| !c.builtin);
+        cards
     }
 
     /// Settings' preview of the selected background: blurred like the page would be (for a
@@ -418,19 +481,27 @@ impl HomePage {
         }
         self.backgrounds_changed();
         if config.home.background == name {
-            config.home.background.clear();
+            config.home.background = landscapes::RANDOM.to_owned();
             return true;
         }
         false
     }
 
-    /// Selects a background by name (empty: none). Returns whether the config changed.
+    /// Selects a background by name (empty: none; `landscapes`: a random built-in one). Choosing
+    /// a particular picture also ends the "Axion landscapes" rotation, which would override it.
+    /// Returns whether the config changed.
     pub fn select_background(&mut self, name: &str, config: &mut Config) -> bool {
-        if !name.is_empty() && !self.library.contains(name) || config.home.background == name {
+        if !(name.is_empty() || name == landscapes::RANDOM || self.library.is_known(name)) {
             return false;
         }
-        config.home.background = name.to_owned();
-        true
+        let home = &mut config.home;
+        let mut changed = home.background != name;
+        home.background = name.to_owned();
+        if name != landscapes::RANDOM && home.background_rotation == BackgroundRotation::Landscapes {
+            home.background_rotation = BackgroundRotation::Off;
+            changed = true;
+        }
+        changed
     }
 
     /// Why the last attempt to add a background failed (cleared by the next success).
@@ -485,7 +556,8 @@ impl HomePage {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
         let sites = store.map(|store| self.cached_top_sites(store, config, now));
-        let selected_name = self.selected(config);
+        // The HTML page only serves the added pictures.
+        let selected_name = self.selected(config).filter(|n| self.library.contains(n));
         let selected = selected_name.as_deref();
         let names: Vec<&str> = self.library.names().collect();
         let mimes: Vec<&str> = self.library.entries().iter().map(|(_, m)| m.as_str()).collect();
@@ -560,6 +632,7 @@ impl HomePage {
             .map(|name| BackgroundEntry {
                 name: name.to_owned(),
                 kind: self.library.kind(name).unwrap_or(Kind::Image),
+                builtin: false,
             })
             .collect();
         let selected = self.selected(config);
@@ -568,6 +641,8 @@ impl HomePage {
             entries,
             live: config.home.live_wallpapers,
             error: self.add_error.as_deref().unwrap_or_default(),
+            random: wants_random_landscape(config)
+                && selected.as_ref().is_some_and(|n| landscapes::contains(n)),
         };
         let bookmarks = store
             .filter(|_| !private && config.home.show_bookmarks)
@@ -584,7 +659,7 @@ impl HomePage {
 
     /// The file of background `name` and the cached thumbnail beside it (it may not exist).
     pub fn background_files(&self, name: &str) -> Option<(PathBuf, PathBuf)> {
-        self.library.contains(name).then(|| (self.library.dir().join(name), self.library.thumb_path(name)))
+        Some((self.library.path_of(name)?, self.library.thumb_path(name)))
     }
 
     /// The thumbnail texture of background `name`: `None` while it is being made.
@@ -1344,6 +1419,56 @@ mod tests {
     }
 
     #[test]
+    fn landscapes_are_the_default_wallpaper_and_rotate_per_start_page() {
+        let tmp = std::env::temp_dir().join(format!("axion-home-landscapes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let mut config = Config::default();
+        let mut page = HomePage::new(&tmp, None);
+        page.landscape_seed = 99;
+        // With no picture of one's own, every start page tab shows a built-in landscape, and
+        // never the same one as the tab opened just before.
+        let mut shown = Vec::new();
+        for slot in 0..30 {
+            page.set_rotation_clock(&config, 0, slot);
+            let name = page.selected(&config).expect("a landscape");
+            assert!(landscapes::contains(&name), "{name}");
+            shown.push(name);
+        }
+        assert!(shown.windows(2).all(|w| w[0] != w[1]));
+        assert!(shown.iter().collect::<std::collections::HashSet<_>>().len() > 6, "variety");
+        // The same tab keeps its picture.
+        page.set_rotation_clock(&config, 5, 3);
+        let again = page.selected(&config);
+        page.set_rotation_clock(&config, 99, 3);
+        assert_eq!(page.selected(&config), again);
+        // The picture is written out for the wallpaper worker, with a thumbnail path beside it.
+        let (file, thumb) = page.background_files(&shown[0]).expect("files");
+        assert!(file.exists() && thumb.parent().unwrap().starts_with(&tmp));
+        // Choosing a particular landscape ends the landscapes rotation and sticks.
+        config.home.background_rotation = BackgroundRotation::Landscapes;
+        assert!(page.select_background(landscapes::ALL[4].name, &mut config));
+        assert_eq!(config.home.background_rotation, BackgroundRotation::Off);
+        for slot in 0..4 {
+            page.set_rotation_clock(&config, 0, slot);
+            assert_eq!(page.selected(&config).as_deref(), Some(landscapes::ALL[4].name));
+        }
+        // "None" shows nothing; the random card goes back; garbage is refused.
+        assert!(page.select_background("", &mut config));
+        assert_eq!(page.selected(&config), None);
+        assert!(page.select_background(landscapes::RANDOM, &mut config));
+        assert!(page.selected(&config).is_some());
+        assert!(!page.select_background("../etc/passwd", &mut config));
+        // The capture aid pins one.
+        page.pin_landscape(Some(3));
+        assert_eq!(page.selected(&config).as_deref(), Some(landscapes::ALL[3].name));
+        // Private pages still show it.
+        let model = page.start_model(&config, None, 0, "", true);
+        assert_eq!(model.background.selected.map(|e| e.name), Some(landscapes::ALL[3].name.to_owned()));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn backgrounds_from_the_page() {
         let tmp = std::env::temp_dir().join(format!("axion-home-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
@@ -1375,7 +1500,8 @@ mod tests {
         assert_eq!(send(json!({"type": "selectBackground", "name": ""})), HomeAction::ConfigChanged);
         assert_eq!(send(json!({"type": "selectBackground", "name": migrated})), HomeAction::ConfigChanged);
         assert_eq!(send(json!({"type": "removeBackground", "name": migrated})), HomeAction::ConfigChanged);
-        assert!(config.home.background.is_empty());
+        // Deleting the selected picture goes back to the random built-in landscapes.
+        assert_eq!(config.home.background, landscapes::RANDOM);
         assert_eq!(page.library.entries().len(), 1);
 
         // The service serves only listed files, by name.
