@@ -140,6 +140,10 @@ const MIGRATIONS: &[&str] = &[
         body TEXT NOT NULL DEFAULT '',
         updated INTEGER NOT NULL DEFAULT 0
     );",
+    // 21: the session's other windows (one process, several windows): each window's tabs,
+    // groups, fold flag and place as one JSON document; the first window stays in
+    // `session_tabs`/`session_groups`, so an older build still restores that one
+    "CREATE TABLE session_windows (position INTEGER PRIMARY KEY, state TEXT NOT NULL);",
 ];
 
 /// A quick note (the start page's Notes card).
@@ -332,12 +336,15 @@ pub struct SessionState {
     pub groups: Vec<SessionGroup>,
     /// The asked-for meta values, in the order of the keys given.
     pub meta: Vec<Option<String>>,
+    /// The other windows of the session (the tabs above are the first window's), in the
+    /// order they opened.
+    pub windows: Vec<SessionWindow>,
 }
 
 impl SessionState {
     /// Nothing was saved (a fresh profile).
     pub fn is_empty(&self) -> bool {
-        self.tabs.is_empty() && self.groups.is_empty()
+        self.tabs.is_empty() && self.groups.is_empty() && self.windows.is_empty()
     }
 }
 
@@ -372,7 +379,9 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 mod bookmarks_edit;
 mod export;
 mod session_recovery;
+mod session_windows;
 pub use session_recovery::{recovery_dumps, write_recovery_dump};
+pub use session_windows::{SessionWindow, WindowBounds};
 pub mod search;
 pub use export::ExportBookmark;
 
@@ -1147,9 +1156,23 @@ impl Store {
         groups: &[SessionGroup],
         meta: &[(&str, Option<&str>)],
     ) -> Result<()> {
+        self.save_session_windows(tabs, active, groups, meta, &[])
+    }
+
+    /// [`Self::save_session_state`] with the session's other windows (`windows`; the tabs and
+    /// groups given first are the first window's), all in ONE transaction.
+    pub fn save_session_windows(
+        &self,
+        tabs: &[SessionTab],
+        active: usize,
+        groups: &[SessionGroup],
+        meta: &[(&str, Option<&str>)],
+        windows: &[SessionWindow],
+    ) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         Self::write_session_groups(&tx, groups)?;
         Self::write_session_tabs(&tx, tabs, active)?;
+        Self::write_session_windows(&tx, windows)?;
         for (key, value) in meta {
             match value {
                 Some(v) => tx.execute(
@@ -1203,8 +1226,9 @@ impl Store {
         let (tabs, active) = self.session()?;
         let groups = self.session_groups()?;
         let meta = meta_keys.iter().map(|k| self.meta(k)).collect::<Result<Vec<_>>>()?;
+        let windows = self.session_windows()?;
         tx.finish()?;
-        Ok(SessionState { tabs, active, groups, meta })
+        Ok(SessionState { tabs, active, groups, meta, windows })
     }
 
     /// Copies the saved session's raw rows into `session_tabs_backup` / `session_groups_backup`
@@ -1214,7 +1238,8 @@ impl Store {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS session_tabs_backup AS SELECT * FROM session_tabs WHERE 0;
-             CREATE TABLE IF NOT EXISTS session_groups_backup AS SELECT * FROM session_groups WHERE 0;",
+             CREATE TABLE IF NOT EXISTS session_groups_backup AS SELECT * FROM session_groups WHERE 0;
+             CREATE TABLE IF NOT EXISTS session_windows_backup AS SELECT * FROM session_windows WHERE 0;",
         )?;
         let tabs: i64 = tx.query_row("SELECT COUNT(*) FROM session_tabs", [], |r| r.get(0))?;
         if tabs > 0 {
@@ -1222,6 +1247,8 @@ impl Store {
             tx.execute("INSERT INTO session_tabs_backup SELECT * FROM session_tabs", [])?;
             tx.execute("DELETE FROM session_groups_backup", [])?;
             tx.execute("INSERT INTO session_groups_backup SELECT * FROM session_groups", [])?;
+            tx.execute("DELETE FROM session_windows_backup", [])?;
+            tx.execute("INSERT INTO session_windows_backup SELECT * FROM session_windows", [])?;
         }
         tx.commit()?;
         Ok(tabs as usize)

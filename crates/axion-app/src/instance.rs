@@ -75,6 +75,9 @@ pub struct Request {
     pub token: Option<String>,
     /// Open the URLs (or just a window, without any) in a new window instead of a new tab.
     pub new_window: bool,
+    /// With `new_window`: a private window (`--private-window`). An older Axion ignores it
+    /// (its line is unknown there) and opens a normal window.
+    pub private: bool,
 }
 
 impl Request {
@@ -319,6 +322,9 @@ pub fn encode(request: &Request) -> String {
     if request.new_window {
         out.push_str("window 1\n");
     }
+    if request.private {
+        out.push_str("private 1\n");
+    }
     for url in request.urls.iter().take(MAX_URLS) {
         out.push_str(&format!("url {}\n", escape(url)));
     }
@@ -379,6 +385,8 @@ fn decode_request(reader: &mut impl BufRead) -> io::Result<Option<Request>> {
             request.token = Some(unescape(token)).filter(|t| !t.is_empty());
         } else if let Some(flag) = line.strip_prefix("window ") {
             request.new_window = flag == "1";
+        } else if let Some(flag) = line.strip_prefix("private ") {
+            request.private = flag == "1";
         } else if let Some(url) = line.strip_prefix("url ")
             && request.urls.len() < MAX_URLS
         {
@@ -452,7 +460,7 @@ impl Inbox {
         // The listener serves connections in order: once it has answered an empty request of
         // ours, every connection accepted before has been queued. Bounded, a stuck peer must
         // not hold the quit up.
-        let barrier = Request { urls: Vec::new(), focus: false, token: None, new_window: false };
+        let barrier = Request::default();
         if let Ok(mut stream) = UnixStream::connect(&self.path) {
             let _ = stream.set_read_timeout(Some(BARRIER_TIMEOUT));
             let _ = stream.set_write_timeout(Some(BARRIER_TIMEOUT));
@@ -770,9 +778,10 @@ mod tests {
             focus: true,
             token: Some("tok%en 1".into()),
             new_window: true,
+            private: true,
         };
         let text = encode(&request);
-        assert_eq!(text.lines().count(), 8, "one line per URL: {text}");
+        assert_eq!(text.lines().count(), 9, "one line per URL: {text}");
         let back = decode(&mut text.as_bytes()).expect("reads").expect("speaks the protocol");
         assert_eq!(back, request);
     }
@@ -818,6 +827,7 @@ mod tests {
             focus: true,
             token: None,
             new_window: false,
+            private: false,
         };
         assert!(matches!(claim_at(&path, &request, || {}).expect("second claim"), Claim::Forwarded));
         // The answer comes before the queue is filled: wait for it.

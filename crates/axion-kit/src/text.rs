@@ -139,17 +139,24 @@ impl TextEngine {
     }
 
     fn with_system_fonts(system: bool) -> Self {
-        let mut db = fontdb::Database::new();
-        let ids = db.load_font_source(fontdb::Source::Binary(Arc::new(INTER)));
-        let family = ids
-            .first()
-            .and_then(|id| db.face(*id))
-            .and_then(|face| face.families.first().map(|(name, _)| name.clone()))
-            .unwrap_or_else(|| "Inter Variable".into());
-        if system {
-            db.load_system_fonts();
-        }
-        db.set_sans_serif_family(family.clone());
+        // Loading the system fonts (scanning the font folders) is the slow part: it is done
+        // once per process; every later engine (another window's) starts from a copy.
+        static LOADED: std::sync::OnceLock<(fontdb::Database, String)> = std::sync::OnceLock::new();
+        let load = || {
+            let mut db = fontdb::Database::new();
+            let ids = db.load_font_source(fontdb::Source::Binary(Arc::new(INTER)));
+            let family = ids
+                .first()
+                .and_then(|id| db.face(*id))
+                .and_then(|face| face.families.first().map(|(name, _)| name.clone()))
+                .unwrap_or_else(|| "Inter Variable".into());
+            if system {
+                db.load_system_fonts();
+            }
+            db.set_sans_serif_family(family.clone());
+            (db, family)
+        };
+        let (db, family) = if system { LOADED.get_or_init(load).clone() } else { load() };
         let fonts = FontSystem::new_with_locale_and_db(locale(), db);
         let defaults = axion_config::TextStyles::default();
         let mut engine = Self {

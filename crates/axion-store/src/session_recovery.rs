@@ -16,28 +16,12 @@ pub fn write_recovery_dump(
     state: &SessionState,
     keep: usize,
 ) -> std::io::Result<PathBuf> {
-    let tabs: Vec<_> = state
-        .tabs
-        .iter()
-        .map(|t| {
-            serde_json::json!({
-                "url": t.url, "title": t.title, "last_viewed": t.last_viewed,
-                "group": t.group, "pinned": t.pinned, "set_active": t.set_active,
-            })
-        })
-        .collect();
-    let groups: Vec<_> = state
-        .groups
-        .iter()
-        .map(|g| {
-            serde_json::json!({
-                "id": g.id, "name": g.name, "color": g.color, "collapsed": g.collapsed,
-                "position": g.position, "icon": g.icon,
-            })
-        })
-        .collect();
+    let tabs: Vec<_> = state.tabs.iter().map(crate::SessionTab::to_json).collect();
+    let groups: Vec<_> = state.groups.iter().map(crate::SessionGroup::to_json).collect();
+    let windows: Vec<_> = state.windows.iter().map(crate::SessionWindow::to_json).collect();
     let doc = serde_json::json!({
         "saved_at": now, "active": state.active, "tabs": tabs, "groups": groups, "meta": state.meta,
+        "windows": windows,
     });
     let path = dir.join(format!("{PREFIX}{now}{SUFFIX}"));
     let tmp = path.with_extension("json.tmp");
@@ -97,6 +81,7 @@ mod tests {
                 icon: String::new(),
             }],
             meta: vec![Some("1".into()), None],
+            windows: Vec::new(),
         }
     }
 
