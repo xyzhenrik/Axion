@@ -520,9 +520,9 @@ tokens! {
         suggestions_gap: f32 = 7.0,
         suggestions_radius: f32 = 14.0,
         /// Private browsing: the field is black glass (this colour as the tint, this prominent,
-        /// 0-1) with light text, whatever the appearance.
+        /// 0-1; 1 = fully black) with light text, whatever the appearance.
         private_tint: [f32; 4] = [0.0, 0.0, 0.0, 1.0],
-        private_prominence: f32 = 0.85,
+        private_prominence: f32 = 1.0,
     }
 }
 
