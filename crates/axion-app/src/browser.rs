@@ -4989,6 +4989,7 @@ impl Browser {
                     downloads_changed = true;
                 }
                 EngineEvent::SiteData(sites) => {
+                    tracing::info!(?sites, "website data listed");
                     self.settings.set_site_data(Some(sites));
                     self.refresh_settings();
                 }
@@ -5248,8 +5249,12 @@ impl Browser {
                 self.settings_outcome(Outcome::DataPage);
             }
             Outcome::RemoveSiteData(site) => {
-                let sites = site.map(|s| vec![s]).unwrap_or_default();
-                self.clear_data(clear::ClearJob::Sites(sites));
+                let all = site.is_none();
+                let hosts = match site {
+                    Some(site) => vec![site],
+                    None => self.settings.site_data_hosts(),
+                };
+                self.clear_data(clear::ClearJob::Sites { hosts, all });
             }
             Outcome::ForgetPermissions(which) => self.forget_site_permissions(which),
         }
@@ -7239,6 +7244,28 @@ impl Browser {
             }
             match what {
                 "menu" => self.open_page_menu(),
+                // Test aid: cookies for the website data sheet (domain cookies, subdomains).
+                "seed-cookies" => {
+                    let cookie = |name: &str, domain: &str| axion_engine::CookieData {
+                        name: name.into(),
+                        value: "1".into(),
+                        domain: domain.into(),
+                        path: "/".into(),
+                        expires: Some(unix_now() + 86_400),
+                        ..Default::default()
+                    };
+                    let list = [
+                        cookie("a", ".google.com"),
+                        cookie("b", ".google.com"),
+                        cookie("c", "accounts.google.com"),
+                        cookie("d", ".accounts.google.com"),
+                        cookie("e", "a.gemini.com"),
+                        cookie("f", "21st.dev"),
+                        cookie("g", ".www.example.org"),
+                    ];
+                    self.engine.set_cookies(false, &list);
+                    self.engine.request_site_data();
+                }
                 // Capture aids for printing and screenshots: open the print dialog, save the PDF
                 // with its current choices, start the screenshot tool, a scripted selection,
                 // and the three captures.

@@ -171,7 +171,7 @@ wrap_cookie_visitor! {
             self.downloads.cookie_visit_seen.set(true);
             if let Some(cookie) = cookie {
                 let domain = cookie.domain.to_string();
-                let host = domain.trim_start_matches('.').trim_start_matches("www.").to_ascii_lowercase();
+                let host = site_of(&domain);
                 if !host.is_empty() {
                     *self.downloads.cookie_sites.borrow_mut().entry(host).or_default() += 1;
                 }
@@ -201,20 +201,102 @@ pub(super) fn visit_cookies(context: &RequestContext, downloads: &Rc<Downloads>)
     }
 }
 
-/// Deletes the cookies of `host` (and its subdomains' cookies set for it), or all cookies.
-pub(super) fn delete_cookies(context: &RequestContext, host: Option<&str>) {
-    let Some(manager) = context.cookie_manager(None) else { return };
-    match host {
-        None => {
-            manager.delete_cookies(None, None, Some(&mut CookiesDeletedBuilder::new()));
-        }
-        Some(host) => {
-            for url in [format!("https://{host}/"), format!("http://{host}/"), format!("https://www.{host}/")]
-            {
-                let mut done = CookiesDeletedBuilder::new();
-                manager.delete_cookies(Some(&url.as_str().into()), None, Some(&mut done));
+/// The site a cookie of `domain` is listed under in the website data list: no leading dot (a
+/// domain cookie), no `www.`, lower case.
+pub(crate) fn site_of(domain: &str) -> String {
+    let lower = domain.to_ascii_lowercase();
+    lower.trim_start_matches('.').trim_start_matches("www.").to_owned()
+}
+
+/// Whether a cookie of `domain` belongs to the listed site `host` (the row the user removes).
+pub(crate) fn cookie_in_site(domain: &str, host: &str) -> bool {
+    let host = site_of(host);
+    !host.is_empty() && site_of(domain) == host
+}
+
+/// A removal in progress. Chromium releases the visitor once the visit is over, and the
+/// deletions it asked for are on their way by then: the list is read again only now, so that
+/// the read comes after them (one asked for right away would see the old cookies).
+struct RemoveJob {
+    hosts: Vec<String>,
+    context: RequestContext,
+    downloads: Rc<Downloads>,
+}
+
+impl Drop for RemoveJob {
+    fn drop(&mut self) {
+        visit_cookies(&self.context, &self.downloads);
+    }
+}
+
+wrap_cookie_visitor! {
+    struct CookieRemoverBuilder {
+        job: Rc<RemoveJob>,
+    }
+
+    impl CookieVisitor {
+        fn visit(
+            &self,
+            cookie: Option<&Cookie>,
+            _count: ::std::os::raw::c_int,
+            _total: ::std::os::raw::c_int,
+            delete_cookie: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            if let (Some(cookie), Some(delete)) = (cookie, delete_cookie) {
+                let domain = cookie.domain.to_string();
+                if self.job.hosts.iter().any(|h| cookie_in_site(&domain, h)) {
+                    *delete = 1;
+                }
             }
+            1
         }
+    }
+}
+
+/// Deletes the cookies of the listed sites `hosts` (none: all cookies) and then lists the
+/// sites again (see `visit_cookies`). Visits the store and deletes by cookie: deleting by
+/// address only reaches host cookies, never the domain cookies (`.google.com`, listed under
+/// google.com) that the list counts as the site's.
+pub(super) fn delete_cookies(context: &RequestContext, hosts: &[String], downloads: &Rc<Downloads>) {
+    let Some(manager) = context.cookie_manager(None) else { return };
+    if hosts.is_empty() {
+        let mut done = CookiesDeletedBuilder::new(context.clone(), downloads.clone());
+        manager.delete_cookies(None, None, Some(&mut done));
+        return;
+    }
+    let job =
+        Rc::new(RemoveJob { hosts: hosts.to_vec(), context: context.clone(), downloads: downloads.clone() });
+    manager.visit_all_cookies(Some(&mut CookieRemoverBuilder::new(job)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fake cookie store: the cookie domains a removal of `hosts` leaves.
+    fn remaining<'a>(domains: &[&'a str], hosts: &[&str]) -> Vec<&'a str> {
+        domains.iter().copied().filter(|d| !hosts.iter().any(|h| cookie_in_site(d, h))).collect()
+    }
+
+    #[test]
+    fn domain_cookies_belong_to_the_listed_site() {
+        let store =
+            [".google.com", "accounts.google.com", ".accounts.google.com", "www.google.com", "a.gemini.com"];
+        assert_eq!(
+            remaining(&store, &["google.com"]),
+            ["accounts.google.com", ".accounts.google.com", "a.gemini.com"]
+        );
+        assert_eq!(
+            remaining(&store, &["accounts.google.com"]),
+            [".google.com", "www.google.com", "a.gemini.com"]
+        );
+        assert_eq!(remaining(&store, &["A.Gemini.com"]).len(), 4);
+    }
+
+    #[test]
+    fn empty_host_matches_nothing() {
+        assert!(!cookie_in_site(".x.com", ""));
+        assert_eq!(site_of(".WWW.Example.com"), "example.com");
     }
 }
 
@@ -229,11 +311,15 @@ wrap_completion_callback! {
 }
 
 wrap_delete_cookies_callback! {
-    pub(super) struct CookiesDeletedBuilder;
+    pub(super) struct CookiesDeletedBuilder {
+        context: RequestContext,
+        downloads: Rc<Downloads>,
+    }
 
     impl DeleteCookiesCallback {
         fn on_complete(&self, num_deleted: ::std::os::raw::c_int) {
             tracing::info!(num_deleted, "cookies deleted");
+            visit_cookies(&self.context, &self.downloads);
         }
     }
 }

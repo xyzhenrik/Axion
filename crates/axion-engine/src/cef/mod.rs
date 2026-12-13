@@ -887,10 +887,9 @@ impl Engine for CefEngine {
             download::clear_cache(&context);
         }
         if what.all_site_data {
-            download::delete_cookies(&context, None);
-        }
-        for host in &what.sites {
-            download::delete_cookies(&context, Some(host));
+            download::delete_cookies(&context, &[], &self.shared.downloads);
+        } else {
+            download::delete_cookies(&context, &what.sites, &self.shared.downloads);
         }
         // Local storage, IndexedDB, service workers … per origin, through any open page.
         let host =

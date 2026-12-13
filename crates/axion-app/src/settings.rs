@@ -424,6 +424,19 @@ impl SettingsData {
         self.touch();
     }
 
+    /// The listed sites (the rows of the Website Data sheet).
+    pub fn site_data_hosts(&self) -> Vec<String> {
+        self.site_data.iter().flatten().map(|(host, _)| host.clone()).collect()
+    }
+
+    /// Takes removed sites off the list at once (all of them when `all`).
+    pub fn forget_site_data(&mut self, hosts: &[String], all: bool) {
+        if let Some(sites) = &mut self.site_data {
+            sites.retain(|(host, _)| !all && !hosts.contains(host));
+            self.touch();
+        }
+    }
+
     pub fn set_site_permissions(&mut self, decisions: Vec<(String, PermissionKind, bool)>) {
         self.site_permissions = decisions;
         self.touch();
