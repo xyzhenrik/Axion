@@ -415,8 +415,8 @@ impl EditKeys {
 }
 
 thread_local! {
+    // (The editing chords come from the app's keymap: the same for every window.)
     static EDIT_KEYS: RefCell<EditKeys> = RefCell::new(EditKeys::default());
-    static SESSIONS: RefCell<Vec<Session>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Replaces the editing chords of this thread's fields (from the app's keymap).
@@ -453,45 +453,56 @@ struct Session {
     swallow_drag: bool,
 }
 
-fn take_session(key: KeyId) -> Option<Session> {
-    SESSIONS.with(|s| {
-        let mut s = s.borrow_mut();
-        let i = s.iter().position(|x| x.key == key)?;
-        Some(s.remove(i))
-    })
-}
+/// The fields being edited in one `Ui` (one window), least recently used first.
+#[derive(Default)]
+pub(crate) struct Sessions(Vec<Session>);
 
-fn put_session(session: Session) {
-    SESSIONS.with(|s| {
-        let mut s = s.borrow_mut();
-        s.retain(|x| x.key != session.key);
-        s.push(session);
-        if s.len() > SESSION_LIMIT {
-            s.remove(0);
+impl Sessions {
+    fn take(&mut self, key: KeyId) -> Option<Session> {
+        let i = self.0.iter().position(|x| x.key == key)?;
+        Some(self.0.remove(i))
+    }
+
+    fn put(&mut self, session: Session) {
+        self.0.retain(|x| x.key != session.key);
+        self.0.push(session);
+        if self.0.len() > SESSION_LIMIT {
+            self.0.remove(0);
         }
-    });
+    }
+
+    fn get(&self, key: KeyId) -> Option<&Session> {
+        self.0.iter().find(|x| x.key == key)
+    }
 }
 
-/// The composition shown in the field `key` (tests, the app's IME bookkeeping).
-pub fn preedit_of(key: KeyId) -> Option<Preedit> {
-    SESSIONS.with(|s| s.borrow().iter().find(|x| x.key == key).and_then(|x| x.preedit.clone()))
+fn take_session<M>(ui: &mut Ui<M>, key: KeyId) -> Option<Session> {
+    ui.context.edit_sessions.take(key)
 }
 
-/// The caret and selection anchor of the field `key` while it is edited.
-pub fn selection_of(key: KeyId) -> Option<(usize, Option<usize>)> {
-    SESSIONS
-        .with(|s| s.borrow().iter().find(|x| x.key == key).map(|x| (x.editor.cursor(), x.editor.anchor())))
+fn put_session<M>(ui: &mut Ui<M>, session: Session) {
+    ui.context.edit_sessions.put(session);
 }
 
-/// Puts `text` into the field `key` with `selection` selected (the caret at its end), as
-/// the app's inline completion does; the app sets its bound `String` to the same text. Starts
-/// a session when the field has none yet.
-pub fn set_text_selecting(key: KeyId, text: &str, selection: Range<usize>) {
-    let mut s = take_session(key).unwrap_or_else(|| Session { key, ..Session::default() });
+/// The composition shown in the field `key` of `ui` (tests, the app's IME bookkeeping).
+pub fn preedit_of<M>(ui: &Ui<M>, key: KeyId) -> Option<Preedit> {
+    ui.context.edit_sessions.get(key).and_then(|x| x.preedit.clone())
+}
+
+/// The caret and selection anchor of the field `key` of `ui` while it is edited.
+pub fn selection_of<M>(ui: &Ui<M>, key: KeyId) -> Option<(usize, Option<usize>)> {
+    ui.context.edit_sessions.get(key).map(|x| (x.editor.cursor(), x.editor.anchor()))
+}
+
+/// Puts `text` into the field `key` of `ui` with `selection` selected (the caret at its end),
+/// as the app's inline completion does; the app sets its bound `String` to the same text.
+/// Starts a session when the field has none yet.
+pub fn set_text_selecting<M>(ui: &mut Ui<M>, key: KeyId, text: &str, selection: Range<usize>) {
+    let mut s = take_session(ui, key).unwrap_or_else(|| Session { key, ..Session::default() });
     s.editor.set_text(text);
     s.editor.set_selection(selection.start.min(text.len()), selection.end.min(text.len()));
     s.preedit = None;
-    put_session(s);
+    put_session(ui, s);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -542,11 +553,11 @@ pub(crate) fn stop_editing<M>(ui: &mut Ui<M>, node: NodeId) -> bool {
     let state = ui.node_state(node);
     let was = state.slots[EDITING] > 0.0;
     state.slots[EDITING] = 0.0;
-    if was && let Some(mut s) = take_session(key) {
+    if was && let Some(mut s) = take_session(ui, key) {
         s.preedit = None;
         s.scroll = 0.0;
         s.history.break_run();
-        put_session(s);
+        put_session(ui, s);
     }
     was
 }
@@ -577,12 +588,12 @@ pub(crate) fn field<M>(
     }
     if !focused {
         if out.focus_lost
-            && let Some(mut s) = take_session(key)
+            && let Some(mut s) = take_session(ui, key)
         {
             s.preedit = None;
             s.scroll = 0.0;
             s.history.break_run();
-            put_session(s);
+            put_session(ui, s);
         }
         let shown = shown_text(text, cfg, None, 0);
         paint(ui, area, cfg, &shown, None, 0.0);
@@ -591,8 +602,11 @@ pub(crate) fn field<M>(
 
     let now = ui.time();
     let tokens = ui.theme().theme.controls.text_field.clone();
-    let mut s =
-        take_session(key).unwrap_or_else(|| Session { key, editor: Editor::new(text), ..Session::default() });
+    let mut s = take_session(ui, key).unwrap_or_else(|| Session {
+        key,
+        editor: Editor::new(text),
+        ..Session::default()
+    });
     if s.editor.text() != text.as_str() {
         // The app changed the text: start over at the end.
         s.editor.set_text(text);
@@ -858,7 +872,7 @@ pub(crate) fn field<M>(
         let y = area_rect.y + 0.5 * (area_rect.h - leading);
         ui.set_ime_area(Rect::new(x, y, caret_w, leading));
     }
-    put_session(s);
+    put_session(ui, s);
     out
 }
 

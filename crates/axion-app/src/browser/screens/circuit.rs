@@ -27,7 +27,7 @@ pub(crate) fn state(b: &Browser) -> State {
         return State::default();
     }
     let ui = b.kit.ui_ref();
-    let anchor = super::popovers::button_paths("circuit")
+    let anchor = super::popovers::button_paths(ui, "circuit")
         .into_iter()
         .chain([super::toolbar::ADDRESS.to_owned()])
         .find(|p| ui.rect_of(Ui::<ScreenMsg>::key_for(p)).is_some_and(|r| r.w > 0.0));

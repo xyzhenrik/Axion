@@ -23,8 +23,8 @@ impl Browser {
         let site = rule_host(&url)?;
         let network = &self.config.network;
         let routing = network.routing();
-        let target = self.net.route_of(&self.config, &url, private);
-        let chip = self.net.chip_for(&self.config, &url, private);
+        let target = self.net.borrow().route_of(&self.config, &url, private);
+        let chip = self.net.borrow().chip_for(&self.config, &url, private);
         let (state, title, detail) = match (&chip, &target) {
             (Some(c), Target::Connection(_)) => (
                 c.state,
@@ -100,9 +100,9 @@ impl Browser {
         }
         // The connection starts on its own thread; until it is up the kill switch blocks (and
         // the pages load by themselves once it is).
-        self.net.apply_config(&self.config);
-        self.net.manager.ensure_started(false);
-        self.net.manager.ensure_started(true);
+        self.net.borrow_mut().apply_config(&self.config);
+        self.net.borrow_mut().manager.ensure_started(false);
+        self.net.borrow_mut().manager.ensure_started(true);
         self.apply_network_config();
         self.network_tick();
         self.reload_tabs_for_route_change();
@@ -114,7 +114,7 @@ impl Browser {
     /// Reloads what is open so it takes the new route: the pages that are running (frozen and
     /// discarded tabs load through it when they wake), and kill-switch pages are retried.
     fn reload_tabs_for_route_change(&mut self) {
-        self.net.suspects.clear();
+        self.net.borrow_mut().suspects.clear();
         let views: Vec<(ViewId, String)> = self
             .tabs
             .all()
@@ -125,7 +125,7 @@ impl Browser {
             .collect();
         for (view, url) in views {
             if let Some((original, _)) = net::parse_blocked_url(&url) {
-                self.net.blocked.remove(&view);
+                self.net.borrow_mut().blocked.remove(&view);
                 self.navigate_view_to_url(view, &original);
             } else if url.starts_with("http://") || url.starts_with("https://") {
                 self.engine.reload(view, false);
@@ -170,7 +170,7 @@ impl Browser {
             }
             PopoverAction::SessionOn(i) => {
                 let Some((url, private)) = self.network_page() else { return };
-                let route = self.net.route_of(&self.config, &url, private);
+                let route = self.net.borrow().route_of(&self.config, &url, private);
                 let Some((id, _)) = self.session_offers(&route).into_iter().nth(i) else { return };
                 self.close_popover(PopoverKind::Network);
                 self.set_session_route(Some(Target::Connection(id)));
@@ -216,7 +216,7 @@ impl Browser {
             && let Some(tab) = find_tab(&self.tabs, &self.parked, view)
         {
             if let Some((url, _)) = net::parse_blocked_url(&tab.url) {
-                self.net.blocked.remove(&view);
+                self.net.borrow_mut().blocked.remove(&view);
                 if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) {
                     tab.url.clone_from(&url);
                 }
@@ -238,7 +238,7 @@ impl Browser {
             self.run(Action::OpenSettings);
             return;
         }
-        let now = self.net.route_of(&self.config, &url, private);
+        let now = self.net.borrow().route_of(&self.config, &url, private);
         let target = if now.is_direct() {
             // On: the tab's default if that is a connection, else the first one.
             let default = routing.default_for(private).clone();

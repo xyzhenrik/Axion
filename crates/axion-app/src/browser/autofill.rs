@@ -27,8 +27,10 @@ impl Browser {
         if private && matches!(event, formfill::Event::Submit { .. }) {
             return;
         }
-        let env = Env { config: &self.config, url: &url, vault: self.passwords.vault() };
+        let passwords = self.passwords.borrow();
+        let env = Env { config: &self.config, url: &url, vault: passwords.vault() };
         self.autofill.page_event(&env, view, event);
+        drop(passwords);
         self.kit.invalidate();
     }
 
@@ -55,27 +57,34 @@ impl Browser {
 
     pub(crate) fn autofill_prompt_view(&self) -> Option<PromptView> {
         let url = self.tabs.active().map(|t| t.url.clone()).unwrap_or_default();
-        let env = Env { config: &self.config, url: &url, vault: self.passwords.vault() };
+        let passwords = self.passwords.borrow();
+        let env = Env { config: &self.config, url: &url, vault: passwords.vault() };
         self.autofill.prompt_view(&env)
     }
 
     pub(super) fn autofill_choose(&mut self, i: usize) {
         let Some(url) = self.tabs.active().map(|t| t.url.clone()) else { return };
-        let env = Env { config: &self.config, url: &url, vault: self.passwords.vault() };
+        let passwords = self.passwords.borrow();
+        let env = Env { config: &self.config, url: &url, vault: passwords.vault() };
         let reaction = self.autofill.choose(&env, i);
+        drop(passwords);
         self.autofill_reaction(reaction);
     }
 
     pub(super) fn autofill_verify(&mut self) {
         let Some(url) = self.tabs.active().map(|t| t.url.clone()) else { return };
-        let env = Env { config: &self.config, url: &url, vault: self.passwords.vault() };
+        let passwords = self.passwords.borrow();
+        let env = Env { config: &self.config, url: &url, vault: passwords.vault() };
         let reaction = self.autofill.verify(&env);
+        drop(passwords);
         self.autofill_reaction(reaction);
     }
 
     pub(super) fn autofill_save(&mut self) {
-        let Some(vault) = self.passwords.vault_mut() else { return };
+        let mut passwords = self.passwords.borrow_mut();
+        let Some(vault) = passwords.vault_mut() else { return };
         let reaction = self.autofill.accept(vault);
+        drop(passwords);
         self.autofill_reaction(reaction);
     }
 
@@ -161,8 +170,9 @@ impl Browser {
         let throwaway = std::env::var_os("AXION_PROFILE_DIR").is_some();
         match what {
             "autofill-test" if throwaway => {
-                self.passwords.seed_test_data();
-                if let Some(vault) = self.passwords.vault_mut() {
+                self.passwords.borrow_mut().seed_test_data();
+                let mut passwords = self.passwords.borrow_mut();
+                if let Some(vault) = passwords.vault_mut() {
                     let _ = vault.add(axion_vault::ItemData::Address(axion_vault::Address {
                         name: "Erika Mustermann".into(),
                         street: "Musterstraße 12a".into(),

@@ -13,11 +13,12 @@ impl Browser {
             NetRequest::Save(draft) => self.network_save(*draft),
             NetRequest::Remove(id) => self.network_remove(&id),
             NetRequest::Toggle(id) => {
-                match self.net.manager.status(&id) {
+                let got = self.net.borrow().manager.status(&id);
+                match got {
                     Some(ConnectionStatus::Up { .. } | ConnectionStatus::Connecting) => {
-                        self.net.manager.stop(&id)
+                        self.net.borrow().manager.stop(&id)
                     }
-                    _ => self.net.manager.start(&id),
+                    _ => self.net.borrow().manager.start(&id),
                 }
                 self.network_tick();
             }
@@ -97,7 +98,7 @@ impl Browser {
         });
         self.config.network.default_connection = Target::Connection(id.clone());
         self.apply_network_config();
-        self.net.manager.start(&id);
+        self.net.borrow().manager.start(&id);
     }
 
     fn wireguard_conf_text(&mut self, text: &str) {
@@ -113,7 +114,7 @@ impl Browser {
     fn network_save(&mut self, draft: ConnectionDraft) {
         let id = draft.id.clone().unwrap_or_else(Connection::new_id);
         let is_new = draft.id.is_none();
-        let old_secrets: Option<ConnectionSecrets> = self.net.secrets_of(&id);
+        let old_secrets: Option<ConnectionSecrets> = self.net.borrow().secrets_of(&id);
         let mut secrets = old_secrets.clone().unwrap_or_default();
         let mut write = false;
         let mut wipe = false;
@@ -138,12 +139,12 @@ impl Browser {
         // The secrets are encrypted with the device key on the secrets thread: no master
         // password, and the vault may stay locked. A copy an older version left in the vault goes.
         if write {
-            self.net.store_secrets(&id, &secrets);
+            self.net.borrow().store_secrets(&id, &secrets);
         } else if wipe {
-            self.net.forget_secrets(&id);
+            self.net.borrow().forget_secrets(&id);
         }
-        if (write || wipe) && self.passwords.is_unlocked() {
-            let _ = self.passwords.remove_network_secret(&id);
+        if (write || wipe) && self.passwords.borrow().is_unlocked() {
+            let _ = self.passwords.borrow_mut().remove_network_secret(&id);
         }
         let connection = Connection { id: id.clone(), name: draft.name, kind: draft.kind };
         match self.config.network.connections.iter_mut().find(|c| c.id == id) {
@@ -153,7 +154,7 @@ impl Browser {
         self.config_dirty_since.get_or_insert(Instant::now());
         self.apply_network_config();
         if is_new {
-            self.net.manager.start(&id);
+            self.net.borrow().manager.start(&id);
         }
         self.settings.close_network_form();
         self.refresh_settings();
@@ -176,9 +177,9 @@ impl Browser {
         if network.session_route.as_ref().is_some_and(used) {
             network.session_route = None;
         }
-        self.net.forget_secrets(id);
-        if self.passwords.is_unlocked() {
-            let _ = self.passwords.remove_network_secret(id);
+        self.net.borrow().forget_secrets(id);
+        if self.passwords.borrow().is_unlocked() {
+            let _ = self.passwords.borrow_mut().remove_network_secret(id);
         }
         self.config_dirty_since.get_or_insert(Instant::now());
         self.apply_network_config();
@@ -194,14 +195,14 @@ impl Browser {
             .connections
             .iter()
             .filter_map(|c| {
-                let status = self.net.manager.status(&c.id)?;
+                let status = self.net.borrow().manager.status(&c.id)?;
                 let progress = (status == axion_net::ConnectionStatus::Connecting)
-                    .then(|| self.net.manager.progress(&c.id))
+                    .then(|| self.net.borrow().manager.progress(&c.id))
                     .flatten()
                     .map(|p| crate::network::bootstrap_text(Some(p)));
                 Some(ConnectionRow { id: c.id.clone(), status, progress })
             })
             .collect();
-        self.settings.set_network_state(rows, self.net.vault_unlocked());
+        self.settings.set_network_state(rows, self.net.borrow().vault_unlocked());
     }
 }

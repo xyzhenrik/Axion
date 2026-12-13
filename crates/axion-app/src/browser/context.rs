@@ -83,7 +83,7 @@ impl Browser {
             can_group: !private,
             // The set shown is the tab's group (groups are tab sets of their own).
             in_group: !private && group.current_set().is_some(),
-            site_muted: host.as_ref().is_some_and(|h| self.muted_sites.contains(h))
+            site_muted: host.as_ref().is_some_and(|h| self.muted_sites.borrow().contains(h))
                 || (tab.muted && tab.site_muted),
             has_site: host.is_some(),
         };
@@ -270,7 +270,7 @@ impl Browser {
                 self.run(Action::ReopenClosedTab);
             }
             TabCommand::Bookmark => {
-                if let Some(store) = &self.store
+                if let Some(store) = self.store.as_ref()
                     && store.bookmark_for(&tab.url).ok().flatten().is_none()
                     && let Err(e) = store.add_bookmark(&tab.url, &tab.label(), unix_now())
                 {
@@ -280,7 +280,7 @@ impl Browser {
             }
             TabCommand::BookmarkAll => {
                 let now = unix_now();
-                if let Some(store) = &self.store {
+                if let Some(store) = self.store.as_ref() {
                     for t in self.group(private).all() {
                         if store.bookmark_for(&t.url).ok().flatten().is_some() {
                             continue;

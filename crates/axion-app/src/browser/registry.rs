@@ -75,7 +75,7 @@ impl Browser {
                 .store
                 .as_ref()
                 .is_some_and(|s| s.downloads(1).is_ok_and(|d| !d.is_empty())),
-            has_password: self.passwords.has_password(),
+            has_password: self.passwords.borrow().has_password(),
             playlist_ok: self.store.is_some() && self.tabs.active().is_some_and(|t| !t.private),
             toolbar_customised: self.config.toolbar != axion_config::Toolbar::default(),
             playback_speeds: self.config.media.playback_speeds.clone(),
@@ -97,7 +97,7 @@ impl Browser {
                 facts.setting_is_default = self.settings.is_default(*setting, &self.config);
             }
             MenuTarget::Extension(i) => {
-                facts.extension_enabled = self.extensions.views().get(*i).is_some_and(|e| e.enabled);
+                facts.extension_enabled = self.extensions.borrow().views().get(*i).is_some_and(|e| e.enabled);
             }
             MenuTarget::Field(node) => {
                 let state = self.ui.field_edit_state(*node);
@@ -387,7 +387,7 @@ impl Browser {
             Verb::OpenInPrivateTab => self.open_in_tab(url, true, false),
             Verb::CopyLink => self.copy_text(url),
             Verb::Delete => {
-                if let Some(store) = &self.store {
+                if let Some(store) = self.store.as_ref() {
                     let result = if list == ListKind::History {
                         store.delete_history_url(url)
                     } else {
@@ -431,7 +431,7 @@ impl Browser {
         if !self.config.general.context_menus {
             return false;
         }
-        let Some(store) = &self.store else { return false };
+        let Some(store) = self.store.as_ref() else { return false };
         let home = &self.config.home;
         let (sites, _) = crate::home::top_sites(
             store,

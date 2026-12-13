@@ -31,11 +31,14 @@ pub(crate) struct State {
 }
 
 pub(crate) fn state(b: &Browser) -> State {
-    let content = b.tabs.active().and_then(|t| b.passkeys.prompt_view(&b.config, &b.passwords, t.view));
+    let content = b
+        .tabs
+        .active()
+        .and_then(|t| b.passkeys.borrow().prompt_view(&b.config, &b.passwords.borrow(), t.view));
     let asks = content.as_ref().is_some_and(asks_password);
     State {
-        password: if asks { b.passkeys.prompt_password().to_owned() } else { String::new() },
-        focus: asks && b.passkeys.prompt_wants_focus(),
+        password: if asks { b.passkeys.borrow().prompt_password().to_owned() } else { String::new() },
+        focus: asks && b.passkeys.borrow().prompt_wants_focus(),
         content,
     }
 }
@@ -193,9 +196,9 @@ impl Browser {
     /// The password field after a kit frame: what was typed, and that it took the keyboard.
     pub(super) fn passkey_prompt_after_kit(&mut self, s: &State) {
         if s.content.as_ref().is_some_and(asks_password) {
-            self.passkeys.set_prompt_password(&s.password);
+            self.passkeys.borrow_mut().set_prompt_password(&s.password);
             if !s.focus {
-                self.passkeys.prompt_focused();
+                self.passkeys.borrow_mut().prompt_focused();
             }
         }
     }

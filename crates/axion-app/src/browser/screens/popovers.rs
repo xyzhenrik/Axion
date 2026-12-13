@@ -175,9 +175,9 @@ pub(crate) enum Msg {
 /// The toolbar paths a button named `name` may have (in a capsule, in the address field,
 /// alone), in the order they are looked up: alone, in the address field, in each pill the
 /// toolbar built last (`toolbar::built_pills`), in the default pills.
-pub(crate) fn button_paths(name: &str) -> Vec<String> {
+pub(crate) fn button_paths<M>(ui: &Ui<M>, name: &str) -> Vec<String> {
     let mut paths = vec![format!("toolbar/content/{name}"), format!("toolbar/content/address/{name}")];
-    let mut pills = super::toolbar::built_pills();
+    let mut pills = super::toolbar::built_pills(ui);
     for fallback in ["actions", "nav", "side"] {
         if !pills.iter().any(|p| p == fallback) {
             pills.push(fallback.to_owned());
@@ -197,7 +197,7 @@ pub(crate) fn anchor_path(b: &Browser, kind: Kind, info_from: Kind) -> Option<St
         ui.key_path(key).is_some() && ui.rect_of(key).is_some_and(|r| r.w > 0.0)
     };
     let name = kind.button(info_from)?;
-    let mut paths = button_paths(name);
+    let mut paths = button_paths(ui, name);
     if matches!(kind, Kind::Extensions | Kind::TabGroups) {
         paths.push("toolbar/content/overflow".into());
     }

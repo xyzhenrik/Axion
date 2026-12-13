@@ -2,15 +2,18 @@
 //! one window: [`Process::start`] builds it, [`Browser::open`](super::Browser) builds a window
 //! on it. `Browser::new` is `Process::start` followed by `Browser::open`, one window as before.
 //!
-//! This is step 1 of "one process per account, windows inside it"
-//! (docs/macos/multi-window-plan.md): a split of the *construction* only. `Browser::open`
-//! consumes the `Process` and moves every handle into the `Browser` fields of the same name, so
-//! the rest of the code (`self.engine`, `self.store`, `self.config`, ...) is unchanged. Step 2
-//! keeps the `Process` alive behind an `Rc` and gives each window shared handles instead.
+//! Steps 1 and 2 of "one process per account, windows inside it"
+//! (docs/macos/multi-window-plan.md): `Process::start` returns the [`Process`], which lives for
+//! the whole run behind an `Rc` (`Browser::process`), and a one-shot [`Startup`] for the first
+//! window. Every window holds handles to the process state under the `Browser` field names the
+//! code always used (`self.engine` is a [`WindowEngine`], `self.store` a `StoreHandle`,
+//! `self.downloads` a `Shared<Downloads>` ...; see `shared.rs`), keeps its own copy of the
+//! settings that the process's `ConfigHub` keeps in step (`config_hub.rs`), and the process's own
+//! work runs from one window, the driver, until the `App` loop takes it (`process_work.rs`).
 //!
 //! # The contract for steps 2-4
 //!
-//! **Process state** (one per account process; built here, shared by every window later):
+//! **Process state** (one per account process; built here, shared by every window):
 //! the accounts file and the selected account, the config paths, the loaded `Config` (each
 //! window will keep a copy; the process is the single writer), the keymap and the config file
 //! watcher, the single-instance claim and its inbox (`single`, the `launches` field), the wgpu
@@ -28,13 +31,14 @@
 //! (`tabs`, `parked`), selection, popovers, sheets, panels, drags, pointer and keyboard state,
 //! frame pacing, captures and probes, and the per-window texture caches.
 //!
-//! **Shared later** (built by `Browser::open` today because they are tied to the window's UI or
-//! its light/dark, but they hold account data that every window must see the same way; step 2
-//! splits them into a process part and a window part): favicons, the start page (`home`, whose
-//! service is in the engine's internal pages), reader and translation (`reading`, also an
-//! internal page service), site permissions, the playlist, site zoom, avatars, the desktop theme
-//! watcher and the clipboard. The full field list (process / window / shared later) is in
-//! docs/macos/multi-window-plan.md, "Browser fields by owner".
+//! **Shared later** (built by `Browser::open` because they are tied to the window's UI or its
+//! light/dark, but they hold account data every window must see the same way): favicons, site
+//! permissions, the playlist, site zoom, avatars, the desktop theme watcher, the clipboard. The
+//! start page and the reader are split already: their services (`home_service`,
+//! `translation_models` and the engine's chain of internal pages) are the process's, their UI
+//! state the window's. Per-view state (page colours, page IME, autofill forms, history replays,
+//! page dialogs) follows its view when step 3 moves views between windows. The full field list
+//! is in docs/macos/multi-window-plan.md, "Step 2 done".
 //!
 //! Deviation from the plan's step list: the **first window's** winit window and surface are
 //! made here, in the middle of the process start, and handed to `Browser::open` in
@@ -43,7 +47,9 @@
 //! frame rate is the window's monitor refresh (`page_frame_rate`). Later windows make their own
 //! window and surface on the process's device.
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -56,6 +62,9 @@ use axion_tabs::MemoryMonitor;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
+use super::config_hub::ConfigHub;
+use super::shared::{Handle, Shared, StoreHandle, ViewOwners, WindowId};
+use super::window_engine::WindowEngine;
 use super::{
     DEFAULT_WINDOW_SIZE, Forwarded, Options, bridge_secret, default_browser, focus_allowed, frame,
     load_keymap, migrate_keymap, page_frame_rate, page_script, place_on_monitor, restored_placement,
@@ -89,55 +98,79 @@ pub(super) struct FirstWindow {
     pub(super) restore: bool,
 }
 
-/// Everything a start builds that belongs to the process (the account), not to one window.
-/// The field names are those of the `Browser` fields they end up in (or of the locals
-/// `Browser::new` used for them); see the module docs for the classification.
-pub(super) struct Process {
-    /// Whether `accounts.toml` and the account's `config.toml` existed before this start
-    /// (the welcome tour shows on a first start).
-    pub(super) accounts_file: bool,
-    pub(super) config_file: bool,
-    pub(super) accounts: Accounts,
+/// The process state that lives for the whole run (one per account process): every window
+/// holds handles to it (`Browser::process` and the fields of the same names). See the module
+/// docs for the classification.
+pub(crate) struct Process {
+    /// The window that runs the process's work (see `process_work.rs`).
+    pub(super) driver: Cell<Option<WindowId>>,
+    /// When the first automatic update check runs (a moment after the start; none when not
+    /// due); taken by the window that runs it.
+    pub(super) update_check_at: Cell<Option<Instant>>,
+    /// The account this process shows (switching accounts relaunches).
     pub(super) account_id: String,
-    pub(super) paths: ConfigPaths,
-    pub(super) config: Config,
-    /// The single-instance claim's inbox (`Browser::launches`).
-    pub(super) single: Option<crate::instance::Inbox>,
-    pub(super) keymap: Keymap,
-    pub(super) watcher: Option<ConfigWatcher>,
-    pub(super) first_window: FirstWindow,
+    /// The settings: the process is their single writer; each window applies its copy's
+    /// changes through it (see `config_hub.rs`).
+    pub(super) config_hub: ConfigHub,
+    /// The single-instance claim's inbox (`Browser::launches`): taken out by `main` at quit.
+    pub(super) launches: Shared<Option<crate::instance::Inbox>>,
+    /// The GPU every window draws with (one device, one queue).
     pub(super) instance: wgpu::Instance,
     pub(super) adapter: wgpu::Adapter,
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
-    pub(super) hardware_status: crate::hardware::Status,
-    /// The account's profile directory.
+    /// The account's profile directory, and an extra window process's Chromium directory.
     pub(super) profile: PathBuf,
     pub(super) window_profile: Option<PathBuf>,
-    pub(super) store: Option<axion_store::Store>,
-    pub(super) list_worker: Option<crate::list_worker::ListWorker>,
-    pub(super) suggest_worker: Option<crate::suggest_worker::SuggestWorker>,
-    pub(super) muted_sites: std::collections::HashSet<String>,
-    pub(super) shields: ShieldsState,
-    pub(super) safe: Arc<axion_safebrowsing::SafeBrowsing>,
-    pub(super) downloads: Downloads,
-    pub(super) extensions: Extensions,
-    pub(super) engine: CefEngine,
+    /// HTTPS-first: the sites that fell back to HTTP (shared with the request policy).
     pub(super) https_state: crate::interstitial::HttpsState,
-    pub(super) net: crate::network::NetworkState,
-    pub(super) passwords: Passwords,
+    /// The start page's service (`axion://home`): every window's `HomePage` updates it.
+    pub(super) home_service: Arc<crate::home::HomeService>,
+    /// The translation models on disk (the reader's engine page serves them).
+    pub(super) translation_models: axion_translate::models::ModelStore,
+    /// The engine (one Chromium per account); windows reach it through a `WindowEngine`.
+    pub(super) engine: Shared<CefEngine>,
+    /// Which window owns each view.
+    pub(super) views: Rc<ViewOwners>,
+    // The services every window uses, under the names of the `Browser` fields that hold the
+    // window's handles to them (their docs are there).
+    pub(super) store: StoreHandle,
+    pub(super) list_worker: Option<Handle<crate::list_worker::ListWorker>>,
+    pub(super) suggest_worker: Option<Handle<crate::suggest_worker::SuggestWorker>>,
+    pub(super) muted_sites: Shared<std::collections::HashSet<String>>,
+    pub(super) shields: Handle<ShieldsState>,
+    pub(super) safe: Arc<axion_safebrowsing::SafeBrowsing>,
+    pub(super) downloads: Shared<Downloads>,
+    pub(super) extensions: Shared<Extensions>,
+    pub(super) net: Shared<crate::network::NetworkState>,
+    pub(super) passwords: Shared<Passwords>,
+    pub(super) passkeys: Shared<crate::passkeys::Passkeys>,
+    pub(super) updater: Shared<Updater>,
+    pub(super) importer: Shared<Importer>,
+    pub(super) exchanger: Shared<crate::exchange::Exchanger>,
+    pub(super) sync: Shared<crate::sync::SyncRunner>,
+    pub(super) default_browser: Shared<default_browser::DefaultBrowser>,
+    pub(super) accounts: Shared<Accounts>,
+    pub(super) mpris: Option<Shared<Mpris>>,
+    pub(super) memory: Handle<MemoryMonitor>,
+    pub(super) internal: Shared<crate::internal::State>,
+    pub(super) hardware_status: Shared<crate::hardware::Status>,
+    pub(super) window_sync: Option<Shared<window_sync::WindowSync>>,
     pub(super) media_service: Arc<crate::media_view::MediaService>,
-    pub(super) internal: crate::internal::State,
-    pub(super) window_sync: Option<window_sync::WindowSync>,
-    pub(super) update_check_at: Option<Instant>,
-    pub(super) updater: Updater,
-    pub(super) mpris: Option<Mpris>,
-    pub(super) memory: MemoryMonitor,
-    pub(super) passkeys: crate::passkeys::Passkeys,
-    pub(super) exchanger: crate::exchange::Exchanger,
-    pub(super) sync: crate::sync::SyncRunner,
-    pub(super) importer: Importer,
-    pub(super) default_browser: default_browser::DefaultBrowser,
+}
+
+/// What a process start hands to its first window once (`Browser::open` takes it apart):
+/// the first window's native window and surface, and the state that is not shared by handle
+/// yet. The field names are those of the `Browser` fields they end up in (or of the locals
+/// `Browser::new` used for them).
+pub(super) struct Startup {
+    /// Whether `accounts.toml` and the account's `config.toml` existed before this start
+    /// (the welcome tour shows on a first start).
+    pub(super) accounts_file: bool,
+    pub(super) config_file: bool,
+    /// The shortcuts of the settings as loaded (a later window loads its own).
+    pub(super) keymap: Keymap,
+    pub(super) first_window: FirstWindow,
 }
 
 impl Process {
@@ -149,7 +182,7 @@ impl Process {
     /// UI pieces, before the split: their order among themselves is kept).
     ///
     /// A launch on a profile another Axion holds hands its URLs over and returns [`Forwarded`].
-    pub(super) fn start(event_loop: &ActiveEventLoop, options: &mut Options) -> Result<Self> {
+    pub(super) fn start(event_loop: &ActiveEventLoop, options: &mut Options) -> Result<(Self, Startup)> {
         let bases = Bases::discover()?;
         let accounts_file = bases.config.join(axion_accounts::ACCOUNTS_FILE).exists();
         let mut accounts = Accounts::load(bases, unix_now())?;
@@ -542,6 +575,19 @@ impl Process {
             },
         ));
         let internal = crate::internal::State::new(&config);
+        // (Moved here from `Browser::open`: the start page's service, the translation models
+        // and the chain of internal pages, given to the engine once per process.)
+        let migrated = crate::home::HomePage::migrate_legacy(&profile, &mut config);
+        let home_service = crate::home::HomeService::new(Some(profile.join("favicons")));
+        let translation_models = axion_translate::models::ModelStore::new(profile.join("translations"));
+        engine.set_internal_pages(Some(Arc::new(crate::media_view::Chain(vec![
+            internal.hub.clone(),
+            home_service.clone(),
+            media_service.clone(),
+            Arc::new(crate::network::NetworkPages),
+            Arc::new(axion_translate::helper::HelperService::new(translation_models.clone())),
+        ]))));
+        crate::nwtrace::mark("new.internal_pages");
         // (Moved here: the first update check's time.)
         let update_check_at = axion_update::auto_check_due(&config.updates, &axion_update::SystemClock)
             .then(|| Instant::now() + Duration::from_secs(u64::from(config.updates.startup_delay_seconds)));
@@ -562,16 +608,51 @@ impl Process {
         let sync = crate::sync::SyncRunner::new(&profile, store_path.clone());
         let importer = Importer::new(store_path, Some(profile.join("favicons")));
         let default_browser = default_browser::DefaultBrowser::new();
-        Ok(Self {
+        let process = Self {
+            driver: Cell::new(None),
+            update_check_at: Cell::new(update_check_at),
+            home_service,
+            translation_models,
+            account_id,
+            config_hub: ConfigHub::new(Handle::new(paths), config, watcher),
+            launches: Shared::new("launches", single),
+            instance,
+            adapter,
+            device,
+            queue,
+            profile,
+            window_profile,
+            https_state,
+            engine: Shared::new("engine", engine),
+            views: Rc::default(),
+            store: StoreHandle::new(store),
+            list_worker: list_worker.map(Handle::new),
+            suggest_worker: suggest_worker.map(Handle::new),
+            muted_sites: Shared::new("muted_sites", muted_sites),
+            shields: Handle::new(shields),
+            safe,
+            downloads: Shared::new("downloads", downloads),
+            extensions: Shared::new("extensions", extensions),
+            net: Shared::new("net", net),
+            passwords: Shared::new("passwords", passwords),
+            passkeys: Shared::new("passkeys", passkeys),
+            updater: Shared::new("updater", updater),
+            importer: Shared::new("importer", importer),
+            exchanger: Shared::new("exchanger", exchanger),
+            sync: Shared::new("sync", sync),
+            default_browser: Shared::new("default_browser", default_browser),
+            accounts: Shared::new("accounts", accounts),
+            mpris: mpris.map(|m| Shared::new("mpris", m)),
+            memory: Handle::new(memory),
+            internal: Shared::new("internal", internal),
+            hardware_status: Shared::new("hardware_status", hardware_status),
+            window_sync: window_sync.map(|w| Shared::new("window_sync", w)),
+            media_service,
+        };
+        let startup = Startup {
             accounts_file,
             config_file,
-            accounts,
-            account_id,
-            paths,
-            config,
-            single,
             keymap,
-            watcher,
             first_window: FirstWindow {
                 window,
                 surface,
@@ -583,37 +664,38 @@ impl Process {
                 saved_window,
                 restore,
             },
-            instance,
-            adapter,
-            device,
-            queue,
-            hardware_status,
-            profile,
-            window_profile,
-            store,
-            list_worker,
-            suggest_worker,
-            muted_sites,
-            shields,
-            safe,
-            downloads,
-            extensions,
-            engine,
-            https_state,
-            net,
-            passwords,
-            media_service,
-            internal,
-            window_sync,
-            update_check_at,
-            updater,
-            mpris,
-            memory,
-            passkeys,
-            exchanger,
-            sync,
-            importer,
-            default_browser,
-        })
+        };
+        if migrated {
+            // (Written a moment later by the process's work, as the first window did it.)
+            process.config_hub.mark_dirty();
+        }
+        Ok((process, startup))
+    }
+
+    /// Whether no window borrows the process's shared state now (debug assertions).
+    pub(super) fn is_free(&self) -> bool {
+        self.engine.is_free()
+            && self.muted_sites.is_free()
+            && self.downloads.is_free()
+            && self.extensions.is_free()
+            && self.net.is_free()
+            && self.passwords.is_free()
+            && self.passkeys.is_free()
+            && self.updater.is_free()
+            && self.importer.is_free()
+            && self.exchanger.is_free()
+            && self.sync.is_free()
+            && self.default_browser.is_free()
+            && self.accounts.is_free()
+            && self.mpris.as_ref().is_none_or(Shared::is_free)
+            && self.internal.is_free()
+            && self.hardware_status.is_free()
+            && self.window_sync.as_ref().is_none_or(Shared::is_free)
+            && self.launches.is_free()
+    }
+
+    /// A new window's handle to the engine.
+    pub(super) fn window_engine(&self) -> WindowEngine {
+        WindowEngine::new(self.engine.clone(), self.views.new_window(), Rc::clone(&self.views))
     }
 }

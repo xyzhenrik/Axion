@@ -56,7 +56,7 @@ pub use store::{StateStore, WidgetState};
 pub use text::{PlacedText, SharedText, TextBuffers, TextEngine, TextHandle};
 pub use theme::{ColorRole, ControlSize, KitTheme, TextRole, Tuning, motion_table, rgba};
 pub use transition::Transition;
-pub use ui::{Clipboard, CursorShape, FrameInfo, Ui, Violation};
+pub use ui::{Clipboard, CursorShape, FrameInfo, Ui, UiContext, Violation};
 
 /// Builder methods that take raw numbers on purpose (layout in pt). Everything else takes
 /// tokens; the lint below enforces that in `axion-app`.

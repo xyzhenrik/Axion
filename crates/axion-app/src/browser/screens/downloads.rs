@@ -31,7 +31,7 @@ use crate::downloads::{self, Downloads, Entry, EntryId, Status};
 /// The toolbar's downloads button where it was built last (the popover's anchor): in the
 /// pill or alone, wherever `[toolbar]` puts it.
 pub(crate) fn button_key<M>(ui: &Ui<M>) -> Option<axion_kit::KeyId> {
-    super::popovers::button_paths("downloads")
+    super::popovers::button_paths(ui, "downloads")
         .iter()
         .map(|p| Ui::<ScreenMsg>::key_for(p))
         .find(|k| ui.key_path(*k).is_some() && ui.rect_of(*k).is_some_and(|r| r.w > 0.0))
@@ -527,11 +527,11 @@ impl Browser {
             Msg::Delete(id) => {
                 self.downloads_ui.confirm = None;
                 if let (EntryId::Stored(stored), Some(path)) = (id, self.download_file(id)) {
-                    self.downloads.trash(stored, path);
+                    self.downloads.borrow().trash(stored, path);
                 }
             }
             Msg::Remove(EntryId::Stored(id)) => {
-                self.downloads.remove(id, self.store.as_ref());
+                self.downloads.borrow_mut().remove(id, self.store.as_ref());
                 self.refresh_download_rows();
             }
             Msg::Remove(EntryId::Running(_)) => {}
@@ -545,7 +545,7 @@ impl Browser {
             }
             Msg::Clear => {
                 Downloads::clear_list(self.store.as_ref());
-                self.downloads.touch();
+                self.downloads.borrow_mut().touch();
                 self.downloads_ui.confirm = None;
                 self.refresh_download_rows();
             }
@@ -629,11 +629,12 @@ impl Browser {
             return;
         }
         let limit = if d.sheet { usize::MAX } else { self.config.controls.downloads.popover_rows as usize };
-        let wanted = (self.downloads.generation(), limit);
+        let wanted = (self.downloads.borrow().generation(), limit);
         if d.read == Some(wanted) {
             return;
         }
-        let entries = self.downloads.entries(self.store.as_ref(), &self.config, super::unix_now(), limit);
+        let entries =
+            self.downloads.borrow().entries(self.store.as_ref(), &self.config, super::unix_now(), limit);
         let d = &mut self.downloads_ui;
         if d.confirm.is_some_and(|id| !entries.iter().any(|e| e.id == id && e.has_file())) {
             d.confirm = None;
@@ -645,7 +646,7 @@ impl Browser {
     /// A file went to the trash (or not): it leaves the list.
     pub(in crate::browser) fn download_trashed(&mut self, id: i64, ok: bool) {
         if ok {
-            self.downloads.remove(id, self.store.as_ref());
+            self.downloads.borrow_mut().remove(id, self.store.as_ref());
         } else {
             let name = self
                 .downloads_ui
@@ -692,9 +693,9 @@ impl Browser {
             fake(9003, "stream-recording.webm", 3 * mb, -1, mb, DownloadState::InProgress),
         ];
         for info in running {
-            self.downloads.update(info, self.store.as_ref(), &self.config, now, false);
+            self.downloads.borrow_mut().update(info, self.store.as_ref(), &self.config, now, false);
         }
-        if let (Some(store), Ok(count)) = (&self.store, count.trim().parse::<i64>()) {
+        if let (Some(store), Ok(count)) = (self.store.as_ref(), count.trim().parse::<i64>()) {
             let names = [
                 "slides.pdf",
                 "song.flac",
@@ -746,7 +747,7 @@ impl Browser {
                 }
             }
         }
-        self.downloads.touch();
+        self.downloads.borrow_mut().touch();
         self.refresh_download_rows();
     }
 

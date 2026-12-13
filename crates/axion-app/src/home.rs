@@ -91,9 +91,19 @@ struct Served {
     contrast: FaviconContrast,
 }
 
-/// Serves the start page (on Chromium's network thread).
+/// Serves the start page (on Chromium's network thread). One per process (it is in the
+/// engine's chain of internal pages); every window's [`HomePage`] updates it.
 #[derive(Default)]
 pub struct HomeService(RwLock<Served>);
+
+impl HomeService {
+    /// The service, with site icons read from `favicons` (the cache directory).
+    pub fn new(favicons: Option<PathBuf>) -> Arc<Self> {
+        let service = Arc::new(Self::default());
+        service.0.write().unwrap_or_else(PoisonError::into_inner).favicons = favicons;
+        service
+    }
+}
 
 impl InternalPages for HomeService {
     fn serve(&self, request: &InternalRequest<'_>) -> Option<InternalResponse> {
@@ -238,8 +248,6 @@ struct Inputs {
 /// The start page's side in the browser (main thread).
 pub struct HomePage {
     service: Arc<HomeService>,
-    /// `<profile>/home`.
-    dir: PathBuf,
     inputs: Option<Inputs>,
     /// The Shields total last shown, and when.
     blocked_shown: Option<(u64, Instant)>,
@@ -293,10 +301,26 @@ fn random_seed() -> u64 {
 /// The top sites to show, and how many the user removed.
 type TopSites = (Vec<Site>, usize);
 
+/// Moves the old single background in `dir` into `library` (see `HomePage::migrate_legacy`).
+fn migrate_into(library: &mut Library, dir: &Path, config: &mut Config) -> bool {
+    let Some(name) = library.migrate(&dir.join(LEGACY_FILE)) else { return false };
+    let _ = std::fs::remove_file(dir.join("background.tmp"));
+    if (config.home.background.is_empty() || config.home.background == landscapes::RANDOM)
+        && config.home.legacy_background_shown()
+    {
+        config.home.background = name;
+    }
+    true
+}
+
 impl HomePage {
+    #[cfg(test)]
     pub fn new(profile: &Path, favicons: Option<PathBuf>) -> Self {
-        let service = Arc::new(HomeService::default());
-        service.0.write().unwrap_or_else(PoisonError::into_inner).favicons = favicons;
+        Self::with_service(profile, HomeService::new(favicons))
+    }
+
+    /// A window's start page on the process's service.
+    pub fn with_service(profile: &Path, service: Arc<HomeService>) -> Self {
         let dir = profile.join("home");
         let library = Library::new(&dir);
         let mut thumbs = Thumbnails::start();
@@ -304,7 +328,6 @@ impl HomePage {
         thumbs.request(&library);
         Self {
             service,
-            dir,
             inputs: None,
             blocked_shown: None,
             library,
@@ -328,22 +351,12 @@ impl HomePage {
         self.stale = true;
     }
 
-    pub fn service(&self) -> Arc<dyn InternalPages> {
-        self.service.clone()
-    }
-
-    /// Moves the single background image of older versions into the backgrounds directory,
-    /// selected if it was shown. Returns whether the config changed.
-    pub fn migrate(&mut self, config: &mut Config) -> bool {
-        let Some(name) = self.library.migrate(&self.dir.join(LEGACY_FILE)) else { return false };
-        let _ = std::fs::remove_file(self.dir.join("background.tmp"));
-        self.backgrounds_changed();
-        if (config.home.background.is_empty() || config.home.background == landscapes::RANDOM)
-            && config.home.legacy_background_shown()
-        {
-            config.home.background = name;
-        }
-        true
+    /// Moves the single background image of older versions into the backgrounds directory
+    /// (`<profile>/home`), selected if it was shown. Returns whether the config changed. The
+    /// process start does it once, before any window's start page exists.
+    pub fn migrate_legacy(profile: &Path, config: &mut Config) -> bool {
+        let dir = profile.join("home");
+        migrate_into(&mut Library::new(&dir), &dir, config)
     }
 
     /// Lets Settings show the thumbnails as textures.
@@ -1490,11 +1503,12 @@ mod tests {
         picture(&tmp.join("home").join(LEGACY_FILE));
         std::fs::write(tmp.join("config.toml"), "[home]\nshow_background_image = true\n").unwrap();
         let mut config = axion_config::load_config(&axion_config::ConfigPaths::in_dir(tmp.clone())).unwrap();
-        let mut page = HomePage::new(&tmp, None);
-        assert!(page.migrate(&mut config));
+        // (The process start does this before any window's start page exists.)
+        assert!(HomePage::migrate_legacy(&tmp, &mut config));
         let migrated = config.home.background.clone();
         assert!(migrated.starts_with("bg-") && migrated.ends_with(".png"), "{migrated}");
-        assert!(!page.migrate(&mut config));
+        assert!(!HomePage::migrate_legacy(&tmp, &mut config));
+        let mut page = HomePage::new(&tmp, None);
 
         let outside = tmp.join("outside.png");
         picture(&outside);

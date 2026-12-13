@@ -186,7 +186,7 @@ fn detail_of(ext: &ExtensionView, icon: Option<u64>, ident: String, limit: usize
 
 /// The extension icons the popover shows: kit image id and texture (`register_images`).
 fn icons(b: &Browser) -> Vec<(String, Option<wgpu::TextureView>)> {
-    let x = &b.extensions;
+    let x = &b.extensions.borrow();
     let get = |key: String, path: Option<std::path::PathBuf>| {
         let image = b.avatars.get(&key, || path).map(|i| i.0);
         (key, image)
@@ -217,7 +217,7 @@ pub(super) fn register_images(b: &mut Browser) -> bool {
 
 /// Gathers the popover.
 pub(super) fn state(b: &Browser) -> State {
-    let x = &b.extensions;
+    let x = &b.extensions.borrow();
     let ids: Vec<Option<u64>> =
         icons(b).iter().map(|(key, view)| view.as_ref().map(|_| icon_id(key))).collect();
     let page = if let Some(p) = x.pending() {
@@ -466,7 +466,7 @@ impl Browser {
             return;
         }
         self.extensions_confirm_remove = false;
-        if self.extensions_details.as_ref().is_some_and(|id| self.extensions.get(id).is_none()) {
+        if self.extensions_details.as_ref().is_some_and(|id| self.extensions.borrow().get(id).is_none()) {
             self.extensions_details = None;
         }
         self.open_popover(Kind::Extensions);

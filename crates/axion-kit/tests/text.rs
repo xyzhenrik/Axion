@@ -180,7 +180,7 @@ fn focus_selects_the_whole_url_left_aligned_with_a_ring() {
     let field = h.rect("page/address");
     h.click(field.center());
     assert_eq!(h.model.address, URL, "editing starts with the URL");
-    assert_eq!(selection_of(key("page/address")), Some((URL.len(), Some(0))), "all selected");
+    assert_eq!(selection_of(&h.ui, key("page/address")), Some((URL.len(), Some(0))), "all selected");
     let texts = h.texts_in(field);
     let (_, url_rect) = texts.iter().find(|(t, _)| t == URL).expect("full URL shown");
     let cell = h.ui.theme().layout.toolbar_cell_width;
@@ -262,7 +262,7 @@ fn text_field_editing_clipboard_and_undo() {
     assert_eq!(h.ui.focused(), Some(key("page/name")), "a text field stays focused on Return");
     // A click puts the caret where it lands (the start here).
     h.click([name.x + 8.0, name.center()[1]]);
-    assert_eq!(selection_of(key("page/name")), Some((0, None)));
+    assert_eq!(selection_of(&h.ui, key("page/name")), Some((0, None)));
     // Typed keys never reach the app's shortcuts; Ctrl chords it does not use do.
     h.ui.drain_unhandled_keys().for_each(drop);
     h.ui.push_input(InputEvent::Key { chord: "k".parse().expect("chord"), pressed: true });
@@ -300,7 +300,7 @@ fn ime_composition_shows_underlined_then_commits() {
     h.ui.push_input(InputEvent::Preedit { text: "とうきょう".into(), cursor: Some((15, 15)) });
     h.frames(2);
     assert_eq!(h.model.name, "Tokyo ", "the composition is not text yet");
-    let pre = preedit_of(key("page/name")).expect("composing");
+    let pre = preedit_of(&h.ui, key("page/name")).expect("composing");
     assert_eq!(pre.text, "とうきょう");
     assert!(h.texts_in(name).iter().any(|(t, _)| t == "Tokyo とうきょう"));
     let underline = h.rect("page/name/area/preedit");
@@ -309,7 +309,7 @@ fn ime_composition_shows_underlined_then_commits() {
     h.ui.push_input(InputEvent::Text("東京".into()));
     h.frames(2);
     assert_eq!(h.model.name, "Tokyo 東京");
-    assert!(preedit_of(key("page/name")).is_none());
+    assert!(preedit_of(&h.ui, key("page/name")).is_none());
     assert!(!h.built("page/name/area/preedit"));
     // Composing over a selection replaces it.
     h.key("Ctrl+A");

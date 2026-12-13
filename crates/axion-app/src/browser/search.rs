@@ -161,8 +161,7 @@ impl Browser {
     /// The worker's answers that arrived: the panel's are applied here, the address field's
     /// returned (`update_suggestions` applies them when the field still wants them).
     pub(super) fn poll_search_answers(&mut self) -> Vec<Answer> {
-        let answers =
-            self.suggest_worker.as_ref().map(crate::suggest_worker::SuggestWorker::poll).unwrap_or_default();
+        let answers = self.suggest_worker.as_ref().map(|w| w.poll()).unwrap_or_default();
         let mut for_address = Vec::new();
         for answer in answers {
             match answer.channel {
@@ -250,7 +249,7 @@ impl Browser {
         if s.kind != Kind::History {
             return false;
         }
-        if let Some(store) = &self.store
+        if let Some(store) = self.store.as_ref()
             && let Err(e) = store.delete_history_url(&s.url)
         {
             tracing::error!("deleting a history entry failed: {e}");

@@ -21,7 +21,7 @@ pub(crate) struct State {
 
 pub(crate) fn state(b: &Browser) -> State {
     let open = b.passwords_panel.is_open();
-    State { open, version: if open { b.passwords_panel.version(&b.passwords) } else { 0 } }
+    State { open, version: if open { b.passwords_panel.version(&b.passwords.borrow()) } else { 0 } }
 }
 
 pub(crate) fn view(
@@ -42,8 +42,12 @@ pub(crate) fn view(
 impl Browser {
     /// Before a kit frame: the site icons the panel shows, a file chooser's answer.
     pub(super) fn passwords_before_kit(&mut self) {
-        let outcomes =
-            self.passwords_panel.before_frame(&mut self.kit, &self.passwords, &self.favicons, &self.config);
+        let outcomes = self.passwords_panel.before_frame(
+            &mut self.kit,
+            &self.passwords.borrow(),
+            &self.favicons,
+            &self.config,
+        );
         for outcome in outcomes {
             self.passwords_panel_outcome(outcome);
         }
@@ -55,7 +59,8 @@ impl Browser {
         let messages = self.passwords_panel.take_posted();
         let handled = !messages.is_empty();
         for msg in messages {
-            let outcomes = self.passwords_panel.message(msg, &mut self.passwords, &mut self.config);
+            let outcomes =
+                self.passwords_panel.message(msg, &mut self.passwords.borrow_mut(), &mut self.config);
             for outcome in outcomes {
                 self.passwords_panel_outcome(outcome);
             }

@@ -8,11 +8,11 @@ use crate::settings::{ExchangeRequest, SyncRequest};
 impl Browser {
     /// A click on one of the export/import rows.
     pub(super) fn exchange_request(&mut self, request: ExchangeRequest) {
-        if self.exchanger.running() {
+        if self.exchanger.borrow().running() {
             return;
         }
         self.settings.set_exchange(true, None);
-        self.exchanger.start(request, &self.config);
+        self.exchanger.borrow_mut().start(request, &self.config);
     }
 
     /// Capture aids: "exchange:KIND:PATH" with KIND export-bookmarks, import-bookmarks,
@@ -30,7 +30,7 @@ impl Browser {
                     _ => return,
                 };
                 self.settings.set_exchange(true, None);
-                self.exchanger.start_with(request, &self.config, Some(path.into()));
+                self.exchanger.borrow_mut().start_with(request, &self.config, Some(path.into()));
                 self.settings.scroll_later(520.0);
                 self.settings.select_page(PaneId::General, None);
                 self.open_settings();
@@ -51,7 +51,7 @@ impl Browser {
 
     /// Progress and results of the export/import job. Call every frame.
     pub(super) fn exchange_pump(&mut self) {
-        let Some(update) = self.exchanger.poll() else { return };
+        let Some(update) = self.exchanger.borrow_mut().poll() else { return };
         self.settings.set_exchange(update.busy, update.status);
         if update.data_changed {
             self.import_refresh_views();
@@ -62,16 +62,16 @@ impl Browser {
     /// A click in the Sync section.
     pub(super) fn sync_request(&mut self, request: SyncRequest) {
         match request {
-            SyncRequest::ChooseFolder => self.sync.choose_folder(),
+            SyncRequest::ChooseFolder => self.sync.borrow().choose_folder(),
             SyncRequest::SetPassphrase(pass) => {
-                self.sync.set_passphrase(&pass);
+                self.sync.borrow_mut().set_passphrase(&pass);
                 self.config.sync.enabled = true;
                 self.config_dirty_since.get_or_insert(Instant::now());
                 self.sync_start(true);
             }
             SyncRequest::SyncNow => self.sync_start(true),
             SyncRequest::Stop => {
-                self.sync.stop();
+                self.sync.borrow_mut().stop();
                 self.config.sync.enabled = false;
                 self.config.sync.folder.clear();
                 self.config_dirty_since.get_or_insert(Instant::now());
@@ -91,30 +91,32 @@ impl Browser {
         } else {
             std::collections::BTreeMap::new()
         };
-        self.sync.start(&self.config, settings, force);
+        self.sync.borrow_mut().start(&self.config, settings, force);
     }
 
     fn sync_refresh_view(&mut self) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
-        let view = self.sync.view(&self.config, now);
+        let view = self.sync.borrow().view(&self.config, now);
         self.settings.set_sync_view(view);
     }
 
     /// Folder choice, finished rounds and the next round's start. Call every frame.
     pub(super) fn sync_pump(&mut self) {
-        if let Some(path) = self.sync.take_folder() {
+        let folder = self.sync.borrow_mut().take_folder();
+        if let Some(path) = folder {
             self.config.sync.folder = path.to_string_lossy().into_owned();
             self.config.sync.enabled = true;
             self.config_dirty_since.get_or_insert(Instant::now());
             self.sync_start(false);
         }
-        if let Some(done) = self.sync.poll() {
+        let done = self.sync.borrow_mut().poll();
+        if let Some(done) = done {
             if !done.settings.is_empty() {
                 let applied = axion_sync::local::apply_settings(&mut self.config, &done.settings);
                 if !applied.rejected.is_empty() {
-                    self.sync.forget(&applied.rejected);
+                    self.sync.borrow_mut().forget(&applied.rejected);
                 }
                 if applied.applied > 0 {
                     self.settings_outcome(Outcome::Changed);
@@ -135,7 +137,7 @@ impl Browser {
                 Err(e) => tracing::warn!("sync round failed: {e}"),
             }
         }
-        if self.sync.due(&self.config) {
+        if self.sync.borrow().due(&self.config) {
             self.sync_start(false);
         }
         // The status line is only built while Settings is open.

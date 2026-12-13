@@ -347,7 +347,7 @@ impl Browser {
         if self.config.playlist.list_name == old {
             self.config.playlist.list_name = new.clone();
         }
-        if let Some(store) = &self.store
+        if let Some(store) = self.store.as_ref()
             && let Err(e) = store.rename_playlist(old, &new)
         {
             tracing::warn!("renaming the old Playlist failed: {e}");
@@ -506,7 +506,7 @@ impl Browser {
     /// Saves a video. `download` (or `playlist.auto_download`) also fetches the file when it
     /// is a plain one.
     pub(super) fn add_to_playlist(&mut self, view: ViewId, c: Candidate, download: bool) {
-        let Some(store) = &self.store else { return };
+        let Some(store) = self.store.as_ref() else { return };
         if find_tab(&self.tabs, &self.parked, view).is_some_and(|t| t.private) {
             return;
         }
@@ -586,7 +586,7 @@ impl Browser {
             tracing::warn!("saving a Playlist thumbnail failed: {e}");
             return;
         }
-        if let Some(store) = &self.store
+        if let Some(store) = self.store.as_ref()
             && let Err(e) = store.set_playlist_thumbnail(id, &path.to_string_lossy())
         {
             tracing::warn!("{e}");
@@ -825,8 +825,8 @@ impl Browser {
         self.media_command(view, &axion_media::Command::record(true));
         tracing::info!(id, ?view, "recording a stream while it plays");
         let info = self.job_info(&item, entry, &item.page_url, None);
-        self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
-        self.downloads.set_status(entry, tr("Recording while playing").to_owned());
+        self.downloads.borrow_mut().update(info, self.store.as_ref(), &self.config, unix_now(), false);
+        self.downloads.borrow_mut().set_status(entry, tr("Recording while playing").to_owned());
         self.set_item_download(id, dl::RECORDING, "", 0, "");
     }
 
@@ -855,8 +855,14 @@ impl Browser {
             if let Some(item) = self.playlist.item(id).cloned() {
                 let mut info = self.job_info(&item, entry, &item.page_url, None);
                 info.received_bytes = bytes as i64;
-                self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
-                self.downloads.set_status(
+                self.downloads.borrow_mut().update(
+                    info,
+                    self.store.as_ref(),
+                    &self.config,
+                    unix_now(),
+                    false,
+                );
+                self.downloads.borrow_mut().set_status(
                     entry,
                     tr_fmt!("Recording while playing - {size}", size = downloads::human_size(bytes as i64)),
                 );
@@ -893,11 +899,11 @@ impl Browser {
         // The recording's list entry hands over to the joining job's.
         let mut gone = self.job_info(&item, entry, &item.page_url, None);
         gone.state = DownloadState::Cancelled;
-        self.downloads.clear_status(entry);
-        self.downloads.update(gone, self.store.as_ref(), &self.config, unix_now(), false);
+        self.downloads.borrow_mut().clear_status(entry);
+        self.downloads.borrow_mut().update(gone, self.store.as_ref(), &self.config, unix_now(), false);
         let info = self.job_info(&item, started, &item.page_url, None);
-        self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
-        self.downloads.set_status(started, tr("Merging…").to_owned());
+        self.downloads.borrow_mut().update(info, self.store.as_ref(), &self.config, unix_now(), false);
+        self.downloads.borrow_mut().set_status(started, tr("Merging…").to_owned());
         self.set_item_download(id, dl::MERGING, "", 0, "");
     }
 
@@ -998,8 +1004,8 @@ impl Browser {
         let url = request.url.clone();
         let entry = self.playlist.jobs.start(id, request);
         let info = self.job_info(&item, entry, &url, None);
-        self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
-        self.downloads.set_status(entry, tr("Preparing…").to_owned());
+        self.downloads.borrow_mut().update(info, self.store.as_ref(), &self.config, unix_now(), false);
+        self.downloads.borrow_mut().set_status(entry, tr("Preparing…").to_owned());
     }
 
     /// The Downloads list's view of a job: the list shows running downloads from engine-style
@@ -1097,8 +1103,8 @@ impl Browser {
         };
         let url = item_source_url(&item);
         let info = self.job_info(&item, entry, &url, Some(p));
-        self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
-        self.downloads.set_status(entry, status);
+        self.downloads.borrow_mut().update(info, self.store.as_ref(), &self.config, unix_now(), false);
+        self.downloads.borrow_mut().set_status(entry, status);
         if item.dl_state != state {
             self.playlist.progress.insert(id, p.fraction);
             self.set_item_download(id, state, "", 0, "");
@@ -1132,7 +1138,7 @@ impl Browser {
         };
         let url = item_source_url(&item);
         let mut info = self.job_info(&item, entry, &url, None);
-        self.downloads.clear_status(entry);
+        self.downloads.borrow_mut().clear_status(entry);
         match result {
             Ok(out) => {
                 info.state = DownloadState::Complete;
@@ -1141,7 +1147,7 @@ impl Browser {
                 info.path = out.path.clone();
                 info.received_bytes = out.size as i64;
                 info.total_bytes = out.size as i64;
-                self.downloads.update_noted(
+                self.downloads.borrow_mut().update_noted(
                     info,
                     &out.note,
                     self.store.as_ref(),
@@ -1153,14 +1159,20 @@ impl Browser {
             }
             Err(F::Cancelled) => {
                 info.state = DownloadState::Cancelled;
-                self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
+                self.downloads.borrow_mut().update(
+                    info,
+                    self.store.as_ref(),
+                    &self.config,
+                    unix_now(),
+                    false,
+                );
                 self.set_item_download(id, dl::NONE, "", 0, "");
             }
             Err(failure) => {
                 tracing::info!(id, "a Playlist download failed: {failure}");
                 let text = failure.text();
                 info.state = DownloadState::Failed;
-                self.downloads.update_noted(
+                self.downloads.borrow_mut().update_noted(
                     info,
                     &text,
                     self.store.as_ref(),
@@ -1203,7 +1215,7 @@ impl Browser {
     }
 
     fn set_item_download(&mut self, id: i64, state: &str, path: &str, size: i64, note: &str) {
-        if let Some(store) = &self.store
+        if let Some(store) = self.store.as_ref()
             && let Err(e) = store.set_playlist_download(id, state, path, size, note)
         {
             tracing::warn!("saving a Playlist download failed: {e}");
@@ -1229,7 +1241,7 @@ impl Browser {
                 let _ = std::fs::remove_file(&item.thumbnail);
             }
             self.playlist_ui.thumbs.forget(id);
-            if let Some(store) = &self.store
+            if let Some(store) = self.store.as_ref()
                 && let Err(e) = store.remove_playlist_item(id)
             {
                 tracing::error!("removing from the Playlist failed: {e}");
@@ -1784,7 +1796,7 @@ impl Browser {
             pb.was_playing = player.is_playing();
         }
         if player.duration > 0.0 && (item.duration - player.duration).abs() > 1.0 {
-            if let Some(store) = &self.store {
+            if let Some(store) = self.store.as_ref() {
                 let _ = store.set_playlist_duration(item.id, player.duration);
             }
             if let Some(i) = self.playlist.items.iter_mut().find(|i| i.id == item.id) {
@@ -1857,7 +1869,7 @@ impl Browser {
         let (position, watched) = playlist::progress(player.time, player.duration, &self.config.playlist);
         tracing::debug!(item = id, media_time = player.time, position, watched, "Playlist position saved");
         let watched = watched || self.playlist.item(id).is_some_and(|i| i.watched);
-        if let Some(store) = &self.store
+        if let Some(store) = self.store.as_ref()
             && let Err(e) = store.set_playlist_progress(id, position, watched)
         {
             tracing::warn!("saving the playback position failed: {e}");
@@ -2069,7 +2081,7 @@ impl Browser {
                     loading_since: None,
                 });
                 // This is the video to continue watching next time.
-                if let Some(store) = &self.store
+                if let Some(store) = self.store.as_ref()
                     && let Err(e) = store.mark_playlist_played(item.id, unix_now())
                 {
                     tracing::warn!("remembering the last played video failed: {e}");
@@ -2208,7 +2220,7 @@ impl Browser {
     pub(super) fn capture_playlist_failure(&mut self, code: &str) {
         self.open_playlist();
         if self.playlist.items.is_empty()
-            && let Some(store) = &self.store
+            && let Some(store) = self.store.as_ref()
         {
             let c = Candidate {
                 player: "capture:1".into(),
@@ -2283,7 +2295,7 @@ impl Browser {
         ];
         const SITES: [&str; 4] =
             ["video.example.com", "media.example.org", "clips.example.net", "example.com"];
-        let Some(store) = &self.store else { return };
+        let Some(store) = self.store.as_ref() else { return };
         let mut added = Vec::new();
         for i in 0..n {
             let site = SITES[i % SITES.len()];
@@ -2362,7 +2374,7 @@ impl Browser {
     }
 
     fn set_item_source(&mut self, id: i64, source: &MediaSource) {
-        if let Some(store) = &self.store
+        if let Some(store) = self.store.as_ref()
             && let Err(e) = store.set_playlist_source(id, &source.to_json())
         {
             tracing::warn!("saving a Playlist item's source failed: {e}");
@@ -2642,7 +2654,7 @@ impl Browser {
             }
             PageAction::RowSelect(id) => self.playlist_toggle_selected(id),
             PageAction::RowUp(id) | PageAction::RowDown(id) => {
-                if let Some(store) = self.store.as_mut() {
+                if let Some(store) = self.store.as_ref() {
                     let up = matches!(action, PageAction::RowUp(_));
                     // Arranging by hand: what is shown now becomes the manual order.
                     let shown: Vec<i64> = self.playlist.items.iter().map(|i| i.id).collect();

@@ -384,6 +384,152 @@ view), `drm.rs` `LAST`/`CODECS`, compositor icon `REGISTRY`, glass `RENDERERS_BU
 `CLOSE_REQUESTED`, `stall.rs`, `nwtrace.rs`, `pip.rs` `ONCE`, `axion-net` tor `ONCE`/`NEXT`.
 Test-only: `downloads.rs` `TRASHED`/`LAUNCHED`, `axion-kit` `ON`/`COUNT` (allocation counter).
 
+## Step 2 done: shared handles, same names (2026-12-13)
+
+The process state is shareable between windows; there is still one window and no behaviour
+change. Code: `crates/axion-app/src/browser/` `process.rs` (module docs), `shared.rs`,
+`window_engine.rs`, `config_hub.rs`, `process_work.rs`. Commits, one concern each: engine
+wrapper + `Process` kept alive; store/workers/Shields/Safe Browsing/muted sites; the other
+services; settings hub + GPU/profile/inbox; home/reading split; thread-locals; process work.
+
+What changed:
+
+- **`Process` lives for the whole run.** `Process::start` returns `(Process, Startup)`: the
+  `Process` (held as `Rc<Process>` in `Browser::process`) owns every process service, `Startup`
+  only what the first window takes once (`accounts_file`, `config_file`, the first `keymap` (its
+  conflict warnings are logged once, at the old place) and `FirstWindow`). `Browser::new` is
+  `Process::start` + `Browser::open(&Rc<Process>, Startup, Options)`.
+- **Handle types** (`shared.rs`): `Handle<T>` (an `Rc<T>` that derefs: services with `&self`
+  methods, so `self.shields.policy()` reads as before), `Shared<T>` (an `Rc<RefCell<T>>`:
+  `self.downloads.borrow_mut().update(..)`; a conflicting borrow panics naming the handle and,
+  in debug builds, where the outstanding mutable borrow was taken), `StoreHandle` (the database:
+  `Rc<OnceCell<Store>>`, set once by the late session read). Borrows last one statement:
+  `if let`/`match`/`for` scrutinees that held a borrow over their body were hoisted into locals
+  (`let got = ...;`), and `Process::is_free()` is asserted at the start of every pump (debug).
+  The compiler rejects a borrow held across a `&mut self` call; the audit for the remaining
+  case (two borrows of one cell in one statement, or a guard held across a `&self` call) found
+  none: the few explicit guards (`autofill.rs`, `screens.rs` kit frame, `default_browser.rs`,
+  `window_sync.rs`) end before any call back into the window.
+- **`WindowEngine`** (`window_engine.rs`): `Browser::engine` forwards every `Engine` method
+  (and the `CefEngine` ones the window uses: `counters`, `frame_rate`, `is_accelerated`,
+  `frame_memory`, `shutdown`, `set_close_timeout`) to the process's `Shared<CefEngine>`, one
+  borrow per call (nothing the engine does calls back into a window). It registers the views it
+  creates (`create_view`, `create_discarded_view`) and the popups their pages open
+  (`PopupOpened`: the opener's window) in the process's **`ViewOwners`** (`ViewId -> WindowId`),
+  and removes them on `close_view`. `WindowId` is the window's number in its process;
+  `Browser::window_id()`. Events are still delivered as before (step 3).
+- **`ConfigHub`** (`config_hub.rs`), the single writer of `config.toml`: each window keeps its
+  `config` copy and marks it dirty as before; saving publishes the copy to the hub (generation
+  + 1) and the hub writes it (`last_saved_config` and the watcher moved into the hub). The hub
+  polls the watcher (hand edits: `Change::Reloaded`; an old `keymap.toml`: `Change::Keymap`) and
+  every window applies changes newer than its `config_seen` generation through the old reload
+  path (`apply_config_changes`). A change made in window A thus reaches window B at B's next
+  frame. The process's own changes (the old background image migration) mark the hub dirty and
+  are written by the process work after `CONFIG_SAVE_DELAY` (and at the quit).
+- **Home and reader split**: `Process::start` moves an old background image into the
+  backgrounds (`HomePage::migrate_legacy`), makes the start page's `HomeService` and the
+  translation `ModelStore`, and gives the engine the chain of internal pages (hub, start page,
+  media view, network pages, translation engine page) **once**. A window's `HomePage` is built on
+  the process's service (`HomePage::with_service`) and its `ReadingUi` on the process's model
+  store, so `Browser::open` registers nothing with the engine.
+- **Process work** (`process_work.rs`): the first window claims the driver role
+  (`Process::claim_driver`); the single-instance inbox, the hub's save/poll, the lifecycle
+  planner, the session read and save, MPRIS commands, the failed-downloads notice and the
+  session restore at the start run only where `Browser::drives_process()`. The first update
+  check's time is a process `Cell`.
+- **Thread-locals**: `axion-kit`'s `Ui` owns a `UiContext` with the text fields' editing
+  sessions (were the thread-local `SESSIONS`) and app memos (`Ui::memo::<T>()` /
+  `memo_ref`); the toolbar's `PILLS` and `FIELD` are a `ToolbarMemo` in the window's kit `Ui`.
+  `editor::selection_of/preedit_of/set_text_selecting` and `popovers::button_paths` take the
+  `Ui`. `EDIT_KEYS` stays per thread (it is the keymap's).
+- `axion-store`: the session and playlist writes take `&self` (`unchecked_transaction`, as the
+  other writes did). `ShieldsState` counts blocked requests through a `Cell` (`&self`).
+
+Final classification (the step 1 table, updated; field names unchanged):
+
+- **Process, by handle or clone in each window (P):** GPU `device`, `queue`, `instance`,
+  `adapter` (clones of the process's); `engine` (`WindowEngine`); `account_id`, `profile_dir`,
+  `window_profile`, `handoff_dir` (clones: fixed for the process's life); `paths` (`Handle`);
+  `config` (window copy + `ConfigHub`), `keymap` (derived from the copy), `config_dirty_since`
+  (the window's unsaved edits), `config_seen` (new); `launches` (`Shared<Option<Inbox>>`);
+  `store` (`StoreHandle`); `list_worker`, `suggest_worker` (`Option<Handle<_>>`); `shields`
+  (`Handle`); `safe`, `media_service` (`Arc`); `muted_sites`, `downloads`, `extensions`, `net`,
+  `passwords`, `passkeys`, `updater`, `importer`, `exchanger`, `sync`, `default_browser`,
+  `accounts`, `internal`, `hardware_status` (`Shared`); `mpris`, `window_sync`
+  (`Option<Shared<_>>`); `memory` (`Handle`); `https_state` (its own shared handle); first
+  update check time, home service, translation models, view owners, driver (process only).
+- **Process bookkeeping still in the window, run by the driver** (moves to the `App` in step 4,
+  becomes per process with a window list in step 6): `saved_session`, `session_*`,
+  `exit_flushed`, `shutdown_guard`, `quit_at`, `relaunch`, `lifecycle_checked`,
+  `update_progress_*`, `update_phase`, `filter_status`, `safe_status`, `download_notice`,
+  `now_playing`, `renderer_reloads`.
+- **Per view, follows its view when step 3 moves views** (window state today, moved with the
+  view by `adopt_view`): `page_colors`, `page_ime`, `replays`, `autofill` (form state per view;
+  popup/prompt are window), `dialogs` (per-view dialogs; the HTTPS state is the process's),
+  `page_reads`, `reading` pages (`ReadingUi::pages`), `playlist.pending`.
+- **Shared later, still per window** (account data; each window builds its own today and they
+  stay in step only through the store, to be made process handles in step 6): `favicons`
+  (cache + textures, `set_dark` per window), `permissions` (decisions; the prompt is window),
+  `site_prefs`, `site_zoom`, `playlist` (data), `avatars`, `svg_icons`, `now_art`, `lock` and
+  `account_unlocked`, `bookmarks_changed` (needs a process generation), `engine_icons`, the
+  translation backends inside `ReadingUi` (`local` helper view, `endpoint`, `models` manager),
+  the start page's weather/city fetches (`start_ui.widgets`) and background thumbnails
+  (`HomePage::thumbs`), `desktop_theme`/`desktop_dark` (one watcher per window),
+  `clipboard`/`clipboard_reader`.
+- **Window (W):** the 174 fields of the step 1 list, unchanged.
+
+Deviations and notes:
+
+1. `Startup` keeps the first window's `keymap`, so its conflict warnings are logged at the same
+   place as before; a later window calls `load_keymap` on its own copy.
+2. The nwtrace mark `new.internal_pages` moved into `Process::start` with the registration
+   (after `new.vault`); `new.home` stays in `open`. The old background migration runs during
+   the process start (before the window's UI) and is written by the process ~250 ms later, as
+   the window did; nothing else moved in time.
+3. `Browser` drops its handles in field order only on a panic unwind (`quit()` still forgets
+   the window); the process's services then drop with the last handle (the `process` field).
+4. Shared workers (`list_worker`, `suggest_worker`, `importer`, `updater`, `downloads`, ...)
+   are polled by the window that owns the call today; with two windows each poll would take
+   the answers meant for the other. Step 3/4 must route them (answers carry a generation or
+   channel today: add the window id) or poll them once per iteration from the process work.
+
+Verification (release, X11/NVIDIA, throwaway profile/config/device-key dirs, throwaway
+`XDG_DATA_HOME`, private `XDG_RUNTIME_DIR` (0700), `general.desktop_integration = false`,
+`AXION_MONITOR=DP-3 AXION_NO_FOCUS=1 AXION_CHROMIUM_SWITCHES=mute-audio,password-store=basic`,
+old and new binary alternating, one instance at a time):
+
+- Tests: `cargo test -p axion-app -- --test-threads 1` 1007 passed, 3 ignored (1000 + 7 new:
+  handles, view owners, config hub); `axion-store` 68 passed; `axion-kit` lib 138 passed +
+  1 new (per-`Ui` memos/sessions), integration 52 passed; the kit's
+  `lint::no_numeric_literals_in_builder_calls_in_axion_app` fails before and after (four
+  `Msg::Confirm(0)` in `passkey_prompt.rs`, not touched). Clippy `-D warnings` and fmt clean.
+- Log sequence (INFO/WARN/ERROR, timestamps/pids/ids/paths/numbers stripped, target
+  normalised, background-thread lines dropped): identical up to "first frame presented" and for
+  the whole run in every pair: start page x5, local video page x3, `--open=settings` x3, a
+  download from a local server (file saved in both), tab groups across a restart (`groups=1`
+  back in both), kill -9 after the session debounce (the group and tabs come back in both).
+  Video captures are pixel-identical; Settings differs only in the random start page landscape
+  behind the sheet (as between two runs of one binary).
+- `AXION_TRACE_NEWWINDOW` main-to-first-frame, start page, median of 5: 533.6 ms (before) /
+  532.7 ms (after); an earlier round 529.8 / 505.6. Noise.
+- Shutdown bench (`tools/shutdown-bench`, 5 runs): median exit 182 ms (before) / 127 ms
+  (after), limit 450, no orphans.
+
+What step 3 needs:
+
+- Route `pump`'s events by owner: `WindowEngine::pump` today returns every event; make the
+  process pump once per loop iteration (`Process::pump`), split events by
+  `ViewOwners::owner(view)` (view-less ones: downloads, `ProfileCookies`, `SiteData` ... to the process/driver), and give each window its queue. DevTools
+  windows have no owner (Chromium's own windows).
+- `WindowEngine::adopt_view(view)`: `ViewOwners::insert(view, self.window)` + `resize` +
+  screen info; move the per-view state listed above with it (a `ViewState` bundle out of
+  the source window: page colour, IME, autofill form, replays, dialogs, reader page tools,
+  playlist pending) and the `Tab` struct.
+- Shared polls (note 4) and the "shared later" caches before a second window exists.
+- `Browser::open` for a second window: its own winit window + surface on the process device
+  (the `FirstWindow` part), `process.config_hub.config()` as its copy, `load_keymap`, no
+  `restore_session`, no driver role.
+
 ## Implemented now
 
 - `AXION_TRACE_NEWWINDOW` instrumentation (above), kept.

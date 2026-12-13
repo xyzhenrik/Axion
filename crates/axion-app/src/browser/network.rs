@@ -10,23 +10,23 @@ use crate::network::{self as net, BlockedAction, Chip};
 impl Browser {
     /// Every loop iteration: follow the vault, the connections and the engine's settings.
     pub(super) fn network_tick(&mut self) {
-        let unlocked = self.passwords.is_unlocked();
-        if unlocked != self.net.vault_unlocked() {
-            let snapshot = if unlocked { self.passwords.network_secrets() } else { None };
-            if self.net.sync_vault(snapshot) {
+        let unlocked = self.passwords.borrow().is_unlocked();
+        if unlocked != self.net.borrow().vault_unlocked() {
+            let snapshot = if unlocked { self.passwords.borrow().network_secrets() } else { None };
+            if self.net.borrow_mut().sync_vault(snapshot) {
                 self.refresh_settings();
             }
         }
         self.network_secret_events();
         if self.private_mode || self.tabs_have_private() {
-            self.net.private_tabs_opened();
+            self.net.borrow_mut().private_tabs_opened();
         }
-        let events = self.net.poll();
+        let events = self.net.borrow_mut().poll();
         let mut changed = !events.is_empty();
         // The engine learns the new route (and its login) before the events below load pages
         // through it: a page that starts first would meet the proxy's login challenge with no
         // login known and fail.
-        if self.net.apply_to_engine(&mut self.engine, &self.config) {
+        if self.net.borrow_mut().apply_to_engine(&mut self.engine, &self.config) {
             changed = true;
         }
         for event in &events {
@@ -44,12 +44,14 @@ impl Browser {
     /// What the secrets thread finished: secrets that moved from the vault into the device-key
     /// store leave the vault, a failed write is shown in Settings.
     fn network_secret_events(&mut self) {
-        for event in self.net.take_secret_events() {
+        let events = self.net.borrow().take_secret_events();
+        for event in events {
             match event {
                 net::SecretsEvent::Migrated(ids) => {
-                    if self.passwords.is_unlocked() {
+                    if self.passwords.borrow().is_unlocked() {
                         for id in &ids {
-                            if let Err(e) = self.passwords.remove_network_secret(id) {
+                            let got = self.passwords.borrow_mut().remove_network_secret(id);
+                            if let Err(e) = got {
                                 tracing::warn!(error = %e, "removing a migrated connection secret from the vault failed");
                             }
                         }
@@ -68,12 +70,12 @@ impl Browser {
 
     /// The settings (`[network]`) changed.
     pub(super) fn apply_network_config(&mut self) {
-        self.net.apply_config(&self.config);
-        self.net.start_default_route(&self.config);
+        self.net.borrow_mut().apply_config(&self.config);
+        self.net.borrow_mut().start_default_route(&self.config);
         if self.private_mode || self.tabs_have_private() {
-            self.net.private_tabs_opened();
+            self.net.borrow_mut().private_tabs_opened();
         }
-        if self.net.apply_to_engine(&mut self.engine, &self.config) {
+        if self.net.borrow_mut().apply_to_engine(&mut self.engine, &self.config) {
             self.update_network_chip();
         }
     }
@@ -88,27 +90,29 @@ impl Browser {
                 // Pages waiting behind the kill-switch page load again by themselves.
                 let waiting: Vec<(ViewId, String)> = self
                     .net
+                    .borrow()
                     .blocked
                     .iter()
                     .filter(|(_, b)| b.connection == event.id)
                     .map(|(v, b)| (*v, b.url.clone()))
                     .collect();
                 for (view, url) in waiting {
-                    self.net.blocked.remove(&view);
+                    self.net.borrow_mut().blocked.remove(&view);
                     self.navigate_view_to(view, &url);
                 }
-                self.net.suspects.retain(|_, b| b.connection != event.id);
+                self.net.borrow_mut().suspects.retain(|_, b| b.connection != event.id);
             }
             ConnectionStatus::Failed(_) | ConnectionStatus::Blocked(_) => {
                 let suspects: Vec<(ViewId, net::Blocked)> = self
                     .net
+                    .borrow()
                     .suspects
                     .iter()
                     .filter(|(_, b)| b.connection == event.id)
                     .map(|(v, b)| (*v, b.clone()))
                     .collect();
                 for (view, b) in suspects {
-                    self.net.suspects.remove(&view);
+                    self.net.borrow_mut().suspects.remove(&view);
                     self.show_network_blocked(view, &b.url, &b.connection);
                 }
             }
@@ -132,16 +136,20 @@ impl Browser {
         }
         let Some(tab) = find_tab(&self.tabs, &self.parked, view) else { return };
         let private = tab.private;
-        let target = self.net.route_of(&self.config, url, private);
+        let target = self.net.borrow().route_of(&self.config, url, private);
         let Target::Connection(id) = target else {
             tracing::debug!(code, "a proxy error on a direct route (the system's proxy?)");
             return;
         };
-        match self.net.manager.status(&id) {
+        let status = self.net.borrow().manager.status(&id);
+        match status {
             Some(ConnectionStatus::Up { .. }) => {
                 // Looks up, but a page failed through it: check now; the page shows if it is down.
-                self.net.suspects.insert(view, net::Blocked { url: url.to_owned(), connection: id.clone() });
-                self.net.manager.report_failure(&id);
+                self.net
+                    .borrow_mut()
+                    .suspects
+                    .insert(view, net::Blocked { url: url.to_owned(), connection: id.clone() });
+                self.net.borrow_mut().manager.report_failure(&id);
             }
             _ => self.show_network_blocked(view, url, &id),
         }
@@ -150,6 +158,7 @@ impl Browser {
     fn show_network_blocked(&mut self, view: ViewId, url: &str, connection: &str) {
         let name = net::target_label(&self.config.network, &Target::Connection(connection.to_owned()));
         self.net
+            .borrow_mut()
             .blocked
             .insert(view, net::Blocked { url: url.to_owned(), connection: connection.to_owned() });
         // The tab keeps the address the user asked for; the page shows the explanation.
@@ -161,20 +170,27 @@ impl Browser {
         let Some(action) = net::parse_blocked_message(message) else { return };
         match action {
             BlockedAction::Retry { url, connection } => {
-                if connection.is_empty() || self.net.manager.connection(&connection).is_none() {
+                if connection.is_empty() || self.net.borrow().manager.connection(&connection).is_none() {
                     self.navigate_view_to(view, &url);
                     return;
                 }
-                if matches!(self.net.manager.status(&connection), Some(ConnectionStatus::Up { .. })) {
-                    self.net.blocked.remove(&view);
+                if matches!(self.net.borrow().manager.status(&connection), Some(ConnectionStatus::Up { .. }))
+                {
+                    self.net.borrow_mut().blocked.remove(&view);
                     self.navigate_view_to(view, &url);
                 } else {
                     // Starts it again; the page loads by itself once it is up.
-                    self.net.blocked.insert(view, net::Blocked { url, connection: connection.clone() });
+                    self.net
+                        .borrow_mut()
+                        .blocked
+                        .insert(view, net::Blocked { url, connection: connection.clone() });
                     // A connection that is still starting is left alone: starting it again
                     // would throw its bootstrap away.
-                    if !matches!(self.net.manager.status(&connection), Some(ConnectionStatus::Connecting)) {
-                        self.net.manager.start(&connection);
+                    if !matches!(
+                        self.net.borrow().manager.status(&connection),
+                        Some(ConnectionStatus::Connecting)
+                    ) {
+                        self.net.borrow_mut().manager.start(&connection);
                     }
                     self.network_tick();
                 }
@@ -194,7 +210,7 @@ impl Browser {
                     self.apply_network_config();
                     self.refresh_settings();
                 }
-                self.net.blocked.remove(&view);
+                self.net.borrow_mut().blocked.remove(&view);
                 self.navigate_view_to(view, &url);
             }
             BlockedAction::Settings => {
@@ -220,7 +236,7 @@ impl Browser {
     fn active_network_chip(&self) -> Option<Chip> {
         let tab = self.tabs.active()?;
         let shown = net::parse_blocked_url(&tab.url).map_or_else(|| tab.url.clone(), |(url, _)| url);
-        self.net.chip_for(&self.config, &shown, tab.private)
+        self.net.borrow_mut().chip_for(&self.config, &shown, tab.private)
     }
 }
 

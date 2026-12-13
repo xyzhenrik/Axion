@@ -103,7 +103,7 @@ impl Browser {
     /// Refreshes whatever list shows history or downloads (the sheets, the sidebar panel).
     pub(super) fn refresh_lists(&mut self) {
         self.refresh_sheet(SheetKind::History, true);
-        self.downloads.touch();
+        self.downloads.borrow_mut().touch();
         self.refresh_download_rows();
         if let Some((panel, _)) = self.panel {
             self.show_panel_with(panel, true);
@@ -301,7 +301,7 @@ impl Browser {
             self.history_clear = None;
             self.refresh_sheet(SheetKind::History, false);
         }
-        let done = self.list_worker.as_ref().map(crate::list_worker::ListWorker::poll).unwrap_or_default();
+        let done = self.list_worker.as_ref().map(|w| w.poll()).unwrap_or_default();
         for done in done {
             let crate::list_worker::Done::Loaded { generation, items, total, took } = done;
             self.history_loaded(generation, items, total, took);
@@ -313,7 +313,7 @@ impl Browser {
     /// Test aid (`--open=seed-lists`, needs `AXION_PROFILE_DIR`): history over three days, finished
     /// downloads (one whose file is gone) and a site icon for example.org.
     pub(super) fn seed_lists_for_test(&mut self) {
-        let Some(store) = &self.store else { return };
+        let Some(store) = self.store.as_ref() else { return };
         let now = unix_now();
         let day = 86_400;
         for (i, (url, title)) in [
@@ -364,7 +364,7 @@ impl Browser {
         // A blue square as example.org's icon.
         let rgba: Vec<u8> = (0..32 * 32).flat_map(|_| [0x2D, 0x7B, 0xF0, 0xFF]).collect();
         self.favicons.insert("https://example.org/", "https://example.org/favicon.png", 32, 32, &rgba, false);
-        self.downloads.mark_seen();
+        self.downloads.borrow_mut().mark_seen();
         self.refresh_lists();
         self.home.icons_changed();
         self.update_home();
@@ -373,7 +373,7 @@ impl Browser {
     /// Test aid (`--open=seed-search`, needs `AXION_PROFILE_DIR`): named history, bookmarks (some
     /// in folders) and downloads for the Search Everything captures ("rust", "git", "tab"...).
     pub(super) fn seed_search_for_test(&mut self) {
-        let Some(store) = &self.store else { return };
+        let Some(store) = self.store.as_ref() else { return };
         let now = unix_now();
         let day = 86_400;
         let history = [
@@ -437,7 +437,7 @@ impl Browser {
 
     /// Test aid (`seed-history:N`): N history rows spread over the last 90 days.
     pub(super) fn seed_history_for_test(&mut self, count: &str) {
-        let (Some(store), Ok(count)) = (&self.store, count.trim().parse::<i64>()) else { return };
+        let (Some(store), Ok(count)) = (self.store.as_ref(), count.trim().parse::<i64>()) else { return };
         let now = unix_now();
         let span = 90 * 86_400;
         let items: Vec<axion_store::NewHistory> = (0..count)

@@ -104,7 +104,7 @@ impl Browser {
         self.start_ui.wallpaper_fade(if reduce { 0 } else { self.config.home.background_fade_ms });
 
         // The note.
-        if !private && let Some(store) = &self.store {
+        if !private && let Some(store) = self.store.as_ref() {
             let w = &mut self.start_ui.widgets;
             if !w.loaded {
                 w.loaded = true;
@@ -129,7 +129,7 @@ impl Browser {
         let home = &self.config.home;
         // Every request goes where the user's network settings send its host.
         let route = |url: &str| match axion_net::host_of_url(url) {
-            Some(host) => self.net.manager.app_route(&host),
+            Some(host) => self.net.borrow().manager.app_route(&host),
             None => axion_net::AppRoute::Blocked(format!("{url} has no host")),
         };
         let request =
@@ -170,7 +170,7 @@ impl Browser {
     pub(super) fn flush_start_note(&mut self) {
         let w = &mut self.start_ui.widgets;
         if w.dirty_since.take().is_some()
-            && let Some(store) = &self.store
+            && let Some(store) = self.store.as_ref()
             && let Err(e) = store.set_note(NOTE_ID, &w.note.title, &w.note.body(), unix_now())
         {
             tracing::warn!("saving the note failed: {e}");

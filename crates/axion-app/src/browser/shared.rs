@@ -1,0 +1,266 @@
+//! Handles to the process state that the windows of one account process share (step 2 of
+//! "one process per account", docs/macos/multi-window-plan.md).
+//!
+//! Everything here lives on the main thread (`Rc`, not `Arc`): the process and its windows run
+//! in one winit event loop. State that Chromium's IO thread reads (the request policy, Shields'
+//! engine, Safe Browsing) stays behind its own `Arc`s inside the services.
+//!
+//! - [`Handle`]: a service whose methods take `&self` (or immutable data): `Deref`s to it, so
+//!   `self.store.as_ref()` and the like read as before.
+//! - [`Shared`]: a service that needs `&mut self`: `borrow()`/`borrow_mut()` for one statement
+//!   (or one short block). Borrows are kept short; a conflicting borrow panics in every build,
+//!   and debug builds name where the outstanding borrow was taken.
+//! - [`WindowId`] and [`ViewOwners`]: which window owns which engine view.
+
+use std::cell::{Cell, Ref, RefCell, RefMut};
+use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
+use std::panic::Location;
+use std::rc::Rc;
+
+use axion_engine::ViewId;
+
+/// A shared handle to process state that is only read (or has interior mutability).
+pub(crate) struct Handle<T>(Rc<T>);
+
+impl<T> Handle<T> {
+    pub(crate) fn new(value: T) -> Self {
+        Self(Rc::new(value))
+    }
+}
+
+impl<T> Clone for Handle<T> {
+    fn clone(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+}
+
+impl<T> Deref for Handle<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+struct SharedCell<T> {
+    value: RefCell<T>,
+    /// What the handle is (for the double-borrow message).
+    name: &'static str,
+    /// Where the outstanding mutable borrow was taken (debug builds).
+    held_at: Cell<Option<&'static Location<'static>>>,
+}
+
+/// A shared handle to mutable process state: each window holds a clone, the process the
+/// original. Borrow for one statement: a borrow held across a call into other window or
+/// process code can meet another borrow of the same state and panic.
+pub(crate) struct Shared<T>(Rc<SharedCell<T>>);
+
+impl<T> Shared<T> {
+    pub(crate) fn new(name: &'static str, value: T) -> Self {
+        Self(Rc::new(SharedCell { value: RefCell::new(value), name, held_at: Cell::new(None) }))
+    }
+
+    #[track_caller]
+    pub(crate) fn borrow(&self) -> Ref<'_, T> {
+        match self.0.value.try_borrow() {
+            Ok(value) => value,
+            Err(_) => self.conflict(),
+        }
+    }
+
+    #[track_caller]
+    pub(crate) fn borrow_mut(&self) -> SharedMut<'_, T> {
+        match self.0.value.try_borrow_mut() {
+            Ok(value) => {
+                if cfg!(debug_assertions) {
+                    self.0.held_at.set(Some(Location::caller()));
+                }
+                SharedMut { value, held_at: &self.0.held_at }
+            }
+            Err(_) => self.conflict(),
+        }
+    }
+
+    /// Whether nothing borrows the state now (for debug assertions at the points where no
+    /// borrow may be outstanding, such as the start of a window's frame).
+    pub(crate) fn is_free(&self) -> bool {
+        self.0.value.try_borrow_mut().is_ok()
+    }
+
+    #[track_caller]
+    fn conflict(&self) -> ! {
+        let here = Location::caller();
+        match self.0.held_at.get() {
+            Some(at) => panic!("{} borrowed at {here} while borrowed mutably at {at}", self.0.name),
+            None => panic!("{} borrowed at {here} while borrowed elsewhere", self.0.name),
+        }
+    }
+}
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+}
+
+/// A mutable borrow of [`Shared`] state; forgets where it was taken when it ends.
+pub(crate) struct SharedMut<'a, T> {
+    value: RefMut<'a, T>,
+    held_at: &'a Cell<Option<&'static Location<'static>>>,
+}
+
+impl<T> Drop for SharedMut<'_, T> {
+    fn drop(&mut self) {
+        self.held_at.set(None);
+    }
+}
+
+impl<T> Deref for SharedMut<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T> DerefMut for SharedMut<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.value
+    }
+}
+
+/// The account's database (`Browser::store`): opened by the process start, or once later by
+/// the session read when the start could not open it (`set`). `None` while it is not open
+/// (browsing still works). Every `Store` method takes `&self`.
+#[derive(Clone)]
+pub(crate) struct StoreHandle(Rc<std::cell::OnceCell<axion_store::Store>>);
+
+impl StoreHandle {
+    pub(crate) fn new(store: Option<axion_store::Store>) -> Self {
+        let cell = std::cell::OnceCell::new();
+        if let Some(store) = store {
+            let _ = cell.set(store);
+        }
+        Self(Rc::new(cell))
+    }
+
+    pub(crate) fn as_ref(&self) -> Option<&axion_store::Store> {
+        self.0.get()
+    }
+
+    pub(crate) fn is_none(&self) -> bool {
+        self.0.get().is_none()
+    }
+
+    pub(crate) fn is_some(&self) -> bool {
+        self.0.get().is_some()
+    }
+
+    /// The database opened after the start (kept only while none is open).
+    pub(crate) fn set(&self, store: axion_store::Store) {
+        let _ = self.0.set(store);
+    }
+}
+
+/// One window of the process (its number in the order the windows were opened).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct WindowId(pub(crate) u32);
+
+/// Which window owns each engine view: views are created through a window's
+/// [`WindowEngine`](super::window_engine::WindowEngine), which registers them here. With one
+/// window every view is that window's; step 3 routes the engine's events by it and moves views
+/// between windows (`adopt_view`).
+#[derive(Default)]
+pub(crate) struct ViewOwners {
+    owners: RefCell<HashMap<ViewId, WindowId>>,
+    next_window: Cell<u32>,
+}
+
+impl ViewOwners {
+    /// A new window's id.
+    pub(crate) fn new_window(&self) -> WindowId {
+        let id = self.next_window.get();
+        self.next_window.set(id + 1);
+        WindowId(id)
+    }
+
+    pub(crate) fn insert(&self, view: ViewId, window: WindowId) {
+        self.owners.borrow_mut().insert(view, window);
+    }
+
+    pub(crate) fn remove(&self, view: ViewId) {
+        self.owners.borrow_mut().remove(&view);
+    }
+
+    pub(crate) fn owner(&self, view: ViewId) -> Option<WindowId> {
+        self.owners.borrow().get(&view).copied()
+    }
+
+    /// The views a window owns (in no particular order).
+    #[allow(dead_code)] // step 3: event routing, moving views between windows
+    pub(crate) fn views_of(&self, window: WindowId) -> Vec<ViewId> {
+        self.owners.borrow().iter().filter(|(_, w)| **w == window).map(|(v, _)| *v).collect()
+    }
+
+    /// Hands every view of `from` to `to` (a window that closes into another).
+    #[allow(dead_code)] // step 3
+    pub(crate) fn move_all(&self, from: WindowId, to: WindowId) {
+        for owner in self.owners.borrow_mut().values_mut() {
+            if *owner == from {
+                *owner = to;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handle_derefs_and_shares() {
+        let a = Handle::new(Some(5));
+        let b = a.clone();
+        assert_eq!(a.as_ref(), Some(&5));
+        assert!(std::ptr::eq(&*a, &*b));
+    }
+
+    #[test]
+    fn shared_borrows_are_short_and_shared() {
+        let a = Shared::new("counter", 1);
+        let b = a.clone();
+        *a.borrow_mut() += 1;
+        assert_eq!(*b.borrow(), 2);
+        assert!(a.is_free());
+        let held = b.borrow_mut();
+        assert!(!a.is_free());
+        drop(held);
+        assert!(a.is_free());
+    }
+
+    #[test]
+    #[should_panic(expected = "counter borrowed at")]
+    fn a_conflicting_borrow_names_the_handle() {
+        let a = Shared::new("counter", 1);
+        let _held = a.borrow_mut();
+        let _again = a.borrow();
+    }
+
+    #[test]
+    fn view_owners_follow_the_windows() {
+        let owners = ViewOwners::default();
+        let first = owners.new_window();
+        let second = owners.new_window();
+        assert_ne!(first, second);
+        owners.insert(ViewId(1), first);
+        owners.insert(ViewId(2), first);
+        owners.insert(ViewId(3), second);
+        assert_eq!(owners.owner(ViewId(1)), Some(first));
+        let mut views = owners.views_of(first);
+        views.sort_by_key(|v| v.0);
+        assert_eq!(views, vec![ViewId(1), ViewId(2)]);
+        owners.move_all(first, second);
+        assert_eq!(owners.owner(ViewId(2)), Some(second));
+        owners.remove(ViewId(2));
+        assert_eq!(owners.owner(ViewId(2)), None);
+    }
+}

@@ -33,7 +33,7 @@ impl Browser {
         match decide(&first_run) {
             Launch::Show => {
                 if !first_run.forced
-                    && let Some(store) = &self.store
+                    && let Some(store) = self.store.as_ref()
                     && let Err(e) = store.set_meta(STARTED_META, Some("1"))
                 {
                     tracing::warn!("noting the welcome tour failed: {e}");
@@ -68,7 +68,8 @@ impl Browser {
         }
         self.register_tour_icon();
         // The import step lists the browsers found on this computer.
-        let choices = if self.importer.available() { self.onboarding_import_choices() } else { Vec::new() };
+        let choices =
+            if self.importer.borrow().available() { self.onboarding_import_choices() } else { Vec::new() };
         self.onboarding.set_sources(choices);
         let label = |action| {
             self.keymap
@@ -102,7 +103,7 @@ impl Browser {
             TourOutcome::ConfigChanged => self.settings_outcome(Outcome::Changed),
             TourOutcome::End(ending) => self.finish_onboarding(ending),
             TourOutcome::Import(picks) => self.onboarding_import(picks),
-            TourOutcome::ImportFile => self.importer.choose_file(),
+            TourOutcome::ImportFile => self.importer.borrow().choose_file(),
         }
     }
 
@@ -111,7 +112,7 @@ impl Browser {
         self.onboarding.close();
         mark_done(&mut self.config);
         self.config_dirty_since.get_or_insert(Instant::now());
-        if let Some(store) = &self.store
+        if let Some(store) = self.store.as_ref()
             && let Err(e) = store.set_meta(STARTED_META, None)
         {
             tracing::warn!("noting the end of the welcome tour failed: {e}");
@@ -127,6 +128,7 @@ impl Browser {
     /// The browsers the tour offers, found without reading their databases.
     pub(super) fn onboarding_import_choices(&mut self) -> Vec<ImportChoice> {
         self.importer
+            .borrow_mut()
             .offer()
             .iter()
             .map(|s| ImportChoice {

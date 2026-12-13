@@ -122,7 +122,7 @@ impl Browser {
     fn sync_internal_theme(&mut self) {
         let current = axion_i18n::language();
         let language = axion_i18n::LANGUAGES.iter().find(|i| i.language == current).map_or("en", |i| i.code);
-        self.internal.hub.set_theme(Theme {
+        self.internal.borrow().hub.set_theme(Theme {
             accent: self.config.appearance.accent.to_string(),
             language: language.to_owned(),
         });
@@ -132,11 +132,11 @@ impl Browser {
     fn internal_data(&mut self, page: Page) -> Option<String> {
         Some(match page {
             Page::Tasks => {
-                self.internal.processes.request();
-                self.internal.processes.set_interval(Duration::from_millis(u64::from(
+                self.internal.borrow().processes.request();
+                self.internal.borrow().processes.set_interval(Duration::from_millis(u64::from(
                     self.config.internal.refresh_interval_ms(),
                 )));
-                let processes = self.internal.processes.latest();
+                let processes = self.internal.borrow().processes.latest();
                 let tabs: Vec<tasks::TabRow> = self
                     .tabs
                     .all()
@@ -164,21 +164,24 @@ impl Browser {
                 let all = self.store.as_ref()?.bookmarks().ok()?;
                 bookmarks::data_json(&all)
             }
-            Page::Flags => flag_pages::data_json(&self.config.internal, &self.internal.started_flags),
+            Page::Flags => {
+                flag_pages::data_json(&self.config.internal, &self.internal.borrow().started_flags)
+            }
             Page::Extensions => extension_pages::data_json(
-                self.extensions.views(),
+                self.extensions.borrow().views(),
                 &extension_pages::Status {
                     enabled: self.config.extensions.enabled,
-                    needs_restart: self.extensions.needs_restart(),
-                    installing: self.extensions.is_installing(),
-                    checking: self.extensions.is_checking(),
-                    has_store_extensions: self.extensions.has_store_extensions(),
+                    needs_restart: self.extensions.borrow().needs_restart(),
+                    installing: self.extensions.borrow().is_installing(),
+                    checking: self.extensions.borrow().is_checking(),
+                    has_store_extensions: self.extensions.borrow().has_store_extensions(),
                     web_store: self.config.extensions.web_store,
                 },
             ),
             Page::Shortcuts => {
                 let extensions: Vec<_> = self
                     .extensions
+                    .borrow()
                     .views()
                     .iter()
                     .filter(|e| e.enabled && !e.broken)
@@ -225,7 +228,7 @@ impl Browser {
     /// Publishes the page's data; whether it changed.
     fn publish_internal(&mut self, page: Page) -> bool {
         match self.internal_data(page) {
-            Some(json) => self.internal.hub.publish(page, json),
+            Some(json) => self.internal.borrow().hub.publish(page, json),
             None => false,
         }
     }
@@ -282,7 +285,8 @@ impl Browser {
     fn tasks_message(&mut self, message: &str) {
         match tasks::parse(message) {
             Some(tasks::Message::End(id)) => {
-                if let Some(pid) = tasks::endable(&self.internal.processes.latest(), id) {
+                let got = tasks::endable(&self.internal.borrow().processes.latest(), id);
+                if let Some(pid) = got {
                     tracing::info!(pid, "task manager: ending a renderer process");
                     axion_engine::cef::terminate_process(pid);
                 }
@@ -377,14 +381,17 @@ impl Browser {
         let Some(message) = extension_pages::parse(message) else { return };
         match message {
             Message::Load => {}
-            Message::Toggle { id, on } => self.extensions.set_enabled(&id, on, self.store.as_ref()),
+            Message::Toggle { id, on } => {
+                self.extensions.borrow_mut().set_enabled(&id, on, self.store.as_ref())
+            }
             Message::Remove(id) => {
-                self.extensions.remove(&id, self.store.as_ref());
+                self.extensions.borrow_mut().remove(&id, self.store.as_ref());
                 self.web_store_configure_all();
             }
             Message::Options(id) => {
                 let url = self
                     .extensions
+                    .borrow()
                     .get(&id)
                     .filter(|e| e.enabled && e.running && !e.broken)
                     .and_then(|e| e.options_page.as_ref().map(|p| crate::extensions::page_url(&e.id, p)));
@@ -394,10 +401,10 @@ impl Browser {
                     tracing::warn!("opening the extension's options failed: {e:#}");
                 }
             }
-            Message::InstallFolder => self.extensions.choose(crate::extensions::Pick::Folder),
-            Message::InstallPackage => self.extensions.choose(crate::extensions::Pick::Package),
+            Message::InstallFolder => self.extensions.borrow().choose(crate::extensions::Pick::Folder),
+            Message::InstallPackage => self.extensions.borrow().choose(crate::extensions::Pick::Package),
             Message::CheckUpdates => {
-                let started = self.extensions.check_updates(
+                let started = self.extensions.borrow_mut().check_updates(
                     self.store.as_ref(),
                     &self.config.extensions,
                     &axion_engine::cef::cef_version(),

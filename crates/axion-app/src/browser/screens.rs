@@ -463,13 +463,15 @@ impl Browser {
                 self.sync_kit_images(&view);
             }
             let (size, scale) = (self.logical_size(), self.scale());
+            let passwords = self.passwords.borrow();
             let host = Modals {
                 settings: &mut self.settings,
-                passwords: Some((&mut self.passwords_panel, &self.passwords)),
+                passwords: Some((&mut self.passwords_panel, &passwords)),
                 onboarding: Some(&mut self.onboarding),
                 config: &mut self.config,
             };
             let (messages, keys) = self.kit.frame(size, scale, |ui| build(ui, &mut view, Some(host)));
+            drop(passwords);
             let text = view.toolbar.address.text.clone();
             let query = view.overview.query.clone();
             self.dialog_after_kit(&view.dialog);
