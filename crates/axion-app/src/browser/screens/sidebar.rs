@@ -11,7 +11,7 @@
 //!   chevron at its right end that folds and unfolds its list (shown on hover, and always while
 //!   folded, like Safari's); the fold is remembered per set (a group's in the session, "N Tabs"
 //!   in the meta table). A click on a row shows that set and unfolds it; a click on the shown
-//!   set's row does nothing (Private included). Under "Saved": Bookmarks, Reading List,
+//!   set's row does nothing (Private included). Under "Quick Access": Bookmarks, Reading List,
 //!   History, Playlist, Downloads and Passwords (decision 5). Private browsing has its own
 //!   window; a window that still holds private tabs lists them as one more set.
 //! - **Account** (`KitSlot::SidebarAccount`): avatar and name; opens the account menu.
@@ -439,7 +439,6 @@ fn header_row(ui: &mut Ui<ScreenMsg>, s: &State, header: Frame, window: &WindowV
 /// The tab sets with the shown set's tabs, then Saved.
 fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
     let hues = ui.theme().theme.colors.hues;
-    let label = ui.theme().theme.colors.secondary_label;
     let width = s.body.map_or(0.0, |b| b.size.x);
     let tabs = |ui: &mut Ui<ScreenMsg>, rows: &[TabRow]| {
         for tab in rows {
@@ -514,10 +513,10 @@ fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
     ui.sidebar_section("saved", |ui| {
         let entries = [
             (Saved::Bookmarks, ChromeAction::Bookmarks, Icon::BookOpen, hues.blue, tr("Bookmarks")),
-            (Saved::ReadingList, ChromeAction::ReadingList, Icon::Glasses, hues.indigo, tr("Reading List")),
-            (Saved::History, ChromeAction::History, Icon::History, hues.orange, tr("History")),
-            (Saved::Playlist, ChromeAction::Playlist, Icon::Playlist, hues.pink, tr("Playlist")),
-            (Saved::Downloads, ChromeAction::Downloads, Icon::DownloadSimple, hues.green, tr("Downloads")),
+            (Saved::ReadingList, ChromeAction::ReadingList, Icon::Glasses, hues.purple, tr("Reading List")),
+            (Saved::History, ChromeAction::History, Icon::History, hues.pink, tr("History")),
+            (Saved::Playlist, ChromeAction::Playlist, Icon::Playlist, hues.red, tr("Playlist")),
+            (Saved::Downloads, ChromeAction::Downloads, Icon::DownloadSimple, hues.orange, tr("Downloads")),
         ];
         for (saved, action, icon, color, name) in entries {
             let selected = s.saved == Some(saved);
@@ -527,17 +526,32 @@ fn body_rows(ui: &mut Ui<ScreenMsg>, s: &State) {
                 ui.send(ScreenMsg::Sidebar(Msg::Entry(action)));
             }
         }
-        let r = item_row(ui, ("saved", 9), Lead::Glyph(Icon::Key, label), tr("Passwords"), 0.0, false, false);
+        let r = item_row(
+            ui,
+            ("saved", 9),
+            Lead::Glyph(Icon::Key, hues.yellow),
+            tr("Passwords"),
+            0.0,
+            false,
+            false,
+        );
         if r.clicked() {
             ui.send(ScreenMsg::Sidebar(Msg::Entry(ChromeAction::Passwords)));
         }
-        let r =
-            item_row(ui, ("saved", 10), Lead::Glyph(Icon::Gear, label), tr("Settings"), 0.0, false, false);
+        let r = item_row(
+            ui,
+            ("saved", 10),
+            Lead::Glyph(Icon::Gear, hues.green),
+            tr("Settings"),
+            0.0,
+            false,
+            false,
+        );
         if r.clicked() {
             ui.send(ScreenMsg::Run(Action::OpenSettings));
         }
     })
-    .header(tr("Saved"));
+    .header(tr("Quick Access"));
 }
 
 fn set_clicks(ui: &mut Ui<ScreenMsg>, r: axion_kit::Response, set: Option<u32>) {

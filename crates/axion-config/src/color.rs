@@ -12,15 +12,18 @@ pub struct Color {
     pub a: u8,
 }
 
-/// The accent colours from the design system ("Foundations"): Settings › Appearance offers
-/// them as the accent, and accounts use them for their avatars.
-pub const ACCENT_SWATCHES: [Color; 6] = [
+/// The accent colours from the design system ("Foundations"), the same eight as the accent dots
+/// in Settings › Appearance (the light scheme's system hues, in the same order: blue, purple,
+/// pink, red, orange, yellow, green, graphite). Accounts use them for their avatars.
+pub const ACCENT_SWATCHES: [Color; 8] = [
     Color::rgb(0x0088FF),
-    Color::rgb(0x5B5BF0),
-    Color::rgb(0xE2457A),
-    Color::rgb(0xF2742B),
-    Color::rgb(0x1F9D57),
-    Color::rgb(0x5E636E),
+    Color::rgb(0xCB30E0),
+    Color::rgb(0xFF2D55),
+    Color::rgb(0xFF383C),
+    Color::rgb(0xFF8D28),
+    Color::rgb(0xFFCC00),
+    Color::rgb(0x34C759),
+    Color::rgb(0x8C8C8C),
 ];
 
 impl Color {

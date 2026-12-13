@@ -61,11 +61,13 @@ pub fn pane() -> Pane {
 }
 
 /// The colours an account can have, with their names.
-const COLOURS: [&str; 6] = [
+const COLOURS: [&str; 8] = [
     tr_mark("Blue"),
-    tr_mark("Indigo"),
+    tr_mark("Purple"),
     tr_mark("Pink"),
+    tr_mark("Red"),
     tr_mark("Orange"),
+    tr_mark("Yellow"),
     tr_mark("Green"),
     tr_mark("Graphite"),
 ];
