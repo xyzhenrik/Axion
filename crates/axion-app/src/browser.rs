@@ -5395,9 +5395,9 @@ impl Browser {
         }
         self.reload_config_if_changed();
         self.track_window_state(false);
-        if self.drives_process() {
-            self.apply_lifecycle();
-        }
+        // Every window plans its own tabs against the process's memory use (as every window
+        // process did; one planner over all windows is step 6).
+        self.apply_lifecycle();
         // An unlock lasts for the session; only Lock locks again.
         self.sync_account_lock();
         self.process_work();
