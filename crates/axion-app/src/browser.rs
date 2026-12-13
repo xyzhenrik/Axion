@@ -795,6 +795,9 @@ pub struct Browser {
     perf_log: Option<PerfLog>,
     /// The swapchain's present mode as configured, for the perf log.
     present_mode: String,
+    /// `AXION_TRACE_NEWWINDOW`: the window made for a tab was just revealed; the next present
+    /// is logged (see `nwtrace`).
+    revealed_trace: bool,
 }
 
 /// Whether windows can be transparent here (Wayland): X11 drivers offer no alpha for a surface.
@@ -822,10 +825,12 @@ impl Browser {
         tracing::info!(account = %account_id, profile = %account_paths.profile.display(), "opening account");
         let paths = ConfigPaths::in_dir(account_paths.config.clone());
         let config_file = paths.config.exists();
+        crate::nwtrace::mark("new.accounts_loaded");
         let mut config = axion_config::load_config(&paths).unwrap_or_else(|e| {
             tracing::error!("{e}; using defaults");
             Config::default()
         });
+        crate::nwtrace::mark("new.config_loaded");
         // A plain extra window with no first window to belong to (the desktop's "New Window"
         // action while Axion is closed) would start on an empty Chromium profile of its own,
         // without the account's tabs, groups and logins: it is the first window instead.
@@ -893,6 +898,7 @@ impl Browser {
         } else {
             None
         };
+        crate::nwtrace::mark("new.instance_claimed");
         crate::locale::apply(config.general.language);
         migrate_keymap(&paths, &mut config);
         let keymap = load_keymap(&config);
@@ -900,9 +906,11 @@ impl Browser {
             .inspect_err(|e| tracing::warn!("live config reload unavailable: {e}"))
             .ok();
 
+        crate::nwtrace::mark("new.keymap_watcher");
         // Wayland shows the icon of `axion.desktop` (matched by the app id below): make sure a
         // current one exists before the window does (not for capture runs: they are test runs).
         crate::desktop_integration::ensure(config.general.desktop_integration && options.capture.is_none());
+        crate::nwtrace::mark("new.desktop_integration");
         // Where the window was last time (not for runs that name a size or place, nor captures).
         let saved_window = axion_config::WindowState::load(&account_paths.profile);
         let restore = config.window.restore_geometry
@@ -948,6 +956,7 @@ impl Browser {
             attributes.with_name("axion", "axion")
         };
         let window = Arc::new(event_loop.create_window(attributes)?);
+        crate::nwtrace::mark("new.window_created");
 
         match options.position {
             Some((x, y)) => window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y)),
@@ -962,6 +971,7 @@ impl Browser {
         let adapter_choice = crate::hardware::adapter_choice(&config.hardware, &hardware_env);
         let (instance, surface, adapter, device, queue) =
             crate::gpu::init(event_loop, &window, &adapter_choice)?;
+        crate::nwtrace::mark("new.gpu_init");
         let size = window.inner_size();
         let caps = surface.get_capabilities(&adapter);
         // Pages arrive as 8-bit sRGB-encoded BGRA and the compositor blends in that space, so
@@ -985,6 +995,7 @@ impl Browser {
         };
         surface.configure(&device, &surface_config);
         // `AutoVsync` is what wgpu turns into FifoRelaxed where the surface has it, else Fifo.
+        crate::nwtrace::mark("new.surface_configured");
         let present_mode = match surface_config.present_mode {
             wgpu::PresentMode::AutoVsync if caps.present_modes.contains(&wgpu::PresentMode::FifoRelaxed) => {
                 "FifoRelaxed".to_owned()
@@ -999,6 +1010,7 @@ impl Browser {
         }
 
         let info = adapter.get_info();
+        crate::nwtrace::mark("new.perf_log");
         let can_import = adapter.features().contains(axion_engine::cef::required_features());
         let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
         // Zero-copy import is only verified on NVIDIA's driver so far. On RADV (AMD) it
@@ -1023,6 +1035,7 @@ impl Browser {
             env: hardware_env,
             startup: crate::hardware::Startup::of(&config),
         };
+        crate::nwtrace::mark("new.hardware_status");
         if !accelerated {
             tracing::info!(driver = %info.driver, "using software paint for pages (set AXION_OSR=gpu to force GPU sharing)");
         }
@@ -1045,6 +1058,7 @@ impl Browser {
         {
             tracing::warn!("setting the database timeout failed: {e}");
         }
+        crate::nwtrace::mark("new.store_open");
         let store_path = store.as_ref().map(|_| profile.join("axion.sqlite"));
         let list_worker = store_path.clone().map(|path| {
             crate::list_worker::ListWorker::spawn(
@@ -1060,11 +1074,15 @@ impl Browser {
                 options.waker.clone(),
             )
         });
+        crate::nwtrace::mark("new.workers");
         PrivateLock::drop_old_password(store.as_ref());
         let muted_sites = tabgroups::load_muted_sites(store.as_ref());
+        crate::nwtrace::mark("new.muted_sites");
         let shields = ShieldsState::new(&profile, &config, store.as_ref());
+        crate::nwtrace::mark("new.shields");
         let downloads = Downloads::new(profile.clone());
         let extensions = Extensions::new(&profile, store.as_ref(), &config.extensions);
+        crate::nwtrace::mark("new.extensions");
         let vault_path = profile.join("vault.sqlite");
         // Chromium reads its custom dictionary when it starts: from Axion's own list.
         crate::spellcheck::write_custom_dictionary(
@@ -1131,6 +1149,7 @@ impl Browser {
                 }),
             },
         )?;
+        crate::nwtrace::mark("new.cef_init");
         let https_state = crate::interstitial::HttpsState::new(
             config.security.https_mode,
             Duration::from_secs(u64::from(config.security.https_fallback_minutes) * 60),
@@ -1143,28 +1162,34 @@ impl Browser {
         let mut net = crate::network::NetworkState::new(&config, &profile);
         net.start_default_route(&config);
         net.apply_to_engine(&mut engine, &config);
+        crate::nwtrace::mark("new.network");
         engine.set_download_options(Downloads::options(&config));
         Downloads::prune(store.as_ref(), &config, unix_now());
         // What the last quit should have removed, in case it didn't get to (a crash).
         Downloads::on_quit(store.as_ref(), &config, &mut engine);
         engine.set_page_script(Some(page_script(&config, &extensions.ids())));
 
+        crate::nwtrace::mark("new.downloads_page_script");
         let desktop_theme = DesktopTheme::start();
         let dark = is_dark(&config, &window, desktop_theme.dark());
         let scale = window.scale_factor() as f32;
         let mut ui = Ui::new(Theme::new(&config, dark), scale);
+        crate::nwtrace::mark("new.ui");
         let compositor = Compositor::new(&device, &queue, format, &mut ui.fonts());
+        crate::nwtrace::mark("new.compositor");
         let queue = queue.clone();
         let mut chrome = Chrome::build(&mut ui, &config);
         if config.window.restore_panels && options.capture.is_none() {
             chrome.restore_panels(&mut ui, &saved_window);
         }
+        crate::nwtrace::mark("new.chrome");
         let suggestions = SuggestionList::default();
         let reading = reading::ReadingUi::build(&profile, &config);
         // The popup's card is a plane of its own on the root, built after the chrome's anchor
         // planes: the kit draws between the anchors and the planes after them, so the card is
         // above the kit's screens (Start page, sidebar, toolbar) and not hidden under them.
         let ext_popup_card = ExtensionPopupCard::build(&mut ui);
+        crate::nwtrace::mark("new.reading");
         let permissions = permissions::PermissionsUi::build(store.as_ref());
         let find = FindBar::default();
         let palette = CommandPalette::default();
@@ -1182,15 +1207,18 @@ impl Browser {
                 }
             };
         let passwords = Passwords::new(&vault_path, device_key, &account_name);
+        crate::nwtrace::mark("new.vault");
         let history_sheet = crate::list_sheet::ListSheet::new();
         let lock = PrivateLock::new();
         let mut favicons = Favicons::new(device.clone(), queue.clone(), Some(profile.join("favicons")));
         favicons.set_dark(dark);
         favicons.set_contrast(config.appearance.favicon_contrast);
         favicons.set_max_in_memory(config.ui.max_site_icons_in_memory as usize);
+        crate::nwtrace::mark("new.favicons");
         let mut home = HomePage::new(&profile, favicons.dir().map(Into::into));
         // The single background image of older versions moves into the backgrounds directory.
         let migrated = home.migrate(&mut config);
+        crate::nwtrace::mark("new.home");
         let media_service = Arc::new(crate::media_view::MediaService::default());
         media_service.set_bridge(axion_media::bridge_script(
             &bridge_secret(),
@@ -1213,10 +1241,12 @@ impl Browser {
             Arc::new(crate::network::NetworkPages),
             reading.engine_pages(),
         ]))));
+        crate::nwtrace::mark("new.internal_pages");
         let mut playlist = crate::playlist::Playlist::new(&profile);
         playlist.rate = f64::from(config.media.default_playback_speed.clamp(0.25, 4.0));
         let playlist_ui = playlist::PlaylistUi::build(device.clone(), queue.clone());
         let start_ui = start::StartUi::build(device.clone(), queue.clone());
+        crate::nwtrace::mark("new.playlist_start_ui");
         let add_account = AddAccountSheet::default();
         let group_sheet = GroupSheet::default();
         let dialogs = dialogs::DialogsUi::build(https_state.clone(), options.waker.clone());
@@ -1241,8 +1271,10 @@ impl Browser {
         let sidebar_before =
             planes.iter().position(|&n| n == chrome.sidebar_node()).and_then(|i| planes.get(i + 1)).copied();
 
+        crate::nwtrace::mark("new.sheets");
         let avatars = Avatars::new(device.clone(), queue.clone());
         let kit = Self::new_kit_host(&device, &queue, &config, dark);
+        crate::nwtrace::mark("new.kit_host");
         let window_sync = window_sync::WindowSync::new(
             window_profile.is_some(),
             options.private_window,
@@ -1514,6 +1546,7 @@ impl Browser {
             frame_times: FrameTimes::default(),
             perf_log,
             present_mode,
+            revealed_trace: false,
             engine_icons: None,
             password_icons: None,
             svg_icons: crate::svg_icons::SvgIcons::new(),
@@ -1537,11 +1570,13 @@ impl Browser {
                     + options.capture_after.saturating_sub(options.lead.unwrap_or(OVERVIEW_CAPTURE_LEAD))
             }),
         };
+        crate::nwtrace::mark("new.struct_built");
         browser.show_account();
         browser.start_permissions();
         browser.start_site_prefs();
         browser.sync_frame_rate();
         browser.update_layout();
+        crate::nwtrace::mark("new.first_layout");
         browser.start_onboarding(&options, accounts_file, config_file);
         browser.start_default_browser_check();
         browser.playlist_start();
@@ -1551,6 +1586,7 @@ impl Browser {
         if restore && saved_window.fullscreen {
             browser.set_presentation(true);
         }
+        crate::nwtrace::mark("new.post_init");
         // A window made for a tab starts with that tab alone (no start page to flash and go):
         // it takes the tab here, before the first frame, and shows when the tab has its page.
         if let Some(path) = browser.adopt_pending.take() {
@@ -4900,6 +4936,11 @@ impl Browser {
         let _op = crate::stall::op("pump");
         let started = Instant::now();
         self.open_forwarded_launches();
+        if crate::nwtrace::click_due()
+            && let Some(view) = self.active_view()
+        {
+            self.open_tab_in_new_window(view, self.private_mode);
+        }
         self.poll_handoff();
         self.poll_default_browser();
         self.pump_window_sync();
@@ -9302,6 +9343,11 @@ impl Browser {
         self.frame_times.present = ms_since(started);
         if self.shown_fingerprint.is_none() && self.frames_presented == 0 {
             tracing::info!("first frame presented");
+            crate::nwtrace::mark("frame.first_presented");
+        }
+        if self.revealed_trace {
+            self.revealed_trace = false;
+            crate::nwtrace::mark("adopt.first_frame_after_reveal");
         }
         self.frames_presented += 1;
         self.shown_fingerprint = Some(fingerprint);
@@ -9439,6 +9485,10 @@ impl Browser {
     /// When the event loop should wake up next at the latest (the engine's next pump).
     pub fn next_wakeup(&self) -> Option<Instant> {
         let pump = match (self.engine.next_pump(), self.handoff_wakeup()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let pump = match (pump, crate::nwtrace::click_at()) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };

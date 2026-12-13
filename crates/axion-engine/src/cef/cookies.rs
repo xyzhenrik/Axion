@@ -53,15 +53,21 @@ fn data_of(c: &Cookie) -> CookieData {
     }
 }
 
-#[derive(Clone)]
+/// A read of the cookies for a view. The answer is sent once: when the visitor saw the last
+/// cookie, or when Chromium releases the visitor (the visit is over, also for a store without
+/// cookies, where the visitor is never called), or at once when the visit could not start.
 struct Job {
     ctx: ViewContext,
     browser_id: i32,
-    list: Rc<RefCell<Vec<CookieData>>>,
+    list: RefCell<Vec<CookieData>>,
+    sent: std::cell::Cell<bool>,
 }
 
 impl Job {
     fn finish(&self) {
+        if self.sent.replace(true) {
+            return;
+        }
         let event = EngineEvent::Cookies {
             view: self.ctx.view,
             cookies: std::mem::take(&mut *self.list.borrow_mut()),
@@ -70,9 +76,15 @@ impl Job {
     }
 }
 
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
 wrap_cookie_visitor! {
     struct VisitorBuilder {
-        job: Job,
+        job: Rc<Job>,
     }
 
     impl CookieVisitor {
@@ -94,13 +106,11 @@ wrap_cookie_visitor! {
     }
 }
 
-/// Starts reading the cookies; the answer arrives as an [`EngineEvent::Cookies`] (an empty one
-/// when the profile has no cookie store; a store without cookies never calls the visitor, so
-/// nothing arrives then).
+/// Starts reading the cookies; the answer arrives as an [`EngineEvent::Cookies`], an empty one
+/// when the profile has no cookie store or no cookies (see [`Job`]).
 pub(super) fn request(context: Option<&RequestContext>, ctx: ViewContext, browser_id: i32) {
-    let job = Job { ctx, browser_id, list: Rc::default() };
-    let manager = context.and_then(|c| c.cookie_manager(None));
-    let Some(manager) = manager else { return job.finish() };
+    let job = Rc::new(Job { ctx, browser_id, list: RefCell::default(), sent: std::cell::Cell::new(false) });
+    let Some(manager) = context.and_then(|c| c.cookie_manager(None)) else { return job.finish() };
     if manager.visit_all_cookies(Some(&mut VisitorBuilder::new(job.clone()))) == 0 {
         job.finish();
     }

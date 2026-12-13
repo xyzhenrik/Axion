@@ -119,6 +119,8 @@ impl Browser {
         if self.is_locked() {
             return;
         }
+        crate::nwtrace::click();
+        crate::nwtrace::mark("src.click");
         if private != self.private_mode {
             self.show_group(private);
         }
@@ -138,6 +140,7 @@ impl Browser {
             // forward list, scroll position and cookies arrive meanwhile, and the record is
             // marked ready for it to take (`poll_handoff`).
             self.handoff_aid_at = Some(Instant::now());
+            crate::nwtrace::mark("src.record_written");
             tracing::info!(?view, ?place, "open tab in new window: handing it off");
             return;
         }
@@ -182,6 +185,7 @@ impl Browser {
         let list = entries.into_iter().map(|e| handoff::Entry { url: e.url, title: e.title }).collect();
         h.record.set_history(list, current, max);
         h.history_read = true;
+        crate::nwtrace::mark("src.history_read");
         tracing::info!(
             ?view,
             entries = h.record.history.len(),
@@ -200,6 +204,7 @@ impl Browser {
         urls.push(&h.record.url);
         h.record.cookies = handoff::relevant_cookies(all, &urls, max);
         h.cookies_read = true;
+        crate::nwtrace::mark("src.cookies_read");
         tracing::info!(?view, cookies = h.record.cookies.len(), "tab hand-off: cookies read");
         self.rewrite_handoff_record();
     }
@@ -210,6 +215,7 @@ impl Browser {
         if let Some(h) = self.handoff_out.as_mut().filter(|h| h.view == view) {
             h.record.scroll = scroll;
             h.scroll_read = true;
+            crate::nwtrace::mark("src.scroll_read");
             tracing::info!(?view, ?scroll, "tab hand-off: scroll position read");
             self.rewrite_handoff_record();
         }
@@ -239,7 +245,10 @@ impl Browser {
             // A maximized window's new window is maximized too, where the desktop puts it.
             args.push("--maximized".to_owned());
         }
-        match crate::instance::spawn_window(&args, None) {
+        crate::nwtrace::mark("src.spawn");
+        let spawned = crate::instance::spawn_window(&args, None);
+        crate::nwtrace::mark("src.spawned");
+        match spawned {
             Ok(_) => tracing::info!("tab hand-off: a new window was started for the tab"),
             // No window, so nothing can have adopted it: the tab stays.
             Err(e) => {
@@ -279,6 +288,7 @@ impl Browser {
             )
         {
             h.marked_ready = true;
+            crate::nwtrace::mark("src.ready_marked");
             if let Err(e) = handoff::mark_ready(&h.out.path) {
                 tracing::warn!("tab hand-off: marking the record ready failed: {e}");
             }
@@ -289,6 +299,7 @@ impl Browser {
             Wait::TimedOut => self.drop_handoff("no answer"),
             Wait::Answered(ack) => {
                 let view = h.view;
+                crate::nwtrace::mark("src.ack_read");
                 tracing::info!(?view, ?ack, "tab hand-off: answered");
                 self.drop_handoff(if ack.closes_source_tab() { "adopted elsewhere" } else { "kept" });
                 if ack.closes_source_tab() {
@@ -386,7 +397,9 @@ impl Browser {
         if self.config.tabs.drag_handoff_cookies && !record.cookies.is_empty() {
             self.engine.set_cookies(record.private, &record.cookies);
         }
+        crate::nwtrace::mark("adopt.create_view");
         let view = self.engine.create_view(&first, self.view_size(), record.private)?;
+        crate::nwtrace::mark("adopt.view_created");
         let previous = self.tabs.active().map(|t| t.view);
         let mut tab = Tab::new(view, &first);
         tab.private = record.private;
@@ -448,9 +461,11 @@ impl Browser {
         // The source marks the record when it has the tab's history, scroll position and
         // cookies (its wait is shorter than a process start in nearly all cases).
         let wait = Duration::from_millis(u64::from(self.config.tabs.new_window_state_wait_ms) + 1500);
+        crate::nwtrace::mark("adopt.wait_ready");
         if !handoff::wait_ready(path, wait, Duration::from_millis(10)) {
             tracing::warn!("tab hand-off: the record was not marked ready in time; taking it as it is");
         }
+        crate::nwtrace::mark("adopt.record_ready");
         let toggled = self.private_window && !self.private_mode;
         if toggled {
             self.toggle_private_mode();
@@ -471,11 +486,19 @@ impl Browser {
         let has_picture = self.engine.frame(view).is_some();
         let loading = find_tab(&self.tabs, &self.parked, view).is_none_or(|t| t.loading)
             || self.replays.contains_key(&view);
+        if has_picture {
+            crate::nwtrace::mark_once("adopt.first_page_picture");
+        }
+        if !loading {
+            crate::nwtrace::mark_once("adopt.loaded_and_replayed");
+        }
         if !pending.gate.due(Instant::now(), has_picture, loading) {
             return;
         }
         let Some(pending) = self.reveal_pending.take() else { return };
         self.window.set_visible(true);
+        crate::nwtrace::mark("adopt.reveal");
+        self.revealed_trace = crate::nwtrace::enabled();
         self.tabs_changed = true;
         if let Some(delay) = self.capture_at_reveal.take()
             && let Some((_, at)) = &mut self.capture
@@ -521,6 +544,7 @@ impl Browser {
         run.armed = false;
         run.since = Instant::now();
         let step = run.replay.next();
+        crate::nwtrace::mark("adopt.replay_step");
         tracing::debug!(?view, ?step, "tab hand-off: restore step");
         match step {
             Step::Navigate(url) => self.engine.navigate(view, &url),
