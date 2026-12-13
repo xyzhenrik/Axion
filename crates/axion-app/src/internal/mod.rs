@@ -16,6 +16,7 @@ use axion_engine::{InternalPages, InternalRequest, InternalResponse};
 pub mod about;
 pub mod bookmark_manager;
 pub mod chrome_urls;
+pub mod crashed;
 pub mod extensions_page;
 pub mod flags;
 pub mod shortcuts;
@@ -38,10 +39,12 @@ pub enum Page {
     Drm,
     /// The Safe Browsing warning (see `warning.rs`).
     Warning,
+    /// "This page crashed" (see `crashed.rs`).
+    Crashed,
 }
 
 impl Page {
-    pub const ALL: [Page; 9] = [
+    pub const ALL: [Page; 10] = [
         Page::Tasks,
         Page::Bookmarks,
         Page::Flags,
@@ -51,6 +54,7 @@ impl Page {
         Page::Components,
         Page::Drm,
         Page::Warning,
+        Page::Crashed,
     ];
 
     /// The `axion://<host>/` host.
@@ -65,6 +69,7 @@ impl Page {
             Page::Components => "components",
             Page::Drm => "drm",
             Page::Warning => axion_safebrowsing::page::HOST,
+            Page::Crashed => crashed::HOST,
         }
     }
 
@@ -78,7 +83,7 @@ impl Page {
 
     /// Pages that show or change the account's data are not served to private tabs.
     pub fn private_allowed(self) -> bool {
-        matches!(self, Page::Tasks | Page::Shortcuts | Page::About | Page::Warning)
+        matches!(self, Page::Tasks | Page::Shortcuts | Page::About | Page::Warning | Page::Crashed)
     }
 
     fn script(self) -> &'static str {
@@ -91,6 +96,7 @@ impl Page {
             Page::About | Page::Components => include_str!("info.js"),
             Page::Drm => concat!(include_str!("info.js"), "\n", include_str!("drm.js")),
             Page::Warning => include_str!("warning.js"),
+            Page::Crashed => include_str!("crashed.js"),
         }
     }
 
@@ -106,6 +112,7 @@ impl Page {
             Page::Components => about::strings(Page::Components),
             Page::Drm => about::strings(Page::Drm),
             Page::Warning => warning::strings(),
+            Page::Crashed => crashed::strings(),
         }
     }
 }

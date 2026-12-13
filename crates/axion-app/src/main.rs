@@ -29,6 +29,7 @@ mod city_picker;
 mod click_probe;
 mod context_menu;
 mod context_registry;
+mod crash_report;
 mod default_browser;
 mod desktop;
 mod desktop_icon;
@@ -160,6 +161,14 @@ fn main() -> Result<()> {
         )
         .init();
     install_panic_hook();
+    // Test aid for the crash report: `AXION_TEST_PANIC_AFTER_MS=N` panics a helper thread after
+    // N milliseconds (the process goes on; the panic hook writes its report).
+    if let Some(ms) = std::env::var("AXION_TEST_PANIC_AFTER_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
+        let _ = std::thread::Builder::new().name("test-panic".into()).spawn(move || {
+            std::thread::sleep(Duration::from_millis(ms));
+            panic!("AXION_TEST_PANIC_AFTER_MS: a panic on purpose");
+        });
+    }
     stall::start_from_env();
     nwtrace::init(entered);
     nwtrace::mark_at("main.enter", entered);
@@ -485,6 +494,8 @@ fn install_panic_hook() {
             let _ = std::fs::create_dir_all(&bases.config);
             let _ = std::fs::write(bases.config.join("last-panic.txt"), &report);
         }
+        // The crash report in the profile (`data.crash_reports`), offered at the next start.
+        crash_report::write_panic(&report);
         previous(info);
     }));
 }

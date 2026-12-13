@@ -88,6 +88,7 @@ mod city;
 mod clear;
 mod config_hub;
 mod context;
+mod crash;
 mod data_sync;
 mod default_browser;
 mod dialogs;
@@ -448,6 +449,9 @@ pub struct Browser {
     snap: capture::CaptureState,
     /// The graphics settings' confirmation (shared GPU memory on AMD) is showing in the alert.
     gpu_confirm: bool,
+    /// Crash reports of an earlier run that the alert offers (see `browser/crash.rs`).
+    crash_offer: Option<Vec<std::path::PathBuf>>,
+    crash_offer_checked: bool,
     /// The list sheet whose "Delete N entries?" confirmation the alert shows.
     sheet_delete_confirm: Option<crate::list_sheet::SheetKind>,
     /// What the GPU session actually uses (Settings › Hardware, diagnostics).
@@ -549,6 +553,9 @@ pub struct Browser {
     /// The desktop notification for failed media downloads (started with the first failure).
     download_notice: Option<crate::download_notice::Notifier>,
     memory: Handle<MemoryMonitor>,
+    gpu_watch: Handle<axion_tabs::GpuWatch>,
+    /// How many GPU process restarts this window has repainted for.
+    gpu_restarts_seen: u32,
     /// Axion's own pages (task manager, bookmark manager, flags ...), see `internal_pages.rs`.
     internal: Shared<crate::internal::State>,
     lifecycle_checked: Instant,
@@ -1011,6 +1018,8 @@ impl Browser {
             shot,
             snap: capture::CaptureState::default(),
             gpu_confirm: false,
+            crash_offer: None,
+            crash_offer_checked: false,
             sheet_delete_confirm: None,
             hardware_status: process.hardware_status.clone(),
             update_progress_at: Instant::now(),
@@ -1080,6 +1089,8 @@ impl Browser {
             download_notice: None,
             internal: process.internal.clone(),
             memory: process.memory.clone(),
+            gpu_watch: process.gpu_watch.clone(),
+            gpu_restarts_seen: process.gpu_watch.restarts(),
             lifecycle_checked: Instant::now(),
             saved_session: None,
             session_checked: Instant::now(),
@@ -1730,7 +1741,9 @@ impl Browser {
             Action::SelectTab(n) => self.select_tab(n as usize - 1),
             Action::SelectLastTab => self.select_tab(self.tabs.len().saturating_sub(1)),
             Action::Reload | Action::HardReload => {
-                if let Some(view) = view {
+                if let Some(view) = view
+                    && !self.reload_crashed_page(view)
+                {
                     self.engine.reload(view, action == Action::HardReload);
                 }
             }
@@ -3816,26 +3829,6 @@ impl Browser {
 
     // ---- lifecycle ----
 
-    /// The page's renderer died: the tab would stay blank for good. Load the page again, but
-    /// not more than once per `RENDERER_RELOAD_GAP` per view (a page that crashes at once
-    /// would otherwise loop).
-    fn renderer_gone(&mut self, view: ViewId, reason: &str) {
-        let now = Instant::now();
-        let again =
-            self.renderer_reloads.get(&view).is_none_or(|t| now.duration_since(*t) >= RENDERER_RELOAD_GAP);
-        if again {
-            tracing::warn!(?view, reason, "reloading the page after its renderer ended");
-            self.renderer_reloads.insert(view, now);
-            self.engine.reload(view, false);
-        } else {
-            tracing::warn!(
-                ?view,
-                reason,
-                "the renderer ended again right after a reload; leaving the tab as it is"
-            );
-        }
-    }
-
     /// The tab was just hidden: its background time starts now.
     fn mark_hidden(&mut self, view: ViewId) {
         if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view)
@@ -3863,12 +3856,30 @@ impl Browser {
         tab.hidden_since = None;
     }
 
+    /// Chromium replaced its GPU process after a crash: every page of this window is painted
+    /// again, so no tab keeps a blank or stale frame. The windows and tabs stay as they are.
+    fn repaint_after_gpu_restart(&mut self) {
+        let restarts = self.gpu_watch.restarts();
+        if restarts == self.gpu_restarts_seen {
+            return;
+        }
+        self.gpu_restarts_seen = restarts;
+        tracing::warn!(restarts, "the GPU process was replaced: painting every page again");
+        let views: Vec<ViewId> = self.tabs.all().iter().chain(self.parked.all()).map(|t| t.view).collect();
+        for view in views {
+            self.engine.repaint(view);
+        }
+        self.kit.invalidate();
+    }
+
     /// Freezes and unloads background tabs as the settings say. Runs every few seconds: every
     /// window publishes its tabs to the process, the driver plans once over all windows'
     /// tabs against the process's memory use (one budget, see `process_windows.rs`), and each
     /// window carries out what was planned for its tabs.
     fn apply_lifecycle(&mut self) {
         self.apply_planned_lifecycle();
+        self.repaint_after_gpu_restart();
+        self.offer_crash_report();
         let interval = Duration::from_secs_f32(self.config.tabs.check_interval_seconds.max(0.5));
         let now = Instant::now();
         if now.duration_since(self.lifecycle_checked) < interval {
@@ -6139,7 +6150,8 @@ impl Browser {
                 self.update_alert.show(view);
             }
             // The restart notice and the confirmations are not the updater's to close.
-            None if self.gpu_confirm || self.sheet_delete_confirm.is_some() => {}
+            None if self.gpu_confirm || self.crash_offer.is_some() || self.sheet_delete_confirm.is_some() => {
+            }
             None => self.update_alert.close(),
         }
     }
@@ -6223,6 +6235,10 @@ impl Browser {
     }
 
     fn update_alert_action(&mut self, action: AlertAction) {
+        if self.crash_offer.is_some() {
+            self.crash_offer_answered(action);
+            return;
+        }
         if let Some(kind) = self.sheet_delete_confirm.take() {
             self.sheet_delete_answered(kind, action);
             return;

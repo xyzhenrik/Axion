@@ -165,6 +165,7 @@ pub(crate) struct Process {
     pub(super) accounts: Shared<Accounts>,
     pub(super) mpris: Option<Shared<Mpris>>,
     pub(super) memory: Handle<MemoryMonitor>,
+    pub(super) gpu_watch: Handle<axion_tabs::GpuWatch>,
     pub(super) internal: Shared<crate::internal::State>,
     pub(super) hardware_status: Shared<crate::hardware::Status>,
     pub(super) media_service: Arc<crate::media_view::MediaService>,
@@ -396,6 +397,7 @@ impl Process {
             tracing::info!(driver = %info.driver, "using software paint for pages (set AXION_OSR=gpu to force GPU sharing)");
         }
         let profile = account_paths.profile;
+        crate::crash_report::configure(&profile, config.data.crash_reports, config.data.crash_reports_keep);
         // What the window-per-process path of older versions left in the profile.
         crate::instance::remove_old_window_dirs(&profile);
         // (A file another process holds is waited for only `data.db_busy_timeout_ms`; when it
@@ -584,6 +586,9 @@ impl Process {
         let mpris = if config.media.desktop_integration { Mpris::start() } else { None };
         let memory =
             MemoryMonitor::start(Duration::from_secs_f32(config.tabs.check_interval_seconds.max(0.5)));
+        let gpu_watch = axion_tabs::GpuWatch::start(Duration::from_millis(u64::from(
+            config.hardware.gpu_watch_interval_ms,
+        )));
         let passkeys = crate::passkeys::Passkeys::new(crate::passkeys::bridge_key().to_owned());
         let exchanger = crate::exchange::Exchanger::new(store_path.clone(), Some(profile.join("favicons")));
         let sync = crate::sync::SyncRunner::new(&profile, store_path.clone());
@@ -629,6 +634,7 @@ impl Process {
             accounts: Shared::new("accounts", accounts),
             mpris: mpris.map(|m| Shared::new("mpris", m)),
             memory: Handle::new(memory),
+            gpu_watch: Handle::new(gpu_watch),
             internal: Shared::new("internal", internal),
             hardware_status: Shared::new("hardware_status", hardware_status),
             media_service,
