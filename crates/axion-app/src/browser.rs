@@ -484,6 +484,8 @@ pub struct Browser {
     doc_pip: Option<DocPipWindow>,
     /// When the Now Playing card's clock moves on next (`tick_now_playing`).
     now_tick_at: Option<Instant>,
+    /// The last Now Playing pick that was logged.
+    now_pick_logged: Option<String>,
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     site_click: Option<SiteClick>,
@@ -1258,6 +1260,7 @@ impl Browser {
             pip: None,
             doc_pip: None,
             now_tick_at: None,
+            now_pick_logged: None,
             instance,
             adapter: adapter.clone(),
             site_click: None,
@@ -2859,6 +2862,41 @@ impl Browser {
                 music: media.is_music(player, &t.url, &self.config.media.music_sites),
             })
         });
+        // Why the card shows or not: logged when the pick changes (a debugging aid for reports).
+        let pick = info.as_ref().map(|i| {
+            let players = self
+                .now_playing
+                .and_then(|v| find_tab(&self.tabs, &self.parked, v))
+                .and_then(|t| t.media.as_ref())
+                .map(|m| {
+                    m.players
+                        .iter()
+                        .map(|p| {
+                            format!(
+                                "{}:{:?}:{}x{} v{}x{} play={} hidden={} preview={} vol={}",
+                                p.id,
+                                p.kind,
+                                p.w as i32,
+                                p.h as i32,
+                                p.vw as i32,
+                                p.vh as i32,
+                                p.is_playing(),
+                                p.hidden,
+                                p.preview,
+                                p.volume
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            format!("{} music={} players={players:?}", i.player.id, i.music)
+        });
+        if pick != self.now_pick_logged {
+            if let Some(pick) = &pick {
+                tracing::info!(%pick, "Now Playing pick");
+            }
+            self.now_pick_logged = pick;
+        }
         let private_shown = self.private_mode && !self.private_locked();
         let card_on = self.config.media.now_playing_card;
         let card = info.as_ref().filter(|i| card_on && card_shows(&self.config, i, private_shown)).map(|i| {

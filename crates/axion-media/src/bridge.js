@@ -1209,7 +1209,7 @@
     });
     var s = session();
     if (isTop) {
-      var msg = JSON.stringify({ t: 'state', players: list, dpr: window.devicePixelRatio, session: s, image: list.length ? pageImage() : '' });
+      var msg = JSON.stringify({ t: 'state', players: list, viewport: [window.innerWidth, window.innerHeight], dpr: window.devicePixelRatio, session: s, image: list.length ? pageImage() : '' });
       if (msg !== lastSent) { lastSent = msg; log(MARK + msg); }
     } else {
       var key = JSON.stringify([list, s]);
