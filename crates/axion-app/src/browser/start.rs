@@ -124,6 +124,11 @@ struct TileFetch {
 }
 
 impl StartUi {
+    /// The gear's panel (with the background thumbnails) shows.
+    pub fn is_panel_open(&self) -> bool {
+        self.open && self.panel
+    }
+
     pub fn build(device: wgpu::Device, queue: wgpu::Queue) -> Self {
         Self {
             open: false,
@@ -655,7 +660,8 @@ impl Browser {
             return None;
         }
         let picture = self.start_ui.wallpaper.view().map(|(view, size)| {
-            let dim = self.start_ui.model.as_ref().map_or(0.0, |m| m.background.dim);
+            let private = self.start_ui.model.as_ref().is_some_and(|m| m.private);
+            let dim = start_wallpaper::scrim(&self.config.home, self.start_ui.wallpaper.luma(), private);
             (view.clone(), size, dim)
         });
         Some((self.start_ground(), picture))
@@ -863,6 +869,9 @@ impl Browser {
                 self.start_command(HomeCommand::OpenSettings);
             }
             StartMsg::ChooseBackground => self.start_command(HomeCommand::ChooseBackground),
+            StartMsg::SelectRandom => {
+                self.start_command(HomeCommand::SelectBackground(crate::home::landscapes::RANDOM.to_owned()))
+            }
             StartMsg::SelectBackground(index) => {
                 let name = match index {
                     None => Some(String::new()),
@@ -1096,6 +1105,11 @@ impl Browser {
         tracing::info!(aid, shown = self.start_shown(), "start page aid");
         match aid {
             "start-panel" => self.start_ui.panel = true,
+            // Shows built-in landscape N (counting from 0) instead of the random pick.
+            pin if pin.starts_with("wallpaper:") => {
+                self.home.pin_landscape(pin["wallpaper:".len()..].parse().ok());
+                self.start_ui.stale = true;
+            }
             "start-edit" => self.start_message(StartMsg::AddSite),
             "start-engine" => self.start_message(StartMsg::Engine),
             "start-focus" => self.kit.set_focus(Some(KitUi::<ScreenMsg>::key_for(start_page::SEARCH))),

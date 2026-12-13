@@ -493,9 +493,11 @@ pub struct Home {
     pub bookmark_count: u32,
     /// Trackers & ads blocked, bandwidth and time saved.
     pub show_stats: bool,
-    /// The selected background image: a file name in the account's backgrounds directory
-    /// (`<profile>/home/backgrounds/`, where added images are copied). Empty: none, the
-    /// background is the chrome's own neutral ground (see `neutral_ground`).
+    /// The selected background: `landscapes` (the default) shows one of Axion's built-in
+    /// landscapes, a different one for every new start page; a file name is a picture in the
+    /// account's backgrounds directory (`<profile>/home/backgrounds/`, where added images are
+    /// copied) or one of the built-in landscapes by its name. Empty: none, the background is
+    /// the chrome's own neutral ground (see `neutral_ground`).
     pub background: String,
     /// Without a background image the start page takes the chrome's neutral ground colour
     /// (`colors.*.ground`, the tone around the page card and behind the bars), in light and
@@ -510,6 +512,16 @@ pub struct Home {
     pub live_wallpapers: bool,
     /// Darkens the background image for legibility (0–1).
     pub background_dim: f32,
+    /// On top of `background_dim`, bright pictures are darkened further so the clock, search
+    /// field and tiles stay legible: by how far the picture's average brightness is over
+    /// `background_target_luma` (0-1), at most `background_adaptive_max` (0-1) more. Off: only
+    /// `background_dim` applies.
+    pub background_adaptive_dim: bool,
+    pub background_target_luma: f32,
+    pub background_adaptive_max: f32,
+    /// Private windows keep the background, darkened this much more (0-1) so the private
+    /// card stays the page's identity.
+    pub private_background_dim: f32,
     /// Blurs the background image (CSS px).
     pub background_blur: f32,
     /// An open start page refreshes its Shields numbers at most this often.
@@ -547,7 +559,8 @@ pub struct Home {
     pub animated_wallpaper_max_edge: u32,
     /// Cycle through the added backgrounds instead of showing the selected one: `tab` a new
     /// one for every new start page tab, `hour` / `day` by the clock (the same one in every
-    /// window). `off`: the selected background stays.
+    /// window). `landscapes`: a random one of Axion's built-in landscapes for every new start
+    /// page (never the same twice in a row). `off`: the selected background stays.
     pub background_rotation: BackgroundRotation,
     /// A new background fades in over the old one this long (ms); with Reduce Motion it
     /// changes at once.
@@ -588,6 +601,8 @@ pub struct Home {
 pub enum BackgroundRotation {
     #[default]
     Off,
+    /// A random built-in landscape for every new start page.
+    Landscapes,
     /// A different background for every new tab.
     Tab,
     Hour,
@@ -627,12 +642,16 @@ impl Default for Home {
             show_bookmarks: true,
             bookmark_count: 5,
             show_stats: true,
-            background: String::new(),
+            background: "landscapes".to_owned(),
             neutral_ground: true,
             max_backgrounds: 24,
             max_background_mb: 200,
             live_wallpapers: true,
             background_dim: 0.2,
+            background_adaptive_dim: true,
+            background_target_luma: 0.42,
+            background_adaptive_max: 0.4,
+            private_background_dim: 0.3,
             background_blur: 0.0,
             stats_refresh_seconds: 2.0,
             top_sites_refresh_seconds: 30.0,
@@ -3626,10 +3645,30 @@ mod tests {
     }
 
     #[test]
+    fn landscapes_are_the_default() {
+        let h = Config::default().home;
+        assert_eq!(h.background, "landscapes");
+        assert_eq!(h.background_rotation, BackgroundRotation::Off);
+        assert!(h.background_adaptive_dim && h.private_background_dim > 0.0);
+        // The settings round trip: every mode and the scrim keys survive saving and loading.
+        for mode in ["off", "landscapes", "tab", "hour", "day"] {
+            let text = format!(
+                "[home]\nbackground_rotation = \"{mode}\"\nbackground = \"bg-1.png\"\nprivate_background_dim = 0.5"
+            );
+            let c: Config = toml::from_str(&text).unwrap();
+            let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+            assert_eq!(back.home.background_rotation, c.home.background_rotation);
+            assert_eq!(back.home.background, "bg-1.png");
+            assert_eq!(back.home.private_background_dim, 0.5);
+        }
+    }
+
+    #[test]
     fn old_background_toggle_still_loads() {
         let c: Config = toml::from_str("[home]\nshow_background_image = true").unwrap();
         assert!(c.home.legacy_background_shown());
-        assert!(c.home.background.is_empty());
+        // No picture of one's own: the built-in landscapes (see `landscapes_are_the_default`).
+        assert_eq!(c.home.background, "landscapes");
         assert!(!toml::to_string(&c).unwrap().contains("show_background_image"));
         assert!(!Config::default().home.legacy_background_shown());
     }

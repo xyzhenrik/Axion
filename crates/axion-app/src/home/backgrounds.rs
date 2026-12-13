@@ -154,6 +154,8 @@ impl std::fmt::Display for AddError {
 /// The backgrounds in the account's directory.
 pub struct Library {
     dir: PathBuf,
+    /// Where the built-in landscapes are cached (see [`super::landscapes`]).
+    landscape_dir: PathBuf,
     /// File name and MIME type, oldest first (names start with the time they were added).
     entries: Vec<(String, String)>,
     kinds: HashMap<String, Kind>,
@@ -162,7 +164,12 @@ pub struct Library {
 impl Library {
     /// The library in `<home>/backgrounds` (`home`: `<profile>/home`).
     pub fn new(home: &Path) -> Self {
-        let mut library = Self { dir: home.join(DIR), entries: Vec::new(), kinds: HashMap::new() };
+        let mut library = Self {
+            dir: home.join(DIR),
+            landscape_dir: home.join(super::landscapes::DIR),
+            entries: Vec::new(),
+            kinds: HashMap::new(),
+        };
         library.scan();
         library
     }
@@ -215,8 +222,24 @@ impl Library {
         self.dir.join(THUMBS)
     }
 
+    /// Whether `name` is an added background or one of the built-in landscapes.
+    pub fn is_known(&self, name: &str) -> bool {
+        self.contains(name) || super::landscapes::contains(name)
+    }
+
+    /// The file of an added background or a built-in landscape (written to the cache when it
+    /// is first needed).
+    pub fn path_of(&self, name: &str) -> Option<PathBuf> {
+        if self.contains(name) {
+            Some(self.dir.join(name))
+        } else {
+            super::landscapes::ensure(&self.landscape_dir, name)
+        }
+    }
+
     pub fn thumb_path(&self, name: &str) -> PathBuf {
-        self.thumbs_dir().join(format!("{name}.png"))
+        let base = if super::landscapes::contains(name) { &self.landscape_dir } else { &self.dir };
+        base.join(THUMBS).join(format!("{name}.png"))
     }
 
     /// A new, unused file name for an image of type `ext`.
@@ -453,6 +476,8 @@ pub struct Thumbnails {
     /// Uploaded thumbnails (`None`: it has none, e.g. a format we can't decode).
     textures: HashMap<String, Option<Image>>,
     pending: HashSet<String>,
+    /// The built-in landscapes' thumbnails are wanted too (a picker shows them).
+    landscapes: bool,
     /// The preview shown, the one being made, and the one asked for next.
     preview: Option<(PreviewKey, Image)>,
     preview_pending: Option<PreviewKey>,
@@ -471,6 +496,7 @@ impl Thumbnails {
             gpu: None,
             textures: HashMap::new(),
             pending: HashSet::new(),
+            landscapes: false,
             preview: None,
             preview_pending: None,
             preview_next: None,
@@ -490,19 +516,38 @@ impl Thumbnails {
         self.jobs.send(job).is_ok()
     }
 
-    /// Makes sure every background in `library` has a thumbnail on disk (and as a texture,
-    /// once a device is set); forgets removed ones.
+    /// Whether the built-in landscapes' thumbnails are wanted (a picker shows them). Off: their
+    /// textures go, so they cost nothing while no picker is open.
+    pub fn want_landscapes(&mut self, wanted: bool) {
+        if self.landscapes == wanted {
+            return;
+        }
+        self.landscapes = wanted;
+        if !wanted {
+            self.textures.retain(|name, _| !super::landscapes::contains(name));
+        }
+    }
+
+    /// Makes sure every background in `library` (and, while wanted, every built-in landscape)
+    /// has a thumbnail on disk (and as a texture, once a device is set); forgets removed ones.
     pub fn request(&mut self, library: &Library) {
-        self.textures.retain(|name, _| library.contains(name));
-        for name in library.names() {
+        let landscapes = self.landscapes;
+        self.textures
+            .retain(|name, _| library.contains(name) || landscapes && super::landscapes::contains(name));
+        let landscape_names = super::landscapes::ALL.iter().map(|l| l.name).filter(|_| landscapes);
+        for name in library.names().chain(landscape_names) {
             if self.textures.contains_key(name) || self.pending.contains(name) {
                 continue;
             }
-            let job = Job::Thumb {
-                name: name.to_owned(),
-                source: library.dir().join(name),
-                cache: library.thumb_path(name),
+            let cache = library.thumb_path(name);
+            // A cached thumbnail needs no source (a built-in picture is not even written out).
+            let source = if cache.exists() {
+                PathBuf::new()
+            } else {
+                let Some(source) = library.path_of(name) else { continue };
+                source
             };
+            let job = Job::Thumb { name: name.to_owned(), source, cache };
             if self.send(job) {
                 self.pending.insert(name.to_owned());
             }
@@ -517,7 +562,7 @@ impl Thumbnails {
     /// Asks for the preview of `name` blurred by `sigma` thumbnail px (made after the one
     /// being made, if any; only the latest request counts).
     pub fn request_preview(&mut self, library: &Library, name: &str, sigma: f32) {
-        if !library.contains(name) {
+        if !library.is_known(name) {
             return;
         }
         let key = (name.to_owned(), (sigma.max(0.0) * 10.0).round() as u32);
@@ -534,11 +579,8 @@ impl Thumbnails {
     }
 
     fn send_preview(&mut self, library: &Library, key: PreviewKey) {
-        let job = Job::Preview {
-            source: library.dir().join(&key.0),
-            cache: library.thumb_path(&key.0),
-            key: key.clone(),
-        };
+        let Some(source) = library.path_of(&key.0) else { return };
+        let job = Job::Preview { source, cache: library.thumb_path(&key.0), key: key.clone() };
         if self.send(job) {
             self.preview_pending = Some(key);
         }
@@ -556,7 +598,7 @@ impl Thumbnails {
             match done {
                 Done::Thumb(name, pixels) => {
                     self.pending.remove(&name);
-                    if !library.contains(&name) {
+                    if !library.contains(&name) && !(self.landscapes && super::landscapes::contains(&name)) {
                         continue;
                     }
                     let Some(gpu) = &self.gpu else { continue };

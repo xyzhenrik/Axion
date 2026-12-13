@@ -57,6 +57,8 @@ struct Job {
 struct Baked {
     key: Key,
     frames: Option<Vec<Frame>>,
+    /// The first frame's average brightness where the page's text lies (0 to 1).
+    luma: f32,
 }
 
 /// An uploaded frame.
@@ -72,6 +74,8 @@ pub struct Wallpaper {
     device: wgpu::Device,
     queue: wgpu::Queue,
     shown: Option<(Key, Vec<Shown>)>,
+    /// The average brightness of the picture shown (0 to 1), for the legibility scrim.
+    luma: f32,
     /// The frame showing and how long it has shown (animated pictures).
     frame: usize,
     elapsed: Duration,
@@ -102,7 +106,9 @@ impl Wallpaper {
         crate::downloads::spawn("start-wallpaper", move || {
             for job in job_rx {
                 let frames = bake(&job);
-                if done_tx.send(Baked { key: job.key, frames }).is_err() {
+                let luma =
+                    frames.as_ref().and_then(|f| f.first()).map_or(0.0, |f| text_area_luma(f.0, f.1, &f.2));
+                if done_tx.send(Baked { key: job.key, frames, luma }).is_err() {
                     return;
                 }
             }
@@ -113,6 +119,7 @@ impl Wallpaper {
             device,
             queue,
             shown: None,
+            luma: 0.0,
             frame: 0,
             elapsed: Duration::ZERO,
             playing: false,
@@ -208,6 +215,7 @@ impl Wallpaper {
                     }
                     self.frame = self.frame.min(uploaded.len() - 1);
                     self.failed = None;
+                    self.luma = baked.luma;
                     self.shown = Some((baked.key, uploaded));
                     changed = true;
                 }
@@ -256,6 +264,11 @@ impl Wallpaper {
             }
         }
         self.frame != before
+    }
+
+    /// How bright the picture shown is where the clock, search field and tiles lie (0 to 1).
+    pub fn luma(&self) -> f32 {
+        self.luma
     }
 
     /// The picture and its size, once baked.
@@ -372,6 +385,43 @@ fn bake(job: &Job) -> Option<Vec<Frame>> {
     Some(vec![(image.width(), image.height(), image.into_raw(), 0)])
 }
 
+/// The mean brightness (Rec. 709 weights on the sRGB values, 0 to 1) of the rows where the
+/// start page's content lies: from a tenth to seven tenths of the height.
+fn text_area_luma(width: u32, height: u32, rgba: &[u8]) -> f32 {
+    let (w, h) = (width as usize, height as usize);
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return 0.0;
+    }
+    let (from, to) = (h / 10, (h * 7 / 10).max(h / 10 + 1));
+    let (mut sum, mut n) = (0.0f64, 0u64);
+    for y in (from..to.min(h)).step_by(4) {
+        for x in (0..w).step_by(4) {
+            let i = (y * w + x) * 4;
+            sum += 0.2126 * f64::from(rgba[i])
+                + 0.7152 * f64::from(rgba[i + 1])
+                + 0.0722 * f64::from(rgba[i + 2]);
+            n += 1;
+        }
+    }
+    if n == 0 { 0.0 } else { (sum / n as f64 / 255.0) as f32 }
+}
+
+/// The black scrim over a wallpaper (0 to 1): the Dim setting, more for a bright picture (so the
+/// light text stays legible), and more in a private window. The layers combine like
+/// transparent sheets, never past `MAX_SCRIM`.
+pub fn scrim(home: &axion_config::Home, luma: f32, private: bool) -> f32 {
+    const MAX_SCRIM: f32 = 0.92;
+    let extra = if home.background_adaptive_dim {
+        let target = home.background_target_luma.clamp(0.0, 0.95);
+        ((luma - target).max(0.0) / (1.0 - target)).min(1.0) * home.background_adaptive_max.clamp(0.0, 0.9)
+    } else {
+        0.0
+    };
+    let private_dim = if private { home.private_background_dim.clamp(0.0, 0.9) } else { 0.0 };
+    let clear = (1.0 - home.background_dim.clamp(0.0, 0.9)) * (1.0 - extra) * (1.0 - private_dim);
+    (1.0 - clear).min(MAX_SCRIM)
+}
+
 /// An animated picture's frames show at least this long.
 const MIN_DELAY: Duration = Duration::from_millis(20);
 
@@ -407,6 +457,34 @@ mod tests {
         assert_eq!(edge_for(1600.0), 2048);
         assert_eq!(edge_for(2560.0), 2560);
         assert_eq!(edge_for(7680.0), 3072);
+    }
+
+    #[test]
+    fn bright_pictures_get_a_stronger_scrim_and_private_windows_more() {
+        let home = axion_config::Home::default();
+        let dark = scrim(&home, 0.1, false);
+        let bright = scrim(&home, 0.8, false);
+        assert!((dark - home.background_dim).abs() < 1e-6, "a dark picture only gets the Dim setting");
+        assert!(bright > dark + 0.1);
+        assert!(scrim(&home, 0.8, true) > bright);
+        assert!(scrim(&home, 1.0, true) <= 0.92);
+        let mut off = home.clone();
+        off.background_adaptive_dim = false;
+        assert!((scrim(&off, 0.9, false) - off.background_dim).abs() < 1e-6);
+    }
+
+    #[test]
+    fn luma_reads_the_text_rows() {
+        // 10x10 picture: white in the rows the text lies in, black elsewhere.
+        let mut rgba = vec![0u8; 10 * 10 * 4];
+        for y in 1..7 {
+            for x in 0..10 {
+                let i = (y * 10 + x) * 4;
+                rgba[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+            }
+        }
+        assert!(text_area_luma(10, 10, &rgba) > 0.99);
+        assert_eq!(text_area_luma(10, 10, &[0; 4]), 0.0);
     }
 
     #[test]
