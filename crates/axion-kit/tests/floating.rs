@@ -303,7 +303,8 @@ fn popovers_open_under_their_anchor_and_are_not_draggable() {
     let p = run.ui.theme().theme.controls.popover.clone();
     assert_eq!(pop.w, 260.0 + 2.0 * p.padding);
     assert_eq!(pop.y, anchor.bottom() + p.arrow_gap + p.arrow_height, "under the anchor, room for the arrow");
-    assert_eq!(pop.x, run.ui.theme().layout.margin, "centred, kept inside the window");
+    let margin = run.ui.theme().layout.margin;
+    assert!(pop.x >= 0.5 * margin && pop.x <= margin, "kept inside the window: {pop:?}");
     let glass = run.floating_glass();
     assert_eq!(glass.len(), 1);
     let r = glass[0].0;
@@ -372,17 +373,29 @@ fn the_arrow_stays_on_the_edge_when_the_panel_is_pushed_inside() {
     let margin = run.ui.theme().layout.margin;
     let anchor = run.rect("bar/anchor");
     let pop = run.rect("pop");
-    assert!(near(pop.right(), VIEW[0] - margin), "kept inside: {pop:?}");
-    let (arrow, _) = run.glass_arrow().expect("an arrow");
+    // The panel stays inside the window; it comes closer to the edge than the margin only as far
+    // as the arrow needs to sit on the straight part of the edge (the tip stays on the anchor).
+    assert!(pop.right() <= VIEW[0] && pop.right() >= VIEW[0] - margin, "kept inside: {pop:?}");
+    let (arrow, glass) = run.glass_arrow().expect("an arrow");
     assert!(near(arrow.x, anchor.center()[0]), "still points at the anchor");
-    // At the far left the corner wins: the tip is clamped to the straight edge.
+    let smoothing = run.ui.theme().theme.glass.optics.corner_smoothing;
+    let extent = axion_glass::continuous_corner(p.radius, smoothing, 0.5 * glass.h.min(glass.w)).0;
+    let b = arrow.bounds(glass);
+    assert!(b.right() + arrow.base_radius <= glass.right() - extent + 0.01, "{b:?} clear of the corner");
+    // At the far left the same holds, mirrored.
     let mut run = Run::new(&Config::default());
     run.open_popover();
     let anchor = run.rect("bar/anchor");
     let (arrow, glass_left) = run.glass_arrow().expect("an arrow");
-    let inset = p.radius + p.arrow_base_radius + 0.5 * p.arrow_width;
-    assert!(anchor.center()[0] < glass_left.x + inset, "the test's anchor lies past the corner");
-    assert!(near(arrow.x, glass_left.x + inset), "clamped: {} vs {}", arrow.x, glass_left.x + inset);
+    let b = arrow.bounds(glass_left);
+    assert!(b.x - arrow.base_radius >= glass_left.x + extent - 0.01, "{b:?} clear of the corner");
+    assert!(
+        near(arrow.x, anchor.center()[0]) || glass_left.x <= 0.5 * run.ui.theme().layout.margin + 0.01,
+        "tip {} on the anchor {} unless the window edge stops the panel {glass_left:?} {:?}",
+        arrow.x,
+        anchor.center()[0],
+        run.rect("pop"),
+    );
 }
 
 #[test]

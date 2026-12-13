@@ -1587,8 +1587,9 @@ tokens! {
         dot_wide: f32 = 18.0,
         dot_gap: f32 = 6.0,
         dot_hit: f32 = 18.0,
-        /// The gear button's distance from the page's top right corner.
-        gear_margin: f32 = 16.0,
+        /// The gear button's distance from the page's top right corner (far enough in for its
+        /// popover's arrow to point at its centre on the straight part of the panel's edge).
+        gear_margin: f32 = 22.0,
         /// The Shields pill: distance from the bottom, height, side padding, gap between the
         /// stats and between a number and its label. It hides when the content above comes
         /// closer than `stats_clearance`.

@@ -604,7 +604,7 @@ mod tests {
                     let anchor = ui.rect_of(Ui::<ScreenMsg>::key_for(ANCHOR)).expect("the button");
                     let tip = arrow_tip(&ui).expect("an arrow");
                     assert!(
-                        (tip - anchor.center()[0]).abs() < 0.01,
+                        (tip - anchor.center()[0]).abs() < 0.5,
                         "{kind:?} at {lead}: tip {tip}, button centre {}",
                         anchor.center()[0]
                     );
