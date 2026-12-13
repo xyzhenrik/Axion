@@ -645,6 +645,7 @@ dependencies = [
  "anyhow",
  "arboard",
  "axion-accounts",
+ "axion-anim",
  "axion-compositor",
  "axion-config",
  "axion-engine",

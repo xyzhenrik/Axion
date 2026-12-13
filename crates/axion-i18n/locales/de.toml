@@ -2228,3 +2228,16 @@
 "Bookmarks you add appear here." = "Hinzugefügte Lesezeichen erscheinen hier."
 "No Extensions" = "Keine Erweiterungen"
 "Extensions you install appear here." = "Installierte Erweiterungen erscheinen hier."
+
+# crates/axion-app/src/settings/keyboard.rs
+"Pinch speed" = "Zoomtempo"
+"Pinch to zoom" = "Mit Fingern zoomen"
+"Pinching and three-finger swipes need a Wayland desktop that passes them on to apps. Two-finger swipes work wherever the touchpad scrolls sideways." = "Zusammenziehen und Wischen mit drei Fingern brauchen einen Wayland-Desktop, der sie an Apps weitergibt. Wischen mit zwei Fingern geht überall, wo das Touchpad seitlich scrollt."
+"Swipe distance" = "Wischstrecke"
+"Swipe speed" = "Wischtempo"
+"Swipe to go back and forward" = "Wischen für Zurück und Vor"
+"Swipe with" = "Wischen mit"
+"Three Fingers" = "Drei Fingern"
+"Trackpad" = "Trackpad"
+"Two Fingers" = "Zwei Fingern"
+"Zoom with Ctrl and the scroll wheel" = "Zoomen mit Strg und Mausrad"

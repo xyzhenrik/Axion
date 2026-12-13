@@ -92,6 +92,7 @@ mod dialogs;
 mod ext_popup;
 mod file_drag;
 mod frame;
+mod gestures;
 mod handoff;
 mod import;
 mod internal_pages;
@@ -435,6 +436,8 @@ pub struct Browser {
     /// Starts drags of a tab's link into other apps (see `platform::dragout`); `None` before it
     /// was connected or where the display server does not allow it.
     drag_out: Option<DragOut>,
+    /// Touchpad gestures: swipes through history, pinch zoom (see `gestures.rs`).
+    touch: gestures::Touch,
     /// How often connecting `drag_out` was tried, and when last.
     drag_out_tries: u8,
     drag_out_tried_at: Option<Instant>,
@@ -1227,6 +1230,7 @@ impl Browser {
             search_sent: search::SearchSent::default(),
             file_drop: FileDrop::default(),
             drag_out: None,
+            touch: gestures::Touch::new(),
             drag_out_tries: 0,
             drag_out_tried_at: None,
             pointer_probe: None,
@@ -2525,6 +2529,10 @@ impl Browser {
     }
 
     fn page_message(&mut self, view: ViewId, message: &str) {
+        if let Some(free) = crate::gestures::parse_verdict(message) {
+            self.touch_verdict(view, free);
+            return;
+        }
         if self.handoff_scroll(view, message) {
             return;
         }
@@ -4397,6 +4405,7 @@ impl Browser {
         self.poll_handoff();
         self.poll_default_browser();
         self.pump_window_sync();
+        self.touch_pump();
         self.pump_engine();
         self.poll_capture();
         let page_frames = self.engine.counters().page_frames;
@@ -4691,6 +4700,12 @@ impl Browser {
                         || message.starts_with(axion_translate::local::MARKER) =>
                 {
                     tracing::trace!(?view, "engine: translation message");
+                }
+                // Every sideways wheel event of a page reports one.
+                EngineEvent::PageMessage { view, message }
+                    if message.starts_with(crate::gestures::MARKER) =>
+                {
+                    tracing::trace!(?view, "engine: swipe verdict");
                 }
                 event => tracing::debug!(?event, "engine"),
             }
@@ -6463,6 +6478,7 @@ impl Browser {
                 self.mouse_button(state, button)
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
+                let raw_delta = delta;
                 self.tooltip.cancel(&mut self.ui);
                 let kit_delta = match delta {
                     MouseScrollDelta::LineDelta(x, y) => Vec2::new(x, y) * LINE_SCROLL,
@@ -6510,11 +6526,18 @@ impl Browser {
                     && !self.ui.covers(p)
                     && self.page_rect().contains(p)
                 {
+                    let touchpad = matches!(raw_delta, MouseScrollDelta::PixelDelta(_));
+                    if self.touch_wheel(delta, touchpad, phase) {
+                        // A swipe through history or a zoom has it.
+                        return Ok(true);
+                    }
                     let pos = p - self.page_rect().origin;
                     let modifiers = input::engine_modifiers(self.modifiers);
                     self.engine.send_input(view, &InputEvent::Wheel { pos, delta, modifiers });
                 }
             }
+            // macOS and iOS only (winit 0.30); the Wayland pinch comes from `platform::gestures`.
+            WindowEvent::PinchGesture { delta, phase, .. } => self.touch_pinch_delta(delta, phase),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 if self.keyboard(&event) {
                     return Ok(false);
@@ -8360,6 +8383,8 @@ impl Browser {
                 }
                 "unlock-alert" => self.show_unlock_alert(),
                 welcome if welcome.starts_with("welcome") && self.onboarding_capture_step(welcome) => {}
+                // Capture aids for touchpad gestures ("swipe:back:0.6", "swipe-end", "pinch:1.5").
+                gesture if self.touch_aid(gesture) => {}
                 other => tracing::warn!("--open={other} is not a known view"),
             }
         }
@@ -8403,6 +8428,7 @@ impl Browser {
         self.update_playlist_buttons();
         self.update_reading();
         self.update_zoom_indicator();
+        self.touch_tick(dt);
         if self.playlist_open() {
             self.update_playlist_page();
         } else if self.playlist.playback.is_some() {
@@ -8487,6 +8513,7 @@ impl Browser {
 
         let theme = self.ui.theme();
         let mut layers = Vec::new();
+        let page_layers_from = layers.len();
         // The page ends where its rectangle ends (below the bar, beside a docked sidebar), with
         // rounded corners; square in page fullscreen (video).
         if let (Some(view), Some(frame)) = (&page_view, &frame) {
@@ -8527,6 +8554,8 @@ impl Browser {
             page.uv = Rect { origin: Vec2::ZERO, size: shown * texel };
             page.radius = radius;
             layers.push(Layer::Image(page));
+            // A swipe through history slides the page (and shows the ground and an arrow behind).
+            self.touch_slide(&mut layers, page_layers_from, page_px, radius, s);
         }
         // The start page's ground and wallpaper lie under its kit widgets (their glass refracts
         // them): the ground fills the page card, the picture covers it, then the dim.
@@ -9315,13 +9344,19 @@ fn letterbox(tex: Vec2, aspect: f32) -> Rect {
 /// over "Add to Chrome" on the store's own pages.
 fn page_script(config: &Config, installed_extensions: &[String]) -> String {
     let bridge = axion_media::bridge_script(&bridge_secret(), &media_replace(config));
+    // The page's say on sideways swipes: only worth watching while swipes may navigate.
+    let swipe = if config.input.swipe_navigation {
+        crate::gestures::page_script(config.input.swipe_verdict_timeout_ms / 2)
+    } else {
+        String::new()
+    };
     let store = if config.extensions.enabled && config.extensions.web_store {
         axion_extensions::page_script(installed_extensions, tr("Add to Axion"), tr("Remove from Axion"))
     } else {
         String::new()
     };
     format!(
-        "{bridge}\n{}\n{}\n{}\n{}\n{store}\n{}",
+        "{bridge}\n{}\n{}\n{}\n{}\n{store}\n{}\n{swipe}",
         axion_vault::autofill::page_script(config.passwords.submit_settle_ms),
         crate::web_select::page_script(&bridge_secret(), config.ui.select_max_options),
         axion_reader::page_script(&config.reader),

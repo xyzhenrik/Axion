@@ -286,6 +286,12 @@ tokens! {
         tab_select_scale_from: f32 = 0.96,
         /// How far (pt) the strip's contents slide while it opens.
         tab_bar_slide: f32 = 6.0,
+        /// A swipe that was let go short of its threshold: the page springing back.
+        swipe_cancel: SpringToken = SpringToken::new(0.34, 0.12),
+        /// A swipe that goes through: the page sliding out of the window.
+        swipe_commit: SpringToken = SpringToken::new(0.26, 0.0),
+        /// The swipe's arrow growing and fading in, and turning when the swipe will go through.
+        swipe_indicator: SpringToken = SpringToken::new(0.22, 0.0),
         /// Duration factor of springs under Reduce Motion.
         reduce_duration_scale: f32 = 0.6,
         /// Morphs become cross-fades of this length under Reduce Motion.

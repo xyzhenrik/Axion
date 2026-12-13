@@ -3,6 +3,7 @@
 pub mod activation;
 pub mod clipboard;
 pub mod dragout;
+pub mod gestures;
 pub mod pointer;
 pub mod screens;
 pub mod stall;

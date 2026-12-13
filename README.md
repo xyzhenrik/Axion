@@ -328,8 +328,23 @@ Pages keep `Ctrl+W` and `Ctrl+T`. All of these can be remapped in Settings or `k
 
 While a video plays fullscreen with Axion's controls: `Space`/`K` play/pause, `Left`/`J` and
 `Right`/`L` seek, `Up`/`Down` volume, `M` mute, `F` or `Esc` leave fullscreen, `C` captions,
-`Shift+,` / `Shift+.` slower / faster. On a touchpad, two-finger swipes go back and forward and
-pinching opens the tab overview.
+`Shift+,` / `Shift+.` slower / faster.
+
+### Touchpad gestures
+
+| Gesture | What it does | Where it works |
+|---|---|---|
+| Two-finger swipe sideways | Back / forward; the page slides with your fingers, an arrow shows the target, let go past 30 % of the width or with a flick to go, else it springs back | Wherever the touchpad scrolls sideways (X11 and Wayland); only when the page does not scroll sideways itself there (`overscroll-behavior-x` is respected) |
+| Three-finger swipe sideways | The same, with `input.swipe_fingers = 3` | Wayland, if the compositor hands three-finger swipes to apps (GNOME and KDE keep them by default) |
+| Pinch | Zooms the page live; the zoom is remembered for the site on release, like `Ctrl++` | Wayland (pointer-gestures protocol); not on X11, where the toolkit gets no pinch events |
+| `Ctrl` + scroll wheel | Zooms in steps | Everywhere |
+
+Start page, settings and other native views are not zoomed by a pinch. What each gesture does is
+the `[input.gestures]` table (`swipe_right = "back"`, `swipe_left = "forward"`, `swipe_up`,
+`swipe_down`, `pinch = "zoom"`; the other actions are `none`, `tab_overview`, `previous_tab`,
+`next_tab`). Thresholds, speeds and springs are `[input]` and `[motion]` settings; Settings ›
+Keyboard › Trackpad has the common ones. The swipe follows the system's scroll direction: with
+"natural scrolling" off the page moves against the fingers.
 
 ## Architecture
 
