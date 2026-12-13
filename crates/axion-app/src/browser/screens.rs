@@ -653,25 +653,40 @@ impl Browser {
             || self.onboarding.is_open()
     }
 
-    /// Input method events go to a focused kit text input.
+    /// Input method events go to a focused kit text input, else to the focused field of the page.
     pub(super) fn kit_ime(&mut self, event: &winit::event::Ime) {
         if self.kit.ime_area().is_some() {
             self.kit.ime(event);
+        } else {
+            self.page_ime_event(event);
         }
     }
 
-    /// The IME follows the kit's focused text input (only the kit's inputs use it).
+    /// The IME follows the kit's focused text input, else the page's (a text field with the
+    /// focus): on or off, and its candidate window at the caret.
     pub(super) fn kit_sync_ime(&mut self) {
-        let area = self.kit.ime_area();
-        if area.is_some() != self.kit_ime_allowed {
-            self.kit_ime_allowed = area.is_some();
+        let wish = match self.kit.ime_area() {
+            Some(r) => {
+                self.page_ime_cancel();
+                Some((glam::Vec2::new(r.x, r.y), glam::Vec2::new(r.w, r.h)))
+            }
+            None => self.page_ime_wish(),
+        };
+        if wish.is_some() != self.kit_ime_allowed {
+            self.kit_ime_allowed = wish.is_some();
             self.window.set_ime_allowed(self.kit_ime_allowed);
         }
-        if let Some(r) = area {
+        if let Some((pos, size)) = wish
+            && self.ime_area != wish
+        {
+            self.ime_area = wish;
+            tracing::debug!(?pos, ?size, "IME candidate area");
             self.window.set_ime_cursor_area(
-                winit::dpi::LogicalPosition::new(f64::from(r.x), f64::from(r.y)),
-                winit::dpi::LogicalSize::new(f64::from(r.w), f64::from(r.h)),
+                winit::dpi::LogicalPosition::new(f64::from(pos.x), f64::from(pos.y)),
+                winit::dpi::LogicalSize::new(f64::from(size.x), f64::from(size.y)),
             );
+        } else if wish.is_none() {
+            self.ime_area = None;
         }
     }
 

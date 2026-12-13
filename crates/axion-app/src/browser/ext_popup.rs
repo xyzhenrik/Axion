@@ -343,7 +343,7 @@ impl Browser {
     }
 
     /// The page area of the card, while it shows one.
-    fn ext_popup_page(&self) -> Option<Rect> {
+    pub(super) fn ext_popup_page(&self) -> Option<Rect> {
         self.ext_popup.as_ref().filter(|p| p.size.is_some())?;
         Some(self.ext_popup_card.page_frame(&self.ui))
     }

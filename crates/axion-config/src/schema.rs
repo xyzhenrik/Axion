@@ -1705,6 +1705,11 @@ impl Default for Gestures {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Input {
+    /// Input methods (CJK, dead keys and compose sequences, emoji pickers, on-screen keyboards)
+    /// work in the text fields of pages: Axion hands the composition to Chromium and tells the
+    /// desktop where the caret is. Off: only finished key presses reach the page (the previous
+    /// behaviour; a way out if an input method misbehaves).
+    pub page_ime: bool,
     /// Swiping sideways moves through history, with the page sliding along.
     pub swipe_navigation: bool,
     /// How many fingers swipe through history: 2 (a horizontal scroll that the page does not
@@ -1746,6 +1751,7 @@ pub struct Input {
 impl Default for Input {
     fn default() -> Self {
         Self {
+            page_ime: true,
             swipe_navigation: true,
             swipe_fingers: 2,
             swipe_threshold: 0.30,

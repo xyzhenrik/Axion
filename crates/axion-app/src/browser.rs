@@ -102,6 +102,7 @@ mod network_requests;
 mod onboarding;
 mod page_context;
 mod page_fullscreen;
+mod page_ime;
 mod permissions;
 mod playlist;
 mod reading;
@@ -330,6 +331,10 @@ pub struct Browser {
     kit_window_active: Option<bool>,
     /// Whether the window lets the IME in (a kit text input has the focus).
     kit_ime_allowed: bool,
+    /// The area last given to the input method (logical px), to tell it only what changed.
+    ime_area: Option<(Vec2, Vec2)>,
+    /// Which page fields take input-method text, and where their carets are.
+    page_ime: crate::page_ime::PageIme,
     /// The toolbar's state that is not layout: the address being edited, the indicators.
     toolbar_ui: screens::ToolbarUi,
     /// The address text as of the last kit frame (what was typed, for inline completion).
@@ -1181,6 +1186,8 @@ impl Browser {
             kit_view: None,
             kit_window_active: None,
             kit_ime_allowed: false,
+            ime_area: None,
+            page_ime: Default::default(),
             toolbar_ui: screens::ToolbarUi { extensions: config.extensions.enabled, ..Default::default() },
             address_typed: String::new(),
             kit_address_seen_focus: false,
@@ -4932,6 +4939,9 @@ impl Browser {
                         tab.progress = progress;
                     }
                 }
+                event @ (EngineEvent::TextInputChanged { .. } | EngineEvent::ImeBoundsChanged { .. }) => {
+                    self.page_ime_engine_event(&event);
+                }
                 EngineEvent::CursorChanged { view, cursor } => {
                     if Some(view) == self.active_view() {
                         self.page_cursor = cursor;
@@ -6675,6 +6685,7 @@ impl Browser {
             WindowEvent::Focused(focused) => {
                 self.frame_focus(focused);
                 if !focused {
+                    self.page_ime_cancel();
                     // The button-up may go to another window: nothing stays held.
                     self.release_pointer_holds();
                 }
@@ -7632,6 +7643,7 @@ impl Browser {
                 // Capture aids: the extensions popover, and the details of the first extension.
                 "extensions-popover" => self.toggle_extensions_popover(),
                 // Test aids: the first extension's popup, a real pointer click or typing in it.
+                aid if aid.starts_with("ime:") => self.page_ime_aid(aid),
                 aid if aid.starts_with("extension-popup") || aid.starts_with("ext-") => {
                     self.ext_popup_aid(aid);
                 }

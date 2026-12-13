@@ -1,9 +1,14 @@
 //! Engine-neutral input → CEF browser-host events.
 
-use cef::sys::{cef_event_flags_t, cef_key_event_type_t, cef_mouse_button_type_t};
+use cef::sys::{
+    cef_composition_underline_style_t, cef_event_flags_t, cef_key_event_type_t, cef_mouse_button_type_t,
+};
 use cef::*;
 
 use crate::{InputEvent, Modifiers, MouseButton};
+
+/// "No range": Chromium replaces nothing and puts the text at the caret.
+const INVALID_RANGE: Range = Range { from: u32::MAX, to: u32::MAX };
 
 /// Tracks held mouse buttons, which CEF expects as flags on every mouse event (for drags).
 #[derive(Default)]
@@ -76,6 +81,37 @@ impl InputState {
                     }));
                 }
             }
+            InputEvent::ImePreedit { text, cursor } => {
+                if text.is_empty() {
+                    host.ime_cancel_composition();
+                    return;
+                }
+                let composition = crate::ime::composition(text, *cursor);
+                let underlines: Vec<CompositionUnderline> = composition
+                    .spans
+                    .iter()
+                    .map(|span| CompositionUnderline {
+                        range: Range { from: span.from, to: span.to },
+                        // Transparent colours: Chromium underlines in the text's own colour.
+                        color: 0,
+                        background_color: 0,
+                        thick: i32::from(span.thick),
+                        style: cef_composition_underline_style_t::CEF_CUS_SOLID.into(),
+                        ..Default::default()
+                    })
+                    .collect();
+                let selection = Range { from: composition.selection.0, to: composition.selection.1 };
+                host.ime_set_composition(
+                    Some(&composition.text.as_str().into()),
+                    Some(&underlines),
+                    Some(&INVALID_RANGE),
+                    Some(&selection),
+                );
+            }
+            InputEvent::ImeCommit { text } => {
+                host.ime_commit_text(Some(&text.as_str().into()), Some(&INVALID_RANGE), 0);
+            }
+            InputEvent::ImeCancel => host.ime_cancel_composition(),
         }
     }
 

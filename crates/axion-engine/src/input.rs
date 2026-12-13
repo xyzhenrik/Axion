@@ -55,6 +55,18 @@ pub enum InputEvent {
         native_code: i32,
         modifiers: Modifiers,
     },
+    /// An input method's preedit (the text being composed). `cursor` is the cursor or selection
+    /// in bytes of `text` (`None`: no cursor); empty text ends the composition.
+    ImePreedit {
+        text: String,
+        cursor: Option<(usize, usize)>,
+    },
+    /// An input method committed `text` (finishing a composition, or typed directly: an emoji).
+    ImeCommit {
+        text: String,
+    },
+    /// The input method went away or lost the focus: drop the composition.
+    ImeCancel,
 }
 
 /// Mouse cursor shapes a page can ask for.

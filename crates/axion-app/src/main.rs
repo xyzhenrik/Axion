@@ -72,6 +72,7 @@ mod network;
 mod now_playing;
 mod onboarding;
 mod page_color;
+mod page_ime;
 mod page_menu;
 mod palette;
 mod passwords;
