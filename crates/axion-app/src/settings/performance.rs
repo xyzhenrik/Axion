@@ -8,7 +8,7 @@ use axion_kit::Ui;
 
 use super::Msg;
 use super::advanced::PERFORMANCE;
-use super::schema::{Ctx, PaneId, Section, bind, custom, popup, section};
+use super::schema::{Ctx, PaneId, Section, bind, custom, popup, section, switch};
 
 /// The sections of the Performance page.
 pub fn sections() -> Vec<Section> {
@@ -30,6 +30,8 @@ pub fn sections() -> Vec<Section> {
                 custom("memory-saver-link", tr_mark("Memory Saver"), memory_saver)
                     .rows()
                     .words("memory freeze unload ram"),
+                switch(tr_mark("Open windows in the same process (faster)"), bind!(window.in_process))
+                    .words("window process fenster prozess speed schnell"),
             ],
         )
         .page(PERFORMANCE),

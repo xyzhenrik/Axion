@@ -4,6 +4,24 @@
 
 ### Added
 
+- All windows of an account now run in one Axion process (`window.in_process`, on by default):
+  "Open Tab in New Window" shows the new window in about 75 ms on Wayland (it was about 600 ms)
+  with the tab's page as it was: no reload, a playing video keeps playing, forms, scroll position
+  and page state stay. The page grows from where it was into the new window while the bars fade
+  in. New Window, New Private Window and links from other apps that ask for a window open in the
+  same process too; a launch for an account that is already open goes to the window used last
+  and raises it. Each window saves its own size and place (`window.toml`, `window-2.toml`, ...).
+  A page's open dialog (alert, confirm, "Leave site?", a login), file chooser or permission
+  question moves with its tab. Search Everything and the address field's Open Tabs list the tabs
+  of every window ("In Another Window"); choosing one brings its window to the front. Settings
+  edited in two windows at once are merged key by key, so neither undoes the other. Windows on
+  monitors with different refresh rates each keep their own frame rate, for the window and its
+  pages. Settings › Advanced › Performance › "Open windows in the same process (faster)" turns
+  it off (a process per window, as before) for one release; the old path goes away after that.
+  Known limits: a crash of the process closes all of its windows; the session still saves only
+  the first window's tabs and the memory budget still covers only the first window (both
+  follow in the next release).
+
 - Safe Browsing: a warning page before sites on a list of known phishing, malware or
   unwanted-software hosts ("Deceptive site ahead", "Malware site ahead", "Unwanted software ahead"),
   with Back to safety, Details, a confirmed "Visit this site anyway" (this run, or for good with

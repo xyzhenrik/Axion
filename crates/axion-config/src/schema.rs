@@ -2079,8 +2079,9 @@ pub struct WindowBehavior {
     pub light_glyph: Color,
     /// New windows (Open Tab in New Window, New Window, a launch that asks for a window) open
     /// in this process instead of starting a process of their own: the tab moves with its page
-    /// (no reload, video and form state kept) and the window shows within a frame or two. Off
-    /// while it is new; takes effect for windows opened after the change.
+    /// (no reload, video and form state kept) and the window shows within a frame or two. On
+    /// by default; off is the old way (a process per window, the tab reloads there), kept as a
+    /// fallback for one release. Takes effect for windows opened after the change.
     pub in_process: bool,
 }
 
@@ -2127,7 +2128,7 @@ impl Default for WindowBehavior {
             light_minimize_glyph: Color::rgb(0x7F5E17),
             light_zoom_glyph: Color::rgb(0x146420),
             light_glyph: Color::rgb(0xFFFFFF),
-            in_process: false,
+            in_process: true,
         }
     }
 }
