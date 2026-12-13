@@ -57,6 +57,29 @@ pub(super) fn load_site_permissions(store: Option<&axion_store::Store>) -> SiteP
 }
 
 impl PermissionsUi {
+    /// `view` moves to another window (`to`): what this window keeps for its waiting requests
+    /// (screen picks, clipboard reads) goes along; the requests themselves are the process's
+    /// (`model`), so the prompt shows in `to` once the tab is shown there.
+    pub(super) fn move_view(&mut self, view: ViewId, to: &mut Self) {
+        let waiting: Vec<PermissionId> =
+            self.model.borrow().waiting_of(view).into_iter().map(|r| r.id).collect();
+        for id in waiting {
+            if let Some(pick) = self.picks.remove(&id) {
+                to.picks.insert(id, pick);
+            }
+        }
+        let reads: Vec<PermissionId> =
+            self.clipboard_reads.iter().filter(|(_, (v, _))| *v == view).map(|(id, _)| *id).collect();
+        for id in reads {
+            if let Some(read) = self.clipboard_reads.remove(&id) {
+                to.clipboard_reads.insert(id, read);
+            }
+        }
+        // (Ids of the browser's own requests stay unique per window: `to`'s next ones count
+        // on from the highest it holds.)
+        to.next_read = to.next_read.max(self.next_read);
+    }
+
     pub fn build(model: Shared<SitePermissions>) -> Self {
         Self {
             model,

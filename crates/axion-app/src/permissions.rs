@@ -324,6 +324,11 @@ impl SitePermissions {
         self.queue.iter().find(|r| r.view == view)
     }
 
+    /// The waiting requests of `view`, oldest first.
+    pub fn waiting_of(&self, view: ViewId) -> Vec<&Request> {
+        self.queue.iter().filter(|r| r.view == view).collect()
+    }
+
     /// Takes a waiting request out of the queue.
     pub fn take(&mut self, view: ViewId, id: PermissionId) -> Option<Request> {
         let i = self.queue.iter().position(|r| r.view == view && r.id == id)?;

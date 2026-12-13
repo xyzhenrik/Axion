@@ -647,6 +647,33 @@ impl Favicons {
         next(search)
     }
 
+    /// A tab of `page_url` moved to another window (`to`): the site's icons that are only in
+    /// this window's memory (a private tab's are never written to disk) go along, so the tab
+    /// keeps its icon there.
+    pub fn share_site(&self, page_url: &str, to: &mut Favicons) {
+        if is_internal(page_url) {
+            return;
+        }
+        let host = display_host(page_url);
+        if host.is_empty() {
+            return;
+        }
+        for scheme in [Scheme::Light, Scheme::Dark] {
+            let key = (host.clone(), scheme);
+            let cached = self.by_key.borrow().get(&key).filter(|c| !c.on_disk).cloned();
+            let Some(cached) = cached else { continue };
+            if to.by_key.borrow().contains_key(&key) {
+                continue;
+            }
+            to.generation += 1;
+            to.shown.borrow_mut().remove(&key);
+            to.by_key.borrow_mut().insert(key.clone(), cached);
+            to.not_on_disk.borrow_mut().remove(&key);
+            to.touch(&key);
+            to.evict();
+        }
+    }
+
     /// The icon from `url` arrived for `page_url`'s site: shown from now on (in the scheme it
     /// was fetched for), and cached on disk if `persist`.
     pub fn insert(&mut self, page_url: &str, url: &str, width: u32, height: u32, rgba: &[u8], persist: bool) {

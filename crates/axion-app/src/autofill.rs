@@ -228,11 +228,28 @@ impl Default for Autofill {
 }
 
 impl Autofill {
-    /// `view` moves to another window (`to`): its forms go with it (an open fill popup or
-    /// prompt stays with the window that showed it and closes there).
+    /// `view` moves to another window (`to`): its forms go with it, and so do a "Save?" or
+    /// verify prompt waiting for its answer and a submit waiting to be confirmed (they show
+    /// there); an open fill popup closes (it hangs off a field of the page in this window).
     pub fn move_view(&mut self, view: ViewId, to: &mut Self) {
         if let Some(forms) = self.views.remove(&view) {
             to.views.insert(view, forms);
+        }
+        if self.popup.as_ref().is_some_and(|p| p.view == view) {
+            self.popup = None;
+        }
+        let prompt_of_view = |p: &Prompt| match p {
+            Prompt::Save { view: v, .. } | Prompt::Verify { view: v, .. } => *v == view,
+        };
+        if self.prompt.as_ref().is_some_and(prompt_of_view) {
+            let prompt = self.prompt.take();
+            if to.prompt.is_none() {
+                to.prompt = prompt;
+                to.password = std::mem::take(&mut self.password);
+            }
+        }
+        if self.pending.as_ref().is_some_and(|p| p.view == view) && to.pending.is_none() {
+            to.pending = self.pending.take();
         }
     }
 

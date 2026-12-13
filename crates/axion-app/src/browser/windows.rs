@@ -192,6 +192,11 @@ impl Browser {
             self.close_find();
         }
         self.move_view_state(view, target);
+        // A private tab's site icon is in no file: the target gets this window's copy.
+        self.favicons.share_site(&tab.url, &mut target.favicons);
+        // A sheet or prompt this window showed for it closes here (they show in `target`).
+        self.dialogs_sync_sheet();
+        self.sync_permission_prompt();
         self.tabs_changed = true;
         if in_shown {
             // (Counted as before the move: the moved tab was one of the shown ones.)
@@ -225,6 +230,12 @@ impl Browser {
         self.autofill.move_view(view, &mut target.autofill);
         self.reading.move_view(view, &mut target.reading);
         self.dialogs.move_view(view, &mut target.dialogs);
+        self.permissions.move_view(view, &mut target.permissions);
+        // Pages' clipboard reads are answered by view (any window can): the target takes
+        // the ones in flight, so they still arrive when this window closes now.
+        self.page_reads.move_all_to(&mut target.page_reads);
+        // A login prompt of the vault for it closes here (it shows again on the next fill).
+        self.passwords.borrow_mut().hide_prompt(Some(view), true);
         if let Some(run) = self.replays.remove(&view) {
             target.replays.insert(view, run);
         }
@@ -263,6 +274,9 @@ impl Browser {
         // Shows it: unhidden, resized to this window (`WasResized` + the screen info: scale
         // and size of this window's monitor), focused.
         self.on_active_changed(previous);
+        // What its page waits on (a dialog, a permission) shows here now.
+        self.dialogs_sync_sheet();
+        self.sync_permission_prompt();
         self.engine.request_frame(view);
         self.tabs_changed = true;
         tracing::info!(?view, window = self.window_id().0, "a tab moved into this window with its page");

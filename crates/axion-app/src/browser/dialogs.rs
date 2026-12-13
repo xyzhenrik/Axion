@@ -70,13 +70,32 @@ pub(super) struct DialogsUi {
 
 impl DialogsUi {
     /// `view` moves to another window (`to`): the certificate errors clicked through for it
-    /// go with it.
+    /// go with it, and so does every question its page is waiting on: queued dialogs
+    /// (alert, confirm, prompt, "Leave site?", logins, certificates) show in `to` once the tab
+    /// is shown there, open file choosers are answered there, and a sheet this window shows
+    /// for it closes here (`dialogs_sync_sheet`).
     pub(super) fn move_view(&mut self, view: ViewId, to: &mut Self) {
         if let Some(hosts) = self.proceeded.remove(&view) {
             to.proceeded.insert(view, hosts);
         }
         if let Some(guard) = self.flood.remove(&view) {
             to.flood.insert(view, guard);
+        }
+        for (id, pending) in self.queue.take_view(view) {
+            to.queue.push(view, id, pending);
+        }
+        if self.shown.is_some_and(|(v, _)| v == view) {
+            self.shown = None;
+        }
+        let (moving, staying): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.choosers).into_iter().partition(|(v, ..)| *v == view);
+        self.choosers = staying;
+        to.choosers.extend(moving);
+        let asks: Vec<_> = self.auth_asks.keys().filter(|(v, ..)| *v == view).cloned().collect();
+        for key in asks {
+            if let Some(entry) = self.auth_asks.remove(&key) {
+                to.auth_asks.insert(key, entry);
+            }
         }
     }
 
@@ -879,5 +898,26 @@ mod tests {
             auto_answer(JsDialogKind::BeforeUnload { reload: false }),
             DialogAnswer::Js { ok: true, text: String::new() }
         );
+    }
+
+    #[test]
+    fn waiting_dialogs_move_with_their_view() {
+        let https = || {
+            crate::interstitial::HttpsState::new(axion_config::HttpsMode::default(), Duration::from_secs(60))
+        };
+        let mut source = DialogsUi::build(https(), None);
+        let mut target = DialogsUi::build(https(), None);
+        let (moved, stays) = (ViewId(1), ViewId(2));
+        let pending = |kind| Pending::Engine { request: js(kind), offer_suppress: false };
+        source.queue.push(moved, DialogId(7), pending(JsDialogKind::Confirm));
+        source.queue.push(stays, DialogId(8), pending(JsDialogKind::Alert));
+        source.shown = Some((moved, DialogId(7)));
+        source.auth_asks.insert((moved, "a.b".into(), "r".into()), (Instant::now(), 1));
+        source.move_view(moved, &mut target);
+        assert!(target.queue.first_of(moved).is_some_and(|(_, id, _)| *id == DialogId(7)), "the confirm moved");
+        assert!(source.queue.first_of(moved).is_none());
+        assert!(source.queue.first_of(stays).is_some(), "other tabs' dialogs stay");
+        assert_eq!(source.shown, None, "the source's sheet closes");
+        assert!(target.auth_asks.keys().any(|(v, ..)| *v == moved));
     }
 }

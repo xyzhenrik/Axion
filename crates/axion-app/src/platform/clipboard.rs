@@ -54,6 +54,11 @@ impl<T: Send + 'static> ClipboardReader<T> {
         }
     }
 
+    /// Hands every read in flight to `to` (whose `poll` delivers them from now on).
+    pub fn move_all_to(&mut self, to: &mut Self) {
+        to.pending.append(&mut self.pending);
+    }
+
     /// A finished read, in the order they were started.
     pub fn poll(&mut self) -> Option<(T, PasteData)> {
         let first = self.pending.first()?;
