@@ -609,7 +609,7 @@ mod tests {
         write(&bases.profile.join("vault.sqlite"), "vault");
         write(&bases.profile.join("Default/Cookies"), "cookies");
         write(&bases.profile.join("favicons/example.png"), "icon");
-        write(&bases.config.join("config.toml"), "[appearance]\naccent = \"#E2457A\"\n");
+        write(&bases.config.join("config.toml"), "[appearance]\naccent = \"#FF2D55\"\n");
         write(&bases.config.join("keymap.toml"), "");
         write(&bases.config.join("notes.txt"), "not ours");
 
@@ -618,7 +618,7 @@ mod tests {
         let account = &accounts.all()[0];
         assert!(!account.name.is_empty());
         assert_eq!(account.created, 100);
-        assert_eq!(account.color, Color::rgb(0xE2457A), "the avatar takes the accent chosen so far");
+        assert_eq!(account.color, Color::rgb(0xFF2D55), "the avatar takes the accent chosen so far");
         assert_eq!(accounts.last_used(), Some(account.id.as_str()));
         let paths = accounts.paths(&account.id).unwrap();
         assert_eq!(paths.profile, bases.profile.join("accounts").join(&account.id));
