@@ -1883,6 +1883,12 @@ pub struct Input {
     pub pinch_sensitivity: f32,
     /// Ctrl and the scroll wheel zoom the page.
     pub ctrl_scroll_zoom: bool,
+    /// Ctrl and the wheel (and a pinch) reach the page first, as in Chromium: Axion zooms the
+    /// page only when the page did not use the event (charts and maps zoom themselves).
+    pub ctrl_wheel_page_first: bool,
+    /// How long Axion waits for the page's answer to such a wheel event before it zooms the
+    /// page anyway (pages without Axion's script never answer) (ms).
+    pub ctrl_wheel_verdict_timeout_ms: u32,
     /// Gesture to action table.
     pub gestures: Gestures,
 }
@@ -1906,6 +1912,8 @@ impl Default for Input {
             pinch_zoom: true,
             pinch_sensitivity: 1.0,
             ctrl_scroll_zoom: true,
+            ctrl_wheel_page_first: true,
+            ctrl_wheel_verdict_timeout_ms: 30,
             gestures: Gestures::default(),
         }
     }

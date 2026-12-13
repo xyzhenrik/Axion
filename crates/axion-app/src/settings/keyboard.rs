@@ -93,6 +93,9 @@ fn trackpad() -> Section {
                 .when(|c, _| c.input.pinch_zoom),
             switch(tr_mark("Zoom with Ctrl and the scroll wheel"), bind!(input.ctrl_scroll_zoom))
                 .words("mouse wheel strg mausrad zoom"),
+            switch(tr_mark("Let pages use Ctrl+scroll first"), bind!(input.ctrl_wheel_page_first))
+                .words("chart map ctrl wheel pinch page diagramm karte strg mausrad seite zuerst")
+                .when(|c, _| c.input.ctrl_scroll_zoom || c.input.pinch_zoom),
         ],
     )
     .note(tr_mark(

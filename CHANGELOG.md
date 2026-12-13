@@ -48,6 +48,15 @@
 
 ### Fixed
 
+- Ctrl+scroll (and a touchpad pinch) over a chart, map or editor that zooms itself (TradingView,
+  maps, design tools) zoomed the whole page instead. The page now gets the wheel event first, as in
+  Chromium, and Axion zooms the page only when the page did not use the event, per event: over
+  the chart the chart zooms, over the page margin the page does. A small script reports whether
+  the page consumed each event (`input.ctrl_wheel_verdict_timeout_ms`, 30 ms: pages that never
+  answer, like internal pages and the PDF viewer, zoom as before). Settings › Keyboard › Trackpad
+  has "Let pages use Ctrl+scroll first" (`input.ctrl_wheel_page_first`) to restore the old
+  behaviour. The keyboard zoom shortcuts (Ctrl+plus, Ctrl+minus, Ctrl+0) still zoom the page
+  without asking it first.
 - Saving a PDF "with my changes" (a filled form, annotations) from the PDF viewer crashed the
   browser: the viewer's old save path needs a native window that an off-screen tab lacks. It now
   saves through the desktop's file chooser.

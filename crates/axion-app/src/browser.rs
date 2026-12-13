@@ -2420,6 +2420,10 @@ impl Browser {
     }
 
     fn page_message(&mut self, view: ViewId, message: &str) {
+        if let Some(verdict) = crate::gestures::parse_ctrl_verdict(message) {
+            self.touch_ctrl_verdict(view, verdict);
+            return;
+        }
         if let Some(free) = crate::gestures::parse_verdict(message) {
             self.touch_verdict(view, free);
             return;
@@ -4946,6 +4950,12 @@ impl Browser {
                         || message.starts_with(axion_translate::local::MARKER) =>
                 {
                     tracing::trace!(?view, "engine: translation message");
+                }
+                // Every Ctrl+wheel event of a page reports one.
+                EngineEvent::PageMessage { view, message }
+                    if message.starts_with(crate::gestures::CTRL_MARKER) =>
+                {
+                    tracing::trace!(?view, "engine: ctrl wheel verdict");
                 }
                 // Every sideways wheel event of a page reports one.
                 EngineEvent::PageMessage { view, message }
@@ -9730,8 +9740,15 @@ fn page_script(config: &Config, installed_extensions: &[String]) -> String {
     } else {
         String::new()
     };
+    // The page's say on Ctrl+wheel (and pinch): it zooms itself when it uses the event.
+    let ctrl =
+        if config.input.ctrl_wheel_page_first && (config.input.ctrl_scroll_zoom || config.input.pinch_zoom) {
+            crate::gestures::ctrl_page_script()
+        } else {
+            ""
+        };
     format!(
-        "{bridge}\n{}\n{}\n{}\n{}\n{}\n{store}\n{}\n{swipe}",
+        "{bridge}\n{}\n{}\n{}\n{}\n{}\n{store}\n{}\n{swipe}\n{ctrl}",
         axion_vault::autofill::page_script(config.passwords.submit_settle_ms),
         autofill_script,
         crate::web_select::page_script(&bridge_secret(), config.ui.select_max_options),

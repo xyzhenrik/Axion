@@ -9,11 +9,13 @@
 //!   in) or springs back. A page that scrolls sideways itself keeps the gesture.
 //! - **Pinch zoom.** The fingers' scale becomes the page's zoom level, applied once per frame
 //!   and remembered for the site when the fingers lift, like the zoom shortcuts do.
-//! - **Ctrl and the wheel** zoom in steps, as in other browsers.
+//! - **Ctrl and the wheel** zoom in steps, as in other browsers, but the page gets the event
+//!   first and zooms itself when it used it (`ctrlwheel.js`; charts and maps do).
 //!
 //! Capture aids (`--open=`): `swipe:back:0.6` holds a swipe 60 % of the page's width to the
 //! right, `swipe:forward:0.4` to the left, `swipe-end` lets go, `swipe:back:0.6:release` does
-//! both; `pinch:1.5` zooms like fingers spreading to 1.5 times the distance; `wheel-x:40:20`
+//! both; `pinch:1.5` zooms like fingers spreading to 1.5 times the distance; `wheel-ctrl:X:Y:3` scrolls
+//! three steps with Ctrl at X,Y; `wheel-x:40:20`
 //! feeds 20 frames of touchpad scrolling by 40 px sideways through the wheel path (page script
 //! verdict included).
 
@@ -27,7 +29,9 @@ use glam::Vec2;
 use winit::event::TouchPhase;
 
 use super::{Browser, LINE_SCROLL};
-use crate::gestures::{Context, Ended, Feed, Pinch, Range, Swipe, Way};
+use crate::gestures::{
+    Context, CtrlVerdict, CtrlWheel, Ended, Feed, Pending, Pinch, Range, Swipe, Way, ZoomStep,
+};
 use crate::platform::gestures::{Event, Gestures};
 use crate::zoom::{self, SiteZoom};
 
@@ -67,6 +71,14 @@ pub(super) struct Touch {
     pinch_level: Option<f64>,
     /// What the Ctrl+wheel has not reached a step with yet.
     ctrl_wheel: f32,
+    /// Ctrl+wheel events (and pinch steps) the page has not said whether it used.
+    ctrl: CtrlWheel<ViewId>,
+    /// The pinch level already given to the page, waiting for its answer.
+    pinch_sent: Option<f64>,
+    /// A pinch ended: its level is remembered for the site once the page answered.
+    pinch_remember: Option<ViewId>,
+    /// Capture aid: where the scripted Ctrl+wheel goes (page coordinates).
+    wheel_aid_ctrl: Option<Vec2>,
     /// Capture aid: touchpad scrolling that is fed one event per frame (movement, left, sent).
     wheel_aid: Option<(Vec2, u32, u32)>,
 }
@@ -90,6 +102,10 @@ impl Touch {
             pinch_view: None,
             pinch_level: None,
             ctrl_wheel: 0.0,
+            ctrl: CtrlWheel::default(),
+            pinch_sent: None,
+            pinch_remember: None,
+            wheel_aid_ctrl: None,
             wheel_aid: None,
         }
     }
@@ -371,6 +387,7 @@ impl Browser {
             self.touch.pinch.begin(level);
             self.touch.pinch_view = Some(view);
             self.touch.pinch_level = None;
+            self.touch.pinch_sent = None;
         }
     }
 
@@ -399,16 +416,33 @@ impl Browser {
         }
     }
 
-    /// Applies the pending level (the frame does it once per frame, a lift at once) and, when
-    /// the fingers lift, remembers it for the site.
+    /// Applies the pending level (the frame does it once per frame, a lift at once). Like a wheel
+    /// with Ctrl, a pinch reaches the page first (it may be a map that zooms itself): the level
+    /// is applied when the page did not use it.
     fn pinch_apply(&mut self) {
         let (Some(view), Some(level)) = (self.touch.pinch_view, self.touch.pinch_level.take()) else {
             return;
         };
         let current = self.tabs.active().filter(|t| t.view == view).map(|t| t.zoom);
-        if current.is_some_and(|c| (c - level).abs() > 1e-4) {
+        let Some(current) = current.filter(|c| (c - level).abs() > 1e-4) else { return };
+        if !self.page_answers_ctrl_wheel() {
             self.set_tab_zoom(view, level);
+            return;
         }
+        if self.touch.pinch_sent.is_some_and(|sent| (sent - level).abs() < 1e-4) {
+            return;
+        }
+        self.touch.pinch_sent = Some(level);
+        // Positive zooms in, as the wheel does.
+        let dy = ((level - current) * 100.0) as f32;
+        let dy = if dy.abs() < 1.0 { dy.signum() } else { dy.round() };
+        let now = self.touch.now();
+        self.touch.ctrl.push(now, view, ZoomStep::Level(level), dy);
+        let pos = self.pointer.map_or(self.page_rect().size / 2.0, |p| p - self.page_rect().origin);
+        let mut modifiers = crate::input::engine_modifiers(self.modifiers);
+        modifiers.ctrl = true;
+        self.engine
+            .send_input(view, &axion_engine::InputEvent::Wheel { pos, delta: Vec2::new(0.0, dy), modifiers });
     }
 
     fn pinch_end(&mut self, cancelled: bool) {
@@ -421,6 +455,17 @@ impl Browser {
         if cancelled {
             return;
         }
+        // Remembered by the frame, once the page answered for the last step.
+        self.touch.pinch_remember = Some(view);
+        self.request_redraw();
+    }
+
+    /// Remembers the pinched level for the site (the page said nothing more is coming).
+    fn pinch_remember(&mut self) {
+        if self.touch.ctrl.is_waiting() {
+            return;
+        }
+        let Some(view) = self.touch.pinch_remember.take() else { return };
         if let Some(tab) = self.tabs.active().filter(|t| t.view == view) {
             let (level, url, persist) = (tab.zoom, tab.url.clone(), !tab.private);
             self.site_zoom.set(self.store.as_ref(), &self.config, &url, level, persist);
@@ -429,26 +474,82 @@ impl Browser {
 
     // ---- Ctrl and the wheel ----
 
-    /// Returns whether the wheel zoomed the page.
+    /// Whether the page shown runs `ctrlwheel.js` and so answers whether it used a Ctrl+wheel
+    /// event (not its own pages, the PDF viewer or extension pages), and the setting is on.
+    fn page_answers_ctrl_wheel(&self) -> bool {
+        if !self.config.input.ctrl_wheel_page_first {
+            return false;
+        }
+        self.tabs.active().is_some_and(|t| {
+            let path = t.url.split(['?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+            (path.starts_with("http://") || path.starts_with("https://") || path.starts_with("file://"))
+                && !path.ends_with(".pdf")
+        })
+    }
+
+    /// Returns whether the wheel was used up here (zoomed the page at once). Otherwise the
+    /// caller gives the event to the page, and the zoom follows when the page did not use it.
     fn ctrl_wheel_zoom(&mut self, delta: Vec2) -> bool {
         if !self.config.input.ctrl_scroll_zoom || self.start_shown() || self.overview.is_open() {
             return false;
         }
-        self.touch.ctrl_wheel += delta.y;
-        let steps = (self.touch.ctrl_wheel / LINE_SCROLL).trunc();
-        if steps == 0.0 {
+        let Some(view) = self.active_view() else { return false };
+        if !self.page_answers_ctrl_wheel() {
+            self.ctrl_wheel_apply(view, delta.y);
             return true;
         }
+        if delta.y != 0.0 {
+            let now = self.touch.now();
+            self.touch.ctrl.push(now, view, ZoomStep::Wheel(delta.y), delta.y.round());
+            self.request_redraw();
+        }
+        false
+    }
+
+    /// Zooms the page by a wheel movement: whole steps, the rest waits for the next event.
+    fn ctrl_wheel_apply(&mut self, view: ViewId, dy: f32) {
+        self.touch.ctrl_wheel += dy;
+        let steps = (self.touch.ctrl_wheel / LINE_SCROLL).trunc();
+        if steps == 0.0 {
+            return;
+        }
         self.touch.ctrl_wheel -= steps * LINE_SCROLL;
-        let Some(tab) = self.tabs.active() else { return true };
-        let (view, url, persist) = (tab.view, tab.url.clone(), !tab.private);
+        let Some(tab) = self.tabs.active().filter(|t| t.view == view) else { return };
+        let (url, persist) = (tab.url.clone(), !tab.private);
         let mut level = tab.zoom;
         for _ in 0..steps.abs() as u32 {
             level = SiteZoom::stepped(&self.config, level, if steps > 0.0 { 1 } else { -1 });
         }
         self.site_zoom.set(self.store.as_ref(), &self.config, &url, level, persist);
         self.set_tab_zoom(view, level);
-        true
+    }
+
+    fn ctrl_zoom_apply(&mut self, pending: Pending<ViewId>) {
+        match pending.step {
+            ZoomStep::Wheel(dy) => self.ctrl_wheel_apply(pending.view, dy),
+            ZoomStep::Level(level) => {
+                let differs = self
+                    .tabs
+                    .active()
+                    .filter(|t| t.view == pending.view)
+                    .is_some_and(|t| (t.zoom - level).abs() > 1e-4);
+                if differs {
+                    self.set_tab_zoom(pending.view, level);
+                }
+            }
+        }
+    }
+
+    /// The page's answer for its oldest Ctrl+wheel event: it used it (a chart zoomed), or the
+    /// page zooms.
+    pub(super) fn touch_ctrl_verdict(&mut self, view: ViewId, verdict: CtrlVerdict<'_>) {
+        // The page measures in css px: its zoom scales what was sent (physical px).
+        let zoom = self.tabs.active().filter(|t| t.view == view).map_or(0.0, |t| t.zoom);
+        let dy = verdict.dy * 1.2_f64.powf(zoom) as f32;
+        for pending in self.touch.ctrl.verdict(view, verdict.frame, verdict.seq, verdict.used, dy) {
+            self.ctrl_zoom_apply(pending);
+        }
+        self.pinch_remember();
     }
 
     // ---- every frame ----
@@ -458,6 +559,15 @@ impl Browser {
     pub(super) fn touch_tick(&mut self, dt: f32) {
         self.wheel_aid_tick();
         self.pinch_apply();
+        let timeout = self.config.input.ctrl_wheel_verdict_timeout_ms as f32 / 1000.0;
+        let now = self.touch.now();
+        for pending in self.touch.ctrl.expire(now, timeout) {
+            self.ctrl_zoom_apply(pending);
+        }
+        self.pinch_remember();
+        if self.touch.ctrl.is_waiting() || self.touch.pinch_remember.is_some() {
+            self.request_redraw();
+        }
         let now = self.touch.now();
         if self.touch.swipe_view.is_some_and(|v| Some(v) != self.active_view()) {
             // Another tab came forward: the swipe was for the old one.
@@ -631,6 +741,20 @@ impl Browser {
             return;
         }
         self.touch.wheel_aid = Some((delta, left - 1, sent + 1));
+        if let Some(pos) = self.touch.wheel_aid_ctrl {
+            // Ctrl and the wheel, as with the hand on the key.
+            let was = std::mem::replace(&mut self.modifiers.ctrl, true);
+            let used = self.touch_wheel(delta, false, TouchPhase::Moved);
+            if !used && let Some(view) = self.active_view() {
+                let modifiers = crate::input::engine_modifiers(self.modifiers);
+                self.engine.send_input(view, &axion_engine::InputEvent::Wheel { pos, delta, modifiers });
+            }
+            self.modifiers.ctrl = was;
+            if left == 1 {
+                self.touch.wheel_aid_ctrl = None;
+            }
+            return;
+        }
         let phase = if sent == 0 { TouchPhase::Started } else { TouchPhase::Moved };
         if self.touch_wheel(delta, true, phase) {
             return;
@@ -650,6 +774,16 @@ impl Browser {
         }
         // "wheel-x:DX:STEPS": STEPS frames of touchpad scrolling by DX px sideways; the end is
         // the stream going quiet. Reaches the page like real wheel events.
+        // "wheel-ctrl:X:Y:STEPS": STEPS frames of Ctrl and the wheel (zooming in) at X,Y in the page.
+        if let Some(spec) = what.strip_prefix("wheel-ctrl:") {
+            let mut parts = spec.split(':');
+            let mut next = |default: f32| parts.next().and_then(|s| s.parse().ok()).unwrap_or(default);
+            let (x, y, steps) = (next(100.0), next(100.0), next(3.0) as u32);
+            self.touch.wheel_aid_ctrl = Some(Vec2::new(x, y));
+            self.touch.wheel_aid = Some((Vec2::new(0.0, LINE_SCROLL), steps, 0));
+            self.request_redraw();
+            return true;
+        }
         if let Some(spec) = what.strip_prefix("wheel-x:") {
             let mut parts = spec.split(':');
             let dx: f32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(30.0);

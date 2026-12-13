@@ -359,6 +359,129 @@ impl Pinch {
     }
 }
 
+// ---- Ctrl and the wheel: the page first ----
+
+/// Console messages starting with this come from `ctrlwheel.js`: whether the page used a wheel
+/// event with Ctrl held (`<frame>:<sequence>:<1 used | 0 free>:<deltaY>`).
+pub const CTRL_MARKER: &str = "\u{1}axion:ctrlwheel:";
+
+const CTRL_SCRIPT: &str = include_str!("ctrlwheel.js");
+
+/// The script that tells which Ctrl+wheel events the page used.
+pub fn ctrl_page_script() -> &'static str {
+    CTRL_SCRIPT
+}
+
+/// What the page said about a Ctrl+wheel event.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CtrlVerdict<'a> {
+    /// The frame it came from.
+    pub frame: &'a str,
+    /// The event's number in that frame.
+    pub seq: u64,
+    /// The page consumed the event (a chart zoomed itself).
+    pub used: bool,
+    /// The event's vertical movement as the page saw it (css px; the sum of the events
+    /// Chromium merged into it).
+    pub dy: f32,
+}
+
+/// What the page's message says.
+pub fn parse_ctrl_verdict(message: &str) -> Option<CtrlVerdict<'_>> {
+    let rest = message.strip_prefix(CTRL_MARKER)?;
+    let mut parts = rest.split(':');
+    let frame = parts.next()?;
+    let seq = parts.next()?.parse().ok()?;
+    let used = match parts.next()? {
+        "1" => true,
+        "0" => false,
+        _ => return None,
+    };
+    let dy = parts.next()?.parse().ok()?;
+    parts.next().is_none().then_some(CtrlVerdict { frame, seq, used, dy })
+}
+
+/// What a Ctrl+wheel event does to the page's zoom unless the page uses it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ZoomStep {
+    /// A wheel movement (the browser turns it into zoom steps).
+    Wheel(f32),
+    /// A pinch: the level the fingers reached.
+    Level(f64),
+}
+
+/// A wheel event Axion gave the page and has not heard back about.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pending<V> {
+    pub view: V,
+    pub step: ZoomStep,
+    /// The movement the page was given (its size tells merged events apart).
+    dy: f32,
+    at: f32,
+}
+
+/// The events waiting for the page's answer, oldest first. The page answers in the order it got
+/// them, so an answer belongs to the oldest one of its view; one that does not come in time zooms
+/// anyway (pages without the script, or events Chromium merged).
+#[derive(Debug)]
+pub struct CtrlWheel<V> {
+    queue: std::collections::VecDeque<Pending<V>>,
+    /// The last event number heard of each frame: older ones are stale.
+    seen: std::collections::HashMap<String, u64>,
+}
+
+impl<V> Default for CtrlWheel<V> {
+    fn default() -> Self {
+        Self { queue: Default::default(), seen: Default::default() }
+    }
+}
+
+impl<V: Copy + PartialEq> CtrlWheel<V> {
+    /// An event went to the page at `now` (seconds).
+    pub fn push(&mut self, now: f32, view: V, step: ZoomStep, dy: f32) {
+        self.queue.push_back(Pending { view, step, dy: dy.abs().max(1.0), at: now });
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        !self.queue.is_empty()
+    }
+
+    /// The page answered for the oldest events of `view`. Chromium merges the events of one
+    /// frame, so an answer whose movement (`dy`, in the unit the events were sent in) is larger
+    /// than the oldest event's covers the next ones too. Returns what to zoom: nothing when the
+    /// page used the events (or the answer is stale or there was nothing to answer).
+    pub fn verdict(&mut self, view: V, frame: &str, seq: u64, used: bool, dy: f32) -> Vec<Pending<V>> {
+        if self.seen.get(frame).is_some_and(|&last| seq <= last) {
+            return Vec::new();
+        }
+        if self.seen.len() > 64 {
+            self.seen.clear();
+        }
+        self.seen.insert(frame.to_owned(), seq);
+        let mut covered = Vec::new();
+        let mut sum = 0.0;
+        while let Some(at) = self.queue.iter().position(|p| p.view == view) {
+            // Another event belongs to this answer when the movement covers half of it.
+            if !covered.is_empty() && sum + self.queue[at].dy / 2.0 > dy.abs() {
+                break;
+            }
+            let Some(pending) = self.queue.remove(at) else { break };
+            sum += pending.dy;
+            covered.push(pending);
+        }
+        if used { Vec::new() } else { covered }
+    }
+
+    /// The events no answer came for within `timeout` seconds: Axion zooms for them.
+    pub fn expire(&mut self, now: f32, timeout: f32) -> Vec<Pending<V>> {
+        let mut out = Vec::new();
+        while self.queue.front().is_some_and(|p| now - p.at >= timeout) {
+            out.extend(self.queue.pop_front());
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,6 +509,99 @@ mod tests {
             swipe.feed(t, Vec2::new(dx, dy), cx);
         }
         t
+    }
+
+    #[test]
+    fn ctrl_verdicts_parse() {
+        let v = parse_ctrl_verdict("\u{1}axion:ctrlwheel:a1b:7:1:-200").unwrap();
+        assert_eq!((v.frame, v.seq, v.used, v.dy), ("a1b", 7, true, -200.0));
+        let v = parse_ctrl_verdict("\u{1}axion:ctrlwheel:a1b:8:0:100").unwrap();
+        assert_eq!((v.frame, v.seq, v.used, v.dy), ("a1b", 8, false, 100.0));
+        assert_eq!(parse_ctrl_verdict("\u{1}axion:ctrlwheel:a1b:x:0:1"), None);
+        assert_eq!(parse_ctrl_verdict("\u{1}axion:ctrlwheel:a1b:1:2:1"), None);
+        assert_eq!(parse_ctrl_verdict("\u{1}axion:ctrlwheel:a1b:1:0"), None, "no movement");
+        assert_eq!(parse_ctrl_verdict("\u{1}axion:ctrlwheel:a1b:1:0:1:9"), None);
+        assert_eq!(parse_ctrl_verdict("\u{1}axion:swipe:1"), None);
+        assert!(ctrl_page_script().contains("axion:ctrlwheel:"));
+    }
+
+    #[test]
+    fn a_free_wheel_zooms_and_a_used_one_does_not() {
+        let mut w = CtrlWheel::<u32>::default();
+        w.push(0.0, 1, ZoomStep::Wheel(100.0), 100.0);
+        w.push(0.0, 1, ZoomStep::Wheel(200.0), 200.0);
+        assert!(w.verdict(1, "f", 1, true, 100.0).is_empty(), "the chart used the first event");
+        let second = w.verdict(1, "f", 2, false, 200.0);
+        assert_eq!(second.iter().map(|p| p.step).collect::<Vec<_>>(), [ZoomStep::Wheel(200.0)]);
+        assert!(!w.is_waiting());
+    }
+
+    #[test]
+    fn answers_keep_the_events_order() {
+        let mut w = CtrlWheel::<u32>::default();
+        for d in [1.0, 2.0, 3.0] {
+            w.push(0.0, 1, ZoomStep::Wheel(d * 100.0), 100.0);
+        }
+        let got: Vec<_> = (1..=3).flat_map(|i| w.verdict(1, "f", i, false, -100.0)).map(|p| p.step).collect();
+        assert_eq!(got, [ZoomStep::Wheel(100.0), ZoomStep::Wheel(200.0), ZoomStep::Wheel(300.0)]);
+    }
+
+    #[test]
+    fn a_merged_event_answers_for_all_it_merged() {
+        let mut w = CtrlWheel::<u32>::default();
+        for _ in 0..3 {
+            w.push(0.0, 1, ZoomStep::Wheel(100.0), 100.0);
+        }
+        // Chromium gave the page one event of 100 and one of 200.
+        assert_eq!(w.verdict(1, "f", 1, true, 100.0).len(), 0);
+        assert!(w.is_waiting(), "two are still covered by the next answer");
+        assert_eq!(w.verdict(1, "f", 2, false, 200.0).len(), 2, "the merged one counts twice");
+        assert!(!w.is_waiting());
+        // A free merged event zooms for each event it holds.
+        w.push(1.0, 1, ZoomStep::Wheel(100.0), 100.0);
+        w.push(1.0, 1, ZoomStep::Wheel(100.0), 100.0);
+        assert_eq!(w.verdict(1, "f", 3, false, 200.0).len(), 2);
+    }
+
+    #[test]
+    fn page_zoom_scales_the_pages_movement_a_little() {
+        let mut w = CtrlWheel::<u32>::default();
+        w.push(0.0, 1, ZoomStep::Wheel(100.0), 100.0);
+        w.push(0.0, 1, ZoomStep::Wheel(100.0), 100.0);
+        // The caller scales the page's movement to the sent unit: 91 for 100 is one event.
+        assert_eq!(w.verdict(1, "f", 1, false, 91.0).len(), 1);
+        assert!(w.is_waiting());
+    }
+
+    #[test]
+    fn stale_and_foreign_answers_do_nothing() {
+        let mut w = CtrlWheel::<u32>::default();
+        w.push(0.0, 1, ZoomStep::Wheel(1.0), 100.0);
+        assert!(w.verdict(2, "g", 1, false, 100.0).is_empty(), "another view's answer");
+        assert!(w.is_waiting());
+        assert_eq!(w.verdict(1, "f", 5, false, 100.0).len(), 1);
+        w.push(0.1, 1, ZoomStep::Wheel(1.0), 100.0);
+        assert!(w.verdict(1, "f", 5, false, 100.0).is_empty(), "a repeated number is stale");
+        assert!(w.verdict(1, "f", 4, false, 100.0).is_empty());
+        assert!(w.is_waiting());
+        // Another frame counts on its own.
+        assert_eq!(w.verdict(1, "other", 1, false, 100.0).len(), 1);
+    }
+
+    #[test]
+    fn a_silent_page_zooms_after_the_timeout() {
+        let mut w = CtrlWheel::<u32>::default();
+        w.push(0.0, 1, ZoomStep::Wheel(1.0), 100.0);
+        w.push(0.02, 1, ZoomStep::Level(0.5), 10.0);
+        assert!(w.expire(0.01, 0.03).is_empty());
+        let first = w.expire(0.031, 0.03);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].step, ZoomStep::Wheel(1.0));
+        let rest = w.expire(0.1, 0.03);
+        assert_eq!(rest[0].step, ZoomStep::Level(0.5));
+        assert!(!w.is_waiting());
+        // An answer that comes after the timeout has nothing to answer.
+        assert!(w.verdict(1, "f", 1, false, 100.0).is_empty());
     }
 
     #[test]

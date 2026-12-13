@@ -2388,6 +2388,7 @@
 "Trackpad" = "Trackpad"
 "Two Fingers" = "Zwei Fingern"
 "Zoom with Ctrl and the scroll wheel" = "Zoomen mit Strg und Mausrad"
+"Let pages use Ctrl+scroll first" = "Seiten zuerst mit Strg+Mausrad zoomen lassen"
 
 "Dark mode for websites" = "Dunkelmodus für Websites"
 "Darkens pages that have no dark theme of their own while Axion is dark." = "Dunkelt Seiten ohne eigenes dunkles Design ab, solange Axion dunkel ist."
